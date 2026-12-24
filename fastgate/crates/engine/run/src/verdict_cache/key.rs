@@ -116,7 +116,7 @@ fn rust_action_json(rust: &RustTest, built: Built) -> String {
         case_prefixes,
         run_ignored,
         // In the key's `settings` part.
-        threads: _,
+        parallel: _,
         // It chooses the packages of a run over a change, and the key names those. What they prove
         // does not depend on who chose them.
         data_readers: _,
@@ -354,7 +354,11 @@ mod tests {
             let (act, _) = key_parts(&format!("{BASE}{target_field}"));
             assert_ne!(base_action, act, "action should change for {target_field}");
         }
-        for setting_field in ["threads = 2\n", "budget = \"45s\"\n", "timeout = \"5m\"\n"] {
+        for setting_field in [
+            "parallel = false\n",
+            "budget = \"45s\"\n",
+            "timeout = \"5m\"\n",
+        ] {
             let (act, set) = key_parts(&format!("{BASE}{setting_field}"));
             assert_eq!(base_action, act, "action stays stable for {setting_field}");
             assert_ne!(
@@ -387,7 +391,7 @@ mod tests {
 
         for &setting in TargetSetting::all() {
             let mutated = match setting {
-                TargetSetting::Threads => format!("[rust.test]\nthreads = 2\n{rust_base}"),
+                TargetSetting::Parallel => format!("[rust.test]\nparallel = false\n{rust_base}"),
                 TargetSetting::Budget => {
                     "[target.t]\nboundary = 'suite'\nrunner = \"rust\"\npackages = [\"a\"]\nbudget = \"45s\"\n"
                         .to_owned()
@@ -470,8 +474,8 @@ mod tests {
                 "[target.t]\nboundary = 'suite'\nrunner = \"command\"\ncommand = [\"true\"]\njunit = true\nbudget = \"10s\"\ntimeout = \"5m\"\n",
             ),
             (
-                TargetSetting::Threads,
-                "[target.t]\nboundary = 'suite'\nrunner = \"command\"\ncommand = [\"true\"]\njunit = true\nbudget = \"10s\"\nthreads = 2\n",
+                TargetSetting::Parallel,
+                "[target.t]\nboundary = 'suite'\nrunner = \"command\"\ncommand = [\"true\"]\njunit = true\nbudget = \"10s\"\nparallel = true\n",
             ),
             (
                 TargetSetting::FailFast,

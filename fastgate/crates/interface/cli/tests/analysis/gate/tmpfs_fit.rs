@@ -4,47 +4,29 @@ use serde_json::Value;
 use std::fs;
 use std::path::Path;
 
+/// A gate that knows the peak of the last one keeps the grant, and reports its own peak. One that
+/// could not measure it says so, and never that nothing was used.
 #[test]
-fn a_warm_gate_keeps_declared_tmpdir_headroom_and_reports_the_peak() {
-    if !guard_off() {
-        wrapper_twice(false);
+fn a_warm_gate_keeps_declared_tmpdir_headroom_and_reports_the_peak_or_a_missing_sample() {
+    if guard_off() {
+        return;
     }
-}
-
-#[test]
-fn a_warm_gate_keeps_declared_tmpdir_headroom_and_reports_a_missing_sample() {
-    if !guard_off() {
-        wrapper_twice(true);
-    }
-}
-
-fn wrapper_twice(unreadable: bool) {
     let sample = Sample::new();
     let root = sample.dir.path();
     crate::common::write_project(root.join("fastgate.toml"), CONFIG).unwrap();
     let (_unused, runtime) = fixture::command(root, &sample.home.path().join("fastgate"));
-    let cold_report = run(&sample, runtime.path());
-    if unreadable {
-        fs::write(root.join(".git/private"), []).unwrap();
-    }
-    let warm_report = run(&sample, runtime.path());
+    let measured = [(); 2].map(|()| run(&sample, runtime.path()));
+    fs::write(root.join(".git/private"), []).unwrap();
+    let unreadable = run(&sample, runtime.path());
 
     let grants = fs::read_to_string(root.join(".git/grants")).unwrap();
     let grants: Vec<u64> = grants.lines().map(|line| line.parse().unwrap()).collect();
-    let [cold, warm] = grants[..] else {
-        panic!("expected one launch per gate, got {grants:?}");
-    };
-    assert_eq!(cold, warm, "{grants:?}");
-
-    tmpdir_usage(&cold_report, cold);
-    if unreadable {
-        assert!(
-            warm_report["rungs"][2]["details"]["tmpfs"].is_null(),
-            "{warm_report:#}"
-        );
-    } else {
-        tmpdir_usage(&warm_report, warm);
+    assert_eq!(grants, [grants[0]; 3], "one launch and one grant per gate");
+    for report in &measured {
+        tmpdir_usage(report, grants[0]);
     }
+    let sample = &unreadable["rungs"][2]["details"]["tmpfs"];
+    assert!(sample.is_null(), "{unreadable:#}");
 }
 
 fn tmpdir_usage(report: &Value, grant: u64) {
@@ -82,7 +64,7 @@ fn run(sample: &Sample, queue: &Path) -> Value {
 const CONFIG: &str = r#"
 [target.data-writer]
 runner = 'command'
-threads = 1
+parallel = false
 command = ['sh', '-ec', '''
     echo "$FASTGATE_LEASE_MEMORY" >> .git/grants
     if test -f .git/private; then mkdir -m 000 "$TMPDIR/private"; fi
@@ -91,6 +73,6 @@ command = ['sh', '-ec', '''
 
 [target.peer]
 runner = 'command'
-threads = 1
+parallel = false
 command = ['true']
 "#;

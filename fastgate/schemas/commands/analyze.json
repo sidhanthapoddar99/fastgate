@@ -184,6 +184,7 @@
         "time_ms",
         "runs",
         "counted_before_ms",
+        "title",
         "message",
         "evidence",
         "sure",
@@ -235,6 +236,10 @@
           "type": "integer",
           "minimum": 0,
           "description": "How much of the time the findings before this one can count too, at most."
+        },
+        "title": {
+          "type": "string",
+          "description": "What was found in a few words, its target first, for a list that shows the time beside it."
         },
         "message": {
           "type": "string",

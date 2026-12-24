@@ -77,14 +77,10 @@ pub(super) fn pytest_batch(
         {
             faults.push(binding.diagnostic(&code::BAD_VALUE,
                 "a copies range needs whole-suite pytest with split = false, one private resource and no explicit worker count, restart or loop"));
-        } else if run
-            .kind
-            .thread_cap()
-            .is_some_and(|n| n.get() < min.saturating_sub(1))
-        {
+        } else if min > 2 && !run.kind.parallel() {
             faults.push(binding.diagnostic(
                 &code::BAD_VALUE,
-                "threads must cover the minimum copies minus the pytest controller",
+                format!("`parallel = false` starts one pytest worker, and the smallest number of copies is for {}", min - 1),
             ));
         }
         return;

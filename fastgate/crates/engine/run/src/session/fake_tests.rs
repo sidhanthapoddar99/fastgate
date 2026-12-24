@@ -162,6 +162,7 @@ fn run_with(
         queue_job: false,
         prepared: None,
         shares_passes: false,
+        hears: &|_| {},
     };
     let mut told = |event: Event<'_>| {
         if let Event::Step(name, Some(passed)) = event {

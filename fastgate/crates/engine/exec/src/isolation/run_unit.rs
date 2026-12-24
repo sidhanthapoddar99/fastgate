@@ -14,7 +14,7 @@ pub struct RunAsk<'a> {
     /// The lease's unit, which the run's unit nests in when the run is queued.
     pub lease: Option<&'a Unit>,
     pub run_id: &'a str,
-    /// How long making the unit may take.
+    /// How long making the unit may take at most.
     pub budget: Duration,
     /// The run's scratch, which records the unit's claim before anything runs in it and is kept
     /// for recovery when a failed start may have left the unit behind.
@@ -60,6 +60,20 @@ impl Backend {
     }
 }
 
+/// How long systemd gets of `budget`, which is a target's limit and so can be an hour. One that does
+/// not answer must not hold the run for that long.
+#[cfg(target_os = "linux")]
+fn systemd_time(budget: Duration) -> Duration {
+    budget.min(super::systemd::scope::PLACEMENT)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn a_silent_systemd_holds_no_run_for_the_limit_of_its_target() {
+    let [short, long, most] = [3, 3600, 20].map(Duration::from_secs);
+    assert_eq!([short, long].map(systemd_time), [short, most]);
+}
+
 /// With the guard on, a slice the user manager makes with swap off, whatever backend the host
 /// picked, because only a slice holds the guard; with it off, this process's own group, once the
 /// machine shows nothing it starts can swap.
@@ -72,7 +86,7 @@ fn linux_run_unit(
     use super::{Claim, group, systemd};
     match ask.guard {
         Guard::Required => {
-            let deadline = systemd::client::deadline_after(ask.budget)
+            let deadline = systemd::client::deadline_after(systemd_time(ask.budget))
                 .map_err(|e| guard::unavailable(&e.to_string()))?;
             let record = |claim: &Claim<'_>| match claim {
                 Claim::Slice(claim) => ask.scratch.record_slice(claim).map_err(|d| d.cause),

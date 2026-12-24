@@ -146,19 +146,17 @@ fn owned(sample: &Sample) {
 
 #[test]
 fn a_file_that_a_rule_gives_to_a_group_reruns_the_groups_rust_target() {
-    owned(&rust(&["settings/x.txt"], |_| {}));
+    let sample = rust(&["settings/x.txt"], |_| {});
+    owned(&sample);
+    // An opt-in target of the group gets the file by the same rule.
+    write(sample.dir.path(), "settings/x.txt", "good\n");
+    passes(&sample, "extra");
+    breaks(&sample, "extra", "settings/x.txt");
 }
 
 #[test]
 fn a_file_that_a_rule_gives_to_a_group_reruns_the_groups_go_target() {
     owned(&go(&["settings/x.txt"], |_| {}));
-}
-
-#[test]
-fn a_file_that_a_rule_gives_to_a_group_reruns_an_opt_in_target() {
-    let sample = rust(&[], |_| {});
-    passes(&sample, "extra");
-    breaks(&sample, "extra", "settings/x.txt");
 }
 
 /// `src/pages` leads to `kit`, `kit/more` on to `far`, and `far/back` to `kit` again.

@@ -1,6 +1,6 @@
 //! Every command the store keeps: what each cost, what failed, and the totals of each day.
 
-use super::{Part, ShownBy};
+use super::{Part, RunGraph, ShownBy};
 use fastgate_base::starter::Starter;
 use serde::{Deserialize, Serialize};
 
@@ -97,6 +97,9 @@ pub struct CommandRun {
     pub targets: Vec<TargetCost>,
     pub reused: Vec<ReusedPass>,
     pub failures: Vec<CommandFailure>,
+    /// What its targets needed. `None`: the fastgate that ran it did not keep that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graph: Option<RunGraph>,
 }
 
 /// A command's whole time, each moment counted once: as building while anything builds, as
@@ -133,6 +136,10 @@ pub struct TargetCost {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub average_bytes: Option<u64>,
     pub log: Option<String>,
+    /// Why it ran though an earlier pass could have answered for it, in a few words. `None`: not
+    /// recorded, or it never started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why_ran: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

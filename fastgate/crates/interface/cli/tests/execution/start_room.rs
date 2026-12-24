@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 const LACK: &str = "below the memory floor of";
 
-/// Targets whose commands start only after their step, which ends when the test says so.
-fn project(s: &Sample, targets: &[&str]) {
+/// Targets whose `command` starts only after their step, which ends when the test says so.
+fn project(s: &Sample, targets: &[&str], command: &[&str]) {
     let step = r#"
 [step.held]
 command = ["sh", "-c", "touch held; until [ -e go ]; do sleep 0.02; done"]
@@ -20,7 +20,7 @@ command = ["sh", "-c", "touch held; until [ -e go ]; do sleep 0.02; done"]
 [target.{name}]
 runner = "command"
 needs = ["held"]
-command = ["sleep", "2"]
+command = {command:?}
 timeout = "4s"
 "#
         )
@@ -56,7 +56,7 @@ fn short_of_memory(s: &Sample, args: &[&str]) -> (std::process::Child, String, u
 #[test]
 fn a_wait_for_room_is_told_and_is_no_time_of_the_command() {
     let s = Sample::new();
-    project(&s, &["slow"]);
+    project(&s, &["slow"], &["sleep", "2"]);
     let (run, lease, floor) = short_of_memory(&s, &["run", "--json"]);
     let mut waits = Value::Null;
     busy::until("the queue tells the wait", || {
@@ -71,8 +71,9 @@ fn a_wait_for_room_is_told_and_is_no_time_of_the_command() {
         told.contains("slow waits for room to start a command: "),
         "{told}"
     );
-    // Together with the command's own two seconds, this wait is longer than the time limit.
-    std::thread::sleep(Duration::from_millis(2_500).saturating_sub(began.elapsed()));
+    // The queue tells a wait of a second. Together with these and the command's own two seconds, this
+    // one is longer than the time limit, which it may not reach by itself.
+    std::thread::sleep(Duration::from_millis(1_200).saturating_sub(began.elapsed()));
     s.keep_free(&lease, "floor", floor);
 
     let out = run.wait_with_output().expect("the run ends");
@@ -86,7 +87,7 @@ fn a_wait_for_room_is_told_and_is_no_time_of_the_command() {
         "{target}"
     );
     let waited = wait["waited_ms"].as_u64().expect("a wait");
-    assert!((2_500..15_000).contains(&waited), "{target}");
+    assert!((2_200..15_000).contains(&waited), "{target}");
     let others = target["others_wait_ms"].as_u64().expect("the same wait");
     let wall = target["wall_ms"].as_f64().expect("a time") as u64;
     assert!(
@@ -103,9 +104,12 @@ fn a_wait_for_room_is_told_and_is_no_time_of_the_command() {
     let log = std::fs::read_to_string(target["log"].as_str().unwrap()).unwrap();
     // It times this one wait. The report also counts the look that found room at once.
     assert_eq!(log.matches(&of).count(), 1, "{log}");
+    let own = log.split_once("exit Some(0) after ").expect("its end").1;
+    let own: f64 = own.split('s').next().unwrap().parse().expect("a time");
+    // The log rounds to a tenth of a second.
     assert!(
-        log.contains("exit Some(0) after 2."),
-        "the command's own time: {log}"
+        (own * 1_000.0) as u64 + waited <= wall + 100,
+        "the command's own time holds no wait: {log}"
     );
     let log = std::fs::read_to_string(doc["log"]["path"].as_str().unwrap()).unwrap();
     let live = log
@@ -123,7 +127,7 @@ fn a_wait_for_room_is_told_and_is_no_time_of_the_command() {
 #[test]
 fn a_worker_that_waits_for_room_is_told_at_its_target() {
     let s = Sample::new();
-    project(&s, &["one", "two"]);
+    project(&s, &["one", "two"], &["true"]);
     let (run, lease, floor) = short_of_memory(&s, &["run", "--json"]);
     busy::until("the queue tells both waits", || {
         let (doc, _) = s.json_env(&["queue"], &[FIXED_QUEUE]);
@@ -162,7 +166,7 @@ fn on_a_disk() -> (Sample, std::path::PathBuf) {
 #[test]
 fn a_run_starts_no_command_on_a_full_disk() {
     let (s, left) = on_a_disk();
-    project(&s, &["one"]);
+    project(&s, &["one"], &["true"]);
     let mut run = s.command();
     run.args(["run", "--json"])
         .envs([FIXED_QUEUE])
@@ -173,15 +177,14 @@ fn a_run_starts_no_command_on_a_full_disk() {
     s.write("left", "1048576");
     // What was read before counts for a second.
     std::thread::sleep(Duration::from_millis(1_100));
-    let began = Instant::now();
     go(&s);
     let out = run.wait_with_output().expect("the run ends");
     let doc: Value = serde_json::from_slice(&out.stdout).expect("a report");
     assert_eq!(code(&out), 3, "{doc}");
-    assert!(began.elapsed() < Duration::from_secs(2), "it did not wait");
     common::conforms(&s, &["run"], &doc);
     let target = common::target(&doc, "one");
     assert_eq!(target["status"], "not_run", "{target}");
+    assert!(target["start_wait"].is_null(), "it waited: {target}");
     let said = target["diagnostics"].to_string() + &doc["diagnostics"].to_string();
     assert!(said.contains("FG8037"), "{doc}");
     assert!(
@@ -213,7 +216,7 @@ fn case() {{
     let package = "[package]\nname = 'fills'\nversion = '0.1.0'\nedition = '2024'\n";
     s.write("Cargo.toml", package);
     fixture::lock(s.dir.path(), "fills");
-    let target = "[target.fills]\nrunner = \"rust\"\nlib = true\nthreads = 1\n";
+    let target = "[target.fills]\nrunner = \"rust\"\nlib = true\nparallel = false\n";
     s.write("fastgate.toml", &common::bounded(target));
     let mut run = s.command();
     run.args(["run", "--json"])
@@ -235,7 +238,7 @@ fn case() {{
 #[test]
 fn a_run_whose_workers_start_below_the_disk_floor_goes_on() {
     let (s, left) = on_a_disk();
-    project(&s, &["one", "two"]);
+    project(&s, &["one", "two"], &["true"]);
     let mut run = s.command();
     run.args(["run", "--json"])
         .envs([FIXED_QUEUE])
@@ -327,7 +330,7 @@ fn a_run_goes_on_below_the_disk_floor_and_says_so_once() {
         "[reserve]\ndisk-floor = '1KiB'\n",
     )
     .expect("a floor");
-    project(&s, &["one", "two"]);
+    project(&s, &["one", "two"], &["true"]);
     let (run, lease) = held(&s, &["run", "--json"]);
     // The sample lies in memory, so the run gets the machine's own disk, and a floor that only an
     // empty one keeps.

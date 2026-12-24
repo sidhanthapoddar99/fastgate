@@ -1,7 +1,7 @@
 //! The files that differ from HEAD, listed by one git process that runs beside its caller.
 
 use super::{Repo, run};
-use fastgate_base::launch;
+use fastgate_base::{launch, started::asking};
 use std::path::PathBuf;
 use std::process::{Child, Stdio};
 
@@ -33,7 +33,7 @@ impl Repo {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        let git = launch::spawn(&mut command)
+        let git = asking(|| launch::spawn(&mut command))
             .map_err(|e| run::fail(&fastgate_diag::codes::git::GIT_FAILED, e.to_string()))?;
         Ok(Uncommitted {
             git,

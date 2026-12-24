@@ -178,6 +178,9 @@ pub struct PassInputs {
     /// Output roots named by the build tool. Generated files there are not
     /// observed as undeclared inputs. Explicit and tracked inputs still count.
     pub build_outputs: Vec<PathBuf>,
+    /// The one of `build_outputs` that the tool marks as a cache when it makes the folder, and what
+    /// it writes into the mark. The run writes it too where it makes the folder first.
+    pub build_mark: Option<(PathBuf, &'static str)>,
     /// Absolute files, read whole wherever they live. One that is not there counts by its absence,
     /// so a file that appears while the target runs keeps no pass.
     pub files: Vec<PathBuf>,

@@ -11,6 +11,7 @@ use crate::judge::evidence::Evidence;
 use crate::process::{Ended, Launcher};
 use crate::verdict::{self, TargetStatus};
 use crate::verdict_cache::Mark;
+use fastgate_diag::blocked::{Blocked, Failed};
 use fastgate_diag::{Diagnostic, Severity, codes::run as code};
 use fastgate_exec::process::owned;
 use fastgate_workspace::config::{Run, RunKind};
@@ -217,7 +218,7 @@ pub(super) fn run_needed(
             return Some((name.clone(), why));
         }
         if let Some(cache) = cache.as_deref_mut() {
-            cache.commands_ran();
+            cache.commands_ended();
             cache.step_ran(name);
             cache.look_past_step(waiting);
             let behind = super::reuse::behind(req, (name, done), (share, slice), cache);
@@ -441,14 +442,21 @@ pub(super) fn blocked(
         req.dir
     };
     let log = dir.path().join(log_name(step));
-    let reason = match (req.prepared, why) {
-        (Some(prepared), Some(reason)) if prepared.failed.is_none() => reason.to_owned(),
-        _ => failed_text(step, why, &log),
+    let text = match (req.prepared, why) {
+        (Some(prepared), Some(reason)) if prepared.failed.is_none() => {
+            format!("target `{name}` did not run: {reason}")
+        }
+        _ => {
+            let log = log.to_string_lossy();
+            let by = Failed {
+                step,
+                why,
+                log: Some(&log),
+            };
+            Blocked { target: name, by }.to_string()
+        }
     };
-    let d = Diagnostic::error(
-        &code::STEP_FAILED,
-        format!("target `{name}` did not run: {reason}"),
-    );
+    let d = Diagnostic::error(&code::STEP_FAILED, text);
     faulted(name, log, d)
 }
 
@@ -458,14 +466,12 @@ pub(super) fn blocked(
 pub(super) fn failure(prepared: &Prepared, steps: &[StepReport]) -> Option<Diagnostic> {
     let (step, why) = prepared.failed.as_ref()?;
     let log = &steps.iter().find(|report| &report.name == step)?.log;
-    let text = failed_text(step, why.as_deref(), log);
-    Some(Diagnostic::error(&code::STEP_FAILED, text))
-}
-
-/// What a failed step says: its name, why it failed when that is known, and its log.
-fn failed_text(step: &str, why: Option<&str>, log: &Path) -> String {
-    let why = why.map_or_else(String::new, |why| format!(": {why}"));
-    format!("step `{step}` failed{why}; see {}", log.display())
+    let text = Failed {
+        step,
+        why: why.as_deref(),
+        log: Some(&log.to_string_lossy()),
+    };
+    Some(Diagnostic::error(&code::STEP_FAILED, text.to_string()))
 }
 
 #[cfg(test)]

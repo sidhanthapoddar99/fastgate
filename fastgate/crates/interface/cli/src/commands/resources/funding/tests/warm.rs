@@ -15,7 +15,7 @@ fn fixture(share: &str, copies: u32, limit: u32) -> (tempfile::TempDir, Loaded, 
     fs::create_dir_all(root.join(".fastgate/boundaries")).unwrap();
     fs::create_dir_all(root.join(".fastgate/resources")).unwrap();
     fs::write(root.join(".fastgate/boundaries/api.toml"),
-        "paths=['**']\nresources=['store']\n[target.a]\nrunner='command'\nthreads=2\ncommand=['true']\n[target.b]\nrunner='command'\nthreads=2\ncommand=['true']\n[target.c]\nrunner='command'\nthreads=2\ncommand=['true']").unwrap();
+        "paths=['**']\nresources=['store']\n[target.a]\nrunner='command'\nparallel=true\ncommand=['true']\n[target.b]\nrunner='command'\nparallel=true\ncommand=['true']\n[target.c]\nrunner='command'\nparallel=true\ncommand=['true']").unwrap();
     fs::write(root.join(".fastgate/resources/store.yaml"),
         format!("inputs: []\nshare: {share}\ncopies: {copies}\nmax-copies: {limit}\nprepare: [{{run: ['true']}}]\nrelease: [{{run: ['true']}}]\nstart: [{{run: ['true']}}]\nready: [{{run: ['true']}}]\nstop: []")).unwrap();
     let loaded = fastgate_workspace::config::load(&LoadOptions::files_only(Find::File(

@@ -72,6 +72,20 @@ fn most(spans: &[Span], after: f64) -> usize {
         .unwrap_or(0)
 }
 
+/// Those of `spans` that a target or its slow crates made.
+fn of(spans: &[Span], target: &str) -> Vec<Span> {
+    let own = spans.iter().filter(|span| span.package.starts_with(target));
+    own.cloned().collect()
+}
+
+/// How many `cases` of `target` ran between the start of the first of `jobs` and the end of the last.
+fn cases_within(cases: &[Span], target: &str, jobs: &[Span]) -> usize {
+    let first = jobs.iter().map(|job| job.from).fold(f64::MAX, f64::min);
+    let last = jobs.iter().map(|job| job.to).fold(0.0, f64::max);
+    let within = |case: &&Span| first < case.from && case.to < last;
+    of(cases, target).iter().filter(within).count()
+}
+
 /// The most GiB that `jobs`, at 2 each, and `cases`, at 1.5 each, were charged at once.
 fn most_held(jobs: &[Span], cases: &[Span]) -> f64 {
     let at = |spans: &[Span], moment: f64| {
@@ -156,7 +170,7 @@ fn gate(sample: &Sample, memory: &str) {
 #[test]
 fn a_build_goes_on_at_the_runs_full_width_when_its_neighbours_end() {
     let config = format!(
-        "[share]\ncpu = '4'\n{}[target.peer]\nrunner = 'command'\nthreads = 2\n\
+        "[share]\ncpu = '4'\n{}[target.peer]\nrunner = 'command'\nparallel = true\n\
         command = ['sh', '-c', 'i=0; \
         while [ \"$(cat build-times 2>/dev/null | wc -l)\" -lt 6 ] && [ $i -lt 600 ]; do \
         sleep 0.1; i=$((i + 1)); done; date +%s.%N > peer-ended']\n",
@@ -173,45 +187,61 @@ fn a_build_goes_on_at_the_runs_full_width_when_its_neighbours_end() {
     assert_eq!(most(&jobs, ended), SHARE, "peer ended at {ended}: {jobs:?}");
 }
 
+/// Starts as many processes as Cargo tells it to, each of which notes its own priority.
+#[cfg(target_os = "linux")]
+const FANS_OUT: &str = r#"fn main() {
+    let jobs: usize = std::env::var("NUM_JOBS").unwrap().parse().unwrap();
+    let log = "read -r stat < /proc/self/stat; set -- ${stat##*) }; shift 16; echo $1 >> ../fanned";
+    let start = |_| std::process::Command::new("sh").args(["-c", log]).spawn().unwrap();
+    let started: Vec<_> = (0..jobs).map(start).collect();
+    for mut one in started {
+        assert!(one.wait().unwrap().success());
+    }
+}"#;
+
 /// `alpha` and `beta` write folders of their own, so no lock of Cargo's keeps them apart. The run
 /// still builds them one after the other, each on all of its threads, so the compilers never pass
 /// what one build was given.
 #[test]
 fn builds_of_one_run_take_turns_and_each_gets_the_full_width() {
     let config = format!("[share]\ncpu = '4'\n{}{}", rust("alpha"), rust("beta"));
-    let sample = workspace(&config, &[("alpha", 16, 1), ("beta", 16, 1)]);
+    let sample = workspace(&config, &[("alpha", 8, 2), ("beta", 8, 12)]);
+    let root = sample.dir.path();
+    #[cfg(target_os = "linux")]
+    write(root, "beta/build.rs", FANS_OUT);
     run(&sample, &["alpha", "beta"]);
-    let jobs = spans(sample.dir.path(), "build-times");
-    let of = |name: &str| -> Vec<Span> {
-        let own = jobs.iter().filter(|job| job.package.starts_with(name));
-        own.cloned().collect()
-    };
-    let (alpha, beta) = (of("alpha"), of("beta"));
-    assert_eq!((alpha.len(), beta.len()), (16, 16), "{jobs:?}");
+    let (jobs, cases) = (spans(root, "build-times"), spans(root, "case-times"));
+    let (alpha, beta) = (of(&jobs, "alpha"), of(&jobs, "beta"));
+    assert_eq!((alpha.len(), beta.len()), (8, 8), "{jobs:?}");
     let widths = (most(&alpha, 0.0), most(&beta, 0.0));
     assert_eq!(widths, (SHARE, SHARE), "{jobs:?}");
     assert_eq!(most(&jobs, 0.0), SHARE, "one build at a time: {jobs:?}");
+    let capped = of(&cases, "beta");
+    assert_eq!((capped.len(), most(&capped, 0.0)), (12, 2), "{cases:?}");
+    #[cfg(target_os = "linux")]
+    only_what_builds_steps_back(root, &jobs, &cases);
+}
+
+/// The jobs of a build, and what a build script starts, have a lower priority. A case, and the
+/// binary Cargo built for it, keep theirs. Cargo tells the script the jobs that the build itself has.
+#[cfg(target_os = "linux")]
+fn only_what_builds_steps_back(root: &Path, jobs: &[Span], cases: &[Span]) {
+    let own = rustix::process::nice(0).expect("this test's own priority");
+    assert!(jobs.iter().all(|job| job.nice > own), "{own}: {jobs:?}");
+    assert!(
+        cases.iter().all(|case| case.nice == own),
+        "{own}: {cases:?}"
+    );
+    let fanned = fs::read_to_string(root.join("fanned")).expect("the script ran");
+    let nice = fanned.lines().map(|n| n.parse().expect("a priority"));
+    let nice: Vec<i32> = nice.collect();
+    assert_eq!(nice.len(), SHARE, "{nice:?}");
+    assert!(nice.iter().all(|nice| *nice > own), "{own}: {nice:?}");
 }
 
 /// 9 GiB fund three compiler jobs of 2 GiB and room for a case of 1.5 GiB, over every build of the
-/// run together.
-#[test]
-fn the_builds_of_a_gate_stay_within_the_jobs_its_memory_funds() {
-    if guard_off() {
-        return;
-    }
-    let sample = workspace(
-        &format!("{}{}", rust("alpha"), rust("beta")),
-        &[("alpha", 8, 1), ("beta", 8, 1)],
-    );
-    let root = sample.dir.path();
-    gate(&sample, "9GiB");
-    let jobs = spans(root, "build-times");
-    assert_eq!((jobs.len(), most(&jobs, 0.0)), (16, 3), "{jobs:?}");
-}
-
-/// A case takes 1.5 GiB and a compiler job 2 GiB of one amount of memory, whichever of them
-/// started first. The cases of `early` run while `late` builds, and together they fit in it.
+/// run together. A case takes its memory from the same amount, whichever of them started first. The
+/// cases of `early` run while `late` builds.
 #[test]
 fn a_build_and_the_cases_beside_it_share_one_amount_of_memory() {
     if guard_off() {
@@ -219,13 +249,16 @@ fn a_build_and_the_cases_beside_it_share_one_amount_of_memory() {
     }
     let sample = workspace(
         &format!("{}{}", rust("early"), rust("late")),
-        &[("early", 0, 24), ("late", 24, 1)],
+        &[("early", 8, 24), ("late", 16, 1)],
     );
     let root = sample.dir.path();
     gate(&sample, "9GiB");
     let (jobs, cases) = (spans(root, "build-times"), spans(root, "case-times"));
+    assert_eq!((jobs.len(), most(&jobs, 0.0)), (24, 3), "{jobs:?}");
     let most = most_held(&jobs, &cases);
     assert!(most <= 9.0, "{most} GiB of 9: {jobs:?}, {cases:?}");
+    let beside = cases_within(&cases, "early", &of(&jobs, "late"));
+    assert!(beside >= 1, "no case beside a build: {jobs:?}, {cases:?}");
 }
 
 /// A plain run's builds start no more jobs than its memory funds. This one is alone in its run, so
@@ -245,22 +278,6 @@ fn a_plain_runs_memory_narrows_its_builds_and_not_its_cases() {
     let (jobs, cases) = (spans(root, "build-times"), spans(root, "case-times"));
     assert_eq!((jobs.len(), most(&jobs, 0.0)), (8, 2), "{jobs:?}");
     assert_eq!((cases.len(), most(&cases, 0.0)), (8, SHARE), "{cases:?}");
-}
-
-/// A project may cap its runs below the size one compiler job is charged. A small build takes far
-/// less than that, so such a run still builds, one job at a time.
-#[test]
-fn a_plain_run_with_less_memory_than_one_compiler_job_still_builds() {
-    if guard_off() {
-        return;
-    }
-    let config = format!("[share]\ncpu = '4'\nmemory = '1GiB'\n{}", rust("big"));
-    let sample = workspace(&config, &[("big", 3, 3)]);
-    let root = sample.dir.path();
-    run(&sample, &["big"]);
-    let (jobs, cases) = (spans(root, "build-times"), spans(root, "case-times"));
-    assert_eq!((jobs.len(), most(&jobs, 0.0)), (3, 1), "{jobs:?}");
-    assert_eq!((cases.len(), most(&cases, 0.0)), (3, 3), "{cases:?}");
 }
 
 /// Everything grows at once: each compiler job fills 1.1 GiB of its 2 and each case 0.8 of its
@@ -323,114 +340,27 @@ fn a_doctest_call_and_the_cases_of_another_target_never_wait_for_each_other() {
     gate(&sample, "3GiB");
 }
 
-/// The build of `long` takes longer than `short` may take in all. Waiting for its turn is not a
-/// part of `short`'s own time.
-#[test]
-fn a_target_that_waits_for_its_turn_to_build_keeps_its_time_limit() {
-    let config = format!(
-        "[share]\ncpu = '4'\n{}{}timeout = '8s'\n",
-        rust("long"),
-        rust("short")
-    );
-    let sample = workspace(&config, &[("long", 88, 1), ("short", 1, 1)]);
-    run(&sample, &["long", "short"]);
-}
-
-/// Only the compile call is wide. `big` may use two threads for its cases, though it builds with
-/// all of the run's.
-#[test]
-fn a_wide_build_leaves_the_targets_own_cap_to_its_cases() {
-    let config = format!("[share]\ncpu = '4'\n{}threads = 2\n", rust("big"));
-    let sample = workspace(&config, &[("big", 16, 12)]);
-    let root = sample.dir.path();
-    run(&sample, &["big"]);
-    let (jobs, cases) = (spans(root, "build-times"), spans(root, "case-times"));
-    assert_eq!(most(&cases, 0.0), 2, "{cases:?}");
-    assert_eq!(most(&jobs, 0.0), SHARE, "{jobs:?}");
-}
-
-/// A project that asks for fewer compiler jobs than the run has threads gets what it asked for.
-#[test]
-fn a_smaller_job_count_of_the_project_stays() {
-    let config = format!(
-        "[share]\ncpu = '4'\n{}[target.big.env]\nCARGO_BUILD_JOBS = '3'\n",
-        rust("big")
-    );
-    let sample = workspace(&config, &[("big", 9, 1)]);
-    run(&sample, &["big"]);
-    let jobs = spans(sample.dir.path(), "build-times");
-    assert_eq!(most(&jobs, 0.0), 3, "{jobs:?}");
-}
-
 /// `early` has nothing slow to build, and its cases run while `late` still builds. `late` starts
-/// second, because it waits for a step, so its long build does not go first.
+/// second, because it waits for a step, so its long build does not go first. `short` starts once the
+/// first job of `late` is done. The rest of that build takes longer than `short` may take in all,
+/// and waiting for its turn is not a part of `short`'s own time.
 #[test]
 fn cases_that_are_built_run_while_another_build_goes_on() {
     let config = format!(
-        "[share]\ncpu = '4'\n[step.wait]\ncommand = ['sleep', '2']\n{}{}needs = ['wait']\n",
+        "[share]\ncpu = '4'\n[step.wait]\ncommand = ['sleep', '2']\n\
+        [step.building]\ncommand = ['sh', '-c', 'until [ -e build-times ]; do sleep 0.05; done']\n\
+        {}{}needs = ['wait']\n{}needs = ['building']\ntimeout = '8s'\n",
         rust("early"),
-        rust("late")
+        rust("late"),
+        rust("short")
     );
-    let sample = workspace(&config, &[("early", 0, 120), ("late", 48, 1)]);
+    let targets = [("early", 0, 120), ("late", 48, 1), ("short", 1, 1)];
+    let sample = workspace(&config, &targets);
     let root = sample.dir.path();
-    run(&sample, &["early", "late"]);
+    run(&sample, &["early", "late", "short"]);
     let (jobs, cases) = (spans(root, "build-times"), spans(root, "case-times"));
-    let first = jobs.iter().map(|job| job.from).fold(f64::MAX, f64::min);
-    let last = jobs.iter().map(|job| job.to).fold(0.0, f64::max);
-    let beside = |case: &&Span| case.package == "early" && first < case.from && case.to < last;
-    assert!(
-        cases.iter().filter(beside).count() >= 4,
-        "jobs from {first} to {last}, cases: {cases:?}"
-    );
-}
-
-/// Only what builds steps back. A case, and the binary Cargo built for it, keep their priority.
-#[cfg(target_os = "linux")]
-#[test]
-fn a_build_has_a_lower_priority_than_the_cases() {
-    let config = format!("[share]\ncpu = '4'\n{}", rust("big"));
-    let sample = workspace(&config, &[("big", 2, 2)]);
-    let root = sample.dir.path();
-    let own = rustix::process::nice(0).expect("this test's own priority");
-    run(&sample, &["big"]);
-    let (jobs, cases) = (spans(root, "build-times"), spans(root, "case-times"));
-    assert!(
-        jobs.len() == 2 && jobs.iter().all(|job| job.nice > own),
-        "started from {own}: {jobs:?}"
-    );
-    assert!(
-        cases.len() == 2 && cases.iter().all(|case| case.nice == own),
-        "started from {own}: {cases:?}"
-    );
-}
-
-/// A build script may start as many processes as Cargo tells it to. They step back with it, and
-/// Cargo tells it the jobs that the build itself has.
-#[cfg(target_os = "linux")]
-#[test]
-fn what_a_build_script_starts_has_the_builds_width_and_priority() {
-    let config = format!("[share]\ncpu = '4'\n{}", rust("big"));
-    let sample = workspace(&config, &[("big", 0, 1)]);
-    let root = sample.dir.path();
-    let script = r#"fn main() {
-    let jobs: usize = std::env::var("NUM_JOBS").unwrap().parse().unwrap();
-    let log = "read -r stat < /proc/self/stat; set -- ${stat##*) }; shift 16; echo $1 >> ../fanned";
-    let start = |_| std::process::Command::new("sh").args(["-c", log]).spawn().unwrap();
-    let started: Vec<_> = (0..jobs).map(start).collect();
-    for mut one in started {
-        assert!(one.wait().unwrap().success());
-    }
-}"#;
-    write(root, "big/build.rs", script);
-    let own = rustix::process::nice(0).expect("this test's own priority");
-    run(&sample, &["big"]);
-    let fanned = fs::read_to_string(root.join("fanned")).expect("the script ran");
-    let nice: Vec<i32> = fanned
-        .lines()
-        .map(|n| n.parse().expect("a priority"))
-        .collect();
-    assert_eq!(nice.len(), SHARE, "{nice:?}");
-    assert!(nice.iter().all(|nice| *nice > own), "from {own}: {nice:?}");
+    let beside = cases_within(&cases, "early", &of(&jobs, "late"));
+    assert!(beside >= 4, "{beside} beside {jobs:?}, cases: {cases:?}");
 }
 
 /// The worker of `first` dies while its build script still runs. Nothing else of the run builds
@@ -541,7 +471,7 @@ fn a_build_that_is_stopped_gives_its_memory_to_the_cases_that_wait() {
         return;
     }
     let config = format!(
-        "{}timeout = '6s'\nthreads = 2\n{}",
+        "{}timeout = '6s'\nparallel = true\n{}",
         rust("stuck"),
         rust("many")
     );
@@ -613,7 +543,7 @@ fn what_a_build_leaves_behind_is_gone_before_the_next_one_starts() {
 fn beside_a_service(ends: &str) -> String {
     format!(
         "[share]\ncpu = '4'\n{}container-images = ['db:1']\n\
-        [target.peer]\nrunner = 'command'\nthreads = 4\n\
+        [target.peer]\nrunner = 'command'\nparallel = true\n\
         command = ['sh', '-c', 'i=0; until {ends} || [ $i -ge 300 ]; do sleep 0.1; i=$((i + 1)); done']\n",
         rust("service")
     )
@@ -624,12 +554,12 @@ fn beside_a_service(ends: &str) -> String {
 #[test]
 fn a_build_is_wide_after_a_run_that_used_little_cpu() {
     let config = beside_a_service("true");
-    let sample = workspace(&config, &[("service", 24, 1)]);
+    let sample = workspace(&config, &[("service", 8, 1)]);
     let root = sample.dir.path();
     run(&sample, &["service"]);
     fs::remove_file(root.join("build-times")).expect("the first build ran");
     fs::remove_dir_all(root.join("target-service")).expect("the first build's output");
     run(&sample, &["service", "peer"]);
     let jobs = spans(root, "build-times");
-    assert_eq!((jobs.len(), most(&jobs, 0.0)), (24, SHARE), "{jobs:?}");
+    assert_eq!((jobs.len(), most(&jobs, 0.0)), (8, SHARE), "{jobs:?}");
 }

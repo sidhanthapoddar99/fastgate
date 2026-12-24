@@ -20,11 +20,11 @@ fn passes(sample: &Sample, args: &[&str]) -> Value {
 
 #[test]
 fn an_unchanged_package_is_not_run_again_at_any_width() {
-    let sample = named("Unchanged", "time.Sleep(20 * time.Millisecond)");
+    let sample = named("Unchanged", "time.Sleep(60 * time.Millisecond)");
     let one = json!({"packages": 1, "cases": 1});
     assert_eq!(passes(&sample, &[]), Value::Null);
     assert_eq!(passes(&sample, &[]), one);
-    let narrow = CONFIG.replace("threads = 2", "threads = 1");
+    let narrow = CONFIG.replace("parallel = true", "parallel = false");
     crate::common::write_project(sample.dir.path().join("fastgate.toml"), narrow)
         .expect("another width");
     assert_eq!(passes(&sample, &[]), one);
@@ -32,6 +32,18 @@ fn an_unchanged_package_is_not_run_again_at_any_width() {
     let (times, out) = sample.json(&["times", "go"]);
     assert_eq!(code(&out), 0, "{times}");
     assert_eq!(times["cases"][0]["runs"], 1, "{times}");
+
+    // Under a budget below its time it is measured again.
+    let tight = CONFIG.replace("parallel = true", "parallel = true\nbudget = '30ms'");
+    crate::common::write_project(sample.dir.path().join("fastgate.toml"), tight)
+        .expect("a lower budget");
+    let (doc, exit) = run(&sample, sample.dir.path(), &[], &[]);
+    assert_ne!(exit, 0, "{doc}");
+    assert!(doc["targets"][0]["cached_by_go"].is_null(), "{doc}");
+    assert!(
+        doc["diagnostics"].to_string().contains("over their budget"),
+        "{doc}"
+    );
 }
 
 #[test]
@@ -94,23 +106,6 @@ command = ['true']
     };
     assert_eq!(cached(), Value::Null);
     assert_eq!(cached(), json!({"packages": 1, "cases": 1}));
-}
-
-#[test]
-fn a_saved_time_over_the_budget_is_measured_again() {
-    let sample = named("Slow", "time.Sleep(60 * time.Millisecond)");
-    assert_eq!(passes(&sample, &[]), Value::Null);
-    assert_ne!(passes(&sample, &[]), Value::Null);
-    let tight = CONFIG.replace("threads = 2", "threads = 2\nbudget = '30ms'");
-    crate::common::write_project(sample.dir.path().join("fastgate.toml"), tight)
-        .expect("a lower budget");
-    let (doc, exit) = run(&sample, sample.dir.path(), &[], &[]);
-    assert_ne!(exit, 0, "{doc}");
-    assert!(doc["targets"][0]["cached_by_go"].is_null(), "{doc}");
-    assert!(
-        doc["diagnostics"].to_string().contains("over their budget"),
-        "{doc}"
-    );
 }
 
 mod service;

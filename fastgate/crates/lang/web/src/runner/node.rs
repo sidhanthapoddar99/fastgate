@@ -51,7 +51,7 @@ pub(super) fn run(
     // The scan of the change ends with this start, before its folder goes.
     let _near = near(start, &mut env, &mut ours)?;
     let seen = RefCell::new(Seen {
-        events: Events::follow(&events),
+        events: Events::follow(&events).telling(ctx.launcher.running()),
         results,
         read: Instant::now(),
         now: None,
@@ -213,7 +213,7 @@ impl Seen<'_, '_> {
 
 fn take(results: &mut Results<'_>, now: &mut Option<CaseKey>, event: Event) {
     match event {
-        Event::Now(key) => *now = Some(key),
+        Event::Now(it) if it.own => *now = Some(it.key),
         Event::File(_) => *now = None,
         Event::Start(start) => results.tool = Some(format!("{} {}", start.tool, start.version)),
         Event::Case(case) => results.case(case.result()),

@@ -9,6 +9,7 @@ mod absent;
 mod around;
 mod boundaries;
 mod derived;
+mod everything;
 mod exclusions;
 #[cfg(unix)]
 mod hints;

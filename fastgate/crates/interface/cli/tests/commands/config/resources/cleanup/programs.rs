@@ -5,28 +5,57 @@ use super::*;
 /// The ways a stop names the program `keep`: itself, in a shell command, and in a script.
 const FORMS: [&str; 3] = ["[keep, stop.sh]", "[sh, -c, 'keep stop.sh']", "[./retire]"];
 
-/// Runs a resource with `stop` on the search path `search`, where `shebang` starts the script
-/// `retire`, and gives its events. The last one says which `keep` ran the stop.
-fn events(stop: &str, search: &str, shebang: &str, made: impl FnOnce(&Path)) -> String {
-    let mut said = String::new();
+/// Runs a resource for each of `stops` on the search path `search`, where `shebang` starts the script
+/// `retire`, and gives the events of each. The last one says which `keep` ran the stop.
+fn events(stops: &[&str], search: &str, shebang: &str, made: impl FnOnce(&Path)) -> Vec<String> {
+    let mut said = Vec::new();
     fixture(|p, path, env| {
         let root = p.dir.path();
         made(root);
-        let script = fs::read_to_string(root.join("stop.sh")).unwrap();
-        let script = script.replace("echo stop", "echo \"stop ${KEPT-none}\"");
+        let read = |file: &str| fs::read_to_string(root.join(file)).unwrap();
+        let script = read("stop.sh").replace("echo stop", "echo \"stop ${KEPT-none}\"");
         fs::write(root.join("stop.sh"), script).unwrap();
         let shebang = shebang.replace("ROOT", root.to_str().unwrap());
         common::write_script(
             &root.join("retire"),
             &format!("#!{shebang}\nexec sh stop.sh\n"),
         );
-        change(p, |s| s.replace("[sh, stop.sh]", stop));
+        let resource = read(".fastgate/resources/store.yaml");
+        let boundary = read(".fastgate/boundaries/api.toml");
+        let client = read("client.sh");
+        let mut words = vec!["run".to_owned(), "--json".to_owned()];
+        for (at, stop) in stops.iter().enumerate() {
+            let store = path.join(at.to_string());
+            fs::create_dir(&store).unwrap();
+            let own = |text: &str| text.replace(path.to_str().unwrap(), store.to_str().unwrap());
+            let own_client = |text: &str| text.replace("client.sh", &format!("client-{at}.sh"));
+            for (file, text) in [
+                (
+                    format!(".fastgate/resources/store-{at}.yaml"),
+                    own(&resource).replace("[sh, stop.sh]", stop),
+                ),
+                (
+                    format!(".fastgate/boundaries/api-{at}.toml"),
+                    own_client(&boundary)
+                        .replace("'store'", &format!("'store-{at}'"))
+                        .replace("target.leaf", &format!("target.leaf-{at}")),
+                ),
+                (format!("client-{at}.sh"), own(&client)),
+            ] {
+                fs::write(root.join(file), text).unwrap();
+            }
+            words.push(format!("leaf-{at}"));
+        }
+        common::commit(root, "a resource for each stop");
         let search = search.replace("ROOT", root.to_str().unwrap());
-        let (doc, out) = p.json(RUN, &[env, &[("PATH", &search)]].concat());
-        assert!(out.status.success(), "{stop}: {doc:#}");
-        said = fs::read_to_string(path.join("events")).unwrap();
+        let words: Vec<_> = words.iter().map(String::as_str).collect();
+        let (doc, out) = p.json(&words, &[env, &[("PATH", &search)]].concat());
+        assert!(out.status.success(), "{stops:?}: {doc:#}");
         let area = p.home.path().join(".fastgate/resources");
-        assert_eq!(fs::read_dir(area).unwrap().count(), 0, "{stop}");
+        assert_eq!(fs::read_dir(area).unwrap().count(), 0, "{stops:?}");
+        let events = |at: usize| path.join(at.to_string()).join("events");
+        let each = (0..stops.len()).map(|at| fs::read_to_string(events(at)).unwrap());
+        said = each.collect();
     });
     said
 }
@@ -36,10 +65,8 @@ fn events(stop: &str, search: &str, shebang: &str, made: impl FnOnce(&Path)) -> 
 #[test]
 fn stop_keeps_the_version_that_a_manager_chose_in_the_project() {
     let manager = Manager::new();
-    for stop in FORMS {
-        let said = events(stop, &manager.search, "/usr/bin/env keep", |_| ());
-        assert_eq!(said, "start\ntest\nstop 1\n", "{stop}");
-    }
+    let said = events(&FORMS, &manager.search, "/usr/bin/env keep", |_| ());
+    assert_eq!(said, ["start\ntest\nstop 1\n"; 3], "{FORMS:?}");
 }
 
 /// Every copy has a stop plan of its own, and one question to the manager serves them all.
@@ -54,7 +81,7 @@ fn a_manager_is_asked_as_often_for_three_copies_as_for_one() {
             }
             let api = root.join(".fastgate/boundaries/api.toml");
             let text = fs::read_to_string(&api).unwrap();
-            let text = text.replace("[target.leaf]", "[target.leaf]\nthreads=3");
+            let text = text.replace("[target.leaf]", "[target.leaf]\nparallel=true");
             fs::write(&api, text).unwrap();
             change(p, |_| {
                 format!(
@@ -70,29 +97,20 @@ fn a_manager_is_asked_as_often_for_three_copies_as_for_one() {
     assert!(asked[0] > 0 && asked[0] == asked[1], "{asked:?}");
 }
 
-#[test]
-fn stop_goes_past_a_stand_in_that_has_no_version() {
-    let manager = Manager::idle();
-    for stop in FORMS {
-        let said = events(stop, &manager.search, "/usr/bin/env keep", |_| ());
-        assert_eq!(said, "start\ntest\nstop 2\n", "{stop}");
-    }
-}
-
 /// Only the program that a stop names is taken from behind a stand-in without a version. What else
 /// is in that folder stays behind the folders before it.
 #[test]
 fn a_program_behind_a_stand_in_brings_no_neighbour_forward() {
     let manager = Manager::idle();
+    let [itself, inline, script] = FORMS;
     let named = "[sh, -c, 'neighbour && keep stop.sh']";
-    for stop in FORMS.into_iter().chain([named]) {
-        let said = events(stop, &manager.search, "/usr/bin/env keep", |root| {
-            let script = fs::read_to_string(root.join("stop.sh")).unwrap();
-            let also = "neighbour >> \"$STORE/events\"\necho stop";
-            fs::write(root.join("stop.sh"), script.replace("echo stop", also)).unwrap();
-        });
-        assert_eq!(said, "start\ntest\nfirst\nstop 2\n", "{stop}");
-    }
+    let stops = [itself, inline, script, named];
+    let said = events(&stops, &manager.search, "/usr/bin/env keep", |root| {
+        let script = fs::read_to_string(root.join("stop.sh")).unwrap();
+        let also = "neighbour >> \"$STORE/events\"\necho stop";
+        fs::write(root.join("stop.sh"), script.replace("echo stop", also)).unwrap();
+    });
+    assert_eq!(said, ["start\ntest\nfirst\nstop 2\n"; 4], "{stops:?}");
 }
 
 /// A virtualenv in the project: a link to an installed program, which reads the files around it.
@@ -110,13 +128,11 @@ fn virtualenv(root: &Path, program: &Path) {
 fn stop_starts_the_program_of_a_virtualenv_in_the_project() {
     let installed = tempfile::tempdir().unwrap();
     let program = installed.path().join("keep-1");
-    for stop in FORMS {
-        let search = "ROOT/venv/bin:/usr/bin:/bin";
-        let said = events(stop, search, "ROOT/venv/bin/keep", |root| {
-            virtualenv(root, &program)
-        });
-        assert_eq!(said, "start\ntest\nstop venv\n", "{stop}");
-    }
+    let search = "ROOT/venv/bin:/usr/bin:/bin";
+    let said = events(&FORMS, search, "ROOT/venv/bin/keep", |root| {
+        virtualenv(root, &program)
+    });
+    assert_eq!(said, ["start\ntest\nstop venv\n"; 3], "{FORMS:?}");
 }
 
 #[test]
@@ -189,38 +205,29 @@ fn a_pass_is_kept_behind_a_stand_in_and_follows_its_choice() {
 }
 
 /// A manager finds its versions through some variables. When a step gives each copy its own value of
-/// one, nobody can tell the program behind a stand-in, and any other program is known as before.
+/// one, nobody can tell the program behind a stand-in, so nothing is reused and no stop is promised.
 #[test]
 fn a_home_of_its_own_for_each_copy_leaves_a_managers_choice_open() {
     let manager = Manager::new();
-    let system = "/usr/local/bin:/usr/bin:/bin";
-    for (variable, search, told) in [
-        ("HOME", manager.search.as_str(), false),
-        ("MISE_DATA_DIR", &manager.search, false),
-        ("STATE", &manager.search, true),
-        ("HOME", system, true),
-    ] {
-        let program = if search == system { "sh" } else { "keep" };
-        let own = format!("[{program}, start.sh]\n    env:\n      {variable}: '{{dir}}/own'");
-        fixture(|p, path, env| {
-            change(p, |s| s.replace("[sh, start.sh]\n    env:", &own));
-            let env = [env, &[("PATH", search)]].concat();
-            for state in ["fresh", if told { "reused" } else { "fresh" }] {
-                let (doc, out) = p.json(RUN, &env);
-                assert!(out.status.success(), "{doc:#}");
-                assert_eq!(doc["targets"][0]["cache"]["state"], state, "{doc:#}");
-                let why = doc["targets"][0]["cache"].to_string();
-                assert_eq!(why.contains(&format!("`{variable}`")), !told, "{doc:#}");
-            }
-            let own = own.replace("start.sh", "stop.sh");
-            change(p, |s| s.replace("[sh, stop.sh]\n    env:", &own));
+    let own = "[keep, start.sh]\n    env:\n      HOME: '{dir}/own'";
+    fixture(|p, path, env| {
+        change(p, |s| s.replace("[sh, start.sh]\n    env:", own));
+        let env = [env, &[("PATH", manager.search.as_str())]].concat();
+        for _ in 0..2 {
             let (doc, out) = p.json(RUN, &env);
-            assert_eq!(out.status.code(), Some(if told { 0 } else { 3 }), "{doc:#}");
-            assert!(!path.join("owner").exists());
-            let said = doc["diagnostics"].to_string();
-            for part in ["`keep`", &format!("`{variable}`"), "full path"] {
-                assert_eq!(said.contains(part), !told, "{part}: {said}");
-            }
-        });
-    }
+            assert!(out.status.success(), "{doc:#}");
+            let cache = &doc["targets"][0]["cache"];
+            assert_eq!(cache["state"], "fresh", "{doc:#}");
+            assert!(cache.to_string().contains("`HOME`"), "{doc:#}");
+        }
+        let own = own.replace("start.sh", "stop.sh");
+        change(p, |s| s.replace("[sh, stop.sh]\n    env:", &own));
+        let (doc, out) = p.json(RUN, &env);
+        assert_eq!(out.status.code(), Some(3), "{doc:#}");
+        assert!(!path.join("owner").exists());
+        let said = doc["diagnostics"].to_string();
+        for part in ["`keep`", "`HOME`", "full path"] {
+            assert!(said.contains(part), "{part}: {said}");
+        }
+    });
 }

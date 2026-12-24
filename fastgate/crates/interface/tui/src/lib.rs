@@ -6,6 +6,7 @@
 //! I/O. `pages` turn the document into rows and lines, and `shell` puts them on the screen.
 //! `events` and `screen` are the only parts that meet threads and the terminal.
 
+pub mod analysis;
 mod app;
 pub mod catalogue;
 mod clean;
@@ -37,7 +38,7 @@ pub use pages::Page;
 pub use screen::give_back_modes;
 // For the test that gives every suggested line to the program's own config reader.
 #[doc(hidden)]
-pub use pages::improve::rules::reuse::suggested_config;
+pub use pages::improve::suggested_config;
 pub use theme::{Scheme, Theme};
 
 use fastgate_base::env::VIEW_ENV;
@@ -142,6 +143,9 @@ pub trait Actions: Send + Sync + 'static {
     /// Removes these projects, as a preview showed them. One that is active, ran again since or
     /// could not be removed stays, and the others still go.
     fn remove_projects(&self, shown: &[projects::Going]) -> Result<projects::Removal, String>;
+    /// What `fastgate analyze` or `fastgate improve` says, from the functions behind them, or why
+    /// it cannot say it.
+    fn analyze(&self, ask: &analysis::Ask) -> Result<analysis::Answer, String>;
     /// Someone asked the program to end from outside.
     fn stop_asked(&self) -> bool;
 }

@@ -95,9 +95,6 @@ fn nested_target_belongs(made: &harness::Made, inner: &crate::isolation::Unit) {
             unit.handle()
         );
     }
-    assert!(matches!(
-        target.retire(crate::isolation::stop::StopReason::Cancel, harness::GRACE),
-        crate::isolation::handle::Retirement::Proved(_)
-    ));
+    harness::shown_empty(&target, crate::isolation::stop::StopReason::Cancel);
     running.child.wait().expect("reap the nested workload");
 }

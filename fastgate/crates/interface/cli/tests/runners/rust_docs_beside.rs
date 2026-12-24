@@ -181,8 +181,15 @@ fn doctests_run_beside_the_cases_within_the_targets_threads_and_report_the_same(
     let after = project.run(&["--no-fail-fast"], &[]).0["cases"].clone();
     for guard in GUARDS {
         project.remember(1);
-        // The case and the doctest each wait until the other runs.
-        let (doc, exit, log) = project.run(&[], &[guard, ("FIXTURE_MEET", "1")]);
+        // The case and the doctest each wait until the other runs. The case then starts Cargo in the
+        // same build folder, which does not wait for the doctest.
+        let beside = [
+            guard,
+            ("FIXTURE_MEET", "1"),
+            ("FIXTURE_CARGO", "1"),
+            ("FIXTURE_DOC_MS", "1500"),
+        ];
+        let (doc, exit, log) = project.run(&[], &beside);
         assert_eq!(exit, 0, "{doc}\n{log}");
         assert_eq!(doc["cases"], after, "{doc}");
         assert!(log.contains(BESIDE), "{log}");
@@ -216,7 +223,7 @@ fn doctests_that_outlast_the_cases_a_filter_or_one_thread_run_after_them() {
         assert!(log.contains("Doc-tests"), "{log}");
         project.remember(1);
     }
-    let project = Project::known("threads = 1\n", 1);
+    let project = Project::known("parallel = false\n", 1);
     let (doc, exit, log) = project.run(&[], &[]);
     assert_eq!(exit, 0, "{doc}");
     assert!(!log.contains(BESIDE), "{log}");
@@ -265,32 +272,6 @@ fn the_targets_time_limit_ends_doctests_beside_the_cases_as_after_them() {
 }
 
 #[test]
-fn a_case_that_starts_cargo_in_the_same_build_folder_does_not_wait_for_the_doctests() {
-    let project = Project::known("", 1);
-    let env = [
-        ("FIXTURE_MEET", "1"),
-        ("FIXTURE_CARGO", "1"),
-        ("FIXTURE_DOC_MS", "1500"),
-    ];
-    let (doc, exit, log) = project.run(&[], &env);
-    assert_eq!(exit, 0, "{doc}\n{log}");
-    assert_eq!(doc["cases"]["passed"], 8, "{doc}");
-}
-
-#[test]
-fn doctests_whose_answer_beside_the_cases_is_not_whole_run_again_after_them() {
-    let project = Project::known("", 1);
-    let tools = tempfile::tempdir().unwrap();
-    let path = fixture::cargo_shim(tools.path(), "unset RUSTDOC FASTGATE_DOCTEST_PACKAGES\n");
-    let (doc, exit, log) = project.run(&[], &[("PATH", &path)]);
-    assert_eq!(exit, 0, "{doc}\n{log}");
-    assert_eq!(doc["cases"]["passed"], 8, "{doc}");
-    assert!(log.contains(AGAIN) && !log.contains(BESIDE), "{log}");
-    // The next run does not try it again.
-    assert!(!project.record().exists());
-}
-
-#[test]
 fn a_stop_ends_the_doctests_and_the_cases_beside_them() {
     let project = Project::known("", 1);
     let home = project.0.home.path().join("fastgate");
@@ -306,11 +287,10 @@ fn a_stop_ends_the_doctests_and_the_cases_beside_them() {
     assert!(project.doctest_is_gone());
 }
 
-/// The records of a run are in fastgate's home and the run's own folder: in the project, a run
-/// leaves files of its own only inside Cargo's own folder, beside the builds they guard.
-#[test]
-fn a_run_leaves_no_file_of_fastgates_in_the_project_outside_cargos_folder() {
-    let project = Project::new("");
+/// What the first run of `project` leaves. The records of a run are in fastgate's home and the run's
+/// own folder: in the project, a run leaves files of its own only inside Cargo's own folder, beside
+/// the builds they guard.
+fn first_run_keeps_its_records_in_the_home(project: &Project) {
     let root = project.0.dir.path();
     let before = build_notes::own_names(root, &[]);
     let (doc, exit, _) = project.run(&["--no-fail-fast"], &[]);
@@ -326,22 +306,20 @@ fn a_run_leaves_no_file_of_fastgates_in_the_project_outside_cargos_folder() {
         .filter(|name| !guards.contains(&name.as_str()))
         .collect();
     assert!(left.is_empty(), "records in Cargo's folder: {left:?}");
-    let home = project.0.home.path();
-    assert!(
-        project.record().exists(),
-        "the doctests' time is in the home"
-    );
-    assert!(
-        !build_notes::notes(home, "held").is_empty(),
-        "the held build is in the home"
-    );
+    let time = "the doctests' time is in the home";
+    assert!(project.record().exists(), "{time}");
+    let held = build_notes::notes(project.0.home.path(), "held");
+    assert!(!held.is_empty(), "the held build is in the home");
 }
 
 /// A build folder that Cargo cleaned, or a checkout that moved, has no record: its next run is
-/// a first run, with the doctests after the cases.
+/// a first run, with the doctests after the cases. Doctests whose answer beside the cases is not
+/// whole run again after them, and leave no record either.
 #[test]
 fn a_clean_build_folder_or_a_moved_checkout_has_no_record_of_the_doctests() {
-    let project = Project::known("", 1);
+    let project = Project::new("");
+    first_run_keeps_its_records_in_the_home(&project);
+    project.remember(1);
     let root = project.0.dir.path();
     let (doc, exit, log) = project.run(&[], &[]);
     assert_eq!(exit, 0, "{doc}");
@@ -357,4 +335,14 @@ fn a_clean_build_folder_or_a_moved_checkout_has_no_record_of_the_doctests() {
     fs::rename(&moved, root).expect("the checkout moves back");
     assert_eq!(exit, 0, "{doc}");
     assert!(!log.contains(BESIDE), "after a move: {log}");
+
+    project.remember(1);
+    let tools = tempfile::tempdir().unwrap();
+    let path = fixture::cargo_shim(tools.path(), "unset RUSTDOC FASTGATE_DOCTEST_PACKAGES\n");
+    let (doc, exit, log) = project.run(&[], &[("PATH", &path)]);
+    assert_eq!(exit, 0, "{doc}\n{log}");
+    assert_eq!(doc["cases"]["passed"], 8, "{doc}");
+    assert!(log.contains(AGAIN) && !log.contains(BESIDE), "{log}");
+    // The next run does not try it again.
+    assert!(!project.record().exists());
 }

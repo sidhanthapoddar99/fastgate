@@ -198,7 +198,7 @@ fn step<'a>(
     Step {
         selection,
         others: planned.asked.get().map_or(&NONE, |asked| &asked.others),
-        width: fastgate_run::width::test_width(settings.threads, turns.tests),
+        width: fastgate_run::width::test_width(settings.parallel, turns.tests),
         turn: turns.take,
         deadline: planned.deadline,
         profile_config: planned.profile_config,

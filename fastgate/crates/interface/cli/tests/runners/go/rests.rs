@@ -86,6 +86,20 @@ impl Server {
         rested
     }
 
+    /// What fastgate itself writes is known, so the change still holds only Go source.
+    fn rests_beside_its_own_output(&self) {
+        let path = self.sample.dir.path().join("out.json");
+        let mut command = self.command(CHANGED);
+        let status = command
+            .stdout(fs::File::create(&path).expect("a file"))
+            .status();
+        assert!(status.expect("run fastgate").success());
+        let doc: Value = serde_json::from_slice(&fs::read(&path).expect("read")).expect("a report");
+        let why = target(&doc, "go")["cache"]["why"].as_str().expect("a note");
+        assert!(why.contains("can start programs rested"), "{why}");
+        fs::remove_file(path).expect("removed");
+    }
+
     /// Changes a package that nothing else is built from.
     fn edit_other(&mut self) {
         self.edits += 1;
@@ -109,10 +123,26 @@ fn source_that_the_package_is_not_built_from_lets_it_rest_only_over_a_change() {
     server.edit_other();
     assert!(server.rested(CHANGED, 0));
     assert!(server.rested(CHANGED, 0), "the first run stored no pass");
+    let named = ["--changed", "HEAD", "--filter", "TestServes"];
+    for _ in 0..2 {
+        server.edit_other();
+        assert!(!server.rested(&named, 0), "a run of named cases");
+    }
+    server.edit_other();
+    server.rests_beside_its_own_output();
     server.other("func TestBad(t *testing.T) { t.Fatal() }");
     assert!(server.rested(CHANGED, 1), "the edited package ran");
+
+    // The quiet package can replay from Go's own cache. The server must run, and then the pass of
+    // the whole target answers a run over a change too.
     server.edit_other();
-    assert!(!server.rested(&[], 0));
+    let fresh = server.run(&[], 0);
+    let why = target(&fresh, "go")["cache"]["why"].as_str().unwrap();
+    assert!(why.contains("pass was stored"), "{fresh}");
+    for args in [&[][..], CHANGED] {
+        let doc = server.run(args, 0);
+        assert!(!target(&doc, "go")["reused"].is_null(), "{doc}");
+    }
     server.edit_other();
     assert!(!server.rested(&["--changed", "HEAD", "--no-cache"], 0));
     // Its own source changed, so Go has no result.
@@ -121,35 +151,6 @@ fn source_that_the_package_is_not_built_from_lets_it_rest_only_over_a_change() {
         &format!("{SERVER}func TestMore(t *testing.T) {{}}\n"),
     );
     assert!(!server.rested(CHANGED, 0));
-}
-
-#[test]
-fn a_run_over_a_change_still_answers_from_a_pass_of_the_whole_target() {
-    let mut server = Server::new(CONFIG, SERVER);
-    server.edit_other();
-    // The quiet package can replay from Go's own cache. The server
-    // must run and the entire target must supply a reusable pass.
-    let fresh = server.run(&[], 0);
-    let why = target(&fresh, "go")["cache"]["why"].as_str().unwrap();
-    assert!(why.contains("pass was stored"), "{fresh}");
-    for args in [&[][..], CHANGED] {
-        let doc = server.run(args, 0);
-        assert!(!target(&doc, "go")["reused"].is_null(), "{doc}");
-    }
-}
-
-#[test]
-fn another_file_in_the_change_runs_the_package() {
-    let mut server = Server::new(CONFIG, SERVER);
-    for path in ["server/data.txt", "server/testdata/sample.go"] {
-        server.write(path, "evil");
-        assert!(!server.rested(CHANGED, 1), "{path}");
-        server.edit_other();
-        assert!(!server.rested(CHANGED, 1), "{path} and source");
-        server.write(path, "good");
-    }
-    fs::remove_file(server.sample.dir.path().join("server/data.txt")).expect("removed");
-    assert!(!server.rested(CHANGED, 1), "a deleted file");
 }
 
 #[test]
@@ -192,18 +193,21 @@ fn an_ignored_file_that_another_target_opened_runs_the_package() {
 }
 
 #[test]
-fn a_run_of_named_cases_runs_the_package() {
+fn a_file_that_go_does_not_see_runs_the_package_while_the_change_holds_it() {
     let mut server = Server::new(CONFIG, SERVER);
-    let named = ["--changed", "HEAD", "--filter", "TestServes"];
-    for _ in 0..2 {
-        server.edit_other();
-        assert!(!server.rested(&named, 0));
-    }
-}
+    server.write("server/testdata/sample.go", "evil");
+    server.edit_other();
+    assert!(
+        !server.rested(CHANGED, 1),
+        "test data that looks like source"
+    );
+    server.write("server/testdata/sample.go", "good");
+    let data = server.sample.dir.path().join("server/data.txt");
+    fs::remove_file(data).expect("removed");
+    server.edit_other();
+    assert!(!server.rested(CHANGED, 1), "a deleted file");
 
-#[test]
-fn a_file_that_broke_before_the_base_is_red_in_the_next_whole_run() {
-    let mut server = Server::new(CONFIG, SERVER);
+    // One that broke before the base is red in the next whole run.
     server.write("server/data.txt", "evil");
     commit(
         server.sample.dir.path(),
@@ -249,20 +253,4 @@ fn a_package_without_a_case_never_rests() {
         !server.rested(CHANGED, 3),
         "it failed without a failed case"
     );
-}
-
-/// What fastgate itself writes is known, so the change still holds only Go source.
-#[test]
-fn the_run_s_own_output_in_the_checkout_lets_the_package_rest() {
-    let mut server = Server::new(CONFIG, SERVER);
-    server.edit_other();
-    let path = server.sample.dir.path().join("out.json");
-    let mut command = server.command(CHANGED);
-    let status = command
-        .stdout(fs::File::create(&path).expect("a file"))
-        .status();
-    assert!(status.expect("run fastgate").success());
-    let doc: Value = serde_json::from_slice(&fs::read(&path).expect("read")).expect("a report");
-    let why = target(&doc, "go")["cache"]["why"].as_str().expect("a note");
-    assert!(why.contains("can start programs rested"), "{why}");
 }

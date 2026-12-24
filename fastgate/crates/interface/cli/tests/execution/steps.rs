@@ -51,22 +51,6 @@ fn prepare_calls(doc: &Value) -> usize {
 }
 
 #[test]
-fn a_step_two_targets_need_runs_once_before_them() {
-    let s = Sample::new();
-    let config = needing(&s, 0);
-    let (doc, out) = s.json(&["run", "--config", &config]);
-    assert_eq!(code(&out), 0, "{doc}");
-    assert_eq!(prepare_calls(&doc), 1, "{doc}");
-    assert_eq!(names(&doc, "steps"), ["prep"]);
-    assert_eq!(doc["steps"][0]["passed"], true);
-    assert_eq!(doc["cases"]["passed"], 2, "{doc}");
-    assert!(
-        ran(&s, "a") && ran(&s, "b"),
-        "both ran after the step: {doc}"
-    );
-}
-
-#[test]
 fn run_changed_runs_exactly_the_targets_plan_names() {
     let s = Sample::new();
     let dir = s.dir.path();
@@ -201,6 +185,17 @@ fn a_failed_prerequisite_blocks_only_its_dependents() {
         .filter(|d| d["code"] == "FG6025")
         .count();
     assert_eq!(blocked, 2, "one for each blocked target: {doc}");
+    // A person reads the script's failure once, with its log.
+    let said = "`prep` failed, so 2 targets did not run; see ";
+    let reason = doc["verdict"]["reason"].as_str().expect("reason");
+    let log = reason.strip_prefix(said).expect(reason);
+    assert!(std::path::Path::new(log).is_file(), "{log}");
+    let plain = s.run(&["run", "--config", &config]);
+    for out in [plain, s.run(&["last", "--config", &config])] {
+        let text = common::stdout(&out) + &common::stderr(&out);
+        assert!(text.contains(said), "{text}");
+        assert!(!text.contains("did not run: step"), "{text}");
+    }
 }
 
 #[test]
@@ -329,6 +324,7 @@ fn a_later_step_cannot_write_through_a_link_planted_during_an_earlier_step() {
 }
 
 /// The reader cannot succeed until the writer runs, and neither may run before prep.
+mod built_beside;
 mod cargo_hint;
 mod ignored_parents;
 mod made_cwd;
@@ -431,6 +427,8 @@ fn a_shared_step_past_its_limit_leaves_the_target_beside_it_running() {
     let config = config.to_str().expect("UTF-8");
     let (doc, _) = s.json_env(&["run", "--config", config], &[crate::common::FIXED_QUEUE]);
     assert_eq!(doc["steps"][0]["passed"], false, "{doc}");
+    // The step ran in a worker of its own, whose report the run merges.
+    timeout::says_so(&doc, ["a", "b"], ("prep", "5s"));
     assert_eq!(
         crate::common::target(&doc, "peer")["status"],
         "passed",

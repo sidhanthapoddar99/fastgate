@@ -333,6 +333,7 @@ impl Run<'_> {
         self.answers.look_at(&base_files);
         for mut looked in built {
             self.warn_computed(&looked.target, &looked.pending.before.computed);
+            self.warn_wrapped(&looked.target, looked.pending.before.wrapped.as_ref());
             self.note_start(
                 &looked.target,
                 &looked.pending.before,

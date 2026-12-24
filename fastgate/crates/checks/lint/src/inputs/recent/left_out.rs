@@ -1,14 +1,15 @@
 //! What a scan passes by when it lists a folder: what the project's rules name, Cargo's build
-//! folder, and an ignored folder that was made during the check. Direct inputs and the targets of
-//! links still have to be scanned.
+//! folder, and an ignored folder that was made during the check and holds nothing for its tools. Direct
+//! inputs and the targets of links still have to be scanned.
 
+use super::reads::Reads;
 use super::stood::Stood;
 use super::{at, safe};
 use crate::inputs::follow::Follow;
 use fastgate_base::ignored::CARGO_MARKER;
 use fastgate_workspace::config::{FastIgnore, IgnoreDecision};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -23,6 +24,8 @@ pub struct LeftOut {
     building: BTreeSet<PathBuf>,
     /// `None` when nothing tells an entry that is new from one that stood there.
     stood: Option<Stood>,
+    /// What the units of this check read.
+    reads: Reads,
 }
 
 /// What one scan passed by, though no rule of the project names it. No check reads there except a
@@ -36,8 +39,8 @@ struct Folders {
     builds: BTreeSet<PathBuf>,
     /// The folders that Git ignores and that were made during the check.
     came: BTreeSet<PathBuf>,
-    /// The folders that one of these, or an entry that a rule names, is new in.
-    grown: BTreeSet<PathBuf>,
+    /// How many of these, and of the entries that a rule names, are new in a folder.
+    grown: BTreeMap<PathBuf, usize>,
 }
 
 /// The named inputs whose way leads through a folder that the scan passed by.
@@ -67,13 +70,15 @@ impl LeftOut {
             rules,
             building: BTreeSet::new(),
             stood: None,
+            reads: Reads::default(),
         })
     }
 
     /// Looks at what stands beside the `tracked` files now, before a tool runs. An ignored folder
-    /// that comes later is passed by.
-    pub fn standing(mut self, tracked: &[String], threads: usize) -> Self {
+    /// that comes later is passed by when it holds nothing that a unit `reads`.
+    pub fn standing(mut self, tracked: &[String], threads: usize, reads: Reads) -> Self {
         self.stood = Stood::list(&self.root, tracked, threads);
+        self.reads = reads;
         self
     }
 
@@ -97,7 +102,7 @@ impl LeftOut {
             IgnoreDecision::Skipped => None,
             IgnoreDecision::Unmatched if !entry.is_dir => return false,
             IgnoreDecision::Unmatched if self.is_build(entry.path) => Some(true),
-            IgnoreDecision::Unmatched if new() && ignored(entry.path) => Some(false),
+            IgnoreDecision::Unmatched if new() && self.is_nothing(entry.path) => Some(false),
             IgnoreDecision::Unmatched => return false,
         };
         if build.is_some() || entry.moved {
@@ -107,16 +112,15 @@ impl LeftOut {
                 Some(false) => passed.came.insert(entry.path.to_owned()),
                 None => false,
             };
-            if new() {
-                passed.grown.extend(entry.path.parent().map(Path::to_owned));
+            if let Some(folder) = entry.path.parent().filter(|_| new()) {
+                *passed.grown.entry(folder.to_owned()).or_default() += 1;
             }
         }
         true
     }
 
     /// Whether `folder`, whose own times moved, holds `names` now and differs from its state before
-    /// the check by what came and was passed by. What came besides has times of its own, a file that
-    /// Git lists is compared elsewhere, and whatever else stood there is still there.
+    /// the check by what came and was passed by. What came besides has times of its own.
     pub(super) fn only_grew(
         &self,
         folder: &Path,
@@ -126,10 +130,9 @@ impl LeftOut {
         let (Some(stood), Ok(relative)) = (&self.stood, folder.strip_prefix(&self.root)) else {
             return false;
         };
+        let new = passed.lock().grown.get(folder).copied();
         let stands = |path: &Path| names.contains(&self.root.join(path));
-        passed.lock().grown.contains(folder)
-            && stood.lacks(relative)
-            && stood.all_in(relative, stands)
+        new.is_some_and(|new| stood.grew_by(relative, (new, names.len()), stands))
     }
 
     /// The part of `inputs` that the scan did not see, because it `passed` by.
@@ -172,6 +175,11 @@ impl LeftOut {
             marker.is_ok_and(|meta| meta.is_file())
         };
         (self.building.contains(folder) || marked()) && ignored(folder)
+    }
+
+    /// Whether Git ignores all of `folder` and no unit of this check can read anything there.
+    fn is_nothing(&self, folder: &Path) -> bool {
+        !self.reads.in_folder(folder) && ignored(folder)
     }
 }
 

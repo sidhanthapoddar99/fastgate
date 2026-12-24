@@ -113,6 +113,7 @@ fn running(
         parent_project: None,
         claim: false,
         targets: None,
+        steps: Vec::new(),
         note: None,
     }
 }

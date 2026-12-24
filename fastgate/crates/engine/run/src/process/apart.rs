@@ -75,6 +75,7 @@ impl Launcher {
             log: Arc::clone(&self.log),
             log_path: self.log_path.clone(),
             file_markers: Some(self.log_path.with_file_name(marker)),
+            whole: self.whole.clone(),
             redactor: Mutex::new(self.redactor()),
             home: home.for_launcher(),
             grace: self.grace,

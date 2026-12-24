@@ -44,6 +44,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::case::CaseId;
 use crate::database::Copy;
 
 /// The home of target `index`, or of its `part`, inside the run's unit, for a target whose
@@ -69,6 +70,8 @@ pub struct Launcher {
     log: Arc<Mutex<TextLog>>,
     log_path: PathBuf,
     file_markers: Option<PathBuf>,
+    /// The one test that each start of this launcher is, such as a file of a per-file target.
+    whole: Option<CaseId>,
     /// The secrets the log and the output hide: the run's, and those of each database copy that
     /// a case got since.
     redactor: Mutex<Arc<Redactor>>,
@@ -251,6 +254,7 @@ impl Launcher {
             log,
             log_path,
             file_markers: None,
+            whole: None,
             redactor: Mutex::new(Arc::new(redactor.clone())),
             home: Home::own(slice, launcher_grace()).for_launcher(),
             grace: launcher_grace(),
@@ -538,6 +542,7 @@ impl Launcher {
         let exec = self.wrap.first().unwrap_or(program);
         self.wait_for_room()?;
         let _runs = clock::running();
+        let _runs_now = self.whole.as_ref().map(|id| self.work.running.during(id));
         let started = Instant::now();
         let cap = self.resource_deadline.map_or(cap, |until| {
             cap.min(until.saturating_duration_since(started))

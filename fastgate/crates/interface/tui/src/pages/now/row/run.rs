@@ -15,7 +15,7 @@ use crate::say::{fitting, list};
 use crate::theme::Role;
 use crate::widgets::bar::bar;
 use crate::widgets::{label, told, told_in, wrapped};
-use fastgate_base::progress::{State, Target};
+use fastgate_base::progress::{State, Target, runs_long};
 use fastgate_diag::room::ROOM;
 use fastgate_status::outcome;
 use fastgate_status::{CommandRun, Commands, QueueView, Running, TargetCost};
@@ -40,13 +40,13 @@ pub(in crate::pages::now) fn detail(cx: &Cx<'_>, r: &Running, room: Room) -> Det
     let now = doing(cx, r, room);
     match several(r) {
         // What each target does is what a person opens it for, so it gives way last.
-        Some(targets) if !room.scrolls() => {
-            said.add(targets_first(cx, targets, (facts, now), room));
+        Some(_) if !room.scrolls() => {
+            said.add(targets_first(cx, r, (facts, now), room));
         }
         _ => {
             said.add(facts.others(now).rows(room.rows.into()));
-            if let Some(targets) = lined(r, room) {
-                said.join(ran::doing(cx, targets, cx.now_ms, (room.width, NAME)));
+            if lined(r, room).is_some() {
+                said.join(ran::shape::doing(cx, r, (room.width, NAME)));
             }
         }
     }
@@ -93,16 +93,13 @@ fn names_of(targets: &[Target]) -> Vec<&str> {
 /// and before them as many of the other facts as are left.
 fn targets_first(
     cx: &Cx<'_>,
-    targets: &[Target],
+    r: &Running,
     (facts, now): (which::Facts, Vec<Line<'static>>),
     room: Room,
 ) -> Vec<Line<'static>> {
-    let listed = ran::doing(cx, targets, cx.now_ms, (room.width, NAME)).lines;
-    // Without the empty line and the heading that set them apart in a box that scrolls.
-    let mut lines: Vec<_> = listed.into_iter().skip(2).collect();
     let rows = usize::from(room.rows);
     let used = now.len().min(rows / 3);
-    lines.truncate(rows.saturating_sub(used));
+    let lines = ran::shape::brief(cx, r, (room.width, NAME), rows - used);
     let now = now.into_iter().take(used).collect();
     let facts = facts.others(now).rows(rows - lines.len());
     facts.into_iter().chain(lines).collect()
@@ -119,6 +116,7 @@ fn doing(cx: &Cx<'_>, r: &Running, room: Room) -> Vec<Line<'static>> {
     let said = [
         asked(r),
         does(r, room),
+        late(cx, r, room),
         waits(r),
         waited_for(cx, q, r),
         inside(cx, r),
@@ -157,6 +155,13 @@ fn does(r: &Running, room: Room) -> Fact {
         _ => return None,
     };
     Some(("Does", text.to_owned()))
+}
+
+/// What of its targets has gone on longest far over its usual time, where no line of a target says
+/// it.
+fn late(cx: &Cx<'_>, r: &Running, room: Room) -> Fact {
+    let targets = r.targets.as_deref().filter(|_| lined(r, room).is_none())?;
+    Some(("Runs long", runs_long(targets, cx.now_ms, fmt::took)?))
 }
 
 /// The targets that wait for room to start a command, and what the machine lacks.

@@ -7,11 +7,14 @@
 //! 3. Across files, the highest file that sets anything wins (`BuiltIn < Global < Project < Extra < Local < Env < Flags`).
 //! 4. `"project"` wins like any other value and yields no override (`None`).
 
+mod parallel;
 mod settings;
-mod threads;
 
+pub use parallel::{
+    is_wide_parallel_key, names, reads_table, runs_tests, tables_meet, wide_parallel_paths,
+    wide_parallel_tables,
+};
 pub use settings::{wide_budget_paths, wide_clippy_all_targets_paths, wide_clippy_no_deps_paths};
-pub use threads::{is_wide_threads_key, names, wide_threads_paths};
 
 use crate::config::load::{Layer, LayerKind, shared};
 use crate::config::tree::merge::{Policy, merge};

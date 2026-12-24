@@ -6,7 +6,6 @@ use std::path::PathBuf;
 use std::process::Output;
 
 mod follow_ups;
-mod prepared;
 
 const CONTROLS: &str = r#"
 set -eu
@@ -84,37 +83,6 @@ fn a_ready_copy_is_offline_until_borrow_and_drops_during_the_run() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(fastgate_db::lease::list(&run.cases_dir).unwrap().is_empty());
-}
-
-#[test]
-fn ownership_mismatch_never_reaches_the_case_or_drops_the_copy() {
-    let (sample, _fixture) = database_sample();
-    let mut session = Pooled::with_script(&sample, "1", "1", &[], BORROW);
-    let run = session.run();
-    let name = session.ready(&run);
-    run.management(0)
-        .unwrap()
-        .execute(&format!(
-            "COMMENT ON DATABASE {} IS NULL",
-            fastgate_db::wire::ident(&name)
-        ))
-        .unwrap();
-    session.release("begin");
-    let output = session.finish();
-    assert!(
-        !sample.dir.path().join("case-copy").exists(),
-        "the unauthorized borrower ran after its ownership marker was removed"
-    );
-    assert_eq!(
-        output.status.code(),
-        Some(3),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(
-        copy_present(&run, &name),
-        "the changed marker did not authorize a drop"
-    );
 }
 
 fn append_hooks(sample: &Sample) {

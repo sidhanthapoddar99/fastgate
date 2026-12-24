@@ -1,13 +1,12 @@
-//! The speed-only keys of TypeScript, Python and Go, the `threads` ceilings of `[lint]`,
+//! The speed-only keys of TypeScript, Python and Go, the `parallel` of `[lint]`,
 //! `[format]` and `[typecheck]`, and the settings these tables refuse.
 
 use crate::config::common::Setup;
 use fastgate_diag::codes::config as code;
+use fastgate_workspace::config::Loaded;
 use fastgate_workspace::config::show::effective;
 use fastgate_workspace::config::view::explain_target::explain_target;
-use fastgate_workspace::config::{Loaded, RunKind};
 use serde_json::json;
-use std::num::NonZeroU32;
 
 const UNITS: [(&str, &str, &str); 8] = [
     ("py-lint", "lint", "ruff"),
@@ -71,48 +70,44 @@ fn mypys_cache_is_off_by_default_and_changes_no_other_unit() {
 }
 
 #[test]
-fn a_tool_reads_the_narrowest_threads_ceiling_of_its_category_and_language() {
+fn a_tool_reads_the_narrowest_word_of_its_category_and_language() {
     let loaded = loaded(
-        "[lint]\nthreads = 6\n[format]\nthreads = 5\n[typecheck]\nthreads = 4\n\
-         [python]\nthreads = 3\n[python.lint]\nthreads = 2\n[typescript.typecheck]\nthreads = 3\n",
+        "[lint]\nparallel = false\n[format]\nparallel = true\n[typecheck]\nparallel = false\n\
+         [python]\nparallel = false\n[python.lint]\nparallel = true\n[typescript.typecheck]\nparallel = true\n",
     );
-    for (unit, threads) in [
-        ("py-lint", 2),
-        ("py-ty", 3),
-        ("ts-lint", 6),
-        ("ts-fmt", 5),
-        ("ts-check", 3),
-        ("rs-clippy", 6),
-        ("py-mypy", 0),
-        ("rs-fmt", 5),
+    for (unit, parallel) in [
+        ("py-lint", true),
+        ("py-ty", false),
+        ("ts-lint", false),
+        ("ts-fmt", true),
+        ("ts-check", true),
+        ("rs-clippy", false),
+        ("py-mypy", true),
+        ("rs-fmt", true),
     ] {
-        let expected = NonZeroU32::new(threads);
-        assert_eq!(loaded.config.checks[unit].threads, expected, "{unit}");
+        assert_eq!(loaded.config.checks[unit].parallel, parallel, "{unit}");
     }
-    let RunKind::Command { threads, .. } = &loaded.config.runs["cmd"].kind else {
-        panic!("expected command target");
-    };
-    assert_eq!(*threads, None);
+    assert!(!loaded.config.runs["cmd"].kind.parallel());
 
     let told = |unit, key| explain_target(&loaded, unit, key).expect("explain");
-    let tsc = told("ts-check", "typescript.typecheck.threads");
+    let tsc = told("ts-check", "typescript.typecheck.parallel");
     assert!(tsc.applies && !tsc.in_pass_key, "{tsc:?}");
-    let rustfmt = told("rs-fmt", "format.threads");
+    let rustfmt = told("rs-fmt", "format.parallel");
     assert!(rustfmt.applies && !rustfmt.in_pass_key, "{rustfmt:?}");
     for (unit, key, why) in [
         (
             "py-mypy",
-            "python.typecheck.threads",
-            "mypy has no thread setting",
+            "python.typecheck.parallel",
+            "mypy runs on one thread",
         ),
         // Clippy runs on two rungs, so the rung is the reason and not the runner.
-        ("rs-clippy", "typecheck.threads", "whose rung is Lint"),
-        // A unit takes no `threads` of its own, but a ceiling can be in force.
-        ("py-lint", "threads", "its ceiling is python.lint.threads"),
+        ("rs-clippy", "typecheck.parallel", "whose rung is Lint"),
+        // A unit takes no `parallel` of its own, but a wide one can be in force.
+        ("py-lint", "parallel", "it reads python.lint.parallel"),
         (
             "rs-clippy",
-            "target.rs-clippy.threads",
-            "its ceiling is rust.lint.threads",
+            "target.rs-clippy.parallel",
+            "it reads rust.lint.parallel",
         ),
     ] {
         let told = told(unit, key);

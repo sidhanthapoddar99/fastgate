@@ -50,7 +50,7 @@ fn with_overrides() -> fastgate_workspace::config::Loaded {
         "test.budget=12s",
         "test.budget=7s",
         "test.fail-fast=false",
-        "rust.test.threads=3",
+        "rust.test.parallel=false",
         "rust.test.build-once=false",
         "rust.test.one-target=group",
         "rust.test.profile.debug=project",
@@ -58,7 +58,7 @@ fn with_overrides() -> fastgate_workspace::config::Loaded {
         "rust.test.profile.incremental=true",
         "cache.env-mode=strict",
         "target.api.budget=9s",
-        "target.cmd.threads=2",
+        "target.cmd.parallel=true",
         "target.cmd.timeout=5m",
     ];
     load_with_flags(CFG, "", flags.map(FlagValue::set).to_vec()).expect("valid --set flags load")
@@ -76,7 +76,7 @@ fn set_overrides_typed_keys_bare_words_and_later_wins() {
     let cmd = &loaded.config.runs["cmd"];
     assert_eq!(cmd.budget, Some(Duration::from_secs(7)));
     assert_eq!(cmd.timeout, Duration::from_secs(300));
-    assert_eq!(cmd.settings.run.threads.map(|n| n.get()), Some(2));
+    assert_eq!(cmd.settings.run.parallel, Some(true));
     assert_eq!(cmd.settings.run.timeout_ms, 300_000);
 }
 
@@ -86,7 +86,7 @@ fn set_reaches_a_rust_targets_profile_and_explain_names_the_flag() {
     let api = &loaded.config.runs["api"];
     assert_eq!(api.budget, Some(Duration::from_secs(9)));
     assert_eq!(api.settings.run.budget_ms, Some(9_000));
-    assert_eq!(api.settings.run.threads.map(|n| n.get()), Some(3));
+    assert_eq!(api.settings.run.parallel, Some(false));
     let profile = &api.settings.build.profile;
     assert_eq!(profile.debug, None);
     assert_eq!(profile.opt_level, Some(OptLevel::Level(0)));
@@ -165,7 +165,7 @@ fn set_refuses_disallowed_legacy_machine_nonexistent_target_and_malformed_values
             "retention.clean-old-builds=false",
             "cannot be set with `--set`",
         ),
-        ("target.api.runner=go", "budget`, `threads` or `timeout`"),
+        ("target.api.runner=go", "budget`, `parallel` or `timeout`"),
         ("target.missing.budget=5s", "no target is called `missing`"),
         ("no_equals_here", "expected `<key>=<value>`"),
         ("=value", "key before `=` is empty"),
@@ -186,8 +186,8 @@ fn set_refuses_disallowed_legacy_machine_nonexistent_target_and_malformed_values
         CFG,
         "",
         vec![
-            FlagValue::set("rust.test.threads=0"),
-            FlagValue::set("rust.test.threads=4"),
+            FlagValue::set("rust.test.parallel=2"),
+            FlagValue::set("rust.test.parallel=true"),
         ],
     )
     .expect_err("earlier invalid --set must not be hidden by later valid --set");

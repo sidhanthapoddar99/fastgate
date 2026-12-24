@@ -36,11 +36,6 @@ pub(super) fn plan(page: Page) -> Option<&'static [&'static str]> {
             "Passes and builds are shared both ways: CI starts from what your worktrees already \
              proved, and a worktree from what CI proved.",
         ],
-        Page::Analytics => &[
-            "Where the time and the machine went, and why: over a period, between two versions, \
-             or in an export from another machine.",
-            "Today `fastgate analyze` tells it on the command line, for a period or for one run.",
-        ],
         Page::SlopGuard => &[
             "Catch what agent-written code tends to get wrong: tests weakened until they pass, \
              the same fix tried again and again, copied code, and code that nothing uses.",

@@ -178,7 +178,7 @@ fn hidden(option: &str) -> Suite {
         crate::common::project_text(suite.0.dir.path().join("fastgate.toml")).expect("a config");
     suite.write(
         "fastgate.toml",
-        &crate::common::bounded(config.replace("threads = 3", "threads = 2")),
+        &crate::common::bounded(config.replace("cpu = '3'", "cpu = '2'")),
     );
     suite
 }
@@ -223,4 +223,16 @@ fn a_project_that_stops_after_two_failures_still_does() {
     assert_eq!(ran.exit, 1);
     let left = left(&ran).expect("what did not run");
     assert!(left.len() > 8, "{left:?}\n{:#}\n{}", ran.doc, ran.log);
+}
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn a_suite_at_its_time_limit_names_the_test_that_ran() {
+    let hangs =
+        "import time\ndef test_quick():\n    pass\ndef test_hangs():\n    time.sleep(300)\n";
+    let suite = Suite::with("timeout = '6s'", &[("tests/test_a.py", hangs)]);
+    let ran = suite.run(&[]);
+    assert_ne!(ran.exit, 0, "{:#}", ran.doc);
+    let said = "ran until the stop: tests/test_a.py test_hangs, for ";
+    assert!(ran.doc.to_string().contains(said), "{:#}", ran.doc);
 }

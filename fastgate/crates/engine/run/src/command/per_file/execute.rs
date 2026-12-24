@@ -80,6 +80,7 @@ impl Launch<'_> {
             self.launcher = copy.bind(self.launcher);
         }
         self.launcher.note(&format!("file {}", self.file));
+        self.launcher.runs_whole(CaseId(self.file.to_owned()));
         // The copy goes once every process of the file is seen to end, before another file runs.
         let mut finished = None;
         let launch = |copy: Option<&Copy>| self.result(self.launcher.on(copy));

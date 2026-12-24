@@ -6,7 +6,7 @@ use fastgate_diag::{Diagnostic, codes::config::BAD_VALUE};
 mod files;
 
 const RESULTS: &str = "fastgate reads the results through its own report";
-const WIDTH: &str = "set `threads` on the target";
+const WIDTH: &str = "fastgate gives it the number of threads";
 const WATCH: &str = "a run ends when its tests do";
 const UPDATE: &str = "a run never writes the snapshots it compares with";
 const SHARD: &str = "a target runs its whole suite";

@@ -119,9 +119,12 @@ fn two_first_runs_at_once_both_start_on_a_small_share() {
             r#"
 [target.{own}]
 runner = "command"
-threads = 2
 timeout = "20s"
-command = ["sh", "-c", 'echo "$FASTGATE_LEASE_MEMORY" > {own}.granted; n=0; until test -s {other}.granted; do n=$((n+1)); test $n -lt 100 || exit 1; sleep 0.1; done']
+command = ["sh", "-c", 'echo > {own}.started; n=0; until test -s {other}.started; do n=$((n+1)); test $n -lt 100 || exit 1; sleep 0.1; done']
+
+[target.{own}-too]
+runner = "command"
+command = ["true"]
 "#
         )
     };
@@ -137,7 +140,7 @@ command = ["sh", "-c", 'echo "$FASTGATE_LEASE_MEMORY" > {own}.granted; n=0; unti
         sample
             .command()
             .envs([THREAD_MEMORY, crate::common::FIXED_QUEUE])
-            .args(["run", name, "--json"])
+            .args(["run", name, &format!("{name}-too"), "--json"])
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -146,10 +149,8 @@ command = ["sh", "-c", 'echo "$FASTGATE_LEASE_MEMORY" > {own}.granted; n=0; unti
     for run in runs {
         let (doc, exit) = document(&run.wait_with_output().unwrap());
         assert_eq!(exit, 0, "{doc}");
-    }
-    for name in ["left.granted", "right.granted"] {
-        let granted = fs::read_to_string(sample.dir.path().join(name)).unwrap();
-        assert_eq!(granted.trim(), (600 * MIB).to_string(), "{name}");
+        assert_eq!(doc["admission"]["threads"], 2, "{doc}");
+        assert_eq!(doc["admission"]["memory_bytes"], 600 * MIB, "{doc}");
     }
 }
 

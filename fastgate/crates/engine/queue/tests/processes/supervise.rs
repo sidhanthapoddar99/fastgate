@@ -207,20 +207,26 @@ fn an_admitted_launch_waits_for_memory_and_starts_once_room_returns() {
     assert!(root.join("started").is_file());
 }
 
+/// The launcher must start within the deadline, to say why nothing runs. Where the machine is
+/// too slow for that, the next try gives it more time.
 #[test]
 fn an_admitted_launch_still_below_its_floor_at_the_deadline_never_starts() {
     let _one = serial();
-    let dir = tempfile::tempdir().expect("temp");
-    let (_lease, launch, _) = blocked_launch(dir.path(), Duration::from_millis(200));
-    let finished = launch.wait().expect("finished");
-    let Ended::NotRun(why) = finished.ended else {
+    let said = [200, 1_000, 5_000].into_iter().find_map(|ms| {
+        let dir = tempfile::tempdir().expect("temp");
+        let (_lease, launch, receipt) = blocked_launch(dir.path(), Duration::from_millis(ms));
+        let finished = launch.wait();
+        assert!(!dir.path().join("started").exists());
+        let waits = std::fs::read_to_string(&receipt).is_ok_and(|s| s.contains("waiting-memory"));
+        waits.then(|| finished.expect("finished"))
+    });
+    let Ended::NotRun(why) = said.expect("a launcher that waits for memory").ended else {
         panic!("an expired memory wait cannot run");
     };
     assert!(
         why.contains("deadline expired") && why.contains("below the memory floor"),
         "{why}"
     );
-    assert!(!dir.path().join("started").exists());
 }
 
 #[test]

@@ -2,7 +2,7 @@
 //! module of its own that reads a file of its own, so one project answers for many ways.
 
 use super::followed::scanned;
-use super::{doctest, doctested, fails_with, package, ran, write};
+use super::{append, doctest, doctested, fails_with, package, ran, write};
 use crate::common::Sample;
 use std::path::Path;
 
@@ -141,6 +141,43 @@ fn a_file_the_docs_are_made_of_counts_however_its_attribute_is_written() {
     // An edit elsewhere in the boundary reruns the target too.
     sample.write("extra.txt", "an input\n");
     ran(&sample);
+}
+
+/// The scan names every file here that Git ignores, so the watch on a run finds none of them.
+#[test]
+fn a_file_that_git_ignores_counts_by_content_where_a_doc_text_names_it() {
+    let ways: [Way; 4] = [
+        (
+            "ignored_guide",
+            "#![cfg_attr(doctest, doc = include_str!(\"../../../FILE\"))]\n".into(),
+            guide,
+        ),
+        (
+            "ignored_in_a_fence",
+            doctest("../../../FILE").replacen("```", "```rust", 1),
+            text,
+        ),
+        (
+            "ignored_past_a_comment",
+            example("include /* source */ !(\"../../../FILE\")"),
+            code,
+        ),
+        (
+            "ignored_past_a_line",
+            example("include // source\n/// !(\"../../../FILE\")"),
+            code,
+        ),
+    ];
+    // fastgate itself would drop this one as a log.
+    let log = "crates/a/guide.log";
+    let sample = each_way_counts(&ways, |dir| {
+        append(dir, ".gitignore", &format!("/docs/ignored_*\n/{log}\n"));
+        write(dir, log, &guide("ok"));
+        let logged = "#![cfg_attr(doctest, doc = include_str!(\"../guide.log\"))]\n";
+        append(dir, "crates/a/src/ignored_guide.rs", logged);
+    });
+    sample.write(log, &guide("bad log"));
+    fails_with(&sample, "left: \"bad log\"");
 }
 
 #[test]

@@ -4,7 +4,7 @@
 //! their rows.
 
 use super::broke::Broke;
-use super::{time_line, used};
+use super::{shape, used};
 use crate::cx::Cx;
 use crate::pages::said::Said;
 use crate::pages::which::Facts;
@@ -34,7 +34,7 @@ pub(crate) fn ended(
             said.add([Line::default()]);
             said.join(broke.told(cx.theme, place));
         }
-        said.join(time_line(cx, run, room.width));
+        said.join(shape::ended(cx, run, room.width));
     } else {
         said.add(short(cx, facts, (again, broke), (room, names)));
     }

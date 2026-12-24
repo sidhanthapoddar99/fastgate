@@ -202,6 +202,27 @@ fn the_progress_says_what_a_start_waits_for_until_the_wait_is_over() {
 }
 
 #[test]
+fn the_progress_names_what_has_run_longest_far_over_its_usual_time() {
+    let origin = std::time::Instant::now();
+    let plan = |name: &str| Planned {
+        name: name.into(),
+        filter: None,
+        median: Some(Duration::from_secs(5)),
+        cases: None,
+        needs: Vec::new(),
+    };
+    let mut model = Model::new(origin, ["a", "b"].map(plan).into());
+    let at = |s| origin + Duration::from_secs(s);
+    model.start("a", at(5));
+    model.start("b", at(0));
+    assert_eq!(
+        heartbeat(&model.snapshot(at(30))),
+        "… 30s · 0 of 2 targets done · 0 cases · unknown left · b has run 30s, usually 5.0s; \
+         1 more far over their usual time"
+    );
+}
+
+#[test]
 fn skipped_cases_are_named_beside_the_count() {
     let mut doc = doc("green", Vec::new());
     assert!(!result(&doc, 30, None).contains("skipped"));

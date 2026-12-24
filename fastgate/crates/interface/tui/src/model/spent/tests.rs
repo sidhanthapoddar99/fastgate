@@ -30,6 +30,7 @@ fn cost(wall: u64, own: u64, phases: [Option<u64>; 3]) -> TargetCost {
         peak_bytes: None,
         average_bytes: None,
         log: None,
+        why_ran: None,
     }
 }
 

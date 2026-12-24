@@ -3,7 +3,8 @@
 
 use super::*;
 use crate::commands::{
-    Changed, Kept, Listed, Proof, Question, Records, StepCost, case_mark, records,
+    Anchor, By, Changed, Graph, Kept, Listed, Proof, Question, Records, StepCost, WindowAsk,
+    case_mark, records, window,
 };
 use crate::store::{COMMAND_TABLES, RECORDS_SCHEMA};
 use std::collections::BTreeSet;
@@ -245,4 +246,90 @@ fn an_import_knows_every_table_under_a_command_that_an_export_can_hold() {
     let unknown: Vec<&str> = under.split(' ').filter(|t| !known.contains(t)).collect();
     assert_eq!(unknown, [""; 0], "add it to COMMAND_TABLES");
     assert!(under.contains("command_proof"), "{under}");
+}
+
+/// What the list of the newest commands and a window of it show of the records of `id`.
+fn graphs(dir: &Path, id: &str) -> Option<Graph> {
+    let reader = Reader::open(&dir.join("store.sqlite"), MIGRATIONS).expect("reader");
+    let of = |commands: &[Command]| {
+        let found = commands.iter().find(|c| c.id == id);
+        found.expect("listed").graph.clone()
+    };
+    let read = read(&reader, NOW, (Listing::all(20), 5)).expect("read");
+    let ask = WindowAsk {
+        project: None,
+        since_ms: NOON - 1,
+        by: By::Started,
+        largest_first: true,
+        find: Vec::new(),
+        anchor: Anchor::Top,
+        around: 20,
+        narrowed: true,
+        without: Vec::new(),
+    };
+    let window = window(&reader, NOW, &ask).expect("read").expect("a window");
+    let graph = of(&read.expect("kept").commands);
+    assert_eq!(graph, of(&window.runs));
+    graph
+}
+
+#[test]
+fn a_listed_command_says_its_scripts_and_what_each_target_needed_with_its_parts_as_one() {
+    let dir = tempfile::tempdir().expect("temp");
+    let mut store = open(dir.path());
+    let part = |name: &str, red: u64, needs: &[&str]| Proof {
+        kind: Proof::TEST.into(),
+        target: "web".into(),
+        part: Some(name.into()),
+        first_red: Some(Duration::from_millis(red)),
+        needs: Some(needs.iter().map(|s| (*s).to_owned()).collect()),
+        ..Proof::default()
+    };
+    let mut told = full();
+    told.proofs.extend([
+        part("a", 900, &["gen", "assets"]),
+        part("b", 400, &["css", "gen"]),
+    ]);
+    write(&mut store, &command("a", NOON), &told, &[]);
+    keep(&mut store, &command("old", NOON + 2));
+
+    let graph = graphs(dir.path(), "a").expect("a graph");
+    assert_eq!(graph.scripts, told.steps);
+    assert_eq!(graph.folder_wait, told.shared_folder_wait);
+    let targets: Vec<_> = graph
+        .targets
+        .iter()
+        .map(|t| {
+            (
+                t.kind.as_str(),
+                t.target.as_str(),
+                t.scripts.clone(),
+                t.first_red,
+            )
+        })
+        .collect();
+    let names = |names: &[&str]| Some(names.iter().map(|s| (*s).to_owned()).collect());
+    let ms = |ms| Some(Duration::from_millis(ms));
+    assert_eq!(
+        targets,
+        [
+            ("lint", "t", None, None),
+            ("test", "t", names(&["gen"]), ms(1_500)),
+            ("test", "web", names(&["gen", "assets", "css"]), ms(400)),
+        ],
+        "the first red of the parts, and what any of them needs"
+    );
+    assert_eq!(graphs(dir.path(), "old"), None, "nobody wrote its records");
+}
+
+#[test]
+fn what_one_part_does_not_say_is_unknown_of_the_whole_target() {
+    let dir = tempfile::tempdir().expect("temp");
+    let mut store = open(dir.path());
+    let mut told = full();
+    told.proofs[2].needs = None;
+    write(&mut store, &command("a", NOON), &told, &[]);
+    let graph = graphs(dir.path(), "a").expect("a graph");
+    assert_eq!(graph.targets[1].target, "t");
+    assert_eq!(graph.targets[1].scripts, None);
 }

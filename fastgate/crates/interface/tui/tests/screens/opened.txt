@@ -8,7 +8,7 @@
  │ 5     │ │   assertion: rename returns 200                                  │
  │ 6     │ │   in projects::rename_returns_200                                │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Time line ───────────────────────────────────────────────────────╮
+ │ ·     │ ╭ [Time line]  Graph  v ───────────────────────────────────────────╮
  │ 7     │ │   3 targets   0s              3m 26s      Took  Result           │
  │ · !2  │ │   whole run   ··░▓▓▓▓▓▓▓▓▓▓▓▓██████▒    3m 26s  ✗ failed         │
  │ ·     │ │ ▌ api            ▓▓▓▓▓▓▓▓▓▓▓▓███████    2m 56s  ✗ 3 of 1,212     │
@@ -22,7 +22,7 @@
  │ ·     │ │      left: 404                                                   │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
- ↑↓ log  Tab target  f failure  / search  c copy  Esc back    ? explain  q quit
+ ↑↓ log  Tab target  v graph  f failure  / search  Esc back   ? explain  q quit
 === a gate that failed at 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Runs › harbor gate in slot-3, Fri 16:48, by Antigravity, commit 4be19c2    ✗ failed in 3m 26s
@@ -39,7 +39,7 @@
  │ Analytics          │ ╭ Run it again ───────────────────────────────────────────────────────────────────────── ⧉ c ─╮
  │ Analytics        · │ │ fastgate run --no-fail-fast api --case 'projects::rename_returns_200'                       │
  │ Improve          7 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Vulnerable    !2 · │ ╭ Time line ──────────────────────────────────────────────────────────────────────────────────╮
+ │ Vulnerable    !2 · │ ╭ [Time line]  Graph  v ──────────────────────────────────────────────────────────────────────╮
  │ AI slop guard    · │ │   3 targets   0s            1m 00s         2m 00s        3m 26s      Took  Result           │
  │ Code quality     · │ │   whole run   ····░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████▒    3m 26s  ✗ failed         │
  │                    │ │ ▌ api               ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████     2m 56s  ✗ 3 of 1,212     │
@@ -47,7 +47,7 @@
  │ In force         8 │ │   Targets    Busy threads  · Wait  ▓ Build  █ Test  ░▒ Others   Total   Memory  Written     │
  │ Global        !1 9 │ │ ▌ api                 9.4       —   1m 52s  1m 04s          —  2m 56s  7.8 GiB   9.6 GB     │
  │ Project          · │ │   web                 9.0       —      21s     31s          —     52s  3.6 GiB   1.7 GB     │
- │ Project local    · │ │ ── 1 more below ─────────────────────────────────────────────────────────────────────────── │
+ │ Project local    · │ │   1 more below                                                                              │
  │ Export           · │ │   whole run          12.2     18s   1m 52s  1m 04s        12s  3m 26s  8.9 GiB  11.4 GB     │
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Help             ? │ ╭ Log of api ───────────────────────────────────────────────── lines 4,096 to 4,105 of 4,188 ─╮
@@ -63,7 +63,7 @@
  │ ○ this project     │ │    test billing::case_4104 ... ok                                                           │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
 
- ↑↓ log  Tab target  f failure  / search  Enter log only  c copy  i copy ID  Esc back                 ? explain  q quit
+ ↑↓ log  Tab target  v graph  f failure  / search  Enter log only  c copy  i copy ID  Esc back        ? explain  q quit
 === a gate that failed at 160 by 48 ===
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Runs › harbor gate in slot-3, Fri 16:48, by Antigravity, commit 4be19c2                                            ✗ failed in 3m 26s
@@ -80,7 +80,7 @@
  │ Analytics          │ ╭ Run it again ───────────────────────────────────────────────────────────────────────────────────────────────────────────────── ⧉ c ─╮
  │ Analytics        · │ │ fastgate run --no-fail-fast api --case 'projects::rename_returns_200'                                                               │
  │ Improve          7 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Vulnerable    !2 · │ ╭ Time line ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ Vulnerable    !2 · │ ╭ [Time line]  Graph  v ──────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
  │ AI slop guard    · │ │   3 targets   0s                       1m 00s                    2m 00s              usual ▾   3m 26s      Took  Result             │
  │ Code quality     · │ │   whole run   ········░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████████▒▒    3m 26s  ✗ failed           │
  │                    │ │ ▌ api                    ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████████      2m 56s  ✗ 3 of 1,212       │
@@ -112,7 +112,7 @@
  │ ○ this project     │ │ 4,109    test billing::case_4108 ... ok                                                                                             │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 
- ↑↓ log  Tab target  f failure  / search  Enter log only  c copy  i copy ID  Esc back                                                         ? explain  q quit
+ ↑↓ log  Tab target  v graph  f failure  / search  Enter log only  c copy  i copy ID  Esc back                                                ? explain  q quit
 === a gate that passed at 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Runs › fastgate gate in slot-4, 14:19, by Cla…  ✓ passed in 3m 12s
@@ -124,7 +124,7 @@
  │ 6     │ ╭ Run it again ──────────────────── Run ID 6af440fd49bf  ⧉ i  ⧉ c ─╮
  │ ·     │ │ fastgate gate                                                    │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ 7     │ ╭ Time line ───────────────────────────────────────────────────────╮
+ │ 7     │ ╭ [Time line]  Graph  v ───────────────────────────────────────────╮
  │ · !2  │ │   3 targets   0s              3m 12s      Took  Result           │
  │ ·     │ │   whole run   ····░▓▓▓▓▓▓▓▓▓▓▓█████▒    3m 12s  ✓ passed         │
  │ ·     │ │ ▌ fastgate         ▓▓▓▓▓▓▓▓▓███████     2m 21s  ✓ 2,310 passed   │
@@ -137,7 +137,7 @@
  │ ·     │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
- Tab target  c copy  i copy ID  Esc back                      ? explain  q quit
+ Tab target  v graph  c copy  i copy ID  Esc back             ? explain  q quit
 === a check that could not run at 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Runs › lumen gate in main, 13:48, by you           ! not run in 6s
@@ -150,7 +150,7 @@
  │ ·     │ │ ! gate could not run                                             │
  │ ·     │ │   uv was not found on PATH                                       │
  │ 7     │ ╰──────────────────────────────────────────────────────────────────╯
- │ · !2  │ ╭ Time line ───────────────────────────────────────────────────────╮
+ │ · !2  │ ╭ [Time line]  Graph  v ───────────────────────────────────────────╮
  │ ·     │ │   1 target    0s                  6s      Took  Result           │
  │ ·     │ │   whole run   ░░░░░░░░░░░░░░░░░░░░░░        6s  ! not run        │
  │ 8     │ │ ▌ gate                                       —  ! not run        │
@@ -162,7 +162,7 @@
  │ ·     │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
- c copy  i copy ID  Esc back                                  ? explain  q quit
+ v graph  c copy  i copy ID  Esc back                         ? explain  q quit
 === a gate that reused everything at 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Runs › harbor gate in slot-3, 13:31, by Antigrav…  ✓ passed in 14s
@@ -174,7 +174,7 @@
  │ 6     │ ╭ Run it again ──────────────────── Run ID c30ddcf43674  ⧉ i  ⧉ c ─╮
  │ ·     │ │ fastgate gate                                                    │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ 7     │ ╭ Time line ───────────────────────────────────────────────────────╮
+ │ 7     │ ╭ [Time line]  Graph  v ───────────────────────────────────────────╮
  │ · !2  │ │               0s                 14s      Took  Result           │
  │ ·     │ │   whole run   ░░░░░░░░░░░░░░░░░▒▒▒▒▒       14s  ✓ passed         │
  │ ·     │ │   ░ got ready 11s   ▒ finished up 3s                             │
@@ -187,7 +187,7 @@
  │ ·     │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
- c copy  i copy ID  Esc back                                  ? explain  q quit
+ v graph  c copy  i copy ID  Esc back                         ? explain  q quit
 === its log alone at 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Runs › harbor gate in slot-3, Fri 16:48, by Antigravity, commit 4be19c2    ✗ failed in 3m 26s
@@ -245,7 +245,7 @@
  │ Analytics          │ ╭ Run it again ───────────────────────────────────────────────────────────────────────────────────────────────────────────────── ⧉ c ─╮
  │ Analytics        · │ │ fastgate run --no-fail-fast api --case 'projects::rename_returns_200'                                                               │
  │ Improve          7 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Vulnerable    !2 · │ ╭ Time line ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ Vulnerable    !2 · │ ╭ [Time line]  Graph  v ──────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
  │ AI slop guard    · │ │   3 targets   0s                       1m 00s                    2m 00s              usual ▾   3m 26s      Took  Result             │
  │ Code quality     · │ │   whole run   ········░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████████▒▒    3m 26s  ✗ failed           │
  │                    │ │   api                    ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████████      2m 56s  ✗ 3 of 1,212       │
@@ -277,7 +277,7 @@
  │ ○ this project     │ │ 4,109    test billing::case_4108 ... ok                                                                                             │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 
- ↑↓ log  Tab target  f failure  / search  Enter log only  c copy  i copy ID  Esc back                                                         ? explain  q quit
+ ↑↓ log  Tab target  v graph  f failure  / search  Enter log only  c copy  i copy ID  Esc back                                                ? explain  q quit
 === a cause whose run is gone at 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Errors › notebook rust, its run is no longer listed                              ✓ passes now

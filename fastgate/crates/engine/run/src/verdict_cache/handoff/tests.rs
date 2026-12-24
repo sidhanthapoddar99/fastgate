@@ -408,6 +408,7 @@ fn a_worker_gets_every_field_of_the_decision_and_the_look() {
     };
     pending.before.warning = Some("a warning".into());
     pending.before.computed = ["scripts/run.sh:4".to_owned()].into();
+    pending.before.wrapped = Some("a wrapper".into());
     pending.before.test_files = Some(vec!["a.test.ts".to_owned()]);
     pending.before.tests_from = Some(crate::language::TestsFrom::GroupBuild);
     let handoff = coord.before_handoff().expect("coordinator exports handoff");
@@ -424,6 +425,7 @@ fn a_worker_gets_every_field_of_the_decision_and_the_look() {
     assert_eq!(got.before.key(), sent.before.key());
     assert_eq!(got.before.warning, sent.before.warning);
     assert_eq!(got.before.computed, sent.before.computed);
+    assert_eq!(got.before.wrapped, sent.before.wrapped);
     assert_eq!(got.before.test_files, sent.before.test_files);
     assert_eq!(got.before.tests_from, sent.before.tests_from);
     assert_eq!(got.before.facts(), sent.before.facts());
@@ -443,7 +445,7 @@ fn half_a_decision_and_a_file_of_another_version_are_refused() {
 
     let whole = serde_json::to_value(&handoff.bundle.entries[0]).unwrap();
     assert!(serde_json::from_value::<TargetHandoff>(whole.clone()).is_ok());
-    for (part, count) in [("", 7), ("/choice", 6), ("/before", 8)] {
+    for (part, count) in [("", 7), ("/choice", 6), ("/before", 9)] {
         let fields = whole.pointer(part).unwrap().as_object().unwrap();
         assert_eq!(fields.len(), count, "{part}");
         for field in fields.keys() {
@@ -650,6 +652,7 @@ mod manager_handoff {
         fixture.mise(&format!(
             "use std::io::Write;\n\
              fn main() {{\n\
+                 if std::env::args().nth(1).as_deref() == Some(\"config\") {{ return print!(\"[]\"); }}\n\
                  let mut f = std::fs::OpenOptions::new().create(true).append(true).open({:?}).unwrap();\n\
                  if std::env::args().nth(1).as_deref() == Some(\"which\") {{ writeln!(f, \"call\").unwrap(); }}\n\
                  print!(\"{{}}\", std::fs::read_to_string({:?}).unwrap());\n\
@@ -806,6 +809,7 @@ mod manager_handoff {
         fixture.mise(&format!(
             "use std::io::Write;\n\
              fn main() {{\n\
+                 if std::env::args().nth(1).as_deref() == Some(\"config\") {{ return print!(\"[]\"); }}\n\
                  let cwd = std::env::current_dir().unwrap();\n\
                  let name = cwd.file_name().unwrap().to_string_lossy().into_owned();\n\
                  let mut f = std::fs::OpenOptions::new().create(true).append(true).open({:?}).unwrap();\n\

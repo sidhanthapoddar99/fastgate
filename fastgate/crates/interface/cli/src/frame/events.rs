@@ -216,6 +216,9 @@ impl Stream {
             retain(retention, doc, printed, self.live.mode);
         }
         state.progress.describe(doc, elapsed_ms);
+        if printed.exit == INTERRUPTED {
+            state.progress.name_running(doc);
+        }
         agree_with_exit(doc, printed.exit);
         let fault = written.log_fault.as_deref().or(state.progress.log_fault());
         let log_path = log::describe(

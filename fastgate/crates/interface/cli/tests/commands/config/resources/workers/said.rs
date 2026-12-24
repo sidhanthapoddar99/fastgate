@@ -44,9 +44,13 @@ fn reason(text: &str) {
     }
 }
 
-/// Runs `a` as a tool and as a person: the document, the target's log and the screen each hold the
-/// reason, and the test ran only when `ran`.
+/// Runs `a` as a tool: the document and the target's log each hold the reason, and the test ran only
+/// when `ran`.
 fn told(recipe: &str, ran: bool) {
+    told_then(recipe, ran, |_, _| ());
+}
+
+fn told_then(recipe: &str, ran: bool, then: impl FnOnce(&Project, &[(&str, &str)])) {
     with_noise(recipe, |p, log, env| {
         let (doc, out) = p.json(&["run", "a", "--no-cache", "--json"], env);
         assert!(!out.status.success(), "{doc:#}");
@@ -54,9 +58,7 @@ fn told(recipe: &str, ran: bool) {
         reason(&doc["diagnostics"].to_string());
         let kept = doc["targets"][0]["log"].as_str().expect("a log");
         reason(&fs::read_to_string(kept).expect("the log exists"));
-        let out = p.run(&["run", "a", "--no-cache"], env);
-        let shown = String::from_utf8_lossy(&out.stdout);
-        reason(&format!("{shown}{}", stderr(&out)));
+        then(p, env);
     });
 }
 
@@ -78,9 +80,14 @@ fn with(step: &str) -> String {
     PRIVATE.replace(&format!("{step}:\n"), &format!("{step}:\n{NOISY}"))
 }
 
+/// A person's screen shows what the document holds, whichever step it was.
 #[test]
 fn a_failed_start_ready_or_prepare_shows_what_it_printed() {
-    told(&with("start"), false);
+    told_then(&with("start"), false, |p, env| {
+        let out = p.run(&["run", "a", "--no-cache"], env);
+        let shown = String::from_utf8_lossy(&out.stdout);
+        reason(&format!("{shown}{}", stderr(&out)));
+    });
     told(&with("ready"), false);
     let prepare = format!("prepare:\n{NOISY}start:\n");
     told(&PRIVATE.replace("start:\n", &prepare), false);
@@ -242,7 +249,7 @@ fn a_failed_private_case_keeps_the_cause_and_hides_its_published_value() {
                 p.dir.path(),
                 ".fastgate/boundaries/api.toml",
                 &format!(
-                    "paths=['cases/**']\nresources=['web']\n[target.a]\nthreads=1\n{}",
+                    "paths=['cases/**']\nresources=['web']\n[target.a]\nparallel=false\n{}",
                     native::FILES
                 ),
             );
@@ -252,16 +259,13 @@ fn a_failed_private_case_keeps_the_cause_and_hides_its_published_value() {
             let (doc, out) = p.json(&["run", "a", "--no-cache", "--json"], env);
             assert!(!out.status.success());
             let log = fs::read_to_string(doc["targets"][0]["log"].as_str().unwrap()).unwrap();
-            let screen = p.run(&["run", "a", "--no-cache"], env);
-            for text in [
-                doc["diagnostics"].to_string(),
-                log,
-                format!(
-                    "{}{}",
-                    String::from_utf8_lossy(&screen.stdout),
-                    stderr(&screen)
-                ),
-            ] {
+            let mut texts = vec![doc["diagnostics"].to_string(), log];
+            if step == "ready" {
+                let screen = p.run(&["run", "a", "--no-cache"], env);
+                let shown = String::from_utf8_lossy(&screen.stdout);
+                texts.push(format!("{shown}{}", stderr(&screen)));
+            }
+            for text in texts {
                 assert!(
                     text.contains("copy cases/one.txt unavailable"),
                     "{step}: {text}"
@@ -283,7 +287,7 @@ fn an_early_private_server_exit_is_logged_once_for_the_case() {
                 p.dir.path(),
                 ".fastgate/boundaries/api.toml",
                 &format!(
-                    "paths=['cases/**']\nresources=['web']\n[target.a]\nthreads=1\n{}",
+                    "paths=['cases/**']\nresources=['web']\n[target.a]\nparallel=false\n{}",
                     native::FILES
                 ),
             );

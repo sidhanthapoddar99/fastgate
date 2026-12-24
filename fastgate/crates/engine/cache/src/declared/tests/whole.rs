@@ -1,6 +1,8 @@
 //! The key of a target that declares no inputs, and what a run may not change under it.
 
 mod installed;
+#[cfg(unix)]
+mod late_reads;
 mod observation;
 mod preparation;
 
@@ -11,6 +13,8 @@ use crate::globs::tests::globs;
 pub(crate) struct Checkout {
     dir: tempfile::TempDir,
     made: Vec<Pattern>,
+    /// Whether the look is for the target alone, as in a run of one target.
+    alone: bool,
 }
 
 impl Checkout {
@@ -18,6 +22,7 @@ impl Checkout {
         let checkout = Self {
             dir: tempfile::tempdir().unwrap(),
             made: Vec::new(),
+            alone: false,
         };
         let target = "[boundary.suite]\npaths=['**']\n[target.t]\nboundary='suite'\nrunner = \"command\"\ncommand = [\"tool\"]\n";
         checkout.write("app/fastgate.toml", &format!("{target}{config}"));
@@ -48,7 +53,7 @@ impl Checkout {
         let root = self.dir.path().join("app");
         let project = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
         let mut request = request_for_project(&project, &project.root, &[]);
-        request.around.own = false;
+        request.around.own = self.alone;
         request.over = sees;
         request.around.made = &self.made;
         let derived = Derived {
@@ -78,7 +83,7 @@ impl Checkout {
         let root = self.dir.path().join("app");
         let project = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
         let mut request = request_for_project(&project, &project.root, &[]);
-        request.around.own = false;
+        request.around.own = self.alone;
         request.over = Sees::Everything;
         request.around.made = &self.made;
         let collect = |listing: &Listing<'_>| {

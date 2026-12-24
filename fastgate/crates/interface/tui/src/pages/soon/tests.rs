@@ -28,12 +28,7 @@ fn page_of(screen: &str) -> String {
 #[test]
 fn a_plan_says_what_comes_and_shows_nothing_that_reads_as_a_result() {
     let plans = plans();
-    let named = [
-        Page::RemoteCi,
-        Page::Analytics,
-        Page::SlopGuard,
-        Page::CodeQuality,
-    ];
+    let named = [Page::RemoteCi, Page::SlopGuard, Page::CodeQuality];
     assert_eq!(plans, named);
     for page in plans {
         let mut stage = on(page);

@@ -1,6 +1,7 @@
 //! Every estimate on a fake clock: each moment is the origin plus a fixed offset.
 
 use super::*;
+use crate::frame::events::seen::LongTest;
 
 fn secs(n: u64) -> Duration {
     Duration::from_secs(n)
@@ -244,4 +245,141 @@ fn a_step_is_shown_with_its_targets_and_ends_with_the_last_that_needs_it() {
     let doing = model.shown((at(6), 6_000));
     assert_eq!(doing.steps[0].started_ms, Some(1_000));
     assert_eq!(doing.targets[1].needs, ["gen", "assets"]);
+}
+
+#[test]
+fn a_step_is_red_from_its_first_failure_on_though_other_targets_still_run_it() {
+    let origin = Instant::now();
+    let at = |n| origin + secs(n);
+    let needing = |name: &str| Planned {
+        needs: vec!["gen".into()],
+        ..planned(name, None, None)
+    };
+    let mut model = Model::new(origin, vec![needing("api"), needing("web")]);
+    let shown = |model: &Model, n| {
+        let step = model.shown((at(n), n * 1_000)).steps.remove(0);
+        (step.state.name(), step.ended_ms)
+    };
+    assert!(model.step("gen", None, at(1)));
+    assert!(!model.step("gen", None, at(1)));
+    assert!(
+        model.step("gen", Some(false), at(2)),
+        "the first one failed"
+    );
+    model.end("api", State::NotRun, at(2));
+    assert_eq!(shown(&model, 3), ("failed", Some(2_000)));
+    assert!(!model.step("gen", Some(true), at(4)), "it stays red");
+    assert_eq!(shown(&model, 5), ("failed", Some(2_000)));
+}
+
+/// Tells `model` of the tests of `target` that run at `now`: their names, how many seconds they
+/// have run, and what is usual for them in milliseconds.
+fn runs(
+    model: &mut Model,
+    target: (&str, Option<&str>),
+    tests: &[(&str, u64, Option<u64>)],
+    now: Instant,
+) {
+    let tests = tests.iter().map(|(test, ran, usual_ms)| LongTest {
+        test: (*test).into(),
+        ran_ms: ran * 1_000,
+        usual_ms: *usual_ms,
+        cap_ms: 900_000,
+    });
+    model.tests(target, tests.collect(), now);
+}
+
+fn said(late: &[(String, Vec<Late>)], at_ms: u64) -> Vec<String> {
+    let late = late
+        .iter()
+        .flat_map(|(name, late)| late.iter().map(move |l| (name, l)));
+    late.map(|(name, late)| late.said(name, at_ms, fastgate_base::format::duration))
+        .collect()
+}
+
+#[test]
+fn a_test_far_over_its_usual_time_is_named_until_it_ends() {
+    let origin = Instant::now();
+    let at = |n| origin + secs(n);
+    let mut model = Model::new(origin, vec![planned("web", Some(50), Some(13))]);
+    model.start("web", at(0));
+    let tests = [
+        ("hangs", 2, Some(400)),
+        ("slow", 2, Some(60_000)),
+        ("new", 2, None),
+    ];
+    runs(&mut model, ("web", None), &tests, at(4));
+    assert!(model.late(at(12)).is_empty(), "ten seconds are nothing");
+    let late = model.late(at(13));
+    assert_eq!(
+        said(&late, 125_000),
+        ["web: hangs has run 2m03s, usually within 400ms"]
+    );
+    assert_eq!(model.late(at(14)), late, "its start stays the same number");
+
+    // The last of its tests: the target is late by itself, and its test says why.
+    runs(
+        &mut model,
+        ("web", None),
+        &[("hangs", 118, Some(400))],
+        at(120),
+    );
+    let late = model.late(at(120));
+    assert_eq!(
+        said(&late, 125_000),
+        ["web: hangs has run 2m03s, usually within 400ms"]
+    );
+
+    runs(&mut model, ("web", None), &[], at(121));
+    for _ in 0..11 {
+        model.case("web", false, at(121));
+    }
+    let whole = "web has run 2m05s, usually 50s, and 2 of its tests are not back";
+    assert_eq!(said(&model.late(at(121)), 125_000), [whole]);
+    model.end("web", State::Passed, at(122));
+    assert!(model.late(at(500)).is_empty());
+}
+
+#[test]
+fn a_target_that_waits_for_room_is_not_late_and_a_part_keeps_its_own_tests() {
+    let origin = Instant::now();
+    let at = |n| origin + secs(n);
+    let mut model = Model::new(origin, vec![planned("web", Some(5), None)]);
+    model.start("web", at(0));
+    model.waits("web", "memory is low");
+    assert!(model.late(at(100)).is_empty());
+    let hangs = |model: &mut Model, part, name| {
+        runs(
+            model,
+            ("web", Some(part)),
+            &[(name, 50, Some(400))],
+            at(100),
+        );
+    };
+    hangs(&mut model, "ui", "a");
+    hangs(&mut model, "api", "b");
+    runs(&mut model, ("web", Some("ui")), &[], at(101));
+    let late = model.late(at(101));
+    let names: Vec<_> = late[0].1.iter().map(|late| late.test.as_deref()).collect();
+    assert_eq!(names, [Some("api::b")]);
+}
+
+#[test]
+fn a_stopped_run_names_the_tests_that_ran_and_else_the_target() {
+    let origin = Instant::now();
+    let at = |n| origin + secs(n);
+    let plan = ["web", "api", "done", "queued"].map(|name| planned(name, Some(50), Some(14)));
+    let mut model = Model::new(origin, plan.into());
+    for target in ["web", "api", "done"] {
+        model.start(target, at(0));
+    }
+    model.end("done", State::Passed, at(1));
+    runs(&mut model, ("web", None), &[("hangs", 2, Some(400))], at(3));
+    assert_eq!(
+        model.still_running(at(9)),
+        [
+            "ran until the stop: api, for 9.0s, usually 50s, and 14 of its tests are not back",
+            "ran until the stop: web: hangs, for 8.0s, usually within 400ms",
+        ]
+    );
 }

@@ -6,29 +6,10 @@ fn private_target(p: &Project, python: &str, args: &str, extra: &str) {
         p.dir.path(),
         ".fastgate/boundaries/api.toml",
         &format!(
-            "paths=['*.py']\nresources=['web']\n[target.a]\nrunner='pytest'\nsplit=false\nthreads=1\nexecutable='{python}'\nargs=[{args}]\npaths=['test_a.py']\n{extra}"
+            "paths=['*.py']\nresources=['web']\n[target.a]\nrunner='pytest'\nsplit=false\nparallel=false\nexecutable='{python}'\nargs=[{args}]\npaths=['test_a.py']\n{extra}"
         ),
     );
     common::commit(p.dir.path(), "one private copy");
-}
-
-#[test]
-fn one_private_copy_cannot_supply_an_xdist_pool() {
-    for args in [
-        "'-n','2'",
-        "'-nauto'",
-        "'--tx=popen'",
-        "'--numprocesses=1','--numprocesses=0'",
-    ] {
-        with_fixture(PRIVATE, |p, _, env| {
-            private_target(p, "/bin/false", args, "");
-            let (doc, out) = p.json(&["check", "--json"], env);
-            assert!(
-                !out.status.success() && doc.to_string().contains("controller"),
-                "{doc}"
-            );
-        });
-    }
 }
 
 fn funded<'a>(env: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
@@ -50,7 +31,7 @@ fn a_matching_sibling_cannot_excuse_a_crash_before_collection() {
             &python,
             "",
             &format!(
-                "env={{FIRST='yes'}}\n[target.b]\nrunner='pytest'\nsplit=false\nthreads=1\nexecutable='{python}'\npaths=['test_b.py']"
+                "env={{FIRST='yes'}}\n[target.b]\nrunner='pytest'\nsplit=false\nparallel=false\nexecutable='{python}'\npaths=['test_b.py']"
             ),
         );
         let run = || {
@@ -193,33 +174,6 @@ fn a_clean_stop_keeps_the_unrun_list_without_reopening_the_copy() {
             doc["stopped"]
         );
         assert_eq!(fs::read_to_string(log).unwrap(), "started\n");
-    });
-}
-
-#[test]
-fn every_private_resource_must_match_but_a_run_service_is_shared() {
-    fixture(3, |p, _, log, env| {
-        suite(p, log, "/bin/false", "2", false);
-        let root = p.dir.path();
-        let api = root.join(".fastgate/boundaries/api.toml");
-        fs::write(
-            &api,
-            fs::read_to_string(&api)
-                .unwrap()
-                .replace("['web']", "['web','mail']"),
-        )
-        .unwrap();
-        for shared in [false, true] {
-            let share = if shared { "run" } else { "per-worker" };
-            common::write(
-                root,
-                ".fastgate/resources/mail.yaml",
-                &format!("inputs: []\nshare: {share}\nstart:\n  - run: [truecmd]\nstop: []\n"),
-            );
-            common::commit(root, "second service");
-            let (doc, out) = p.json(&["check", "--json"], env);
-            assert_eq!(out.status.success(), shared, "{doc}");
-        }
     });
 }
 

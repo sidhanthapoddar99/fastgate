@@ -5,6 +5,7 @@
 //! failed export leaves no half zip behind.
 
 use super::files::{self, Found, Held, Projects};
+use super::place::{PREFIX, ZIP};
 use super::{Exported, LeftOut, Part, Place, Step, Sum};
 use crate::commands::queue::capture::credentials;
 use crate::commands::report::redact::{Redaction, Redactor};
@@ -342,7 +343,7 @@ fn keep(temp: tempfile::NamedTempFile, folder: &Path, made: &str) -> Result<Path
         } else {
             format!("-{n}")
         };
-        let path = folder.join(format!("fastgate-export-{made}{suffix}.zip"));
+        let path = folder.join(format!("{PREFIX}{made}{suffix}{ZIP}"));
         match temp.persist_noclobber(&path) {
             Ok(_) => return Ok(path),
             Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => temp = e.file,

@@ -34,7 +34,7 @@ fn sample(part: bool) -> (Sample, Home, &'static str) {
     let sample = project(SOURCE);
     let root = sample.dir.path();
     let config = "[project]\nid = 'rust-order-fixture'\n\
-                  [target.rust]\nrunner = 'rust'\nselection = 'opt-in'\nlib = true\nthreads = 1\n";
+                  [target.rust]\nrunner = 'rust'\nselection = 'opt-in'\nlib = true\nparallel = false\n";
     let parts = "[target.suite]\nrunner = 'parts'\nparts = ['rust']\n";
     crate::common::write_project(root.join("fastgate.toml"), format!("{config}{parts}")).unwrap();
     let home = Home::open(&Located {

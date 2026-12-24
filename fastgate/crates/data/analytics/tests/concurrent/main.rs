@@ -35,8 +35,6 @@ const ROUNDS: u32 = 20;
 const ROWS: u32 = 25;
 /// Writers killed in the middle of their loop.
 const KILLED: [u32; 3] = [2, 7, 11];
-/// The rounds a writer that will be killed would run: far more than it gets to.
-const KILLED_ROUNDS: u32 = 1000;
 const VICTIM: u32 = 99;
 /// Rows of 2 KiB the victim never commits: about 4 MiB, far more than its 8-page cache.
 const VICTIM_ROWS: u32 = 2000;

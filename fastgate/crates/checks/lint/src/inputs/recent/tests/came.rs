@@ -24,7 +24,12 @@ fn holds(
     let tracked = String::from_utf8(tracked.stdout).unwrap();
     let tracked: Vec<_> = tracked.lines().map(str::to_owned).collect();
     let left_out = declared(&build.root, &[(".fastignore", rules)]);
-    build.holds_with(left_out.standing(&tracked, 2), inputs, change)
+    let set = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
+    let reads = Reads {
+        names: set(&["node_modules", "tool.toml", "py.typed"]),
+        endings: set(&["rs", "ts", "pyi"]),
+    };
+    build.holds_with(left_out.standing(&tracked, 2, reads), inputs, change)
 }
 
 #[test]
@@ -59,10 +64,10 @@ fn what_a_tool_can_have_read_beside_a_folder_that_came_still_stops_the_check() {
         ("src/local.d.ts", &[], "src/local.d.ts"),
         ("out/app.d.ts", &[], "out/app.d.ts"),
         ("out/b.d.ts", &[], "out"),
-        ("logs/a.ts", &["logs/a.ts"], "logs"),
+        ("logs/a.txt", &["logs/a.txt"], "logs"),
         // The tool looked for the folder, or for a file in it, and found nothing yet.
-        ("logs/a.ts", &["logs"], "logs"),
-        ("logs/a.ts", &["logs/b.ts"], "logs"),
+        ("logs/a.txt", &["logs"], "logs"),
+        ("logs/a.txt", &["logs/b.txt"], "logs"),
     ] {
         let build = checkout();
         let held = holds(&build, "", inputs, |build| with_logs(build, name));
@@ -73,6 +78,54 @@ fn what_a_tool_can_have_read_beside_a_folder_that_came_still_stops_the_check() {
     let kept = |build: &Build| build.write("logs/run.log", "x");
     let held = holds(&build, "!/logs/", &[], kept);
     assert_eq!(refused(&build, held), Path::new(""), "the checkout itself");
+}
+
+/// The tool can have looked before it was there, or read it and named it nowhere.
+#[test]
+fn a_folder_that_came_with_something_for_a_tool_still_stops_the_check() {
+    for came in [
+        "logs/gen/types.d.ts",
+        "logs/stubs/a.pyi",
+        "logs/tool.toml",
+        "logs/pkg/py.typed",
+        "logs/node_modules/a/readme",
+        "logs/.env",
+        "node_modules/a/readme",
+    ] {
+        let build = checkout();
+        build.write(
+            ".gitignore",
+            "target/\nlogs/\nout/\nlocal.d.ts\nnode_modules/\n",
+        );
+        let held = holds(&build, "", &[], |build| build.write(came, "x"));
+        refused(&build, held);
+    }
+    let build = checkout();
+    let held = holds(&build, "", &[], |build| {
+        build.write("logs/run.log", "x");
+        symlink("../src", build.root.join("logs/link")).unwrap();
+    });
+    refused(&build, held);
+    let build = checkout();
+    let held = holds(&build, "", &[], |build| {
+        for n in 0..=2_000 {
+            build.write(&format!("logs/{n}.log"), "x");
+        }
+    });
+    refused(&build, held);
+}
+
+/// Nothing but the folder shows that a tool can have missed it.
+#[test]
+fn a_tracked_file_that_went_still_stops_the_check() {
+    let build = checkout();
+    build.write("src/part.rs", "");
+    build.git(&["add", "."]);
+    let held = holds(&build, "", &[], |build| {
+        fs::remove_file(build.root.join("src/part.rs")).unwrap();
+        build.write("src/logs/run.log", "x");
+    });
+    assert_eq!(refused(&build, held), Path::new("src"));
 }
 
 /// The folder's own times are all that shows it.

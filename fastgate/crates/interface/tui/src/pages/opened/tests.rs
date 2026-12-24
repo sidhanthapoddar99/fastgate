@@ -1,4 +1,5 @@
 mod log;
+mod picture;
 pub(crate) mod refused;
 pub(crate) mod stopped;
 mod table;
@@ -341,7 +342,10 @@ fn a_failed_run_has_its_command_in_a_box_of_its_own_as_one_that_passed() {
         assert!(title.starts_with("Run it again ─"), "{screen}");
         assert!(title.ends_with("⧉ c ─╮"), "{screen}");
         assert!(lines.starts_with("fastgate run "), "{screen}");
-        assert!(boxes[at + 2].0.starts_with("Time line ─"), "{screen}");
+        assert!(
+            boxes[at + 2].0.starts_with("[Time line]  Graph  v ─"),
+            "{screen}"
+        );
         let screen = opened(passed.clone(), size, None).screen(size.0, size.1);
         assert!(!screen.contains("Failures"), "{screen}");
         assert!(screen.contains("╭ Run it again ─"), "{screen}");

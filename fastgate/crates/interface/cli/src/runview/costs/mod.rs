@@ -306,6 +306,7 @@ pub(crate) fn of(
             targets,
             reused,
             units: units::all(rungs),
+            graph: None,
         },
         origin,
     };

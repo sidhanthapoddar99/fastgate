@@ -76,6 +76,38 @@ impl Preparation {
         hash.finalize().into()
     }
 
+    /// Feeds the file rows of [`Self::digest`] into `hash`, but not the paths that `leaves_out`
+    /// accepts. The folders' names stay out: every file and every empty folder that counts has a row
+    /// or a name in the key, and a folder that a build tool made can lie in another new one.
+    pub fn feed_beside(&self, hash: &mut Sha256, leaves_out: &dyn Fn(&Path) -> bool) {
+        for (name, revision) in self.handed().filter(|(name, _)| !leaves_out(name)) {
+            feed(hash, name.as_os_str().as_encoded_bytes(), revision);
+        }
+    }
+
+    /// Whether every file and folder that `leaves_out` does not accept is what it was in `before`,
+    /// also a folder in which something came and went.
+    pub fn moved_only_in(&self, before: &Self, leaves_out: &dyn Fn(&Path) -> bool) -> bool {
+        [
+            (&before.files, &self.files),
+            (&before.directories, &self.directories),
+            (&before.handoff, &self.handoff),
+            (&before.routes, &self.routes),
+        ]
+        .into_iter()
+        .all(|(was, now)| {
+            let was = was.iter().filter(|(path, _)| !leaves_out(path));
+            was.eq(now.iter().filter(|(path, _)| !leaves_out(path)))
+        })
+    }
+
+    /// Whether the coordinator's index `bytes` holds `path`.
+    pub fn indexed(bytes: &[u8], path: &Path) -> bool {
+        let id = path_id(path);
+        let rows = bytes.as_chunks::<{ Self::ROW }>().0.iter();
+        rows.into_iter().any(|row| row[..16] == id)
+    }
+
     /// The file rows as the handoff counts them.
     fn handed(&self) -> impl Iterator<Item = (&Path, &[u8; 32])> {
         let files = self.files.iter();

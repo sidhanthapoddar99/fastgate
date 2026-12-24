@@ -2,6 +2,7 @@ use super::{Launch, Stage, StartWait, planned, read_ack};
 use crate::machine::procs;
 use crate::stalls;
 use crate::store::Liveness;
+use fastgate_base::deadline::MonotonicDeadline;
 use std::ffi::OsString;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -266,6 +267,41 @@ fn a_read_of_the_receipt_that_comes_too_late_is_asked_again() {
     resume.release();
     let super::Ended::Exited(status) = finished.ended else {
         panic!("the command's own end: {:?}", finished.ended);
+    };
+    assert_eq!(status.code(), Some(7));
+}
+
+/// The limit on the start is the launcher's. A starter that was held up itself, and looks for the
+/// first time after that limit, still finds that the command started in time.
+#[test]
+fn a_first_look_after_the_start_limit_finds_the_command_that_started_in_time() {
+    let root = tempfile::tempdir().expect("private store");
+    let (_store, mut lease, _) = planned(root.path());
+    lease.launcher = Some(helper());
+    let release = root.path().join("release");
+    let script = "until [ -e \"$0\" ]; do sleep 0.02; done; exit 7";
+    let command = ["/bin/sh", "-c", script].map(OsString::from);
+    let command = command
+        .into_iter()
+        .chain([release.clone().into_os_string()]);
+    let Launch::Started(mut started) = lease
+        .launch(&command.collect::<Vec<_>>(), |cmd| {
+            cmd.env(fastgate_base::env::PRIVATE_QUEUE_ENV, root.path());
+        })
+        .expect("authorize the real launcher")
+    else {
+        panic!("unexpected cancellation");
+    };
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while started.command_pid().is_none() {
+        assert!(Instant::now() < deadline, "the command did not start");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    started.startup.opening = MonotonicDeadline::after(Duration::ZERO).unwrap();
+    // The command ends only once this look has found it.
+    started.observe_command(move |_, _| std::fs::write(&release, "").is_ok());
+    let super::Ended::Exited(status) = started.wait().unwrap().ended else {
+        panic!("the command's own end");
     };
     assert_eq!(status.code(), Some(7));
 }

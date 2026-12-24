@@ -88,6 +88,7 @@ pub(super) fn run(project: &str, worktree: &str, id: &str, minutes: i64) -> Comm
         reused: Vec::new(),
         units: Vec::new(),
         failures: Vec::new(),
+        graph: None,
     }
 }
 

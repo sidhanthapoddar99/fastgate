@@ -218,7 +218,7 @@ fn a_failure_that_takes_away_what_the_key_needs_ends_the_pass() {
 #[test]
 fn a_failure_over_unknown_files_ends_the_pass_that_a_run_elsewhere_is_making() {
     let share = "[share]\ncpu = '4'\nmemory = '2GiB'\n";
-    let mut project = project(&format!("{share}{COMMAND}threads = 2\n"));
+    let mut project = project(&format!("{share}{COMMAND}parallel = false\n"));
     project.capacity = Some(crate::common::FIXED_QUEUE);
     let beside = tempfile::tempdir().expect("a folder");
     let tree = beside.path().join("linked");
@@ -247,7 +247,7 @@ fn a_run_that_looked_for_no_pass_and_saw_no_failure_leaves_the_pass() {
 #[test]
 fn a_target_stopped_by_the_failure_of_another_one_keeps_its_pass() {
     let share = "[share]\ncpu = '4'\nmemory = '2GiB'\n";
-    let bad = "threads = 1\n[target.bad]\nrunner = 'command'\nselection = 'opt-in'\nthreads = 1\n\
+    let bad = "parallel = false\n[target.bad]\nrunner = 'command'\nselection = 'opt-in'\nparallel = false\n\
                command = ['sh', '-c', 'while [ ! -e .git/ready ]; do sleep 0.05; done; exit 1']\n";
     let mut project = project(&format!("{share}{COMMAND}{bad}"));
     project.capacity = Some(crate::common::FIXED_QUEUE);
@@ -387,7 +387,7 @@ fn puts_back(text: &str, file: &str) -> String {
 fn a_green_run_that_began_before_another_one_failed_stores_no_pass() {
     // The share holds both runs at once.
     let share = "[share]\ncpu = '4'\nmemory = '2GiB'\n";
-    let mut project = project(&format!("{share}{COMMAND}threads = 2\n"));
+    let mut project = project(&format!("{share}{COMMAND}parallel = false\n"));
     project.capacity = Some(crate::common::FIXED_QUEUE);
     let (report, exit) = project.held(|project| {
         fs::remove_file(project.git.join("hold")).expect("removed");
@@ -424,5 +424,24 @@ fn a_step_that_failed_ends_the_pass_of_the_target_that_needs_it() {
         run(&project, &[way, "t"], &["broken"], 3);
         assert_eq!(project.ran(), before, "the step came first");
         project.fresh_once(&format!("the step failed under {way}"));
+    }
+}
+
+/// Such a step passes itself, but the target cannot start on what it left. The pass from before says
+/// nothing of that, also once the link is gone.
+#[test]
+fn a_step_that_leads_its_output_elsewhere_ends_the_pass_of_the_target_that_needs_it() {
+    let step = "needs = ['made']\n[step.made]\ninputs = []\noutputs = ['made/output']\n\
+                command = ['sh', '-c', 'if [ -e .git/leads ]; then ln -s data made; fi']\n";
+    let project = project(&format!("{COMMAND}{step}"));
+    for way in WAYS {
+        project.write("data/input.txt", way);
+        project.fresh_once("before the step leads elsewhere");
+        let before = project.ran();
+        let report = run(&project, &[way, "t"], &["leads"], 3);
+        assert_eq!(report["steps"][0]["passed"], true, "{report}");
+        assert_eq!(project.ran(), before, "the step came first");
+        fs::remove_file(project.root().join("made")).expect("the step's link");
+        project.fresh_once(&format!("the output was elsewhere under {way}"));
     }
 }

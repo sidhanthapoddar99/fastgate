@@ -6,12 +6,14 @@ mod explicit;
 mod handoff;
 mod listing;
 mod managers;
+mod mise_config;
 mod owned;
 mod programs;
 mod stamps;
 mod unowned;
 mod verdict_tools;
 mod whole;
+mod wrappers;
 
 /// Does Git's collapsed inventory contain a possible input for these reads?
 pub fn may_read_ignored(reads: &[fastgate_workspace::select::Pattern], entries: &[String]) -> bool {
@@ -69,14 +71,16 @@ pub use handoff::RunInputsHandoff;
 pub(crate) use listing::{HintKey, Scopes};
 pub use listing::{Hints, Listing, Place};
 pub use managers::{Which, in_folders, lists_folders, manager_reads, noting};
+pub use mise_config::MiseConfig;
 pub(crate) use owned::{Owned, deciding};
 pub use programs::{program, search};
 pub use stamps::Stamps;
 pub use unowned::unowned;
 pub use verdict_tools::{interpreter, interpreter_chain};
 pub use whole::{
-    Created, FoundFiles, IgnoredChange, LeftOut, Outputs, Unlike, Whole, makes, only_ignored,
+    Created, FoundFiles, IgnoredChange, LeftOut, Outputs, Unlike, Whole, maker, makes, only_ignored,
 };
+pub use wrappers::may_be_wrapped;
 
 use crate::Unkeyable;
 use crate::input::{InputKind, InputStamp};
@@ -273,6 +277,17 @@ impl RunInputs {
             stamp.feed_verdict_state(hash);
         }
         self.whole.feed_state(hash);
+    }
+
+    /// [`Self::feed_verdict_state`] without the ignored files and folders that `leaves_out` accepts,
+    /// each relative to the checkout's top.
+    pub fn feed_beside(&self, hash: &mut sha2::Sha256, leaves_out: &dyn Fn(&Path) -> bool) {
+        use sha2::Digest;
+        hash.update((self.stamps.len() as u64).to_le_bytes());
+        for stamp in &self.stamps {
+            stamp.feed_verdict_state(hash);
+        }
+        self.whole.feed_beside(hash, leaves_out);
     }
 
     /// The digest of the stamps of the folders of declared reads, which

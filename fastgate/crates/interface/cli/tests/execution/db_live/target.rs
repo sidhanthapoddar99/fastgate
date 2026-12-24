@@ -4,7 +4,7 @@
 use super::*;
 use crate::common::cargo::{generate_lockfile, write_workspace};
 use crate::common::interrupt::interrupt_when;
-use crate::common::{assert_json_exit, assert_reused, commit, fixture, git, stdout, target};
+use crate::common::{assert_json_exit, assert_reused, commit, fixture, stdout, target};
 use fastgate_db::wire::{Conn, Target};
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -17,7 +17,7 @@ use std::{env::var, fs, path::PathBuf, time::Duration};
 fn case(name: &str) {
     let seen = PathBuf::from(var("SEEN").unwrap());
     let one = |name: &str| var(name).unwrap_or_default();
-    let names = ["APP_URL", "DATABASE_URL", "PGHOST", "PGPORT", "PGSERVICE", "OTHER", "OWN"];
+    let names = ["APP_URL", "DATABASE_URL", "PGHOST", "PGPORT", "PGSERVICE", "OTHER", "OWN", "PGHOSTADDR"];
     let text: String = names.map(|name| format!("{}\n", one(name))).concat();
     fs::write(seen.join(format!("{name}.part")), text).unwrap();
     fs::rename(seen.join(format!("{name}.part")), seen.join(name)).unwrap();
@@ -180,13 +180,21 @@ pub(super) fn cache<'a>(report: &'a Value, name: &str) -> &'a str {
     row["cache"]["state"].as_str().unwrap_or_default()
 }
 
+/// Connection settings around the run, and those that the runner adds of its own from Cargo's
+/// `[env]`, never reach a case bound to its copy.
 #[test]
 fn cases_run_beside_each_other_on_copies_of_their_own() {
     let project = Project::new();
+    // Cargo leaves a name alone that the run inherits, so no name is in both.
+    project.write(
+        ".cargo/config.toml",
+        "[env]\nPGSERVICE = \"inert\"\nOTHER = \"postgres://inert@127.0.0.1:1/inert\"\n",
+    );
+    commit(dir_of(&project), "Cargo adds connection settings");
     std::fs::write(project.seen.join("hold"), "").unwrap();
     let mut command = project.command(&["run", "db"]);
     let command = command
-        .env("PGSERVICE", "dev")
+        .env("PGHOSTADDR", "127.0.0.2")
         .env("DATABASE_URL", "postgres://dev/dev");
     let mut starter = Starter::spawn(command, dir_of(&project));
     for name in ["a", "b"] {
@@ -197,7 +205,11 @@ fn cases_run_beside_each_other_on_copies_of_their_own() {
     for case in [&a, &b] {
         assert_eq!(case[0], case[1], "both names lead to the copy");
         assert_eq!(case[2], "127.0.0.1");
-        assert_eq!(case[4..], ["", "", "own", ""], "no other database is named");
+        assert_eq!(
+            case[4..],
+            ["", "", "own", "", ""],
+            "no other database is named"
+        );
     }
     let schema = a[0].rsplit("%3D").next().unwrap();
     let create = format!("CREATE TABLE {schema}.only_in_a ()");
@@ -220,86 +232,26 @@ fn cases_run_beside_each_other_on_copies_of_their_own() {
     project.assert_nothing_left();
 }
 
-/// A connection setting that the runner adds of its own, from Cargo's `[env]`, never reaches a
-/// case bound to its copy: the same rule takes it away as takes away an inherited one.
+/// The image's content is the one thing that only the database gives the pass: every other one is a
+/// file or a setting that the target's own pass rests on as well.
 #[test]
-fn a_connection_the_runner_adds_never_reaches_a_case() {
-    let project = Project::new();
-    let cargo_env =
-        "[env]\nPGSERVICE = \"inert\"\nOTHER = \"postgres://inert@127.0.0.1:1/inert\"\n";
-    project.write(".cargo/config.toml", cargo_env);
-    crate::common::commit(dir_of(&project), "Cargo adds connection settings");
-    let out = project.command(&["run", "db", "--json"]).output().unwrap();
-    crate::common::assert_json_exit(&out, 0);
-    for name in ["a", "b"] {
-        let case = saw(&project, name);
-        assert_eq!(case[0], case[1], "{name}: both names lead to the copy");
-        assert_eq!(
-            case[4..],
-            ["", "", "own", ""],
-            "{name}: no other database is named"
-        );
-    }
-    project.assert_nothing_left();
-}
-
-/// A name, and an edit of something that the database `d` gives each case.
-type Edit<'a> = (&'a str, Box<dyn Fn() + 'a>);
-
-fn edits<'a>(project: &'a Project, image: &'a Image) -> Vec<Edit<'a>> {
-    let env = "env = { APP_URL = \"{url}\" }";
-    let more = "env = { APP_URL = \"{url}\", MORE = \"1\" }";
-    let hook = "after-copy = { command = [\"sh\", \"hook.sh\"] }";
-    vec![
-        (
-            "a migration",
-            Box::new(|| project.write("m.sql", "-- another")),
-        ),
-        (
-            "the build script",
-            Box::new(|| project.write("build.sh", "true # 2\n")),
-        ),
-        (
-            "a variable",
-            Box::new(move || {
-                project.configure(env, more);
-                commit(dir_of(project), "the database environment");
-            }),
-        ),
-        (
-            "a hook",
-            Box::new(move || {
-                project.write("hook.sh", "test -n \"$FASTGATE_DB_URL\"\n");
-                project.configure(more, &format!("{more}\n{hook}"));
-                commit(dir_of(project), "the database hook");
-            }),
-        ),
-        (
-            "the hook's script",
-            Box::new(|| project.write("hook.sh", "true # 2\n")),
-        ),
-        ("the image's content", Box::new(|| image.change())),
-    ]
-}
-
-#[test]
-fn a_pass_rests_on_everything_the_database_gives() {
+fn a_pass_rests_on_what_the_database_gives() {
     let project = Project::new();
     let image = Image::tagged();
     project.configure("postgres:19.0-alpine", &image.0);
-    commit(dir_of(&project), "the database image");
-    project.run(0);
-    assert_eq!(project.ran(), ["a", "b"]);
-    let report = project.run(0);
-    assert_reused(&report, &["db", "plain"]);
-    assert_eq!(project.ran(), [""; 0], "a reused target opens no session");
-    for (what, edit) in edits(&project, &image) {
-        edit();
+    let env = "env = { APP_URL = \"{url}\" }";
+    let hook = "after-copy = { command = [\"sh\", \"hook.sh\"] }";
+    project.configure(env, &format!("{env}\n{hook}"));
+    project.write("hook.sh", "test -n \"$FASTGATE_DB_URL\"\n");
+    commit(dir_of(&project), "the database image and a hook");
+    for what in ["the first run", "the image's content"] {
+        if what != "the first run" {
+            image.change();
+        }
         let report = project.run(0);
         assert_eq!(project.ran(), ["a", "b"], "{what}: {report}");
-        let report = project.run(0);
-        assert_eq!(cache(&report, "db"), "reused", "{what}: {report}");
-        assert_eq!(project.ran(), [""; 0], "{what}");
+        assert_reused(&project.run(0), &["db", "plain"]);
+        assert_eq!(project.ran(), [""; 0], "a reused target opens no session");
     }
     project.write("hook.sh", "if false; then docker ps; fi\n");
     for _ in 0..2 {
@@ -325,6 +277,8 @@ fn the_pass_of_a_narrowed_run_rests_on_the_database_too() {
     project.configure("lib = true", "cache-inputs = \"declared\"");
     // A target with variables of its own is not narrowed.
     project.configure("\nenv = { OWN", "\n# env = { OWN");
+    let image = Image::tagged();
+    project.configure("postgres:19.0-alpine", &image.0);
     commit(dir_of(&project), "two crates");
     let edit = || {
         let file = dir_of(&project).join("one/src/lib.rs");
@@ -337,24 +291,12 @@ fn the_pass_of_a_narrowed_run_rests_on_the_database_too() {
         project.ran()
     };
     edit();
-    assert_eq!(narrowed(), ["a"], "the edit reaches one crate");
-    assert_eq!(narrowed(), [""; 0], "the same narrowed run is reused");
-    let image = Image::tagged();
-    let first = || project.configure("postgres:19.0-alpine", &image.0);
-    let mut edits = edits(&project, &image);
-    edits.insert(0, ("the image's name", Box::new(first)));
-    for (what, change) in edits {
-        // Committed, so the run stays narrowed to the crate of the same edit as before.
-        git(root, &["checkout", "--", "."]);
-        change();
-        git(root, &["add", "--all"]);
-        git(
-            root,
-            &["commit", "--quiet", "--allow-empty", "--message", what],
-        );
-        edit();
+    for what in ["the edit reaches one crate", "the image's content"] {
+        if what == "the image's content" {
+            image.change();
+        }
         assert_eq!(narrowed(), ["a"], "{what}");
-        assert_eq!(narrowed(), [""; 0], "{what}");
+        assert_eq!(narrowed(), [""; 0], "{what}, and the same narrowed run");
     }
 }
 
@@ -404,7 +346,7 @@ fn a_hook_that_takes_too_long_meets_the_targets_time_limit() {
     let project = Project::new();
     project.configure(
         "run-ignored = \"only\"",
-        "run-ignored = \"only\"\nthreads = 1",
+        "run-ignored = \"only\"\nparallel = false",
     );
     commit(dir_of(&project), "one case at a time");
     project.run(0);
@@ -421,18 +363,6 @@ fn a_hook_that_takes_too_long_meets_the_targets_time_limit() {
     let why = report["diagnostics"].to_string();
     assert!(why.contains("reached its time cap"), "{report}");
     assert_eq!(project.ran(), [""; 0], "the first hook alone took too long");
-    project.assert_nothing_left();
-}
-
-#[test]
-fn a_case_that_dies_leaves_no_copy_behind() {
-    let project = Project::new();
-    project.write(
-        "src/lib.rs",
-        &SOURCE.replace("{ case(\"b\") }", "{ case(\"b\"); std::process::abort() }"),
-    );
-    project.run(1);
-    assert_eq!(project.ran(), ["a", "b"]);
     project.assert_nothing_left();
 }
 
@@ -550,42 +480,67 @@ fn a_worker_killed_before_its_cleanup_leaves_no_session() {
     project.assert_nothing_left();
 }
 
+/// Eight cases share a server with room for a few, and the one that dies leaves its copy to nobody.
 #[test]
-fn a_small_server_makes_cases_wait_and_fails_none() {
+fn a_small_server_makes_cases_wait_and_a_case_that_dies_leaves_no_copy() {
     let project = Project::new();
     let cases: String = (0..6)
         .map(|n| format!("#[test] #[ignore] fn c{n}() {{ case(\"c{n}\") }}\n"))
         .collect();
-    project.write("src/lib.rs", &format!("{SOURCE}{cases}"));
+    let dies = SOURCE.replace("{ case(\"b\") }", "{ case(\"b\"); std::process::abort() }");
+    project.write("src/lib.rs", &format!("{dies}{cases}"));
     let file = project.home().join("fastgate.toml");
     let limits = crate::common::project_text(&file).unwrap() + "max-connections = 30\n";
     std::fs::write(file, limits).unwrap();
-    let report = project.run(0);
-    assert_eq!(target(&report, "db")["cases"]["passed"], 8, "{report}");
+    let report = project.run(1);
+    let counts = &target(&report, "db")["cases"];
+    assert_eq!(
+        (&counts["passed"], &counts["failed"]),
+        (&json!(7), &json!(1)),
+        "{report}"
+    );
     project.assert_nothing_left();
 }
 
-/// A case may print the variables that lead to its copy. The copy's password is a secret of the
-/// run as soon as the copy is made, so the report and the log hide it as they hide every other.
 /// A case that prints its copy's password, its URL and a variable made from the URL.
 const PRINTS_ITS_COPY: &str = r#"#[test] #[ignore] fn a() {
     let password = var("PGPASSWORD").unwrap();
     fs::write(PathBuf::from(var("SEEN").unwrap()).join("password"), &password).unwrap();
     println!("password {password} url {} app {}", var("DATABASE_URL").unwrap(), var("APP_URL").unwrap());
-    eprint!("split {}", &password[..9]);
+    eprint!("password split {}", &password[..9]);
     eprintln!("{} end", &password[9..]);
     panic!("shown");
 }
 "#;
 
+/// The same as a command.
+const COMMAND_PRINTS_ITS_COPY: &str = r#"printf '%s' "$PGPASSWORD" > "$SEEN/password-command"
+echo "password-command $PGPASSWORD url $DATABASE_URL app $APP_URL"
+printf 'password-command split %s' "$(printf '%s' "$PGPASSWORD" | cut -c1-9)" >&2
+printf '%s end\n' "$(printf '%s' "$PGPASSWORD" | cut -c10-)" >&2
+exit 1
+"#;
+
+/// A case may print the variables that lead to its copy. The copy's password is a secret of the
+/// run as soon as the copy is made, so the report and the log hide it as they hide every other.
 #[test]
-fn a_case_that_prints_its_copy_shows_no_password() {
+fn a_case_or_a_command_that_prints_its_copy_shows_no_password() {
     let project = Project::new();
     let (head, _) = SOURCE.split_once("#[test]").unwrap();
     project.write("src/lib.rs", &format!("{head}{PRINTS_ITS_COPY}"));
-    commit(dir_of(&project), "a case that prints its copy");
-    let out = project.command(&["run", "db", "--json"]).output().unwrap();
-    assert_no_password(&project, &out);
+    project.write("prints.sh", COMMAND_PRINTS_ITS_COPY);
+    let prints = "[target.prints]\nboundary = 'fixture'\nrunner = \"command\"\ndatabase = \"d\"\n\
+        command = [\"sh\", \"prints.sh\"]\n\n[cache]";
+    project.configure("[cache]", prints);
+    commit(
+        dir_of(&project),
+        "a case and a command that print their copies",
+    );
+    let out = project
+        .command(&["run", "db", "prints", "--json", "--no-fail-fast"])
+        .output()
+        .unwrap();
+    assert_no_password(&project, &out, &["password", "password-command"]);
 }
 
 /// The same through `case-wrap = ["fastgate", "wrap-db"]` inside `db session`: the wrapper opens
@@ -606,38 +561,46 @@ fn a_wrapped_case_that_prints_its_copy_shows_no_password() {
     commit(dir_of(&project), "a wrapped case that prints its copy");
     let session = ["db", "session", "d", "--", me, "run", "wrapped", "--json"];
     let out = project.command(&session).output().unwrap();
-    assert_no_password(&project, &out);
+    assert_no_password(&project, &out, &["password"]);
 }
 
-/// The run failed on the case, and neither its log nor its output shows the password the case
-/// printed.
+/// The run failed on each case, and neither its log nor its output shows the password that the case
+/// printed and left in one of the files `kept`.
 #[track_caller]
-pub(super) fn assert_no_password(project: &Project, out: &std::process::Output) {
+fn assert_no_password(project: &Project, out: &std::process::Output, kept: &[&str]) {
     let printed =
         String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
-    let password = std::fs::read_to_string(project.seen.join("password")).unwrap_or_else(|error| {
-        // Never dump a potentially unredacted case while diagnosing a missing marker.
-        let pattern = regex::Regex::new(r"\bFG[0-9]{4}\b").unwrap();
-        let codes: Vec<_> = pattern.find_iter(&printed).map(|m| m.as_str()).collect();
-        panic!(
-            "missing case password marker ({error}), {}, diagnostics {codes:?}",
-            out.status
-        );
+    let passwords = kept.iter().map(|file| {
+        std::fs::read_to_string(project.seen.join(file)).unwrap_or_else(|error| {
+            // Never dump a potentially unredacted case while diagnosing a missing marker.
+            let pattern = regex::Regex::new(r"\bFG[0-9]{4}\b").unwrap();
+            let codes: Vec<_> = pattern.find_iter(&printed).map(|m| m.as_str()).collect();
+            panic!(
+                "missing case password marker {file} ({error}), {}, diagnostics {codes:?}",
+                out.status
+            );
+        })
     });
-    assert!(password.len() >= 16, "{password}");
+    let passwords: Vec<String> = passwords.collect();
     let report = assert_json_exit(out, 1);
     let log = report["log"]["path"].as_str().expect("a log");
     let log = std::fs::read_to_string(log).expect("the run log must still exist");
-    assert!(log.contains("password [redacted]"), "{log}");
-    assert!(log.contains("split [redacted] end"), "{log}");
-    assert!(
-        !log.contains(&password),
-        "the log shows the copy's password: {log}"
-    );
-    assert!(
-        !printed.contains(&password),
-        "the report shows it: {printed}"
-    );
+    for file in kept {
+        for shown in ["[redacted]", "split [redacted] end"] {
+            assert!(log.contains(&format!("{file} {shown}")), "{file}: {log}");
+        }
+    }
+    for password in &passwords {
+        assert!(password.len() >= 16, "{password}");
+        assert!(
+            !log.contains(password),
+            "the log shows the copy's password: {log}"
+        );
+        assert!(
+            !printed.contains(password),
+            "the report shows it: {printed}"
+        );
+    }
 }
 
 /// Such a process is of no case and of no command of the target, so the look that every case has

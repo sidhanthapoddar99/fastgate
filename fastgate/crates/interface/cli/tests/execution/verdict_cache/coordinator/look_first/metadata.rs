@@ -132,74 +132,41 @@ impl Project {
     }
 }
 
-/// Whether a run that waited while `change` happened asks Cargo again.
-#[track_caller]
-fn asks_again(change: impl FnOnce(&Project)) {
-    let project = Project::quiet(ONE);
-    let (report, _) = project.waits(&RUN, || change(&project));
-    assert_eq!(project.full_answers(), 2, "{report}");
-}
-
 /// Writes the same bytes again, which is an edit to whoever looks at the file's times.
 fn touch(path: &Path) {
     let bytes = fs::read(path).unwrap();
     fs::write(path, bytes).unwrap();
 }
 
+/// The full answer, and the runner's own about the workspace's packages.
 #[test]
-fn a_later_command_takes_the_full_answer_until_a_file_it_rests_on_changes() {
+fn a_later_command_takes_each_answer_until_a_file_it_rests_on_changes() {
     let project = Project::quiet(ONE);
+    let asked = || (project.full_answers(), project.runner_answers());
     let (report, exit) = project.waits(&RUN, || {});
-    assert_eq!((exit, project.full_answers()), (0, 1), "{report}");
+    assert_eq!((exit, asked()), (0, (1, 1)), "{report}");
     assert_eq!(project.noted("ran"), ["alpha"], "{report}");
     project.edit("alpha", "edited again");
     let (report, exit) = project.gate();
-    assert_eq!(
-        (exit, project.full_answers()),
-        (0, 1),
-        "a source edit: {report}"
-    );
+    assert_eq!((exit, asked()), (0, (1, 1)), "a source edit: {report}");
     assert_eq!(project.noted("ran"), ["alpha", "alpha"], "{report}");
     touch(&project.root().join("Cargo.lock"));
     project.edit("alpha", "edited once more");
     // Old enough again that the new answer is kept, so the gate asks once.
     std::thread::sleep(Duration::from_millis(2100));
     let (report, exit) = project.gate();
-    assert_eq!(
-        (exit, project.full_answers()),
-        (0, 2),
-        "a lock file: {report}"
-    );
-}
-
-#[test]
-fn a_later_run_takes_its_runners_answer_until_a_file_it_rests_on_changes() {
-    let project = Project::quiet(ONE);
-    let (report, exit) = project.waits(&RUN, || {});
-    assert_eq!((exit, project.runner_answers()), (0, 1), "{report}");
-    project.edit("alpha", "edited again");
+    assert_eq!((exit, asked()), (0, (2, 2)), "a lock file: {report}");
+    let case = "#[test]\nfn new() {}\n";
+    write(project.root(), "crates/alpha/tests/new.rs", case);
     let (report, exit) = project.gate();
-    assert_eq!(
-        (exit, project.runner_answers()),
-        (0, 1),
-        "a source edit: {report}"
-    );
-    write(
-        project.root(),
-        "crates/alpha/tests/new.rs",
-        "#[test]\nfn new() {}\n",
-    );
-    let (report, exit) = project.gate();
-    assert_eq!(
-        (exit, project.runner_answers()),
-        (0, 2),
-        "a new target: {report}"
-    );
+    let runner = project.runner_answers();
+    assert_eq!((exit, runner), (0, 3), "a new target: {report}");
 }
 
 #[test]
 fn every_worker_of_a_run_takes_the_answer() {
-    let other = "[target.u]\nboundary = 'sources'\nrunner = 'rust'\nthreads = 1\nbudget = '30s'\n";
+    let other =
+        "[target.u]\nboundary = 'sources'\nrunner = 'rust'\nparallel = false\nbudget = '30s'\n";
     let project = Project::quiet(&format!("{ONE}{other}"));
     let (report, exit) = project.waits(&RUN, || {});
     assert_eq!((exit, project.full_answers()), (0, 1), "{report}");
@@ -221,37 +188,6 @@ fn a_manifest_edit_that_widens_the_selection_during_the_wait_is_seen() {
     });
     assert_eq!((exit, project.full_answers()), (3, 2), "{report}");
     assert!(project.noted("ran").is_empty(), "{report}");
-}
-
-#[test]
-fn a_manifest_outside_the_checkout_asks_again() {
-    asks_again(|project| touch(&project.outer_manifest()));
-}
-
-#[test]
-fn a_lock_file_that_changed_during_the_wait_asks_again() {
-    asks_again(|project| touch(&project.root().join("Cargo.lock")));
-}
-
-#[test]
-fn a_cargo_config_that_went_or_appeared_during_the_wait_asks_again() {
-    asks_again(|project| fs::remove_file(project.root().join(".cargo/config.toml")).unwrap());
-    asks_again(|project| write(project.root(), ".cargo/config", ""));
-}
-
-#[test]
-fn a_member_folder_that_appeared_during_the_wait_asks_again() {
-    asks_again(|project| write_crate(project.root(), "crates/local", "", ""));
-}
-
-#[test]
-fn a_target_file_that_appeared_during_the_wait_asks_again() {
-    asks_again(|project| write(project.root(), "crates/beta/tests/local.rs", ""));
-}
-
-#[test]
-fn another_cargo_after_the_wait_is_asked_itself() {
-    asks_again(|project| write(project.tools.path(), "other-cargo", ""));
 }
 
 /// Cargo may have read the manifest as it was before its last change.

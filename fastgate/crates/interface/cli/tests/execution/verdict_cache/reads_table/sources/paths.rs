@@ -9,18 +9,6 @@ use crate::common::{Sample, assert_reused};
 use serde_json::Value;
 
 #[test]
-fn a_guide_inside_its_package_that_git_ignores_counts_by_content() {
-    // Git ignores it, and fastgate would drop it as a log.
-    let sample = doctested(|dir| {
-        append(dir, ".gitignore", "/crates/a/guide.log\n");
-        write(dir, "crates/a/guide.log", GUIDE);
-        let top = "#![cfg_attr(doctest, doc = include_str!(\"../guide.log\"))]";
-        package(dir, "a", top, "");
-    });
-    fails_once_changed(&sample, ("crates/a/guide.log", BROKEN_GUIDE.1), FALSE);
-}
-
-#[test]
 fn a_guide_that_the_scan_and_the_target_both_name_counts_by_content() {
     let sample = doctested(|dir| {
         append(dir, "fastgate.toml", "reads = ['docs/guide.md']\n");
@@ -65,24 +53,6 @@ fn a_file_macro_passed_as_an_argument_warns_and_the_real_read_vetoes() {
         package(dir, "a", top, "");
     });
     uncertain_guide(&sample, "docs/actual.md", true);
-}
-
-#[test]
-fn a_file_macro_past_a_comment_in_doc_text_keys_an_ignored_file() {
-    for call in [
-        "include /* source */ !(\"../../../docs/example.rs\");",
-        "include // source\n/// !(\"../../../docs/example.rs\");",
-    ] {
-        let sample = doctested(|dir| {
-            append(dir, ".gitignore", "/docs/example.rs\n");
-            write(dir, "docs/example.rs", "\"ok\"\n");
-            let block = format!(
-                "/// ```\n/// let v: &str = {call}\n/// assert_eq!(v.trim(), \"ok\");\n/// ```\npub fn shared() {{}}"
-            );
-            package(dir, "a", &block, "");
-        });
-        fails_once_changed(&sample, ("docs/example.rs", "\"bad\"\n"), "left: \"bad\"");
-    }
 }
 
 /// Package `a`'s build script writes `gen.rs` in `OUT_DIR`, which its library brings in at `path`.

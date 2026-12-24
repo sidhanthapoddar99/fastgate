@@ -1,9 +1,8 @@
 //! Per-layer join rule tests covering all eight rows of the precedence table and `explain_target`.
 
 use crate::config::common::*;
+use fastgate_workspace::config::OptLevel;
 use fastgate_workspace::config::view::explain_target::explain_target;
-use fastgate_workspace::config::{OptLevel, RunKind};
-use std::num::NonZeroU32;
 use std::time::Duration;
 
 const RUST_AND_GO_AND_CMD: &str = "\
@@ -24,64 +23,48 @@ runner = \"command\"
 command = [\"true\"]
 ";
 
-fn rust_threads(loaded: &fastgate_workspace::config::Loaded, target: &str) -> Option<u32> {
-    let RunKind::Rust(r) = &loaded.config.runs[target].kind else {
-        panic!("expected rust target {target}");
-    };
-    r.threads.map(NonZeroU32::get)
-}
-
-fn go_threads(loaded: &fastgate_workspace::config::Loaded, target: &str) -> Option<u32> {
-    let RunKind::Go(g) = &loaded.config.runs[target].kind else {
-        panic!("expected go target {target}");
-    };
-    g.threads.map(NonZeroU32::get)
-}
-
-fn cmd_threads(loaded: &fastgate_workspace::config::Loaded, target: &str) -> Option<u32> {
-    let RunKind::Command { threads, .. } = &loaded.config.runs[target].kind else {
-        panic!("expected command target {target}");
-    };
-    threads.map(NonZeroU32::get)
+fn parallel(loaded: &fastgate_workspace::config::Loaded, target: &str) -> bool {
+    loaded.config.runs[target].kind.parallel()
 }
 
 #[test]
 fn row_1_narrower_table_in_same_file_wins() {
-    let project = format!("[test]\nthreads = 8\n[rust.test]\nthreads = 4\n{RUST_AND_GO_AND_CMD}");
+    let project =
+        format!("[test]\nparallel = true\n[rust.test]\nparallel = false\n{RUST_AND_GO_AND_CMD}");
     let s = Setup::new(&[("fastgate.toml", &project)], &[]);
     let l = s.load(&[], &[]).expect("loads");
-    assert_eq!(rust_threads(&l, "api"), Some(4));
-    assert_eq!(go_threads(&l, "go-api"), Some(8));
-    assert_eq!(cmd_threads(&l, "web"), None);
+    assert!(!parallel(&l, "api"));
+    assert!(parallel(&l, "go-api"));
+    assert!(!parallel(&l, "web"), "the wide word is for test tools");
 
-    let e = explain_target(&l, "api", "rust.test.threads").expect("explains");
-    assert_eq!(e.value, Some(serde_json::json!(4)));
+    let e = explain_target(&l, "api", "rust.test.parallel").expect("explains");
+    assert_eq!(e.value, Some(serde_json::json!(false)));
     assert_eq!(e.losers.len(), 1);
-    assert_eq!(e.losers[0].place.value, serde_json::json!(8));
+    assert_eq!(e.losers[0].place.value, serde_json::json!(true));
     assert!(e.losers[0].reason.contains("narrower"));
 }
 
 #[test]
 fn row_2_higher_file_wins_even_through_wider_table() {
-    let project = format!("[rust.test]\nthreads = 8\n{RUST_AND_GO_AND_CMD}");
-    let local = "[test]\nthreads = 4\n";
+    let project = format!("[rust.test]\nparallel = true\n{RUST_AND_GO_AND_CMD}");
+    let local = "[test]\nparallel = false\n";
     let s = Setup::new(
         &[("fastgate.toml", &project), ("fastgate.local.toml", local)],
         &[],
     );
     let l = s.load(&[], &[]).expect("loads");
-    assert_eq!(rust_threads(&l, "api"), Some(4));
+    assert!(!parallel(&l, "api"));
 
-    let e = explain_target(&l, "api", "rust.test.threads").expect("explains");
-    assert_eq!(e.value, Some(serde_json::json!(4)));
+    let e = explain_target(&l, "api", "rust.test.parallel").expect("explains");
+    assert_eq!(e.value, Some(serde_json::json!(false)));
     assert_eq!(
         e.winner.as_ref().and_then(|w| w.table.as_deref()),
-        Some("[test] threads")
+        Some("[test] parallel")
     );
     assert_eq!(e.losers.len(), 1);
     assert_eq!(
         e.losers[0].place.table.as_deref(),
-        Some("[rust.test] threads")
+        Some("[rust.test] parallel")
     );
     assert_eq!(
         e.losers[0].reason,
@@ -100,21 +83,21 @@ paths=['**']
 boundary = 'lane'
 runner = \"rust\"
 packages = [\"api\"]
-threads = 2
+parallel = false
 ";
-    let local = "[rust.test]\nthreads = 8\n";
+    let local = "[rust.test]\nparallel = true\n";
     let s = Setup::new(
         &[("fastgate.toml", project), ("fastgate.local.toml", local)],
         &[],
     );
     let l = s.load(&[], &[]).expect("loads");
-    assert_eq!(rust_threads(&l, "api"), Some(2));
+    assert!(!parallel(&l, "api"));
 
-    let e = explain_target(&l, "api", "rust.test.threads").expect("explains");
-    assert_eq!(e.value, Some(serde_json::json!(2)));
+    let e = explain_target(&l, "api", "rust.test.parallel").expect("explains");
+    assert_eq!(e.value, Some(serde_json::json!(false)));
     assert_eq!(
         e.winner.as_ref().and_then(|w| w.table.as_deref()),
-        Some("[target.api] threads")
+        Some("[target.api] parallel")
     );
     assert_eq!(e.losers.len(), 1);
     assert!(e.losers[0].reason.contains("target"));
@@ -129,20 +112,20 @@ paths=['**']
 boundary = 'lane'
 runner = \"rust\"
 packages = [\"api\"]
-threads = 2
+parallel = false
 ";
-    let local = "[target.api]\nthreads = 6\n";
+    let local = "[target.api]\nparallel = true\n";
     let s = Setup::new(
         &[("fastgate.toml", project), ("fastgate.local.toml", local)],
         &[],
     );
     let l = s.load(&[], &[]).expect("loads");
-    assert_eq!(rust_threads(&l, "api"), Some(6));
+    assert!(parallel(&l, "api"));
 
-    let e = explain_target(&l, "api", "threads").expect("explains");
-    assert_eq!(e.value, Some(serde_json::json!(6)));
+    let e = explain_target(&l, "api", "parallel").expect("explains");
+    assert_eq!(e.value, Some(serde_json::json!(true)));
     assert_eq!(e.losers.len(), 1);
-    assert_eq!(e.losers[0].place.value, serde_json::json!(2));
+    assert_eq!(e.losers[0].place.value, serde_json::json!(false));
 }
 
 #[test]
@@ -202,15 +185,15 @@ fn row_7_project_wide_budget_beats_global_narrow_and_flag_beats_all() {
 #[test]
 fn row_8_language_table_splits_rust_go_and_never_applies_to_command() {
     let project = format!(
-        "[test]\nthreads = 4\n[rust]\nthreads = 6\n[go]\nthreads = 2\n{RUST_AND_GO_AND_CMD}"
+        "[test]\nparallel = false\n[rust]\nparallel = true\n[go]\nparallel = false\n{RUST_AND_GO_AND_CMD}"
     );
     let s = Setup::new(&[("fastgate.toml", &project)], &[]);
     let l = s.load(&[], &[]).expect("loads");
-    assert_eq!(rust_threads(&l, "api"), Some(6));
-    assert_eq!(go_threads(&l, "go-api"), Some(2));
-    assert_eq!(cmd_threads(&l, "web"), None);
+    assert!(parallel(&l, "api"));
+    assert!(!parallel(&l, "go-api"));
+    assert!(!parallel(&l, "web"));
 
-    let not_app = explain_target(&l, "web", "rust.test.threads").expect("explains");
+    let not_app = explain_target(&l, "web", "rust.test.parallel").expect("explains");
     assert!(!not_app.applies);
     assert!(
         not_app
@@ -219,37 +202,37 @@ fn row_8_language_table_splits_rust_go_and_never_applies_to_command() {
             .is_some_and(|r| r.contains("command")),
         "{not_app:?}"
     );
-    let not_app_wide = explain_target(&l, "web", "test.threads").expect("explains");
+    let not_app_wide = explain_target(&l, "web", "test.parallel").expect("explains");
     assert!(!not_app_wide.applies);
 }
 
 #[test]
 fn a_named_target_explains_the_boundary_and_wide_settings_it_overrides() {
-    let project = "[boundary.lib]\npaths=['lib/**']\nrunner='go'\nthreads=3\n[target.api]\nboundary='lib'\nthreads=2\n";
-    let local = "[go.test]\nthreads=6\n[boundary.lib]\nthreads=5\n";
+    let project = "[boundary.lib]\npaths=['lib/**']\nrunner='go'\nparallel=false\n[target.api]\nboundary='lib'\nparallel=false\n";
+    let local = "[go.test]\nparallel=false\n[boundary.lib]\nparallel=true\n";
     let setup = Setup::new(
         &[("fastgate.toml", project), ("fastgate.local.toml", local)],
         &[],
     );
     let loaded = setup.load(&[], &[]).expect("valid overrides");
-    assert_eq!(go_threads(&loaded, "api"), Some(2));
-    let explanation = explain_target(&loaded, "api", "threads").expect("threads");
+    assert!(!parallel(&loaded, "api"));
+    let explanation = explain_target(&loaded, "api", "parallel").expect("explains");
     let places = explanation
         .losers
         .iter()
         .map(|item| {
             (
                 item.place.table.as_deref().unwrap(),
-                item.place.value.as_u64().unwrap(),
+                item.place.value.as_bool().unwrap(),
             )
         })
         .collect::<Vec<_>>();
     assert_eq!(
         places,
         [
-            ("[boundary.lib] threads", 5),
-            ("[boundary.lib] threads", 3),
-            ("[go.test] threads", 6)
+            ("[boundary.lib] parallel", true),
+            ("[boundary.lib] parallel", false),
+            ("[go.test] parallel", false)
         ]
     );
 }

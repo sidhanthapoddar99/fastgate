@@ -34,9 +34,15 @@ impl<'a> Ends<'a> {
         ends
     }
 
-    pub(super) fn time(&self, about: About<'_>) -> Option<Duration> {
+    /// What ran in these runs.
+    pub(super) fn abouts(&self) -> impl Iterator<Item = About<'a>> {
+        self.of.keys().copied()
+    }
+
+    /// `most`: no more than this counts of one run.
+    pub(super) fn time(&self, about: About<'_>, most: Duration) -> Option<Duration> {
         let set = self.of.get(&about)?;
-        Some(set.iter().map(|(_, _, alone)| *alone).sum())
+        Some(set.iter().map(|(_, _, alone)| (*alone).min(most)).sum())
     }
 }
 
@@ -61,13 +67,17 @@ pub(super) fn found<'a>(runs: &[&'a Command]) -> Vec<Found<'a>> {
     vec![Found {
         rule: Rule::SetsTheEnd,
         about: Some(about),
+        title: format!("{about}: set the end of {runs} of {}", count(all, "run")),
         message: Box::new(move |time| {
             format!(
                 "{about} set the end of {runs} of {}: {time} in which nothing else still ran",
                 count(all, "run")
             )
         }),
-        evidence: format!("it was the only target of {by_itself} of these runs. {phases}"),
+        evidence: match by_itself {
+            0 => phases,
+            _ => format!("it was the only target of {by_itself} of these runs. {phases}"),
+        },
         sure: Sure::AtMost,
         why: format!(
             "so much earlier the runs had ended without {about}. A faster or a split one wins a part of it"

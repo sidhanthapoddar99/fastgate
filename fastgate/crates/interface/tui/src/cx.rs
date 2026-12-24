@@ -139,6 +139,8 @@ pub(crate) struct Cx<'a> {
     pub(crate) agents: &'a Agents,
     /// The projects of this machine, for Global.
     pub(crate) projects: &'a crate::projects::Projects,
+    /// What was said of many runs, for Analytics and Improve.
+    pub(crate) analyses: &'a crate::analysis::Analyses,
     /// Where the export stands, for Export.
     pub(crate) export: &'a crate::export::Export,
     /// How far the view is with a newer fastgate.

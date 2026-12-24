@@ -74,6 +74,19 @@ fn of_cargos_folder_only_the_programs_count() {
     assert!(!sees(&fixture, &rust, "target/debug/app"));
 }
 
+/// Cargo leaves only its tag there when it compiles in another folder or may keep no note.
+#[test]
+fn a_program_counts_too_in_a_cargo_folder_that_has_only_the_tag() {
+    use fastgate_base::ignored::CARGO_TAG;
+    for (tag, seen) in [(CARGO_TAG, true), (&CARGO_TAG[..44], false)] {
+        let fixture = ignoring("/target/\n");
+        fixture.write("target/CACHEDIR.TAG", tag);
+        let program = sees(&fixture, &all(), "target/debug/app.wasm");
+        assert_eq!(program, seen, "{tag}");
+        assert!(!sees(&fixture, &all(), "target/debug/app.d"), "{tag}");
+    }
+}
+
 #[test]
 fn only_a_glob_that_spells_a_known_folder_out_looks_into_it() {
     let fixture = ignoring("/target/\n/.cache/\n/own/\n");

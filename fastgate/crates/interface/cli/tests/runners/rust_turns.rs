@@ -158,13 +158,15 @@ fn alone(name: &str) -> String {
     format!("{name}@0.1.0")
 }
 
-/// Gives the crate the feature `x` and a build script that holds its build for a second, so
-/// builds that were not kept apart would overlap.
-fn featured_and_slow(sample: &crate::common::Sample, name: &str) {
+/// Gives the crate the feature `x` and a build script that holds its build for `millis`, so builds
+/// that were not kept apart would overlap.
+fn featured_and_slow(sample: &crate::common::Sample, name: &str, millis: u32) {
     featured(sample, name);
     fs::write(
         sample.dir.path().join(name).join("build.rs"),
-        "fn main() { std::thread::sleep(std::time::Duration::from_secs(1)); }\n",
+        format!(
+            "fn main() {{ std::thread::sleep(std::time::Duration::from_millis({millis})); }}\n"
+        ),
     )
     .expect("build script");
 }
@@ -186,18 +188,18 @@ fn rust_targets_capped_at_the_whole_share_run_side_by_side_and_build_in_turn() {
         .map(|(name, source)| (*name, source.as_str()))
         .collect();
     let mut config = "[share]\ncpu = '4'\n\
-                      [target.alpha]\nrunner = 'rust'\npackages = ['alpha']\nthreads = 4\n\
-                      [target.beta]\nrunner = 'rust'\npackages = ['beta']\nthreads = 4\n"
+                      [target.alpha]\nrunner = 'rust'\npackages = ['alpha']\nparallel = true\n\
+                      [target.beta]\nrunner = 'rust'\npackages = ['beta']\nparallel = true\n"
         .to_owned();
     for name in ["gamma", "delta"] {
         config.push_str(&format!(
-            "[target.{name}]\nrunner = 'rust'\npackages = ['{}']\nthreads = 4\nfeatures = ['x']\n",
+            "[target.{name}]\nrunner = 'rust'\npackages = ['{}']\nparallel = true\nfeatures = ['x']\n",
             alone(name)
         ));
     }
     let sample = workspace(&config, &crates);
     for name in ["alpha", "beta", "gamma", "delta"] {
-        featured_and_slow(&sample, name);
+        featured_and_slow(&sample, name, 500);
     }
     let tools = tempfile::tempdir().expect("tools");
     let path = compiles(tools.path());
@@ -265,7 +267,7 @@ fn builds_and_doctest_passes_run_one_at_a_time() {
     }
     let sample = workspace(&config, &crates);
     for (name, _) in &crates {
-        featured_and_slow(&sample, name);
+        featured_and_slow(&sample, name, 500);
     }
     let tools = tempfile::tempdir().expect("tools");
     let path = compiles(tools.path());
@@ -290,7 +292,7 @@ fn two_parts_capped_at_the_whole_share_build_in_turn() {
     for name in ["p1", "p2"] {
         config.push_str(&format!(
             "[target.{name}]\nselection = 'opt-in'\nrunner = 'rust'\npackages = ['{}']\n\
-             threads = 4\nfeatures = ['x']\n",
+             parallel = true\nfeatures = ['x']\n",
             alone(name)
         ));
     }
@@ -321,9 +323,9 @@ fn a_group_split_by_its_kinds_builds_its_calls_in_turn() {
         "[share]\ncpu = '4'\n\
          [target.suite]\nrunner = 'parts'\nparts = ['alpha', 'beta']\n\
          [target.alpha]\nselection = 'opt-in'\nrunner = 'rust'\npackages = ['a']\nlib = true\n\
-         threads = 2\n\
+         parallel = true\n\
          [target.beta]\nselection = 'opt-in'\nrunner = 'rust'\npackages = ['b']\nlib = true\n\
-         tests = true\nthreads = 2\n",
+         tests = true\nparallel = true\n",
         &[("a", "#[test] fn a() {}\n"), ("b", "#[test] fn b() {}\n")],
     );
     let tests = sample.dir.path().join("a/tests");
@@ -358,7 +360,7 @@ fn a_second_call_for_one_build_waits_for_its_turn() {
     let mut config = "[share]\ncpu = '4'\n".to_owned();
     for name in ["a", "c"] {
         config.push_str(&format!(
-            "[target.{name}]\nrunner = 'rust'\npackages = ['{}']\nthreads = 4\nfeatures = ['x']\n",
+            "[target.{name}]\nrunner = 'rust'\npackages = ['{}']\nparallel = true\nfeatures = ['x']\n",
             alone(name)
         ));
     }
@@ -367,7 +369,7 @@ fn a_second_call_for_one_build_waits_for_its_turn() {
         &[("a", "#[test] fn a() {}\n"), ("c", "#[test] fn c() {}\n")],
     );
     featured(&sample, "a");
-    featured_and_slow(&sample, "c");
+    featured_and_slow(&sample, "c", 1000);
     let tools = tempfile::tempdir().expect("tools");
     let path = compiles(tools.path());
     let (doc, exit) = run(&sample, &["a"], &path);

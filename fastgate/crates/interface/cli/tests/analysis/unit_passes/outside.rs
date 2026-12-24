@@ -101,9 +101,7 @@ fn a_variable_and_a_config_of_the_user_count() {
     project
         .env
         .push(("XDG_CONFIG_HOME", home.path().to_owned()));
-    for unit in ALL {
-        project.settled(unit, "the first check");
-    }
+    project.all(&ALL, "the first check");
     let config = |file: &str, text: &str| {
         let path = home.path().join(file);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -115,15 +113,13 @@ fn a_variable_and_a_config_of_the_user_count() {
         ("ty", "git/ignore"),
     ] {
         config(file, "");
-        project.settled(unit, "a new config of the user");
+        project.all(&[unit], "a new config of the user");
         config(file, "# two\n");
-        project.settled(unit, file);
+        project.all(&[unit], file);
     }
-    project.reused("ts", "a config of another tool");
     project.env.push(("SOME_SETTING", "1".into()));
-    for unit in ALL {
-        project.settled(unit, "another variable");
-    }
+    project.all(&ALL, "another variable");
+    project.all(&[], "nothing changed");
 }
 
 /// A file that Git tracks and one of these files named is a source of ty again once it is not.
@@ -358,6 +354,27 @@ fn an_ignored_folder_that_another_command_makes_stops_no_check() {
     project.write("app/a.py", "a = 4\n");
     let (doc, exit) = project.check("py");
     assert_eq!(exit, 3, "{doc}");
-    // The unit refuses first a file that nobody looked at before the launch.
-    assert_eq!(doc["diagnostics"][0]["code"], "FG9004", "{doc}");
+    assert_eq!(doc["diagnostics"][0]["code"], "FG9013", "{doc}");
+}
+
+/// A tool that already looked, or that does not say what it read, is green all the same.
+#[test]
+fn an_ignored_folder_with_something_for_the_tool_still_stops_a_check() {
+    for (unit, came) in [
+        ("ts", "../gen/types.d.ts"),
+        ("ts", "../node_modules/a/readme"),
+        ("ts", "../gen/tsconfig.json"),
+        ("py", "../gen/a.pyi"),
+        ("py", "../gen/pyvenv.cfg"),
+        ("ty", "../gen/ty.toml"),
+    ] {
+        let project = Project::new();
+        project.write(".git/info/exclude", "gen/\n");
+        let during = format!("mkdir -p $(dirname {came}) && echo > {came}\n");
+        project.write(".git/during", &during);
+        let (doc, exit) = project.check(unit);
+        assert_eq!(exit, 3, "{unit} {came}: {doc}");
+        let code = &doc["diagnostics"][0]["code"];
+        assert!(code == "FG9013" || code == "FG9005", "{unit} {came}: {doc}");
+    }
 }

@@ -16,6 +16,7 @@ use std::{
     time::Duration,
 };
 
+mod agreed;
 mod binaries;
 mod case_names;
 mod hints;
@@ -26,6 +27,7 @@ mod steady_names;
 mod verdict;
 mod verdict_notes;
 
+pub use agreed::Agreed;
 pub use binaries::BinaryStamp;
 pub use case_names::CaseNames;
 pub(crate) use passes::clean_marks;

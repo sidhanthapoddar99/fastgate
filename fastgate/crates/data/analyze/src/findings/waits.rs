@@ -31,6 +31,7 @@ fn of<'a>(thing: &'static str, rule: Rule, runs: &[&'a Command]) -> Option<Found
     Some(Found {
         rule,
         about: None,
+        title: format!("{thing}: {} waited in line", count(n, "run")),
         message: Box::new(move |time| format!("{} waited {time} for {thing}", count(n, "run"))),
         evidence: format!(
             "that is {}% of the runs, and the longest of these waits took {}",

@@ -198,3 +198,31 @@ fn a_credential_is_masked_before_the_words_are_cut() {
         "{said}"
     );
 }
+
+/// The reason of a target can name the question of its version manager in words of its own.
+#[test]
+fn a_tool_that_was_waited_for_in_vain_is_told_with_what_to_do() {
+    let mut tool = Tool::new("true");
+    std::fs::write(tool.dir.path().join("version"), "exec sleep 30").unwrap();
+    let effective = tool.effective();
+    let limit = Duration::from_millis(300);
+    let answer = (tool.answers).ask_within(&tool.query, &effective, &tool.env, limit);
+    let why = answer.unwrap_err();
+    let manager = format!("the version of `x` could not be read ({why})");
+    for why in [&why, &manager] {
+        let told = tool.answers.said_instead(why).expect("a message");
+        assert!(
+            told.contains("each run waits for it. Start it by hand"),
+            "{told}"
+        );
+    }
+    std::fs::write(tool.dir.path().join("version"), "echo broken >&2; exit 1").unwrap();
+    tool.answers.reset();
+    let answer = tool.answers.ask(&tool.query, &effective, &tool.env);
+    let told = tool
+        .answers
+        .said_instead(&answer.unwrap_err())
+        .expect("a message");
+    assert!(told.contains("broken") && !told.contains("waits"), "{told}");
+    assert_eq!(tool.answers.said_instead("another reason"), None);
+}

@@ -4,4 +4,5 @@
 
 mod capture_fallback;
 mod reaper;
+mod started;
 mod waited_writes;

@@ -48,28 +48,26 @@ fn one_of_offers_each_value_with_its_meaning() {
 
 #[test]
 fn a_number_is_typed_at_the_cursor_and_checked_against_its_bounds() {
-    let mut threads = editor("test.threads", Layer::Project);
-    assert!(threads.typing, "a field has the keys at once");
+    let mut kept = editor("log.keep", Layer::Global);
+    assert!(kept.typing, "a field has the keys at once");
     assert_eq!(
-        threads.draft,
+        kept.draft,
         Draft::Text {
-            text: "8".into(),
-            cursor: 1
+            text: "100".into(),
+            cursor: 3
         }
     );
-    threads.cursor(i8::MIN);
-    typed(&mut threads, "1");
-    assert_eq!(threads.value(), Ok(Value::Number(18)));
-    typed(&mut threads, "000");
-    assert_eq!(
-        threads.problem().as_deref(),
-        Some("It takes a whole number from 1 to 256.")
-    );
-    assert_eq!(threads.enter(), None, "a wrong number is kept back");
-    assert!(threads.refused.is_some());
-    threads.typed(Edit::All);
-    typed(&mut threads, "12");
-    assert_eq!(threads.enter(), Some(Change::Set(Value::Number(12))));
+    kept.cursor(i8::MIN);
+    typed(&mut kept, "1");
+    assert_eq!(kept.value(), Ok(Value::Number(1100)));
+    kept.typed(Edit::All);
+    typed(&mut kept, "0");
+    assert!(kept.problem().is_some());
+    assert_eq!(kept.enter(), None, "a wrong number is kept back");
+    assert!(kept.refused.is_some());
+    kept.typed(Edit::All);
+    typed(&mut kept, "12");
+    assert_eq!(kept.enter(), Some(Change::Set(Value::Number(12))));
 }
 
 #[test]

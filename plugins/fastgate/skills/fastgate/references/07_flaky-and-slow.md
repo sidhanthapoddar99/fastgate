@@ -1,6 +1,6 @@
 # Flaky and slow tests
 
-fastgate fails a test that passes only after a retry, or that runs over its time limit. A check that passes only sometimes, or only on an idle machine, proves nothing.
+fastgate fails a test that passes only after a retry, or that runs over its time limit, and names one that hangs while the run goes on. A check that passes only sometimes, or only on an idle machine, proves nothing.
 
 ## A case that passed only after a retry
 
@@ -40,13 +40,31 @@ Add it too when you ask whether a case passes alone. The pass of the whole targe
 
 A preparation step has its own `timeout`. FG6025 names the exceeded limit and the step log. Check that log before changing any test budget. A step that timed out does not get the shared preparation retry.
 
+## A test that hangs
+
+From 0.8.0, a run names a test that goes on far over its usual time: more than twice that time, and at least 10 seconds over it. The usual time is the one that 19 of 20 of its passes stayed within. A test with no history is named after a tenth of its time limit, and after 10 seconds at the earliest. It is only a message: fastgate stops and fails nothing for it, and the time limit stays as it is.
+
+```text
+fastgate run: web: orders::waits_for_a_reply has run 2m03s, usually within 400ms
+```
+
+The run says it once per target when it begins, and again in the progress line that comes each minute. The run's log, `fastgate queue` and `fastgate status --machine` say it too, and in their JSON it is `running[].targets[].late`. When the run is stopped, or the target meets its `timeout`, the report has a note for each test that had not ended: `ran until the stop: web: orders::waits_for_a_reply, for 14m02s, usually within 400ms`. `fastgate gate` shows no progress of its targets, so it names such a test only in its JSON report, when the target met its `timeout`.
+
+| Runner | What it can name |
+|---|---|
+| `rust`, `pytest`, `vitest`, `jest`, `go`, `cmake` | the test |
+| `command` with `per-file` | the file |
+| `bun`, `dotnet`, `unity`, any other `command`, and the doctests of `rust` | the target, and how many of its tests are not back, by the number its last run had |
+
+When you see such a line, do not wait for the time limit. Run that test alone with `--case`, and look for what it waits for: a lock, a port, a reply that never comes. A test that is slow by nature needs no setting, because its usual time grows with its passes. Lower the target's `timeout` when a hang there costs too much.
+
 ## Suggestions for a faster suite
 
 `fastgate run --json` and `fastgate gate --json` can hold an `insights` array with codes FG6910 to FG6918, such as one case that decides how long the whole target takes. Each one has the `target`, a `message` that says what was found, the numbers in `evidence`, and a `next` command.
 
 - FG6918 advises splitting a test target whose median run takes a minute or more and whose case time spreads over several groups (a test program, file or package, with the first `::` part of the case's name). Its message names the largest groups and the time each holds. The same target's FG6912 and its gate's FG6913 fold into it, with their numbers under `group_` and `gate_` in `evidence`. Split along the groups it names, one target per group, so a change reruns only the group it reaches.
-- `fastgate improve` lists each suggestion the store follows, with an id, a status, how many gate refreshes saw it and, while a gate still finds it, its message. One that stopped keeps its row with its key, such as `FG6918:test:cli-tests:`. From 0.7.1 its `time` is what the runs of the last 7 days could win by it at most, and the most comes first (`19_analyze.md` § What is worth doing). `fastgate status --machine --json` carries the id, key, status and counts under `insights.projects[].tracked`.
+- `fastgate improve` lists each suggestion the store follows, with an id, a status, how many gate refreshes saw it and, while a gate still finds it, its message. One that stopped keeps its row with its key, such as `FG6918:test:cli-tests:`. From 0.7.1 its `time` is what the runs of the last 7 days could win by it at most, and the most comes first (`19_analyze.md` § What is worth doing). From 0.8.0 the list has one entry for one target and one cause: the time, what `fastgate analyze` found about it, and under it each suggestion that answers it, with its id, its status and its command. Work on one of them, because their times are the same time and do not add up. What the last gate no longer found and what has no measured gain is only counted in the line `left out:`, and `--all` lists it. `fastgate status --machine --json` carries the id, key, status and counts under `insights.projects[].tracked`.
 
 - A suggestion never changes the verdict or the selection.
-- The Improve page of `fastgate tui` lists the saved ones with the page's own, one row each: the project, the test target, what to change, how often it was seen, how sure that is and its status, and on a wide screen what it saves a day. A person moves a stored one's status with `x`, which saves it as `fastgate improve set` does. A suggestion the page works out from the week's runs has no status, and its Details say so. Details say what a suggestion saves, or why nothing measured says.
+- From 0.8.0 the Improve page of `fastgate tui` is one list of what to change first: the suggestions of `fastgate improve`, the findings of `fastgate analyze` and the build folders that no run used for a week, the most time first and then the most disk room. The numbers and the entries are those of `fastgate improve`, and Details list every way to change what a row names, each with its status and its command. `Tab` goes to the next way, and `x` moves its status, which saves it as `fastgate improve set` does. `l` shows what is left out. A finding that no suggestion answers has no status.
 - `show-insights = false` under `[general]` hides them in the terminal.

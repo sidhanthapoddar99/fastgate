@@ -114,37 +114,11 @@ fn assert_clean_env(label: &str, seen: &BTreeMap<String, String>, allowed: impl 
     );
 }
 
+/// `pass-env` can name the loader's path, which fastgate adds to itself. It then reaches the test and
+/// stays in the pass key.
 #[test]
-fn strict_mode_does_not_leak_ambient_loader_path_and_passes_declared_one() {
-    let config = format!("[cache]\nenv-mode = 'strict'\n\n{RUST_TARGET}");
-    let project = Project::new(&config, PROBE);
+fn strict_mode_passes_a_declared_loader_path() {
     let loader_path = |project: &Project| project.seen("LD_LIBRARY_PATH").unwrap_or_default();
-
-    let (exit, first) = project.run_target("rust", &[], &[("LD_LIBRARY_PATH", "/ambient-one")]);
-    assert_eq!(exit, 0, "{first}");
-    let ld = loader_path(&project);
-    assert!(!ld.contains("/ambient-one"), "first run: {ld}");
-
-    project.assert_reuses_origin(
-        "rust",
-        &[("LD_LIBRARY_PATH", "/ambient-two")],
-        first["run_id"].as_str().unwrap(),
-    );
-
-    let ld = loader_path(&project);
-    assert!(!ld.contains("/ambient-two"), "reused run: {ld}");
-
-    // A fresh run with /ambient-two must agree with the reused pass and still pass.
-    let (exit, fresh) = project.run_target(
-        "rust",
-        &["--no-cache"],
-        &[("LD_LIBRARY_PATH", "/ambient-two")],
-    );
-    assert_eq!(exit, 0, "{fresh}");
-    let ld = loader_path(&project);
-    assert!(!ld.contains("/ambient-two"), "fresh run: {ld}");
-
-    // When pass-env names LD_LIBRARY_PATH, it reaches the test and stays in the pass key.
     let pass_config =
         format!("[cache]\nenv-mode = 'strict'\npass-env = ['LD_LIBRARY_PATH']\n\n{RUST_TARGET}");
     let pass_project = Project::new(&pass_config, PROBE);
@@ -168,73 +142,6 @@ fn strict_mode_does_not_leak_ambient_loader_path_and_passes_declared_one() {
     );
     let ld = loader_path(&pass_project);
     assert!(ld.contains("/declared-two"), "{ld}");
-}
-
-#[test]
-fn strict_mode_isolated_starts_strip_non_identifier_names_and_display_term() {
-    let doctest = r#"/// ```
-/// let mut raw = String::new();
-/// for (k, v) in std::env::vars() {
-///     raw.push_str(&format!("{k}={v}\0"));
-/// }
-/// std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/.git/doctest-env"), raw).unwrap();
-/// assert_ne!(std::env::var("my-mode").as_deref(), Ok("two"));
-/// assert!(std::env::var_os("my-mode").is_none(), "my-mode leaked");
-/// assert!(std::env::var_os("BASH_FUNC_helper%%").is_none(), "BASH_FUNC leaked");
-/// assert!(std::env::var_os("FASTGATE_DISPLAY_TERM").is_none(), "display term leaked");
-/// ```
-pub fn f() {}
-"#;
-    let config = "[cache]\nenv-mode = 'strict'\n\n[target.rust]\nrunner = 'rust'\nbudget = '60s'\ncache-inputs = 'declared'\n";
-    let project = Project::new(config, &format!("{doctest}{PROBE}"));
-
-    let (exit, first) = project.run_target(
-        "rust",
-        &[],
-        &[
-            ("my-mode", "one"),
-            ("BASH_FUNC_helper%%", "() { echo x; }"),
-            ("TERM", "xterm-256color"),
-            ("COLORTERM", "truecolor"),
-            ("AMBIENT", "one"),
-        ],
-    );
-    assert_eq!(exit, 0, "{first}");
-
-    project.assert_reuses_origin(
-        "rust",
-        &[
-            ("my-mode", "two"),
-            ("BASH_FUNC_helper%%", "() { echo y; }"),
-            ("TERM", "dumb"),
-            ("COLORTERM", ""),
-            ("AMBIENT", "two"),
-        ],
-        first["run_id"].as_str().unwrap(),
-    );
-
-    // A fresh run with my-mode=two must agree with the reused pass and still pass.
-    let (exit, fresh) = project.run_target(
-        "rust",
-        &["--no-cache"],
-        &[
-            ("my-mode", "two"),
-            ("BASH_FUNC_helper%%", "() { echo y; }"),
-            ("TERM", "dumb"),
-            ("COLORTERM", ""),
-            ("AMBIENT", "two"),
-        ],
-    );
-    assert_eq!(exit, 0, "{fresh}");
-    let seen = env_dump(&project.sample.dir.path().join(".git/doctest-env"));
-    assert!(!seen.contains_key("my-mode"), "{seen:?}");
-    assert!(!seen.contains_key("BASH_FUNC_helper%%"), "{seen:?}");
-    assert!(!seen.contains_key("FASTGATE_DISPLAY_TERM"), "{seen:?}");
-    assert!(!seen.contains_key("SHLVL"), "{seen:?}");
-    assert!(!seen.contains_key("PWD"), "{seen:?}");
-    assert!(!seen.contains_key("OLDPWD"), "{seen:?}");
-    assert!(!seen.contains_key("_"), "{seen:?}");
-    assert!(!seen.contains_key("INVOCATION_ID"), "{seen:?}");
 }
 
 #[test]

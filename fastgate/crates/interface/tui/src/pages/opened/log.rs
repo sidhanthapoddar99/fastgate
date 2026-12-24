@@ -3,8 +3,9 @@
 
 mod marks;
 
+use super::fault;
 use crate::app::log::{Log, LogState, MOST};
-use crate::app::opened::{BEFORE, Opened};
+use crate::app::opened::{BEFORE, Opened, What};
 use crate::cx::Cx;
 use crate::fmt;
 use crate::pages::Room;
@@ -192,11 +193,23 @@ fn gutter(
 /// Whose log it is, which failure is in view, and which of its lines are.
 pub(super) fn head(cx: &Cx<'_>, opened: &Opened, shown: usize) -> (Line<'static>, Line<'static>) {
     let t = cx.theme;
-    let name = opened
-        .targets()
-        .get(opened.target)
-        .map(|t| t.name.to_owned());
-    let name = name.map_or_else(|| "No log".into(), |name| format!("Log of {name}"));
+    let targets = opened.targets();
+    let target = targets.get(opened.target).map(|t| t.name);
+    // A target that a script kept from running has the log of that script.
+    let script = target.and_then(|target| {
+        let What::Run(run) = &opened.what else {
+            return None;
+        };
+        let own = run.failures.iter().find(|f| f.target == target)?;
+        fault::script(run, own)
+    });
+    // Its lines are of the script, so none of them can name the target's own failure.
+    let unnamed_here = script.is_none() && opened.unnamed();
+    let name = match (target, script) {
+        (None, _) => "No log".into(),
+        (Some(target), None) => format!("Log of {target}"),
+        (Some(target), Some(script)) => format!("Log of {}, which {target} needs", script.name),
+    };
     let mut left = Line::from(Span::styled(name, t.bold()));
     let Some(log) = opened.log.read() else {
         return (left, Line::default());
@@ -207,7 +220,7 @@ pub(super) fn head(cx: &Cx<'_>, opened: &Opened, shown: usize) -> (Line<'static>
             let text = format!(", failure {} of {failures}", at + 1);
             left.push_span(t.span(Role::Dim, text));
         }
-        if opened.unnamed() {
+        if unnamed_here {
             left.push_span(t.span(Role::Dim, format!("   {}", unnamed(cx, opened, log))));
         }
     }

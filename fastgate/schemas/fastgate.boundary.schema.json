@@ -247,11 +247,9 @@
       "description": "For a Rust target: the Cargo build profile. For CMake: the build type, such as `Release`.\nFor .NET: the build configuration.",
       "minLength": 1
     },
-    "threads": {
-      "type": "integer",
-      "format": "uint32",
-      "minimum": 1,
-      "description": "For a command target: the most threads to assign from the shared grant.\nFor a Rust target: the maximum number of test threads.\nFor any other test runner: the ceiling for its parallelism."
+    "parallel": {
+      "type": "boolean",
+      "description": "Whether the target can use more than one thread at once. A test runner's target can, unless\nthis is `false`: its tests then run one after another. A command cannot, unless this is\n`true`: it then reads its number of threads from `FASTGATE_LEASE_THREADS`."
     },
     "split": {
       "type": "boolean",
@@ -645,11 +643,9 @@
           "description": "For a Rust target: the Cargo build profile. For CMake: the build type, such as `Release`.\nFor .NET: the build configuration.",
           "minLength": 1
         },
-        "threads": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 1,
-          "description": "For a command target: the most threads to assign from the shared grant.\nFor a Rust target: the maximum number of test threads.\nFor any other test runner: the ceiling for its parallelism."
+        "parallel": {
+          "type": "boolean",
+          "description": "Whether the target can use more than one thread at once. A test runner's target can, unless\nthis is `false`: its tests then run one after another. A command cannot, unless this is\n`true`: it then reads its number of threads from `FASTGATE_LEASE_THREADS`."
         },
         "split": {
           "type": "boolean",

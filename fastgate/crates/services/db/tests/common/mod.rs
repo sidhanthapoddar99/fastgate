@@ -285,6 +285,8 @@ pub(crate) struct Record {
     pub copy: String,
     pub copy_ms: u64,
     pub child_ms: u64,
+    #[serde(default)]
+    pub drop_deferred: bool,
     pub status: String,
     pub cleanup: Option<String>,
 }

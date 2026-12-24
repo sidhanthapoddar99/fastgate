@@ -31,8 +31,8 @@ pub(crate) fn at(app: &App, at: Position) -> Option<Tip> {
     if matches!(app.button_at(at), Some(Button::Copy | Button::CopyId)) {
         return Some(Tip::new(COPIES));
     }
-    if let Some((time, line)) = app.time_at(at) {
-        return time.tip(&app.cx()?, line);
+    if let Some((picture, (line, cell))) = app.picture_at(at) {
+        return picture.tip(&app.cx()?, line, cell);
     }
     if !matches!(app.mode, Mode::Menu | Mode::Page) {
         return None;

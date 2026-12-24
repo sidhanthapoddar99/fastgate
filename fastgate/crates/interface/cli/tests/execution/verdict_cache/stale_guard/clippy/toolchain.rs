@@ -1,9 +1,9 @@
 //! The Rust a project pins in its toolchain file builds its tests, whatever the shell chose, unless
 //! the project's own config names another. Clippy always runs from the file's.
 
+use super::run_native_json_in;
 use super::shared::{LINT, RUST, TESTS, outside_checked, workspace};
-use super::{host_rustup_home, run_native_json_in};
-use crate::common::{self, RUN_MEMORY, Sample};
+use crate::common::{self, RUN_MEMORY, Sample, host_rustup_home};
 use serde_json::Value;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -117,6 +117,41 @@ fn the_pinned_compiler_wins_over_the_shells() {
     }
     run(&sample, &LINT, &other);
     assert_eq!(outside_checked(&sample), (1, 0));
+
+    // It takes the place of a release that is not installed too, and no download starts.
+    let doc = run(&sample, &TESTS, &shell(rustup.path(), "1.2.3"));
+    let causes = told(&doc);
+    assert_eq!(causes.len(), 1, "{doc}");
+    for part in [
+        "Rust 1.100.1",
+        "ran in place of 1.2.3",
+        "`RUSTUP_TOOLCHAIN=1.2.3`",
+    ] {
+        assert!(causes[0].contains(part), "{part}: {causes:?}");
+    }
+
+    // Rustup reads an override of a folder before the toolchain file.
+    let folder = fs::canonicalize(sample.dir.path()).unwrap();
+    let text = format!(
+        "version = \"12\"\n[overrides]\n\"{}\" = \"other\"\n",
+        folder.display()
+    );
+    let settings = rustup.path().join("settings.toml");
+    fs::write(&settings, text).unwrap();
+    set_aside(&run(&sample, &TESTS, &unnamed), "rustup override");
+    fs::remove_file(settings).unwrap();
+
+    // What chooses the compiler of the build itself beats every toolchain, so the result says which
+    // one it stands for, also when a pass answers.
+    let rustc = rustup.path().join("toolchains/other/bin/rustc");
+    let mut env = pinned.to_vec();
+    env.push(("RUSTC", rustc.to_str().unwrap()));
+    for reused in [false, true] {
+        let doc = run(&sample, &unit, &env);
+        assert_eq!(doc["targets"][0]["reused"].is_object(), reused, "{doc}");
+        set_aside(&doc, "`RUSTC=");
+        assert!(told(&doc)[0].contains("`unit`"), "{doc}");
+    }
 }
 
 /// A test can start Cargo in a folder of its own, such as a temporary one, where no toolchain file is
@@ -145,20 +180,6 @@ fn a_run_of_parts_names_the_compiler_it_set_aside() {
     set_aside(&doc, "`RUSTUP_TOOLCHAIN=other`");
 }
 
-/// Rustup reads an override of a folder before the toolchain file.
-#[test]
-fn the_pinned_compiler_wins_over_a_rustup_override() {
-    let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
-    let folder = fs::canonicalize(sample.dir.path()).unwrap();
-    let settings = format!(
-        "version = \"12\"\n[overrides]\n\"{}\" = \"other\"\n",
-        folder.display()
-    );
-    fs::write(rustup.path().join("settings.toml"), settings).unwrap();
-    let env = shell(rustup.path(), "");
-    set_aside(&run(&sample, &["run", "unit"], &env), "rustup override");
-}
-
 /// A version manager's programs in front of rustup's own, each of which does `first` before it hands
 /// over: their folder, the search path that has it first, and the Cargo home rustup's own are in.
 fn shims(first: &str) -> (tempfile::TempDir, String, String) {
@@ -178,15 +199,16 @@ fn shims(first: &str) -> (tempfile::TempDir, String, String) {
     (shims, search.into_string().unwrap(), home)
 }
 
-/// A version manager's shim sets the toolchain itself, whatever variable it is given.
-#[test]
-fn the_pinned_compiler_wins_over_a_version_managers_shim() {
-    let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
-    let (shims, search, home) = shims("RUSTUP_TOOLCHAIN=other");
-    let mut env = shell(rustup.path(), "").to_vec();
-    env.extend([("PATH", search.as_str()), ("CARGO_HOME", home.as_str())]);
-    let doc = run(&sample, &["run", "unit"], &env);
-    set_aside(&doc, shims.path().join("rustc").to_str().unwrap());
+/// A shell with the toolchains of `rustup` that chose `chosen`, where `search` finds the shims first
+/// and rustup's own programs are in `home`.
+fn behind<'a>(
+    rustup: &'a Path,
+    chosen: &'a str,
+    (search, home): (&'a str, &'a str),
+) -> Vec<(&'a str, &'a str)> {
+    let mut env = shell(rustup, chosen).to_vec();
+    env.extend([("PATH", search), ("CARGO_HOME", home)]);
+    env
 }
 
 /// The words of a shim that keeps each call in `log` and hands a compiler that says `OTHER` to Cargo,
@@ -205,36 +227,37 @@ fn started_cargo(log: &Path) -> bool {
     calls.lines().any(|call| call.ends_with("/cargo"))
 }
 
-/// A shim that does not say what it starts can still start another release for Cargo, so the pinned
-/// one takes its place.
+/// A version manager's shim sets the toolchain itself, whatever variable it is given.
 #[test]
-fn the_pinned_compiler_wins_over_a_shim_that_does_not_say_what_it_starts() {
+fn the_pinned_compiler_wins_over_a_version_managers_shim() {
     let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
-    let log = rustup.path().join("log");
-    let (_shims, search, home) = shims(&failing(&log, "[ -z \"$RUSTUP_TOOLCHAIN\" ]"));
-    let mut env = shell(rustup.path(), "").to_vec();
-    env.extend([("PATH", search.as_str()), ("CARGO_HOME", home.as_str())]);
-    let doc = run(&sample, &TESTS, &env);
+    let run = |search: &str, home: &str| {
+        let env = behind(rustup.path(), "", (search, home));
+        run(&sample, &TESTS, &env)
+    };
+    let (plain, search, home) = shims("RUSTUP_TOOLCHAIN=other");
+    let doc = run(&search, &home);
+    set_aside(&doc, plain.path().join("rustc").to_str().unwrap());
+
+    // A shim that does not say what it starts can still start another release for Cargo, so the
+    // pinned one takes its place.
+    let log = rustup.path().join("silent");
+    let (_silent, search, home) = shims(&failing(&log, "[ -z \"$RUSTUP_TOOLCHAIN\" ]"));
+    let doc = run(&search, &home);
     assert!(told(&doc).is_empty(), "{doc}");
     assert!(!started_cargo(&log), "{doc}");
-}
 
-/// A shim that fails once does not say that the pinned release is missing, and it starts the other
-/// one for Cargo.
-#[test]
-fn a_shim_that_fails_once_is_not_taken_for_a_missing_release() {
-    let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
+    // One that fails once does not say that the pinned release is missing, and it starts the other
+    // one for Cargo.
     let (log, failed) = (rustup.path().join("log"), rustup.path().join("failed"));
     let when = format!(
         "[ -n \"$RUSTUP_TOOLCHAIN\" ] && mkdir '{}' 2>/dev/null",
         failed.display()
     );
-    let (shims, search, home) = shims(&failing(&log, &when));
-    let mut env = shell(rustup.path(), "").to_vec();
-    env.extend([("PATH", search.as_str()), ("CARGO_HOME", home.as_str())]);
-    let doc = run(&sample, &TESTS, &env);
+    let (once, search, home) = shims(&failing(&log, &when));
+    let doc = run(&search, &home);
     assert!(failed.is_dir(), "the shim failed once: {doc}");
-    set_aside(&doc, shims.path().join("rustc").to_str().unwrap());
+    set_aside(&doc, once.path().join("rustc").to_str().unwrap());
     assert!(!started_cargo(&log), "{doc}");
 }
 
@@ -268,29 +291,26 @@ fn a_run_says_that_its_compiler_is_not_known() {
 }
 
 /// Only the words of a `wrap` can say which Rust it starts, and the variables that fastgate sets do
-/// not reach past it. So no result may say that the pinned one ran.
+/// not reach past it. So no result may say that the pinned one ran. `mise exec --` mostly gives the
+/// pinned release, so a wrap that names none says something only in a shell that chose another one.
 #[test]
-fn a_wrap_that_names_another_compiler_is_told() {
-    let rust = format!("{RUST}wrap = [\"env\", \"RUSTUP_TOOLCHAIN=other\"]\n");
+fn a_wrap_is_told_by_the_compiler_it_names_or_else_by_the_shells_choice() {
+    let target = |name: &str| RUST.replace("target.unit", &format!("target.{name}"));
+    let rust = format!(
+        "{RUST}wrap = [\"env\", \"OF_A_TEST=1\"]\n{}wrap = [\"env\", \"RUSTUP_TOOLCHAIN=other\"]\n{}",
+        target("named"),
+        target("plain")
+    );
     let (sample, rustup) = (workspace(true, &rust, &[""]), two_toolchains());
     for chosen in ["", "other"] {
-        let doc = run(&sample, &["run", "unit"], &shell(rustup.path(), chosen));
+        let doc = run(&sample, &["run", "named"], &shell(rustup.path(), chosen));
         let told = told(&doc);
         assert_eq!(told.len(), 1, "{doc}");
-        for part in ["the `wrap` of `unit` names Rust other", "pins 1.100.1"] {
+        for part in ["the `wrap` of `named` names Rust other", "pins 1.100.1"] {
             assert!(told[0].contains(part), "{part}: {told:?}");
         }
     }
-}
 
-/// `mise exec --` mostly gives the pinned release, so it says something only in a shell that chose
-/// another one.
-#[test]
-fn a_wrap_that_names_no_compiler_is_told_only_when_the_shell_chose_another() {
-    let wrap = "wrap = [\"env\", \"OF_A_TEST=1\"]\n";
-    let plain = RUST.replace("target.unit", "target.plain");
-    let rust = format!("{RUST}{wrap}{plain}");
-    let (sample, rustup) = (workspace(true, &rust, &[""]), two_toolchains());
     let unit = ["run", "unit"];
     let doc = run(&sample, &unit, &shell(rustup.path(), ""));
     assert!(told(&doc).is_empty(), "{doc}");
@@ -305,22 +325,6 @@ fn a_wrap_that_names_no_compiler_is_told_only_when_the_shell_chose_another() {
     assert_eq!(told.len(), 2, "{doc}");
     assert!(told[0].contains("ran in place of"), "{doc}");
     assert!(told[1].contains(not_known), "{doc}");
-}
-
-/// The pinned release takes the place of one that is not installed too, and no download starts.
-#[test]
-fn the_pinned_compiler_wins_over_a_missing_one_that_the_shell_names() {
-    let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
-    let doc = run(&sample, &["run", "unit"], &shell(rustup.path(), "1.2.3"));
-    let told = told(&doc);
-    assert_eq!(told.len(), 1, "{doc}");
-    for part in [
-        "Rust 1.100.1",
-        "ran in place of 1.2.3",
-        "`RUSTUP_TOOLCHAIN=1.2.3`",
-    ] {
-        assert!(told[0].contains(part), "{part}: {told:?}");
-    }
 }
 
 /// Rustup installs what the toolchain file asks for, such as its components, only when no variable
@@ -347,21 +351,6 @@ fn the_shells_compiler_counts_when_the_project_passes_its_variable() {
             reused,
             "{chosen}: {doc}"
         );
-    }
-}
-
-/// What chooses the compiler of the build itself beats every toolchain, so the result says which one
-/// it stands for.
-#[test]
-fn a_run_names_a_compiler_that_the_pin_cannot_replace() {
-    let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
-    let rustc = rustup.path().join("toolchains/other/bin/rustc");
-    let mut env = shell(rustup.path(), "1.100.1").to_vec();
-    env.push(("RUSTC", rustc.to_str().unwrap()));
-    for _ in 0..2 {
-        let doc = run(&sample, &["run", "unit"], &env);
-        set_aside(&doc, "`RUSTC=");
-        assert!(told(&doc)[0].contains("`unit`"), "{doc}");
     }
 }
 
@@ -396,44 +385,33 @@ fn uninstall(rustup: &Path) {
 
 /// A machine without the pinned release says which one is missing, and no other release answers.
 #[test]
-fn a_pinned_release_that_is_not_installed_stops_the_run() {
+fn a_missing_pinned_release_stops_the_run_and_is_never_said_to_have_run() {
     let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
     uninstall(rustup.path());
-    let env = shell(rustup.path(), "other");
-    let (rc, doc) = run_native_json_in(&sample, sample.dir.path(), &["run", "unit"], &env);
+    let run = |env: &[(&str, &str)]| {
+        run_native_json_in(&sample, sample.dir.path(), &["run", "unit"], env)
+    };
+    let (rc, doc) = run(&shell(rustup.path(), "other"));
     assert_eq!(rc, 3, "{doc}");
     let all = doc["diagnostics"].as_array().unwrap().iter();
     let missing =
         |one: &&Value| one["code"] == "FG6020" && one["cause"].to_string().contains("1.100.1");
     assert!(all.filter(missing).count() > 0, "{doc}");
-}
 
-/// An old rustup installs a missing release for any question, and fastgate stops a question that
-/// takes too long. So a shim in front of rustup is not asked for one, and rustup itself says what is
-/// missing.
-#[test]
-fn a_shim_is_not_asked_for_a_pinned_release_that_is_not_installed() {
-    let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
-    uninstall(rustup.path());
+    // An old rustup installs a missing release for any question, and fastgate stops a question that
+    // takes too long. So a shim in front of rustup is not asked for one, and rustup itself says what
+    // is missing.
     let asked = rustup.path().join("asked");
     let note = format!("echo \"${{RUSTUP_TOOLCHAIN-}}\" >> '{}';", asked.display());
     let (_shims, search, home) = shims(&note);
-    let mut env = shell(rustup.path(), "other").to_vec();
-    env.extend([("PATH", search.as_str()), ("CARGO_HOME", home.as_str())]);
-    let (rc, doc) = run_native_json_in(&sample, sample.dir.path(), &["run", "unit"], &env);
+    let (rc, doc) = run(&behind(rustup.path(), "other", (&search, &home)));
     assert_eq!(rc, 3, "{doc}");
     let asked = fs::read_to_string(&asked).unwrap();
     let mut names: Vec<_> = asked.lines().collect();
     names.dedup();
     assert_eq!(names, ["other"], "{doc}");
-}
 
-/// The compiler that `RUSTC` names builds although the pinned release is missing, so no result may
-/// say that the pinned one ran.
-#[test]
-fn a_missing_release_is_never_said_to_have_run() {
-    let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
-    uninstall(rustup.path());
+    // The compiler that `RUSTC` names builds although the pinned release is missing.
     let other = rustup.path().join("toolchains/other/bin");
     let search = std::env::var_os("PATH").unwrap();
     let entries = std::iter::once(other.clone()).chain(std::env::split_paths(&search));
@@ -442,7 +420,7 @@ fn a_missing_release_is_never_said_to_have_run() {
     let rustc = other.join("rustc");
     env.push(("RUSTC", rustc.to_str().unwrap()));
     env.push(("PATH", search.to_str().unwrap()));
-    let (_, doc) = run_native_json_in(&sample, sample.dir.path(), &["run", "unit"], &env);
+    let (_, doc) = run(&env);
     for cause in told(&doc) {
         assert!(!cause.contains("ran in place of"), "{doc}");
         assert!(cause.contains("`RUSTC="), "{doc}");

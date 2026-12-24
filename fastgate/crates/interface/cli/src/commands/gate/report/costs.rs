@@ -1,6 +1,6 @@
 //! What a gate cost, for the store: its whole time and each of its steps and targets.
 
-use super::{Kept, RUNGS, Report, Row, Status};
+use super::{Kept, Report, Row, Status};
 use crate::runview::costs::{self, Costs, Origin, Rung, Stages};
 use fastgate_analytics::outcome;
 use serde_json::{Value, json};
@@ -31,11 +31,7 @@ impl Report {
             "admission_waits": waits,
             "log": {"report": self.kept.as_ref().and_then(Kept::report)},
         });
-        let rungs: Vec<Rung<'_>> = RUNGS
-            .iter()
-            .zip(&self.rungs)
-            .filter_map(|(name, row)| settled(name, row))
-            .collect();
+        let rungs: Vec<Rung<'_>> = self.rungs.iter().filter_map(settled).collect();
         let mut costs = costs::of("gate", origin, &report, &rungs, (&stages, whole, exit))?;
         self.short_id.clone_from(&costs.command.short_id);
         costs.held.clone_from(&self.insights);
@@ -43,7 +39,7 @@ impl Report {
     }
 }
 
-fn settled<'a>(name: &'a str, row: &'a Row) -> Option<Rung<'a>> {
+fn settled(row: &Row) -> Option<Rung<'_>> {
     let status = match row.status {
         Status::Passed => outcome::PASSED,
         Status::Failed => outcome::FAILED,
@@ -51,7 +47,7 @@ fn settled<'a>(name: &'a str, row: &'a Row) -> Option<Rung<'a>> {
         Status::NoWork | Status::NotRun => return None,
     };
     Some(Rung {
-        name,
+        name: row.step.name(),
         status,
         elapsed: Duration::from_millis(row.elapsed_ms?),
         details: row.details.as_ref()?,

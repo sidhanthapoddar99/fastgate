@@ -4,6 +4,7 @@
 use super::{home_of_rustup, names_a_day, pin};
 use fastgate_base::executable::{candidates, is_executable, which};
 use fastgate_base::launch::{Unanswered, bounded};
+use fastgate_base::started::asking;
 use fastgate_base::sync::lock;
 use fastgate_workspace::config::session_environment;
 use sha2::{Digest, Sha256};
@@ -122,7 +123,7 @@ fn ask_within(cwd: &Path, program: &OsStr, set: &[(String, String)], limit: Dura
         .stderr(Stdio::null())
         .envs(set.iter().map(|(name, value)| (name, value)))
         .envs(fastgate_base::env::ASK_ONLY);
-    let said = match bounded(&mut command, MOST, limit) {
+    let said = match asking(|| bounded(&mut command, MOST, limit)) {
         Ok((status, said)) if status.success() => String::from_utf8(said).ok(),
         Ok(_) | Err(Unanswered::NotStarted) => None,
         Err(why) => {

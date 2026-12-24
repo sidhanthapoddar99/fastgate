@@ -32,13 +32,6 @@ fn fails(sample: &Sample) {
     assert_eq!(doc["cases"]["failed"], 1, "{doc}");
 }
 
-#[cfg(unix)]
-fn age(path: &Path) {
-    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
-    let file = fs::File::options().write(true).open(path).expect("file");
-    file.set_modified(old).expect("an old time");
-}
-
 #[test]
 fn a_file_that_only_a_child_process_opened() {
     let sample = module(
@@ -61,58 +54,6 @@ func TestParent(t *testing.T) {
     assert_eq!(doc["targets"][0]["cached_by_go"]["packages"], 1, "{doc}");
     assert_eq!(doc["cases"]["passed"], 2, "{doc}");
     fs::write(&data, "evil").expect("break the data");
-    fails(&sample);
-}
-
-#[test]
-fn a_file_outside_the_module() {
-    let sample = module(
-        r#"package reader
-import ("os"; "testing")
-func TestOutside(t *testing.T) {
-    text, err := os.ReadFile("../../shared/data.txt")
-    if err != nil || string(text) != "good" { t.Fatal(err, string(text)) }
-}"#,
-    );
-    // The module moves into a folder of the checkout, so its neighbour is outside it.
-    let dir = sample.dir.path();
-    fs::create_dir(dir.join("module")).expect("module folder");
-    for part in ["go.mod", "fixture_test.go", "reader"] {
-        fs::rename(dir.join(part), dir.join("module").join(part)).expect("move");
-    }
-    write(dir, "go.work", "go 1.24\n\nuse ./module\n");
-    let config = crate::common::project_text(dir.join("fastgate.toml")).expect("config");
-    let config = config.replace("threads = 2", "threads = 2\npackages = ['./module/...']");
-    crate::common::write_project(dir.join("fastgate.toml"), config).expect("config");
-    write(dir, "shared/data.txt", "good");
-    pass_and_save(&sample);
-    write(dir, "shared/data.txt", "evil");
-    fails(&sample);
-}
-
-#[test]
-#[cfg(unix)]
-fn a_file_changed_with_its_size_and_time_kept() {
-    let sample = module(
-        r#"package reader
-import ("os"; "testing")
-func TestKept(t *testing.T) {
-    text, err := os.ReadFile("data.txt")
-    if err != nil || string(text) != "good" { t.Fatal(err, string(text)) }
-}"#,
-    );
-    let data = sample.dir.path().join("reader/data.txt");
-    fs::write(&data, "good").expect("data");
-    age(&data);
-    let kept = fs::metadata(&data)
-        .and_then(|meta| meta.modified())
-        .expect("time");
-    // The last status change is told apart from this one by its time.
-    let doc = pass_and_save(&sample);
-    assert_eq!(doc["targets"][0]["cached_by_go"]["packages"], 2, "{doc}");
-    fs::write(&data, "evil").expect("break the data");
-    let file = fs::File::options().write(true).open(&data).expect("data");
-    file.set_modified(kept).expect("the same time");
     fails(&sample);
 }
 

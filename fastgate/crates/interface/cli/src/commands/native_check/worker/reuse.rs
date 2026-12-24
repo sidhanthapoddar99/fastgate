@@ -482,7 +482,7 @@ fn keyed(basis: Basis, cwd: PathBuf, own_files: Option<HashSet<PathBuf>>) -> (Ru
     let kind = RunKind::Command {
         argv: words,
         junit: false,
-        threads: None,
+        parallel: None,
     };
     let run = Run {
         kind,

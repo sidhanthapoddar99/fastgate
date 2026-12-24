@@ -604,4 +604,37 @@ mod tests {
         assert_eq!(triple("one"), None);
         assert_ne!(minor("7.0.2"), minor("7.1.0"));
     }
+
+    /// None of these is an answer, so tsc checks, and the note says why.
+    #[cfg(unix)]
+    #[test]
+    fn a_bun_that_prints_no_version_is_stopped_and_says_what_it_did() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("a folder");
+        let root = dir.path();
+        let rows = [
+            ("exec sleep 60", "Bun printed no version within 5 seconds"),
+            (
+                "sleep 60 & echo 1.5.0",
+                "Bun kept its output open after it exited",
+            ),
+            ("echo one", "Bun printed no version"),
+            ("echo 1.5.0; exit 1", "Bun printed no version"),
+        ];
+        let buns = [0, 1, 2, 3].map(|at| root.join(format!("bun{at}")));
+        for (bun, (does, _)) in buns.iter().zip(rows) {
+            std::fs::write(bun, format!("#!/bin/sh\n{does}\n")).expect("written");
+            let mode = std::fs::Permissions::from_mode(0o755);
+            std::fs::set_permissions(bun, mode).expect("it runs");
+        }
+        // Side by side, because the first one takes all of its time.
+        std::thread::scope(|scope| {
+            for (bun, (does, said)) in buns.iter().zip(rows) {
+                scope.spawn(move || {
+                    let answer = asked((root, bun), root, &["--version"]);
+                    assert_eq!(answer, Err(said.to_owned()), "{does}");
+                });
+            }
+        });
+    }
 }

@@ -70,7 +70,7 @@ impl PytestRunner<'_> {
     /// The processes of a run of every case, side by side. One plain pytest when groups save
     /// nothing or do not work for the project.
     pub(super) fn plan(&self, ctx: &RunCtx<'_>, records: &Records) -> Vec<Job> {
-        let width = test_width(self.suite.threads, ctx.width);
+        let width = test_width(self.suite.parallel, ctx.width);
         let whole = vec![Job::default()];
         if !self.split || width < 2 || records.alone.is_some() || records.clash.is_some() {
             return whole;

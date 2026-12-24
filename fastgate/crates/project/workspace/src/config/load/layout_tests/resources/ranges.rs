@@ -7,7 +7,7 @@ const OTHER: &str = ".fastgate/resources/second.yaml";
 #[test]
 fn copies_range_validation_and_binding() {
     let recipe = format!("{RANGE}{SERVICE}{READY}");
-    let suite = format!("{BOUND}[target.t]\nrunner='pytest'\nsplit=false\nthreads=8\n");
+    let suite = format!("{BOUND}[target.t]\nrunner='pytest'\nsplit=false\nparallel=true\n");
     let loaded = loads(&[(MAIL, &recipe), (API, &suite)]);
     for rows in [
         crate::config::show::set_values(&loaded),
@@ -64,6 +64,42 @@ fn copies_range_validation_and_binding() {
     }
     refused(&[
         (MAIL, &recipe.replace("min: 2", "min: 4")),
-        (API, &suite.replace("threads=8", "threads=2")),
+        (API, &suite.replace("parallel=true", "parallel=false")),
     ]);
+}
+
+/// Each process of a whole pytest suite has a copy of every private resource, pytest-xdist's
+/// controller too. A resource of the run is there once.
+#[test]
+fn a_whole_pytest_suite_needs_a_copy_for_each_of_its_processes() {
+    let suite = |args: &str| {
+        format!("{BOUND}[target.t]\nrunner='pytest'\nsplit=false\nthreads=1\nargs=[{args}]\n")
+    };
+    loads(&[(MAIL, SERVICE), (API, &suite(""))]);
+    let mut taken = Vec::new();
+    for args in [
+        "'-n','2'",
+        "'-nauto'",
+        "'--tx=popen'",
+        "'--numprocesses=1','--numprocesses=0'",
+    ] {
+        let (_dir, loaded) = project(&[(MAIL, SERVICE), (API, &suite(args))]);
+        let told = |fault: &Diagnostic| fault.cause.contains("controller");
+        if !loaded.is_err_and(|faults| faults.iter().any(told)) {
+            taken.push(args);
+        }
+    }
+    assert!(taken.is_empty(), "{taken:?}");
+
+    let three = format!("copies: 3\n{SERVICE}{READY}");
+    let two = suite("'--numprocesses=2'");
+    loads(&[(MAIL, &three), (API, &two)]);
+    let both = two.replace("['mail']", "['mail','second']");
+    let second = |share: &str| format!("share: {share}\n{SERVICE}");
+    let why = refused(&[(MAIL, &three), (API, &both), (OTHER, &second("per-worker"))]);
+    assert!(
+        why.iter().any(|e| e.3.contains("resource second")),
+        "{why:?}"
+    );
+    loads(&[(MAIL, &three), (API, &both), (OTHER, &second("run"))]);
 }

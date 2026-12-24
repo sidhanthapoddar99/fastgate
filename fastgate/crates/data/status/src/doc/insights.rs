@@ -52,6 +52,30 @@ pub struct Tracked {
     pub set: Option<StatusSet>,
 }
 
+impl Tracked {
+    /// The unit it is about, by its kind and its name, and the part of it, such as one test, when it
+    /// is not about the whole. `None` when its key names none.
+    pub fn about(&self) -> Option<(&str, &str, Option<&str>)> {
+        let key = fastgate_analytics::insights::track::parts(&self.key)?;
+        Some((key.kind, key.target, key.subject))
+    }
+
+    /// Nobody has to follow it any more.
+    pub fn closed(&self) -> bool {
+        use fastgate_analytics::insights::track::{GONE, Status};
+        let closed = [Status::Fixed.word(), Status::Dropped.word(), GONE];
+        closed.contains(&self.status.as_str())
+    }
+
+    /// A person set where it stands, and did not set it back to the start.
+    pub fn marked(&self) -> bool {
+        use fastgate_analytics::insights::track::{SetBy, Status};
+        let person = SetBy::Person.word();
+        let by_person = self.set.as_ref().is_some_and(|set| set.by == person);
+        by_person && self.status != Status::NotStarted.word()
+    }
+}
+
 /// How a suggestion got its status.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct StatusSet {
@@ -195,6 +219,58 @@ impl From<fastgate_analytics::insights::UnitKind> for UnitKind {
 mod tests {
     use super::*;
     use fastgate_analytics::insights::{Insight as Found, UnitKind as FoundKind};
+
+    #[test]
+    fn a_person_marks_one_and_fastgate_closes_one() {
+        let of = |status: &str, by: Option<&str>| {
+            let tracked = Tracked {
+                key: "FG6914:lint:clippy:".into(),
+                id: String::new(),
+                status: status.into(),
+                seen: 0,
+                missing: 0,
+                first_ms: 0,
+                first: None,
+                last_seen_ms: None,
+                last: None,
+                set: by.map(|by| StatusSet {
+                    by: by.into(),
+                    at_ms: 1,
+                    fastgate: None,
+                }),
+            };
+            (tracked.closed(), tracked.marked())
+        };
+        assert_eq!(of("not-started", None), (false, false));
+        assert_eq!(of("not-started", Some("person")), (false, false));
+        assert_eq!(of("in-progress", Some("person")), (false, true));
+        assert_eq!(of("not-addressed", Some("person")), (false, true));
+        assert_eq!(of("dropped", Some("person")), (true, true));
+        assert_eq!(of("fixed", Some("fastgate")), (true, false));
+        assert_eq!(of("gone", Some("fastgate")), (true, false));
+    }
+
+    #[test]
+    fn a_followed_suggestion_says_what_it_is_about() {
+        let of = |key: &str| Tracked {
+            key: key.into(),
+            id: String::new(),
+            status: String::new(),
+            seen: 0,
+            missing: 0,
+            first_ms: 0,
+            first: None,
+            last_seen_ms: None,
+            last: None,
+            set: None,
+        };
+        let one = of("FG6910:test:api:shop::a_cart: empties");
+        let part = Some("shop::a_cart: empties");
+        assert_eq!(one.about(), Some(("test", "api", part)));
+        let whole = of("FG6914:lint:clippy:");
+        assert_eq!(whole.about(), Some(("lint", "clippy", None)));
+        assert_eq!(of("no key").about(), None);
+    }
 
     #[test]
     fn a_copied_insight_serializes_exactly_as_the_analytics_one() {

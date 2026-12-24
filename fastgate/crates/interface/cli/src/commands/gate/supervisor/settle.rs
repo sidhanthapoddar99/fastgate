@@ -1,7 +1,10 @@
 //! Join the worker's process retirement and authenticated verdict.
 
 use super::fault;
-use crate::commands::gate::{capture::Captured, report::Report};
+use crate::commands::gate::{
+    capture::Captured,
+    report::{Report, Step},
+};
 use crate::frame::spec::Failure;
 use fastgate_queue::{Ended, launch::Interrupt};
 use std::fs::File;
@@ -60,7 +63,7 @@ fn complete(
     };
     report.complete_worker(captured.final_report()?, exit)?;
     if let Some(usage) = &finished.temp {
-        report.rungs[2].attach_temp(usage)?;
+        report.rungs[Step::Test].attach_temp(usage)?;
     }
     report.observe_insight_memory(grant, &finished);
     Ok(())

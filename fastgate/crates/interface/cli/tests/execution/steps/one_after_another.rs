@@ -97,19 +97,14 @@ fn again(s: &Sample, exit: i32) -> Value {
 
 #[test]
 fn a_target_behind_a_step_that_ran_earlier_stores_no_pass_over_a_later_edit() {
-    for (ignored, part, during) in [
-        (false, false, "build"),
-        (false, false, "a"),
-        (true, false, "a"),
-        (false, true, "a"),
-    ] {
-        let s = builds(ignored, part);
+    for (part, during) in [(false, "build"), (true, "a")] {
+        let s = builds(false, part);
         let first = edited(&s, during, &["bad"]);
         assert_eq!(names(&first, "steps"), ["build"], "{first}");
         let told = stale(&first);
         assert!(told.len() == 1 && told[0].contains("`seed`"), "{first}");
         let next = again(&s, 1);
-        let case = format!("ignored {ignored}, part {part}, during {during}: {next}");
+        let case = format!("part {part}, during {during}: {next}");
         assert_eq!(next["cases"]["failed"], 2, "{case}");
     }
 }

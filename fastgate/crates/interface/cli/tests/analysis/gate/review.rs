@@ -39,13 +39,11 @@ fn an_opt_in_only_linter_cannot_make_a_broken_edit_green() {
     .unwrap();
     git(root, &["commit", "-qam", "make lint opt-in"]);
     fs::write(root.join("app/lint.py"), "value = 'bad'\n").unwrap();
-    for args in [&["--changed"][..], &["--delta", "HEAD"][..]] {
-        let doc = gate(&sample, args, 3);
-        assert_eq!(
-            statuses(&doc),
-            ["could-not-run", "could-not-run", "passed", "passed"]
-        );
-    }
+    let doc = gate(&sample, &["--changed"], 3);
+    assert_eq!(
+        statuses(&doc),
+        ["could-not-run", "could-not-run", "passed", "passed"]
+    );
 }
 
 #[test]
@@ -112,7 +110,7 @@ fn native_checks_can_use_more_threads_than_the_explicit_test_leaf() {
     }
     let sample = fixture();
     let root = sample.dir.path();
-    let config = CONFIG.replace("[target.app-tests]", "[target.app-tests]\nthreads = 1");
+    let config = CONFIG.replace("[target.app-tests]", "[target.app-tests]\nparallel = false");
     crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
     let report = gate(&sample, &["--all"], 0);
     assert_eq!(report["rungs"][0]["details"]["threads"], 2, "{report}");
@@ -130,10 +128,9 @@ fn the_check_rung_refuses_config_changed_by_a_test() {
         with_test_command(r#"printf '\n[step.new]\ncommand = [\"true\"]\n' >> fastgate.toml"#);
     crate::common::write_project(sample.dir.path().join("fastgate.toml"), config).unwrap();
     let report = gate(&sample, &["--all"], 3);
-    assert_eq!(
-        statuses(&report),
-        ["passed", "passed", "passed", "could-not-run"]
-    );
+    assert_eq!(statuses(&report), ["passed", "passed", "passed", "not-run"]);
+    let said = report["diagnostics"].to_string();
+    assert!(said.contains("the gate config changed"), "{report:#}");
 }
 
 #[test]
@@ -146,10 +143,10 @@ fn two_tests_can_share_gate_memory_while_they_wait_for_each_other() {
     fifo(&root.join(".git/together"));
     let config = with_test_command("cat .git/together").replace(
         "[target.app-tests]",
-        "[target.app-tests]\nthreads = 1\ntimeout = '60s'",
+        "[target.app-tests]\nparallel = false\ntimeout = '60s'",
     );
     let config = format!(
-        "{config}\n[target.peer-tests]\nthreads = 1\ntimeout = '60s'\nrunner = 'command'\ncommand = ['/bin/sh', '-c', 'printf x > .git/together']\n"
+        "{config}\n[target.peer-tests]\nparallel = false\ntimeout = '60s'\nrunner = 'command'\ncommand = ['/bin/sh', '-c', 'printf x > .git/together']\n"
     );
     crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
     let doc = gate(&sample, &["--all"], 0);

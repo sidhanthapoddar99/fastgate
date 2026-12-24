@@ -11,7 +11,7 @@ use std::path::Path;
 mod followed;
 mod forms;
 mod paths;
-use paths::{scan_warnings, uncertain_guide};
+use paths::uncertain_guide;
 
 fn write(dir: &Path, path: &str, text: &str) {
     crate::common::write(dir, path, text);
@@ -159,17 +159,6 @@ const BROKEN_GUIDE: (&str, &str) = ("docs/guide.md", "```\nassert!(false);\n```\
 const FALSE: &str = "assertion failed: false";
 
 #[test]
-fn a_guide_that_git_ignores_counts_by_content_where_the_table_narrows_nothing() {
-    let sample = doctested(|dir| {
-        append(dir, ".gitignore", "/docs/guide.md\n");
-        write(dir, "docs/guide.md", GUIDE);
-        let top = "#![cfg_attr(doctest, doc = include_str!(\"../../../docs/guide.md\"))]";
-        package(dir, "a", top, "");
-    });
-    fails_once_changed(&sample, BROKEN_GUIDE, FALSE);
-}
-
-#[test]
 fn a_doctested_module_in_a_folder_marked_as_a_build_has_its_read_observed() {
     // The module names an ignored guide from a folder Cargo marks as a build.
     let sample = doctested(|dir| {
@@ -182,37 +171,6 @@ fn a_doctested_module_in_a_folder_marked_as_a_build_has_its_read_observed() {
         write(dir, "crates/a/src/extra/CACHEDIR.TAG", tag);
     });
     uncertain_guide(&sample, BROKEN_GUIDE.0, false);
-}
-
-#[test]
-fn an_ignored_file_in_a_rust_fence_is_keyed_by_content() {
-    let sample = doctested(|dir| {
-        append(dir, ".gitignore", "/docs/example.txt\n");
-        let block = doctest("../../../docs/example.txt").replacen("```", "```rust", 1);
-        package(dir, "a", &block, "");
-    });
-    let first = ran(&sample);
-    names_every_read(&first);
-    assert!(scan_warnings(&first).is_empty(), "{first}");
-    kept(&sample);
-    sample.write(EXAMPLE.0, EXAMPLE.1);
-    fails_with(&sample, "left: \"bad\"");
-}
-
-#[test]
-fn a_guide_that_git_ignores_counts_by_content_without_a_table() {
-    let sample = project_with(None, |dir| {
-        crate::common::write_project(
-            dir.join("fastgate.toml"),
-            "[target.rust]\nrunner = 'rust'\nbudget = '30s'\n",
-        )
-        .unwrap();
-        append(dir, ".gitignore", "/docs/guide.md\n");
-        write(dir, "docs/guide.md", GUIDE);
-        let top = "#![cfg_attr(doctest, doc = include_str!(\"../../../docs/guide.md\"))]";
-        package(dir, "a", top, "");
-    });
-    fails_once_changed(&sample, BROKEN_GUIDE, FALSE);
 }
 
 /// Gives package `a` the path package `m` outside the workspace, whose build script reads

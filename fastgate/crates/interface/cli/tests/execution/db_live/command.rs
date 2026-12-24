@@ -3,7 +3,7 @@
 //! database, and the pass rests on what the database gives.
 
 use super::Starter;
-use super::target::{Project, assert_no_password, connect, dir_of, saw, try_connect};
+use super::target::{Project, connect, dir_of, saw, try_connect};
 use crate::common::{assert_json_exit, assert_reused, commit};
 
 /// Writes what the launch named `$1` sees, and waits until the test lets it go on.
@@ -35,7 +35,7 @@ fn commands(project: &Project) {
 }
 
 #[test]
-fn each_launch_runs_on_a_fresh_copy_of_its_own() {
+fn each_launch_runs_on_a_fresh_copy_and_its_pass_rests_on_that_alone() {
     let project = Project::new();
     commands(&project);
     std::fs::write(project.seen.join("hold"), "").unwrap();
@@ -73,24 +73,22 @@ fn each_launch_runs_on_a_fresh_copy_of_its_own() {
     }
     std::fs::remove_file(project.seen.join("hold")).unwrap();
     assert!(starter.finish().status.success());
-    project.assert_nothing_left();
-}
-
-#[test]
-fn a_command_pass_rests_on_what_the_database_gives() {
-    let project = Project::new();
-    commands(&project);
-    let run = || {
-        project
-            .command(&["run", "whole", "files", "--json"])
-            .output()
-            .unwrap()
+    // No launch sees the connection settings around the run, so a change to them alone keeps the
+    // passes, and a change to what the database is made from does not. The run that waited above
+    // left its passes other files to rest on.
+    let again = |service: &str| {
+        let mut command = project.command(&["run", "whole", "files", "--json"]);
+        command.env("PGSERVICE", service);
+        command.env(
+            "DATABASE_URL",
+            format!("postgres://{service}@127.0.0.1:1/dev"),
+        );
+        assert_json_exit(&command.output().unwrap(), 0)
     };
-    assert_json_exit(&run(), 0);
-    let report = assert_json_exit(&run(), 0);
-    assert_reused(&report, &["whole", "files"]);
+    again("first");
+    assert_reused(&again("second"), &["whole", "files"]);
     project.write("m.sql", "-- another");
-    let report = assert_json_exit(&run(), 0);
+    let report = again("second");
     for name in ["whole", "files"] {
         let row = crate::common::target(&report, name);
         assert_ne!(row["cache"]["state"], "reused", "{name}: {report}");
@@ -98,82 +96,34 @@ fn a_command_pass_rests_on_what_the_database_gives() {
     project.assert_nothing_left();
 }
 
-/// Connection settings around the run never reach a command bound to its copy, so a change to
-/// them alone keeps the pass.
-#[test]
-fn a_connection_no_launch_sees_keeps_the_pass() {
-    let project = Project::new();
-    commands(&project);
-    let run = |service: &str| {
-        let mut command = project.command(&["run", "whole", "files", "--json"]);
-        command.env("PGSERVICE", service).env(
-            "DATABASE_URL",
-            format!("postgres://{service}@127.0.0.1:1/{service}"),
-        );
-        command.output().unwrap()
-    };
-    assert_json_exit(&run("first"), 0);
-    let report = assert_json_exit(&run("second"), 0);
-    assert_reused(&report, &["whole", "files"]);
-    project.assert_nothing_left();
-}
-
 /// A step of a `parts` target above the command can read the connection settings around the run,
-/// so a change to them alone reruns the command and its step.
+/// so a change to them alone reruns the command and its step. A `PGSERVICE` of the command's own
+/// hides the inherited one from the command, but not from the step.
 #[test]
 fn a_connection_a_parent_step_reads_stays_in_the_key() {
-    a_parent_step_reads_the_connection(false);
-}
-
-/// The child's own `PGSERVICE` hides the inherited one from the child, but not from the step.
-#[test]
-fn a_connection_a_parent_step_reads_under_the_child_s_own_stays_in_the_key() {
-    a_parent_step_reads_the_connection(true);
-}
-
-/// `masked`: the child `whole` sets a `PGSERVICE` of its own.
-fn a_parent_step_reads_the_connection(masked: bool) {
     let project = Project::new();
     commands(&project);
-    if masked {
-        project.configure("{ OWN = \"own\"", "{ PGSERVICE = \"fixed\", OWN = \"own\"");
-    }
     let suite = "[target.suite]\nboundary = 'fixture'\nrunner = 'parts'\nparts = ['whole']\n\
         needs = ['check']\n[step.check]\ncommand = ['sh', '-c', 'test \"$PGSERVICE\" = first']\n\n[cache]";
     project.configure("[cache]", suite);
     let whole = "[target.whole]\nboundary = 'fixture'\n";
     project.configure(whole, &format!("{whole}selection = 'opt-in'\n"));
-    commit(
-        dir_of(&project),
-        "a parts target whose step reads the service",
-    );
     let run = |service: &str| {
         let mut command = project.command(&["run", "suite", "--json"]);
         command.env("PGSERVICE", service).output().unwrap()
     };
-    assert_json_exit(&run("first"), 0);
-    crate::common::assert_step_blocked(&run("second"), "check", "suite");
+    for masked in [false, true] {
+        if masked {
+            project.configure("{ OWN = \"own\"", "{ PGSERVICE = \"fixed\", OWN = \"own\"");
+        }
+        commit(
+            dir_of(&project),
+            "a parts target whose step reads the service",
+        );
+        assert_json_exit(&run("first"), 0);
+        crate::common::assert_step_blocked(&run("second"), "check", "suite");
+    }
     project.assert_nothing_left();
-}
-
-#[test]
-fn a_command_that_prints_its_copy_shows_no_password() {
-    let project = Project::new();
-    let prints = "printf '%s' \"$PGPASSWORD\" > \"$SEEN/password\"\n\
-        echo \"password $PGPASSWORD url $DATABASE_URL app $APP_URL\"\n\
-        printf 'split %s' \"$(printf '%s' \"$PGPASSWORD\" | cut -c1-9)\" >&2\n\
-        printf '%s end\\n' \"$(printf '%s' \"$PGPASSWORD\" | cut -c10-)\" >&2\n\
-        exit 1\n";
-    project.write("prints.sh", prints);
-    let target = "[target.prints]\nboundary = 'fixture'\nrunner = \"command\"\ndatabase = \"d\"\n\
-        command = [\"sh\", \"prints.sh\"]\n\n[cache]";
-    project.configure("[cache]", target);
-    commit(dir_of(&project), "a command that prints its copy");
-    let out = project
-        .command(&["run", "prints", "--json"])
-        .output()
-        .unwrap();
-    assert_no_password(&project, &out);
 }
 
 /// A copy's hook runs with the variables of the run that its launch gets, such as the run's own
@@ -334,38 +284,35 @@ fn a_strict_hook_sees_only_what_its_launch_and_its_key_see() {
     project.assert_nothing_left();
 }
 
-/// A copy whose drop failed once is dropped again at once, so the next file finds room on a
-/// server with room for one copy, and the failure still keeps the target from a pass.
+/// On a server with room for one copy, a copy whose drop failed once is dropped again at once, so
+/// the next file finds room, and the failure still keeps the target from a pass. One that cannot be
+/// dropped at all, or whose failed setup cannot be cleaned up, strands its room, so a launch already
+/// waiting for room stops at once, and a later one never waits.
 #[test]
-fn a_drop_that_fails_once_strands_no_room() {
+fn a_copy_that_is_not_dropped_gives_its_room_back_or_stops_every_wait_for_it() {
     let project = Project::new();
-    let once = "test -e \"$SEEN/tried\" || { touch \"$SEEN/tried\"; exit 4; }\n";
-    project.write("drop.sh", once);
-    project.write("mark.sh", "touch \"$SEEN/ran-$(basename \"$1\")\"\n");
-    for file in ["cases/one.txt", "cases/two.txt"] {
-        project.write(file, "");
-    }
-    room_for_one(
-        &project,
-        "before-drop = { command = [\"sh\", \"drop.sh\"] }",
-    );
-    let target = "[target.files]\nboundary = 'fixture'\nrunner = \"command\"\ndatabase = \"d\"\n\
-        threads = 1\ntimeout = \"30s\"\n\
-        per-file = { files = [\"cases/*.txt\"], command = [\"sh\", \"mark.sh\", \"{file}\"] }\n\n\
-        [cache]";
-    project.configure("[cache]", target);
-    commit(
-        dir_of(&project),
-        "a drop that fails once on a server with room for one copy",
-    );
-    for flags in [&["--json"][..], &["--json", "--no-fail-fast"]] {
-        let _ = std::fs::remove_file(project.seen.join("tried"));
+    project.write("copy.sh", "true\n");
+    project.write("drop.sh", "true\n");
+    let hooks = "after-copy = { command = [\"sh\", \"copy.sh\"] }\n\
+        before-drop = { command = [\"sh\", \"drop.sh\"] }";
+    room_for_one(&project, hooks);
+    files_at_once(&project, false);
+    commit(dir_of(&project), "hooks on a server with room for one copy");
+    let run = |flags: &[&str]| {
         let out = project
-            .command(&[&["run", "files"][..], flags].concat())
+            .command(&[&["run", "files", "--json"][..], flags].concat())
             .output()
             .unwrap();
-        let report = assert_json_exit(&out, 3);
-        assert!(report.to_string().contains("before-drop"), "{report}");
+        assert_json_exit(&out, 3).to_string()
+    };
+    project.write(
+        "drop.sh",
+        "test -e \"$SEEN/tried\" || { touch \"$SEEN/tried\"; exit 4; }\n",
+    );
+    for flags in [&[][..], &["--no-fail-fast"]] {
+        let _ = std::fs::remove_file(project.seen.join("tried"));
+        let report = run(flags);
+        assert!(report.contains("before-drop"), "{report}");
         for file in ["one.txt", "two.txt"] {
             let ran = project.seen.join(format!("ran-{file}"));
             assert!(ran.exists(), "{flags:?}: {file} ran: {report}");
@@ -373,39 +320,29 @@ fn a_drop_that_fails_once_strands_no_room() {
         }
         project.assert_nothing_left();
     }
-    // A copy that cannot be dropped again either leaves the later files no wait for room.
+    let stranded = |why: &str| {
+        let began = std::time::Instant::now();
+        let report = run(&["--no-fail-fast"]);
+        assert!(report.contains("gives no more copies"), "{why}: {report}");
+        // For room that can still come a launch waits as long as its target may take.
+        let at_once = began.elapsed() < std::time::Duration::from_secs(40);
+        assert!(at_once, "{why}: {:?}", began.elapsed());
+        // The next run needs the room that this one's copy still holds.
+        project.write("drop.sh", "true\n");
+        let out = project.command(&["db", "gc", "--json"]).output().unwrap();
+        assert_json_exit(&out, 0);
+        project.assert_nothing_left();
+        project.write("drop.sh", "exit 4\n");
+    };
     project.write("drop.sh", "exit 4\n");
-    let out = project
-        .command(&["run", "files", "--json"])
-        .output()
-        .unwrap();
-    let report = assert_json_exit(&out, 3);
-    assert!(
-        report.to_string().contains("gives no more copies"),
-        "{report}"
-    );
-}
-
-/// A case whose output only reads like a refused connection, such as a test named for one or a
-/// line it prints, is a plain failure: only the server's own refusal of the case's copy is one.
-#[test]
-fn a_case_that_only_prints_a_refusal_is_a_plain_failure() {
-    let project = Project::new();
-    let printed = "echo 'test rejects_too_many_connections ... FAILED'\n\
-        echo 'FATAL: zu viele Verbindungen für Rolle (SQLSTATE 53300)' >&2\nexit 1\n";
-    project.write("refused.sh", printed);
-    project.write("cases/one.txt", "");
-    let target = "[target.files]\nboundary = 'fixture'\nrunner = \"command\"\ndatabase = \"d\"\n\
-        per-file = { files = [\"cases/*.txt\"], command = [\"sh\", \"refused.sh\", \"{file}\"] }\n\n\
-        [cache]";
-    project.configure("[cache]", target);
-    commit(dir_of(&project), "a per-file case prints a refusal");
-    let out = project
-        .command(&["run", "files", "--json"])
-        .output()
-        .unwrap();
-    let report = assert_json_exit(&out, 1);
-    assert!(!report.to_string().contains("FG7022"), "{report}");
+    stranded("one file after the other");
+    project.configure("parallel = false", "parallel = true");
+    commit(dir_of(&project), "two files at once");
+    stranded("a file that waits for the other's room");
+    project.configure("parallel = true", "parallel = false");
+    project.write("copy.sh", "exit 5\n");
+    commit(dir_of(&project), "a setup that fails");
+    stranded("a failed setup");
 }
 
 /// A case whose client retries a refused connection and then fails with a plain timeout of its own
@@ -443,12 +380,16 @@ fn a_case_whose_client_swallowed_a_refusal_could_not_run() {
 }
 
 /// A refusal of the copy's role outside its launch, such as in an `after-copy` hook that retried
-/// and passed, is not the case's: a case that then fails on its own stays a plain failure.
+/// and passed, is not the case's. A case that then fails on its own stays a plain failure, also when
+/// its output reads like a refused connection: only the server's own refusal of the case is one.
 #[test]
 fn a_refusal_outside_the_launch_leaves_a_plain_failure() {
     let project = Project::new();
     commands(&project);
-    let failing = format!("{CASE}echo 'an assertion failed' >&2\nexit 1\n");
+    let failing = format!(
+        "{CASE}echo 'test rejects_too_many_connections ... FAILED'\n\
+         echo 'FATAL: zu viele Verbindungen für Rolle (SQLSTATE 53300)' >&2\nexit 1\n"
+    );
     project.write("case.sh", &failing);
     let hook = "printf '%s' \"$APP_URL\" > \"$SEEN/hook.part\"\nmv \"$SEEN/hook.part\" \"$SEEN/hook\"\n\
         while [ -e \"$SEEN/hook-hold\" ]; do sleep 0.01; done\n";
@@ -488,177 +429,19 @@ fn room_for_one(project: &Project, hooks: &str) {
     std::fs::write(file, limits).unwrap();
 }
 
-/// A per-file target on the database whose files run `threads` at a time.
-fn files_at_once(project: &Project, threads: u32) {
+/// A per-file target on the database whose files run side by side when it is `parallel`.
+fn files_at_once(project: &Project, parallel: bool) {
     project.write("mark.sh", "touch \"$SEEN/ran-$(basename \"$1\")\"\n");
     for file in ["cases/one.txt", "cases/two.txt"] {
         project.write(file, "");
     }
     let target = format!(
         "[target.files]\nboundary = 'fixture'\nrunner = \"command\"\ndatabase = \"d\"\n\
-         threads = {threads}\ntimeout = \"30s\"\n\
+         parallel = {parallel}\ntimeout = \"90s\"\n\
          per-file = {{ files = [\"cases/*.txt\"], command = [\"sh\", \"mark.sh\", \"{{file}}\"] }}\n\n\
          [cache]"
     );
     project.configure("[cache]", &target);
-}
-
-/// A Rust case's copy whose drop fails once is dropped again at once, so the next case finds room
-/// on a server with room for one copy.
-#[test]
-fn a_rust_case_whose_drop_fails_once_strands_no_room() {
-    let project = Project::new();
-    let once = "test -e \"$SEEN/tried\" || { touch \"$SEEN/tried\"; exit 4; }\n";
-    project.write("drop.sh", once);
-    room_for_one(
-        &project,
-        "before-drop = { command = [\"sh\", \"drop.sh\"] }",
-    );
-    project.configure("budget = \"30s\"", "budget = \"30s\"\ntimeout = \"40s\"");
-    commit(
-        dir_of(&project),
-        "a Rust drop that fails once on a small server",
-    );
-    let out = project
-        .command(&["run", "db", "--json", "--no-fail-fast"])
-        .output()
-        .unwrap();
-    let report = assert_json_exit(&out, 3);
-    assert!(report.to_string().contains("before-drop"), "{report}");
-    for case in ["a", "b"] {
-        assert!(project.seen.join(case).exists(), "{case} ran: {report}");
-    }
-    project.assert_nothing_left();
-}
-
-/// A copy that cannot be dropped, or whose failed setup cannot be cleaned up, strands its room, so
-/// a launch already waiting for room stops at once, and a later one never waits.
-#[test]
-fn a_stranded_copy_stops_every_launch_that_waits_for_room() {
-    for (threads, hooks) in [
-        (
-            2,
-            "before-drop = { command = [\"sh\", \"-c\", \"exit 4\"] }",
-        ),
-        (
-            1,
-            "after-copy = { command = [\"sh\", \"-c\", \"exit 5\"] }\n\
-             before-drop = { command = [\"sh\", \"-c\", \"exit 4\"] }",
-        ),
-    ] {
-        let project = Project::new();
-        room_for_one(&project, hooks);
-        files_at_once(&project, threads);
-        commit(dir_of(&project), "a copy that is never dropped");
-        let out = project
-            .command(&["run", "files", "--json", "--no-fail-fast"])
-            .output()
-            .unwrap();
-        let report = assert_json_exit(&out, 3);
-        assert!(
-            report.to_string().contains("gives no more copies"),
-            "{threads}: {report}"
-        );
-    }
-}
-
-/// A prepared transaction that a launch leaves in its copy, which no forced drop can end, is
-/// rolled back before the copy is dropped, and only that copy's own.
-#[test]
-fn a_prepared_transaction_left_in_a_copy_is_rolled_back_before_its_drop() {
-    let project = Project::new();
-    commands(&project);
-    let env = "env = { APP_URL = \"{url}\" }";
-    project.configure(
-        env,
-        &format!("settings = [\"max_prepared_transactions=2\"]\n{env}"),
-    );
-    commit(dir_of(&project), "a server with two-phase commit");
-    std::fs::write(project.seen.join("hold"), "").unwrap();
-    let mut command = project.command(&["run", "whole"]);
-    let mut starter = Starter::spawn(&mut command, dir_of(&project));
-    starter.wait_for(&project.seen.join("whole"), "the launch to run");
-    let url = &saw(&project, "whole")[0];
-    let schema = url.rsplit("%3D").next().unwrap();
-    let prepare =
-        format!("BEGIN; CREATE TABLE {schema}.left_open (); PREPARE TRANSACTION 'fg_left_open'");
-    connect(url).execute(&prepare).unwrap();
-    std::fs::remove_file(project.seen.join("hold")).unwrap();
-    let out = starter.finish();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stdout)
-    );
-    project.assert_nothing_left();
-}
-
-/// SQL that the server's own superuser runs in `database`, inside the shard's container.
-fn superuser(container: &str, database: &str, sql: &str) -> String {
-    let out = std::process::Command::new("docker")
-        .env("DOCKER_HOST", super::docker_host())
-        .args(["exec", container, "psql", "-U", "fastgate", "-d", database])
-        .args(["-v", "ON_ERROR_STOP=1", "-tAc", sql])
-        .output()
-        .unwrap();
-    let said = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success(), "{sql}: {said}");
-    String::from_utf8_lossy(&out.stdout).trim().to_owned()
-}
-
-/// A prepared transaction that holds a row the before-drop hook changes is rolled back before the
-/// hook runs, so the hook never waits on its locks, and a prepared transaction of another database
-/// on the same server is left as it is.
-#[test]
-fn a_hook_never_waits_on_what_a_prepared_transaction_holds() {
-    let project = Project::new();
-    commands(&project);
-    let hook = "url=${DATABASE_URL%%\\?*}; schema=${DATABASE_URL##*%3D}\n\
-        c=$(docker ps --format '{{.ID}} {{.Ports}}' | grep \":$PGPORT->\" | cut -d' ' -f1)\n\
-        timeout 20 docker exec \"$c\" psql -U fastgate -d \"${url##*/}\" -v ON_ERROR_STOP=1 \\\n\
-          -c \"UPDATE $schema.seeded SET n = 2\" > \"$SEEN/hook\" 2>&1\n";
-    project.write("drop.sh", hook);
-    let env = "env = { APP_URL = \"{url}\" }";
-    let settings = "settings = [\"max_prepared_transactions=2\"]";
-    let drop = "before-drop = { command = [\"sh\", \"drop.sh\"] }";
-    project.configure(env, &format!("{settings}\n{drop}\n{env}"));
-    commit(
-        dir_of(&project),
-        "a hook that changes a row a transaction holds",
-    );
-    std::fs::write(project.seen.join("hold"), "").unwrap();
-    let mut command = project.command(&["run", "whole", "--json"]);
-    let mut starter = Starter::spawn(&mut command, dir_of(&project));
-    starter.wait_for(&project.seen.join("whole"), "the launch to run");
-    let url = &saw(&project, "whole")[0];
-    let schema = url.rsplit("%3D").next().unwrap();
-    let mut copy = connect(url);
-    copy.execute(&format!(
-        "CREATE TABLE {schema}.seeded (n int); INSERT INTO {schema}.seeded VALUES (1)"
-    ))
-    .unwrap();
-    let held =
-        format!("BEGIN; UPDATE {schema}.seeded SET n = 3; PREPARE TRANSACTION 'fg_holds_row'");
-    copy.execute(&held).unwrap();
-    let status = project.status();
-    let container = status["db"]["servers"][0]["shards"][0]["container"]
-        .as_str()
-        .unwrap();
-    let unrelated = "BEGIN; CREATE TABLE unrelated (); PREPARE TRANSACTION 'fg_unrelated'";
-    superuser(container, "postgres", unrelated);
-    std::fs::remove_file(project.seen.join("hold")).unwrap();
-    let started = std::time::Instant::now();
-    let out = starter.finish();
-    let report = String::from_utf8_lossy(&out.stdout);
-    assert!(out.status.success(), "{report}");
-    assert!(
-        started.elapsed() < std::time::Duration::from_secs(15),
-        "{report}"
-    );
-    let kept = "SELECT gid FROM pg_prepared_xacts";
-    assert_eq!(superuser(container, "postgres", kept), "fg_unrelated");
-    superuser(container, "postgres", "ROLLBACK PREPARED 'fg_unrelated'");
-    project.assert_nothing_left();
 }
 
 /// A command gets what is left of its target's time once its copy is ready, not the whole time

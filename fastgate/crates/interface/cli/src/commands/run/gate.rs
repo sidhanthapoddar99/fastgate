@@ -7,7 +7,7 @@ use crate::commands::queue::project::Checkout;
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
 use clap::ArgMatches;
-use fastgate_base::RunId;
+use fastgate_base::{RunId, started::Mark};
 use fastgate_queue::history::WorkloadHistory;
 use fastgate_queue::{Lease, Queue};
 use fastgate_run::verdict_cache::Answered;
@@ -151,13 +151,13 @@ impl Tests<'_> {
         })
     }
 
-    /// Runs what `answered` leaves of the rung inside the gate's `lease`. `ran` says that a process
-    /// ran since `answered` was settled.
+    /// Runs what `answered` leaves of the rung inside the gate's `lease`. `looked` was taken before
+    /// `answered` was settled.
     pub(in crate::commands) fn run(
         &self,
         ctx: &Ctx<'_>,
         (queue, lease): (&Queue, &Lease),
-        (answered, ran): (&Answered, bool),
+        (answered, looked): (&Answered, Mark),
     ) -> Result<Outcome, Failure> {
         if !self.left(answered).targets.is_empty() {
             let outcome = self.round(ctx, (queue, lease), answered)?;
@@ -168,12 +168,12 @@ impl Tests<'_> {
         }
         // `answered` speaks for the checkout as it was looked at, so it is looked at again only
         // after a process ran that may have written a file.
-        let moved = if ran {
+        let moved = if looked.quiet() {
+            Default::default()
+        } else {
             self.with(self.picked, Some(answered), |work| {
                 work.answers_moved(self.home)
             })
-        } else {
-            Default::default()
         };
         if moved.is_empty() {
             return self.reused(ctx, answered);

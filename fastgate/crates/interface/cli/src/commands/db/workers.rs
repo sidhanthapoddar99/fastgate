@@ -76,11 +76,10 @@ pub(super) fn pools(
         if let Some((min, max)) = loaded.copy_range(run)
             && let Some(cost) = loaded.pool_memory(run)
         {
-            let cap = kind.thread_cap().map_or(max, |t| t.get().saturating_add(1));
             groups.push(Pool {
                 target: Some(name.into()),
                 min,
-                max: max.min(cap),
+                max: if kind.parallel() { max } else { max.min(2) },
                 cost,
             });
         } else if matches!(
@@ -90,7 +89,7 @@ pub(super) fn pools(
                 ..
             })
         ) {
-            let workers = kind.thread_cap().map_or(15, |t| t.get().min(15));
+            let workers = if kind.parallel() { 15 } else { 1 };
             groups.push(Pool {
                 target: None,
                 min: 2,

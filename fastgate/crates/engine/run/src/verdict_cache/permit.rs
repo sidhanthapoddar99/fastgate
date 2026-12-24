@@ -192,8 +192,13 @@ mod tests {
 
     #[test]
     fn a_missing_store_cannot_hide_settings_that_require_fresh_tests() {
-        for setting in ["cache-inputs = 'never'", "container-images = ['db:1']"] {
-            let target = loaded(&format!("runner = 'go'\n{setting}\n"), "");
+        let step = "[step.service]\ncommand = ['true']\n";
+        for setting in [
+            "cache-inputs = 'never'",
+            "container-images = ['db:1']",
+            "needs = ['service']",
+        ] {
+            let target = loaded(&format!("runner = 'go'\n{setting}\n"), step);
             assert!(
                 tool_replay(&target.config, "t", None, None) == ToolReplay::Off,
                 "{setting}"

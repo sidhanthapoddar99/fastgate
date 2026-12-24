@@ -38,7 +38,7 @@ fn concurrent(fail_probe: bool) {
             &api,
             fs::read_to_string(&api)
                 .unwrap()
-                .replace("runner='command'", "runner='command'\nthreads=1"),
+                .replace("runner='command'", "runner='command'\nparallel=false"),
         )
         .unwrap();
         let mut fixed = env.to_vec();
@@ -180,7 +180,7 @@ fn drain_after_death(unrelated: bool, secret: Option<bool>) {
             &api,
             fs::read_to_string(&api).unwrap().replace(
                 "runner='command'",
-                "runner='command'\nthreads=1\ntimeout='30s' ",
+                "runner='command'\nparallel=false\ntimeout='30s' ",
             ),
         )
         .unwrap();
@@ -326,7 +326,7 @@ fn warm_cases_start_together_after_one_check_and_revalidate_inputs() {
             dir,
             ".fastgate/boundaries/api.toml",
             &format!(
-                "paths=['cases/**']\nresources=['web']\n[target.a]\nthreads=2\ntimeout='30s'\n{}",
+                "paths=['cases/**']\nresources=['web']\n[target.a]\nparallel=true\ntimeout='30s'\n{}",
                 native::FILES
             ),
         );
@@ -371,7 +371,7 @@ fn warm_cases_recheck_an_external_answer_before_the_next_start() {
             dir,
             ".fastgate/boundaries/api.toml",
             &format!(
-                "paths=['cases/**']\nresources=['web']\n[target.a]\nthreads=1\n{}",
+                "paths=['cases/**']\nresources=['web']\n[target.a]\nparallel=false\n{}",
                 native::FILES
             ),
         );
@@ -406,7 +406,7 @@ fn a_peer_health_probe_invalidates_an_earlier_borrowers_masks() {
             &api,
             fs::read_to_string(&api)
                 .unwrap()
-                .replace("runner='command'", "runner='command'\nthreads=1"),
+                .replace("runner='command'", "runner='command'\nparallel=false"),
         )
         .unwrap();
         let helper=TOOL.replace("echo \"probe $g\"",r#"if test -f "$s/latest"; then value=peer-secret-value; else value=first-secret-value; fi

@@ -52,8 +52,9 @@ impl Files {
     }
 
     /// Looks again as [`Files::again`] does. When something moved, gives that look, whole and
-    /// finished, with what moved. This look's rows save reading a file only where its stamps
-    /// still vouch, as the index on disk does for [`Files::look`].
+    /// finished, with the paths that moved: none when only what Git has staged or how it lists a
+    /// folder did. This look's rows save reading a file only where its stamps still vouch, as the
+    /// index on disk does for [`Files::look`].
     pub(crate) fn later(&self, until: Instant) -> Result<Option<(Files, Vec<PathBuf>)>, Unkeyable> {
         let look = look(&self.root, &self.exclude, until);
         let mut list = list(&self.repo, &look)?;
@@ -71,7 +72,8 @@ impl Files {
             .iter()
             .map(|tree| &tree.folders)
             .eq(list.trees.iter().map(|tree| &tree.folders));
-        if moved.is_empty() && same_folders {
+        // What Git has staged moves alone too, and an answer of Git is keyed by it.
+        if moved.is_empty() && same_folders && list.index == self.index {
             return Ok(None);
         }
         let mut unwritten = self.unwritten + stale;
@@ -291,7 +293,7 @@ impl Files {
 }
 
 /// The paths that only one of two looks lists, or that have another revision in the second one.
-fn moved(was: &Table, now: &Table) -> Vec<PathBuf> {
+pub(super) fn moved(was: &Table, now: &Table) -> Vec<PathBuf> {
     let gone = was.rows().filter(|(path, _)| now.position(path).is_none());
     let refused = |path: &str| was.refused.get(path) == now.refused.get(path);
     let moved = now.rows().enumerate().filter(|&(at, (path, seen))| {

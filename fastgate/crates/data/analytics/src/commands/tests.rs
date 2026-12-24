@@ -87,6 +87,7 @@ fn command(id: &str, started_ms: i64) -> Command {
         reused: Vec::new(),
         units: Vec::new(),
         failures: Vec::new(),
+        graph: None,
     }
 }
 

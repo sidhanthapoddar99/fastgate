@@ -128,12 +128,7 @@ fn verify_job(job: &TargetJob, task: &Task, loaded: &Loaded, lease: &Lease) -> R
         (None, _) => false,
     };
     let fits = match task {
-        Task::Leaf(_) => {
-            let run = loaded.config.runs.get(job.leaf());
-            let cap = run.and_then(|run| run.kind.command_width());
-            cap.is_none_or(|cap| job.threads <= cap)
-        }
-        // They take their own width, not the leaf's.
+        Task::Leaf(_) => loaded.config.runs.contains_key(job.leaf()),
         Task::Steps(steps) => {
             let known = |name: &String| loaded.config.steps.contains_key(name);
             !steps.recipe.is_empty() && steps.recipe.iter().all(known)
@@ -162,6 +157,7 @@ fn gate_and_native_plans_cannot_be_run_workers() {
             answered: Default::default(),
             drawn: Default::default(),
             seen: None,
+            files: None,
         },
     ] {
         let mut selection = vec!["t".to_owned()];

@@ -99,6 +99,8 @@ pub struct Request<'a> {
     /// Whether another worker of this run may store a pass from a build this one makes, so a
     /// builder that stores none itself still names its compiler.
     pub shares_passes: bool,
+    /// Hears which tests have run for a while. Nothing the run does depends on it.
+    pub hears: &'a crate::running::Hears<'a>,
 }
 
 /// One target's result.
@@ -734,13 +736,11 @@ fn each_target(
             }
         };
         progress(Event::End(name, report.status));
-        if report.reused.is_none() {
-            if !report.wall.is_zero() {
-                report.in_run_queue_ms = delay;
-            }
-            if let Some(cache) = cache.as_deref_mut() {
-                cache.commands_ran();
-            }
+        if report.reused.is_none() && !report.wall.is_zero() {
+            report.in_run_queue_ms = delay;
+        }
+        if let Some(cache) = cache.as_deref_mut() {
+            cache.commands_ended();
         }
         targets.push(report);
         if !matches!(phase, Phase::Running) {

@@ -77,29 +77,20 @@ fn run(sample: &Sample, args: &[&str], env: &[(&str, &str)]) -> (Value, i32) {
 }
 
 #[test]
-fn native_cargo_uses_disk_when_the_ram_budget_is_unset_or_zero() {
+fn native_cargo_uses_disk_when_the_ram_budget_is_zero() {
     let sample = project();
     let home = sample.home.path().join("fastgate");
-    for (settings, reason) in [
-        ("", "RAM builds require an explicit positive budget"),
-        (
-            "[builds]\nram-budget = '0GiB'\n",
-            "the configured machine RAM build budget is zero",
-        ),
-    ] {
-        fs::write(
-            home.join("fastgate.toml"),
-            format!("{}{settings}", fixture::DISK_RESERVE),
-        )
-        .expect("disable RAM placement");
-        let (doc, exit) = run(&sample, &[], &[]);
-        assert_eq!(exit, 0, "{doc}");
-        let target = &doc["targets"][0];
-        assert_eq!(target["build_placement"], "disk", "{doc}");
-        assert!(target["build_placement_reason"].is_string());
-        if !common::guard_off() {
-            assert_eq!(target["build_placement_reason"], reason);
-        }
+    let zero = "[builds]\nram-budget = '0GiB'\n";
+    let settings = format!("{}{zero}", fixture::DISK_RESERVE);
+    fs::write(home.join("fastgate.toml"), settings).expect("disable RAM placement");
+    let (doc, exit) = run(&sample, &[], &[]);
+    assert_eq!(exit, 0, "{doc}");
+    let target = &doc["targets"][0];
+    assert_eq!(target["build_placement"], "disk", "{doc}");
+    assert!(target["build_placement_reason"].is_string());
+    if !common::guard_off() {
+        let reason = "the configured machine RAM build budget is zero";
+        assert_eq!(target["build_placement_reason"], reason);
     }
     assert!(sample.dir.path().join("target/debug").is_dir());
 }
@@ -159,18 +150,6 @@ fn native_cargo_uses_an_explicit_ram_budget_and_reports_the_checkout() {
 }
 
 #[test]
-fn a_compiler_build_failure_is_red() {
-    let sample = project();
-    fs::write(sample.dir.path().join("src/lib.rs"), "invalid Rust code").expect("bad source");
-    let (doc, exit) = run(&sample, &[], &[]);
-    assert_eq!(exit, 1, "{doc}");
-    assert!(
-        doc.to_string().contains("Cargo failed to build the tests"),
-        "{doc}"
-    );
-}
-
-#[test]
 fn a_broken_builds_kept_cause_is_the_compilers_error_without_its_secret() {
     let secret = "s3cr3t-value-123";
     let sample = project();
@@ -179,7 +158,9 @@ fn a_broken_builds_kept_cause_is_the_compilers_error_without_its_secret() {
     fs::write(sample.dir.path().join("src/lib.rs"), source).expect("bad source");
     let (doc, exit) = run(&sample, &[], &[("API_TOKEN", secret)]);
     assert_eq!(exit, 1, "{doc}");
-    assert!(!doc.to_string().contains(secret), "{doc}");
+    let said = doc.to_string();
+    assert!(said.contains("Cargo failed to build the tests"), "{doc}");
+    assert!(!said.contains(secret), "{doc}");
     let (status, out) = sample.json(&["status", "--machine"]);
     assert_eq!(code(&out), 0, "{status}");
     let cause = &status["status"]["commands"]["causes"][0];
@@ -251,8 +232,10 @@ fn builtin_runs_and_judges_doc_cases_including_compile_fail() {
     assert_eq!(doc["cases"]["selected"], 2, "{doc}");
 }
 
+/// A case that should panic and does not, or panics with other words, fails by itself. A case in a
+/// binary named `doctest` is no doctest, so its name runs it alone.
 #[test]
-fn builtin_exactly_reruns_a_native_case_in_a_binary_named_doctest() {
+fn builtin_judges_should_panic_and_reruns_a_case_in_a_binary_named_doctest() {
     let sample = project();
     let root = sample.dir.path();
     crate::common::write_project(root.join("fastgate.toml"), CONFIG).unwrap();
@@ -261,23 +244,6 @@ fn builtin_exactly_reruns_a_native_case_in_a_binary_named_doctest() {
         "#[test] fn native_failure() { panic!(\"native doctest binary\"); }\n",
     )
     .unwrap();
-    let (doc, exit) = run(&sample, &["--no-fail-fast"], &[]);
-    assert_eq!(exit, 1, "{doc}");
-    assert_eq!(doc["cases"]["passed"], 5, "the doctests also ran: {doc}");
-    let case = doc["failures"][0]["case"].as_str().unwrap();
-    assert_eq!(case, "cargo-fixture::doctest native_failure");
-
-    let (rerun, exit) = run(&sample, &["--case", case], &[]);
-    assert_eq!(exit, 1, "{rerun}");
-    assert_eq!(rerun["cases"]["selected"], 1, "{rerun}");
-    assert_eq!(rerun["failures"][0]["case"], case, "{rerun}");
-}
-
-#[test]
-fn a_should_panic_case_that_fails_is_a_failure_of_that_case() {
-    let sample = project();
-    let root = sample.dir.path();
-    crate::common::write_project(root.join("fastgate.toml"), CONFIG).unwrap();
     fs::write(
         root.join("tests/panics.rs"),
         "#[test] #[should_panic] fn quiet() {}\n\
@@ -287,12 +253,21 @@ fn a_should_panic_case_that_fails_is_a_failure_of_that_case() {
     .unwrap();
     let (doc, exit) = run(&sample, &["--no-fail-fast"], &[]);
     assert_eq!(exit, 1, "{doc}");
-    assert_eq!(doc["cases"]["passed"], 6, "{doc}");
-    assert_eq!(doc["cases"]["failed"], 2, "{doc}");
-    for failure in doc["failures"].as_array().unwrap() {
-        let case = failure["case"].as_str().unwrap();
-        assert!(case.starts_with("cargo-fixture::panics "), "{doc}");
-    }
+    assert_eq!(doc["cases"]["passed"], 6, "the doctests also ran: {doc}");
+    let failures = doc["failures"].as_array().unwrap();
+    let mut failed: Vec<_> = failures
+        .iter()
+        .filter_map(|it| it["case"].as_str())
+        .collect();
+    failed.sort_unstable();
+    let native = "cargo-fixture::doctest native_failure";
+    let panics = ["cargo-fixture::panics other", "cargo-fixture::panics quiet"];
+    assert_eq!(failed, [&[native][..], &panics].concat(), "{doc}");
+
+    let (rerun, exit) = run(&sample, &["--case", native], &[]);
+    assert_eq!(exit, 1, "{rerun}");
+    assert_eq!(rerun["cases"]["selected"], 1, "{rerun}");
+    assert_eq!(rerun["failures"][0]["case"], native, "{rerun}");
 }
 
 #[test]

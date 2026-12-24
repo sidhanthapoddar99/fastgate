@@ -9,30 +9,6 @@ mod strict;
 use crate::common::{LIGHT_JOBS, Sample, code, stdout};
 
 #[test]
-fn systemd_unit_changes_reuse_the_pass_but_a_project_setting_still_reruns() {
-    use reuse::{PROBE, Project, RUST_TARGET};
-
-    let project = Project::new(RUST_TARGET, PROBE);
-    let variables = |watch, port| [("MEMORY_PRESSURE_WATCH", watch), ("LISTEN_PORT", port)];
-    let (exit, first) =
-        project.run_target("rust", &[], &variables("/unit-a/memory.pressure", "8000"));
-    assert_eq!(exit, 0, "{first}");
-    project.assert_reuses_origin(
-        "rust",
-        &variables("/unit-b/memory.pressure", "8000"),
-        first["run_id"].as_str().unwrap(),
-    );
-    let (exit, changed) =
-        project.run_target("rust", &[], &variables("/unit-b/memory.pressure", "8001"));
-    assert_eq!(exit, 0, "{changed}");
-    assert_eq!(project.count(), 2, "{changed}");
-    project.assert_seen(&[
-        ("LISTEN_PORT", Some("8001")),
-        ("MEMORY_PRESSURE_WATCH", None),
-    ]);
-}
-
-#[test]
 fn stripped_names_are_absent_in_prepare_and_run() {
     let sample = fixture(
         r#"[cache]

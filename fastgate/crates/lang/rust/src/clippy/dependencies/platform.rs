@@ -199,8 +199,8 @@ fn ask(rustc: &Path, triple: Option<&str>) -> Option<Cfg> {
     }
     command.envs(fastgate_base::env::ASK_ONLY);
     command.stdin(Stdio::null()).stderr(Stdio::null());
-    let (status, text) =
-        fastgate_base::launch::bounded(&mut command, RECORD_LIMIT, ASK_LIMIT).ok()?;
+    let ask = || fastgate_base::launch::bounded(&mut command, RECORD_LIMIT, ASK_LIMIT);
+    let (status, text) = fastgate_base::started::asking(ask).ok()?;
     status.success().then_some(())?;
     parse(std::str::from_utf8(&text).ok()?)
 }

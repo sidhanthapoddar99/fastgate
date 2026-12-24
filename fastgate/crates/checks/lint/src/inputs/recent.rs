@@ -8,6 +8,7 @@ mod left_out;
 mod portable;
 #[cfg(not(target_os = "linux"))]
 pub(crate) use portable::Window;
+mod reads;
 mod roots;
 mod stood;
 
@@ -16,6 +17,7 @@ use access::Reader;
 pub(crate) use ancestors::Ancestors;
 pub use left_out::LeftOut;
 use left_out::{Entry, PassedBy};
+pub use reads::Reads;
 pub(crate) use roots::{Roots, nearest_package};
 #[cfg(target_os = "linux")]
 use rustix::fd::{AsFd, OwnedFd};

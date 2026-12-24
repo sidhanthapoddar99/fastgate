@@ -255,6 +255,8 @@ fn send(request: &Request<'_>, supervisor: Supervisor) -> Result<Sent, (io::Erro
     // On an error the supervisor is dropped, which stops its case and retires it, but a case it
     // may have received is not shown gone.
     owned::launching(|| {
+        // The supervisor ran already, and starts the case now.
+        fastgate_base::started::count();
         wire::send_case(
             &supervisor.control,
             &order,

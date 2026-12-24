@@ -126,7 +126,7 @@ fn share_builds_takes_a_word_or_a_flag_and_is_auto_when_no_file_sets_it() {
 const MULTI_RUNNER_CFG: &str = "\
 [test]
 budget = \"9s\"
-threads = 3
+parallel = false
 
 [boundary.lane]
 paths=['**']
@@ -141,7 +141,7 @@ boundary = 'lane'
 runner = \"command\"
 command = [\"true\"]
 selection = \"opt-in\"
-threads = 2
+parallel = true
 
 [target.junit-cmd]
 boundary = 'lane'
@@ -149,7 +149,7 @@ runner = \"command\"
 command = [\"true\"]
 junit = true
 budget = \"2s\"
-threads = 2
+parallel = true
 timeout = \"10m\"
 
 [target.go-api]
@@ -195,13 +195,13 @@ fn explain_target_command_and_go_rules() {
             .applies
     );
 
-    let pt = explain_target(&l, "plain2", "threads").expect("plain2 threads");
+    let pt = explain_target(&l, "plain2", "parallel").expect("plain2 parallel");
     assert!(pt.applies);
-    assert_eq!(pt.value, Some(serde_json::json!(2)));
+    assert_eq!(pt.value, Some(serde_json::json!(true)));
     assert!(pt.in_pass_key);
     assert!(
-        !explain_target(&l, "plain2", "test.threads")
-            .expect("plain2 test.threads")
+        !explain_target(&l, "plain2", "test.parallel")
+            .expect("plain2 test.parallel")
             .applies
     );
 }
@@ -211,7 +211,7 @@ fn explain_target_names_the_settings_a_stored_pass_is_keyed_on() {
     let s = Setup::new(&[("fastgate.toml", MULTI_RUNNER_CFG)], &[]);
     let l = s.load(&[], &[]).expect("loads");
 
-    for key in ["budget", "test.budget", "threads", "timeout"] {
+    for key in ["budget", "test.budget", "parallel", "timeout"] {
         let j = explain_target(&l, "junit-cmd", key).expect(key);
         assert!(j.applies, "junit-cmd {key}");
         assert!(j.in_pass_key, "command with junit stores a pass for {key}");
@@ -221,10 +221,10 @@ fn explain_target_names_the_settings_a_stored_pass_is_keyed_on() {
         "budget",
         "test.budget",
         "go.test.budget",
-        "threads",
-        "test.threads",
-        "go.threads",
-        "go.test.threads",
+        "parallel",
+        "test.parallel",
+        "go.parallel",
+        "go.test.parallel",
         "timeout",
     ] {
         let g = explain_target(&l, "go-api", key).expect(key);
@@ -238,7 +238,7 @@ fn explain_target_parts_and_lint_rules() {
     let s = Setup::new(&[("fastgate.toml", MULTI_RUNNER_CFG)], &[]);
     let l = s.load(&[], &[]).expect("loads");
 
-    for key in ["timeout", "threads", "budget", "test.budget"] {
+    for key in ["timeout", "parallel", "budget", "test.budget"] {
         assert!(
             !explain_target(&l, "parts", key).expect(key).applies,
             "parts {key}"
@@ -258,7 +258,7 @@ fn explain_target_parts_and_lint_rules() {
     let lt = explain_target(&l, "lintr", "timeout").expect("lintr timeout");
     assert!(lt.applies);
     assert!(!lt.in_pass_key);
-    for key in ["test.fail-fast", "budget", "threads"] {
+    for key in ["test.fail-fast", "budget", "parallel"] {
         assert!(
             !explain_target(&l, "lintr", key).expect(key).applies,
             "lintr {key}"

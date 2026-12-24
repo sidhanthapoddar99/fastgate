@@ -131,6 +131,7 @@ fn told(growth: Growth<'_>) -> Found<'_> {
     Found {
         rule: Rule::GotSlower,
         about: Some(about),
+        title: format!("{about}: slower since {day} in fastgate {}", growth.what.command),
         evidence: format!(
             "in fastgate {} the middle of its whole green runs built and tested {} before and {} since{versions}",
             growth.what.command,

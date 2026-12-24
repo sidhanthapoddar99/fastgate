@@ -16,6 +16,13 @@
           "$ref": "envelope.json#/$defs/analyzed_period",
           "description": "The runs whose time the suggestions are measured on: the last seven days."
         },
+        "changes": {
+          "type": "array",
+          "items": {
+            "$ref": "envelope.json#/$defs/change"
+          },
+          "description": "What to change, as the list for a person shows it: the most time first, then the closed ones, then what that list leaves out at first."
+        },
         "tracked": {
           "type": "array",
           "items": {

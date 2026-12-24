@@ -1,9 +1,10 @@
 //! Every runner reuses a pass, with the steps and the wrapper around its target in the key.
 
 use super::*;
-use crate::common::interrupt::interrupt_when;
 use crate::common::manager::Manager;
 use crate::common::{assert_json_exit, target};
+
+mod waits;
 
 /// A project whose commands each add a line to a file of their own name in `.git`, which no
 /// snapshot lists.
@@ -74,19 +75,34 @@ fn a_command_without_a_report_is_proved_by_its_exit_alone() {
 }
 
 #[test]
-fn every_runner_reuses_unless_the_project_says_no() {
+fn every_runner_reuses_unless_the_project_or_the_target_says_no() {
+    let cache = |reuse: &str| format!("{COMMAND}[cache]\nreuse = {reuse}\n");
+    let inputs = |word: &str| {
+        COMMAND.replace(
+            "DECLARED",
+            &format!("cache-inputs = '{word}'\nreads = ['note']"),
+        )
+    };
+    let mut wrong = Vec::new();
     for (written, runs) in [
-        ("", 1),
-        ("[cache]\nreuse = true\n", 1),
-        ("[cache]\nreuse = false\n", 2),
+        (COMMAND.to_owned(), 1),
+        (cache("true"), 1),
+        (cache("'whole'"), 1),
+        (cache("false"), 2),
+        (inputs("auto"), 1),
+        (inputs("never"), 2),
     ] {
-        let project = Project::new(&format!("{COMMAND}{written}"));
+        let project = Project::new(&written);
         for _ in 0..2 {
             let out = project.0.invoke(&["run", "--json", "t"], "one");
             assert_json_exit(&out, 0);
         }
-        assert_eq!(project.ran("t"), runs, "{written:?}");
+        let ran = project.ran("t");
+        if ran != runs {
+            wrong.push(format!("ran {ran} times: {written:?}"));
+        }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("; "));
 }
 
 #[test]
@@ -380,30 +396,6 @@ fn another_umask_or_argument_of_a_wrap_misses() {
         let ran = ["t", "u"].map(|name| project.ran(name));
         assert_eq!(ran, [at + 2; 2], "{vars}\n{report}");
         assert_reused(&run(), &["t", "u"]);
-    }
-}
-
-/// The question under a `wrap` that hangs ends with the run, together with all that it started.
-#[test]
-fn a_stop_ends_all_that_a_wrap_started_for_its_question() {
-    let hangs = "test \"$1\" = sh || { sleep 300 & echo $! > \"$dir/pid\"; wait; }";
-    let manager = Manager::new(hangs);
-    let config = format!("{COMMAND}{}\n", manager.wrap());
-    let second = config
-        .replace("[target.t]", "[target.u]")
-        .replace("'t'", "'u'");
-    let project = Project::new(&format!("{config}{second}"));
-    let pid = manager.dir().join("pid");
-    for names in [&["t"][..], &["t", "u"]] {
-        let mut command = project.0.command("one");
-        command.args(["run", "--cache", "--json"]).args(names);
-        let told = || fs::read_to_string(&pid).is_ok_and(|pid| pid.ends_with('\n'));
-        let out = interrupt_when(&mut command, told);
-        assert_eq!(out.status.code(), Some(130), "{names:?}");
-        let sleeps = fs::read_to_string(&pid).unwrap();
-        let stat = fs::read_to_string(format!("/proc/{}/stat", sleeps.trim()));
-        assert!(stat.is_err(), "{names:?}: {stat:?}");
-        fs::remove_file(&pid).unwrap();
     }
 }
 

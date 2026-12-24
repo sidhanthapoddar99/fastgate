@@ -57,6 +57,7 @@ pub(super) fn cost(project: &str, run: &str, ran: &Ran) -> TargetCost {
         peak_bytes: Some((peak * GIB as f64) as u64),
         average_bytes: Some((peak * 0.6 * GIB as f64) as u64),
         log: Some(log_of(project, run, target)),
+        why_ran: None,
     }
 }
 
@@ -118,6 +119,7 @@ pub(super) fn run(
         targets,
         reused: Vec::new(),
         failures: Vec::new(),
+        graph: None,
     }
 }
 

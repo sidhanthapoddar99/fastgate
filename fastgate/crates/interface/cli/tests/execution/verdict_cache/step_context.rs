@@ -166,7 +166,8 @@ fn a_step_program_counts_as_its_manager_chooses_it_at_the_project_root() {
         &mise,
         &format!(
             "#!/bin/sh\nchoose() {{ case \"$PWD\" in */app) echo {}/foo;; *) echo {}/foo;; esac; }}\n\
-             if [ \"$(basename \"$0\")\" = mise ]; then [ \"$1\" = which ] && choose; exit 0; fi\n\
+             if [ \"$(basename \"$0\")\" = mise ]; then\n\
+             [ \"$1\" = which ] && choose; [ \"$1\" = config ] && echo '[]'; exit 0; fi\n\
              exec \"$(choose)\" \"$@\"\n",
             app_tool.path().display(),
             root_tool.path().display()

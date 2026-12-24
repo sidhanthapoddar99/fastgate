@@ -68,6 +68,41 @@ fn a_run_whose_program_is_missing_is_not_told_like_a_failed_test() {
     says(&screen, &["no test ran"]);
 }
 
+/// A run of two targets: `web`, whose tests all passed, and one that ended so without any case.
+fn beside_a_pass(status: &'static str, cases: Option<CaseCounts>) -> impl Fn(&mut CommandRun) {
+    move |run| {
+        let passed = run.targets.iter().find(|t| t.target == "web").cloned();
+        missing_program(run);
+        (run.targets[0].status, run.targets[0].cases) = (status.into(), cases);
+        run.targets.push(passed.expect("the web target"));
+    }
+}
+
+#[test]
+fn a_target_without_a_case_that_is_not_green_is_counted_beside_the_tests_that_passed() {
+    let none = CaseCounts {
+        passed: 0,
+        failed: 0,
+        skipped: 0,
+        not_run: 0,
+        overlap: None,
+    };
+    for cases in [None, Some(none)] {
+        for (status, whole) in [
+            ("not_run", "! 1 target not run"),
+            ("failed", "✗ 1 target failed"),
+        ] {
+            let doc = friday(beside_a_pass(status, cases));
+            for size in SIZES {
+                let screen = opened(doc.clone(), size, None).screen(size.0, size.1);
+                never(&screen, &["all of them", "1 not counted"]);
+            }
+            let screen = opened(doc, (190, 60), None).screen(190, 60);
+            says(&screen, &["183 passed", whole]);
+        }
+    }
+}
+
 #[test]
 fn a_run_that_could_not_run_and_kept_no_cause_has_one_sign() {
     let doc = friday(|run| {

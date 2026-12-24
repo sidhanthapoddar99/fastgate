@@ -222,10 +222,15 @@ pub(in crate::commands) fn refusal(target: &str, moved: &Moved) -> Diagnostic {
     Diagnostic::error(
         &code::REUSED_PASS_MOVED,
         format!(
-            "`{target}` was answered from its last pass, and then {what} while the rest of the run \
-             went on. {next}{hint}"
+            "{}, and then {what} while the rest of the run went on. {next}{hint}",
+            answered(target)
         ),
     )
+}
+
+/// How the refusal of `target` begins, by which a report tells whose it is.
+pub(super) fn answered(target: &str) -> String {
+    format!("`{target}` was answered from its last pass")
 }
 
 #[cfg(all(test, unix))]
@@ -249,7 +254,7 @@ paths = ['**']
 boundary = 'all'
 runner = 'command'
 command = ['true']
-threads = 4
+parallel = true
 [target.own]
 boundary = 'all'
 runner = 'command'
@@ -259,7 +264,7 @@ env.CARGO_BUILD_JOBS = '3'
 boundary = 'all'
 runner = 'command'
 per-file = { command = ['true', '{file}'], files = ['src/*.rs'] }
-threads = 2
+parallel = true
 [target.crate]
 boundary = 'all'
 runner = 'rust'

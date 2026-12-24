@@ -2,12 +2,12 @@
 
 use super::args::{Asked, filters_but};
 use super::change::{ONE_RUN, Unit};
+use super::many::Many;
 use super::page::{Column, Page, known, maybe, moment, percent, time};
-use super::source::{self, Source, Told};
+use super::source::{self, Told};
 use super::summary::{command as typed, id, of_project, three_numbers, waited_for, what_was_read};
 use crate::frame::spec::{Doc, Example, Failure, Outcome};
 use clap::{ArgMatches, Command};
-use fastgate_analytics::commands;
 use fastgate_analyze::{AtOnce, Beside, FEW, MANY, Machine, Memory, MemoryOf, Read, Waited};
 use fastgate_base::format::duration;
 
@@ -59,18 +59,13 @@ pub(super) fn command() -> Command {
 }
 
 pub(super) fn run(m: &ArgMatches) -> Result<Outcome, Failure> {
-    let source = Source::open(m)?;
-    let asked = Asked::read(&source, m)?;
-    let runs: Vec<&commands::Command> = asked.runs.iter().collect();
-    let read = Read::of(&runs);
-    let machine = fastgate_analyze::machine(&runs, asked.top);
-    Ok(Outcome::new()
-        .text(page(&source.told, &asked, &read, &machine))
-        .field("source", &source.told)
-        .field("period", asked.period)
-        .field("filter", &asked.filter)
-        .field("read", &read)
-        .field("machine", &machine))
+    let many = read(m)?;
+    let text = page(&many.source.told, &many.asked, &many.read, &many.found);
+    Ok(many.outcome("machine", text))
+}
+
+pub(super) fn read(m: &ArgMatches) -> Result<Many<Machine>, Failure> {
+    Many::of(m, |runs, asked| fastgate_analyze::machine(runs, asked.top))
 }
 
 fn page(told: &Told, asked: &Asked, read: &Read, machine: &Machine) -> String {

@@ -5,14 +5,14 @@ use crate::config::build::values::{file_command_fault, file_matcher};
 use crate::config::de::Sourced;
 use crate::config::keys::target::{PerFileDef, TargetDef};
 use fastgate_diag::{Diagnostic, codes};
-use std::num::NonZeroU32;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PerFile {
     pub files: Vec<String>,
     pub argv: Vec<String>,
     pub junit: bool,
-    pub threads: Option<NonZeroU32>,
+    /// Whether its files may run side by side.
+    pub parallel: bool,
 }
 
 impl PerFile {
@@ -37,7 +37,7 @@ pub(super) fn kind(
         files: def.files.value.clone(),
         argv: def.command.value.clone(),
         junit: target.junit.as_ref().is_some_and(|junit| junit.value),
-        threads: target.threads.as_ref().map(|threads| threads.value),
+        parallel: super::side_by_side(target),
     };
     if let Err(why) = per_file.matcher() {
         faults.push(def.files.diagnostic(&codes::config::BAD_VALUE, why));

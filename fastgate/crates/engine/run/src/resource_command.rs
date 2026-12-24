@@ -221,3 +221,79 @@ pub(crate) fn evidence_words(cmd: &ResourceCommand, vars: &Bindings<'_>) -> Vec<
         .map(|word| vars.expand(word).unwrap_or_else(|_| word.clone()))
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fastgate_workspace::config::de::Sourced;
+
+    /// The choice of a version manager is open only when a variable that a manager reads has another
+    /// value for each copy.
+    #[test]
+    fn only_a_variable_that_a_manager_reads_leaves_its_choice_open_for_each_copy() {
+        let mut wrong = Vec::new();
+        for (name, value, open) in [
+            ("HOME", "{dir}/own", true),
+            ("MISE_DATA_DIR", "{dir}/own", true),
+            ("PYENV_VERSION", "{port}", true),
+            ("STATE", "{dir}/own", false),
+            ("HOME", "/the/same", false),
+            ("MISE_DATA_DIR", "/the/{identity}", false),
+        ] {
+            let own = value.contains("{dir}") || value.contains("{port}");
+            let env = [(name.to_owned(), Sourced::default_value(value.to_owned()))];
+            let step = ResourceCommand {
+                run: Sourced::default_value(vec!["keep".into()]),
+                env: env.into(),
+                background: None,
+            };
+            let vars = Bindings {
+                identity: Some("one"),
+                dir: Some("/private"),
+                ..Bindings::default()
+            };
+            let lookup = Lookup::new(&step, &BTreeMap::new(), &vars).unwrap();
+            let ask = |_: &Path, _: &str| Ok(Some("chosen".to_owned()));
+            let told = lookup.which(&ask)(Path::new("mise"), "keep");
+            let right = match &told {
+                Ok(told) => !open && told.as_deref() == Some("chosen"),
+                Err(why) => open && why.contains(&format!("`{name}`")),
+            };
+            // A value that all copies share is one that the manager is asked with.
+            if !right || lookup.env.contains_key(name) == own {
+                wrong.push(format!("{name}={value}: {told:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("; "));
+    }
+}
+
+#[cfg(all(test, unix))]
+mod probe_tests {
+    use super::*;
+
+    /// Bytes that are no text, a failure, silence and a second line are all no answer, and none is an
+    /// error of fastgate's own.
+    #[test]
+    fn only_one_line_of_a_probe_that_ends_well_is_an_identity() {
+        if crate::test_process::reran() {
+            return;
+        }
+        let session = fastgate_exec::process::capture::Session::new().unwrap();
+        let limit = std::time::Duration::from_secs(60);
+        for (script, expected) in [
+            ("printf 'version-1\\n'", Ok("version-1")),
+            ("printf 'version-1\\r\\n'", Ok("version-1")),
+            ("printf '\\377'", Err("")),
+            ("echo said; echo why >&2; exit 1", Err("said\nwhy\n")),
+            ("true", Err("")),
+            ("printf 'one\\ntwo\\n'", Err("one\ntwo\n")),
+        ] {
+            let mut command = std::process::Command::new("sh");
+            command.args(["-c", script]);
+            let said = identity(&command, &session, limit, &|_, _, allow| allow());
+            let expected = expected.map(str::to_owned).map_err(str::to_owned);
+            assert_eq!(said, Ok(expected), "{script}");
+        }
+    }
+}

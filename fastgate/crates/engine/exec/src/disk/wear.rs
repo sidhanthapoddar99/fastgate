@@ -194,16 +194,18 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().expect("temp");
         let fake = dir.path().join("hangs");
-        std::fs::write(&fake, "#!/bin/sh\nsleep 3 &\nsleep 3\n").expect("write");
+        // Both end once the test's folder is gone, and one of them holds the pipe until then.
+        let text = "#!/bin/sh\nhold() { n=0; while [ -e \"$1\" ] && [ $n -lt 600 ]; do \
+                    sleep 0.1; n=$((n+1)); done; }\nhold \"$0\" &\nhold \"$0\"\n";
+        std::fs::write(&fake, text).expect("write");
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700)).expect("mode");
         let began = Instant::now();
         let end = began + Duration::from_millis(300);
         let why = ask(fake.to_str().expect("path"), &["call"], end).expect_err("no answer");
         assert!(why.reason.contains("did not answer within"), "{why:?}");
         assert!(
-            began.elapsed() < Duration::from_secs(2),
-            "{:?}",
-            began.elapsed()
+            began.elapsed() < Duration::from_secs(60),
+            "it waited for the helper"
         );
     }
 }

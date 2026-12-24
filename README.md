@@ -251,7 +251,7 @@ Every run and every gate compares the exact versions in your lockfiles with the 
 
 ## One screen for the person watching over them
 
-When agents run the tests on their own, you still need to see what the whole machine is doing. `fastgate tui` is for you. It changes nothing by itself: you can edit settings and remove old projects there, and it asks before it does. Its pages (Now, Runs, Errors, Speed, Disk, Activity, Improve, Vulnerabilities and the settings) show what every agent runs now, what failed and why, what is slow, how much each agent tests, and which projects have a package with a known vulnerability.
+When agents run the tests on their own, you still need to see what the whole machine is doing. `fastgate tui` is for you. It changes nothing by itself: you can edit settings and remove old projects there, and it asks before it does. Its pages (Now, Runs, Errors, Speed, Disk, Activity, Analytics, Improve, Vulnerabilities and the settings) show what every agent runs now, what failed and why, what is slow, how much each agent tests, where the time went, what to change first, and which projects have a package with a known vulnerability.
 
 **Now** shows every run on the machine, how far it is, and why one waits:
 
@@ -267,7 +267,7 @@ When agents run the tests on their own, you still need to see what the whole mac
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/tui-runs-dark.svg">
-    <img src="assets/tui-runs-light.svg" width="880" alt="fastgate's live view, page Runs: the runs of the last week with their result, project, what ran and how long it took. The detail of the selected run shows who started it and where, the command that runs it again, and where its time went.">
+    <img src="assets/tui-runs-light.svg" width="880" alt="fastgate's live view, page Runs: the runs of the last week with their result, project, what ran and how long it took. The detail of the selected run ends with its time line: a bar for the whole run and for each target, split into waiting, building and testing, which targets were reused, and a table with each one's threads, memory and disk writes.">
   </picture>
 </p>
 

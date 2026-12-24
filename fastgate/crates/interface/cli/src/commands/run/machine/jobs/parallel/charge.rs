@@ -198,7 +198,8 @@ pub(super) fn demand(config: &fastgate_workspace::config::Config, batch: &Batch)
             let kind = &config.runs[id.run_name()].kind;
             // Each case of a Rust target takes its own slot, so the run keeps them all.
             pool |= super::super::super::is_rust(kind);
-            let ceiling = fastgate_run::width::leaf_width(kind);
+            let cases = super::order::cases(&batch.times, id);
+            let ceiling = fastgate_run::width::useful_width(kind, cases);
             demand = demand.saturating_add(ceiling);
             if state == Some(State::Ready) {
                 pending = pending.saturating_add(ceiling);

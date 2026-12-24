@@ -732,11 +732,24 @@ pub(in crate::commands) fn selected_leaves<'a>(
         .map(|name| (name.as_str(), &runs[name].kind))
 }
 
-/// A serial run can use at most the largest of its targets’ ceilings.
+/// The most threads that `name` can use when it has a run to itself, or `None` when that is all the
+/// run gets.
+pub(super) fn lone_width(loaded: &Loaded, name: &str) -> Option<u32> {
+    let run = &loaded.config.runs[name];
+    let copies = loaded.copy_width(run);
+    match run.kind {
+        _ if run.kind.one_thread() => Some(1),
+        // It starts one process for each copy, and no more.
+        RunKind::Command { .. } if copies > 1 => Some(copies),
+        _ => None,
+    }
+}
+
+/// A serial run can use at most what the widest of its targets can.
 pub(super) fn serial_width(work: &Work<'_>, ask: &mut Ask) {
     let mut most = (!work.picked.targets.is_empty()).then_some(1);
-    for (_, kind) in selected_leaves(&work.loaded.config, &work.picked.targets) {
-        let own = kind.most_threads().map(std::num::NonZeroU32::get);
+    for (name, _) in selected_leaves(&work.loaded.config, &work.picked.targets) {
+        let own = lone_width(work.loaded, name);
         most = most.zip(own).map(|(most, own)| most.max(own));
     }
     if let Some(most) = most {

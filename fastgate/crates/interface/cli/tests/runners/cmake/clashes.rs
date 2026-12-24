@@ -313,7 +313,7 @@ fn one_thread_is_the_projects_own_order() {
     };
     project.write(
         "fastgate.toml",
-        &crate::common::bounded(format!("{CONFIG}threads = 1\n")),
+        &crate::common::bounded(format!("{CONFIG}parallel = false\n")),
     );
     let run = project.run(&["c"]);
     passes(&run);

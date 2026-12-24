@@ -1,5 +1,6 @@
 //! The rules of every answer, over commands made by hand.
 
+mod advice;
 mod compare;
 mod failures;
 mod filters;
@@ -62,6 +63,7 @@ fn run(id: &str, minute: i64) -> Command {
         reused: Vec::new(),
         units: Vec::new(),
         failures: Vec::new(),
+        graph: None,
     }
 }
 
