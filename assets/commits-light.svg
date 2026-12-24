@@ -1,22 +1,22 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="880" height="738" viewBox="0 0 880 738" role="img" aria-label="Seconds per ruff commit, twenty commits one after another on a warm machine. Average: cargo test 120.8, cargo test, no debug info 103.4, cargo nextest 145.0, fastgate 98.9. Each commit, cargo test and fastgate: 1 dependency 54 and 49; 2 dependency 50 and 49; 3 ty 197 and 162; 4 ty 135 and 99; 5 ty 155 and 126; 6 ty 103 and 78; 7 linter 67 and 63; 8 ty 50 and 53; 9 ty 156 and 118; 10 ty 201 and 167; 11 linter 189 and 136; 12 ty 112 and 95; 13 ty 161 and 113; 14 ty 51 and 71; 15 docs 50 and 49; 16 ty 133 and 109; 17 ty 160 and 130; 18 ty 156 and 119; 19 linter 72 and 70; 20 ty 164 and 123." font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="738" viewBox="0 0 880 738" role="img" aria-label="Seconds per ruff commit, twenty commits one after another on a warm machine. Average: cargo test 120.8, cargo test, no debug info 103.4, cargo nextest 145.0, fastgate 89.7. Each commit, cargo test and fastgate: 1 dependency 54 and 43; 2 dependency 50 and 43; 3 ty 197 and 155; 4 ty 135 and 93; 5 ty 155 and 119; 6 ty 103 and 66; 7 linter 67 and 52; 8 ty 50 and 43; 9 ty 156 and 111; 10 ty 201 and 161; 11 linter 189 and 123; 12 ty 112 and 82; 13 ty 161 and 104; 14 ty 51 and 57; 15 docs 50 and 43; 16 ty 133 and 98; 17 ty 160 and 116; 18 ty 156 and 111; 19 linter 72 and 59; 20 ty 164 and 115." font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif">
 <rect width="880" height="738" rx="12" fill="#ffffff"/>
 <text x="28" y="38" font-size="19" font-weight="600" text-anchor="start" fill="#191919">Twenty ruff commits, one after another</text>
 <text x="28" y="61" font-size="14" font-weight="400" text-anchor="start" fill="#666666">Each built and tested after the one before. Average seconds per commit; shorter is better. 8-core server.</text>
 <text x="214" y="104" font-size="15" font-weight="400" text-anchor="end" fill="#191919">cargo test</text>
-<rect x="230" y="90" width="358.244" height="18" rx="3" fill="#b9b9b9" stroke="none"/>
-<text x="597.244" y="104" font-size="13" font-weight="400" text-anchor="start" fill="#666666">120.8 s</text>
-<text x="852" y="104" font-size="14" font-weight="400" text-anchor="end" fill="#191919">fastgate 18% faster</text>
+<rect x="230" y="90" width="358.234" height="18" rx="3" fill="#b9b9b9" stroke="none"/>
+<text x="597.234" y="104" font-size="13" font-weight="400" text-anchor="start" fill="#666666">120.8 s</text>
+<text x="852" y="104" font-size="14" font-weight="400" text-anchor="end" fill="#191919">fastgate 26% faster</text>
 <text x="214" y="136" font-size="15" font-weight="400" text-anchor="end" fill="#191919">cargo test, no debug info</text>
-<rect x="230" y="122" width="306.584" height="18" rx="3" fill="#b9b9b9" stroke="none"/>
-<text x="545.584" y="136" font-size="13" font-weight="400" text-anchor="start" fill="#666666">103.4 s</text>
-<text x="852" y="136" font-size="14" font-weight="400" text-anchor="end" fill="#191919">fastgate 4% faster</text>
+<rect x="230" y="122" width="306.634" height="18" rx="3" fill="#b9b9b9" stroke="none"/>
+<text x="545.634" y="136" font-size="13" font-weight="400" text-anchor="start" fill="#666666">103.4 s</text>
+<text x="852" y="136" font-size="14" font-weight="400" text-anchor="end" fill="#191919">fastgate 13% faster</text>
 <text x="214" y="168" font-size="15" font-weight="400" text-anchor="end" fill="#191919">cargo nextest</text>
 <rect x="230" y="154" width="430" height="18" rx="3" fill="#b9b9b9" stroke="none"/>
 <text x="669" y="168" font-size="13" font-weight="400" text-anchor="start" fill="#666666">145.0 s</text>
-<text x="852" y="168" font-size="14" font-weight="400" text-anchor="end" fill="#191919">fastgate 32% faster</text>
+<text x="852" y="168" font-size="14" font-weight="400" text-anchor="end" fill="#191919">fastgate 38% faster</text>
 <text x="214" y="200" font-size="15" font-weight="600" text-anchor="end" fill="#191919">fastgate</text>
-<rect x="230" y="186" width="293.384" height="18" rx="3" fill="#257de0" stroke="none"/>
-<text x="532.384" y="200" font-size="13" font-weight="400" text-anchor="start" fill="#191919">98.9 s</text>
+<rect x="230" y="186" width="266.134" height="18" rx="3" fill="#257de0" stroke="none"/>
+<text x="505.134" y="200" font-size="13" font-weight="400" text-anchor="start" fill="#191919">89.7 s</text>
 <path d="M229 82V212" stroke="#e4e4e4"/>
 <path d="M28 232H852" stroke="#e4e4e4"/>
 <text x="28" y="266" font-size="17" font-weight="600" text-anchor="start" fill="#191919">Each commit</text>
@@ -38,103 +38,103 @@
 <path d="M730.0 280V700" stroke="#e4e4e4"/>
 <text x="730" y="716" font-size="11" font-weight="400" text-anchor="middle" fill="#666666">250 s</text>
 <text x="214" y="292" font-size="13" font-weight="400" text-anchor="end" fill="#191919">1  dependency</text>
-<path d="M338.9 288H328.2" stroke="#b9b9b9" stroke-width="2"/>
+<path d="M338.9 288H315.7" stroke="#b9b9b9" stroke-width="2"/>
 <circle cx="338.9" cy="288" r="5.5" fill="#b9b9b9" stroke="#ffffff" stroke-width="2"/>
-<circle cx="328.2" cy="288" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="852" y="292" font-size="12" font-weight="400" text-anchor="end" fill="#191919">54 → 49</text>
+<circle cx="315.7" cy="288" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="852" y="292" font-size="12" font-weight="400" text-anchor="end" fill="#191919">54 → 43</text>
 <text x="214" y="313" font-size="13" font-weight="400" text-anchor="end" fill="#191919">2  dependency</text>
-<path d="M329.9 309H328.2" stroke="#b9b9b9" stroke-width="2"/>
+<path d="M329.9 309H315.3" stroke="#b9b9b9" stroke-width="2"/>
 <circle cx="329.9" cy="309" r="5.5" fill="#b9b9b9" stroke="#ffffff" stroke-width="2"/>
-<circle cx="328.2" cy="309" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="852" y="313" font-size="12" font-weight="400" text-anchor="end" fill="#191919">50 → 49</text>
+<circle cx="315.3" cy="309" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="852" y="313" font-size="12" font-weight="400" text-anchor="end" fill="#191919">50 → 43</text>
 <text x="214" y="334" font-size="13" font-weight="400" text-anchor="end" fill="#191919">3  ty</text>
-<path d="M623.0 330H553.5" stroke="#b9b9b9" stroke-width="2"/>
+<path d="M623.0 330H540.4" stroke="#b9b9b9" stroke-width="2"/>
 <circle cx="623.0" cy="330" r="5.5" fill="#b9b9b9" stroke="#ffffff" stroke-width="2"/>
-<circle cx="553.5" cy="330" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="852" y="334" font-size="12" font-weight="400" text-anchor="end" fill="#191919">197 → 162</text>
+<circle cx="540.4" cy="330" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="852" y="334" font-size="12" font-weight="400" text-anchor="end" fill="#191919">197 → 155</text>
 <text x="214" y="355" font-size="13" font-weight="400" text-anchor="end" fill="#191919">4  ty</text>
-<path d="M500.9 351H428.8" stroke="#b9b9b9" stroke-width="2"/>
+<path d="M500.9 351H415.2" stroke="#b9b9b9" stroke-width="2"/>
 <circle cx="500.9" cy="351" r="5.5" fill="#b9b9b9" stroke="#ffffff" stroke-width="2"/>
-<circle cx="428.8" cy="351" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="852" y="355" font-size="12" font-weight="400" text-anchor="end" fill="#191919">135 → 99</text>
+<circle cx="415.2" cy="351" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="852" y="355" font-size="12" font-weight="400" text-anchor="end" fill="#191919">135 → 93</text>
 <text x="214" y="376" font-size="13" font-weight="400" text-anchor="end" fill="#191919">5  ty</text>
-<path d="M540.9 372H481.5" stroke="#b9b9b9" stroke-width="2"/>
+<path d="M540.9 372H468.4" stroke="#b9b9b9" stroke-width="2"/>
 <circle cx="540.9" cy="372" r="5.5" fill="#b9b9b9" stroke="#ffffff" stroke-width="2"/>
-<circle cx="481.5" cy="372" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="852" y="376" font-size="12" font-weight="400" text-anchor="end" fill="#191919">155 → 126</text>
+<circle cx="468.4" cy="372" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="852" y="376" font-size="12" font-weight="400" text-anchor="end" fill="#191919">155 → 119</text>
 <text x="214" y="397" font-size="13" font-weight="400" text-anchor="end" fill="#191919">6  ty</text>
-<path d="M436.3 393H385.6" stroke="#b9b9b9" stroke-width="2"/>
+<path d="M436.3 393H361.9" stroke="#b9b9b9" stroke-width="2"/>
 <circle cx="436.3" cy="393" r="5.5" fill="#b9b9b9" stroke="#ffffff" stroke-width="2"/>
-<circle cx="385.6" cy="393" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="852" y="397" font-size="12" font-weight="400" text-anchor="end" fill="#191919">103 → 78</text>
+<circle cx="361.9" cy="393" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="852" y="397" font-size="12" font-weight="400" text-anchor="end" fill="#191919">103 → 66</text>
 <text x="214" y="418" font-size="13" font-weight="400" text-anchor="end" fill="#191919">7  linter</text>
-<path d="M363.2 414H355.2" stroke="#b9b9b9" stroke-width="2"/>
+<path d="M363.2 414H335.0" stroke="#b9b9b9" stroke-width="2"/>
 <circle cx="363.2" cy="414" r="5.5" fill="#b9b9b9" stroke="#ffffff" stroke-width="2"/>
-<circle cx="355.2" cy="414" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="852" y="418" font-size="12" font-weight="400" text-anchor="end" fill="#191919">67 → 63</text>
+<circle cx="335.0" cy="414" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="852" y="418" font-size="12" font-weight="400" text-anchor="end" fill="#191919">67 → 52</text>
 <text x="214" y="439" font-size="13" font-weight="400" text-anchor="end" fill="#191919">8  ty</text>
-<path d="M329.6 435H335.8" stroke="#b9b9b9" stroke-width="2"/>
+<path d="M329.6 435H315.9" stroke="#b9b9b9" stroke-width="2"/>
 <circle cx="329.6" cy="435" r="5.5" fill="#b9b9b9" stroke="#ffffff" stroke-width="2"/>
-<circle cx="335.8" cy="435" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="852" y="439" font-size="12" font-weight="400" text-anchor="end" fill="#191919">50 → 53</text>
+<circle cx="315.9" cy="435" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="852" y="439" font-size="12" font-weight="400" text-anchor="end" fill="#191919">50 → 43</text>
 <text x="214" y="460" font-size="13" font-weight="400" text-anchor="end" fill="#191919">9  ty</text>
-<path d="M541.2 456H466.7" stroke="#b9b9b9" stroke-width="2"/>
+<path d="M541.2 456H451.5" stroke="#b9b9b9" stroke-width="2"/>
 <circle cx="541.2" cy="456" r="5.5" fill="#b9b9b9" stroke="#ffffff" stroke-width="2"/>
-<circle cx="466.7" cy="456" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="852" y="460" font-size="12" font-weight="400" text-anchor="end" fill="#191919">156 → 118</text>
+<circle cx="451.5" cy="456" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="852" y="460" font-size="12" font-weight="400" text-anchor="end" fill="#191919">156 → 111</text>
 <text x="214" y="481" font-size="13" font-weight="400" text-anchor="end" fill="#191919">10  ty</text>
-<path d="M631.7 477H564.7" stroke="#b9b9b9" stroke-width="2"/>
+<path d="M631.7 477H552.2" stroke="#b9b9b9" stroke-width="2"/>
 <circle cx="631.7" cy="477" r="5.5" fill="#b9b9b9" stroke="#ffffff" stroke-width="2"/>
-<circle cx="564.7" cy="477" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="852" y="481" font-size="12" font-weight="400" text-anchor="end" fill="#191919">201 → 167</text>
+<circle cx="552.2" cy="477" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="852" y="481" font-size="12" font-weight="400" text-anchor="end" fill="#191919">201 → 161</text>
 <text x="214" y="502" font-size="13" font-weight="400" text-anchor="end" fill="#191919">11  linter</text>
-<path d="M608.0 498H501.3" stroke="#b9b9b9" stroke-width="2"/>
+<path d="M608.0 498H476.6" stroke="#b9b9b9" stroke-width="2"/>
 <circle cx="608.0" cy="498" r="5.5" fill="#b9b9b9" stroke="#ffffff" stroke-width="2"/>
-<circle cx="501.3" cy="498" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="852" y="502" font-size="12" font-weight="400" text-anchor="end" fill="#191919">189 → 136</text>
+<circle cx="476.6" cy="498" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="852" y="502" font-size="12" font-weight="400" text-anchor="end" fill="#191919">189 → 123</text>
 <text x="214" y="523" font-size="13" font-weight="400" text-anchor="end" fill="#191919">12  ty</text>
-<path d="M453.7 519H419.6" stroke="#b9b9b9" stroke-width="2"/>
+<path d="M453.7 519H394.8" stroke="#b9b9b9" stroke-width="2"/>
 <circle cx="453.7" cy="519" r="5.5" fill="#b9b9b9" stroke="#ffffff" stroke-width="2"/>
-<circle cx="419.6" cy="519" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="852" y="523" font-size="12" font-weight="400" text-anchor="end" fill="#191919">112 → 95</text>
+<circle cx="394.8" cy="519" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="852" y="523" font-size="12" font-weight="400" text-anchor="end" fill="#191919">112 → 82</text>
 <text x="214" y="544" font-size="13" font-weight="400" text-anchor="end" fill="#191919">13  ty</text>
-<path d="M551.8 540H456.7" stroke="#b9b9b9" stroke-width="2"/>
+<path d="M551.8 540H438.6" stroke="#b9b9b9" stroke-width="2"/>
 <circle cx="551.8" cy="540" r="5.5" fill="#b9b9b9" stroke="#ffffff" stroke-width="2"/>
-<circle cx="456.7" cy="540" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="852" y="544" font-size="12" font-weight="400" text-anchor="end" fill="#191919">161 → 113</text>
+<circle cx="438.6" cy="540" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="852" y="544" font-size="12" font-weight="400" text-anchor="end" fill="#191919">161 → 104</text>
 <text x="214" y="565" font-size="13" font-weight="400" text-anchor="end" fill="#191919">14  ty</text>
-<path d="M332.3 561H371.5" stroke="#b9b9b9" stroke-width="2"/>
+<path d="M332.3 561H344.3" stroke="#b9b9b9" stroke-width="2"/>
 <circle cx="332.3" cy="561" r="5.5" fill="#b9b9b9" stroke="#ffffff" stroke-width="2"/>
-<circle cx="371.5" cy="561" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="852" y="565" font-size="12" font-weight="400" text-anchor="end" fill="#191919">51 → 71</text>
+<circle cx="344.3" cy="561" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="852" y="565" font-size="12" font-weight="400" text-anchor="end" fill="#191919">51 → 57</text>
 <text x="214" y="586" font-size="13" font-weight="400" text-anchor="end" fill="#191919">15  docs</text>
-<path d="M329.1 582H328.6" stroke="#b9b9b9" stroke-width="2"/>
+<path d="M329.1 582H315.9" stroke="#b9b9b9" stroke-width="2"/>
 <circle cx="329.1" cy="582" r="5.5" fill="#b9b9b9" stroke="#ffffff" stroke-width="2"/>
-<circle cx="328.6" cy="582" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="852" y="586" font-size="12" font-weight="400" text-anchor="end" fill="#191919">50 → 49</text>
+<circle cx="315.9" cy="582" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="852" y="586" font-size="12" font-weight="400" text-anchor="end" fill="#191919">50 → 43</text>
 <text x="214" y="607" font-size="13" font-weight="400" text-anchor="end" fill="#191919">16  ty</text>
-<path d="M496.8 603H447.7" stroke="#b9b9b9" stroke-width="2"/>
+<path d="M496.8 603H425.8" stroke="#b9b9b9" stroke-width="2"/>
 <circle cx="496.8" cy="603" r="5.5" fill="#b9b9b9" stroke="#ffffff" stroke-width="2"/>
-<circle cx="447.7" cy="603" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="852" y="607" font-size="12" font-weight="400" text-anchor="end" fill="#191919">133 → 109</text>
+<circle cx="425.8" cy="603" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="852" y="607" font-size="12" font-weight="400" text-anchor="end" fill="#191919">133 → 98</text>
 <text x="214" y="628" font-size="13" font-weight="400" text-anchor="end" fill="#191919">17  ty</text>
-<path d="M549.6 624H489.0" stroke="#b9b9b9" stroke-width="2"/>
+<path d="M549.6 624H462.9" stroke="#b9b9b9" stroke-width="2"/>
 <circle cx="549.6" cy="624" r="5.5" fill="#b9b9b9" stroke="#ffffff" stroke-width="2"/>
-<circle cx="489.0" cy="624" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="852" y="628" font-size="12" font-weight="400" text-anchor="end" fill="#191919">160 → 130</text>
+<circle cx="462.9" cy="624" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="852" y="628" font-size="12" font-weight="400" text-anchor="end" fill="#191919">160 → 116</text>
 <text x="214" y="649" font-size="13" font-weight="400" text-anchor="end" fill="#191919">18  ty</text>
-<path d="M542.9 645H467.9" stroke="#b9b9b9" stroke-width="2"/>
+<path d="M542.9 645H452.2" stroke="#b9b9b9" stroke-width="2"/>
 <circle cx="542.9" cy="645" r="5.5" fill="#b9b9b9" stroke="#ffffff" stroke-width="2"/>
-<circle cx="467.9" cy="645" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="852" y="649" font-size="12" font-weight="400" text-anchor="end" fill="#191919">156 → 119</text>
+<circle cx="452.2" cy="645" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="852" y="649" font-size="12" font-weight="400" text-anchor="end" fill="#191919">156 → 111</text>
 <text x="214" y="670" font-size="13" font-weight="400" text-anchor="end" fill="#191919">19  linter</text>
-<path d="M373.7 666H369.2" stroke="#b9b9b9" stroke-width="2"/>
+<path d="M373.7 666H348.0" stroke="#b9b9b9" stroke-width="2"/>
 <circle cx="373.7" cy="666" r="5.5" fill="#b9b9b9" stroke="#ffffff" stroke-width="2"/>
-<circle cx="369.2" cy="666" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="852" y="670" font-size="12" font-weight="400" text-anchor="end" fill="#191919">72 → 70</text>
+<circle cx="348.0" cy="666" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="852" y="670" font-size="12" font-weight="400" text-anchor="end" fill="#191919">72 → 59</text>
 <text x="214" y="691" font-size="13" font-weight="400" text-anchor="end" fill="#191919">20  ty</text>
-<path d="M557.2 687H476.5" stroke="#b9b9b9" stroke-width="2"/>
+<path d="M557.2 687H459.2" stroke="#b9b9b9" stroke-width="2"/>
 <circle cx="557.2" cy="687" r="5.5" fill="#b9b9b9" stroke="#ffffff" stroke-width="2"/>
-<circle cx="476.5" cy="687" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
-<text x="852" y="691" font-size="12" font-weight="400" text-anchor="end" fill="#191919">164 → 123</text>
+<circle cx="459.2" cy="687" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="852" y="691" font-size="12" font-weight="400" text-anchor="end" fill="#191919">164 → 115</text>
 </svg>
