@@ -202,8 +202,8 @@
  │ Memory         65% │ │ ── Run it again ─────────────────────────────────────────────────────────────────────── ⧉ c │
  │ Writes    212 MB/s │ │ fastgate gate --all                                                                         │
  │                    │ │                                                                                             │
- │ fastgate slot-3    │ │ ── Time line ───────────────────────────────────────────────────────────────────── 4 reused │
- │ ○ this project     │ │   2 targets      0s                1m 00s                  2m 41s      Took  Result         │
+ │ fastgate slot-3    │ │ ── What it used ─────────────────────────────────────────────────────────────────────────── │
+ │ ○ this project     │ │ Threads      ━━━━━━━━━╸──────────────  9.6 of 24 busy on average                            │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────── ↓ 19 below, J or the wheel ─╯
 
  ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  p project  t range                         ? explain  q quit
@@ -243,8 +243,8 @@
  │ Memory         65% │ │ ── Run it again ─────────────────────────────────────────────────────────────────────── ⧉ c │
  │ Writes    212 MB/s │ │ fastgate gate --all                                                                         │
  │                    │ │                                                                                             │
- │ fastgate slot-3    │ │ ── Time line ───────────────────────────────────────────────────────────────────── 4 reused │
- │ ○ this project     │ │   2 targets      0s                1m 00s                  2m 41s      Took  Result         │
+ │ fastgate slot-3    │ │ ── What it used ─────────────────────────────────────────────────────────────────────────── │
+ │ ○ this project     │ │ Threads      ━━━━━━━━━╸──────────────  9.6 of 24 busy on average                            │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────── ↓ 19 below, J or the wheel ─╯
  Every page shows 12 temporary projects. P hides them.
  ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  p project  t range                         ? explain  q quit
@@ -538,8 +538,8 @@
  │                    │ │ ── Run it again ─────────────────────────────────────────────────────────────────────────────────────────────────────────────── ⧉ c │
  │ Writes    212 MB/s │ │ fastgate gate --all                                                                                                                 │
  │                    │ │                                                                                                                                     │
- │ fastgate slot-3    │ │ ── Time line ───────────────────────────────────────────────────────────────────────────────────────────────────────────── 4 reused │
- │ ○ this project     │ │   2 targets      0s              30s              1m 00s          1m 30s           2m 00s          2m 41s      Took  Result         │
+ │ fastgate slot-3    │ │ ── What it used ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+ │ ○ this project     │ │ Threads      ━━━━━━━━━╸──────────────  9.6 of 24 busy on average                                                                    │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────── ↓ 19 below, J or the wheel ─╯
 
  ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  p project  t range                                                                 ? explain  q quit
@@ -587,8 +587,8 @@
  │                    │ │ ── Run it again ─────────────────────────────────────────────────────────────────────────────────────────────────────────────── ⧉ c │
  │ Writes    212 MB/s │ │ fastgate gate --all                                                                                                                 │
  │                    │ │                                                                                                                                     │
- │ fastgate slot-3    │ │ ── Time line ───────────────────────────────────────────────────────────────────────────────────────────────────────────── 4 reused │
- │ ○ this project     │ │   2 targets      0s              30s              1m 00s          1m 30s           2m 00s          2m 41s      Took  Result         │
+ │ fastgate slot-3    │ │ ── What it used ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+ │ ○ this project     │ │ Threads      ━━━━━━━━━╸──────────────  9.6 of 24 busy on average                                                                    │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────── ↓ 19 below, J or the wheel ─╯
  Every page shows 12 temporary projects. P hides them.
  ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  p project  t range                                                                 ? explain  q quit

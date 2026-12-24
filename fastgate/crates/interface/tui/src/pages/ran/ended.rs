@@ -1,9 +1,10 @@
 //! The details of a run that ended, the same on every page: the rows that name it, the command
-//! that does it again, what it did, and last why it did not pass. An empty line stands before each
-//! part. In a box that does not scroll, the reason and then the command keep their rows.
+//! that does it again, what it used, why it did not pass, and last its time line. An empty line
+//! stands before each part. In a box that does not scroll, the reason and then the command keep
+//! their rows.
 
 use super::broke::Broke;
-use super::did;
+use super::{time_line, used};
 use crate::cx::Cx;
 use crate::pages::said::Said;
 use crate::pages::which::{Facts, first};
@@ -20,7 +21,7 @@ pub(crate) struct Rows {
     pub(crate) first: Vec<Line<'static>>,
     /// The rows that give way before those.
     pub(crate) then: Vec<Line<'static>>,
-    /// What the page has to say after what the run did, where the box scrolls.
+    /// What the page has to say after what the run used, where the box scrolls.
     pub(crate) after: Said,
 }
 
@@ -38,10 +39,11 @@ pub(crate) fn ended(
             said.add(first(rows.facts, rows.first, room.rows));
             said.add(rows.then);
             said.add(apart(again));
-            said.join(did(cx, run, (room.width, names)));
+            said.join(used(cx, run, (room.width, names)));
             said.join(rows.after);
             let broke = broke.map(|broke| broke.lines(cx.theme, room.width, usize::MAX));
             said.add(broke.into_iter().flat_map(apart));
+            said.join(time_line(cx, run, room.width));
             said
         }
         false => {

@@ -1,4 +1,4 @@
-//! Why a run did not pass, the last part of its details on Now and on Runs.
+//! Why a run did not pass, in its details on Now and on Runs, and the time line after it.
 
 use super::in_order;
 use crate::pages::opened::tests::refused::missing_program;
@@ -63,17 +63,82 @@ fn inside(screen: &str) -> Vec<String> {
         .collect()
 }
 
-/// The lines of the details scrolled to their end, after the heading of the last part.
-fn last_part(doc: &Status, page: &str, size: (u16, u16)) -> Vec<String> {
+/// Every line of the details, from the top to the end: each step of the scrolling shows some of
+/// the lines before it once more.
+fn every_line(doc: &Status, page: &str, size: (u16, u16)) -> Vec<String> {
     let mut stage = stage(doc, page, size);
-    stage.press(&"J ".repeat(12));
-    let lines = inside(&stage.screen(size.0, size.1));
-    let head = lines.iter().rposition(|l| l.starts_with("── "));
-    lines[head.expect("a heading")..].to_vec()
+    let mut all = inside(&stage.screen(size.0, size.1));
+    for _ in 0..60 {
+        stage.press("J");
+        let now = inside(&stage.screen(size.0, size.1));
+        let seen = (0..=now.len()).rev().find(|n| all.ends_with(&now[..*n]));
+        all.extend_from_slice(&now[seen.unwrap_or(0)..]);
+    }
+    all
+}
+
+/// The part that says why, up to the empty line before the next part.
+fn why_part(doc: &Status, page: &str, size: (u16, u16)) -> Vec<String> {
+    let lines = every_line(doc, page, size);
+    let is_it = |l: &String| l.starts_with("── Why it ") || l.starts_with("── How far ");
+    let from = lines.iter().position(is_it);
+    let from = from.unwrap_or_else(|| panic!("no such part in {lines:#?}"));
+    let part = lines[from..].iter().take_while(|l| !l.is_empty());
+    part.cloned().collect()
+}
+
+/// The first target of the only run.
+fn doc_target(doc: &Status) -> &str {
+    let Some(Part::Read(commands)) = &doc.commands else {
+        panic!("the story has its commands");
+    };
+    &commands.runs[0].targets[0].target
+}
+
+/// The time line is the last part, also after a reason that fills many screens, and the mouse
+/// finds its rows there.
+#[test]
+fn the_time_line_ends_the_details_of_every_run() {
+    let passed = |run: &mut CommandRun| {
+        run.result = outcome::PASSED.into();
+        run.failures.clear();
+    };
+    let one = |run: &mut CommandRun| run.targets.truncate(1);
+    let changes: [fn(&mut CommandRun); 5] = [|_| (), long, missing_program, passed, one];
+    for change in changes {
+        let doc = only(change);
+        for (page, size) in SCROLLING {
+            let mut stage = stage(&doc, page, size);
+            stage.press(&"J ".repeat(60));
+            let screen = stage.screen(size.0, size.1);
+            let lines = inside(&screen);
+            let head = lines.iter().rfind(|l| l.starts_with("── "));
+            let head = head.expect("a heading");
+            assert!(
+                head.starts_with("── Time line ─"),
+                "{page} {size:?}\n{screen}"
+            );
+            let last = lines.iter().rfind(|l| !l.is_empty()).expect("a line");
+            assert!(last.starts_with("whole "), "{page} {size:?}\n{screen}");
+            let rows: Vec<&str> = screen.lines().collect();
+            let target = format!("│   {} ", doc_target(&doc));
+            let row = rows.iter().rposition(|l| l.contains(&target));
+            let row = row.unwrap_or_else(|| panic!("no row of a target\n{screen}"));
+            let left = rows[row].find(&target).expect("its place");
+            let at = rows[row][..left].chars().count() + 5;
+            let at = (at as u16, row as u16);
+            stage.mouse(MouseEventKind::Moved, at);
+            let on = stage.screen(size.0, size.1);
+            assert!(
+                on.contains("│ Processor ") || on.contains("│ Threads "),
+                "{on}"
+            );
+        }
+    }
 }
 
 #[test]
-fn a_failed_run_ends_with_why_and_the_title_carries_nothing() {
+fn a_failed_run_says_why_and_the_title_carries_nothing() {
     let doc = only(|_| ());
     for (page, size) in SCROLLING {
         let told = told(&doc, page, size);
@@ -82,7 +147,7 @@ fn a_failed_run_ends_with_why_and_the_title_carries_nothing() {
         for row in ["What broke", "Cause ", "Why  "] {
             assert!(!told.contains(row), "{row} is no row\n{told}");
         }
-        let part = last_part(&doc, page, size);
+        let part = why_part(&doc, page, size);
         assert!(part[0].starts_with("── Why it failed ─"), "{part:?}");
         // How it ended stands in the heading, or under it where that is too narrow.
         let told = part[1..].join("\n").trim_end().to_owned();
@@ -131,7 +196,7 @@ fn a_run_that_could_not_run_says_so_in_yellow_and_one_that_failed_in_red() {
     assert_eq!(Some(colour(&red, '✗')), role(Role::Bad));
     assert_eq!(Some(colour(&yellow, '!')), role(Role::Warn));
     for page in PAGES {
-        let part = last_part(&yellow, page, (120, 40));
+        let part = why_part(&yellow, page, (120, 40));
         assert!(part[0].starts_with("── Why it could not run ─"), "{part:?}");
         assert!(
             part.join(" ").contains("! broken could not run"),
@@ -151,7 +216,7 @@ fn a_stopped_run_says_how_far_it_got_and_one_that_passed_has_no_such_part() {
         run.failures.clear();
     });
     for page in PAGES {
-        let part = last_part(&stopped, page, (120, 40));
+        let part = why_part(&stopped, page, (120, 40));
         assert!(part[0].starts_with("── How far it got ─"), "{part:?}");
         let all = part.join(" ");
         let said = all.contains("– stopped after 9m 26s It ran 9m 13s, then was stopped, so");
@@ -184,7 +249,13 @@ fn every_line_of_a_very_long_reason_can_be_read() {
             let word = format!("word-{n:03}");
             assert!(all.contains(&word), "{word} {page} {size:?}\n{all}");
         }
-        in_order(&all, &["word-000", "word-399", "tests/projects.rs:161"]);
+        let ends = [
+            "word-000",
+            "word-399",
+            "tests/projects.rs:161",
+            "── Time line ─",
+        ];
+        in_order(&all, &ends);
     }
 }
 
@@ -220,7 +291,7 @@ fn words_too_long_for_the_heading_stand_whole_under_it() {
         }
         doc
     };
-    let part = last_part(&doc, "1 home", (120, 40));
+    let part = why_part(&doc, "1 home", (120, 40));
     assert!(part[0].starts_with("── Why it failed ─"), "{part:?}");
     let all = part.join(" ");
     assert!(

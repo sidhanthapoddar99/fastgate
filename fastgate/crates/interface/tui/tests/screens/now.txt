@@ -203,20 +203,20 @@
  │ In force         8 │ ╰───────────────────────────────────────────────╯ │ ── Run it again ───────────────────── ⧉ c ▐
  │ Global        !1 9 │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │ fastgate run web                          ▐
  │ Project          · │ │ Processor ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 32 threads │ │                                           ▐
- │ Project local    · │ │ 72% now                                       │ │ ── Time line ──────────────────────────── ▐
- │ Export           · │ │               ▁▆▆▄▁         ▃▅▆▅              │ │   1 target   0s          58s      Took    ▐
- │                    │ │           ┈┈┈▅▃▇▇▅▁▁┈┈┈┈┈┈┈▄▃▇▇▅▇▅ 16 threads │ │   whole run  ░▓▓▓▓▓████████▒       58s  ✗ ▐
- │ Help             ? │ │            ▂▇▆█████▃▅    ▁▇▆█████▄            │ │   web         ▓▓▓▓▓████████        52s  ✗ ▐
- │ Integrations     · │ │            ▃████████▅▇▁▄▄▂████████            │ │ ───────────────────────────────────────── ▐
- │                    │ │            ███████████▄▄▆█████████          0 │ │   Targets   Threads · Wait ▓ Build █ Test ▐
- │                    │ │ Memory    ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 64.0 GiB   │ │   web           9.0      —     20s    32s │
- │ Machine            │ │ 65% now                                       │ │ ───────────────────────────────────────── │
- │ Processor      72% │ │            ▃▂             ▁▃▃▄▃▂              │ │   whole run     8.1      —     20s    32s │
+ │ Project local    · │ │ 72% now                                       │ │ ── What it used ───────────────────────── ▐
+ │ Export           · │ │               ▁▆▆▄▁         ▃▅▆▅              │ │ Threads      9.0 of 24 busy on average    ▐
+ │                    │ │           ┈┈┈▅▃▇▇▅▁▁┈┈┈┈┈┈┈▄▃▇▇▅▇▅ 16 threads │ │              ━━━━━━━━━───────────────     ▐
+ │ Help             ? │ │            ▂▇▆█████▃▅    ▁▇▆█████▄            │ │ Idle         62% of the thread time it    ▐
+ │ Integrations     · │ │            ▃████████▅▇▁▄▄▂████████            │ │              held, 13m 00s in all         ▐
+ │                    │ │            ███████████▄▄▆█████████          0 │ │ Memory       3.6 GiB on average, 6.0 GiB  ▐
+ │                    │ │ Memory    ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 64.0 GiB   │ │              at most of 24.0 GiB          │
+ │ Machine            │ │ 65% now                                       │ │              ━━━╸━━╸─────────────────     │
+ │ Processor      72% │ │            ▃▂             ▁▃▃▄▃▂              │ │ Written      1.9 GB to disk               │
  │ Memory         65% │ │           ┈███▆▄▂┈┈┈┈┈▂▃▅▇███████▆ 32.0 GiB   │ │                                           │
- │ Writes    212 MB/s │ │            ███████▇▇▇█████████████            │ │ ── What it used ───────────────────────── │
- │                    │ │            ▇▆▅▃█████████▁▄▅▇██▇▆▄▂            │ │ Threads      9.0 of 24 busy on average    │
- │ fastgate slot-3    │ │            █████▆▄▃▃▃▄▆▇██████████        0   │ │              ━━━━━━━━━───────────────     │
- │ ○ this project     │ │            10 minutes ago      now            │ │ Idle         62% of the thread time it    │
+ │ Writes    212 MB/s │ │            ███████▇▇▇█████████████            │ │ ── Why it failed ──────────────────────── │
+ │                    │ │            ▇▆▅▃█████████▁▄▅▇██▇▆▄▂            │ │ ✗ 1 of 183 tests failed                   │
+ │ fastgate slot-3    │ │            █████▆▄▃▃▃▄▆▇██████████        0   │ │ timed out after 30s waiting for .sidebar  │
+ │ ○ this project     │ │            10 minutes ago      now            │ │ tests/sidebar.spec.ts:31                  │
  ╰────────────────────╯ ╰───────────────────────────────────────────────╯ ╰────────────── ↓ 10 below, J or the wheel ─╯
 
  ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  p project                                  ? explain  q quit

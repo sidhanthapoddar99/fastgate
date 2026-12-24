@@ -1,7 +1,8 @@
 //! The pieces of the box every page gives for its selected row. It is always titled `Details`,
 //! with the row's state at the right of its top edge, so a person finds it in the same place on
-//! every page. A run that ended has it in its last part, beside why it did not pass. Inside it: headings with a rule, text in a block of code with a gutter, a command in
-//! its colours with its copy button, and a time held against the usual one in colour and sign.
+//! every page. A run that ended has its state in the part that says why it did not pass. Inside
+//! it: headings with a rule, text in a block of code with a gutter, a command in its colours with
+//! its copy button, and a time held against the usual one in colour and sign.
 
 use super::command::coloured;
 use super::{APART, plain};

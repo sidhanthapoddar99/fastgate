@@ -1,4 +1,4 @@
-//! Why a run did not pass, as the last part of its details: how it ended in its colour at the end
+//! Why a run did not pass, as a part of its details: how it ended in its colour at the end
 //! of the heading, the whole reason, and the place in the code on a line of its own.
 
 use crate::fmt;

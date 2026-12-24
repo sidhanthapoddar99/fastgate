@@ -195,13 +195,18 @@ fn the_mouse_over_a_target_says_all_that_is_known_of_it() {
 }
 
 #[test]
-fn a_finished_run_tells_its_time_with_its_targets_and_then_its_use() {
+fn a_finished_run_tells_its_use_and_then_its_time_with_its_targets() {
     let mut runs = stage(story(), SIZE);
     runs.press("2");
     let screen = runs.screen(SIZE.0, SIZE.1);
     in_order(
         &screen,
         &[
+            "── What it used",
+            "9.6 of 24 busy on average",
+            "60% of the thread time it held",
+            "6.9 GiB on average, 11.6 GiB at most",
+            "8.4 GB to disk",
             "── Time line ──",
             " 4 reused",
             "2 targets",
@@ -210,19 +215,15 @@ fn a_finished_run_tells_its_time_with_its_targets_and_then_its_use() {
             "reused, saved 1m 44s",
             "Targets ",
             "· Wait",
-            "whole run",
-            "── What it used",
-            "9.6 of 24 busy on average",
-            "60% of the thread time it held",
-            "6.9 GiB on average, 11.6 GiB at most",
         ],
     );
     runs.press("J J J J J J");
-    has(&runs.screen(SIZE.0, SIZE.1), &["8.4 GB to disk"]);
+    let end = runs.screen(SIZE.0, SIZE.1);
+    in_order(&end, &["Targets ", "whole run", "goes back up"]);
 }
 
 #[test]
-fn the_last_runs_come_after_the_time_line_on_now() {
+fn the_last_runs_come_before_the_time_line_on_now() {
     let mut now = stage(story(), SIZE);
     now.press("down down");
     let mut all = now.screen(SIZE.0, SIZE.1);
@@ -230,7 +231,7 @@ fn the_last_runs_come_after_the_time_line_on_now() {
         now.press("J");
         all.push_str(&now.screen(SIZE.0, SIZE.1));
     }
-    in_order(&all, &["── Time line ─", "Last runs"]);
+    in_order(&all, &["── What it used", "Last runs", "── Time line ─"]);
 }
 
 /// What was kept before the average memory and the threads were, as by an older fastgate.
@@ -264,7 +265,7 @@ fn the_details_scroll_by_the_wheel_and_the_keys_and_another_row_starts_at_its_to
     runs.press("2");
     let top = runs.screen(low.0, low.1);
     has(&top, &["│ Project      harbor", "below, J or the wheel"]);
-    let at = place(&top, "── Time line");
+    let at = place(&top, "── What it used");
     runs.mouse(MouseEventKind::ScrollDown, at);
     let on = runs.screen(low.0, low.1);
     assert!(!on.contains("│ Project      harbor"), "{on}");
@@ -272,7 +273,7 @@ fn the_details_scroll_by_the_wheel_and_the_keys_and_another_row_starts_at_its_to
     assert_eq!(runs.screen(low.0, low.1), top);
     runs.press("J J J J J J");
     let end = runs.screen(low.0, low.1);
-    has(&end, &["to disk", "goes back up"]);
+    has(&end, &["whole run", "goes back up"]);
     runs.press("K K K K K K");
     assert_eq!(runs.screen(low.0, low.1), top);
     runs.press("J j");
@@ -379,10 +380,10 @@ fn a_run_of_one_target_has_the_time_line_and_its_table_as_one_of_many() {
             &screen,
             &[
                 "── Run it again",
-                "── Time line ─",
-                "1 target ",
                 "── What it used",
                 "── Why it failed",
+                "── Time line ─",
+                "1 target ",
             ],
         );
     }
@@ -525,6 +526,7 @@ fn what_a_target_wrote_and_nobody_counted_says_why() {
 #[test]
 fn the_mouse_over_a_target_marks_its_row_and_over_a_part_of_a_bar_marks_none() {
     let mut stage = friday(|_| (), SIZE);
+    stage.press("J J J J J J");
     let marked = |screen: &str| screen.lines().filter(|line| line.contains('▎')).count();
     let before = stage.screen(SIZE.0, SIZE.1);
     assert_eq!(marked(&before), 0, "{before}");

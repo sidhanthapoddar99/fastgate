@@ -1,7 +1,6 @@
-//! What a run did, told in full where a detail scrolls: its time line with each of its targets,
-//! and what it used of the machine. A run that goes on tells what each target does now. Every bar
-//! and every target says all that is known of it under the mouse. One that ended tells last why it
-//! did not pass.
+//! What a run did, told in full where a detail scrolls: what it used of the machine, why it did
+//! not pass, and last its time line with each of its targets. A run that goes on tells what each
+//! target does now. Every bar and every target says all that is known of it under the mouse.
 
 mod broke;
 mod ended;
@@ -27,15 +26,19 @@ pub(crate) use went::{part, whole};
 /// What a value says that this fastgate, or this machine, did not keep. It is never a 0.
 pub(crate) const NOT_KEPT: &str = "not recorded";
 
-/// All that is kept of what a run did. One that was stopped before it could say has only its time
-/// line.
-fn did(cx: &Cx<'_>, run: &CommandRun, (width, names): (u16, u16)) -> Said {
+/// What the run used. Nothing of one that ran no target or was stopped before it could say.
+fn used(cx: &Cx<'_>, run: &CommandRun, place: (u16, u16)) -> Said {
+    match run.targets.is_empty() || silent(run).is_some() {
+        true => Said::default(),
+        false => used::lines(cx, run, place),
+    }
+}
+
+/// Where its time went: the run and each of its targets, as bars and as a table.
+fn time_line(cx: &Cx<'_>, run: &CommandRun, width: u16) -> Said {
     let mut said = Said::default();
     said.add(head(cx, "Time line".into(), reuse(run), width));
     said.join(opened::scrolled(cx, run, width));
-    if !run.targets.is_empty() && silent(run).is_none() {
-        said.join(used::lines(cx, run, (width, names)));
-    }
     said
 }
 
