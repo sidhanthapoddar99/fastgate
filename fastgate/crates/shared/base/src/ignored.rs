@@ -91,6 +91,12 @@ pub fn make_build_folder(build: &Path, mark: Option<&str>) -> io::Result<()> {
 /// The files that Cargo locks in a profile's folder for a whole build. Versions differ in which.
 pub const CARGO_LOCKS: [&str; 2] = [".cargo-build-lock", ".cargo-lock"];
 
+/// Whether `folder` is a profile's, such as `target/debug`. Cargo leaves the programs there that it
+/// built for others to start, and keeps the rest in folders of its own.
+pub fn cargo_profile(folder: &Path) -> bool {
+    CARGO_LOCKS.iter().any(|name| folder.join(name).is_file())
+}
+
 /// The file that CMake writes into each folder whose tests CTest can run.
 const CTEST_LIST: &str = "CTestTestfile.cmake";
 
@@ -144,13 +150,12 @@ pub fn build_state(path: &Path) -> bool {
         // A name that is no text is none of the known ones.
         let own: Option<Vec<_>> = own.map(|name| name.as_os_str().to_str()).collect();
         let Some(own) = own else { return false };
-        let holds = |name: &&str| folder.join(name).is_file();
         match own.as_slice() {
             [CARGO_MARKER] => true,
             [ours, _, ..] if ours.starts_with(".fastgate-") => cargo_builds_in(folder),
             [".cargo-lock" | ".cargo-build-lock" | ".cargo-artifact-lock"]
             | [".fingerprint" | "incremental", _, ..]
-            | ["build", _, _, "fingerprint", _, ..] => CARGO_LOCKS.iter().any(holds),
+            | ["build", _, _, "fingerprint", _, ..] => cargo_profile(folder),
             _ => false,
         }
     });

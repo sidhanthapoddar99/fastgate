@@ -23,6 +23,7 @@ fn opened(path: &str, own: Option<&str>, listed: bool, watched: bool) -> Unclaim
         own: own.map(Into::into),
         listed,
         watched,
+        program: false,
     }
 }
 

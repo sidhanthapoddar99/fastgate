@@ -17,7 +17,7 @@ pub(super) fn paths(file: &Path, workspace: &Path) -> io::Result<BTreeSet<PathBu
     if text.len() as u64 > LIMIT {
         return Err(invalid());
     }
-    crate::dep_info::parse(&text, workspace).ok_or_else(invalid)
+    fastgate_base::dep_info::parse(&text, workspace).ok_or_else(invalid)
 }
 
 fn invalid() -> io::Error {

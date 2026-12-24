@@ -9,6 +9,7 @@ use std::path::Path;
 mod budget;
 mod interrupted;
 mod parts;
+mod programs;
 
 /// `ui` in `front`, which uses `shared`, reads with `cat` the files `reads` names. `back` is another
 /// lane. Git ignores `web/dist/` and `web/.cache/`, a cache by its name, and tracks `web/vendor/a.js`
@@ -124,9 +125,13 @@ fn an_undeclared_read_under_deep_empty_parents_is_seen() {
 }
 
 fn run(sample: &Sample, expected: &str) -> Value {
+    run_target(sample, "ui", expected)
+}
+
+fn run_target(sample: &Sample, target: &str, expected: &str) -> Value {
     let out = sample
         .kept_command()
-        .args(["run", "--json", "--cache", "ui"])
+        .args(["run", "--json", "--cache", target])
         .output()
         .unwrap();
     let (doc, exit) = document(&out);

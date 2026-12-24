@@ -322,7 +322,7 @@ Put a `.fastignore` beside `fastgate.toml` or in a project subfolder. Each file 
 - A winning `!` restores a path, including a built-in skip such as `!/target/fixture.json`. Git cannot reach a child of an explicitly excluded parent. The example excludes the contents of `recorded` so its parent remains open. If a prior line skips the directory itself, put `!/services/api/recorded/` before those last two lines. A rule file inside an excluded folder cannot reopen it.
 - A `!` line widens selection only when it keeps a file that Git ignores, because Git never shows an edit to that file. Then every target whose boundaries, rules or `reads` can hold the line's literal start, such as `services/api/recorded` above, is looked up on every change set. A line that starts with a wildcard, such as `!*.gen`, or has no `/`, starts at its rule file's folder, so it widens selection for every target there. A `!` line that keeps only tracked files, such as `!/logs/.gitignore` after `/logs/*` with `logs/*` in `.gitignore`, widens nothing. `fastgate plan` names the file and line, such as `.fastignore:4`, with the reason `ignored-declared`. To keep the lookup narrow, anchor the line at the folder that holds the file.
 - A target's `reads` or `rewrites` take back a Git-ignored path that a line leaves out only when they name it. For a line `/logs/`, `logs/**`, `logs/run.txt` and `**/logs/*.txt` count what they match, and `**`, `*.md` or `log*/**` take back nothing there. To count one file that a line such as `*.scratch` names, write the whole path or a `!` line. A file that Git lists still counts for every read that covers it.
-- These rules cover tracked and untracked paths in every boundary. Review them against test data and build inputs. A project exclusion also hides the path from the read audit, so that audit cannot verify the exclusion. FG2054 identifies an unreadable rule file or invalid line.
+- These rules cover tracked and untracked paths in every boundary. Review them against test data and build inputs. A project exclusion also hides the path from the read audit, so that audit cannot verify the exclusion. Only a program that Cargo left in an excluded build folder, such as `target/debug/app` under a line `/target/`, is still named when a test opens it and nothing counts it. FG2054 identifies an unreadable rule file or invalid line.
 - Commit each rule file. A change to the set of files or their contents changes the project configuration. An untracked file hidden by Git has no effect. See FG2059 above.
 
 ### What counts inside a boundary
@@ -954,6 +954,7 @@ A file a test reads that no boundary path, `include` or `reads` names is not cou
 - a file in the target's boundary, or in one it uses, that the filters leave out, such as a doc: `include` on that boundary;
 - a file outside those boundaries: `reads` on the target;
 - a file Git ignores: the same lines. Linux can count an eligible read only if the run observes it. An ordinary run can watch up to 4,096 folders. The audit can watch up to 65,536. The suggested line counts the file on every system.
+- a program in Cargo's build folder that nothing counts, such as `target/debug/app` when a test of another package starts it: `reads` on the target. The report says so in a sentence of its own, and `--json` marks it with `program`. Without the line, the old pass still answers after a new build of the program. This holds for a `command` target too, also when a `.fastignore` line such as `/target/` leaves the folder out, because `reads` wins over that line. A `command` target, or one with a step before it, gets no such sentence when its pass counts the program's sources, because nothing says which programs a command or a step builds. When they only start the program, add the line yourself.
 
 ```text
 `ui` opened 2 file(s) outside its initial pass key
@@ -969,6 +970,7 @@ reads = ["api/input"]
 ```
 
 - Commit the lines you agree with. Only a committed line counts.
+- What Cargo keeps in its build folder for itself, such as its locks and fingerprints, is not listed. Neither is a program that the target builds from files that count. When rustc's note on a program's sources is gone, the report does not say that nothing counts it: the program stands in the list like any other file.
 - For a file that a step reads, name it in the step's `inputs` instead of `reads`, because then it counts for every target that needs the step. The steps of a `parts` target, or of one of its parts, run before the watch begins.
 - Each line goes in the boundary's own file. `include` goes above the first `[target.<name>]`, and `reads` under its target's header. Add to the list when the key is there already.
 - It answers from no pass, stores none and keeps nothing a later run reads. A failing target still gives its list.

@@ -1,8 +1,9 @@
 //! Which config line makes a target's pass count a file it read. The rule is the one a person
 //! is given: a file in the target's own boundary or one it uses goes in that boundary's
 //! `include`, which wins over every filter there and counts a file Git ignores too; any other file
-//! goes in the target's `reads`, which counts it for that one target wherever it lies. A line goes
-//! in the boundary's own file: `include` at its top, and `reads` under the target's table.
+//! goes in the target's `reads`, which counts it for that one target wherever it lies. So does a
+//! program in Cargo's build folder, because `include` would count it for the whole boundary. A line
+//! goes in the boundary's own file: `include` at its top, and `reads` under the target's table.
 
 use fastgate_run::verdict_cache::Unclaimed;
 use fastgate_workspace::boundary::{Owners, lanes};
@@ -21,7 +22,7 @@ pub(super) struct Place {
     pub(super) key: &'static str,
     /// The table's own name, the boundary's or the target's, to find where the config keeps it.
     #[serde(skip)]
-    name: String,
+    pub(super) name: String,
 }
 
 /// One file the audit found, and the place of the line that counts it, `None` for a file outside
@@ -36,6 +37,8 @@ pub(super) struct Found {
     /// Whether the file is eligible for automatic tracking on Linux.
     /// An ordinary run can reach its watch limit before it observes the read.
     pub(super) counted_on_linux: bool,
+    /// Whether it is a program that Cargo left for others to start, and that nothing counts.
+    pub(super) program: bool,
     pub(super) place: Option<Place>,
 }
 
@@ -58,18 +61,18 @@ pub(super) struct Line {
 pub(super) fn found(project: &ProjectFile, target: &str, files: &[Unclaimed]) -> Vec<Found> {
     let lanes = lanes(project, target);
     let owners = Owners::new(project).ok();
-    let place = |own: &str| {
+    let place = |own: &str, program: bool| {
         let owned = owners
             .as_ref()
             .map(|owners| owners.owners(own))
             .unwrap_or_default();
         match lanes.iter().find(|lane| owned.contains(*lane)) {
-            Some(lane) => Place {
+            Some(lane) if !program => Place {
                 table: format!("boundary.{}", key(lane)),
                 key: "include",
                 name: lane.clone(),
             },
-            None => Place {
+            _ => Place {
                 table: format!("target.{}", key(target)),
                 key: "reads",
                 name: target.to_owned(),
@@ -81,7 +84,8 @@ pub(super) fn found(project: &ProjectFile, target: &str, files: &[Unclaimed]) ->
         own: file.own.clone(),
         git: if file.listed { "listed" } else { "ignored" },
         counted_on_linux: file.watched,
-        place: file.own.as_deref().map(place),
+        program: file.program,
+        place: file.own.as_deref().map(|own| place(own, file.program)),
     });
     found.collect()
 }

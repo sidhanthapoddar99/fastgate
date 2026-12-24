@@ -201,7 +201,7 @@ One file does not count: the file that this command's own output goes to, as in 
 - If a test needs a folder to exist, have its setup create that folder. An ignored output directory may be missing in another worktree.
 - For a Rust or Go target, check ignored inputs outside the package folders, such as `web/dist` served by a Rust server. Name them in the target’s `reads` and check the Git-ignore policy with `fastgate why <target>`.
 
-**Outputs that no check needs.** Put a narrow rule in a committed `.fastignore` at the project root or in the affected folder. The same rule applies to selection, pass keys, file walks and scans for edits during lint and typecheck. It can hide tracked data and also keeps the read audit from looking there. Check the code and fixtures before excluding a folder.
+**Outputs that no check needs.** Put a narrow rule in a committed `.fastignore` at the project root or in the affected folder. The same rule applies to selection, pass keys, file walks and scans for edits during lint and typecheck. It can hide tracked data and also keeps the read audit from looking there, but for the programs in Cargo's build folder that a test starts. Check the code and fixtures before excluding a folder.
 
 ```gitignore
 # .fastignore at the project root

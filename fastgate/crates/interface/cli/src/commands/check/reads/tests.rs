@@ -46,6 +46,7 @@ fn mixed_parts(failure: Option<(&str, bool)>) {
             own: Some("input".into()),
             listed: true,
             watched: false,
+            program: false,
         }],
         unclassified: Vec::new(),
         protected: 0,

@@ -23,9 +23,11 @@ Added
 - **Improve names test targets that were never red,** from 100 full runs over at least a week on, with what they cost in a week (`FG6922`). That a target was never red does not show that it guards nothing, so look at what it guards first. If that seldom changes, `selection = "opt-in"` leaves the target out of a plain run and of the gate.
 - fastgate changes no config and no test by itself. All four count from the runs that this version records, but for the time limits and the red runs, which the history already holds.
 - `--json` says of each target which builds of other targets it used, who made them, what they cost and how long it waited (`targets[].shared_builds`). `fastgate status --machine --json` has the builds of a run that ended in `graph.builds`, and what each target waited for before its start in `held`.
+- **`fastgate check --reads` says when a test opened a program that nothing counts,** such as `target/debug/app`, which another package builds: which target, which program, and the `reads` line that counts it. It sees a program too that a `.fastignore` line such as `/target/` leaves out of every pass. Until you commit that line, the old pass still answers after a new build of the program. `--json` marks it with `program`.
 
 Changed
 
+- `fastgate check --reads` no longer lists the files that Cargo keeps in its build folder for itself, such as its locks, nor the programs that the target builds from files that count.
 - **What is too old goes only after an answer,** once a day and for two seconds at most, and the next answer goes on with what is left. Before, the history was cleared while a run's result was stored. fastgate now keeps 90 days of it, where it kept 92, unless you set another number.
 - **A full disk takes the builds that nobody used for longest first,** of every project and of each kind that fastgate makes: shared Rust build folders, CMake builds and the builds of lints. Of those last used on the same day, the largest goes first. A build of the last 24 hours goes only when no other is left, and one that a run holds never. Before, only shared Rust build folders went, and each project kept the one it used last.
 - The longest time that the live view's Activity and Analytics pages show is "All days", which is as much as you keep. `fastgate status --activity` takes `all` for it.
