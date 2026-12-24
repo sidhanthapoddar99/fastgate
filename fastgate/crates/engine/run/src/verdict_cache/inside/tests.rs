@@ -241,19 +241,18 @@ fn a_wrap_that_never_answers_is_waited_for_once_in_a_run() {
     let mut place = Place::new();
     // Long enough for a busy machine to start a shell in it.
     let limit = Duration::from_secs(1);
-    place.answers.wrap_limit = limit;
-    place.answers.record_shared();
+    place.answers.limit = limit;
     let hangs = "echo >> starts; sleep 30";
     let told = place.refused(hangs);
     assert!(told.contains("did not answer"), "{told}");
     place.refused("echo >> starts; exit 1");
     assert_eq!(place.starts(), 2);
-    let shared = serde_json::to_vec(&place.answers.export_shared()).unwrap();
+    let handed = serde_json::to_vec(&place.answers.waited()).unwrap();
 
     let home = Home::fixture(place.dir.path().join("home"));
     let mut worker = Answers::new(home.case_keys().unwrap());
-    worker.wrap_limit = limit;
-    worker.install_shared(serde_json::from_slice(&shared).unwrap());
+    worker.limit = limit;
+    worker.waited_before(&serde_json::from_slice(&handed).unwrap());
     place.answers = worker;
     assert_eq!(place.refused(hangs), told, "the same reason");
     let wrap = ["sh", "-c", hangs, "sh"].map(str::to_owned);

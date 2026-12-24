@@ -5,7 +5,7 @@
 //! target that is not settled, also one drawn for a
 //! verification sample, is decided again by the process that holds the run's grant.
 
-use super::{Run, Snapshot, check::Checks, unix_now};
+use super::{Run, Snapshot, Waited, check::Checks, unix_now};
 use crate::session::ReusedPass;
 use fastgate_base::time::unix;
 use fastgate_cache::Unkeyable;
@@ -34,10 +34,9 @@ pub struct Answered {
     /// The targets drawn for a verification sample: each runs fresh, however often it is decided.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub sampled: BTreeSet<String>,
-    /// The digest of each question under a `wrap` that the look waited for in vain, so that no later
-    /// look of the run waits for it again.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub waited: BTreeSet<String>,
+    /// What the look waited for in vain, so that no later look of the run waits for it again.
+    #[serde(default, skip_serializing_if = "Waited::is_empty")]
+    pub waited: Waited,
     /// When the look began, as Unix `(secs, nanos)`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<(i64, i64)>,
@@ -358,7 +357,17 @@ impl Run<'_> {
     /// Goes on from `answered`, the look that this run took before it asked the queue.
     pub fn goes_on_from(&mut self, answered: &Answered) {
         self.sample(&answered.sampled);
-        self.answers.wait_no_more(answered.waited.clone());
+        self.waited_before(&answered.waited);
+    }
+
+    /// Asks nothing that an earlier look of this run waited for in vain, unless a command ran since.
+    pub fn waited_before(&mut self, waited: &Waited) {
+        self.answers.waited_before(waited);
+    }
+
+    /// What the run waited for in vain so far, for the processes that come after this one.
+    pub fn waited(&self) -> Waited {
+        self.answers.waited()
     }
 }
 
@@ -402,7 +411,7 @@ mod tests {
             compilers: BTreeMap::new(),
             passes: names.iter().map(|n| (n.clone(), answer.clone())).collect(),
             sampled: BTreeSet::new(),
-            waited: BTreeSet::new(),
+            waited: Waited::default(),
             at: None,
         }
     }
@@ -428,7 +437,8 @@ mod tests {
     #[test]
     fn a_wait_in_vain_alone_is_sent_to_the_worker() {
         let told = Answered {
-            waited: ["one".to_owned()].into(),
+            waited: serde_json::from_str(r#"{"one":{"ms":60000,"said":"","again":false}}"#)
+                .unwrap(),
             ..Answered::default()
         };
         assert!(Answered::default().is_empty() && !told.is_empty());

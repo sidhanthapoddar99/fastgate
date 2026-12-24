@@ -148,6 +148,11 @@
             "type": "string",
             "description": "The words of the tool that failed, such as the compiler's first error, without fastgate's sentence around them. Cut at 2,000 characters."
           },
+          "waited_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many milliseconds the run waited in all for the tool or the `wrap` that the warning names. Only on a warning about something that gave no answer in time."
+          },
           "rendered": {
             "type": "string"
           }

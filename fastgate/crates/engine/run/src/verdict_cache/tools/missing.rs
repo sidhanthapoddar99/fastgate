@@ -7,7 +7,7 @@
 //! under the target's `wrap`. A question that still has no answer is told with what its tool said.
 
 use super::super::inside::Under;
-use super::{Answers, Failed, LATE, NO_ANSWER, command, shared};
+use super::{Answers, LATE, NO_ANSWER, command, shared};
 use crate::language::{ToolQuery, ToolStart};
 use crate::process::redact::Redactor;
 use fastgate_base::fs::flock::{FileLock, open_private_lock};
@@ -71,7 +71,7 @@ pub(in crate::verdict_cache) struct Told {
 
 impl Told {
     /// Of a tool that did not answer for the reason `why`, and `said` this instead.
-    fn by_a_tool(why: &str, said: String) -> Self {
+    pub(super) fn by_a_tool(why: &str, said: String) -> Self {
         let then = match why.ends_with(LATE) {
             true => ", and each run waits for it. Start it by hand to see what it waits for.",
             false => ".",
@@ -98,15 +98,8 @@ impl Unanswered {
         self.started.iter().cloned().collect()
     }
 
-    /// Keeps what the tool of a question in the environment `env` said, and gives the reason that
-    /// stands for its answer.
-    pub(super) fn told(&self, failed: Failed, env: &BTreeMap<String, String>) -> String {
-        let told = Told::by_a_tool(&failed.why, failed.said.words(env));
-        self.tell(&failed.why, told);
-        failed.why
-    }
-
-    fn tell(&self, why: &str, told: Told) {
+    /// Keeps what a message adds to the reason `why`.
+    pub(super) fn tell(&self, why: &str, told: Told) {
         let mut all = self.told.lock().unwrap_or_else(PoisonError::into_inner);
         all.insert(why.to_owned(), told);
     }
@@ -219,7 +212,8 @@ impl Answers {
     }
 
     /// As [`Self::note_unanswered`], for a tool that starts under the `wrap` of `under`. The `wrap`
-    /// installs it, and the variables it sets may not lead to the tool before.
+    /// installs it, and the variables it sets may not lead to the tool before. A tool that ran and did
+    /// not end in time is there, so nothing starts it again.
     pub(in crate::verdict_cache) fn note_unanswered_under(
         &self,
         query: &ToolQuery,
@@ -228,6 +222,7 @@ impl Answers {
         answer: &Result<String, String>,
     ) {
         if let Err(why) = answer
+            && !why.ends_with(LATE)
             && start.installs
             && asks_a_version(query)
             && let Some((query, named)) = under.plain_start()

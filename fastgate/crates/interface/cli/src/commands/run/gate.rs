@@ -11,10 +11,11 @@ use clap::ArgMatches;
 use fastgate_base::{RunId, started::Mark};
 use fastgate_queue::history::WorkloadHistory;
 use fastgate_queue::{Lease, Queue};
-use fastgate_run::verdict_cache::Answered;
+use fastgate_run::verdict_cache::{Answered, Waited};
 use fastgate_schedule::Request;
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::Loaded;
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::time::SystemTime;
@@ -114,6 +115,8 @@ pub(in crate::commands) struct Tests<'a> {
     pub borrows: bool,
     /// The way to the gate's view for this rung, when somebody reads it.
     pub tells: Option<Tells<'a>>,
+    /// What the gate waited for in vain, for each of its looks and the runs that follow.
+    pub waited: &'a RefCell<Waited>,
 }
 
 impl Tests<'_> {
@@ -137,9 +140,10 @@ impl Tests<'_> {
         let own = self.picked.targets.iter();
         let earlier = Answered {
             sampled: own.filter(|name| drawn.contains(*name)).cloned().collect(),
+            waited: self.waited.borrow().clone(),
             ..Answered::default()
         };
-        self.with(self.picked, Some(&earlier), |work| {
+        let answered = self.with(self.picked, Some(&earlier), |work| {
             let work = machine::Work {
                 answers_always,
                 ..*work
@@ -147,7 +151,9 @@ impl Tests<'_> {
             let mut answered = work.look(self.home, queue, |_| {});
             work.carries(&mut answered);
             answered
-        })
+        });
+        self.waited.borrow_mut().learn(&answered.waited);
+        answered
     }
 
     /// Reports the rung from `answered` alone, which holds every one of its targets.
@@ -215,7 +221,12 @@ impl Tests<'_> {
         (queue, lease): (&Queue, &Lease),
         answered: &Answered,
     ) -> Result<Outcome, Failure> {
-        self.with(&self.left(answered), Some(answered), |work| {
+        let mut answered = answered.clone();
+        let mut waited = self.waited.borrow().clone();
+        waited.learn(&answered.waited);
+        answered.waited = waited;
+        let answered = &answered;
+        let outcome = self.with(&self.left(answered), Some(answered), |work| {
             let databases = ctx
                 .run_worker
                 .as_ref()
@@ -227,7 +238,10 @@ impl Tests<'_> {
             }
             let work = (work, self.borrows, self.tells);
             machine::gate_launch(&coordinator(ctx), self.home, queue, lease, work, databases)
-        })
+        });
+        // A target may have made what a tool waited for.
+        self.waited.borrow_mut().reopen();
+        outcome
     }
 
     /// What `answered` leaves of the rung.

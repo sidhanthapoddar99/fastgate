@@ -15,6 +15,7 @@ mod panic;
 mod path;
 mod project;
 pub(crate) mod render;
+pub(crate) mod repeated;
 mod shorthand;
 pub(crate) mod skill;
 pub(crate) mod spec;

@@ -21,7 +21,7 @@ use std::ffi::OsString;
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use who::Who;
 
 mod who;
@@ -381,9 +381,12 @@ impl Under<'_> {
         no.why
     }
 
-    /// The reason that stands for the answer once this run waited for it in vain.
-    pub(super) fn too_late(&self, answers: &Answers) -> String {
-        self.tells(self.silent(true), answers)
+    /// The reason that stands for the answer to `question`, this one, when the run waited for it in
+    /// vain and does not ask again.
+    pub(super) fn too_late(&self, answers: &Answers, question: &str) -> Option<String> {
+        let no = self.silent(true);
+        answers.waits().in_vain(question, &no.why)?;
+        Some(self.tells(no, answers))
     }
 
     /// What fastgate's own program says under the `wrap`, when it runs there as this run does.
@@ -436,17 +439,18 @@ impl Under<'_> {
 
     /// Asks once.
     fn ask(&self, answers: &Answers) -> Result<(Changed, Around), String> {
+        let began = Instant::now();
         let refused = |no: Refused| {
             if no.late {
-                answers.waited_for(self);
+                answers.waited_for(self, &no.why, began);
             }
             self.tells(no, answers)
         };
         if let Says::Mise(removed) = self.says {
-            let changed = self.mise_says(removed, answers.wrap_limit);
+            let changed = self.mise_says(removed, answers.limit);
             return Ok((changed.map_err(refused)?, Around::default()));
         }
-        let said = self.said(answers.wrap_limit).map_err(refused)?;
+        let said = self.said(answers.limit).map_err(refused)?;
         let Some(env) = said.env else {
             let then = "To keep passes, let it set only text.";
             let why = format!("{} sets a variable that is not text", self.named());

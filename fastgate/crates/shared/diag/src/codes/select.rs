@@ -207,7 +207,9 @@ is not stored, so the next run runs them again. The warning ends with what the t
 config file that its version manager does not trust yet. It also comes for a `wrap` under which \
 fastgate's own program does not answer, or that leads to another folder, a container, another \
 machine or another user, because the pass counts what the `wrap` sets and what the programs under \
-it can read. It does not change the exit code.",
+it can read. A run waits 60 seconds for an answer, and waits for the same one again only after a \
+command of the project ran. The note says how long it waited in all. It does not change the exit \
+code.",
     next: Some("fastgate check"),
 };
 

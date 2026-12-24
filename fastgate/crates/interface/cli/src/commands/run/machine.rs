@@ -1122,7 +1122,8 @@ fn settled_run(
             .ok_or_else(|| fault("the runner's report has no diagnostics"))?;
         let rendered =
             serde_json::to_value(crate::frame::render::json(warning)).map_err(output_fault)?;
-        if !diagnostics.contains(&rendered) {
+        let said = |own| crate::frame::repeated::covers(own, &rendered);
+        if !diagnostics.iter().any(said) {
             diagnostics.push(rendered);
             packet
                 .diagnostics

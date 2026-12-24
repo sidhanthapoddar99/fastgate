@@ -162,3 +162,74 @@ fn a_run_says_what_it_waits_for_and_its_stop_ends_the_start() {
     assert!(stat.is_err(), "{stat:?}");
     assert_eq!(installs(project.bin.path()), 0);
 }
+
+/// Answers as Bun does until a file `silent` is there, and then never.
+const SILENT: &str = r#"if test -e "$dir/silent" && test "$*" = --version; then
+  echo >> "$dir/asked"; echo 'waits for a lock' >&2; exec sleep 300
+fi"#;
+
+/// Two targets, each with the line `more`, and a Bun that fell silent after both had passed.
+fn silent(more: &str) -> Project {
+    let project = managed(SILENT);
+    let path = format!("{}:/usr/bin:/bin", project.bin.path().display());
+    let target =
+        |name| format!("[target.{name}]\nenv = {{ PATH = '{path}' }}\nrunner = 'bun'\n{more}\n");
+    let config = ["web", "other"].map(target).concat();
+    let sample = &project.sample;
+    sample.write("fastgate.toml", &crate::common::bounded(&config));
+    commit(sample.dir.path(), "two targets");
+    let (doc, exit) = project.run(&["other"]);
+    assert_eq!(exit, 0, "{doc:#}");
+    write(project.bin.path(), "silent", "");
+    project
+}
+
+/// The report of a green run of `names`, how often it asked for Bun's version, and how long it says
+/// that it waited for that in all.
+fn waited(project: &Project, names: &[&str]) -> (Value, usize, u64) {
+    let _ = std::fs::remove_file(project.bin.path().join("asked"));
+    let env = [crate::common::LIGHT_JOBS, ("FG_TEST_ASK_LIMIT_MS", "2000")];
+    let (doc, out) = (project.sample).json_env(&[&["run"], names].concat(), &env);
+    assert_eq!(code(&out), 0, "{doc:#}");
+    let all = doc["diagnostics"].as_array().expect("diagnostics");
+    let told: Vec<_> = all.iter().filter(|d| d["code"] == "FG4026").collect();
+    let [told] = told[..] else {
+        panic!("one warning: {doc:#}");
+    };
+    let cause = told["cause"].as_str().expect("a cause");
+    for part in [
+        "`bun --version`",
+        "each run waits for it",
+        "waits for a lock",
+    ] {
+        assert!(cause.contains(part), "{part}: {cause}");
+    }
+    let ms = told["waited_ms"].as_u64().expect("the time in all");
+    let note = "= note: this run waited ";
+    assert!(told["rendered"].to_string().contains(note), "{told:#}");
+    let asked = project.told("asked").lines().count();
+    (doc, asked, ms)
+}
+
+/// The starter of the run, its coordinator and each worker look at the targets.
+#[test]
+fn a_bun_that_never_answers_is_waited_for_once_in_a_run() {
+    let project = silent("");
+    for names in [&["web", "other"][..], &["web"]] {
+        let (doc, asked, ms) = waited(&project, names);
+        assert_eq!(asked, 1, "{names:?}: {doc:#}");
+        assert!(ms >= 2000, "{ms}");
+    }
+}
+
+/// The `wrap` is well. A Bun that runs too long is there, so nothing starts the `wrap` once more to
+/// install it.
+#[test]
+fn a_bun_that_never_answers_under_a_wrap_is_not_installed() {
+    // A question of fastgate starts no install.
+    let told = "case \"$*\" in *inside*) test \"$MISE_AUTO_INSTALL\" = 0 || echo >> \"$dir/installs\" ;; esac";
+    let manager = crate::common::manager::Manager::new(told);
+    let project = silent(&manager.wrap());
+    let (doc, asked, _) = waited(&project, &["web", "other"]);
+    assert_eq!((asked, installs(manager.dir())), (1, 0), "{doc:#}");
+}
