@@ -494,6 +494,7 @@ A reused pass can be wrong when one of these decides the result. Give such a tar
 - a file outside the checkout, such as `../sibling/data.json` or one in the home;
 - for a target with a boundary, a file that Git lists and that the key leaves out, such as a file of another lane or a doc of its own lane, when a test reads it without a `paths`, `include` or `reads` line that names it;
 - another branch, a deleted one too, and the settings in the repository's `.git/config`;
+- the checkout's own path, such as its length or a space in it, because the worktrees share passes. For this one, `path-independent = false` on the target is enough: its passes then stay in their worktree;
 - a file's time, and its mode, apart from whether it can be run;
 - a `*.log` file that Git ignores, and what a link to a `.cache` folder leads to;
 - a program that a test starts by itself. The same goes for a program of another package in Cargo's `target/`;
@@ -589,7 +590,7 @@ Go has one too. After an edit to a C header outside the package's folder, run wi
 
 Every worktree of one repository is the same project, because fastgate names a project by its Git common directory. `fastgate status` prints the project's ID after the checkout path, so you can compare two worktrees.
 
-Two separate clones are two projects and share nothing. Give both the same `[general] id` when they should share passes and limits.
+Two separate clones are two projects and share nothing. The same `[general] id` in both makes them one project for the limits of `[share]`, but not for passes: a pass answers only in the clone that earned it and in that clone's worktrees.
 
 | Shared | How |
 |---|---|

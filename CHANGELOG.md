@@ -13,6 +13,7 @@ Fixed
 - **A run works in a plain container, and for an account that never logged in.** Such an account has no runtime folder (`/run/user/<uid>`), so every run exited 3 with "private scratch could not be prepared". Its private files now go to the machine's memory disk, `/dev/shm` or a `/tmp` in RAM, in a folder that only the account can enter. A folder there that is a link or open to others is refused.
 - FG5008 for a linked folder in fastgate's home, such as `cache`, names the two ways to keep it on another disk.
 - When a test ends pytest itself, for example with `pytest.exit()`, the report says that the tool stopped early and names the test. Before, it said that the results could not be read. The target could not pass before either.
+- The skill no longer says that two clones with the same `[general] id` share passes: they share only the limits of `[share]`. It now names the checkout's own path among the things a reused pass does not see.
 
 ## 0.7.1
 
