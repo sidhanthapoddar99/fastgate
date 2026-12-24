@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.8.0
+## 0.7.3
 
 Added
 
@@ -10,6 +10,12 @@ Added
 - The JSON report says when each step started (`steps[].started_ms`).
 
 An older fastgate can still open the store, and the runs that it writes have none of this.
+
+Fixed
+
+- **A build no longer stops the targets that wait for a shared step.** In a new checkout, and again after each edit, Cargo wrote its programs into `target/` while other targets waited behind a step. Their check just before the start saw that something had changed, so they could not run (`FG6025`), and the run ended with exit 3. What the build tools of a run's other targets write in their own folders now stops no target. A file there that a step names in its `inputs` still does.
+- **Such a build no longer makes the steps run twice,** when each step names its `inputs` and none of them names a file that was built. A step that names none may have read the older program: it runs once more as before, and a program that is built again after the steps costs the target its pass and gives the warning `FG6046`.
+- fastgate makes Cargo's build folder before the first build. It now leaves the mark in it that Cargo leaves in a folder of its own (`CACHEDIR.TAG`), so backup tools and other checks take it for a cache.
 
 ## 0.7.2
 

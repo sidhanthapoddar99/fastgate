@@ -1,9 +1,9 @@
 //! The Rust a project pins in its toolchain file builds its tests, whatever the shell chose, unless
 //! the project's own config names another. Clippy always runs from the file's.
 
+use super::run_native_json_in;
 use super::shared::{LINT, RUST, TESTS, outside_checked, workspace};
-use super::{host_rustup_home, run_native_json_in};
-use crate::common::{self, RUN_MEMORY, Sample};
+use crate::common::{self, RUN_MEMORY, Sample, host_rustup_home};
 use serde_json::Value;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};

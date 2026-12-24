@@ -63,7 +63,9 @@ pub(super) struct Snapshot {
     pub(super) draft: Option<String>,
     pub(super) test_files: Option<Vec<String>>,
     /// The build folders in the checkout that the target's tools will make.
-    pub(super) unbuilt: Vec<PathBuf>,
+    pub(super) unbuilt: Vec<super::build_folders::Unbuilt>,
+    /// Where the target's tools write in the checkout.
+    pub(super) builds: super::built_beside::Builds,
     /// Whether fastgate's own program starts under the target's `wrap`, on the files of this run and
     /// with the arguments it is given.
     pub(super) leads_back: bool,
@@ -101,6 +103,7 @@ impl Snapshot {
             draft: None,
             test_files: None,
             unbuilt: Vec::new(),
+            builds: Default::default(),
             leads_back: false,
             tests_from: None,
             files,
@@ -459,6 +462,7 @@ impl Reader<'_> {
         let PassInputs {
             folders,
             build_outputs,
+            build_mark,
             mut files,
             facts,
             python,
@@ -608,6 +612,7 @@ impl Reader<'_> {
         let launch = (environment, launched);
         facts.extend(self.image_facts(target, (&steps, &apart), images, &own_reach, launch)?);
         let outputs = listing.outputs(&request)?;
+        let builds = super::built_beside::Builds::of(&run.kind, outputs.roots());
         let inputs = if check.is_none() {
             scope(inputs, &request, target, listing, &outputs, &reach)?
         } else {
@@ -627,7 +632,12 @@ impl Reader<'_> {
         snapshot.test_files = test_files;
         snapshot.leads_back = leads_back;
         snapshot.tests_from = tests_from;
-        snapshot.unbuilt = super::build_folders::absent(&build_outputs, listing.files().root());
+        snapshot.builds = builds;
+        snapshot.unbuilt = super::build_folders::absent(
+            &build_outputs,
+            build_mark.as_ref(),
+            listing.files().root(),
+        );
         Ok(snapshot)
     }
 

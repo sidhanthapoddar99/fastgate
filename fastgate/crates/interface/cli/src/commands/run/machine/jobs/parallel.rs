@@ -30,6 +30,7 @@ use fastgate_run::session::{
     graph::{Completion, Graph, Observation, State},
     resource_order::Stop,
 };
+use fastgate_run::verdict_cache::built_beside::Builds;
 use fastgate_run::verdict_cache::unsettled::{Unsettled, may_not_fit};
 use fastgate_workspace::config::JobId;
 use serde_json::Value;
@@ -149,6 +150,8 @@ struct Batch {
     handoff: Option<reused::Handoff>,
     /// What each leaf that needs steps depended on at the last look before its worker.
     baseline: fastgate_run::verdict_cache::preparation::Revisions,
+    /// Where the build tools of the leaves that run write in the checkout.
+    writes: Builds,
     /// From where each leaf that may store a pass starts: the look before the first worker or, for
     /// one that needs the shared steps, the look after them.
     starts: Starts,
@@ -275,6 +278,7 @@ impl Driver<'_, '_> {
             sampled: BTreeSet::new(),
             handoff: None,
             baseline: Default::default(),
+            writes: Builds::default(),
             starts: Starts::new(),
             unsettled: Unsettled::new(),
             builds: BuildFolder::Disk("no workload started".into()),
@@ -654,6 +658,7 @@ impl Driver<'_, '_> {
                             prepared.seal.unsettled = unsettled.map(|found| found.why.clone());
                             if let Some(Ok(row)) = batch.baseline.get(id.run_name()) {
                                 evidence.attach(&mut prepared.seal, &row.paths);
+                                prepared.seal.beside.clone_from(&row.beside);
                                 for peer in batch.active.keys().take(3) {
                                     prepared.seal.remember_peer(peer.run_name());
                                 }

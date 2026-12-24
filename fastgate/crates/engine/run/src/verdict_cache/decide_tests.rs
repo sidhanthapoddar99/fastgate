@@ -239,6 +239,8 @@ struct StubRust {
     /// The folders that a build writes: of every target, or of the package `builds_for`.
     builds: Vec<std::path::PathBuf>,
     builds_for: Option<&'static str>,
+    /// The one of them that the tool marks as its own when it makes it, with the mark.
+    build_mark: Option<(std::path::PathBuf, &'static str)>,
     /// Which build gives every target its tests.
     tests_from: Option<TestsFrom>,
 }
@@ -287,6 +289,7 @@ impl Language for StubRust {
             folders: vec![root.join(pkg)],
             files: Vec::new(),
             facts: vec![Fact::plain("rustc", version)],
+            build_mark: self.build_mark.clone(),
             build_outputs: match self.builds_for {
                 Some(name) if name != pkg => Vec::new(),
                 _ => self.builds.clone(),
@@ -835,6 +838,7 @@ fn a_runner_can_only_read_the_same_question_in_the_same_environment_and_phase() 
 }
 
 mod build_folders;
+mod built_beside;
 #[cfg(all(test, unix))]
 mod ignored_script;
 #[cfg(all(test, unix))]

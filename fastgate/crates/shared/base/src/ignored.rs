@@ -1,5 +1,7 @@
 //! Common bounds for reading inputs and placing watches on ignored trees.
 
+use std::fs;
+use std::io;
 use std::path::Path;
 
 /// Folders that a tool or an editor keeps for itself. A test can be slower without one and never
@@ -16,6 +18,38 @@ pub const CACHES: &[&str] = &[
 
 /// The file Cargo writes at the top of its build folder: what it knows of the compiler.
 pub const CARGO_MARKER: &str = ".rustc_info.json";
+
+/// The name of the file that marks a folder as a cache.
+pub const CACHE_TAG: &str = "CACHEDIR.TAG";
+
+/// What Cargo writes into the tag of each build folder that it makes.
+pub const CARGO_TAG: &str = "\
+Signature: 8a477f597d28d172789f06886806bc55
+# This file is a cache directory tag created by cargo.
+# For information about cache directory tags see https://bford.info/cachedir/
+";
+
+/// Makes the missing folder `build`, which `mark` tells a tool's cache by, as that tool would. A
+/// tool such as Cargo marks only a folder that it makes itself. So a folder that is made for it
+/// first would stay without its mark, and everything else would take it for a folder of files that
+/// somebody left there. A folder that is there already stays as it is, because whoever made it
+/// chose to mark it or not.
+pub fn make_build_folder(build: &Path, mark: Option<&str>) -> io::Result<()> {
+    if let Some(above) = build.parent() {
+        fs::create_dir_all(above)?;
+    }
+    match fs::create_dir(build) {
+        Ok(()) => {
+            if let Some(mark) = mark {
+                // Without its mark the folder still builds, as every one did that has none.
+                let _ = fs::write(build.join(CACHE_TAG), mark);
+            }
+            Ok(())
+        }
+        Err(_) if build.is_dir() => Ok(()),
+        Err(why) => Err(why),
+    }
+}
 
 /// The files that Cargo locks in a profile's folder for a whole build. Versions differ in which.
 pub const CARGO_LOCKS: [&str; 2] = [".cargo-build-lock", ".cargo-lock"];
@@ -48,7 +82,21 @@ pub const READ_BYTES: u64 = 256 << 20;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
+
+    #[test]
+    fn a_folder_made_for_a_tool_holds_its_mark_and_one_that_is_there_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let tag = |folder: &str| fs::read_to_string(dir.path().join(folder).join(CACHE_TAG)).ok();
+        let make = |folder: &str, mark| make_build_folder(&dir.path().join(folder), mark).unwrap();
+        make("a/target", Some(CARGO_TAG));
+        assert_eq!(tag("a/target").as_deref(), Some(CARGO_TAG));
+        assert_eq!(tag("a"), None, "only the build folder is one");
+        make("plain", None);
+        make("plain", Some(CARGO_TAG));
+        assert_eq!(tag("plain"), None, "somebody made it before");
+        fs::write(dir.path().join("file"), "").unwrap();
+        assert!(make_build_folder(&dir.path().join("file"), None).is_err());
+    }
 
     #[test]
     fn only_known_names_in_their_known_place_are_a_builds_own_state() {

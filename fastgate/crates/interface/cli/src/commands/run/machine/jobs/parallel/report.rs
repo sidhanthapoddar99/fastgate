@@ -702,6 +702,7 @@ mod tests {
             sampled: Default::default(),
             handoff: None,
             baseline: Default::default(),
+            writes: Default::default(),
             starts: Default::default(),
             unsettled: Default::default(),
             builds: crate::frame::worker::BuildFolder::Disk("no budget".into()),

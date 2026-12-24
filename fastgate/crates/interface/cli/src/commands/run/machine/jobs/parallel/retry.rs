@@ -9,6 +9,7 @@ use fastgate_base::RunId;
 use fastgate_base::fs::claimed::Claimed;
 use fastgate_cache::ordinary::{PreparationChange, PreparationOutcome};
 use fastgate_run::session;
+use fastgate_run::verdict_cache::built_beside::Builds;
 use fastgate_run::verdict_cache::preparation::{self, Revisions};
 use fastgate_run::verdict_cache::preparation_note;
 use fastgate_run::verdict_cache::unsettled::Unsettled;
@@ -26,10 +27,15 @@ pub(super) struct After {
     pub(super) starts: Starts,
     /// The leaves whose inputs moved while the steps ran.
     pub(super) unsettled: Unsettled,
+    /// Whether the steps read what each leaf found after them, though something else may have
+    /// moved meanwhile.
+    still: bool,
 }
 
 pub(super) struct Check {
     before: Revisions,
+    /// Where the build tools of the leaves beside the steps write.
+    writes: Builds,
     parents: BTreeMap<String, Vec<String>>,
 }
 
@@ -48,7 +54,11 @@ impl Driver<'_, '_> {
             }
             parents.insert(name, above);
         }
-        Check { before, parents }
+        Check {
+            before,
+            writes: batch.writes.clone(),
+            parents,
+        }
     }
 
     fn after_steps(&self, check: &Check, dir: &Claimed) -> After {
@@ -71,15 +81,19 @@ impl Driver<'_, '_> {
                 verdicts.capture_preparation();
                 let look = Look::begins();
                 verdicts.look_after_steps(asked);
-                let revisions = verdicts.take_preparation();
+                let mut revisions = verdicts.take_preparation();
+                verdicts.look_beside(&mut revisions, &check.parents, &check.writes);
                 // A leaf that the look refused a pass has a revision too, which its worker checks.
                 let known = revisions.iter().filter_map(|(name, row)| {
                     let row = row.as_ref().ok()?;
                     Some((name.clone(), row.snapshot.clone()))
                 });
                 let starts = look.starts(known.collect(), &mut verdicts);
+                let looks = (&check.before, &revisions);
+                let (unsettled, still) = verdicts.unsettled(&check.parents, looks, &check.writes);
                 After {
-                    unsettled: verdicts.unsettled(&check.parents, (&check.before, &revisions)),
+                    unsettled,
+                    still,
                     revisions,
                     starts,
                 }
@@ -99,6 +113,9 @@ impl Driver<'_, '_> {
             return Ok((first, After::default()));
         }
         let after = self.after_steps(&check, dir);
+        if after.still {
+            return Ok((first, after));
+        }
         let Some(note) = self.difference(&check.before, &after.revisions, &steps, false) else {
             return Ok((first, after));
         };

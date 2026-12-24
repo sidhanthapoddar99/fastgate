@@ -71,17 +71,16 @@ fn look_up_eligible<'t>(
         cache.expect_preparation(name, &job.seal);
     }
     let mut decision = cache.look_up(asked, above);
-    if let Some(name) = consumer
-        && let Some(job) = req.prepared
-        && cache
-            .verify_preparation(name, decision.snapshots.get(name), &job.seal)
-            .is_err()
-    {
-        decision.reused.remove(name);
-        let first = job.passed.first().map_or(name, String::as_str);
-        done.unverified(cache.blocked_preparation(name, first, &job.seal));
-    } else if let (Some(name), Some(job)) = (consumer, req.prepared) {
-        cache.rest_on_prepared(name, &job.seal);
+    if let (Some(name), Some(job)) = (consumer, req.prepared) {
+        match cache.verify_preparation(name, decision.snapshots.get(name), &job.seal) {
+            Ok(true) => cache.rest_on_prepared(name, &job.seal),
+            Ok(false) => _ = decision.reused.remove(name),
+            Err(_) => {
+                decision.reused.remove(name);
+                let first = job.passed.first().map_or(name, String::as_str);
+                done.unverified(cache.blocked_preparation(name, first, &job.seal));
+            }
+        }
     }
     decision.reused
 }
