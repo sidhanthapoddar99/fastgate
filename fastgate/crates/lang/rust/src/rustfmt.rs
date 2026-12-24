@@ -2,7 +2,7 @@
 
 pub mod report;
 
-use crate::inputs as configs;
+use crate::inputs::{self as configs, FormatFolder as Folder, FormatWalk};
 use crate::metadata::lint::{Metadata as Workspace, Package};
 use fastgate_diag::findings::result::{Evidence, Invocation, UnitResult};
 use fastgate_exec::process::capture::Session;
@@ -10,7 +10,7 @@ use fastgate_lint::inputs::{self, Paths};
 use fastgate_lint::pool;
 use fastgate_lint::run::{Ctx, Scope, Watch, by_file, invoke};
 use fastgate_workspace::check::{Tool, Unit};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -22,7 +22,7 @@ struct RustfmtSource {
 }
 
 /// Where a source's rustfmt edition comes from.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum RustfmtEdition {
     /// Its rustfmt config sets one.
     Config,
@@ -58,7 +58,6 @@ pub fn run(
     let sources =
         sources(unit, ctx.root, &all, scope).map_err(|why| invoke::unreadable(unit, &why))?;
     for input in sources {
-        let input = input.map_err(|why| invoke::unreadable(unit, &why))?;
         let source = ctx.root.join(&input.path);
         let edition = input.edition.resolve(unit, ctx, &source, &mut workspaces)?;
         groups.entry(edition).or_default().push(input.path);
@@ -99,38 +98,41 @@ pub fn run(
     Ok(Some(evidence))
 }
 
-/// Resolve the parent-side inputs that choose rustfmt's edition argument before launching it.
-fn sources<'a>(
-    unit: &'a Unit,
-    root: &'a Path,
-    paths: &'a [String],
-    scope: Scope<'a>,
-) -> Result<impl Iterator<Item = Result<RustfmtSource, String>> + 'a, String> {
-    let scope = config_scope(unit, root, scope)?;
-    Ok(paths
-        .iter()
-        .filter(|path| path.ends_with(".rs"))
-        .filter_map(move |path| selected(unit, root, path, scope).transpose()))
-}
-
-fn selected(
+/// The Rust files of `paths` in scope, each with where its edition comes from. One walk answers for
+/// all of them, because the files of a folder share their config and their manifest.
+fn sources(
     unit: &Unit,
     root: &Path,
-    path: &str,
+    paths: &[String],
     scope: Scope<'_>,
-) -> Result<Option<RustfmtSource>, String> {
-    let source = root.join(path);
-    let (watched, config) = configs::format_configs(root, &source)?;
-    let config_changed = matches!(scope, Scope::Changed(changed) if
-        watched.iter().any(|path| changed.contains(&inputs::configs::shown(root, path))));
-    if !scope.allows(path) && !config_changed {
-        return Ok(None);
+) -> Result<Vec<RustfmtSource>, String> {
+    let scope = config_scope(unit, root, scope)?;
+    let changes = match scope {
+        Scope::Full => None,
+        Scope::Changed(changes) => Some(changes),
+    };
+    let mut walk = FormatWalk::new(root, changes);
+    let mut editions = BTreeMap::<PathBuf, RustfmtEdition>::new();
+    let mut sources = Vec::new();
+    for path in paths.iter().filter(|path| path.ends_with(".rs")) {
+        let source = root.join(path);
+        let dir = source.parent().unwrap_or(root);
+        let folder = walk.folder(dir, &mut BTreeSet::new())?;
+        if !scope.allows(path) && !folder.changed {
+            continue;
+        }
+        let edition = match editions.get(dir) {
+            Some(known) => known.clone(),
+            None => {
+                let edition = edition_source(unit, root, &source, folder)?;
+                editions.insert(dir.to_owned(), edition.clone());
+                edition
+            }
+        };
+        let path = path.clone();
+        sources.push(RustfmtSource { path, edition });
     }
-    let edition = edition_source(unit, root, &source, config.as_deref())?;
-    Ok(Some(RustfmtSource {
-        path: path.to_owned(),
-        edition,
-    }))
+    Ok(sources)
 }
 
 /// One rustfmt over the files of `batch`.
@@ -193,21 +195,19 @@ fn edition_source(
     unit: &Unit,
     root: &Path,
     source: &Path,
-    effective: Option<&Path>,
+    folder: Folder,
 ) -> Result<RustfmtEdition, String> {
-    if let Some(config) = effective
+    if let Some(config) = &folder.config
         && configs::has_edition(config)?
     {
         return Ok(RustfmtEdition::Config);
     }
-    if let Some(edition) = unit
-        .args
-        .iter()
-        .find_map(|arg| arg.strip_prefix("--edition="))
-    {
+    let mut args = unit.args.iter();
+    if let Some(edition) = args.find_map(|arg| arg.strip_prefix("--edition=")) {
         return Ok(RustfmtEdition::Explicit(edition.to_owned()));
     }
-    configs::manifest(root, source)?
+    folder
+        .manifest
         .map(RustfmtEdition::Manifest)
         .ok_or_else(|| {
             format!(
@@ -278,4 +278,68 @@ fn package<'a>(
                 ),
             )
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::inputs::parsed_below;
+
+    /// Reading the manifests again for each file took longer than rustfmt itself.
+    #[test]
+    fn the_files_of_a_folder_share_one_look_at_its_configs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = fastgate_base::path::canonical(tmp.path()).unwrap();
+        std::fs::create_dir_all(root.join("a/src/deep")).unwrap();
+        for (name, text) in [
+            ("Cargo.toml", "[workspace]\nmembers = ['a']\n"),
+            ("a/Cargo.toml", "[package]\nname = 'a'\n"),
+            ("a/src/deep/rustfmt.toml", "edition = '2024'\n"),
+        ] {
+            std::fs::write(root.join(name), text).unwrap();
+        }
+        let unit = Unit {
+            name: "format".into(),
+            tool: Tool::Rustfmt,
+            root: String::new(),
+            paths: Vec::new(),
+            args: Vec::new(),
+            version: String::new(),
+            launcher: Vec::new(),
+            executable: None,
+            project_file: None,
+            clippy: Default::default(),
+            incremental: false,
+        };
+        let looks = |files: &[String], scope: Scope<'_>| {
+            let before = parsed_below(&root);
+            let sources = sources(&unit, &root, files, scope).unwrap();
+            (sources, parsed_below(&root) - before)
+        };
+        let two = ["a/src/f0.rs", "a/src/deep/f0.rs"].map(str::to_owned);
+        let many = |folder: &'static str| (0..50).map(move |at| format!("{folder}/f{at}.rs"));
+        let many: Vec<_> = many("a/src").chain(many("a/src/deep")).collect();
+        let (few, once) = looks(&two, Scope::Full);
+        let (all, again) = looks(&many, Scope::Full);
+        assert_eq!((few.len(), all.len()), (2, 100));
+        assert_eq!(again, once, "configs parsed for 100 files as for two");
+        let manifest = RustfmtEdition::Manifest(root.join("a/Cargo.toml"));
+        assert!(all[..50].iter().all(|source| source.edition == manifest));
+        assert!(
+            all[50..]
+                .iter()
+                .all(|source| source.edition == RustfmtEdition::Config)
+        );
+
+        let changes = |name: &str| BTreeSet::from([name.to_owned()]);
+        let edited = changes("a/src/f7.rs");
+        assert_eq!(looks(&many, Scope::Changed(&edited)).0.len(), 1);
+        let config = changes("a/src/deep/rustfmt.toml");
+        let (reached, _) = looks(&many, Scope::Changed(&config));
+        assert_eq!(
+            reached,
+            all[50..],
+            "a changed config reaches its folder's files"
+        );
+    }
 }

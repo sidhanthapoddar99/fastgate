@@ -6,6 +6,7 @@ mod modules;
 mod platform;
 
 use super::report::Artifact as ClippyArtifact;
+use fastgate_base::parallel;
 use fastgate_diag::findings::Finding;
 use fastgate_diag::findings::finding::{lexical, slashed};
 use std::collections::{BTreeMap, BTreeSet};
@@ -23,21 +24,33 @@ pub(super) fn read(
     workspace: &Path,
     build_dir: &Path,
     artifacts: &[ClippyArtifact],
-    rustc: &Path,
+    (rustc, threads): (&Path, usize),
 ) -> Result<Inputs, String> {
-    let mut read = BTreeSet::new();
+    let paths = parallel::ordered(artifacts, threads, |artifact| {
+        artifact_inputs(workspace, build_dir, artifact, &root.join(&artifact.source))
+    });
+    let paths: Vec<_> = (artifacts.iter().zip(paths))
+        .map(|(artifact, paths)| {
+            let panicked = || format!("could not look at dep-info for `{}`", artifact.source);
+            paths.ok_or_else(panicked)?
+        })
+        .collect::<Result<_, _>>()?;
+    // What a build script wrote is no source.
+    let local: BTreeMap<String, &Path> = (paths.iter().flatten())
+        .filter(|path| !path.starts_with(build_dir))
+        .filter_map(|path| Some((path.strip_prefix(root).ok()?, path.as_path())))
+        .filter(|(local, _)| local.extension().is_some_and(|end| end == "rs"))
+        .map(|(local, path)| (slashed(local), path))
+        .collect();
+    let sources = local.values().copied();
+    let sources: Vec<_> = sources
+        .filter(|path| !fastgate_base::forbidden(path))
+        .collect();
+    let mut sources = modules::Sources::ahead(&sources, threads);
     let mut checked = BTreeSet::new();
-    let mut sources = modules::Sources::default();
     let mut targets = BTreeMap::new();
-    for artifact in artifacts {
+    for (artifact, paths) in artifacts.iter().zip(&paths) {
         let source = root.join(&artifact.source);
-        let paths = artifact_inputs(workspace, build_dir, artifact, &source)?;
-        read.extend(paths.iter().filter_map(|path| {
-            // What a build script wrote is no source.
-            let source = !path.starts_with(build_dir);
-            let local = source.then(|| path.strip_prefix(root).ok()).flatten()?;
-            (local.extension()? == "rs").then(|| slashed(local))
-        }));
         let built_for = (artifact.outputs.iter())
             .map(|output| platform::built_for(build_dir, Path::new(output)))
             .reduce(|one, other| one.filter(|one| Some(one) == other.as_ref()))
@@ -55,12 +68,12 @@ pub(super) fn read(
             target,
             absent_is_unset,
         };
-        let modules = modules::checked(root, &source, &paths, &facts, &mut sources);
+        let modules = modules::checked(root, &source, paths, &facts, &mut sources);
         let sources = (modules.iter()).filter(|path| !root.join(path).starts_with(build_dir));
         checked.extend(sources.map(|path| slashed(path)));
     }
     Ok(Inputs {
-        read: read.into_iter().collect(),
+        read: local.into_keys().collect(),
         checked: checked.into_iter().collect(),
     })
 }

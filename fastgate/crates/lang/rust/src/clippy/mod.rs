@@ -140,7 +140,7 @@ pub fn run(
         &workspace.workspace_root,
         Path::new(&target_dir),
         &report.artifacts,
-        &launch.rustc(),
+        (&launch.rustc(), ctx.threads),
     )
     .map_err(|why| invoke::unreadable(unit, &why))?;
     record(

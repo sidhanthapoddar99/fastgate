@@ -199,7 +199,7 @@ fn a_linked_module_file_earns_no_credit() {
 }
 
 #[test]
-fn artifacts_of_one_read_parse_each_module_file_once() {
+fn artifacts_of_one_read_open_each_module_file_once() {
     let (dir, loaded) = crate_tree(LIB, FILES);
     let root = fastgate_base::path::canonical(dir.path()).unwrap();
     let features = BTreeSet::from(["on".to_owned()]);
@@ -210,13 +210,12 @@ fn artifacts_of_one_read_parse_each_module_file_once() {
         absent_is_unset: true,
     };
     let crate_root = root.join("src/lib.rs");
-    let before = parses();
     let mut sources = Sources::default();
     let library = checked(&root, &crate_root, &loaded, &facts(false), &mut sources);
-    let once = parses() - before;
+    let once = outline::tests::reads(&root);
     let tested = checked(&root, &crate_root, &loaded, &facts(true), &mut sources);
-    // The test build reaches one more file, `src/tests.rs`; every other file is parsed already.
-    assert_eq!(parses() - before, once + 1);
+    // The test build reaches one more file, `src/tests.rs`; every other file is read already.
+    assert_eq!(outline::tests::reads(&root), once + 1);
     let alone = |test| {
         checked(
             &root,

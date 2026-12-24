@@ -17,6 +17,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const RECORD_HEADER: &str = "fg-guard-v3";
+/// The first line of a unit's record that ends with a hash of the rest. A record that starts with
+/// [`RECORD_HEADER`] has none: the version that wrote it waited until the disk held it.
+const SEALED_HEADER: &str = "fg-guard-v4";
+const SEAL: &str = "end\t";
 const STORE_DIR: &str = ".fastgate-build-guard";
 const RETRY_LOCK_FILE: &str = "retry.lock";
 /// A unit may watch a folder of some hundred thousand files.
@@ -115,12 +119,21 @@ fn read_text(path: &Path, max: usize) -> Option<String> {
 
 /// Writes one file of the store. A file that cannot be written costs a rebuild, never an answer.
 fn write(path: &Path, text: &str) {
-    if path
-        .parent()
-        .is_some_and(|dir| fs::create_dir_all(dir).is_ok())
-    {
+    if makes_store_of(path) {
         let _ = fastgate_base::fs::atomic::write(path, text.as_bytes());
     }
+}
+
+/// As [`write`], for a file whose reader takes a part of it as none.
+fn write_unflushed(path: &Path, text: &str) {
+    if makes_store_of(path) {
+        let _ = fastgate_base::fs::atomic::write_unflushed(path, text.as_bytes());
+    }
+}
+
+fn makes_store_of(path: &Path) -> bool {
+    path.parent()
+        .is_some_and(|dir| fs::create_dir_all(dir).is_ok())
 }
 
 pub(super) fn load_extra_inputs(output_dir: &Path, workspace_root: &Path) -> BTreeSet<PathBuf> {
@@ -157,27 +170,44 @@ pub(super) fn load_unit(output_dir: &Path, unit_key: &Path) -> Option<UnitRecord
     decode_unit(&text).filter(|rec| rec.unit_key == unit_key)
 }
 
+/// Keeps a unit's record with no wait for the disk, which would stand behind the whole build that
+/// just ended, once for each unit. A power cut can lose the record or a part of it. The seal shows a
+/// part, an older record names another start of the compiler, and a unit with no record is built
+/// again.
 pub(super) fn save_unit(output_dir: &Path, rec: &UnitRecord) {
-    write(
-        &unit_file_path(output_dir, &rec.unit_key),
-        &encode_unit(rec),
-    );
+    let path = unit_file_path(output_dir, &rec.unit_key);
+    write_unflushed(&path, &encode_unit(rec));
 }
 
+/// The checkout's newest compiler start. A power cut can leave a part of the line, which is none.
 pub(super) fn load_max_invoked(output_dir: &Path, workspace_root: &Path) -> Option<Timestamp> {
     let text = read_text(&max_invoked_path(output_dir, workspace_root), 256)?;
-    let mut parts = text.trim().split('\t');
+    let mut parts = text.strip_suffix('\n')?.split('\t');
     if parts.next()? != RECORD_HEADER {
         return None;
     }
     Some((number(&mut parts)?, number(&mut parts)?))
 }
 
-pub(super) fn update_max_invoked(output_dir: &Path, workspace_root: &Path, invoked: Timestamp) {
+/// Raises the checkout's newest compiler start, with no wait for the disk.
+pub(super) fn raise_max_invoked(output_dir: &Path, workspace_root: &Path, invoked: Timestamp) {
     if load_max_invoked(output_dir, workspace_root).is_none_or(|current| invoked > current) {
-        let text = format!("{RECORD_HEADER}\t{}\t{}\n", invoked.0, invoked.1);
-        write(&max_invoked_path(output_dir, workspace_root), &text);
+        let path = max_invoked_path(output_dir, workspace_root);
+        write_unflushed(&path, &max_invoked_line(invoked));
     }
+}
+
+/// Waits until the disk holds the checkout's newest compiler start, because no other file tells
+/// after a power cut that the clock went back.
+pub(super) fn keep_max_invoked(output_dir: &Path, workspace_root: &Path) {
+    if let Some(newest) = load_max_invoked(output_dir, workspace_root) {
+        let path = max_invoked_path(output_dir, workspace_root);
+        write(&path, &max_invoked_line(newest));
+    }
+}
+
+fn max_invoked_line(invoked: Timestamp) -> String {
+    format!("{RECORD_HEADER}\t{}\t{}\n", invoked.0, invoked.1)
 }
 
 /// Forgets every recorded unit belonging to `workspace_root` (plus its per-checkout clock mark)
@@ -233,7 +263,7 @@ pub(super) fn read_mtime(path: &Path) -> Option<Timestamp> {
 
 fn encode_unit(rec: &UnitRecord) -> String {
     let mut out = String::with_capacity(256 + rec.inputs.len() * 110);
-    let _ = writeln!(out, "{RECORD_HEADER}");
+    let _ = writeln!(out, "{SEALED_HEADER}");
     let _ = writeln!(out, "key\t{}", escape_path(&rec.unit_key));
     let _ = writeln!(out, "inv\t{}\t{}", rec.invoked.0, rec.invoked.1);
     let _ = writeln!(out, "root\t{}", escape_path(&rec.package_root));
@@ -269,14 +299,29 @@ fn encode_unit(rec: &UnitRecord) -> String {
         };
         let _ = writeln!(out, "\t{}", escape_path(path));
     }
+    let seal = seal(&out);
+    let _ = writeln!(out, "{SEAL}{seal}");
     out
 }
 
-fn decode_unit(text: &str) -> Option<UnitRecord> {
-    let mut lines = text.lines();
-    if lines.next()? != RECORD_HEADER {
-        return None;
+fn seal(text: &str) -> String {
+    hex::encode(&Sha256::digest(text)[..16])
+}
+
+/// The lines of a record after its first, when nothing of it is missing.
+fn whole(text: &str) -> Option<&str> {
+    let (header, lines) = text.split_once('\n')?;
+    if header == RECORD_HEADER {
+        return Some(lines);
     }
+    let sealed = text.strip_suffix('\n')?.rfind('\n')? + 1;
+    let found = text[sealed..].strip_prefix(SEAL)?.trim_end();
+    (header == SEALED_HEADER && found == seal(&text[..sealed]))
+        .then(|| &text[header.len() + 1..sealed])
+}
+
+fn decode_unit(text: &str) -> Option<UnitRecord> {
+    let lines = whole(text)?.lines();
     let (mut unit_key, mut invoked, mut package_root, mut compiler) = (None, None, None, None);
     let mut wrappers = String::new();
     let mut dep_info = None;

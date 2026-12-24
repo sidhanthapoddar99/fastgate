@@ -61,6 +61,8 @@ Changed
 - **Each test gets its copy of the database sooner.** fastgate copies the files of the template, where PostgreSQL by default sends each page through its log. In our measurement with a small project of 400 tests, that took 7% less processor time and 7% less time. The larger the template, the more it wins: with one of 40 MB a third of the time, and with one of 190 MB more than half. The PostgreSQL recipe of the skill does the same. Copy its `postgres.sh` again to have it.
 - The PostgreSQL recipes and the template `fullstack` of the skill name a Debian image, `postgres:19.0` in the place of `postgres:19.0-alpine`, with a line on the order of sorted text.
 - **When mise does not trust a config file, `FG4026` names the file and the command for it,** `mise trust <file>`. This is usual in a new clone whose `mise.toml` sets variables. Before, it only said that a question to mise "did not succeed".
+- **Clippy, rustfmt and the type checks lose far less time around the tool.** After an edit, fastgate read each Rust module again from its first to its last line on one core, looked at every folder above each file twice, and read a workspace's manifests again for each source that rustfmt checks. Now it reads only what a file says of its modules, on all cores, and looks at each file and each manifest once.
+- **After a Rust build, fastgate waits for the disk once** and no longer once for each crate that was built.
 
 Fixed
 

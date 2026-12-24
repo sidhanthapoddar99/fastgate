@@ -1062,6 +1062,7 @@ dependencies = [
  "fastgate-reuse",
  "fastgate-run",
  "fastgate-workspace",
+ "proc-macro2",
  "rustc-stable-hash",
  "rustix",
  "serde",

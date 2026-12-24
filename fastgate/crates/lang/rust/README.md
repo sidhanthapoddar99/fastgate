@@ -27,7 +27,7 @@ Holds everything fastgate knows about Rust and Cargo, behind the hooks the run a
 - `fastgate-exec`, for the bounded capture session `cargo metadata` runs under during selection, its output limit and the captured output a lint tool returns.
 - `fastgate-diag`, for diagnostics, findings and evidence.
 - `fastgate-base`, for safe file reads of manifests and sources.
-- serde, serde_json and toml read Cargo's JSON and the manifests and configs; sha2 names the RAM target namespace and the Clippy build folder; rustc-stable-hash computes the hash of the workspace manifest's path that Cargo's build-directory template uses; syn follows Rust module declarations for Clippy coverage; rustix opens manifests beneath the project root on Linux, for the hints.
+- serde, serde_json and toml read Cargo's JSON and the manifests and configs; sha2 names the RAM target namespace and the Clippy build folder; rustc-stable-hash computes the hash of the workspace manifest's path that Cargo's build-directory template uses; proc-macro2 splits Rust files into tokens and syn reads the module declarations among them, for Clippy coverage; rustix opens manifests beneath the project root on Linux, for the hints.
 
 ## Tests
 

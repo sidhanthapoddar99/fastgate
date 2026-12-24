@@ -83,7 +83,28 @@ fn compact_unit_record_round_trips_every_variant_and_special_paths() {
         named: true,
     };
     state::save_unit(&out, &rec);
-    assert_eq!(state::load_unit(&out, &rec.unit_key), Some(rec));
+    let load = || state::load_unit(&out, &rec.unit_key);
+    assert_eq!(load(), Some(rec.clone()));
+
+    // A power cut can leave any part of the file, or zeros where a part was.
+    let mut stored = fs::read_dir(state::store_dir(&out)).unwrap();
+    let file = stored.next().unwrap().unwrap().path();
+    let whole = fs::read(&file).unwrap();
+    for end in 0..whole.len() {
+        fs::write(&file, &whole[..end]).unwrap();
+        assert_eq!(load(), None, "{end} of {} bytes", whole.len());
+        let mut zeros = whole.clone();
+        zeros[end] = 0;
+        fs::write(&file, &zeros).unwrap();
+        assert_eq!(load(), None, "a zero at {end}");
+    }
+
+    // The version before wrote no seal and waited for the disk.
+    let text = String::from_utf8(whole).unwrap();
+    let before = text.replace("fg-guard-v4", "fg-guard-v3");
+    let before = &before[..before.rfind("end\t").unwrap()];
+    fs::write(&file, before).unwrap();
+    assert_eq!(load(), Some(rec.clone()));
 }
 
 #[test]
@@ -107,8 +128,8 @@ fn clock_going_backwards_forgets_only_that_checkouts_records_in_shared_build_dir
     let rec_b = record("debug/build/a/2222222222222222", 456, &ws_b);
     state::save_unit(&out, &rec_a);
     state::save_unit(&out, &rec_b);
-    state::update_max_invoked(&out, &ws_a, rec_a.invoked);
-    state::update_max_invoked(&out, &ws_b, rec_b.invoked);
+    state::raise_max_invoked(&out, &ws_a, rec_a.invoked);
+    state::raise_max_invoked(&out, &ws_b, rec_b.invoked);
     assert!(state::load_unit(&out, &rec_a.unit_key).is_some());
     assert!(state::load_unit(&out, &rec_b.unit_key).is_some());
     assert_eq!(
@@ -119,6 +140,22 @@ fn clock_going_backwards_forgets_only_that_checkouts_records_in_shared_build_dir
         state::load_max_invoked(&out, &ws_b),
         Some((2_000_000_000, 456))
     );
+
+    // What a power cut can leave of the line is no smaller time.
+    let stored = fs::read_dir(state::store_dir(&out)).unwrap();
+    let mark = stored
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.to_string_lossy().contains("max-invoked"))
+        .find(|path| fs::read_to_string(path).unwrap().contains("\t456\n"))
+        .unwrap();
+    let line = fs::read_to_string(&mark).unwrap();
+    for end in 0..line.len() {
+        fs::write(&mark, &line[..end]).unwrap();
+        assert_eq!(state::load_max_invoked(&out, &ws_b), None, "{end}");
+    }
+    fs::write(&mark, &line).unwrap();
+    state::keep_max_invoked(&out, &ws_b);
+    assert_eq!(fs::read_to_string(&mark).unwrap(), line);
 
     let roots_a = BTreeSet::from([ws_a.join("a")]);
     state::forget_checkout(&out, &ws_a, &roots_a);
