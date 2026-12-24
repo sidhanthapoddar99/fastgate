@@ -159,6 +159,9 @@ impl RunGraph for Judge {
         for end in &piece.ends {
             self.end(end, &mut added);
         }
+        for waiting in &piece.waited {
+            self.waited(waiting, &mut added);
+        }
         added.attempts = piece.starts.iter().map(|s| self.start(s)).collect();
         for w in &piece.worktrees {
             let sql =

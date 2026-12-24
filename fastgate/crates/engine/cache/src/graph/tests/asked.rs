@@ -29,7 +29,7 @@ impl Case {
     }
 
     /// Writes `row` in the run with this number.
-    fn keep(&self, number: u64, row: Row) {
+    pub(super) fn keep(&self, number: u64, row: Row) {
         let run = self.run(number);
         run.start(&row.work);
         assert_eq!(run.finish(vec![row]).remove(0).kept, Ok(()));

@@ -2,7 +2,7 @@
 
 use super::desk::{Await, Desk, Job, Said, Step};
 use super::question::{Question, Reply, Written};
-use super::row::Row;
+use super::row::{Over, Row};
 use super::work::{Scope, Work};
 use fastgate_store::{Home, ProjectId, run_graphs};
 use fastgate_workspace::config::keys::global::RunGraph;
@@ -124,6 +124,18 @@ impl Beside {
             Some(Said::Written(written)) => written,
             _ => Written::lost(names, "the run graph did not answer"),
         }
+    }
+
+    /// Writes a green that waited, which the process that ran it left as bytes. All that it waited
+    /// for has ended well.
+    pub fn word(&self, waiting: Vec<u8>) {
+        self.ask(Step::Word(waiting));
+    }
+
+    /// Says that a run in the checkout of `over`, whose files these are, used `works` last, whether
+    /// it ran them or took their results over. That gives no result a new age.
+    pub fn here(&self, over: Over, works: Vec<Work>) {
+        self.ask(Step::Here(over, works));
     }
 
     /// Hands `step` over and waits for nothing.

@@ -621,14 +621,18 @@ From 0.8.1, fastgate keeps a run graph of each project: what each check read, fo
 
 - `[cache] run-graph` in the global `fastgate.toml` is `"beside"` by default. `"off"` writes nothing and asks nothing, for every project on the machine. A project cannot set it (FG2018).
 - The graph lies in fastgate's home at `run-graphs/<name>-<hash>`. It belongs to a repository and the project's folder in it. So all worktrees share one, and a second clone has its own, also when both have the same `[general] id`.
-- Each target and check that ran gives one row: the files, tools and settings that its result rests on, what was asked of it, how it was built, which cases it found and how it ended. A failure is in the graph before the run tells you. A run that its passes answer writes nothing, and one with `--no-cache` writes only which targets ended red.
+- Each target and check that ran gives one row: the files, tools and settings that its result rests on, what was asked of it, how it was built, which cases and test programs it found, what the checkout's files were, and how it ended. A failure is in the graph before the run tells you. A run with `--no-cache` writes only which targets ended red.
+- A run that its passes answer writes nothing. Only when a worktree takes a result over for the first time, the graph notes which one it used. That gives the result no new age.
+- A row names the image of each container by its ID, and says of each resource whether the image or the settings changed. Of versions, variables and settings it keeps only a keyed digest, so no secret stands in it.
+- A green target that shares a service with others gets its row once the service has ended well, as its pass does. A red one gets it at once.
+- What fastgate does not know yet stands in no row: the content of a test program, and all that a target wrote.
 - Each run asks the graph what it would have done with a target and lays that beside what the passes did. `run_graph` in `--json` counts the results, `targets[].cache.graph` holds the comparison of one target, and `fastgate why <target>` shows it in one line (`08_json-and-exit-codes.md`). The normal output says nothing of it, and you need not act on it. `fastgate analyze graph` adds up the comparisons of many runs (`19_analyze.md`). Runs with `--no-cache` compare nothing, and neither do targets with `--filter` or `--case`.
 - `WRONG GREEN` in `run-graph.log` or in `fastgate why` means that the graph would have called a target green that then ended red over the same files. The run told you the red, so nothing was missed. It is a fault in fastgate: report it with that line and the target's `cache.graph`.
 - Where a run does not know one of these things, it writes no row. A target that always runs has none, because nothing says what it reads. Neither has a build that broke off, such as Clippy after a compiler error, because nobody knows what else it would have read. Its failure still counts.
 - Trouble with the graph never fails, stops or reddens a run. The run goes on without it, and one line in `run-graph.log`, beside the logs of its targets, says why.
 - Its folder comes with the first run that starts something, so a project that nothing ran in has none. `fastgate projects` shows its size under `graph`, and `fastgate projects remove` takes it along.
 - A graph that no run used for 90 days goes by itself, and one whose repository is gone goes after a week.
-- Nothing inside a graph is removed. Once a day, after a run's answer, one that takes over 100 times the room of the newest result of each target and check is begun anew, and a line says so. That can only make checks run again.
+- Nothing inside a graph is removed. Once a day, after a run's answer, one that takes over 100 times the room of the newest result of each target and check, with some room for its lists of files, is begun anew, and a line says so. That can only make checks run again.
 
 ## Cleaning up
 

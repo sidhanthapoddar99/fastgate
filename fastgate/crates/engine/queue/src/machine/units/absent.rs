@@ -209,7 +209,7 @@ pub(crate) mod systemd {
         pub(crate) enum HeldUnit {}
 
         impl HeldUnit {
-            pub(crate) fn write_bytes(&self) -> Option<u64> {
+            pub(crate) fn write_bytes(&self) -> std::io::Result<u64> {
                 match *self {}
             }
 

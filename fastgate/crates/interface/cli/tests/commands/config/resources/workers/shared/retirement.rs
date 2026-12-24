@@ -58,8 +58,32 @@ fi
                 "{serial} {action} {doc}"
             );
         });
-        if action == "pass" {
-            one_service(p, root, env, serial);
+        match action {
+            "pass" => one_service(p, root, env, serial),
+            // The run graph waits for the service's end too, so nothing of that run answers.
+            "fail" => {
+                fs::remove_file(root.join("blocked")).unwrap();
+                let (doc, _) = p.json(BOTH, env);
+                assert_eq!(doc["run_graph"]["both_run"], 2, "{serial} {doc}");
+            }
+            _ => (),
+        }
+    });
+}
+
+/// A failure waits for no service, so the run graph has all of it once the client ends.
+#[test]
+fn a_client_that_failed_beside_a_shared_service_has_its_row_in_the_run_graph() {
+    service(|p, _, env| {
+        fs::write(p.dir.path().join("client.sh"), "exit 1\n").unwrap();
+        common::commit(p.dir.path(), "both clients fail");
+        let args = ["run", "a", "b", "--json", "--no-fail-fast"];
+        p.json(&args, env);
+        let (doc, _) = p.json(&args, env);
+        for name in ["a", "b"] {
+            let graph = &common::target(&doc, name)["cache"]["graph"];
+            let why = graph["why"].as_str().unwrap_or_default();
+            assert_eq!(why, "this work failed since its last green", "{name} {doc}");
         }
     });
 }
@@ -75,7 +99,9 @@ fn one_service(p: &Project, root: &Path, env: &[(&str, &str)], serial: bool) {
     if serial {
         return;
     }
-    common::assert_reused(&p.json(BOTH, env).0, &["a", "b"]);
+    let (reused, _) = p.json(BOTH, env);
+    common::assert_reused(&reused, &["a", "b"]);
+    assert_eq!(reused["run_graph"]["both_reuse"], 2, "{reused}");
     assert_eq!(read("starts"), starts);
     let again = p.run(&["run", "a", "b", "--no-cache"], env);
     assert!(again.status.success(), "{}", stderr(&again));

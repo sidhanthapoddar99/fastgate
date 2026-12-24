@@ -163,6 +163,18 @@ pub struct Outcome {
     pub details: Vec<(u8, Detail)>,
 }
 
+/// A green that waits for the word of another process, such as that a service which the work shared
+/// has ended well. [`Graph::waiting`](crate::Graph::waiting) makes it, and [`Piece::waited`] tells
+/// it once the word is there. Its attempt ends as [`How::Stopped`] meanwhile, so it holds nobody up,
+/// and when the word never comes, nothing is left of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Waiting {
+    /// The graph that it was made in, because its numbers say nothing in another one.
+    pub(crate) life: u64,
+    pub(crate) attempt: Attempt,
+    pub(crate) outcome: Outcome,
+}
+
 /// A stored outcome.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Proof {
@@ -245,6 +257,9 @@ pub struct Piece {
     /// written when it is seen, and its attempt goes on.
     pub reds: Vec<Print>,
     pub ends: Vec<End>,
+    /// Greens whose word has come. Each counts from the start of its attempt, as if that had been
+    /// open until now, so a red or a withdrawal since then refuses it.
+    pub waited: Vec<Waiting>,
     pub worktrees: Vec<Worktree>,
 }
 
@@ -272,8 +287,9 @@ pub struct Added {
     pub details: Vec<Detail>,
     pub snapshots: Vec<Snapshot>,
     pub attempts: Vec<Attempt>,
-    /// Greens that came too late: a red or a withdrawal is newer than the start of their attempt.
-    /// Their attempts are closed, and nothing else of them was kept.
+    /// Greens that came too late: a red or a withdrawal is newer than the start of their attempt, or
+    /// they waited for so long that the graph was begun anew. Their attempts are closed, and nothing
+    /// else of them was kept.
     pub refused: Vec<Attempt>,
     /// The disk is full, and only what takes proofs away was written: starts, withdrawals and reds,
     /// and the ends of attempts without what they proved. Of the lists only the attempts are filled.

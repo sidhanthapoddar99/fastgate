@@ -32,7 +32,7 @@ fn image_receipts_require_fresh_runner_results_after_upgrade() {
     assert!(!decision.reused.contains_key("service"));
 }
 
-fn with_image() -> Checkout {
+pub(super) fn with_image() -> Checkout {
     let mut checkout = Checkout::new(vec!["service".into(), "ordinary".into()], |_| "note");
     let path = checkout
         .loaded

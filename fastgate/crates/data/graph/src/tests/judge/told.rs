@@ -130,6 +130,22 @@ impl Judge {
         }
     }
 
+    /// As a green end, but nobody asks whether its attempt is still open.
+    pub(super) fn waited(&self, waiting: &Waiting, added: &mut Added) {
+        let Attempt { work, started, .. } = waiting.attempt;
+        let sql = "select 1 from attempt a join work w on w.print = a.work
+            join scope s on s.print = a.scope join name n on n.id = w.name
+            where a.started = ?1 and a.work = ?2
+              and a.started > s.last_red and a.started > n.withdrawn";
+        if self.one(sql, params![started.0, work.0]).is_none() {
+            added.refused.push(waiting.attempt);
+            return;
+        }
+        let sql = "update attempt set open = 0 where started = ?1 and work = ?2";
+        self.run(sql, params![started.0, work.0]);
+        self.outcome(work, started, self.seq(), &waiting.outcome);
+    }
+
     fn outcome(&self, work: Print, started: Seq, seq: Seq, o: &Outcome) {
         let row: [&dyn ToSql; 13] = [
             &seq.0,

@@ -1,16 +1,22 @@
 //! One judged work, and the bytes that stand for all that its result rests on.
 
+mod facts;
+
+pub use facts::{Facts, RunFact};
+
 use super::numbers::{Kind, Role};
 use super::question::{List, PassSide};
-use super::work::{Work, print_of};
+use super::work::{Work, first_half, print_of};
+use crate::files::Files;
 use crate::input::InputStamp;
 use crate::key::feed;
-use crate::ordinary::{CaseNames, VerdictKey, ignored, input_role, of_the_system};
+use crate::ordinary::{CaseNames, VerdictKey, input_role, of_the_system};
 use fastgate_graph::{Print, State};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// What a run asked of a work. Whoever looks for a result says it anew, and never takes it from what
 /// is stored.
@@ -68,8 +74,14 @@ pub enum End {
 pub struct Things(pub(super) BTreeSet<(Role, Kind, Vec<u8>)>);
 
 impl Things {
-    /// What the work under `key` holds, whose `inputs` stand in it with the config files `configs`.
-    pub fn held(root: &Path, key: &VerdictKey, inputs: &[InputStamp], configs: &[PathBuf]) -> Self {
+    /// What the work under `key` holds, whose `inputs` stand in it with the config files `configs`
+    /// and with `facts`.
+    pub fn held(
+        root: &Path,
+        key: &VerdictKey,
+        (inputs, configs): (&[InputStamp], &[PathBuf]),
+        facts: &Facts,
+    ) -> Self {
         let configs: Vec<&Path> = configs
             .iter()
             .map(|config| config.strip_prefix(root).unwrap_or(config))
@@ -78,18 +90,17 @@ impl Things {
             let (path, kind) = input.key();
             (input_role(path, kind, &configs), Kind::File, bytes(path))
         });
-        let parts = key.parts.keys().filter_map(|part| {
-            let (role, kind) = match part.as_str() {
-                "files" | "installed packages" | "ignored files" => (Role::Counted, Kind::Group),
-                "toolchain" => (Role::Fact, Kind::Fact),
-                part if part.starts_with("resource ") || part == ignored::STEPS => {
-                    (Role::Fact, Kind::Fact)
-                }
-                _ => return None,
-            };
-            Some((role, kind, part.clone().into_bytes()))
-        });
-        Self(files.chain(parts).collect())
+        let counted = |part: &&String| {
+            matches!(
+                part.as_str(),
+                "files" | "installed packages" | "ignored files"
+            )
+        };
+        let groups = key.parts.keys().filter(counted);
+        let groups = groups.map(|part| (Role::Counted, Kind::Group, part.clone().into_bytes()));
+        let facts = facts.0.keys();
+        let facts = facts.map(|name| (Role::Fact, Kind::Fact, name.clone().into_bytes()));
+        Self(files.chain(groups).chain(facts).collect())
     }
 
     /// The cases of a test that passed, and those that it left out.
@@ -104,6 +115,14 @@ impl Things {
     #[must_use]
     pub fn and_failed<'t>(mut self, failed: impl IntoIterator<Item = &'t String>) -> Self {
         self.add(Role::Failed, Kind::Case, failed);
+        self
+    }
+
+    /// These and the test `programs` that ran, as far as the runner names them. A case that belongs
+    /// to one begins with its name.
+    #[must_use]
+    pub fn and_programs<'t>(mut self, programs: impl IntoIterator<Item = &'t String>) -> Self {
+        self.add(Role::Ran, Kind::Program, programs);
         self
     }
 
@@ -147,6 +166,36 @@ pub(super) struct Rest {
     pub(super) digest: [u8; 32],
 }
 
+/// The files of a checkout, as one look found them.
+#[derive(Clone)]
+pub struct Over {
+    /// Stands for the checkout.
+    pub(super) checkout: Print,
+    pub(super) files: Arc<Files>,
+}
+
+impl Over {
+    /// The checkout is that of the project at `root`.
+    pub fn new(root: &Path, files: &Arc<Files>) -> Self {
+        let real = fastgate_base::path::canonical(root).ok();
+        Self {
+            checkout: checkout(real.as_deref().unwrap_or(root)),
+            files: Arc::clone(files),
+        }
+    }
+
+    /// Stands for all that the look read.
+    pub(super) fn look(&self) -> Print {
+        first_half(&self.files.whole())
+    }
+}
+
+impl std::fmt::Debug for Over {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the files of {:?}", self.checkout)
+    }
+}
+
 /// One judged work with all that is known of it.
 #[derive(Debug, Clone)]
 pub struct Row {
@@ -166,7 +215,12 @@ pub struct Row {
     /// The parts of the work's key.
     pub(super) parts: BTreeMap<String, String>,
     pub(super) origin: Origin,
+    pub(super) facts: Facts,
     pub(super) pass: Option<PassSide>,
+    /// What the files were that it ran over.
+    pub(super) over: Option<Over>,
+    /// Whether another process says later that it counts.
+    pub(super) waits: bool,
     /// What the result found that would have answered.
     pub(super) expects: Option<List>,
 }
@@ -193,9 +247,34 @@ impl Row {
             tied: Print::ABSENT,
             parts: key.parts.clone(),
             origin,
+            facts: Facts::default(),
             pass: None,
+            over: None,
+            waits: false,
             expects: None,
         }
+    }
+
+    /// The work holds these facts.
+    #[must_use]
+    pub fn with_facts(mut self, facts: Facts) -> Self {
+        self.facts = facts;
+        self
+    }
+
+    /// The run looked at these files before the work ran.
+    #[must_use]
+    pub fn over(mut self, over: Over) -> Self {
+        self.over = Some(over);
+        self
+    }
+
+    /// A green that counts only once the owner of a service that it shared says that the service
+    /// ended well. [`Written::waiting`](super::Written::waiting) is for that one.
+    #[must_use]
+    pub fn waits(mut self) -> Self {
+        self.waits = true;
+        self
     }
 
     /// The same run may keep a pass under a key of its own, of which `pass` says the rest.
@@ -233,6 +312,10 @@ impl Row {
             });
         }
         self
+    }
+
+    pub fn work(&self) -> &Work {
+        &self.work
     }
 
     /// The name of its target or check.

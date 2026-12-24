@@ -1,6 +1,7 @@
 //! What one piece becomes: numbers for its things, a place in the order for its records, and the
 //! check of each green under the write lock.
 
+use crate::check::Line;
 use crate::format::bytes::{put, put_sized};
 use crate::format::coding::{one_each, put_outcome, put_set, put_snapshot};
 use crate::format::table::Thing;
@@ -128,6 +129,7 @@ impl<'a> Writing<'a> {
             self.out.record(REDS).extend_from_slice(&scope.0);
         }
         piece.ends.iter().try_for_each(|end| self.end(end))?;
+        piece.waited.iter().try_for_each(|it| self.waited(it))?;
         piece
             .starts
             .iter()
@@ -154,10 +156,7 @@ impl<'a> Writing<'a> {
         let (line, open) = self.graph.line(owner)?;
         let mine = |o: &Open| (o.started, o.work) == (started, work);
         let is_open = open.iter().any(mine) && self.closed.insert(started);
-        let in_time = is_open
-            && line.is_behind(started)
-            && !self.reds.contains(&scope)
-            && !self.withdrawn.contains(&owner.name);
+        let in_time = is_open && self.is_behind(line, owner, started);
         match &end.how {
             How::Judged(outcome) if outcome.state == State::Green && !in_time => {
                 self.added.refused.push(end.attempt);
@@ -172,6 +171,34 @@ impl<'a> Writing<'a> {
             }
             How::Stopped => self.close(owner, started, STOPPED, is_open),
         }
+        Ok(())
+    }
+
+    /// Whether `started` is after all that speaks against the work, this piece included.
+    fn is_behind(&self, line: Line, owner: Owner, started: Seq) -> bool {
+        line.is_behind(started)
+            && !self.reds.contains(&owner.scope)
+            && !self.withdrawn.contains(&owner.name)
+    }
+
+    fn waited(&mut self, waiting: &Waiting) -> Answer<()> {
+        let Attempt {
+            work,
+            scope,
+            started,
+        } = waiting.attempt;
+        let stored = match waiting.life == self.graph.log.head.life {
+            true => self.graph.stored(work)?,
+            false => None,
+        };
+        let owner = stored.map(|s| s.owner).filter(|o| o.scope == scope);
+        if let Some(owner) = owner {
+            let (line, _) = self.graph.line(owner)?;
+            if self.is_behind(line, owner, started) {
+                return self.judged(owner, started, &waiting.outcome);
+            }
+        }
+        self.added.refused.push(waiting.attempt);
         Ok(())
     }
 

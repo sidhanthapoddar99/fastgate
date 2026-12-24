@@ -112,6 +112,15 @@ impl Graph {
         Ok(None)
     }
 
+    /// The green `outcome` of `attempt`, for a process that will hear whether it counts.
+    pub fn waiting(&self, attempt: Attempt, outcome: Outcome) -> Waiting {
+        Waiting {
+            life: self.log.head.life,
+            attempt,
+            outcome,
+        }
+    }
+
     pub(crate) fn read_on(&mut self) -> Answer<()> {
         let news = &mut self.news;
         self.log.read_on(|frame| news.take(frame))

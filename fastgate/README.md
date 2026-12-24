@@ -297,8 +297,20 @@ and hashes no file for that. Where it does not know one of these, there is no ro
 check with findings has one, with the files that it covered. A build that broke off has none, because
 nobody knows what else it would have read. A start is written before the first process, a failure is
 on the disk before the run tells of it, and the rows follow at the end. A run that its passes answer
-writes nothing. One with `--no-cache` looks nothing up, so it has no keys and writes no rows. It tells
+writes nothing, except when its worktree takes a result over for the first time: then the graph notes
+which work that worktree used, and the result gets no new age. One with `--no-cache` looks nothing up, so it has no keys and writes no rows. It tells
 the graph only that a target ended red.
+
+A row names each fact that no file holds: the version of a tool, the ID of a container's image, what
+stands for a service. An image's ID stands there as it is, and of every other value only a keyed
+digest, because it may hold a secret. Of a resource it keeps apart what its command said that it is
+and what its settings are. It also points at a list of all files of the checkout, as the look before
+the run found them. A worktree's first list holds all of them, and each later one only what moved. The
+list is there to be read by a person and decides nothing.
+
+A green target that borrows a service from another worker waits for its row as it waits for its pass.
+The worker ends its attempt in the graph and hands the row to the owner of the service, which writes
+it once the service has ended well. If the target failed anywhere meanwhile, the graph refuses it.
 
 Each run also asks the graph what it would have done. The passes decide first and never wait for it.
 The graph answers from what it held before the run wrote anything of the target, and once the run is
@@ -313,7 +325,8 @@ The graph has a thread of its own, and a run waits at most a second for it, once
 there, the run goes on without it, and one line in `run-graph.log` in the run's folder says why. After
 the answer, a command folds a log of over 1 MiB into the graph's packed files. The look of the day
 begins a graph anew that takes over 1 MiB and over 100 times the room of the newest result of each
-target and check, and a line says so. It does that only while no run writes into the graph.
+target and check, plus four times the room of the files of all its worktrees. A line says so. It does
+that only while no run writes into the graph.
 
 ### Retry-aware JUnit reports
 

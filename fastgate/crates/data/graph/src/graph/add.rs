@@ -40,11 +40,12 @@ impl Graph {
         self.load(Keyed::Number(Thing::Set), prints(sets))?;
         let details = piece.details.iter().map(|d| d.print).collect();
         self.load(Keyed::Number(Thing::Detail), prints(details))?;
-        let ends = piece.ends.iter().map(|e| e.attempt.work);
-        let works = ends.chain(piece.starts.iter().map(|s| s.work)).collect();
+        let ends = piece.ends.iter().map(|e| e.attempt);
+        let ends = ends.chain(piece.waited.iter().map(|w| w.attempt));
+        let starts = piece.starts.iter().map(|s| s.work);
+        let works = ends.clone().map(|a| a.work).chain(starts).collect();
         self.load(Keyed::Work, prints(works))?;
-        let scopes = piece.ends.iter().map(|e| e.attempt.scope).collect();
-        self.load(Keyed::Scope, prints(scopes))
+        self.load(Keyed::Scope, prints(ends.map(|a| a.scope).collect()))
     }
 
     fn write_locked(&mut self, piece: &Piece, kept_room: bool) -> Answer<Added> {

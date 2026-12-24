@@ -3,8 +3,9 @@
 
 use super::both::Both;
 use super::make::{self, end, outcome, print, red, starts};
-use crate::RunGraph;
 use crate::model::*;
+use crate::{Graph, RunGraph};
+use std::time::Duration;
 
 /// One check that is asked in two ways: the whole of it, and with a filter. Two works, one scope.
 struct Check {
@@ -197,6 +198,74 @@ fn an_attempt_ends_once() {
     check.judged(b, State::Green);
     check.both.add(&end(b, How::Lost)).expect("nothing");
     assert!(check.answers(check.full), "it had ended before");
+}
+
+/// It holds nobody up while it waits, and counts from its own start once the word is there.
+#[test]
+fn a_green_that_waited_for_a_word_counts_from_its_start() {
+    let mut check = Check::new();
+    let waiting = |check: &mut Check, attempt: Attempt| {
+        let proof = Print::from_key(attempt.work.key() ^ 1);
+        let green = outcome(State::Green, proof, check.reads, 0);
+        let waiting = check.both.graph.waiting(attempt, green);
+        let same = Waiting::from_bytes(&waiting.to_bytes());
+        assert_eq!(same.as_ref(), Some(&waiting));
+        check.both.add(&end(attempt, How::Stopped)).expect("a stop");
+        Piece {
+            waited: vec![waiting],
+            ..Piece::default()
+        }
+    };
+    let a = check.start(check.full, 1);
+    let word = waiting(&mut check, a);
+    assert!(!check.answers(check.full), "nobody has given the word");
+    assert_eq!(check.both.add(&word).expect("the word").refused, []);
+    assert!(check.answers(check.full));
+
+    for fail in [red(check.full.scope), {
+        Piece {
+            withdrawn: vec![check.full.name],
+            ..Piece::default()
+        }
+    }] {
+        let a = check.start(check.full, 2);
+        let word = waiting(&mut check, a);
+        check.both.add(&fail).expect("a failure");
+        assert_eq!(check.both.add(&word).expect("the word").refused, [a]);
+        assert!(!check.answers(check.full), "it may have missed the failure");
+        check.green_now();
+    }
+    let a = check.start(check.full, 3);
+    let word = waiting(&mut check, a);
+    let b = check.start(check.filtered, 4);
+    assert_eq!(check.both.add(&word).expect("the word").refused, []);
+    check.judged(b, State::Red);
+    assert!(!check.answers(check.full), "a failure after it ends it");
+}
+
+/// Its numbers mean other things in a graph that was begun anew meanwhile.
+#[test]
+fn a_green_that_waited_longer_than_its_graph_lived_is_refused() {
+    let mut check = Check::new();
+    let a = check.start(check.full, 1);
+    let green = outcome(State::Green, print("proof", 1), check.reads, 0);
+    let waited = vec![check.both.graph.waiting(a, green)];
+    let folder = check.both.folder.path().to_owned();
+    let old = Graph::open(&folder).expect("the graph");
+    let new = old.begin_anew(Duration::ZERO).expect("a new graph");
+    let mut new = new.expect("nobody is at it");
+    // The same work with the same numbers.
+    let names = make::names(&mut new, &["src/lib.rs", "tests"]);
+    make::set(&mut new, 1, &names[..1]);
+    let start = starts(&[check.full]);
+    assert_eq!(new.add(&start).expect("a start").attempts, [a]);
+    let word = Piece {
+        waited,
+        ..Piece::default()
+    };
+    assert_eq!(new.add(&word).expect("an answer").refused, [a]);
+    let known = new.find(&[check.full.work]).expect("an answer").remove(0);
+    assert_eq!(known.expect("the work").last, None);
 }
 
 #[test]

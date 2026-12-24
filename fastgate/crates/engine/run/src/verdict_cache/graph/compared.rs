@@ -72,6 +72,7 @@ impl Run<'_> {
         let Some(beside) = self.beside() else {
             return;
         };
+        let work = self.graph_work(target, choice);
         let evidence = match passes {
             Passes::Match(evidence) => evidence,
             Passes::Run => None,
@@ -84,7 +85,7 @@ impl Run<'_> {
                 asked.push(Asked::All);
             }
             beside.look(Question {
-                work: self.graph_work(target, choice),
+                work: work.clone(),
                 asked,
                 builds: choice.builds.clone(),
                 evidence,
@@ -99,6 +100,11 @@ impl Run<'_> {
                     why: looked.note.why.clone(),
                 })),
             }
+        };
+        // The last look at a target counts, such as the one after its steps.
+        match passes {
+            Passes::Match(_) => self.graph.matched.insert(target.to_owned(), work),
+            Passes::Run => self.graph.matched.remove(target),
         };
         self.graph.asked.insert(target.to_owned(), side);
     }

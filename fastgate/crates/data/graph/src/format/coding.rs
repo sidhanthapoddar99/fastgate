@@ -3,7 +3,8 @@
 
 use crate::format::bytes::{Bytes, each_in_list, put, put_list, put_sized};
 use crate::model::{
-    Detail, Entry, Found, Name, NameSet, Outcome, Print, Proof, Seq, Snapshot, State,
+    Attempt, Detail, Entry, Found, Name, NameSet, Outcome, Print, Proof, Seq, Snapshot, State,
+    Waiting,
 };
 
 /// A set: for each role its names as one list.
@@ -168,6 +169,41 @@ pub(crate) fn read_outcome(bytes: &[u8]) -> Option<Proof> {
         started,
         seq,
     })
+}
+
+/// A green that waits, for the process that hears the word.
+impl Waiting {
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = self.life.to_le_bytes().to_vec();
+        out.extend_from_slice(&self.attempt.work.0);
+        out.extend_from_slice(&self.attempt.scope.0);
+        put_outcome(
+            &mut out,
+            &self.outcome,
+            self.attempt.started,
+            self.attempt.started,
+        );
+        out
+    }
+
+    /// `None` when the bytes are not what [`Self::to_bytes`] gives.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let (life, rest) = bytes.split_first_chunk()?;
+        let mut b = Bytes(rest);
+        let (work, scope) = (b.print()?, b.print()?);
+        let Proof {
+            outcome, started, ..
+        } = read_outcome(b.0)?;
+        Some(Self {
+            life: u64::from_le_bytes(*life),
+            attempt: Attempt {
+                work,
+                scope,
+                started,
+            },
+            outcome,
+        })
+    }
 }
 
 pub(crate) fn read_made(bytes: &mut Bytes<'_>) -> Option<Vec<(Name, Print)>> {

@@ -12,6 +12,9 @@ use std::path::Path;
 /// So many times the room of the newest result of each of its works a graph may take. The results
 /// of older files are only worth something when somebody goes back to them, and seldom so far.
 const TIMES: u64 = 100;
+/// So many times the room of what the files of each worktree are, for the tables around them and for
+/// the differences that led there.
+const TIMES_FILES: u64 = 4;
 /// A log that is longer than this costs more at every start than a fold now and then.
 const LONG: u64 = 1 << 20;
 
@@ -47,15 +50,55 @@ impl Graph {
         lens.sum()
     }
 
-    /// Whether the graph takes far more room than the newest result of each work that it knows.
+    /// Whether the graph takes far more room than the newest result of each work that it knows and
+    /// what the files of each worktree are.
     /// It reads much, so ask only when nobody waits. Once `stop` says so it breaks off, and then the
     /// graph has not outgrown them, as far as anybody knows.
     pub fn has_outgrown(&mut self, stop: &dyn Fn() -> bool) -> Answer<bool> {
         self.refresh()?;
         let packs: u64 = self.packs.iter().map(Pack::len).sum();
         let size = packs + self.log.len();
-        let newest = self.newest_results(stop)?;
-        Ok(newest.is_some_and(|bytes| size > TIMES.saturating_mul(bytes)))
+        let Some(newest) = self.newest_results(stop)? else {
+            return Ok(false);
+        };
+        let may_take = TIMES.saturating_mul(newest);
+        if size <= may_take {
+            return Ok(false);
+        }
+        let files = self.files_of_worktrees(stop)?;
+        Ok(files.is_some_and(|bytes| size - may_take > TIMES_FILES.saturating_mul(bytes)))
+    }
+
+    /// The bytes that the files of all worktrees take, each with its name and content. `None` when
+    /// `stop` came before they were counted.
+    fn files_of_worktrees(&self, stop: &dyn Fn() -> bool) -> Answer<Option<u64>> {
+        let mut names = BTreeSet::new();
+        let mut bytes = 0;
+        for worktree in self.all_worktrees()? {
+            if stop() {
+                return Ok(None);
+            }
+            let files = self.contents_of(worktree.snapshot)?;
+            bytes += (files.len() * size_of::<(u32, Print)>()) as u64;
+            names.extend(files.into_iter().map(|(name, _)| (Thing::Name, name.0)));
+        }
+        Ok(self.room_of(names, stop)?.map(|room| bytes + room))
+    }
+
+    /// The bytes of `things`, unless `stop` came before they were counted.
+    fn room_of(
+        &self,
+        things: BTreeSet<(Thing, u32)>,
+        stop: &dyn Fn() -> bool,
+    ) -> Answer<Option<u64>> {
+        let mut bytes = 0;
+        for (thing, number) in things {
+            if stop() {
+                return Ok(None);
+            }
+            bytes += self.thing(thing, number)?.len() as u64;
+        }
+        Ok(Some(bytes))
     }
 
     /// The bytes that the newest result of each name takes, with all that it points at. `None` when
@@ -66,7 +109,7 @@ impl Graph {
         };
         let mut sets: BTreeSet<NameSet> = BTreeSet::new();
         let mut things: BTreeSet<(Thing, u32)> = BTreeSet::new();
-        let mut bytes: u64 = newest.values().map(|one| one.bytes).sum();
+        let bytes: u64 = newest.values().map(|one| one.bytes).sum();
         things.extend(newest.keys().map(|name| (Thing::Name, name.0)));
         for one in newest.into_values() {
             sets.extend(one.sets);
@@ -81,13 +124,7 @@ impl Graph {
             let entries = self.entries_of(set)?.into_iter();
             things.extend(entries.map(|entry| (Thing::Name, entry.name.0)));
         }
-        for (thing, number) in things {
-            if stop() {
-                return Ok(None);
-            }
-            bytes += self.thing(thing, number)?.len() as u64;
-        }
-        Ok(Some(bytes))
+        Ok(self.room_of(things, stop)?.map(|room| bytes + room))
     }
 
     /// The newest result of each name. `None` when `stop` came before all works were read.

@@ -132,6 +132,10 @@ pub struct Written {
     /// How the list of what it found differs from that of the result that would have answered, a
     /// line for each name. `None` when there is none to compare with.
     pub others: Option<Vec<String>>,
+    /// The result, when it waits for the word of another process. [`Beside::word`] takes it.
+    ///
+    /// [`Beside::word`]: super::Beside::word
+    pub waiting: Option<Vec<u8>>,
 }
 
 impl Written {
@@ -140,6 +144,7 @@ impl Written {
             name,
             kept: Err(why.to_owned()),
             others: None,
+            waiting: None,
         }
     }
 

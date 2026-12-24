@@ -80,6 +80,45 @@ fn a_look_that_is_stopped_never_says_that_a_graph_has_outgrown_its_results() {
     }
 }
 
+/// A large checkout with one small result is no reason to begin anew each day.
+#[test]
+fn what_the_files_of_a_worktree_are_is_no_growth() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let mut graph = Graph::open(folder.path()).expect("a graph");
+    let files: Vec<String> = (0..9000).map(|n| format!("src/part/file{n}.rs")).collect();
+    let files: Vec<&str> = files.iter().map(String::as_str).collect();
+    let names = make::names(&mut graph, &files);
+    let files = names.iter().map(|name| (*name, print("text", 1)));
+    let list = NewSnapshot {
+        parent: None,
+        files: files.collect(),
+    };
+    let piece = Piece {
+        snapshots: vec![list],
+        ..Piece::default()
+    };
+    let snapshot = graph.add(&piece).expect("a list").snapshots[0];
+    result(&mut graph, 1);
+    assert!(
+        graph.has_outgrown(&|| false).expect("an answer"),
+        "no worktree points at the list"
+    );
+    let worktree = Worktree {
+        path: print("tree", 1),
+        snapshot,
+        used: Vec::new(),
+    };
+    let piece = Piece {
+        worktrees: vec![worktree],
+        ..Piece::default()
+    };
+    graph.add(&piece).expect("a worktree");
+    for when in ["in the log", "folded"] {
+        assert!(!graph.has_outgrown(&|| false).expect("an answer"), "{when}");
+        graph.fold(&|| false).expect("a fold");
+    }
+}
+
 #[test]
 fn a_graph_has_outgrown_a_hundred_times_its_newest_results_and_begins_anew() {
     let folder = tempfile::tempdir().expect("a folder");

@@ -79,7 +79,7 @@ pub(super) fn print_of(hash: Sha256) -> Print {
     first_half(&hash.finalize().into())
 }
 
-fn first_half(digest: &[u8; 32]) -> Print {
+pub(super) fn first_half(digest: &[u8; 32]) -> Print {
     Print(*digest.first_chunk().expect("a digest has 16 bytes"))
 }
 

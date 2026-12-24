@@ -25,7 +25,7 @@ mod work;
 pub use beside::{Beside, Folder, Opens, withdraw_everywhere};
 pub(crate) use numbers::Role;
 pub use question::{Builds, Files, PassSide, Proved, Question, Reply, Written};
-pub use row::{Asked, Built, End, Origin, Row, Things};
+pub use row::{Asked, Built, End, Facts, Origin, Over, Row, RunFact, Things};
 pub use work::{Scope, Work, run_number};
 
 #[cfg(test)]

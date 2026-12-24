@@ -12,6 +12,10 @@ pub(in crate::tests) struct World {
     pub(in crate::tests) details: Vec<Detail>,
     pub(in crate::tests) snapshots: Vec<Snapshot>,
     pub(in crate::tests) attempts: Vec<Attempt>,
+    /// Attempts that were stopped while their green waited for a word.
+    pub(in crate::tests) waiting: Vec<Attempt>,
+    /// The graph that they are of.
+    pub(in crate::tests) life: Option<u64>,
 }
 
 pub(in crate::tests) const WORKS: u64 = 60;
@@ -74,6 +78,8 @@ impl World {
             details: added.details,
             snapshots: added.snapshots,
             attempts: Vec::new(),
+            waiting: Vec::new(),
+            life: None,
         }
     }
 
@@ -149,12 +155,29 @@ impl World {
                 false => self.attempts.swap_remove(at),
             };
             let how = self.how(dice);
+            if how == How::Stopped {
+                self.waiting.push(attempt);
+            }
             ends.push(End { attempt, how });
             if self.attempts.is_empty() {
                 break;
             }
         }
         ends
+    }
+
+    /// Greens whose word came, of attempts that were stopped at some time before.
+    fn waited(&mut self, dice: &mut Dice) -> Vec<Waiting> {
+        let life = self.life.filter(|_| !self.waiting.is_empty());
+        let Some(life) = life else {
+            return Vec::new();
+        };
+        let at = dice.below(self.waiting.len() as u64) as usize;
+        vec![Waiting {
+            life,
+            attempt: self.waiting.swap_remove(at),
+            outcome: self.outcome(dice, State::Green),
+        }]
     }
 
     /// New names, sets, details, snapshots and worktrees.
@@ -217,6 +240,9 @@ impl World {
         }
         piece.ends = self.ends(dice, 4);
         piece.starts = self.starts(dice, 3);
+        if self.life.is_some() && dice.one_in(4) {
+            piece.waited = self.waited(dice);
+        }
         piece
     }
 

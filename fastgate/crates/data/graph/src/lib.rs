@@ -21,6 +21,6 @@ pub use calls::{Answer, Changed, Folded, RunGraph, Trouble};
 pub use graph::Graph;
 pub use model::{
     Added, Attempt, Chosen, Detail, End, Entry, Found, How, Name, NameSet, NewDetail, NewName,
-    NewSet, NewSnapshot, Open, Outcome, Piece, Print, Proof, Seq, Snapshot, Start, State, Way,
-    Work, Worktree,
+    NewSet, NewSnapshot, Open, Outcome, Piece, Print, Proof, Seq, Snapshot, Start, State, Waiting,
+    Way, Work, Worktree,
 };

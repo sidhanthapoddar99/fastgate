@@ -20,6 +20,10 @@ pub(super) enum Kind {
     /// A lint, a type check or another check of a tool.
     Check = 5,
     Case = 6,
+    /// A program that a build made and that holds tests, by its runner's name for it.
+    Program = 7,
+    /// The look at a checkout's files that a list of them was made from. It has one name.
+    Look = 8,
 }
 
 /// What a name is to the work whose list it stands in. Two files that change their roles make
@@ -47,6 +51,8 @@ pub(crate) enum Role {
     Skipped = 33,
     Failed = 34,
     Covered = 35,
+    /// A test program that it ran.
+    Ran = 36,
 }
 
 impl Kind {
@@ -120,6 +126,8 @@ pub(super) enum Says {
     Origin = 5,
     /// The key of the pass that the same run proved, as far as it is not that of the work.
     Pass = 6,
+    /// What the run found that no file holds, each fact by its name.
+    Facts = 7,
 }
 
 #[test]
@@ -132,6 +140,8 @@ fn a_number_keeps_its_meaning() {
         (K::Test, 4),
         (K::Check, 5),
         (K::Case, 6),
+        (K::Program, 7),
+        (K::Look, 8),
     ];
     use Role as R;
     let roles = [
@@ -152,6 +162,7 @@ fn a_number_keeps_its_meaning() {
         (R::Skipped, 33),
         (R::Failed, 34),
         (R::Covered, 35),
+        (R::Ran, 36),
     ];
     let says = [
         (Says::Key, 1),
@@ -160,6 +171,7 @@ fn a_number_keeps_its_meaning() {
         (Says::Rests, 4),
         (Says::Origin, 5),
         (Says::Pass, 6),
+        (Says::Facts, 7),
     ];
     let same = kinds.iter().all(|(kind, number)| *kind as u8 == *number)
         && roles.iter().all(|(role, number)| *role as u8 == *number)

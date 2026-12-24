@@ -7,7 +7,7 @@ use super::keeper::Keeper;
 use super::looking::{Before, Looked};
 use super::numbers::Kind;
 use super::question::{Question, Reply, Written};
-use super::row::Row;
+use super::row::{Over, Row};
 use super::work::{Scope, Work};
 use fastgate_graph::{Answer, Trouble};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -29,6 +29,8 @@ pub(super) enum Step {
         name: String,
     },
     Finish(Vec<Row>),
+    Word(Vec<u8>),
+    Here(Over, Vec<Work>),
 }
 
 /// What a step gives back.
@@ -105,7 +107,7 @@ impl Desk {
 
     fn step(&mut self, step: Step) -> Said {
         match &step {
-            Step::Look(_) | Step::Replies(_) | Step::Open => {}
+            Step::Look(_) | Step::Replies(_) | Step::Open | Step::Word(_) | Step::Here(..) => {}
             Step::Start(work) => {
                 self.questions.begun.insert(work.scope.clone());
                 self.find_before(|scope| *scope == work.scope);
@@ -211,7 +213,7 @@ impl State {
             Step::Finish(rows) if rows.is_empty() && matches!(self, Self::Closed(_)) => {
                 return Ok(Vec::new());
             }
-            Step::Open => Folder::IfThere,
+            Step::Open | Step::Word(_) | Step::Here(..) => Folder::IfThere,
             _ => Folder::Made,
         };
         let again = step.once_more();
@@ -321,6 +323,8 @@ impl Step {
             Self::Red(scope) => keeper.red(&scope).map(none),
             Self::Withdraw { check, name } => keeper.withdraw(check, &name).map(none),
             Self::Finish(rows) => keeper.finish(rows),
+            Self::Word(waiting) => keeper.word(&waiting).map(none),
+            Self::Here(over, works) => keeper.here(&over, &works).map(none),
         }
     }
 
@@ -333,7 +337,7 @@ impl Step {
                 check: *check,
                 name: name.clone(),
             }),
-            Self::Open | Self::Look(_) | Self::Replies(_) | Self::Finish(_) => None,
+            _ => None,
         }
     }
 

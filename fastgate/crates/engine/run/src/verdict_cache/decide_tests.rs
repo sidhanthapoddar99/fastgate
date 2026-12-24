@@ -854,6 +854,7 @@ mod cargo_advice;
 mod compared;
 mod graph;
 mod graph_checks;
+mod graph_fields;
 #[cfg(all(test, unix))]
 mod ignored_script;
 #[cfg(all(test, unix))]

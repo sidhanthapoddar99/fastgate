@@ -1,6 +1,8 @@
 //! Writes into one graph what a run tells of its works. It lives on the thread of
 //! [`super::Beside`].
 
+pub(super) mod worktree;
+
 use super::numbers::{Kind, Role, Says};
 use super::question::Written;
 use super::row::{Asked, Row, Things};
@@ -8,11 +10,12 @@ use super::work::{Scope, Work, new_name, print_of};
 use crate::key::feed;
 use fastgate_graph::{
     Added, Answer, Attempt, End, Entry, Found, Graph, How, Name, NewDetail, NewName, NewSet,
-    Outcome, Piece, Print, RunGraph, Start, Trouble,
+    Outcome, Piece, Print, RunGraph, Start, State, Trouble, Waiting,
 };
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use worktree::Lists;
 
 /// Of the bytes of every detail here. Raise it when they say something else.
 pub(super) const VERSION: u16 = 1;
@@ -29,6 +32,7 @@ pub(super) struct Keeper {
     open: HashMap<Scope, Attempt>,
     /// The scopes in which this process saw a failure.
     failed: HashSet<Print>,
+    lists: Lists,
 }
 
 impl Keeper {
@@ -44,6 +48,7 @@ impl Keeper {
             life: 0,
             open: HashMap::new(),
             failed: HashSet::new(),
+            lists: Lists::default(),
         })
     }
 
@@ -59,6 +64,7 @@ impl Keeper {
             graph,
             life: self.life + 1,
             open: HashMap::new(),
+            lists: Lists::default(),
             ..self
         })
     }
@@ -140,11 +146,21 @@ impl Keeper {
                     .transpose()?,
             );
         }
-        let ends = attempts.iter().copied().zip(outcomes);
-        let ends = ends.map(|(attempt, outcome)| End {
-            attempt,
-            how: How::Judged(outcome),
+        let mut waiting = Vec::new();
+        let ends = attempts.iter().zip(&judged).zip(outcomes);
+        let ends = ends.map(|((attempt, row), outcome)| {
+            let waits = row.waits && outcome.state == State::Green;
+            let word = waits.then(|| self.graph.waiting(*attempt, outcome.clone()));
+            waiting.push(word.map(|word| word.to_bytes()));
+            End {
+                attempt: *attempt,
+                how: match waits {
+                    true => How::Stopped,
+                    false => How::Judged(outcome),
+                },
+            }
         });
+        let ends: Vec<End> = ends.collect();
         let rest = self.open.drain().map(|(_, attempt)| End {
             attempt,
             how: match self.failed.contains(&attempt.scope) {
@@ -152,7 +168,7 @@ impl Keeper {
                 false => How::Stopped,
             },
         });
-        let ends: Vec<End> = ends.chain(rest).collect();
+        let ends: Vec<End> = ends.into_iter().chain(rest).collect();
         if ends.is_empty() {
             return Ok(written);
         }
@@ -160,18 +176,36 @@ impl Keeper {
             ends,
             ..Piece::default()
         })?;
-        let judged = judged.into_iter().zip(others).zip(&attempts);
-        written.extend(judged.map(|((row, others), attempt)| Written {
+        let judged = judged.into_iter().zip(others).zip(waiting).zip(&attempts);
+        written.extend(judged.map(|(((row, others), waiting), attempt)| Written {
             name: row.work.scope.name,
-            kept: became(&added, attempt),
+            kept: match waiting {
+                Some(_) => Err(WAITS.to_owned()),
+                None => became(&added, attempt),
+            },
             others,
+            waiting,
         }));
         Ok(written)
+    }
+
+    /// Writes a green that waited, now that its word is there. One that failed elsewhere meanwhile
+    /// is not taken.
+    pub(super) fn word(&mut self, waiting: &[u8]) -> Answer<()> {
+        let waiting = Waiting::from_bytes(waiting).ok_or(Trouble::Unknown("green"))?;
+        self.graph.add(&Piece {
+            waited: vec![waiting],
+            ..Piece::default()
+        })?;
+        Ok(())
     }
 
     /// The outcome of each of `rows`, with every name, list and detail that it points at in the
     /// graph.
     fn outcomes(&mut self, rows: &[Row]) -> Answer<Vec<Outcome>> {
+        let over = rows.iter().map(|row| &row.over);
+        let snapshots = over.map(|over| over.as_ref().map(|over| self.list_of(over)).transpose());
+        let snapshots: Vec<_> = snapshots.collect::<Answer<_>>()?;
         let mut names: Vec<NewName> = Vec::new();
         let mut lists: Vec<Vec<(u8, usize)>> = Vec::new();
         let mut known: HashMap<Print, usize> = HashMap::new();
@@ -222,9 +256,9 @@ impl Keeper {
         let at = fastgate_base::time::now_ms();
         // Two lists were added for each row, in this order.
         let (sets, _) = added.sets.as_chunks::<2>();
-        let rows = rows.iter().zip(&details).zip(sets);
+        let rows = rows.iter().zip(&details).zip(sets).zip(snapshots);
         Ok(rows
-            .map(|((row, details), [reads, found])| Outcome {
+            .map(|(((row, details), [reads, found]), snapshot)| Outcome {
                 proof: row.proof(),
                 asked: row.question(),
                 reads: *reads,
@@ -236,7 +270,7 @@ impl Keeper {
                 run: self.run,
                 at,
                 tied: row.tied,
-                snapshot: None,
+                snapshot,
                 made: Vec::new(),
                 details: details
                     .iter()
@@ -262,6 +296,9 @@ impl Keeper {
     }
 }
 
+/// Why there is no row yet of a green that waits.
+const WAITS: &str = "its row comes once the service that it shares has ended well";
+
 /// What the graph did with the result of `attempt`.
 fn became(added: &Added, attempt: &Attempt) -> Result<(), String> {
     if added.only_blocks {
@@ -286,6 +323,9 @@ fn details(row: &Row) -> Vec<(u8, NewDetail)> {
     ];
     if let Asked::Some(words) = &row.asked {
         all.push((Says::Asked, words.clone()));
+    }
+    if !row.facts.0.is_empty() {
+        all.push((Says::Facts, json(&row.facts)));
     }
     all.extend(row.built.words().map(|words| (Says::Built, words)));
     all.extend(row.pass.iter().map(|pass| (Says::Pass, json(pass))));

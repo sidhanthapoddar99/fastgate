@@ -8,15 +8,16 @@ mod compared;
 
 pub(super) use compared::Passes;
 
+use super::containers::is_image;
 use super::{Choice, Pending, Run, compiled::Extras, proof::Proved};
 use crate::CaseResult;
 use crate::session::TargetReport;
 use crate::verdict::{CaseStatus, TargetStatus};
 use fastgate_cache::graph::{
-    Asked, Beside, Built, End, Folder, Origin, PassSide, Reply, Row, Scope, Things, Work,
-    run_number,
+    Asked, Beside, Built, End, Facts, Folder, Origin, Over, PassSide, Reply, Row, RunFact, Scope,
+    Things, Work, run_number,
 };
-use fastgate_cache::ordinary::{CaseNames, VerdictKey};
+use fastgate_cache::ordinary::{CaseNames, VerdictKey, VerdictState};
 use fastgate_store::run_graphs::Place;
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::{RunKind, keys::global::RunGraph, run_graph};
@@ -41,6 +42,8 @@ pub(super) struct Graph<'a> {
     /// The targets that the graph was asked about, with what the passes did.
     asked: BTreeMap<String, compared::Side>,
     ends: compared::Ends,
+    /// The work of each target that a pass matches.
+    matched: BTreeMap<String, Work>,
     /// Whether another process decides again what this one does not reuse, and asks for it.
     leaves_misses: bool,
 }
@@ -55,6 +58,7 @@ impl<'a> Graph<'a> {
             root: OnceLock::new(),
             asked: BTreeMap::new(),
             ends: compared::Ends::default(),
+            matched: BTreeMap::new(),
             leaves_misses: false,
         }
     }
@@ -199,9 +203,6 @@ impl Run<'_> {
         if self.always_runs(name) {
             return Err("nothing vouches for what the target reads");
         }
-        if self.borrows(name) {
-            return Err("it awaits the end of a service that it shares");
-        }
         let (end, found, complete) = match proved {
             Some(proved) => self.found_green(name, proved),
             None if !self.names_all(target, pending) => {
@@ -215,7 +216,10 @@ impl Run<'_> {
         let choice = &pending.choice;
         let key = self.work_key(name, choice);
         let root = &self.loaded.root;
-        let held = Things::held(root, key, pending.before.inputs().stamps(), &self.configs);
+        let facts = self.graph_facts(pending);
+        let inputs = pending.before.inputs().stamps();
+        let held = Things::held(root, key, (inputs, &self.configs), &facts);
+        let found = found.and_programs(target.binaries.iter().map(|program| &program.id));
         let told = self.decisions.get(name).map(|(_, note)| &note.told);
         let numbers = told.map(|told| (told.work, told.evidence));
         let (work, evidence) = numbers.unwrap_or_default();
@@ -234,12 +238,41 @@ impl Run<'_> {
             (held, found, complete),
             origin,
         );
+        let files = Over::new(self.graph_root(), &pending.before.files);
+        let row = row.with_facts(facts).over(files);
         let row = match proved {
             Some(_) => row.with_pass(pass),
             None => row,
         };
+        // A failure counts at once. A green may rest on a service that breaks before its end.
+        let row = match end == End::Green && self.borrows(name) {
+            true => row.waits(),
+            false => row,
+        };
         let read = extras.into_iter().flat_map(|extras| &extras.stamps);
         Ok(row.rests_on(root, read, &pending.observed))
+    }
+
+    /// What the look before the run found that no file holds. The value of an image is its ID, and
+    /// of every other fact only what stands for it goes into the graph.
+    fn graph_facts(&self, pending: &Pending) -> Facts {
+        let all = pending.before.facts();
+        let resources = all.iter().map(|(name, _)| self.resource_of(name));
+        let resources: Vec<_> = resources.collect();
+        let known = all.iter().zip(&resources).map(|((name, value), of)| {
+            let known = match of {
+                Some(of) => RunFact::Resource {
+                    key: value,
+                    identity: of.identity,
+                    settings: &of.settings,
+                    shared: of.shared,
+                },
+                None if is_image(name) => RunFact::Open(value),
+                None => RunFact::Private(value),
+            };
+            (name.as_str(), known)
+        });
+        self.store.graph_facts(&self.loaded.root, known)
     }
 
     fn found_green(&self, target: &str, proved: &Proved) -> (End, Things, bool) {
@@ -295,6 +328,7 @@ impl Run<'_> {
     pub(super) fn graph_finish(&mut self) {
         let replies = self.graph_replies();
         let rows = std::mem::take(&mut self.graph.rows);
+        let judged: Vec<Work> = rows.iter().map(|row| row.work().clone()).collect();
         let Some(Some(beside)) = self.graph.beside.get() else {
             return;
         };
@@ -308,13 +342,45 @@ impl Run<'_> {
             if let Some((_, note)) = self.decisions.get_mut(&of.name) {
                 note.told.graph = Some(of.kept);
             }
+            if let Some(deferred) = &mut self.resources.deferred {
+                deferred.waits_with(&of.name, of.waiting);
+            }
         }
+        self.graph_here(judged);
         self.graph_compare(replies, &others);
+    }
+
+    /// Tells the graph which works this checkout used last: those that the run `judged`, and those
+    /// whose passes it took over, from whichever run or worktree they come.
+    fn graph_here(&mut self, judged: Vec<Work>) {
+        let matched = std::mem::take(&mut self.graph.matched).into_iter();
+        let reused = matched.filter(|(target, _)| {
+            let decided = self.decisions.get(target);
+            decided.is_some_and(|(_, note)| note.state == VerdictState::Reused)
+        });
+        let mut works = judged;
+        works.extend(reused.map(|(_, work)| work));
+        if let Some(files) = &self.files
+            && !works.is_empty()
+            && let Some(beside) = self.beside()
+        {
+            beside.here(Over::new(self.graph_root(), files), works);
+        }
+    }
+
+    /// Tells the graph of a green that a worker left, once the services that it shared have ended.
+    pub(super) fn graph_word(&self, waiting: Option<Vec<u8>>) {
+        if let Some(waiting) = waiting
+            && let Some(beside) = self.beside()
+        {
+            beside.word(waiting);
+        }
     }
 
     /// Compares for the targets that this process reused, which is all it does.
     pub(super) fn graph_compare_reused(&mut self) {
         let replies = self.graph_replies();
+        self.graph_here(Vec::new());
         self.graph_compare(replies, &BTreeMap::new());
     }
 }

@@ -34,7 +34,11 @@ pub(super) struct Held {
 
 impl Held {
     pub(super) fn of(case: &Case) -> Option<Self> {
-        let mut all = run_graphs::all(&case.checkout.home).unwrap();
+        Self::at(&case.checkout.home)
+    }
+
+    pub(super) fn at(home: &fastgate_store::Home) -> Option<Self> {
+        let mut all = run_graphs::all(home).unwrap();
         let kept = all.pop()?;
         assert!(all.is_empty(), "one project has one graph");
         let graph = Graph::open(&kept.folder).unwrap();

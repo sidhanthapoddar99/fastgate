@@ -374,16 +374,19 @@ pub struct HeldUnit {
 }
 
 impl HeldUnit {
-    pub fn write_bytes(&self) -> Option<u64> {
-        read_cap_advice(&self.fd, |pin| {
-            let control =
-                fastgate_base::bounded_io::text_at(pin, Path::new("cgroup.subtree_control"))
-                    .ok()?;
+    /// What the unit has written. A run whose writes are capped cannot go on without the answer, so
+    /// the read has the patience of any fact and not the short window of an advisory sample.
+    pub fn write_bytes(&self) -> io::Result<u64> {
+        use fastgate_base::bounded_io::{text_at, with_deadline};
+        let pin = Arc::clone(&self.fd);
+        with_deadline(move || {
+            let control = text_at(&*pin, Path::new("cgroup.subtree_control"))?;
             if !control.split_whitespace().any(|name| name == "io") {
-                return None;
+                return Err(io::Error::other("its writes are not counted"));
             }
-            let stats = fastgate_base::bounded_io::text_at(pin, Path::new("io.stat")).ok()?;
+            let stats = text_at(&*pin, Path::new("io.stat"))?;
             crate::process::writes::cgroup_bytes(&stats)
+                .ok_or_else(|| io::Error::other("io.stat could not be understood"))
         })
     }
 
@@ -647,6 +650,37 @@ mod tests {
     use super::*;
     use crate::rerun;
     use fastgate_fake_systemd::{Answer, FakeSystemd, Rule};
+
+    #[test]
+    fn a_busy_machine_delays_the_count_of_written_bytes_and_does_not_lose_it() {
+        use fastgate_base::{bounded_io::testing::queue_read, io_pool::WORKER_THREADS};
+        // The readers serve the whole process, so only a process of its own may keep them busy.
+        let name = "a_busy_machine_delays_the_count_of_written_bytes_and_does_not_lose_it";
+        const ALONE: &str = "FG_BUSY_READERS_TEST_CHILD";
+        if std::env::var_os(ALONE).is_none() {
+            let output = rerun::again(module_path!(), name).env(ALONE, "1").output();
+            rerun::passed(&output.expect("a process of its own"), name);
+            return;
+        }
+        let dir = tempfile::tempdir().expect("fixture cgroup");
+        let write = |file, text| std::fs::write(dir.path().join(file), text).expect("write");
+        write("cgroup.subtree_control", "cpu io memory\n");
+        write(
+            "io.stat",
+            "8:0 rbytes=1 wbytes=4096 rios=1 wios=1 dbytes=0 dios=0\n",
+        );
+        let pin = OwnedFd::from(std::fs::File::open(dir.path()).expect("pin"));
+        let unit = HeldUnit::from_slice(dir.path(), pin);
+        for _ in 0..WORKER_THREADS {
+            let busy = || std::thread::sleep(Duration::from_millis(400));
+            queue_read(Box::new(busy)).expect("occupy a reader");
+        }
+        assert_eq!(unit.write_bytes().expect("the count"), 4096);
+
+        write("cgroup.subtree_control", "cpu memory\n");
+        let why = unit.write_bytes().unwrap_err().to_string();
+        assert_eq!(why, "its writes are not counted");
+    }
 
     #[test]
     fn a_memory_sample_reads_only_local_events() {

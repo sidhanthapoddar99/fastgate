@@ -108,6 +108,8 @@ fn world(counts: [u32; 4]) -> World {
         details: (0..counts[2]).map(Detail).collect(),
         snapshots: (0..counts[3]).map(Snapshot).collect(),
         attempts: Vec::new(),
+        waiting: Vec::new(),
+        life: None,
     }
 }
 

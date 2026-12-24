@@ -195,7 +195,7 @@
         }
       },
       "dependentRequired": {
-        "trends": [
+        "reuse": [
           "source",
           "period",
           "filter",

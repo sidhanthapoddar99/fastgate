@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 mod asked;
+mod holds;
 
 struct Case {
     fixture: Fixture,
@@ -90,7 +91,7 @@ impl Case {
             work: Some(1),
             evidence: None,
         };
-        let held = Things::held(self.root(), &key, &[], &[]);
+        let held = Things::held(self.root(), &key, (&[], &[]), &Facts::default());
         let found = (held, Things::cases(&names), true);
         Row::new(
             (work, &key),
@@ -396,7 +397,12 @@ fn what_a_result_says_can_be_read_again() {
     let row = Row {
         asked: Asked::Some(b"these".to_vec()),
         built: Built::Group(b"those".to_vec()),
-        holds: Things::held(root, &key, &[tool, config], &[root.join("built")]),
+        holds: Things::held(
+            root,
+            &key,
+            (&[tool, config], &[root.join("built")]),
+            &Facts::default(),
+        ),
         ..case.row("one", End::Green)
     };
     let row = row.rests_on(root, [&built], []);

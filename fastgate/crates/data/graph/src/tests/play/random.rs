@@ -66,6 +66,7 @@ struct Seen {
     folds: u32,
     middles: u32,
     refused: usize,
+    waited: usize,
     counting: usize,
 }
 
@@ -73,12 +74,15 @@ fn play(seed: u64, steps: u32, seen: &mut Seen) {
     let mut dice = Dice::new(seed);
     let mut both = Both::new();
     let mut world = World::new(&mut both, &mut dice);
+    world.life = Some(both.graph.log.head.life);
     // Another process, which looks only now and then.
     let mut other = Graph::open(both.folder.path()).expect("the same graph");
     for step in 0..steps {
         let piece = world.piece(&mut dice);
         let added = both.add(&piece).expect("a piece");
         seen.refused += added.refused.len();
+        let late = |it: &&Waiting| !added.refused.contains(&it.attempt);
+        seen.waited += piece.waited.iter().filter(late).count();
         world.learn(added);
         let works: Vec<Print> = (0..6).map(|_| work(dice.low(WORKS + 2))).collect();
         compare_works(&mut both, &mut dice, &works);
@@ -174,7 +178,8 @@ fn random_pieces_and_folds_give_what_the_judge_gives() {
     let test = "tests::play::random::random_pieces_and_folds_give_what_the_judge_gives";
     let mut seen = Seen::default();
     if each_seed(test, 24, |seed| play(seed, 400, &mut seen)) {
-        let all = seen.folds > 0 && seen.middles > 0 && seen.refused > 0 && seen.counting > 0;
+        let counts = [seen.refused, seen.waited, seen.counting];
+        let all = seen.folds > 0 && seen.middles > 0 && counts.iter().all(|count| *count > 0);
         assert!(all, "the plays left something out: {seen:?}");
     }
 }
