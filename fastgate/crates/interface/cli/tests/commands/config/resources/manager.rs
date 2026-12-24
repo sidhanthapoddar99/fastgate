@@ -33,7 +33,7 @@ choose() {{
     if test -e fastgate.toml; then cat '{at}/chosen'; else echo '{at}/3/keep'; fi
 }}
 if test "$(basename "$0")" = mise; then
-    test "$1" = config && echo '[]' && exit
+    case $1 in config) echo '[]' && exit ;; bin-paths) exit ;; esac
     test "$1 $2" = 'which keep' && echo "$PWD" >> '{at}/asked' && choose
     exit
 fi
