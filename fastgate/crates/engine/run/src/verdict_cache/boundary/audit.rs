@@ -404,9 +404,7 @@ impl Run<'_> {
         let config = &self.loaded.config;
         let above = self.above.get(name).map_or(&[][..], Vec::as_slice);
         let steps = around::steps(config, above, &config.runs[name]);
-        let made = around::made(&steps);
-        let makes = fastgate_cache::declared::maker(&self.loaded.root, &made).ok();
-        let makes = |path: &Path| makes.as_ref().is_some_and(|makes| makes(path));
+        let makes = self.step_makes(name);
         // A build that says what it read answers for its own programs. Else the key does, as for a
         // command that calls Cargo or a step that may.
         let alone = steps.is_empty() && !claims.compiled.is_empty();

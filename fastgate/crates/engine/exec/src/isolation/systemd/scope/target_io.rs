@@ -1,9 +1,10 @@
 //! Operations on a target's cgroup, resolved only beneath the verified parent slice.
 
 use super::claim::events::ended_meanwhile;
-use super::{PLACEMENT, RunSlice, Slice, SliceClaim, StartFailure};
+use super::{RunSlice, Slice, SliceClaim, StartFailure};
 use crate::isolation::systemd::cgroup::{self, unlink::answer_by};
 use crate::isolation::systemd::scope_kills;
+use crate::process::placing::placing;
 use fastgate_base::deadline::MonotonicDeadline;
 use fastgate_base::kernel_files;
 use rustix::fd::OwnedFd;
@@ -17,9 +18,9 @@ pub(super) const PROBE_LIMIT: Duration = Duration::from_secs(2);
 
 impl Slice {
     /// One independent case below this target's verified slice and inherited limits. `deadline` can be
-    /// the target's own, so systemd gets [`PLACEMENT`] at most to make the slice.
+    /// the target's own, so systemd gets the time of [`placing`] at most to make the slice.
     pub fn case(&self, index: usize, deadline: Instant) -> Result<Self, String> {
-        self.prepare(deadline.min(Instant::now() + PLACEMENT))?;
+        placing(|most| self.prepare(most.min(deadline)))?;
         match self.activation.get() {
             Some(Ok(target)) => Ok(target.target(index)),
             _ => Err("the target's case slice has no verified parent".into()),

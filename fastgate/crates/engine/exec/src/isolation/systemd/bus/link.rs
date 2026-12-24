@@ -3,7 +3,8 @@
 //! none.
 
 use super::CallError;
-use crate::isolation::systemd::client::elapsed;
+use crate::isolation::systemd::client::{elapsed, given_up};
+use crate::process::placing::nap;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
 use rustix::net::sockopt::{Timeout, set_socket_timeout};
@@ -195,7 +196,8 @@ impl Link {
     }
 
     fn wait(&self, ready: PollFlags, end: Instant) -> io::Result<()> {
-        let left = Timespec::try_from(left(end)?).map_err(io::Error::other)?;
+        let left = nap(left(end)?).ok_or_else(given_up)?;
+        let left = Timespec::try_from(left).map_err(io::Error::other)?;
         match poll(&mut [PollFd::new(&self.socket, ready)], Some(&left)) {
             Ok(_) | Err(Errno::INTR) => Ok(()),
             Err(why) => Err(why.into()),

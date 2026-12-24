@@ -61,6 +61,7 @@ use crate::scope::{self, MemoryHigh, Slice, SliceOwnership};
 use crate::store::{LaunchMove, Stage, Store};
 use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
+use fastgate_exec::process::placing::placing;
 use fastgate_schedule::model::Registration;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -348,8 +349,11 @@ impl Lease {
                     self.submit_slice(slice, &registration, ack_name, deadline, || {
                         // The command's limit can be an hour, which no silent systemd may hold.
                         let end = Instant::now() + watch::opening_timeout();
-                        fastgate_base::bounded_io::within(Some(end), || {
-                            create(slice, ack_name, cap, scope::weight(self.cpu_class()))
+                        let weight = scope::weight(self.cpu_class());
+                        placing(|most| {
+                            fastgate_base::bounded_io::within(Some(most.min(end)), || {
+                                create(slice, ack_name, cap, weight)
+                            })
                         })
                     })?
                 else {

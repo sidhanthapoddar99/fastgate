@@ -190,6 +190,7 @@ pub(super) fn run(
                 .add(receipt.live)
                 .map_err(|_| super::probe::drift("native check receipts could not be combined"))?;
             observed.fresh_work.set(receipt.fresh_work);
+            observed.confirmed.set(true);
             observed.history.replace(measured);
             // The worker names the others itself.
             Ok(report.diagnostics(records))

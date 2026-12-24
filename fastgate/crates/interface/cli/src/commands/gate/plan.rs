@@ -203,6 +203,7 @@ impl Inputs {
     /// The scope step against `reference`, or over every tracked file when there is none.
     fn select_at(loaded: Loaded, repo: Repo, reference: Option<&str>) -> Result<Self, Failure> {
         let mark = Mark::now();
+        runview::keep_indexes(&loaded, &repo);
         let mut checked = loaded.clone();
         crate::selection::cold(&mut checked);
         let scope = match reference {

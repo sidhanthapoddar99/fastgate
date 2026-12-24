@@ -15,6 +15,7 @@ use fastgate_base::bounded_io;
 use fastgate_base::deadline::MonotonicDeadline;
 use fastgate_base::time::now_ms;
 use fastgate_diag::{Diagnostic, codes::queue as code};
+use fastgate_exec::process::placing::{AT_STOP, waits_since};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -219,6 +220,7 @@ impl Started {
             .map_err(|why| self.unknown(&why.to_string()))?;
         let startup_deadline = match ack.as_ref().map(|ack| &ack.start) {
             Some(Start::Started(..)) => None,
+            _ if interrupt.requested() => Some(startup_end.min(Instant::now() + AT_STOP)),
             _ => Some(startup_end),
         };
         if startup_deadline.is_some_and(|end| Instant::now() >= end) {
@@ -427,6 +429,9 @@ impl Started {
                     memory.map_or(watchdog, |end| end.min(watchdog)),
                 ));
             }
+            if matches!(startup, Startup::Opening(_)) && self.slice.is_some() {
+                waits_since(self.began);
+            }
             if !matches!(startup, Startup::Executed) {
                 (startup, command) = self.observe_startup(startup, memory)?;
             } else if self.owns {
@@ -515,6 +520,10 @@ impl Started {
             // Once the handler is ready, the watcher can stop the launcher without admission.
             self.signal_launcher(Signal::TERM)?;
             return Ok(true);
+        }
+        if self.owns {
+            // One that systemd has not placed yet looks for the mark.
+            let _ = self.request_interrupt();
         }
         Ok(false)
     }
@@ -1160,7 +1169,7 @@ mod tests {
     fn memory_wait_has_its_own_limit_and_rearms_the_startup_watchdog() {
         let now = Instant::now();
         let first = Startup::Opening(now + OPENING_TIMEOUT);
-        let memory = now + Duration::from_secs(90);
+        let memory = now + OPENING_TIMEOUT * 4;
         let cancelled = first.observe(Some(&Start::Cancelled), Some(memory), now + OPENING_TIMEOUT);
         assert!(cancelled.overdue(now + OPENING_TIMEOUT).is_some());
         let waiting = first.observe(Some(&Start::WaitingForMemory), Some(memory), now);

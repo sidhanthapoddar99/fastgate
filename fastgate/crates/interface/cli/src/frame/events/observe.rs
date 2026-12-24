@@ -16,6 +16,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+/// What a start waits for that systemd holds up.
+const SYSTEMD: (&str, &str) = (
+    "systemd to start a scope",
+    "it is busy, so this run goes on later",
+);
+
 /// What a run plans before it starts: its targets with what the store expects of them, and where
 /// its log goes.
 pub(crate) struct Plan {
@@ -60,6 +66,8 @@ pub(super) struct Progress {
     looked: Option<Instant>,
     /// What was said of it, each once, until the live view's plain form takes it.
     pub(super) late_said: Vec<String>,
+    /// Whether it was said that a start waits long for systemd.
+    systemd_is_slow: bool,
     /// Set once someone stops the run, and what ran then.
     asked_to_stop: Option<Arc<AtomicBool>>,
     at_stop: Option<Vec<String>>,
@@ -288,6 +296,18 @@ impl Live {
         self.waiting(&mut self.lock(), Instant::now(), ("a build lane", why));
     }
 
+    /// The run waits long for systemd, before its worker can say so.
+    pub(crate) fn systemd(&self) {
+        self.systemd_is_slow(&mut self.lock(), Instant::now());
+    }
+
+    /// Said once, because each worker of the run tells it.
+    fn systemd_is_slow(&self, state: &mut State, now: Instant) {
+        if !std::mem::replace(&mut state.progress.systemd_is_slow, true) {
+            self.waiting(state, now, SYSTEMD);
+        }
+    }
+
     /// The run as a whole waits for `what`, as `why` says.
     fn waiting(&self, state: &mut State, now: Instant, (what, why): (&str, &str)) {
         self.announce(state, now);
@@ -332,6 +352,7 @@ impl Live {
             }
             Seen::Unit { rung, name } => self.update(&mut state, |m| m.unit(&rung, &name)),
             Seen::Tool { why } => self.waiting(&mut state, now, ("a tool", &why)),
+            Seen::Systemd => self.systemd_is_slow(&mut state, now),
             Seen::Around { target, part } => {
                 let text = format!(
                     "around the first failure in {}",

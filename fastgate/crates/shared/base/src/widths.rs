@@ -95,6 +95,14 @@ impl Widths {
         }
     }
 
+    /// When the last change took threads away, on the clock of the entries. `None` when it gave some,
+    /// or when nobody can tell because there was no room for it.
+    pub fn narrowed_at(&self) -> Option<u64> {
+        let (last, before) = self.entries.split_last()?;
+        let fewer = last.threads < before.last()?.threads;
+        (fewer && self.left_out == 0).then_some(last.at_ms)
+    }
+
     /// Adds what a later grant of the same command held.
     pub fn join(&mut self, later: Self) {
         later.entries.into_iter().for_each(|width| self.push(width));

@@ -16,10 +16,10 @@ use fastgate_run::contract::{
 };
 use fastgate_run::session::Phase;
 use fastgate_run::{CaseId, CaseResult, Reported};
-use fastgate_workspace::config::Suite;
+use fastgate_workspace::config::{Run, Suite};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 mod apart;
@@ -69,16 +69,8 @@ impl Runner for CmakeRunner<'_> {
 impl CmakeRunner<'_> {
     /// Builds the target, with shared compiles when they are on.
     fn build(&self, ctx: &RunCtx<'_>, width: u32) -> Result<Built, Stop> {
-        let all = (self.builds)()?;
         let env = environment(ctx.launcher);
-        let get = |name: &str| env.get(name).cloned();
-        let cwd = start(ctx.run, ctx.root);
-        if !sharing::wanted(&self.project, ctx.root, cwd, &get) {
-            return self.build_in(ctx, width, &all, &env, None);
-        }
-        // The compilers see each folder by its own name, with no link above it.
-        let all = fastgate_base::path::canonical(&all).unwrap_or(all);
-        let sharing = Sharing::find(&all);
+        let (all, sharing) = self.site(ctx.root, ctx.run, &env)?;
         match self.build_in(ctx, width, &all, &env, sharing.as_ref()) {
             Err(Stop::Apart(why)) => {
                 let why = format!("shares no compiled files with other worktrees: {why}");
@@ -87,6 +79,36 @@ impl CmakeRunner<'_> {
             }
             built => built,
         }
+    }
+
+    /// The build folder that the target takes, and keeps until its last test has ended.
+    pub(crate) fn folder(
+        &self,
+        root: &Path,
+        run: &Run,
+        env: &BTreeMap<String, String>,
+    ) -> fastgate_diag::Result<PathBuf> {
+        let (all, sharing) = self.site(root, run, env)?;
+        Ok(all.join(self.id(root, run, env, sharing.is_some())))
+    }
+
+    /// The project's folder of builds, and how the target's compiles are shared there, when they
+    /// are.
+    fn site(
+        &self,
+        root: &Path,
+        run: &Run,
+        env: &BTreeMap<String, String>,
+    ) -> fastgate_diag::Result<(PathBuf, Option<Sharing>)> {
+        let all = (self.builds)()?;
+        let get = |name: &str| env.get(name).cloned();
+        if !sharing::wanted(&self.project, root, start(run, root), &get) {
+            return Ok((all, None));
+        }
+        // The compilers see each folder by its own name, with no link above it.
+        let all = fastgate_base::path::canonical(&all).unwrap_or(all);
+        let sharing = Sharing::find(&all);
+        Ok((all, sharing))
     }
 
     fn build_in(
@@ -104,7 +126,7 @@ impl CmakeRunner<'_> {
         };
         let folder = Folder::take(
             all,
-            &self.id(ctx, env, sharing.is_some()),
+            &self.id(ctx.root, ctx.run, env, sharing.is_some()),
             ctx.root,
             limit,
             &waits,
@@ -123,17 +145,17 @@ impl CmakeRunner<'_> {
 
     /// The name of the target's build folder: what CMake settles in a folder once, so another value
     /// needs a folder of its own.
-    fn id(&self, ctx: &RunCtx<'_>, env: &BTreeMap<String, String>, shared: bool) -> String {
+    fn id(&self, root: &Path, run: &Run, env: &BTreeMap<String, String>, shared: bool) -> String {
         let get = |name: &str| env.get(name).cloned();
-        let source = self.project.source(ctx.root);
-        let cwd = start(ctx.run, ctx.root);
+        let source = self.project.source(root);
+        let cwd = start(run, root);
         let compilers = COMPILERS.map(|row| compiler(&self.project, row, cwd, &get));
         let said = (
             &source,
             self.project.preset,
             self.project.build_type,
             self.project.words,
-            &ctx.run.wrap,
+            &run.wrap,
             compilers,
             self.project.generator(cwd, &get),
             read_env(env.clone().into_iter()).collect::<Vec<_>>(),

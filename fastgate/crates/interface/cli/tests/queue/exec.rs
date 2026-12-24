@@ -210,7 +210,7 @@ fn the_opening_watchdog_stops_missing_scope_invocation_probes() {
     // A probe that is never answered ends with the opening, so it had no longer limit of its own.
     for answer in [Answer::Forward, Answer::Hang] {
         let fx = pending_scope(answer);
-        let short = [("FG_TEST_SHORT_OPENING", "1")];
+        let short = [("FG_TEST_OPENING_SECONDS", "3")];
         let mut starter = start_pending_scope(&fx, &["--no-wait"], &short);
         await_scope_probe(&fx);
         assert_eq!(starter.ends(Duration::from_secs(12)), Some(3));

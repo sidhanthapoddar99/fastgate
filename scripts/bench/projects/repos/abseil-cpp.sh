@@ -33,9 +33,10 @@ CMAKE_FLAGS=(-DABSL_BUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STAN
   -DABSL_GOOGLETEST_DOWNLOAD_URL=https://github.com/google/googletest/releases/download/v1.18.0/googletest-1.18.0.tar.gz)
 BAZEL_VERSION=9.1.0                  # the version abseil's Bazel CI pins (USE_BAZEL_VERSION)
 
-# fastgate's own CMake runner configures a build folder of its own, so only the others get one here.
+# fastgate's own CMake runner configures a build folder of its own, so only the others get one here, and a
+# checkout that fastgate is measured in holds no build/.
 configure() {           # $1 = checkout, $2 = tool. Untimed: CMake writes the build files.
-  if is_fastgate "$2" && ! is_long "$2"; then return 0; fi
+  if is_fastgate "$2"; then return 0; fi
   local launcher=()
   [[ $2 == ccache ]] && launcher=(-DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache)
   cmake -S "$1" -B "$1/build" "${CMAKE_FLAGS[@]}" "${launcher[@]}" > /dev/null
@@ -89,13 +90,6 @@ run_tool() {            # $1 = tool, $2 = checkout
 worktree_setup() {      # $1 = a new worktree, $2 = tool
   install_config "$1" "$(config_name abseil-cpp "$2")"
   [[ $2 == bazel ]] || configure "$1" "$2"
-}
-
-# The long config's warm scenarios start from a tree CMake built outside the timer, because an early version's
-# 4 GiB first-run memory cap (FG8024) stopped it from finishing abseil's first build.
-before_warm() {         # $1 = tool, $2 = checkout
-  is_long "$1" || return 0
-  cd "$2" && cmake --build build -j8 > /dev/null
 }
 
 # A Bazel worktree leaves its server running (about 0.7 GB each; eight of them once kept fastgate's

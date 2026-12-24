@@ -55,15 +55,6 @@ pub struct Held {
     pub left: Option<Duration>,
 }
 
-/// The threads of a leaf that starts now.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Width {
-    pub threads: u32,
-    /// The fewest of them that it would have waited for. When others turn out to be in use, such as
-    /// by the cases of a Rust target, it can start on these.
-    pub least: u32,
-}
-
 /// One ready leaf as the walk sees it.
 struct Leaf<Id> {
     id: Id,
@@ -175,7 +166,7 @@ pub fn split<'a, Id>(
     parallel: bool,
     ready: impl IntoIterator<Item = Ready<'a, Id>>,
     ends_first: impl Fn(&Id, Option<&Id>, u32) -> bool,
-) -> BTreeMap<Id, Width>
+) -> BTreeMap<Id, u32>
 where
     Id: Ord + Clone + 'a,
 {
@@ -187,11 +178,10 @@ where
     let shares = Shares::of(width, &leaves, held);
     let (mut chosen, spare) = walk(&shares, spare, parallel, &leaves, &ends_first);
     fill(&shares, &leaves, &mut chosen, spare);
-    let widths = chosen.into_iter().map(|(at, threads)| {
-        let least = shares.waits_for(&leaves[at]).min(threads);
-        (leaves[at].id.clone(), Width { threads, least })
-    });
-    widths.collect()
+    let widths = chosen.into_iter();
+    widths
+        .map(|(at, threads)| (leaves[at].id.clone(), threads))
+        .collect()
 }
 
 /// A leaf that the walk chose, by its place among the ready ones, and the threads it gets.

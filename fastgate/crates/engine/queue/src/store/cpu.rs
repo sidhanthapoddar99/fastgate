@@ -266,14 +266,26 @@ fn pick(readings: &[Reading], boot_ms: u64) -> Option<&Reading> {
 
 /// A lease's delta is taken over the time that holds the machine's window. A missing baseline contributes
 /// nothing to measured lease use, so it cannot hide unrelated load.
+///
+/// A lease that gave threads back since `from` counts for those it kept at most, and what it used
+/// beyond them comes off the busy threads too, because they are free now. If it uses them still, or
+/// another program does, the count of running threads or the next window says so.
 fn rates(from: &Reading, to: &Reading, leases: &mut [Live]) -> (f64, Option<u64>) {
-    let Some(busy) = host_threads(from, to) else {
+    let Some(mut busy) = host_threads(from, to) else {
         // Discontinuous counters cannot prove that any processor was idle.
         return (f64::from(to.ticks.cpus), None);
     };
     for l in leases {
         l.cpu_threads =
             lease_rate(from, to, &registration_key(l)).or_else(|| new_lease_rate(from, to, l));
+        // What a child used is a part of its parent's.
+        let gave_back = l.narrowed_at_ms.is_some_and(|at| at > from.boot_ms)
+            && l.lease.ticket.allocation_parent().is_none();
+        if gave_back && let Some(used) = l.cpu_threads {
+            let kept = used.min(f64::from(l.charged_threads()));
+            busy = (busy - used + kept).max(0.0);
+            l.cpu_threads = Some(kept);
+        }
     }
     let elapsed = to.boot_ms.saturating_sub(from.boot_ms);
     let window = (MIN_MS..=KEEP_MS).contains(&elapsed).then_some(elapsed);

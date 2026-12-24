@@ -127,14 +127,14 @@ impl Driver<'_, '_> {
         let check = self
             .lease
             .work_check_telling(|| self.refuses_start(job, abort, table), tell);
+        let stopped = || {
+            let why = "the worker was stopped before starting";
+            Diagnostic::error(&code::CANCELLED, why).boxed()
+        };
         let check = |phase, deadline, authorize: &mut dyn FnMut() -> fastgate_diag::Result<()>| {
             check(phase, deadline, &mut || {
                 if self.refuses_start(job, abort, table) {
-                    return Err(Diagnostic::error(
-                        &code::CANCELLED,
-                        "the worker was stopped before starting",
-                    )
-                    .into());
+                    return Err(stopped());
                 }
                 authorize()
             })
@@ -193,8 +193,13 @@ impl Driver<'_, '_> {
                 .run_redirected_observed(&command, limit, sink, &check, &mut look)
         });
         watch.unretired.set(strand_reason(&run));
+        let exit = match run.exit {
+            // The interrupt gave it up while systemd had not placed it yet.
+            Err(Failed::Start(_)) if self.interrupt.requested() => Err(Failed::Refused(stopped())),
+            exit => exit,
+        };
         Ok(Launched {
-            exit: run.exit,
+            exit,
             report,
             verified_exec,
             waited: lock(&waited).take(),

@@ -26,7 +26,7 @@ use fastgate_run::contract::{Runner, Schedule};
 use fastgate_run::language::{Ask, Language, PassInputs};
 use fastgate_workspace::config::{Run, SuiteTool};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use fastgate_run::language::Folder as Builds;
 
@@ -39,6 +39,16 @@ impl<'a> Cmake<'a> {
     pub fn new(builds: Builds<'a>) -> Self {
         Self { builds }
     }
+
+    fn runner_of<'r>(&'r self, run: &'r Run) -> Option<runner::CmakeRunner<'r>> {
+        let suite = run.kind.suite()?;
+        let project = project::Project::of(suite)?;
+        Some(runner::CmakeRunner {
+            suite,
+            project,
+            builds: self.builds,
+        })
+    }
 }
 
 impl Language for Cmake<'_> {
@@ -50,13 +60,16 @@ impl Language for Cmake<'_> {
 
     /// CTest runs every test to its end, so the schedule changes nothing.
     fn runner<'a>(&'a self, run: &'a Run, _schedule: Schedule<'a>) -> Option<Box<dyn Runner + 'a>> {
-        let suite = run.kind.suite()?;
-        let project = project::Project::of(suite)?;
-        Some(Box::new(runner::CmakeRunner {
-            suite,
-            project,
-            builds: self.builds,
-        }))
+        Some(Box::new(self.runner_of(run)?))
+    }
+
+    fn build_folder(
+        &self,
+        root: &Path,
+        run: &Run,
+        env: &dyn Fn() -> Option<BTreeMap<String, String>>,
+    ) -> Option<PathBuf> {
+        self.runner_of(run)?.folder(root, run, &env()?).ok()
     }
 
     fn pass_inputs(

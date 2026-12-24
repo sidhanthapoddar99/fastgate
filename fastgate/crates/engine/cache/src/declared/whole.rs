@@ -372,6 +372,12 @@ impl Whole {
             .filter(held)
     }
 
+    /// Whether the config says that the target itself writes the file at the absolute `path` again.
+    pub fn target_writes(&self, path: &Path) -> bool {
+        let own = path.strip_prefix(self.kept.files.root());
+        own.is_ok_and(|own| self.made.target_writes(own))
+    }
+
     /// Whether the config says that a step writes the file of `stamp`.
     pub(super) fn step_writes(&self, stamp: &InputStamp) -> bool {
         let path = self.stamped_at(stamp);

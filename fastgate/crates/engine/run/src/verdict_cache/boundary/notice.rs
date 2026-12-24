@@ -245,7 +245,7 @@ pub(super) fn gaps_text(gaps: &[Gap], root: &Path, redactor: &Redactor) -> Optio
     };
     Some(format!(
         "Not every ignored file a test may read was watched: {first}{more}. A pass stored now \
-         does not check those files; name the ones tests read in `include`."
+         does not check those files; name the ones tests read in `reads`."
     ))
 }
 

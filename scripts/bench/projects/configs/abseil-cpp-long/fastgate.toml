@@ -1,5 +1,8 @@
-[general]
-id = "abseil-cpp"
-
-[test]
-budget = "5m"
+# fastgate.toml for abseil-cpp 4ea0d22c: what `fastgate init` writes, and what one developer adds by hand.
+# It is one target for the whole project, with a pass of its own for each test program. Each line that
+# `init` does not write says why it is there.
+#
+# This is a new series. Until 0.8.0 the config of this name had 20 `command` targets, one for each package,
+# over a build/ that CMake made outside the timer. Never compare a number of this config with one of those.
+[boundaries]
+docs = "exclude"

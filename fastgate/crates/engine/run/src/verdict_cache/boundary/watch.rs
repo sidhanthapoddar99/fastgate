@@ -4,8 +4,8 @@
 use crate::verdict_cache::snapshot::until;
 use fastgate_base::ignored::CACHE_TAG;
 use fastgate_cache::files::Files;
-use fastgate_cache::outputs::{Outputs, tagged};
-use fastgate_reuse::observe::{self, Marker, Observed, Observer, Watched};
+use fastgate_cache::outputs::{ANY, Outputs, cache_name, tagged};
+use fastgate_reuse::observe::{self, Marker, Observed, Observer, Together, Watched};
 use fastgate_workspace::boundary::Scope;
 use fastgate_workspace::config::project::ProjectFile;
 use std::path::{Path, PathBuf};
@@ -31,11 +31,19 @@ pub(in crate::verdict_cache) enum Moment {
     End,
 }
 
-/// The ignored entries to watch, absolute, and the target's outputs, which nobody watches.
+/// Folders that one target watches at most below those that its steps make.
+const BELOW_MADE: usize = 1000;
+
+/// Whether a step before the target says that it makes the file at an absolute path.
+pub(in crate::verdict_cache) type Makes = Arc<dyn Fn(&Path) -> bool + Send + Sync>;
+
+/// The ignored entries to watch, absolute, and the target's outputs. Nobody watches those, but for
+/// what a step `makes`.
 #[derive(Clone)]
 pub(in crate::verdict_cache) struct Plan {
     entries: Vec<PathBuf>,
     outputs: Arc<Outputs>,
+    makes: Makes,
     /// For a wide watch, the look at the checkout whose top is the one entry: a folder that holds
     /// a file Git lists is source, and every other folder is ignored or empty.
     listed: Option<Arc<Files>>,
@@ -128,12 +136,12 @@ pub(super) fn ordinary_routes<'a>(
 
 impl Watch {
     /// The watch of `uncovered`, ignored entries relative to `root` that the key leaves out, in
-    /// the target's reach and not among its `outputs`. Nothing left to watch, or a host with no
-    /// observer, plans nothing.
+    /// the target's reach and not among its `outputs`, except what a step `makes`. Nothing left to
+    /// watch, or a host with no observer, plans nothing.
     pub(in crate::verdict_cache) fn plan(
         root: &Path,
         uncovered: &[PathBuf],
-        outputs: &Arc<Outputs>,
+        (outputs, makes): (&Arc<Outputs>, Makes),
         reach: &Reach,
     ) -> Self {
         if !observe::AVAILABLE || uncovered.is_empty() {
@@ -142,7 +150,7 @@ impl Watch {
         let near = uncovered.iter().filter(|entry| reach.holds(entry));
         let entries = near.map(|entry| root.join(entry));
         let entries: Vec<PathBuf> = entries
-            .filter(|path| !outputs.prune_ignored(path))
+            .filter(|path| makes(&path.join(ANY)) || !outputs.prune_ignored(path))
             .collect();
         if entries.is_empty() {
             return Self::Idle;
@@ -151,6 +159,7 @@ impl Watch {
         Self::Planned(Plan {
             entries,
             outputs,
+            makes,
             listed: None,
         })
     }
@@ -168,6 +177,7 @@ impl Watch {
         Self::Planned(Plan {
             entries: [vec![files.root().to_owned()], programs].concat(),
             outputs: Arc::clone(outputs),
+            makes: Arc::new(|_| false),
             listed: Some(Arc::clone(files)),
         })
     }
@@ -203,19 +213,30 @@ impl Plan {
     /// it; a wide watch asks [`wide_prune`] instead. A folder whose listing shows a cache tag is
     /// asked once whether the tag is a real one.
     fn arm(self) -> Observer {
+        let (outputs, makes, listed) = (self.outputs, self.makes, self.listed);
+        let makes_all = |folder: &Path| makes(&folder.join(ANY));
+        // A folder below the one in which an output of a step begins.
+        let below = |folder: &Path| makes_all(folder) && makes(&folder.with_file_name(ANY));
+        // A package manager, a build or another tool keeps files of its own under these names.
+        let owned = |at: &Path| {
+            let name = at.file_name().and_then(|name| name.to_str());
+            name.is_some_and(|name| matches!(name, "node_modules" | "target") || cache_name(name))
+        };
+        let prune = |folder: &Path| match &listed {
+            Some(listed) => wide_prune(listed, &outputs, folder),
+            None if below(folder) => folder.ancestors().any(|at| owned(at) && makes_all(at)),
+            None => !makes_all(folder) && outputs.prune_ignored(folder),
+        };
         let (mut roots, mut files) = (Vec::new(), Vec::new());
         for entry in self.entries {
             match std::fs::symlink_metadata(&entry) {
-                Ok(meta) if meta.is_dir() => roots.push(entry),
+                Ok(meta) if meta.is_dir() && (listed.is_some() || !prune(&entry)) => {
+                    roots.push(entry);
+                }
                 Ok(meta) if meta.is_file() => files.push(entry),
                 _ => {}
             }
         }
-        let (outputs, listed) = (self.outputs, self.listed);
-        let prune = |folder: &Path| match &listed {
-            Some(listed) => wide_prune(listed, &outputs, folder),
-            None => outputs.prune_ignored(folder),
-        };
         let watched = Watched {
             roots: &roots,
             files: &files,
@@ -227,7 +248,14 @@ impl Plan {
         };
         match listed {
             Some(_) => Observer::arm_wide(watched),
-            None => Observer::arm(watched),
+            None => Observer::arm_together(
+                watched,
+                Together {
+                    holds: &below,
+                    prune: &owned,
+                    bound: BELOW_MADE,
+                },
+            ),
         }
     }
 }

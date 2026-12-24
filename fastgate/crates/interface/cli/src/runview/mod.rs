@@ -39,7 +39,7 @@ use fastgate_cache::ordinary::Results;
 use fastgate_diag::{Diagnostic, Severity, codes::run as code};
 use fastgate_run::machine::Seen;
 use fastgate_run::session::Report;
-use fastgate_store::{Home, ProjectId};
+use fastgate_store::{Area, CacheShare, Home, ProjectId};
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::{Plan, SelectionKind};
@@ -277,23 +277,52 @@ pub(crate) fn keep_cargo_answers(
     common_dir: impl FnOnce() -> Result<std::path::PathBuf, Failure>,
 ) {
     static KEPT: std::sync::Once = std::sync::Once::new();
-    if KEPT.is_completed() {
-        return;
-    }
-    let Ok(located) = fastgate_store::locate() else {
-        return;
-    };
-    if !located.path.join(fastgate_store::VERSION_FILE).is_file() {
-        return;
-    }
-    let Ok(project) = project_id_with(loaded, common_dir) else {
-        return;
-    };
-    let home = fastgate_store::Home::open(&located);
-    let folder = home.and_then(|home| home.cache_dir(fastgate_store::CacheShare::Cargo, &project));
-    if let Ok((folder, _)) = folder {
+    if !KEPT.is_completed()
+        && let Some(folder) = kept_share(
+            loaded.config.project_id.as_deref(),
+            CacheShare::Cargo,
+            common_dir,
+        )
+    {
         KEPT.call_once(|| fastgate_lang_rust::cargo::keep_on_disk(folder));
     }
+}
+
+/// Lets the looks at a new checkout share one refreshed copy of its Git index in the same way. The
+/// home is opened when a look needs it.
+pub(crate) fn keep_indexes(loaded: &Loaded, repo: &Repo) {
+    let (named, repo) = (loaded.config.project_id.clone(), repo.clone());
+    let common_dir = move || Ok(repo.common_dir()?);
+    let folder = move || kept_share(named.as_deref(), CacheShare::Index, &common_dir);
+    fastgate_workspace::git::keep_indexes_in(folder, true);
+}
+
+/// The same for a command that writes nothing: it takes the copy that another one kept.
+pub(crate) fn take_indexes(loaded: &Loaded, repo: &Repo) {
+    let (named, repo) = (loaded.config.project_id.clone(), repo.clone());
+    let folder = move || {
+        let home = Home::existing(&fastgate_store::locate().ok()?).ok()??;
+        let project = project_id_of(named.as_deref(), || Ok(repo.common_dir()?)).ok()?;
+        let project = home.path(Area::Cache).join(project.folder_name());
+        Some(project.join(CacheShare::Index.name()))
+    };
+    fastgate_workspace::git::keep_indexes_in(folder, false);
+}
+
+/// The folder of `share` in the home for the project that is `named` so, once a command has made
+/// the home.
+fn kept_share(
+    named: Option<&str>,
+    share: CacheShare,
+    common_dir: impl FnOnce() -> Result<std::path::PathBuf, Failure>,
+) -> Option<std::path::PathBuf> {
+    let located = fastgate_store::locate().ok()?;
+    if !located.path.join(fastgate_store::VERSION_FILE).is_file() {
+        return None;
+    }
+    let project = project_id_of(named, common_dir).ok()?;
+    let home = Home::open(&located).ok()?;
+    Some(home.cache_dir(share, &project).ok()?.0)
 }
 
 /// The project's ID and its history open for reading, without creating a home: `None` when there

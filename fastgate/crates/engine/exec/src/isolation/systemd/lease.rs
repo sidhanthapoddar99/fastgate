@@ -125,8 +125,9 @@ impl Slice {
         });
         placed.then_some(()).ok_or_else(|| {
             format!(
-                "process {pid} did not enter the run's scope {}",
-                scope.display()
+                "process {pid} did not enter the run's scope {}: {}",
+                scope.display(),
+                super::client::elapsed()
             )
         })
     }

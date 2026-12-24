@@ -23,6 +23,7 @@ fn live(run: &str, threads: u32) -> Live {
         remaining_threads: None,
         age_ms: 5_000,
         grown_ms: None,
+        narrowed_at_ms: None,
         slice: None,
     }
 }

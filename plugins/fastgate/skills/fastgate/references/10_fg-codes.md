@@ -92,7 +92,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG2046 | tracked source lies outside every boundary | Add missing paths to the right boundary |
 | FG2048 | a test opened an ignored file that no input names, and its content is now part of the pass | Restore it with a `!` rule in `.fastignore` if tests need it. Exclude it only if no check depends on it. See `04_reuse.md` § What counts as a change |
 | FG2049, FG2050 | tracked docs match default ignores or an include restores a default-ignored file | Check the docs tests read and the real inputs under `02_config.md` § Warning switches |
-| FG2051 | some ignored files could not be watched while the test ran | Name the files tests read in `include`. The pass is still stored |
+| FG2051 | some ignored files could not be watched while the test ran | Name the files tests read in `reads`. The pass is still stored |
 | FG2052 | open observation is unavailable on this platform | Check the committed paths, includes and reads. See `04_reuse.md` § What counts as a change |
 | FG2056 | `fastgate check --reads` could not watch every folder or classify every read | Check `reads.gaps`. A missing watch can hide reads. Files in `reads.unclassified` may already count |
 | FG2058 | a local file changes what a commit's gate runs, seen by `gate --exact` and `fastgate merge` | `fastgate.local.toml` or `.fastgate/local/` defines or changes the targets, boundaries or `[gate]` settings it names, which the commit does not hold. Move the change into the committed config, or out of the local file before the merge |

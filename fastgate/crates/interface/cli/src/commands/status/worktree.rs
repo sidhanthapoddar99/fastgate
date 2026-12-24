@@ -65,7 +65,11 @@ fn changes(
     let repo = std::cell::OnceCell::new();
     for commit in targets.values().flatten().filter_map(|r| r.commit.as_ref()) {
         out.entry(commit.clone()).or_insert_with(|| {
-            let repo = repo.get_or_init(|| Repo::open(&loaded.root));
+            let repo = repo.get_or_init(|| {
+                let repo = Repo::open(&loaded.root)?;
+                crate::runview::take_indexes(loaded, &repo);
+                fastgate_diag::Result::Ok(repo)
+            });
             let changed = repo.as_ref().map_err(Clone::clone).and_then(|repo| {
                 repo.changed_since(commit, |p| loaded.compiled.ignores_untracked(p))
             });
