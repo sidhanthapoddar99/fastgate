@@ -9,7 +9,6 @@ use super::Unkeyable;
 use super::apart::{Apart, Before};
 use super::inside::{Inside, Launch, Says, Under};
 use super::snapshot::Reader;
-use super::tools::mise_configs;
 use super::wrappers::Wrappers;
 use fastgate_cache::declared::{MiseConfig, RunInputs};
 use std::collections::{BTreeMap, BTreeSet};
@@ -59,13 +58,16 @@ impl Reader<'_> {
         let mut sets = Vec::new();
         for &place @ (cwd, effective, env) in places {
             for mise in self.answers.mises(cwd, effective) {
-                let listed = self.answers.ask(&mise_configs(&mise, cwd), effective, env);
-                let listed = Listed::read(&listed.map_err(Unkeyable::new)?, env)?;
+                let listed = self.answers.mise_configs(&mise, cwd, (effective, env));
+                let listed = match listed.map_err(Unkeyable::new)? {
+                    Some(answer) => Listed::read(&answer, env)?,
+                    None => Listed::unknown(),
+                };
                 if wrappers.stand_in(&mise, &listed.configs) {
                     self.count_files(inputs, listed.configs.keys())?;
                 }
                 if listed.sets() {
-                    let inside = self.mise_sets(&mise, place, &listed.configs)?;
+                    let inside = self.mise_sets(&mise, place, &listed)?;
                     sets.push(inside.digest(self.answers.keys(), &self.loaded.root));
                 }
             }
@@ -79,17 +81,19 @@ impl Reader<'_> {
         })
     }
 
-    /// What `mise` sets and takes away with these `configs`.
+    /// What `mise` sets and takes away with the config files `listed`.
     fn mise_sets(
         &self,
         mise: &str,
         (cwd, effective, env): Place<'_>,
-        configs: &BTreeMap<PathBuf, MiseConfig>,
+        listed: &Listed,
     ) -> Result<Arc<Inside>, Unkeyable> {
         let words = [mise, "env", "--json"].map(str::to_owned);
-        let removes = configs.values().flat_map(|config| &config.removes);
-        let removes: BTreeSet<_> = removes.cloned().collect();
-        let moves = configs.values().any(|config| config.moves);
+        let configs = || listed.configs.values();
+        let removes: BTreeSet<_> = (configs().flat_map(|config| &config.removes))
+            .cloned()
+            .collect();
+        let moves = listed.unknown || configs().any(|config| config.moves);
         let under = Under {
             wrap: &words,
             says: Says::Mise(&removes),
@@ -109,9 +113,20 @@ struct Listed {
     configs: BTreeMap<PathBuf, MiseConfig>,
     /// Whether mise takes variables from a file that is no config file.
     variables: bool,
+    /// Whether nobody knows the config files, so mise may set any variable.
+    unknown: bool,
 }
 
 impl Listed {
+    /// Of a mise that is too old to list its config files. It still says what it sets.
+    fn unknown() -> Self {
+        Self {
+            configs: BTreeMap::new(),
+            variables: false,
+            unknown: true,
+        }
+    }
+
     /// Reads the `answer` of `mise config ls --json`, and each config file in it. Mise lists the files
     /// that it takes variables from as well, and only it opens those.
     fn read(answer: &str, env: &BTreeMap<String, String>) -> Result<Self, Unkeyable> {
@@ -127,6 +142,7 @@ impl Listed {
             configs: BTreeMap::new(),
             // Not every release of mise lists that file.
             variables: env.contains_key("MISE_ENV_FILE"),
+            unknown: false,
         };
         for Entry { path, tools } in entries {
             if tools.is_empty() && !is_config(&path, env) {
@@ -144,7 +160,7 @@ impl Listed {
     }
 
     fn sets(&self) -> bool {
-        self.variables || self.configs.values().any(|config| config.sets)
+        self.variables || self.unknown || self.configs.values().any(|config| config.sets)
     }
 }
 

@@ -17,7 +17,6 @@ mod shared;
 mod toolchain;
 pub(super) mod toolset;
 mod under;
-pub(super) use mise::configs as mise_configs;
 pub(super) use under::start_wrap;
 
 pub(super) use missing::Told;
@@ -712,12 +711,17 @@ fn run_with(
     limit: Duration,
 ) -> Result<String, Failed> {
     let _tools = fastgate_base::trace::span("cache_tool_probe");
+    let stderr = tempfile::tempfile().ok();
+    let said = || stderr.as_ref().map(missing::Said::read).unwrap_or_default();
     // Mise reads the files with variables to list its config files, and may quote them.
     let quotes = mise::lists_configs(query);
-    let stderr = (!quotes).then(tempfile::tempfile).and_then(Result::ok);
     let failed = |why: &str| Failed {
         why: format!("`{} {}` {why}", query.program, query.args.join(" ")),
-        said: stderr.as_ref().map(missing::Said::read).unwrap_or_default(),
+        said: if quotes {
+            missing::Said::default()
+        } else {
+            said()
+        },
     };
     let mut command = command(query, env, stderr.as_ref());
     command.envs(over.iter().copied());
@@ -734,7 +738,8 @@ fn run_with(
             })
         })?;
     if !status.success() {
-        return Err(failed(NO_ANSWER));
+        let too_old = quotes && mise::is_too_old(status, &said());
+        return Err(failed(if too_old { mise::TOO_OLD } else { NO_ANSWER }));
     }
     String::from_utf8(bytes).map_err(|_| failed("printed text that is not UTF-8"))
 }

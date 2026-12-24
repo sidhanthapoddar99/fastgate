@@ -161,6 +161,36 @@ fn a_mise_that_does_not_tell_its_variables_stores_no_pass() {
     runs(&project, &tools, "reused");
 }
 
+/// A mise before 2024.10.8 cannot list its config files, and says so by its usage. It still says what
+/// it sets, so passes are kept and an edit counts. A mise that says nothing, or ends the same way for
+/// another reason, is a mise that failed.
+#[test]
+fn a_mise_too_old_to_list_its_config_files_is_asked_for_its_variables() {
+    if guard_off() {
+        return;
+    }
+    let (project, tools) = (project(), Tools::new());
+    let old = "error: unexpected argument '--json' found\n\nUsage: mise config ls [OPTIONS]\n";
+    tools.lists_no_configs(old);
+    tools.sets("{\"FLAVOUR\": \"one\"}");
+    runs(&project, &tools, "fresh");
+    let report = runs(&project, &tools, "reused");
+    assert_eq!(report["diagnostics"], serde_json::json!([]), "{report:#}");
+    tools.sets("{\"FLAVOUR\": \"two\"}");
+    runs(&project, &tools, "fresh");
+    runs(&project, &tools, "reused");
+
+    tools.lists_no_configs("error: a required argument is missing\n");
+    for _ in 0..2 {
+        runs(&project, &tools, "fresh");
+    }
+    std::fs::remove_file(tools.dir().join("usage")).unwrap();
+    tools.write("configs", "");
+    for _ in 0..2 {
+        runs(&project, &tools, "fresh");
+    }
+}
+
 /// The command ran with the old value or with the new one, and nobody knows with which.
 #[test]
 fn a_variable_that_changes_during_the_run_stores_no_pass() {

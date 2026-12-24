@@ -41,7 +41,7 @@ impl Tools {
              case \"${{0##*/}} $1\" in\n\
              'mise bin-paths') echo \"$*\" >> mise; list;;\n\
              'mise ls') echo \"$*\" >> mise; cat tools;;\n\
-             'mise config') echo \"$*\" >> mise; cat configs;;\n\
+             'mise config') echo \"$*\" >> mise; cat usage >&2 2>/dev/null && exit 2; cat configs;;\n\
              'mise env') echo \"$*\" >> mise; sed \"s/PID/$$/\" sets || exit 1;;\n\
              'mise which') echo \"$*\" >> mise; which \"$2\";;\n\
              *) p=$(which \"${{0##*/}}\") && cd \"$here\" || exit 1; exec \"$p\" \"$@\";;\nesac\n"
@@ -85,6 +85,11 @@ impl Tools {
         let configs = others.iter().copied().chain(["mise.toml"]).map(path);
         let configs = configs.collect::<Vec<_>>().join(", ");
         self.write("configs", &format!("[{configs}]"));
+    }
+
+    /// Mise ends the question for its config files as a wrong use, and says `usage` for it.
+    pub(crate) fn lists_no_configs(&self, usage: &str) {
+        self.write("usage", usage);
     }
 
     /// Mise sets `sets` for each tool behind a shim, a JSON table in which `PID` is another number at
