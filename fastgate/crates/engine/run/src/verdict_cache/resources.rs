@@ -1,6 +1,7 @@
 //! A command resource needs fresh evidence before any consumer can reuse a pass.
 mod inputs;
 use super::Run;
+use super::tools::manager_choice;
 use crate::resource_command::{Lookup, command, environment, identity, program};
 use fastgate_cache::Unkeyable;
 use fastgate_cache::ordinary::counted::Record;
@@ -10,7 +11,7 @@ use inputs::Inputs;
 pub use inputs::{check_resource_inputs, resource_changes};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 #[derive(Default)]
@@ -113,8 +114,13 @@ impl Run<'_> {
             .iter()
             .map(|(k, v)| (k.into(), v.into()))
             .collect();
-        let ask = super::around::which(&self.answers, root, (&effective, &lookup.env));
-        let which = lookup.which(&*ask);
+        let answers = &self.answers;
+        let ask = |manager: &Path, name: &str| {
+            manager_choice((manager, name), root, |query| {
+                answers.ask(query, &effective, &lookup.env)
+            })
+        };
+        let which = lookup.which(&ask);
         let managers = Mutex::default();
         let which = declared::noting(&which, &managers);
         let search = declared::search(&effective);

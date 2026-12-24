@@ -8,7 +8,7 @@ use super::apart::{Apart, Before, Steps};
 use super::around::{self, Beside};
 use super::inside::{self, Launch, Under};
 use super::reach::{Allowed, Reach, reach};
-use super::{Check, Run, containers, outside, python, tools, wrappers};
+use super::{Check, Run, containers, mise, outside, python, tools};
 use crate::language::{Ignored, Languages, PassInputs, TestsFrom, ToolQuery};
 use fastgate_cache::{
     Unkeyable,
@@ -176,13 +176,15 @@ impl Snapshot {
         {
             return Err(Unkeyable::new(format!("{name} changed during the command")));
         }
-        let of_a_wrap = |facts: &Facts| -> Vec<_> {
-            let of = facts.iter().filter(|fact| fact.0.ends_with(inside::FACT));
-            of.cloned().collect()
-        };
-        if of_a_wrap(&self.facts) != of_a_wrap(&after.facts) {
-            let why = format!("{} changed during the command", inside::FACT);
-            return Err(Unkeyable::new(why));
+        for variables in [inside::FACT, mise::FACT] {
+            let of = |facts: &Facts| -> Vec<_> {
+                let of = facts.iter().filter(|fact| fact.0.ends_with(variables));
+                of.cloned().collect()
+            };
+            if of(&self.facts) != of(&after.facts) {
+                let why = format!("{variables} changed during the command");
+                return Err(Unkeyable::new(why));
+            }
         }
         if let Some(name) = self.moved_fact(after) {
             return Err(Unkeyable::new(format!(
@@ -443,7 +445,7 @@ impl Reader<'_> {
                 )
             })
             .collect();
-        let places = wrappers::places(
+        let places = mise::places(
             (asked, environment, launched),
             (root_asked, &apart),
             &before,
@@ -587,7 +589,8 @@ impl Reader<'_> {
             files: &files,
         };
         let mut inputs = declared::collect_shared_verdict(&request, &derived, listing, until())?;
-        let wrapped = self.wrappers(&mut inputs, &places)?;
+        let by_mise = self.by_mise(&mut inputs, &places)?;
+        facts.extend(by_mise.sets.map(|digest| (mise::FACT.to_owned(), digest)));
         if inspect {
             let place = python::Place {
                 inventory: inputs.whole(),
@@ -633,7 +636,7 @@ impl Reader<'_> {
         snapshot.data_note = data_note;
         snapshot.draft = draft;
         snapshot.computed = reach.computed;
-        snapshot.wrapped = wrapped;
+        snapshot.wrapped = by_mise.wrapped;
         snapshot.test_files = test_files;
         snapshot.leads_back = leads_back;
         snapshot.tests_from = tests_from;
@@ -859,6 +862,7 @@ impl Reader<'_> {
             let steady = |name: &str| self.steady(name);
             let under = Under {
                 wrap: &run.wrap,
+                says: inside::Says::Itself,
                 cwd: from.1,
                 launch: &own.outer,
                 steady: &steady,

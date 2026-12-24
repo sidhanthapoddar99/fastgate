@@ -14,9 +14,9 @@ const SYSTEM: &str = "/usr/bin:/bin";
 pub(crate) const TOOL: &str = "perl";
 
 /// `perl` is mise's stand-in, and mise lists the folders in `folders`, or in `later` once it was
-/// asked for them `switch` times. The tools that it uses are in `tools`, and its config files in
-/// `configs`. For a program with a file `says-<name>`, mise names and starts what that file says,
-/// whatever its folders hold.
+/// asked for them `switch` times. The tools that it uses are in `tools`, its config files in `configs`,
+/// and the variables that it sets in `sets`. For a program with a file `says-<name>`, mise names and
+/// starts what that file says, whatever its folders hold.
 pub(crate) struct Tools {
     dir: tempfile::TempDir,
     pub(crate) path: String,
@@ -34,7 +34,7 @@ impl Tools {
         let body = format!("#!/bin/sh\n{log}\nexec '{}' \"$@\"\n", git.display());
         write_script(&dir.path().join("bin/git"), &body);
         let mise = format!(
-            "#!/bin/sh\ncd '{root}' || exit 1\nlist() {{\n  switch=$(cat switch 2>/dev/null || echo 99)\n  \
+            "#!/bin/sh\nhere=$PWD; cd '{root}' || exit 1\nlist() {{\n  switch=$(cat switch 2>/dev/null || echo 99)\n  \
              if [ \"$(grep -c bin-paths mise)\" -gt \"$switch\" ]; then cat later; else cat folders; fi\n}}\n\
              find() {{ for d in $(list); do [ -x \"$d/$1\" ] && echo \"$d/$1\" && return; done; return 1; }}\n\
              which() {{ cat \"says-$1\" 2>/dev/null || find \"$1\"; }}\n\
@@ -42,8 +42,9 @@ impl Tools {
              'mise bin-paths') echo \"$*\" >> mise; list;;\n\
              'mise ls') echo \"$*\" >> mise; cat tools;;\n\
              'mise config') echo \"$*\" >> mise; cat configs;;\n\
+             'mise env') echo \"$*\" >> mise; sed \"s/PID/$$/\" sets || exit 1;;\n\
              'mise which') echo \"$*\" >> mise; which \"$2\";;\n\
-             *) p=$(which \"${{0##*/}}\") || exit 1; exec \"$p\" \"$@\";;\nesac\n"
+             *) p=$(which \"${{0##*/}}\") && cd \"$here\" || exit 1; exec \"$p\" \"$@\";;\nesac\n"
         );
         write_script(&dir.path().join("bin/mise"), &mise);
         let path = format!("{root}/shims:{root}/bin:{SYSTEM}");
@@ -53,6 +54,7 @@ impl Tools {
         tools.write("folders", &format!("{root}/one\n"));
         tools.write("later", &format!("{root}/two\n"));
         tools.write("tools", "{}\n");
+        tools.write("configs", "[]");
         tools
     }
 
@@ -70,11 +72,25 @@ impl Tools {
             fs::create_dir_all(&stand_ins).unwrap();
             std::os::unix::fs::symlink(self.dir().join("bin/mise"), stand_ins.join(TOOL)).unwrap();
         }
-        self.write("mise.toml", &format!("[wrappers]\n{name} = '{command}'\n"));
         self.write(".tool-versions", "node 99\n");
+        let config = format!("[wrappers]\n{name} = '{command}'\n");
+        self.configures(&config, &[".tool-versions"]);
+    }
+
+    /// Mise has a config file with this `text` in the folder above every project, and lists `others`
+    /// there too.
+    pub(crate) fn configures(&self, text: &str, others: &[&str]) {
+        self.write("mise.toml", text);
         let path = |name| format!("{{\"path\": \"{}\"}}", self.dir().join(name).display());
-        let configs = [".tool-versions", "mise.toml"].map(path);
-        self.write("configs", &format!("[{}]", configs.join(", ")));
+        let configs = others.iter().copied().chain(["mise.toml"]).map(path);
+        let configs = configs.collect::<Vec<_>>().join(", ");
+        self.write("configs", &format!("[{configs}]"));
+    }
+
+    /// Mise sets `sets` for each tool behind a shim, a JSON table in which `PID` is another number at
+    /// each start.
+    pub(crate) fn sets(&self, sets: &str) {
+        self.write("sets", sets);
     }
 
     /// Rustup's stand-ins for `cargo` and `rustc` come first on the search path.

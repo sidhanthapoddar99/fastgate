@@ -6,19 +6,19 @@ use crate::common::tools::{TOOL, Tools};
 use crate::common::{code, guard_off, stdout, target, write_script};
 use serde_json::Value;
 
-fn project() -> Project {
+pub(super) fn project() -> Project {
     Project::command("[target.t]\nrunner = 'command'\ncommand = ['true']\n")
 }
 
 /// One green run, which must end in `state`.
 #[track_caller]
-fn runs(project: &Project, tools: &Tools, state: &str) -> Value {
+pub(super) fn runs(project: &Project, tools: &Tools, state: &str) -> Value {
     runs_all(project, tools, &["t"], state)
 }
 
 /// One green run of `targets`, each of which must end in `state`.
 #[track_caller]
-fn runs_all(project: &Project, tools: &Tools, targets: &[&str], state: &str) -> Value {
+pub(super) fn runs_all(project: &Project, tools: &Tools, targets: &[&str], state: &str) -> Value {
     tools.start_count();
     let mut command = project.sample.kept_command();
     command.env("PATH", &tools.path);
@@ -33,8 +33,8 @@ fn runs_all(project: &Project, tools: &Tools, targets: &[&str], state: &str) -> 
     report
 }
 
-/// Two questions tell a run that reuses its pass what it needs: one for mise's folders, and one for
-/// rustup's `rustc`, which has `cargo` beside it. The first run that stores a pass asks mise for each
+/// Three questions tell a run that reuses its pass what it needs: one for mise's folders, one at the
+/// same time for its config files, and one for rustup's `rustc`, which has `cargo` beside it. The first run that stores a pass asks mise for each
 /// program once, after its command, and a later one takes that for its answer while mise has the same
 /// folders and tools.
 #[test]
@@ -67,7 +67,10 @@ fn an_unchanged_run_asks_each_question_once_and_mise_only_for_its_folders() {
     assert_eq!(tools.read("rustup"), "rustup which rustc\n".repeat(3));
 
     runs(&project, &tools, "reused");
-    assert_eq!(tools.read("mise"), "bin-paths\n");
+    let mise = tools.read("mise");
+    let mut mise: Vec<_> = mise.lines().collect();
+    mise.sort_unstable();
+    assert_eq!(mise, ["bin-paths", "config ls --json"]);
     assert_eq!(tools.read("rustup"), "rustup which rustc\n");
 }
 

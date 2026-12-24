@@ -295,9 +295,20 @@ impl Inside {
     }
 }
 
+/// Who says what changes for the programs under a `wrap`.
+#[derive(Clone, Copy)]
+pub(super) enum Says<'a> {
+    /// Fastgate's own program, which the `wrap` starts.
+    Itself,
+    /// Mise, whose shims stand around a tool as a `wrap` does. The words are then the question that has
+    /// its variables for an answer. It leaves out those that it takes away, which these are.
+    Mise(&'a BTreeSet<String>),
+}
+
 /// What a look asks under one `wrap`.
 pub(super) struct Under<'a> {
     pub(super) wrap: &'a [String],
+    pub(super) says: Says<'a>,
     pub(super) cwd: &'a Path,
     pub(super) launch: &'a Launch,
     /// Whether the variable is one whose value stays from start to start, as the project's language
@@ -325,7 +336,10 @@ impl Under<'_> {
     /// Names the `wrap` in a message by its first word, because another one can hold a secret.
     fn named(&self) -> String {
         let first = self.wrap.first().map_or("", String::as_str);
-        format!("the `wrap` that starts `{first}`")
+        match self.says {
+            Says::Itself => format!("the `wrap` that starts `{first}`"),
+            Says::Mise(_) => format!("`{}`", self.wrap.join(" ")),
+        }
     }
 
     /// The command that installs what is missing as the target's own start under the `wrap` does.
@@ -336,15 +350,18 @@ impl Under<'_> {
     /// Why fastgate's own program said nothing under the `wrap`, or nothing in time when it is `late`.
     fn silent(&self, late: bool) -> Refused {
         let answered = if late { "answer in time" } else { "answer" };
-        Refused {
-            why: format!(
-                "fastgate's own program did not {answered} under {}",
-                self.named()
+        let named = self.named();
+        let (why, then) = match self.says {
+            Says::Itself => (
+                format!("fastgate's own program did not {answered} under {named}"),
+                "Start `cat` under this `wrap` by hand to see whether it starts and gets its input.",
             ),
-            then: "Start `cat` under this `wrap` by hand to see whether it starts and gets its \
-                   input.",
-            late,
-        }
+            Says::Mise(_) => (
+                format!("{named} did not {answered}"),
+                "Start it by hand in the target's folder to see why.",
+            ),
+        };
+        Refused { why, then, late }
     }
 
     /// Tells what follows from `no`, and gives its reason.
@@ -355,7 +372,11 @@ impl Under<'_> {
         } else {
             ""
         };
-        let then = format!(", so nothing that starts under it keeps a pass{waits}. {then}");
+        let what = match self.says {
+            Says::Itself => "nothing that starts under it keeps a pass",
+            Says::Mise(_) => "no target that starts a tool through mise's shims keeps a pass",
+        };
+        let then = format!(", so {what}{waits}. {then}");
         answers.tell(&no.why, Told::to_do(then));
         no.why
     }
@@ -398,6 +419,21 @@ impl Under<'_> {
         Ok(said)
     }
 
+    /// What mise says that it sets for a tool behind its shims, less what it takes away.
+    fn mise_says(&self, removed: &BTreeSet<String>, limit: Duration) -> Result<Changed, Refused> {
+        let silent = || self.silent(false);
+        let (program, args) = self.wrap.split_first().ok_or_else(silent)?;
+        let query = ToolQuery::new(program, args.iter().cloned(), self.cwd);
+        let given = &self.launch.env;
+        let printed = start_wrap(&query, given, ("", limit));
+        let printed = printed.map_err(|why| self.silent(why.kind() == ErrorKind::TimedOut))?;
+        let set: Option<Env> = printed.and_then(|set| serde_json::from_str(&set).ok());
+        let mut said = given.clone();
+        said.retain(|name, _| !removed.contains(name));
+        said.extend(set.ok_or_else(silent)?);
+        Ok(difference(given, said))
+    }
+
     /// Asks once.
     fn ask(&self, answers: &Answers) -> Result<(Changed, Around), String> {
         let refused = |no: Refused| {
@@ -406,6 +442,10 @@ impl Under<'_> {
             }
             self.tells(no, answers)
         };
+        if let Says::Mise(removed) = self.says {
+            let changed = self.mise_says(removed, answers.wrap_limit);
+            return Ok((changed.map_err(refused)?, Around::default()));
+        }
         let said = self.said(answers.wrap_limit).map_err(refused)?;
         let Some(env) = said.env else {
             let then = "To keep passes, let it set only text.";
@@ -553,6 +593,7 @@ impl Asks<'_> {
         }
         let under = Under {
             wrap,
+            says: Says::Itself,
             cwd,
             launch: &Launch { effective, env },
             steady: &|_| true,

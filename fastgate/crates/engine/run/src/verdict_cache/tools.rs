@@ -11,11 +11,13 @@
 mod agreed;
 mod databases;
 mod kept;
+mod mise;
 mod missing;
 mod shared;
 mod toolchain;
 pub(super) mod toolset;
 mod under;
+pub(super) use mise::configs as mise_configs;
 pub(super) use under::start_wrap;
 
 pub(super) use missing::Told;
@@ -281,7 +283,7 @@ impl Answers {
     /// named program once more.
     pub(super) fn begin_confirmation(&mut self) {
         self.databases.forget();
-        self.wraps.forget();
+        self.wraps.forget_but_mise();
         let local = self.local.get_mut().unwrap_or_else(PoisonError::into_inner);
         let (managers, local): (BTreeMap<_, _>, BTreeMap<_, _>) = std::mem::take(local)
             .into_iter()
@@ -710,7 +712,9 @@ fn run_with(
     limit: Duration,
 ) -> Result<String, Failed> {
     let _tools = fastgate_base::trace::span("cache_tool_probe");
-    let stderr = tempfile::tempfile().ok();
+    // Mise reads the files with variables to list its config files, and may quote them.
+    let quotes = mise::lists_configs(query);
+    let stderr = (!quotes).then(tempfile::tempfile).and_then(Result::ok);
     let failed = |why: &str| Failed {
         why: format!("`{} {}` {why}", query.program, query.args.join(" ")),
         said: stderr.as_ref().map(missing::Said::read).unwrap_or_default(),

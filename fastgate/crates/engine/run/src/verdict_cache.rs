@@ -20,6 +20,7 @@ mod inside;
 mod key;
 mod left;
 mod mark;
+mod mise;
 mod miss;
 mod narrowed;
 mod outside;

@@ -3,7 +3,7 @@
 //! process of the run until a command ran, because each look would wait as long for it. No later run
 //! knows of that.
 
-use super::super::inside::{Inside, Under};
+use super::super::inside::{Inside, Says, Under};
 use super::{Answers, LIMIT, MAX_BYTES, command, shared};
 use crate::language::ToolQuery;
 use fastgate_base::env::ASK_ONLY;
@@ -15,7 +15,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
-type Place = (Vec<String>, PathBuf, Vec<(OsString, OsString)>);
+/// The words of a `wrap`, its folder and its variables, and whether mise says what it sets.
+type Place = (Vec<String>, PathBuf, Vec<(OsString, OsString)>, bool);
 type Cell = Arc<OnceLock<Result<Arc<Inside>, String>>>;
 /// By the digest of the question, the variables that get another value at each start, for each
 /// question that was asked twice to tell.
@@ -47,6 +48,14 @@ impl Wraps {
     pub(super) fn forget(&mut self) {
         let asked = self.asked.get_mut();
         asked.unwrap_or_else(PoisonError::into_inner).clear();
+    }
+
+    /// As [`Self::forget`], for a second look that no command came before. What mise sets is then as
+    /// well known as what it starts.
+    pub(super) fn forget_but_mise(&mut self) {
+        let asked = self.asked.get_mut();
+        let asked = asked.unwrap_or_else(PoisonError::into_inner);
+        asked.retain(|(_, _, _, by_mise), _| *by_mise);
     }
 
     /// As [`Self::forget`], once a command ran, which may have made what a `wrap` waited for.
@@ -88,7 +97,9 @@ impl Answers {
         under: &Under<'_>,
     ) -> Result<Arc<Inside>, String> {
         let effective = &under.launch.effective;
-        let place = (under.wrap.to_vec(), under.cwd.to_owned(), effective.clone());
+        let by_mise = matches!(under.says, Says::Mise(_));
+        let (wrap, cwd) = (under.wrap.to_vec(), under.cwd.to_owned());
+        let place = (wrap, cwd, effective.clone(), by_mise);
         let cell = {
             let asked = self.wraps.asked.lock();
             let mut asked = asked.unwrap_or_else(PoisonError::into_inner);

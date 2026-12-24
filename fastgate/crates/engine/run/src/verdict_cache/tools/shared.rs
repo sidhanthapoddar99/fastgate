@@ -205,13 +205,14 @@ pub(in crate::verdict_cache) fn is_manager_which(query: &ToolQuery) -> bool {
         && ALL_MANAGERS.iter().any(|m| stem.eq_ignore_ascii_case(m))
 }
 
-/// Whether `query` asks a version manager what it starts: for one program, or for mise's folders.
+/// Whether `query` asks a version manager what it starts: for one program, or for mise's folders or
+/// config files.
 pub(super) fn asks_manager(query: &ToolQuery) -> bool {
     let folders = |query: &ToolQuery| {
         query.args == ["bin-paths"]
             && fastgate_cache::declared::lists_folders(Path::new(&query.program))
     };
-    is_manager_which(query) || folders(query)
+    is_manager_which(query) || folders(query) || super::mise::lists_configs(query)
 }
 
 /// Keyed HMAC-SHA256 digest of an effective environment for matching [`ManagerCheck`] records.
