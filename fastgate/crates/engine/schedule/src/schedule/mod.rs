@@ -407,6 +407,7 @@ pub fn plan_with_child_rooms(
         room,
         planned: Vec::new(),
         ahead: None,
+        ahead_below: BTreeMap::new(),
         passing: false,
         starts_first: false,
         spent,

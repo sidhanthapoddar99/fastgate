@@ -65,7 +65,7 @@ pub fn may_read_paths<'a>(
 
 pub use crate::files::Opens;
 pub use crate::files::preparation::{Preparation, Unindexed};
-pub use excludes::{default_excludes, ignored_hints};
+pub use excludes::ignored_hints;
 pub use explicit::explicit_inputs;
 pub use handoff::RunInputsHandoff;
 pub(crate) use listing::{HintKey, Scopes};

@@ -40,6 +40,9 @@ pub(super) struct Walk<'a> {
     pub planned: Vec<(u32, u64)>,
     /// The first starved run that cannot start until shared room frees up.
     pub ahead: Option<RunId>,
+    /// The first starved run that waits for room below each memory limit. It holds back only the
+    /// runs below the same one.
+    pub ahead_below: BTreeMap<PathBuf, RunId>,
     /// Whether an earlier run waits for memory, so a run granted after it passes it.
     pub passing: bool,
     /// Whether the waiter just decided on may start before the ones behind it, though it waits.
@@ -124,7 +127,7 @@ impl Walk<'_> {
                     self.starts_first = true;
                 }
                 if !super::nested_claim(t) {
-                    self.waits(t, starved, &reason);
+                    self.waits(w, starved, &reason);
                 }
                 Verdict::Waits { reason, place }
             }
@@ -167,11 +170,31 @@ impl Walk<'_> {
         self.room.settled(&w.ticket, self.bound(w))
     }
 
+    /// The room that the cgroups above `w` leave once every run of fastgate below them has ended. What
+    /// a run without a slice holds there cannot be told from what other programs hold.
+    fn freed(&self, w: &Waiter) -> u64 {
+        let rooms = w.bounds.iter().map(|b| {
+            let own = self.spent.get(&b.dir).map_or(0, Charges::used);
+            let room = b.read.as_ref().map_or(0, CgroupMemory::room);
+            room.saturating_add(own)
+        });
+        rooms.min().unwrap_or(u64::MAX)
+    }
+
     /// Keep the oldest blocked run's place when letting newer work start would starve it.
-    fn waits(&mut self, t: &Ticket, starved: bool, reason: &Reason) {
+    fn waits(&mut self, w: &Waiter, starved: bool, reason: &Reason) {
+        let t = &w.ticket;
         self.passing |= matches!(reason, Reason::Memory { .. } | Reason::Floor { .. });
         if starved && self.ahead.is_none() && shared(reason) && self.room.could_start_freed(t) {
             self.ahead = Some(t.run.clone());
+        }
+        if let Reason::Cgroup { dir, need, .. } = reason
+            && starved
+            && self.freed(w) >= *need
+            && self.room.could_start_freed(t)
+        {
+            let first = self.ahead_below.entry(dir.clone());
+            first.or_insert_with(|| t.run.clone());
         }
         if starved
             && self.room.attainable(t)
@@ -197,7 +220,8 @@ impl Walk<'_> {
         bounds(w, &self.spent, self.settled(w))?;
         self.lock_order(t)?;
         let threads = self.room.fits(t, self.bound(w))?;
-        if let Some(run) = &self.ahead {
+        let below = || w.bounds.iter().find_map(|b| self.ahead_below.get(&b.dir));
+        if let Some(run) = self.ahead.as_ref().or_else(below) {
             return Err(Reason::BehindStarved { run: run.clone() });
         }
         Ok(threads)
@@ -260,8 +284,8 @@ fn bounds(w: &Waiter, spent: &BTreeMap<PathBuf, Charges>, need: u64) -> Result<(
 }
 
 /// Whether `reason` is room every run shares, so a starved run waiting on it holds back the
-/// runs after it. Its own cgroup, its project's share, a slot or a lock are not: holding others
-/// back would free none of them for it.
+/// runs after it. Its project's share, a slot or a lock are not: holding others back would free none
+/// of them for it. Nor is the room below a memory limit, which only the runs below it share.
 pub(super) fn shared(reason: &Reason) -> bool {
     matches!(
         reason,

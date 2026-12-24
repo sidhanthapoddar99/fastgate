@@ -34,6 +34,11 @@ impl Charges {
             .saturating_sub(self.used)
     }
 
+    /// What the measured use of the budget holds of them already.
+    pub(super) fn used(&self) -> u64 {
+        self.used
+    }
+
     /// As [`Self::take`], for a run that the measured use of the budget holds `used` bytes of.
     pub(super) fn take_used(&mut self, t: &Ticket, bytes: u64, used: u64) {
         let debit = self.take(t, bytes);

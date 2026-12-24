@@ -1,7 +1,6 @@
 //! `fastgate config show|explain|schema|migrate`: every option and where it came from, what a key
 //! means, the JSON Schemas, and in-place migration from old keys.
 
-mod cache;
 mod migrate;
 #[cfg(feature = "schema")]
 mod schemas;
@@ -288,7 +287,6 @@ fn show_config(
     }
     text.push('\n');
     rows.iter().for_each(|row| text.push_str(&row_text(row)));
-    cache::write_exclusions(&mut text, &loaded.project.cache);
     Ok(Outcome::new()
         .text(text)
         .field("root", &loaded.root)

@@ -1,8 +1,4 @@
-use super::{
-    Exclusions,
-    git::{GitIgnored, enabled_for},
-    is_store,
-};
+use super::{Exclusions, git::GitIgnored, is_store};
 use crate::{
     Unkeyable,
     declared::{explicit, refusal},
@@ -30,7 +26,6 @@ pub fn ignored_hints(
         .iter()
         .filter(|(_, target)| target.value.cache_inputs == CacheInputs::Declared)
         .map(|(name, _)| name.as_str())
-        .filter(|name| enabled_for(&loaded.project, name))
         .collect::<BTreeSet<_>>();
     if declared.is_empty() {
         return Ok(Vec::new());

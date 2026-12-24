@@ -46,7 +46,7 @@ pub(crate) struct Origin {
     pub grant_bytes: Option<u64>,
     /// The threads it was granted, once it was.
     pub grant_threads: Option<u32>,
-    /// What a grant of its own held until the command ended, on the boot clock.
+    /// What each grant of its own held until it ended, on the boot clock.
     pub widths: Option<Widths>,
     /// The targets it was to run.
     pub picked: Vec<String>,
@@ -85,6 +85,13 @@ impl Origin {
     /// What the queue granted the command: `memory` bytes and `threads`.
     pub(crate) fn granted(&mut self, memory: u64, threads: u32) {
         (self.grant_bytes, self.grant_threads) = (Some(memory), Some(threads));
+    }
+
+    /// What one more grant of the command held until it ended.
+    pub(crate) fn held(&mut self, widths: Option<Widths>) {
+        if let Some(later) = widths {
+            self.widths.get_or_insert_default().join(later);
+        }
     }
 }
 

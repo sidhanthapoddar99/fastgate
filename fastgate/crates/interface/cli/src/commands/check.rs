@@ -6,6 +6,7 @@ mod declared;
 mod reads;
 mod rungs;
 mod same;
+mod steps;
 mod unnamed;
 
 use super::load_args::{CONFIG_VARS, load_args, load_options};
@@ -181,6 +182,7 @@ pub(super) fn findings(
     ));
     hints.extend(retry_hints(&loaded.config.runs));
     declared::inspect(loaded, git_ok, &mut diagnostics, &mut hints);
+    hints.extend(steps::hints(loaded, tracked));
     hints.extend(unnamed::hint(loaded));
     (diagnostics, hints)
 }

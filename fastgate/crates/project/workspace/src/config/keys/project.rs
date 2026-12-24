@@ -265,12 +265,13 @@ pub struct CacheSection {
     /// Which earlier passes a run reuses. `false` is `--no-cache` for every run.
     #[serde(default)]
     pub reuse: Sourced<Reuse>,
-    /// Skip Git-ignored entries in declared input globs. Literal inputs still count. It has no
-    /// effect on a target that declares no inputs.
-    #[serde(default = "default_excludes")]
+    /// Does nothing any more, and stays so that an older config loads. fastgate decides which files
+    /// that Git ignores a pass counts. `.fastignore`, `include` and `reads` change that.
+    #[serde(default = "on")]
     pub git_ignore: Sourced<bool>,
-    /// With git-ignore off, still skip the built-in list of Git-ignored directories in owner rules.
-    #[serde(default = "default_excludes")]
+    /// Does nothing any more, and stays so that an older config loads. fastgate decides which files
+    /// that Git ignores a pass counts. `.fastignore`, `include` and `reads` change that.
+    #[serde(default = "on")]
     pub default_excludes: Sourced<bool>,
     /// Additional exact inherited environment names to remove before launching workloads.
     #[serde(default)]
@@ -312,8 +313,8 @@ impl Default for CacheSection {
         Self {
             data_names: BTreeMap::new(),
             reuse: Sourced::default(),
-            git_ignore: default_excludes(),
-            default_excludes: default_excludes(),
+            git_ignore: on(),
+            default_excludes: on(),
             strip_session_env: Vec::new(),
             env_mode: Sourced::default(),
             pass_env: Vec::new(),
@@ -321,7 +322,7 @@ impl Default for CacheSection {
     }
 }
 
-fn default_excludes() -> Sourced<bool> {
+fn on() -> Sourced<bool> {
     Sourced::default_value(true)
 }
 

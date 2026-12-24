@@ -260,7 +260,7 @@ pub const ALL: &[&Code] = &[
     &MOVED_RESERVE,
     &UNKNOWN_OPTION,
     &MULTIPLE_FILE_ROLES,
-    &IGNORED_CACHE_EXCLUDES,
+    &KEY_WITHOUT_EFFECT,
     &DEPRECATED_KEY,
     &DUPLICATE_KEY,
     &MIN_VERSION,
@@ -293,12 +293,12 @@ pub const ALL: &[&Code] = &[
     &COMPILED_READ,
 ];
 
-pub const IGNORED_CACHE_EXCLUDES: Code = Code {
+pub const KEY_WITHOUT_EFFECT: Code = Code {
     id: "FG2032",
     exit: ExitClass::Usage,
-    title: "the built-in directory list has no effect when git-ignore is on",
-    explain: "Git's ignore rules determine which paths a declared input glob skips when +`git-ignore` is on. The `cache.default-excludes` setting only controls the built-in list +for targets with `git-ignore` turned off.",
-    next: Some("fastgate config explain cache.default-excludes"),
+    title: "this config key does nothing any more",
+    explain: "The keys `git-ignore` and `cache.default-excludes` once said which ignored files a pass counts. fastgate decides that itself now, for every target alike. To count a file that Git ignores, name it in the target's `reads`, in a boundary's `include` or with a `!` line in `.fastignore`. To leave one out, add it to `.fastignore`. Then take the key out.",
+    next: None,
 };
 
 pub const DEPRECATED_KEY: Code = Code {

@@ -49,6 +49,9 @@ Changed
 - What fastgate says when memory runs out names what helps: `[reserve]`, `[db] memory` and `container-memory` in the global config, or a lower `min` in a resource file.
 - **Ctrl-C and `fastgate queue cancel` let a run clean up for 10 seconds,** as a run that stops at its first failure already did. Before, the run was killed after 3 seconds, or at once when more than one target ran and it was cancelled, so a suite could leave its container or its test database behind. A process that ignores the request now holds the run for 10 seconds. Windows has no such request, so nothing changes there.
 - **A second Ctrl-C ends the run at once.** The targets are killed, and on Linux the report still has what had ended before. Only a press half a second or more after the first counts, because script runners such as `npm run` pass the first one on to fastgate a second time.
+- **`fastgate check --reads` also names what a step reads.** The watch now begins before the steps of the target. The steps of a `parts` target still run before it.
+- `fastgate check` names a step without `inputs` before a target whose boundary leaves out some files. If the step reads one of those, an edit to it starts nothing again.
+- **The keys `git-ignore` and `[cache] default-excludes` do nothing, and `fastgate check` now says so** (`FG2032`). They had no effect on a pass since 0.7.0, but the guide still said that `git-ignore = false` counts ignored files. To count one, name it in `reads`, in a boundary's `include` or with a `!` line in `.fastignore`.
 
 Fixed
 
@@ -64,6 +67,9 @@ Fixed
 - A run that stalls for want of memory under its own limit now counts as stopped at that limit. The next run asks for more. Before, only a run in which the kernel ended a program did.
 - **Each process of a stopped run gets one `SIGTERM`.** Up to three parts of fastgate each asked every process, so the second request could end a clean-up that the first one had started. Now each part asks only the one below it, and the last one asks the target. When one of them has died, the one above it asks what that one left.
 - A parent is always asked before its children, whichever part of fastgate asks.
+- **A run that waited 10 minutes for room below a memory limit now goes before newer runs below the same limit.** Before, smaller ones could pass it without end. Runs outside that limit still start.
+- **A target keeps its pass after an edit when a step makes a file that its tests read.** This is about a file that Git ignores inside the boundary of the target, such as a bundle in `web/dist`. Before, the first edit made the step write the file again, fastgate took that for a change during the test (`FG6038`), and from then on every run started the target anew. fastgate now looks at the file when the steps are done.
+- What a pass counts is kept in a file for each target and checkout. The files of checkouts that are gone stayed for ever. They now go after a month.
 
 ## 0.7.3
 
