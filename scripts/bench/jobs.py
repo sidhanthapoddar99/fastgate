@@ -37,6 +37,7 @@ class Block:
         self.counts = {**SAMPLES, **({} if dry else entry.get("samples", {}))}
         if dry:
             self.counts = dict.fromkeys(self.counts, 1)
+        self.first = entry.get("samples_from", 1)
         self.failures, self.dropped, self.warm = {}, {}, {}
 
     def limit(self, what):

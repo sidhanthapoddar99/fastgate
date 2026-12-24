@@ -129,6 +129,12 @@ class Cells(Lab):
         self.assertEqual((self.lab / "tools/toy/fastgate/data/a").read_text(), "fine\n")
         self.assertEqual(list((self.lab / "bench/edits").iterdir()), [])
 
+    def test_a_plan_that_adds_samples_gives_them_the_next_numbers(self):
+        self.run_plan(["leaf-edit"], tools=["fastgate"])
+        self.run_plan(["leaf-edit"], tools=["fastgate"], samples={"leaf-edit": 2}, samples_from=2)
+        self.assertEqual([event["sample"] for event in self.events() if event["event"] == "sample"], [1, 2, 3])
+        self.assertEqual(self.metrics("leaf-edit", sample="03")["exit"], 0)
+
     def test_a_docs_edit_appends_to_the_page_and_puts_it_back(self):
         events = self.run_plan(["docs-edit"])
         self.assertTrue(any(event.get("scenario") == "docs-edit" and event.get("event") == "sample" for event in events),

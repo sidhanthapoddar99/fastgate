@@ -12,6 +12,9 @@ plan.json is a list of blocks, most important first:
 fastgate-nocache when fastgate is there, because a cold run has nothing to reuse and the two match.
   "limit_s": 900 or {"cold": 1200, ...}   seconds before a sample is ended with everything it started and
                        counted as a failure; LIMITS holds the defaults, "setup" and "warm-up" included
+  "samples_from": 3    the number of a cell's first sample, 1 by default. A plan that adds samples to a cell of an
+                       earlier run needs it: the edit holds the sample's number, and fastgate answers an edit
+                       that it has seen before from its pass
   "as_user": true      fastgate runs with the flags a user's run has in every cell, the cold one included,
                        where it then pays for saving its passes; and every edit changes code, because a
                        comment leaves a Go or C test program as it was and so measures nothing
@@ -80,7 +83,7 @@ def cold_sample(repo, tool, index, scenario="cold"):
 def turns(scenario, tools):
     """(index, tool) for every sample of a cell. Every other round runs in reverse order, so a machine
     that changes during the cell favours no tool. A tool that was dropped meanwhile gets no more turns."""
-    for index in range(1, jobs.BLOCK.counts[scenario] + 1):
+    for index in range(jobs.BLOCK.first, jobs.BLOCK.first + jobs.BLOCK.counts[scenario]):
         for tool in tools if index % 2 else reversed(tools):
             if tool not in jobs.BLOCK.dropped:
                 yield index, tool
