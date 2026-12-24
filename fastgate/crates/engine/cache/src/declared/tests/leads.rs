@@ -248,7 +248,7 @@ pub(super) fn selected(repo: &tempfile::TempDir, changed: &str) -> Vec<String> {
     let git = fastgate_workspace::git::Repo::open(repo.path()).unwrap();
     let links = git.tracked_links().unwrap();
     let changed = [changed.to_owned()];
-    let found = unowned(&project, &git, &links, &changed, |_| false);
+    let found = unowned(&project, &git, &links, &changed, |_| false, |_| false);
     found.into_keys().collect()
 }
 

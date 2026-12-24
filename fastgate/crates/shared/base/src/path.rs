@@ -6,6 +6,9 @@
 //! names, while the path glob dialect and Git write `/`. On Unix every helper here returns its
 //! input unchanged. A checkout file label is written with `/` on every platform.
 
+mod asked;
+pub use asked::AskedPaths;
+
 use std::borrow::Cow;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -47,9 +50,54 @@ pub enum GuardedPath {
     Blocked,
 }
 
+impl GuardedPath {
+    fn safe(self) -> Option<PathBuf> {
+        match self {
+            Self::Safe(resolved) => Some(resolved),
+            Self::Unsearchable | Self::Blocked => None,
+        }
+    }
+}
+
+/// What stands at one path when its last name is not followed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Part {
+    Absent,
+    /// A folder above it cannot be searched, or is no folder.
+    Unsearchable,
+    /// A link, and what it says.
+    Link(PathBuf),
+    Other,
+    /// Nobody can tell.
+    Unknown,
+}
+
+impl Part {
+    fn at(path: &Path) -> Self {
+        match std::fs::symlink_metadata(path) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                std::fs::read_link(path).map_or(Self::Unknown, Self::Link)
+            }
+            Ok(_) => Self::Other,
+            Err(e) => match e.kind() {
+                io::ErrorKind::NotFound => Self::Absent,
+                io::ErrorKind::PermissionDenied | io::ErrorKind::NotADirectory => {
+                    Self::Unsearchable
+                }
+                _ => Self::Unknown,
+            },
+        }
+    }
+}
+
 /// Resolves `path` component by component, distinguishing safe paths, unsearchable (`EACCES` /
 /// `ENOTDIR`) proven misses, and forbidden or ambiguous paths before stating or opening targets.
 pub fn inspect_guarded(path: &Path) -> GuardedPath {
+    inspect_with(path, Part::at)
+}
+
+/// [`inspect_guarded`], which learns from `at` what stands at each path on the way.
+fn inspect_with(path: &Path, at: impl Fn(&Path) -> Part) -> GuardedPath {
     if crate::forbidden(path) {
         return GuardedPath::Blocked;
     }
@@ -73,26 +121,14 @@ pub fn inspect_guarded(path: &Path) -> GuardedPath {
         if absent_tail {
             continue;
         }
-        match std::fs::symlink_metadata(&base) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => absent_tail = true,
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::PermissionDenied | io::ErrorKind::NotADirectory
-                ) =>
-            {
-                return unsearchable_tail(&mut base, &mut pending);
-            }
-            Err(_) => return GuardedPath::Blocked,
-            Ok(meta) if meta.file_type().is_symlink() => {
+        match at(&base) {
+            Part::Other => {}
+            Part::Absent => absent_tail = true,
+            Part::Unsearchable => return unsearchable_tail(&mut base, &mut pending),
+            Part::Unknown => return GuardedPath::Blocked,
+            Part::Link(target) => {
                 hops += 1;
-                if hops > MAX_LINK_HOPS {
-                    return GuardedPath::Blocked;
-                }
-                let Ok(target) = std::fs::read_link(&base) else {
-                    return GuardedPath::Blocked;
-                };
-                if crate::forbidden(&target) {
+                if hops > MAX_LINK_HOPS || crate::forbidden(&target) {
                     return GuardedPath::Blocked;
                 }
                 base.pop();
@@ -101,7 +137,6 @@ pub fn inspect_guarded(path: &Path) -> GuardedPath {
                 }
                 push_components(&target, &mut base, &mut pending);
             }
-            Ok(_) => {}
         }
     }
     if crate::forbidden(&base) {
@@ -127,10 +162,7 @@ fn unsearchable_tail(base: &mut PathBuf, pending: &mut Vec<std::ffi::OsString>) 
 /// Resolves `path` component by component, returning `Some(resolved)` only for
 /// [`GuardedPath::Safe`].
 pub fn resolve_guarded(path: &Path) -> Option<PathBuf> {
-    match inspect_guarded(path) {
-        GuardedPath::Safe(resolved) => Some(resolved),
-        GuardedPath::Unsearchable | GuardedPath::Blocked => None,
-    }
+    inspect_guarded(path).safe()
 }
 
 fn push_components(path: &Path, base: &mut PathBuf, pending: &mut Vec<std::ffi::OsString>) {

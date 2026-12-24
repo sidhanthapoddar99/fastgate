@@ -2,7 +2,7 @@
 //! whether it sets variables.
 
 use super::missing::Said;
-use super::{Answers, manager_choice, toolset};
+use super::{Answers, choice_query, manager_choice, toolset};
 use crate::language::ToolQuery;
 use fastgate_cache::declared::lists_folders;
 use std::collections::BTreeMap;
@@ -83,6 +83,22 @@ impl Answers {
             }),
             None => choose(),
         }
+    }
+
+    /// Whether nobody asked for this [`Self::choice`] in this phase before. The one that is told so
+    /// asks next, so everyone after it only takes the answer.
+    pub(in crate::verdict_cache) fn is_first(
+        &self,
+        choice: (&Path, &str),
+        cwd: &Path,
+        effective: &[(OsString, OsString)],
+    ) -> bool {
+        let asked = (choice_query(choice, cwd), effective.to_vec());
+        let local = self.local.lock();
+        let mut local = local.unwrap_or_else(std::sync::PoisonError::into_inner);
+        let is_new = !local.contains_key(&asked);
+        local.entry(asked).or_default();
+        is_new
     }
 
     /// Each mise that this look asked for its config files in `cwd` with the variables `effective`.

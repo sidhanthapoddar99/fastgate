@@ -5,113 +5,100 @@ use super::managers::{self, Program, Which};
 use super::{Request, blocked, refusal};
 use crate::Unkeyable;
 use crate::input::InputKind;
-use fastgate_base::executable::{candidates, is_executable, passed_by};
+use fastgate_base::executable::{candidates, passed_by};
 use fastgate_base::forbidden;
+use fastgate_base::parallel::ordered_beside_waits;
+use fastgate_base::path::{AskedPaths, GuardedPath};
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{LazyLock, Mutex, PoisonError};
 
-/// Maximum scoped threads used to resolve version-manager shims concurrently for one snapshot.
-const MAX_RESOLVE_THREADS: usize = 8;
+/// The most threads that ask version managers at once in one snapshot. The machine is asked once,
+/// because the answer takes several reads and each target needs it.
+static MAX_THREADS: LazyLock<usize> = LazyLock::new(|| {
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    cores.min(8)
+});
 
-pub(super) fn tools(request: &Request<'_>) -> Result<BTreeSet<(PathBuf, InputKind)>, Unkeyable> {
+type ToolInputs = BTreeSet<(PathBuf, InputKind)>;
+
+/// One search for the programs of a target.
+#[derive(Clone, Copy)]
+pub(super) struct Search<'a> {
+    pub(super) request: &'a Request<'a>,
+    /// The answers of the look that searches.
+    pub(super) paths: &'a AskedPaths,
+    /// Called right before a wait for a version manager.
+    pub(super) waits: &'a (dyn Fn() + Sync),
+}
+
+pub(super) fn tools(request: &Request<'_>, paths: &AskedPaths) -> Result<ToolInputs, Unkeyable> {
     let mut names: BTreeSet<&str> = request.around.programs.iter().copied().collect();
     names.extend(request.tools.iter().map(String::as_str));
-    if request.around.which.is_none() || names.len() <= 1 {
-        let mut inputs = BTreeSet::new();
-        for name in names {
-            resolve_one(request, name, &mut inputs)?;
-        }
-        return Ok(inputs);
-    }
     let names: Vec<&str> = names.into_iter().collect();
-    let results = resolve_parallel(request, &names);
+    let work = |name: &&str, waits: &(dyn Fn() + Sync)| {
+        let search = Search {
+            request,
+            paths,
+            waits,
+        };
+        resolve_one(search, name)
+    };
     let mut inputs = BTreeSet::new();
-    for result in results {
-        inputs.extend(result?);
+    for found in ordered_beside_waits(&names, *MAX_THREADS, work) {
+        let unfinished = || refusal("a tool resolution worker did not finish");
+        inputs.extend(found.ok_or_else(unfinished)??);
     }
     Ok(inputs)
 }
 
-fn resolve_one(
-    request: &Request<'_>,
-    name: &str,
-    inputs: &mut BTreeSet<(PathBuf, InputKind)>,
-) -> Result<(), Unkeyable> {
-    let Some(path) = resolve(request, name, inputs)? else {
-        if request.tools.iter().any(|required| required == name) {
+fn resolve_one(search: Search<'_>, name: &str) -> Result<ToolInputs, Unkeyable> {
+    let mut inputs = BTreeSet::new();
+    match resolve(search, name, &mut inputs)? {
+        Some(path) => executable(&mut inputs, path, search.paths)?,
+        None if search.request.tools.iter().any(|required| required == name) => {
             return Err(refusal("a declared command executable was not found"));
         }
-        return Ok(());
-    };
-    executable(inputs, path)
-}
-
-type ToolInputs = BTreeSet<(PathBuf, InputKind)>;
-
-fn resolve_parallel(request: &Request<'_>, names: &[&str]) -> Vec<Result<ToolInputs, Unkeyable>> {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    let width = std::thread::available_parallelism()
-        .map(usize::from)
-        .unwrap_or(1)
-        .min(MAX_RESOLVE_THREADS)
-        .min(names.len());
-    let next = AtomicUsize::new(0);
-    let slots: Vec<Mutex<Option<Result<ToolInputs, Unkeyable>>>> =
-        names.iter().map(|_| Mutex::new(None)).collect();
-    let drain = || {
-        while let Some((name, slot)) = {
-            let index = next.fetch_add(1, Ordering::Relaxed);
-            names.get(index).zip(slots.get(index))
-        } {
-            let mut local = BTreeSet::new();
-            let outcome = resolve_one(request, name, &mut local).map(|()| local);
-            *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(outcome);
-        }
-    };
-    std::thread::scope(|scope| {
-        for _ in 0..width.saturating_sub(1) {
-            if std::thread::Builder::new()
-                .spawn_scoped(scope, drain)
-                .is_err()
-            {
-                break;
-            }
-        }
-        drain();
-    });
-    slots
-        .into_iter()
-        .map(|slot| {
-            slot.into_inner()
-                .unwrap_or_else(|e| e.into_inner())
-                .unwrap_or_else(|| Err(refusal("a tool resolution worker did not finish")))
-        })
-        .collect()
+        None => {}
+    }
+    Ok(inputs)
 }
 
 /// The program `name` starts for the target: the first one its search path finds, or the one a
 /// version manager starts in its place. Each place looked at joins `inputs`, and so does a manager
 /// whose own program the choice rests on.
 pub(super) fn resolve(
-    request: &Request<'_>,
+    search: Search<'_>,
     name: &str,
-    inputs: &mut BTreeSet<(PathBuf, InputKind)>,
+    inputs: &mut ToolInputs,
 ) -> Result<Option<PathBuf>, Unkeyable> {
+    let Search { request, paths, .. } = search;
     let asked = Mutex::default();
     let noted = (request.around.which).map(|which| managers::noting(which, &asked));
+    let noted = noted.map(|which| {
+        move |manager: &Path, name: &str| {
+            if (request.around.unasked).is_none_or(|unasked| unasked(manager, name)) {
+                (search.waits)();
+            }
+            which(manager, name)
+        }
+    });
     let which = noted.as_ref().map(|which| which as &Which<'_>);
-    let found = locate(request.cwd, request.search, name, which, |path| {
+    let place = (request.cwd, request.search, paths);
+    let found = locate(place, name, which, |path| {
         inputs.insert((path.to_owned(), InputKind::Metadata));
     })?;
     drop(noted);
     for manager in asked.into_inner().unwrap_or_else(PoisonError::into_inner) {
-        executable(inputs, manager)?;
+        executable(inputs, manager, paths)?;
     }
     Ok(found)
 }
+
+/// The folder and the search path that a program is looked for with, and the answers of the look
+/// that looks for it.
+pub(super) type SearchPlace<'a> = (&'a Path, &'a OsStr, &'a AskedPaths);
 
 /// Find the executable selected by the target's path and version manager.
 pub fn program(
@@ -120,20 +107,26 @@ pub fn program(
     name: &str,
     which: &Which<'_>,
 ) -> Result<Option<PathBuf>, Unkeyable> {
-    locate(cwd, search, name, Some(which), |_| {})
+    program_in((cwd, search, &AskedPaths::default()), name, which)
+}
+
+/// [`program`], as part of the look that the answers are of.
+pub fn program_in(
+    place: (&Path, &OsStr, &AskedPaths),
+    name: &str,
+    which: &Which<'_>,
+) -> Result<Option<PathBuf>, Unkeyable> {
+    locate(place, name, Some(which), |_| {})
 }
 
 fn locate(
-    cwd: &Path,
-    search: &OsStr,
+    (cwd, search, paths): SearchPlace<'_>,
     name: &str,
     which: Option<&Which<'_>>,
     mut seen: impl FnMut(&Path),
 ) -> Result<Option<PathBuf>, Unkeyable> {
-    use fastgate_base::path::{GuardedPath, inspect_guarded};
-
     for path in candidates(cwd, search, name) {
-        let resolved = match inspect_guarded(&path) {
+        let resolved = match paths.inspect_guarded(&path) {
             GuardedPath::Safe(resolved) => resolved,
             GuardedPath::Unsearchable => continue,
             GuardedPath::Blocked if passed_by(&path) => continue,
@@ -142,10 +135,10 @@ fn locate(
             }
         };
         seen(&path);
-        if !is_executable(&resolved) {
+        if !paths.is_executable(&resolved) {
             continue;
         }
-        match managers::classify(&path, (cwd, search), which)? {
+        match managers::classify(&path, (cwd, search, paths), which)? {
             Program::Itself => return Ok(Some(path)),
             Program::StandsFor(chosen) => return Ok(Some(chosen)),
             Program::Idle => {}
@@ -154,9 +147,10 @@ fn locate(
     Ok(None)
 }
 
-fn executable(inputs: &mut BTreeSet<(PathBuf, InputKind)>, path: PathBuf) -> Result<(), Unkeyable> {
-    let canonical = fastgate_base::path::canonical(&path)
-        .map_err(|_| refusal("a declared tool could not be resolved"))?;
+fn executable(inputs: &mut ToolInputs, path: PathBuf, paths: &AskedPaths) -> Result<(), Unkeyable> {
+    let canonical = paths
+        .canonical(&path)
+        .ok_or_else(|| refusal("a declared tool could not be resolved"))?;
     if forbidden(&canonical) {
         return Err(refusal("a declared tool resolves through a private path"));
     }
@@ -186,6 +180,18 @@ fn default_search() -> OsString {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    /// A search in a look of its own.
+    fn locate(
+        cwd: &Path,
+        search: &OsStr,
+        name: &str,
+        which: Option<&Which<'_>>,
+        seen: impl FnMut(&Path),
+    ) -> Result<Option<PathBuf>, Unkeyable> {
+        let place = (cwd, search, &AskedPaths::default());
+        super::locate(place, name, which, seen)
+    }
 
     #[test]
     fn locate_refuses_ambiguous_forbidden_path_entry_without_stating_it_and_continues_on_miss() {

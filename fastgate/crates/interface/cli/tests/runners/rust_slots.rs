@@ -370,6 +370,69 @@ fn a_command_that_waits_for_slots_gets_them_while_a_rust_target_has_cases() {
     assert_eq!(target(&doc, "busy")["cases"]["passed"], 61, "{doc}");
 }
 
+/// The two cases of `long` hold two of four threads and end only once `wide` ran, and `wide` asks for
+/// three. So it starts on the two that stay free, and does not keep them empty for as long as the
+/// cases run. `other` needs the step too, so the step runs before both and holds half of the threads.
+#[test]
+fn a_command_starts_on_the_free_threads_beside_long_cases() {
+    let config = format!(
+        "[machine]\ncpu = '4'\n{}\
+         [target.long]\nrunner = 'rust'\npackages = ['long']\nlib = true\n\
+         [target.wide]\nrunner = 'command'\nparallel = true\nneeds = ['running']\n\
+         command = ['sh', '-c', 'echo $FASTGATE_LEASE_THREADS > threads; : > case-marks/wide']\n\
+         [target.other]\nrunner = 'command'\nneeds = ['running']\ncommand = ['true']\n",
+        step_until("running", &["case-marks/a", "case-marks/b"]),
+    );
+    let long = "#[test] fn a() { marks::mark_and_wait(\"a\", 3); }\n\
+                #[test] fn b() { marks::mark_and_wait(\"b\", 3); }\n";
+    let sample = workspace(&config, &[("long", long)]);
+    let (doc, exit) = run(&sample, &["long", "wide", "other"]);
+    assert_eq!(exit, 0, "{doc}");
+    let threads = fs::read_to_string(sample.dir.path().join("threads"));
+    assert_eq!(threads.expect("what `wide` was told").trim(), "2", "{doc}");
+}
+
+/// `wide` has a small part of the work of `other`, as earlier runs say, so beside `other` it waits for
+/// one thread. It still gets the three that `other` cannot use. The two cases of `long` hold two
+/// of those and end only once `wide` ran, as `other` does. So `wide` starts on the one that is left,
+/// which is less than half of what it can use.
+#[test]
+fn a_small_command_starts_on_one_thread_beside_long_cases() {
+    let config = format!(
+        "[machine]\ncpu = '4'\n{}\
+         [target.long]\nrunner = 'rust'\npackages = ['long']\nlib = true\n\
+         [target.wide]\nrunner = 'command'\nparallel = true\nneeds = ['running']\n\
+         command = ['sh', '-c', 'echo $FASTGATE_LEASE_THREADS > threads; : > case-marks/wide']\n\
+         [target.other]\nrunner = 'command'\nneeds = ['running']\ntimeout = '40s'\n\
+         command = ['sh', '-c', 'until [ -e case-marks/wide ]; do sleep 0.02; done']\n",
+        step_until("running", &["case-marks/a", "case-marks/b"]),
+    );
+    let long = "#[test] fn a() { marks::mark_and_wait(\"a\", 3); }\n\
+                #[test] fn b() { marks::mark_and_wait(\"b\", 3); }\n";
+    let sample = workspace(&config, &[("long", long)]);
+    let marks = sample.dir.path().join("case-marks");
+    fs::create_dir(&marks).expect("a folder");
+    for mark in ["a", "b", "wide"] {
+        fs::write(marks.join(mark), "").expect("a mark");
+    }
+    let targets = ["--no-cache", "long", "wide", "other"];
+    let (doc, exit) = run(&sample, &targets);
+    assert_eq!(exit, 0, "nobody waits for a mark that is there: {doc}");
+    fs::remove_dir_all(&marks).expect("no marks");
+    let home = fastgate_store::Home::open(&fastgate_store::Located {
+        path: sample.home.path().join("fastgate"),
+        source: fastgate_store::Source::Variable,
+    });
+    let hour = "UPDATE target_run SET wall_ns = 3600000000000 WHERE target = 'other'";
+    fastgate_analytics::Store::open(&home.expect("the run's home"))
+        .and_then(|mut store| store.batch(|tx| tx.execute(hour, []).map(drop)))
+        .expect("`other` took an hour");
+    let (doc, exit) = run(&sample, &targets);
+    assert_eq!(exit, 0, "{doc}");
+    let threads = fs::read_to_string(sample.dir.path().join("threads"));
+    assert_eq!(threads.expect("what `wide` was told").trim(), "1", "{doc}");
+}
+
 /// The slow case of `atail` ends only once the two cases of `other` ran at once, so on three threads
 /// they need both slots it leaves.
 #[test]

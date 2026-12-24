@@ -447,21 +447,23 @@ impl Reader<'_> {
         }
         let own_place = (asked, (environment, launched));
         let places = mise::Places::new(own_place, (root_asked, &apart), &before);
-        let whiches = mise::whiches(&places.apart, self.answers);
-        let whiches_before = mise::whiches(&places.before, self.answers);
-        let steps_elsewhere = (apart.iter().zip(&whiches)).map(|(step, which)| Elsewhere {
+        let apart_ask = mise::all_ask(&places.apart, self.answers);
+        let before_ask = mise::all_ask(&places.before, self.answers);
+        let steps_elsewhere = (apart.iter().zip(&apart_ask)).map(|(step, asks)| Elsewhere {
             tools: &step.programs,
             programs: beside.programs,
             cwd: &loaded.root,
             search: &step.search,
-            which: &**which,
+            which: &*asks.which,
+            unasked: &*asks.unasked,
         });
-        let before = (before.iter().zip(&whiches_before)).map(|(it, which)| Elsewhere {
+        let before = (before.iter().zip(&before_ask)).map(|(it, asks)| Elsewhere {
             tools: &it.program,
             programs: &[],
             cwd: it.cwd,
             search: &it.search,
-            which: &**which,
+            which: &*asks.which,
+            unasked: &*asks.unasked,
         });
         let elsewhere: Vec<Elsewhere<'_>> = steps_elsewhere.chain(before).collect();
         // A command has no language, so any ignored file may be its input.
@@ -556,7 +558,7 @@ impl Reader<'_> {
             files.extend(extra);
         }
         let test_files = super::suites::selected(run, listing, &mut files, &mut facts)?;
-        let which = places.own.which(self.answers);
+        let asks = places.own.asks(self.answers);
         let mut request = declared::Request {
             root: &loaded.root,
             cwd,
@@ -572,7 +574,8 @@ impl Reader<'_> {
                 made: &beside.made,
                 scripts: &beside.scripts,
                 outputs: &build_outputs,
-                which: Some(&*which),
+                which: Some(&*asks.which),
+                unasked: Some(&*asks.unasked),
                 opens: check.map(|check| &check.opens),
                 reach_all: whole_reach,
                 own: check.is_none() && !checkout,
@@ -597,7 +600,8 @@ impl Reader<'_> {
                 asked,
                 search: request.search,
                 env: launched,
-                which: &*which,
+                which: &*asks.which,
+                paths: listing.paths(),
             };
             let ask =
                 |query: &ToolQuery| self.answers.ask(&moved(query, from), environment, launched);
@@ -609,12 +613,12 @@ impl Reader<'_> {
             if check.is_none() {
                 let reached = (&place, &started[..], &ask as &AskTool<'_>);
                 facts.extend(self.reached(run, (&reach, &own_reach), reached, listing)?);
-                let stepped = (&apart[..], &whiches[..]);
+                let stepped = (&apart[..], &apart_ask[..]);
                 let around = (&place, root_asked, &images[..]);
                 facts.extend(self.found_by_steps(stepped, around, &reach)?);
             }
         }
-        let by_mise = self.by_mise(&mut inputs, &places)?;
+        let by_mise = self.by_mise((&mut inputs, listing.paths()), &places)?;
         facts.extend(by_mise.facts);
         let images = (&images[..], asked);
         let launch = (environment, launched);
@@ -765,17 +769,17 @@ impl Reader<'_> {
     }
 
     /// What each step of `apart` finds in its own launch context, with the version managers
-    /// `whiches` asks for it.
+    /// `asks` asks for it.
     fn found_by_steps(
         &self,
-        (apart, whiches): (&[Apart], &[Box<Which<'_>>]),
+        (apart, asks): (&[Apart], &[mise::Asks<'_>]),
         (place, asked, images): (&python::Place<'_>, &Path, &[&str]),
         reach: &Reach,
     ) -> Result<Facts, Unkeyable> {
         let mut facts = Facts::new();
-        for (step, which) in apart.iter().zip(whiches) {
+        for (step, asks) in apart.iter().zip(asks) {
             let own = reach.reached_by(|entry| entry == step.index);
-            let around = (place, &**which, asked, images);
+            let around = (place, &*asks.which, asked, images);
             facts.extend(self.found_by_step(step, around, &own)?);
         }
         Ok(facts)

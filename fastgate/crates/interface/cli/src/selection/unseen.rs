@@ -22,7 +22,7 @@ mod told;
 /// Both declared reads and step inputs use the same Git listing, only when needed.
 pub(crate) struct Candidates<'a> {
     repo: &'a Repo,
-    /// The links that Git tracks.
+    /// The links that Git lists and that are no change.
     links: &'a [String],
     ignored: OnceCell<Option<Vec<String>>>,
     members: OnceCell<Option<Vec<String>>>,
@@ -87,7 +87,7 @@ fn look(loaded: &Loaded, candidates: &Candidates<'_>, changes: &Changes, save: b
         let built = compiled(store, &from_top, &seen);
         seen.found.extend(built);
     }
-    seen = seen.and(unowned(loaded, candidates, changes));
+    seen = seen.and(unowned(loaded, candidates, changes, &records));
     let Some(store) = store.filter(|_| !records.is_empty()) else {
         return seen;
     };
@@ -123,7 +123,7 @@ fn look(loaded: &Loaded, candidates: &Candidates<'_>, changes: &Changes, save: b
                 by,
                 kept_by: None,
             });
-        } else {
+        } else if !spells(candidates, Some(record), of_others(loaded, target)) {
             seen.settled.insert((*target).to_owned());
         }
     }
@@ -133,7 +133,7 @@ fn look(loaded: &Loaded, candidates: &Candidates<'_>, changes: &Changes, save: b
 /// The targets that count one of the listed files `changes`, by the records of their passes or
 /// because the config leads there in no other way. It looks at no file, so what Git ignores and
 /// what the config leaves unsure finds nothing here.
-pub(super) fn listed(loaded: &Loaded, candidates: &Candidates<'_>, changes: &Changes) -> Seen {
+pub(crate) fn listed(loaded: &Loaded, candidates: &Candidates<'_>, changes: &Changes) -> Seen {
     let repo = candidates.repo;
     let from_top = from_top(repo, changes);
     let store = crate::runview::kept_results(loaded, Some(repo));
@@ -143,8 +143,9 @@ pub(super) fn listed(loaded: &Loaded, candidates: &Candidates<'_>, changes: &Cha
         found: built.unwrap_or_default(),
         ..Seen::default()
     };
-    seen = seen.and(unowned(loaded, candidates, changes));
-    for (target, record) in records(loaded, store.as_ref()) {
+    let records = records(loaded, store.as_ref());
+    seen = seen.and(unowned(loaded, candidates, changes, &records));
+    for (target, record) in &records {
         let found = match &record.counted {
             _ if seen.finds(target) => None,
             // With no list, any file may count.
@@ -153,7 +154,7 @@ pub(super) fn listed(loaded: &Loaded, candidates: &Candidates<'_>, changes: &Cha
                 .map(|(path, by)| (Some(path.to_owned()), by)),
         };
         seen.found.extend(found.map(|(path, by)| Found {
-            target: target.to_owned(),
+            target: (*target).to_owned(),
             path,
             by,
             kept_by: None,
@@ -177,13 +178,20 @@ fn by_list<'c>(
 }
 
 /// The targets that count a changed path by a link that Git tracks, or because every target does.
-pub(crate) fn unowned(loaded: &Loaded, candidates: &Candidates<'_>, changes: &Changes) -> Seen {
+fn unowned(
+    loaded: &Loaded,
+    candidates: &Candidates<'_>,
+    changes: &Changes,
+    records: &Records<'_>,
+) -> Seen {
     let repo = candidates.repo;
     let changed = &from_top(repo, changes);
     let own = |path: &str| path.strip_prefix(repo.prefix.as_str()).map(str::to_owned);
     let untracked = |path: &str| own(path).is_some_and(|own| changes.untracked.contains(&own));
     let links = candidates.links;
-    let found = fastgate_cache::declared::unowned(loaded, repo, links, changed, untracked);
+    let counted = |target: &str| records.get(target)?.counted.as_ref();
+    let whole = |target: &str| counted(target).is_some_and(|counted| counted.reach);
+    let found = fastgate_cache::declared::unowned(loaded, repo, links, changed, untracked, whole);
     let found = found.into_iter().map(|(target, (path, by))| Found {
         target,
         path: Some(own(path).unwrap_or_else(|| path.to_owned())),
@@ -219,22 +227,15 @@ fn compiled(store: &Results, changed: &[String], seen: &Seen) -> Vec<Found> {
 /// looks nothing up, and the target's key still catches the file on its next run. A `.fastignore`
 /// `!` line spells the ignored files it keeps, so it looks up the targets that may read them.
 fn declared(loaded: &Loaded, candidates: &Candidates<'_>, records: &Records<'_>) -> Vec<Found> {
-    let repo = candidates.repo;
     let kept = Kept::new(loaded, candidates);
     let spells = |name: &str| {
-        let mut globs = spelled_inputs(loaded, name);
-        // A literal input already in the pass has its own revision check below.
-        // A glob can acquire a new ignored file without Git naming a change.
-        if let Some(counted) = records.get(name).and_then(|record| record.counted.as_ref()) {
-            globs.retain(|p| !counted.holds(&format!("{}{}", repo.prefix, p.glob)));
+        let mut globs: Vec<_> = own(loaded, name).cloned().collect();
+        if let Some(scope) = scope(loaded, name) {
+            let file = Path::new(fastgate_workspace::config::PROJECT_FILE);
+            let includes = scope.include_globs();
+            globs.extend(includes.map(|glob| Pattern::in_file(glob.to_owned(), file)));
         }
-        if globs.is_empty() {
-            return false;
-        }
-        let Some(entries) = candidates.ignored() else {
-            return true;
-        };
-        fastgate_cache::declared::spells_ignored(&globs, entries)
+        spells(candidates, records.get(name), globs)
     };
     let declares = |name: &str| match kept.line(name) {
         Some(kept_by) => Some(kept_by),
@@ -341,18 +342,37 @@ fn in_reach<'a>(
         .map(|path| (path.as_str(), Unseen::Reach))
 }
 
-/// The globs that can spell a path into ignored files for `target`: what it reads or writes again
-/// itself, because the selection finds the rest by another target, and the `include` entries of its
-/// boundaries, which a pass counts wherever Git ignores the path.
-fn spelled_inputs(loaded: &Loaded, target: &str) -> Vec<Pattern> {
-    let own = loaded.config.model.targets[target].inputs();
-    let mut globs: Vec<_> = own.cloned().collect();
-    if let Some(scope) = scope(loaded, target) {
-        let file = Path::new(fastgate_workspace::config::PROJECT_FILE);
-        let includes = scope.include_globs();
-        globs.extend(includes.map(|glob| Pattern::in_file(glob.to_owned(), file)));
+/// Whether one of `globs` spells a path into ignored files that the pass of `record` does not
+/// hold. A literal input already in the pass has a revision check of its own. A glob can acquire a
+/// new ignored file without Git naming a change.
+fn spells(candidates: &Candidates<'_>, record: Option<&Record>, mut globs: Vec<Pattern>) -> bool {
+    if let Some(counted) = record.and_then(|record| record.counted.as_ref()) {
+        globs.retain(|p| !counted.holds(&format!("{}{}", candidates.repo.prefix, p.glob)));
     }
-    globs
+    if globs.is_empty() {
+        return false;
+    }
+    let Some(entries) = candidates.ignored() else {
+        return true;
+    };
+    fastgate_cache::declared::spells_ignored(&globs, entries)
+}
+
+/// What `target` reads or writes again itself.
+fn own<'a>(loaded: &'a Loaded, target: &str) -> impl Iterator<Item = &'a Pattern> {
+    loaded.config.model.targets[target].inputs()
+}
+
+/// What the key of `target` counts by the reads and rewrites of other units: those it covers or
+/// follows, and the `parts` targets that run it.
+fn of_others(loaded: &Loaded, target: &str) -> Vec<Pattern> {
+    let leads = loaded.compiled.leads();
+    let suites = leads.suites().iter().filter(|suite| suite.runs(target));
+    let led = leads.to(target).into_iter().flat_map(|led| led.named());
+    let all = led.chain(suites.flat_map(|suite| &suite.reads));
+    all.filter(|glob| !own(loaded, target).any(|own| own == *glob))
+        .cloned()
+        .collect()
 }
 
 /// The boundaries a target reaches, or none when it reaches the whole project: it has no boundary,

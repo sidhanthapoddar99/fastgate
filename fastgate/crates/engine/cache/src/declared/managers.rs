@@ -2,9 +2,11 @@
 //! so it says nothing about what runs: the manager itself is asked which file it starts, and that
 //! file is the input.
 
+use super::programs::SearchPlace;
 use super::{blocked, refusal};
 use crate::Unkeyable;
-use fastgate_base::executable::{candidates, is_executable, passed_by};
+use fastgate_base::executable::{candidates, passed_by};
+use fastgate_base::path::{AskedPaths, GuardedPath};
 use std::{
     collections::BTreeSet,
     ffi::OsStr,
@@ -16,6 +18,10 @@ use std::{
 /// Asks a version manager, from the target's folder and in its environment, which file it starts
 /// for a program. `None` when it starts none here.
 pub type Which<'a> = dyn Fn(&Path, &str) -> Result<Option<String>, String> + Sync + 'a;
+
+/// Whether the answer of [`Which`] takes a while, because nobody asked for it yet. The one that is told
+/// so asks next, and all others only take its answer.
+pub type Unasked<'a> = dyn Fn(&Path, &str) -> bool + Sync + 'a;
 
 /// The managers that keep one `shims` folder in their own folder, which carries their name.
 const WITH_SHIMS: [&str; 7] = ["asdf", "goenv", "jenv", "mise", "nodenv", "pyenv", "rbenv"];
@@ -117,13 +123,13 @@ fn program_name(path: &Path) -> Option<&str> {
 /// stand-in is an error, because its version cannot be known.
 pub(super) fn classify(
     path: &Path,
-    (cwd, search): (&Path, &OsStr),
+    (cwd, search, paths): SearchPlace<'_>,
     which: Option<&Which<'_>>,
 ) -> Result<Program, Unkeyable> {
     let Some(name) = program_name(path) else {
         return Ok(Program::Itself);
     };
-    let Some(manager) = manager(path, name, (cwd, search))? else {
+    let Some(manager) = manager(path, name, (cwd, search, paths))? else {
         return Ok(Program::Itself);
     };
     let unknown = |why: &str| {
@@ -136,9 +142,11 @@ pub(super) fn classify(
         return Ok(Program::Idle);
     };
     let chosen = PathBuf::from(answer.trim());
-    if !chosen.is_absolute()
-        || fastgate_base::path::resolve_guarded(&chosen).is_none_or(|r| !is_executable(&r))
-    {
+    let starts = |chosen: &Path| {
+        let resolved = paths.resolve_guarded(chosen);
+        resolved.is_some_and(|resolved| paths.is_executable(&resolved))
+    };
+    if !chosen.is_absolute() || !starts(&chosen) {
         return Err(unknown("its answer names no program"));
     }
     Ok(Program::StandsFor(chosen))
@@ -149,24 +157,25 @@ pub(super) fn classify(
 fn manager(
     path: &Path,
     name: &str,
-    (cwd, search): (&Path, &OsStr),
+    (cwd, search, paths): SearchPlace<'_>,
 ) -> Result<Option<PathBuf>, Unkeyable> {
-    let real = fastgate_base::path::canonical(path)
-        .map_err(|_| refusal("an executable could not be resolved"))?;
+    let real = paths
+        .canonical(path)
+        .ok_or_else(|| refusal("an executable could not be resolved"))?;
     let stem = program_name(&real).unwrap_or_default();
     if name != "mise"
-        && let Some(mise) = mise(path, &real)
+        && let Some(mise) = mise(path, &real, paths)
     {
         return Ok(Some(mise));
     }
     if stem == "volta-shim" {
-        return sibling(&real, "volta")
-            .or_else(|| sibling(path, "volta"))
+        return sibling(&real, "volta", paths)
+            .or_else(|| sibling(path, "volta", paths))
             .map(Some)
             .ok_or_else(|| absent("volta"));
     }
     if name != "rustup"
-        && let Some(rustup) = sibling(&real, "rustup")
+        && let Some(rustup) = sibling(&real, "rustup", paths)
         && (stem == "rustup"
             || same_program(&rustup, &real)
                 .map_err(|_| refusal("the rustup proxy could not be verified"))?)
@@ -176,13 +185,13 @@ fn manager(
     let Some(owner) = shims_owner(path) else {
         return Ok(None);
     };
-    use fastgate_base::path::{GuardedPath, inspect_guarded};
-
     for candidate in candidates(cwd, search, owner.1)
         .chain(["bin", "libexec"].map(|folder| owner.0.join(folder).join(owner.1)))
     {
-        match inspect_guarded(&candidate) {
-            GuardedPath::Safe(resolved) if is_executable(&resolved) => return Ok(Some(candidate)),
+        match paths.inspect_guarded(&candidate) {
+            GuardedPath::Safe(resolved) if paths.is_executable(&resolved) => {
+                return Ok(Some(candidate));
+            }
             GuardedPath::Safe(_) | GuardedPath::Unsearchable => continue,
             GuardedPath::Blocked if passed_by(&candidate) => continue,
             GuardedPath::Blocked => {
@@ -196,15 +205,15 @@ fn manager(
 /// Mise's own program, when `path` is a link that leads to it at `real`: that file, or else a link on
 /// the way, is named `mise`. A release that somebody downloaded can keep its own name, and mise makes
 /// its stand-ins for the `mise` on the search path, which is then a link.
-pub(super) fn mise(path: &Path, real: &Path) -> Option<PathBuf> {
+pub(super) fn mise(path: &Path, real: &Path, paths: &AskedPaths) -> Option<PathBuf> {
     let named = |path: &Path| program_name(path) == Some("mise");
     if named(real) {
         return Some(real.to_owned());
     }
-    let next = |link: &PathBuf| Some(link.parent()?.join(fs::read_link(link).ok()?));
+    let next = |link: &PathBuf| Some(link.parent()?.join(paths.link(link)?));
     let links = std::iter::successors(next(&path.to_owned()), next);
     let link = links.take(MAX_LINKS).find(|link| named(link))?;
-    let folder = fastgate_base::path::canonical(link.parent()?).ok()?;
+    let folder = paths.canonical(link.parent()?)?;
     Some(folder.join(link.file_name()?))
 }
 
@@ -221,10 +230,10 @@ fn shims_owner(path: &Path) -> Option<(&Path, &'static str)> {
     Some((home, name))
 }
 
-fn sibling(path: &Path, name: &str) -> Option<PathBuf> {
+fn sibling(path: &Path, name: &str, paths: &AskedPaths) -> Option<PathBuf> {
     let program = path.with_file_name(format!("{name}{}", std::env::consts::EXE_SUFFIX));
-    let resolved = fastgate_base::path::resolve_guarded(&program)?;
-    is_executable(&resolved).then_some(program)
+    let resolved = paths.resolve_guarded(&program)?;
+    paths.is_executable(&resolved).then_some(program)
 }
 
 /// Whether two files in rustup's folder are one program: rustup installs each stand-in as a link
@@ -278,7 +287,9 @@ fn mise_is_known_by_its_file_and_by_a_link_that_leads_there() {
     ] {
         symlink(to, at(link)).unwrap();
     }
-    let found = |path: &str, name| manager(&at(path), name, (&root, OsStr::new(""))).unwrap();
+    let asked = AskedPaths::default();
+    let place = (&*root, OsStr::new(""), &asked);
+    let found = |path: &str, name| manager(&at(path), name, place).unwrap();
     assert_eq!(found("shims/by-link", "node"), Some(at("bin/mise")));
     assert_eq!(found("shims/by-file", "node"), Some(at("opt/mise")));
     for (itself, name) in [
@@ -300,7 +311,10 @@ fn program_resolution_checks_equal_sized_rustup_neighbors() {
     fs::write(&rustup, b"one").unwrap();
     fs::set_permissions(&rustup, fs::Permissions::from_mode(0o700)).unwrap();
     fs::write(&cargo, b"two").unwrap();
-    let chosen = || manager(&cargo, "cargo", (dir.path(), OsStr::new(""))).unwrap();
+    let chosen = || {
+        let place = (dir.path(), OsStr::new(""), &AskedPaths::default());
+        manager(&cargo, "cargo", place).unwrap()
+    };
     assert!(chosen().is_none());
     fs::copy(&rustup, &cargo).unwrap();
     assert_eq!(chosen().as_ref(), Some(&rustup));

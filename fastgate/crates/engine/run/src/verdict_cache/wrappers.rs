@@ -6,6 +6,7 @@
 use super::Unkeyable;
 use super::mise::unread;
 use super::snapshot::Reader;
+use fastgate_base::path::AskedPaths;
 use fastgate_cache::declared::{MiseConfig, RunInputs, may_be_wrapped};
 use fastgate_cache::input::{InputKind, declared_input};
 use std::collections::{BTreeMap, BTreeSet};
@@ -25,11 +26,11 @@ pub(super) struct Wrappers {
 const NAMED: usize = 5;
 
 impl Wrappers {
-    /// Those that may stand before a command that `inputs` found.
-    pub(super) fn of(inputs: &RunInputs) -> Self {
+    /// Those that may stand before a command that `inputs` found, in the look that `paths` is of.
+    pub(super) fn of(inputs: &RunInputs, paths: &AskedPaths) -> Self {
         let mut found = Found::new();
         for path in inputs.stamps().iter().map(|stamp| stamp.key().0) {
-            if let Some(mise) = may_be_wrapped(path) {
+            if let Some(mise) = may_be_wrapped(path, paths) {
                 let name = path.file_name().map(|name| name.to_string_lossy().into());
                 found.entry(mise).or_default().extend(name);
             }
