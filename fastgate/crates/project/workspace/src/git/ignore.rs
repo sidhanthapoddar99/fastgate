@@ -110,23 +110,35 @@ impl Repo {
         Ok(listed)
     }
 
-    /// A force-added config stays active even under a blanket ignore.
+    /// Those of `paths` that Git ignores. A force-added config stays active even under a blanket
+    /// ignore. The index only takes names out of the answer of the ignore rules, and Git reads it
+    /// whole for that. So the rules alone are asked first, and the index only about what they name.
     fn ignored_config(&self, paths: &BTreeSet<String>) -> fastgate_diag::Result<Vec<String>> {
+        let named = self.check_ignore(&["check-ignore", "--no-index", "-z", "--stdin"], paths)?;
+        if named.is_empty() {
+            return Ok(named);
+        }
+        self.check_ignore(&["check-ignore", "-z", "--stdin"], &named)
+    }
+
+    fn check_ignore<'p>(
+        &self,
+        words: &[&str],
+        paths: impl IntoIterator<Item = &'p String>,
+    ) -> fastgate_diag::Result<Vec<String>> {
         let mut input = Vec::new();
         for path in paths {
             input.extend_from_slice(b"./");
             input.extend_from_slice(path.as_bytes());
             input.push(0);
         }
-        let out = git_input(
-            &self.top.join(&self.prefix),
-            &["check-ignore", "-z", "--stdin"],
-            &[1],
-            &input,
-        )?;
+        let out = git_input(&self.top.join(&self.prefix), words, &[1], &input)?;
         Ok(nul_paths(&out.stdout)?
             .into_iter()
             .map(|p| p.trim_start_matches("./").to_owned())
             .collect())
     }
 }
+
+#[cfg(test)]
+mod tests;
