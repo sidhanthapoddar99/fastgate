@@ -11,7 +11,7 @@ use zbus::message::Type;
 use zbus::{DynamicType, Message, Variant};
 
 mod link;
-use link::Link;
+use link::{Calls, Link};
 
 pub(crate) const ROOT: &str = "/org/freedesktop/systemd1";
 pub(crate) const MANAGER: &str = "org.freedesktop.systemd1.Manager";
@@ -70,23 +70,61 @@ pub(crate) fn call(
 /// Sends `requests` at once on a kept connection, and waits until `end` for the answer to each,
 /// which can be an error reply.
 fn call_all(requests: &[Message], end: Instant) -> Result<Vec<Message>, CallError> {
+    let Sent {
+        mut link,
+        mut calls,
+    } = send_all(requests, end)?;
+    link.hear(&mut calls, end).map_err(CallError::Unanswered)?;
+    idle().push(link);
+    Ok(calls.replies())
+}
+
+/// Sends `requests` at once on a kept connection.
+fn send_all(requests: &[Message], end: Instant) -> Result<Sent, CallError> {
     let kept = idle().pop();
     if let Some(mut link) = kept {
-        match exchange(&mut link, requests, end) {
+        match link.send(requests, end) {
             // The bus went away since the last call, and another may serve its place now. Nothing
             // was sent, so the call can go out again.
             Err(CallError::Unsent(_)) => idle().clear(),
-            replies => return kept_open(link, replies?),
+            calls => return calls.map(|calls| Sent { link, calls }),
         }
     }
     let mut link = connect(end)?;
-    let replies = exchange(&mut link, requests, end)?;
-    kept_open(link, replies)
+    let calls = link.send(requests, end)?;
+    Ok(Sent { link, calls })
 }
 
-fn kept_open(link: Link, replies: Vec<Message>) -> Result<Vec<Message>, CallError> {
-    idle().push(link);
-    Ok(replies)
+/// Requests whose answers nobody has heard yet, on the connection they went out on. The manager need
+/// not act on a request whose sender is gone, so one that still wants the change keeps this.
+#[derive(Debug)]
+pub(crate) struct Sent {
+    link: Link,
+    calls: Calls,
+}
+
+/// Why requests are not known to be accepted.
+pub(crate) enum Unheard {
+    /// They were refused, or no answer can come any more.
+    Failed,
+    /// An answer is still missing.
+    Late(Sent),
+}
+
+impl Sent {
+    /// Waits until `end` for the answer to each request.
+    pub(crate) fn accepted(mut self, end: Instant) -> Result<(), Unheard> {
+        match self.link.hear(&mut self.calls, end) {
+            Ok(()) => {
+                idle().push(self.link);
+                let mut replies = self.calls.replies().into_iter();
+                let refused = replies.try_for_each(|reply| accepted(reply).map(drop));
+                refused.map_err(|_| Unheard::Failed)
+            }
+            Err(why) if why.kind() == io::ErrorKind::TimedOut => Err(Unheard::Late(self)),
+            Err(_) => Err(Unheard::Failed),
+        }
+    }
 }
 
 fn connect(end: Instant) -> Result<Link, CallError> {
@@ -105,18 +143,6 @@ fn request(
         .interface(method.interface)
         .build(body)
         .map_err(|why| CallError::Unsent(io::Error::other(why)))
-}
-
-/// Sends the calls on `link` and takes their replies, which can be error replies.
-fn exchange(
-    link: &mut Link,
-    requests: &[Message],
-    end: Instant,
-) -> Result<Vec<Message>, CallError> {
-    if end <= Instant::now() {
-        return Err(CallError::Unsent(elapsed()));
-    }
-    link.call(requests, end)
 }
 
 fn accepted(reply: Message) -> Result<Message, CallError> {
@@ -181,12 +207,12 @@ pub(crate) fn start_unit(
     call(method, &submission(name, properties), end).map(drop)
 }
 
-/// Changes the properties of live `units`, for as long as each lives. The requests go out together,
-/// so a slow answer about one unit does not keep the next from being asked for.
+/// Asks to change the properties of live `units`, for as long as each lives. The requests go out
+/// together, so a slow answer about one unit does not keep the next from being asked for.
 pub(crate) fn set_properties<const N: usize>(
     units: [(&str, Properties<'_>); N],
     end: Instant,
-) -> Result<(), CallError> {
+) -> Result<Sent, CallError> {
     let method = Method {
         object: ROOT,
         interface: MANAGER,
@@ -196,10 +222,7 @@ pub(crate) fn set_properties<const N: usize>(
         .into_iter()
         .map(|(name, properties)| request(method, &(name, true, properties)))
         .collect::<Result<Vec<_>, _>>()?;
-    let replies = call_all(&requests, end)?;
-    replies
-        .into_iter()
-        .try_for_each(|reply| accepted(reply).map(drop))
+    send_all(&requests, end)
 }
 
 /// Whether the manager holds a unit named `name`, in any state. The question goes on a connection
@@ -213,7 +236,7 @@ pub(crate) fn holds(name: &str, end: Instant) -> Result<bool, String> {
         name: "GetUnit",
     };
     let asked = connect(end)
-        .and_then(|mut link| exchange(&mut link, &[request(method, &(name,))?], end))
+        .and_then(|mut link| link.call(&[request(method, &(name,))?], end))
         .and_then(|mut replies| accepted(replies.pop().expect("one reply for the request")));
     match asked {
         Ok(_) => Ok(true),

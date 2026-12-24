@@ -129,6 +129,35 @@ fn workspace(config: &str, targets: &[(&str, usize, usize)]) -> Sample {
     sample
 }
 
+/// What a case does first that waits for a file in the workspace.
+const AFTER: &str = r#"
+fn after(file: &str) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(file);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !path.exists() {
+        assert!(std::time::Instant::now() < end, "no {file}");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+"#;
+
+/// Lets each case of `target` begin only once a build script of the crates of `other` runs, so how
+/// soon that build starts on a busy machine decides nothing.
+fn cases_wait_for_builds(root: &Path, target: &str, (other, slow): (&str, usize)) {
+    let edit = |path: String, from: &str, to: &str| {
+        let text = fs::read_to_string(root.join(&path)).expect("a source");
+        assert!(text.contains(from), "{path}: {text}");
+        write(root, &path, &text.replace(from, to));
+    };
+    let lib = format!("{target}/src/lib.rs");
+    edit(lib.clone(), "{ timed(", "{ after(\"builds\"); timed(");
+    edit(lib, TIMED, &format!("{TIMED}{AFTER}"));
+    let begins = "fn main() { std::fs::write(\"../builds\", \"\").unwrap();";
+    for n in 1..=slow {
+        edit(format!("{other}-s{n}/build.rs"), "fn main() {", begins);
+    }
+}
+
 /// A Rust target of the package `name`, with its output in a folder of its own.
 fn rust(name: &str) -> String {
     format!(
@@ -249,7 +278,7 @@ fn only_what_builds_steps_back(root: &Path, jobs: &[Span], cases: &[Span]) {
 
 /// 9 GiB fund three compiler jobs of 2 GiB and room for a case of 1.5 GiB, over every build of the
 /// run together. A case takes its memory from the same amount, whichever of them started first. The
-/// cases of `early` run while `late` builds.
+/// cases of `early` wait until `late` builds.
 #[test]
 fn a_build_and_the_cases_beside_it_share_one_amount_of_memory() {
     if guard_off() {
@@ -260,6 +289,7 @@ fn a_build_and_the_cases_beside_it_share_one_amount_of_memory() {
         &[("early", 8, 24), ("late", 16, 1)],
     );
     let root = sample.dir.path();
+    cases_wait_for_builds(root, "early", ("late", 16));
     gate(&sample, "9GiB");
     let (jobs, cases) = (spans(root, "build-times"), spans(root, "case-times"));
     assert_eq!((jobs.len(), most(&jobs, 0.0)), (24, 3), "{jobs:?}");
