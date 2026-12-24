@@ -7,6 +7,11 @@ use fastgate_lang_rust::builds::turn::{Lack, Place, Suite, Turns};
 use fastgate_run::machine::Allowance;
 use fastgate_workspace::config::JobId;
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
+
+/// How long threads of the run are free beside a suite that waits for more, before it starts on
+/// those. Most cases end sooner, and the suite then gets all it asks for.
+const SETTLES: Duration = Duration::from_secs(3);
 
 /// The run's table as its coordinator sees it.
 #[derive(Default)]
@@ -18,6 +23,8 @@ pub(super) struct Suites {
     /// The suites that stand in line, each under the run its worker will have, and what it lacked at
     /// its last ask.
     line: BTreeMap<JobId, (RunId, Lack)>,
+    /// Since when the run has had free threads while a suite stood in line.
+    free: Option<Instant>,
 }
 
 impl Suites {
@@ -62,10 +69,25 @@ impl Suites {
         let run = self.line.remove(id).map(|(run, _)| run);
         let run = run.unwrap_or_else(RunId::generate);
         match self.begin(run.as_str(), suite)? {
-            Ok(slots) => return Ok(Some((run, slots))),
+            Ok(slots) => {
+                self.free = None;
+                return Ok(Some((run, slots)));
+            }
             Err(lack) => self.line.insert(id.clone(), (run, lack)),
         };
         Ok(None)
+    }
+
+    /// Whether a suite in line starts on fewer threads than it asks for, because some of the run's
+    /// `width` have been free for a while and the others stay in use, as by one long case. The room
+    /// that comes free is kept for the first suite, so nothing else would use them meanwhile.
+    pub(super) fn settles(&mut self, width: u32) -> Result<bool, String> {
+        if self.line.is_empty() || self.width(None)? >= width {
+            self.free = None;
+            return Ok(false);
+        }
+        let since = self.free.get_or_insert_with(Instant::now);
+        Ok(since.elapsed() >= SETTLES)
     }
 
     /// What the suite of `id` lacks, when it stands in line.
@@ -265,6 +287,33 @@ mod tests {
         let started = suites.start(&second, suite(3, 1, GIB)).expect("an answer");
         assert!(started.is_some(), "nobody waits before it");
         assert!(suites.line.is_empty());
+    }
+
+    /// A suite waits a moment for the threads that it asked for, and then starts on those that were
+    /// free all that time.
+    #[test]
+    fn a_suite_settles_for_the_threads_that_stay_free() {
+        let (_dir, mut suites, _) = opened(4 * GIB);
+        let waits = JobId::Target("a".into());
+        assert_eq!(suites.begin("holder", suite(1, 3, 0)), Ok(Ok(3)));
+        assert_eq!(suites.settles(8), Ok(false), "nobody waits");
+        assert_eq!(suites.start(&waits, suite(2, 8, 0)), Ok(None));
+        let later = |suites: &mut Suites| {
+            assert_eq!(suites.settles(8), Ok(false), "five are free since now");
+            suites.free = suites.free.map(|since| since - SETTLES);
+        };
+        later(&mut suites);
+        assert_eq!(suites.settles(8), Ok(true));
+        assert_eq!(suites.settles(3), Ok(false), "the run has no thread left");
+        later(&mut suites);
+        assert_eq!(suites.settles(8), Ok(true));
+        let fewer = Suite {
+            least: 4,
+            ..suite(2, 8, 0)
+        };
+        let started = suites.start(&waits, fewer).expect("an answer");
+        assert_eq!(started.map(|(_, slots)| slots), Some(5));
+        assert_eq!(suites.free, None, "the next one waits its own moment");
     }
 
     /// Nobody would ever free the lost memory, so whoever waits for it stops with the reason.

@@ -27,7 +27,11 @@ fn step(name: &str, command: &str, says: &str) -> String {
 
 /// A project whose targets need the `steps`. Git ignores what they make.
 fn project(needs: &str, steps: &[String]) -> Project {
-    let lanes = LANES.replace("NEEDS", needs);
+    of_lanes(LANES, needs, steps)
+}
+
+fn of_lanes(lanes: &str, needs: &str, steps: &[String]) -> Project {
+    let lanes = lanes.replace("NEEDS", needs);
     let project = Project::command(&format!("{lanes}{}", steps.concat()));
     project.write(
         ".gitignore",
@@ -174,6 +178,57 @@ fn a_step_that_clears_and_makes_its_folder_again_keeps_the_pass() {
             let (reused, exit, report) = both(&project);
             assert_eq!((reused, exit), (2, 0), "{text}, {steps:?}: {report}");
         }
+    }
+}
+
+/// As [`clearing`], but the step puts a new file in the place of the old one, and the targets reach
+/// that file by a line of `reads` alone: one that spells it out, or a glob.
+fn replacing() -> [(&'static str, Project); 3] {
+    let next = "mkdir -p data/dist; cat data/input.txt > data/dist/next; \
+                mv data/dist/next data/dist/made";
+    ["data/dist/made", "data/dist/*", "data/dist/**"].map(|read| {
+        let reads = format!("['note']\nreads = ['{read}']");
+        let lanes = LANES.replace("['note', 'data/**']", &reads);
+        let steps = [step("make", next, BESIDE)];
+        (read, of_lanes(&lanes, "['make']", &steps))
+    })
+}
+
+#[test]
+fn a_step_that_replaces_its_file_keeps_the_pass_however_a_read_reaches_it() {
+    for (read, project) in replacing() {
+        let green = |wants: Option<usize>| {
+            let (reused, exit, report) = both(&project);
+            let wants = wants.unwrap_or(reused);
+            assert_eq!((reused, exit), (wants, 0), "{read}: {report}");
+        };
+        // The file is new to the first run, which costs one run more.
+        for wants in [None, None, Some(2)] {
+            green(wants);
+        }
+        for text in ["good two", "good three"] {
+            project.write("data/input.txt", text);
+            green(Some(0));
+            green(Some(2));
+        }
+        project.write("data/input.txt", "good four");
+        project.fresh_once(&format!("one target, {read}"));
+    }
+}
+
+/// Another program does during the test what the step does before it.
+#[test]
+fn a_file_of_a_step_that_anything_else_replaces_still_costs_the_pass() {
+    for (read, project) in replacing() {
+        project.fresh("the file is new");
+        project.write("data/input.txt", "good two");
+        let report = project.run_held(|project| {
+            project.write("data/dist/next", "good, by another");
+            let dist = project.root().join("data/dist");
+            fs::rename(dist.join("next"), dist.join("made")).expect("moved");
+        });
+        assert!(!why(&report).contains("was stored"), "{read}: {report}");
+        project.fresh_once(&format!("nothing was stored for the other file, {read}"));
     }
 }
 
