@@ -58,6 +58,19 @@ pub(super) fn ended(failure: &CommandFailure) -> &'static str {
     }
 }
 
+/// The step of a target that failed without a failing test. `None` when the run did not say.
+pub(crate) fn step(run: &CommandRun, failure: &CommandFailure) -> Option<&'static str> {
+    let cost = run.targets.iter().find(|t| t.target == failure.target)?;
+    match (cost.kind.as_str(), ended(failure)) {
+        (_, "could not run") => None,
+        ("lint", _) => Some("lint"),
+        ("typecheck", _) => Some("type check"),
+        ("check", _) => Some("check"),
+        (_, "did not compile") => Some("build"),
+        _ => cost.cases.is_none().then_some("before its first test"),
+    }
+}
+
 /// The same, with what the run knows of the target.
 fn whole_target(run: &CommandRun, failure: &CommandFailure) -> &'static str {
     let cost = run.targets.iter().find(|t| t.target == failure.target);

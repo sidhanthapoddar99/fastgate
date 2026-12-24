@@ -1,4 +1,6 @@
-//! Which run a detail is about, at every size: the ID with its button first, and the version.
+//! Which run a detail is about, at every size: the ID with its button, and the version.
+
+mod groups;
 
 use crate::app::Effect;
 use crate::pages::{Page, Room};
@@ -11,7 +13,7 @@ use fastgate_status::{Part, Status};
 use ratatui::crossterm::event::{MouseButton, MouseEventKind};
 
 #[test]
-fn the_id_of_a_run_is_the_first_line_of_its_details_at_every_size_with_its_whole_button() {
+fn the_id_of_a_run_is_in_its_details_at_every_size_with_its_whole_button() {
     let mut seen = Vec::new();
     for keys in ["1", "2"] {
         for theme in [
@@ -32,16 +34,12 @@ fn the_id_of_a_run_is_the_first_line_of_its_details_at_every_size_with_its_whole
                 };
                 for (width, rows) in (24..90).flat_map(|w| [1, 3, 6, 12, 40].map(|r| (w, r))) {
                     let lines = of(width, rows);
-                    let first = lines.first().expect("a line");
-                    let button = button(first, Button::CopyId);
+                    let mut buttons = lines.iter().filter_map(|l| button(l, Button::CopyId));
+                    let button = buttons.next();
                     let end = button
-                        .unwrap_or_else(|| panic!("{keys} {at}: {lines:?}"))
+                        .unwrap_or_else(|| panic!("{keys} {at} at {width} x {rows}: {lines:?}"))
                         .end;
-                    assert!(
-                        end <= width,
-                        "{keys} {at} at {width}: {}",
-                        plain(&first.spans)
-                    );
+                    assert!(end <= width, "{keys} {at} at {width}: {lines:?}");
                 }
                 seen.push(app.page);
             }
@@ -80,17 +78,18 @@ fn the_id_is_copied_by_a_click_in_a_small_and_in_a_large_panel() {
         let [Effect::Copy(id)] = keyed.as_slice() else {
             panic!("{keyed:?}");
         };
-        let rows: Vec<&str> = screen.lines().collect();
-        let top = rows
-            .iter()
-            .position(|l| l.contains("Details"))
-            .expect("a panel");
-        assert!(rows[top + 1].contains(id), "{width} x {height}\n{screen}");
+        let mut below = screen.lines().zip(0u16..);
+        let mut below = below.by_ref().skip_while(|(l, _)| !l.contains("Details"));
+        let row = below.find(|(l, _)| l.contains(id));
+        let row = row
+            .unwrap_or_else(|| panic!("{width} x {height}\n{screen}"))
+            .1;
         let all = (0..height).flat_map(|y| (0..width).map(move |x| (x, y)));
         let on = |at: &(u16, u16)| s.app().button_at((*at).into()) == Some(Button::CopyId);
         let places: Vec<(u16, u16)> = all.filter(on).collect();
         assert!(!places.is_empty(), "{width} x {height}\n{screen}");
         for at in places {
+            assert_eq!(at.1, row, "{width} x {height}\n{screen}");
             s.mouse(MouseEventKind::Down(MouseButton::Left), at);
             assert_eq!(
                 std::mem::take(&mut s.did),

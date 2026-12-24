@@ -5,6 +5,7 @@ use super::{NOT_KEPT, head};
 use crate::cx::Cx;
 use crate::fmt;
 use crate::model::runs::run_written;
+use crate::model::spent;
 use crate::model::sum::{Ratio, Sum};
 use crate::pages::opened::facts;
 use crate::pages::said::{Said, Tip};
@@ -18,7 +19,7 @@ const BAR: u16 = 24;
 
 pub(super) fn lines(cx: &Cx<'_>, run: &CommandRun, (width, names): (u16, u16)) -> Said {
     let mut said = Said::default();
-    said.add(head(cx, "What it used".into(), String::new(), width));
+    said.add(head(cx, "What it used", width));
     let place = (width, names);
     let busy = Busy::of(run);
     let shares = busy.share().map(|share| vec![(share, Role::Measure)]);
@@ -106,16 +107,11 @@ struct Busy {
 
 impl Busy {
     fn of(run: &CommandRun) -> Self {
-        let cpu: Option<Vec<u64>> = run
-            .targets
-            .iter()
-            .map(|t| t.cpu.read().map(|cpu| cpu.cpu_ms))
-            .collect();
         Self {
-            busy: facts::threads(run),
+            busy: spent::busy_run(run),
             held: run.grant_threads.filter(|n| *n > 0),
-            worked_ms: run.parts.read().map_or(0, |p| p.built_ms + p.tested_ms),
-            cpu_ms: cpu.map(|all| all.iter().sum()),
+            worked_ms: spent::worked(run).unwrap_or(0),
+            cpu_ms: spent::processor(run).sum(),
         }
     }
 
@@ -228,7 +224,7 @@ impl Memory {
 
 /// The memory of all targets together, on average over the time the run built and tested. `None`
 /// when one that ran was not measured, because the sum without it would be too small.
-fn average(run: &CommandRun) -> Option<u64> {
+pub(crate) fn average(run: &CommandRun) -> Option<u64> {
     let parts = run.parts.read()?;
     let worked = u128::from(parts.built_ms + parts.tested_ms);
     let ran = run.targets.iter().filter(|t| t.wall_ms > 0);

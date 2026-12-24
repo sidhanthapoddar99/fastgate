@@ -1,7 +1,10 @@
 //! How long a run has left, and when a waiting one may start. Nothing here knows the screen.
 
+use fastgate_base::progress::time_left;
+use fastgate_base::time::millis;
 use fastgate_status::{QueueView, Running, Waiting};
 use std::cmp::Reverse;
+use std::time::Duration;
 
 const SECOND: u64 = 1000;
 
@@ -39,10 +42,11 @@ pub(super) fn left(r: &Running, gone: u64) -> Left {
         return Left::Unknown;
     };
     let ran = r.running_ms.saturating_add(gone);
-    match ran.saturating_sub(usual) {
+    match time_left(Duration::from_millis(usual), Duration::from_millis(ran)) {
+        Some(left) => Left::For(millis(left)),
         // Less than a second over is not worth an alarm.
-        0..SECOND => Left::For(usual.saturating_sub(ran)),
-        over => Left::Over(over),
+        None if ran - usual < SECOND => Left::For(0),
+        None => Left::Over(ran - usual),
     }
 }
 

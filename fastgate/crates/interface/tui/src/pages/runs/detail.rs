@@ -6,7 +6,7 @@ use super::row::Set;
 use crate::cx::Cx;
 use crate::fmt;
 use crate::model::runs::silent;
-use crate::pages::ran::{self, Rows};
+use crate::pages::ran;
 use crate::pages::said::Said;
 use crate::pages::which::{self, Which};
 use crate::pages::{Detail, Room};
@@ -27,7 +27,6 @@ pub(super) fn detail(
     (old, room): (bool, Room),
 ) -> Detail {
     let set = super::row::set(cx, old);
-    let beside = super::row::told(cx, row, run, (set, room.width));
     let which = Which {
         run_id: run.short_id.as_deref(),
         project: &run.project,
@@ -37,23 +36,23 @@ pub(super) fn detail(
         fastgate: Some(&run.fastgate),
     };
     let facts = which::lines(cx, &which, (room.width, NAME));
-    // The bar, its signs and what the run wrote stand below in full where the box scrolls. A run
-    // that was stopped kept none of its parts, so it has only the short form.
-    let then = match (room.scrolls(), silent(run)) {
-        (true, None) => super::row::told_reused(cx, run, room.width),
-        (true, Some(_)) => beside,
-        (false, _) => beside
-            .into_iter()
-            .chain(signs(cx, run, set, room.width))
-            .collect(),
+    // The bar and what the run wrote stand below in full where the box scrolls. A run that was
+    // stopped kept none of its parts, so it has only the short form.
+    let others = match (room.scrolls(), silent(run)) {
+        (true, None) => Vec::new(),
+        _ => super::row::told(cx, row, run, (set, room.width)),
     };
-    let rows = Rows {
-        facts,
-        first: took(cx, row, run, room.width),
-        then,
-        after: Said::default(),
+    let few = matches!(set, Set::Wide | Set::Full);
+    let reused = ran::reuse(cx, run, (room.width, NAME)).filter(|_| room.scrolls() || !few);
+    let facts = facts
+        .time(took(cx, row, run, room.width))
+        .others(others)
+        .reused(reused);
+    let facts = match room.scrolls() {
+        true => facts,
+        false => facts.signs(signs(cx, run, set, room.width)),
     };
-    ran::ended(cx, run, rows, (room, NAME))
+    ran::ended(cx, run, (facts, Said::default()), (room, NAME))
 }
 
 /// The signs of the list's bars, last of the rows, so they give way first.

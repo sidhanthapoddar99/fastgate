@@ -54,9 +54,9 @@
  │ Integrations     · │ │                                                  │ │           more. On average a run       │
  │                    │ │                                                  │ │           builds for 1m 18s, and built │
  │                    │ │                                                  │ │           for 1m 05s before.           │
- │ Machine            │ │                                                  │ │ ── Try ─────────────────────────── ⧉ c │
+ │ Machine            │ │                                                  │ │ ── Try ─────────────────────────────── │
  │ Processor      72% │ │                                                  │ │ fastgate times --slowest 20 --         │
- │ Memory         65% │ │                                                  │ │ fastgate                               │
+ │ Memory         65% │ │                                                  │ │ fastgate  ⧉ c                          │
  │ Writes    212 MB/s │ │                                                  │ │           Lists its slowest tests,     │
  │                    │ │                                                  │ │           with how each one's time     │
  │ fastgate slot-3    │ │                                                  │ │           changed.                     │
@@ -97,8 +97,8 @@
  │                    │ │                                                                        │ │           before: 31% more. On average a run builds for  │
  │                    │ │                                                                        │ │           1m 18s, and built for 1m 05s before.           │
  │                    │ │                                                                        │ │                                                          │
- │ Machine            │ │                                                                        │ │ ── Try ───────────────────────────────────────────── ⧉ c │
- │ Processor      72% │ │                                                                        │ │ fastgate times --slowest 20 -- fastgate                  │
+ │ Machine            │ │                                                                        │ │ ── Try ───────────────────────────────────────────────── │
+ │ Processor      72% │ │                                                                        │ │ fastgate times --slowest 20 -- fastgate  ⧉ c             │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                                        │ │                                                          │
  │ 18.8/23.1/32       │ │                                                                        │ │           Lists its slowest tests, with how each one's   │
  │                    │ │                                                                        │ │           time changed.                                  │
@@ -144,8 +144,8 @@
  │ Integrations     · │ │                                                                                                         │ │ Why       Usually 2m 52s in full, and 2m 11s the week before: 31% more. On average  │
  │                    │ │                                                                                                         │ │           a run builds for 1m 18s, and built for 1m 05s before.                     │
  │                    │ │                                                                                                         │ │                                                                                     │
- │                    │ │                                                                                                         │ │ ── Try ──────────────────────────────────────────────────────────────────────── ⧉ c │
- │                    │ │                                                                                                         │ │ fastgate times --slowest 20 -- fastgate                                             │
+ │                    │ │                                                                                                         │ │ ── Try ──────────────────────────────────────────────────────────────────────────── │
+ │                    │ │                                                                                                         │ │ fastgate times --slowest 20 -- fastgate  ⧉ c                                        │
  │ Machine            │ │                                                                                                         │ │                                                                                     │
  │ Processor      72% │ │                                                                                                         │ │           Lists its slowest tests, with how each one's time changed.                │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                                                                         │ │                                                                                     │
@@ -192,8 +192,8 @@
  │ Help             ? │ │                                                                                                         │ │ Why       queue admission::a_full_machine_waits takes 14.2s. The target's other     │
  │ Integrations     · │ │                                                                                                         │ │           programs can take as long, so nothing says how much a run would gain.     │
  │                    │ │                                                                                                         │ │                                                                                     │
- │                    │ │                                                                                                         │ │ ── Try ──────────────────────────────────────────────────────────────────────── ⧉ c │
- │                    │ │                                                                                                         │ │ fastgate times --slowest 20 -- fastgate                                             │
+ │                    │ │                                                                                                         │ │ ── Try ──────────────────────────────────────────────────────────────────────────── │
+ │                    │ │                                                                                                         │ │ fastgate times --slowest 20 -- fastgate  ⧉ c                                        │
  │                    │ │                                                                                                         │ │                                                                                     │
  │ Machine            │ │                                                                                                         │ │           Lists its slowest tests, with how each one's time changed.                │
  │ Processor      72% │ │                                                                                                         │ │                                                                                     │
@@ -265,9 +265,9 @@
  │                    │ │                                                  │ │ Add       cache-inputs = "declared"    │
  │ Help             ? │ │                                                  │ │           under [target.fastgate] in   │
  │ Integrations     · │ │                                                  │ │           fastgate.toml                │
- │                    │ │                                                  │ │ ── Try ─────────────────────────── ⧉ c │
+ │                    │ │                                                  │ │ ── Try ─────────────────────────────── │
  │                    │ │                                                  │ │ fastgate run --cache-shadow --json     │
- │ Machine            │ │                                                  │ │ fastgate                               │
+ │ Machine            │ │                                                  │ │ fastgate  ⧉ c                          │
  │ Processor      72% │ │                                                  │ │ ! Careful Use --no-cache until it has  │
  │ Memory         65% │ │                                                  │ │           agreed over some days of     │
  │ Writes    212 MB/s │ │                                                  │ │           real changes.                │

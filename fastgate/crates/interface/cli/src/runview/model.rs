@@ -6,7 +6,7 @@
 
 pub(crate) mod human;
 
-use fastgate_base::progress::{State, Target as Shown};
+use fastgate_base::progress::{State, Target as Shown, time_left};
 use fastgate_base::time::millis;
 use fastgate_status::wait::QueueWait;
 use serde::Serialize;
@@ -31,7 +31,6 @@ struct Target {
     done: usize,
     failed: usize,
     started: Option<Instant>,
-    first_case: Option<Instant>,
     ended: Option<Instant>,
     /// What the machine lacks for each of its commands that waits for room to start.
     waits: Vec<String>,
@@ -67,7 +66,6 @@ impl Model {
                     done: 0,
                     failed: 0,
                     started: None,
-                    first_case: None,
                     ended: None,
                     waits: Vec::new(),
                 })
@@ -100,7 +98,6 @@ impl Model {
         self.queue = None;
         self.target(name).is_some_and(|t| {
             t.started.get_or_insert(now);
-            t.first_case.get_or_insert(now);
             t.done += 1;
             t.failed += usize::from(failed);
             t.becomes(State::Running)
@@ -138,24 +135,15 @@ impl Model {
         self.targets.iter().any(|t| t.started.is_some())
     }
 
-    /// The time left of target `t`: none once it ended; once cases flow, the cases left times the
-    /// measured rate; before that, its median less the time spent. `None` is unknown: no history,
-    /// or a target already slower than its median with no cases to measure.
+    /// The time left of target `t`: none once it ended, else its usual time less the time spent.
+    /// `None` is unknown: no history, or its usual time is over and it still runs. The pace of its
+    /// cases is no help then, because it says nothing about the one that hangs.
     fn target_left(t: &Target, now: Instant) -> Option<Duration> {
         if t.state.ended() {
             return Some(Duration::ZERO);
         }
-        let Some(started) = t.started else {
-            return t.plan.median;
-        };
-        if let Some(left) = by_rate(t, now) {
-            return Some(left);
-        }
-        let spent = now.saturating_duration_since(started);
-        t.plan
-            .median?
-            .checked_sub(spent)
-            .filter(|left| !left.is_zero())
+        let spent = t.started.map(|at| now.saturating_duration_since(at));
+        time_left(t.plan.median?, spent.unwrap_or_default())
     }
 
     /// The run's time left: its slowest lane, not the sum of every target. Unknown when any
@@ -178,7 +166,7 @@ impl Model {
         if start.is_zero() {
             return Some(Duration::ZERO);
         }
-        start.checked_sub(since).filter(|left| !left.is_zero())
+        time_left(start, since)
     }
 
     /// The time until the run ends: any queue wait, then the work left.
@@ -247,21 +235,6 @@ impl Model {
             targets,
         }
     }
-}
-
-/// The time left from the measured rate: from the first case's end, each further case's share of
-/// the time, times the cases left. `None` until two cases have ended, or once more cases ended
-/// than the history expects, because the rate then says nothing about the end.
-fn by_rate(t: &Target, now: Instant) -> Option<Duration> {
-    let total = t.plan.cases?;
-    let first = t.first_case?;
-    if t.done < 2 || t.done >= total {
-        return None;
-    }
-    let measured = u32::try_from(t.done - 1).ok()?;
-    let per_case = now.saturating_duration_since(first) / measured;
-    let left = u32::try_from(total - t.done).unwrap_or(u32::MAX);
-    Some(per_case.saturating_mul(left))
 }
 
 /// The model at one moment, as `--json`, the log and every view read it.

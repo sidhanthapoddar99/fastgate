@@ -10,7 +10,7 @@ pub(crate) mod improve;
 mod integrations;
 mod now;
 pub(crate) mod opened;
-mod ran;
+pub(crate) mod ran;
 pub(crate) mod runs;
 pub(crate) mod said;
 pub(crate) mod setup;

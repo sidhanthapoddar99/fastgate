@@ -1,17 +1,19 @@
 //! The last runs of what is selected, one small bar each, where the detail has rows to spare: how
 //! long each took against the usual time, in the colour of how it ended.
 
+use super::wait::NAME;
 use crate::cx::Cx;
 use crate::fmt;
 use crate::model::runs::{outcome, run_name};
 use crate::pages::said::{Said, Tip};
 use crate::theme::Role;
-use crate::widgets::{bar, ends};
+use crate::widgets::details::heading;
+use crate::widgets::{bar, label};
 use fastgate_status::CommandRun;
 use ratatui::text::{Line, Span};
 
 /// Fewer than this many rows say nothing that the other lines do not.
-const LEAST: usize = 4;
+const LEAST: usize = 5;
 /// More would be the Runs page.
 const MOST: usize = 10;
 /// The time of a run: `Fri 14:24`, or `2 Dec` when older.
@@ -63,7 +65,7 @@ pub(in crate::pages::now) fn command(
     }
 }
 
-/// A blank line, a head and a bar for each of the newest runs that `of` names, in at most `rows`.
+/// A blank line, a heading, the usual time and a bar for each of the newest runs that `of` names, in at most `rows`.
 /// Nothing when fewer than two such runs are kept or the rows are too few.
 pub(in crate::pages::now) fn lines(
     cx: &Cx<'_>,
@@ -80,7 +82,7 @@ pub(in crate::pages::now) fn lines(
         .runs()
         .iter()
         .filter_map(|run| of(run).map(|(ms, status)| (run, ms, status)))
-        .take((rows - 2).min(MOST))
+        .take((rows - 3).min(MOST))
         .collect();
     if runs.len() < 2 {
         return said;
@@ -94,14 +96,13 @@ pub(in crate::pages::now) fn lines(
         .max()
         .unwrap_or(1)
         .max(1);
-    let note = usual.map_or_else(String::new, |ms| format!("│ usual {}", fmt::took(ms)));
-    let head = ends(
-        Line::from(Span::styled(format!("Last runs of {name}"), t.bold())),
-        Line::from(t.span(Role::Dim, note)),
-        width,
-    );
+    let head = heading(t, &format!("Last runs of {name}"), width);
     let cells = usize::from(width).saturating_sub(WHEN + 2 + 2 + TOOK + 1);
     said.add([Line::default(), head]);
+    if let Some(ms) = usual {
+        let value = vec![Span::raw(fmt::took(ms)), t.span(Role::Dim, ", at the │")];
+        said.add([label(t, "Usual", NAME, value)]);
+    }
     for (run, ms, status) in runs {
         let line = bar_line(cx, (run, ms, status), (usual, most), cells);
         said.told(line, tip(cx, (run, ms, status), usual));

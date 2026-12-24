@@ -43,10 +43,10 @@ pub(in crate::pages::now) fn detail(cx: &Cx<'_>, r: &Running, room: Room) -> Det
         Some(targets) if !room.scrolls() => {
             said.add(targets_first(cx, targets, (facts, now), room));
         }
-        targets => {
-            said.add(which::first(facts, now, room.rows));
-            if let Some(targets) = targets {
-                said.join(ran::doing(cx, targets, cx.now_ms, room.width));
+        _ => {
+            said.add(facts.others(now).rows(room.rows.into()));
+            if let Some(targets) = lined(r, room) {
+                said.join(ran::doing(cx, targets, cx.now_ms, (room.width, NAME)));
             }
         }
     }
@@ -76,29 +76,36 @@ fn several(r: &Running) -> Option<&[Target]> {
     r.targets.as_deref().filter(|targets| targets.len() > 1)
 }
 
+/// The targets that have a line each below what the run does as a whole. A box with few rows keeps
+/// them for the rest when there is only one.
+fn lined(r: &Running, room: Room) -> Option<&[Target]> {
+    let targets = r.targets.as_deref().filter(|targets| !targets.is_empty());
+    targets.filter(|targets| targets.len() > 1 || room.scrolls())
+}
+
 fn names_of(targets: &[Target]) -> Vec<&str> {
     let mut names: Vec<&str> = targets.iter().map(|t| t.name.as_str()).collect();
     names.sort_unstable();
     names
 }
 
-/// A box with few rows: what the run uses, then as many targets as fit, what needs a look first.
+/// A box with few rows: what the run uses and as many targets as fit, what needs a look first,
+/// and before them as many of the other facts as are left.
 fn targets_first(
     cx: &Cx<'_>,
     targets: &[Target],
     (facts, now): (which::Facts, Vec<Line<'static>>),
     room: Room,
 ) -> Vec<Line<'static>> {
-    let listed = ran::doing(cx, targets, cx.now_ms, room.width).lines;
-    // Its first line is empty, to stand apart from lines above it.
-    let mut lines: Vec<_> = listed.into_iter().skip(1).collect();
-    let used = now.len().min(usize::from(room.rows / 3));
-    lines.truncate(usize::from(room.rows).saturating_sub(used));
-    now.into_iter()
-        .take(used)
-        .chain(lines)
-        .chain(facts.all())
-        .collect()
+    let listed = ran::doing(cx, targets, cx.now_ms, (room.width, NAME)).lines;
+    // Without the empty line and the heading that set them apart in a box that scrolls.
+    let mut lines: Vec<_> = listed.into_iter().skip(2).collect();
+    let rows = usize::from(room.rows);
+    let used = now.len().min(rows / 3);
+    lines.truncate(rows.saturating_sub(used));
+    let now = now.into_iter().take(used).collect();
+    let facts = facts.others(now).rows(rows - lines.len());
+    facts.into_iter().chain(lines).collect()
 }
 
 /// What it does now: what holds the queue, what is wrong, what it uses, and whom it holds up.
@@ -111,7 +118,7 @@ fn doing(cx: &Cx<'_>, r: &Running, room: Room) -> Vec<Line<'static>> {
     lines.extend(uses(cx, q, r, room));
     let said = [
         asked(r),
-        does(r),
+        does(r, room),
         waits(r),
         waited_for(cx, q, r),
         inside(cx, r),
@@ -134,13 +141,14 @@ fn asked(r: &Running) -> Fact {
     Some(("Asked for", text))
 }
 
-/// What the only target of the run does now, or that nothing says it of several.
-fn does(r: &Running) -> Fact {
+/// What the only target of the run does now, where it has no line of its own that says it, or that
+/// nothing says it of several.
+fn does(r: &Running, room: Room) -> Fact {
     if live::is_untold(r) {
         let text = "not told by the fastgate of this run, or on this system";
         return Some(("Targets", text.to_owned()));
     }
-    let [target] = r.targets.as_deref()? else {
+    let [target] = r.targets.as_deref().filter(|_| !room.scrolls())? else {
         return None;
     };
     let text = match target.state {

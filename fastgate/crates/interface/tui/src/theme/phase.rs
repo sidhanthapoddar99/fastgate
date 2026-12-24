@@ -49,6 +49,11 @@ impl Phase {
         ][self.place()]
     }
 
+    /// The same in one word.
+    pub(crate) fn word(self) -> &'static str {
+        ["waited", "ready", "built", "tested", "finished"][self.place()]
+    }
+
     /// The column it counts under in a table, which is also its colour.
     pub(crate) fn activity(self) -> Activity {
         match self {

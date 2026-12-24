@@ -7,7 +7,7 @@ use crate::fmt;
 use crate::model::runs::outcome;
 use crate::pages::said::{Said, Tip};
 use crate::theme::Role;
-use crate::widgets::bar;
+use crate::widgets::{bar, told};
 use fastgate_base::progress::{State, Target};
 use fastgate_status::outcome;
 use ratatui::text::{Line, Span};
@@ -22,11 +22,18 @@ const ORDER: [State; 6] = [
     State::Passed,
 ];
 
-/// Every target of a run of several, at `now_ms`.
-pub(crate) fn doing(cx: &Cx<'_>, targets: &[Target], now_ms: u64, width: u16) -> Said {
+/// Under their heading, how many targets do what, and a line for each at `now_ms`. `column`: the
+/// cells of the names of the facts.
+pub(crate) fn doing(
+    cx: &Cx<'_>,
+    targets: &[Target],
+    now_ms: u64,
+    (width, column): (u16, u16),
+) -> Said {
     let mut said = Said::default();
-    let title = fmt::count(targets.len() as u64, "target", "targets");
-    said.add(head(cx, title, counts(targets), width));
+    said.add(head(cx, "What runs now", width));
+    let all = format!("{}: {}", targets.len(), counts(targets));
+    said.add(told(cx.theme, "Targets", &all, width, column));
     let names = names_width(targets.iter().map(|t| t.name.as_str()), width);
     let says: Vec<String> = targets.iter().map(|t| says(t, now_ms)).collect();
     let words = says.iter().map(|s| fmt::cells(s)).max().unwrap_or(0);

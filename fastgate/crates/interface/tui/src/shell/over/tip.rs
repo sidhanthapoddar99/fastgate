@@ -32,7 +32,7 @@ pub(crate) fn at(app: &App, at: Position) -> Option<Tip> {
         return Some(Tip::new(COPIES));
     }
     if let Some((time, line)) = app.time_at(at) {
-        return time.tip(line);
+        return time.tip(&app.cx()?, line);
     }
     if !matches!(app.mode, Mode::Menu | Mode::Page) {
         return None;

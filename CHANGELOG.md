@@ -4,6 +4,15 @@
 
 Changed
 
+- **A run's details end with its time line and the table under it,** for every run that ended, also one of a single target. The first bar is the whole run with its parts, and each target stands under it on the same scale. The table has each target's threads, wait, build and test times, memory and what it wrote. It replaces "Where the time went" and the list of targets, and the page of a run shows the same.
+- **"Why it failed" has a named row for each thing:** the result, how many tests failed, passed, were skipped or did not run, then the target, the test or the step, the reason and the place in the code. "Why it could not run" and "How far it got" have the same form. A run says only what it recorded, and the mouse over a count says what is in it.
+- The facts at the top of a run's details stand in groups: what names the run, where it ran, what only some runs have, and its time with how much it reused. They are the same on Now and on Runs.
+- In every details panel, a dividing line holds its title and nothing else. The copy and open buttons stand behind the command or the text they belong to.
+- On the page of a run, the waiting, the start and the end of a run no longer have lines of their own: they are parts of the bar of the whole run, however short they were. More targets fit in the same room.
+- A running run of one target shows the line of that target in its details, as a run of several does.
+- The busy threads of a run are one number everywhere, counted over the time in which it built and tested. The table on the page of a run counted its waiting too, so it showed fewer.
+- **The time left of a run is its usual time less the time so far, and "unknown" once that is over.** Before, `fastgate run` took the pace of the tests that had ended, so one hanging test at the end showed `229ms left`, then `857ms left`, for as long as it hung. The live view goes by the same rule and says how far the run is over its usual time.
+- When a target's writes were not counted, the mouse over its row says why, and what turns the counting on.
 - **rustfmt checks a large project on all its cores.** rustfmt itself uses one thread, so one call over 2,900 files kept the rest of the machine idle. A `rustfmt` unit now splits its files into batches of 50 or more and runs one for each thread it has. The report stays the same.
 - `threads` in `[format]` or `[rust]` now also limits a `rustfmt` unit. Before, it had no effect there.
 - **Choosing what to run is faster in projects with many targets.** The globs of a boundary are compiled once and no longer for each target that uses it.

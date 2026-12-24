@@ -37,7 +37,7 @@ fn a_finished_run_is_a_row_that_enter_opens() {
         );
         assert!(screen.contains("Enter open "), "{screen}");
         let told = stage.screens(width, height);
-        for said in ["timed out after 30s", "tests/sidebar.spec.ts:31"] {
+        for said in ["timed out after 30s", "sidebar.spec.ts:31"] {
             assert!(told.contains(said), "{told}");
         }
         stage.press("enter");
@@ -265,7 +265,7 @@ fn a_target_keeps_the_letters_of_its_name() {
     stage.styled(120, 40);
     stage.press("down");
     let screen = stage.screens(120, 40);
-    assert!(screen.contains("✗ broken failed"), "{screen}");
+    assert!(screen.contains("Target       broken"), "{screen}");
 }
 
 #[test]
@@ -311,6 +311,6 @@ fn the_details_name_the_run_where_it_ran_and_how_long_a_failure_took() {
         .nth(1)
         .unwrap_or_default()
         .to_owned();
-    assert!(line(&failed, "It took").contains(&took), "{took}\n{failed}");
+    assert!(line(&failed, "Time  ").contains(&took), "{took}\n{failed}");
     assert!(failed.contains("this machine, dev-desktop"), "{failed}");
 }

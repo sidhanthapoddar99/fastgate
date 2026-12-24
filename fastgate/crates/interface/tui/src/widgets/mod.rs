@@ -86,17 +86,8 @@ pub(crate) fn commands(
     width: u16,
 ) -> Vec<Line<'static>> {
     let text = details::text(t, command, width.saturating_sub(names));
-    let mut lines = under(t, (name, names), text);
-    let button = details::Button::Copy.spans(t, true);
-    let wide = APART + button.iter().map(Span::width).sum::<usize>();
-    match lines.last_mut() {
-        Some(last) if last.width() + wide <= usize::from(width) => {
-            last.push_span(Span::raw(" ".repeat(APART)));
-            last.spans.extend(button);
-        }
-        _ => lines.push(label(t, "", names, button)),
-    }
-    lines
+    let lines = under(t, (name, names), text);
+    details::pressed(t, lines, details::Button::Copy, (width, names))
 }
 
 /// `left`, and `right` so that it ends at `width`. `left` is cut first.

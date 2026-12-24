@@ -1,5 +1,5 @@
 use super::*;
-use fastgate_status::{Cpu, Part, TargetPhases, Writes};
+use fastgate_status::{CommandParts, Cpu, Part, TargetPhases, Writes};
 
 /// A target of kind `test` that took this long, the last `own` of it its own.
 fn cost(wall: u64, own: u64, phases: [Option<u64>; 3]) -> TargetCost {
@@ -111,11 +111,8 @@ fn the_run_stands_on_its_own_clock_and_adds_up_to_its_whole_time() {
     let both = [Some(40), Some(40), Some(0)];
     let run = run(vec![cost(80, 80, both), cost(80, 80, both)]);
     assert_eq!(parts(Spent::run(&run)), [10, 40, 42, 8]);
-    let known = run.parts.read().expect("its parts");
-    assert_eq!(parts(Spent::startup(known)), [10, 0, 0, 5]);
-    assert_eq!(parts(Spent::finishing(known)), [0, 0, 0, 3]);
-    // 320 of processor time over the 100 that the run took.
-    assert_eq!(busy_whole(&run), Ratio::Exact(3.2));
+    // 320 of processor time over the 82 in which it built and tested: it held no threads before.
+    assert_eq!(busy_run(&run), Ratio::Exact(320.0 / 82.0));
 }
 
 #[test]
@@ -126,9 +123,10 @@ fn a_run_with_a_target_nobody_measured_has_a_floor_and_one_that_never_started_co
     let mut never = cost(0, 0, [None, None, None]);
     (never.status, never.cpu) = (outcome::NOT_RUN.into(), unknown());
     let mut run = run(vec![cost(80, 80, all), never, cut]);
-    assert_eq!(busy_whole(&run), Ratio::AtLeast(1.6));
+    assert_eq!(busy_run(&run), Ratio::AtLeast(1.9));
     run.targets.truncate(2);
-    assert_eq!(busy_whole(&run), Ratio::Exact(1.6));
+    assert_eq!(busy_run(&run), Ratio::Exact(160.0 / 82.0));
     run.parts = unknown();
+    assert_eq!(busy_run(&run), Ratio::Unknown);
     assert_eq!(Spent::run(&run).on(Activity::Wait), None);
 }

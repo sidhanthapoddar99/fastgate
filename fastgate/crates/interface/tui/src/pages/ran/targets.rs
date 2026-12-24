@@ -1,178 +1,13 @@
-//! Each target of a run that ended, on its run's own time scale, with the time it took and, where
-//! there is room, what it used. The ones whose pass was reused stand under them.
+//! All that is known of one target of a run that ended, for the mouse over its row.
 
-use super::{NOT_KEPT, head, names_width, padded};
+use super::NOT_KEPT;
 use crate::cx::Cx;
 use crate::fmt;
 use crate::model::runs::outcome;
 use crate::model::spent::{Own, before, busy, own, started};
-use crate::pages::Side;
-use crate::pages::opened::timeline::lane;
-use crate::pages::said::{Said, Tip};
-use crate::theme::{Activity, Phase, Role};
-use crate::widgets::{filled, legend};
-use fastgate_status::{CaseCounts, CommandRun, ReusedPass, TargetCost};
-use ratatui::text::{Line, Span};
-
-const TOOK: u16 = 7;
-/// What each target used, where the bars keep at least `BAR` cells: threads, memory, written.
-const USED: [u16; 3] = [7, 9, 8];
-const BAR: u16 = 18;
-
-pub(super) fn lines(cx: &Cx<'_>, run: &CommandRun, width: u16) -> Said {
-    let mut said = Said::default();
-    let (ran, reused) = (run.targets.len(), run.reused.len());
-    if ran + reused < 2 {
-        return said;
-    }
-    let note = match (ran, reused) {
-        (0, _) => "all reused".to_owned(),
-        (_, 0) => "all ran".to_owned(),
-        _ => format!("{ran} ran, {reused} reused"),
-    };
-    let what = match run.targets.iter().all(|t| t.kind == "test") {
-        true => "targets",
-        false => "targets and checks",
-    };
-    let title = format!("{} {what}", ran + reused);
-    said.add(head(cx, title, note, width));
-    let table = Table::of(cx, run, width);
-    if ran > 0 {
-        said.add([table.heads()]);
-    }
-    let mut targets: Vec<&TargetCost> = run.targets.iter().collect();
-    targets.sort_by_key(|t| (t.start_ms.is_none(), t.start_ms));
-    for one in targets {
-        said.told(table.row(one), target(one));
-    }
-    for pass in &run.reused {
-        said.told(table.reused(pass), reused_tip(pass));
-    }
-    // Last, so that it gives way before a target does.
-    said.add(table.legend(width));
-    said
-}
-
-struct Table<'a> {
-    cx: &'a Cx<'a>,
-    run: &'a CommandRun,
-    names: usize,
-    bar: u16,
-    used: bool,
-    /// The memory of each target is its average, not the most that it took.
-    average: bool,
-}
-
-impl<'a> Table<'a> {
-    fn of(cx: &'a Cx<'a>, run: &'a CommandRun, width: u16) -> Self {
-        let ran = run.targets.iter().map(|t| t.target.as_str());
-        let names = names_width(
-            ran.chain(run.reused.iter().map(|t| t.target.as_str())),
-            width,
-        );
-        // The sign with its space, and a space on each side of the bar.
-        let taken = u16::try_from(names).unwrap_or(0) + 2 + 2 + TOOK;
-        let bar = width.saturating_sub(taken);
-        let used: u16 = USED.iter().map(|cells| cells + 1).sum();
-        let room = bar.checked_sub(used).filter(|bar| *bar >= BAR);
-        Self {
-            cx,
-            run,
-            names,
-            bar: room.unwrap_or(bar),
-            used: room.is_some(),
-            average: run.targets.iter().any(|t| t.average_bytes.is_some()),
-        }
-    }
-
-    /// The colours of the bars, under them where that leaves no word cut. Nothing when no bar has
-    /// one.
-    fn legend(&self, width: u16) -> Option<Line<'static>> {
-        let ran = self.run.targets.iter();
-        let shown: Vec<Activity> = ran
-            .flat_map(|cost| lane::shows(cost, self.run.whole_ms, self.bar))
-            .collect();
-        let entries = legend::line(self.cx.theme, &shown);
-        let room = usize::from(width).checked_sub(entries.width())?;
-        let mut line = Line::raw(" ".repeat(room.min(self.names + 3)));
-        line.extend(entries.spans);
-        (!shown.is_empty()).then_some(line)
-    }
-
-    fn line(
-        &self,
-        (sign, name): (Span<'static>, Span<'static>),
-        bar: Vec<Span<'static>>,
-        numbers: impl IntoIterator<Item = String>,
-    ) -> Line<'static> {
-        let mut line = Line::from(vec![sign, Span::raw(" "), name, Span::raw(" ")]);
-        line.spans
-            .extend(filled(Line::from(bar), self.bar, Side::Left).spans);
-        let used = USED.into_iter().filter(|_| self.used);
-        for (number, cells) in numbers.into_iter().zip([TOOK].into_iter().chain(used)) {
-            line.push_span(Span::raw(" "));
-            line.spans
-                .extend(filled(Line::raw(number), cells, Side::Right).spans);
-        }
-        line
-    }
-
-    fn heads(&self) -> Line<'static> {
-        let t = self.cx.theme;
-        let dim = |text: String| t.span(Role::Dim, text);
-        let names = (Span::raw(" "), dim(padded("", self.names)));
-        // Runs before the average was kept have only the most that each target took.
-        let memory = if self.average { "Memory" } else { "Most mem" };
-        let heads = ["Took", "Threads", memory, "Written"].map(str::to_owned);
-        let mut line = self.line(names, vec![dim("When it ran".into())], heads);
-        for span in &mut line.spans {
-            span.style = t.style(Role::Dim);
-        }
-        line
-    }
-
-    fn row(&self, target: &TargetCost) -> Line<'static> {
-        let (sign, _, role) = outcome(&target.status);
-        let name = Span::raw(padded(&target.target, self.names));
-        let memory = match self.average {
-            true => target.average_bytes,
-            false => target.peak_bytes,
-        };
-        let numbers = [
-            fmt::took(target.wall_ms),
-            busy(target).map_or_else(dash, fmt::threads),
-            memory.map_or_else(dash, fmt::gib),
-            written(target).map_or_else(dash, fmt::disk),
-        ];
-        let bar = lane::of(self.cx.theme, target, self.run.whole_ms, self.bar);
-        self.line((self.cx.theme.span(role, sign), name), bar, numbers)
-    }
-
-    fn reused(&self, pass: &ReusedPass) -> Line<'static> {
-        let t = self.cx.theme;
-        let says = match pass.saved_ms {
-            Some(ms) => format!("reused, saved {}", fmt::took(ms)),
-            None => "reused".to_owned(),
-        };
-        let name = t.span(Role::Dim, padded(&pass.target, self.names));
-        let sign = t.span(Role::Ok, "✓");
-        Line::from(vec![
-            sign,
-            Span::raw(" "),
-            name,
-            Span::raw(" "),
-            t.span(Role::Dim, says),
-        ])
-    }
-}
-
-fn dash() -> String {
-    "—".to_owned()
-}
-
-fn written(target: &TargetCost) -> Option<u64> {
-    target.writes.read().map(|w| w.bytes)
-}
+use crate::pages::said::Tip;
+use crate::theme::Phase;
+use fastgate_status::{CaseCounts, ReusedPass, Switch, TargetCost};
 
 /// All that is known of a target that failed or was given up before it began.
 pub(crate) fn never_started(name: &str) -> Tip {
@@ -181,7 +16,7 @@ pub(crate) fn never_started(name: &str) -> Tip {
 }
 
 /// All that is kept of one target.
-pub(crate) fn target(target: &TargetCost) -> Tip {
+pub(crate) fn target(cx: &Cx<'_>, target: &TargetCost) -> Tip {
     if !started(target) {
         return never_started(&target.target);
     }
@@ -202,7 +37,30 @@ pub(crate) fn target(target: &TargetCost) -> Tip {
         .fact("Threads", kept(threads))
         .maybe("Idle", idle)
         .fact("Memory", memory(target))
-        .fact("Written", kept(written(target).map(fmt::disk)))
+        .fact("Written", written(cx, target))
+}
+
+/// What it wrote, or why nobody counted it and what a person can do about that.
+fn written(cx: &Cx<'_>, target: &TargetCost) -> String {
+    if let Some(wrote) = target.writes.read() {
+        return fmt::disk(wrote.bytes);
+    }
+    let Some(why) = target.writes.why() else {
+        return NOT_KEPT.to_owned();
+    };
+    // How the counter names it: more than one launcher was at work.
+    if !why.contains("overlapped") {
+        return format!("{NOT_KEPT}: {why}");
+    }
+    let mut abilities = cx.doc.capabilities.iter();
+    let off = abilities.any(|c| c.name == "io-accounting" && c.state != Switch::On);
+    let turn_on = match off {
+        true => " Turn it on: page Global, f.",
+        false => "",
+    };
+    format!(
+        "{NOT_KEPT}: other targets ran beside it, and it is counted only while one runs alone.{turn_on}"
+    )
 }
 
 /// What its time went into, or why nobody can say.
@@ -280,7 +138,7 @@ fn memory(target: &TargetCost) -> String {
     }
 }
 
-fn reused_tip(pass: &ReusedPass) -> Tip {
+pub(crate) fn reused(pass: &ReusedPass) -> Tip {
     let saved = pass
         .saved_ms
         .map(|ms| format!("{}, what that run took", fmt::took(ms)));

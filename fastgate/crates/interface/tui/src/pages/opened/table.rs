@@ -1,44 +1,46 @@
-//! The table under the bars of an opened run: what the time of each target went into, and of the
-//! run itself. Its heading has the colours of the bars, so it is their legend.
+//! The table under the bars of a run: what the time of each target went into and what it used, and
+//! the same of the run itself. Its heading has the colours of the bars, so it is their legend.
 
 mod cells;
 mod tell;
 mod view;
 
-use crate::app::opened::{OpenTarget, Opened, Spot};
+use super::timebox::Drawn;
+use crate::app::opened::Spot;
 use crate::cx::Cx;
 use crate::fmt;
 use crate::pages::Side;
 use crate::theme::{Activity, Role, Theme};
 use crate::widgets::{filled, legend};
-use cells::{Told, note, numbers};
-use fastgate_status::CommandRun;
+use cells::{NUMBERS, Told, note, notes_of_run, numbers};
 use ratatui::text::{Line, Span};
 pub(super) use tell::tip;
 pub(super) use view::{View, needs};
 
 /// The mark of the row in view, and the space after it.
 const MARK: usize = 2;
-/// The least that a number takes, so that `unknown` fits.
-const NUMBER: usize = 7;
-const TOTAL: &str = "Total";
+/// The least that a name takes, so that `whole run` fits. With no room for more, a long name is
+/// cut.
+const NAME: usize = 10;
 const NOTE: &str = "Note";
+/// The places among the numbers of those that can give way.
+const OTHERS: usize = 4;
+const TOTAL: usize = 5;
+const MEMORY: usize = 6;
+const WRITTEN: usize = 7;
 
 /// The rule, the heading, the rows in view, a rule and the run itself.
 pub(super) fn lines(
     cx: &Cx<'_>,
-    opened: &Opened,
-    run: &CommandRun,
+    drawn: &Drawn<'_>,
     (view, width): (&View, u16),
 ) -> Vec<Line<'static>> {
     let t = cx.theme;
-    let targets = opened.targets();
     let table = Table {
         t,
-        run,
-        columns: Columns::of(t, view.all(), &targets, width.into()),
-        targets: &targets,
-        shown: opened.shown(),
+        drawn,
+        average: average(drawn),
+        columns: Columns::of(t, view.all(), drawn, width.into()),
     };
     let (above, below) = view.hidden();
     let mut lines = vec![rule(t, (above, "above"), width), table.head()];
@@ -46,6 +48,13 @@ pub(super) fn lines(
     lines.push(rule(t, (below, "below"), width));
     lines.push(table.row(Spot::Whole));
     lines
+}
+
+/// Whether the memory of each target is its average. Runs before that was kept have only the most
+/// that each took.
+fn average(drawn: &Drawn<'_>) -> bool {
+    let mut targets = drawn.run.targets.iter();
+    targets.any(|t| t.average_bytes.is_some())
 }
 
 /// A line across the box, which says how many rows are out of view on its side.
@@ -60,9 +69,8 @@ fn rule(t: &Theme, (hidden, side): (usize, &str), width: u16) -> Line<'static> {
 
 struct Table<'a> {
     t: &'a Theme,
-    run: &'a CommandRun,
-    targets: &'a [OpenTarget<'a>],
-    shown: Spot,
+    drawn: &'a Drawn<'a>,
+    average: bool,
     columns: Columns,
 }
 
@@ -70,31 +78,33 @@ impl Table<'_> {
     fn head(&self) -> Line<'static> {
         let c = &self.columns;
         let dim = |text: &str| Line::from(self.t.span(Role::Dim, text.to_owned()));
-        let parts = Activity::ALL.map(|a| Line::from(legend::entry(self.t, a)));
-        let numbers = [dim(c.busy)].into_iter().chain(parts).chain([dim(TOTAL)]);
-        let note = c.note.then(|| dim(NOTE));
+        let numbers = heads(self.t, c.busy, self.average);
+        let note = c.note.map(|_| dim(NOTE));
         self.line(Span::raw("  "), dim("Targets"), numbers, note)
     }
 
     fn row(&self, spot: Spot) -> Line<'static> {
         let t = self.t;
-        let marked = spot == self.shown;
+        let marked = self.drawn.shown == Some(spot);
         let mark = match marked {
             true => t.span(Role::Accent, "▌ "),
             false => Span::raw("  "),
         };
-        let name = self.columns.name_of(spot, self.targets);
-        let name = match spot {
-            _ if marked => Span::styled(name, t.bold()),
-            Spot::Startup | Spot::Finishing => t.span(Role::Dim, name),
-            Spot::Target(_) | Spot::Whole => Span::raw(name),
+        let name = name_of(spot, self.drawn).to_owned();
+        let name = match marked {
+            true => Span::styled(name, t.bold()),
+            false => Span::raw(name),
         };
-        let told = numbers(self.run, self.targets, spot).map(|n: Told| Line::from(n.span(t)));
-        let note = match spot {
-            Spot::Target(at) => note(&self.targets[at]),
-            _ => None,
-        };
-        let note = note.filter(|_| self.columns.note);
+        let told = numbers(self.drawn, spot, self.average);
+        let told = told.map(|n: Told| Line::from(n.span(t)));
+        let note = self.columns.note.and_then(|room| match spot {
+            Spot::Target(at) => note(&self.drawn.targets[at]),
+            Spot::Whole => {
+                let mut notes = notes_of_run(self.drawn.run).into_iter();
+                let fits = notes.find(|text| fmt::cells(text) <= room);
+                fits.map(|text| (Role::Dim, text))
+            }
+        });
         let note = note.map(|(role, text)| Line::from(t.span(role, text)));
         self.line(mark, name.into(), told, note)
     }
@@ -103,7 +113,7 @@ impl Table<'_> {
         &self,
         mark: Span<'static>,
         name: Line<'static>,
-        numbers: impl IntoIterator<Item = Line<'static>>,
+        numbers: [Line<'static>; NUMBERS],
         note: Option<Line<'static>>,
     ) -> Line<'static> {
         let c = &self.columns;
@@ -111,8 +121,11 @@ impl Table<'_> {
         let mut line = Line::from(mark);
         line.extend(filled(name, cells(c.name), Side::Left).spans);
         for (number, width) in numbers.into_iter().zip(c.numbers) {
-            line.push_span(gap());
-            line.extend(filled(number, cells(width), Side::Right).spans);
+            // A column that gave way has no space of its own either.
+            if let Some(width) = width {
+                line.push_span(gap());
+                line.extend(filled(number, cells(width), Side::Right).spans);
+            }
         }
         if let Some(note) = note {
             line.push_span(gap());
@@ -126,88 +139,133 @@ fn cells(n: usize) -> u16 {
     u16::try_from(n).unwrap_or(u16::MAX)
 }
 
+fn name_of<'a>(spot: Spot, drawn: &Drawn<'a>) -> &'a str {
+    match spot {
+        Spot::Target(at) => drawn.targets[at].name,
+        Spot::Whole => "whole run",
+    }
+}
+
+/// The heading of each number. Those of the times are the legend of the bars.
+fn heads(t: &Theme, busy: &str, average: bool) -> [Line<'static>; NUMBERS] {
+    let dim = |text: &str| Line::from(t.span(Role::Dim, text.to_owned()));
+    let [wait, build, test, others] = Activity::ALL.map(|a| Line::from(legend::entry(t, a)));
+    let memory = if average { "Memory" } else { "Most mem" };
+    [
+        dim(busy),
+        wait,
+        build,
+        test,
+        others,
+        dim("Total"),
+        dim(memory),
+        dim("Written"),
+    ]
+}
+
 /// How wide each column is, the same for every row, in view or not.
 #[derive(Clone, Copy)]
 struct Columns {
     /// Between two columns.
     gap: usize,
-    startup: &'static str,
     name: usize,
     busy: &'static str,
-    numbers: [usize; 6],
-    /// Whether there is something to note and room for the longest note.
-    note: bool,
+    /// `None`: the column gave way.
+    numbers: [Option<usize>; NUMBERS],
+    /// The room for a note, when there is something to note and room for the longest one.
+    note: Option<usize>,
 }
 
-/// What the columns give up as the room gets less: how they name fastgate's start and the busy
-/// threads, and the space between them.
-const STEPS: [(&str, &str, usize); 5] = [
-    ("startup (fastgate)", "Busy threads", 3),
-    ("startup (fastgate)", "Busy threads", 2),
-    ("startup (fastgate)", "Threads", 2),
-    ("startup", "Threads", 2),
-    ("startup", "Threads", 1),
+/// What gives way as the room gets less, in this order: how the busy threads are named and the
+/// space between the columns, then the total, which stands beside each bar too, then what was
+/// written, then the memory and the other time. The mouse over a row says all of it.
+const STEPS: [(&str, usize, &[usize]); 9] = [
+    ("Busy threads", 3, &[]),
+    ("Busy threads", 2, &[]),
+    ("Threads", 2, &[]),
+    ("Threads", 1, &[]),
+    ("Threads", 2, &[TOTAL]),
+    ("Threads", 1, &[TOTAL]),
+    ("Threads", 1, &[TOTAL, WRITTEN]),
+    ("Threads", 1, &[TOTAL, WRITTEN, MEMORY]),
+    ("Threads", 1, &[TOTAL, WRITTEN, MEMORY, OTHERS]),
 ];
 
 impl Columns {
-    /// The first step that has room for the longest note, or else for the numbers alone.
-    fn of(t: &Theme, spots: &[Spot], targets: &[OpenTarget<'_>], width: usize) -> Self {
-        let notes = targets.iter().filter_map(note);
-        let note = notes.map(|(_, text)| fmt::cells(&text)).max().unwrap_or(0);
-        let steps = STEPS.map(|step| Self::step(t, step, (spots, targets), width));
-        let mut noted = steps.into_iter().filter(|_| note > 0);
-        if let Some(columns) = noted.find(|c| c.taken() + c.gap + note <= width) {
-            return Self {
-                note: true,
-                ..columns
-            };
+    /// The first step that has room for the notes, or else for the numbers alone. A long
+    /// name is cut before any but the total gives way.
+    fn of(t: &Theme, spots: &[Spot], drawn: &Drawn<'_>, width: usize) -> Self {
+        let names = spots.iter().chain([&Spot::Whole]);
+        let longest = names.map(|spot| fmt::cells(name_of(*spot, drawn))).max();
+        // A long name leaves the most of the line to the numbers.
+        let longest = longest.unwrap_or(0).min(width / 3);
+        let steps = STEPS.map(|step| Self::step(t, step, (spots, drawn)));
+        let free = |c: &Self| width.checked_sub(c.taken());
+        let roomy = |c: &&Self| c.gap > 1 && c.numbers.iter().all(Option::is_some);
+        let noted = |note: usize| {
+            steps.iter().filter(roomy).find_map(|c| {
+                let room = free(c)?.checked_sub(longest + c.gap)?;
+                (room >= note).then_some(Self {
+                    name: longest,
+                    note: Some(room),
+                    ..*c
+                })
+            })
+        };
+        if let Some(columns) = notes(drawn).into_iter().find_map(noted) {
+            return columns;
         }
-        let fits = steps.into_iter().find(|c| c.taken() <= width);
-        let columns = fits.unwrap_or(steps[STEPS.len() - 1]);
-        let over = columns.taken().saturating_sub(width);
+        let least = |c: &&Self| match c.numbers[TOTAL] {
+            Some(_) => longest,
+            None => longest.min(NAME),
+        };
+        let fits = steps.iter().find(|c| free(c) >= Some(least(c)));
+        let columns = fits.unwrap_or(&steps[STEPS.len() - 1]);
         Self {
-            name: columns.name.saturating_sub(over),
-            ..columns
+            name: free(columns).unwrap_or(0).min(longest),
+            ..*columns
         }
     }
 
     fn step(
         t: &Theme,
-        (startup, busy, gap): (&'static str, &'static str, usize),
-        (spots, targets): (&[Spot], &[OpenTarget<'_>]),
-        width: usize,
+        (busy, gap, gone): (&'static str, usize, &[usize]),
+        (spots, drawn): (&[Spot], &Drawn<'_>),
     ) -> Self {
-        let entry = |a| legend::entry(t, a).iter().map(Span::width).sum();
-        let [wait, build, test, others] = Activity::ALL.map(|a| NUMBER.max(entry(a)));
-        let columns = Self {
+        let average = average(drawn);
+        let mut widths = heads(t, busy, average).map(|head| head.width());
+        for spot in spots.iter().chain([&Spot::Whole]) {
+            for (width, told) in widths.iter_mut().zip(numbers(drawn, *spot, average)) {
+                *width = told.span(t).width().max(*width);
+            }
+        }
+        let mut at = 0..NUMBERS;
+        let numbers = widths.map(|width| at.next().filter(|at| !gone.contains(at)).map(|_| width));
+        Self {
             gap,
-            startup,
             name: 0,
             busy,
-            numbers: [fmt::cells(busy), wait, build, test, others, NUMBER],
-            note: false,
-        };
-        let rows = spots.iter().chain([&Spot::Whole]);
-        let longest = rows.map(|spot| fmt::cells(&columns.name_of(*spot, targets)));
-        Self {
-            // A long name gives way to the numbers.
-            name: longest.max().unwrap_or(0).min(width / 3),
-            ..columns
+            numbers,
+            note: None,
         }
     }
 
-    /// The cells of every column but the note.
+    /// The cells of the mark and of every number.
     fn taken(&self) -> usize {
-        let numbers: usize = self.numbers.iter().map(|cells| cells + self.gap).sum();
-        MARK + self.name + numbers
+        let numbers = self.numbers.iter().flatten();
+        MARK + numbers.map(|cells| cells + self.gap).sum::<usize>()
     }
+}
 
-    fn name_of(&self, spot: Spot, targets: &[OpenTarget<'_>]) -> String {
-        match spot {
-            Spot::Startup => self.startup.to_owned(),
-            Spot::Target(at) => targets[at].name.to_owned(),
-            Spot::Finishing => "finishing".to_owned(),
-            Spot::Whole => "aggregate".to_owned(),
+/// The cells that the notes need: of the targets the longest, and where none has one, those of the
+/// run from the whole of it to the least.
+fn notes(drawn: &Drawn<'_>) -> Vec<usize> {
+    let targets = drawn.targets.iter().filter_map(note);
+    match targets.map(|(_, text)| fmt::cells(&text)).max() {
+        Some(longest) => vec![longest],
+        None => {
+            let run = notes_of_run(drawn.run);
+            run.iter().map(|text| fmt::cells(text)).collect()
         }
     }
 }

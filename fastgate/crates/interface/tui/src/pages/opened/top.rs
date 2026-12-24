@@ -89,7 +89,7 @@ fn stopped(cx: &Cx<'_>, run: &CommandRun, silent: Silent, width: u16) -> Vec<Lin
     let said = format!("– {}", words::stopped(run, silent));
     let mut lines = vec![Line::from(Span::styled(said, t.bold()))];
     if let Some(what) = words::missing(run, silent) {
-        let text = format!("It was stopped, so {what}.");
+        let text = format!("It was stopped, so {what} were not recorded.");
         lines.extend(hung(wrapped(
             t,
             Role::Text,

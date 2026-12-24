@@ -6,7 +6,7 @@ use crate::cx::Cx;
 use crate::fmt;
 use crate::model::runs::{run_name, run_usual, run_waited, run_worked};
 use crate::model::speed::{Change, change};
-use crate::pages::ran::{self, Rows};
+use crate::pages::ran;
 use crate::pages::said::Said;
 use crate::pages::which::{self, Which};
 use crate::pages::{Detail, Room};
@@ -29,17 +29,13 @@ pub(in crate::pages::now) fn detail(cx: &Cx<'_>, r: &CommandRun, room: Room) -> 
         fastgate: Some(&r.fastgate),
     };
     let facts = which::lines(cx, &which, (room.width, NAME));
-    let mut first = Vec::new();
-    if let Some(edited) = r.edited.as_ref().filter(|e| !e.is_empty()) {
-        let most = if room.scrolls() { usize::MAX } else { 1 };
-        first.extend(told_in(
-            cx.theme,
-            ("Changed", edited),
-            (room.width, NAME),
-            most,
-        ));
-    }
-    first.extend(took(cx, r, room.width));
+    let edited = r.edited.as_ref().filter(|e| !e.is_empty());
+    let most = if room.scrolls() { usize::MAX } else { 1 };
+    let changed = |edited| told_in(cx.theme, ("Changed", edited), (room.width, NAME), most);
+    let facts = facts
+        .others(edited.map(|edited| changed(edited)).unwrap_or_default())
+        .time(took(cx, r, room.width))
+        .reused(ran::reuse(cx, r, (room.width, NAME)));
     let after = match room.scrolls() {
         true => {
             let of = super::history::command(r);
@@ -48,13 +44,7 @@ pub(in crate::pages::now) fn detail(cx: &Cx<'_>, r: &CommandRun, room: Room) -> 
         }
         false => Said::default(),
     };
-    let rows = Rows {
-        facts,
-        first,
-        then: Vec::new(),
-        after,
-    };
-    ran::ended(cx, r, rows, (room, NAME))
+    ran::ended(cx, r, (facts, after), (room, NAME))
 }
 
 /// How long it took, how much of it was the wait, which no usual time has in it, and how the rest
@@ -101,7 +91,7 @@ fn took(cx: &Cx<'_>, r: &CommandRun, width: u16) -> Vec<Line<'static>> {
         spans.extend([Span::raw("  "), t.span(role, format!("{sign}{against}"))]);
     }
     let lines = flowed(spans, width.saturating_sub(NAME));
-    widgets::under(t, ("It took", NAME), lines)
+    widgets::under(t, ("Time", NAME), lines)
 }
 
 /// A command under its heading with its copy button, after an empty line where the box scrolls. A

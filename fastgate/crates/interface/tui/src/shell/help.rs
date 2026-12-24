@@ -237,12 +237,13 @@ const ABOUT_RUN: &str = "One run: where its time went, what failed, and its log.
 const RUN: &[(&str, &str)] = &[
     (
         "Time line",
-        "Each target from its start to its end, on the scale of the whole run.",
+        "The run itself with its parts, then each target from its start to its end on the same \
+         scale. A run's details show the same.",
     ),
     (
         "The table",
-        "What the time of each target went into, in the colours of the bars, and the threads it \
-         kept busy on average. The mouse over a row says all that is known of it, a click chooses \
+        "What the time of each target went into, in the colours of the bars, the threads it kept \
+         busy, its memory and what it wrote. The mouse over a row says all that is known of it, a click chooses \
          its target, and the wheel moves the rows.",
     ),
     (
@@ -250,9 +251,10 @@ const RUN: &[(&str, &str)] = &[
         "Getting ready, finishing up, and time that was neither a wait, a build nor a test.",
     ),
     (
-        "aggregate",
-        "The run on its own clock, which counts each moment once. Targets run side by side, so \
-         the rows above do not add up to it.",
+        "whole run",
+        "The run on its own clock, which counts each moment once: as built while anything \
+         builds, as tested while only tests run. Targets run side by side, so their rows do not \
+         add up to it. Its busy threads are over the time it built and tested, without its wait.",
     ),
     (
         "The log",

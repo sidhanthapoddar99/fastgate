@@ -1,51 +1,103 @@
-//! The time line of an opened run: what came before the targets, each target on one scale, and
-//! what came after them.
+//! The time line of a run that ended: the run itself with its parts, and each target under it on
+//! the same scale.
 
 mod axis;
 pub(crate) mod lane;
 mod rows;
 
+use super::timebox::Drawn;
 use super::words;
-use crate::app::opened::{OpenTarget, Opened, Spot};
+use crate::app::opened::OpenTarget;
 use crate::cx::Cx;
 use crate::fmt::{self, UNKNOWN};
-use crate::model::runs::{Silent, cases_of, outcome, run_usual, run_waited, silent};
+use crate::model::runs::{cases_of, outcome, run_usual, run_waited, silent};
 use crate::model::spent::started;
 use crate::pages::Side;
+use crate::pages::ran;
+use crate::pages::said::Tip;
+use crate::say::fitting;
 use crate::theme::{Phase, Role};
 use crate::widgets::{bar, filled};
 use axis::axis;
-use fastgate_status::{CommandRun, TargetCost};
+use fastgate_status::{CommandParts, CommandRun, ReusedPass, TargetCost};
 use ratatui::text::{Line, Span};
-use rows::{Columns, TOOK};
+use rows::{Columns, GAP, SIGN, TOOK};
 pub(super) use rows::{Row, rows};
+use std::ops::Range;
 
 /// The scale, and a line for each of these rows.
 pub(super) fn lines(
     cx: &Cx<'_>,
-    opened: &Opened,
-    run: &CommandRun,
+    drawn: &Drawn<'_>,
     (width, rows): (u16, &[Row]),
 ) -> Vec<Line<'static>> {
-    let targets = opened.targets();
     let line = Timeline {
         cx,
-        run,
-        columns: Columns::of(width, &targets),
-        targets: &targets,
-        shown: opened.shown(),
+        run: drawn.run,
+        columns: Columns::of(width, drawn),
+        targets: &drawn.targets,
+        drawn,
+        width,
     };
     let mut lines = vec![line.head()];
     lines.extend(rows.iter().map(|row| line.row(row)));
     lines
 }
 
+/// What the mouse reads in the row of the whole run: over its bar the part, beside it all of it.
+pub(super) fn parts(cx: &Cx<'_>, drawn: &Drawn<'_>, width: u16) -> Vec<(Range<u16>, Tip)> {
+    let columns = Columns::of(width, drawn);
+    let run = drawn.run;
+    let from = GAP + columns.name + GAP;
+    let whole = super::table::tip(cx, drawn, crate::app::opened::Spot::Whole);
+    let mut said = Vec::new();
+    let mut to = 0;
+    if let Some(parts) = run.parts.read().filter(|_| silent(run).is_none()) {
+        for (phase, at) in bar::places(parts, run.whole_ms, columns.bar) {
+            let at = from + at.start..from + at.end;
+            if to < at.start {
+                said.push((to..at.start, whole.clone()));
+            }
+            to = at.end;
+            said.push((at, ran::part(run, phase, parts)));
+        }
+    }
+    said.push((to..width.max(to), whole));
+    said
+}
+
+/// The result of a target that an earlier pass answered for.
+const REUSED: &str = "✓ reused";
+
+/// `✗ failed`.
+fn ended(status: &str) -> (Role, String) {
+    let (sign, word, role) = outcome(status);
+    (role, format!("{sign} {word}"))
+}
+
+/// `✗ 3 of 1,212`, `✓ 183 passed`, or the state alone when no test was counted.
+fn result(cost: &TargetCost) -> (Role, String) {
+    let (sign, word, role) = outcome(&cost.status);
+    let text = match &cost.cases {
+        Some(c) if c.failed > 0 => {
+            let (failed, all) = (fmt::number(c.failed.into()), fmt::number(cases_of(c)));
+            format!("{sign} {failed} of {all}")
+        }
+        Some(c) if cost.status == fastgate_status::outcome::PASSED => {
+            format!("{sign} {} passed", fmt::number(c.passed.into()))
+        }
+        _ => format!("{sign} {word}"),
+    };
+    (role, text)
+}
+
 struct Timeline<'a> {
     cx: &'a Cx<'a>,
     run: &'a CommandRun,
     targets: &'a [OpenTarget<'a>],
-    shown: Spot,
+    drawn: &'a Drawn<'a>,
     columns: Columns,
+    width: u16,
 }
 
 /// The texts of one row beside its name and its bar.
@@ -53,7 +105,6 @@ struct Timeline<'a> {
 struct Cells {
     bar: Vec<Span<'static>>,
     took: String,
-    written: String,
     result: Line<'static>,
 }
 
@@ -66,18 +117,28 @@ impl Timeline<'_> {
         let dim = |text: &str| self.cx.theme.span(Role::Dim, text.to_owned());
         let mut line = self.line(
             Span::raw("  "),
-            dim(""),
+            dim(&self.count()),
             Cells {
                 bar: vec![dim(&text)],
                 took: "Took".into(),
-                written: "Written".into(),
-                result: Line::from(dim("Result")),
+                result: Line::from(dim(match self.columns.result {
+                    SIGN => "",
+                    _ => "Result",
+                })),
             },
         );
         for span in &mut line.spans {
             span.style = self.cx.theme.style(Role::Dim);
         }
         line
+    }
+
+    /// How many targets ran, so that a box with few rows does not hide that there are more.
+    fn count(&self) -> String {
+        match self.targets.len() {
+            0 => String::new(),
+            n => fmt::count(n as u64, "target", "targets"),
+        }
     }
 
     fn line(&self, mark: Span<'static>, name: Span<'static>, cells: Cells) -> Line<'static> {
@@ -92,98 +153,127 @@ impl Timeline<'_> {
         add(Line::from(name), c.name, Side::Left, false);
         add(Line::from(cells.bar), c.bar, Side::Left, false);
         add(Line::raw(cells.took), TOOK, Side::Right, false);
-        if let Some(width) = c.written {
-            add(Line::raw(cells.written), width, Side::Right, false);
+        let mut result = cells.result;
+        if c.result == SIGN {
+            result = result.spans.first().map_or_else(Line::default, |span| {
+                let sign: String = span.content.chars().take(1).collect();
+                Line::from(Span::styled(sign, span.style))
+            });
         }
-        add(cells.result, c.result, Side::Left, true);
+        add(result, c.result, Side::Left, true);
         line
     }
 
     fn row(&self, row: &Row) -> Line<'static> {
         let t = self.cx.theme;
         let dim = |text: &str| t.span(Role::Dim, text.to_owned());
-        let marked = row.tells_of(self.shown);
+        let marked = self.drawn.shown.is_some_and(|shown| row.tells_of(shown));
         let mark = match marked {
             true => t.span(Role::Accent, "▌ "),
             false => Span::raw("  "),
         };
         match row {
+            Row::Whole => self.whole(mark),
+            Row::Parts => self.parts(mark),
+            Row::Unknown => {
+                let why = self.run.parts.why().unwrap_or_default();
+                let room = self.width.saturating_sub(GAP);
+                let text = fmt::fit(&format!("{UNKNOWN}: {why}"), room.into());
+                Line::from(vec![mark, dim(&text)])
+            }
             Row::Target(at) => self.target(mark, *at, marked),
             Row::Others(others) => self.line(
                 mark,
                 dim(&format!("and {} more", others.len())),
                 self.others(others),
             ),
-            Row::Early => self.part(mark, "waited, ready", &[Phase::Waited, Phase::Ready]),
-            Row::Waited => self.part(mark, "waited", &[Phase::Waited]),
-            Row::Ready => self.part(mark, "got ready", &[Phase::Ready]),
-            Row::Finished => self.part(mark, "finished up", &[Phase::Finished]),
-            Row::Untold => self.untold(mark),
-            Row::Unknown => {
-                let why = self.run.parts.why().unwrap_or_default();
-                Line::from(vec![mark, dim(&format!("{UNKNOWN}: {why}"))])
-            }
-            Row::Reused => {
-                let saved = match words::saved(self.run) {
-                    Some((ms, true)) => format!(" saved {}+", fmt::took(ms)),
-                    Some((ms, false)) => format!(" saved {}", fmt::took(ms)),
-                    None => " saving unknown".into(),
-                };
-                let cells = Cells {
-                    bar: vec![dim(&words::reused_names(self.run))],
-                    took: "—".into(),
-                    result: Line::from(vec![t.span(Role::Ok, "✓"), Span::raw(saved)]),
-                    ..Cells::default()
-                };
-                self.line(mark, dim("reused"), cells)
-            }
+            Row::Reused => self.reused(mark),
+            Row::ReusedOne(at) => self.reused_one(mark, &self.run.reused[*at]),
         }
     }
 
-    /// The time that a stopped run worked, when it did not tell on what.
-    fn untold(&self, mark: Span<'static>) -> Line<'static> {
-        let (sign, word, role) = outcome(fastgate_status::outcome::INTERRUPTED);
-        let took = match silent(self.run) {
-            Some(Silent::After(ms)) => ms,
-            _ => self.run.whole_ms,
+    /// The run itself. Of one that was stopped before it told what it did, only what came before
+    /// its work is known.
+    fn whole(&self, mark: Span<'static>) -> Line<'static> {
+        let (t, run, cells) = (self.cx.theme, self.run, self.columns.bar);
+        let bar = match run.parts.read() {
+            parts if silent(run).is_some() => lane::untold(t, parts, cells),
+            Some(parts) => bar::placed(t, &bar::places(parts, run.whole_ms, cells)),
+            None => bar::bar(t, None, cells),
         };
+        let (role, text) = ended(&run.result);
         let cells = Cells {
-            bar: lane::until_stopped(self.cx.theme, took, self.run.whole_ms, self.columns.bar),
-            took: fmt::took(took),
-            written: UNKNOWN.into(),
-            result: Line::from(self.cx.theme.span(role, format!("{sign} {word}"))),
+            bar,
+            took: fmt::took(run.whole_ms),
+            result: Line::from(t.span(role, text)),
         };
-        self.line(mark, Span::raw("ran"), cells)
+        self.line(mark, Span::raw("whole run"), cells)
     }
 
-    /// The parts of the run that belong to no target. They are drawn where they mostly are: the
-    /// wait and the start first, the end last. Only their lengths are measured.
-    fn part(&self, mark: Span<'static>, name: &str, phases: &[Phase]) -> Line<'static> {
-        let t = self.cx.theme;
+    /// Each part of the run with its sign and its length, in fewer words where they do not fit.
+    fn parts(&self, mark: Span<'static>) -> Line<'static> {
         let parts = self.run.parts.read().copied().unwrap_or_default();
-        let whole = self.run.whole_ms;
-        let start = match phases {
-            [Phase::Ready] => parts.waited_ms,
-            [Phase::Finished] => whole.saturating_sub(parts.finished_ms),
-            _ => 0,
+        let parts = match silent(self.run) {
+            // What is kept as its end is the work that it did not tell of.
+            Some(_) => CommandParts {
+                finished_ms: 0,
+                ..parts
+            },
+            None => parts,
         };
-        let sizes: Vec<(Phase, u64)> = phases.iter().map(|p| (*p, p.of(&parts))).collect();
-        let held = phases.contains(&Phase::Waited) && parts.waited_ms > 0;
-        let held = held
-            .then(|| words::held_by(self.run))
-            .flatten()
-            .map(|by| match phases {
-                [_] => by.to_owned(),
-                // The time beside it is that of both parts.
-                _ => format!("{} {by}", fmt::took(parts.waited_ms)),
-            });
+        let said = |short: bool| {
+            let mut line = Line::from(mark.clone());
+            for phase in Phase::ALL.into_iter().filter(|p| p.of(&parts) > 0) {
+                if line.spans.len() > 1 {
+                    line.push_span(Span::raw(if short { "  " } else { "   " }));
+                }
+                let word = if short { phase.word() } else { phase.words() };
+                let t = self.cx.theme;
+                line.push_span(Span::styled(t.fill(phase), t.phase(phase)));
+                line.push_span(t.span(Role::Dim, format!(" {word} ")));
+                line.push_span(Span::raw(fmt::took(phase.of(&parts))));
+            }
+            line
+        };
+        let long = said(false);
+        match long.width() <= self.width.into() {
+            true => long,
+            false => said(true),
+        }
+    }
+
+    /// Every target that did not run, in one row.
+    fn reused(&self, mark: Span<'static>) -> Line<'static> {
+        let t = self.cx.theme;
+        let saved = match words::saved(self.run) {
+            Some((ms, true)) => format!(" saved {}+", fmt::took(ms)),
+            Some((ms, false)) => format!(" saved {}", fmt::took(ms)),
+            None => " saving unknown".into(),
+        };
         let cells = Cells {
-            bar: bar::lane(t, start, &sizes, whole, self.columns.bar),
-            took: fmt::took(sizes.iter().map(|(_, ms)| ms).sum()),
-            result: Line::from(t.span(Role::Dim, held.unwrap_or_default())),
-            ..Cells::default()
+            bar: vec![t.span(Role::Dim, words::reused_names(self.run))],
+            took: "—".into(),
+            result: Line::from(vec![t.span(Role::Ok, "✓"), Span::raw(saved)]),
         };
-        self.line(mark, t.span(Role::Dim, name.to_owned()), cells)
+        self.line(mark, t.span(Role::Dim, "reused"), cells)
+    }
+
+    fn reused_one(&self, mark: Span<'static>, pass: &ReusedPass) -> Line<'static> {
+        let t = self.cx.theme;
+        let saved = match pass.saved_ms {
+            Some(ms) => {
+                let saved = format!("saved {}", fmt::took(ms));
+                let room = usize::from(self.columns.bar);
+                fitting(&[format!("reused, {saved}"), saved], room)
+            }
+            None => "reused".to_owned(),
+        };
+        let cells = Cells {
+            bar: vec![t.span(Role::Dim, saved)],
+            took: "—".into(),
+            result: Line::from(t.span(Role::Ok, REUSED)),
+        };
+        self.line(mark, t.span(Role::Dim, pass.target.clone()), cells)
     }
 
     fn target(&self, mark: Span<'static>, at: usize, marked: bool) -> Line<'static> {
@@ -196,11 +286,10 @@ impl Timeline<'_> {
         let Some(cost) = target.cost else {
             // It failed before it started, so it has neither a time nor a bar.
             let met = self.run.failures.iter().find(|f| f.target == target.name);
-            let (sign, word, role) = outcome(met.map_or("", |f| &f.status));
+            let (role, text) = ended(met.map_or("", |f| &f.status));
             let cells = Cells {
                 took: "—".into(),
-                written: "—".into(),
-                result: Line::from(t.span(role, format!("{sign} {word}"))),
+                result: Line::from(t.span(role, text)),
                 ..Cells::default()
             };
             return self.line(mark, name, cells);
@@ -211,34 +300,12 @@ impl Timeline<'_> {
                 true => fmt::took(cost.wall_ms),
                 false => "—".into(),
             },
-            written: match cost.writes.read() {
-                Some(wrote) => fmt::disk(wrote.bytes),
-                None if started(cost) => UNKNOWN.into(),
-                None => "—".into(),
+            result: {
+                let (role, text) = result(cost);
+                Line::from(t.span(role, text))
             },
-            result: self.result(cost),
         };
         self.line(mark, name, cells)
-    }
-
-    /// `✗ 3 of 1,212`, `✓ 183 passed`, or the state alone when no test was counted.
-    fn result(&self, cost: &TargetCost) -> Line<'static> {
-        let (sign, word, role) = outcome(&cost.status);
-        let sign = self.cx.theme.span(role, format!("{sign} "));
-        let text = match &cost.cases {
-            Some(c) if c.failed > 0 => {
-                format!(
-                    "{} of {}",
-                    fmt::number(c.failed.into()),
-                    fmt::number(cases_of(c))
-                )
-            }
-            Some(c) if cost.status == fastgate_status::outcome::PASSED => {
-                format!("{} passed", fmt::number(c.passed.into()))
-            }
-            _ => word.to_owned(),
-        };
-        Line::from(vec![sign, Span::styled(text, self.cx.theme.style(role))])
     }
 
     /// What the folded targets did, so that none of them hides a failure.

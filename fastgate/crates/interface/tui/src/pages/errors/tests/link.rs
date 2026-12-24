@@ -39,10 +39,7 @@ fn o_selects_the_newest_run_of_the_cause_on_the_runs_page_and_esc_comes_back() {
     let run = newest(&mut stage);
     let screen = stage.screen(WIDE.0, WIDE.1);
     assert!(screen.contains("── Open the run"), "{screen}");
-    assert!(
-        screen.contains("o opens") || screen.contains("[open]"),
-        "{screen}"
-    );
+    assert!(screen.contains("  [open] o opens"), "{screen}");
     stage.press("o");
     assert_eq!(stage.app().page, Page::Runs);
     assert_eq!(selected(&mut stage), format!("run:{run}"));

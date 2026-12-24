@@ -19,7 +19,7 @@ fn table(screen: &str) -> Vec<(u16, String)> {
     let head = lines.by_ref().find(|(_, line)| line.contains("Targets  "));
     let mut found: Vec<_> = head.into_iter().collect();
     for (y, line) in lines {
-        let last = line.contains("aggregate");
+        let last = line.contains("whole run");
         found.push((y, line));
         if last {
             return found;
@@ -41,7 +41,7 @@ fn words(row: &str) -> Vec<&str> {
 fn names(screen: &str) -> Vec<String> {
     let table = table(screen);
     let rows = table.iter().skip(1).map(|(_, line)| words(line)[0]);
-    let rows = rows.filter(|name| !name.starts_with('─') && *name != "aggregate");
+    let rows = rows.filter(|name| !name.starts_with('─') && *name != "whole run");
     rows.map(str::to_owned).collect()
 }
 
@@ -87,21 +87,24 @@ fn the_heading_is_the_legend_and_every_row_adds_up() {
     let (_, screen) = at_size(|_| (), HIGH);
     let table = table(&screen);
     let row = |n: usize| words(&table[n].1);
-    let head = ["Targets", "Busy threads", "· Wait", "▓ Build", "█ Test"];
+    let head = ["Targets", "Threads", "· Wait", "▓ Build", "█ Test"];
     assert_eq!(row(0)[..5], head, "{screen}");
-    assert_eq!(row(0)[5..], ["░▒ Others", "Total"], "{screen}");
+    let rest = ["░▒ Others", "Total", "Memory", "Written", "Note"];
+    assert_eq!(row(0)[5..], rest, "{screen}");
     let rows: Vec<_> = (1..table.len()).map(row).collect();
-    let fg = "startup (fastgate)";
-    assert_eq!(rows[0], [fg, "unknown", "18s", "—", "—", "8s", "26s"]);
     let api = ["api", "9.4", "—", "1m 52s", "1m 04s", "—", "2m 56s"];
-    assert_eq!(rows[1], api);
-    assert_eq!(rows[2], ["web", "9.0", "—", "21s", "31s", "—", "52s"]);
+    assert_eq!(rows[0][..7], api);
+    assert_eq!(rows[0][7..], ["7.8 GiB", "9.6 GB"], "{screen}");
+    assert_eq!(rows[1][..7], ["web", "9.0", "—", "21s", "31s", "—", "52s"]);
     // A check counts as a test.
-    assert_eq!(rows[3][2..], ["—", "—", "9s", "—", "9s"], "{screen}");
-    assert_eq!(rows[4], ["finishing", "unknown", "—", "—", "—", "4s", "4s"]);
-    let whole = ["aggregate", "10.4", "18s", "1m 52s", "1m 04s", "12s"];
-    assert_eq!(rows[6][..6], whole, "{screen}");
-    assert_eq!(rows[6][6], "3m 26s", "the whole time\n{screen}");
+    assert_eq!(rows[2][2..7], ["—", "—", "9s", "—", "9s"], "{screen}");
+    let whole = ["whole run", "12.2", "18s", "1m 52s", "1m 04s", "12s"];
+    assert_eq!(rows[4][..6], whole, "{screen}");
+    // The run counts each moment once, and what its other time was stands beside it.
+    let used = ["3m 26s", "8.9 GiB", "11.4 GB"];
+    assert_eq!(rows[4][6..9], used, "{screen}");
+    let note = "waited for memory, got ready 8s, finished up 4s";
+    assert_eq!(rows[4][9..], [note], "{screen}");
 }
 
 #[test]
@@ -127,12 +130,13 @@ fn what_was_not_recorded_is_said_and_is_never_a_zero() {
     };
     let api = row("api");
     assert_eq!(api[1..6], ["unknown"; 5], "{screen}");
-    assert_eq!(api[6..], ["2m 56s", "its build and test times are unknown"]);
-    assert_eq!(row("late")[1..7], ["—"; 6], "{screen}");
-    assert_eq!(row("late")[7], "it never started", "{screen}");
-    let whole = row("aggregate");
-    assert!(whole[1].ends_with('+'), "a floor: {whole:?}\n{screen}");
-    assert_eq!(whole[2..6], ["unknown"; 4], "{screen}");
+    assert_eq!(api[6], "2m 56s");
+    assert_eq!(api[9], "its build and test times are unknown");
+    assert_eq!(row("late")[1..9], ["—"; 8], "{screen}");
+    assert_eq!(row("late")[9], "it never started", "{screen}");
+    let whole = row("whole run");
+    // Nobody recorded how long it built and tested, so its busy threads are not known either.
+    assert_eq!(whole[1..6], ["unknown"; 5], "{screen}");
 }
 
 /// The rows of the table, its heading and its last row included.
@@ -169,15 +173,15 @@ fn a_table_with_fewer_rows_takes_no_more_lines_than_it_has() {
     };
     let (_, screen) = at_size(one, HIGH);
     assert_eq!(names(&screen), ["api"], "{screen}");
-    says(&screen, &["aggregate"]);
+    says(&screen, &["whole run"]);
 }
 
 #[test]
 fn what_is_out_of_view_is_counted_and_the_table_follows_the_chosen_target() {
     let (mut stage, screen) = at_size(fourteen, HIGH);
-    // Startup, fourteen targets and finishing, of which eight are in view.
+    // Fourteen targets, of which eight are in view.
     assert_eq!(names(&screen).len(), 8, "{screen}");
-    says(&screen, &["── 8 more below ─", "startup (fastgate)"]);
+    says(&screen, &["── 6 more below ─", "14 targets"]);
     assert!(!screen.contains("more above"), "{screen}");
     for _ in 0..14 {
         stage.press("tab");
@@ -186,7 +190,7 @@ fn what_is_out_of_view_is_counted_and_the_table_follows_the_chosen_target() {
         assert_eq!(marked.len(), 2, "its bar and its row\n{screen}");
         assert_eq!(marked[0], marked[1], "{screen}");
         assert_eq!(names(&screen).len(), 8, "{screen}");
-        says(&screen, &["Targets  ", "aggregate"]);
+        says(&screen, &["Targets  ", "whole run"]);
     }
 }
 
@@ -200,13 +204,13 @@ fn the_wheel_moves_the_rows_and_leaves_the_log_and_the_ends_alone() {
     stage.mouse(MouseEventKind::ScrollDown, over);
     let down = stage.screen(HIGH.0, HIGH.1);
     assert_eq!(names(&down)[..7], first[1..], "one row on\n{down}");
-    says(&down, &["── 1 more above ─", "── 7 more below ─"]);
+    says(&down, &["── 1 more above ─", "── 5 more below ─"]);
     assert_eq!(log(&down), log(&screen), "the log stays");
     for _ in 0..30 {
         stage.mouse(MouseEventKind::ScrollDown, over);
     }
     let end = stage.screen(HIGH.0, HIGH.1);
-    says(&end, &["── 8 more above ─", "finishing", "aggregate"]);
+    says(&end, &["── 6 more above ─", "part-12", "whole run"]);
     assert!(!end.contains("more below"), "{end}");
     // Away from the box, the table follows the chosen target again.
     assert_eq!(names(&moved(&mut stage, HIGH, (0, 0))), first);
@@ -220,14 +224,10 @@ fn a_bar_marks_its_row_and_a_row_marks_its_bar() {
         let over = moved(&mut stage, HIGH, place);
         assert_eq!(marked(&over), ["web", "web"], "{over}");
     }
-    // Two bars tell of what fastgate did before the first target, and one row.
-    let over = moved(&mut stage, HIGH, at(&screen, "startup (fastgate)"));
-    let all = ["waited", "got ready", "startup (fastgate)"];
-    assert_eq!(marked(&over), all, "{over}");
-    let over = moved(&mut stage, HIGH, bar(&screen, "finished up"));
-    assert_eq!(marked(&over), ["finished up", "finishing"], "{over}");
-    let over = moved(&mut stage, HIGH, at(&screen, "aggregate"));
-    assert_eq!(marked(&over), ["aggregate"], "{over}");
+    for place in [bar(&screen, "whole run"), at(&screen, "whole run")] {
+        let over = moved(&mut stage, HIGH, place);
+        assert_eq!(marked(&over), ["whole run", "whole run"], "{over}");
+    }
     let away = moved(&mut stage, HIGH, (0, 0));
     assert_eq!(marked(&away), ["api", "api"], "{away}");
 }
@@ -260,7 +260,7 @@ fn a_click_chooses_the_target_of_a_row_and_of_a_bar() {
     stage.mouse(CLICK, bar(&web, "api"));
     says(&stage.screen(HIGH.0, HIGH.1), &["╭ Log of api"]);
     // Nothing to choose, and nothing else happens.
-    stage.mouse(CLICK, at(&screen, "aggregate"));
+    stage.mouse(CLICK, at(&screen, "whole run"));
     says(&stage.screen(HIGH.0, HIGH.1), &["╭ Log of api"]);
 }
 
@@ -310,16 +310,17 @@ fn the_mouse_over_a_row_says_all_that_the_table_leaves_out() {
     ] {
         assert!(api.contains(told), "no {told:?} in\n{api}");
     }
-    let whole = moved(&mut stage, HIGH, at(&screen, "aggregate"));
+    let whole = moved(&mut stage, HIGH, at(&screen, "whole run"));
     for told in [
         "on its own clock",
-        "10.4 busy on average, 12.2",
+        "12.2 busy on average, over the 2m 56s that it",
+        "built and tested",
         "side by side",
+        "It waited for memory.",
+        "Got ready",
     ] {
         assert!(whole.contains(told), "no {told:?} in\n{whole}");
     }
-    let start = moved(&mut stage, HIGH, at(&screen, "startup (fastgate)"));
-    assert!(start.contains("fastgate's own start"), "{start}");
     // A bar has its row for that, so nothing covers the table.
     let bar = moved(&mut stage, HIGH, bar(&screen, "api"));
     assert!(!bar.contains("in which none"), "{bar}");
@@ -376,10 +377,14 @@ fn no_number_is_cut_at_any_size() {
             continue;
         };
         let whole = words(last);
-        assert_eq!(whole.first(), Some(&"aggregate"), "{screen}");
-        for number in ["18s", "1m 52s", "1m 04s", "12s", "3m 26s"] {
+        assert_eq!(whole.first(), Some(&"whole run"), "{screen}");
+        for number in ["18s", "1m 52s", "1m 04s", "12s", "GiB"] {
             assert!(last.contains(number), "no {number:?} in\n{screen}");
         }
+        // The total gives way first, because it stands beside the bar.
+        let bar = screen.lines().find(|line| line.contains("whole run"));
+        assert!(bar.expect("its bar").contains("3m 26s"), "{screen}");
+        assert!(width == 80 || last.contains("GB"), "{screen}");
         for (_, line) in &table {
             let numbers = line.trim_start_matches([' ', '▌']);
             assert!(!numbers.trim_end().ends_with('…'), "{line}\n{screen}");

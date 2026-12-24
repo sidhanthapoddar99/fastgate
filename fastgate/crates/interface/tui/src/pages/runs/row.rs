@@ -4,9 +4,9 @@ use crate::copy::same_worktree;
 use crate::cx::{Cx, Width};
 use crate::fmt::{self, UNKNOWN};
 use crate::model::runs::{
-    FRESH, Silent, asked_fresh, outcome, run_in_range, run_name, run_reused, run_usual,
-    run_written, silent,
+    Silent, outcome, run_in_range, run_name, run_reused, run_usual, run_written, silent,
 };
+use crate::model::spent;
 use crate::model::sum::Sum;
 use crate::pages::opened::timeline::lane;
 use crate::pages::opened::{facts, fault};
@@ -244,7 +244,7 @@ pub(super) fn cells(
         "Whole time" => whole(cx, row, run, " "),
         "Wrote" => written(cx, row, run),
         "Reused" => reused(cx, run),
-        "Threads" => known(cx, run, facts::threads(run).cell(fmt::threads)),
+        "Threads" => known(cx, run, spent::busy_run(run).cell(fmt::threads)),
         "Memory" => known(cx, run, facts::peak(run).map(|(bytes, _)| fmt::gib(bytes))),
         "Usual" => {
             let usual = row.usual_ms.map(fmt::took);
@@ -304,12 +304,12 @@ pub(super) fn told(
         return Vec::new();
     }
     let mut lines = Vec::new();
-    if set == Set::Few {
+    // The part that says why a run did not pass names its result.
+    if set == Set::Few && !crate::pages::ran::is_told(run) {
         lines.push(label(t, "Result", name, result(cx, run).spans));
     }
     if set == Set::Core {
         lines.push(label(t, "Wrote", name, written(cx, row, run).spans));
-        lines.extend(told_reused(cx, run, width));
         return lines;
     }
     let bar = went(cx, run, width.saturating_sub(name));
@@ -322,25 +322,7 @@ pub(super) fn told(
         );
     }
     lines.push(label(t, "Wrote", name, written(cx, row, run).spans));
-    lines.extend(told_reused(cx, run, width));
     lines
-}
-
-/// How many passes the run reused, which only the full sets have a column for, and what kept it
-/// from any.
-pub(super) fn told_reused(cx: &Cx<'_>, run: &CommandRun, width: u16) -> Vec<Line<'static>> {
-    let name = super::detail::NAME;
-    let mut said = reused(cx, run);
-    if asked_fresh(run) && run_reused(run).is_some() {
-        let room = usize::from(width.saturating_sub(name)).saturating_sub(said.width());
-        let why = [
-            format!(", a run with {FRESH} reuses no pass"),
-            format!(", {FRESH} reuses none"),
-        ];
-        let fits = why.into_iter().find(|why| fmt::cells(why) <= room);
-        said.extend(fits.map(|why| cx.theme.span(Role::Dim, why)));
-    }
-    vec![label(cx.theme, "Reused", name, said.spans)]
 }
 
 /// The signs of the bar and their words, in as many lines as `width` needs.
