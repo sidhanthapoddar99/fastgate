@@ -164,6 +164,7 @@ Every error code, its exit code and its title:
   FG2061  2  no test target uses this resource
   FG2062  2  a resource command needs clearer file inputs
   FG2063  2  a build reads a file that no boundary counts for its target
+  FG2064  2  a command target runs CTest, and its pass counts no header that the config leaves out
   FG3001  2  the project is not inside a git work tree
   FG3002  2  the ref names no commit
   FG3003  2  the ref has no merge base with HEAD
