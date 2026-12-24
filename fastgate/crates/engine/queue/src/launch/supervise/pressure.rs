@@ -98,6 +98,11 @@ mod tests {
             );
         }
     }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod cgroup_tests {
+    use super::*;
 
     /// A machine that ran short stalls a run as well, and that run needs no more than it had. A
     /// limit that the run met before the pressure began says nothing of it.

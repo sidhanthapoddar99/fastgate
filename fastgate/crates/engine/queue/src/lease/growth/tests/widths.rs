@@ -1,14 +1,13 @@
 //! Each place that changes the threads of a run notes it in the run's record, with what the queue saw
 //! where it looked at the queue for it.
 
-use super::raise::without_a_slice;
 use super::*;
 use crate::store::fake_cpu::Counters;
 use fastgate_base::widths::Cores;
 
 /// The changes of the run so far: the threads, the memory in GiB, and the threads that the queue saw
 /// with other runs, if it looked.
-fn changes(lease: &Lease) -> Vec<(u32, u64, Option<f64>)> {
+pub(super) fn changes(lease: &Lease) -> Vec<(u32, u64, Option<f64>)> {
     let entries = lease
         .widths()
         .map_or_else(Vec::new, |widths| widths.entries);
@@ -20,7 +19,7 @@ fn changes(lease: &Lease) -> Vec<(u32, u64, Option<f64>)> {
     entries.into_iter().map(told).collect()
 }
 
-fn store() -> (tempfile::TempDir, Store) {
+pub(super) fn store() -> (tempfile::TempDir, Store) {
     let temp = tempfile::tempdir().unwrap();
     let store = Store::at(temp.path()).unwrap();
     (temp, store)
@@ -111,18 +110,6 @@ fn a_run_that_gave_threads_back_twice_in_one_window_counts_for_what_it_has_now()
     let used = leases[0].cpu_threads.unwrap();
     assert!((used - 3.0).abs() < 0.1, "{used} by the run");
     assert!((busy - 5.0).abs() < 0.1, "{busy} by all");
-}
-
-/// The run is told of more memory that its slice never gets, so it goes back to what it has.
-#[test]
-fn a_run_notes_that_the_memory_for_its_threads_did_not_come() {
-    let (_temp, store) = store();
-    let (lease, events) = without_a_slice(&store);
-    assert_eq!(events.grow(&lease, 1, 8), 1);
-    let nobody = Some(0.0);
-    assert_eq!(changes(&lease), [(8, 16, nobody), (1, 4, None)]);
-    assert_eq!(events.grow(&lease, 1, 8), 2);
-    assert_eq!(changes(&lease)[2..], [(2, 4, nobody)]);
 }
 
 /// A gate takes back what a step that ended had borrowed on its grant.
