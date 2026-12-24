@@ -6,12 +6,33 @@ use fastgate_diag::codes::run::CANNOT_START;
 use fastgate_diag::{Diagnostic, codes::config::BAD_VALUE};
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::config::{Config, session_environment};
+use fastgate_workspace::git::{Repo, in_a_checkout};
 use std::ffi::OsStr;
 use std::path::Path;
 
+/// As [`load`], for a process that will look at the whole checkout. Git lists it while the rest of
+/// the config is loaded, because in a large checkout the list takes longer than that.
+pub(crate) fn load_and_list(args: &clap::ArgMatches) -> Result<Loaded, Failure> {
+    load_with(args, |root, config| {
+        enter(root, config).map_err(|e| e.0)?;
+        if in_a_checkout(root)
+            && let Ok(repo) = Repo::open_kept(root)
+        {
+            repo.list_ahead();
+        }
+        Ok(())
+    })
+}
+
 pub(crate) fn load(args: &clap::ArgMatches) -> Result<Loaded, Failure> {
-    let loaded =
-        crate::selection::load_entering(args, |root, config| enter(root, config).map_err(|e| e.0))?;
+    load_with(args, |root, config| enter(root, config).map_err(|e| e.0))
+}
+
+fn load_with(
+    args: &clap::ArgMatches,
+    enter: fn(&Path, &Config) -> Result<(), Vec<Diagnostic>>,
+) -> Result<Loaded, Failure> {
+    let loaded = crate::selection::load_entering(args, enter)?;
     if std::env::var_os(RETIRED_SEED_ENV).is_some() {
         return Err(Diagnostic::error(
             &BAD_VALUE,

@@ -111,6 +111,7 @@ meets() {
     echo "$1 $n waited in vain for $2" >> meetings
 }
 case " $* " in
+    *" ls-files -t "*) begins rules; [ "$(count rules)" -gt 1 ] || meets rules list ;;
     *" --stage "*) begins list; meets list ignored ;;
     *" --ignored "*) begins ignored ;;
 esac
@@ -123,7 +124,11 @@ cd "$OLDPWD" && exec GIT "$@"
     let met = fs::read_to_string(bin.path().join("meetings")).unwrap();
     let mut met: Vec<&str> = met.lines().collect();
     met.sort_unstable();
-    let both = ["list 1 met ignored", "list 2 met ignored"];
+    let both = [
+        "list 1 met ignored",
+        "list 2 met ignored",
+        "rules 1 met list",
+    ];
     assert_eq!(met, both);
 }
 
