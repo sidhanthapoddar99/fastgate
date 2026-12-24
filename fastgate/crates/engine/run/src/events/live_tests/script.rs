@@ -213,3 +213,41 @@ fn jest_says_what_runs_also_in_its_workers() {
         assert_eq!(now, expected, "{args:?}");
     }
 }
+
+/// A test of 60 ms whose file takes 200 ms to load, and what the tool says of that.
+#[track_caller]
+fn setup_apart(ran: &Ran) {
+    let files = ran.events.iter().filter_map(|event| match event {
+        Event::File(file) => Some((file.ms, file.setup_ms.expect("its setup"))),
+        _ => None,
+    });
+    let [(ms, setup)] = files.collect::<Vec<_>>()[..] else {
+        panic!("one file");
+    };
+    assert!(setup >= 200.0 && ms - setup >= 55.0, "{ms} {setup}");
+}
+
+#[test]
+#[ignore = "requires node and FG_EVENTS_VITEST, a node_modules folder with Vitest 3 or newer"]
+fn vitest_tells_the_setup_of_a_file_from_its_tests() {
+    let test = "import { beforeAll, test } from 'vitest';\nconst wait = (ms) => new Promise((go) => setTimeout(go, ms));\n\
+        await wait(200);\nbeforeAll(() => wait(50));\ntest('a', () => wait(60));";
+    let ran = vitest(&[("a.test.js", test)], &[]);
+    setup_apart(&ran);
+    let part = |wanted: &str| {
+        ran.events.iter().find_map(|event| match event {
+            Event::Setup { name, ms, times: 1 } if name == wanted => Some(*ms),
+            _ => None,
+        })
+    };
+    assert!(part("the imports of the test files").is_some_and(|ms| ms >= 200.0));
+    assert!(part("the hooks of the test files").is_some_and(|ms| (45.0..150.0).contains(&ms)));
+}
+
+#[test]
+#[ignore = "requires node and FG_EVENTS_JEST, a node_modules folder with Jest 29 or newer"]
+fn jest_tells_the_setup_of_a_file_from_its_tests() {
+    let test = "const end = Date.now() + 200;\nwhile (Date.now() < end);\n\
+        test('a', () => new Promise((go) => setTimeout(go, 60)));";
+    setup_apart(&jest(&[("a.test.js", test)], &[]));
+}

@@ -283,6 +283,7 @@ fn record(
         completion: Completion::Complete,
         wall: Duration::from_secs(1),
         waits: Default::default(),
+        tests: Default::default(),
         tool: None,
         peak_bytes: None,
         peak_scope: None,

@@ -160,6 +160,9 @@ pub struct TargetReport {
     pub peak_scope: &'static str,
     /// The CPU its processes used and the time none of them ran, when a cgroup measured them.
     pub busy: Option<crate::process::busy::Busy>,
+    /// Where the time of its tests went, as its runner says each start and end. Empty for a target
+    /// of several parts.
+    pub test_times: crate::running::TestTimes,
     /// Where its time went: build calls, test processes and lock waits, as its runner timed them.
     pub phases: crate::process::Phases,
     pub log: PathBuf,
@@ -249,6 +252,7 @@ impl TargetReport {
             writes: Err(why),
             peak_scope: "none",
             busy: None,
+            test_times: Default::default(),
             phases: Default::default(),
             log,
             parts: Vec::new(),

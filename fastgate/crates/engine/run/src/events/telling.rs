@@ -1,10 +1,11 @@
 //! Tells a target's [`Running`] which cases a tool's results say run now.
 
-use super::line::{CaseKey, Event};
+use super::line::{CaseKey, Event, time};
 use crate::case::CaseId;
 use crate::running::Running;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 pub(super) struct Telling {
     running: Arc<Running>,
@@ -26,13 +27,27 @@ impl Telling {
     pub(super) fn hear(&mut self, event: &Event) {
         match event {
             Event::Begin(key) => self.began(key),
-            Event::Case(case) => self.ended(&case.key.id()),
+            Event::Case(case) => {
+                self.ended(&case.key.id());
+                let setup = case.setup_ms.and_then(time);
+                let whole = case.ms.and_then(time).unwrap_or_default();
+                let tests = whole.saturating_sub(setup.unwrap_or_default());
+                self.running.tested(tests, setup);
+            }
             Event::Now(now) => {
                 self.leaves(&now.key.place());
                 self.now.insert(now.key.place(), now.key.id());
                 self.began(&now.key);
             }
-            Event::File(end) => self.leaves(&(end.file.clone(), end.project.clone())),
+            Event::File(end) => {
+                self.leaves(&(end.file.clone(), end.project.clone()));
+                let setup = end.setup_ms.and_then(time);
+                self.running.tested(Duration::ZERO, setup);
+            }
+            Event::Setup { name, ms, times } => {
+                let took = time(*ms).unwrap_or_default();
+                self.running.part(name.clone(), took, *times);
+            }
             _ => {}
         }
     }
@@ -104,6 +119,44 @@ mod tests {
             ]
         );
         assert_eq!(left, ["b.py two"]);
+    }
+
+    /// pytest says the setup of each case, and Vitest and Jest that of each file. The parts of two
+    /// processes add up.
+    #[test]
+    fn the_setup_of_each_tool_adds_up_apart_from_its_tests() {
+        let told = |lines: &[&str]| {
+            let running = Arc::<Running>::default();
+            let mut telling = Telling::new(&running);
+            for line in lines {
+                telling.hear(&serde_json::from_str(line).expect("a line"));
+            }
+            drop(telling);
+            running.times().setup.map(|setup| {
+                let ms = |time: Duration| time.as_millis();
+                let most = setup.most.map(|m| (m.name, ms(m.took), m.times));
+                (ms(setup.setup), ms(setup.tests), most)
+            })
+        };
+        let pytest = told(&[
+            r#"{"t":"case","file":"a.py","name":"one","outcome":"passed","ms":900,"setup_ms":700}"#,
+            r#"{"t":"case","file":"a.py","name":"two","outcome":"passed","ms":100,"setup_ms":0}"#,
+            r#"{"t":"file","file":"a.py","ms":5000,"finished":true}"#,
+            r#"{"t":"setup","name":"db","ms":300,"times":2}"#,
+            r#"{"t":"setup","name":"app","ms":350,"times":1}"#,
+            r#"{"t":"setup","name":"db","ms":100,"times":1}"#,
+        ]);
+        assert_eq!(pytest, Some((700, 300, Some(("db".into(), 400, 3)))));
+        let vitest = told(&[
+            r#"{"t":"case","file":"a.js","name":"one","outcome":"passed","ms":50}"#,
+            r#"{"t":"file","file":"a.js","ms":450,"setup_ms":400,"finished":true}"#,
+        ]);
+        assert_eq!(vitest, Some((400, 50, None)));
+        let silent = told(&[
+            r#"{"t":"case","file":"a.js","name":"one","outcome":"passed","ms":50}"#,
+            r#"{"t":"file","file":"a.js","ms":450,"finished":true}"#,
+        ]);
+        assert_eq!(silent, None);
     }
 
     #[test]

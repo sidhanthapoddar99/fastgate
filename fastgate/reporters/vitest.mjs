@@ -5,6 +5,13 @@ import { join, relative, resolve, sep } from "node:path";
 
 const MESSAGE = 8 << 10;
 const OUTPUT = 64 << 10;
+// The parts of a file's time before its tests, as Vitest names them.
+const SETUP = [
+  ["environmentSetupDuration", "the test environment"],
+  ["prepareDuration", "the start of Vitest's test runner"],
+  ["collectDuration", "the imports of the test files"],
+  ["setupDuration", "the setup files"],
+];
 
 export default class FastgateReporter {
   #events = process.env.FASTGATE_EVENTS;
@@ -16,6 +23,7 @@ export default class FastgateReporter {
   #ended = new Set();
   #files = new Map();
   #open = new Map();
+  #setup = new Map();
 
   onInit(vitest) {
     // Tests run in child processes and threads, which copy the environment later.
@@ -93,9 +101,19 @@ export default class FastgateReporter {
     // An error of a file or of a hook around a suite belongs to no case.
     const errors = [module, ...module.children.allSuites()].flatMap((part) => part.errors());
     if (errors.length) this.#put("case", { file, project, outcome: "failed", attempts: 1, ...failure(errors) });
-    const ms = Object.entries(module.diagnostic()).reduce((sum, [key, n]) => (/duration$/i.test(key) ? sum + n : sum), 0);
-    this.#put("file", { file, project, ms, finished: !left });
+    const times = module.diagnostic();
+    const ms = Object.entries(times).reduce((sum, [key, n]) => (/duration$/i.test(key) ? sum + n : sum), 0);
+    const own = tests.reduce((sum, test) => sum + (test.diagnostic()?.duration ?? 0), 0);
+    for (const [key, name] of SETUP) this.#costs(name, times[key]);
+    this.#costs("the hooks of the test files", (times.duration ?? 0) - own);
+    this.#put("file", { file, project, ms, setup_ms: Math.max(0, ms - own), finished: !left });
     this.#left += left - 1;
+  }
+
+  #costs(name, ms) {
+    if (!(ms > 0)) return;
+    const one = this.#setup.get(name) ?? { ms: 0, times: 0 };
+    this.#setup.set(name, { ms: one.ms + ms, times: one.times + 1 });
   }
 
   // Vitest 3 tells no end of a file that does not load.
@@ -117,6 +135,7 @@ export default class FastgateReporter {
     if (errors.length && reason !== "interrupted") this.#unended([...this.#files.keys()], failure(errors).message);
     for (const module of modules) this.#loaded(module);
     this.opened?.finish();
+    for (const [name, { ms, times }] of this.#setup) this.#put("setup", { name, ms, times });
     const left = reason === "interrupted" ? Math.max(this.#left, 1) : this.#left;
     this.#put("end", { lines: this.#lines, left });
   }

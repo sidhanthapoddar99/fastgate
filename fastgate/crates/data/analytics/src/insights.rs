@@ -6,11 +6,12 @@ mod source;
 pub mod track;
 
 pub use crate::timings::insights::CurrentRun;
-pub use detect::{Insight, UnitKind, Wins, most_wins, to_do, wins};
+pub use detect::{Insight, Most, UnitKind, Wins, most_wins, to_do, wins};
 
 use fastgate_store::{Home, ProjectId};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeMap,
     io,
     path::Path,
     time::{Duration, Instant},
@@ -34,8 +35,35 @@ pub struct Observation<'a> {
     pub gate: Option<GateSample>,
     pub native_units: Vec<NativeUnit>,
     pub memory: Vec<MemorySample>,
-    /// Every target with a database whose server is known, also one that did not run this time.
+    pub configured: Configured,
+}
+
+/// What the project's config says of its test targets now, also of one that did not run this time.
+#[derive(Clone, Debug, Default)]
+pub struct Configured {
+    /// Every target with a database whose server is known.
     pub databases: Vec<Database>,
+    /// The settings of each target, by its name.
+    pub targets: BTreeMap<String, TargetSettings>,
+}
+
+/// The settings of a target that a suggestion can ask to change.
+#[derive(Clone, Debug, Default)]
+pub struct TargetSettings {
+    /// The limit of the whole target. `None` when the project did not write it itself.
+    pub timeout: Option<TimeLimit>,
+    /// The same for one test.
+    pub budget: Option<TimeLimit>,
+    /// It runs only when somebody asks for it by name.
+    pub opt_in: bool,
+}
+
+/// A time limit that the project wrote.
+#[derive(Clone, Debug)]
+pub struct TimeLimit {
+    pub ms: u64,
+    /// The file and line that say it.
+    pub place: String,
 }
 
 /// The server that gives a target's cases their databases.

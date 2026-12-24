@@ -22,6 +22,12 @@ pub enum Event {
         file: Option<String>,
         ms: f64,
     },
+    /// What one part of the setup took, all its `times` together. The tool names the largest ones.
+    Setup {
+        name: String,
+        ms: f64,
+        times: u32,
+    },
     /// Project modules first loaded while `file` was collected or ran, or outside any file.
     Modules {
         file: Option<String>,
@@ -92,6 +98,8 @@ pub struct Case {
     pub key: CaseKey,
     pub outcome: Outcome,
     pub ms: Option<f64>,
+    /// How much of `ms` was not the test itself but its setup and teardown. Only pytest says it.
+    pub setup_ms: Option<f64>,
     /// How often the case ran. Absent when the tool cannot prove it.
     pub attempts: Option<u32>,
     pub message: Option<String>,
@@ -109,6 +117,9 @@ pub struct FileEnd {
     pub project: Option<String>,
     /// The file's wall time: loading it and running its cases with their setup.
     pub ms: f64,
+    /// How much of `ms` was none of its cases: loading the file, its environment and its hooks.
+    /// Vitest and Jest say it.
+    pub setup_ms: Option<f64>,
     /// Every planned case of the file ended.
     pub finished: bool,
     /// The session fixtures its cases use.
@@ -152,9 +163,7 @@ impl Case {
             Outcome::Failed => Reported::Failed,
             Outcome::Skipped | Outcome::Xfailed => Reported::Skipped,
         };
-        let took = self
-            .ms
-            .and_then(|ms| Duration::try_from_secs_f64(ms / 1000.0).ok());
+        let took = self.ms.and_then(time);
         let mut result = CaseResult::new(self.key.id(), reported, took);
         result.retries = self.attempts.map(|n| n as usize - 1);
         result.retry_count_unknown = self.attempts.is_none();
@@ -164,4 +173,9 @@ impl Case {
         result.output_bytes_dropped = self.dropped;
         result
     }
+}
+
+/// `None` for what is no time.
+pub(super) fn time(ms: f64) -> Option<Duration> {
+    Duration::try_from_secs_f64(ms / 1000.0).ok()
 }

@@ -6,6 +6,7 @@ use crate::{TargetCosts, compare, failures, findings, machine, reuse, summary};
 use fastgate_analytics::commands::{
     Busy, Cases, Cause, Command, Failed, Held, Parts, Phases, Reused, TargetCost, Waits, WhyRan,
 };
+use fastgate_analytics::insights::Most;
 use fastgate_analytics::local_time::Day;
 use fastgate_analytics::outcome;
 use fastgate_base::starter::Starter;
@@ -323,17 +324,22 @@ impl Example {
     }
 
     /// What the suggestion with this key can win in `project`, by these runs, which are those from
-    /// `since_ms` on. `most`: as [`TargetCosts::can_win`] has it.
+    /// `since_ms` on. `most`: what one run wins at most, and where only a run wins it that a time
+    /// limit stopped, that limit.
     pub fn can_win(
         &self,
         project: &str,
         (key, first_ms): (&str, i64),
         since_ms: i64,
-        most: Option<Duration>,
+        most: Option<(Duration, Option<Duration>)>,
     ) -> Result<u64, NoTime> {
         let days = self.days();
         let own = self.runs.iter().filter(|run| run.project == project);
         let costs = TargetCosts::of(own.collect(), &days);
+        let most = most.map(|(of_a_run, stopped_at)| Most {
+            of_a_run,
+            stopped_at,
+        });
         let won = costs.can_win((key, first_ms), since_ms, most)?;
         u64::try_from(won.as_millis()).map_err(|_| NoTime::Unknown)
     }

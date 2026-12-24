@@ -380,7 +380,7 @@
       "additionalProperties": false,
       "required": ["code", "target", "kind", "subject", "evidence", "message", "next", "strength"],
       "properties": {
-        "code": {"enum": ["FG6910", "FG6911", "FG6912", "FG6913", "FG6914", "FG6915", "FG6916", "FG6917", "FG6918", "FG6919"]},
+        "code": {"enum": ["FG6910", "FG6911", "FG6912", "FG6913", "FG6914", "FG6915", "FG6916", "FG6917", "FG6918", "FG6919", "FG6920", "FG6921", "FG6922"]},
         "target": {"type": "string", "minLength": 1},
         "kind": {"enum": ["test", "lint", "typecheck", "gate"]},
         "subject": {"type": ["string", "null"]},

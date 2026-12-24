@@ -41,7 +41,7 @@ fn still_fails(place: &Place) -> bool {
         .is_none_or(|p| p.at_ms <= place.last_ms)
 }
 
-fn cost(target: &str, writes: Measured<u64>) -> TargetCost {
+pub(crate) fn cost(target: &str, writes: Measured<u64>) -> TargetCost {
     TargetCost {
         kind: "test".into(),
         target: target.into(),
@@ -62,7 +62,7 @@ fn cost(target: &str, writes: Measured<u64>) -> TargetCost {
     }
 }
 
-fn command(id: &str, started_ms: i64) -> Command {
+pub(crate) fn command(id: &str, started_ms: i64) -> Command {
     Command {
         id: id.into(),
         short_id: None,
@@ -95,7 +95,7 @@ fn command(id: &str, started_ms: i64) -> Command {
     }
 }
 
-fn keep(store: &mut Store, command: &Command) {
+pub(crate) fn keep(store: &mut Store, command: &Command) {
     let ended = Ended {
         command: Some(command),
         ..Ended::default()

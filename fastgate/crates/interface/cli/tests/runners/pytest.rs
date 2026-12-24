@@ -115,8 +115,8 @@ impl Suite {
         }
     }
 
-    /// What the target's runs have taught fastgate.
-    fn records(&self) -> Value {
+    /// The home of its runs, and its project there.
+    fn kept(&self) -> (Home, ProjectId) {
         let located = Located {
             path: self.0.home.path().join("fastgate"),
             source: Source::Variable,
@@ -129,7 +129,12 @@ impl Suite {
             .join(".git")
             .canonicalize()
             .expect("a repo");
-        let project = ProjectId::from_git_common_dir(&git);
+        (home, ProjectId::from_git_common_dir(&git))
+    }
+
+    /// What the target's runs have taught fastgate.
+    fn records(&self) -> Value {
+        let (home, project) = self.kept();
         let (folder, _) = home
             .cache_dir(CacheShare::Pytest, &project)
             .expect("records");

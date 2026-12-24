@@ -56,7 +56,8 @@ module.exports = class FastgateReporter {
     const broken = result.testExecError && (result.failureMessage ?? String(result.testExecError.message));
     if (broken) this.put("case", { file, project, outcome: "failed", attempts: 1, ...failure(broken, log) });
     const ms = Math.max(0, (result.perfStats?.end ?? 0) - (result.perfStats?.start ?? 0));
-    this.put("file", { file, project, ms, finished: !broken });
+    const own = result.testResults.reduce((sum, one) => sum + (one.duration ?? 0), 0);
+    this.put("file", { file, project, ms, setup_ms: Math.max(0, ms - own), finished: !broken });
     this.files++;
   }
 

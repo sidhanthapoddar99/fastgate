@@ -143,3 +143,40 @@ fn a_group_is_a_worker_to_the_tests_and_not_while_pytest_is_configured() {
         .run_pytest(job, &[])
         .has(&[("test_a.py test_a", Passed, Some(0))]);
 }
+
+#[test]
+#[ignore = "requires FG_EVENTS_PYTHON, a Python with pytest 7 or newer"]
+fn pytest_tells_the_setup_of_a_case_from_its_test() {
+    let test = "import pytest, time\n\
+        @pytest.fixture\ndef base(): time.sleep(0.05)\n\
+        @pytest.fixture\ndef app(request):\n    request.getfixturevalue('base')\n    yield\n    time.sleep(0.05)\n\
+        def test_a(app): ...\ndef test_b(app): time.sleep(0.06)\n";
+    let ran = Project::new(&[("test_a.py", test)]).run_pytest(json!({}), &[]);
+    let times: Vec<_> = ran
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Case(case) => Some((case.ms.unwrap(), case.setup_ms.unwrap())),
+            _ => None,
+        })
+        .collect();
+    let [(a, a_setup), (b, b_setup)] = times[..] else {
+        panic!("{times:?}");
+    };
+    assert!(a_setup >= 100.0 && a - a_setup < 40.0, "{a} {a_setup}");
+    assert!(b_setup >= 100.0 && b - b_setup >= 60.0, "{b} {b_setup}");
+    let parts: Vec<_> = ran
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Setup { name, ms, times } => Some((name.as_str(), *ms, *times)),
+            _ => None,
+        })
+        .collect();
+    // What `app` asked for while it ran is not its own.
+    let [(first, base, 2), (second, app, 2)] = parts[..] else {
+        panic!("{parts:?}");
+    };
+    assert_eq!((first, second), ("the fixture `base`", "the fixture `app`"));
+    assert!(base >= 100.0 && app < 40.0, "{base} {app}");
+}

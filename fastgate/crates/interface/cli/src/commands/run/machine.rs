@@ -735,7 +735,7 @@ fn keep_timings(
             project: work.project.clone(),
             root: work.loaded.root.clone(),
             rows,
-            databases: Vec::new(),
+            configured: Default::default(),
         };
         record::settle(Some(history), None, outcome.exit_code(true));
     } else {

@@ -174,6 +174,29 @@ fn what_the_target_says_of_its_start_counts_before_any_guess() {
     assert_eq!(held("setup", 5_000), "api 25s");
 }
 
+/// Two commands that build in one folder take turns. The second one's start is the first one's end.
+#[test]
+fn a_target_that_took_its_turn_names_the_one_that_built_before() {
+    let turns = |why: &str, late: u64, other: Option<u64>| {
+        let why = why.to_owned();
+        said(move |run| {
+            record(run).builds = Some(Vec::new());
+            let start = 28_200 + late;
+            run.targets[1] = target("web", start, start + 6_000);
+            run.targets[1].held.queued_for = Some(why);
+            run.targets
+                .extend(other.map(|end| target("docs", 5_000, end)));
+        })
+    };
+    let whole = "gen 3s, then api 25s, then web 6s";
+    assert_eq!(turns("builds", 40, None), whole);
+    assert_eq!(turns("builds", 40, Some(9_000)), whole);
+    // Another run built in that folder, two ended at that moment, or it waited for something else.
+    assert_eq!(turns("builds", 5_000, None), "web 6s");
+    assert_eq!(turns("builds", 40, Some(27_900)), "web 6s");
+    assert_eq!(turns("threads", 40, None), "web 6s");
+}
+
 #[test]
 fn the_steps_of_a_gate_lead_to_its_end_one_after_another() {
     let step = |kind: &str, (start_ms, end_ms): (u64, u64)| TargetCost {

@@ -85,7 +85,7 @@
  │ Code quality     · │ │    api: red and green in the same state                ● harbor    likely       3m 08s │ │ How sure  at most                                                      ▐
  │                    │ │    threads: 21 runs waited in line                     ● harbor    measured     2m 34s │ │ Runs      21                                                           ▐
  │ Settings           │ │    slot-4: delete its builds, unused for 9 days        ● harbor    —             31 GB │ │                                                                        ▐
- │ In force         8 │ │    1 more left out. l shows it                                                         │ │ Evidence  In all of them it took 28m00s to build and 35m28s to test    ▐
+ │ In force         8 │ │    2 more left out. l shows them                                                       │ │ Evidence  In all of them it took 28m00s to build and 35m28s to test    ▐
  │ Global        !1 9 │ │                                                                                        │ │ Meaning   So much earlier the runs had ended without fastgate. A       ▐
  │ Project          · │ │                                                                                        │ │           faster or a split one wins a part of it                      ▐
  │ Project local    · │ │                                                                                        │ │                                                                        ▐
@@ -93,13 +93,14 @@
  │                    │ │                                                                                        │ │           fastgate                                                     ▐
  │ Help             ? │ │                                                                                        │ │ ────────────────────────────────────────────────────────────────────── ▐
  │ Integrations     · │ │                                                                                        │ │ Way 1 of 2                                                             ▐
- │                    │ │                                                                                        │ │ Split queue admission::a_full_machine_waits                            ▐
+ │                    │ │                                                                                        │ │ Split queue admission::a_full_machine_waits, or shorten what it waits  ▐
+ │                    │ │                                                                                        │ │ for                                                                    ▐
  │                    │ │                                                                                        │ │                                                                        ▐
- │                    │ │                                                                                        │ │ Time       2m 03s                                                      ▐
+ │                    │ │                                                                                        │ │ Time       4m 58s                                                      ▐
  │                    │ │                                                                                        │ │ How sure   at most                                                     ▐
  │                    │ │                                                                                        │ │                                                                        ▐
- │                    │ │                                                                                        │ │ Evidence   Its 14.2s median sets the estimated minimum for the         ▐
- │                    │ │                                                                                        │ │            executable queue at width 16.                               ▐
+ │                    │ │                                                                                        │ │ Evidence   It ended last in 9 of 12 full runs over 4 days, and ran on  ▐
+ │                    │ │                                                                                        │ │            for 14s after every other test had ended.                   ▐
  │                    │ │                                                                                        │ │                                                                        ▐
  │                    │ │                                                                                        │ │ Status     in progress. x sets it                                      ▐
  │                    │ │                                                                                        │ │ Its ID     5a1c09e2                                                    ▐
@@ -108,21 +109,20 @@
  │                    │ │                                                                                        │ │ Last run   eecf513c6ca9  ⧉ i                                           ▐
  │                    │ │                                                                                        │ │ Found by   fastgate 0.1.230                                            ▐
  │                    │ │                                                                                        │ │                                                                        ▐
- │                    │ │                                                                                        │ │ Command    fastgate times --slowest 20 -- fastgate  ⧉ c                ▐
- │ Machine            │ │                                                                                        │ │ ────────────────────────────────────────────────────────────────────── ▐
- │ Processor      72% │ │                                                                                        │ │ Way 2 of 2                                                             ▐
- │ ━━━━━━━━━━╸━━╸──── │ │                                                                                        │ │ Review the 20 slowest cases in fastgate                                ▐
- │ 18.8/23.1/32       │ │                                                                                        │ │                                                                        ▐
- │                    │ │                                                                                        │ │ Time       1h 03m                                                      ▐
- │ Memory         65% │ │                                                                                        │ │ How sure   at most                                                     ▐
- │ ━━━━━━━━━━━╸────── │ │                                                                                        │ │                                                                        ▐
- │ 18.6/41.3/64.0 GiB │ │                                                                                        │ │ Evidence   They account for 61% of measured case time. Split the slow  ▐
- │                    │ │                                                                                        │ │            tests or move them to a separate target.                    │
- │ Writes    212 MB/s │ │                                                                                        │ │                                                                        │
- │                    │ │                                                                                        │ │ Status     not started                                                 │
- │ fastgate slot-3    │ │                                                                                        │ │ Its ID     7e20b6a4                                                    │
- │ ○ this project     │ │                                                                                        │ │ Seen       5 times since Tue                                           │
- ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────── ↓ 5 below, J or the wheel ─╯
+ │ Machine            │ │                                                                                        │ │ Command    fastgate times --slowest 20 -- fastgate  ⧉ c                ▐
+ │ Processor      72% │ │                                                                                        │ │ ────────────────────────────────────────────────────────────────────── ▐
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                                                        │ │ Way 2 of 2                                                             ▐
+ │ 18.8/23.1/32       │ │                                                                                        │ │ Review the 20 slowest cases in fastgate                                ▐
+ │                    │ │                                                                                        │ │                                                                        ▐
+ │ Memory         65% │ │                                                                                        │ │ Time       1h 03m                                                      ▐
+ │ ━━━━━━━━━━━╸────── │ │                                                                                        │ │ How sure   at most                                                     ▐
+ │ 18.6/41.3/64.0 GiB │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │ Evidence   They account for 61% of measured case time. Split the slow  │
+ │ Writes    212 MB/s │ │                                                                                        │ │            tests or move them to a separate target.                    │
+ │                    │ │                                                                                        │ │                                                                        │
+ │ fastgate slot-3    │ │                                                                                        │ │ Status     not started                                                 │
+ │ ○ this project     │ │                                                                                        │ │ Its ID     7e20b6a4                                                    │
+ ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────── ↓ 6 below, J or the wheel ─╯
 
  ↑↓ select  Enter its times  / find  s sort  c copy  i copy ID  p project  x status  Tab other way  l left out                                                              ? explain  q quit
 === while the runs are read 120x40 ===
@@ -131,18 +131,18 @@
  │ Now           ●3 1 │
  │ Runs             2 │  The last 7 days, always    p  all projects ▾
  │ Errors        ✗2 3 │ ╭ Best single change ──╮ ╭ Suggestions ─────────╮ ╭ Command to verdict ──╮ ╭ Unused builds ───╮
- │                    │ │ reading…             │ │ 4 open               │ │ reading…             │ │ 31 GB            │
+ │                    │ │ reading…             │ │ 7 open               │ │ reading…             │ │ 31 GB            │
  │ Resources          │ │                      │ │ more are being read  │ │                      │ │ in 1 worktree    │
  │ Speed            4 │ ╰──────────────────────╯ ╰──────────────────────╯ ╰──────────────────────╯ ╰──────────────────╯
  │ Disk             5 │ ╭ What to change first ───────────────────────────────────────────────────────────────────────╮
  │ Activity         6 │ │    SUGGESTION                                               PROJECT     SURE           WINS │
  │ Remote CI        · │ │▌   slot-4: delete its builds, unused for 9 days             ● harbor    —             31 GB │
  │                    │ │    fastgate: find what made it slower                       ● fastgate  —          reading… │
- │ Analytics          │ │ ▸  fastgate: split its longest case                         ● fastgate  —          reading… │
- │ Analytics        · │ │ !  api: find what made it slower                            ● harbor    —          reading… │
- │▌Improve          7 │ │                                                                                             │
- │ Vulnerable    !2 · │ │                                                                                             │
- │ AI slop guard    · │ │                                                                                             │
+ │ Analytics          │ │ ▸  fastgate: split the case that it waits for               ● fastgate  —          reading… │
+ │ Analytics        · │ │    api: cut the setup of its tests                          ● harbor    —          reading… │
+ │▌Improve          7 │ │ !  api: find what made it slower                            ● harbor    —          reading… │
+ │ Vulnerable    !2 · │ │    api: lower its time limit                                ● harbor    —          reading… │
+ │ AI slop guard    · │ │    rust: run it less often, because it was never red        ● notebook  —          reading… │
  │ Code quality     · │ │                                                                                             │
  │                    │ │                                                                                             │
  │ Settings           │ │                                                                                             │

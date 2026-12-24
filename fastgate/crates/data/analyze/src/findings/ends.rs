@@ -5,6 +5,8 @@ use super::{About, Claim, Found, Next, Part, Rule, Sure, count, said};
 use crate::numbers::{Time, phase};
 use crate::story::alone_at_the_end;
 use fastgate_analytics::commands::{Command, TargetCost};
+use fastgate_analytics::insights::Most;
+use fastgate_analytics::outcome;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -40,9 +42,14 @@ impl<'a> Ends<'a> {
     }
 
     /// `most`: no more than this counts of one run.
-    pub(super) fn time(&self, about: About<'_>, most: Duration) -> Option<Duration> {
-        let set = self.of.get(&about)?;
-        Some(set.iter().map(|(_, _, alone)| (*alone).min(most)).sum())
+    pub(super) fn time(&self, about: About<'_>, most: Most) -> Option<Duration> {
+        let set = self.of.get(&about)?.iter();
+        let counts = |target: &TargetCost| match most.stopped_at {
+            Some(at) => target.status != outcome::PASSED && target.wall >= at,
+            None => true,
+        };
+        let set = set.filter(|(_, target, _)| counts(target));
+        Some(set.map(|(_, _, alone)| (*alone).min(most.of_a_run)).sum())
     }
 }
 

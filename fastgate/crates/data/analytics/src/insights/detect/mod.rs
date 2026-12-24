@@ -1,12 +1,19 @@
 //! Pure suggestions from measured project histories. These numbers never affect a verdict.
 
 mod database;
+mod last;
+mod limits;
+mod never_red;
+mod setup;
 mod shape;
 mod signals;
 mod split;
 
-use super::{Database, MemorySample};
+use super::{Database, MemorySample, TargetSettings};
 use crate::commands::Waits;
+use crate::timings::insights::Record;
+use crate::timings::{Setup, TestTimes};
+use fastgate_base::format::duration;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -24,6 +31,9 @@ const LOGS: &str = "FG6916";
 const MEMORY: &str = "FG6917";
 const SPLIT: &str = "FG6918";
 const SERVER: &str = "FG6919";
+const SETUP: &str = "FG6920";
+const LIMITS: &str = "FG6921";
+const NEVER_RED: &str = "FG6922";
 
 /// What following a suggestion wins, when the kept runs can tell its time.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -32,6 +42,8 @@ pub enum Wins {
     EarlierEnd,
     /// The same, by no more than [`most_wins`] in one run.
     AtMost,
+    /// The same, and only in a run whose target ran into its time limit.
+    Stopped,
     /// Its target is as fast as it was.
     OldTime,
 }
@@ -41,8 +53,12 @@ pub enum Wins {
 pub fn wins(code: &str, subject: Option<&str>) -> Option<Wins> {
     match code {
         LONG_POLE if subject.is_some() => Some(Wins::AtMost),
-        SERVER => Some(Wins::AtMost),
-        LONG_POLE | LONG_TAIL | CONCENTRATION | IMBALANCE | SPLIT => Some(Wins::EarlierEnd),
+        SERVER | SETUP => Some(Wins::AtMost),
+        LONG_POLE | LONG_TAIL | CONCENTRATION | IMBALANCE | SPLIT | NEVER_RED => {
+            Some(Wins::EarlierEnd)
+        }
+        // Which test ran into its limit is not known by a run's target.
+        LIMITS if subject == Some(limits::TIMEOUT) => Some(Wins::Stopped),
         TREND if subject.is_none() => Some(Wins::OldTime),
         _ => None,
     }
@@ -52,7 +68,7 @@ pub fn wins(code: &str, subject: Option<&str>) -> Option<Wins> {
 /// target. Every suggestion that was ever stored has them, also one that no analysis finds any more.
 pub fn to_do(code: &str, subject: Option<&str>) -> String {
     let of_target = match code {
-        LONG_POLE => "split its longest case",
+        LONG_POLE => "split the case that it waits for",
         LONG_TAIL => "review its slowest cases",
         CONCENTRATION => "move out its largest case group",
         IMBALANCE => "split it into targets that run side by side",
@@ -62,6 +78,12 @@ pub fn to_do(code: &str, subject: Option<&str>) -> String {
         MEMORY => "review its share of the memory",
         SPLIT => "split it into smaller targets",
         SERVER => "run its database on a Debian image, which sorts text in another order",
+        SETUP => "cut the setup of its tests",
+        LIMITS if subject == Some(limits::BUDGET) => {
+            return "lower the time limit of its cases".into();
+        }
+        LIMITS => return "lower its time limit".into(),
+        NEVER_RED => "run it less often, because it was never red",
         // Another version of fastgate stored it.
         _ => return format!("{code}, which this fastgate does not know"),
     };
@@ -77,16 +99,45 @@ pub fn to_do(code: &str, subject: Option<&str>) -> String {
     }
 }
 
-/// What one run wins at most by a suggestion of the kind [`Wins::AtMost`], as its evidence says. By
-/// the split of one long test, how much longer that took than its target needs for the other tests.
-pub fn most_wins(found: &Insight) -> Option<Duration> {
+/// What one run wins at most.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Most {
+    pub of_a_run: Duration,
+    /// Only a run wins it whose target did not pass and took at least this long.
+    pub stopped_at: Option<Duration>,
+}
+
+impl From<Duration> for Most {
+    fn from(of_a_run: Duration) -> Self {
+        Self {
+            of_a_run,
+            stopped_at: None,
+        }
+    }
+}
+
+/// What one run wins at most by a suggestion of the kind [`Wins::AtMost`] or [`Wins::Stopped`], as
+/// its evidence says. By the split of one test, how long that ran after all others, or where nobody
+/// saw that, how much longer it took than its target needs for the other tests.
+pub fn most_wins(found: &Insight) -> Option<Most> {
     let of = |name| found.evidence.get(name).copied();
     let most = match found.code.as_str() {
-        LONG_POLE => of(shape::MEDIAN)?.saturating_sub(of(shape::PEER_FLOOR)?),
+        LONG_POLE => match of(last::ALONE) {
+            Some(alone) => alone,
+            None => of(shape::MEDIAN)?.saturating_sub(of(shape::PEER_FLOOR)?),
+        },
         SERVER => of(database::MOST)?,
+        SETUP => of(setup::MOST)?,
+        LIMITS => {
+            let limit = of(limits::LIMIT)?;
+            return Some(Most {
+                of_a_run: Duration::from_millis(limit.saturating_sub(of(limits::PROPOSED)?)),
+                stopped_at: Some(Duration::from_millis(limit)),
+            });
+        }
         _ => return None,
     };
-    Some(Duration::from_millis(most))
+    Some(Duration::from_millis(most).into())
 }
 
 /// Identifies the kind of measured unit, even when two rungs use the same name.
@@ -131,10 +182,26 @@ pub(crate) struct Target {
     /// Measured execution width for the same cohort as the case data.
     pub width: Option<u32>,
     pub cases: Vec<Case>,
+    /// How many of the runs, the newest first, `cases` has the times of.
+    pub case_runs: usize,
     pub log_bytes: Vec<u64>,
     pub memory: Option<MemorySample>,
     /// What gives each of its cases a database.
     pub database: Option<Database>,
+    /// The runs whose times are in `wall_ms`, in the same order.
+    pub runs: Vec<Ran>,
+    /// One of its newest runs was red, a filtered one with them.
+    pub red: bool,
+    /// Its last weeks.
+    pub record: Option<Record>,
+    /// What the project's config says of it now.
+    pub settings: Option<TargetSettings>,
+}
+
+/// One full run of a target.
+pub(crate) struct Ran {
+    pub started_ms: i64,
+    pub tests: TestTimes,
 }
 
 /// How long a target took for itself in each of its runs, newest first.
@@ -196,6 +263,9 @@ pub(crate) fn detect(input: &Input) -> Vec<Insight> {
         signals::detect(target, &mut found);
         found.extend(split::detect(target));
         found.extend(database::detect(target));
+        found.extend(setup::detect(target));
+        found.extend(limits::detect(target));
+        found.extend(never_red::detect(target));
     }
     found.extend(shape::imbalance(&input.gates));
     split::fold(&mut found);
@@ -215,9 +285,14 @@ impl Insight {
         let (target, kind) = unit;
         let args = match (code, kind) {
             (CONCENTRATION | IMBALANCE | SPLIT, _) => vec!["fastgate", "plan", "--json"],
-            (LONG_POLE | LONG_TAIL | TREND | VARIANCE, UnitKind::Test) => {
+            (LONG_POLE | LONG_TAIL | TREND | VARIANCE | SETUP, UnitKind::Test) => {
                 vec!["fastgate", "times", "--slowest", "20", "--", target]
             }
+            (LIMITS, _) => {
+                let setting = subject.unwrap_or(limits::TIMEOUT);
+                vec!["fastgate", "config", "explain", "--", target, setting]
+            }
+            (NEVER_RED, _) => vec!["fastgate", "analyze", "--since", "30d", "--target", target],
             (SERVER, _) => vec!["fastgate", "db", "status"],
             _ => vec!["fastgate", "status", "--machine", "--json"],
         };
@@ -242,6 +317,24 @@ impl Target {
     fn unit(&self) -> (&str, UnitKind) {
         (&self.name, self.kind)
     }
+
+    /// Its newest full runs.
+    fn latest(&self) -> std::slice::Iter<'_, Ran> {
+        self.runs[..self.runs.len().min(HISTORY_SAMPLES)].iter()
+    }
+}
+
+/// How much was seen, such as `12 full runs over 3 days`.
+fn over<'a>(runs: impl Iterator<Item = &'a Ran> + Clone) -> String {
+    let n = runs.clone().count();
+    let starts = runs.map(|run| run.started_ms);
+    let (first, last) = (starts.clone().min(), starts.max());
+    let span = first.zip(last).map_or(0, |(first, last)| last - first);
+    const DAY_MS: i64 = 24 * 60 * 60 * 1_000;
+    match (span + DAY_MS - 1) / DAY_MS {
+        ..=1 => format!("{n} full runs within a day"),
+        days => format!("{n} full runs over {days} days"),
+    }
 }
 
 /// Most recent samples limit the influence of obsolete suite versions.
@@ -259,6 +352,16 @@ fn median(history: &[u64]) -> Option<u64> {
 fn basis_points(part: u64, whole: u64) -> Option<u64> {
     let ratio = (u128::from(part) * 10_000).checked_div(u128::from(whole))?;
     Some(u64::try_from(ratio).unwrap_or(u64::MAX))
+}
+
+/// This share of a time.
+fn basis_points_of(share: u64, ms: u64) -> u64 {
+    let part = u128::from(ms) * u128::from(share) / 10_000;
+    u64::try_from(part).unwrap_or(u64::MAX)
+}
+
+fn whole_ms(time: Duration) -> u64 {
+    u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
 }
 
 fn sum(values: impl Iterator<Item = u64>) -> u64 {

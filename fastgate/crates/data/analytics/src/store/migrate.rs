@@ -13,6 +13,7 @@ mod holders;
 mod records;
 mod short_ids;
 mod summaries;
+mod test_times;
 
 use super::open_error;
 use fastgate_diag::{Diagnostic, Location, codes::home as code};
@@ -56,6 +57,7 @@ pub(crate) const RECORDS_SCHEMA: u32 = 24;
 pub(crate) const WIDTHS_SCHEMA: u32 = 25;
 pub(crate) const GRAPH_SCHEMA: u32 = 26;
 pub(crate) const BUILDS_SCHEMA: u32 = 27;
+pub(crate) const TEST_TIMES_SCHEMA: u32 = 28;
 
 /// Every step, oldest first. Step 1 creates `meta`, where the oldest usable schema lives.
 pub const MIGRATIONS: &[Migration] = &[
@@ -193,6 +195,11 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration {
         version: BUILDS_SCHEMA,
         sql: builds::BUILDS,
+        oldest_usable: 4,
+    },
+    Migration {
+        version: TEST_TIMES_SCHEMA,
+        sql: test_times::TEST_TIMES,
         oldest_usable: 4,
     },
 ];

@@ -12,6 +12,7 @@ import pytest
 clock, dumps, pid, real, write = perf_counter, json.dumps, os.getpid, os.path.realpath, os.write
 loads, opened = json.loads, open
 MESSAGE, OUTPUT = 8 << 10, 64 << 10
+FIXTURES = 20  # That many of a process are named, the costliest first.
 # Plugins that may end a case and start it over.
 AGAIN = ("flaky", "pytest_retry", "pytest-retry", "rerunfailures")
 CONTROLLER = ("pytest_configure_node", "pytest_testnodedown")
@@ -25,6 +26,7 @@ class Case:
     def __init__(self, file, name):
         self.file, self.name, self.began = file, name, clock()
         self.outcome, self.seconds, self.setups, self.reruns = None, 0.0, 0, 0
+        self.around = 0.0  # The seconds of its setup and teardown.
         self.message, self.output, self.ended, self.took = "", "", False, 0.0
 
 
@@ -45,6 +47,9 @@ class Plugin:
         # Per file: planned cases that have not ended, seconds spent, fixture names its cases use.
         self.left, self.spent, self.uses = {}, {}, {}
         self.collected, self.file, self.session_fixtures = False, None, set()
+        # Per fixture: the seconds of its own setup and how often it ran. Per open setup: the
+        # seconds of the fixtures that it asked for while it ran.
+        self.fixtures, self.asked = {}, []
         # Per item: how often its setup began, and its function. A retry by any plugin counts here.
         self.runs, self.failed_workers = {}, set()
         version, root = pytest.__version__, real(job["root"])
@@ -312,6 +317,8 @@ class Plugin:
             self.pytest_runtest_logstart(report.nodeid)
         case = self.open[report.nodeid]
         case.seconds += getattr(report, "duration", 0.0)
+        if report.when in ("setup", "teardown"):
+            case.around += getattr(report, "duration", 0.0)
         if report.when == "setup":
             case.setups, case.outcome = case.setups + 1, None
         if report.outcome not in ("passed", "failed", "skipped"):
@@ -339,7 +346,7 @@ class Plugin:
         output = case.output if case.outcome == "failed" else ""
         self.send(
             "case", file=case.file, name=case.name, outcome=case.outcome, ms=case.seconds * 1000,
-            attempts=max(case.setups, case.reruns + 1, runs),
+            setup_ms=case.around * 1000, attempts=max(case.setups, case.reruns + 1, runs),
             message=case.message[:MESSAGE] or None,
             output=output[:OUTPUT] or None, dropped=len(output[OUTPUT:]) or None,
         )  # fmt: skip
@@ -351,11 +358,17 @@ class Plugin:
     @pytest.hookimpl(hookwrapper=True)
     def pytest_fixture_setup(self, fixturedef):
         began = clock()
+        self.asked.append(0.0)
         yield
+        took, name = clock() - began, fixturedef.argname
+        own = took - self.asked.pop()
+        if self.asked:
+            self.asked[-1] += took
+        before = self.fixtures.get(name, (0.0, 0))
+        self.fixtures[name] = before[0] + own, before[1] + 1
         if fixturedef.scope == "session":
-            self.session_fixtures.add(fixturedef.argname)
-            ms = (clock() - began) * 1000
-            self.send("fixture", name=fixturedef.argname, file=self.file, ms=ms)
+            self.session_fixtures.add(name)
+            self.send("fixture", name=name, file=self.file, ms=took * 1000)
 
     def end_file(self, file, finished):
         self.modules(file)
@@ -385,6 +398,8 @@ class Plugin:
         for file in list(self.left):
             self.end_file(file, False)
         self.modules(None)
+        for name, (took, times) in sorted(self.fixtures.items(), key=lambda one: -one[1][0])[:FIXTURES]:
+            self.send("setup", name="the fixture `%s`" % name, ms=took * 1000, times=times)
         self.send("end", lines=self.lines, left=left)
 
 

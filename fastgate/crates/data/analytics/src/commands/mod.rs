@@ -13,7 +13,7 @@ mod records;
 mod short_id;
 mod sums;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod units;
 mod waits;
 mod why_ran;

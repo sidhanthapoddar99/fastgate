@@ -24,9 +24,14 @@ fn target(cases: Vec<Case>) -> Target {
         own: Own::default(),
         width: Some(2),
         cases,
+        case_runs: 1,
         log_bytes: Vec::new(),
         memory: None,
         database: None,
+        runs: Vec::new(),
+        red: false,
+        record: None,
+        settings: None,
     }
 }
 
@@ -63,7 +68,7 @@ fn a_server_built_for_alpine_is_known_by_its_own_words_and_not_by_its_images_nam
         panic!("{found:?}")
     };
     // What a run without other work beside its queries won, and no target wins more.
-    assert_eq!(most_wins(one), Some(Duration::from_secs(10)));
+    assert_eq!(most_wins(one), Some(Duration::from_secs(10).into()));
     assert_eq!(wins(&one.code, None), Some(Wins::AtMost));
     for told in [
         "registry.example/our-postgres:18",
@@ -97,7 +102,7 @@ fn a_pole_must_exceed_the_shared_work_floor_at_the_observed_width() {
     assert_eq!(findings[0].evidence["program_scope"], 0);
     let split = most_wins(&findings[0]).expect("a time");
     let took = findings[0].evidence["median_ms"];
-    assert_eq!(split, Duration::from_millis(took - 4_250));
+    assert_eq!(split, Duration::from_millis(took - 4_250).into());
 
     input.targets[0].width = Some(1);
     assert!(only(&input, LONG_POLE).is_empty());

@@ -199,6 +199,8 @@ mod tests {
             id: "leaf".into(),
             wall_ms: 1,
             waits: Default::default(),
+            started_ms: 0,
+            tests: Default::default(),
             log: log.to_str().map(str::to_owned),
             tool: None,
         };
@@ -217,6 +219,8 @@ mod tests {
             id: "r".into(),
             wall_ms: 1,
             waits: Default::default(),
+            started_ms: 0,
+            tests: Default::default(),
             log: None,
             tool: None,
         };

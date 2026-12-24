@@ -43,6 +43,9 @@ pub(super) fn detect(target: &Target, found: &mut Vec<Insight>) {
 }
 
 fn long_pole(target: &Target, cases: &[(&Case, u64)], total: u64) -> Option<Insight> {
+    if let Some(known) = last::known(target) {
+        return last::detect(target, &known);
+    }
     let width = u64::from(target.width.filter(|width| *width > 0)?);
     let wall = median(latest(&target.wall_ms));
     if let Some(leading) = pole(cases, total, width)

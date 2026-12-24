@@ -22,6 +22,7 @@ mod read;
 pub(crate) use read::tests as fixtures;
 mod recent;
 mod stats;
+mod test_times;
 mod worktree;
 mod write;
 
@@ -37,6 +38,7 @@ pub use recent::{
     Failure, KnownFailures, RecentRun, RecentTarget, all_target_stats, recent_runs_known,
 };
 pub use stats::{Stats, percentile};
+pub use test_times::{Setup, SetupPart, TestTimes};
 pub use worktree::{WorktreeResult, worktree_results};
 pub use write::{KEEP_RUNS, no_start_time, record};
 pub(crate) use write::{clamp, insert_rows, nanos};
@@ -83,6 +85,9 @@ pub struct TargetRow {
     /// What it waited for others inside that time.
     #[serde(default)]
     pub waits: crate::commands::Waits,
+    /// Where the time of its tests went.
+    #[serde(default)]
+    pub tests: TestTimes,
     /// The runner's tool and version, such as `fastgate rust`.
     pub tool: Option<String>,
     /// The peak memory of the target's process tree, in bytes, when a cgroup measured it.

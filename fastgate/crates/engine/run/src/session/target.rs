@@ -400,6 +400,7 @@ pub(super) fn run(
         peak_bytes,
         average: pass.used.memory,
         busy: pass.used.busy,
+        test_times: launcher.running().times().shown(&|s| launcher.redact(s)),
         phases: launcher.phases(),
         writes: launcher.writes(),
         build_placement: placement,

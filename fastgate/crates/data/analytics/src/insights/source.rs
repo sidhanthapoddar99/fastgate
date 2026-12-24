@@ -3,8 +3,8 @@
 mod output;
 
 use super::cache::Observations;
-use super::detect::{Case, Gate, Input, Own, Target, UnitKind};
-use super::{Database, MemorySample};
+use super::detect::{Case, Gate, Input, Own, Ran, Target, UnitKind};
+use super::{Configured, MemorySample};
 use crate::timings::insights as records;
 use fastgate_store::{Area, ProjectId};
 use std::{path::Path, time::Instant};
@@ -86,16 +86,21 @@ fn measured(target: records::Target, output: &mut output::Reports<'_>) -> Target
         program: None,
         timings_ms: Vec::new(),
     }));
+    let ran = |run: records::Run| Ran {
+        started_ms: run.started_ms,
+        tests: run.tests,
+    };
     Target {
-        name: target.name,
-        kind: UnitKind::Test,
         width: target.width,
         wall_ms: target.runs.iter().map(|run| run.wall_ms).collect(),
         own: Own::of(target.runs.iter().map(|run| (run.wall_ms, run.waits))),
         cases,
+        case_runs: target.case_runs,
         log_bytes,
-        memory: None,
-        database: None,
+        runs: target.runs.into_iter().map(ran).collect(),
+        red: target.red,
+        record: target.record,
+        ..empty(target.name, UnitKind::Test)
     }
 }
 
@@ -112,19 +117,27 @@ fn empty(name: String, kind: UnitKind) -> Target {
         own: Own::default(),
         width: None,
         cases: Vec::new(),
+        case_runs: 0,
         log_bytes: Vec::new(),
         memory: None,
         database: None,
+        runs: Vec::new(),
+        red: false,
+        record: None,
+        settings: None,
     }
 }
 
-/// Gives each measured test target its database.
-pub(super) fn add_databases(targets: &mut [Target], databases: Vec<Database>) {
-    for database in databases {
-        let name = |t: &&mut Target| t.name == database.target && t.kind == UnitKind::Test;
-        if let Some(target) = targets.iter_mut().find(name) {
-            target.database = Some(database);
-        }
+/// Gives each measured test target what the project's config says of it.
+pub(super) fn configure(targets: &mut [Target], configured: Configured) {
+    let Configured {
+        databases,
+        targets: mut settings,
+    } = configured;
+    for target in targets.iter_mut().filter(|t| t.kind == UnitKind::Test) {
+        let mut databases = databases.iter();
+        target.database = databases.find(|d| d.target == target.name).cloned();
+        target.settings = settings.remove(&target.name);
     }
 }
 

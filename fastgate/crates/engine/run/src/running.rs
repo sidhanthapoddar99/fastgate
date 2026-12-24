@@ -1,6 +1,6 @@
 //! Which tests of a target run now, and since when. A runner says it where fastgate starts each
-//! test itself, or where its tool tells of each start. It only feeds what a run shows of itself:
-//! no result, no order and no limit comes from it.
+//! test itself, or where its tool tells of each start. It only feeds what a run shows of itself and
+//! what fastgate suggests: no result, no order and no limit comes from it.
 
 use crate::case::CaseId;
 use crate::contract::CasePriority;
@@ -10,6 +10,11 @@ use fastgate_base::time::millis;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+use times::Times;
+
+mod times;
+
+pub use times::{Setup, SetupPart, TestTimes};
 
 /// How long a test runs before anyone hears of it. Nearly every test ends sooner, so a run of many
 /// fast ones sends nothing.
@@ -23,6 +28,7 @@ const MOST: usize = 64;
 #[derive(Debug, Default)]
 pub struct Running {
     tests: Mutex<HashMap<CaseId, Span>>,
+    times: Mutex<Times>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -51,11 +57,32 @@ impl Running {
             since: Instant::now(),
             cut: None,
         };
-        lock(&self.tests).insert(id, span);
+        let mut tests = lock(&self.tests);
+        lock(&self.times).began(&id);
+        tests.insert(id, span);
     }
 
     pub fn ended(&self, id: &CaseId) {
-        lock(&self.tests).remove(id);
+        let mut tests = lock(&self.tests);
+        if tests.remove(id).is_some() {
+            lock(&self.times).ended(id, &tests);
+        }
+    }
+
+    /// A test, or a file of them, took so long, and its setup that much more. `setup` is `None`
+    /// where the tool does not say it.
+    pub(crate) fn tested(&self, tests: Duration, setup: Option<Duration>) {
+        lock(&self.times).tested(tests, setup);
+    }
+
+    /// One part of the setup took so long, all its `times` together.
+    pub(crate) fn part(&self, name: String, took: Duration, times: u32) {
+        lock(&self.times).part(name, took, times);
+    }
+
+    /// Where the time of the tests went.
+    pub(crate) fn times(&self) -> TestTimes {
+        lock(&self.times).told()
     }
 
     /// The test runs from now until the answer is dropped.

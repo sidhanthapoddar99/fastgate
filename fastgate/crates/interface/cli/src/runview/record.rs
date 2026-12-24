@@ -4,7 +4,9 @@ use super::costs::Costs;
 use super::listed::{self, Cases};
 use fastgate_analytics::commands::{self, DiskReading, Ended, Listed, Records, Waits};
 use fastgate_analytics::store::{self, Store};
-use fastgate_analytics::timings::{CaseRow, Completion, RunRow, TargetRow};
+use fastgate_analytics::timings::{
+    CaseRow, Completion, RunRow, Setup, SetupPart, TargetRow, TestTimes,
+};
 use fastgate_run::session::{PartReport, Report, Stopped, TargetCompletion, TargetReport};
 use fastgate_store::{Home, ProjectId};
 use std::path::Path;
@@ -56,8 +58,8 @@ pub(crate) struct History {
     pub project: ProjectId,
     pub root: std::path::PathBuf,
     pub rows: Vec<Pending>,
-    /// What gives the project's targets their databases, for the suggestions.
-    pub databases: Vec<fastgate_analytics::insights::Database>,
+    /// What the config says of the project's targets, for the suggestions.
+    pub configured: fastgate_analytics::insights::Configured,
 }
 
 pub(crate) fn defer(
@@ -75,7 +77,7 @@ pub(crate) fn defer(
             project: project.clone(),
             root: loaded.root.clone(),
             rows,
-            databases: crate::commands::db::known_databases(home, loaded),
+            configured: crate::commands::insights::configured(home, loaded),
         });
     }
 }
@@ -336,7 +338,7 @@ fn run_row(
 
 /// `at` in milliseconds since 1970, or `None` for a time not after 1970 or past what the store
 /// holds, because the store orders history by it.
-fn epoch_ms(at: SystemTime) -> Option<i64> {
+pub(crate) fn epoch_ms(at: SystemTime) -> Option<i64> {
     at.duration_since(UNIX_EPOCH)
         .ok()
         .and_then(|since| i64::try_from(since.as_millis()).ok())
@@ -386,10 +388,29 @@ fn target_row(t: &TargetReport, stopped: Option<&Stopped>) -> TargetRow {
             others: t.waits.others,
             broker: t.waits.broker,
         },
+        tests: test_times(&t.test_times),
         tool: t.tool.clone(),
         peak_bytes: t.peak_bytes,
         peak_scope: Some(t.peak_scope.to_owned()),
         log: Some(path_text(&t.log)),
+    }
+}
+
+/// The same for the store.
+fn test_times(of: &fastgate_run::running::TestTimes) -> TestTimes {
+    let setup = of.setup.as_ref().map(|setup| Setup {
+        setup: setup.setup,
+        tests: setup.tests,
+        most: setup.most.as_ref().map(|most| SetupPart {
+            name: most.name.clone(),
+            took: most.took,
+            times: most.times,
+        }),
+    });
+    let last = of.last.as_ref();
+    TestTimes {
+        last: last.map(|(id, alone)| (id.0.clone(), *alone)),
+        setup,
     }
 }
 
@@ -450,6 +471,7 @@ mod tests {
             completion: Completion::Complete,
             wall: Duration::from_secs(1),
             waits: Default::default(),
+            tests: Default::default(),
             tool: None,
             peak_bytes: None,
             peak_scope: None,
@@ -474,7 +496,7 @@ mod tests {
                 listed: Vec::new(),
                 memory: None,
             }],
-            databases: Vec::new(),
+            configured: Default::default(),
         };
         keep(Some(history), None, 0)
     }

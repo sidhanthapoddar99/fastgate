@@ -1,5 +1,6 @@
 //! What set the end of a run: the work that ended last, the shared build it had to wait for or made
-//! itself, and the script that let that begin. Each step back stands only on what the run recorded.
+//! itself, and the script or the target that let that begin. Each step back stands only on what the
+//! run recorded.
 
 use crate::doc::{CommandRun, RunGraph, SharedBuild, TargetCost};
 use crate::outcome;
@@ -26,7 +27,8 @@ pub enum Work {
 /// The work that led to the end of a run, from what began first to what ended last.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Chain {
-    /// What set the end of the step before, in a gate, whose steps run one after another.
+    /// What set the end of the target that built before in the same folder, or of the step before in
+    /// a gate, whose steps run one after another.
     pub before: Option<Box<Self>>,
     /// The script that let the next one begin. `None` too where something else may have held that.
     pub script: Option<usize>,
@@ -73,7 +75,7 @@ impl Chain {
 
     /// Each work with its time, the first one first. The times of a chain with a build add up to the
     /// time from the begin of the first to the end of the last, but for the moments between them. An
-    /// earlier step of a gate that took no second is left out.
+    /// earlier step of a gate, or an earlier turn, that took no second is left out.
     pub fn links<'a>(&self, run: &'a CommandRun) -> Vec<Link<'a>> {
         let mut steps = vec![self.own_links(run)];
         let mut before = self.before.as_deref();
@@ -124,6 +126,11 @@ pub fn in_words(links: &[Link<'_>], took: impl Fn(u64) -> String) -> String {
     all.join(", then ")
 }
 
+/// What `target` waited for before it began, where the run says it.
+fn held(target: &TargetCost) -> Option<WaitFor> {
+    target.held.queued_for.as_deref().and_then(WaitFor::of)
+}
+
 /// A run and when each of its works ended, from the run's start. Not all of them say it.
 struct Seen<'a> {
     run: &'a CommandRun,
@@ -172,9 +179,29 @@ impl<'a> Seen<'a> {
             (None, Some(build)) => Some(build.start_ms),
             (None, None) => target.start_ms,
         };
-        let before = began.and_then(|began| self.step_before(&target.kind, (began, end)));
+        let turn = self.turn_before(target);
+        let before =
+            turn.or_else(|| began.and_then(|began| self.step_before(&target.kind, (began, end))));
         chain.before = before.map(|before| Box::new(self.chain_to(before)));
         chain
+    }
+
+    /// The target of this run whose end gave `target` its turn in the folder that both build in. The
+    /// run records the wait and not whom it was for, so it is known where exactly one ended just as
+    /// this one began.
+    fn turn_before(&self, target: &TargetCost) -> Option<(u64, Work)> {
+        let start = target.start_ms?;
+        if held(target) != Some(WaitFor::Build) {
+            return None;
+        }
+        let just_before = |(ms, work): &&(u64, Work)| {
+            let same_step =
+                matches!(work, Work::Target(at) if self.run.targets[*at].kind == target.kind);
+            same_step && *ms <= start && start - *ms <= AT_ONCE_MS
+        };
+        let mut ended = self.ends.iter().filter(just_before);
+        let only = ended.next()?;
+        ended.next().is_none().then_some(*only)
     }
 
     /// What ended last of the other steps of a gate that were over when this one `began`. `None`
@@ -229,8 +256,7 @@ impl<'a> Seen<'a> {
     /// may have waited for threads or memory.
     fn script_before(&self, target: &TargetCost) -> Option<usize> {
         let (ended, script) = self.last_script_of(target)?;
-        let held = target.held.queued_for.as_deref().and_then(WaitFor::of);
-        let known = match held {
+        let known = match held(target) {
             Some(WaitFor::Step) => true,
             None | Some(WaitFor::Setup | WaitFor::Serial) => {
                 self.began_at_once(target.start_ms?, (ended, script))
