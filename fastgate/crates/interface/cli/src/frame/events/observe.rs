@@ -5,7 +5,7 @@
 use super::seen::Seen;
 use super::{Line, Live, Mode, State, agent, log};
 use crate::runview::model::{Model, Planned, Snapshot};
-use fastgate_base::progress::{Target, waits_for_room};
+use fastgate_base::progress::{Doing, waits_for_room};
 use fastgate_exec::process::room;
 use fastgate_queue::store::Board;
 use fastgate_status::wait::QueueWait;
@@ -63,8 +63,8 @@ impl Progress {
         self.model.as_ref().map(|m| m.snapshot(now))
     }
 
-    /// What each target does now, for the writer's file, which is then up to date.
-    pub(super) fn shown(&mut self) -> Option<Vec<Target>> {
+    /// What the run does now, for the writer's file, which is then up to date.
+    pub(super) fn shown(&mut self) -> Option<Doing> {
         self.untold = false;
         let now = (Instant::now(), fastgate_base::time::now_ms());
         self.model.as_ref().map(|m| m.shown(now))
@@ -277,7 +277,13 @@ impl Live {
                 self.update(&mut state, |m| m.end(&target, status.state(), now));
                 self.log(now, format!("end {target}: {}", status.state().name()));
             }
+            Seen::Step { name, passed } => {
+                self.update(&mut state, |m| m.step(&name, passed, now));
+            }
             Seen::Case(case) => {
+                if let Some(origin) = &mut state.origin {
+                    origin.ended.saw(&case, fastgate_base::time::now_ms());
+                }
                 let failed = case.outcome.failed();
                 self.update(&mut state, |m| m.case(&case.target, failed, now));
                 self.announce(&mut state, now);
@@ -292,7 +298,7 @@ impl Live {
         }
     }
 
-    /// `f` says whether a target's state changed, which the queue's readers see too.
+    /// `f` says whether a target's or a step's state changed, which the queue's readers see too.
     fn update(&self, state: &mut State, f: impl FnOnce(&mut Model) -> bool) {
         let changed = state.progress.model.as_mut().is_some_and(f);
         if changed && state.progress.shares && !state.progress.untold {
@@ -300,7 +306,7 @@ impl Live {
         }
     }
 
-    /// From now on the writer keeps `board` at what each target does.
+    /// From now on the writer keeps `board` at what the run does.
     pub(crate) fn share(&self, board: Board) {
         let mut state = self.lock();
         if state.progress.model.is_some() {

@@ -8,6 +8,7 @@
 
 mod full_runs;
 mod holders;
+mod records;
 mod short_ids;
 mod summaries;
 
@@ -49,6 +50,7 @@ pub(crate) const HOLDERS_SCHEMA: u32 = 20;
 pub(crate) const WAITS_SCHEMA: u32 = 21;
 pub(crate) const WHY_RAN_SCHEMA: u32 = 22;
 pub(crate) const UNITS_SCHEMA: u32 = 23;
+pub(crate) const RECORDS_SCHEMA: u32 = 24;
 
 /// Every step, oldest first. Step 1 creates `meta`, where the oldest usable schema lives.
 pub const MIGRATIONS: &[Migration] = &[
@@ -166,6 +168,11 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration {
         version: UNITS_SCHEMA,
         sql: UNITS,
+        oldest_usable: 4,
+    },
+    Migration {
+        version: RECORDS_SCHEMA,
+        sql: records::RECORDS,
         oldest_usable: 4,
     },
 ];

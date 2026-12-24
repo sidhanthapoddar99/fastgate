@@ -1,12 +1,12 @@
 //! The commands of a stretch of time, read from this machine's store and from another's rows.
 
 use super::{NOON, command, cost, keep, open};
+use crate::Reader;
 use crate::commands::{
     Cause, Command, Failed, Reused, first_of_version, newest_end, projects, started_in, versions,
 };
 use crate::insights::track;
 use crate::store::{COMMAND_TABLES, Import, MIGRATIONS};
-use crate::{Reader, Snapshot};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -42,18 +42,18 @@ fn whole(id: &str, at: i64) -> Command {
 }
 
 /// The rows of every table, as an export writes them.
-fn dumped(snapshot: &Snapshot) -> BTreeMap<String, String> {
+pub(super) fn dumped(reader: &Reader) -> BTreeMap<String, String> {
     let mut tables: BTreeMap<String, String> = BTreeMap::new();
     let mut each = |table: &str, row: serde_json::Value| {
         let lines = tables.entry(table.to_owned()).or_default();
         lines.push_str(&format!("{row}\n"));
         Ok(())
     };
-    snapshot.reader().dump(&mut each).expect("a dump");
+    reader.dump(&mut each).expect("a dump");
     tables
 }
 
-fn imported(tables: &BTreeMap<String, String>) -> (Reader, Vec<String>) {
+pub(super) fn imported(tables: &BTreeMap<String, String>) -> (Reader, Vec<String>) {
     let mut import = Import::new().expect("a store");
     for table in COMMAND_TABLES {
         let rows = tables.get(table).map_or("", String::as_str);
@@ -101,7 +101,7 @@ fn an_export_gives_the_commands_its_store_gives() {
         keep(&mut store, &whole(&format!("1-{at}"), NOON + at));
     }
     let snapshot = Reader::snapshot(&dir.path().join("store.sqlite"), MIGRATIONS).expect("copy");
-    let (elsewhere, unknown) = imported(&dumped(&snapshot));
+    let (elsewhere, unknown) = imported(&dumped(snapshot.reader()));
     assert_eq!(unknown, Vec::<String>::new());
     let all = |reader| started_in(reader, None, (0, i64::MAX)).expect("read");
     assert_eq!(all(&elsewhere).len(), 3);

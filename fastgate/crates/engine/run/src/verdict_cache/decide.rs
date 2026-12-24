@@ -21,14 +21,13 @@ use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::Listing;
 use fastgate_cache::input::InputStamp;
 use fastgate_cache::ordinary::{
-    KeyedRun, Lookup, SampleRate, SharedParts, VerdictNote, VerdictPass, VerdictScope,
-    VerdictState, ignored,
+    KeyedRun, Lookup, PassKeys, SampleRate, SharedParts, VerdictNote, VerdictPass, VerdictScope,
+    VerdictState, Within, ignored,
 };
 use fastgate_workspace::config::{Run as TargetRun, Step};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::sync::Arc;
-use std::time::SystemTime;
 
 /// Maximum scoped worker threads used for parallel target snapshots.
 const MAX_SNAPSHOT_THREADS: usize = 8;
@@ -437,28 +436,24 @@ impl<'a> Run<'a> {
         }
         // One config check after every second look covers each of them.
         let config = !confirmed.is_empty() && self.config_matches();
-        let (store, root) = (&self.store, &self.loaded.root);
-        let selecting = self.selecting;
+        let passes = self.passes();
+        // A plan leaves a target out only for a pass that this checkout made itself.
+        let made = match self.selecting {
+            true => Within::Checkout,
+            false => Within::Project,
+        };
         let outcomes = run_parallel(&confirmed, self.snapshot_width(), |found| {
             if !config {
                 return Err(Unkeyable::new("the config changed during lookup".into()));
             }
             let pending = &found.looked.pending;
-            let artifacts = store
-                .confirm_verdict_at(
-                    root,
-                    &found.place.key,
-                    &pending.attempt,
-                    confirmations.stamps(),
-                    selecting,
-                )
-                .map_err(Unkeyable::new)?;
-            if !store.same_failure(&found.place.key, &pending.choice.failed, root) {
-                return Err(Unkeyable::new(
-                    "a failure ended the pass during lookup".into(),
-                ));
-            }
-            Ok(artifacts)
+            let keys = PassKeys {
+                pass: &found.place.key,
+                failed: &pending.choice.failed,
+            };
+            passes
+                .accept(&pending.attempt, keys, made, confirmations.stamps())
+                .map_err(Unkeyable::new)
         });
         for (found, outcome) in confirmed.into_iter().zip(outcomes) {
             let artifacts = match outcome {
@@ -599,8 +594,7 @@ impl<'a> Run<'a> {
             },
         };
         let failed = keys.failed.clone();
-        self.store
-            .since_failure(keys.passes_mut(), &failed, &self.loaded.root);
+        self.passes().since_failure(keys.passes_mut(), &failed);
         Some(keys)
     }
 
@@ -633,7 +627,6 @@ impl<'a> Run<'a> {
         let Some(keys) = self.keys(&target, &environment, &before) else {
             return Err((target, "each part keeps its own pass".into()));
         };
-        let looked = SystemTime::now();
         self.note_start(&target, &before, snapshots);
         let sample = match self.always_runs(&target) {
             true => SampleRate::NEVER,
@@ -643,7 +636,6 @@ impl<'a> Run<'a> {
             attempt,
             decision,
             place,
-            moved,
         } = match self.find(&target, &keys, listing.stamps(), sample) {
             Ok(found) => found,
             Err(why) => return Err((target, why)),
@@ -673,11 +665,9 @@ impl<'a> Run<'a> {
                 choice: Choice {
                     missed: matches!(decision, Lookup::Miss(_)),
                     matched: matches!(decision, Lookup::Hit(_) | Lookup::Sample(_)),
-                    moved,
                     key: keys.own.alone,
                     grouped: keys.own.grouped,
                     failed: keys.failed,
-                    looked,
                     sampled: None,
                 },
                 watch: boundary::Watch::Idle,

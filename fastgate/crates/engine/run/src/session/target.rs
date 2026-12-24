@@ -211,7 +211,7 @@ pub(super) fn in_part<'a>(event: Event<'a>, part: Option<Part<'a>>) -> Event<'a>
             target: part.parent,
             part: Some(target),
         },
-        event @ Event::End(..) => event,
+        event @ (Event::End(..) | Event::Step(..)) => event,
     }
 }
 
@@ -393,6 +393,7 @@ pub(super) fn run(
         tool: pass.tool,
         filterable: pass.filterable,
         build_mode: pass.built.mode,
+        first_red_ms: None,
         shared_build: pass.built.shared,
         binaries: pass.built.binaries,
         stale_guard: pass.built.stale_guard,

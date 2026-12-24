@@ -174,3 +174,126 @@ fn memory_text(r: &Reason) -> String {
         _ => String::new(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fastgate_base::wait_for::WaitFor;
+
+    /// What a person is told of `r` once it is over. Each reason stands here, so a new one cannot
+    /// come without its word.
+    fn over(r: &Reason) -> Option<WaitFor> {
+        Some(match r {
+            Reason::Memory { .. }
+            | Reason::Floor { .. }
+            | Reason::Cgroup { .. }
+            | Reason::Pressure { .. }
+            | Reason::ShareMemory { .. } => WaitFor::Memory,
+            Reason::Threads { .. } | Reason::ShareThreads { .. } | Reason::Narrow { .. } => {
+                WaitFor::Threads
+            }
+            Reason::DiskFloor { .. }
+            | Reason::DiskImpossible { .. }
+            | Reason::DiskUnknown { .. }
+            | Reason::DiskPaths { .. } => WaitFor::Disk,
+            Reason::Slot { .. } => WaitFor::Slot,
+            Reason::Lock { .. } => WaitFor::Lock,
+            Reason::Lane { .. } => WaitFor::Lane,
+            Reason::RunsAlone => WaitFor::Alone,
+            Reason::BehindLock { .. }
+            | Reason::BehindStarved { .. }
+            | Reason::BehindAlone { .. } => WaitFor::InLine,
+            // A fault, which its own text tells.
+            Reason::Unprobed { .. }
+            | Reason::ParentGrant { .. }
+            | Reason::Damaged { .. }
+            | Reason::Stalled => return None,
+        })
+    }
+
+    #[test]
+    fn the_word_of_each_reason_is_in_the_one_list_of_waits() {
+        let run = || fastgate_base::RunId::new("7-1").expect("run");
+        let (name, why) = (|| "db".to_owned(), || "x".to_owned());
+        let (path, need, free) = (|| "/d".into(), 2, 1);
+        let all = [
+            Reason::Pressure { full10: 9.0 },
+            Reason::Threads {
+                need,
+                free,
+                outside: None,
+            },
+            Reason::Narrow {
+                need,
+                free,
+                within_ms: 1,
+                outside: None,
+            },
+            Reason::Memory { need: 2, free: 1 },
+            Reason::Floor {
+                available: 1,
+                floor: 1,
+                need: 1,
+                machine_available: 1,
+                charged: 1,
+                reserve: 1,
+            },
+            Reason::Cgroup {
+                dir: path(),
+                need: 2,
+                room: 1,
+            },
+            Reason::DiskFloor {
+                path: path(),
+                available: 1,
+                floor: 2,
+            },
+            Reason::DiskImpossible {
+                path: path(),
+                capacity: 1,
+                floor: 2,
+            },
+            Reason::DiskUnknown {
+                path: path(),
+                why: why(),
+            },
+            Reason::DiskPaths {
+                reasons: Vec::new(),
+            },
+            Reason::Unprobed { why: why() },
+            Reason::ParentGrant { run: run() },
+            Reason::ShareThreads { need, free },
+            Reason::ShareMemory {
+                need: 2,
+                free: 1,
+                checkout: false,
+            },
+            Reason::Slot {
+                name: name(),
+                need,
+                free,
+            },
+            Reason::Lock { name: name() },
+            Reason::Lane {
+                lane: 1,
+                run: why(),
+                held_ms: 1,
+                longest_ms: 2,
+            },
+            Reason::BehindLock {
+                name: name(),
+                run: run(),
+            },
+            Reason::BehindStarved { run: run() },
+            Reason::RunsAlone,
+            Reason::BehindAlone { run: run() },
+            Reason::Damaged { run: why() },
+            Reason::Stalled,
+        ];
+        for reason in all {
+            let kept = serde_json::to_value(&reason).expect("JSON");
+            let word = kept["kind"].as_str().expect("its word");
+            assert_eq!(WaitFor::of(word), over(&reason), "{word}");
+        }
+    }
+}

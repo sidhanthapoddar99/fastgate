@@ -18,7 +18,7 @@ pub(crate) fn compare_inputs(saved: &[InputStamp], current: &[InputStamp]) -> Re
     match (saved.get(matching), current.get(matching)) {
         (None, None) => Ok(()),
         (Some(old), Some(new)) => Err(match old.key().cmp(&new.key()) {
-            Ordering::Equal => changed(old, new).why,
+            Ordering::Equal => changed(old, new),
             Ordering::Less => removed(old),
             Ordering::Greater => added(new),
         }),
@@ -27,31 +27,13 @@ pub(crate) fn compare_inputs(saved: &[InputStamp], current: &[InputStamp]) -> Re
     }
 }
 
-/// Why a recorded input does not count.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct Refusal {
-    pub why: String,
-    /// The input was read and is another one now. False where nobody could tell.
-    pub differs: bool,
-}
-
-impl<T: Into<String>> From<T> for Refusal {
-    fn from(why: T) -> Self {
-        Self {
-            why: why.into(),
-            differs: false,
-        }
-    }
-}
-
-fn changed(old: &InputStamp, new: &InputStamp) -> Refusal {
-    let why = format!(
+fn changed(old: &InputStamp, new: &InputStamp) -> String {
+    format!(
         "{} changed (old {}, new {})",
         label(old),
         state(old),
         state(new)
-    );
-    Refusal { why, differs: true }
+    )
 }
 
 #[cfg(test)]
@@ -105,7 +87,7 @@ pub fn verify_inputs_at(
     }
     inputs
         .iter()
-        .try_for_each(|input| verify_input(&root, input, until, now).map_err(|refusal| refusal.why))
+        .try_for_each(|input| verify_input(&root, input, until, now))
 }
 
 /// Checks one input under the resolved `root`.
@@ -114,7 +96,7 @@ pub(crate) fn verify_input(
     input: &InputStamp,
     until: Instant,
     now: SystemTime,
-) -> Result<(), Refusal> {
+) -> Result<(), String> {
     let current = crate::probe::remaining(until)
         .and_then(|_| recheck_input_at(root, root.join(&input.path), input.kind, Some(input), now))
         .map_err(|error| unknown(input, &error))?;
@@ -131,7 +113,7 @@ pub(crate) fn verify_shared(
     input: &InputStamp,
     cell: &OnceLock<Result<InputStamp, Unkeyable>>,
     until: Instant,
-) -> Result<(), Refusal> {
+) -> Result<(), String> {
     crate::probe::remaining(until).map_err(|error| unknown(input, &error))?;
     let look = cell.get_or_init(|| {
         let path = root.join(&input.path);
@@ -141,7 +123,7 @@ pub(crate) fn verify_shared(
     match look {
         Ok(current) if current.digest == input.digest => Ok(()),
         Ok(current) => Err(changed(input, current)),
-        Err(why) => Err(unknown(input, &why.0).into()),
+        Err(why) => Err(unknown(input, &why.0)),
     }
 }
 

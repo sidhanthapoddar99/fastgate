@@ -50,6 +50,9 @@ pub struct UnitResult {
     /// Whether a pass was looked up and kept, and why.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cache: Option<serde_json::Value>,
+    /// What it worked on and what its result rests on, as a target's row says it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proof: Option<serde_json::Value>,
     pub millis: u64,
     /// How long its commands waited until the machine had room for them, which `millis` leaves out.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -89,6 +92,7 @@ impl UnitResult {
             cached: 0,
             reused: None,
             cache: None,
+            proof: None,
             millis: 0,
             start_wait: None,
             stale_build_guard: None,

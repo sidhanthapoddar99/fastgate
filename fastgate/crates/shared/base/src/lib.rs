@@ -50,4 +50,5 @@ pub mod test_git;
 pub mod time;
 pub mod trace;
 pub mod version;
+pub mod wait_for;
 pub mod waited;

@@ -1,5 +1,5 @@
 use super::*;
-use fastgate_base::progress::State;
+use fastgate_base::progress::{State, Step, Target};
 
 fn target(name: &str, state: State) -> Target {
     Target {
@@ -11,6 +11,19 @@ fn target(name: &str, state: State) -> Target {
         usual_ms: None,
         tests: Some(3),
         waits: None,
+        needs: vec!["gen".into()],
+    }
+}
+
+fn doing(targets: &[Target]) -> Doing {
+    Doing {
+        targets: targets.to_vec(),
+        steps: vec![Step {
+            name: "gen".into(),
+            state: State::Running,
+            started_ms: Some(4),
+            ended_ms: None,
+        }],
     }
 }
 
@@ -30,11 +43,11 @@ fn a_reader_sees_the_last_whole_write_and_nothing_once_the_run_lets_go() {
     let board = store.board(&run).expect("board");
     assert_eq!(read(), None, "nothing was said yet");
     board
-        .write(&[target("api", State::Building)])
+        .write(&doing(&[target("api", State::Building)]))
         .expect("write");
-    let now = [target("api", State::Passed), target("web", State::Running)];
+    let now = doing(&[target("api", State::Passed), target("web", State::Running)]);
     board.write(&now).expect("write again");
-    assert_eq!(read().as_deref(), Some(now.as_slice()));
+    assert_eq!(read().as_ref(), Some(&now));
     let left = std::fs::read_dir(folder.path()).expect("list").count();
     assert_eq!(left, 1, "only the file itself");
     let path = folder.path().to_owned();
@@ -54,10 +67,10 @@ fn a_folder_that_went_before_the_first_write_is_made_again() {
     let run = RunId::new("7-1").expect("run");
     let board = store.board(&run).expect("board");
     drop(folder);
-    let now = [target("api", State::Building)];
+    let now = doing(&[target("api", State::Building)]);
     board.write(&now).expect("write");
     let read = store.boards([&run].into_iter()).remove(0);
-    assert_eq!(read.as_deref(), Some(now.as_slice()));
+    assert_eq!(read.as_ref(), Some(&now));
 }
 
 #[test]
@@ -85,10 +98,23 @@ fn what_a_killed_run_left_goes_once_its_lease_is_gone() {
 }
 
 #[test]
-fn a_file_that_is_not_a_list_of_targets_says_nothing() {
+fn a_reader_leaves_out_what_it_does_not_know_and_a_broken_file_says_nothing() {
     let (_dir, store, folder) = queue();
-    std::fs::write(folder.path().join(".targets-7-1"), "{\"half").expect("broken");
     let run = RunId::new("7-1").expect("run");
-    assert_eq!(store.boards([&run].into_iter()), [None]);
+    let read = |text: &str| {
+        std::fs::write(folder.path().join(".targets-7-1"), text).expect("a file");
+        store.boards([&run].into_iter()).remove(0)
+    };
+    let newer = r#"{"builds": [1], "targets": [{"name": "api", "state": "running", "cases": 2}]}"#;
+    let told = read(newer).expect("what it knows of a newer file");
+    assert_eq!(
+        (told.targets[0].name.as_str(), told.steps.len()),
+        ("api", 0)
+    );
+    assert_eq!(told.targets[0].needs, [""; 0]);
+    let of_an_older_one = r#"[{"name": "api", "state": "running"}]"#;
+    for text in ["{\"half", of_an_older_one] {
+        assert_eq!(read(text), None, "{text}");
+    }
     std::fs::remove_dir_all(folder.path()).expect("clean");
 }

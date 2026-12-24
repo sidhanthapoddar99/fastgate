@@ -53,6 +53,7 @@ fn planned() -> Stream {
         filter: None,
         median: None,
         cases: None,
+        needs: Vec::new(),
     };
     stream.live.plan(Plan {
         targets: vec![plan("target"), plan("other")],

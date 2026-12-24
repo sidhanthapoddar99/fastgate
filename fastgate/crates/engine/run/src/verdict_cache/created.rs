@@ -3,7 +3,22 @@
 use super::{Pending, Run, snapshot::Snapshot};
 use crate::session::TargetReport;
 use fastgate_cache::declared::Created;
-use fastgate_cache::ordinary::VerdictKey;
+use fastgate_cache::ordinary::{PassKeys, VerdictKey};
+
+/// The keys of a target over the files that its run left.
+pub(super) struct CreatedKeys {
+    pub(super) pass: VerdictKey,
+    failed: VerdictKey,
+}
+
+impl CreatedKeys {
+    pub(super) fn keys(&self) -> PassKeys<'_> {
+        PassKeys {
+            pass: &self.pass,
+            failed: &self.failed,
+        }
+    }
+}
 
 impl Run<'_> {
     /// The key that the look `after` makes, when the run created counted ignored files and the
@@ -14,14 +29,17 @@ impl Run<'_> {
         &self,
         (target, pending): (&TargetReport, &Pending),
         (created, after): (Created, &Snapshot),
-    ) -> Option<VerdictKey> {
+    ) -> Option<CreatedKeys> {
         if created != Created::Declared || target.build_mode == Some("group") {
             return None;
         }
         let keys = self.keys(&target.name, &pending.environment, after)?;
         // Another run may have failed over the created files while this one ran.
-        let own = keys.own.alone;
-        let known = self.store.knows_marks(&pending.choice.key, &own);
-        known.then_some(own)
+        let pass = keys.own.alone;
+        let known = pass.marks_stand_in(&pending.choice.key);
+        known.then_some(CreatedKeys {
+            pass,
+            failed: keys.failed,
+        })
     }
 }

@@ -17,6 +17,23 @@ Changed
 - `fastgate analyze compare` says "faster" and "slower" for time. For core time and threads used it still says "less" and "more".
 - `fastgate improve` counts for a single long test at most what splitting it wins. Before, it gave the test the whole time of its target.
 
+## 0.7.3
+
+Added
+
+- **Each run records what its results rest on,** for the comparisons of runs that later versions make: which targets, parts, linters and type checks did the same work on the same files, how each was built, what the filter asked for, and when the first red result was sure. The JSON report shows it as `proof`. What fastgate does not know is `null` there, and never left out.
+- **A run that you stopped keeps which tests it had and which of them did not pass.** Before, only its times and its reason were kept. Its tests still count for no average.
+- Each run records the scripts that ran for it with their start and time, which target needed which, how long it waited for a free build folder, and which files that Git tracks were saved since the last run in the checkout.
+- The JSON report says when each step started (`steps[].started_ms`).
+
+An older fastgate can still open the store, and the runs that it writes have none of this.
+
+Fixed
+
+- **A CTest test that failed no longer keeps the pass of its program.** After a failure under `--no-cache`, `--filter` or `--case`, or in the check of the target's own pass, the next run could answer the test from its older pass. Now every failure ends every pass of the test, whichever way the run was asked for, and so does a pass at a second try or over the budget.
+- A failure now ends the target's pass also when a file that is checked beside the pass was edited since, such as an ignored file that a test opened or a header outside the checkout. The file can have been the old one while the test ran. So after a failure and an undo of such an edit, the target runs once more.
+- A pass can no longer be stored or reused at the very moment in which another run of the target ends red.
+
 ## 0.7.2
 
 Changed

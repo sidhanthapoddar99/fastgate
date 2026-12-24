@@ -12,6 +12,7 @@ fn planned(name: &str, median: Option<u64>, cases: Option<usize>) -> Planned {
         filter: None,
         median: median.map(secs),
         cases,
+        needs: Vec::new(),
     }
 }
 
@@ -180,7 +181,7 @@ fn the_targets_are_shown_with_their_states_and_their_moments() {
         "the second changes no state, so nothing is written for it"
     );
     assert!(model.end("b", State::Passed, at(4)), "a reused pass");
-    let shown = model.shown((at(5), 1_000_000));
+    let shown = model.shown((at(5), 1_000_000)).targets;
     let said: Vec<_> = shown
         .iter()
         .map(|t| (t.name.as_str(), t.state, t.started_ms, t.usual_ms))
@@ -195,4 +196,52 @@ fn the_targets_are_shown_with_their_states_and_their_moments() {
     );
     assert_eq!(shown[1].ended_ms, Some(999_000));
     assert_eq!(shown[0].tests, Some(10));
+}
+
+#[test]
+fn a_step_is_shown_with_its_targets_and_ends_with_the_last_that_needs_it() {
+    let origin = Instant::now();
+    let at = |n| origin + secs(n);
+    let needing = |name: &str, needs: &[&str]| Planned {
+        needs: needs.iter().map(|need| (*need).to_owned()).collect(),
+        ..planned(name, None, None)
+    };
+    let plan = vec![
+        needing("api", &["gen", "seed"]),
+        needing("web", &["gen", "assets"]),
+        needing("docs", &[]),
+    ];
+    let mut model = Model::new(origin, plan);
+    let shown = |model: &Model, n| {
+        let steps = model.shown((at(n), n * 1_000)).steps.into_iter();
+        let shown = steps.map(|s| format!("{} {} {:?}", s.name, s.state.name(), s.ended_ms));
+        shown.collect::<Vec<_>>()
+    };
+    assert_eq!(
+        shown(&model, 0),
+        ["gen queued None", "seed queued None", "assets queued None"]
+    );
+    assert!(model.step("gen", None, at(1)));
+    assert!(
+        !model.step("gen", None, at(1)),
+        "a second worker runs it too"
+    );
+    assert!(
+        !model.step("gen", Some(true), at(2)),
+        "one of them still runs it"
+    );
+    assert!(model.step("gen", Some(true), at(3)));
+    assert!(model.step("seed", None, at(3)));
+    assert!(model.step("seed", Some(false), at(4)));
+    assert!(!model.step("another run's", None, at(4)));
+    model.end("api", State::NotRun, at(5));
+    let now = ["gen passed Some(3000)", "seed failed Some(4000)"];
+    let left = |assets: &str| [now[0], now[1], assets].map(str::to_owned);
+    assert_eq!(shown(&model, 5), left("assets queued None"));
+    // A stored pass answered it, so nobody runs its step any more.
+    model.end("web", State::Passed, at(6));
+    assert_eq!(shown(&model, 6), left("assets not run None"));
+    let doing = model.shown((at(6), 6_000));
+    assert_eq!(doing.steps[0].started_ms, Some(1_000));
+    assert_eq!(doing.targets[1].needs, ["gen", "assets"]);
 }

@@ -5,9 +5,9 @@
 //! pass, whatever becomes of the run then, any end but a green one ends it once more, and a green
 //! end stores a new one, unless another run was red or started it meanwhile. A step, a build or
 //! another program can write an input after the look and before the test reads it, so an end that
-//! is not green ends the passes over the files as they are then too. A pass that the run found but
-//! could not use, because a file beside the key had moved, is over other files. It stays while that
-//! file still is another one at the end, so it answers again when the file is put back.
+//! is not green ends the passes over the files as they are then too. A pass can also rest on a file
+//! beside the key, such as an ignored file that a test opens. It goes whatever that file is at both
+//! looks, because the file can have been the pass's own while the test read it.
 //!
 //! A unit that several targets of a run have as a part ends once for each of them, also in workers
 //! of their own. Red once in a run is red: the mark of a red end names the run, and no green end of
@@ -40,9 +40,9 @@
 //!   copy that keeps times, such as Python's `shutil.copy2`, does that. A folder that is put in
 //!   the place of another one does it too.
 //!
-//! The fifth is of a run that looked. A file that is another one at the look and at the end, and was
-//! put back only while the test read it, leaves the pass over that text. Every edit during a red run
-//! would cost the target all its passes otherwise.
+//! The fifth is of a run that looked. A file of the key that is another one at the look and at the
+//! end, and was put back only while the test read it, leaves the pass over that text. Every edit
+//! during a red run would cost the target all its passes otherwise.
 //!
 //! The sixth is of any run. The store deletes its oldest entries when it is over its size limit,
 //! the marks among them. A mark that is written and deleted while another run of the target is
@@ -52,6 +52,7 @@
 use super::{Pending, Run, Snapshot};
 use crate::session::{TargetReport, ended_red};
 use fastgate_cache::Unkeyable;
+use fastgate_cache::ordinary::{Why, Within};
 use std::time::SystemTime;
 
 /// What a run remembers about a target.
@@ -88,17 +89,13 @@ impl Run<'_> {
             return true;
         }
         if self.always_runs(target) {
-            self.store
-                .remember_failure(&self.always_failed(target), self.invocation);
+            self.passes().fail(&self.always_failed(target));
             return true;
         }
         let Some(pending) = self.pending.get(target) else {
             return false;
         };
-        let choice = &pending.choice;
-        let at = (self.loaded.root.as_path(), choice.looked);
-        self.store
-            .remember_failure_beside(&choice.moved, &choice.failed, at, self.invocation);
+        self.passes().fail(&pending.choice.failed);
         true
     }
 
@@ -126,10 +123,15 @@ impl Run<'_> {
         let now = now.and_then(|after| self.keys(target, &pending.environment, after));
         match now {
             Some(now) if now.failed.selector == pending.choice.failed.selector => {}
-            Some(now) => self.store.remember_failure(&now.failed, self.invocation),
-            // A store that cannot be written keeps its passes, as after any other failure.
-            None => drop(self.store.end_verdicts(target, self.invocation)),
+            Some(now) => self.passes().fail(&now.failed),
+            None => self.mark_red_unknown(target),
         }
+    }
+
+    /// Remembers a red end of `target` over files that nobody knows any more, which ends every pass
+    /// of it. A store that cannot be written keeps them, as after any other failure.
+    pub(super) fn mark_red_unknown(&self, target: &str) {
+        let _ = self.store.take_back(target, Why::Red(self.invocation));
     }
 
     /// The start of a target ends the pass that this run found and does not reuse. One that found
@@ -139,22 +141,19 @@ impl Run<'_> {
             return true;
         }
         let always = self.always_runs(target).then(|| self.always_failed(target));
-        let root = self.loaded.root.as_path();
+        let passes = self.store.passes(&self.loaded.root, self.invocation);
         let Some(pending) = self.pending.get_mut(target) else {
             if let Some(failed) = &always {
-                self.store
-                    .remember_start([], (failed, root), self.invocation);
+                passes.start([], failed, Within::Checkout);
             }
             return always.is_some();
         };
         let choice = &mut pending.choice;
         let keys = std::iter::once(&mut choice.key).chain(&mut choice.grouped);
         if let Some(failed) = &always {
-            self.store
-                .remember_start(keys, (failed, root), self.invocation);
+            passes.start(keys, failed, Within::Checkout);
         } else if choice.matched {
-            self.store
-                .remember_shared_start(keys, &choice.failed, self.invocation);
+            passes.start(keys, &choice.failed, Within::Project);
         }
         true
     }

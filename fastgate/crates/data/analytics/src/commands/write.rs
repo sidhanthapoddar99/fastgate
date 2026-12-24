@@ -1,20 +1,21 @@
-//! Writing one ended command: its run history, its cost, its causes, its day's totals, the
-//! suggestions it held and the disk readings, all in one transaction, so two commands that end
+//! Writing one ended command: its run history, its cost, its causes, its day's totals, its record,
+//! the suggestions it held and the disk readings, all in one transaction, so two commands that end
 //! together never lose a total.
 
 use super::cause::cause_key;
+use super::records::{self, Listed, Records};
 use super::{
-    Command, DiskReading, KEEP_DAYS, Measured, NEWEST_FOR_A_PASS, Reused, TargetCost, disk,
-    short_id, units, why_ran,
+    Command, DiskReading, KEEP_DAYS, Measured, NEWEST_FOR_A_PASS, Reused, TargetCost, columns,
+    disk, short_id, units,
 };
 use crate::Store;
 use crate::insights::{Snapshot, track};
-use crate::store::{SHORT_ID_SCHEMA, SUMMARIES_SCHEMA, UNITS_SCHEMA, WAITS_SCHEMA, WHY_RAN_SCHEMA};
+use crate::store::{SHORT_ID_SCHEMA, SUMMARIES_SCHEMA};
 use crate::timings::{
     CaseRow, KEEP_RUNS, RunRow, TargetRow, clamp, insert_rows, nanos, pack_older_rows,
 };
 use rusqlite::types::ToSql;
-use rusqlite::{OptionalExtension, Transaction, params, params_from_iter};
+use rusqlite::{OptionalExtension, Transaction, params};
 use std::time::Duration;
 
 /// Everything one command leaves in the store.
@@ -22,6 +23,10 @@ use std::time::Duration;
 pub struct Ended<'a> {
     pub runs: &'a [(RunRow, &'a [TargetRow], &'a [CaseRow])],
     pub command: Option<&'a Command>,
+    /// What `command` leaves beside its costs.
+    pub records: Option<&'a Records>,
+    /// The cases of the targets of these runs.
+    pub listed: &'a [Listed],
     /// The suggestions `command` found at its end, when it looked for them.
     pub held: Option<&'a Snapshot>,
     pub disks: &'a [DiskReading],
@@ -46,7 +51,13 @@ pub fn record_ended(store: &mut Store, ended: Ended<'_>) -> fastgate_diag::Resul
         }
         if let Some(command) = ended.command {
             insert_command(tx, command, known)?;
+            if let Some(kept) = ended.records {
+                records::insert(tx, command, kept, known)?;
+            }
             follow(tx, command, ended.held)?;
+        }
+        for listed in ended.listed {
+            records::insert_cases(tx, listed, known)?;
         }
         for reading in ended.disks {
             disk::add(tx, reading)?;
@@ -105,63 +116,32 @@ pub(crate) fn insert_command(
     if known >= SUMMARIES_SCHEMA {
         super::sums::add_queued(tx)?;
     }
-    prune(tx, &day)
+    prune(tx, &day, known)
 }
 
 fn insert_row(tx: &Transaction<'_>, c: &Command, known: u32) -> rusqlite::Result<()> {
     let parts = c.parts.as_ref().ok();
     let part = |f: fn(&super::Parts) -> Duration| parts.map(|p| nanos(f(p)));
-    let (starter, agent, session) = c.started_by.parts();
-    let short_id = c.short_id.clone().unwrap_or_else(|| c.made_short_id());
-    let mut newest = String::new();
-    let mut new_cells: Vec<&dyn ToSql> = Vec::new();
-    if known >= SHORT_ID_SCHEMA {
-        newest.push_str(", short_id, report");
-        new_cells.extend([&short_id as &dyn ToSql, &c.report]);
-    }
-    if known >= UNITS_SCHEMA {
-        newest.push_str(", uncommitted");
-        new_cells.push(&c.uncommitted);
-    }
-    let cells = params![
-        c.id,
-        c.project,
-        c.started_ms,
-        c.command,
-        c.worktree,
-        c.commit,
-        c.fastgate,
-        c.exit,
-        nanos(c.whole),
-        part(|p| p.waited),
-        part(|p| p.ready),
-        part(|p| p.built),
-        part(|p| p.tested),
-        part(|p| p.finished),
-        reason(&c.parts),
-        c.filter,
-        c.wait_reason,
-        c.args_text(),
-        c.wait_kind,
-        c.edited,
-        c.grant_bytes.map(clamp),
-        c.saved_ms,
-        starter,
-        agent,
-        session,
-        c.grant_threads,
+    let own: &[(&str, &dyn ToSql)] = &[
+        ("id", &c.id),
+        ("project", &c.project),
+        ("started_ms", &c.started_ms),
+        ("command", &c.command),
+        ("worktree", &c.worktree),
+        ("commit_id", &c.commit),
+        ("fastgate", &c.fastgate),
+        ("exit", &c.exit),
+        ("whole_ns", &nanos(c.whole)),
+        ("waited_ns", &part(|p| p.waited)),
+        ("ready_ns", &part(|p| p.ready)),
+        ("built_ns", &part(|p| p.built)),
+        ("tested_ns", &part(|p| p.tested)),
+        ("finished_ns", &part(|p| p.finished)),
+        ("parts_reason", &reason(&c.parts)),
+        ("filter", &c.filter),
+        ("wait_reason", &c.wait_reason),
     ];
-    let marks = vec!["?"; cells.len() + new_cells.len()].join(", ");
-    let sql = format!(
-        "INSERT INTO command_run (id, project, started_ms, command, worktree, commit_id, fastgate,
-           exit, whole_ns, waited_ns, ready_ns, built_ns, tested_ns, finished_ns, parts_reason,
-           filter, wait_reason, args, wait_kind, edited, grant_bytes, saved_ms, started_by, agent,
-           agent_session, grant_threads{newest})
-         VALUES ({marks})"
-    );
-    tx.prepare_cached(&sql)?
-        .execute(params_from_iter(cells.iter().chain(&new_cells)))?;
-    Ok(())
+    columns::insert(tx, ("command_run", own), (columns::OF_RUN, c), known)
 }
 
 fn insert_target(
@@ -173,58 +153,38 @@ fn insert_target(
     let writes = t.writes.as_ref().ok();
     let busy = t.cpu.as_ref().ok();
     let phases = t.phases.as_ref().ok();
-    let (others, broker) = (t.waits.others.map(nanos), t.waits.broker.map(nanos));
-    let (why, changed, name) = why_ran::cells(t.why_ran.as_ref());
-    let mut newest = String::new();
-    let mut new_cells: Vec<&dyn ToSql> = Vec::new();
-    if known >= WAITS_SCHEMA {
-        newest.push_str(", others_wait_ns, broker_wait_ns");
-        new_cells.extend([&others as &dyn ToSql, &broker]);
-    }
-    if known >= WHY_RAN_SCHEMA {
-        newest.push_str(", why_ran, ran_changed, ran_name");
-        new_cells.extend([&why as &dyn ToSql, &changed, &name]);
-    }
-    let cells = params![
-        id,
-        t.target,
-        t.status,
-        nanos(t.wall),
-        writes.map(|(bytes, _)| clamp(*bytes)),
-        writes.map(|(_, source)| source),
-        reason(&t.writes),
-        busy.map(|b| nanos(b.cpu)),
-        busy.and_then(|b| b.waiting).map(nanos),
-        reason(&t.cpu),
-        phases.and_then(|p| p.build).map(nanos),
-        phases.and_then(|p| p.test).map(nanos),
-        phases.and_then(|p| p.lock_wait).map(nanos),
-        reason(&t.phases),
-        t.placement.as_ref().map(|(name, _)| name),
-        t.placement.as_ref().and_then(|(_, why)| why.as_ref()),
-        t.peak_bytes.map(clamp),
-        t.log,
-        t.kind,
-        t.span.map(|(start, _)| nanos(start)),
-        t.span.map(|(_, end)| nanos(end)),
-        t.cases.map(|c| c.passed),
-        t.cases.map(|c| c.failed),
-        t.cases.map(|c| c.skipped),
-        t.cases.map(|c| c.not_run),
-        t.average_bytes.map(clamp),
-        t.cases.and_then(|c| c.overlap),
+    let count = |f: fn(&super::Cases) -> u32| t.cases.as_ref().map(f);
+    let own: &[(&str, &dyn ToSql)] = &[
+        ("command_id", &id),
+        ("target", &t.target),
+        ("status", &t.status),
+        ("wall_ns", &nanos(t.wall)),
+        ("write_bytes", &writes.map(|(bytes, _)| clamp(*bytes))),
+        ("write_source", &writes.map(|(_, source)| source)),
+        ("write_reason", &reason(&t.writes)),
+        ("cpu_ns", &busy.map(|b| nanos(b.cpu))),
+        ("waiting_ns", &busy.and_then(|b| b.waiting).map(nanos)),
+        ("cpu_reason", &reason(&t.cpu)),
+        ("build_ns", &phases.and_then(|p| p.build).map(nanos)),
+        ("test_ns", &phases.and_then(|p| p.test).map(nanos)),
+        ("lock_wait_ns", &phases.and_then(|p| p.lock_wait).map(nanos)),
+        ("phases_reason", &reason(&t.phases)),
+        ("placement", &t.placement.as_ref().map(|(name, _)| name)),
+        (
+            "placement_reason",
+            &t.placement.as_ref().and_then(|(_, why)| why.as_ref()),
+        ),
+        ("peak_bytes", &t.peak_bytes.map(clamp)),
+        ("log", &t.log),
+        ("kind", &t.kind),
+        ("start_ns", &t.span.map(|(start, _)| nanos(start))),
+        ("end_ns", &t.span.map(|(_, end)| nanos(end))),
+        ("passed", &count(|c| c.passed)),
+        ("failed", &count(|c| c.failed)),
+        ("skipped", &count(|c| c.skipped)),
+        ("not_run", &count(|c| c.not_run)),
     ];
-    let marks = vec!["?"; cells.len() + new_cells.len()].join(", ");
-    let sql = format!(
-        "INSERT INTO command_target (command_id, target, status, wall_ns, write_bytes,
-           write_source, write_reason, cpu_ns, waiting_ns, cpu_reason, build_ns, test_ns,
-           lock_wait_ns, phases_reason, placement, placement_reason, peak_bytes, log, kind,
-           start_ns, end_ns, passed, failed, skipped, not_run, average_bytes, overlap{newest})
-         VALUES ({marks})"
-    );
-    tx.prepare_cached(&sql)?
-        .execute(params_from_iter(cells.iter().chain(&new_cells)))?;
-    Ok(())
+    columns::insert(tx, ("command_target", own), (columns::OF_TARGET, t), known)
 }
 
 fn reason<T>(measured: &Measured<T>) -> Option<&String> {
@@ -411,7 +371,7 @@ fn insert_failures(tx: &Transaction<'_>, c: &Command, ended_ms: i64) -> rusqlite
 /// day after today was written while the clock was ahead, or the clock is behind now and the day
 /// is a true one. The two sides are counted apart, so neither takes room from the other, and a
 /// computer that was off for months still has what it had.
-fn prune(tx: &Transaction<'_>, today: &str) -> rusqlite::Result<()> {
+fn prune(tx: &Transaction<'_>, today: &str, known: u32) -> rusqlite::Result<()> {
     let new = tx
         .prepare_cached("INSERT OR IGNORE INTO command_day (day) VALUES (?1)")?
         .execute([today])?;
@@ -453,5 +413,5 @@ fn prune(tx: &Transaction<'_>, today: &str) -> rusqlite::Result<()> {
            WHERE f.cause_key = failure_cause.cause_key AND f.project = failure_cause.project)",
         [],
     )?;
-    Ok(())
+    records::prune_cases(tx, known)
 }

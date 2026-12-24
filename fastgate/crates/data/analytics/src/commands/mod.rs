@@ -5,9 +5,11 @@
 //! each one to its day's totals, so a total over a month does not shrink on a busy day.
 
 mod cause;
+mod columns;
 mod disk;
 mod parts;
 mod read;
+mod records;
 mod short_id;
 mod sums;
 #[cfg(test)]
@@ -19,12 +21,15 @@ mod write;
 
 pub use cause::{Cause, cause_key};
 pub use disk::{DiskReading, Last, so_far};
-pub use parts::{Parts, Span, extent, split};
+pub use parts::{LANE_WAIT, Parts, Span, extent, spent_in, split};
 pub(crate) use read::duration;
 pub use read::{
     Activity, Anchor, Bucket, By, CommandDayRow, DayRow, DiskDay, Find, Listing, MOST_BUCKETS,
     Passed, Place, Read, Seen, StarterSums, Sums, Today, Window, WindowAsk, activity,
     first_of_version, newest_end, project_of, projects, read, started_in, versions, window,
+};
+pub use records::{
+    Changed, Kept, Listed, Proof, Question, Records, StepCost, case_mark, records, started_before,
 };
 pub(crate) use short_id::fill_all;
 pub use short_id::{SHORT_ID_LEAST, SHORT_ID_LEN, ShownBy, find, is_short_id};

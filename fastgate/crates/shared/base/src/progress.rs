@@ -1,4 +1,4 @@
-//! What each target of a running run does now, as the run writes it for everyone who looks at the
+//! What a running run does now, as the run writes it for everyone who looks at the
 //! machine's queue: a view draws it, and nothing decides a result by it.
 
 use fastgate_diag::room::ROOM;
@@ -45,6 +45,28 @@ pub fn waits_for_room(who: &str, why: &str) -> String {
     format!("{who} waits for {ROOM}: {why}")
 }
 
+/// All that a run says of itself while it runs. A reader leaves out what it does not know, so a
+/// newer fastgate can say more in the same file.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Doing {
+    pub targets: Vec<Target>,
+    /// The steps that its targets need, each once.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<Step>,
+}
+
+/// One step that targets of a running run need, such as a script that builds what they read.
+/// Moments are Unix milliseconds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Step {
+    pub name: String,
+    pub state: State,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_ms: Option<u64>,
+}
+
 /// One target of a running run. Moments are Unix milliseconds.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Target {
@@ -67,4 +89,7 @@ pub struct Target {
     /// What the machine lacks, while a command of the target waits for room to start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waits: Option<String>,
+    /// The names of the steps it needs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<String>,
 }
