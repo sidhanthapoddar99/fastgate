@@ -27,6 +27,9 @@ use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
+/// A name that stands for any file of a folder: a glob that matches it there names all of them.
+pub const ANY: &str = "\u{1}";
+
 /// Why a path is an output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Proof {
@@ -198,6 +201,11 @@ impl Outputs {
         self.prune_by(folder, |own| self.folder(own).or_else(|| self.ignored(own)))
     }
 
+    /// Whether a step makes everything in `folder`, relative to the checkout's top.
+    pub fn makes_all(&self, folder: &Path) -> bool {
+        self.made(&folder.join(ANY))
+    }
+
     /// A read audit must see unexpected reads inside tool roots and tagged
     /// folders. Keep explicit exclusions, and named caches and declared step
     /// outputs where Git lists no source.
@@ -247,7 +255,8 @@ impl Outputs {
         if names.into_iter().any(cache_name) {
             return Some(Proof::Cache);
         }
-        self.made(path).then_some(Proof::Made)
+        // A folder of which a step makes everything is an output however the glob is written.
+        (self.made(path) || dir && self.makes_all(path)).then_some(Proof::Made)
     }
 
     fn made(&self, path: &Path) -> bool {

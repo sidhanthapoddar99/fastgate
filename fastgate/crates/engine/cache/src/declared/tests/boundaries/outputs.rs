@@ -115,3 +115,29 @@ fn a_name_on_the_list_of_caches_takes_out_only_what_git_ignores() {
         assert_eq!(changed, counts, "{ignore:?}");
     }
 }
+
+/// A step can make very many files beside one that Git lists. Their folder stands for them, and a
+/// file that is an output on its own stands for itself.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_folder_of_which_a_step_makes_everything_stands_for_its_files() {
+    let repo = fixture();
+    let root = repo.path();
+    fs::write(root.join(".gitignore"), "/front/gen/*\n!.gitkeep\n*.map\n").unwrap();
+    fs::create_dir_all(root.join("front/gen/sub")).unwrap();
+    for name in [".gitkeep", "a.js", "b.js", "c.js", "sub/d.js"] {
+        fs::write(root.join("front/gen").join(name), "").unwrap();
+    }
+    fs::write(root.join("front/one.map"), "").unwrap();
+    let project = project(root);
+    for spelling in ["front/gen", "front/gen/**", "front/ge*"] {
+        let globs = [spelling, "front/*.map"];
+        let made = globs.map(|glob| Pattern::in_file(glob.to_owned(), &project.root));
+        let mut request = request_for_project(&project, &project.root, &[]);
+        request.over = Sees::Everything;
+        request.around.made = &made;
+        let inputs = inputs(&request, &boundary_look(&request).unwrap());
+        let left = ["front/gen", "front/one.map"].map(PathBuf::from);
+        assert_eq!(inputs.whole().uncovered(), left, "{spelling}");
+    }
+}

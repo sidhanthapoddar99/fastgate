@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 impl Walk<'_> {
     pub(in crate::files::ignored) fn omit(&mut self, path: &str) -> Result<(), Stop> {
-        if !self.globs.scoped() || self.output(path) {
+        if !self.globs.scoped() || self.left_to_watch(path, self.proof(path, true)) {
             return Ok(());
         }
         self.leave_out(path)

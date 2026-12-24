@@ -399,7 +399,8 @@ fn digest<'d>(digests: impl IntoIterator<Item = (&'d String, &'d [u8; 32])>) -> 
 fn named(walk: &mut Walk<'_>, entries: &Entries) -> Result<Vec<String>, Stop> {
     let mut loose = Vec::new();
     for Entry { path, folder } in &entries.ignored {
-        if walk.timed(Phase::Proofs, |walk| walk.proof(path, *folder).is_some()) {
+        let proof = walk.timed(Phase::Proofs, |walk| walk.proof(path, *folder));
+        if walk.left_to_watch(path, proof) {
             continue;
         }
         if *folder {
@@ -480,6 +481,7 @@ fn collect(
     } = walk;
     unwatched.sort_unstable();
     uncovered.sort_unstable();
+    uncovered.dedup();
     let looked = folders.iter().map(|folder| folder.path.clone()).collect();
     // A link to a folder counts by its text wherever the walk took it, a cache's name included, so
     // a link that leads elsewhere changes the key though neither folder changed.

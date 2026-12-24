@@ -131,6 +131,9 @@ impl Run<'_> {
         let mut changed = Vec::new();
         for known in &pending.learned.before {
             let (path, was) = (&known.path, &known.revision);
+            if whole.target_writes(&top.join(path)) {
+                continue;
+            }
             let now = revision(&top, path);
             // A missing file has only a historical name. Keep the refusal without
             // using that name in the warning, its remedy or the stored reason.

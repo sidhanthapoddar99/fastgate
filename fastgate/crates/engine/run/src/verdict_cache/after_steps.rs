@@ -125,12 +125,9 @@ impl Run<'_> {
         let Some(pending) = self.pending.get(target) else {
             return;
         };
-        let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
-        let config = &self.loaded.config;
-        let made = around::made(&around::steps(config, above, &config.runs[target]));
         let asked = [(target.to_owned(), pending.launched.clone())];
         let jobs = self.prepare_jobs(&asked);
-        let makes = fastgate_cache::declared::maker(&self.loaded.root, &made);
+        let makes = self.step_makes(target);
         let top = self.place.repo.top.clone();
         let listing = self.moment(&asked, false);
         let found = listing.and_then(|listing| self.take(&jobs, &listing, true).remove(0));
@@ -140,9 +137,7 @@ impl Run<'_> {
         match found {
             Ok(found) => {
                 pending.start = Start::Found(Box::new(found));
-                if let Ok(makes) = makes {
-                    pending.learned.look_at_start(&top, makes);
-                }
+                pending.learned.look_at_start(&top, makes);
                 self.plan_watch(target, &mut pending);
                 self.pending.insert(target.to_owned(), pending);
             }

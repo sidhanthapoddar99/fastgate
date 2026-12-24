@@ -97,6 +97,11 @@ impl Made {
         self.in_steps(path) || publishing && self.has(&self.rewrites, path)
     }
 
+    /// Whether the config says that the target itself writes the file at `path` again.
+    pub(super) fn target_writes(&self, path: &Path) -> bool {
+        self.has(&self.rewrites, path)
+    }
+
     /// Whether the config names steps, and not the target, as the writers of the file at `path`.
     pub(super) fn by_steps_alone(&self, path: &Path) -> bool {
         self.in_steps(path) && !self.has(&self.rewrites, path)
@@ -116,6 +121,7 @@ impl Made {
         // Every output lies below the project's own folder.
         own.as_os_str().is_empty()
             || steps.can_contain(own)
+            || steps.includes(own)
             || self.steps_globs.iter().any(leads_in)
     }
 

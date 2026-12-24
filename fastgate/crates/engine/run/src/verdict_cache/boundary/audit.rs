@@ -9,7 +9,7 @@ use super::watch::{Moment, Plan, Watch, ordinary_routes};
 use super::{Claims, Pending, Run};
 use crate::process::redact::Redactor;
 use crate::session::{Report, TargetReport};
-use crate::verdict_cache::{Finished, around};
+use crate::verdict_cache::Finished;
 use fastgate_cache::{Unkeyable, declared::Listing, files::Files, outputs::Outputs};
 use fastgate_reuse::observe::{Folders, Gap, Observed};
 use serde::{Deserialize, Serialize};
@@ -388,11 +388,7 @@ impl Run<'_> {
             std::mem::take(&mut observed.marked),
         );
         // The steps make their outputs anew before each run, so nobody has to count one.
-        let config = &self.loaded.config;
-        let above = self.above.get(name).map_or(&[][..], Vec::as_slice);
-        let made = around::made(&around::steps(config, above, &config.runs[name]));
-        let makes = fastgate_cache::declared::maker(&self.loaded.root, &made).ok();
-        let makes = |path: &Path| makes.as_ref().is_some_and(|makes| makes(path));
+        let makes = self.step_makes(name);
         let mut sorting = Sorting {
             redactor: self.redactor(),
             root: files.root(),

@@ -36,6 +36,7 @@ mod moved;
 mod moving_names;
 mod narrowed;
 mod observed;
+mod output_spellings;
 #[cfg(unix)]
 mod outside_link;
 mod own_output;

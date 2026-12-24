@@ -17,7 +17,7 @@ pub use compiled::warning as compiled_warning;
 pub(super) use learned::Recorded;
 pub(super) use watch::Watch;
 
-use super::{Pending, Run, always_runs, reach::starts};
+use super::{Pending, Run, always_runs, around, reach::starts};
 use crate::session::TargetReport;
 use crate::verdict::TargetStatus;
 use fastgate_cache::Unkeyable;
@@ -28,7 +28,7 @@ use fastgate_workspace::config::{Loaded, Reuse, RunKind};
 use fastgate_workspace::git::Repo;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 /// A loaded layer can supply several targets. Verify the exact bytes
 /// parsed by the loader once, sharing the answer across snapshot workers.
@@ -162,6 +162,7 @@ impl Claims<'_> {
         self.compiled.contains(path)
             || self.stamped.contains(path)
             || self.whole.answers_for(path)
+            || self.whole.target_writes(path)
             || self.learned.holds(self.top, path)
     }
 }
@@ -241,7 +242,18 @@ impl Run<'_> {
         let whole = start.inputs().whole();
         let reach = self.watch_reach(target, pending);
         let root = start.files.root();
-        pending.watch = Watch::plan(root, whole.uncovered(), &start.outputs, &reach);
+        let makes = Arc::new(self.step_makes(target));
+        pending.watch = Watch::plan(root, whole.uncovered(), (&start.outputs, makes), &reach);
+    }
+
+    /// Whether a step before `target` says that it makes the file at an absolute path.
+    pub(super) fn step_makes(&self, target: &str) -> impl Fn(&Path) -> bool + use<> {
+        let config = &self.loaded.config;
+        let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
+        let steps = (config.runs.get(target)).map(|run| around::steps(config, above, run));
+        let made = around::made(&steps.unwrap_or_default());
+        let makes = fastgate_cache::declared::maker(&self.loaded.root, &made).ok();
+        move |path| makes.as_ref().is_some_and(|makes| makes(path))
     }
 
     fn watch_reach(&self, target: &str, pending: &Pending) -> watch::Reach {
@@ -368,14 +380,23 @@ impl Run<'_> {
             redactor: self.redactor(),
             root,
             claims: &|path| {
+                let listed = |own| pending.before.files.lists(own);
                 claims.holds(path)
                     || self.excluded_read(path)
                     || fastgate_base::ignored::build_state(path)
+                    || path.strip_prefix(root).is_ok_and(listed)
             },
         };
-        let done = observed::conclude(observed, &view, observed::BOUND);
-        if let Some(stamped) = &done.stamped {
-            self.warn_stamped(&target.name, stamped);
+        let mut done = observed::conclude(observed, &view, observed::BOUND);
+        if let Some(stamped) = &mut done.stamped {
+            // The `outputs` of a step name a file already, so nobody has to hear of it.
+            let makes = self.step_makes(&target.name);
+            let mut unnamed = done.learned.iter().filter(|path| !makes(&root.join(path)));
+            stamped.count = unnamed.clone().count();
+            stamped.first = unnamed.next().unwrap_or(&stamped.first).clone();
+            if stamped.count + stamped.private.len() + stamped.left_out > 0 {
+                self.warn_stamped(&target.name, stamped);
+            }
         }
         pending.observed.extend(done.stamps);
         pending.learned.learn(&done.learned);
