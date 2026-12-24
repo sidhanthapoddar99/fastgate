@@ -5,8 +5,7 @@ use crate::Unkeyable;
 use crate::input::{InputKind, InputStamp, recheck_input};
 use crate::probe;
 use std::borrow::Cow;
-use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -24,10 +23,14 @@ pub(super) struct Claimed {
     pub(super) turn: usize,
 }
 
+/// The cells below one resolved root, found by hash: in an order, each search would compare the
+/// path with several others part by part, while the other snapshots wait for the lock.
+type Cells = HashMap<(PathBuf, InputKind), StampCell>;
+
 /// One cell per resolved root, path and kind.
 #[derive(Default)]
 pub struct Stamps {
-    cells: Mutex<BTreeMap<StampKey, StampCell>>,
+    cells: Mutex<HashMap<PathBuf, Cells>>,
     /// Counts snapshots that share cells already registered by another snapshot, so concurrent
     /// helpers enter the shared list from different offsets instead of queuing on one cell.
     shared_turns: AtomicUsize,
@@ -46,14 +49,14 @@ impl Stamps {
         let mut shared = Vec::new();
         {
             let mut cells = self.cells.lock().unwrap_or_else(PoisonError::into_inner);
-            for (path, kind) in inputs {
-                match cells.entry((root.to_owned(), path.clone(), kind)) {
-                    Entry::Vacant(slot) => {
-                        let cell = Arc::new(OnceLock::new());
-                        slot.insert(Arc::clone(&cell));
-                        owned.push((path, kind, cell));
-                    }
-                    Entry::Occupied(slot) => shared.push((path, kind, Arc::clone(slot.get()))),
+            let cells = cells.entry(root.to_owned()).or_default();
+            for input in inputs {
+                if let Some(cell) = cells.get(&input) {
+                    shared.push((input.0, input.1, Arc::clone(cell)));
+                } else {
+                    let cell = StampCell::default();
+                    cells.insert(input.clone(), Arc::clone(&cell));
+                    owned.push((input.0, input.1, cell));
                 }
             }
         }
@@ -72,13 +75,14 @@ impl Stamps {
     /// The one cell of `path` at this moment.
     pub(crate) fn cell(&self, root: &Path, path: PathBuf, kind: InputKind) -> StampCell {
         let mut cells = self.cells.lock().unwrap_or_else(PoisonError::into_inner);
-        Arc::clone(cells.entry((root.to_owned(), path, kind)).or_default())
+        let cells = cells.entry(root.to_owned()).or_default();
+        Arc::clone(cells.entry((path, kind)).or_default())
     }
 
     /// What a look of this moment saw at `path`, when there was one. It registers nothing.
     pub(crate) fn seen(&self, root: &Path, path: PathBuf, kind: InputKind) -> Option<[u8; 32]> {
         let cells = self.cells.lock().unwrap_or_else(PoisonError::into_inner);
-        let stamp = cells.get(&(root.to_owned(), path, kind))?.get()?;
+        let stamp = cells.get(root)?.get(&(path, kind))?.get()?;
         stamp.as_ref().ok().map(|stamp| *stamp.digest())
     }
 

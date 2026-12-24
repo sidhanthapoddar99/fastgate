@@ -23,7 +23,7 @@ pub(crate) use recheck::compare_inputs;
 pub use recheck::verify_inputs_at;
 pub(crate) use recheck::{label, verify_input, verify_shared};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum InputKind {
     Content,
