@@ -49,6 +49,7 @@ Fixed
 - **What CTest notes of its own calls no longer costs a pass.** Each call of `ctest` writes anew how long the tests took, into `Testing/Temporary/CTestCostData.txt` of the build folder. Behind a step without `inputs`, that file counted, so a command that calls `ctest` ran again each time, also when nothing had changed. fastgate now knows CTest's own files wherever the build folder lies. Any other file in that folder still counts, because tests may write there. `fastgate check --reads` no longer lists them.
 - **A run with a write cap no longer stops because of a disk that it has not used yet.** Until the first byte goes to or from a disk, Linux names that disk without any numbers. fastgate took this for a damaged counter and ended the run with `FG8011`, "write cap cannot be measured". Now such a disk counts as nothing written.
 - **A run that waits for memory names the limit that holds it back.** With a memory limit above it, such as a container's, it named that one even when the whole machine had less left.
+- **The first run of a pytest target also spreads the test files behind a link over its processes.** This is about a link to another folder of the project, such as `tests/core` to `core/tests`. Before, all its files ran in one process, so the run took as long as that one. Later runs know the times, and spread them already.
 
 ## 0.8.0
 

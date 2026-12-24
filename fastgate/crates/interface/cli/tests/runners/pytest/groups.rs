@@ -1,6 +1,8 @@
 //! Files in groups: the same cases as in one process, whoever lists them and whatever dies.
 
 use super::{Suite, heavy};
+#[cfg(unix)]
+use crate::common::git;
 
 const PASS: &str = "def test_ok(tmp_path): pass\n";
 
@@ -21,6 +23,36 @@ fn heavy_files_run_side_by_side_and_a_short_suite_in_one_process() {
         suite.write(name, PASS);
     }
     suite.run(&[]).is(0, 1);
+}
+
+/// pytest names a file by the link it came through, and Git by the folder that the link leads to.
+#[test]
+#[cfg(unix)]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn the_files_behind_a_link_are_spread_from_the_first_run_on() {
+    let code = |worker: &str| {
+        let ok = format!("assert os.environ['PYTEST_XDIST_WORKER'] == '{worker}'");
+        format!("import os\n\ndef test_ok(): {ok}\n")
+    };
+    let suite = Suite::new(&[
+        ("pytest.ini", "[pytest]\ntestpaths = tests\n"),
+        ("core/tests/test_a.py", &heavy(3, &code("gw0"))),
+        ("core/tests/test_b.py", &heavy(2, &code("gw1"))),
+        ("tests/note.md", ""),
+    ]);
+    let link = suite.0.dir.path().join("tests/core");
+    std::os::unix::fs::symlink("../core/tests", link).expect("a link");
+    git(suite.0.dir.path(), &["add", "."]);
+    git(suite.0.dir.path(), &["commit", "-qm", "a link"]);
+    suite.run(&[]).is(0, 2);
+    let mut files: Vec<_> = suite.records()["files"]
+        .as_object()
+        .expect("files")
+        .keys()
+        .cloned()
+        .collect();
+    files.sort();
+    assert_eq!(files, ["tests/core/test_a.py", "tests/core/test_b.py"]);
 }
 
 #[test]
