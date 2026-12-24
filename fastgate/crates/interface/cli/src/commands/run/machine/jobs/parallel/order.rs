@@ -1,11 +1,13 @@
-//! Which ready targets start first and how much CPU to give service clients. The one that takes
-//! longest goes first, because a long test that starts last keeps the whole run waiting for it alone.
+//! Which ready targets start first, and how much work the ready and the running ones have. The one
+//! that takes longest goes first, because a long test that starts last keeps the whole run waiting
+//! for it alone.
 
 use super::{Batch, Driver};
 use fastgate_analytics::timings::{self, Dispatch};
 use fastgate_base::RunId;
 use fastgate_run::session::graph::{Graph, State};
-use fastgate_workspace::config::{JobId, Loaded};
+use fastgate_run::width::Held;
+use fastgate_workspace::config::JobId;
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::time::Duration;
@@ -31,27 +33,10 @@ impl Driver<'_, '_> {
     }
 }
 
-/// Parts have only their parent's aggregate measurements. Never attribute
-/// that CPU to one of several independent clients.
-pub(super) fn service_share(
-    loaded: &Loaded,
-    times: &BTreeMap<String, Dispatch>,
-    id: &JobId,
-) -> Option<NonZeroU32> {
+/// How long the job takes on one thread. The work of a parent is no part's own.
+pub(super) fn work(times: &BTreeMap<String, Dispatch>, id: &JobId) -> Option<Duration> {
     let JobId::Target(name) = id else { return None };
-    let share = times.get(name)?.cpu_share?;
-    // Any runner's database, a pytest controller's included, is a service beside the target, and
-    // so are the servers of its resources.
-    let run = &loaded.config.runs[name];
-    let services = run.database.is_some() || !run.resources.is_empty();
-    let containers = || {
-        loaded
-            .project
-            .target
-            .get(name)
-            .is_some_and(|def| !def.value.container_images.is_empty())
-    };
-    (services || containers()).then_some(share)
+    times.get(name).map(|hint| hint.work)
 }
 
 /// The most tests that a full run of the job had. The count of a parent is no part's own.
@@ -93,22 +78,44 @@ pub(super) fn passes(batch: &Batch, id: &JobId, active: &std::cell::OnceCell<Dur
         && ends_first(batch, (id, None), 1, active)
 }
 
+/// The threads that the run's targets and its shared steps hold, and for how long they still do.
+/// A target that ended and whose processes did not has no work left.
+pub(super) fn held(batch: &Batch) -> Vec<Held> {
+    let shares = batch.shares.iter().filter_map(|(id, share)| {
+        let threads = share.held()?;
+        let works = threads > 0 && batch.active.contains_key(id);
+        let left = if works {
+            left(batch, id)
+        } else {
+            Some(Duration::ZERO)
+        };
+        Some(Held {
+            threads,
+            left: left.map(|time| time.saturating_mul(threads)),
+        })
+    });
+    let steps = batch.preparing.iter().map(|(threads, _)| Held {
+        threads: *threads,
+        left: None,
+    });
+    shares.chain(steps).collect()
+}
+
+/// How long a running job still takes when it takes its usual time, and `None` when nobody knows
+/// that.
+fn left(batch: &Batch, id: &JobId) -> Option<Duration> {
+    let hint = batch.times.get(id.names().0)?;
+    Some(hint.wall.saturating_sub(batch.spans[id].start.elapsed()))
+}
+
 /// The earliest expected release among the suites already running. Jobs chosen
 /// in this wave are longest first, so a shorter one can finish alongside them.
 /// An unknown or overdue active job may release its threads immediately.
 fn window(batch: &Batch) -> Duration {
-    let now = std::time::Instant::now();
-    batch
-        .active
-        .keys()
-        .filter(|id| batch.shares.get(*id).and_then(super::TargetShare::held) > Some(0))
-        .map(|id| {
-            let Some(time) = batch.times.get(id.names().0) else {
-                return Duration::ZERO;
-            };
-            time.wall
-                .saturating_sub(now.saturating_duration_since(batch.spans[id].start))
-        })
+    let holds = |id: &&JobId| batch.shares.get(*id).and_then(super::TargetShare::held) > Some(0);
+    let running = batch.active.keys().filter(holds);
+    running
+        .map(|id| left(batch, id).unwrap_or_default())
         .min()
         .unwrap_or(Duration::MAX)
 }
@@ -128,78 +135,3 @@ fn backfill_respects_an_unknown_first_wave_and_the_active_deadline() {
     assert!(!fits(candidate, Some(&known), Duration::from_secs(49)));
     assert!(!fits(Duration::ZERO, Some(&known), Duration::ZERO));
 }
-
-#[test]
-fn service_share_needs_a_service_and_a_measurement_of_that_leaf() {
-    use fastgate_workspace::config::{
-        load,
-        load::{Find, LoadOptions},
-        migrate,
-    };
-    let root = tempfile::tempdir().unwrap();
-    let file = root.path().join("fastgate.toml");
-    migrate::write_test_project(&file, SERVICES).unwrap();
-    let resource = root.path().join(".fastgate/resources/server.yaml");
-    std::fs::create_dir_all(resource.parent().unwrap()).unwrap();
-    std::fs::write(resource, "inputs: []\nstart:\n- run: ['true']\nstop: []\n").unwrap();
-    let loaded = load(&LoadOptions::files_only(Find::File(file))).unwrap();
-    let cpu_share = NonZeroU32::new(2);
-    let hint = || Dispatch {
-        wall: Duration::from_secs(5),
-        cpu_share,
-        cases: None,
-    };
-    let mut times = BTreeMap::new();
-    for name in ["db", "external", "py", "served", "plain"] {
-        let id = JobId::Target(name.into());
-        assert_eq!(service_share(&loaded, &times, &id), None);
-        times.insert(name.into(), hint());
-        assert_eq!(
-            service_share(&loaded, &times, &id),
-            if name == "plain" { None } else { cpu_share }
-        );
-    }
-    let part = JobId::Part {
-        parent: "external".into(),
-        name: "db".into(),
-    };
-    assert_eq!(service_share(&loaded, &times, &part), None);
-}
-
-#[cfg(test)]
-const SERVICES: &str = r#"
-[boundary.fixture]
-paths = ["**"]
-[target.db]
-boundary = "fixture"
-runner = "rust"
-database = "d"
-lib = true
-[target.py]
-boundary = "fixture"
-runner = "pytest"
-database = "d"
-worker-urls-env = "URLS"
-parallel = true
-split = false
-[target.external]
-boundary = "fixture"
-runner = "command"
-command = ["true"]
-container-images = ["cache:1"]
-[target.served]
-boundary = "fixture"
-runner = "command"
-command = ["true"]
-resources = ["server"]
-[target.plain]
-boundary = "fixture"
-runner = "command"
-command = ["true"]
-[database.d]
-image = "postgres:19.0-alpine"
-schemas = ["test_d"]
-inputs = ["m.sql"]
-build-template = ["sh", "build.sh"]
-env = { APP_URL = "{url}" }
-"#;

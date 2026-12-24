@@ -1,10 +1,11 @@
-use super::{Ready, leaf_width, split, useful_width, width_beside};
+use super::{Held, Ready, leaf_width, split, useful_width, width_beside};
 use fastgate_workspace::config::keys::target::RunIgnored;
 use fastgate_workspace::config::{
     GoTest, RunKind, RustBuild, RustTargets, RustTest, Suite, SuiteTool,
 };
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
+use std::time::Duration;
 
 fn go(parallel: bool) -> RunKind {
     RunKind::Go(GoTest {
@@ -53,33 +54,39 @@ fn widths(
 ) -> BTreeMap<&'static str, u32> {
     split(
         width,
-        active,
+        &held(active),
         parallel,
-        ready.iter().map(|(name, kind)| known(name, kind)),
+        ready.iter().map(|(name, kind)| new(name, kind)),
         |_, _, _| false,
     )
 }
 
+/// Threads that are taken, and nobody knows for how long.
+fn held(threads: &[u32]) -> Vec<Held> {
+    let one = |threads: &u32| Held {
+        threads: *threads,
+        left: None,
+    };
+    threads.iter().map(one).collect()
+}
+
 /// A ready leaf of which nothing is known.
-fn known<'a>(id: &'static str, kind: &'a RunKind) -> Ready<'a, &'static str> {
+fn new<'a>(id: &'static str, kind: &'a RunKind) -> Ready<'a, &'static str> {
     Ready {
         id,
         kind,
-        share: None,
+        work: None,
         cases: None,
         copies: 1,
         least: 1,
     }
 }
 
-/// As [`known`], with a measured share and a fixed number of copies.
-fn sharing<'a>(
-    (id, kind, share, copies): (&'static str, &'a RunKind, Option<NonZeroU32>, u32),
-) -> Ready<'a, &'static str> {
+/// A ready leaf that takes `seconds` on one thread.
+fn sized<'a>(id: &'static str, kind: &'a RunKind, seconds: u64) -> Ready<'a, &'static str> {
     Ready {
-        share,
-        copies,
-        ..known(id, kind)
+        work: Some(Duration::from_secs(seconds)),
+        ..new(id, kind)
     }
 }
 
@@ -120,7 +127,7 @@ fn a_leaf_with_fixed_copies_uses_a_thread_for_each_that_works() {
 fn rust_targets_that_could_use_the_whole_lease_start_side_by_side() {
     let ready = [("a", rust(true)), ("b", rust(true)), ("c", rust(true))];
     let split = widths(8, &[], true, &ready);
-    assert_eq!(split, BTreeMap::from([("a", 6), ("b", 1), ("c", 1)]));
+    assert_eq!(split, BTreeMap::from([("a", 3), ("b", 3), ("c", 2)]));
     const NAMES: [&str; 10] = ["t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9"];
     let many: Vec<_> = NAMES.iter().map(|name| (*name, rust(true))).collect();
     let split = widths(8, &[], true, &many);
@@ -132,21 +139,138 @@ fn rust_targets_that_could_use_the_whole_lease_start_side_by_side() {
     assert!(split.values().all(|width| *width == 1), "{split:?}");
 }
 
-/// A tool that reads its width once is never started on the one thread that others leave.
+/// `count` equal ready leaves on a lease of 39 threads: how many start, and the widths they get.
+fn equal(count: usize, work: Option<u64>) -> (usize, u32, u32) {
+    let go = go(true);
+    let names: Vec<&'static str> = (0..count).map(|n| &*format!("t{n:02}").leak()).collect();
+    let ready = names.iter().map(|name| Ready {
+        work: work.map(Duration::from_secs),
+        ..new(name, &go)
+    });
+    let split = split(39, &[], true, ready, |_, _, _| false);
+    let least = split.values().min().expect("one starts");
+    let most = split.values().max().expect("one starts");
+    (split.len(), *least, *most)
+}
+
+/// A run ends soonest when its targets end together. Half of the lease for each would let two of
+/// ninety run at once, and most of the threads would do nothing.
 #[test]
-fn leaves_that_cannot_grow_start_on_half_the_lease_each_and_the_rest_wait() {
+fn of_many_equal_leaves_as_many_start_as_there_are_threads() {
+    assert_eq!(equal(90, Some(4)), (39, 1, 1));
+    assert_eq!(equal(39, Some(4)), (39, 1, 1));
+    assert_eq!(equal(10, Some(4)), (10, 3, 4));
+    assert_eq!(equal(2, Some(4)), (2, 19, 20));
+    assert_eq!(equal(1, Some(4)), (1, 39, 39));
+}
+
+/// A leaf of which nothing is known can be one long test or a thousand. On the square root of the
+/// lease it is at most so many times slower than on all of it, and at most so many times fewer run
+/// than could.
+#[test]
+fn leaves_of_which_nothing_is_known_start_on_the_root_of_the_lease() {
+    assert_eq!(equal(90, None), (5, 7, 8));
+    assert_eq!(equal(6, None), (5, 7, 8));
+    assert_eq!(equal(4, None), (4, 9, 10), "an even part is more");
+    assert_eq!(equal(1, None), (1, 39, 39));
     let ready = [("a", go(true)), ("b", go(true)), ("c", go(true))];
     let split = widths(8, &[], true, &ready);
     assert_eq!(split, BTreeMap::from([("a", 4), ("b", 4)]));
     let split = widths(8, &[2], true, &ready);
-    assert_eq!(split, BTreeMap::from([("a", 6)]));
+    assert_eq!(split, BTreeMap::from([("a", 3), ("b", 3)]));
+}
+
+/// Half of an odd lease, rounded up, twice is more than the lease. So a second target waited until
+/// the first had ended, and the first got every thread.
+#[test]
+fn wide_targets_start_beside_each_other_on_an_odd_lease_too() {
+    for width in 2..=64 {
+        for (a, b) in [(go(true), go(true)), (command(true), command(true))] {
+            let alone = widths(width, &[], true, &[("a", a.clone())]);
+            assert_eq!(alone, BTreeMap::from([("a", width)]), "one alone");
+            let two = widths(width, &[], true, &[("a", a), ("b", b)]);
+            let (more, fewer) = (width.div_ceil(2), width / 2);
+            let even = BTreeMap::from([("a", more), ("b", fewer)]);
+            assert_eq!(two, even, "{width} threads");
+        }
+    }
+    let go = go(true);
+    let start = |width| {
+        let ready = ["a", "b", "c", "d", "e", "f", "g", "h", "i"].map(|name| new(name, &go));
+        split(width, &[], true, ready, |_, _, _| false).len()
+    };
+    let started = [3, 5, 7, 8, 21, 22, 39, 40, 63, 64].map(start);
+    assert_eq!(started, [3, 2, 2, 2, 4, 4, 5, 5, 7, 8]);
+}
+
+/// The large one ends last whatever the small ones get, so it gets all that they do not need. When
+/// it comes to a lease that others hold, it waits for no more than half.
+#[test]
+fn one_large_suite_gets_nearly_all_threads_beside_small_ones() {
+    let go = go(true);
+    let start = |free: &[u32]| {
+        let small = ["b", "c", "d", "e", "f"].map(|name| sized(name, &go, 2));
+        let ready = [sized("a", &go, 600)].into_iter().chain(small);
+        // Those that hold the others end soon.
+        let held = held(free).into_iter().map(|held| Held {
+            left: Some(Duration::from_secs(1)),
+            ..held
+        });
+        let held: Vec<_> = held.collect();
+        split(39, &held, true, ready, |_, _, _| false)
+    };
+    assert_eq!(start(&[]), BTreeMap::from([("a", 38), ("b", 1)]));
+    assert_eq!(start(&[19]), BTreeMap::from([("a", 20)]));
+    assert!(start(&[20]).is_empty(), "it waits for half");
+}
+
+/// A leaf that starts beside others gets its part of all the work, also of what the running ones
+/// still have. Otherwise the last of many would wait until half of the lease is free.
+#[test]
+fn the_work_of_running_leaves_counts_too() {
+    let go = go(true);
+    let start = |left: u64| {
+        let one = || Held {
+            threads: 1,
+            left: Some(Duration::from_secs(left)),
+        };
+        let held: Vec<_> = std::iter::repeat_with(one).take(38).collect();
+        split(39, &held, true, [sized("last", &go, 10)], |_, _, _| false)
+    };
+    assert_eq!(start(10), BTreeMap::from([("last", 1)]));
+    assert!(start(0).is_empty(), "threads come free at once");
+    // Nobody knows how long the others still take, so each counts as much as this one.
+    let last = split(
+        39,
+        &held(&[1; 38]),
+        true,
+        [sized("last", &go, 10)],
+        |_, _, _| false,
+    );
+    assert_eq!(last, BTreeMap::from([("last", 1)]));
+}
+
+/// The spare threads go where they shorten the run: to the leaf that would end last on what it has.
+#[test]
+fn spare_threads_go_to_the_leaf_that_would_end_last() {
+    let (go, jest) = (go(true), suite(SuiteTool::Jest, true));
+    let ready = [sized("long", &go, 58), sized("short", &go, 22)];
+    let widths = split(8, &[], true, ready, |_, _, _| false);
+    assert_eq!(widths, BTreeMap::from([("long", 6), ("short", 2)]));
+    // Two tests can use two threads, however long they take.
+    let few = Ready {
+        cases: NonZeroU32::new(2),
+        ..sized("few", &jest, 90)
+    };
+    let widths = split(8, &[], true, [few, sized("many", &go, 10)], |_, _, _| false);
+    assert_eq!(widths, BTreeMap::from([("few", 2), ("many", 6)]));
 }
 
 #[test]
 fn a_leaf_with_few_tests_passes_the_rest_on() {
     let (jest, go) = (suite(SuiteTool::Jest, true), go(true));
-    let ready = [with_tests("a", &jest, 2), known("b", &go)];
-    let split = split(8, &[2], true, ready, |_, _, _| false);
+    let ready = [with_tests("a", &jest, 2), new("b", &go)];
+    let split = split(8, &held(&[2]), true, ready, |_, _, _| false);
     assert_eq!(split, BTreeMap::from([("a", 2), ("b", 4)]));
 }
 
@@ -177,7 +301,8 @@ fn a_leaf_that_cannot_grow_starts_on_half_of_what_it_can_use() {
         "a command that reads no number uses one"
     );
     let jest = suite(SuiteTool::Jest, true);
-    let three = split(8, &[6], true, [with_tests("a", &jest, 3)], |_, _, _| false);
+    let ready = [with_tests("a", &jest, 3)];
+    let three = split(8, &held(&[6]), true, ready, |_, _, _| false);
     assert_eq!(three, BTreeMap::from([("a", 2)]), "half of three is two");
 }
 
@@ -230,9 +355,9 @@ fn backfill_only_the_jobs_expected_to_finish_before_the_next_release() {
     ];
     let chosen = split(
         8,
-        &[6],
+        &held(&[6]),
         true,
-        ready.iter().map(|(name, kind)| known(name, kind)),
+        ready.iter().map(|(name, kind)| new(name, kind)),
         |name, lead, _| {
             assert!(lead.is_none() || lead.copied() == Some("quick"));
             matches!(*name, "quick" | "extra")
@@ -243,92 +368,34 @@ fn backfill_only_the_jobs_expected_to_finish_before_the_next_release() {
 
 #[test]
 fn the_first_job_chosen_in_the_walk_can_close_the_backfill_window() {
-    let ready = [
-        ("unknown", go(true)),
-        ("wide", go(true)),
-        ("other", go(true)),
-    ];
-    let chosen = split(
-        8,
-        &[2],
-        true,
-        ready.iter().map(|(name, kind)| known(name, kind)),
-        |_, lead, _| lead.copied() != Some("unknown"),
-    );
-    assert_eq!(chosen, BTreeMap::from([("unknown", 6)]));
-}
-
-#[test]
-fn a_service_uses_measured_cores_beside_a_compiler_and_can_use_the_lease_alone() {
-    let service = rust(true);
-    let compiler = rust(true);
-    let jobs = [
-        ("db", &service, NonZeroU32::new(2), 1),
-        ("build", &compiler, None, 1),
-    ];
-    let assign = |count| {
-        split(
-            8,
-            &[],
-            true,
-            jobs.into_iter().take(count).map(sharing),
-            |_, _, _| false,
-        )
+    let go = go(true);
+    let start = |beside: &'static str| {
+        let ready = [
+            sized("first", &go, 1),
+            sized("wide", &go, 90),
+            sized("other", &go, 1),
+        ];
+        split(8, &held(&[5]), true, ready, |_, lead, times| {
+            times == 1 && lead.copied() != Some(beside)
+        })
     };
-    assert_eq!(assign(2), BTreeMap::from([("db", 2), ("build", 6)]));
-    assert_eq!(assign(1), BTreeMap::from([("db", 8)]));
-}
-
-#[test]
-fn spare_cores_return_to_service_clients_within_their_tests_and_the_live_grant() {
-    let jest = suite(SuiteTool::Jest, true);
-    let ready = || {
-        let share = NonZeroU32::new(1);
-        let db = Ready {
-            share,
-            ..with_tests("db", &jest, 3)
-        };
-        [db, with_tests("tool", &jest, 3)]
-    };
-    let assign = |used| split(8, &[used], true, ready(), |_, _, _| false);
-    assert_eq!(
-        assign(4),
-        BTreeMap::from([("db", 2), ("tool", 2)]),
-        "a fixed client never starts below half of what it can use"
-    );
-    assert_eq!(assign(0), BTreeMap::from([("db", 3), ("tool", 3)]));
-}
-
-/// A suite that cannot grow once it starts, such as pytest with xdist, ran on one thread, so its
-/// recorded share is one core. That record must not hold its next grant at one, or every later run
-/// would start it there again.
-#[test]
-fn a_share_recorded_on_one_thread_does_not_hold_a_fixed_suite_there() {
-    let api = go(true);
-    let build = rust(true);
-    let ready = [
-        ("build", &build, None, 1),
-        ("api", &api, NonZeroU32::new(1), 1),
-    ];
-    let assign = |used| split(8, &[used], true, ready.map(sharing), |_, _, _| false);
-    assert_eq!(assign(0), BTreeMap::from([("build", 4), ("api", 4)]));
-    assert_eq!(
-        assign(7),
-        BTreeMap::from([("build", 1)]),
-        "the suite waits for half of what it can use"
-    );
+    assert_eq!(start("first"), BTreeMap::from([("first", 3)]));
+    let both = BTreeMap::from([("first", 2), ("other", 1)]);
+    assert_eq!(start("nobody"), both);
 }
 
 /// The processes of a batch share the threads it gets, so it waits like any other command: for half
-/// of what it can use, unless it ends before more comes free. A small measured share changes nothing.
+/// of what it can use, unless it ends before more comes free.
 #[test]
 fn a_batch_of_copies_waits_for_half_of_its_threads_and_not_for_all() {
     let command = command(true);
-    let jobs = [
-        ("a", &command, NonZeroU32::new(1), 3),
-        ("b", &command, None, 3),
-    ];
-    let assign = |used, ends| split(4, &[used], true, jobs.map(sharing), |_, _, _| ends);
+    let assign = |used, ends| {
+        let jobs = ["a", "b"].map(|name| Ready {
+            copies: 3,
+            ..new(name, &command)
+        });
+        split(4, &held(&[used]), true, jobs, |_, _, _| ends)
+    };
     assert_eq!(assign(0, false), BTreeMap::from([("a", 2), ("b", 2)]));
     assert_eq!(assign(2, false), BTreeMap::from([("a", 2)]));
     assert!(assign(3, false).is_empty());
@@ -338,12 +405,8 @@ fn a_batch_of_copies_waits_for_half_of_its_threads_and_not_for_all() {
 /// A target's kept servers run before its first case and take no thread, so a Rust leaf that could use
 /// more than what is free starts on the one free thread, whatever holds the rest.
 #[test]
-fn a_rust_leaf_without_a_share_starts_on_the_one_free_thread() {
-    let ready = [("gateway", rust(true), None, 1)];
-    let ready = ready
-        .iter()
-        .map(|(name, kind, share, copies)| sharing((*name, kind, *share, *copies)));
-    let widths = split(7, &[4, 2], true, ready, |_, _, _| false);
+fn a_rust_leaf_starts_on_the_one_free_thread_beside_others() {
+    let widths = widths(7, &[4, 2], true, &[("gateway", rust(true))]);
     assert_eq!(widths, BTreeMap::from([("gateway", 1)]));
 }
 
@@ -369,7 +432,7 @@ fn pytest(split: bool) -> SuiteTool {
 fn with_tests<'a>(id: &'static str, kind: &'a RunKind, cases: u32) -> Ready<'a, &'static str> {
     Ready {
         cases: NonZeroU32::new(cases),
-        ..known(id, kind)
+        ..new(id, kind)
     }
 }
 
@@ -394,7 +457,7 @@ fn a_suite_takes_no_more_threads_than_it_has_tests() {
         let many = with_tests("many", &jest, 900);
         [few, many, with_tests("one", &jest, 1)]
     };
-    let split = |active: &[u32]| split(8, active, true, ready(), |_, _, _| false);
+    let split = |active: &[u32]| split(8, &held(active), true, ready(), |_, _, _| false);
     assert_eq!(
         split(&[]),
         BTreeMap::from([("few", 3), ("many", 4), ("one", 1)])
@@ -406,28 +469,28 @@ fn a_suite_takes_no_more_threads_than_it_has_tests() {
 /// Waiting wins nothing when the leaf ends on the free threads before any other comes free.
 #[test]
 fn a_leaf_starts_on_fewer_threads_only_when_it_ends_before_more_come_free() {
-    let (jest, sized) = (suite(SuiteTool::Jest, true), command(true));
+    let (jest, command) = (suite(SuiteTool::Jest, true), command(true));
     let asked = std::cell::RefCell::new(Vec::new());
     let start = |ready: Ready<'_, &'static str>, active: u32, ends: bool| {
-        split(8, &[active], true, [ready], |_, _, times| {
+        split(8, &held(&[active]), true, [ready], |_, _, times| {
             asked.borrow_mut().push(times);
             ends
         })
     };
-    assert!(start(known("a", &jest), 5, false).is_empty());
+    assert!(start(new("a", &jest), 5, false).is_empty());
     let narrow = BTreeMap::from([("a", 3)]);
-    assert_eq!(start(known("a", &jest), 5, true), narrow);
-    assert_eq!(start(known("a", &sized), 5, true), narrow);
+    assert_eq!(start(new("a", &jest), 5, true), narrow);
+    assert_eq!(start(new("a", &command), 5, true), narrow);
     // On three threads, what eight did at once takes three rounds.
     assert_eq!(asked.take(), [3, 3, 3]);
     let tested = with_tests("a", &jest, 5);
     assert_eq!(start(tested, 6, true), BTreeMap::from([("a", 2)]));
     assert_eq!(asked.take(), [3], "five tests on two threads");
-    assert_eq!(start(known("a", &jest), 4, true).len(), 1);
+    assert_eq!(start(new("a", &jest), 4, true).len(), 1);
     assert!(asked.take().is_empty(), "half of the lease needs no reason");
     let pool = Ready {
         least: 3,
-        ..known("a", &jest)
+        ..new("a", &jest)
     };
     assert!(start(pool, 6, true).is_empty(), "fewer than its range");
 }
@@ -440,12 +503,12 @@ fn a_narrow_start_must_end_before_the_shortest_leaf_beside_it() {
     let ready = [("long", 6), ("short", 4), ("late", 8)];
     let ready = ready.map(|(name, cases)| with_tests(name, &jest, cases));
     let beside = std::cell::Cell::new(None);
-    let split = split(6, &[], true, ready, |id, other, _| {
+    let split = split(7, &[], true, ready, |id, other, _| {
         assert_eq!(*id, "late");
         beside.set(other.copied());
         false
     });
-    assert_eq!(split, BTreeMap::from([("long", 4), ("short", 2)]));
+    assert_eq!(split, BTreeMap::from([("long", 4), ("short", 3)]));
     assert_eq!(beside.get(), Some("short"));
 }
 

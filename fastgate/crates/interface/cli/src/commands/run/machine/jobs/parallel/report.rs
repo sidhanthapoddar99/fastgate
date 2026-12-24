@@ -727,7 +727,7 @@ mod tests {
     fn seen(wall: u64, cases: u32) -> BTreeMap<String, Dispatch> {
         let hint = Dispatch {
             wall: std::time::Duration::from_secs(wall),
-            cpu_share: None,
+            work: std::time::Duration::from_secs(wall),
             cases: std::num::NonZeroU32::new(cases),
         };
         [("t".to_owned(), hint)].into()

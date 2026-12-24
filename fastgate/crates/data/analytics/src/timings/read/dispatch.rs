@@ -2,6 +2,7 @@
 
 use super::{Reader, nanos, read_error};
 use crate::store::{CASE_SETS_SCHEMA, COMMANDS_SCHEMA, COMPLETION_SCHEMA};
+use crate::timings::cases::added_up;
 use crate::timings::percentile;
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
@@ -10,8 +11,11 @@ use std::time::Duration;
 #[derive(Debug, PartialEq, Eq)]
 pub struct Dispatch {
     pub wall: Duration,
-    /// Average busy cores rounded up across measured full passes.
-    pub cpu_share: Option<NonZeroU32>,
+    /// How long it takes on one thread, as far as these runs tell: its usual time, its usual core
+    /// time or the times of its tests added up, whichever is the longest. The last one also counts
+    /// what its tests wait for, such as a service or a timer, and is about the same on any number of
+    /// threads, so a run on few threads never makes the next one ask for few.
+    pub work: Duration,
     /// The most tests that one of these runs had. `None` when none of them kept a count.
     pub cases: Option<NonZeroU32>,
 }
@@ -48,54 +52,55 @@ pub fn dispatch_stats<'a>(
         ("NULL", "")
     };
     let sql = format!(
-        "SELECT t.wall_ns, {cost}, {cases} FROM target_run t
+        "SELECT t.wall_ns, {cost}, {cases}, r.id FROM target_run t
         JOIN run r ON r.id = t.run_id {join} {counted}
         WHERE r.project = ?1 AND t.target = ?2 AND t.status IN ('passed', 'failed')
-        AND t.wall_ns > 0 AND r.filter IS NULL {complete}"
+        AND t.wall_ns > 0 AND r.filter IS NULL {complete}
+        ORDER BY r.started_ms DESC, r.id DESC"
     );
     reader.in_one_snapshot(|reader| {
         let mut stmt = reader.connection().prepare(&sql).map_err(read_error)?;
         let mut hints = BTreeMap::new();
         for target in targets {
             let rows = stmt.query([project, target]).map_err(read_error)?;
-            if let Some(hint) = summarize(rows).map_err(read_error)? {
-                hints.insert(target.to_owned(), hint);
+            let Some((mut hint, counted)) = summarize(rows).map_err(read_error)? else {
+                continue;
+            };
+            if let Some(run) = counted {
+                // A damaged record costs its target this one number, and no other target its hint.
+                let tests = added_up(reader, &run, target).unwrap_or_default();
+                hint.work = hint.work.max(tests);
             }
+            hints.insert(target.to_owned(), hint);
         }
         Ok(hints)
     })
 }
 
-fn summarize(mut rows: rusqlite::Rows<'_>) -> rusqlite::Result<Option<Dispatch>> {
-    let mut times = Vec::new();
-    let (mut busy, mut measured) = (0_u128, 0_u128);
-    let mut cases = None;
+/// The hint without the times of the tests, and the newest run that kept them.
+fn summarize(mut rows: rusqlite::Rows<'_>) -> rusqlite::Result<Option<(Dispatch, Option<String>)>> {
+    let (mut times, mut works) = (Vec::new(), Vec::new());
+    let (mut cases, mut counted) = (None, None);
     while let Some(row) = rows.next()? {
-        let wall: i64 = row.get(0)?;
-        times.push(nanos(wall));
-        if let Some(cpu) = row.get::<_, Option<i64>>(1)?
-            && cpu >= 0
-        {
-            busy += cpu as u128;
-            measured += wall as u128;
-        }
+        let wall = nanos(row.get(0)?);
+        let cpu = row.get::<_, Option<i64>>(1)?.map(nanos);
+        times.push(wall);
+        works.push(wall.max(cpu.unwrap_or_default()));
         let had = u32::try_from(row.get::<_, Option<i64>>(2)?.unwrap_or(0)).unwrap_or(u32::MAX);
+        if had > 0 && counted.is_none() {
+            counted = Some(row.get(3)?);
+        }
         cases = cases.max(NonZeroU32::new(had));
     }
     if times.is_empty() {
         return Ok(None);
     }
     times.sort_unstable();
-    let cpu_share = if measured > 0 {
-        u32::try_from(busy.div_ceil(measured).max(1))
-            .ok()
-            .and_then(NonZeroU32::new)
-    } else {
-        None
-    };
-    Ok(Some(Dispatch {
+    works.sort_unstable();
+    let hint = Dispatch {
         wall: percentile(&times, 50),
-        cpu_share,
+        work: percentile(&works, 50),
         cases,
-    }))
+    };
+    Ok(Some((hint, counted)))
 }

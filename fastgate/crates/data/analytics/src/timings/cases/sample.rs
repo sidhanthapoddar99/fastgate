@@ -54,6 +54,20 @@ pub(in crate::timings) fn passed_first_attempts(
     Ok(Some(out))
 }
 
+/// The times of all cases of one run of a target, added up, and zero for one that kept none.
+pub(in crate::timings) fn added_up(
+    reader: &Reader,
+    run: &str,
+    target: &str,
+) -> fastgate_diag::Result<Duration> {
+    let Some((_, packed)) = packed(reader, run, target)? else {
+        return Ok(Duration::ZERO);
+    };
+    let attempts = unpack(&packed).ok_or_else(|| damaged(run, target))?;
+    let times = attempts.iter().filter_map(Attempt::duration);
+    Ok(times.fold(Duration::ZERO, Duration::saturating_add))
+}
+
 fn packed(
     reader: &Reader,
     run: &str,
