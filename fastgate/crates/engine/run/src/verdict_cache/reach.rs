@@ -5,6 +5,7 @@
 mod argv;
 mod built;
 pub use built::built_in;
+pub(super) use built::starts;
 mod follow;
 mod javascript;
 mod judge;

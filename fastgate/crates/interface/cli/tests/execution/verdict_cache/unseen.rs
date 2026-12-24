@@ -4,6 +4,7 @@
 //! whose pass counts the file is looked up all the same.
 
 mod compiled;
+mod ctest;
 mod exceptions;
 mod other_units;
 mod parts;

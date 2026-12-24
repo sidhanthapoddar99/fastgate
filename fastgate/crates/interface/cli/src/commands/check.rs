@@ -112,6 +112,8 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         Some(&tracked),
     )?);
     diagnostics.extend(fastgate_run::verdict_cache::platform_warning(&loaded));
+    let every = loaded.config.runs.keys();
+    diagnostics.extend(fastgate_run::verdict_cache::ctest_warning(&loaded, every));
     Ok(check_loaded(&loaded, diagnostics, tree, &tracked))
 }
 

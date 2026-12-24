@@ -17,14 +17,15 @@ pub use compiled::warning as compiled_warning;
 pub(super) use learned::Recorded;
 pub(super) use watch::Watch;
 
-use super::{Pending, Run};
+use super::{Pending, Run, always_runs, reach::starts};
 use crate::session::TargetReport;
 use crate::verdict::TargetStatus;
 use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::Whole;
-use fastgate_diag::Diagnostic;
+use fastgate_diag::{Diagnostic, codes::config::CTEST_READS};
 use fastgate_reuse::observe::Observed;
-use fastgate_workspace::{config::Loaded, git::Repo};
+use fastgate_workspace::config::{Loaded, Reuse, RunKind};
+use fastgate_workspace::git::Repo;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -184,6 +185,33 @@ pub fn platform_warning(loaded: &Loaded) -> Option<Diagnostic> {
         Diagnostic::warning(&fastgate_diag::codes::config::NO_RUNTIME_WATCH,
             "This host relies on committed boundaries and reads. Only Linux watches omitted inputs. Review paths, include and reads before relying on saved passes.")
     })
+}
+
+/// The warning of all `command` targets that call CTest and may keep a pass, when `asked` holds one.
+/// Its words are the same for each, so a run says it once.
+pub fn ctest_warning<'t>(
+    loaded: &Loaded,
+    mut asked: impl Iterator<Item = &'t String>,
+) -> Option<Diagnostic> {
+    let blind = |name: &&String| {
+        let run = &loaded.config.runs[*name];
+        let RunKind::Command { argv, .. } = &run.kind else {
+            return false;
+        };
+        let steps = run.needs.iter().filter_map(|s| loaded.config.steps.get(s));
+        let mut calls = steps.map(|step| &step.argv).chain([argv]);
+        let keeps = loaded.config.reuse != Reuse::Nothing && !always_runs(loaded, name);
+        keeps && calls.any(|words| starts(words, "ctest"))
+    };
+    asked.find(blind)?;
+    let names = loaded.config.runs.keys().filter(blind);
+    let names: Vec<_> = names.map(String::as_str).collect();
+    let cause = format!(
+        "a `command` runs CTest in `{}`, so a pass there counts no header that the boundary and \
+         `reads` leave out. `runner = \"cmake\"` counts every header that the compiler read",
+        names.join("`, `")
+    );
+    Some(Diagnostic::warning(&CTEST_READS, cause))
 }
 
 /// Why a run stores no pass of a target that passed.

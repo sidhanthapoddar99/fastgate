@@ -55,7 +55,7 @@ use after_steps::{IgnoredLook, Start};
 pub use always::{Always, DAY, always_runs};
 pub use answered::{Answer, Answered, Asked, Moved};
 pub(crate) use around::{started, unsaid};
-pub use boundary::{Audit, Unclaimed, compiled_warning, platform_warning};
+pub use boundary::{Audit, Unclaimed, compiled_warning, ctest_warning, platform_warning};
 pub use checks::{Check, Checked, Clean, covered};
 pub use decide::{Decided, Reused};
 pub use filtered::Filters;
@@ -758,6 +758,11 @@ impl<'a> Run<'a> {
             }
             self.tell_kept(target, said);
         }
+        let reused = ended_targets
+            .iter()
+            .filter(|target| target.reused.is_some());
+        let kept = reused.map(|target| &target.name).chain(&self.stored);
+        self.wrong.extend(ctest_warning(self.loaded, kept));
         let redactor = self.redactor();
         let shadow = self.shadow.as_ref().map_or_else(BTreeMap::new, |ledger| {
             report
