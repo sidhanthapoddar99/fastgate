@@ -90,11 +90,20 @@ impl<'a> Causes<'a> {
 /// The errors no other line shows, each with its cause. One compile error can stop several builds
 /// of a target, and one step that failed all the targets that need it, so each is named once. A
 /// fault without a tool's own error only sums up failed cases when there are any, except a stop:
-/// it is why cases have no result, and its notes name the tests that ran.
+/// it is why cases have no result, and its notes name the tests that ran. A target that the stop
+/// kept from starting has no such case.
 fn untold(doc: &Value) -> impl Iterator<Item = (&Value, Cow<'_, str>)> {
     let said = said(doc);
     let no_case_failed = rows(doc, "failures").next().is_none();
     let causes = Causes::of(doc);
+    // A whole target's own fault names it in its cause alone, and a part's fault has its target.
+    let waited = |fault: &Value, own: &str| {
+        let mut left = rows(doc, "targets").filter(|row| row["state"] == "not_started");
+        left.any(|row| {
+            let name = row["name"].as_str().unwrap_or_default();
+            fault["target"] == name || own.starts_with(&format!("`{name}`: "))
+        })
+    };
     let mut seen = BTreeSet::new();
     rows(doc, "diagnostics").filter_map(move |fault| {
         let tool = fault["tool_error"].as_str();
@@ -106,7 +115,7 @@ fn untold(doc: &Value) -> impl Iterator<Item = (&Value, Cow<'_, str>)> {
             && (no_case_failed
                 || tool.is_some()
                 || is_step
-                || fault["code"] == code::INTERRUPTED.id)
+                || (fault["code"] == code::INTERRUPTED.id && !waited(fault, own)))
             && said != Some(&*cause)
             && seen.insert(tool.map_or_else(|| cause.clone().into_owned(), str::to_owned));
         shown.then_some((fault, cause))
@@ -163,8 +172,31 @@ mod tests {
         });
         let faults = [summed.clone(), summed, killed];
         let doc = doc("could_not_run", "x", &faults, &[json!({}), json!({})]);
-        let lines = lines(&doc, true);
-        assert_eq!(lines, [format!("✗ {cause}"), format!("  = note: {ran}")]);
+        let shown = lines(&doc, true);
+        assert_eq!(shown, [format!("✗ {cause}"), format!("  = note: {ran}")]);
+    }
+
+    /// After Ctrl-C the failed cases come first, and no line for each target that still waited.
+    #[test]
+    fn a_target_that_a_stop_kept_from_starting_adds_no_line_to_the_failures() {
+        let waited = |cause: &str, target: Value| {
+            json!({
+                "severity": "error", "code": fastgate_diag::codes::run::INTERRUPTED.id,
+                "cause": cause, "tool_error": null, "notes": [], "target": target,
+            })
+        };
+        let faults = [
+            waited("`late`: not started", Value::Null),
+            waited("`part`: not started", json!("split")),
+        ];
+        let targets = ["late", "split"].map(|name| json!({"name": name, "state": "not_started"}));
+        let told = |failures: &[Value]| {
+            let mut doc = doc("could_not_run", "x", &faults, failures);
+            doc["targets"] = json!(targets);
+            lines(&doc, true).len()
+        };
+        assert_eq!(told(&[json!({})]), 0);
+        assert_eq!(told(&[]), 2);
     }
 
     #[test]
