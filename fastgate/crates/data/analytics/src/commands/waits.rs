@@ -8,6 +8,7 @@ pub fn for_what(kind: &str) -> Option<&'static str> {
         "threads" | "share-threads" | "narrow" => "for threads",
         "lock" => "for a lock",
         "slot" => "for a slot",
+        "builds" => "for a build",
         "runs-alone" => "to run alone",
         "behind-lock" | "behind-starved" | "behind-alone" => "in line",
         _ if kind.starts_with("disk") => "for disk",

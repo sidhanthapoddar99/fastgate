@@ -294,6 +294,11 @@ pub enum Reason {
         /// The longest this run waits for a lane in all.
         longest_ms: u64,
     },
+    /// Another run of its checkout has not ended its first build, and both build in one folder, which
+    /// Cargo lets one of them use at a time.
+    Builds {
+        run: RunId,
+    },
     /// A run that asked earlier waits for the same lock in a mode that conflicts, and nothing
     /// passes it on that lock.
     BehindLock {

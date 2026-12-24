@@ -10,7 +10,9 @@ use std::time::{Duration, Instant};
 
 mod by_default;
 mod mixes;
+mod more_lanes;
 mod old_builds;
+mod own_folder;
 mod refusals;
 mod upkeep;
 

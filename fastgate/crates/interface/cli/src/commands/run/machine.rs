@@ -790,6 +790,7 @@ pub(super) fn request(
         cap,
         expected_ms: None,
         pace: None,
+        builds: None,
         checkout_cap,
     };
     queue.size_first(&mut request, ceiling)?;

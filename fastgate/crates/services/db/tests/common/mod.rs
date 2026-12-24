@@ -140,6 +140,7 @@ pub(crate) fn request(root: &Path) -> Request {
         cap: Cap::default(),
         expected_ms: None,
         pace: None,
+        builds: None,
         checkout_cap: Cap::default(),
         ask: Ask {
             threads_min: 1,

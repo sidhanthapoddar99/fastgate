@@ -37,6 +37,7 @@ pub(super) fn request(project: &Project, m: &ArgMatches) -> Result<Request, Fail
         cap: project.cap,
         expected_ms: None,
         pace: None,
+        builds: None,
         checkout_cap: project.checkout_cap,
     })
 }

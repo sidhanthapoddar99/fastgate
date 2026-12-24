@@ -53,6 +53,7 @@ impl Walk<'_> {
         let mut widest = vec![offered];
         let mut memories = Vec::new();
         for (other, budget) in behind {
+            ahead.room.builds_apart();
             if widest.len() >= (threads / floor).max(1) as usize {
                 break;
             }

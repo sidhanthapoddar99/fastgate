@@ -2,6 +2,8 @@
 //! queue with a ticket until it does.
 
 mod beside;
+#[cfg(all(test, target_os = "linux"))]
+mod build_folder;
 pub(crate) mod child;
 mod estimate;
 mod pending;
@@ -407,11 +409,23 @@ impl Queue {
         .into_iter()
         .chain(std::env::var_os(fastgate_base::env::TMPFS_DIR_ENV).map(PathBuf::from))
         .chain(self.disk_paths.iter().cloned());
+        crate::disk::policy(self.disk_floor(), paths)
+            .map_err(|error| Diagnostic::error(&code::MACHINE_UNREADABLE, error.to_string()).into())
+    }
+
+    /// The space that a disk keeps free.
+    fn disk_floor(&self) -> fastgate_base::amount::Amount {
         let floor = self.limits.disk_floor;
         #[cfg(feature = "test-queue")]
         let floor = crate::store::private_disk_floor(floor);
-        crate::disk::policy(floor, paths)
-            .map_err(|error| Diagnostic::error(&code::MACHINE_UNREADABLE, error.to_string()).into())
+        floor
+    }
+
+    /// Whether the disk of `path` still keeps its free space once `bytes` more are written there, or
+    /// `None` when the disk cannot be read. A folder in RAM takes nothing of a disk.
+    pub fn disk_takes(&self, path: &std::path::Path, bytes: u64) -> Option<bool> {
+        let space = crate::disk::Space::read(path, self.disk_floor()).ok()?;
+        Some(space.is_none_or(|space| space.available >= space.floor.saturating_add(bytes)))
     }
 
     /// Reads the queue, sets aside what died, and plans with `own` among the waiters, which

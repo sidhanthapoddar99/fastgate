@@ -148,6 +148,13 @@ impl Queue {
             let known = crate::sizing::known_for(starves, patience.unwrap_or_default());
             growth.known_ms = u64::try_from(known.as_millis()).unwrap_or(u64::MAX);
         }
+        // It waits for half its time at most, and one that cannot wait starts at once. Others wait for
+        // its build either way. One in the grant of another run holds threads of that grant.
+        let roots = own.parent.is_none() && self.parent.is_none();
+        own.builds = own.builds.take().filter(|_| roots);
+        if let Some(builds) = &mut own.builds {
+            builds.patience_ms = fastgate_base::time::millis(patience.unwrap_or_default() / 2);
+        }
         if !own.ask.claims_only() {
             let mode = if self.application != super::Application::Explicit || self.parent.is_some()
             {

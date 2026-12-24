@@ -345,6 +345,7 @@ fn run_call(
     }
     guard.record();
     drop(retry_lock);
+    ctx.build_ended();
     let stale_guard = guard.report(ctx.root);
     let compiled_inputs = Some(guard.observed_inputs().into_compiled_inputs(step.others));
     let end = captured.end;

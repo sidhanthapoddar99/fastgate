@@ -77,7 +77,7 @@ A run may wait longer than 10 s in all. When fastgate expects another run to end
 
 Of two such runs the older one starts first. A run with `--filter` still goes ahead of both.
 
-A running run takes no more threads while another run waits for threads. For the first run that waits for a slot or a lock it leaves a quarter of the threads that run could have, and the memory it asks for.
+A running run takes no more threads while another run waits for threads. For the first run that waits for a slot, a lock or another run's build it leaves a quarter of the threads that run could have, and the memory it asks for.
 
 The cases of a run of Rust tests also spread over threads that other programs leave free, and the memory limit grows to at most what a run that starts at that moment would get.
 

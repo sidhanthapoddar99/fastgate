@@ -115,6 +115,9 @@ pub fn reason_text(r: &Reason) -> String {
             duration(*held_ms),
             duration(*longest_ms)
         ),
+        Reason::Builds { run } => {
+            format!("run {run} builds in the same folder, and this run starts after that build")
+        }
         Reason::Lock { name } => format!("another run holds the lock `{name}`"),
         Reason::BehindLock { .. } | Reason::BehindStarved { .. } | Reason::BehindAlone { .. } => {
             behind_text(r)

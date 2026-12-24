@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.0
+
+Changed
+
+- **Two linked worktrees of one Rust project get a build folder each once their waits show that it pays.** Before, a run filled a second shared folder only when it alone had waited longer than the first build of the project took, so a project whose runs wait a minute at a time never got one. Now the waits of all its runs in the last seven days count together. When they pass the time of the longest first build, the next run that finds every folder busy fills one more, up to four. It does so only when the machine has threads and memory for it at that moment, and the disk keeps its free space after a folder as large as the largest one.
+- **A nearly full disk gives the extra build folders back.** When a disk is below its floor, a run already removed the builds that nobody needs. If that is not enough, it now also removes shared Rust build folders, the one unused for longest first, and keeps for each project the one it used last. A line on stderr says so. The project's runs then take turns again.
+- **A run no longer holds threads while another run of the same checkout builds.** Cargo lets one of them use the checkout's `target/` at a time, so the second one held its threads and waited. It now waits in the queue without threads until the first build has ended, and `fastgate queue` says "run ... builds in the same folder". This holds for a run whose targets all are Rust targets without steps. It waits for half of its time to start at most, and a run that cannot wait starts as before.
+
 ## 0.7.2
 
 Changed

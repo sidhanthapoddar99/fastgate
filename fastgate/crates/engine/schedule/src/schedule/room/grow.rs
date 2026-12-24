@@ -157,6 +157,8 @@ pub(super) fn widened(
         .fold(0, u32::saturating_add);
     let mut extra = own.lease.ticket.clone();
     extra.ask = crate::model::Ask::resources(ceiling.saturating_sub(current), 0);
+    // The build that has the folder is its own.
+    extra.builds = None;
     let offer = room.fits(&extra, None).unwrap_or_default();
     current.saturating_add(offer.min(most.saturating_sub(held)))
 }

@@ -146,6 +146,7 @@ pub(super) fn run(
                 cap,
                 expected_ms: None,
                 pace: None,
+                builds: None,
                 checkout_cap,
                 ask: fastgate_schedule::Ask::resources(threads_max, memory),
             };

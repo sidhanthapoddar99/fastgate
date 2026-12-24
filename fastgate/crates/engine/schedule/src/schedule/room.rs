@@ -10,6 +10,7 @@
 
 use super::{Live, Outside, Reason, charges::Charges, child::Children};
 use crate::model::{Budget, Cap, LockMode, Machine, Registration, Ticket};
+use fastgate_base::RunId;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -47,6 +48,8 @@ pub(super) struct Room {
     children: Children,
     slots: BTreeMap<String, (i64, i64)>,
     locks: BTreeMap<String, (u32, bool)>,
+    /// The build folders whose Cargo a run has now, or soon, with the run.
+    building: BTreeMap<String, RunId>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -103,6 +106,7 @@ impl Room {
             children: Children::from_live(leases),
             slots: BTreeMap::new(),
             locks: BTreeMap::new(),
+            building: BTreeMap::new(),
         };
         for l in leases {
             let debit = room.take(&l.lease.ticket, l.charged_threads(), l.charged(), false);
@@ -370,7 +374,17 @@ impl Room {
                 return Err(Reason::Lock { name: name.clone() });
             }
         }
-        Ok(())
+        let builds = t.builds.as_ref();
+        match builds.and_then(|it| self.building.get(&it.folder)) {
+            Some(run) => Err(Reason::Builds { run: run.clone() }),
+            None => Ok(()),
+        }
+    }
+
+    /// Plans as if each run had a build folder of its own. A run that waits for another one's build
+    /// starts soon after it, so the threads that both share are divided between them.
+    pub(super) fn builds_apart(&mut self) {
+        self.building.clear();
     }
 
     /// Takes a grant out of the room, and says how much of the machine's memory that is. Existing CPU
@@ -411,6 +425,10 @@ impl Room {
             let s = self.slots.entry(name.clone()).or_insert((0, i64::MAX));
             s.0 += i64::from(slot.taken(threads as u32));
             s.1 = s.1.min(i64::from(slot.capacity));
+        }
+        if let Some(builds) = &t.builds {
+            let builder = self.building.entry(builds.folder.clone());
+            builder.or_insert_with(|| t.run.clone());
         }
         for (name, mode) in &t.ask.locks {
             let l = self.locks.entry(name.clone()).or_default();
