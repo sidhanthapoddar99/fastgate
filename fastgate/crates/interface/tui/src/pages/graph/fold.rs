@@ -181,7 +181,7 @@ fn rank(graph: &Graph, chosen: Option<usize>, at: usize) -> (u8, Reverse<u64>, u
         _ => 6,
     };
     let longest = match graph.goes_on {
-        _ if !node.blocked.is_empty() => u64::MAX,
+        _ if !node.blocked.is_empty() || !node.after.is_empty() => u64::MAX,
         true => 0,
         false => node.ms.unwrap_or(0),
     };

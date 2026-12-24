@@ -109,6 +109,16 @@ impl Label {
         if !node.blocked.is_empty() {
             says.push(format!("blocks {}", node.blocked.len()));
         }
+        let stopped = |at: &&usize| graph.nodes[**at].state == State::Stopped;
+        let stopped = node.after.iter().filter(stopped).count();
+        for (count, word) in [
+            (node.after.len() - stopped, "not started"),
+            (stopped, "stopped"),
+        ] {
+            if count > 0 {
+                says.push(format!("{} {word} after it", fmt::number(count as u64)));
+            }
+        }
         says.retain(|part| !part.is_empty());
         Self {
             sign,

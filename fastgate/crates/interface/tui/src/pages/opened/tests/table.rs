@@ -41,7 +41,10 @@ fn words(row: &str) -> Vec<&str> {
 fn names(screen: &str) -> Vec<String> {
     let table = table(screen);
     let rows = table.iter().skip(1).map(|(_, line)| words(line)[0]);
-    let rows = rows.filter(|name| !name.starts_with('─') && *name != "whole run");
+    // How many rows are out of view, `6 more below`, begins with its number.
+    let own =
+        |name: &&str| !name.starts_with('─') && !name.starts_with(|c: char| c.is_ascii_digit());
+    let rows = rows.filter(own).filter(|name| *name != "whole run");
     rows.map(str::to_owned).collect()
 }
 
@@ -181,8 +184,13 @@ fn what_is_out_of_view_is_counted_and_the_table_follows_the_chosen_target() {
     let (mut stage, screen) = at_size(fourteen, HIGH);
     // Fourteen targets, of which eight are in view.
     assert_eq!(names(&screen).len(), 8, "{screen}");
-    says(&screen, &["── 6 more below ─", "14 targets"]);
+    says(&screen, &["  6 more below  ", "14 targets"]);
     assert!(!screen.contains("more above"), "{screen}");
+    let ruled = |line: &&str| line.contains("more below") && line.contains('─');
+    assert!(
+        !screen.lines().any(|line| ruled(&line)),
+        "words on a line\n{screen}"
+    );
     for _ in 0..14 {
         stage.press("tab");
         let screen = stage.screen(HIGH.0, HIGH.1);
@@ -204,13 +212,13 @@ fn the_wheel_moves_the_rows_and_leaves_the_log_and_the_ends_alone() {
     stage.mouse(MouseEventKind::ScrollDown, over);
     let down = stage.screen(HIGH.0, HIGH.1);
     assert_eq!(names(&down)[..7], first[1..], "one row on\n{down}");
-    says(&down, &["── 1 more above ─", "── 5 more below ─"]);
+    says(&down, &["  1 more above  ", "  5 more below  "]);
     assert_eq!(log(&down), log(&screen), "the log stays");
     for _ in 0..30 {
         stage.mouse(MouseEventKind::ScrollDown, over);
     }
     let end = stage.screen(HIGH.0, HIGH.1);
-    says(&end, &["── 6 more above ─", "part-12", "whole run"]);
+    says(&end, &["  6 more above  ", "part-12", "whole run"]);
     assert!(!end.contains("more below"), "{end}");
     // Away from the box, the table follows the chosen target again.
     assert_eq!(names(&moved(&mut stage, HIGH, (0, 0))), first);

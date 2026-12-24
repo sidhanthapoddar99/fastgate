@@ -127,7 +127,23 @@ pub(super) fn failed(cx: &Cx<'_>, run: &CommandRun, width: u16) -> Vec<Line<'sta
     match fault::first_failure(run) {
         Some(first) => {
             let alone = run.failures.len() == 1 && fault::tests_failed(run).0 < 2;
-            of_failure(cx, &broke, first, alone, width)
+            let script = fault::script(run, first);
+            let mut lines = of_failure(cx, &broke, first, alone, width);
+            if let Some(script) = script {
+                // The first line has said that it failed, so only a reason is news.
+                if !script.has_reason {
+                    lines.truncate(1);
+                }
+                let needs = if script.targets.len() == 1 {
+                    "needs"
+                } else {
+                    "need"
+                };
+                let who = format!("{} {needs} it.", say::list(&script.targets));
+                let room = width.saturating_sub(HANG);
+                lines.extend(hung(wrapped(cx.theme, Role::Dim, &who, room)));
+            }
+            lines
         }
         None => {
             let t = cx.theme;

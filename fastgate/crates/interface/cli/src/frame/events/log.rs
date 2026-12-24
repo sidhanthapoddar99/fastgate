@@ -10,6 +10,8 @@ use crate::runview::rows;
 use fastgate_diag::{Diagnostic, codes::home as code};
 use fastgate_store::logs::{Activity, TextLog, destination};
 use serde_json::{Value, json};
+use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::io::Write;
 
 use std::path::{Path, PathBuf};
@@ -228,12 +230,18 @@ pub(crate) fn report_text(doc: &Value) -> String {
     }
     let failures = crate::runview::failures::from_document(doc);
     out.push_str(&crate::runview::failures::text(&failures, usize::MAX).0);
+    let causes = crate::runview::faults::Causes::of(doc);
+    let mut steps = BTreeSet::new();
     for d in rows(doc, "diagnostics") {
+        let cause = causes.say(d["cause"].as_str().unwrap_or_default());
+        // A step that failed says once for all its targets that they did not run.
+        if matches!(cause, Cow::Owned(_)) && !steps.insert(cause.clone()) {
+            continue;
+        }
         out.push_str(&format!(
-            "{} {}: {}\n",
+            "{} {}: {cause}\n",
             d["severity"].as_str().unwrap_or_default(),
             d["code"].as_str().unwrap_or_default(),
-            d["cause"].as_str().unwrap_or_default()
         ));
         for note in crate::runview::faults::notes(d) {
             out.push_str(&note);

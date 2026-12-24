@@ -268,7 +268,15 @@ impl Maker<'_> {
 
     /// What failed first: the target, its step or its test, and the other targets that failed.
     fn which(&self, first: &CommandFailure) -> Vec<Row> {
-        let mut rows = vec![self.text("Target", &first.target)];
+        let script = fault::script(self.run, first);
+        let mut rows = match &script {
+            Some(script) => vec![
+                self.text("Script", &script.name),
+                self.text("Not run", &say::list(&script.targets)),
+            ],
+            None => vec![self.text("Target", &first.target)],
+        };
+        let blocked = script.map_or_else(Vec::new, |script| script.targets);
         match first.case_id.as_deref() {
             Some(test) => {
                 let mut value = vec![Span::raw(test.to_owned())];
@@ -284,7 +292,8 @@ impl Maker<'_> {
         let mut others: Vec<&str> = Vec::new();
         for failure in &self.run.failures {
             let name = failure.target.as_str();
-            if name != first.target && !others.contains(&name) {
+            let told = name == first.target || blocked.iter().any(|target| target == name);
+            if !told && !others.contains(&name) {
                 others.push(name);
             }
         }

@@ -47,7 +47,7 @@
  │ In force         8 │ │   Targets    Busy threads  · Wait  ▓ Build  █ Test  ░▒ Others   Total   Memory  Written     │
  │ Global        !1 9 │ │ ▌ api                 9.4       —   1m 52s  1m 04s          —  2m 56s  7.8 GiB   9.6 GB     │
  │ Project          · │ │   web                 9.0       —      21s     31s          —     52s  3.6 GiB   1.7 GB     │
- │ Project local    · │ │ ── 1 more below ─────────────────────────────────────────────────────────────────────────── │
+ │ Project local    · │ │   1 more below                                                                              │
  │ Export           · │ │   whole run          12.2     18s   1m 52s  1m 04s        12s  3m 26s  8.9 GiB  11.4 GB     │
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Help             ? │ ╭ Log of api ───────────────────────────────────────────────── lines 4,096 to 4,105 of 4,188 ─╮

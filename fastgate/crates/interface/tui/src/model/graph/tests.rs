@@ -136,18 +136,20 @@ fn what_never_started_names_the_first_that_was_red() {
         (first.state, first.says.as_str()),
         (State::Failed, "2 of 40 failed")
     );
-    assert_eq!(first.blocked.len(), 12);
+    // Nothing needs a test, so it blocks nothing.
+    assert_eq!((first.blocked.len(), first.after.len()), (0, 12));
     let never = node(&red, "crate-99");
     assert_eq!(never.state, State::NotRun);
     let why = "not started once crate-40 had failed";
     assert_eq!(never.why.as_deref(), Some(why));
+    assert_eq!(never.says, "not started after crate-40");
     // One that was red later is not the cause, though it stands first in the run's order.
     let two = graph(&changed(graphs::hundred(true), |run| {
         run.targets[3].status = outcome::FAILED.into();
         run.targets[3].end_ms = Some(300_000);
     }));
-    assert_eq!(node(&two, "crate-40").blocked.len(), 12);
-    assert!(node(&two, "crate-03").blocked.is_empty());
+    assert_eq!(node(&two, "crate-40").after.len(), 12);
+    assert!(node(&two, "crate-03").after.is_empty());
 }
 
 #[test]
@@ -261,8 +263,8 @@ fn a_run_that_goes_on_says_what_waits_for_what() {
 fn a_running_run_names_what_a_red_one_blocked() {
     let red = live(&graphs::hundred_now(true));
     let first = node(&red, "crate-07");
-    assert_eq!((first.state, first.blocked.len()), (State::Failed, 60));
-    assert_eq!(node(&red, "crate-70").says, "blocked by crate-07");
+    assert_eq!((first.state, first.after.len()), (State::Failed, 60));
+    assert_eq!(node(&red, "crate-70").says, "not started after crate-07");
     // A script that fails blocks what needs it before all else.
     let mut run = graphs::thirteen_now(true);
     run.steps[1].state = progress::State::Failed;
@@ -274,5 +276,8 @@ fn a_running_run_names_what_a_red_one_blocked() {
     }
     let both = live(&run);
     assert_eq!(node(&both, "browser").says, "blocked by ui-bundle");
-    assert_eq!(node(&both, "db-migrations").says, "blocked by parser");
+    assert_eq!(
+        node(&both, "db-migrations").says,
+        "not started after parser"
+    );
 }

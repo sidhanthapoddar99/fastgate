@@ -180,7 +180,7 @@ fn a_fold_with_red_targets_reads_as_red() {
         }
     }
     let graph = graph(&run);
-    let first = graph.nodes.iter().position(|n| !n.blocked.is_empty());
+    let first = graph.nodes.iter().position(|n| !n.after.is_empty());
     let first = first.expect("the first red one");
     let red = |nodes: &[usize]| {
         let states = nodes.iter().map(|at| graph.nodes[*at].state);

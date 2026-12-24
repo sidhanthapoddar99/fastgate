@@ -65,8 +65,8 @@
  ╭───────╮  Runs › harbor 13 targets in slot-2, 14:29, b…  ! not run in 1m 02s
  │ 1 ●3  │
  │▌2     │ ╭ Failures ─────────── Run ID 1254cf6f3da7  ⧉ i  fastgate 0.1.230 ─╮
- │ 3 ✗2  │ │ ! browser could not run and 2 others failed too                  │
- │ 4     │ │   target `browser` did not run: step `ui-bundle` failed          │
+ │ 3 ✗2  │ │ ! `ui-bundle` failed, so 3 targets did not run                   │
+ │ 4     │ │   browser, visual and contract need it.                          │
  │ 5     │ ╰──────────────────────────────────────────────────────────────────╯
  │ 6     │ ╭  Time line  [Graph] v ──────────────────── ↓ 3 below, the wheel ─╮
  │ ·     │ │  ✓ gen-types                                            3s       │
@@ -90,8 +90,8 @@
  │                    │ │ no usual time   │ │ ! 3 not run    │ │ to disk    │ │ by visual      │ │ on average         │
  │ Resources          │ ╰─────────────────╯ ╰────────────────╯ ╰────────────╯ ╰────────────────╯ ╰────────────────────╯
  │ Speed            4 │ ╭ Failures ────────────────────────────────────── Run ID 1254cf6f3da7  ⧉ i  fastgate 0.1.230 ─╮
- │ Disk             5 │ │ ! browser could not run and 2 others failed too                                             │
- │ Activity         6 │ │   target `browser` did not run: step `ui-bundle` failed                                     │
+ │ Disk             5 │ │ ! `ui-bundle` failed, so 3 targets did not run                                              │
+ │ Activity         6 │ │   browser, visual and contract need it.                                                     │
  │ Remote CI        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │                    │ ╭ Run it again ───────────────────────────────────────────────────────────────────────── ⧉ c ─╮
  │ Analytics          │ │ fastgate run parser api clients browser visual contract vector db-migrations docs queue     │
@@ -112,7 +112,7 @@
  │ Integrations     · │ │ ◂ api ended last, and it started once gen-types was done                                    │
  │                    │ │ Builds are not recorded one by one: each is in the time of its target                       │
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Machine            │ ╭ Log of browser ─────────────────────────────────────────────────────────────────────────────╮
+ │ Machine            │ ╭ Log of ui-bundle, which browser needs ──────────────────────────────────────────────────────╮
  │ Processor      72% │ │   This target kept no log.                                                                  │
  │ Memory         65% │ │                                                                                             │
  │ Writes    212 MB/s │ │                                                                                             │
@@ -193,12 +193,12 @@
  │ 4     │ │   No cause and no file was kept for it.                          │
  │ 5     │ ╰──────────────────────────────────────────────────────────────────╯
  │ 6     │ ╭  Time line  [Graph] v ───────────────────────────────────────────╮
- │ ·     │ │  ✓ gen-types                                  3s                 │
- │ ·     │ │  ├ ✗ crate-40   2 of 40 failed, blocks 12     8s                 │
- │ 7     │ │  ├ ✓ crate-80   40 passed                    13s ◂               │
- │ · !2  │ │  └ ! 64 more    8 not run, 56 passed       ≤ 13s                 │
- │ ·     │ │ ▌✓ crate-00     40 passed                     3s                 │
- │ ·     │ │  ! 33 more      4 not run, 29 passed       ≤ 13s                 │
+ │ ·     │ │  ✓ gen-types                                                3s   │
+ │ ·     │ │  ├ ✗ crate-40   2 of 40 failed, 12 not started after it     8s   │
+ │ 7     │ │  ├ ✓ crate-80   40 passed                                  13s ◂ │
+ │ · !2  │ │  └ ! 64 more    8 not run, 56 passed                     ≤ 13s   │
+ │ ·     │ │ ▌✓ crate-00     40 passed                                   3s   │
+ │ ·     │ │  ! 33 more      4 not run, 29 passed                     ≤ 13s   │
  │ 8     │ │ ◂ crate-80 ended last                                            │
  │ 9 !1  │ │ Builds are not recorded one by one: each is in the time of its   │
  │ ·     │ │ target                                                           │
@@ -230,13 +230,13 @@
  │ Global        !1 9 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Project          · │ ╭  Time line  [Graph] v ──────────────────────────────────────────────────────────────────────╮
  │ Project local    · │ │  Scripts              Tests                                                                 │
- │ Export           · │ │  ✓ gen-types  3s  ─┬─ ✓ crate-14  40 passed                    13s                          │
- │                    │ │                    ├─ ✗ crate-40  2 of 40 failed, blocks 12     8s                          │
- │ Help             ? │ │                    ├─ ✓ crate-80  40 passed                    13s ◂                        │
- │ Integrations     · │ │                    └─ ! 63 more   8 not run, 55 passed       ≤ 13s                          │
- │                    │ │                      ▌✓ crate-00  40 passed                     3s                          │
- │                    │ │                       ✓ crate-03  40 passed                    13s                          │
- │ Machine            │ │                       ! 32 more   4 not run, 28 passed       ≤ 13s                          │
+ │ Export           · │ │  ✓ gen-types  3s  ─┬─ ✓ crate-14  40 passed                                  13s            │
+ │                    │ │                    ├─ ✗ crate-40  2 of 40 failed, 12 not started after it     8s            │
+ │ Help             ? │ │                    ├─ ✓ crate-80  40 passed                                  13s ◂          │
+ │ Integrations     · │ │                    └─ ! 63 more   8 not run, 55 passed                     ≤ 13s            │
+ │                    │ │                      ▌✓ crate-00  40 passed                                   3s            │
+ │                    │ │                       ✓ crate-03  40 passed                                  13s            │
+ │ Machine            │ │                       ! 32 more   4 not run, 28 passed                     ≤ 13s            │
  │ Processor      72% │ │ ◂ crate-80 ended last                                                                       │
  │ Memory         65% │ │ Builds are not recorded one by one: each is in the time of its target                       │
  │ Writes    212 MB/s │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
@@ -448,7 +448,7 @@
  │ ·     │ ╭ Details ─────────────────────────────────────────── running 20s ─╮
  │ ·     │ │ Cores        ━━━━━━━━━━━━━━━━━━━─  9.6 busy now                  │
  │ 8     │ │  ✓ gen-types                                              2s     │
- │ 9 !1  │ │  ├ ✗ crate-07   blocks 60                                 5s     │
+ │ 9 !1  │ │  ├ ✗ crate-07   60 not started after it                   5s     │
  │ ·     │ │  … 3 more lines in a larger window                               │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
  The details of a run end with its graph. v shows its time line.
@@ -487,10 +487,10 @@
  │ Machine            │ │            ██████████▆▇▃▄▇████████          0 │ │              ━━━━━━━━━━━━━─────────────── │
  │ Processor      72% │ │ Memory    ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 64.0 GiB   │ │ ───────────────────────────────────────── │
  │ Memory         65% │ │ 65% now    ▁               ▁▁▁▁               │ │  What runs now  [Graph] v                 │
- │ Writes    212 MB/s │ │           ┈██▇▆▄▃▁┈┈┈▁▂▃▅▆██████▇▆ 32.0 GiB   │ │  ✓ gen-types                        2s    │
- │                    │ │            ▃▂▁████████████▂▃▃▃▃▂██            │ │  ├ ✓ crate-01                     5.1s    │
- │ fastgate slot-3    │ │            ████▆▄▃▂▂▂▃▄▅▇████████▇        0   │ │  ├ ✓ crate-02                     5.2s    │
- │ ○ this project     │ │            10 minutes ago      now            │ │  ├ ✓ crate-04                     5.4s    │
+ │ Writes    212 MB/s │ │           ┈██▇▆▄▃▁┈┈┈▁▂▃▅▆██████▇▆ 32.0 GiB   │ │  ✓ gen-types                         2s   │
+ │                    │ │            ▃▂▁████████████▂▃▃▃▃▂██            │ │  ├ ✓ crate-01                      5.1s   │
+ │ fastgate slot-3    │ │            ████▆▄▃▂▂▂▃▄▅▇████████▇        0   │ │  ├ ✓ crate-02                      5.2s   │
+ │ ○ this project     │ │            10 minutes ago      now            │ │  ├ ✓ crate-04                      5.4s   │
  ╰────────────────────╯ ╰───────────────────────────────────────────────╯ ╰────────────── ↓ 20 below, J or the wheel ─╯
  The details of a run end with its graph. v shows its time line.
  ↑↓ select  Enter runs of harbor  / find  s sort  c copy  Tab time line  p project                    ? explain  q quit

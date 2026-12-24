@@ -122,8 +122,10 @@ pub(crate) struct Node {
     pub(crate) from: Vec<usize>,
     /// Why it did not run, was stopped, or waits.
     pub(crate) why: Option<String>,
-    /// What did not come to its end because of it, by place.
+    /// What needed this script and did not run because it failed, by place.
     pub(crate) blocked: Vec<usize>,
+    /// What needed nothing of it, and did not start or was stopped once this had failed, by place.
+    pub(crate) after: Vec<usize>,
     pub(crate) units: Vec<Unit>,
     pub(crate) source: Source,
 }
@@ -141,6 +143,7 @@ impl Node {
             from: Vec::new(),
             why: None,
             blocked: Vec::new(),
+            after: Vec::new(),
             units: Vec::new(),
             source: Source::Node,
         }
@@ -189,13 +192,22 @@ impl Graph {
             };
             let (name, stopped) = (&self.nodes[cause].name, self.nodes[at].state);
             let (why, says) = match (needed, stopped) {
-                (true, _) => (format!("{name}, which it needs, failed"), "blocked"),
-                (_, State::Stopped) => (format!("stopped once {name} had failed"), "stopped"),
-                _ => (format!("not started once {name} had failed"), "blocked"),
+                (true, _) => (format!("{name}, which it needs, failed"), "blocked by"),
+                (_, State::Stopped) => (format!("stopped once {name} had failed"), "stopped after"),
+                _ => (
+                    format!("not started once {name} had failed"),
+                    "not started after",
+                ),
             };
-            let says = format!("{says} by {name}");
+            let says = format!("{says} {name}");
             (self.nodes[at].why, self.nodes[at].says) = (Some(why), says);
-            self.nodes[cause].blocked.push(at);
+            let cause = &mut self.nodes[cause];
+            let of = if needed {
+                &mut cause.blocked
+            } else {
+                &mut cause.after
+            };
+            of.push(at);
         }
     }
 

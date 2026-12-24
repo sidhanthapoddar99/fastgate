@@ -59,6 +59,10 @@ fn node(cx: &Cx<'_>, graph: &Graph, of: &Subject<'_>, at: usize) -> Tip {
     tip.maybe("Why", node.why.clone())
         .maybe("Checks", checks(node))
         .maybe("Blocked", names(&node.blocked))
+        .maybe(
+            "After it",
+            names(&node.after).map(|names| format!("not finished: {names}")),
+        )
         .maybe("The end", last.map(str::to_owned))
 }
 

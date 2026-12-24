@@ -12,6 +12,7 @@ mod scan;
 #[cfg(test)]
 mod tests;
 
+use crate::blocked::Blocked;
 pub use lay::lay;
 use scan::{CUT, fold};
 
@@ -196,6 +197,11 @@ fn gist(first: Option<&str>, sides: Option<&Sides>) -> Option<String> {
     let Some(first) = first else {
         return compared;
     };
+    if let Some(blocked) = Blocked::read(first) {
+        let (step, why) = (blocked.by.step, blocked.by.why);
+        let why = why.map_or_else(String::new, |why| format!(": {}", fold(why, FOLD)));
+        return Some(format!("`{step}` failed{why}"));
+    }
     let said = unframed(first).unwrap_or(first);
     match (said.is_empty(), compared) {
         (true, Some(compared)) => Some(compared),
