@@ -162,6 +162,7 @@ fn origin(ctx: &Ctx, loaded: &Loaded, checkout: &Checkout, selected: &Selected<'
             args: runview::costs::own_args("run", session::run_redactor(&loaded.config, filter)),
             grant_bytes: None,
             grant_threads: None,
+            widths: None,
             picked: selected.picked.targets.clone(),
             leaves: runview::costs::leaves(&loaded.config, &selected.picked, filter),
             ended: Default::default(),

@@ -2,6 +2,8 @@
 
 mod absent;
 #[cfg(target_os = "linux")]
+mod blocks;
+#[cfg(target_os = "linux")]
 mod boundaries;
 #[cfg(unix)]
 mod boundary_settings;
@@ -52,6 +54,7 @@ mod stale_guard;
 mod step_context;
 mod step_reads;
 mod unseen;
+mod waited;
 mod whole;
 #[cfg(unix)]
 mod whose;

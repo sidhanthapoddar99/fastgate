@@ -88,6 +88,7 @@ fn request(
         cap,
         expected_ms: None,
         pace: None,
+        builds: None,
         checkout_cap,
     };
     let most = queue.most_memory(&request)?;

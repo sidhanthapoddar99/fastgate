@@ -1,14 +1,12 @@
 //! A mismatch leaves a marker that keeps its target's results out of reuse.
 
 use super::{digest, fs, fs::Folder};
-use crate::maintenance::Disable;
+use crate::maintenance::{Disable, MAX_REASON, NOT_WRITTEN};
 use fastgate_base::fs::{atomic, regular};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::io;
 use std::path::Path;
-
-const LIMIT: usize = 16 << 10;
 
 #[derive(Deserialize, Serialize)]
 struct Reason<'a> {
@@ -66,7 +64,7 @@ fn read(dir: &Folder, name: &str) -> io::Result<Option<Disable>> {
         return Ok(None);
     };
     let stat = rustix::fs::fstat(&file)?;
-    let bytes = regular::read_from(file, LIMIT).map_err(read_error)?;
+    let bytes = regular::read_from(file, MAX_REASON).map_err(read_error)?;
     let saved = serde_json::from_slice::<Reason>(&bytes).ok();
     let name = saved
         .as_ref()
@@ -82,7 +80,10 @@ fn read(dir: &Folder, name: &str) -> io::Result<Option<Disable>> {
         name,
         disabled_at_unix_ms: secs.saturating_mul(1000).saturating_add(nanos / 1_000_000),
         reason: saved.map_or_else(
-            || "sampled verdict disagreed".into(),
+            || match bytes.is_empty() {
+                true => NOT_WRITTEN.into(),
+                false => "sampled verdict disagreed".into(),
+            },
             |saved| saved.reason.into_owned(),
         ),
     }))

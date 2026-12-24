@@ -107,6 +107,7 @@ fn run(project: &str, at_ms: i64, (words, waited): (&str, u64), ran: &[Ran<'_>])
         units: Vec::new(),
         failures: Vec::new(),
         graph: None,
+        widths: None,
     }
 }
 

@@ -47,6 +47,7 @@ impl Request {
             cap: Cap::default(),
             expected_ms: None,
             pace: None,
+            builds: None,
             checkout_cap: Cap::default(),
         }
     }
@@ -82,6 +83,7 @@ impl Ticket {
             registered_tick: 0,
             expected_ms: None,
             pace: None,
+            builds: None,
             policy: WaitingPolicy {
                 shared: None,
                 kept: Kept {

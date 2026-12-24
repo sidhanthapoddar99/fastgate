@@ -131,7 +131,7 @@ fn a_pass_and_a_red_mark_are_written_as_an_older_version_reads_them() {
     passes
         .store(&v.attempt(&key), of, pass, Vec::new())
         .unwrap();
-    passes.fail(&key);
+    passes.fail(&key, None).unwrap();
     let text = |name: &str| {
         let text = fs::read_to_string(v.fixture.store.folder().join(name)).unwrap();
         let (seal, text) = text.split_once('\n').unwrap();

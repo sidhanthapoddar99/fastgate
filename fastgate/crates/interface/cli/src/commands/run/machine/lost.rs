@@ -3,6 +3,7 @@
 use super::Work;
 use crate::commands::open_ends::OpenEnds;
 use crate::commands::run::{Folder, Home, Stands};
+use fastgate_diag::Diagnostic;
 use fastgate_queue::Lease;
 use fastgate_store::Area;
 use std::collections::BTreeSet;
@@ -23,53 +24,61 @@ impl Work<'_> {
     }
 
     /// Ends the passes of the leaves whose end no worker of the run settled, the run not having
-    /// ended green. One that the user `stopped` says nothing against a leaf with no failed case.
+    /// ended green, and gives what there is to tell a person of that. One that the user `stopped` says
+    /// nothing against a leaf with no failed case.
     pub(super) fn settle_open_ends(
         &self,
         home: &Home,
         (lease, stands): (&Lease, Stands),
         stopped: bool,
-    ) {
+    ) -> Vec<Diagnostic> {
         let left = self.open_ends(home, lease).left(stopped);
         if left.leaves.is_empty() {
-            return left.settled();
+            left.settled();
+            return Vec::new();
         }
         let folder = home.project_dir(Area::Logs, self.project).ok();
         let folder = folder.map(|(runs, _)| runs.join(self.run_id));
-        if let Some(dir) = folder.and_then(|folder| Folder::open_private(&folder).ok())
-            && self.end_passes(home, &dir, &left.leaves, (lease, stands))
-        {
+        let dir = folder.and_then(|folder| Folder::open_private(&folder).ok());
+        let ended = dir.map(|dir| {
+            let lease = (lease, stands);
+            self.end_passes(home, &dir, &left.leaves, lease)
+        });
+        let (said, ended) = ended.unwrap_or_default();
+        if ended {
             left.settled();
         }
+        said
     }
 
     /// Ends the passes of `leaves` over the files as they are now, and all of one whose files were
-    /// written since the run began, for the run at `dir`. `false` when the store cannot be opened.
+    /// written since the run began, for the run at `dir`. Gives what there is to tell a person of that,
+    /// and whether it worked.
     pub(super) fn end_passes(
         &self,
         home: &Home,
         dir: &Folder,
         leaves: &BTreeSet<String>,
         (lease, stands): (&Lease, Stands),
-    ) -> bool {
+    ) -> (Vec<Diagnostic>, bool) {
         let Some(args) = self.args.filter(|_| !leaves.is_empty() && !self.audit) else {
-            return true;
+            return (Vec::new(), true);
         };
-        self.deciding(
+        let ended = self.deciding(
             home,
             dir,
             args,
             Some(lease),
             |verdicts, config, languages| {
-                let Some(verdicts) = verdicts else {
-                    return false;
-                };
+                let mut verdicts = verdicts?;
                 let leaves: Vec<&str> = leaves.iter().map(String::as_str).collect();
                 let place = (self.loaded.root.as_path(), config, languages);
                 let lease = (&lease.env()[..], stands);
-                super::again::failed(&leaves, lease, place, (verdicts, self.started));
-                true
+                let since = (&mut verdicts, self.started);
+                let ended = super::again::failed(&leaves, lease, place, since);
+                Some((verdicts.said(), ended))
             },
-        )
+        );
+        ended.unwrap_or_default()
     }
 }

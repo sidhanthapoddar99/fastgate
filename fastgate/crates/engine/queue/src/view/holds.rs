@@ -43,7 +43,7 @@ pub(super) fn holding(t: &Ticket, reason: &Reason, leases: &[Live]) -> Vec<RunId
                     .get(name)
                     .is_some_and(|slot| slot.taken(live.lease.grant.threads) > 0),
                 Reason::RunsAlone => !peer.ask.claims_only(),
-                Reason::BehindAlone { run } => peer.run == *run,
+                Reason::BehindAlone { run } | Reason::Builds { run } => peer.run == *run,
                 _ => false,
             }
         })

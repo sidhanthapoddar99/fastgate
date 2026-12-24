@@ -29,6 +29,7 @@ impl crate::Queue {
             checkout_cap: service.ticket.checkout_cap,
             expected_ms: None,
             pace: None,
+            builds: None,
         };
         let lease = self.grant_cleanup(request, area, parent)?;
         // Only publish the marker after the locked lease itself has

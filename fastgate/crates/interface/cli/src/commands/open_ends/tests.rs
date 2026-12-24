@@ -49,6 +49,52 @@ fn a_command_that_is_stopped_leaves_the_notes_of_the_one_beside_it() {
     assert_eq!(beside.left(false).leaves, BTreeSet::from(["t".into()]));
 }
 
+/// A gate that is stopped reads what had failed by then, once, and no lost end is counted twice.
+#[test]
+fn a_gate_takes_the_first_failure_of_each_target_that_its_worker_noted() {
+    use fastgate_run::case::{CaseId, CaseResult, Reported};
+    use fastgate_run::driver::{CaseEvent, Event};
+    use fastgate_run::judge::said::Folders;
+    use fastgate_run::verdict::TargetStatus;
+    let (_folder, home, project) = fixture();
+    let (place, root) = ((&home, &project), std::path::Path::new("/nonexistent"));
+    let case = |notes: &mut failed::Notes<'_>, target: &str, name: &str, reported| {
+        let result = CaseResult::new(CaseId(name.into()), reported, None);
+        notes.see(&Event::Case(CaseEvent {
+            target,
+            part: None,
+            result: &result,
+            filterable: true,
+            log: std::path::Path::new("log"),
+            folders: Folders { root, cwd: root },
+        }));
+    };
+    let clear = std::cell::Cell::new(true);
+    let notes = |lease, run| failed::Notes::of(place, (lease, run), || clear.get());
+    let [mut one, mut other] = ["one", "other"].map(|run| notes(LEASE, run));
+    case(&mut one, "a", "green", Reported::Passed);
+    case(&mut one, "a", "slow", Reported::TimedOut);
+    assert_eq!(failed::take(place, LEASE), []);
+    case(&mut one, "a", "first", Reported::Failed);
+    case(&mut one, "a", "second", Reported::Failed);
+    one.see(&Event::End("a", TargetStatus::Failed));
+    other.see(&Event::End("b", TargetStatus::Failed));
+    other.see(&Event::End("c", TargetStatus::NotRun));
+    notes("another", "run").see(&Event::End("d", TargetStatus::Failed));
+    // What fails once a program was killed for memory may have failed by that.
+    clear.set(false);
+    case(&mut one, "e", "lost its child", Reported::Failed);
+    other.see(&Event::End("f", TargetStatus::Failed));
+    end_lost(place, LEASE, false);
+    let failed = |target: &str, case: Option<&str>| failed::Failed {
+        target: target.into(),
+        case: case.map(Into::into),
+    };
+    let known = [failed("a", Some("first")), failed("b", None)];
+    assert_eq!(failed::take(place, LEASE), known);
+    assert_eq!(failed::take(place, LEASE), []);
+}
+
 #[cfg(all(test, unix))]
 mod signal {
     use super::*;

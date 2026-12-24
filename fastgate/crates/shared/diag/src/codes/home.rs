@@ -153,9 +153,13 @@ pub const NEWER_STORE: Code = Code {
     exit: ExitClass::CouldNotRun,
     title: "the store was written by a newer fastgate",
     explain: "The store records two schema numbers: the one it was written in and the oldest that can \
-still use it. A newer schema that only added is used as it is. This store's oldest usable schema is \
-newer than this fastgate, so it writes nothing to it and leaves its files as they were. Use the newer \
-fastgate.",
+still use it. A newer schema that only added is used as it is, for everything but the removal of a \
+project. The cause says which of two cases this is. When it names a schema that the store needs, the \
+store's oldest usable schema is newer than this fastgate, so it writes nothing to it and leaves its \
+files as they were. When it names what a newer fastgate added, the command was a removal, and this \
+fastgate cannot tell what the added tables hold of the project. Then it takes nothing away: the \
+project stays whole, a removal that was stopped earlier stays unfinished, and runs go on as before. \
+Use the newer fastgate in both cases.",
     next: Some("fastgate help home-folder"),
 };
 
@@ -165,7 +169,8 @@ pub const STORE_WRITE: Code = Code {
     title: "a write to the store failed",
     explain: "A batch of writes to the store, `store-v<N>.sqlite` in the home, failed and was rolled \
 back whole, so the store holds none of it. The message names SQLite's reason. A lock held past the \
-wait means many processes wrote at once; run the command again. Any other reason is a fault in the \
+wait means many processes wrote at once; run the command again. When there is no storage space, free \
+some room on the disk of the home. Any other reason is a fault in the \
 store, which `fastgate home status` describes. A run with no start time after 1970 is refused \
 before the batch, because history is ordered by its start; check the machine's clock.",
     next: Some("fastgate home status"),

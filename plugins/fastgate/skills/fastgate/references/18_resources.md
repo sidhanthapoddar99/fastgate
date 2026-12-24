@@ -124,7 +124,7 @@ A pass counts the resource file, every file under `inputs`, everything in `.fast
 - fastgate adds a file that a command names as an argument, also after a flag such as `-f` and inside `sh -c`, and `fastgate check` warns with FG2062. Add it to `inputs`, because the warning means the list is not complete.
 - For anything outside the project, write an `identity`, and bind `{identity}` in `start` where the tool takes it. When the command fails or prints more than one line, nothing is reused, and a command that binds `{identity}` never starts.
 - A download with no fixed version needs `cache: never`. fastgate notices `curl`, `git clone` and `docker run` with no digest or identity, and then stores no pass. It does not notice `docker compose up` (§ Images that move).
-- A test that calls `docker` itself always runs, resource or not. Give it the address and let the resource own the container.
+- fastgate does not see a container that a test starts from its own code, resource or not. Such a test keeps its pass although the image changed. Let the resource own the container and give the test the address, or name the images in the target's `container-images` (`04_reuse.md` § Containers).
 
 ## Call tools directly
 

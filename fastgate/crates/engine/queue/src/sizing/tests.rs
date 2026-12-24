@@ -277,6 +277,26 @@ fn a_stopped_run_on_a_large_machine_gets_twice_its_cap_too() {
     }
 }
 
+/// What gates used says nothing as long as all of them got through.
+#[test]
+fn a_gate_asks_by_earlier_ones_only_once_one_was_stopped() {
+    let dir = tempfile::tempdir().expect("temp");
+    let queue = queue(dir.path(), 32);
+    let gate = || {
+        let mut request = sized(&queue, dir.path());
+        let history = queue.size_gate_from_history(&mut request, "gate").unwrap();
+        (request.ask.memory, history)
+    };
+    let (first, history) = gate();
+    history.record_whole(used(8 * GIB), Some(6)).unwrap();
+    assert_eq!(gate().0, first);
+    gate().1.record_stop(12 * GIB).unwrap();
+    assert_eq!(gate().0, 12 * GIB);
+    // A whole gate that got through says what is enough, and the later ones keep to that.
+    gate().1.record_whole(used(16 * GIB), Some(6)).unwrap();
+    assert_eq!(gate().0, 20 * GIB);
+}
+
 /// What earlier runs say about a loan is in the ask of a run only where the machine lends, so a queue
 /// that lends nothing holds the same entries as before.
 #[test]

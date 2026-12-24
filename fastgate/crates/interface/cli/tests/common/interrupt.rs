@@ -259,3 +259,30 @@ impl Drop for RefusedStop {
         }
     }
 }
+
+/// Kills every fastgate process of the home of `sample` at one moment, so none of them can say
+/// anything.
+#[cfg(target_os = "linux")]
+#[track_caller]
+pub(crate) fn kill_every_fastgate(sample: &super::Sample) {
+    const KILL: &str = r#"
+import os, signal, sys
+home, found = f"FASTGATE_HOME={sys.argv[1]}".encode(), []
+for pid in filter(str.isdigit, os.listdir("/proc")):
+    try:
+        name = os.path.basename(os.readlink(f"/proc/{pid}/exe"))
+        ours = home in open(f"/proc/{pid}/environ", "rb").read().split(b"\0")
+    except OSError:
+        continue
+    if name.startswith("fastgate") and ours:
+        found.append(int(pid))
+for how in (signal.SIGSTOP, signal.SIGKILL):
+    for pid in found:
+        os.kill(pid, how)
+sys.exit(not found)
+"#;
+    let home = sample.home.path().join("fastgate");
+    let mut kill = Command::new("python3");
+    let killed = kill.args(["-c", KILL]).arg(home).status();
+    assert!(killed.expect("python runs").success());
+}

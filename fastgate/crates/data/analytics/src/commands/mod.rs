@@ -43,6 +43,7 @@ pub use write::{Ended, record_ended};
 
 use crate::outcome;
 use fastgate_base::starter::Starter;
+use fastgate_base::widths::Widths;
 use std::time::Duration;
 
 /// How many days with commands the store keeps of commands, causes, day totals and disk days: a
@@ -103,6 +104,9 @@ pub struct Command {
     pub grant_bytes: Option<u64>,
     /// The threads it was granted, which its targets share.
     pub grant_threads: Option<u32>,
+    /// What it held from its wait in the queue to its end, with the times since it began. `None` for
+    /// one without a grant of its own, and when nobody recorded it.
+    pub widths: Option<Widths>,
     pub targets: Vec<TargetCost>,
     pub reused: Vec<Reused>,
     /// Those of a gate's lint, typecheck and check. None for a gate of a fastgate before 0.7.1.

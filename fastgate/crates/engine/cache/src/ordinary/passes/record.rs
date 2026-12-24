@@ -45,7 +45,15 @@ pub(super) struct VerdictEvidence {
     pub(super) left_over: Vec<usize>,
 }
 
+/// Which run stored a pass, and when. A pass that a run stores anew under one key is another one.
+#[derive(PartialEq, Eq)]
+pub(in crate::ordinary) struct Made(String, SystemTime);
+
 impl Receipt {
+    pub(super) fn made(&self) -> Made {
+        Made(self.run_id.clone(), self.saved)
+    }
+
     fn fresh_for(&self, selector: &str) -> bool {
         self.selector == selector
             && SystemTime::now()

@@ -117,6 +117,11 @@ fn text_masks() -> &'static [(Regex, &'static str)] {
             (r"(?s),\n  \x22insights\x22: [\[{]\n.*?\n  [\]}]", ""),
             // A project's hex name that holds no letter, which looks like a number on its own.
             (r"<project-name>-[0-9]{12}\b", "<project-name>-<hex>"),
+            // What a run gains or gives back while it goes, which depends on the target that ends first.
+            (
+                r"(?s),\n *\{\n *\x22kind\x22: \x22changed\x22,(?:[^{}]|\{[^{}]*\})*\}",
+                "",
+            ),
             // A target's average memory, which one that ends within a sample does not have.
             (r"\n *\x22average_bytes\x22: (null|[0-9]+),", ""),
             // What a target waited for others, which only the run knows.
@@ -140,6 +145,11 @@ fn text_masks() -> &'static [(Regex, &'static str)] {
             // The gate's run and lease IDs: a hex clock, a hex process ID of one to eight digits,
             // and a sequence.
             (r"\b[0-9a-f]{11}-[0-9a-f]{1,8}-[0-9]+\b", "<gate-run>"),
+            // The numbers of a result's work and evidence, when one holds no letter.
+            (
+                r"(\x22(work|evidence)\x22: ?)\x22[0-9]{16}\x22",
+                "$1\"<hex>\"",
+            ),
             // The short ID of a run, also one that holds no letter.
             (r"\bID [0-9a-f]{12}\b", "ID <hex>"),
             // Seconds a rung took, as the gate prints them.
@@ -351,6 +361,29 @@ fn advice_and_a_hex_name_without_a_letter_are_masked() {
     );
 }
 
+/// Two targets that end at the same moment give nothing back in between.
+#[test]
+fn what_a_run_held_is_masked_from_its_start_on() {
+    let entry = |kind: &str, saw: &str| {
+        format!(
+            "\n    {{\n      \"kind\": \"{kind}\",\n      \"threads\": 2,\n      \"queue_saw\": {saw}\n    }}"
+        )
+    };
+    let started = entry("started", "{\n        \"granted\": 0.0\n      }");
+    let changed = [
+        entry("changed", "null"),
+        entry("changed", "{\n        \"busy\": 1.0\n      }"),
+    ];
+    let widths = |entries: &[&str]| {
+        format!(
+            "\"widths\": {{\n  \"entries\": [{}\n  ]\n}}",
+            entries.join(",")
+        )
+    };
+    let all = widths(&[&started, &changed[0], &changed[1]]);
+    assert_eq!(masked(&all), widths(&[&started]));
+}
+
 /// A gate's run ID carries its process ID in hex, which has fewer than four digits once process
 /// IDs wrap below 4096.
 #[test]
@@ -365,6 +398,17 @@ fn a_gate_run_id_is_masked_whatever_its_process_id() {
             "\"lease\": \"<gate-run>\"",
             "{id}"
         );
+    }
+}
+
+/// One of some two thousand of them holds no letter, and looks like a number on its own.
+#[test]
+fn the_numbers_of_a_result_are_masked_without_a_letter_too() {
+    for field in ["work", "evidence"] {
+        let line = |number: &str| format!("\"{field}\": \"{number}\"");
+        for number in ["4906136297850318", "1906136297850318"] {
+            assert_eq!(masked(&line(number)), line("<hex>"));
+        }
     }
 }
 

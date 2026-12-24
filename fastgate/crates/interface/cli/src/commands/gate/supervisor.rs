@@ -15,24 +15,19 @@ use clap::ArgMatches;
 use fastgate_base::RunId;
 use fastgate_diag::Diagnostic;
 use fastgate_exec::process::guard::Guard;
-use fastgate_queue::history::MeasuredRun;
-use fastgate_queue::{
-    Finished, Lease, Queue,
-    launch::{Interrupt, Role, StartWait},
-};
+use fastgate_queue::{Lease, Queue, launch::Interrupt};
 use fastgate_schedule::{Cap, Class};
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::git::Repo;
 use std::collections::BTreeSet;
-use std::io::Write;
-use std::time::Duration;
 
 mod admission;
 mod look;
 mod settle;
 mod work;
+mod worker;
 pub(super) use crate::commands::run::fault;
-use admission::{Learns, covers};
+use admission::{Learns, Stopped, covers};
 use work::Work;
 
 pub(super) fn run(
@@ -59,33 +54,43 @@ pub(super) fn run(
     // and the worker runs the selection made under this lock.
     let _checkout = fastgate_store::checkout_lock::exclusive(&repo.git_dir)
         .map_err(|error| fault(format!("the gate could not lock the checkout ({error})")))?;
-    let mut round = selected(ctx, (args, mode), (loaded, repo), None, report)?;
+    let earlier = Earlier::default();
+    let mut round = selected(ctx, (args, mode), (loaded, repo), earlier, report)?;
     loop {
-        let lease = match round {
+        let earlier = match round {
             Round::Ended(warnings) => return Ok(warnings),
-            Round::Again(lease) => lease,
+            Round::Again(earlier) => *earlier,
         };
+        report.begin_again();
         let loaded = run::session_environment::load(args)?;
         let repo = Repo::open_kept(&loaded.root)?;
-        round = selected(ctx, (args, mode), (loaded, repo), Some(*lease), report)?;
+        round = selected(ctx, (args, mode), (loaded, repo), earlier, report)?;
     }
 }
 
 /// How a gate ended that selected its work once.
 enum Round {
     Ended(Vec<Diagnostic>),
-    /// A file moved while it waited in the queue. No part of it stands on anything yet, so it can
-    /// begin again, with the grant that it waited for.
-    Again(Box<Lease>),
+    /// It has no verdict and begins again.
+    Again(Box<Earlier>),
 }
 
-/// Selects the gate's work from the files as they are now, and supervises it. `held` is the grant of
-/// a round before this one.
+/// What the rounds of a gate before this one left.
+#[derive(Default)]
+struct Earlier {
+    /// The grant that a round waited for in the queue while a file moved, or while a stored pass that
+    /// answered a test ended. No part of it stands on anything yet.
+    held: Option<Lease>,
+    /// The round that was stopped at its own memory limit.
+    stopped: Option<Stopped>,
+}
+
+/// Selects the gate's work from the files as they are now, and supervises it.
 fn selected(
     ctx: &Ctx<'_>,
     (args, mode): (&ArgMatches, &Mode<'_>),
     (loaded, repo): (fastgate_workspace::config::Loaded, Repo),
-    held: Option<Lease>,
+    earlier: Earlier,
     report: &mut Report,
 ) -> Result<Round, Failure> {
     let ground = Ground::take(&loaded, &repo)?;
@@ -94,7 +99,7 @@ fn selected(
     let sight = crate::frame::WorkerPlan::sight(None);
     let selection = Selection::make(loaded, repo, mode, sight)?;
     let blind = ground.blind();
-    let round = supervise(ctx, (args, mode), (&selection, ground), held, report)?;
+    let round = supervise(ctx, (args, mode), (&selection, ground), earlier, report)?;
     let Round::Ended(mut warnings) = round else {
         return Ok(round);
     };
@@ -212,7 +217,7 @@ fn supervise(
     ctx: &Ctx<'_>,
     (args, mode): (&ArgMatches, &Mode<'_>),
     (selection, ground): (&Selection, Ground),
-    held: Option<Lease>,
+    earlier: Earlier,
     report: &mut Report,
 ) -> Result<Round, Failure> {
     let inputs = &selection.inputs;
@@ -235,6 +240,7 @@ fn supervise(
         ),
         grant_bytes: None,
         grant_threads: None,
+        widths: None,
         picked: Vec::new(),
         leaves: (selection.tests.as_ref().ok())
             .map(|picked| runview::costs::leaves(&inputs.loaded.config, picked, None))
@@ -270,6 +276,7 @@ fn supervise(
         admission: Admission {
             cap: limits::read(args),
             test_only: mode.test_only(),
+            raise: earlier.stopped.as_ref().map(|stopped| stopped.raise),
         },
     };
     let interrupt = Interrupt::catch().map_err(io_fault)?;
@@ -291,12 +298,12 @@ fn supervise(
     let again = coordinator.run(
         (tests.unwrap_or(&empty), tests.is_some()),
         (binding, ground),
-        (held, &interrupt),
+        (earlier, &interrupt),
         report,
         &mut warnings,
     )?;
-    if let Some(lease) = again {
-        return Ok(Round::Again(Box::new(lease)));
+    if let Some(earlier) = again {
+        return Ok(Round::Again(Box::new(earlier)));
     }
     report.refresh_insights(&home, &project, &inputs.loaded);
     Ok(Round::Ended(warnings))
@@ -314,16 +321,17 @@ struct Coordinator<'a, 'b> {
 }
 
 impl Coordinator<'_, '_> {
-    /// Runs the gate, or gives its grant back when a file moved while it waited for it.
+    /// Runs the gate, or gives back what the next round begins with: the grant when what it chose is
+    /// out of date after the wait for it, or the stop at its own memory limit.
     fn run(
         &self,
         // The tests, and whether their selection could be made. Without one there are none here.
         (picked, selected): (&Picked, bool),
         (binding, mut ground): (String, Ground),
-        (held, interrupt): (Option<Lease>, &Interrupt),
+        (Earlier { held, stopped }, interrupt): (Earlier, &Interrupt),
         report: &mut Report,
         warnings: &mut Vec<Diagnostic>,
-    ) -> Result<Option<Lease>, Failure> {
+    ) -> Result<Option<Earlier>, Failure> {
         let loaded = &self.inputs.loaded;
         let queue = &self.queue;
         let id = held
@@ -363,17 +371,17 @@ impl Coordinator<'_, '_> {
                 Err(sampled) => drawn = sampled,
             }
         }
-        // The queue is asked once, for what the stored passes left.
+        // The queue is asked for what the stored passes left.
         let (project, admission) = (self.project, self.admission);
-        let mut request =
+        let (request, history) =
             run::gate_request(queue, loaded, project, &left, &id, admission, warnings)?;
-        let history = run::gate_history(queue, loaded, project, &left, &mut request)?;
         if interrupt.requested() {
             report.interrupt_worker();
             return Ok(None);
         }
         make_room(self.ctx, (queue, &request.worktree), warnings)?;
         let timeout = fastgate_run::session::start_budget(&loaded.config, &left.targets);
+        let asked = (request.clone(), timeout);
         let granted = match held.filter(|held| covers(held, &request)) {
             Some(held) => Some((held, false)),
             None => self.admit(request, timeout, interrupt)?,
@@ -382,8 +390,9 @@ impl Coordinator<'_, '_> {
             report.interrupt_worker();
             return Ok(None);
         };
-        if waited && ground.moved(self.args, self.inputs)? {
-            return Ok(Some(lease));
+        if waited && (ground.moved(self.args, self.inputs)? || !tests.still_answered(&answered)) {
+            let held = Some(lease);
+            return Ok(Some(Earlier { held, stopped }));
         }
         let databases = crate::commands::db::workers::reserve(
             loaded,
@@ -405,70 +414,28 @@ impl Coordinator<'_, '_> {
             seen: self.inputs.seen.clone(),
             files: ground.began().map(str::to_owned),
         };
-        let learns = history.map(|history| Learns {
+        let learns = Learns {
+            queue,
+            asked,
             history,
             targets: left.targets,
-        });
-        let ran = launch_worker(
-            &mut lease, &plan, timeout, interrupt, report, warnings, learns,
+            before: stopped,
+        };
+        let ran = self.launch_worker(
+            (&mut lease, &plan),
+            (timeout, interrupt),
+            (report, warnings),
+            learns,
         );
-        if ran.is_err() || report.exit() != 0 {
+        if !matches!(ran, Ok(None)) || report.exit() != 0 {
             let place = (self.home, self.project);
             open_ends::end_lost(place, id.as_str(), interrupt.requested());
         }
-        ran.map(|()| None)
-    }
-}
-
-fn launch_worker(
-    lease: &mut Lease,
-    plan: &crate::frame::WorkerPlan,
-    timeout: Duration,
-    interrupt: &Interrupt,
-    report: &mut Report,
-    warnings: &mut Vec<Diagnostic>,
-    learns: Option<Learns>,
-) -> Result<(), Failure> {
-    // Only the inherited stdout handle reaches the worker. It first holds what the tools told this
-    // gate so far, and the worker's report goes on after it.
-    let mut capture = tempfile::tempfile().map_err(io_fault)?;
-    let known = crate::languages::answers();
-    capture.write_all(&known).map_err(io_fault)?;
-    let writer = capture.try_clone().map_err(io_fault)?;
-    let mut worker = crate::frame::worker_args(lease, plan).map_err(io_fault)?;
-    worker.words.splice(1..1, super::git_target::handoff_args());
-    let launched = lease.run_to_end(
-        &worker.words,
-        StartWait::For(timeout),
-        (Role::Gate, interrupt),
-        |command| {
-            command.stdout(writer).stderr(std::process::Stdio::null());
-        },
-        |_| |_: &std::path::Path| {},
-    );
-    if let Ok(Some(finished)) = &launched {
-        run::sweep_after_worker(finished, warnings);
-    }
-    report.await_stages();
-    let finished = launched.as_ref().ok().and_then(Option::as_ref);
-    let stopped = finished.is_some_and(Finished::stopped_at_cap);
-    let green = finished.and_then(|finished| MeasuredRun::judged(finished, 0));
-    let capture = (capture, known.len() as u64);
-    // The worker's verdicts settle from its report before its servers retire, so neither a slow
-    // cleanup nor an interrupt during it changes them, and a failed cleanup adds to them.
-    let settled = settle::settle(report, capture, launched, interrupt, lease.runner_memory());
-    let cleanup = crate::commands::db::retire_workers(lease);
-    if let Some(learns) = learns {
-        let green = green.filter(|_| settled.is_ok() && cleanup.is_ok());
-        learns.record(lease, stopped, green, report);
-    }
-    match (settled, cleanup) {
-        (Ok(()), cleanup) => cleanup,
-        (Err(failure), Ok(())) => Err(failure),
-        (Err(mut failure), Err(cleanup)) => {
-            failure.0.extend(cleanup.0);
-            Err(failure)
-        }
+        let stopped = ran?;
+        Ok(stopped.is_some().then_some(Earlier {
+            held: None,
+            stopped,
+        }))
     }
 }
 

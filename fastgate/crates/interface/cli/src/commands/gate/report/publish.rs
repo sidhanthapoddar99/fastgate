@@ -117,6 +117,7 @@ impl Report {
         if let Some(short_id) = &self.short_id {
             document["short_id"] = json!(short_id);
             document["fastgate"] = json!(crate::version::shown());
+            document["widths"] = json!(self.widths);
         }
         document["started_by"] = json!(Starter::of_this_process());
         if let Some(root) = &self.root {

@@ -6,7 +6,7 @@ use super::read::{duration, unsigned};
 use super::{Command, TargetCost, Waits, short_id, why_ran};
 use crate::store::{
     ASKED_SCHEMA, MEANS_SCHEMA, OVERLAP_SCHEMA, SAVED_SCHEMA, SHORT_ID_SCHEMA, STARTER_SCHEMA,
-    UNITS_SCHEMA, WAITS_SCHEMA, WHY_RAN_SCHEMA,
+    UNITS_SCHEMA, WAITS_SCHEMA, WHY_RAN_SCHEMA, WIDTHS_SCHEMA,
 };
 use crate::timings::{clamp, nanos};
 use fastgate_base::starter::Starter;
@@ -108,6 +108,19 @@ pub(super) const OF_RUN: &[Newer<Command>] = &[
         cells: |c| vec![c.uncommitted.into()],
         read: |c, cells| {
             c.uncommitted = cells.get("uncommitted")?;
+            Ok(())
+        },
+    },
+    Newer {
+        schema: WIDTHS_SCHEMA,
+        names: &["widths"],
+        cells: |c| {
+            let widths = c.widths.as_ref();
+            vec![widths.and_then(|w| serde_json::to_string(w).ok()).into()]
+        },
+        read: |c, cells| {
+            let widths: Option<String> = cells.get("widths")?;
+            c.widths = widths.and_then(|widths| serde_json::from_str(&widths).ok());
             Ok(())
         },
     },

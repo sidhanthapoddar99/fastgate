@@ -462,6 +462,7 @@ fn explicit_exec_cutoff_child() {
         cap: parent.record().ticket.cap,
         expected_ms: None,
         pace: None,
+        builds: None,
         checkout_cap: parent.record().ticket.checkout_cap,
     };
     let (Wait::Until(deadline), StartWait::Until(cutoff)) = queue

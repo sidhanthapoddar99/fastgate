@@ -49,6 +49,8 @@ pub struct Request {
     pub expected_ms: Option<u64>,
     /// How fast its busiest recent run went, to choose a width beside other suites.
     pub pace: Option<crate::model::Pace>,
+    /// Where its first Cargo build goes, when it can do nothing else before that build.
+    pub builds: Option<crate::model::Builds>,
     pub checkout_cap: Cap,
 }
 

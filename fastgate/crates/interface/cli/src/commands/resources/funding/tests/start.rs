@@ -72,6 +72,7 @@ impl Fixture {
             cap: Default::default(),
             expected_ms: None,
             pace: None,
+            builds: None,
             checkout_cap: Default::default(),
         };
         self.queue.size_first(&mut request, u64::MAX).unwrap();

@@ -51,6 +51,7 @@ pub(crate) const WAITS_SCHEMA: u32 = 21;
 pub(crate) const WHY_RAN_SCHEMA: u32 = 22;
 pub(crate) const UNITS_SCHEMA: u32 = 23;
 pub(crate) const RECORDS_SCHEMA: u32 = 24;
+pub(crate) const WIDTHS_SCHEMA: u32 = 25;
 
 /// Every step, oldest first. Step 1 creates `meta`, where the oldest usable schema lives.
 pub const MIGRATIONS: &[Migration] = &[
@@ -173,6 +174,11 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration {
         version: RECORDS_SCHEMA,
         sql: records::RECORDS,
+        oldest_usable: 4,
+    },
+    Migration {
+        version: WIDTHS_SCHEMA,
+        sql: "ALTER TABLE command_run ADD COLUMN widths TEXT;",
         oldest_usable: 4,
     },
 ];

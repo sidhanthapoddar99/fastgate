@@ -233,6 +233,9 @@ pub(crate) struct LeafWork {
     /// stores none itself still names its compiler.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shares_passes: bool,
+    /// Whether the run is a rung of a gate.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub of_gate: bool,
 }
 
 /// The shared steps of a run, which one worker runs in a tree of its own, as a leaf runs.
@@ -339,6 +342,15 @@ impl LeafWork {
 }
 
 impl WorkerPlan {
+    /// Whether the worker runs targets for a gate, whose every rung has a coordinator.
+    pub(crate) fn of_gate(&self) -> bool {
+        match self {
+            Self::Run { coordinator, .. } => coordinator.is_some(),
+            Self::Target { task, .. } => task.leaf().is_some_and(|leaf| leaf.of_gate),
+            Self::Gate { .. } | Self::Native { .. } => false,
+        }
+    }
+
     pub(crate) fn databases(&self) -> Option<&DatabaseWork> {
         match self {
             Self::Gate { databases, .. } | Self::Run { databases, .. } => databases.as_ref(),
@@ -550,7 +562,7 @@ mod tests {
         // A job carries no key at all of what its coordinator did not draw or look at.
         let plain = serde_json::to_value(plan("second", LeafWork::default())).unwrap();
         let leaf = &plain["plan"]["task"]["leaf"];
-        for key in ["sample", "start"] {
+        for key in ["sample", "start", "of_gate"] {
             let left_out = leaf.is_object() && leaf.get(key).is_none();
             assert!(left_out, "{key}: {plain}");
         }

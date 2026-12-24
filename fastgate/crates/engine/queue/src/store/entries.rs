@@ -268,6 +268,9 @@ impl Store {
                     None
                 }
             };
+            // The folder of its builds is free for the next run.
+            let builds = lease.ticket.builds.take();
+            lease.ticket.builds = builds.filter(|builds| !builds.has_ended());
             // A claim follows the slice of the run it is part of, whose use that run counts.
             let own = slice.as_deref().filter(|_| !lease.ticket.ask.claims_only());
             let used = own.and_then(crate::machine::usage);
@@ -276,6 +279,7 @@ impl Store {
                 grown_ms,
                 memory_now: used.map(|u| u.memory),
                 held: 0,
+                in_limits: 0,
                 promised,
                 cpu_threads: None,
                 remaining_threads,

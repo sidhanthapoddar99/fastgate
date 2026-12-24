@@ -77,6 +77,25 @@ fn a_red_case_ends_the_other_groups_and_names_what_did_not_run() {
     ran.cases(21, &[]);
 }
 
+/// The other process ends its present case, which takes long, and the red does not wait for that.
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn a_certain_failure_is_told_while_another_process_ends_its_case() {
+    let green = slow("", 100);
+    let suite = Suite::new(&[("tests/test_a.py", &green), ("tests/test_b.py", &green)]);
+    suite.run(&[]).is(0, 2).cases(20, &[]);
+    let long = "import pathlib, time\ndef test_b():\n    time.sleep(4)\n    pathlib.Path('ended').touch()\n";
+    suite.write("tests/test_a.py", RED);
+    suite.write("tests/test_b.py", long);
+    let ran = suite.quick(&[]);
+    ran.is(1, 2).cases(2, &["tests/test_a.py test_0"]);
+    let ended = fs::metadata(suite.0.dir.path().join("ended")).and_then(|file| file.modified());
+    let ended = fastgate_base::time::unix_ms(ended.expect("its time")).expect("after 1970");
+    let red = &ran.doc["targets"][0]["proof"]["first_red_ms"];
+    let red = red.as_u64().expect("when it was red");
+    assert!(red + 1_000 < ended, "red {red}, the other case {ended}");
+}
+
 #[test]
 #[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
 fn a_target_that_never_stops_early_runs_every_case() {

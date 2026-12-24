@@ -4,8 +4,8 @@ use super::*;
 use std::path::{Path, PathBuf};
 
 /// A version manager outside the checkout: `tool` is its stand-in, and the manager answers
-/// `which tool` with the real program, which checks that its first argument is a file. With
-/// `answers` false the manager gives no answer.
+/// `which tool` with the real program, which checks that its first argument is a file, and
+/// `bin-paths` with its folder. With `answers` false the manager has no version of it here.
 fn manager(dir: &Path, answers: bool) -> PathBuf {
     let tool = dir.join("real/tool");
     std::fs::create_dir_all(tool.parent().unwrap()).unwrap();
@@ -14,14 +14,14 @@ fn manager(dir: &Path, answers: bool) -> PathBuf {
     let shim = dir.join(".mise/shims/tool");
     std::fs::create_dir_all(manager.parent().unwrap()).unwrap();
     std::fs::create_dir_all(shim.parent().unwrap()).unwrap();
-    let which = match answers {
-        true => format!("echo '{}'; exit", tool.display()),
-        false => "exit 1".to_owned(),
+    let (which, folders) = match answers {
+        true => ("echo \"$real/tool\"", "echo \"$real\""),
+        false => ("exit 1", ":"),
     };
     let body = format!(
-        "#!/bin/sh\nif [ \"$1 $2\" = 'which tool' ]; then {which}; fi\n\
-         if [ \"$1\" = config ]; then echo '[]'; exit; fi\nexec '{}' \"$@\"\n",
-        tool.display()
+        "#!/bin/sh\nreal='{}'\ncase \"$1 $2\" in\n'which tool') {which};;\n\
+         'bin-paths ') {folders};;\n'config ls') echo '[]';;\n*) exec \"$real/tool\" \"$@\";;\nesac\n",
+        dir.join("real").display()
     );
     common::write_script(&manager, &body);
     std::os::unix::fs::symlink(&manager, &shim).unwrap();

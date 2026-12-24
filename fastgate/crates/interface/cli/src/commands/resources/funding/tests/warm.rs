@@ -43,6 +43,7 @@ fn request(loaded: &Loaded, queue: &Queue, id: &str, names: &[&str]) -> Request 
         cap: Default::default(),
         expected_ms: None,
         pace: None,
+        builds: None,
         checkout_cap: Default::default(),
     };
     let selected = names.iter().map(|n| n.to_string()).collect::<Vec<_>>();

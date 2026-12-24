@@ -66,6 +66,64 @@ fn rows(ended: &[(Step, Status)]) -> Report {
     report
 }
 
+/// The failure of a rung that never told its row makes the gate red, and only on the rung that can
+/// have run then.
+#[test]
+fn what_failed_before_a_stop_is_the_row_of_its_rung() {
+    let failed = |target: &str, case: Option<&str>| Failed {
+        target: target.into(),
+        case: case.map(Into::into),
+    };
+    let known = [
+        (Step::Test, failed("unit", Some("adds"))),
+        (Step::Test, failed("whole", Some("whole"))),
+        (Step::Check, failed("later", None)),
+    ];
+    let mut report = rows(&[
+        (Step::Lint, Status::Passed),
+        (Step::Typecheck, Status::NoWork),
+    ]);
+    report.tell_failed(&known);
+    assert!(report.is_red());
+    assert_eq!(
+        report.rungs[Step::Test].text,
+        "✗ unit adds failed before the gate was stopped\n\
+         ✗ whole failed before the gate was stopped\n"
+    );
+    assert_eq!(report.rungs[Step::Check].status, Status::NotRun);
+    let report = report.refused(fault("the gate was stopped at its memory limit"));
+    assert_eq!(report.exit(), 1);
+    // The rung may have told that it could not run to its end. It keeps what it told.
+    let mut report = rows(&[
+        (Step::Lint, Status::Passed),
+        (Step::Typecheck, Status::Passed),
+    ]);
+    let (lost, told) = (Status::CouldNotRun, json!({"cases": 2}));
+    report.rungs.tell(Row::new(
+        Step::Test,
+        lost,
+        Duration::from_secs(1),
+        Some(told),
+        "lost\n".into(),
+    ));
+    report.tell_failed(&known[..1]);
+    let row = &report.rungs[Step::Test];
+    assert_eq!((row.status, row.elapsed_ms), (Status::Failed, Some(1000)));
+    assert_eq!(
+        row.text,
+        "lost\n✗ unit adds failed before the gate was stopped\n"
+    );
+    let failed = json!([{"target": "unit", "case": "adds"}]);
+    assert_eq!(
+        row.details,
+        Some(json!({"cases": 2, "failed_before_stop": failed}))
+    );
+    // Nothing is known of a rung whose earlier ones have no end.
+    let mut report = rows(&[(Step::Lint, Status::Passed)]);
+    report.tell_failed(&known);
+    assert!(!report.is_red());
+}
+
 /// The one rule that a report being filled, a report read whole and an interrupt all go by.
 #[test]
 fn a_rung_stands_only_beside_rungs_that_let_it_start() {

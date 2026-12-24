@@ -168,6 +168,44 @@
       "pattern": "^[0-9a-f]{12}$",
       "description": "The run's short ID, which the live view shows and `fastgate why --run` takes, whole or its first 6 characters or more. Absent when nothing of the run was kept."
     },
+    "widths": {
+      "type": ["object", "null"],
+      "description": "What the command's own grant held of the machine, from its first wait in the queue to its end. Null when it had no grant of its own, as in a run inside another run, or when its record could not be read. Absent when nothing of the command was kept.",
+      "additionalProperties": false,
+      "required": ["entries", "left_out"],
+      "properties": {
+        "entries": {
+          "type": "array",
+          "maxItems": 100,
+          "description": "In the order in which they came. Each holds until the next one.",
+          "items": { "$ref": "#/$defs/width" }
+        },
+        "left_out": { "type": "integer", "minimum": 0, "description": "How many later changes had no room in the list." }
+      }
+    },
+    "width": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "at_ms", "threads", "memory_bytes", "queue_saw"],
+      "properties": {
+        "kind": { "enum": ["waited", "started", "changed"], "description": "`waited`: it waits in the queue from here. `started`: it has its grant. `changed`: its threads became more or fewer while it ran." },
+        "at_ms": { "type": "integer", "minimum": 0, "description": "Milliseconds since the command began." },
+        "threads": { "type": "integer", "minimum": 0, "description": "The threads the queue charges it for from here on." },
+        "memory_bytes": { "type": "integer", "minimum": 0, "description": "Its memory from here on, without what it borrows." },
+        "queue_saw": {
+          "type": ["object", "null"],
+          "description": "What the queue counted beside the run when it decided this, in cores. For `waited` it is the average over the wait. Null when the queue was not looked at, as when a run gives threads back.",
+          "additionalProperties": false,
+          "required": ["granted", "busy", "starting", "others"],
+          "properties": {
+            "granted": { "type": "number", "minimum": 0, "description": "The threads that the other runs hold." },
+            "busy": { "type": ["number", "null"], "minimum": 0, "description": "The cores that those runs keep busy. Null when no time was measured, or when one of them cannot be measured alone." },
+            "starting": { "type": ["number", "null"], "minimum": 0, "description": "The threads of runs that have just begun, which count in full although nothing uses them yet." },
+            "others": { "type": ["number", "null"], "minimum": 0, "description": "The cores that programs outside fastgate keep busy." }
+          }
+        }
+      }
+    },
     "starter": {
       "type": "object",
       "description": "Who started the command. A reader takes a kind it does not know as unknown.",

@@ -37,7 +37,7 @@ fastgate decides by itself how much memory a run gets:
 
 1. The first run asks for 4 GiB. With many threads it gets more, 2 GiB for each thread, as far as the machine's budget and the project's `[share] memory` allow. Above what it asks for it gets at most half of what is free, so another run can still start beside it.
 2. Later runs ask for what earlier runs used.
-3. After a run was stopped at its limit, the next one asks for that much and gets twice as much when that is free.
+3. After a run was stopped at its limit, the next one asks for that much and gets twice as much when that is free. From 0.8.0 a gate does not wait for the next one: it asks once more in the same command, for at least twice as much, and says so (FG8038). When a test had failed before the stop, the gate does not ask again. It ends with exit 1 and names the test.
 4. A run with containers waits until they fit beside one compiler job (2 GiB) in a Rust run, or one process (1 GiB) in a pytest run. Beside a kept service it waits for all it asks for.
 5. A new `parallel` on a target or a new `[share] cpu` starts a history of its own, so such a run asks as a first run does.
 
@@ -83,7 +83,7 @@ A run may wait longer than 10 s in all. When fastgate expects another run to end
 
 Of two such runs the older one starts first. A run with `--filter` still goes ahead of both.
 
-A running run takes no more threads while another run waits for threads. For the first run that waits for a slot or a lock it leaves a quarter of the threads that run could have, and the memory it asks for.
+A running run takes no more threads while another run waits for threads. For the first run that waits for a slot, a lock or another run's build it leaves a quarter of the threads that run could have, and the memory it asks for.
 
 The cases of a run of Rust tests also spread over threads that other programs leave free, and the memory limit grows to at most what a run that starts at that moment would get.
 

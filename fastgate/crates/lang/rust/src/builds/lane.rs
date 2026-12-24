@@ -17,7 +17,11 @@
 //! - `n/state.json`: who used it, and what Cargo made in it for them.
 //! - `n/key.json`: what every checkout that builds there must agree on, since the first build.
 //! - `n/cold.json`: how long the builds took until one succeeded.
-//! - `n/ids/<id>/env`: the ID's wrapper, a link to `env`, which runs the compiler it is given.
+//! - `n/waits.json`: when runs waited for the lane in the last week.
+//! - `n/ids/<id>/env`: the ID's wrapper, a link to `env`, which runs the compiler it is given. The
+//!   link's time is when the checkout first took the lane, and its folder's when it last did.
+//! - `n/ids/<id>/cold.json`: how long its builds took until one succeeded, in a lane others filled.
+//! - `n/ids/<id>/waits.json`: when its runs waited in the last week before they took this lane.
 //! - `n/build`: Cargo's build folder.
 //!
 //! A lane that is being removed is called `.removed-<n>-<time>`, so no run finds it.
@@ -25,10 +29,11 @@
 mod key;
 mod reasons;
 pub(super) mod search;
+mod wait;
 
 use fastgate_base::fs::upkeep::{self, How, Look, Pruned, Rule};
 use fastgate_base::fs::{atomic, file, regular};
-use fastgate_base::time::{millis, now_ms, unix_ms};
+use fastgate_base::time::unix_ms;
 use fastgate_run::placement::Lane;
 use fastgate_workspace::config::Run;
 use key::Key;
@@ -41,20 +46,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::SystemTime;
+pub use wait::GoOn;
+pub(crate) use wait::built;
 
-/// The most lanes one project has.
-const MOST: u32 = 4;
-/// The longest a run waits for a lane, whatever the lanes' records say.
-const LONGEST_WAIT: Duration = Duration::from_secs(15 * 60);
-const POLL: Duration = Duration::from_millis(50);
-/// How long a run that waits goes without a new look at the lanes' keys, or at the room for its
-/// build when it could fill one more lane.
-const ASK_AGAIN: Duration = Duration::from_secs(1);
 const LOCK: &str = "lock";
 const STATE: &str = "state.json";
 const KEY: &str = "key.json";
 const COLD: &str = "cold.json";
+const WAITS: &str = "waits.json";
+const WRAPPER: &str = "env";
 const MAX_RECORD: usize = 64 << 20;
 
 /// What a lane keeps about its users. Only the run that holds the lane writes it.
@@ -74,14 +75,6 @@ struct User {
     workspace: PathBuf,
     /// The names of its own crates.
     crates: BTreeSet<String>,
-}
-
-/// How long the builds in a lane took until one succeeded, and whether one has. Until then the
-/// lane is being filled.
-#[derive(Clone, Copy, Default, Serialize, Deserialize)]
-struct Cold {
-    ms: u64,
-    filled: bool,
 }
 
 /// A checkout whose builds can share a lane, as far as anyone can tell before they start.
@@ -139,10 +132,6 @@ impl Info {
     }
 }
 
-/// Asked before each pause of a run that waits, with the lane that has been busy longest, the run
-/// in it, for how many milliseconds, and how many this run waits in all at most. No ends the wait.
-pub type GoOn<'a> = &'a mut dyn FnMut(u32, String, u64, u64) -> bool;
-
 /// A lane this run has. The lock goes with the last process that holds the open file, so it is
 /// never unlocked by hand.
 pub struct Held {
@@ -191,20 +180,42 @@ impl Lanes {
 
     /// When a run last took the lane, in milliseconds of Unix time.
     fn used_at(&self, number: u32) -> Option<u64> {
-        let lock = fs::metadata(self.dir(number).join(LOCK)).ok()?;
-        unix_ms(lock.modified().ok()?)
+        changed(&self.dir(number).join(LOCK))
     }
 
-    /// Takes a lane no run has and whose key `checkout` agrees with: one that it used before, else
-    /// the one used last. An error names the one free lane that nobody can use.
+    /// Takes one of the [`Lanes::known`] lanes that no run has and whose key `checkout` agrees with:
+    /// the one that it used last, else the one that anyone did. An error names the one free lane
+    /// that nobody can use.
     pub fn free(&self, checkout: &Checkout) -> Result<Option<Held>, String> {
-        self.first_free(checkout, &self.numbers())
+        self.free_of(checkout, &self.numbers())
+    }
+
+    /// The same among `numbers`. When a lane that the checkout knows is broken, any other will do.
+    fn free_of(&self, checkout: &Checkout, numbers: &[u32]) -> Result<Option<Held>, String> {
+        let known = self.known(checkout, numbers);
+        let held = self.first_free(checkout, &known);
+        held.or_else(|_| self.first_free(checkout, numbers))
+    }
+
+    /// Those of `numbers` that have the own crates of `checkout`, or all when none has: in a lane
+    /// that it does not know, a checkout builds all of them again.
+    fn known(&self, checkout: &Checkout, numbers: &[u32]) -> Vec<u32> {
+        let mut known = numbers.to_owned();
+        known.retain(|&number| self.known_at(checkout, number).is_some());
+        if known.is_empty() {
+            numbers.clone_into(&mut known);
+        }
+        known
+    }
+
+    /// When `checkout` last took lane `number`.
+    fn known_at(&self, checkout: &Checkout, number: u32) -> Option<u64> {
+        changed(&own_dir(&self.dir(number), &checkout.id))
     }
 
     fn first_free(&self, checkout: &Checkout, numbers: &[u32]) -> Result<Option<Held>, String> {
-        let knows = |n| self.dir(n).join("ids").join(&checkout.id).exists();
         let mut numbers = numbers.to_owned();
-        numbers.sort_by_cached_key(|&n| Reverse((knows(n), self.used_at(n))));
+        numbers.sort_by_cached_key(|&n| Reverse((self.known_at(checkout, n), self.used_at(n))));
         let mut broken = None;
         for number in numbers {
             match self.lock(number, checkout, None) {
@@ -214,102 +225,6 @@ impl Lanes {
             }
         }
         broken.map_or(Ok(None), Err)
-    }
-
-    /// Takes a lane, and waits for a busy one as long as that costs less than filling another one,
-    /// which is the longest time a first fill took. Then the run fills another one, when there is
-    /// `room` for the build now. Otherwise it goes on waiting, until `limit` or the longest wait.
-    /// It waits for no lane whose key it does not agree with.
-    pub fn take(
-        &self,
-        checkout: &Checkout,
-        limit: Instant,
-        room: &dyn Fn() -> bool,
-        go_on: GoOn<'_>,
-    ) -> Result<Held, String> {
-        let began = Instant::now();
-        let longest = began + LONGEST_WAIT;
-        let last = limit.min(longest);
-        let (mut look, mut ask, mut others) = (began, began, BTreeMap::new());
-        loop {
-            let (now, numbers) = (Instant::now(), self.numbers());
-            if now >= look {
-                look = now + ASK_AGAIN;
-                let key = |n| read::<Key>(&self.dir(n).join(KEY));
-                let differs = |&n: &u32| Some((n, key(n)?.agrees(&checkout.key).err()?));
-                others = numbers.iter().filter_map(differs).collect();
-            }
-            let mut fit = numbers.clone();
-            fit.retain(|number| !others.contains_key(number));
-            if let Some(held) = self.first_free(checkout, &fit)? {
-                return Ok(held);
-            }
-            let known = numbers.iter().filter_map(|&n| self.cold(n)).max();
-            let worth = match known {
-                _ if fit.is_empty() => began,
-                Some(ms) => longest.min(began + Duration::from_millis(ms)),
-                None => longest,
-            };
-            if now >= worth.max(ask) && now < limit {
-                ask = now + ASK_AGAIN;
-                if (fit.is_empty() || room())
-                    && let Some(held) = self.fill(&numbers, &others, checkout)?
-                {
-                    return Ok(held);
-                }
-            }
-            if now >= last {
-                let waited = fastgate_base::format::duration(millis(now - began));
-                return Err(format!("every build lane stayed busy for {waited}"));
-            }
-            let (lane, run, held) = self.busy(if fit.is_empty() { &numbers } else { &fit });
-            if !go_on(lane, run, held, millis(last - began)) {
-                return Err("the run was interrupted".into());
-            }
-            std::thread::sleep(POLL);
-        }
-    }
-
-    /// Takes a new lane, or when the project may have no more, empties and takes the free one of
-    /// `others` that was not used for longest. `others` says what each of them disagrees on.
-    fn fill(
-        &self,
-        numbers: &[u32],
-        others: &BTreeMap<u32, String>,
-        checkout: &Checkout,
-    ) -> Result<Option<Held>, String> {
-        let why = others.first_key_value();
-        let why = why.map(|(n, what)| format!(". Lane {n} has {what}"));
-        let why = why.unwrap_or_default();
-        if let Some(new) = (1..=MOST).find(|number| !numbers.contains(number)) {
-            let dir = self.dir(new);
-            return match atomic::private_dir_builder().create(&dir) {
-                Err(why) if why.kind() != io::ErrorKind::AlreadyExists => {
-                    Err(format!("{} could not be made: {why}", dir.display()))
-                }
-                _ => self.lock(new, checkout, Some(&why)),
-            };
-        }
-        let mut others: Vec<u32> = others.keys().copied().collect();
-        others.sort_by_cached_key(|&n| self.used_at(n));
-        let mut taken = others
-            .into_iter()
-            .map(|n| self.lock(n, checkout, Some(&why)));
-        taken.find_map(Result::transpose).transpose()
-    }
-
-    /// How long filling lane `number` took, or `None` when it is not filled.
-    fn cold(&self, number: u32) -> Option<u64> {
-        let cold: Cold = read(&self.dir(number).join(COLD))?;
-        cold.filled.then_some(cold.ms)
-    }
-
-    /// The lane that has been busy longest, the run in it, and for how many milliseconds.
-    fn busy(&self, numbers: &[u32]) -> (u32, String, u64) {
-        let used = |&n: &u32| (self.used_at(n).unwrap_or(u64::MAX), n);
-        let (since, lane) = numbers.iter().map(used).min().unwrap_or_default();
-        let run = fs::read_to_string(self.dir(lane).join(LOCK)).unwrap_or_default();
-        (lane, run, now_ms().saturating_sub(since))
     }
 
     /// Locks lane `number` and prepares it for `checkout`, for this process and every one it
@@ -342,6 +257,18 @@ impl Lanes {
             },
             _lock: lock,
         }))
+    }
+
+    /// Every lane but the one used last, each with when that was. A project goes on without them: its
+    /// runs then take turns.
+    pub fn spare(&self) -> Vec<(Option<u64>, PathBuf)> {
+        let numbers = self.numbers().into_iter();
+        let mut lanes: Vec<_> = numbers
+            .map(|number| (self.used_at(number), self.dir(number)))
+            .collect();
+        lanes.sort();
+        lanes.pop();
+        lanes
     }
 
     /// Every lane with its size, the one unused longest first.
@@ -449,7 +376,7 @@ fn enter(dir: &Path, checkout: &Checkout, fill: bool) -> Result<bool, String> {
 
 /// Empties the lane at `dir`. Its record goes first, so that nobody takes what is left for whole.
 fn empty(dir: &Path) -> Result<(), String> {
-    let parts = [STATE, KEY, COLD, "ids", "build"];
+    let parts = [STATE, KEY, COLD, WAITS, "ids", "build"];
     parts
         .iter()
         .try_for_each(|part| search::remove(&dir.join(part)))
@@ -476,7 +403,7 @@ fn heal(dir: &Path, checkout: &Checkout, mut state: State) -> Result<State, Stri
         if !there {
             crate::stale_guard::forget_gone(&build, workspace);
         }
-        there || search::remove(&dir.join("ids").join(user)).is_err()
+        there || search::remove(&own_dir(dir, user)).is_err()
     });
     let mut made = BTreeMap::new();
     for path in search::of_one_checkout(&build, &own)? {
@@ -491,18 +418,33 @@ fn heal(dir: &Path, checkout: &Checkout, mut state: State) -> Result<State, Stri
     Ok(state)
 }
 
+/// What the lane at `dir` keeps for the checkout `id`.
+fn own_dir(dir: &Path, id: &str) -> PathBuf {
+    dir.join("ids").join(id)
+}
+
 fn wrapper_path(dir: &Path, id: &str) -> PathBuf {
-    dir.join("ids").join(id).join("env")
+    own_dir(dir, id).join(WRAPPER)
+}
+
+/// When `path` last changed, in milliseconds of Unix time.
+fn changed(path: &Path) -> Option<u64> {
+    unix_ms(fs::metadata(path).ok()?.modified().ok()?)
 }
 
 fn wrapper(dir: &Path, id: &str) -> Result<(), String> {
     let path = wrapper_path(dir, id);
-    let made = path.parent().map_or(Ok(()), fs::create_dir_all);
+    let own = path.parent().unwrap_or(dir);
+    let made = fs::create_dir_all(own);
     #[cfg(unix)]
     let made = made.and_then(|()| std::os::unix::fs::symlink("/usr/bin/env", &path));
     match made {
         Err(why) if why.kind() != io::ErrorKind::AlreadyExists => Err(why.to_string()),
-        _ => Ok(()),
+        _ => {
+            // Without its time, the checkout only takes another lane next time.
+            let _ = File::open(own).and_then(|own| own.set_modified(SystemTime::now()));
+            Ok(())
+        }
     }
 }
 
@@ -530,16 +472,6 @@ pub(super) fn cargo_args(lane: &Lane) -> Vec<String> {
     let wrapper = wrapper_path(&lane.dir, &lane.id);
     let wrapper = config("rustc-workspace-wrapper", &wrapper);
     [config("build-dir", &build_dir(&lane.dir)), wrapper].concat()
-}
-
-/// Adds a build that `took` this long to the time that filling `lane` took, until one succeeds.
-pub(crate) fn built(lane: &Lane, took: Duration, passed: bool) {
-    let path = lane.dir.join(COLD);
-    let cold: Cold = read(&path).unwrap_or_default();
-    if !cold.filled {
-        let (ms, filled) = (cold.ms.saturating_add(millis(took)), passed);
-        let _ = write(&path, &Cold { ms, filled });
-    }
 }
 
 #[cfg(all(test, target_os = "linux"))]

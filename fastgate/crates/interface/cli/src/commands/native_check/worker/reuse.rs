@@ -10,6 +10,7 @@ use fastgate_base::env::{LAUNCHER_STRIPPED_NAMES, fold_name};
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_base::search_path;
 use fastgate_cache::declared::Opens;
+use fastgate_cache::ordinary::Block;
 use fastgate_diag::Diagnostic;
 use fastgate_diag::codes::lint::TOOL_MISSING;
 use fastgate_diag::findings::{Status, UnitResult};
@@ -83,6 +84,8 @@ pub(super) struct Answers<'g> {
     /// The checks that a stored pass matches and that were drawn to run all the same.
     pub sampled: BTreeSet<String>,
     verdicts: verdict_cache::Run<'g>,
+    /// The block of each check that started and has no end yet.
+    blocks: BTreeMap<String, Block>,
 }
 
 /// What became of each pass, what a person must know of it, and which checks left a new one.
@@ -133,13 +136,24 @@ impl Answers<'_> {
     /// Remembers that the check `name` starts now, so a stored pass that it was drawn to check
     /// answers no more, whatever becomes of this command. `false` when nobody looked it up.
     pub(super) fn start(&mut self, name: &str) -> bool {
+        let block = self.verdicts.block(name);
+        self.blocks
+            .extend(block.map(|block| (name.to_owned(), block)));
         self.verdicts.mark(name, verdict_cache::Mark::Start)
     }
 
-    /// Remembers that the checks `red` did not end clean, and gives those that nobody looked up.
-    pub(super) fn failed<'n>(&self, red: &BTreeSet<&'n str>) -> BTreeSet<&'n str> {
-        let unknown = red.iter().filter(|name| !self.verdicts.mark_red(name));
-        unknown.copied().collect()
+    /// Remembers the end of every check that started, of which the checks `red` did not end clean, and
+    /// gives those of `red` that nobody looked up. Nobody was told of a red one before.
+    pub(super) fn ended<'n>(&mut self, red: &BTreeSet<&'n str>) -> BTreeSet<&'n str> {
+        let unknown = red.iter().filter(|name| {
+            let block = self.blocks.remove(**name);
+            !self.verdicts.mark_red(name, block)
+        });
+        let unknown = unknown.copied().collect();
+        for block in std::mem::take(&mut self.blocks).into_values() {
+            block.lift();
+        }
+        unknown
     }
 }
 
@@ -200,7 +214,8 @@ impl<'a> Ground<'a> {
     /// Ends the pass of each check in `failed`, which did not end clean, over the files as they are
     /// now. The next command would be answered from it. A check that reads a file written after
     /// `since`, when the checks began, loses every pass, and so does one that nothing can key any
-    /// more. A clean run opens nothing.
+    /// more. A clean run opens nothing. Gives what there is to tell a person of that, and whether it
+    /// worked.
     pub(super) fn failed(
         loaded: &Loaded,
         jobs: &[Job<'_>],
@@ -208,7 +223,7 @@ impl<'a> Ground<'a> {
         scope: Scoped<'a>,
         repo: &Repo,
         (failed, since): (&BTreeSet<&str>, SystemTime),
-    ) {
+    ) -> (Vec<Diagnostic>, bool) {
         let units = jobs.iter().map(|job| job.unit);
         let units = units.filter(|unit| failed.contains(unit.name.as_str()));
         let units = units.filter(|unit| fastgate_lint::tools::keeps_pass(unit.tool));
@@ -219,10 +234,10 @@ impl<'a> Ground<'a> {
         });
         let whole: Vec<_> = whole.collect();
         if whole.is_empty() {
-            return;
+            return (Vec::new(), true);
         }
         let Some(ground) = Self::over(loaded, &whole, observed, scope, repo) else {
-            return;
+            return (Vec::new(), false);
         };
         if let Some(mut verdicts) = ground.verdicts() {
             // The key holds the configs as they are now, and leaves out one that is gone. One that Git
@@ -244,8 +259,11 @@ impl<'a> Ground<'a> {
             let asked = keyed
                 .into_iter()
                 .map(|name| (name, ground.environment.clone(), Vec::new()));
-            verdicts.failed(asked.collect(), &BTreeSet::from_iter(unkeyed), Some(since));
+            let unkeyed = BTreeSet::from_iter(unkeyed);
+            let ended = verdicts.failed(asked.collect(), &unkeyed, Some(since));
+            return (verdicts.said(), ended);
         }
+        (Vec::new(), false)
     }
 
     /// What a pass of `job` rests on, when it may keep one.
@@ -375,6 +393,7 @@ impl<'a> Ground<'a> {
             units,
             sampled: decided.sampled,
             verdicts,
+            blocks: BTreeMap::new(),
         })
     }
 

@@ -15,14 +15,14 @@ fn sampled_disagreement_disables_the_target_across_recipes() {
     let bound = v.attempt(&beside);
     v.remember(&bound, &beside, "first").unwrap();
     let sampled = v.sample(&key, "first");
-    assert!(v.fixture.store.enabled(&sampled));
+    assert!(v.enabled(&sampled, &key));
 
     v.disable();
 
     assert!(v.fixture.store.disabled("t").exists());
     v.assert_disabled(&key, &sampled);
     v.assert_disabled(&other, &sampled);
-    assert!(v.fixture.store.enabled(&bound));
+    assert!(v.enabled(&bound, &beside));
     assert!(v.fixture.store.entry(&beside.selector).exists());
 }
 
@@ -38,7 +38,7 @@ fn a_disable_refuses_an_in_flight_pass() {
 
     v.disable();
 
-    assert!(!v.fixture.store.enabled(&in_flight));
+    assert!(!v.enabled(&in_flight, &key));
     assert_eq!(v.remember(&in_flight, &key, "in-flight"), Err(reuse_off()),);
     assert!(!v.fixture.store.entry(&key.selector).exists());
     assert!(matches!(v.decision(&key), Lookup::Disabled));

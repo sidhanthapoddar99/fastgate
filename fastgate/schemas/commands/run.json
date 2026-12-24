@@ -38,6 +38,7 @@
           "enum": ["every_change_ignored", null],
           "description": "Verified reason an empty run passed, when there was one."
         },
+        "widths": { "$ref": "envelope.json#/$defs/widths" },
         "stopped": {
           "oneOf": [
             { "type": "null" },

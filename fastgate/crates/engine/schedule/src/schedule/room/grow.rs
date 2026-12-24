@@ -44,27 +44,9 @@ impl Room {
         bound.map_or(free, |bound| free.min(as_i64(bound)))
     }
 
-    /// The memory `t` starts with at least: its ask, or what is free when that is at least three
-    /// quarters of an ask fastgate sized itself. Such an ask can be the whole budget, and other
-    /// programs always hold some of the memory of the machine or of a container, so the rest of it
-    /// may never be free. `bound` is the least room a cgroup above the run leaves.
+    /// The memory `t` starts with at least. `bound` is the least room a cgroup above the run leaves.
     pub(in crate::schedule) fn settled(&self, t: &Ticket, bound: Option<u64>) -> u64 {
-        let asked = t.ask.memory;
-        let Some(growth) = t.ask.grow.filter(|_| t.parent.is_none()) else {
-            return asked;
-        };
-        // A shared service must always fit in full beside its runner.
-        // Only a pool with an explicit process floor proves that at a lower grant.
-        if !t.ask.shared_memory.is_empty() && growth.min_memory <= t.ask.external_minimum() {
-            return asked;
-        }
-        match u64::try_from(self.bounded(t, bound)) {
-            Ok(free) if free >= asked - asked / 4 => {
-                let least = growth.min_memory.max(growth.known.min(asked));
-                asked.min(free).max(least)
-            }
-            _ => asked,
-        }
+        least(t, self.bounded(t, bound))
     }
 
     /// The memory `t` gets with `threads`: what it asked for, or more when its ask may grow. Each
@@ -121,6 +103,29 @@ impl Room {
     }
 }
 
+/// The memory `t` starts with at least where `free` is free: its ask, or what is free when that is
+/// at least three quarters of an ask fastgate sized itself. Such an ask can be the whole budget, and
+/// other programs always hold some of the memory of the machine or of a container, so the rest of it
+/// may never be free.
+pub(super) fn least(t: &Ticket, free: i64) -> u64 {
+    let asked = t.ask.memory;
+    let Some(growth) = t.ask.grow.filter(|_| t.parent.is_none()) else {
+        return asked;
+    };
+    // A shared service must always fit in full beside its runner.
+    // Only a pool with an explicit process floor proves that at a lower grant.
+    if !t.ask.shared_memory.is_empty() && growth.min_memory <= t.ask.external_minimum() {
+        return asked;
+    }
+    match u64::try_from(free) {
+        Ok(free) if free >= asked - asked / 4 => {
+            let least = growth.min_memory.max(growth.known.min(asked));
+            asked.min(free).max(least)
+        }
+        _ => asked,
+    }
+}
+
 /// Extra CPU for a live run comes only from released threads. Keep its
 /// memory, locks and project charges in the room and add no new claims.
 pub fn live_width(
@@ -157,6 +162,8 @@ pub(super) fn widened(
         .fold(0, u32::saturating_add);
     let mut extra = own.lease.ticket.clone();
     extra.ask = crate::model::Ask::resources(ceiling.saturating_sub(current), 0);
+    // The build that has the folder is its own.
+    extra.builds = None;
     let offer = room.fits(&extra, None).unwrap_or_default();
     current.saturating_add(offer.min(most.saturating_sub(held)))
 }
@@ -238,7 +245,7 @@ fn without(
         .filter(|live| live.lease.run() != own.lease.run())
         .cloned()
         .collect();
-    let bound = room_above(waiter, (own, used), &others)?;
+    let bound = room_above(waiter, own, &others)?;
     // What the run itself uses now is no load beside it.
     let mut machine = machine.clone();
     machine.memory_available = machine.memory_available.saturating_add(used);
@@ -269,11 +276,11 @@ fn starting_now(own: &Live, bounds: &[Bound]) -> Option<(crate::schedule::Waiter
 }
 
 /// The least room the cgroups of `waiter` leave `own` beside `others`: `Some(None)` without any,
-/// and `None` when one cannot be read. Only a cgroup that holds the run's slice counts what the run
-/// uses, so only there is that use its own to spend again.
+/// and `None` when one cannot be read. Only a cgroup that holds the run's slice counts what is in the
+/// slice, so only there is that the run's own to spend again.
 fn room_above(
     waiter: &crate::schedule::Waiter,
-    (own, used): (&Live, u64),
+    own: &Live,
     others: &[Live],
 ) -> Option<Option<u64>> {
     let spent = crate::schedule::spent_under(others, std::slice::from_ref(waiter));
@@ -283,12 +290,8 @@ fn room_above(
         let taken = spent
             .get(&bound.dir)
             .map_or(0, |spent| spent.other(&waiter.ticket));
-        let inside = own
-            .slice
-            .as_ref()
-            .is_some_and(|dir| dir.starts_with(&bound.dir));
-        let used = if inside { used } else { 0 };
-        let room = read.max.saturating_sub(read.used.saturating_sub(used));
+        let used = read.used.saturating_sub(own.used_inside(&bound.dir));
+        let room = read.max.saturating_sub(used);
         let room = room.saturating_sub(taken);
         least = Some(least.map_or(room, |least: u64| least.min(room)));
     }

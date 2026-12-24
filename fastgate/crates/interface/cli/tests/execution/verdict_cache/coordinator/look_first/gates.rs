@@ -12,8 +12,11 @@ use std::fs;
 fn a_gate_looks_first_too() {
     let project = workspace();
     let gate = ["gate", "--test-all", "--json"];
+    // The temp folder of the caller is in no key, before the wait and after it.
+    let temp = tempfile::tempdir().unwrap();
+    let temp = temp.path().to_str().unwrap();
     // A gate's one grant must fund a Rust case.
-    let env = [("FG_TEST_COLD_MEMORY_MIB", "2048")];
+    let env = [("FG_TEST_COLD_MEMORY_MIB", "2048"), ("TMPDIR", temp)];
     run_all(&project, &env);
     let busy = Busy::new(&project);
     let before = tickets(&project);
