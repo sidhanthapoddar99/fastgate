@@ -238,7 +238,7 @@ impl App {
         let (time, line) = self.time_at(at)?;
         match time.spot(line)? {
             Spot::Target(target) => Some(target),
-            Spot::Startup | Spot::Finishing | Spot::Whole => None,
+            Spot::Whole => None,
         }
     }
 

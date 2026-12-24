@@ -43,9 +43,9 @@ pub(in crate::pages::now) fn detail(cx: &Cx<'_>, r: &Running, room: Room) -> Det
         Some(targets) if !room.scrolls() => {
             said.add(targets_first(cx, targets, (facts, now), room));
         }
-        targets => {
+        _ => {
             said.add(which::first(facts, now, room.rows));
-            if let Some(targets) = targets {
+            if let Some(targets) = lined(r, room) {
                 said.join(ran::doing(cx, targets, cx.now_ms, room.width));
             }
         }
@@ -74,6 +74,13 @@ pub(in crate::pages::now) fn detail(cx: &Cx<'_>, r: &Running, room: Room) -> Det
 /// The targets of a run of more than one that says what each of them does.
 fn several(r: &Running) -> Option<&[Target]> {
     r.targets.as_deref().filter(|targets| targets.len() > 1)
+}
+
+/// The targets that have a line each below what the run does as a whole. A box with few rows keeps
+/// them for the rest when there is only one.
+fn lined(r: &Running, room: Room) -> Option<&[Target]> {
+    let targets = r.targets.as_deref().filter(|targets| !targets.is_empty());
+    targets.filter(|targets| targets.len() > 1 || room.scrolls())
 }
 
 fn names_of(targets: &[Target]) -> Vec<&str> {
@@ -111,7 +118,7 @@ fn doing(cx: &Cx<'_>, r: &Running, room: Room) -> Vec<Line<'static>> {
     lines.extend(uses(cx, q, r, room));
     let said = [
         asked(r),
-        does(r),
+        does(r, room),
         waits(r),
         waited_for(cx, q, r),
         inside(cx, r),
@@ -134,13 +141,14 @@ fn asked(r: &Running) -> Fact {
     Some(("Asked for", text))
 }
 
-/// What the only target of the run does now, or that nothing says it of several.
-fn does(r: &Running) -> Fact {
+/// What the only target of the run does now, where it has no line of its own that says it, or that
+/// nothing says it of several.
+fn does(r: &Running, room: Room) -> Fact {
     if live::is_untold(r) {
         let text = "not told by the fastgate of this run, or on this system";
         return Some(("Targets", text.to_owned()));
     }
-    let [target] = r.targets.as_deref()? else {
+    let [target] = r.targets.as_deref().filter(|_| !room.scrolls())? else {
         return None;
     };
     let text = match target.state {

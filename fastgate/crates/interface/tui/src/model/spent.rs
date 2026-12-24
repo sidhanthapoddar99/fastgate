@@ -4,7 +4,7 @@
 use crate::fmt::share_out;
 use crate::model::sum::{Ratio, Sum, ratio};
 use crate::theme::{Activity, Phase};
-use fastgate_status::{CommandParts, CommandRun, TargetCost, outcome};
+use fastgate_status::{CommandRun, TargetCost, outcome};
 
 /// Not so for what was still to come when its run ended.
 pub(crate) fn started(cost: &TargetCost) -> bool {
@@ -109,17 +109,6 @@ impl Spent {
             None => Self { whole, parts: None },
             Some(p) => Self::split(whole, p.waited_ms, whole, [p.built_ms, p.tested_ms]),
         }
-    }
-
-    /// Before the first target: the wait in line, and getting ready.
-    pub(crate) fn startup(parts: &CommandParts) -> Self {
-        let whole = parts.waited_ms.saturating_add(parts.ready_ms);
-        Self::split(whole, parts.waited_ms, 0, [0, 0])
-    }
-
-    /// After the last one.
-    pub(crate) fn finishing(parts: &CommandParts) -> Self {
-        Self::split(parts.finished_ms, 0, 0, [0, 0])
     }
 }
 

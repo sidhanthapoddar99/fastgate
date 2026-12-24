@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.2
+
+Changed
+
+- **A run's details show its time line with the table under it,** for every run that ended, also one of a single target. The first bar is the whole run with its parts, and each target stands under it on the same scale. The table has each target's threads, wait, build and test times, memory and what it wrote. It replaces "Where the time went" and the list of targets, and the page of a run shows the same.
+- On the page of a run, the waiting, the start and the end of a run no longer have lines of their own: they are parts of the bar of the whole run, however short they were. More targets fit in the same room.
+- A running run of one target shows the line of that target in its details, as a run of several does.
+- When a target's writes were not counted, the mouse over its row says why, and what turns the counting on.
+
 ## 0.7.1
 
 Added

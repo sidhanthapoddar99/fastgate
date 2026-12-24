@@ -127,3 +127,33 @@ fn with_colour_every_part_is_a_bar_that_leaves_the_top_of_its_cell_free() {
     apart.dedup();
     assert_eq!(apart.len(), 5, "each part in its own colour: {colours:?}");
 }
+
+#[test]
+fn every_part_of_a_run_has_a_cell_at_its_place_however_short_it_was() {
+    let of = |parts: [u64; 5], whole: u64, cells: u16| -> Vec<(u16, u16)> {
+        let [waited_ms, ready_ms, built_ms, tested_ms, finished_ms] = parts;
+        let parts = CommandParts {
+            waited_ms,
+            ready_ms,
+            built_ms,
+            tested_ms,
+            finished_ms,
+        };
+        let places = places(&parts, whole, cells);
+        places.iter().map(|(_, at)| (at.start, at.end)).collect()
+    };
+    let all = [(0, 2), (2, 3), (3, 6), (6, 9), (9, 10)];
+    assert_eq!(of([20, 10, 30, 30, 10], 100, 10), all);
+    // Two short ones at the start push the next, and one at the end takes a cell from the last.
+    let short = [(0, 1), (1, 2), (2, 5), (5, 9), (9, 10)];
+    assert_eq!(of([1, 1, 48, 49, 1], 100, 10), short);
+    // One that took no time has none, and time that no part names stays empty.
+    assert_eq!(of([0, 0, 0, 50, 0], 100, 10), [(0, 5)]);
+    assert_eq!(
+        of([1, 1, 1, 1, 1], 5, 0)
+            .iter()
+            .filter(|p| p.0 < p.1)
+            .count(),
+        0
+    );
+}

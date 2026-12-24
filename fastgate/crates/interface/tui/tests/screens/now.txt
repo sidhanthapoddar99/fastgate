@@ -203,21 +203,21 @@
  │ In force         8 │ ╰───────────────────────────────────────────────╯ │ ── Run it again ───────────────────── ⧉ c ▐
  │ Global        !1 9 │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │ fastgate run web                          ▐
  │ Project          · │ │ Processor ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 32 threads │ │                                           ▐
- │ Project local    · │ │ 72% now                                       │ │ ── Where the time went ─────── 58s in all ▐
- │ Export           · │ │               ▁▆▆▄▁         ▃▅▆▅              │ │ ░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████▒ ▐
- │                    │ │           ┈┈┈▅▃▇▇▅▁▁┈┈┈┈┈┈┈▄▃▇▇▅▇▅ 16 threads │ │ ░ got ready 4s   ▓ built 20s              ▐
- │ Help             ? │ │            ▂▇▆█████▃▅    ▁▇▆█████▄            │ │ █ tested 32s   ▒ finished up 2s           ▐
- │ Integrations     · │ │            ▃████████▅▇▁▄▄▂████████            │ │                                           ▐
- │                    │ │            ███████████▄▄▆█████████          0 │ │ ── What it used ───────────────────────── ▐
- │                    │ │ Memory    ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 64.0 GiB   │ │ Threads      9.0 of 24 busy on average    ▐
- │ Machine            │ │ 65% now                                       │ │              ━━━━━━━━━───────────────     ▐
- │ Processor      72% │ │            ▃▂             ▁▃▃▄▃▂              │ │ Idle         62% of the thread time it    ▐
- │ Memory         65% │ │           ┈███▆▄▂┈┈┈┈┈▂▃▅▇███████▆ 32.0 GiB   │ │              held, 13m 00s in all         │
- │ Writes    212 MB/s │ │            ███████▇▇▇█████████████            │ │ Memory       3.6 GiB on average, 6.0 GiB  │
- │                    │ │            ▇▆▅▃█████████▁▄▅▇██▇▆▄▂            │ │              at most of 24.0 GiB          │
- │ fastgate slot-3    │ │            █████▆▄▃▃▃▄▆▇██████████        0   │ │              ━━━╸━━╸─────────────────     │
- │ ○ this project     │ │            10 minutes ago      now            │ │ Written      1.9 GB to disk               │
- ╰────────────────────╯ ╰───────────────────────────────────────────────╯ ╰─────────────── ↓ 5 below, J or the wheel ─╯
+ │ Project local    · │ │ 72% now                                       │ │ ── Time line ──────────────────────────── ▐
+ │ Export           · │ │               ▁▆▆▄▁         ▃▅▆▅              │ │   1 target   0s          58s      Took    ▐
+ │                    │ │           ┈┈┈▅▃▇▇▅▁▁┈┈┈┈┈┈┈▄▃▇▇▅▇▅ 16 threads │ │   whole run  ░▓▓▓▓▓████████▒       58s  ✗ ▐
+ │ Help             ? │ │            ▂▇▆█████▃▅    ▁▇▆█████▄            │ │   web         ▓▓▓▓▓████████        52s  ✗ ▐
+ │ Integrations     · │ │            ▃████████▅▇▁▄▄▂████████            │ │ ───────────────────────────────────────── ▐
+ │                    │ │            ███████████▄▄▆█████████          0 │ │   Targets   Threads · Wait ▓ Build █ Test ▐
+ │                    │ │ Memory    ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 64.0 GiB   │ │   web           9.0      —     20s    32s │
+ │ Machine            │ │ 65% now                                       │ │ ───────────────────────────────────────── │
+ │ Processor      72% │ │            ▃▂             ▁▃▃▄▃▂              │ │   whole run     8.1      —     20s    32s │
+ │ Memory         65% │ │           ┈███▆▄▂┈┈┈┈┈▂▃▅▇███████▆ 32.0 GiB   │ │                                           │
+ │ Writes    212 MB/s │ │            ███████▇▇▇█████████████            │ │ ── What it used ───────────────────────── │
+ │                    │ │            ▇▆▅▃█████████▁▄▅▇██▇▆▄▂            │ │ Threads      9.0 of 24 busy on average    │
+ │ fastgate slot-3    │ │            █████▆▄▃▃▃▄▆▇██████████        0   │ │              ━━━━━━━━━───────────────     │
+ │ ○ this project     │ │            10 minutes ago      now            │ │ Idle         62% of the thread time it    │
+ ╰────────────────────╯ ╰───────────────────────────────────────────────╯ ╰────────────── ↓ 10 below, J or the wheel ─╯
 
  ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  p project                                  ? explain  q quit
 === No usual time, 120 by 40 ===

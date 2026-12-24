@@ -102,7 +102,7 @@ fn an_empty_line_stands_before_every_part() {
     let heads: Vec<_> = (0..lines.len())
         .filter(|at| lines[*at].starts_with("── "))
         .collect();
-    assert_eq!(heads.len(), 5, "{lines:#?}");
+    assert_eq!(heads.len(), 4, "{lines:#?}");
     assert!(
         heads.iter().all(|at| lines[at - 1].is_empty()),
         "{lines:#?}"

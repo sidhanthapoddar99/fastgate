@@ -228,7 +228,7 @@ impl Memory {
 
 /// The memory of all targets together, on average over the time the run built and tested. `None`
 /// when one that ran was not measured, because the sum without it would be too small.
-fn average(run: &CommandRun) -> Option<u64> {
+pub(crate) fn average(run: &CommandRun) -> Option<u64> {
     let parts = run.parts.read()?;
     let worked = u128::from(parts.built_ms + parts.tested_ms);
     let ran = run.targets.iter().filter(|t| t.wall_ms > 0);

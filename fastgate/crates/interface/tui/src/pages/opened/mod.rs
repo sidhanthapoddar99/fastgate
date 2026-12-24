@@ -18,9 +18,9 @@ use crate::pages::{Detail, Room, Tile};
 use crate::theme::Role;
 use crate::widgets::{APART, details};
 use ratatui::text::{Line, Span};
-pub(crate) use timebox::TimeBox;
+pub(crate) use timebox::{TimeBox, scrolled};
 
-/// A head and two rows: the time line says nothing with fewer.
+/// The scale, the whole run and one target: the time line says nothing with fewer.
 pub(crate) const TIMELINE: usize = 3;
 /// At most this many rows say what else failed.
 const CAUSES: usize = 4;

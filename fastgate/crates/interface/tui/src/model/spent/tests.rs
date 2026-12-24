@@ -1,5 +1,5 @@
 use super::*;
-use fastgate_status::{Cpu, Part, TargetPhases, Writes};
+use fastgate_status::{CommandParts, Cpu, Part, TargetPhases, Writes};
 
 /// A target of kind `test` that took this long, the last `own` of it its own.
 fn cost(wall: u64, own: u64, phases: [Option<u64>; 3]) -> TargetCost {
@@ -111,9 +111,6 @@ fn the_run_stands_on_its_own_clock_and_adds_up_to_its_whole_time() {
     let both = [Some(40), Some(40), Some(0)];
     let run = run(vec![cost(80, 80, both), cost(80, 80, both)]);
     assert_eq!(parts(Spent::run(&run)), [10, 40, 42, 8]);
-    let known = run.parts.read().expect("its parts");
-    assert_eq!(parts(Spent::startup(known)), [10, 0, 0, 5]);
-    assert_eq!(parts(Spent::finishing(known)), [0, 0, 0, 3]);
     // 320 of processor time over the 100 that the run took.
     assert_eq!(busy_whole(&run), Ratio::Exact(3.2));
 }

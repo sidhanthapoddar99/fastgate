@@ -27,12 +27,8 @@ pub(crate) enum Pane {
 /// What a row of the table under the time line tells of, and the bars of the same thing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Spot {
-    /// The wait in line and getting ready, before the first target.
-    Startup,
     /// A place in `targets()`.
     Target(usize),
-    /// After the last target.
-    Finishing,
     /// The run on its own clock.
     Whole,
 }
@@ -74,6 +70,28 @@ pub(crate) struct OpenTarget<'a> {
     pub(crate) log: Option<&'a str>,
     /// `None` for what failed before any target started, and for a cause on its own.
     pub(crate) cost: Option<&'a TargetCost>,
+}
+
+/// The targets of a run by start time, then what failed before it started.
+pub(crate) fn targets_of(run: &CommandRun) -> Vec<OpenTarget<'_>> {
+    let mut costs: Vec<&TargetCost> = run.targets.iter().collect();
+    costs.sort_by_key(|c| (c.start_ms.is_none(), c.start_ms));
+    let ran = costs.into_iter().map(|c| OpenTarget {
+        name: &c.target,
+        log: c.log.as_deref(),
+        cost: Some(c),
+    });
+    let mut targets: Vec<OpenTarget<'_>> = ran.collect();
+    for f in &run.failures {
+        if !targets.iter().any(|t| t.name == f.target) {
+            targets.push(OpenTarget {
+                name: &f.target,
+                log: f.log.as_deref(),
+                cost: None,
+            });
+        }
+    }
+    targets
 }
 
 impl Opened {
@@ -148,26 +166,7 @@ impl Opened {
                 log: cause.log.as_deref(),
                 cost: None,
             }],
-            What::Run(run) => {
-                let mut costs: Vec<&TargetCost> = run.targets.iter().collect();
-                costs.sort_by_key(|c| (c.start_ms.is_none(), c.start_ms));
-                let ran = costs.into_iter().map(|c| OpenTarget {
-                    name: &c.target,
-                    log: c.log.as_deref(),
-                    cost: Some(c),
-                });
-                let mut targets: Vec<OpenTarget<'_>> = ran.collect();
-                for f in &self.failures {
-                    if !targets.iter().any(|t| t.name == f.target) {
-                        targets.push(OpenTarget {
-                            name: &f.target,
-                            log: f.log.as_deref(),
-                            cost: None,
-                        });
-                    }
-                }
-                targets
-            }
+            What::Run(run) => targets_of(run),
         }
     }
 

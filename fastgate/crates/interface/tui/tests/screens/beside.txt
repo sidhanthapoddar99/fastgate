@@ -34,9 +34,9 @@
  │       │ │ ── Run it again ──────────────────────────────────────────────────────────────── ⧉ c │
  │       │ │ fastgate gate --all                                                                  │
  │       │ │                                                                                      │
- │       │ │ ── Where the time went ─────────────────────────────────────────────── 2m 41s in all │
- │       │ │ ······░░░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████████████▒▒▒ │
- ╰───────╯ ╰───────────────────────────────────────────────────────── ↓ 18 below, J or the wheel ─╯
+ │       │ │ ── Time line ────────────────────────────────────────────────────────────── 4 reused │
+ │       │ │   2 targets      0s             1m 00s              2m 41s      Took  Result         │
+ ╰───────╯ ╰───────────────────────────────────────────────────────── ↓ 19 below, J or the wheel ─╯
 
  ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  p project  t range     ? explain  q quit
 === Runs at 150 by 45 ===
@@ -80,9 +80,9 @@
  │                    │ │ ── Run it again ───────────────────────────────────────────────────────────────────────────────────────────────────── ⧉ c │
  │ Writes    212 MB/s │ │ fastgate gate --all                                                                                                       │
  │                    │ │                                                                                                                           │
- │ fastgate slot-3    │ │ ── Where the time went ──────────────────────────────────────────────────────────────────────────────────── 2m 41s in all │
- │ ○ this project     │ │ ·········░░░░░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████████████████▒▒▒▒ │
- ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────────────────────────── ↓ 17 below, J or the wheel ─╯
+ │ fastgate slot-3    │ │ ── Time line ─────────────────────────────────────────────────────────────────────────────────────────────────── 4 reused │
+ │ ○ this project     │ │   2 targets      0s             30s           1m 00s         1m 30s        2m 00s        2m 41s      Took  Result         │
+ ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────────────────────────── ↓ 19 below, J or the wheel ─╯
 
  ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  p project  t range                                                       ? explain  q quit
 === Runs at 220 by 60 ===
@@ -109,27 +109,27 @@
  │ In force         8 │ │ Fri 18:20  ✓ passed    harbor     vector      slot-1     1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████▒ │ │ ── Run it again ─────────────────────────────────────────────────────────────── ⧉ c │
  │ Global        !1 9 │ │ Fri 16:48  ✗ failed !  harbor     gate        slot-3     3m 26s   ··░▓▓▓▓▓▓▓▓▓▓▓▓▓███████▒ ✗ 3 of 1,395 │ │ fastgate gate --all                                                                 │
  │ Project          · │ │ Fri 15:21  ✗ failed    fastgate   lint        slot-1        21s   ░██████████████████████▒ ✗ plan.rs:88 │ │                                                                                     │
- │ Project local    · │ │ Thu 17:05  ✓ passed    harbor     gate        slot-3     2m 50s   ·░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████▒ │ │ ── Where the time went ────────────────────────────────────────────── 2m 41s in all │
- │ Export           · │ │ Thu 16:40  ✓ passed    harbor     gate        slot-3     2m 44s   ░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████▒ │ │ ······░░░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████████████▒▒▒ │
- │                    │ │ Thu 15:20  ✓ passed    harbor     gate        slot-3     2m 40s   ░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████▒ │ │ · waited in line 12s   ░ got ready 9s   ▓ built 1m 28s   █ tested 47s               │
- │ Help             ? │ │                                                                                                         │ │ ▒ finished up 5s                                                                    │
- │ Integrations     · │ │                                                                                                         │ │                                                                                     │
+ │ Project local    · │ │ Thu 17:05  ✓ passed    harbor     gate        slot-3     2m 50s   ·░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████▒ │ │ ── Time line ───────────────────────────────────────────────────────────── 4 reused │
+ │ Export           · │ │ Thu 16:40  ✓ passed    harbor     gate        slot-3     2m 44s   ░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████▒ │ │   2 targets      0s             1m 00s             2m 41s      Took  Result         │
+ │                    │ │ Thu 15:20  ✓ passed    harbor     gate        slot-3     2m 40s   ░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████▒ │ │   whole run      ···░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████▒    2m 41s  ✓ passed       │
+ │ Help             ? │ │                                                                                                         │ │   api                 ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████     2m 15s  ✓ 1,208 passed │
+ │ Integrations     · │ │                                                                                                         │ │   lint                ██                                         9s  ✓ passed       │
+ │                    │ │                                                                                                         │ │   web            reused, saved 58s                                —  ✓ reused       │
+ │                    │ │                                                                                                         │ │   vector         reused, saved 1m 44s                             —  ✓ reused       │
+ │                    │ │                                                                                                         │ │   db-migrations  reused, saved 49s                                —  ✓ reused       │
+ │                    │ │                                                                                                         │ │   types          reused, saved 1m 00s                             —  ✓ reused       │
+ │                    │ │                                                                                                         │ │ ─────────────────────────────────────────────────────────────────────────────────── │
+ │                    │ │                                                                                                         │ │   Targets    Threads  · Wait  ▓ Build  █ Test  ░▒ Others   Total   Memory  Written  │
+ │                    │ │                                                                                                         │ │   api            9.4       —   1m 28s     47s          —  2m 15s  6.9 GiB   8.3 GB  │
+ │                    │ │                                                                                                         │ │   lint           3.1       —        —      9s          —      9s  0.5 GiB   100 MB  │
+ │                    │ │                                                                                                         │ │ ─────────────────────────────────────────────────────────────────────────────────── │
+ │                    │ │                                                                                                         │ │   whole run      8.1     12s   1m 28s     47s        14s  2m 41s  6.9 GiB   8.4 GB  │
+ │                    │ │                                                                                                         │ │                                                                                     │
  │                    │ │                                                                                                         │ │ ── What it used ─────────────────────────────────────────────────────────────────── │
  │                    │ │                                                                                                         │ │ Threads      ━━━━━━━━━╸──────────────  9.6 of 24 busy on average                    │
  │                    │ │                                                                                                         │ │ Idle         60% of the thread time it held, 32m 23s in all                         │
  │                    │ │                                                                                                         │ │ Memory       ━━━━━━━━━━──────────  6.9 GiB on average, 11.6 GiB at most of 24.0 GiB │
  │                    │ │                                                                                                         │ │ Written      8.4 GB to disk                                                         │
- │                    │ │                                                                                                         │ │                                                                                     │
- │                    │ │                                                                                                         │ │ ── 6 targets and checks ─────────────────────────────────────────── 2 ran, 4 reused │
- │                    │ │                                                                                                         │ │                 When it ran                         Took Threads    Memory  Written │
- │                    │ │                                                                                                         │ │ ✓ api               ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████   2m 15s     9.4   6.9 GiB   8.3 GB │
- │                    │ │                                                                                                         │ │ ✓ lint              ██                                9s     3.1   0.5 GiB   100 MB │
- │                    │ │                                                                                                         │ │ ✓ web           reused, saved 58s                                                   │
- │                    │ │                                                                                                         │ │ ✓ vector        reused, saved 1m 44s                                                │
- │                    │ │                                                                                                         │ │ ✓ db-migrations reused, saved 49s                                                   │
- │                    │ │                                                                                                         │ │ ✓ types         reused, saved 1m 00s                                                │
- │                    │ │                                                                                                         │ │                 ▓ Build   █ Test                                                    │
- │                    │ │                                                                                                         │ │                                                                                     │
  │ Machine            │ │                                                                                                         │ │                                                                                     │
  │ Processor      72% │ │                                                                                                         │ │                                                                                     │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                                                                         │ │                                                                                     │

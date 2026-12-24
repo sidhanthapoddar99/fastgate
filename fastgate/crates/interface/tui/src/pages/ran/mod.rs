@@ -1,7 +1,7 @@
-//! What a run did, told in full where a detail scrolls: where its time went, what it used of the
-//! machine, and each of its targets. A run that goes on tells what each target does now. Every
-//! bar and every target says all that is known of it under the mouse. One that ended tells last why
-//! it did not pass.
+//! What a run did, told in full where a detail scrolls: its time line with each of its targets,
+//! and what it used of the machine. A run that goes on tells what each target does now. Every bar
+//! and every target says all that is known of it under the mouse. One that ended tells last why it
+//! did not pass.
 
 mod broke;
 mod ended;
@@ -13,30 +13,39 @@ mod went;
 use crate::cx::Cx;
 use crate::fmt;
 use crate::model::runs::silent;
+use crate::pages::opened;
 use crate::pages::said::Said;
 use crate::theme::Role;
 pub(crate) use ended::{Rows, ended};
 use fastgate_status::CommandRun;
 pub(crate) use live::doing;
 use ratatui::text::Line;
-pub(crate) use targets::{never_started, target};
-pub(crate) use went::{means, whole};
+pub(crate) use targets::{never_started, reused, target};
+pub(crate) use used::average;
+pub(crate) use went::{part, whole};
 
 /// What a value says that this fastgate, or this machine, did not keep. It is never a 0.
 pub(crate) const NOT_KEPT: &str = "not recorded";
 
-/// All that is kept of what a run did. Nothing for one that was stopped before it could say.
+/// All that is kept of what a run did. One that was stopped before it could say has only its time
+/// line.
 fn did(cx: &Cx<'_>, run: &CommandRun, (width, names): (u16, u16)) -> Said {
     let mut said = Said::default();
-    if silent(run).is_some() {
-        return said;
-    }
-    said.join(went::lines(cx, run, width));
-    if !run.targets.is_empty() {
+    said.add(head(cx, "Time line".into(), reuse(run), width));
+    said.join(opened::scrolled(cx, run, width));
+    if !run.targets.is_empty() && silent(run).is_none() {
         said.join(used::lines(cx, run, (width, names)));
     }
-    said.join(targets::lines(cx, run, width));
     said
+}
+
+/// How many targets an earlier pass answered for.
+fn reuse(run: &CommandRun) -> String {
+    match (run.reused.len(), run.targets.len()) {
+        (0, _) => String::new(),
+        (_, 0) => "all reused".to_owned(),
+        (n, _) => format!("{n} reused"),
+    }
 }
 
 /// An empty line and the heading of a part, with a short note at the end of its rule.
