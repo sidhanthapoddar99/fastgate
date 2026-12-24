@@ -65,8 +65,11 @@ pub(super) fn enforce(tree: &mut Node, kind: &LayerKind, what: &str, found: &mut
         LayerKind::Global | LayerKind::Reserve => {
             let project = PROJECT_KEYS.iter().filter(|k| !GLOBAL_KEYS.contains(k));
             for key in project.chain(PROJECT_ONLY_VULNERABILITY_KEYS) {
-                let both = matches!(*key, "share" | "config-dir");
-                refuse(key, if both { &shared } else { PROJECT_FILE });
+                let place = match *key {
+                    "config-dir" => &shared,
+                    _ => PROJECT_FILE,
+                };
+                refuse(key, place);
             }
         }
         _ => {
@@ -80,7 +83,6 @@ pub(super) fn enforce(tree: &mut Node, kind: &LayerKind, what: &str, found: &mut
     }
     refuse("project", PROJECT_FILE);
     if matches!(kind, LayerKind::Include | LayerKind::Extra) {
-        refuse("share", &shared);
         refuse("config-dir", &shared);
     }
     for key in MAIN_ONLY_GENERAL_KEYS {
@@ -131,9 +133,7 @@ pub(in crate::config) fn refusal(kind: &LayerKind, path: &[&str]) -> Option<Stri
 /// Refuses the keys that one file alone may set for a person, because the files of the project's
 /// local folder have no order in which one could win.
 pub(super) fn enforce_folder(tree: &mut Node, what: &str, found: &mut Found) {
-    for key in ["share", "config-dir"] {
-        refuse(tree, key, what, LOCAL_FILE, found);
-    }
+    refuse(tree, "config-dir", what, LOCAL_FILE, found);
 }
 
 fn refuse(tree: &mut Node, dotted: &str, what: &str, place: &str, found: &mut Found) {

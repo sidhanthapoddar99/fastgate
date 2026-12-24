@@ -119,6 +119,12 @@ pub(in crate::config::load) fn warning(numbers: &[Number]) -> Option<Diagnostic>
     );
     let warning = Diagnostic::warning(&codes::config::DEPRECATED_KEY, what);
     let warning = first.source.place(warning, &first.key);
+    let layers: Vec<_> = numbers.iter().map(|number| &number.layer).collect();
+    Some(by_hand(warning, &layers))
+}
+
+/// `warning` with what `fastgate config migrate` does not change of `layers`.
+pub(super) fn by_hand(warning: Diagnostic, layers: &[&LayerKind]) -> Diagnostic {
     let by_hand = [
         (
             LayerKind::Global,
@@ -129,6 +135,6 @@ pub(in crate::config::load) fn warning(numbers: &[Number]) -> Option<Diagnostic>
     ];
     let told = by_hand
         .into_iter()
-        .filter(|(layer, _)| numbers.iter().any(|number| number.layer == *layer));
-    Some(told.fold(warning, |warning, (_, note)| warning.note(note)))
+        .filter(|(layer, _)| layers.contains(&layer));
+    told.fold(warning, |warning, (_, note)| warning.note(note))
 }

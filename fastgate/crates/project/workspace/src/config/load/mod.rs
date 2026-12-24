@@ -42,7 +42,7 @@ use crate::config::build::resolve::{Config, resolve};
 use crate::config::build::settings::TargetSettingsReport;
 use crate::config::de::{Sink, Sourced};
 use crate::config::keys::global::{
-    GLOBAL_FILE, GlobalFile, MACHINE_KEYS, PASS_LIMIT, SHARED_SECTIONS,
+    GLOBAL_FILE, GlobalFile, MACHINE_KEYS, PASS_LIMIT, RunGraph, SHARED_SECTIONS,
 };
 use crate::config::keys::options::{FlagValue, env_layer, flag_layer};
 use crate::config::keys::project::ProjectFile;
@@ -351,24 +351,6 @@ impl Loaded {
             )
         })
     }
-
-    /// The aggregate project's share and the checkout's independent cap, from their direct files.
-    pub fn shares(
-        &self,
-    ) -> (
-        crate::config::project::ShareSection,
-        crate::config::project::ShareSection,
-    ) {
-        let share = |kind| {
-            self.layers
-                .iter()
-                .find(|layer| layer.kind == kind)
-                .and_then(|layer| layer.tree.at(&["share"]))
-                .and_then(|node| crate::config::de::read(node, "share", &Sink::default()))
-                .unwrap_or_default()
-        };
-        (share(LayerKind::Project), share(LayerKind::Local))
-    }
 }
 
 /// Loads the project config. On failure, every diagnostic found, warnings included.
@@ -521,6 +503,12 @@ pub fn check_updates(home: &Path) -> bool {
     load_global(home).is_ok_and(|loaded| loaded.global.general.check_updates.value)
 }
 
+/// What this machine keeps run graphs for, as `cache.run-graph` says. A file that does not load turns
+/// them off, because it may hold the key that does.
+pub fn run_graph(home: &Path) -> RunGraph {
+    load_global(home).map_or(RunGraph::Off, |loaded| loaded.global.cache.run_graph.value)
+}
+
 /// The global config in the home at `home`, with `text` read as its file whatever the disk
 /// holds.
 pub fn load_global_instead(home: &Path, text: &str) -> Result<LoadedGlobal, Vec<Diagnostic>> {
@@ -534,7 +522,7 @@ pub fn load_global_instead(home: &Path, text: &str) -> Result<LoadedGlobal, Vec<
 fn load_global_found(home: &Path, mut found: Found) -> Result<LoadedGlobal, Vec<Diagnostic>> {
     let file = home.join(GLOBAL_FILE);
     let layer = global_layer(&file, MachineRole::Home, &mut found);
-    found.warn_of_numbers();
+    found.warn_of_limits();
     let mut faults = found.faults;
     let mut global = GlobalFile::default();
     let mut tree = Node::empty_table();
@@ -638,7 +626,7 @@ fn gather(
             &mut found.faults,
         );
     }
-    found.warn_of_numbers();
+    found.warn_of_limits();
     layers.extend([Some(env), flags].into_iter().flatten());
     // The project file stands for all its parts, so it stays even when every setting is in them.
     layers.retain(|l| l.kind == LayerKind::Project || !l.tree.is_empty_table());

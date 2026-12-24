@@ -133,9 +133,8 @@ fastgate_home_allowed() { # $1 = tool
   fi
 }
 
-# The default reserve keeps 25% of the threads free, so a target with threads = 8 can never
-# start on an 8-thread machine (FG8011, "fastgate may hold at most 6"). The own commands use
-# all 8 threads, so fastgate gets all 8 too. fastgate reads the reserve only from its home.
+# The default reserve keeps 25% of the threads free. The own commands use every thread of the
+# machine, so fastgate gets every thread too. fastgate reads the reserve only from its home.
 fastgate_reserve() {    # $1 = tool
   local tool=${1:-} arm=''
   fastgate_home_allowed "$tool" || return 1

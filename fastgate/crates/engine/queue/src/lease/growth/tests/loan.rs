@@ -209,6 +209,23 @@ fn a_loan_never_becomes_the_runs_own() {
     run.end();
 }
 
+/// A run that waits for a higher limit of its own asks for that one when it borrows less, so the two
+/// never take turns to give up each other's question.
+#[test]
+fn a_loan_asks_for_no_less_than_the_run_awaits() {
+    let case = "lease::growth::tests::loan::a_loan_asks_for_no_less_than_the_run_awaits";
+    let Some(root) = private_queue(case) else {
+        return;
+    };
+    let run = Runs::new(root);
+    let events = run.events();
+    written(&run.lease, |record| record.promised_memory = Some(8 * GIB));
+    lock(&run.lease.raises).awaited = Some(8 * GIB);
+    assert_eq!(run.lend(&events, 2, 2), 2);
+    assert_eq!(run.stands(), (8, 8, 4));
+    run.end();
+}
+
 /// systemd cannot be asked for more memory of the run's own. That promise ends, and the run borrows
 /// and gives back as before.
 #[test]

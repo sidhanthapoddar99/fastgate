@@ -3,6 +3,7 @@
 
 use super::Project;
 use crate::common::{code, stderr};
+use serde_json::Value;
 
 /// The units of the newest gate as `sql` words them.
 fn newest(project: &Project, sql: &str) -> Vec<String> {
@@ -51,4 +52,15 @@ fn a_gate_keeps_which_units_a_pass_answered_and_why_the_others_ran() {
     );
     let saved = newest(&project, "CAST(time_ns AS TEXT)");
     assert_eq!((&saved[0], &saved[2]), (&took[0], &took[2]), "of the first");
+
+    let (doc, _) = project.sample.json(&["analyze", "graph"]);
+    let checks = &doc["graph"]["kinds"][1];
+    assert_eq!(checks["kind"], "typecheck", "{doc}");
+    let told = |of: &str| {
+        let number = |at: &str| checks[of].pointer(at).and_then(Value::as_u64);
+        ["/times", "/time/recorded", "/core/recorded"].map(number)
+    };
+    // Nobody measures the processor time of a check.
+    assert_eq!(told("both_run"), [Some(4), Some(4), Some(0)], "{doc}");
+    assert_eq!(told("both_reuse"), [Some(2), Some(2), Some(0)], "{doc}");
 }

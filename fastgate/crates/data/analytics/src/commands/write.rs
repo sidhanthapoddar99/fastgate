@@ -3,7 +3,7 @@
 //! together never lose a total.
 
 use super::cause::cause_key;
-use super::records::{self, Listed, Records};
+use super::records::{self, Beside, Listed, Records};
 use super::{
     Command, DiskReading, KEEP_DAYS, Measured, NEWEST_FOR_A_PASS, Reused, TargetCost, columns,
     disk, short_id, units,
@@ -25,6 +25,8 @@ pub struct Ended<'a> {
     pub command: Option<&'a Command>,
     /// What `command` leaves beside its costs.
     pub records: Option<&'a Records>,
+    /// What the run graph would have done with each thing that `command` worked on.
+    pub beside: &'a [Beside],
     /// The cases of the targets of these runs.
     pub listed: &'a [Listed],
     /// The suggestions `command` found at its end, when it looked for them.
@@ -54,6 +56,7 @@ pub fn record_ended(store: &mut Store, ended: Ended<'_>) -> fastgate_diag::Resul
             if let Some(kept) = ended.records {
                 records::insert(tx, command, kept, known)?;
             }
+            records::insert_beside(tx, command, ended.beside, known)?;
             follow(tx, command, ended.held)?;
         }
         for listed in ended.listed {

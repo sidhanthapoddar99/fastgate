@@ -33,7 +33,7 @@ fn widths() -> Widths {
 }
 
 /// A command that says all that a row can hold.
-fn told() -> Command {
+pub(super) fn told() -> Command {
     let mut c = command("a", NOON);
     c.args = Some(vec!["run".into(), "it's \"x\"".into()]);
     c.wait_kind = Some("memory".into());
@@ -71,7 +71,7 @@ fn told() -> Command {
 }
 
 /// What a store that ends at `step` can hold of [`told`].
-fn known_at(step: u32) -> Command {
+pub(super) fn known_at(step: u32) -> Command {
     let mut c = told();
     let lacks = |schema| step < schema;
     if lacks(ASKED_SCHEMA) {

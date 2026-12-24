@@ -139,7 +139,7 @@ fn four_nested_typechecks_start_together_and_retire_cleanly() {
         assert_eq!(child["units"][0]["status"], "passed", "{child}");
         assert_eq!(child["units"][0]["checked"], 2, "{child}");
         assert_eq!(child["threads"], 1, "{child}");
-        assert_eq!(child["memory_bytes"], 768 << 20, "{child}");
+        assert_eq!(child["memory_bytes"], 4_u64 << 30, "{child}");
         let lease = child["lease"].as_str().unwrap();
         assert!(overlap.contains(lease), "{child}");
         assert_tool_cpu_policy(&parent, lease, "preflight", 1, &mask);
@@ -195,13 +195,6 @@ fn tool_witness(parent: &Sample, lease: &str, phase: &str) -> Value {
 
 fn configure_child(child: &Sample, source_files: usize) {
     let root = child.dir.path();
-    let config = root.join("fastgate.toml");
-    let text = crate::common::project_text(&config).unwrap();
-    crate::common::write_project(
-        config,
-        format!("{text}\n[share]\nmemory = '768MiB'\ncpu = '4'\n"),
-    )
-    .unwrap();
     let tsc = TSC.replace(r#""$PWD/a.ts" "$PWD/b.ts""#, r#""$PWD"/*.ts"#);
     fs::write(root.join("web/tsc"), format!("{CHILD_WITNESS}\n{tsc}")).unwrap();
     fs::write(root.join("web/a.ts"), "export const value = 2;\n").unwrap();
@@ -215,7 +208,8 @@ fn configure_child(child: &Sample, source_files: usize) {
     git(root, &["add", "--", "web"]);
 }
 
-const PARENT_MEMORY: (&str, &str) = ("FG_TEST_COLD_MEMORY_MIB", "4096");
+/// Room for four type checks, which start with 4 GiB each, beside the program that starts them.
+const PARENT_MEMORY: (&str, &str) = ("FG_TEST_COLD_MEMORY_MIB", "20480");
 
 fn configure_parent(parent: &Sample, children: &[Sample]) {
     let root = parent.dir.path();
@@ -231,8 +225,8 @@ fn configure_parent(parent: &Sample, children: &[Sample]) {
         .join(", ");
     let config = format!(
         r#"
-[share]
-memory = "4GiB"
+[machine]
+memory = "20GiB"
 cpu = "4"
 
 [target.outer]

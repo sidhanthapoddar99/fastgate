@@ -1,5 +1,6 @@
 //! The one look a day, after an answer, at what fastgate keeps and nobody needs: old temporary
-//! projects, the build folders of every project, and the old versions of crates that Cargo keeps.
+//! projects, run graphs that nobody needs or that hold far too much, the build folders of every
+//! project, and the old versions of crates that Cargo keeps.
 //! One small file says when that was, and a command that finds a look done today does nothing more.
 //! A look that could not say so would come again after every answer, so without that file is none.
 
@@ -13,6 +14,7 @@ use fastgate_base::time::now_ms;
 use fastgate_diag::Diagnostic;
 use fastgate_exec::scratch::Scratch;
 use fastgate_lang_rust::builds::old::{self, Folder, Rule};
+use fastgate_projects::Swept;
 use fastgate_queue::{Queue, disk};
 use fastgate_schedule::model::DiskPolicy;
 use fastgate_store::{Area, Home, ProjectId, entry_dir};
@@ -26,6 +28,9 @@ use std::time::{Duration, Instant};
 
 /// How long a command that gave its answer goes on for the look. The next one does the rest.
 const AFTER_AN_ANSWER: Duration = Duration::from_secs(2);
+/// How long it may go on for a fold of the project's run graph. That comes once for each megabyte
+/// that the runs wrote, and one that is broken off begins from the start the next time.
+const FOLDING: Duration = Duration::from_secs(10);
 /// The file in [`Area::Cleanup`] that holds a [`Day`].
 const LAST_LOOK: &str = "last-look.json";
 /// The lock of who looks. A file of its own, because each write puts a new file at [`LAST_LOOK`].
@@ -151,6 +156,8 @@ impl AfterAnswer {
         let _ =
             fastgate_cache::maintenance::trim_passes(&self.home, &self.project, self.pass_limit);
         let mut said = self.made_room.take().unwrap_or_default();
+        // The runs told the project's run graph more than it can take in at every start.
+        fastgate_projects::fold_graphs(&self.home, &self.project, Instant::now() + FOLDING);
         said.extend(self.look());
         if !quiet {
             for line in said {
@@ -176,7 +183,7 @@ impl AfterAnswer {
         let until = Instant::now() + AFTER_AN_ANSWER;
         let (mut said, mut ended) = (Vec::new(), true);
         if every {
-            ended = !temporary_projects(&self.home, until, &mut said);
+            ended = !old_projects(&self.home, until, &mut said);
         }
         let (rule, how) = (self.rule(), How::Until(until));
         if let Some(rule) = rule.filter(|_| every) {
@@ -363,10 +370,18 @@ fn old_versions(
     ended
 }
 
-/// Removes old temporary projects, and says whether the time was up before all of them were gone.
-fn temporary_projects(home: &Home, until: Instant, said: &mut Vec<String>) -> bool {
+/// Removes old temporary projects and run graphs that nobody needs, begins run graphs anew that hold
+/// far too much, and says whether the time was up before all that nobody needs was gone.
+fn old_projects(home: &Home, until: Instant, said: &mut Vec<String>) -> bool {
     let now = i64::try_from(now_ms()).unwrap_or(0);
     let swept = fastgate_projects::sweep(home, now, until);
+    said.extend(said_of(&swept));
+    swept.more
+}
+
+/// One line for each kind of thing that the sweep did.
+fn said_of(swept: &Swept) -> Vec<String> {
+    let mut said = Vec::new();
     if !swept.removed.is_empty() {
         said.push(format!(
             "removed what was kept of temporary projects that last ran over a week ago: {}{}",
@@ -374,14 +389,32 @@ fn temporary_projects(home: &Home, until: Instant, said: &mut Vec<String>) -> bo
             rest(swept.more)
         ));
     }
+    let graphs = |count| match count {
+        1 => "1 run graph".to_owned(),
+        count => format!("{count} run graphs"),
+    };
+    if swept.anew > 0 {
+        said.push(format!(
+            "began {} anew that took over 100 times the room of the newest results",
+            graphs(swept.anew)
+        ));
+    }
+    if swept.graphs > 0 {
+        let graphs = graphs(swept.graphs);
+        said.push(format!(
+            "removed {graphs} that nothing used for 90 days, or for a week where the repository is \
+             gone{}",
+            rest(swept.more)
+        ));
+    }
     if !swept.failed.is_empty() {
         said.push(format!(
-            "could not remove what was kept of old temporary projects, and the first run of another \
-             day tries again: {}",
+            "could not remove what was kept of old temporary projects or a run graph that nobody \
+             needs, and the first run of another day tries again: {}",
             swept.failed.join("; ")
         ));
     }
-    swept.more
+    said
 }
 
 #[cfg(all(test, unix))]

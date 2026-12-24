@@ -10,6 +10,7 @@
 //! every first look has ended: it asks Git and the disk again. Any target whose inputs moved
 //! between looks, or whose snapshot thread panicked, runs fresh.
 
+use super::graph::Passes;
 use super::key::{Built, action, effective_environment, settings, written_environment};
 use super::miss::NO_MATCH;
 use super::narrowed::{Builds, Found, Keys, Place};
@@ -18,7 +19,7 @@ use super::snapshot::{Snapshot, until};
 use super::{Choice, Pending, Run, Start, around, boundary, fresh};
 use crate::session::ReusedPass;
 use fastgate_cache::Unkeyable;
-use fastgate_cache::declared::Listing;
+use fastgate_cache::declared::{Listing, Stamps};
 use fastgate_cache::input::InputStamp;
 use fastgate_cache::ordinary::{
     Lookup, PassKeys, SampleRate, SharedParts, VerdictNote, VerdictPass, VerdictScope,
@@ -165,6 +166,7 @@ impl<'a> Run<'a> {
             }
             return decided;
         }
+        self.graph_prepare();
         if multiple.is_empty() && self.try_apply_handoff(asked, &mut decided) {
             return decided;
         }
@@ -191,6 +193,7 @@ impl<'a> Run<'a> {
             && let Some(place) = self.checks.draw(matched.len())
         {
             let Matched { looked, pass, .. } = matched.remove(place);
+            self.graph_ask(&looked, Passes::Match(None), lookups.stamps());
             self.verify(looked, pass);
         }
         for target in asked.iter().map(|(target, _)| target) {
@@ -469,7 +472,7 @@ impl<'a> Run<'a> {
             };
             let target = found.looked.target.clone();
             let cases = found.pass.cases.exact.clone();
-            match self.settle(found, (&artifacts, since)) {
+            match self.settle(found, (&artifacts, since), confirmations.stamps()) {
                 Some(reused) => {
                     decided.cases.insert(target.clone(), cases);
                     decided.reused.insert(target, reused);
@@ -637,10 +640,12 @@ impl<'a> Run<'a> {
                 None => note.protected_unwatched += 1,
             }
         }
+        let builds = keys.answering();
         let looked = Looked {
             target,
             pending: Pending {
                 choice: Choice {
+                    builds,
                     missed: matches!(decision, Lookup::Miss(_)),
                     matched: matches!(decision, Lookup::Hit(_) | Lookup::Sample(_)),
                     key: keys.own.alone,
@@ -660,7 +665,7 @@ impl<'a> Run<'a> {
             },
             note,
         };
-        Ok(self.sort(looked, decision, place))
+        Ok(self.sort(looked, decision, (place, listing.stamps())))
     }
 
     /// A first look's match, which waits for its second look, or else the decision kept: a miss,
@@ -670,7 +675,7 @@ impl<'a> Run<'a> {
         &mut self,
         mut looked: Looked,
         decision: Lookup<VerdictPass>,
-        place: Place,
+        (place, stamps): (Place, &Arc<Stamps>),
     ) -> Option<Matched> {
         // A read audit runs every target fresh, whatever the store holds.
         if self.audit
@@ -684,11 +689,13 @@ impl<'a> Run<'a> {
             && let Some(why) = looked.pending.before.draft.take()
         {
             looked.note.why = why;
+            self.graph_ask(&looked, Passes::Run, stamps);
             self.wait(looked, None);
             return None;
         }
         match decision {
             Lookup::Sample(pass) if self.shadow.is_none() => {
+                self.graph_ask(&looked, Passes::Match(None), stamps);
                 self.verify(looked, pass);
                 None
             }
@@ -698,6 +705,7 @@ impl<'a> Run<'a> {
                 place,
             }),
             _ => {
+                self.graph_ask(&looked, Passes::Run, stamps);
                 self.wait(looked, None);
                 None
             }
@@ -778,6 +786,7 @@ impl<'a> Run<'a> {
         &mut self,
         found: Matched,
         (artifacts, since): (&[InputStamp], (i64, i64)),
+        stamps: &Arc<Stamps>,
     ) -> Option<Reused> {
         let Matched {
             mut looked,
@@ -785,6 +794,8 @@ impl<'a> Run<'a> {
             place: Place { key, whole, .. },
         } = found;
         looked.note.origin = Some(pass.origin.clone());
+        let evidence = self.store.evidence(&self.loaded.root, artifacts);
+        self.graph_ask(&looked, Passes::Match(Some(evidence)), stamps);
         if let Some(ledger) = self.shadow.as_mut() {
             looked.note.state = VerdictState::Sampled;
             looked.note.why = "shadow mode: a matching verified pass was found, and the target \
@@ -830,7 +841,7 @@ impl<'a> Run<'a> {
             }
         }
         note.told.work = self.work(&target, &pending.choice.failed);
-        note.told.evidence = Some(self.store.evidence(&self.loaded.root, artifacts));
+        note.told.evidence = Some(evidence);
         self.decisions.insert(target, (Some(key), note));
         let reused = ReusedPass {
             origin: pass.origin,

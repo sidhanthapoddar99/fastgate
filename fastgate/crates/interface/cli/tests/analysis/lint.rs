@@ -645,7 +645,7 @@ fn a_later_unit_cannot_invalidate_an_earlier_native_only_input() {
         &config,
         format!(
             r#"
-[share]
+[machine]
 cpu = "1"
 {units}
 [target.second]

@@ -699,11 +699,8 @@ impl Driver<'_, '_> {
                         .map(|file| file.seal.clone()),
                     start: batch.starts.get(id.run_name()).cloned(),
                     shares_passes: !batch.starts.is_empty(),
-                    of_gate: self
-                        .ctx
-                        .run_worker
-                        .as_ref()
-                        .is_some_and(crate::frame::WorkerPlan::of_gate),
+                    gate_run_began_ms: (self.ctx.run_worker.as_ref())
+                        .and_then(|plan| plan.gate_run_began_ms(self.work.started)),
                 };
                 if let Some(build) = &leaf.build {
                     let told = batch.suites.starts(run.as_str(), build.place);

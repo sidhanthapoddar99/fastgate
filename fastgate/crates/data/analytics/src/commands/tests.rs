@@ -1,6 +1,7 @@
 mod causes;
 mod columns;
 mod dispatch;
+mod graph;
 mod held;
 mod newest;
 mod periods;
@@ -8,6 +9,7 @@ mod records;
 mod reuse;
 mod short_ids;
 mod units;
+mod upgrade;
 mod window;
 use super::*;
 use crate::store::MIGRATIONS;

@@ -82,6 +82,7 @@
       "description": "Machine-wide environment filtering for test runs (`strip-session-env`, `env-mode`, `pass-env`).",
       "default": {
         "reuse": true,
+        "run-graph": "beside",
         "strip-session-env": [],
         "env-mode": "inherit",
         "pass-env": []
@@ -665,6 +666,11 @@
           "description": "Which earlier passes a run reuses. `false` is `--no-cache` for every run. A project's own\nvalue wins over it.",
           "default": true
         },
+        "run-graph": {
+          "$ref": "#/$defs/RunGraph",
+          "description": "Whether each run writes down what its checks read, found and gave, and compares what that says\nwith the passes it keeps. No project sets it.",
+          "default": "beside"
+        },
         "strip-session-env": {
           "type": "array",
           "default": [],
@@ -726,6 +732,21 @@
           "description": "None. Every run behaves as with `--no-cache`."
         }
       ]
+    },
+    "RunGraph": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "off",
+          "description": "Nothing is written and nothing is asked."
+        },
+        {
+          "type": "string",
+          "const": "beside",
+          "description": "It is written and asked beside the kept passes, and decides nothing. `fastgate analyze` shows\nwhere the two do not agree."
+        }
+      ],
+      "description": "What the run graph of a project is for."
     },
     "EnvMode": {
       "oneOf": [

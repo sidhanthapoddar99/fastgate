@@ -37,12 +37,13 @@ pub use passes::{
     Block, BoundLookup, Distrust, Lookup, NotStored, Outlives, PassKeys, Passes, Why, Within,
 };
 pub use recipe::text_digest;
+pub(crate) use verdict::input_role;
 pub use verdict::{
     Cases, KeyedInputs, KeyedRun, SharedParts, VerdictKey, VerdictPass, VerdictScope, of_the_system,
 };
 pub use verdict_notes::{ChangedEnvironment, Told, VerdictDiff, VerdictNote, VerdictState};
 pub use verdict_notes::{
-    PreparationChange, PreparationOutcome, Unverified, compiled, counted, ignored,
+    PreparationChange, PreparationOutcome, Unverified, compared, compiled, counted, ignored,
 };
 
 const MAX_ENTRY: usize = 16 << 20;
@@ -50,7 +51,7 @@ const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 pub struct Results {
     folder: PathBuf,
-    keys: fastgate_store::CaseKeys,
+    pub(crate) keys: fastgate_store::CaseKeys,
     /// Whether it was opened to be written. A plan only looks.
     writable: bool,
     /// Whether a new file can be made in it, and whether the blocks that killed runs left are marks
@@ -301,4 +302,4 @@ fn unavailable(_: impl std::fmt::Debug) -> Unkeyable {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

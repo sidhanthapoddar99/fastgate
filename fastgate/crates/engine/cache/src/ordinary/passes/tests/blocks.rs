@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::maintenance::trim_passes;
+use crate::ordinary::counted::Record;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 impl Verdict {
@@ -259,6 +260,37 @@ fn a_mark_goes_once_no_pass_and_no_attempt_from_before_it_is_left() {
     set(mark, 32);
     clean();
     assert_eq!(there(), 0);
+}
+
+/// A checkout that is gone leaves the record of each of its targets, which can be large.
+#[test]
+fn a_record_goes_once_its_pass_is_too_old_to_answer() {
+    let v = Verdict::new();
+    let (store, root) = (&v.fixture.store, v.fixture.root.path());
+    v.passes("red")
+        .fail(&v.key(&v.inputs(&["input"], "same")), None)
+        .unwrap();
+    let keep = |target: &str| {
+        let kept = store.keep_counted((root, target), &Record::default(), || Some(()));
+        kept.unwrap().unwrap();
+    };
+    let records = || {
+        let files = fs::read_dir(store.folder()).unwrap();
+        let files = files.map(|file| file.unwrap().path());
+        let record = |path: &PathBuf| path.extension().is_some_and(|end| end == "json");
+        let name = |path: &PathBuf| path.file_name().unwrap().to_str().unwrap().to_owned();
+        let counted = files.filter(|path| record(path) && name(path).starts_with("counted-"));
+        counted.collect::<Vec<_>>()
+    };
+    keep("gone");
+    let gone = records().remove(0);
+    let then = SystemTime::now() - Duration::from_hours(24 * 32);
+    let file = fs::File::options().write(true).open(&gone).unwrap();
+    file.set_modified(then).unwrap();
+    keep("here");
+    assert_eq!(records().len(), 2);
+    trim_passes(&v.fixture.home, &v.fixture.project, 0).unwrap();
+    assert!(!gone.exists() && records().len() == 1, "{:?}", records());
 }
 
 /// The file is there for a moment before its owner holds it. Whoever looks for the blocks that killed

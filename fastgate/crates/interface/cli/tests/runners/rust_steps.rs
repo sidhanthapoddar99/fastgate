@@ -18,7 +18,7 @@ fn a_target_beside_a_step_builds_no_part_whose_parent_waits_for_it() {
         )
     };
     let config = format!(
-        "[share]\ncpu = '4'\n[step.generate]\ncommand = ['sh', '-c', {wait}]\ntimeout = '30s'\n\
+        "[machine]\ncpu = '4'\n[step.generate]\ncommand = ['sh', '-c', {wait}]\ntimeout = '30s'\n\
          {}{}[target.ab]\nrunner = 'parts'\nparts = ['a', 'b']\nneeds = ['generate']\n\
          [target.c]\nrunner = 'rust'\npackages = ['c']\nlib = true\n",
         rust("a"),

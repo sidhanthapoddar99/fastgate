@@ -27,7 +27,7 @@ pub use opens::Opens;
 pub use seen::Kind;
 
 use crate::Unkeyable;
-use crate::declared::{Owned, Scopes};
+use crate::declared::{Owned, Scopes, from_project};
 use crate::input::{InputKind, InputStamp};
 use crate::key::feed;
 use fastgate_base::path::canonical;
@@ -41,6 +41,7 @@ use scan::{Table, look, scan};
 use seen::Look;
 use sha2::{Digest, Sha256};
 use stamp::unreadable;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -320,11 +321,11 @@ impl Files {
             (seen, _) => seen,
         };
         let seen = seen.filter(|seen| seen.kind != Kind::Absent);
-        Ok(seen.map(|seen| {
-            let state = [seen.kind as u8, u8::from(seen.executable)];
-            let digest = stamp::sealed(&[&state, &seen.digest]);
-            InputStamp::listed((path.into(), kind), digest, seen.revision())
-        }))
+        Ok(
+            seen.map(|seen| {
+                InputStamp::listed((path.into(), kind), seen.sealed(), seen.revision())
+            }),
+        )
     }
 
     /// Where `path` stands in the list.
@@ -335,6 +336,20 @@ impl Files {
     /// Whether a listed file lies in the folder at `path`.
     pub fn holds_folder(&self, path: &Path) -> bool {
         !self.listed_under(path).is_empty()
+    }
+
+    /// Each listed file, by its path from the project's folder, with what stands for its content and
+    /// its kind as an input's stamp has it: `None` for one that this look did not read, and zeros
+    /// for one that is gone from the disk.
+    pub(crate) fn contents(&self) -> impl Iterator<Item = (Cow<'_, Path>, Option<[u8; 32]>)> {
+        let prefix = self.prefix();
+        self.table.rows().map(move |(path, seen)| {
+            let content = seen.map(|seen| match seen.kind {
+                Kind::Absent => [0; 32],
+                _ => seen.sealed(),
+            });
+            (from_project(Path::new(path), prefix), content)
+        })
     }
 
     /// Every listed path, relative to the checkout's top, sorted.

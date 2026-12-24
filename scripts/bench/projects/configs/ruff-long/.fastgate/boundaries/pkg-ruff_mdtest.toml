@@ -8,4 +8,4 @@ include = ["crates/ruff_linter/resources/mdtest/**/*.md"]
 [target.ruff_mdtest-harness]
 runner = "command"
 command = ["cargo", "test", "--locked", "-p", "ruff_mdtest", "--test", "mdtest"]
-threads = 4
+parallel = true

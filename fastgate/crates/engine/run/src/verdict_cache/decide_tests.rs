@@ -6,11 +6,12 @@
 
 use super::key::{Built, action, settings, written_environment};
 use super::tests::{NONE, committed_checkout, drawn_run, passing_report, scope};
-use super::{Run, Scope, around};
+use super::{Mark, Run, Scope, around};
 use crate::contract::{Runner, Schedule};
 use crate::language::{Ask, Fact, Ignored, Language, Languages, PassInputs, TestsFrom, ToolQuery};
 use crate::verdict::{CaseStatus, TargetStatus};
 use fastgate_base::{fs::claimed::Claimed as Folder, test_git::git};
+use fastgate_cache::graph::Reply;
 use fastgate_cache::ordinary::{
     KeyedRun, SampleRate, VerdictKey, VerdictNote, VerdictScope, VerdictState,
 };
@@ -418,7 +419,8 @@ fn share_a_build(loaded: &mut Loaded) {
 }
 
 /// A pass is stored under the build that made it. It answers a run that surely makes that build, in
-/// any worktree. Where the language says nothing, the group's pass answers in its own alone.
+/// any worktree. Where the language says nothing, the group's pass answers in its own alone, and
+/// the run graph would not answer with it, because nobody looked into the build folder.
 #[test]
 fn a_pass_answers_only_a_run_that_makes_its_build() {
     use TestsFrom::{GroupBuild, HeldBuild, OwnBuild};
@@ -438,7 +440,9 @@ fn a_pass_answers_only_a_run_that_makes_its_build() {
         let known = Languages::new().with(&lang);
         let dir = checkout.claim("made");
         let mut run = checkout.run(&checkout.home, &dir, &known);
+        run.part_of("another run than those below");
         run.decide_all(&checkout.asked(one));
+        run.mark("t", Mark::Start);
         let mut report = passing_report(one);
         report.targets[0].build_mode = Some(made);
         assert_eq!(run.finish(&report, Ok(())).stored.len(), 1);
@@ -464,6 +468,10 @@ fn a_pass_answers_only_a_run_that_makes_its_build() {
                 let reused = run.decide_all(&checkout.asked(one)).reused;
                 let expected = answered.contains(&from);
                 assert_eq!(reused.contains_key("t"), expected, "{made} {from:?}");
+                let reply = run.graph_replies().remove("t").expect("a reply");
+                let graph = expected && (made == "alone" || from.is_some());
+                let proved = matches!(reply, Reply::Proved(_));
+                assert_eq!(proved, graph, "{made} {from:?}: {reply:?}");
                 if let (false, Some(from)) = (expected, from) {
                     let why = &run.decisions["t"].1.why;
                     let says = match from {
@@ -845,6 +853,10 @@ mod beside_mise;
 mod build_folders;
 mod built_beside;
 mod cargo_advice;
+mod compared;
+mod graph;
+mod graph_checks;
+mod graph_fields;
 #[cfg(all(test, unix))]
 mod ignored_script;
 #[cfg(all(test, unix))]

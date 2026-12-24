@@ -116,7 +116,7 @@ A command unit is a `runner = "command"` target with a `rung` (`02_config.md` §
 
   `fastgate check` names a unit whose language no unit on the other rung checks, with the unit to add (FG9017), so run it after you add or change a unit. Other files, such as `.go`, `.c` or `.cs`, need no native unit. When a file of these kinds has none, that rung is `could-not-run` and the gate exits 3 (FG9016), because no tool looked at the file. A command unit never counts for this, so ESLint alone does not cover a `.ts` file. A passing default Clippy unit on the lint rung also covers the typecheck rung for every module it checked, so a Rust crate needs no Clippy unit on the typecheck rung (`02_config.md` § Clippy and rustfmt). The typecheck rung's `lint_credit` in `--json` names each lint unit it took and the changed files it took it for, and a `--all` gate lists the unit with no files. When a file that this unit rests on moves before the typecheck rung ends, the gate is not green (FG9013). A Rust file that no `mod` line reaches is never covered, so delete it or wire it in. A changed source that no unit checked and that `[gate.without-paths]` names for the rung needs no pass there: the rung's row says `intentionally unchecked` with each file and its glob, and `--json` lists them under `waived` (`02_config.md` § Lint, format and typecheck units).
 - A gate is green only when all its parts read the same files. It looks at the checkout before it starts, before the tests and at the end. When a file that a part read changed since, it exits 3 with FG9013 and names the file, the part and the time, such as "`src/a.ts`, which `types` reads, changed while the tests ran". Stop the edits and run it again: what still holds is reused. An edit while the gate still waits in the queue does not stop it: it chooses its work again from the files and the stored passes as they are when its turn comes. A file that no part of the gate reads may change, except while a lint or type tool runs. So may a file that the target which reads it names in its own `rewrites`, or that a step of that target names in its `outputs`. Neither line helps when a built-in lint, format or typecheck tool reads the file too, because it checked the older bytes (`04_reuse.md` § Files a run writes). A gate that is red stays red, exit 1.
-- `--max-threads <n>` and `--max-memory <size>`, such as `8GiB`, keep one gate smaller than its share, within the queue's and the project's limits. Use them on a shared machine instead of changing the reserve, which needs the user's yes.
+- `--max-threads <n>` and `--max-memory <size>`, such as `8GiB`, keep one gate smaller than what the queue would give it. Use them on a shared machine instead of changing the reserve, which needs the user's yes.
 - The check rung compares the tree with the commit the gate began from. A commit made while the tests ran is still checked, and a base that is no longer an ancestor of `HEAD` is a fault.
 - When the run's private database servers cannot be retired after the rungs, the rungs keep their verdicts and the cleanup error is added beside them: a gate that was green exits 3, a red one stays 1. `fastgate db gc --stop` retires the servers once nothing of the run is alive.
 - The gate reuses passes as `run` does. `--no-cache` runs every target and unit fresh and saves no pass, so the gate after it runs them again. Leave it out of a gate whose passes you want to reuse.
@@ -171,6 +171,7 @@ Both exit 0 when no change needed a check. When a change selects a command unit,
 | `fastgate analyze compare` | from 0.7.1, whether something got faster: two periods, two versions of fastgate or two runs, like against like (`19_analyze.md` § Did it get faster) |
 | `fastgate analyze trend <target>` | from 0.7.1, one target per day and per version, and the days on which it changed |
 | `fastgate analyze reuse` | from 0.7.1, how often an earlier pass answered for a test target or a unit of a gate, and why the others ran (`19_analyze.md` § Why targets ran again) |
+| `fastgate analyze graph` | from 0.8.1, how often the project's run graph would have answered as the kept passes did, and every green of the graph that was red (`19_analyze.md` § What the run graph would have done) |
 | `fastgate analyze time` | from 0.7.1, where the time went by day, or with `--by` by project, target, command, worktree, starter, session or hour (`19_analyze.md` § The time by one thing) |
 | `fastgate analyze machine` | from 0.7.1, what the runs waited for, how many were at work at once, and how much of their memory their targets held |
 | `fastgate analyze failures` | from 0.7.1, what went red, each cause once, and the targets that were red and green in one state |
@@ -187,15 +188,15 @@ Both exit 0 when no change needed a check. When a change selects a command unit,
 
 ## `fastgate projects`
 
-From 0.7.1, `fastgate projects` lists what fastgate keeps of every project on this machine: its kept runs, its last run, the bytes of its logs, passes and builds in fastgate's home, and a mark. `active` has a run or a kept service that is alive, `temporary` has every checkout in the system's folders for temporary files, such as `/tmp` and `/var/tmp`, whatever `TMPDIR` says, and `gone` has no folder any more.
+From 0.7.1, `fastgate projects` lists what fastgate keeps of every project on this machine: its kept runs, its last run, the bytes of its logs, passes, builds and run graph in fastgate's home, and a mark. `active` has a run or a kept service that is alive, `temporary` has every checkout in the system's folders for temporary files, such as `/tmp` and `/var/tmp`, whatever `TMPDIR` says, and `gone` has no folder any more.
 
 Use `fastgate projects remove` after you made a project to try something, and when the user asks to clean up:
 
 ```text
 $ fastgate projects remove trial
 Would remove 1 project, 3 runs, 152.0 KiB in fastgate's home (41 rows of the history):
-project             runs  last run       logs    passes   builds  mark       folder of the last run
-trial-4f2a9c01d7be     3  1h ago    124.0 KiB  20.0 KiB  8.0 KiB  temporary  /tmp/trial
+project             runs  last run      logs    passes   builds     graph  mark       folder of the last run
+trial-4f2a9c01d7be     3  1h ago    96.0 KiB  20.0 KiB  8.0 KiB  28.0 KiB  temporary  /tmp/trial
 Nothing was removed. --apply removes them, and that can not be undone. The sums of a day by who started the runs name no project, so they stay as they are.
 $ fastgate projects remove trial --apply
 Removed 1 project, 3 runs, 152.0 KiB in fastgate's home (41 rows of the history):
@@ -203,7 +204,7 @@ Removed 1 project, 3 runs, 152.0 KiB in fastgate's home (41 rows of the history)
 
 - Name one or more projects, or choose them with `--temporary`, `--gone` and `--unused 30d`. Several filters choose the projects that fit all of them.
 - Without `--apply` it only shows what would go. A removal can not be undone, so remove without asking only a project that you made yourself in this session. For any other, show the user the preview and ask.
-- It removes the runs, times, failures, suggestions, logs, passes and builds in fastgate's home. It never touches the project's own folder, and a removed project that runs again starts as a new one.
+- It removes the runs, times, failures, suggestions, logs, passes, builds and run graphs in fastgate's home. It never touches the project's own folder, and a removed project that runs again starts as a new one.
 - `gone` also fits a project on a disk that is not mounted. Check the folder's path before you apply `--gone`.
 - An active project is refused by name (FG1035). With a filter it stays, and the others go.
 - A temporary project goes by itself seven days after its last run, so leave the ones that are not yours.

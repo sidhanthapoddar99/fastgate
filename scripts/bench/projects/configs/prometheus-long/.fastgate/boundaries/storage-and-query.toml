@@ -78,7 +78,7 @@ packages = ["./storage/remote/otlptranslator/prometheusremotewrite"]
 [target.go-tsdb]
 runner = "command"
 command = ["go", "test", "./tsdb"]
-threads = 4
+parallel = true
 
 [target.go-tsdb-index]
 runner = "go"

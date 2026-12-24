@@ -33,7 +33,8 @@ pub type Tell = Box<dyn Fn(Told<'_>) + Send + Sync>;
 
 /// A held share. The run drops it only after its process trees retire.
 pub trait Share {
-    /// Unix milliseconds when this run received its own grant, when known.
+    /// Unix milliseconds when this run received its own grant, or when it began in the older grant
+    /// of its gate. `None` when nobody knows it.
     fn granted_at_ms(&self) -> Option<u64> {
         None
     }

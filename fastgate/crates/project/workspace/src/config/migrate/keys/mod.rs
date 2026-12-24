@@ -3,6 +3,7 @@
 
 pub(super) mod numbers;
 pub(super) mod old_builds;
+pub(super) mod share;
 
 use std::ops::Range;
 use toml_edit::{Document, Item, TableLike};

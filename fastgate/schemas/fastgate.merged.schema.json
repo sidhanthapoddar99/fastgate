@@ -108,11 +108,6 @@
         "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
       }
     },
-    "share": {
-      "$ref": "#/$defs/ShareSection",
-      "description": "The most of fastgate's machine budget this project's runs may hold at once, across all\nits worktrees. Without it, a project may use the whole budget.",
-      "default": {}
-    },
     "rust": {
       "$ref": "#/$defs/RustSection",
       "description": "Rust language and Rust test settings.",
@@ -738,12 +733,12 @@
         },
         "git-ignore": {
           "type": "boolean",
-          "description": "Skip Git-ignored entries in declared input globs. Literal inputs still count. It has no\neffect on a target that declares no inputs.",
+          "description": "Does nothing any more, and stays so that an older config loads. fastgate decides which files\nthat Git ignores a pass counts. `.fastignore`, `include` and `reads` change that.",
           "default": true
         },
         "default-excludes": {
           "type": "boolean",
-          "description": "With git-ignore off, still skip the built-in list of Git-ignored directories in owner rules.",
+          "description": "Does nothing any more, and stays so that an older config loads. fastgate decides which files\nthat Git ignores a pass counts. `.fastignore`, `include` and `reads` change that.",
           "default": true
         },
         "strip-session-env": {
@@ -901,22 +896,6 @@
         "targets"
       ],
       "description": "An explicitly named filesystem tree, with the targets that read its files."
-    },
-    "ShareSection": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "cpu": {
-          "type": "string",
-          "description": "Threads: a count, such as `8`, or a percentage of fastgate's thread budget, such as `50%`.",
-          "pattern": "^((100|[1-9]?[0-9])%|0|[1-9][0-9]*)$"
-        },
-        "memory": {
-          "type": "string",
-          "description": "Memory: a size, such as `32GiB`, or a percentage of fastgate's memory budget.",
-          "pattern": "^((100|[1-9]?[0-9])%|(0|[1-9][0-9]*)(\\.[0-9]+)?(KiB|MiB|GiB|TiB))$"
-        }
-      }
     },
     "RustSection": {
       "type": "object",
@@ -1492,7 +1471,7 @@
         },
         "git-ignore": {
           "type": "boolean",
-          "description": "Override the project's Git-ignore policy for this target's declared inputs. It has no effect\non a target that declares none."
+          "description": "Does nothing any more, and stays so that an older config loads. fastgate decides which files\nthat Git ignores a pass counts. `.fastignore`, `include` and `reads` change that."
         },
         "rung": {
           "$ref": "#/$defs/Rung",
@@ -2242,7 +2221,7 @@
         },
         "git-ignore": {
           "type": "boolean",
-          "description": "Override the project's Git-ignore policy for this target's declared inputs. It has no effect\non a target that declares none."
+          "description": "Does nothing any more, and stays so that an older config loads. fastgate decides which files\nthat Git ignores a pass counts. `.fastignore`, `include` and `reads` change that."
         },
         "rung": {
           "$ref": "#/$defs/Rung",

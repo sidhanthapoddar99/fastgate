@@ -57,6 +57,12 @@ pub(super) fn steps<'a>(
     steps
 }
 
+/// What the `steps` say they make.
+pub(super) fn made(steps: &[(&str, &Step)]) -> Vec<Pattern> {
+    let outputs = steps.iter().flat_map(|(_, step)| &step.outputs);
+    outputs.map(placed).collect()
+}
+
 /// Whether a step that runs before `run` does not say what it reads.
 pub(crate) fn unsaid(config: &Config, above: &[String], run: &Run) -> bool {
     let steps = steps(config, above, run);

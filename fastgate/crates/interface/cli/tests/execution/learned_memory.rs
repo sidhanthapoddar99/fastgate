@@ -74,7 +74,7 @@ fn a_run_stopped_with_all_it_may_have_gets_half_the_threads_the_next_time() {
         return;
     }
     let sample = sample();
-    change(&sample, "[share]", "[share]\ncpu = \"4\"");
+    change(&sample, "[machine]", "[machine]\ncpu = \"4\"");
     change(&sample, "timeout", "parallel = true\ntimeout");
     sample.write("asked", "420");
     let (stopped, out) = sample.json(&["run", "work"]);
@@ -165,7 +165,7 @@ command = ["true"]
     sample.write(
         "fastgate.toml",
         &crate::common::bounded(format!(
-            "[share]\ncpu = \"4\"\nmemory = \"1200MiB\"\n{}{}",
+            "[machine]\ncpu = \"4\"\nmemory = \"1200MiB\"\n{}{}",
             target("left", "right"),
             target("right", "left")
         )),
@@ -214,7 +214,7 @@ fn rust_sample(in_build: bool) -> Sample {
     sample.write(
         "fastgate.toml",
         &crate::common::bounded(
-            "[share]\nmemory = \"2048MiB\"\n[target.heavy]\nrunner = \"rust\"\n",
+            "[machine]\nmemory = \"2048MiB\"\n[target.heavy]\nrunner = \"rust\"\n",
         ),
     );
     sample.write("asked", "600");

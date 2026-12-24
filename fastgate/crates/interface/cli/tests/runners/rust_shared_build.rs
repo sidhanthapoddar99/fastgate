@@ -156,4 +156,13 @@ fn a_run_and_a_gate_name_what_set_their_end() {
         checkout.sample.write(&file, "#[test]\nfn edited() {}\n");
     }
     said(&stdout(&checkout.ran(&["gate", "--test-all"])));
+    // The grant of a gate is older than its tests, and still they say what they waited for.
+    let kept = checkout.kept();
+    let targets = kept["targets"].as_array().expect("its targets");
+    let held: Vec<_> = targets.iter().map(|t| &t["held"]).collect();
+    assert_eq!(held.len(), 2, "{kept}");
+    for held in held {
+        assert_eq!(held["queued_for"], "step", "{kept}");
+        assert!((1_000..60_000).contains(&ms(&held["queued_ms"])), "{kept}");
+    }
 }

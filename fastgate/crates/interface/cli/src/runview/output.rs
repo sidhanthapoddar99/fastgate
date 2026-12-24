@@ -185,6 +185,7 @@ fn fields(
     let mut cases = json!(total);
     overlap::note(&mut targets, &mut cases, &overlapping(s));
     let (steps, left_out) = steps_and_left_out(s);
+    let run_graph = super::compared::of_targets(&targets);
     let mut fields = vec![
         ("run_id", json!(s.run_id)),
         ("run_dir", json!(s.run_dir)),
@@ -213,6 +214,7 @@ fn fields(
             json!(truncated || fails.len() > failures::MAX_FAILURES),
         ),
     ];
+    fields.extend(run_graph.map(|counts| ("run_graph", counts)));
     if !s.set_overrides.is_empty() {
         fields.push(("set", json!(s.set_overrides)));
     }

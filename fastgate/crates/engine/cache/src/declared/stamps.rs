@@ -4,6 +4,7 @@ use super::{Listing, refusal};
 use crate::Unkeyable;
 use crate::input::{InputKind, InputStamp, recheck_input};
 use crate::probe;
+use std::borrow::Cow;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -72,6 +73,13 @@ impl Stamps {
     pub(crate) fn cell(&self, root: &Path, path: PathBuf, kind: InputKind) -> StampCell {
         let mut cells = self.cells.lock().unwrap_or_else(PoisonError::into_inner);
         Arc::clone(cells.entry((root.to_owned(), path, kind)).or_default())
+    }
+
+    /// What a look of this moment saw at `path`, when there was one. It registers nothing.
+    pub(crate) fn seen(&self, root: &Path, path: PathBuf, kind: InputKind) -> Option<[u8; 32]> {
+        let cells = self.cells.lock().unwrap_or_else(PoisonError::into_inner);
+        let stamp = cells.get(&(root.to_owned(), path, kind))?.get()?;
+        stamp.as_ref().ok().map(|stamp| *stamp.digest())
     }
 
     /// Remembers that the look at `path` had no answer in its time.
@@ -174,17 +182,17 @@ fn listed(
     };
     let stamp = listing.files().stamp(inside, kind, late)?;
     let prefix = Path::new(&listing.place.repo.prefix);
-    Ok(stamp.map(|stamp| from_project(stamp, inside, prefix)))
+    Ok(stamp.map(|stamp| stamp.at(from_project(inside, prefix).into_owned())))
 }
 
-/// `stamp` of the file at `inside`, relative to the checkout's top, placed at its path from the
-/// project's folder `prefix`, which is the same in every worktree.
-pub(super) fn from_project(stamp: InputStamp, inside: &Path, prefix: &Path) -> InputStamp {
+/// The path from the project's folder `prefix` of the file at `inside`, both relative to the
+/// checkout's top. It is the same in every worktree.
+pub(crate) fn from_project<'p>(inside: &'p Path, prefix: &Path) -> Cow<'p, Path> {
     match inside.strip_prefix(prefix) {
-        Ok(own) => stamp.at(own.to_owned()),
+        Ok(own) => Cow::Borrowed(own),
         Err(_) => {
             let up = prefix.components().map(|_| "..").collect::<PathBuf>();
-            stamp.at(up.join(inside))
+            Cow::Owned(up.join(inside))
         }
     }
 }

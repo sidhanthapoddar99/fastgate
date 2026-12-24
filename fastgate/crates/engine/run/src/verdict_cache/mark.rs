@@ -52,8 +52,9 @@
 use super::{Pending, Run, Snapshot};
 use crate::session::{TargetReport, ended_red};
 use fastgate_cache::Unkeyable;
-use fastgate_cache::ordinary::{Block, Outlives, VerdictKey, Within};
+use fastgate_cache::ordinary::{Block, Distrust, Outlives, VerdictKey, Why, Within};
 use fastgate_diag::{Diagnostic, codes::run::PASS_NOT_WITHDRAWN};
+use std::collections::BTreeSet;
 use std::time::SystemTime;
 
 /// What a run remembers about a target.
@@ -77,6 +78,9 @@ impl Run<'_> {
     /// store as it is.
     pub fn mark(&mut self, target: &str, mark: Mark) -> bool {
         let some_cases = self.filters.on(target).is_some() && !self.always_runs(target);
+        if mark == Mark::Start {
+            self.graph_start(target);
+        }
         match mark {
             Mark::Start | Mark::Failing { .. } | Mark::Kept if some_cases => false,
             Mark::Start => self.mark_start(target),
@@ -104,7 +108,20 @@ impl Run<'_> {
         let Some(failed) = self.failed_key(target) else {
             return false;
         };
+        if !self.always_runs(target) {
+            return self.fail(target, &failed, block);
+        }
+        // The key of one that always runs names no file, so nothing of it stays in the graph.
         let marked = self.passes().fail(&failed, block);
+        self.graph_withdraw(target);
+        self.tell_end(target, marked)
+    }
+
+    /// Remembers a failure of `target` under the key `failed`, and says whether its older passes are
+    /// ended.
+    pub(super) fn fail(&mut self, target: &str, failed: &VerdictKey, block: Option<Block>) -> bool {
+        let marked = self.passes().fail(failed, block);
+        self.graph_red(target, failed);
         self.tell_end(target, marked)
     }
 
@@ -153,10 +170,12 @@ impl Run<'_> {
     pub(super) fn mark_red_ends<'e>(
         &mut self,
         ends: impl Iterator<Item = (&'e TargetReport, &'e (Pending, Result<Snapshot, Unkeyable>))>,
-    ) {
-        for (target, (pending, after)) in ends.filter(|(target, _)| ended_red(target)) {
-            self.mark_red_after(&target.name, pending, after.as_ref());
-        }
+    ) -> BTreeSet<String> {
+        let red = ends.filter(|(target, _)| ended_red(target));
+        let red = red.filter(|(target, (pending, after))| {
+            self.mark_red_after(&target.name, pending, after.as_ref())
+        });
+        red.map(|(target, _)| target.name.clone()).collect()
     }
 
     /// Remembers the red end of `target`, looked up as `pending`, for its files as `after` finds them
@@ -167,24 +186,29 @@ impl Run<'_> {
         target: &str,
         pending: &Pending,
         after: Result<&Snapshot, &Unkeyable>,
-    ) {
+    ) -> bool {
         let now = after.ok();
         let now = now.and_then(|after| self.keys(target, &pending.environment, after));
         match now {
-            Some(now) if now.failed.selector == pending.choice.failed.selector => {}
-            Some(now) => {
-                let marked = self.passes().fail(&now.failed, None);
-                self.tell_end(target, marked);
-            }
+            Some(now) if now.failed.selector == pending.choice.failed.selector => return true,
+            Some(now) => _ = self.fail(target, &now.failed, None),
             None => _ = self.mark_red_unknown(target),
         }
+        false
     }
 
     /// Remembers a red end of `target` over files that nobody knows any more, which ends every pass
     /// of it, and says whether that worked.
     pub(super) fn mark_red_unknown(&mut self, target: &str) -> bool {
+        self.graph_withdraw(target);
         let ended = self.store.end_all(target, self.invocation);
         self.tell_end(target, ended)
+    }
+
+    /// Ends every pass of `target`.
+    pub(super) fn take_back(&self, target: &str, why: Why<'_>) -> Result<Distrust, Unkeyable> {
+        self.graph_withdraw(target);
+        self.store.take_back(target, why)
     }
 
     /// The start of a target ends the pass that this run found and does not reuse. One that found

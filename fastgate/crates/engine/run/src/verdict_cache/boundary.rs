@@ -11,6 +11,7 @@ mod notice;
 mod observed;
 mod watch;
 
+pub(super) use audit::Steps;
 pub use audit::{Audit, Unclaimed};
 pub use compiled::warning as compiled_warning;
 pub(super) use learned::Recorded;

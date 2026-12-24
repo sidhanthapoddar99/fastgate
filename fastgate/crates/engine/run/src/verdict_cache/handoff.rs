@@ -11,6 +11,7 @@ mod sealed;
 pub use sealed::{Handed, SealedFile};
 
 use super::decide::{Decided, Looked};
+use super::graph::Passes;
 use super::inside::Launch;
 use super::key::{Built, action, effective_environment, settings};
 use super::snapshot::{Own, Snapshot, SnapshotHandoff};
@@ -29,7 +30,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-const WIRE_MAGIC: &[u8] = b"fgbh3";
+const WIRE_MAGIC: &[u8] = b"fgbh4";
 
 type MatchedHandoff<'h> = (
     String,
@@ -340,6 +341,12 @@ impl Run<'_> {
                 &mut decided.snapshots,
             );
             let sampled = looked.pending.choice.sampled.take();
+            let passes = match &sampled {
+                Some(_) => Passes::Match(None),
+                None => Passes::Run,
+            };
+            // The coordinator's look at the files beside the keys is not handed over.
+            self.graph_ask(&looked, passes, &Arc::default());
             if sampled.is_some() {
                 decided.sampled.insert(looked.target.clone());
             }

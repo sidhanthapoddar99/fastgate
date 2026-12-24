@@ -1,6 +1,7 @@
-//! The steps of a gate beside its tests: lint, typecheck and check, each counted as one target.
+//! The steps of a gate beside its tests: lint, typecheck and check, each counted as one target. And
+//! each thing that a run or such a step worked on, as its report lists it.
 
-use super::Stages;
+use super::{Stages, rows};
 use fastgate_analytics::commands::{Held, Measured, Phases, TargetCost, Waits};
 use serde_json::Value;
 use std::time::Duration;
@@ -56,4 +57,61 @@ fn cost(rung: &Rung<'_>, stages: &Stages) -> TargetCost {
         average_bytes: None,
         log: None,
     }
+}
+
+/// The row of a report for a target, for a part of one, or for a unit of a gate's step.
+#[derive(Clone, Copy)]
+pub(crate) struct Listed<'a> {
+    /// `test`, or the gate's step.
+    pub kind: &'a str,
+    pub target: &'a str,
+    pub part: Option<&'a str>,
+    pub row: &'a Value,
+    /// The row of the target that a part belongs to, or else the same row.
+    pub whole: &'a Value,
+}
+
+/// Those of the targets of one run's report. The parts of a target stand for it, without those that
+/// a filter for one case left out.
+pub(super) fn targets<'a>(kind: &'a str, doc: &'a Value) -> Vec<Listed<'a>> {
+    let mut found = Vec::new();
+    for whole in rows(doc, "targets") {
+        let Some(target) = whole["name"].as_str() else {
+            continue;
+        };
+        let listed = |part, row| Listed {
+            kind,
+            target,
+            part,
+            row,
+            whole,
+        };
+        let mut parts = rows(whole, "parts").peekable();
+        if parts.peek().is_none() {
+            found.push(listed(None, whole));
+        }
+        let parts = parts.filter(|row| row["status"] != "filtered");
+        found.extend(parts.map(|row| listed(row["name"].as_str(), row)));
+    }
+    found
+}
+
+/// Those of the gate's other steps: its own checkers, and the commands that the test runner ran for
+/// a step.
+pub(super) fn units<'a>(rungs: &'a [Rung<'a>]) -> Vec<Listed<'a>> {
+    let mut found = Vec::new();
+    for step in checks(rungs) {
+        let units = rows(step.details, "units").filter_map(|row| {
+            Some(Listed {
+                kind: step.name,
+                target: row["name"].as_str()?,
+                part: None,
+                row,
+                whole: row,
+            })
+        });
+        found.extend(units);
+        found.extend(targets(step.name, &step.details["commands"]));
+    }
+    found
 }

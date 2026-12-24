@@ -912,7 +912,11 @@ exit: Some(0)
       "cache": {
         "state": "reused",
         "why": "the action, tools, environment and inputs match a verified pass",
-        "origin": "<run>"
+        "origin": "<run>",
+        "graph": {
+          "result": "both_reuse",
+          "origin": "<run>"
+        }
       },
       "settings": {
         "build": {},
@@ -969,6 +973,14 @@ exit: Some(0)
   },
   "failures": [],
   "truncated": false,
+  "run_graph": {
+    "both_reuse": 1,
+    "both_run": 0,
+    "only_passes_reuse": 0,
+    "only_graph_reuses": 0,
+    "not_compared": 0,
+    "wrong_greens": 0
+  },
   "root": "<project>",
   "diagnostics": [],
   "next": [

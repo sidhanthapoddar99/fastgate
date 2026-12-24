@@ -14,6 +14,7 @@ members = [
   "crates/data/store",
   "crates/data/analytics",
   "crates/data/analyze",
+  "crates/data/graph",
   "crates/engine/exec",
   "crates/engine/link",
   "crates/services/db",
@@ -67,6 +68,7 @@ oxc_ast_visit = { version = "=0.163.0", default-features = false }
 oxc_parser = { version = "=0.163.0", default-features = false }
 oxc_span = { version = "=0.163.0", default-features = false }
 clap = "4.6.10"
+crc32fast = "1.5.6"
 ctrlc = "=3.5.4"
 futures-core = "0.3.34"
 cvss = { version = "3.0.0", default-features = false, features = ["std", "v2", "v3", "v4"] }
@@ -81,6 +83,8 @@ fastgate-diag = { path = "crates/shared/diag" }
 fastgate-fake-systemd = { path = "crates/shared/fake-systemd" }
 fastgate-exec = { path = "crates/engine/exec" }
 fastgate-link = { path = "crates/engine/link" }
+# Its default feature builds SQLite for its own tests.
+fastgate-graph = { path = "crates/data/graph", default-features = false }
 fastgate-store = { path = "crates/data/store" }
 fastgate-update = { path = "crates/services/update" }
 fastgate-vulnerabilities = { path = "crates/checks/vulnerabilities", default-features = false }

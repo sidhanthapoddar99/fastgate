@@ -600,12 +600,12 @@ Go has one too. After an edit to a C header outside the package's folder, run wi
 
 Every worktree of one repository is the same project, because fastgate names a project by its Git common directory. `fastgate status` prints the project's ID after the checkout path, so you can compare two worktrees.
 
-Two separate clones are two projects and share nothing. The same `[general] id` in both makes them one project for the limits of `[share]`, but not for passes: a pass answers only in the clone that earned it and in that clone's worktrees.
+Two separate clones are two projects and share nothing. The same `[general] id` in both makes them one project for the queue's turns and for what earlier runs needed, but not for passes: a pass answers only in the clone that earned it and in that clone's worktrees.
 
 | Shared | How |
 |---|---|
 | Passes | A pass answers in every worktree whose files, tools, packages and variables are the same, for a test target, a command unit and a lint or type unit alike. Set `path-independent = false` on a target whose result depends on the checkout's own path |
-| The project's limits | `[share]` caps what all worktrees hold at once (`06_queue-and-status.md`) |
+| What a run needs | The memory, the threads and the time that a run in one worktree took decide what a run in another asks for (`06_queue-and-status.md`) |
 | Rust builds | Linked worktrees take turns on build folders in fastgate's home, so a new one compiles no outside crate again (`02_config.md` § Rust targets) |
 | Go builds | The build cache lies at `cache/<project>/go` in the home. `trimpath = false` or your own `GOCACHE` changes this |
 
@@ -617,6 +617,25 @@ Two separate clones are two projects and share nothing. The same `[general] id` 
 | `fastgate status` and `fastgate last` | They show this worktree's runs only |
 | `fastgate.local.toml` | It holds one person's settings for one checkout, and Git ignores it |
 
+## The run graph
+
+From 0.8.1, fastgate keeps a run graph of each project: what each check read, found and gave. For now it decides nothing. The kept passes still say what a run answers and what it runs, and the graph is asked beside them.
+
+- `[cache] run-graph` in the global `fastgate.toml` is `"beside"` by default. `"off"` writes nothing and asks nothing, for every project on the machine. A project cannot set it (FG2018).
+- The graph lies in fastgate's home at `run-graphs/<name>-<hash>`. It belongs to a repository and the project's folder in it. So all worktrees share one, and a second clone has its own, also when both have the same `[general] id`.
+- Each target and check that ran gives one row: the files, tools and settings that its result rests on, what was asked of it, how it was built, which cases and test programs it found, what the checkout's files were, and how it ended. A failure is in the graph before the run tells you. A run with `--no-cache` writes only which targets ended red.
+- A run that its passes answer writes nothing. Only when a worktree takes a result over for the first time, the graph notes which one it used. That gives the result no new age.
+- A row names the image of each container by its ID, and says of each resource whether the image or the settings changed. Of versions, variables, settings and the text of a `--filter` or `--case` it keeps only a keyed digest, so no secret of theirs stands in it.
+- A green target that shares a service with others gets its row once the service has ended well, as its pass does. A red one gets it at once.
+- What fastgate does not know yet stands in no row: the content of a test program, and all that a target wrote.
+- Each run asks the graph what it would have done with a target and lays that beside what the passes did. `run_graph` in `--json` counts the results, `targets[].cache.graph` holds the comparison of one target, and `fastgate why <target>` shows it in one line (`08_json-and-exit-codes.md`). The normal output says nothing of it, and you need not act on it. `fastgate analyze graph` adds up the comparisons of many runs (`19_analyze.md`). Runs with `--no-cache` compare nothing, and neither do targets with `--filter` or `--case`.
+- `WRONG GREEN` in `run-graph.log` or in `fastgate why` means that the graph would have called a target green that then ended red over the same files. The run told you the red, so nothing was missed. It is a fault in fastgate: report it with that line and the target's `cache.graph`.
+- Where a run does not know one of these things, it writes no row. A target that always runs has none, because nothing says what it reads. Neither has a build that broke off, such as Clippy after a compiler error, because nobody knows what else it would have read. Its failure still counts.
+- Trouble with the graph never fails, stops or reddens a run. The run goes on without it, and one line in `run-graph.log`, beside the logs of its targets, says why.
+- Its folder comes with the first run that starts something, so a project that nothing ran in has none. `fastgate projects` shows its size under `graph`, and `fastgate projects remove` takes it along.
+- A graph that no run used for 90 days goes by itself, and one whose repository is gone goes after a week.
+- Nothing inside a graph is removed. Once a day, after a run's answer, one that takes over 100 times the room of the newest result of each target and check, with some room for its lists of files, is begun anew, and a line says so. That can only make checks run again.
+
 ## Cleaning up
 
 - `fastgate cache status` lists what each project stores, with its build folders.
@@ -624,7 +643,7 @@ Two separate clones are two projects and share nothing. The same `[general] id` 
 - A run removes the oldest passes by itself when the project holds too many (`02_config.md` § Room for stored passes).
 - `fastgate cache prune` shows what manual cleanup would remove, and `fastgate cache prune --apply` removes it. `--project <id>` limits either one, and `fastgate cache status --project <id>`, to one project.
 - A manual prune also removes every shared Rust build folder that no run holds, so the next run fills a new one.
-- Once a day, after an answer, fastgate removes the build folders in its home that nobody needs, of every project: the folder of a lint, a typecheck or a CMake build whose checkout is gone, and each of these, a shared Rust build folder and a project's shared C and C++ objects after 30 days without use. One line on stderr says how many went and their size. The same look removes old temporary projects, and takes about two seconds at most.
+- Once a day, after an answer, fastgate removes the build folders in its home that nobody needs, of every project: the folder of a lint, a typecheck or a CMake build whose checkout is gone, and each of these, a shared Rust build folder and a project's shared C and C++ objects after 30 days without use. One line on stderr says how many went and their size. The same look removes old temporary projects and run graphs that nobody needs (§ The run graph), and takes about two seconds at most.
 - When it is not sure, a folder stays. A checkout on a drive that is not mounted, or on a network share, does not count as gone. When a container and its host share a home, neither calls the other's checkout gone. A clock can be wrong, so a folder that nobody used goes only when two looks, at least a day apart, find it unused. That holds for `fastgate cache prune` too.
 - When a disk is below its floor, the run that would be refused does that cleanup first. If the disk is still below, shared Rust build folders go too, the one unused for longest first, and each project keeps the one it used last. After that, the refusal names `fastgate cache prune`, which lists each folder with its checkout. "Checkout not known" marks a folder of fastgate 0.7.0 or older. It goes after 30 days without use, and never while a program has a file in it open.
 - Cargo never removes the old builds in a `target/incremental` folder, and they can reach tens of GB. After a run or a lint has given its answer, at most once a day, fastgate removes there what no build wrote for two days, or the days `[retention] old-builds-after-days` sets. It keeps the newest eight builds of each crate, or `old-builds-keep`, and waits for no running build. It does so in the checkout's own `target/`, in the shared build folders and in those of lints, on Linux only.

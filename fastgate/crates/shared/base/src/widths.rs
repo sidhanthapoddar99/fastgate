@@ -95,6 +95,12 @@ impl Widths {
         }
     }
 
+    /// Adds what a later grant of the same command held.
+    pub fn join(&mut self, later: Self) {
+        later.entries.into_iter().for_each(|width| self.push(width));
+        self.left_out = self.left_out.saturating_add(later.left_out);
+    }
+
     /// The same with each time counted from `began_ms` on the clock that they were taken on.
     pub fn since(mut self, began_ms: u64) -> Self {
         for width in &mut self.entries {
@@ -143,6 +149,12 @@ mod tests {
         (0..MOST as u64 + 5).for_each(|at| widths.push(width(at)));
         assert_eq!((widths.entries.len(), widths.left_out), (MOST, 5));
         assert_eq!(widths.entries.last().expect("the last").at_ms, 99);
+        let mut two = Widths::default();
+        two.push(width(3));
+        two.join(widths);
+        let ends = [&two.entries[0], &two.entries[1], &two.entries[MOST - 1]];
+        assert_eq!(ends.map(|width| width.at_ms), [3, 0, 98]);
+        assert_eq!((two.entries.len(), two.left_out), (MOST, 6));
     }
 
     #[test]

@@ -16,7 +16,7 @@ use std::fs;
 use std::path::Path;
 
 /// The threads of the run's share.
-const SHARE: usize = 4;
+const MACHINE: usize = 4;
 
 /// Appends a line to `$file` in the workspace: when it started, when it ended, its package, and its
 /// own priority (0 is normal, more is lower), around a sleep of `$millis`.
@@ -129,6 +129,35 @@ fn workspace(config: &str, targets: &[(&str, usize, usize)]) -> Sample {
     sample
 }
 
+/// What a case does first that waits for a file in the workspace.
+const AFTER: &str = r#"
+fn after(file: &str) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(file);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !path.exists() {
+        assert!(std::time::Instant::now() < end, "no {file}");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+"#;
+
+/// Lets each case of `target` begin only once a build script of the crates of `other` runs, so how
+/// soon that build starts on a busy machine decides nothing.
+fn cases_wait_for_builds(root: &Path, target: &str, (other, slow): (&str, usize)) {
+    let edit = |path: String, from: &str, to: &str| {
+        let text = fs::read_to_string(root.join(&path)).expect("a source");
+        assert!(text.contains(from), "{path}: {text}");
+        write(root, &path, &text.replace(from, to));
+    };
+    let lib = format!("{target}/src/lib.rs");
+    edit(lib.clone(), "{ timed(", "{ after(\"builds\"); timed(");
+    edit(lib, TIMED, &format!("{TIMED}{AFTER}"));
+    let begins = "fn main() { std::fs::write(\"../builds\", \"\").unwrap();";
+    for n in 1..=slow {
+        edit(format!("{other}-s{n}/build.rs"), "fn main() {", begins);
+    }
+}
+
 /// A Rust target of the package `name`, with its output in a folder of its own.
 fn rust(name: &str) -> String {
     format!(
@@ -170,7 +199,7 @@ fn gate(sample: &Sample, memory: &str) {
 #[test]
 fn a_build_goes_on_at_the_runs_full_width_when_its_neighbours_end() {
     let config = format!(
-        "[share]\ncpu = '4'\n{}[target.peer]\nrunner = 'command'\nparallel = true\n\
+        "[machine]\ncpu = '4'\n{}[target.peer]\nrunner = 'command'\nparallel = true\n\
         command = ['sh', '-c', 'i=0; \
         while [ \"$(cat build-times 2>/dev/null | wc -l)\" -lt 6 ] && [ $i -lt 600 ]; do \
         sleep 0.1; i=$((i + 1)); done; date +%s.%N > peer-ended']\n",
@@ -184,7 +213,11 @@ fn a_build_goes_on_at_the_runs_full_width_when_its_neighbours_end() {
     let ended: f64 = ended.trim().parse().expect("a time");
     let first = jobs.iter().map(|job| job.from).fold(f64::MAX, f64::min);
     assert!(first < ended, "the build started beside peer: {jobs:?}");
-    assert_eq!(most(&jobs, ended), SHARE, "peer ended at {ended}: {jobs:?}");
+    assert_eq!(
+        most(&jobs, ended),
+        MACHINE,
+        "peer ended at {ended}: {jobs:?}"
+    );
 }
 
 /// Starts as many processes as Cargo tells it to, each of which notes its own priority.
@@ -205,7 +238,7 @@ const FANS_OUT: &str = r#"fn main() {
 #[test]
 fn builds_of_one_run_take_turns_and_each_gets_the_full_width() {
     let config = format!(
-        "[share]\ncpu = '4'\n{}{}parallel = false\n",
+        "[machine]\ncpu = '4'\n{}{}parallel = false\n",
         rust("alpha"),
         rust("beta")
     );
@@ -218,8 +251,8 @@ fn builds_of_one_run_take_turns_and_each_gets_the_full_width() {
     let (alpha, beta) = (of(&jobs, "alpha"), of(&jobs, "beta"));
     assert_eq!((alpha.len(), beta.len()), (8, 8), "{jobs:?}");
     let widths = (most(&alpha, 0.0), most(&beta, 0.0));
-    assert_eq!(widths, (SHARE, SHARE), "{jobs:?}");
-    assert_eq!(most(&jobs, 0.0), SHARE, "one build at a time: {jobs:?}");
+    assert_eq!(widths, (MACHINE, MACHINE), "{jobs:?}");
+    assert_eq!(most(&jobs, 0.0), MACHINE, "one build at a time: {jobs:?}");
     let capped = of(&cases, "beta");
     assert_eq!((capped.len(), most(&capped, 0.0)), (12, 1), "{cases:?}");
     #[cfg(target_os = "linux")]
@@ -239,13 +272,13 @@ fn only_what_builds_steps_back(root: &Path, jobs: &[Span], cases: &[Span]) {
     let fanned = fs::read_to_string(root.join("fanned")).expect("the script ran");
     let nice = fanned.lines().map(|n| n.parse().expect("a priority"));
     let nice: Vec<i32> = nice.collect();
-    assert_eq!(nice.len(), SHARE, "{nice:?}");
+    assert_eq!(nice.len(), MACHINE, "{nice:?}");
     assert!(nice.iter().all(|nice| *nice > own), "{own}: {nice:?}");
 }
 
 /// 9 GiB fund three compiler jobs of 2 GiB and room for a case of 1.5 GiB, over every build of the
 /// run together. A case takes its memory from the same amount, whichever of them started first. The
-/// cases of `early` run while `late` builds.
+/// cases of `early` wait until `late` builds.
 #[test]
 fn a_build_and_the_cases_beside_it_share_one_amount_of_memory() {
     if guard_off() {
@@ -256,6 +289,7 @@ fn a_build_and_the_cases_beside_it_share_one_amount_of_memory() {
         &[("early", 8, 24), ("late", 16, 1)],
     );
     let root = sample.dir.path();
+    cases_wait_for_builds(root, "early", ("late", 16));
     gate(&sample, "9GiB");
     let (jobs, cases) = (spans(root, "build-times"), spans(root, "case-times"));
     assert_eq!((jobs.len(), most(&jobs, 0.0)), (24, 3), "{jobs:?}");
@@ -273,7 +307,7 @@ fn a_plain_runs_memory_narrows_its_builds_and_not_its_cases() {
     if guard_off() {
         return;
     }
-    let config = format!("[share]\ncpu = '4'\nmemory = '4GiB'\n{}", rust("big"));
+    let config = format!("[machine]\ncpu = '4'\nmemory = '4GiB'\n{}", rust("big"));
     let sample = workspace(&config, &[("big", 8, 8)]);
     let root = sample.dir.path();
     let doc = run_with(&sample, &["big"], &[("FG_TEST_COLD_MEMORY_MIB", "4096")]);
@@ -281,7 +315,7 @@ fn a_plain_runs_memory_narrows_its_builds_and_not_its_cases() {
     assert_eq!(memory, Some(4 << 30), "{doc}");
     let (jobs, cases) = (spans(root, "build-times"), spans(root, "case-times"));
     assert_eq!((jobs.len(), most(&jobs, 0.0)), (8, 2), "{jobs:?}");
-    assert_eq!((cases.len(), most(&cases, 0.0)), (8, SHARE), "{cases:?}");
+    assert_eq!((cases.len(), most(&cases, 0.0)), (8, MACHINE), "{cases:?}");
 }
 
 /// Everything grows at once: each compiler job fills 1.1 GiB of its 2 and each case 0.8 of its
@@ -351,7 +385,7 @@ fn a_doctest_call_and_the_cases_of_another_target_never_wait_for_each_other() {
 #[test]
 fn cases_that_are_built_run_while_another_build_goes_on() {
     let config = format!(
-        "[share]\ncpu = '4'\n[step.wait]\ncommand = ['sleep', '2']\n\
+        "[machine]\ncpu = '4'\n[step.wait]\ncommand = ['sleep', '2']\n\
         [step.building]\ncommand = ['sh', '-c', 'until [ -e build-times ]; do sleep 0.05; done']\n\
         {}{}needs = ['wait']\n{}needs = ['building']\ntimeout = '8s'\n",
         rust("early"),
@@ -377,7 +411,7 @@ fn a_build_that_outlives_its_worker_keeps_the_next_one_waiting() {
         return;
     }
     let config = format!(
-        "[share]\ncpu = '4'\n[step.wait]\ncommand = ['sh', '-c', 'until [ -e alive ]; do sleep 0.05; done']\n\
+        "[machine]\ncpu = '4'\n[step.wait]\ncommand = ['sh', '-c', 'until [ -e alive ]; do sleep 0.05; done']\n\
          {}{}needs = ['wait']\n",
         rust("first"),
         rust("second")
@@ -511,7 +545,7 @@ fn what_a_build_leaves_behind_is_gone_before_the_next_one_starts() {
         return;
     }
     let config = format!(
-        "[share]\ncpu = '4'\n[step.wait]\ncommand = ['sh', '-c', 'until [ -e left ]; do sleep 0.05; done']\n\
+        "[machine]\ncpu = '4'\n[step.wait]\ncommand = ['sh', '-c', 'until [ -e left ]; do sleep 0.05; done']\n\
          {}{}needs = ['wait']\n",
         rust("first"),
         rust("second")
@@ -546,7 +580,7 @@ fn what_a_build_leaves_behind_is_gone_before_the_next_one_starts() {
 /// and `peer`, which could use every thread and runs until `ends`.
 fn beside_a_service(ends: &str) -> String {
     format!(
-        "[share]\ncpu = '4'\n{}container-images = ['db:1']\n\
+        "[machine]\ncpu = '4'\n{}container-images = ['db:1']\n\
         [target.peer]\nrunner = 'command'\nparallel = true\n\
         command = ['sh', '-c', 'i=0; until {ends} || [ $i -ge 300 ]; do sleep 0.1; i=$((i + 1)); done']\n",
         rust("service")
@@ -565,5 +599,5 @@ fn a_build_is_wide_after_a_run_that_used_little_cpu() {
     fs::remove_dir_all(root.join("target-service")).expect("the first build's output");
     run(&sample, &["service", "peer"]);
     let jobs = spans(root, "build-times");
-    assert_eq!((jobs.len(), most(&jobs, 0.0)), (8, SHARE), "{jobs:?}");
+    assert_eq!((jobs.len(), most(&jobs, 0.0)), (8, MACHINE), "{jobs:?}");
 }

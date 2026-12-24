@@ -3,7 +3,7 @@ use crate::frame::spec::Failure;
 use clap::ArgMatches;
 use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
-use fastgate_schedule::{Ask, Class, Request};
+use fastgate_schedule::{Ask, Cap, Class, Request};
 
 /// The request the flags and the project make.
 pub(super) fn request(project: &Project, m: &ArgMatches) -> Result<Request, Failure> {
@@ -34,11 +34,11 @@ pub(super) fn request(project: &Project, m: &ArgMatches) -> Result<Request, Fail
             threads_min: min,
             ..Ask::resources(max, memory)
         },
-        cap: project.cap,
+        cap: Cap::default(),
         expected_ms: None,
         pace: None,
         builds: None,
-        checkout_cap: project.checkout_cap,
+        checkout_cap: Cap::default(),
     })
 }
 

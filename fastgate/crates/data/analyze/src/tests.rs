@@ -5,6 +5,7 @@ mod compare;
 mod failures;
 mod filters;
 mod findings;
+mod graph;
 mod hours;
 mod machine;
 mod reuse;

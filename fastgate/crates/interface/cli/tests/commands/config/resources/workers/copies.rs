@@ -130,7 +130,7 @@ fn partial_copy_failure_unwinds_all_attempts_and_never_starts_a_test() {
 #[test]
 fn copies_ask_for_no_thread_each() {
     fixture(3, |p, root, log, env| {
-        common::write(p.dir.path(), "fastgate.toml", "[share]\ncpu='1'\n");
+        common::write(p.dir.path(), "fastgate.toml", "[machine]\ncpu='1'\n");
         let (doc, out) = p.json(RUN, env);
         assert!(out.status.success(), "{doc}");
         assert_eq!(doc["admission"]["threads"], 1, "{doc}");

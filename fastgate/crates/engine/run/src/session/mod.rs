@@ -768,6 +768,9 @@ fn run_target(
     if let Some(reused) = reused_by(t, pass, cache.as_deref_mut()) {
         return reused;
     }
+    if let Some(cache) = cache.as_deref_mut() {
+        cache.audit_steps_of(t.name);
+    }
     let ran = steps::run_needed(
         req,
         t.run,
@@ -827,6 +830,7 @@ fn launch(
     if !looked {
         (req.mark)(&[t.name], Mark::Start);
     }
+    let tells_red = cache.as_deref().and_then(|cache| cache.tells_red(t.name));
     let mut first_red = None;
     let progress = &mut *stage.progress;
     let mut watched = |event: Event<'_>| {
@@ -835,6 +839,9 @@ fn launch(
             // Whoever reads of the red after this can look for a pass at once.
             if let Some(held) = &held {
                 held.let_go();
+            }
+            if let Some(tells_red) = &tells_red {
+                tells_red.tell();
             }
             if noted {
                 let since = since.filter(|_| held.is_none());

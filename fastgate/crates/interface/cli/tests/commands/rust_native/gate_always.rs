@@ -318,11 +318,11 @@ fn a_script_that_only_mentions_go_runs_beside_a_go_that_does_not_answer() {
     let path = std::env::var("PATH").unwrap();
     let path = format!("{}:{path}", bin.path().display());
     let file = always.sample.dir.path().join("fastgate.toml");
-    let config = fs::read_to_string(&file).unwrap();
+    let config = crate::common::project_text(&file).unwrap();
+    assert!(config.contains("cpu = \"2\""), "{config}");
     for cpu in ["1", "4"] {
-        let shared = config.replace("cpu = \"2\"", &format!("cpu = \"{cpu}\""));
-        fs::write(&file, shared).unwrap();
-        crate::common::commit(always.sample.dir.path(), "its share");
+        let machine = config.replace("cpu = \"2\"", &format!("cpu = \"{cpu}\""));
+        crate::common::write_test_project(&file, machine).unwrap();
         let mut gate = kept(&always.sample, &GATE);
         gate.env("PATH", &path).env_remove("GOFLAGS");
         let doc = assert_json_exit(&gate.output().unwrap(), 0);

@@ -2,6 +2,7 @@
 
 #[cfg(test)]
 mod changes_tests;
+pub mod compared;
 pub mod compiled;
 pub mod counted;
 pub mod ignored;
@@ -54,6 +55,9 @@ pub struct VerdictNote {
     /// Protected entries omitted from the bounded list above.
     #[serde(default, skip_serializing_if = "ignored::zero")]
     pub protected_unwatched: usize,
+    /// What the run graph would have done. `None` where nobody asked it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graph: Option<compared::Compared>,
     /// For a later look at the runs. A report shows it as the target's `proof`, and no note keeps
     /// it.
     #[serde(skip)]
@@ -327,6 +331,7 @@ mod tests {
                     origin: None,
                     unwatched: Vec::new(),
                     protected_unwatched: 0,
+                    graph: None,
                     told: Told::default(),
                 },
             )
@@ -401,6 +406,7 @@ mod tests {
             origin: Some("r1".into()),
             unwatched: Vec::new(),
             protected_unwatched: 0,
+            graph: None,
             told: Told::default(),
         };
         let doc = serde_json::to_value(&unchanged).unwrap();
@@ -421,6 +427,7 @@ mod tests {
             origin: None,
             unwatched: Vec::new(),
             protected_unwatched: 0,
+            graph: None,
             told: Told::default(),
         };
         let doc = serde_json::to_value(&unknown).unwrap();
@@ -444,6 +451,7 @@ mod tests {
             origin: None,
             unwatched: Vec::new(),
             protected_unwatched: 0,
+            graph: None,
             told: Told::default(),
         };
         let doc = serde_json::to_value(&named).unwrap();

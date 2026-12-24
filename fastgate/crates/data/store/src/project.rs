@@ -5,6 +5,7 @@
 use fastgate_diag::{Diagnostic, codes::home as code};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use std::ffi::OsStr;
 use std::fmt;
 use std::path::Path;
 
@@ -55,32 +56,9 @@ impl ProjectId {
     /// canonical: the repository folder's name, made safe, then 12 hex digits of the SHA-256 of the
     /// full path, so two repositories with one name still differ.
     pub fn from_git_common_dir(common_dir: &Path) -> Self {
-        let repo = if common_dir.file_name().is_some_and(|n| n == ".git") {
-            common_dir.parent().unwrap_or(common_dir)
-        } else {
-            common_dir
-        };
-        let name: String = repo
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default()
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || "-_".contains(c) {
-                    c
-                } else {
-                    '-'
-                }
-            })
-            .take(40)
-            .collect();
-        let name = name.trim_start_matches(['-', '_']);
+        let name = readable(repository_of(common_dir));
         let hex = hex12(common_dir.as_os_str().as_encoded_bytes());
-        if name.is_empty() {
-            Self(format!("repo-{hex}"))
-        } else {
-            Self(format!("{name}-{hex}"))
-        }
+        Self(format!("{name}-{hex}"))
     }
 
     pub fn as_str(&self) -> &str {
@@ -101,6 +79,29 @@ impl ProjectId {
             self.0.to_ascii_lowercase(),
             hex12(self.0.as_bytes())
         )
+    }
+}
+
+/// The name of the folder that a repository lies in, or of the repository when it is bare.
+pub(crate) fn repository_of(common_dir: &Path) -> &OsStr {
+    let bare = common_dir.file_name().is_none_or(|name| name != ".git");
+    let folder = match bare {
+        true => Some(common_dir),
+        false => common_dir.parent(),
+    };
+    folder.and_then(Path::file_name).unwrap_or_default()
+}
+
+/// `name` as a part of a folder name that is safe on every system, and `repo` when nothing is left.
+pub(crate) fn readable(name: &OsStr) -> String {
+    let safe = |c: char| match c.is_ascii_alphanumeric() || "-_".contains(c) {
+        true => c,
+        false => '-',
+    };
+    let name: String = name.to_string_lossy().chars().map(safe).take(40).collect();
+    match name.trim_start_matches(['-', '_']) {
+        "" => "repo".to_owned(),
+        name => name.to_owned(),
     }
 }
 

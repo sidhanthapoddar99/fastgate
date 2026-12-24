@@ -5,6 +5,7 @@
 //! later.
 
 use crate::busy::Queue;
+use crate::graphs;
 use crate::holds;
 use crate::list::{self, Project};
 use fastgate_analytics::{Store, projects, timings};
@@ -152,21 +153,34 @@ impl<'a> Removal<'a> {
     }
 
     fn move_out(&self, area: Area, project: &ProjectId) -> Result<()> {
-        let from = holds::folder(self.home, area, project);
+        let folders = holds::folders(self.home, area, project);
+        let folders = folders.map_err(|e| io_fault(&self.home.path(area), "listed", &e))?;
+        for from in folders {
+            if area != Area::RunGraphs {
+                self.move_folder(area, project, &from)?;
+                continue;
+            }
+            let moved = graphs::while_still(&from, || self.move_folder(area, project, &from));
+            let moved = moved.map_err(|e| io_fault(&from, "locked", &e))?;
+            let busy = || io::Error::from(io::ErrorKind::WouldBlock);
+            moved.unwrap_or_else(|| Err(io_fault(&from, "moved", &busy())))?;
+        }
+        Ok(())
+    }
+
+    fn move_folder(&self, area: Area, project: &ProjectId, from: &Path) -> Result<()> {
         let dir = self.moved(project);
         // An earlier removal that was stopped can have left one.
         let names = (0..).map(|n| dir.join(format!("{}-{n}", area.name())));
-        let moved = move_to(&from, names).or_else(|e| match e.kind() {
+        let moved = move_to(from, names).or_else(|e| match e.kind() {
             // The entry lies on another disk, so it is moved aside there. Deleted where it is and
             // stopped halfway, it could keep a pass and lose the failure that cancels it.
-            io::ErrorKind::CrossesDevices => {
-                move_to(&from, (0..).map_while(|n| holds::aside(&from, n)))
-            }
+            io::ErrorKind::CrossesDevices => move_aside(from),
             _ => Err(e),
         });
         match moved {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-            other => other.map_err(|e| io_fault(&from, "moved", &e)),
+            other => other.map(drop).map_err(|e| io_fault(from, "moved", &e)),
         }
     }
 
@@ -216,10 +230,15 @@ pub(crate) fn began(home: &Home, project: &ProjectId) -> Option<i64> {
     i64::try_from(since.as_millis()).ok()
 }
 
-/// Moves a folder in one step to the first of these places that is free.
-fn move_to(from: &Path, mut places: impl Iterator<Item = PathBuf>) -> io::Result<()> {
+/// Moves a folder in one step to a name beside it that nobody looks for.
+pub(crate) fn move_aside(from: &Path) -> io::Result<PathBuf> {
+    move_to(from, (0..).map_while(|n| holds::aside(from, n)))
+}
+
+/// Moves a folder in one step to the first of these places that is free, and says which that is.
+fn move_to(from: &Path, mut places: impl Iterator<Item = PathBuf>) -> io::Result<PathBuf> {
     match places.find(|to| to.symlink_metadata().is_err()) {
-        Some(to) => fs::rename(from, to),
+        Some(to) => fs::rename(from, &to).map(|()| to),
         None => Err(io::ErrorKind::AlreadyExists.into()),
     }
 }
@@ -233,7 +252,7 @@ fn entries(dir: &Path) -> Result<Vec<PathBuf>> {
 }
 
 /// Deletes all of it, or as much as it can until then, and says whether all of it is gone.
-fn delete(path: &Path, until: Option<Instant>) -> Result<bool> {
+pub(crate) fn delete(path: &Path, until: Option<Instant>) -> Result<bool> {
     let deleted = match until {
         Some(until) => erase::whole_until(path, until),
         None => erase::whole(path).map(|()| true),
@@ -248,13 +267,18 @@ fn delete(path: &Path, until: Option<Instant>) -> Result<bool> {
 #[derive(Debug, Default)]
 pub struct Swept {
     pub removed: Vec<String>,
+    /// How many run graphs went that nobody needs, beside those of these projects.
+    pub graphs: usize,
+    /// How many run graphs were begun anew, because they held far more than their newest results.
+    pub anew: usize,
     /// What went wrong, each with its project.
     pub failed: Vec<String>,
     /// The time was up before all of them were gone.
     pub more: bool,
 }
 
-/// Removes the temporary projects whose last run is more than seven days old. It stops at `until`.
+/// Removes the temporary projects whose last run is more than seven days old, and the run graphs that
+/// nobody needs, and begins those anew that hold far too much. It stops at `until`.
 pub fn sweep(home: &Home, now_ms: i64, until: Instant) -> Swept {
     let mut swept = Swept::default();
     // A store that can not be read is for the run itself to say.
@@ -298,6 +322,9 @@ impl Swept {
                     .failed
                     .push(format!("{}: {}", one.project, fault.cause)),
             }
+        }
+        if !self.more {
+            graphs::sweep(home, SystemTime::now(), until, self);
         }
         Ok(())
     }

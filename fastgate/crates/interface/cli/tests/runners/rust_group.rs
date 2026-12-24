@@ -168,7 +168,7 @@ fn expect_extra(sample: &Sample) {
 
 #[test]
 fn an_uncached_group_run_asks_metadata_once_and_builds_once_on_every_members_threads() {
-    let sample = workspace("[share]\ncpu = \"4\"\n");
+    let sample = workspace("[machine]\ncpu = \"4\"\n");
     expect_extra(&sample);
     let tools = tempfile::tempdir().expect("tools");
     let path = recording(tools.path());
@@ -245,7 +245,7 @@ fn peak_jobs(log: &str) -> u32 {
 fn workspace_with_zeta() -> Sample {
     let sample = workspace("");
     let root = sample.dir.path();
-    let mut config = String::from("[share]\ncpu = '3'\n");
+    let mut config = String::from("[machine]\ncpu = '3'\n");
     for name in ["alpha", "beta", "gamma", "zeta"] {
         let extra = if name == "zeta" {
             "features = ['x']\ntarget-dir = 'target-zeta'"

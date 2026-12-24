@@ -240,8 +240,8 @@ fn the_machines_file_and_the_json_beside_a_project_are_told_apart() {
     let told: Vec<_> = report.extra_json_old_keys.iter().collect();
     assert_eq!(told.len(), 1);
     assert_eq!(
-        (&*told[0].old_key, &*told[0].new_key),
-        ("target.t.threads", "target.t.parallel")
+        (&*told[0].old_key, told[0].new_key.as_deref()),
+        ("target.t.threads", Some("target.t.parallel"))
     );
 }
 
@@ -285,4 +285,64 @@ fn a_key_that_goes_takes_only_its_own_line() {
     let new = rewritten("a = { x = 1 } # a\n", &["a", "x"], &set);
     assert_eq!(new.as_deref(), Ok("a = { y = true } # a\n"));
     assert!(rewritten("a = 1\n", &["b"], &To::Gone).is_err());
+}
+
+/// Nothing took the place of the share, so its table goes whole, in each form that TOML allows. A
+/// comment may speak of something else, so it stays.
+#[test]
+fn the_old_share_goes_with_its_header() {
+    let area = format!("paths = [\"api/**\"]\n{PYTEST}");
+    for (text, left) in [
+        ("[share]\ncpu = \"4\"\nmemory = \"8GiB\"\n", ""),
+        (
+            "[test]\nbudget = \"5s\"\n\n[share]\ncpu = \"4\"\n",
+            "[test]\nbudget = \"5s\"\n",
+        ),
+        (
+            "[share]\ncpu = \"4\"\n\n[test]\nbudget = \"5s\"\n",
+            "[test]\nbudget = \"5s\"\n",
+        ),
+        (
+            "# half of it\n[share] # why\ncpu = \"4\" # four\n\n[test]\nbudget = \"5s\"\n",
+            "# half of it\n# why\n# four\n\n[test]\nbudget = \"5s\"\n",
+        ),
+        ("[share]\n", ""),
+        ("share.cpu = \"4\"\nshare.memory = \"1GiB\"\n", ""),
+        (
+            "share = { cpu = \"4\", memory = \"1GiB\" }\ntest.budget = \"5s\"\n",
+            "test.budget = \"5s\"\n",
+        ),
+    ] {
+        let files = [
+            ("fastgate.toml", MAIN),
+            ("fastgate.local.toml", text),
+            (AREA, &area),
+        ];
+        assert_eq!(migrated(&files)[..2], [MAIN, left], "{text}");
+    }
+    let text = format!("{MAIN}\n[share]\ncpu = \"4\"\n");
+    assert_eq!(
+        migrated(&[("fastgate.toml", &text), (AREA, &area)])[0],
+        MAIN
+    );
+
+    // The machine's own file loses it too. The JSON beside a project is changed by hand.
+    let home = tempfile::tempdir().expect("temp");
+    let file = home.path().join("fastgate.toml");
+    fs::write(&file, "[share]\ncpu = \"4\"\n\n[reserve]\ncpu = \"2\"\n").expect("write");
+    migrate_global(home.path(), MigrateOptions::default()).expect("global");
+    let left = fs::read_to_string(&file).expect("read");
+    assert_eq!(left, "[reserve]\ncpu = \"2\"\n");
+    let extra = r#"{"share": {"cpu": "4"}}"#;
+    let dir = project(&[
+        ("fastgate.toml", MAIN),
+        ("fastgate.extra.json", extra),
+        (AREA, &area),
+    ]);
+    let which = Find::Upward(dir.path().into());
+    let report = migrate_project(&which, None, None, MigrateOptions::default()).expect("runs");
+    let [told] = report.extra_json_old_keys.as_slice() else {
+        panic!("one old key: {:?}", report.extra_json_old_keys);
+    };
+    assert_eq!((&*told.old_key, &told.new_key), ("share", &None));
 }

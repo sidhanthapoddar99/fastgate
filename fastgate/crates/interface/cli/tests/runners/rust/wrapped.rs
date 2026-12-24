@@ -52,7 +52,7 @@ fn wrapping(cases: &str, last: &str) -> Sample {
         root.join("fastgate.toml"),
         format!(
             "[target.rust]\nrunner = 'rust'\nlib = true\nbudget = '60s'\nwrap = ['./wrap.sh']\n\
-             [share]\ncpu = '{SLOTS}'\n"
+             [machine]\ncpu = '{SLOTS}'\n"
         ),
     )
     .unwrap();
@@ -135,7 +135,7 @@ fn each_package_has_a_wrap_of_its_own() {
         root.join("fastgate.toml"),
         format!(
             "[target.rust]\nrunner = 'rust'\npackages = ['extra', 'fork-fixture']\n\
-             budget = '60s'\nwrap = ['{}']\n[share]\ncpu = '{SLOTS}'\n",
+             budget = '60s'\nwrap = ['{}']\n[machine]\ncpu = '{SLOTS}'\n",
             wrap.display()
         ),
     )

@@ -119,7 +119,7 @@ fn says(doc: &Value, code: &str, text: &str) {
 #[test]
 fn vitest_runs_once_on_the_granted_width_and_leaves_the_checkout_alone() {
     let project = Project::new(
-        "runner = 'vitest'\npaths = ['a']\nargs = ['--config=c.ts']\n[share]\ncpu = '2'",
+        "runner = 'vitest'\npaths = ['a']\nargs = ['--config=c.ts']\n[machine]\ncpu = '2'",
     );
     git_command(project.sample.dir.path(), &["add", "-A"])
         .status()

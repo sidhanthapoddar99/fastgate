@@ -169,7 +169,7 @@ pub(super) fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         .then(|| Activity::start(&logs))
         .transpose()
         .map_err(log_fault)?;
-    let project = project(&queue, m, &mut warnings)?;
+    let project = project(m, &mut warnings)?;
     let mut request = request::request(&project, m)?;
     let requested = Requested::from(&request.ask);
     let argv: Vec<OsString> = m

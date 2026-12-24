@@ -91,10 +91,6 @@ pub struct ProjectFile {
     #[serde(default)]
     #[cfg_attr(feature = "schema", schemars(extend("propertyNames" = {"pattern": NAME_PATTERN})))]
     pub external: BTreeMap<String, Sourced<ExternalDef>>,
-    /// The most of fastgate's machine budget this project's runs may hold at once, across all
-    /// its worktrees. Without it, a project may use the whole budget.
-    #[serde(default)]
-    pub share: ShareSection,
     /// Rust language and Rust test settings.
     #[serde(default)]
     pub rust: RustSection,
@@ -217,7 +213,6 @@ pub const PROJECT_KEYS: &[&str] = &[
     "log",
     "beta",
     "external",
-    "share",
     "rust",
     "typescript",
     "python",
@@ -265,12 +260,13 @@ pub struct CacheSection {
     /// Which earlier passes a run reuses. `false` is `--no-cache` for every run.
     #[serde(default)]
     pub reuse: Sourced<Reuse>,
-    /// Skip Git-ignored entries in declared input globs. Literal inputs still count. It has no
-    /// effect on a target that declares no inputs.
-    #[serde(default = "default_excludes")]
+    /// Does nothing any more, and stays so that an older config loads. fastgate decides which files
+    /// that Git ignores a pass counts. `.fastignore`, `include` and `reads` change that.
+    #[serde(default = "on")]
     pub git_ignore: Sourced<bool>,
-    /// With git-ignore off, still skip the built-in list of Git-ignored directories in owner rules.
-    #[serde(default = "default_excludes")]
+    /// Does nothing any more, and stays so that an older config loads. fastgate decides which files
+    /// that Git ignores a pass counts. `.fastignore`, `include` and `reads` change that.
+    #[serde(default = "on")]
     pub default_excludes: Sourced<bool>,
     /// Additional exact inherited environment names to remove before launching workloads.
     #[serde(default)]
@@ -312,8 +308,8 @@ impl Default for CacheSection {
         Self {
             data_names: BTreeMap::new(),
             reuse: Sourced::default(),
-            git_ignore: default_excludes(),
-            default_excludes: default_excludes(),
+            git_ignore: on(),
+            default_excludes: on(),
             strip_session_env: Vec::new(),
             env_mode: Sourced::default(),
             pass_env: Vec::new(),
@@ -321,7 +317,7 @@ impl Default for CacheSection {
     }
 }
 
-fn default_excludes() -> Sourced<bool> {
+fn on() -> Sourced<bool> {
     Sourced::default_value(true)
 }
 
@@ -427,20 +423,6 @@ pub struct SelectionSection {
     /// Globs of untracked paths that never count as changed, such as installer output.
     #[serde(default)]
     pub ignore_untracked: Vec<Sourced<String>>,
-}
-
-#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields, rename_all = "kebab-case")]
-pub struct ShareSection {
-    /// Threads: a count, such as `8`, or a percentage of fastgate's thread budget, such as `50%`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::amount::THREADS_PATTERN)))]
-    pub cpu: Option<Sourced<String>>,
-    /// Memory: a size, such as `32GiB`, or a percentage of fastgate's memory budget.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::amount::MEMORY_PATTERN)))]
-    pub memory: Option<Sourced<String>>,
 }
 
 /// `[rust]`: Rust language settings and `[rust.test]`, `[rust.lint]`, `[rust.typecheck]` settings.

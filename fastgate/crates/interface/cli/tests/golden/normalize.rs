@@ -116,6 +116,12 @@ fn text_masks() -> &'static [(Regex, &'static str)] {
         [
             // Advice about how long the last runs took, which a busy machine alone can cause.
             (r"(?s),\n  \x22insights\x22: [\[{]\n.*?\n  [\]}]", ""),
+            // What set the end of a run, which it says once that took 5 seconds.
+            (r"(?m)^.* set the end of the run\n", ""),
+            (
+                r"(?s),\n *\x22end_set_by\x22: \{(?:[^{}]|\{[^{}]*\})*\}",
+                "",
+            ),
             // A project's hex name that holds no letter, which looks like a number on its own.
             (r"<project-name>-[0-9]{12}\b", "<project-name>-<hex>"),
             // What a run gains or gives back while it goes, which depends on the target that ends first.

@@ -62,7 +62,7 @@ impl Whole {
     fn stamp(&self, inside: &Path, prefix: &Path) -> Result<Option<InputStamp>, Unkeyable> {
         let files = &self.kept.files;
         let stamp = files.stamp(inside, InputKind::Content, Some(self.until))?;
-        Ok(stamp.map(|stamp| from_project(stamp, inside, prefix)))
+        Ok(stamp.map(|stamp| stamp.at(from_project(inside, prefix).into_owned())))
     }
 
     /// The folders of the checkout, relative to its top, under which this target counts the files

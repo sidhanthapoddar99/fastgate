@@ -7,6 +7,7 @@ use crate::commands::open_ends::failed::{self, Failed};
 use crate::commands::run;
 use crate::frame::events::worker::Channel;
 use crate::frame::spec::Failure;
+use fastgate_cache::graph::stopped_everywhere;
 use fastgate_diag::Diagnostic;
 use fastgate_queue::Lease;
 use fastgate_queue::history::MeasuredRun;
@@ -51,7 +52,7 @@ impl Coordinator<'_, '_> {
             },
         );
         if let Some(origin) = &mut report.origin {
-            origin.widths = lease.widths();
+            origin.held(lease.widths());
         }
         if let Ok(Some(finished)) = &launched {
             run::sweep_after_worker(finished, warnings);
@@ -72,6 +73,9 @@ impl Coordinator<'_, '_> {
             report.tell_failed(&failed);
         }
         let cleanup = crate::commands::db::retire_workers(lease);
+        if stop.is_some() && !report.is_red() && failed.is_empty() {
+            stopped_everywhere(self.home, self.project, lease.run().as_str());
+        }
         let again = stop.as_mut().and_then(|stop| stop.again.take());
         if let Some(stopped) = again
             && settled.is_err()

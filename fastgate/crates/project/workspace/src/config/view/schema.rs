@@ -185,7 +185,6 @@ fn part_of(mut v: Value) -> Value {
     }
     if let Some(props) = v.get_mut("properties").and_then(Value::as_object_mut) {
         props.remove("config-dir");
-        props.remove("share");
         props.insert(
             "$schema".into(),
             serde_json::json!({"type": "string", "description": "The schema's URL or path, for editors."}),

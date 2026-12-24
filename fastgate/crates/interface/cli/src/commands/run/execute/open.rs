@@ -92,7 +92,6 @@ impl<'a> Plan<'a> {
         }
         self.role.verify_recipe(&self.work, &queue.limits, lease)?;
         machine::verify_scope(
-            queue,
             lease,
             (self.work.loaded, self.work.checkout),
             self.work.project,
@@ -151,6 +150,7 @@ impl<'a> Plan<'a> {
             self.role.is_worker(),
             width,
             queue.limits,
+            (self.role.plan()).and_then(|plan| plan.gate_run_began_ms(work.started)),
         )?;
         reserved.place_builds(
             (job, self.role.plan()),

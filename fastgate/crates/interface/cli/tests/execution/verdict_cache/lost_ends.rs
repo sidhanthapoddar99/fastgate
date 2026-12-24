@@ -6,14 +6,15 @@ use crate::common::interrupt::{interrupt_when, kills_fastgate};
 use crate::common::{commit, document, target};
 use serde_json::Value;
 use std::fs;
+use std::path::Path;
 
-const SHARE: &str = "[share]\ncpu = '4'\nmemory = '2GiB'\n";
+const MACHINE: &str = "[machine]\ncpu = '4'\nmemory = '2GiB'\n";
 const PROGRAM: &str = env!("CARGO_BIN_EXE_fastgate");
 /// What gives the command after it a lease, under which a run has no worker of its own.
 const LEASED: &str = "queue exec --edit --threads 1 --memory 256MiB --";
 
-fn project(share: &str, targets: &str) -> Project {
-    let mut project = Project::command(&format!("{share}{targets}"));
+fn project(machine: &str, targets: &str) -> Project {
+    let mut project = Project::command(&format!("{machine}{targets}"));
     project.capacity = Some(crate::common::FIXED_QUEUE);
     let kills = kills_fastgate("$(cat 'GIT/kills')");
     project.write("kills", &format!("[ -e 'GIT/kills' ] || exit 0\n{kills}"));
@@ -40,7 +41,7 @@ fn a_target_whose_worker_was_killed_ends_its_pass() {
         format!("[target.{name}]\nrunner = 'command'\ncommand = ['sh', 'note']\nparallel = false\n")
     };
     let beside = "[target.b]\nrunner = 'command'\ncommand = ['true']\nparallel = false\n";
-    let project = project(SHARE, &format!("{}{beside}", target("t")));
+    let project = project(MACHINE, &format!("{}{beside}", target("t")));
     // Alone, the run's worker runs the target itself. Beside another one, a worker below it does.
     let ways = [(&["t"][..], "1"), (&["t", "b"], "1"), (&["t", "b"], "2")];
     let text = |(targets, nth): (&[&str], &str)| format!("{targets:?} {nth}");
@@ -58,7 +59,7 @@ fn a_target_whose_worker_was_killed_ends_its_pass() {
 #[test]
 fn a_target_whose_run_was_killed_under_a_lease_ends_its_pass() {
     let target = "[target.t]\nrunner = 'command'\ncommand = ['sh', 'note']\nparallel = false\n";
-    let project = project(SHARE, target);
+    let project = project(MACHINE, target);
     let leased = |after: &str| {
         let run = format!("'{PROGRAM}' run --no-cache t{after}");
         let mut command = project.sample.kept_command();
@@ -94,7 +95,7 @@ fn a_target_whose_gate_lost_a_worker_ends_its_pass() {
         unit("types", "typecheck", "'true'"),
         unit("b", "test", "'true'"),
     ];
-    let project = project(SHARE, &targets.concat());
+    let project = project(MACHINE, &targets.concat());
     for nth in ["1", "2"] {
         project.write("data/input.txt", nth);
         project.fresh_once("before the kill");
@@ -110,7 +111,7 @@ fn a_target_that_a_killed_run_never_started_keeps_its_pass() {
     let first = "[target.t]\nrunner = 'command'\ncommand = ['sh', 'note']\nparallel = false\n\
                  [target.first]\nrunner = 'command'\nparallel = false\n\
                  command = ['sh', '-c', 'sh ./kills; sleep 1']\n";
-    let project = project("[share]\ncpu = '1'\nmemory = '2GiB'\n", first);
+    let project = project("[machine]\ncpu = '1'\nmemory = '2GiB'\n", first);
     project.fresh_once("before the kill");
     // The run starts the target first that took longest before.
     let mut command = project.sample.kept_command();
@@ -129,7 +130,7 @@ const FRESH: &str = "run --json --no-cache --no-fail-fast t";
 fn two_cases() -> Project {
     let target = "[target.t]\nrunner = 'command'\nparallel = false\n\
                   per-file = { files = ['cases/*.txt'], command = ['sh', 'case', '{file}'] }\n";
-    let project = project(SHARE, target);
+    let project = project(MACHINE, target);
     let case = "case $1 in *1.txt) echo run >> 'GIT/ran';; esac\n[ -e 'GIT/red' ] || exit 0\n\
                 ! mkdir 'GIT/red/first' || exit 1\ntouch 'GIT/red/ready'\nsleep 60\n";
     project.write("case", case);
@@ -155,6 +156,54 @@ fn a_run_stopped_while_a_case_is_red_ends_the_pass() {
         fs::remove_dir_all(project.git.join("red")).expect("removed");
         project.fresh_once(&format!("a case was red when {words} was stopped"));
     }
+}
+
+/// A person sees the red case at once, and by then nothing may answer for it any more. That holds
+/// for a run that asks for no pass too.
+#[test]
+fn a_red_case_is_in_the_run_graph_while_its_target_still_runs() {
+    let words = "run --json --no-fail-fast t";
+    for words in [words, FRESH] {
+        red_while_it_runs(words);
+    }
+}
+
+fn red_while_it_runs(words: &str) {
+    let project = two_cases();
+    project.fresh_once("the graph is made");
+    let case = "if mkdir 'GIT/first'; then touch 'GIT/began'\n\
+                while [ ! -e 'GIT/go' ]; do sleep 0.05; done; exit 1; fi\n\
+                touch 'GIT/ready'\nsleep 60\n";
+    project.write("case", case);
+    let graph = || {
+        let list = |folder: &Path| fs::read_dir(folder).expect("listed");
+        let graphs = project.sample.home.path().join("fastgate/run-graphs");
+        let graph = list(&graphs).next().expect("a graph").expect("read");
+        let files = list(&graph.path()).map(|file| file.expect("read").path());
+        let logs = files.filter(|file| file.extension().is_some_and(|end| end == "log"));
+        logs.map(|log| fs::read(log).expect("a log"))
+            .collect::<Vec<_>>()
+    };
+    let is_there = |name: &str| project.git.join(name).is_file();
+    let (mut began, mut red) = (None, None);
+    let mut command = project.sample.kept_command();
+    command.envs(project.capacity);
+    command.args(words.split(' '));
+    let out = interrupt_when(&mut command, || {
+        if began.is_none() && is_there("began") {
+            began = Some(graph());
+            project.write(".git/go", "");
+        }
+        if is_there("ready") {
+            red = Some(graph());
+        }
+        red.is_some()
+    });
+    assert_eq!(out.status.code(), Some(130), "{out:?}");
+    assert!(
+        began.is_some() && began != red,
+        "{words}: only the start is there"
+    );
 }
 
 /// A script under a lease can stop a run of its own, as `timeout` does, and start the next one.

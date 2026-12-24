@@ -66,12 +66,11 @@ pub const NEVER_FITS: Code = Code {
     exit: ExitClass::Usage,
     title: "the run asks for more than fastgate may ever use",
     explain: "The run asks for more threads, memory or slots than fastgate's whole budget: the \
-machine minus the reserve that `[reserve]` in the global config keeps free, and for a project \
-with `[share]` its own cap. It would wait forever, so it does not wait at all. For \
-`fastgate queue exec`, ask for less with a smaller `--threads` or `--memory`. For a test target, \
-give its services less memory with `[db] memory` or `[resources] container-memory` in the global \
-config, or its resource file a lower `min` of `copies`. A smaller `[reserve]` lets every run have \
-more.",
+machine minus the reserve that `[reserve]` in the global config keeps free. It would wait forever, \
+so it does not wait at all. For `fastgate queue exec`, ask for less with a smaller `--threads` or \
+`--memory`. For a test target, give its services less memory with `[db] memory` or `[resources] \
+container-memory` in the global config, or its resource file a lower `min` of `copies`. A smaller \
+`[reserve]` lets every run have more.",
     next: Some("fastgate queue"),
 };
 
@@ -217,7 +216,7 @@ pub const ESTIMATE_ABOVE: Code = Code {
     id: "FG8021",
     exit: ExitClass::Failed,
     title: "the default memory cap exceeds what the run can be granted",
-    explain: "The run's default hard cap is above fastgate's budget, the project's share, or a \
+    explain: "The run's default hard cap is above fastgate's budget, the gate's own limit, or a \
 cgroup limit. The cap is lowered to what those limits allow. Ordinary suites wait to run alone at \
 the lower cap. Gates and edit runs keep their requested sharing policy. Free memory under those \
 limits can change how long the run waits. This is a warning.",
@@ -257,14 +256,6 @@ not make room for a program under the run's own limit, or killed one, even if th
 zero. The message names the reason. \
 `fastgate queue` shows the machine's memory now.",
     next: Some("fastgate queue"),
-};
-
-pub const SHARE_CLAMPED: Code = Code {
-    id: "FG8026",
-    exit: ExitClass::Usage,
-    title: "the configured share was clamped",
-    explain: "The project share can only reduce the machine's budget. A checkout's local share can only reduce its project ceiling. Values above either limit use the enclosing limit.",
-    next: Some("fastgate help config-files"),
 };
 
 pub const CAP_HIT_WITH_FAILURE: Code = Code {
@@ -388,7 +379,6 @@ pub const ALL: &[&Code] = &[
     &NETWORK_FS,
     &QUEUE_LOCATION,
     &FLOOR_BROKEN,
-    &SHARE_CLAMPED,
     &CAP_HIT_WITH_FAILURE,
     &NESTED_PROJECT_MISMATCH,
     &MEMORY_BUDGET_KILLED,

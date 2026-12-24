@@ -4,7 +4,6 @@ use super::Run;
 use super::tools::manager_choice;
 use crate::resource_command::{Lookup, command, environment, identity, program};
 use fastgate_cache::Unkeyable;
-use fastgate_cache::ordinary::counted::Record;
 use fastgate_workspace::config::keys::resource::Bindings;
 use fastgate_workspace::config::keys::resource::ResourceDef;
 use inputs::Inputs;
@@ -390,79 +389,32 @@ impl<'a> Run<'a> {
     }
 }
 
+mod deferred;
 mod portable;
+pub use deferred::DeferredPass;
 pub(crate) use portable::settings as portable_settings;
 
-/// Only the owner can publish a borrowing worker's pass. Until retirement
-/// the proof travels in the private worker report, never in the store.
-#[derive(Clone, serde::Deserialize, serde::Serialize)]
-pub struct DeferredPass {
-    snapshot: String,
-    attempt: fastgate_cache::ordinary::AttemptHandoff,
-    key: super::VerdictKey,
-    failed: super::VerdictKey,
-    pass: super::VerdictPass,
-    artifacts: Vec<super::InputStamp>,
-    /// What the pass counts, for one of the whole target.
-    record: Option<Box<Record>>,
-}
-
-impl std::fmt::Debug for DeferredPass {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("DeferredPass")
-    }
+/// What a run knows of a resource beside its evidence.
+pub(super) struct KnownResource<'r> {
+    pub(super) identity: Option<&'r str>,
+    /// Its description in the config, and the memory that it may take.
+    pub(super) settings: String,
+    /// Whether another worker's copy served it.
+    pub(super) shared: bool,
 }
 
 impl Run<'_> {
-    pub(super) fn borrows(&self, target: &str) -> bool {
-        self.languages.resources.is_some_and(|(loaded, grant)| {
-            loaded.config.runs.get(target).is_some_and(|run| {
-                run.resources
-                    .iter()
-                    .any(|name| grant.borrowed(name).is_some())
-            })
+    /// What the fact `name` tells of a resource, when it is one.
+    pub(super) fn resource_of(&self, name: &str) -> Option<KnownResource<'_>> {
+        let name = name.strip_prefix("resource ")?;
+        let proof = self.resources.facts.get(name)?.as_ref().ok()?;
+        let spec = &self.loaded.project.resource.get(name)?.value;
+        let settings = serde_json::to_string(&(spec, self.loaded.resource_memory(name)));
+        let grant = self.languages.resources.map(|(_, grant)| grant);
+        Some(KnownResource {
+            identity: proof.identity.as_deref(),
+            settings: settings.ok()?,
+            shared: grant.is_some_and(|grant| grant.borrowed(name).is_some()),
         })
-    }
-
-    pub(super) fn defer(
-        &mut self,
-        pending: &super::Pending,
-        key: &super::VerdictKey,
-        pass: super::VerdictPass,
-        (artifacts, record): (Vec<super::InputStamp>, Option<Record>),
-    ) {
-        self.resources.deferred = Some(DeferredPass {
-            snapshot: pending.before.key().to_owned(),
-            attempt: pending.attempt.to_handoff(),
-            key: key.clone(),
-            failed: pending.choice.failed.clone(),
-            pass,
-            artifacts,
-            record: record.map(Box::new),
-        });
-    }
-
-    /// A service can outlive its first consumer. Recheck the evidence once
-    /// for the batch after all owners have reported successful retirement.
-    pub fn publish_retired(mut self, jobs: Vec<(super::Asked, DeferredPass)>) {
-        if jobs.is_empty() {
-            return;
-        }
-        let snapshots = self.part_snapshots(jobs.iter().map(|(ask, _)| ask.clone()).collect());
-        let passes = self.passes();
-        for ((target, ..), proof) in jobs {
-            let keys = super::PassKeys {
-                pass: &proof.key,
-                failed: &proof.failed,
-            };
-            if snapshots.get(&target) == Some(&proof.snapshot)
-                && let Some(attempt) = super::Attempt::from_handoff(proof.attempt, &self.store)
-                && passes.may_store(&attempt, keys).is_ok()
-            {
-                let (pass, artifacts) = (proof.pass, proof.artifacts);
-                let stored = || passes.store(&attempt, keys, pass, artifacts).ok();
-                let _ = self.keep_counted(&target, proof.record.as_deref(), stored);
-            }
-        }
     }
 }

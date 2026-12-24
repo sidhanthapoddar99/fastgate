@@ -51,7 +51,7 @@ fn used(target: &str, waited_ms: u64) -> BuildUse {
 }
 
 /// A record that says all it can.
-fn full() -> Records {
+pub(super) fn full() -> Records {
     Records {
         shared_folder_wait: Some(Duration::from_secs(7)),
         changed: Some(Changed {

@@ -1,6 +1,5 @@
 //! `config schema` and `config explain`, which read the JSON Schemas the config types generate.
 
-use super::cache;
 use super::load_options;
 use crate::frame::spec::{Failure, Outcome};
 use clap::ArgMatches;
@@ -43,12 +42,6 @@ fn explain_schema_key(m: &ArgMatches, key: &str) -> Result<Outcome, Failure> {
     let effective = match load(&options) {
         Ok(loaded) => {
             diagnostics.extend(loaded.warnings.iter().cloned());
-            if matches!(
-                e.key.as_str(),
-                "cache" | "cache.default-excludes" | "cache.git-ignore"
-            ) {
-                cache::write_exclusions(&mut text, &loaded.project.cache);
-            }
             effective(&loaded).into_iter().find(|row| row.key == e.key)
         }
         Err(faults) if matches!(&options.find, fastgate_workspace::config::Find::File(_)) => {

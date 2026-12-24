@@ -71,6 +71,13 @@ impl<T: Part> Sum<T> {
         sum
     }
 
+    /// Adds parts that were added up elsewhere: `known` is the sum of `recorded` of them.
+    pub(crate) fn add_all(&mut self, known: T, recorded: u64, unknown: u64) {
+        self.known = self.known.plus(known);
+        self.recorded += recorded;
+        self.unknown += unknown;
+    }
+
     /// What the known parts add up to. `None` when there are parts and not one is known.
     pub fn total(&self) -> Option<T> {
         (self.recorded > 0 || self.unknown == 0).then_some(self.known)

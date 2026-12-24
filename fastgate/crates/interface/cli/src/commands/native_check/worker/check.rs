@@ -311,10 +311,10 @@ pub(in crate::commands::native_check) fn check(
     held.map_err(|why| super::super::scan_failed(&why, loaded))??;
     let proved = fresh.iter().map(|unit| {
         let mut proved = retained.checked(unit);
-        if let Some(clean) = &mut proved.clean {
+        if let Some(over) = &mut proved.coverage {
             // One build answered for a twin too.
             let ran = twins.get(unit.name()).copied().unwrap_or(unit.name());
-            clean.built = build_reads.of(ran);
+            over.built = build_reads.of(ran);
         }
         (unit.name().to_owned(), proved)
     });

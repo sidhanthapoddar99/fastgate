@@ -28,6 +28,8 @@ pub struct Lease {
     /// The verified slice ceiling. The durable grant includes any external services too.
     runner_memory: std::sync::atomic::AtomicU64,
     raises: std::sync::Mutex<growth::Raises>,
+    /// The question for a higher limit that systemd still owes an answer to.
+    raising: std::sync::Mutex<crate::scope::Raising>,
     /// `None` for the lease of an enclosing run, taken over rather than granted.
     pub(crate) file: Option<LeaseFile>,
     /// Slots and locks this process claimed under an enclosing run that did not hold them. Each is
@@ -128,6 +130,7 @@ impl Lease {
             slice: None,
             runner_memory: record.grant.memory.into(),
             raises: Default::default(),
+            raising: Default::default(),
             record,
             file: Some(file),
             claim_files: Vec::new(),
@@ -533,6 +536,7 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fastgate_diag::Result<Option<Le
         slice: None,
         runner_memory: runner_memory.into(),
         raises: Default::default(),
+        raising: Default::default(),
         record,
         file: None,
         claim_files: Vec::new(),

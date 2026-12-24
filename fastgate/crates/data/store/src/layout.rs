@@ -40,10 +40,11 @@ pub enum Area {
     Vulnerabilities,
     Removed,
     Cleanup,
+    RunGraphs,
 }
 
 impl Area {
-    pub const ALL: [Area; 16] = [
+    pub const ALL: [Area; 17] = [
         Self::Config,
         Self::Store,
         Self::Cache,
@@ -60,6 +61,7 @@ impl Area {
         Self::Vulnerabilities,
         Self::Removed,
         Self::Cleanup,
+        Self::RunGraphs,
     ];
 
     /// The entry's name inside the home.
@@ -81,6 +83,7 @@ impl Area {
             Self::Vulnerabilities => "vulnerabilities",
             Self::Removed => "removed",
             Self::Cleanup => "cleanup",
+            Self::RunGraphs => "run-graphs",
         }
     }
 
@@ -94,7 +97,8 @@ impl Area {
             | Self::Resources
             | Self::Reports
             | Self::Vulnerabilities
-            | Self::Cleanup => Kind::Dir,
+            | Self::Cleanup
+            | Self::RunGraphs => Kind::Dir,
         }
     }
 
@@ -114,6 +118,7 @@ impl Area {
             Self::Vulnerabilities => "fastgate-vulnerabilities",
             Self::Removed => "fastgate-projects",
             Self::Cleanup => "fastgate-base",
+            Self::RunGraphs => "fastgate-graph",
         }
     }
 
@@ -158,12 +163,16 @@ impl Area {
             Self::Cleanup => {
                 "when fastgate last cleaned up by itself, and when it saw each build folder in use"
             }
+            Self::RunGraphs => {
+                "what each check read, found and gave, one folder per repository and project in it"
+            }
         }
     }
 
     /// Whether the home creates this entry on first use. Files are written by their owners.
     pub const fn created_with_home(self) -> bool {
-        !matches!(self, Self::Resources | Self::Removed) && !matches!(self.kind(), Kind::File)
+        !matches!(self, Self::Resources | Self::Removed | Self::RunGraphs)
+            && !matches!(self.kind(), Kind::File)
     }
 
     /// The entry's path in the home at `root`.

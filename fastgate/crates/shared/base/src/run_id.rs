@@ -42,6 +42,20 @@ impl RunId {
         ))
     }
 
+    /// When the run that a file called `name` belongs to was made, in milliseconds since the Unix
+    /// epoch. `None` when the name does not say it, as with one that a caller chose. A command names
+    /// its run by the time in decimal digits, and [`Self::generate`] writes it in hex.
+    pub fn made_ms(name: &str) -> Option<u64> {
+        let (time, _) = name.split_once('-')?;
+        // The lengths tell the two apart: hex keeps 11 digits until 2527, and decimal 13 until 2286.
+        let radix = match time.len() {
+            11 => 16,
+            13 => 10,
+            _ => return None,
+        };
+        u64::from_str_radix(time, radix).ok()
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -77,6 +91,26 @@ mod tests {
         let b = RunId::generate();
         assert_ne!(a, b);
         assert!(RunId::new(a.as_str()).is_ok());
+    }
+
+    #[test]
+    fn a_name_says_when_its_run_was_made() {
+        let before = crate::time::now_ms();
+        let made = RunId::made_ms(&format!("{}.json", RunId::generate())).expect("a time");
+        assert!((before..=crate::time::now_ms()).contains(&made));
+        assert_eq!(
+            RunId::made_ms("1797673345699-3776086.json"),
+            Some(1_797_673_345_699)
+        );
+        for other in [
+            "done.json",
+            "19c8f0-3039-0",
+            "zzzzzzzzzzz-1",
+            ".new-1-2",
+            "",
+        ] {
+            assert_eq!(RunId::made_ms(other), None, "{other}");
+        }
     }
 
     #[test]

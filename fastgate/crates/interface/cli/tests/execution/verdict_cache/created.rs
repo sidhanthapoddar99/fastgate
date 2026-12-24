@@ -47,7 +47,7 @@ fn a_declared_file_that_the_run_creates_keeps_the_pass_for_the_next_run() {
 #[test]
 fn a_failure_over_the_created_file_ends_the_pass_of_the_run_that_created_it() {
     let extra =
-        "rewrites = ['gen/made.txt']\nparallel = false\n[share]\ncpu = '4'\nmemory = '2GiB'\n";
+        "rewrites = ['gen/made.txt']\nparallel = false\n[machine]\ncpu = '4'\nmemory = '2GiB'\n";
     let mut project = creates(MAKES, extra);
     project.capacity = Some(crate::common::FIXED_QUEUE);
     project.write("note", &format!("{MAKES}{NOTE}[ ! -e 'GIT/fail' ]\n"));

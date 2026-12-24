@@ -126,8 +126,8 @@ pub const NOT_IN_INCLUDE: Code = Code {
     exit: ExitClass::Usage,
     title: "this key is not allowed in this config file",
     explain: "Each config key belongs to specific files: `general.min-version`, `general.id`, and \
-`general.include` belong only in `fastgate.toml`; `config-dir` and `[share]` belong in `fastgate.toml` \
-or `fastgate.local.toml`. The global `fastgate.toml` owns `[ram]`, `[reserve]`, `[db]` and \
+`general.include` belong only in `fastgate.toml`; `config-dir` belongs in `fastgate.toml` or \
+`fastgate.local.toml`. The global `fastgate.toml` owns `[ram]`, `[reserve]`, `[db]` and \
 all of `[retention]` except `max-pass-bytes`. Rules, steps and groups belong in project files, a \
 boundary and its targets in `.fastgate/boundaries/<name>.toml`, and the paths every boundary leaves out in \
 `.fastignore`.",
@@ -260,7 +260,7 @@ pub const ALL: &[&Code] = &[
     &MOVED_RESERVE,
     &UNKNOWN_OPTION,
     &MULTIPLE_FILE_ROLES,
-    &IGNORED_CACHE_EXCLUDES,
+    &KEY_WITHOUT_EFFECT,
     &DEPRECATED_KEY,
     &DUPLICATE_KEY,
     &MIN_VERSION,
@@ -293,19 +293,19 @@ pub const ALL: &[&Code] = &[
     &COMPILED_READ,
 ];
 
-pub const IGNORED_CACHE_EXCLUDES: Code = Code {
+pub const KEY_WITHOUT_EFFECT: Code = Code {
     id: "FG2032",
     exit: ExitClass::Usage,
-    title: "the built-in directory list has no effect when git-ignore is on",
-    explain: "Git's ignore rules determine which paths a declared input glob skips when +`git-ignore` is on. The `cache.default-excludes` setting only controls the built-in list +for targets with `git-ignore` turned off.",
-    next: Some("fastgate config explain cache.default-excludes"),
+    title: "this config key does nothing any more",
+    explain: "The keys `git-ignore` and `cache.default-excludes` once said which ignored files a pass counts. fastgate decides that itself now, for every target alike. To count a file that Git ignores, name it in the target's `reads`, in a boundary's `include` or with a `!` line in `.fastignore`. To leave one out, add it to `.fastignore`. Then take the key out.",
+    next: Some("fastgate config show"),
 };
 
 pub const DEPRECATED_KEY: Code = Code {
     id: "FG2033",
     exit: ExitClass::Failed,
-    title: "this config key has moved to a new table",
-    explain: "The old key name still loads during the transition window, with a warning naming its replacement. Update the file to the new table and key name.",
+    title: "this config key is an old one",
+    explain: "An old key name still loads during the transition window, with a warning that names what took its place. A table that nothing took the place of, `[share]`, is read no more. Migrating the config puts the new names in and takes the rest out.",
     next: Some("fastgate config migrate"),
 };
 

@@ -22,6 +22,8 @@ pub struct Told {
     pub evidence: Option<i64>,
     /// What became of the pass of a green run.
     pub kept: Option<Result<(), String>>,
+    /// Whether the run graph got the result, or why not. `None` where there is no graph.
+    pub graph: Option<Result<(), String>>,
 }
 
 impl Results {

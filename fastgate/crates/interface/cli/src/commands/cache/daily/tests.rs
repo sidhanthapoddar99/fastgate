@@ -1,4 +1,5 @@
 use super::*;
+use fastgate_graph::{Graph, NewName, Piece, Print, RunGraph};
 use fastgate_workspace::config::migrate::write_test_project;
 use fastgate_workspace::config::{Find, LoadOptions, load};
 use std::ffi::OsStr;
@@ -59,6 +60,55 @@ fn a_home_of_an_older_fastgate_gets_the_folder_of_the_note() {
     }
     let turn = Turn::take(&home, true).expect("a turn");
     assert!(turn.write());
+}
+
+/// The folder of the project's run graph, whose log is long and holds no result.
+fn long_graph(after: &AfterAnswer, checkout: &Path) -> PathBuf {
+    let place = fastgate_store::run_graphs::Place {
+        project: &after.project,
+        common_git_dir: checkout,
+        prefix: "",
+    };
+    let folder = place.make(&after.home).expect("a folder");
+    let mut graph = Graph::open(&folder).expect("a graph");
+    let long = NewName {
+        kind: 1,
+        print: Print([1; 16]),
+        text: vec![b'x'; 2 << 20],
+    };
+    let piece = Piece {
+        names: vec![long],
+        ..Piece::default()
+    };
+    graph.add(&piece).expect("a name");
+    assert!(Graph::is_long(&folder));
+    folder
+}
+
+/// It comes after every answer and waits for no look of the day.
+#[test]
+fn a_long_log_of_the_projects_run_graph_is_folded_after_the_answer() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let after = after(&dir.path().join("home"), dir.path(), Vec::new());
+    assert!(after.look().is_empty() && !Day::read(&after.home).is_over());
+    let folder = long_graph(&after, dir.path());
+    after.clean(true);
+    assert!(!Graph::is_long(&folder));
+    assert!(Graph::size(&folder) > 2 << 20, "it is only folded");
+}
+
+#[test]
+fn the_look_of_the_day_says_which_run_graphs_it_began_anew() {
+    let said = |anew| {
+        said_of(&Swept {
+            anew,
+            ..Swept::default()
+        })
+    };
+    let line = "began 1 run graph anew that took over 100 times the room of the newest results";
+    assert_eq!(said(1), [line]);
+    assert_eq!(said(2), [line.replace("1 run graph", "2 run graphs")]);
+    assert!(said(0).is_empty());
 }
 
 /// As on a full disk. Each run would look again after its answer.

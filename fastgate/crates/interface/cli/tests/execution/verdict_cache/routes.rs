@@ -14,7 +14,7 @@ use std::fmt::Write as _;
 /// every target first, then starts the one that took the longest, and starts none after a failure.
 /// So it says which targets have to start, and starts next to none of them.
 const STOP: &str = "
-[share]
+[machine]
 cpu = '1'
 memory = '1GiB'
 [boundary.stop-files]

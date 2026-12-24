@@ -81,6 +81,7 @@ Set `min-version` to the newest release whose keys the config uses and that you 
 
 | Version | What it adds |
 |---|---|
+| 0.8.1 | `[cache] run-graph` in the global config |
 | 0.6.2 | `[reserve] idle-cores` and `priority` in the global config |
 | 0.5.2 | `[vulnerabilities]` and `[[vulnerabilities.accept]]`; `memory` in a resource file |
 | 0.5.1 | `copies: { min, max }` in a resource file |
@@ -126,14 +127,14 @@ A key in the wrong file stops the load and names the file it belongs in, because
 | `[general] min-version`, `id`, `include` | yes | no | no | no | no |
 | `[general] tier`, `show-insights` | yes | yes | yes | no | yes |
 | `[boundaries]` | yes | yes | yes | no | no |
-| `[share]`, `config-dir` | yes | no | `fastgate.local.toml` only | no | no |
+| `config-dir` | yes | no | `fastgate.local.toml` only | no | no |
 | `all-targets`, `no-deps` under `[rust]`, `[rust.lint]`, `[rust.typecheck]` | yes | included files only | no (FG2018) | no | no |
 | `[gate.without-paths]` | yes | included files only (FG2018 in `fastgate.extra.json`) | no (FG2018) | no (FG2053) | no |
 | `[vulnerabilities]` `fail-on`, `exclude`, `development`, `accept` | yes | included files only (FG2018 in `fastgate.extra.json`) | no (FG2018) | no (FG2053) | no (FG2018) |
 | `[vulnerabilities]` `enabled`, `refresh-days`, `npm-malware` | no (FG2018) | no | no | no | yes |
 | boundaries and targets | no (FG2057) | no (FG2057) | changes to them, and one person's opt-in targets | yes | no |
 | `[step]`, `[database]`, `[[rule]]`, `[group]`, `[external]`, `[merge]`, `[gate]`, `[selection]`, `[warnings]`, `[cache]`, `[beta]` | yes | yes | yes | no (FG2053) | no, except the `[cache]` keys below |
-| `[ram]`, `[db]`, `[resources]`, `[reserve]`, `[general] check-updates`, `[retention] max-trace-bytes`, `old-builds-after-days`, `old-builds-keep`, `listed-runs` | no (FG2018; FG2038 for `[reserve]`) | no | no | no | yes |
+| `[ram]`, `[db]`, `[resources]`, `[reserve]`, `[general] check-updates`, `[cache] run-graph`, `[retention] max-trace-bytes`, `old-builds-after-days`, `old-builds-keep`, `listed-runs` | no (FG2018; FG2038 for `[reserve]`) | no | no | no | yes |
 | `[cache] reuse`, `env-mode`, `pass-env`, `strip-session-env`, `[log]`, `[retention] max-pass-bytes`, `[test]`, `[lint]`, `[format]`, `[typecheck]` and the language tables such as `[rust.test]` | yes | yes | yes | no | yes, as the machine's default, which a project's own value beats |
 
 - Put project exclusions in `.fastignore` files. A root `ignore` key is an error (FG2057).
@@ -378,7 +379,7 @@ Keys every test target can take:
 | `reaches` | targets or groups this target's own changes reach too |
 | `reads` | globs that select this target whatever their owner, even an ignored path. A read that matches a folder, such as `shared` or `shared/*` over `shared/api`, covers every file below it, so an edit or a deletion there selects the target. Git names no change when a file appears in a folder it ignores, so a target is looked up for one on every change set only where a read or a boundary `include` spells a path into the ignored folder: the part before the first wildcard lies at or below it, as `dist/**` does for an ignored `dist/`. A wildcard that only reaches an ignored folder, such as `web/**` over `web/node_modules/` or `apps/*/package.json` over `apps/target/`, looks nothing up, and the target's key still catches the new file on its next run. To make a gate watch an ignored folder, spell its path in `reads` or a boundary `include`. What `.fastignore` names follows a rule of its own (§ Paths every boundary leaves out) |
 | `rewrites` | project-relative files or globs of files that this target alone writes again or creates during its run, such as `["data/input.txt"]` or `["packages/*/types/**"]`. A file it creates keeps the pass for the next run. Set on a boundary, it holds for every target of that boundary. No `!` entry, absolute path, `.` or `..`. It must be committed (`04_reuse.md` § Files a run writes) |
-| `covered-by` | targets that run this one's work too; when one is selected, this one is skipped |
+| `covered-by` | targets that run this one's work too; when one is selected, this one is skipped. A pass of that target then answers for this one, also when this one sets `cache-inputs = "never"`, so set the key there too |
 | `selection` | `default` (in the full run and selected by changes), `affected` (selected by changes), `opt-in` (skipped by automatic selection). Explicit names and `run --all` can run all three. A target is `default` unless it or its boundary says otherwise; only a target that a local file alone defines starts as `opt-in` |
 | `tier`, `budget`, `timeout` | § Time limits |
 | `needs` | steps that run before this target (§ Where a step's files go). A target with no `needs` starts while the steps run, so name every step whose output a target reads |
@@ -387,7 +388,7 @@ Keys every test target can take:
 | `cache-inputs` | which files decide whether a pass still holds: `"auto"` (default), `"declared"` or `"never"`, for a target that always runs, apart from a gate with nothing else to run (`04_reuse.md` § A gate with nothing else to run) |
 | `container-images` | the images its containers start from, as in `["postgres:17"]`. A target that starts containers can then reuse a pass (`04_reuse.md` § Containers) |
 | `path-independent` | default `true`. Set `false` when the checkout's own path can change the result, because a pass then stays in its worktree |
-| `git-ignore` | only with `cache-inputs = "declared"`: `false` counts Git-ignored entries that the declared globs match. Without declared inputs it does nothing. `[cache] git-ignore` sets it for the project, and `[cache] default-excludes = false` then also counts the built-in list of ignored folders (FG2032 warns when `git-ignore` is still on) |
+| `git-ignore` | nothing any more, like `[cache] git-ignore` and `[cache] default-excludes`. `fastgate check` warns with FG2032 where one is set. To count a file that Git ignores, name it in the target's `reads`, in a boundary's `include` or with a `!` line in `.fastignore` |
 
 `fastgate check` refuses a key the target's runner does not read (FG6002).
 
@@ -463,8 +464,8 @@ env = { NODE_ENV = "production" }   # `{root}` is filled as in a target's `env`;
 | Key | What to write |
 |---|---|
 | `command` | the program and its arguments, run from the project root. Write `cd` into a shell command when the tool needs another folder |
-| `inputs` | files and folders the step reads. They count in the pass key of every target that needs the step, even outside its boundary or Git-ignored, and a change to one selects those targets. Without `inputs`, every Git-ignored file of the checkout counts as it is right after the step, because the step may read any, while a file that Git lists counts only when the boundary or `inputs` names it. What the step itself writes does not end the reuse. An ignored file that anything else writes later, such as a report of another target's tests, makes the step's targets run once more: name the step's `inputs`, or leave the file out in `.fastignore` |
-| `outputs` | files and folders the step writes that tests read. One that Git ignores counts in no key and is never watched. One that Git tracks counts by its content, so a step that writes the same again keeps the pass. fastgate trusts that only the steps write such a file: it does not see another edit that is undone while a step runs. After the steps, a write to a tracked one during a target costs that target its pass, unless the `rewrites` of the target name the file |
+| `inputs` | files and folders the step reads. They count in the pass key of every target that needs the step, even outside its boundary or Git-ignored, and a change to one selects those targets. Without `inputs`, every Git-ignored file of the checkout counts as it is right after the step, because the step may read any, while a file that Git lists counts only when the boundary or `inputs` names it. `fastgate check` hints at such a step before a target whose boundary leaves out a file that Git lists. What the step itself writes does not end the reuse. An ignored file that anything else writes later, such as a report of another target's tests, makes the step's targets run once more: name the step's `inputs`, or leave the file out in `.fastignore` |
+| `outputs` | files and folders the step writes that tests read. One that Git ignores counts in no key. On Linux, the pass also checks the content of such a file where it lies inside the boundary and a test opened it, as the steps left it when the target started. One that Git tracks counts by its content, so a step that writes the same again keeps the pass. fastgate trusts that only the steps write such a file: it does not see another edit that is undone while a step runs. After the steps, a write to a tracked one during a target costs that target its pass, unless the `rewrites` of the target name the file |
 | `timeout` | the step's limit, default `60m` |
 | `env`, `wrap` | the step's own variables and wrapper, as a target's. What the wrapper sets counts in the target's pass key |
 
@@ -923,7 +924,7 @@ Its hints are advice and no fault, such as a project with tests that no target c
 
 ### Find the files a test reads: `fastgate check --reads <target>`
 
-A file a test reads that no boundary path, `include` or `reads` names is not counted, so an edit to it reuses the pass. A tracked doc a test reads is the common case, because docs are skipped by default while `docs = "exclude"`. `fastgate check --reads <target>` finds such files. It runs the target once, fresh, under a watch of the whole checkout, and lists each file the target opened that its pass does not count, with the line that counts it:
+A file a test reads that no boundary path, `include` or `reads` names is not counted, so an edit to it reuses the pass. A tracked doc a test reads is the common case, because docs are skipped by default while `docs = "exclude"`. `fastgate check --reads <target>` finds such files. It runs the target once, fresh, with the steps before it, under a watch of the whole checkout, and lists each file the target opened that its pass does not count, with the line that counts it:
 
 - a file in the target's boundary, or in one it uses, that the filters leave out, such as a doc: `include` on that boundary;
 - a file outside those boundaries: `reads` on the target;
@@ -943,6 +944,7 @@ reads = ["api/input"]
 ```
 
 - Commit the lines you agree with. Only a committed line counts.
+- For a file that a step reads, name it in the step's `inputs` instead of `reads`, because then it counts for every target that needs the step. The steps of a `parts` target, or of one of its parts, run before the watch begins.
 - Each line goes in the boundary's own file. `include` goes above the first `[target.<name>]`, and `reads` under its target's header. Add to the list when the key is there already.
 - It answers from no pass, stores none and keeps nothing a later run reads. A failing target still gives its list.
 - The kernel does not say which program opened a file, so a file another program read meanwhile, such as an agent's search, shows up too. Check each one before you add it.
@@ -968,9 +970,8 @@ reads = ["api/input"]
 | `[general]` | `min-version`, `id`, `include`, `show-insights`, `tier`. Only the global config can set `check-updates` (default `true`): look once a day for a newer fastgate, and say so after a run and in the live view |
 | `[test]` | `budget`, `fail-fast`, `parallel` |
 | `[step.<name>]` | a preparation command that several targets `needs`, run once per run (§ Preparation steps) |
-| `[share]` | the most of the machine this project may hold at once (`06_queue-and-status.md`) |
 | `[selection]` | `ignore-untracked`: untracked paths that never count as changed |
-| `[cache]` | `reuse` accepts `true`, `"whole"` or `false`. See § Targets for `git-ignore` and `default-excludes`, and § The variables a test sees for `env-mode`, `pass-env` and `strip-session-env` |
+| `[cache]` | `reuse` accepts `true`, `"whole"` or `false`. Only the global config can set `run-graph`: `"beside"` (default) or `"off"` (`04_reuse.md` § The run graph). `git-ignore` and `default-excludes` do nothing any more (FG2032). See § The variables a test sees for `env-mode`, `pass-env` and `strip-session-env` |
 | `[log]` | `enabled` (default `true`) writes `run.log` and `report.json` for every run; `false` stops that, but `--headless` writes them anyway. `dir` must lie below the `logs/` folder of fastgate's home, else the run does not start, so it cannot put logs in the project |
 | `[external.<name>]` | a folder outside Git that targets read, as `root = "~/models"` with `targets = ["inference"]`. Each listed target never reuses a pass and is selected by every run over a change. `root` must exist as a folder when the config loads, else every command stops (FG2013), so a machine without it cannot load the project |
 | `config-dir` | the folder of the machine settings instead of fastgate's home, for one checkout. It warns on every load (FG2028), the folder must hold a readable `fastgate.toml` (FG2027), and a `[reserve]` there has no effect (FG2029). Prefer `--config-dir` or `FASTGATE_CONFIG_DIR` in CI |

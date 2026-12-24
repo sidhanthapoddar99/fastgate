@@ -6,8 +6,8 @@ use fastgate_base::format;
 use fastgate_projects::Project;
 use std::fmt::Write as _;
 
-const HEAD: [&str; 7] = [
-    "project", "runs", "last run", "logs", "passes", "builds", "mark",
+const HEAD: [&str; 8] = [
+    "project", "runs", "last run", "logs", "passes", "builds", "graph", "mark",
 ];
 
 /// `fastgate projects`: a line for each project, and the sum below them.
@@ -62,7 +62,7 @@ fn table<'a>(all: impl Iterator<Item = &'a Project>) -> String {
         for (at, (cell, wide)) in cells.iter().zip(wide).enumerate() {
             // The numbers stand to the right, so their digits meet.
             let _ = match at {
-                1 | 3..=5 => write!(out, "{cell:>wide$}  "),
+                1 | 3..=6 => write!(out, "{cell:>wide$}  "),
                 _ => write!(out, "{cell:<wide$}  "),
             };
         }
@@ -80,6 +80,7 @@ fn cells(one: &Project) -> [String; HEAD.len()] {
         size(bytes.logs),
         size(bytes.passes),
         size(bytes.builds),
+        size(bytes.graph),
         mark(one),
     ]
 }

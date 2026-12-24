@@ -1,4 +1,4 @@
-use super::{Sample, code, fifo, fixture, guard_off, statuses, with_test_command};
+use super::{CONFIG, Sample, code, fifo, fixture, guard_off, statuses, with_test_command};
 use crate::common::{LIGHT_JOBS, interrupt, write_script};
 use fastgate_queue::{Store, store::Scan};
 use fastgate_schedule::model::Lease;
@@ -258,7 +258,10 @@ fn interrupting_admission_releases_the_checkout_and_the_waiting_ticket() {
         return;
     }
     let sample = fixture();
-    reserve_one_thread(&sample);
+    // The peer holds the one thread there is, so the gate waits.
+    let config = sample.dir.path().join("fastgate.toml");
+    let one = CONFIG.replace("cpu = \"2\"", "cpu = \"1\"");
+    crate::common::write_project(config, one).unwrap();
     fs::DirBuilder::new()
         .mode(0o700)
         .create(sample.runtime().join("fastgate"))
@@ -293,16 +296,6 @@ fn interrupting_admission_releases_the_checkout_and_the_waiting_ticket() {
     let scan = store(&sample).scan().unwrap();
     assert!(scan.tickets.is_empty());
     assert!(scan.leases.is_empty());
-}
-
-fn reserve_one_thread(sample: &Sample) {
-    let threads = std::thread::available_parallelism().unwrap().get();
-    let cpu = threads - 1;
-    fs::write(
-        sample.home.path().join("fastgate/fastgate.toml"),
-        format!("[reserve]\ncpu = '{cpu}'\ndisk-floor = '0KiB'\n"),
-    )
-    .unwrap();
 }
 
 fn interrupt_waiting_gate(sample: &Sample) {

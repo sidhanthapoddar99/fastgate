@@ -239,6 +239,9 @@ fn describe_cache(text: &mut String, cache: &serde_json::Value) {
     if let Some(origin) = cache["origin"].as_str() {
         let _ = writeln!(text, "  origin run {origin}");
     }
+    if let Some(line) = runview::compared::line(cache) {
+        let _ = writeln!(text, "  {line}");
+    }
     if let Some(count) = cache["protected_unwatched"].as_u64() {
         let entries = if count == 1 {
             "entry is"

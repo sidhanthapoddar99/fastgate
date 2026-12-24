@@ -4,15 +4,26 @@
 
 Added
 
+- **fastgate keeps a run graph of each project:** what each check read, found and gave. It decides nothing yet, and your kept passes answer as before. All worktrees of a repository share one graph, and a second clone has its own. `[cache] run-graph = "off"` in the global config turns it off for every project; the default is `"beside"`.
+- `fastgate projects` shows the size of a project's run graph, and `fastgate projects remove` takes it along. A graph that no run used for 90 days goes by itself, and one whose repository is gone goes after a week. Once a day, one that takes over 100 times the room of its newest results, with some room for its lists of files, is begun anew, and a line says so.
+- **Each run compares what its run graph would have done with what your kept passes did.** `--json` holds the counts as `run_graph` and each target's comparison as `cache.graph`, and `fastgate why <target>` shows it in one line. The normal output says nothing of it.
+- **`fastgate analyze graph` says whether the run graph could be trusted:** how often it would have given the same answer as your kept passes, with the time that each answer is worth, how much of the work was compared at all, and why the two differ. It names every target and check that the graph had a green result for and that ended red. Each run keeps its comparisons in the history for as long as the run is kept, and `fastgate export` carries them. An older fastgate can still open the store.
+- **The run graph also keeps what a result ran with:** each tool version, container image and resource by its name, the test programs that ran, and which files the checkout had. Images stand there by their ID, and every other value, also the text of a filter, only as a keyed digest. Targets that share a service have their rows too, once the service has ended well.
+- Trouble with a run graph never fails, stops or reddens a run. The run goes on without it, and one line in `run-graph.log`, beside the logs of its targets, says why.
 - **The graph of a run shows the builds that several targets shared.** Such a build stands in a column of its own between the scripts and the tests, with its packages and its time, and lines to each target that used it. A test behind it shows only its own time, so the times on a line add up. The time line has a row for each such build. A run in which no build served two targets has no new column: a target that built for itself says `build 2s, tests 5s` on its line.
 - **The line below the graph names the build too in what set the end of the run,** such as `gen-types 3s, then the build of api and web 16s, then api-tests 9s set the end`. For a gate it names what set the end of each rung. Below it stand the longest waits for a build of another target: `web-tests waited 14s for the build that api-tests made`.
-- **The plain output of a run and the text of a gate have the same line,** once these parts took 5 seconds together. `--json` has it as `end_set_by`, with each part and its time.
+- **The end of a run and the text of a gate have the same line,** in a terminal and in the plain output, once these parts took 5 seconds together. `--json` has it as `end_set_by`, with each part and its time.
 - `--json` says of each target which builds of other targets it used, who made them, what they cost and how long it waited (`targets[].shared_builds`). `fastgate status --machine --json` has the builds of a run that ended in `graph.builds`, and what each target waited for before its start in `held`.
 
 Changed
 
 - **One wait has the same words everywhere.** `fastgate queue`, `fastgate queue why`, `fastgate status --machine`, the live view and the end of a run now all say `for memory`, `for threads`, `for a build folder`, `for a script` and so on, and the queue's numbers follow: `waited 48s for memory, started by you: it needs 4.0 GiB and 2.1 GiB is free`.
+- The targets of a gate say how long they stood in its line and what for, as those of a run do: in `in_run_queue_ms` and `in_run_queue_reason`, and in the live view.
 - A target that waited for a script it needs now has the reason `step` in `in_run_queue_reason`. Before, it had `setup`, as the targets that start first have.
+
+Fixed
+
+- **A very busy machine no longer ends a run with a write limit as "could not run"** (`FG8011`, "the owned cgroup counter could not be read"). fastgate gave the read of the counter only 50 ms. It now waits for it as long as for any other file of the system.
 
 ## 0.8.0
 
@@ -38,6 +49,7 @@ Changed
 - **`fastgate improve` prints the same list,** joined in the same way with the findings of `fastgate analyze`. `--all` lists what is left out too. `--json` always holds everything, with the new list `changes`.
 - **A config no longer says how many threads a target gets. fastgate finds that itself.** A number that fits one machine is wrong on the next, so `threads` is gone. In its place is one word, `parallel`, for a target, a boundary, `[test]`, `[lint]`, `[format]`, `[typecheck]` and the tables of a language. For a test tool it is true: write `parallel = false` when its tests may not run beside each other. For a plain command it is false, unless the command reads its number of threads from `FASTGATE_LEASE_THREADS`.
 - **An old `threads` still works.** `threads = 1` is read as `parallel = false`, and a larger number as `parallel = true`. One warning for the whole run says so, however many there are. `fastgate config migrate` writes the word where it changes something and takes the number out elsewhere. Each target that had a number runs once more after the update, because the number was a part of its stored pass. **If a suite that starts a service of its own turns red after the update**, its number may have kept the workers within what the service has room for. Give the service room for all of them: `fastgate config migrate` names the suites that had a number above 1.
+- **A config no longer limits how much of the machine a project may use.** `[share]` is read no more. A run may use the whole machine except what `[reserve]` in the global config keeps free, and fastgate divides that between the runs. A config that still has the table works: one warning says so, and `fastgate config migrate` takes it out. If you set it to keep a shared machine free, make `[reserve]` larger. For one gate, `--max-threads` and `--max-memory` stay.
 - **The cases of a Rust target or a `per-file` target with a service of its own for each case run side by side without a number.** Such a service has neither `share: run` nor `release`. Before, without `threads` they ran one after another. Now fastgate runs as many at once as the threads and the memory of the run hold, and the run still starts as soon as one case fits. If the service cannot run twice at once, for example because of one fixed port, write `parallel = false` in its target.
 - **A command that names `FASTGATE_LEASE_THREADS` gets several threads without a word in the config.** fastgate sees the variable in its `command`, `env` or `wrap`. Only when a script alone reads it does the target need `parallel = true`. `fastgate config migrate` leaves the word out where the variable stands.
 - **A fixed number of copies, such as `copies: 3` in a resource file, no longer needs as many free threads.** Its processes need memory, and share the threads that the target gets. Before, a run with fewer threads stopped with "3 copies require at least 3 threads". A command with copies needs no word for its threads either. A range, `copies: { min: 4, max: 9 }`, now also runs on a machine with fewer threads than its smallest number of workers.
@@ -63,6 +75,10 @@ Changed
 - What fastgate says when memory runs out names what helps: `[reserve]`, `[db] memory` and `container-memory` in the global config, or a lower `min` in a resource file.
 - **Ctrl-C and `fastgate queue cancel` let a run clean up for 10 seconds,** as a run that stops at its first failure already did. Before, the run was killed after 3 seconds, or at once when more than one target ran and it was cancelled, so a suite could leave its container or its test database behind. A process that ignores the request now holds the run for 10 seconds. Windows has no such request, so nothing changes there.
 - **A second Ctrl-C ends the run at once.** The targets are killed, and on Linux the report still has what had ended before. Only a press half a second or more after the first counts, because script runners such as `npm run` pass the first one on to fastgate a second time.
+- **`fastgate check --reads` also names what a step reads.** The watch now begins before the steps of the target. The steps of a `parts` target still run before it.
+- `fastgate check` names a step without `inputs` before a target whose boundary leaves out some files. If the step reads one of those, an edit to it starts nothing again.
+- **The keys `git-ignore` and `[cache] default-excludes` do nothing, and `fastgate check` now says so** (`FG2032`). They had no effect on a pass since 0.7.0, but the guide still said that `git-ignore = false` counts ignored files. To count one, name it in `reads`, in a boundary's `include` or with a `!` line in `.fastignore`.
+- A gate asks mise once which variables its `[env]` sets, and no longer once for its tests and once for each other rung. It asks again after it started a program or waited in the queue, and when one of mise's config files, a tool or a variable changed.
 
 Fixed
 
@@ -78,6 +94,11 @@ Fixed
 - A run that stalls for want of memory under its own limit now counts as stopped at that limit. The next run asks for more. Before, only a run in which the kernel ended a program did.
 - **Each process of a stopped run gets one `SIGTERM`.** Up to three parts of fastgate each asked every process, so the second request could end a clean-up that the first one had started. Now each part asks only the one below it, and the last one asks the target. When one of them has died, the one above it asks what that one left.
 - A parent is always asked before its children, whichever part of fastgate asks.
+- **A run that waited 10 minutes for room below a memory limit now goes before newer runs below the same limit.** Before, smaller ones could pass it without end. Runs outside that limit still start.
+- **A run on a very busy machine could stay on one thread to its end.** To take more threads, a run asks systemd for a higher memory limit. When the first answer took longer than two seconds, the run asked again every five seconds, but listened for only a tenth of a second and then hung up. It now keeps the question open and hears the answer at its next look.
+- **A target keeps its pass after an edit when a step makes a file that its tests read.** This is about a file that Git ignores inside the boundary of the target, such as a bundle in `web/dist`. Before, the first edit made the step write the file again, fastgate took that for a change during the test (`FG6038`), and from then on every run started the target anew. fastgate now looks at the file when the steps are done.
+- What a pass counts is kept in a file for each target and checkout. The files of checkouts that are gone stayed for ever. They now go after a month.
+- **The queue's folder of ended runs no longer grows without end.** fastgate removed at most 512 of its files in an hour, so on a machine that ends more runs than that, `~/.fastgate/queue/v5/retired/` held tens of thousands. Now each start of a run removes more than it adds, until only a week and at most the newest 10,000 are left. A folder of 75,000 files is down to that after about 130 starts, and no start waits for it. A run also leaves one file there and no longer two.
 
 ## 0.7.3
 
