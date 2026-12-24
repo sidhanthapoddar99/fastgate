@@ -21,10 +21,6 @@ Changed
 - The targets of a gate say how long they stood in its line and what for, as those of a run do: in `in_run_queue_ms` and `in_run_queue_reason`, and in the live view.
 - A target that waited for a script it needs now has the reason `step` in `in_run_queue_reason`. Before, it had `setup`, as the targets that start first have.
 
-Fixed
-
-- **A very busy machine no longer ends a run with a write limit as "could not run"** (`FG8011`, "the owned cgroup counter could not be read"). fastgate gave the read of the counter only 50 ms. It now waits for it as long as for any other file of the system.
-
 ## 0.8.0
 
 Added
