@@ -42,6 +42,7 @@ impl Serial {
             grant.memory(),
             true,
             req.filter,
+            grant.case_copies(),
         )
         .map_err(|why| Diagnostic::error(&CANNOT_START, why))?;
         Ok(Self {

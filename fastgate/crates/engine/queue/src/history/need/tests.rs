@@ -131,6 +131,25 @@ fn a_run_that_reused_passes_never_ends_a_stop() {
     assert_eq!(asks(&fixture), (4 * GIB, 8 * GIB));
 }
 
+/// A gate that runs in the place of a stopped one does only what that one left.
+#[test]
+fn a_run_past_a_stop_counts_only_when_it_used_more_than_the_cap() {
+    let fixture = Fixture::new();
+    let past = |used| {
+        let history = fixture.history();
+        history.record_past_stop(whole(0, used, used)).unwrap();
+        fixture.history().observed()
+    };
+    assert_eq!(past(8 * GIB), None, "no run was stopped");
+    fixture.history().record_stop(4 * GIB).unwrap();
+    assert_eq!(past(3 * GIB), None, "it had less to do");
+    assert_eq!(asks(&fixture), (4 * GIB, 8 * GIB));
+    assert_eq!(past(6 * GIB), Some(6 * GIB));
+    // The stop stays, because this run was not a whole one.
+    assert_eq!(asks(&fixture), (15 * GIB / 2, 8 * GIB));
+    assert!(fixture.history().was_stopped());
+}
+
 #[test]
 fn only_a_stop_at_its_own_cap_says_the_run_needs_more() {
     let stopped = |why: &str, hard_memory_limit| Finished {
@@ -140,6 +159,9 @@ fn only_a_stop_at_its_own_cap_says_the_run_needs_more() {
     };
     assert!(stopped("an allocation hit the run's hard memory cap", true).stopped_at_cap());
     assert!(stopped(&crate::launch::budget_kill((2, 1)), false).stopped_at_cap());
+    let stalled = format!("{} memory pressure", crate::launch::STALLED_AT_LIMIT);
+    assert!(stopped(&stalled, false).stopped_at_cap());
+    assert!(!stopped("run memory pressure stayed above 40%", false).stopped_at_cap());
     assert!(!stopped("machine memory low", false).stopped_at_cap());
     let mut passed = exited(0, GIB, GIB);
     passed.hard_memory_limit = true;

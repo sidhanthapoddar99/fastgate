@@ -442,25 +442,10 @@ impl Reader<'_> {
             started.push(first.clone());
             before.push(Before::new(first.clone(), from, own.outer.clone()));
         }
-        let whiches: Vec<Box<Which<'_>>> = apart
-            .iter()
-            .map(|step| around::which(self.answers, root_asked, (&step.effective, &step.env)))
-            .collect();
-        let whiches_before: Vec<Box<Which<'_>>> = before
-            .iter()
-            .map(|it| {
-                around::which(
-                    self.answers,
-                    it.asked,
-                    (&it.launch.effective, &it.launch.env),
-                )
-            })
-            .collect();
-        let places = mise::places(
-            (asked, environment, launched),
-            (root_asked, &apart),
-            &before,
-        );
+        let own_place = (asked, (environment, launched));
+        let places = mise::Places::new(own_place, (root_asked, &apart), &before);
+        let whiches = mise::whiches(&places.apart, self.answers);
+        let whiches_before = mise::whiches(&places.before, self.answers);
         let steps_elsewhere = (apart.iter().zip(&whiches)).map(|(step, which)| Elsewhere {
             tools: &step.programs,
             programs: beside.programs,
@@ -568,7 +553,7 @@ impl Reader<'_> {
             files.extend(extra);
         }
         let test_files = super::suites::selected(run, listing, &mut files, &mut facts)?;
-        let which = around::which(self.answers, asked, (environment, launched));
+        let which = places.own.which(self.answers);
         let mut request = declared::Request {
             root: &loaded.root,
             cwd,
@@ -601,8 +586,6 @@ impl Reader<'_> {
             files: &files,
         };
         let mut inputs = declared::collect_shared_verdict(&request, &derived, listing, until())?;
-        let by_mise = self.by_mise(&mut inputs, &places)?;
-        facts.extend(by_mise.facts);
         if inspect {
             let place = python::Place {
                 inventory: inputs.whole(),
@@ -628,6 +611,8 @@ impl Reader<'_> {
                 facts.extend(self.found_by_steps(stepped, around, &reach)?);
             }
         }
+        let by_mise = self.by_mise(&mut inputs, &places)?;
+        facts.extend(by_mise.facts);
         let images = (&images[..], asked);
         let launch = (environment, launched);
         facts.extend(self.image_facts(target, (&steps, &apart), images, &own_reach, launch)?);

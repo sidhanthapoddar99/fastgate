@@ -47,13 +47,17 @@ def test_other():
     common::commit(root, "unsplit pool");
 }
 
+/// Two workers and their controller take a process of 1 GiB each.
 #[test]
+#[cfg(target_os = "linux")]
 fn whole_pytest_checks_the_entire_batch_before_the_first_start() {
-    fixture(1, |p, root, log, env| {
+    fixture(3, |p, root, log, env| {
         suite(p, log, "/bin/false", "2", false);
-        let (doc, out) = p.json(RUN, &[env, &[common::FIXED_QUEUE]].concat());
+        let small = [common::FIXED_QUEUE, (common::LIGHT_JOBS.0, "2048")];
+        let (doc, out) = p.json(RUN, &[env, &small].concat());
+        let why = "3 processes must run at once, and the run's memory funds 2";
         assert!(
-            !out.status.success() && doc.to_string().contains("3 copies require"),
+            !out.status.success() && doc.to_string().contains(why),
             "{doc}"
         );
         assert!(!root.join("events").exists());

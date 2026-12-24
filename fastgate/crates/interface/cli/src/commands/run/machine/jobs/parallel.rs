@@ -690,6 +690,11 @@ impl Driver<'_, '_> {
                         .map(|file| file.seal.clone()),
                     start: batch.starts.get(id.run_name()).cloned(),
                     shares_passes: !batch.starts.is_empty(),
+                    of_gate: self
+                        .ctx
+                        .run_worker
+                        .as_ref()
+                        .is_some_and(crate::frame::WorkerPlan::of_gate),
                 };
                 if let Some(build) = &leaf.build {
                     let told = batch.suites.starts(run.as_str(), build.place);
@@ -851,14 +856,14 @@ impl Driver<'_, '_> {
     /// How many processes the suite `name` starts on `threads` threads.
     fn processes(&self, name: &str, threads: u32) -> u32 {
         let loaded = self.work.loaded;
-        let planned = self.planned(name, threads);
         let run = &loaded.config.runs[name];
-        let fixed = loaded.copy_width(run) > 1;
-        let controller = run
-            .kind
-            .suite()
-            .is_some_and(|suite| suite.runs_controller());
-        super::suites::processes(threads, planned, fixed, controller)
+        let suite = run.kind.suite();
+        let fixed = Some(loaded.copy_width(run)).filter(|copies| *copies > 1);
+        super::suites::processes(
+            threads,
+            self.planned(name, threads).or(fixed),
+            suite.is_some_and(|suite| suite.runs_controller()),
+        )
     }
 
     fn parallel_for(&self, batch: &Batch) -> bool {
@@ -901,9 +906,8 @@ impl Driver<'_, '_> {
                 kind: &run.kind,
                 share: order::service_share(self.work.loaded, &batch.times, id),
                 cases: order::cases(&batch.times, id),
-                copies: self
-                    .range_start(id.run_name())
-                    .unwrap_or_else(|| self.work.loaded.copy_width(run)),
+                copies: self.work.loaded.copy_width(run),
+                least: self.range_start(id.run_name()).unwrap_or(1),
             }
         });
         let mut widths = split(batch.width, &active, parallel, suites, ends_first);

@@ -14,21 +14,23 @@ pub fn leaf_width(kind: &RunKind) -> u32 {
     }
 }
 
-/// The most threads a leaf can use beside `copies` copies of each of its resources. A command starts
-/// one process for each fixed copy, so more threads than copies have nothing to do.
+/// The most threads a leaf can use beside `copies` copies of each of its resources. It starts one
+/// process for each of a fixed number of copies, so more threads have nothing to do, and a command
+/// says with that number that it uses several. The controller of a suite has a copy too, and only
+/// waits for its workers.
 pub fn width_beside(kind: &RunKind, copies: u32) -> u32 {
-    let width = leaf_width(kind);
-    match kind {
-        RunKind::Command { .. } if copies > 1 => width.min(copies),
-        _ => width,
+    if copies == 1 || kind.one_thread() {
+        return leaf_width(kind);
     }
+    copies - u32::from(kind.suite().is_some())
 }
 
 /// The most threads a leaf can use when a full run of it had at most `cases` tests, and `cases` is
-/// `None` when nobody knows. The count it had then says nothing of one that builds first.
-pub fn useful_width(kind: &RunKind, cases: Option<NonZeroU32>) -> u32 {
+/// `None` when nobody knows. The count it had then says nothing of one that builds first. `copies`
+/// is as in [`width_beside`].
+pub fn useful_width(kind: &RunKind, copies: u32, cases: Option<NonZeroU32>) -> u32 {
     let tests = cases.filter(|_| kind.bounded_by_cases());
-    leaf_width(kind).min(tests.map_or(u32::MAX, NonZeroU32::get))
+    width_beside(kind, copies).min(tests.map_or(u32::MAX, NonZeroU32::get))
 }
 
 /// A leaf that is ready to start, and what its earlier runs say of it.
@@ -39,8 +41,10 @@ pub struct Ready<'a, Id> {
     pub share: Option<NonZeroU32>,
     /// The most tests that a full run of it had.
     pub cases: Option<NonZeroU32>,
-    /// The threads that the copies of its resources need at once, at least one.
+    /// The copies of each of its resources when their number is fixed, else one.
     pub copies: u32,
+    /// The fewest threads it starts on, at least one: the least that a range of copies allows.
+    pub least: u32,
 }
 
 /// One ready leaf as the walk sees it.
@@ -49,7 +53,7 @@ struct Leaf<Id> {
     command: bool,
     max: u32,
     ceiling: u32,
-    copies: u32,
+    least: u32,
     /// Whether its width stays as it starts.
     fixed: bool,
 }
@@ -57,16 +61,14 @@ struct Leaf<Id> {
 impl<'a, Id> From<Ready<'a, Id>> for Leaf<Id> {
     fn from(ready: Ready<'a, Id>) -> Self {
         let kind = ready.kind;
-        let most = width_beside(kind, ready.copies);
-        let copies = ready.copies.min(most);
-        let ceiling = useful_width(kind, ready.cases).min(most).max(copies);
+        let ceiling = useful_width(kind, ready.copies, ready.cases).max(ready.least);
         Self {
             id: ready.id,
             max: ready
                 .share
                 .map_or(ceiling, |cores| ceiling.min(cores.get())),
             ceiling,
-            copies,
+            least: ready.least,
             fixed: kind.keeps_width(),
             command: matches!(kind, RunKind::Command { .. } | RunKind::PerFile(_)),
         }
@@ -79,20 +81,18 @@ impl<Id> Leaf<Id> {
     /// that cannot grow by `c / s`, and the wait for more threads is unknown, so half bounds the loss
     /// at twice the time either way. A fixed leaf's half never comes from a measured share, because
     /// its share was measured on the threads it last got: a run on one thread would hold every later
-    /// one there.
+    /// one there. A range of copies starts on no fewer than it allows, or on the whole lease when
+    /// that is smaller.
     fn least(&self, width: u32) -> u32 {
         let half = self.ceiling.min(width).div_ceil(2);
         let min = if self.fixed { half } else { 1 };
-        // Wait for peers to release the full batch. If even an empty
-        // lease cannot fit it, launch the worker to report the shortfall
-        // after its last pass lookup and before starting any services.
-        min.max(self.copies.min(width))
+        min.max(self.least.min(width))
     }
 
     /// How many times its usual time the leaf takes at most when it starts on the `spare` threads,
     /// which are too few to wait for no longer. `None` when it cannot start on them at all.
     fn stretch(&self, spare: u32, width: u32) -> Option<u32> {
-        let starts = self.fixed && self.copies <= spare;
+        let starts = self.fixed && self.least <= spare;
         starts.then(|| self.ceiling.min(width).div_ceil(spare))
     }
 }

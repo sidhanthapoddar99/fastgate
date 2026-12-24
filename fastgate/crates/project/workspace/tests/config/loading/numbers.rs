@@ -182,3 +182,32 @@ fn only_a_word_that_changes_something_is_in_the_settings_of_a_pass() {
         );
     }
 }
+
+/// A command that names the variable with its number of threads can use several. A word of the
+/// config still decides, because the script alone knows better.
+#[test]
+fn a_command_that_names_its_threads_needs_no_word() {
+    let command = |rest: &str| TARGETS.replace("command = ['true']\n", &format!("{rest}\n"));
+    let shell = "command = ['sh', '-c', 'make -j\"$FASTGATE_LEASE_THREADS\"']";
+    for (rest, reads) in [
+        ("command = ['true']", false),
+        (shell, true),
+        (
+            "command = ['make']\nenv = {MAKEFLAGS = '-j$FASTGATE_LEASE_THREADS'}",
+            true,
+        ),
+        (
+            "command = ['make']\nwrap = ['sh', '-c', 'x \"$FASTGATE_LEASE_THREADS\"']",
+            true,
+        ),
+        (&format!("{shell}\nparallel = false"), false),
+    ] {
+        let loaded = loaded(&command(rest));
+        assert_eq!(parallel(&loaded, "cmd"), reads, "{rest}");
+        let told = explain_target(&loaded, "cmd", "parallel").expect("a setting of the target");
+        assert_eq!(told.value, Some(reads.into()), "{rest}");
+        // A pass is not stored under what fastgate found out by itself.
+        let stored = loaded.config.runs["cmd"].settings.run.parallel;
+        assert_eq!(stored, rest.contains("parallel").then_some(false), "{rest}");
+    }
+}

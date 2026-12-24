@@ -54,6 +54,9 @@ struct Peaks {
     /// The largest hard cap a run was stopped at, until a complete run shows what it needs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     stopped_at: Option<u64>,
+    /// A run was stopped at its cap. Unlike [`Self::stopped_at`] this never ends.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    was_stopped: bool,
     /// A run was stopped at its cap and had borrowed threads. This never ends.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     stopped_on_loan: bool,
@@ -64,6 +67,7 @@ struct Peaks {
 }
 
 /// Observation awaiting verification of the worker's complete result.
+#[derive(Clone)]
 pub struct MeasuredRun(Sample);
 
 impl MeasuredRun {
@@ -148,7 +152,7 @@ impl WorkloadHistory {
 }
 
 /// Validate the v1 fields even when a writer has added fields we need to preserve.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Sample {
     #[serde(flatten)]
     measured: Measured,

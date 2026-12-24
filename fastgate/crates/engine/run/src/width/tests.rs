@@ -68,10 +68,11 @@ fn known<'a>(id: &'static str, kind: &'a RunKind) -> Ready<'a, &'static str> {
         share: None,
         cases: None,
         copies: 1,
+        least: 1,
     }
 }
 
-/// As [`known`], with a measured share and the copies it needs.
+/// As [`known`], with a measured share and a fixed number of copies.
 fn sharing<'a>(
     (id, kind, share, copies): (&'static str, &'a RunKind, Option<NonZeroU32>, u32),
 ) -> Ready<'a, &'static str> {
@@ -92,14 +93,25 @@ fn a_leaf_can_use_every_thread_unless_it_runs_one_thing_at_a_time() {
     }
 }
 
-/// A command starts one process for each copy of its resources, so three copies need three threads
-/// and no more. A test tool takes a copy for each test process, as many as it starts.
+/// A leaf starts one process for each copy of its resources, so three copies use three threads and no
+/// more. A command need not say that it does. One of pytest's processes only waits for the others.
 #[test]
-fn a_command_with_fixed_copies_uses_a_thread_for_each() {
-    assert_eq!(width_beside(&command(true), 3), 3);
-    assert_eq!(width_beside(&command(true), 1), u32::MAX);
-    assert_eq!(width_beside(&command(false), 3), 1);
-    assert_eq!(width_beside(&go(true), 3), u32::MAX);
+fn a_leaf_with_fixed_copies_uses_a_thread_for_each_that_works() {
+    let says = |parallel| RunKind::Command {
+        argv: vec!["x".into()],
+        junit: false,
+        parallel,
+    };
+    for (kind, alone, beside) in [
+        (says(Some(true)), u32::MAX, 3),
+        (says(None), 1, 3),
+        (says(Some(false)), 1, 1),
+        (suite(pytest(false), true), u32::MAX, 2),
+        (suite(pytest(false), false), 1, 1),
+    ] {
+        let widths = [1, 3].map(|copies| width_beside(&kind, copies));
+        assert_eq!(widths, [alone, beside], "{kind:?}");
+    }
 }
 
 /// When other targets fund its builds a Rust target starts on one thread, so three targets that
@@ -307,16 +319,20 @@ fn a_share_recorded_on_one_thread_does_not_hold_a_fixed_suite_there() {
     );
 }
 
+/// The processes of a batch share the threads it gets, so it waits like any other command: for half
+/// of what it can use, unless it ends before more comes free. A small measured share changes nothing.
 #[test]
-fn copy_batches_wait_for_the_full_width_even_with_a_small_measured_share() {
+fn a_batch_of_copies_waits_for_half_of_its_threads_and_not_for_all() {
     let command = command(true);
     let jobs = [
         ("a", &command, NonZeroU32::new(1), 3),
         ("b", &command, None, 3),
     ];
-    let assign = |used| split(4, &[used], true, jobs.map(sharing), |_, _, _| false);
-    assert_eq!(assign(0), BTreeMap::from([("a", 3)]));
-    assert!(assign(2).is_empty());
+    let assign = |used, ends| split(4, &[used], true, jobs.map(sharing), |_, _, _| ends);
+    assert_eq!(assign(0, false), BTreeMap::from([("a", 2), ("b", 2)]));
+    assert_eq!(assign(2, false), BTreeMap::from([("a", 2)]));
+    assert!(assign(3, false).is_empty());
+    assert_eq!(assign(3, true), BTreeMap::from([("a", 1)]));
 }
 
 /// A target's kept servers run before its first case and take no thread, so a Rust leaf that could use
@@ -363,11 +379,15 @@ fn with_tests<'a>(id: &'static str, kind: &'a RunKind, cases: u32) -> Ready<'a, 
 fn a_suite_takes_no_more_threads_than_it_has_tests() {
     let jest = suite(SuiteTool::Jest, true);
     let cases = NonZeroU32::new(3);
-    assert_eq!(useful_width(&jest, cases), 3);
-    assert_eq!(useful_width(&jest, None), u32::MAX);
-    assert_eq!(useful_width(&suite(SuiteTool::Jest, false), cases), 1);
-    assert_eq!(useful_width(&go(true), cases), u32::MAX, "Go builds first");
-    assert_eq!(useful_width(&command(true), cases), u32::MAX);
+    assert_eq!(useful_width(&jest, 1, cases), 3);
+    assert_eq!(useful_width(&jest, 1, None), u32::MAX);
+    assert_eq!(useful_width(&suite(SuiteTool::Jest, false), 1, cases), 1);
+    assert_eq!(
+        useful_width(&go(true), 1, cases),
+        u32::MAX,
+        "Go builds first"
+    );
+    assert_eq!(useful_width(&command(true), 1, cases), u32::MAX);
 
     let ready = || {
         let few = with_tests("few", &jest, 3);
@@ -405,9 +425,11 @@ fn a_leaf_starts_on_fewer_threads_only_when_it_ends_before_more_come_free() {
     assert_eq!(asked.take(), [3], "five tests on two threads");
     assert_eq!(start(known("a", &jest), 4, true).len(), 1);
     assert!(asked.take().is_empty(), "half of the lease needs no reason");
-    // The copies of a resource start together or not at all.
-    let copies = sharing(("a", &sized, None, 3));
-    assert!(start(copies, 6, true).is_empty());
+    let pool = Ready {
+        least: 3,
+        ..known("a", &jest)
+    };
+    assert!(start(pool, 6, true).is_empty(), "fewer than its range");
 }
 
 /// Of the leaves chosen beside it, the shortest frees its threads first. Leaves come longest first,
@@ -446,7 +468,7 @@ fn a_tool_that_takes_no_width_starts_on_any_free_thread() {
 fn a_count_of_tests_never_takes_a_thread_that_a_copy_needs() {
     let served = suite(pytest(true), true);
     let ready = Ready {
-        copies: 4,
+        least: 4,
         ..with_tests("a", &served, 2)
     };
     let split = split(8, &[], true, [ready], |_, _, _| false);

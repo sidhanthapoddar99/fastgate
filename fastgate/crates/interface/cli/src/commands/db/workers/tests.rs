@@ -56,6 +56,27 @@ fn pool_split_matches_cpu_and_memory_boundaries() {
     assert!(pool.split(8 * PROCESS - 1, 8).is_err());
 }
 
+/// The workers of the smallest pool are processes, so they need memory and share the threads there
+/// are.
+#[test]
+fn the_smallest_pool_runs_on_one_thread() {
+    let pool = Pools {
+        runner: 0,
+        groups: vec![Pool {
+            target: Some("api".into()),
+            min: 4,
+            max: 9,
+            cost: PROCESS,
+        }],
+        shared: 0,
+        mixed: false,
+    };
+    let mut ask = fastgate_schedule::Ask::resources(1, PROCESS);
+    pool.ask(&mut ask, 40 * PROCESS, 0).unwrap();
+    assert_eq!(ask.memory, 8 * PROCESS);
+    assert_eq!(pool.split(20 * PROCESS, 1).unwrap().copies["api"], 4);
+}
+
 #[test]
 fn competing_pools_protect_each_minimum_and_respect_individual_caps() {
     let (_dir, loaded) = fixture();
@@ -64,7 +85,6 @@ fn competing_pools_protect_each_minimum_and_respect_individual_caps() {
         .unwrap();
     assert_eq!(pools.minimum().unwrap(), 16 * PROCESS);
     assert!(pools.split(16 * PROCESS - 1, 8).is_err());
-    assert!(pools.split(16 * PROCESS, 0).is_err());
     for (gib, api, other) in [(16, 2, 2), (24, 3, 3), (72, 9, 3)] {
         let split = pools.split(gib * PROCESS, 8).unwrap();
         assert_eq!(split.copies["api"], api);
@@ -212,7 +232,7 @@ fn filtered_part_has_no_pool_or_portability_claim() {
         .unwrap()
         .iter()
         .map(|l| l.id.clone());
-    assert!(resource_order::requests(&loaded, jobs, Some(&filter)).is_empty());
+    assert!(resource_order::requests(&loaded, jobs, Some(&filter), 1).is_empty());
     assert!(
         pools(&loaded, &["mix".into()], false, Some(&filter), 0)
             .unwrap()
@@ -289,6 +309,7 @@ fn repeated_parts_leave_only_the_funded_memory_for_shared_servers() {
     let mut work = DatabaseWork {
         resources: 5 * PROCESS,
         copies: split.copies,
+        case_copies: std::num::NonZeroU32::MIN,
         served: split.broker_workers,
         pool_bytes: split.resources,
         runner: 0,

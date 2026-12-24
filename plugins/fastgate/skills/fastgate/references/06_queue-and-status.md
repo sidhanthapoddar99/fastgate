@@ -37,7 +37,7 @@ fastgate decides by itself how much memory a run gets:
 
 1. The first run asks for 4 GiB. With many threads it gets more, 2 GiB for each thread, as far as the machine's budget and the project's `[share] memory` allow. Above what it asks for it gets at most half of what is free, so another run can still start beside it.
 2. Later runs ask for what earlier runs used.
-3. After a run was stopped at its limit, the next one asks for that much and gets twice as much when that is free.
+3. After a run was stopped at its limit, the next one asks for that much and gets twice as much when that is free. From 0.8.0 a gate does not wait for the next one: it asks once more in the same command, for at least twice as much, and says so (FG8038). When a test had failed before the stop, the gate does not ask again. It ends with exit 1 and names the test.
 4. A run with containers waits until they fit beside one compiler job (2 GiB) in a Rust run, or one process (1 GiB) in a pytest run. Beside a kept service it waits for all it asks for.
 5. A new `parallel` on a target or a new `[share] cpu` starts a history of its own, so such a run asks as a first run does.
 
@@ -63,7 +63,8 @@ So when a run stops for memory (FG8024, FG8027), read the message and do what it
 | Key | Effect |
 |---|---|
 | `[share] cpu` and `[share] memory` | the most that all worktrees of this project may hold at once, such as `cpu = "50%"` or `memory = "32GiB"`. Without them, a project may use everything fastgate may use |
-| `parallel = true` on a `command` target | the command reads its number of threads from `FASTGATE_LEASE_THREADS`, so it can get all of the run's. Beside other targets it starts once half of them are free, rounded up. Without the word a command counts as one thread, because fastgate cannot see how many it uses |
+| a `command` target that reads its number of threads from `FASTGATE_LEASE_THREADS` | it can get all of the run's threads. Beside other targets it starts once half of them are free, rounded up. fastgate sees it by itself where `command`, `env` or `wrap` names the variable. When only a script names it, write `parallel = true`. `parallel = false` keeps the command on one thread |
+| any other `command` target | it counts as one thread, because fastgate cannot see how many it uses. With `copies: 3` in its resource file it counts as three, one for each process (`18_resources.md`) |
 | `parallel = false` on another test target | its tests may not run beside each other, so it runs them on one thread. A target that builds first still builds on more |
 | an old `threads = <n>`, before 0.8.0 | a number of threads is no setting any more, because a number that fits one machine is wrong on the next. fastgate still reads it: `threads = 1` as `parallel = false`, and a larger number as `parallel = true`. One warning per run (FG2033) says so, and `fastgate config migrate` writes the word where it changes something and takes the number out elsewhere. Each target that had a number runs once more after the update. If a suite that starts a service of its own turns red then, the number had kept its workers within what the service has room for: size the service for all of them (the next row) |
 | a service of fixed size that a test target starts itself, such as a storage server in its `wrap` | give it room for every worker, and not for the workers of one machine, because the count grows with the machine. A pytest target with `worker-urls-env` starts at most 15 workers, so room for 15 is enough on every machine. A pytest target with `copies: { min, max }` starts at most `max - 1`. Any other test tool starts up to one for each thread that the target gets, and a Rust target can run more cases than that while a core is idle, so leave ample room. Use `parallel = false` only when the service can serve one test at a time |
@@ -88,7 +89,7 @@ The cases of a run of Rust tests also spread over threads that other programs le
 
 While a core is idle and the run's own memory is used up, a run of Rust tests borrows memory for the next case. It borrows at most half of what is free, nothing while the machine is short of memory, and nothing that a waiting run could start with. The rest stays free for a run that asks for as much as this one did. The loan goes back as the cases end, sooner when another run waits for memory. `fastgate queue` counts it as memory of the run. A run whose own services hold a part of its memory borrows none.
 
-fastgate fills in only `{junit}` and `{file}` in a command, so read the variable through a shell: `command = ["sh", "-c", "exec mytool --jobs \"$FASTGATE_LEASE_THREADS\""]`.
+fastgate fills in only `{junit}` and `{file}` in a command, so read the variable through a shell, and leave `parallel` out: `command = ["sh", "-c", "exec mytool --jobs \"$FASTGATE_LEASE_THREADS\""]`.
 
 By default fastgate sets aside a quarter of the threads and the smaller of 8 GiB and a fifth of memory, subject to the memory floor. The reserve reduces the total budget once. Available memory must also cover the new job, the live memory floor and what the running jobs may still take: their grants, less what their programs hold already (before 0.7.1 the full grants). `[reserve]` in the global `fastgate.toml` sets it. Change it only on the user's word, because it changes every project's runs. A project file cannot set `[reserve]`: it stops with FG2038.
 

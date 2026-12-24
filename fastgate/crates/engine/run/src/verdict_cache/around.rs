@@ -1,8 +1,7 @@
 //! What a target's key holds beside its declaration: the programs its runner starts, the files a
 //! per-file target runs, and the steps it needs.
 
-use super::tools::Answers;
-use fastgate_cache::{Unkeyable, declared::Which};
+use fastgate_cache::Unkeyable;
 use fastgate_diag::Location;
 use fastgate_workspace::{
     config::{Config, Loaded, Run, RunKind, Step, StepPath, SuiteTool},
@@ -10,7 +9,6 @@ use fastgate_workspace::{
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
-    ffi::OsString,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -286,14 +284,4 @@ fn unplaced(glob: String) -> Pattern {
         glob,
         source: Location::file(""),
     }
-}
-
-/// Asks a version manager which file it starts, from `cwd` and in the target's environment
-/// `launched`. `answers` asks each question once for all targets of a run.
-pub(super) fn which<'a>(
-    answers: &'a Answers,
-    cwd: &'a Path,
-    (effective, launched): (&'a [(OsString, OsString)], &'a BTreeMap<String, String>),
-) -> Box<Which<'a>> {
-    Box::new(move |manager, name| answers.choice((manager, name), cwd, (effective, launched)))
 }

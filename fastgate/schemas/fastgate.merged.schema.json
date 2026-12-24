@@ -1663,7 +1663,7 @@
         },
         "parallel": {
           "type": "boolean",
-          "description": "Whether the target can use more than one thread at once. A test runner's target can, unless\nthis is `false`: its tests then run one after another. A command cannot, unless this is\n`true`: it then reads its number of threads from `FASTGATE_LEASE_THREADS`."
+          "description": "Whether the target can use more than one thread at once. A test runner's target can, unless\nthis is `false`: its tests then run one after another. A command can when it reads its number\nof threads from `FASTGATE_LEASE_THREADS`. fastgate sees that where `command`, `env` or `wrap`\nnames the variable, and `true` says it of a script that reads it."
         },
         "split": {
           "type": "boolean",
@@ -2413,7 +2413,7 @@
         },
         "parallel": {
           "type": "boolean",
-          "description": "Whether the target can use more than one thread at once. A test runner's target can, unless\nthis is `false`: its tests then run one after another. A command cannot, unless this is\n`true`: it then reads its number of threads from `FASTGATE_LEASE_THREADS`."
+          "description": "Whether the target can use more than one thread at once. A test runner's target can, unless\nthis is `false`: its tests then run one after another. A command can when it reads its number\nof threads from `FASTGATE_LEASE_THREADS`. fastgate sees that where `command`, `env` or `wrap`\nnames the variable, and `true` says it of a script that reads it."
         },
         "split": {
           "type": "boolean",

@@ -2,6 +2,7 @@
 //! run in this process, or sent to the foreground that draws the run when they run in a queue
 //! worker. This process prints nothing of its own while the targets run.
 
+use crate::commands::open_ends::failed;
 use crate::frame::events::worker::Client;
 use crate::frame::events::{Live, seen::Seen};
 use crate::frame::spec::Ctx;
@@ -46,6 +47,8 @@ pub(crate) struct Progress<'a> {
     out: Arc<Mutex<Out>>,
     failures: usize,
     rerun: &'a str,
+    /// Where a gate finds what failed when it stops this process.
+    failed: Option<failed::Notes<'a>>,
 }
 
 impl<'a> Progress<'a> {
@@ -80,7 +83,13 @@ impl<'a> Progress<'a> {
             out: Arc::new(Mutex::new(out)),
             failures: 0,
             rerun,
+            failed: None,
         }
+    }
+
+    /// Leaves every failure in `notes` too.
+    pub(crate) fn notes(&mut self, notes: failed::Notes<'a>) {
+        self.failed = Some(notes);
     }
 
     /// Sends on what a start tells of its wait, as the wait of the target that runs then.
@@ -118,6 +127,9 @@ impl<'a> Progress<'a> {
     }
 
     pub(crate) fn event(&mut self, e: Event<'_>) {
+        if let Some(failed) = &mut self.failed {
+            failed.see(&e);
+        }
         if matches!(lock(&self.out).to, To::Nobody) {
             return;
         }

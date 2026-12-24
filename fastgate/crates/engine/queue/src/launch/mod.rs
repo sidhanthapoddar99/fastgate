@@ -41,6 +41,9 @@ pub(crate) use watch::{check_start, check_start_until, check_time};
 /// How a retirement for the memory budget begins: the policer killed work over it.
 const MEMORY_BUDGET_KILLED: &str = "memory budget exceeded";
 
+/// How a retirement for pressure begins when the run's own limit made it, and not the machine.
+pub(crate) const STALLED_AT_LIMIT: &str = "the run stalled at its own memory limit: its";
+
 /// The retirement for a policer's kill: the footprint it sampled and the budget it held.
 pub(crate) fn budget_kill((sampled, budget): (u64, u64)) -> String {
     use fastgate_base::format::bytes;

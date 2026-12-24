@@ -382,10 +382,12 @@ pub(crate) fn filter_of<'f>(
     taken.then_some(own)
 }
 
+/// What each of `jobs` claims, when `copies` cases of one target can hold services of their own.
 pub fn requests(
     loaded: &Loaded,
     jobs: impl Iterator<Item = JobId>,
     filter: Option<&Filter>,
+    copies: u32,
 ) -> Vec<(JobId, Claim)> {
     jobs.filter_map(|id| {
         if !selected(loaded, &id, filter) {
@@ -396,7 +398,9 @@ pub fn requests(
         if names.is_empty() {
             return None;
         }
-        let places = run.kind.case_resources().then(|| loaded.case_limit(run));
+        // The places on a kept service are claimed before anyone knows `copies`.
+        let cases = |copies| (run.kind.case_resources()).then(|| loaded.case_limit(run, copies));
+        let (places, copies) = (cases(u32::MAX), cases(copies));
         let mut claim = Claim::default();
         for name in names {
             let spec = &loaded.project.resource[name].value;
@@ -406,15 +410,16 @@ pub fn requests(
             }
             if spec.share == Share::Run {
                 claim.shared.insert(name.clone(), bytes);
-            } else if let Some(count) = places.or_else(|| spec.fixed_copies()) {
+            } else if spec.release.is_none() {
                 // The queue reserves a ranged pool apart from the fixed services.
-                if spec.release.is_none() {
-                    claim.private = bytes
-                        .saturating_mul(count.into())
-                        .saturating_add(claim.private);
-                } else if let Some(max) = &spec.max_copies {
-                    claim.limited.insert(name.clone(), (count, max.value.get()));
-                }
+                let count = copies.or_else(|| spec.fixed_copies()).unwrap_or(0);
+                claim.private = bytes
+                    .saturating_mul(count.into())
+                    .saturating_add(claim.private);
+            } else if let Some(max) = &spec.max_copies
+                && let Some(count) = places.or_else(|| spec.fixed_copies())
+            {
+                claim.limited.insert(name.clone(), (count, max.value.get()));
             }
         }
         Some((id, claim))

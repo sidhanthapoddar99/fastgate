@@ -3,13 +3,15 @@
 use super::fault;
 use crate::frame::spec::Failure;
 use fastgate_diag::Result;
-use fastgate_queue::Queue;
+use fastgate_queue::{Lease, Queue};
 use fastgate_run::session::resource_order::{Claim, Order, requests, selected};
 use fastgate_schedule::{Request, model::Slot};
 use fastgate_workspace::config::{JobId, Loaded, RunKind};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
+mod cases;
 
 pub(super) fn repository(root: &Path) -> Option<(PathBuf, String)> {
     let repo = fastgate_workspace::git::Repo::open(root).ok()?;
@@ -88,7 +90,15 @@ pub(in crate::commands) struct Budget {
     useful: u64,
     /// Each kept service: its charge and the places for its copies, when they are limited.
     pools: BTreeMap<String, (u64, Option<Slot>)>,
+    cases: cases::Cases,
     root: PathBuf,
+}
+
+/// What a run's services take of its grant.
+pub(in crate::commands) struct Share {
+    pub(in crate::commands) bytes: u64,
+    /// How many cases of one target may each hold services of their own at once.
+    pub(in crate::commands) case_copies: NonZeroU32,
 }
 
 impl Budget {
@@ -111,7 +121,8 @@ impl Budget {
         });
         let jobs: Vec<_> = jobs.filter(|id| selected(loaded, id, filter)).collect();
         let useful = useful(loaded, &jobs);
-        let claims = requests(loaded, jobs.into_iter(), filter);
+        let cases = cases::Cases::of(loaded, &jobs);
+        let claims = requests(loaded, jobs.into_iter(), filter, 1);
         super::portable::check(loaded, claims.iter().map(|(id, _)| id))?;
         let pools = Self::copy_slots(loaded, &claims);
         let mut budget = if claims
@@ -132,6 +143,7 @@ impl Budget {
             budget.root = loaded.root.clone();
         }
         budget.useful = useful;
+        budget.cases = cases;
         budget.pools = pools;
         Ok(budget)
     }
@@ -227,6 +239,25 @@ impl Budget {
         }
     }
 
+    /// The services' part of what `lease` holds, beside a runner that takes at least `minimum`.
+    /// Services that do not all fit side by side leave no room for more cases.
+    pub(in crate::commands) fn share(&self, lease: &Lease, minimum: u64) -> Result<Share> {
+        let memory = lease.memory();
+        let bytes = self.fit_after(memory, minimum)?;
+        let more = if bytes < self.bytes {
+            0
+        } else {
+            // A run that starts on few threads can still get the others.
+            let threads = lease.record().width_limit(memory);
+            let room = memory.saturating_sub(minimum);
+            self.cases.more(room, bytes, threads)
+        };
+        Ok(Share {
+            bytes: bytes + self.cases.bytes(more),
+            case_copies: NonZeroU32::MIN.saturating_add(more),
+        })
+    }
+
     pub(in crate::commands) fn runner(&self, grant: u64) -> Result<u64> {
         grant
             .checked_sub(self.fit(grant)?)
@@ -270,13 +301,19 @@ impl Budget {
         if self.bytes == 0 {
             return Ok(());
         }
-        let (_, ceiling) = queue.stable_capacity(request)?;
+        let (threads, ceiling) = queue.stable_capacity(request)?;
         if self.order.is_some() {
             self.fit_after(ceiling, minimum)?;
         } else {
             self.runner(ceiling)?;
         }
         request.ask.add_memory(self.bytes, ceiling);
+        if let Some(growth) = &mut request.ask.grow {
+            // The run waits for none of it.
+            let most = threads.min(request.ask.threads_max);
+            let more = self.cases.bytes(most.saturating_sub(1));
+            growth.base = growth.base.saturating_add(more.min(ceiling / 2));
+        }
         // Worker pools counted these services in their own numbers already, and an ask with a kept
         // service gets no less than it asks for.
         if minimum == 0

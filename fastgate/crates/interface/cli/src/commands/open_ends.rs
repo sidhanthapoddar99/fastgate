@@ -11,12 +11,18 @@ use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_cache::ordinary::{Outlives, Results};
 use fastgate_exec::process::owned;
 use fastgate_store::{Area, Home, ProjectId};
+use serde::de::DeserializeOwned;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+
+pub(crate) mod failed;
 
 const FOLDER: &str = "open-ends";
 /// The most bytes of a note, which holds the names of what runs.
 const LONGEST: usize = 1 << 20;
+
+/// What a note says of each leaf that still ran: whether a case of it had failed.
+type Ran = BTreeMap<String, bool>;
 
 /// The notes of the command `run`, whose every process works under the lease `lease`. A gate runs
 /// several such commands under one lease, and so can a target that calls fastgate.
@@ -38,16 +44,7 @@ impl OpenEnds<'_> {
         let Ok(bytes) = serde_json::to_vec(leaves) else {
             return;
         };
-        let Some(path) = path(self.home, self.project) else {
-            return;
-        };
-        // Another run can make the folder at the same time.
-        let folder = Folder::open_private(&path)
-            .or_else(|_| Folder::claim(&path))
-            .or_else(|_| Folder::open_private(&path));
-        if let Ok(folder) = folder {
-            let _ = folder.replace(&self.name(what), &bytes);
-        }
+        keep((self.home, self.project), &self.name(what), &bytes);
     }
 
     /// The end of `what` is settled.
@@ -60,7 +57,7 @@ impl OpenEnds<'_> {
     /// The run itself stopped `what`, which says nothing against it unless a case had failed.
     pub(super) fn stopped(&self, what: &str) {
         let folder = open(self.home, self.project);
-        let note = folder.and_then(|folder| read(&folder, &self.name(what)));
+        let note = folder.and_then(|folder| read::<Ran>(&folder, &self.name(what)));
         if !note.is_some_and(|leaves| leaves.into_values().any(|failed| failed)) {
             self.close(what);
         }
@@ -134,20 +131,39 @@ fn open(home: &Home, project: &ProjectId) -> Option<Folder> {
     Folder::open_private(&path(home, project)?).ok()
 }
 
-fn read(folder: &Folder, name: &str) -> Option<BTreeMap<String, bool>> {
+/// Writes the note `name`, when the project's logs have a place.
+fn keep((home, project): (&Home, &ProjectId), name: &str, bytes: &[u8]) {
+    let Some(path) = path(home, project) else {
+        return;
+    };
+    // Another run can make the folder at the same time.
+    let folder = Folder::open_private(&path)
+        .or_else(|_| Folder::claim(&path))
+        .or_else(|_| Folder::open_private(&path));
+    if let Ok(folder) = folder {
+        let _ = folder.replace(name, bytes);
+    }
+}
+
+fn read<T: DeserializeOwned>(folder: &Folder, name: &str) -> Option<T> {
     serde_json::from_slice(&folder.read_bounded(name, LONGEST).ok()??).ok()
+}
+
+/// The names of the notes in `folder` that begin with `prefix`.
+fn names(folder: &Folder, prefix: &str) -> Vec<String> {
+    let entries = std::fs::read_dir(folder.path()).into_iter().flatten();
+    let names = entries.filter_map(|entry| entry.ok()?.file_name().into_string().ok());
+    names.filter(|name| name.starts_with(prefix)).collect()
 }
 
 fn left((home, project): (&Home, &ProjectId), prefix: &str, stopped: bool) -> Left {
     let Some(folder) = open(home, project) else {
         return Left::default();
     };
-    let entries = std::fs::read_dir(folder.path()).into_iter().flatten();
-    let names = entries.filter_map(|entry| entry.ok()?.file_name().into_string().ok());
-    let names: Vec<_> = names.filter(|name| name.starts_with(prefix)).collect();
+    let names = names(&folder, prefix);
     let ran = names
         .iter()
-        .filter_map(|name| read(&folder, name))
+        .filter_map(|name| read::<Ran>(&folder, name))
         .flatten();
     let lost = ran.filter(|(_, failed)| *failed || !stopped);
     Left {

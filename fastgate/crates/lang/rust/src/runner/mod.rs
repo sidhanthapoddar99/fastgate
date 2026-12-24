@@ -182,6 +182,30 @@ impl Runner for RustRunner<'_> {
     }
 }
 
+/// How many cases a target runs at once, and how many it may reach while cores of the run are idle.
+/// `granted` is its own width and, when its run keeps a table of what runs at once, the width that
+/// the run funds. Such a run can gain threads and memory while the target runs, so only the target
+/// itself bounds it there: `places` are the copies of its private services, and a target that is not
+/// `parallel` runs one case however much is idle.
+fn case_widths(parallel: bool, granted: (u32, Option<u32>), places: u32) -> (u32, u32) {
+    let within = |threads| fastgate_run::width::test_width(parallel, threads).min(places);
+    let (own, funded) = granted;
+    let most = funded.map_or(own, |_| u32::MAX);
+    (within(funded.unwrap_or(own)), within(most))
+}
+
+#[cfg(test)]
+#[test]
+fn only_the_target_itself_bounds_its_cases_while_cores_are_idle() {
+    let all = u32::MAX;
+    assert_eq!(case_widths(true, (4, Some(8)), all), (8, all));
+    assert_eq!(case_widths(true, (4, None), all), (4, 4));
+    assert_eq!(case_widths(true, (4, Some(8)), 2), (2, 2));
+    for funded in [None, Some(8)] {
+        assert_eq!(case_widths(false, (4, funded), all), (1, 1), "{funded:?}");
+    }
+}
+
 impl RustRunner<'_> {
     fn run(
         &self,
@@ -193,15 +217,12 @@ impl RustRunner<'_> {
         let deadline = clock::now()
             .checked_add(ctx.run.timeout)
             .ok_or_else(|| incomplete(ctx, "the Rust target deadline overflowed"))?;
-        // The run can gain threads and memory while the target runs. Its table holds what runs at
-        // once to those it has, and lets more cases run while its cores are idle.
         let funded = self.funding.as_ref().filter(|f| f.allowance.is_some());
-        let within = |threads: u32| {
-            fastgate_run::width::test_width(self.settings.parallel, threads)
-                .min(ctx.resource_case_limit())
-        };
-        let width = within(funded.map_or(ctx.width, |funding| funding.width));
-        let most = within(funded.map_or(ctx.width, |_| u32::MAX));
+        let (width, most) = case_widths(
+            self.settings.parallel,
+            (ctx.width, funded.map(|funding| funding.width)),
+            ctx.resource_case_limit(),
+        );
         let metadata = {
             let _meta = fastgate_base::trace::target_span("metadata", ctx.target);
             cargo::metadata(ctx, &self.settings.build, deadline)?

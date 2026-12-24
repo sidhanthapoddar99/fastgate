@@ -178,13 +178,7 @@ impl Pools {
             ..Default::default()
         };
         for pool in &self.groups {
-            let mut count = pool.max.min(threads.saturating_add(1));
-            if count < pool.min {
-                return Err(no_room(format!(
-                    "worker pool needs at least {} threads, granted {threads}",
-                    pool.min - 1
-                )));
-            }
+            let mut count = pool.max.min(threads.saturating_add(1)).max(pool.min);
             // A measured runner need can cover the new Python process,
             // but it can never fund an extra external server.
             let room =
@@ -293,14 +287,10 @@ pub(in crate::commands) fn require_room(
                 .max(pool.runner);
         }
         reserve = pool.ask(&mut request.ask, ceiling, budget.minimum())?;
-        let most = threads.min(request.ask.threads_max);
-        if request.ask.threads_min > most {
-            return Err(no_room(format!(
-                "worker pools need at least {} threads but the run may have at most {most}",
-                request.ask.threads_min
-            ))
-            .into());
-        }
+        // The smallest pool waits for a thread for each worker where it can ever get them. Its
+        // workers are processes, so on fewer threads they share those.
+        let ask = &mut request.ask;
+        ask.threads_min = ask.threads_min.min(threads).min(ask.threads_max).max(1);
     }
     budget.require(request, queue, reserve)?;
     Ok(protected)
@@ -315,26 +305,30 @@ pub(in crate::commands) fn reserve(
     lease: &mut Lease,
 ) -> Result<Option<DatabaseWork>, Failure> {
     let containers = Budget::selected(loaded, selection, filter)?;
-    let Some(mut pool) = pools(loaded, selection, checkers, filter, runner)? else {
-        lease.reserve_copies(containers.fit(lease.memory())?)?;
-        return Ok(None);
-    };
-    if runner > 0 {
+    let mut pool = pools(loaded, selection, checkers, filter, runner)?;
+    if let Some(pool) = pool.as_mut().filter(|_| runner > 0) {
         pool.settle(lease.memory(), containers.minimum())?;
     }
-    let resources = containers.fit_after(lease.memory(), pool.minimum()?)?;
-    let split = pool.split(lease.memory().saturating_sub(resources), lease.threads())?;
+    let minimum = pool.as_ref().map_or(Ok(0), Pools::minimum)?;
+    let share = containers.share(lease, minimum)?;
+    let split = pool.as_ref().map_or(Ok(Split::default()), |pool| {
+        pool.split(lease.memory().saturating_sub(share.bytes), lease.threads())
+    })?;
     if split.external > split.resources {
-        lease.reserve_external_memory(split.external + resources)?;
+        lease.reserve_external_memory(split.external + share.bytes)?;
     } else {
-        lease.reserve_copies(split.external + resources)?;
+        lease.reserve_copies(split.external + share.bytes)?;
+    }
+    if pool.is_none() && share.case_copies.get() == 1 {
+        return Ok(None);
     }
     Ok(Some(DatabaseWork {
-        resources: resources + split.resources,
+        resources: share.bytes + split.resources,
         pool_bytes: split.resources,
-        runner: pool.runner,
+        runner: pool.map_or(0, |pool| pool.runner),
         protected: split.protected,
         copies: split.copies,
+        case_copies: share.case_copies,
         served: split.broker_workers,
         filter: filter.cloned(),
         targets: selection.to_vec(),

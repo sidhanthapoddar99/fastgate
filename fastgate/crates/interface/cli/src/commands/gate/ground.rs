@@ -13,10 +13,12 @@
 //! - A command of the project may write a file again with the bytes that it had, so there only
 //!   other bytes count.
 //! - A test, or a command after the tests, may also leave a file that Git does not track, unless it
-//!   is code, and write those that the config names for it. A reader that has a stored pass for the
-//!   files as they are now stands on them.
+//!   is code, and write those that the config names for it. One that a reader's `reads` spell out is
+//!   an input like a tracked file, also where Git ignores it. A reader that has a stored pass for
+//!   the files as they are now stands on them.
 
 mod judge;
+mod spelled;
 
 use super::plan::{Inputs, Mode};
 use super::report::Step;
@@ -36,6 +38,7 @@ use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
 use judge::Judge;
 use sha2::{Digest, Sha256};
+use spelled::Spelled;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -79,6 +82,7 @@ impl Stage {
 pub(super) struct Ground {
     /// Or why nothing can stand for them, as for a name in Git's list that is no text.
     files: Result<Files, String>,
+    spelled: Spelled,
     /// The files as they were before the gate selected anything.
     began: Option<String>,
     /// Whether a file moved since then, one that nobody reads too.
@@ -124,7 +128,10 @@ impl Ground {
             .map_err(|why| why.0);
         // The gate's own readers go on from this listing, and its last look lists again.
         repo.offer_listing();
-        Ok(Self::on(files, looked))
+        let looked_at = files.as_ref();
+        let spelled = looked_at.map(|files| Spelled::look(loaded, repo, files));
+        let spelled = spelled.unwrap_or_default();
+        Ok(Self::on(files, spelled, looked))
     }
 
     /// The same in the gate's worker, whose starter found the files as `began` says. It looks only
@@ -135,7 +142,8 @@ impl Ground {
         began: Option<&str>,
     ) -> Result<Self, Failure> {
         if began.is_none() {
-            return Ok(Self::on(Err(String::new()), Mark::now()));
+            let nothing = Spelled::default();
+            return Ok(Self::on(Err(String::new()), nothing, Mark::now()));
         }
         let ground = Self::take(loaded, repo)?;
         match &ground.files {
@@ -144,10 +152,12 @@ impl Ground {
         }
     }
 
-    fn on(files: Result<Files, String>, looked: Mark) -> Self {
+    fn on(files: Result<Files, String>, spelled: Spelled, looked: Mark) -> Self {
+        let began = files.as_ref().map(|files| revision(files, &spelled));
         Self {
-            began: files.as_ref().ok().map(revision),
+            began: began.ok(),
             files,
+            spelled,
             moved: false,
             looked,
             beside: Snapshot::default(),
@@ -185,7 +195,8 @@ impl Ground {
             return Ok(false);
         };
         let next = files.next(until()).map_err(|why| unseen(&why.0))?;
-        Ok(next.is_some() || inputs.same_config(args).is_err())
+        let moved = next.is_some() || self.spelled.moved(&inputs.loaded.root);
+        Ok(moved || inputs.same_config(args).is_err())
     }
 
     /// Counts the units of a native rung among the parts, which rest on `baseline`.
@@ -227,18 +238,24 @@ impl Ground {
         let Ok(files) = &self.files else {
             return Ok(None);
         };
-        let Some((files, moves)) = files.next(until()).map_err(|why| unseen(&why.0))? else {
+        let next = files.next(until()).map_err(|why| unseen(&why.0))?;
+        let (root, prefix) = (&whose.inputs.loaded.root, &whose.inputs.repo.prefix);
+        let unlisted = self.spelled.next(root, prefix, own);
+        if next.is_none() && unlisted.is_empty() {
             return Ok(None);
-        };
-        self.files = Ok(files);
+        }
         self.moved = true;
+        let moves = next.map(|(files, moves)| {
+            self.files = Ok(files);
+            moves
+        });
         Judge {
             ground: self,
             stage,
             own,
             whose,
         }
-        .mixture(&moves)
+        .mixture(moves.as_ref(), &unlisted)
     }
 
     /// Whether a file that native units rest on moved where Git does not list it. A command of the
@@ -275,8 +292,9 @@ impl Ground {
 }
 
 /// Names the state of the files by the revision of each, so an edit that was undone counts too.
-fn revision(files: &Files) -> String {
+fn revision(files: &Files, spelled: &Spelled) -> String {
     let mut hash = Sha256::new();
+    hash.update(spelled.revision());
     hash.update(files.revisions(&|_| true));
     hash.update(files.staged());
     hex::encode(hash.finalize())

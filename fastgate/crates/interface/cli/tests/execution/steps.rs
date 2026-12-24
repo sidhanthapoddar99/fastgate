@@ -375,7 +375,7 @@ fn a_target_with_no_needs_runs_beside_the_shared_step() {
             ),
         );
     let independent = format!(
-        "\n[target.independent]\nrunner = \"command\"\ntimeout = \"30s\"\ncommand = [\"sh\", \"-c\", '{} echo go > \"{}\"']\n",
+        "\n[target.independent]\nrunner = \"command\"\nparallel = false\ntimeout = \"30s\"\ncommand = [\"sh\", \"-c\", '{} echo go > \"{}\"']\n",
         writes_widths(&s, "independent-widths"),
         fifo.display()
     );

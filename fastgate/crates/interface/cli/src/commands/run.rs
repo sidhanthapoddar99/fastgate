@@ -31,8 +31,8 @@ pub(super) use machine::again::refusal;
 pub(crate) use machine::lease_unit;
 pub(super) use machine::{cap_clear, fault, queue_fault, sweep_after_worker};
 pub(crate) mod per_file;
-pub(super) use gate::{Tests, gate_history, gate_request};
-pub(super) use machine::forecast::used_all;
+pub(super) use gate::{Tests, gate_request};
+pub(super) use machine::forecast::{Raise, after_stop, used_all};
 pub(crate) use reuse::Stands;
 mod checkout;
 pub(crate) mod session_environment;
@@ -769,12 +769,13 @@ fn run_targets(
         let look = |leaves| {
             machine::again::moved(
                 leaves,
-                &run.machine.lease().env(),
+                (&run.machine.lease().env(), Stands::Inside),
                 place,
                 (decisions(work.reuse.is_some()), since),
             )
         };
-        machine::again::check(config, (&mut report, &mut finished.notes), look);
+        let found = (&mut report, &mut finished.notes);
+        machine::again::check(config, found, work.waited_with_answers(), look);
     }
 
     let timing = if req.part.is_some() || keys.is_none() {

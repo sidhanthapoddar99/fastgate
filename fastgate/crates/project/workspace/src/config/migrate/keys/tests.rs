@@ -138,14 +138,35 @@ fn a_word_stays_where_a_wider_one_says_otherwise() {
     assert_eq!(new[1], boundary.replace("threads = 8", "parallel = true"));
 }
 
-/// A command that names the variable gets all the threads that are free, unless its config says no.
+/// A command that names the variable takes several threads by itself, so only one thread is said.
 #[test]
-fn one_thread_stays_said_for_a_command_that_reads_its_number() {
-    let reads = "[target.t]\nrunner = \"command\"\ncommand = [\"make\", \"-j\"]\n\
-                 env = { N = \"{env:FASTGATE_LEASE_THREADS}\" }\n";
-    let reads = reads.replace("{env:FASTGATE_LEASE_THREADS}", "FASTGATE_LEASE_THREADS");
-    let new = area(&format!("{reads}threads = 1\n"));
-    assert_eq!(new, format!("{reads}parallel = false\n"));
+fn a_command_that_names_its_threads_keeps_the_word_only_for_one() {
+    let command = |rest: &str| format!("[target.t]\nrunner = \"command\"\n{rest}\n");
+    let named = "N = \"$FASTGATE_LEASE_THREADS\"";
+    let env = format!("command = [\"make\"]\nenv = {{ {named} }}");
+    let wrap = "command = [\"make\"]\nwrap = [\"sh\", \"-c\", \"exec x $FASTGATE_LEASE_THREADS\"]";
+    let shell = "command = [\"sh\", \"-c\", \"make -j$FASTGATE_LEASE_THREADS\"]";
+    for rest in [&*env, wrap, shell] {
+        let reads = command(rest);
+        let new = |number: u32| area(&format!("{reads}threads = {number}\n"));
+        assert_eq!(new(1), format!("{reads}parallel = false\n"));
+        assert_eq!(new(6), reads);
+    }
+
+    // It takes each variable of the boundary that it does not set itself.
+    let make = "command = [\"make\"]";
+    for (own, said) in [("M = \"1\"", ""), ("N = \"2\"", "parallel = true\n")] {
+        let head = format!("env = {{ {named} }}\n\n");
+        let reads = command(&format!("{make}\nenv = {{ {own} }}"));
+        let new = area(&format!("{head}{reads}threads = 6\n"));
+        assert_eq!(new, format!("{head}{reads}{said}"));
+    }
+
+    // The boundary's word reaches the command that names nothing.
+    let plain = "[target.b]\nrunner = \"command\"\ncommand = [\"true\"]\n";
+    let both = |head: &str| format!("{head}{}\n{plain}", command(shell));
+    assert_eq!(area(&both("threads = 6\n\n")), both("parallel = true\n\n"));
+    assert_eq!(area(&both("threads = 1\n\n")), both("parallel = false\n\n"));
 }
 
 #[test]

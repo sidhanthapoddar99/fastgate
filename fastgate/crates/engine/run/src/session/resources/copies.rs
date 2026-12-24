@@ -10,9 +10,10 @@ pub fn copies_on(planned: u32, threads: u32) -> u32 {
     planned.min(threads.saturating_add(1))
 }
 
-/// A fixed batch needs a thread for each process. A funded pytest pool
-/// gives the controller its own memory but counts only worker threads.
-/// It takes a copy for each thread the target got, and never less than its smallest number.
+/// The copies that a launch starts, when the run's memory holds a process for each. Their number is
+/// the config's, whatever threads the target got, because its processes share those. With a range,
+/// it is one for each of those threads and one for the controller, and never less than the smallest
+/// number.
 pub(super) fn launch_count(
     loaded: &fastgate_workspace::config::Loaded,
     grant: &dyn super::ResourceGrant,
@@ -20,18 +21,18 @@ pub(super) fn launch_count(
     req: &super::Request<'_>,
 ) -> Result<u32> {
     use fastgate_workspace::config::RunKind;
-    let threads = |copies| crate::width::width_beside(&t.run.kind, copies).min(t.share.width());
-    let (count, needed, threads) = if let Some((min, max)) = loaded.copy_range(t.run) {
+    let (count, processes) = if let Some((min, max)) = loaded.copy_range(t.run) {
         let n = grant
             .pool_copies(t.name)
             .filter(|n| (min..=max).contains(n))
             .ok_or("missing or inconsistent resource pool grant")?;
-        let threads = threads(1);
+        let threads = crate::width::leaf_width(&t.run.kind).min(t.share.width());
         let n = copies_on(n, threads).max(min);
-        (n, n - 1, threads)
+        // The plan of the pool paid for its controller.
+        (n, n - 1)
     } else {
         let count = loaded.copy_width(t.run);
-        (count, count, threads(count))
+        (count, count)
     };
     if count > 1
         && matches!(t.run.kind, RunKind::Suite(_))
@@ -39,12 +40,7 @@ pub(super) fn launch_count(
     {
         return Err("pytest-xdist requires the full test selection".into());
     }
-    if needed > threads {
-        return Err(
-            format!("{count} copies require at least {needed} threads, granted {threads}").into(),
-        );
-    }
-    match t.unfunded(req, needed) {
+    match t.unfunded(req, processes) {
         Some(why) => Err(why.into()),
         None => Ok(count),
     }

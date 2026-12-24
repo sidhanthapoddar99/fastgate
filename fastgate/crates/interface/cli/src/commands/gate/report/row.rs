@@ -104,6 +104,20 @@ impl Row {
         }
     }
 
+    /// Makes the rung a failed one for the targets in `failed`, which `text` names. How long it
+    /// took, and how the rest of it ended, is known only when it had told so.
+    pub(super) fn failed_before_stop(&mut self, text: &str, failed: Value) {
+        self.status = Status::Failed;
+        self.text.push_str(text);
+        let told = self.details.take().and_then(|told| match told {
+            Value::Object(told) => Some(told),
+            _ => None,
+        });
+        let mut details = told.unwrap_or_default();
+        details.insert("failed_before_stop".into(), failed);
+        self.details = Some(Value::Object(details));
+    }
+
     /// The row of `step`, whose own checks ended with `result`.
     pub(in crate::commands::gate) fn outcome(
         step: Step,

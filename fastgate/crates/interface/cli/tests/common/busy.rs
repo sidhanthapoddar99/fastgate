@@ -66,32 +66,7 @@ impl<'a> Busy<'a> {
     }
 
     pub(crate) fn waiting_for(&self, command: &mut Command) -> (Child, Value) {
-        let mut run = piped(command);
-        // A run's ID ends in its process ID, and a gate's holds it in base 16.
-        let names = [format!("-{}.json", run.id()), format!("-{:x}-", run.id())];
-        let mut ticket = Value::Null;
-        until("the run asks the queue", || {
-            if run.try_wait().unwrap().is_some() {
-                let mut said = String::new();
-                run.stdout
-                    .take()
-                    .unwrap()
-                    .read_to_string(&mut said)
-                    .unwrap();
-                panic!("the run did not wait: {said}");
-            }
-            let mut entries = self.project.queue_entries("tickets");
-            let own = entries.find(|entry| {
-                let file = entry.file_name().to_string_lossy().into_owned();
-                names.iter().any(|name| file.contains(name))
-            });
-            let text = own.and_then(|entry| fs::read(entry.path()).ok());
-            ticket = text
-                .and_then(|text| serde_json::from_slice(&text).ok())
-                .unwrap_or_default();
-            !ticket.is_null()
-        });
-        (run, ticket)
+        asking(self.project, command)
     }
 
     pub(crate) fn free(mut self) {
@@ -105,6 +80,36 @@ impl Drop for Busy<'_> {
         let _ = fs::write(self.marks.path().join("free"), "");
         let _ = self.holder.wait();
     }
+}
+
+/// Starts `command`, a fastgate in `project`, and waits until it asks the queue, for its ticket.
+pub(crate) fn asking(project: &Sample, command: &mut Command) -> (Child, Value) {
+    let mut run = piped(command);
+    // A run's ID ends in its process ID, and a gate's holds it in base 16.
+    let names = [format!("-{}.json", run.id()), format!("-{:x}-", run.id())];
+    let mut ticket = Value::Null;
+    until("the run asks the queue", || {
+        if run.try_wait().unwrap().is_some() {
+            let mut said = String::new();
+            run.stdout
+                .take()
+                .unwrap()
+                .read_to_string(&mut said)
+                .unwrap();
+            panic!("the run did not wait: {said}");
+        }
+        let mut entries = project.queue_entries("tickets");
+        let own = entries.find(|entry| {
+            let file = entry.file_name().to_string_lossy().into_owned();
+            names.iter().any(|name| file.contains(name))
+        });
+        let text = own.and_then(|entry| fs::read(entry.path()).ok());
+        ticket = text
+            .and_then(|text| serde_json::from_slice(&text).ok())
+            .unwrap_or_default();
+        !ticket.is_null()
+    });
+    (run, ticket)
 }
 
 pub(crate) fn piped(command: &mut Command) -> Child {

@@ -146,12 +146,12 @@ pub(super) fn slots(threads: u32, planned: Option<u32>) -> u32 {
         .max(1)
 }
 
-/// How many processes a suite starts on `threads` threads. A batch of a range has its count,
-/// `planned`, in the run's plan, and a `fixed` batch counts its controller among its threads.
-/// Workers a database broker serves have a `controller` beside them, one worker too. Any other
-/// suite, a split one included, has one process for each thread.
-pub(super) fn processes(threads: u32, planned: Option<u32>, fixed: bool, controller: bool) -> u32 {
-    planned.unwrap_or(threads + u32::from(controller && !fixed))
+/// How many processes a suite starts on `threads` threads. A batch of copies starts all that are
+/// `planned`: its config has their number, or the run's plan when the config gives a range. Workers a
+/// database broker serves have a `controller` beside them, one worker too. Any other suite, a split
+/// one included, has one process for each thread.
+pub(super) fn processes(threads: u32, planned: Option<u32>, controller: bool) -> u32 {
+    planned.unwrap_or(threads + u32::from(controller))
 }
 
 #[cfg(test)]
@@ -188,19 +188,16 @@ mod tests {
 
     #[test]
     fn a_pools_controller_counts_once_beside_its_workers() {
-        for (threads, planned, fixed, controller, processes) in [
-            (1, None, false, false, 1),
-            (4, None, false, false, 4),
-            (1, None, false, true, 2),
-            (4, None, false, true, 5),
-            (4, None, true, true, 4),
-            (3, Some(4), false, true, 4),
+        for (threads, planned, controller, processes) in [
+            (1, None, false, 1),
+            (4, None, false, 4),
+            (1, None, true, 2),
+            (4, None, true, 5),
+            (3, Some(4), true, 4),
+            (1, Some(3), false, 3),
         ] {
-            let counted = super::processes(threads, planned, fixed, controller);
-            assert_eq!(
-                counted, processes,
-                "{threads} {planned:?} {fixed} {controller}"
-            );
+            let counted = super::processes(threads, planned, controller);
+            assert_eq!(counted, processes, "{threads} {planned:?} {controller}");
         }
     }
 
