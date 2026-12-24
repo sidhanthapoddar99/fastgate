@@ -27,6 +27,8 @@ pub enum Event<'a> {
     /// A selected target ended, with the status its judged report gives. It is an observation
     /// for progress views; the run's report stays the record that is judged.
     End(&'a str, crate::TargetStatus),
+    /// A step that a target needs is about to run, or ended, and then whether it passed.
+    Step(&'a str, Option<bool>),
     /// A case ended, as shown: with secrets masked.
     Case(CaseEvent<'a>),
 }

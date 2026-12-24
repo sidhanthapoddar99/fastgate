@@ -37,6 +37,7 @@ mod self_selecting;
 mod shadow;
 mod snapshot;
 mod suites;
+mod told;
 mod tools;
 pub mod unsettled;
 mod waiting;
@@ -75,7 +76,8 @@ use fastgate_cache::{
     files::Files,
     input::InputStamp,
     ordinary::{
-        Attempt, Results, VerdictKey, VerdictNote, VerdictPass, VerdictState, ignored::Baseline,
+        Attempt, PassKeys, Passes, Results, VerdictKey, VerdictNote, VerdictPass, VerdictState,
+        ignored::Baseline,
     },
 };
 use fastgate_diag::Diagnostic;
@@ -309,9 +311,6 @@ struct Choice {
     missed: bool,
     /// Whether the store held a pass that matches, which a start of the target then ends.
     matched: bool,
-    /// The keys whose pass rests on a file beside the key that was another one at the look, so a
-    /// failure of this run leaves that pass.
-    moved: Vec<VerdictKey>,
     /// The key of what the run makes, under which a green end stores its pass.
     key: VerdictKey,
     /// The key of the same target built with its group, when the build folder decides which of the
@@ -320,8 +319,6 @@ struct Choice {
     grouped: Option<VerdictKey>,
     /// The key that a failure is remembered under.
     failed: VerdictKey,
-    /// When the store held no pass.
-    looked: SystemTime,
     #[serde(deserialize_with = "Option::deserialize")]
     sampled: Option<VerdictPass>,
 }
@@ -334,6 +331,9 @@ struct Pending {
     observed: Vec<InputStamp>,
     /// The files that a test opened in this run or for an earlier pass.
     learned: boundary::Recorded,
+    /// Whether the target did not pass and opened a file beside its key, or may have. Only a pass
+    /// is worth reading such a file for.
+    unread: bool,
     attempt: Attempt,
     before: Snapshot,
     /// Where the target itself starts, when its steps wrote files after `before`.
@@ -469,6 +469,11 @@ impl<'a> Run<'a> {
         self.run_started = started_at;
     }
 
+    /// The passes of the project, as this run decides about them.
+    fn passes(&self) -> Passes<'_> {
+        self.store.passes(&self.loaded.root, self.invocation)
+    }
+
     /// Runs every matching pass fresh to verify it, for a target whose coordinator already drew
     /// the verification sample.
     pub fn sample_every_match(&mut self) {
@@ -562,6 +567,9 @@ impl<'a> Run<'a> {
             .into_iter()
             .map(|(name, (key, mut note))| {
                 note.why = redactor.apply(&note.why);
+                if let Some(Err(why)) = &mut note.told.kept {
+                    *why = redactor.apply(why);
+                }
                 note.compared_with = note.compared_with.map(|at| redactor.apply(&at));
                 note.preparation = self.preparation.get(&name).cloned();
                 if let Some(changes) = &mut note.changed_ignored {
@@ -713,15 +721,15 @@ impl<'a> Run<'a> {
                     target.rested()
                 ));
             }
-            if let Some(result) = publication {
+            let said =
+                publication.map(|result| result.map_or_else(|why| why.0, |said| said.into_owned()));
+            if let Some(said) = &said {
                 note.why.push_str(". ");
-                match result {
-                    Ok(reason) => note.why.push_str(&reason),
-                    Err(why) => note.why.push_str(&why.0),
-                }
+                note.why.push_str(said);
             } else if note.state == VerdictState::Reused && target.reused.is_none() {
                 *note = fresh("the run could not retain the reuse evidence");
             }
+            self.tell_kept(target, said);
         }
         let redactor = self.redactor();
         let shadow = self.shadow.as_ref().map_or_else(BTreeMap::new, |ledger| {
@@ -907,21 +915,17 @@ impl<'a> Run<'a> {
         {
             self.list_compiled(&target.name, &extras.named);
         }
+        self.tell_evidence(target, &pending, (extras.as_ref(), pass.is_some()));
         let key = match (&pending.choice.grouped, target.build_mode) {
             (Some(grouped), Some("group")) => grouped,
             _ => &pending.choice.key,
         };
-        // Another run may have been red over the same files since this target began, or may have
-        // started it anew. A pass from before that must not stay behind, because the store can drop
-        // the older mark first.
         let failed = &pending.choice.failed;
-        if pass.is_some() && self.store.failed_in(failed, self.invocation) {
-            return Ok("the target was red once in this run, so its pass is not stored");
-        }
-        if pass.is_some() && !self.store.same_failure(key, failed, &self.loaded.root) {
-            return Ok(
-                "the target was red elsewhere or started again while it ran, so its pass is not stored",
-            );
+        let keys = PassKeys { pass: key, failed };
+        if pass.is_some()
+            && let Err(refused) = self.passes().may_store(&pending.attempt, keys)
+        {
+            return Ok(refused.why());
         }
         if let Some(Proved {
             mut pass,
@@ -941,7 +945,9 @@ impl<'a> Run<'a> {
             };
             self.complete(target, &mut pass, names);
             let before = (key, &pending.before);
-            let (named, at) = created.as_ref().map_or(before, |created| (created, &after));
+            let (named, at) = created
+                .as_ref()
+                .map_or(before, |created| (&created.pass, &after));
             let ignored = at.ignored();
             let named = ignored.and_then(|ignored| Baseline::of(named, ignored, &pass.origin));
             let of = (target.name.as_str(), &after);
@@ -951,17 +957,17 @@ impl<'a> Run<'a> {
                 self.defer(&pending, key, pass, (artifacts, record));
                 return Ok("pass awaits shared resource retirement");
             }
-            let store = |key: &VerdictKey, pass, artifacts| {
-                let (root, attempt) = (&self.loaded.root, &pending.attempt);
-                (self.store).remember_verdict(root, attempt, key, pass, artifacts)
+            let store = |keys: PassKeys<'_>, pass, artifacts| {
+                let passes = self.passes();
+                passes.store(&pending.attempt, keys, pass, artifacts)
             };
             let publish = || {
                 // A pass lost here costs the next run its reuse and never an answer.
                 let created = created.filter(|created| {
-                    let own = created.selector == key.selector;
-                    own || store(created, pass.clone(), artifacts.clone()).is_ok()
+                    let own = created.pass.selector == key.selector;
+                    own || store(created.keys(), pass.clone(), artifacts.clone()).is_ok()
                 });
-                store(key, pass, artifacts).is_ok().then_some(created)
+                store(keys, pass, artifacts).is_ok().then_some(created)
             };
             let kept = self.keep_counted(&target.name, record.as_ref(), publish);
             let Ok(kept) = kept else {
@@ -972,7 +978,7 @@ impl<'a> Run<'a> {
             };
             if !some_cases {
                 let (key, at) = match &reused {
-                    Some(created) => (created, &after),
+                    Some(created) => (&created.pass, &after),
                     None => (key, &pending.before),
                 };
                 self.record_ignored(&target.name, key, at);

@@ -22,6 +22,7 @@ fn planned(name: &str, median_s: Option<u64>, cases: Option<usize>) -> Planned {
         filter: None,
         median: median_s.map(Duration::from_secs),
         cases,
+        needs: Vec::new(),
     }
 }
 

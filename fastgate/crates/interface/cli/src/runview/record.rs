@@ -1,8 +1,8 @@
 //! Keeping a finished run in the home's store.
 
 use super::costs::Costs;
-use fastgate_analytics::commands::Waits;
-use fastgate_analytics::commands::{self, DiskReading, Ended};
+use super::listed::{self, Cases};
+use fastgate_analytics::commands::{self, DiskReading, Ended, Listed, Records, Waits};
 use fastgate_analytics::store::{self, Store};
 use fastgate_analytics::timings::{CaseRow, Completion, RunRow, TargetRow};
 use fastgate_run::session::{PartReport, Report, Stopped, TargetCompletion, TargetReport};
@@ -43,6 +43,8 @@ pub(crate) struct Pending {
     pub timing: Timing,
     pub targets: Vec<TargetRow>,
     pub cases: Vec<CaseRow>,
+    /// Every target that ran, whatever rows its history keeps of it.
+    pub listed: Vec<Cases>,
     // Added only by the coordinator after it verifies the leaf's receipt.
     #[serde(skip)]
     pub memory: Option<fastgate_analytics::insights::MemorySample>,
@@ -94,7 +96,7 @@ pub(crate) fn settle(history: Option<History>, costs: Option<Costs>, exit: u8) {
     }
 }
 
-fn keep(history: Option<History>, costs: Option<Costs>, exit: u8) -> fastgate_diag::Result<()> {
+fn keep(history: Option<History>, mut costs: Option<Costs>, exit: u8) -> fastgate_diag::Result<()> {
     let Some(home) = history
         .as_ref()
         .map(|history| &history.home)
@@ -103,9 +105,18 @@ fn keep(history: Option<History>, costs: Option<Costs>, exit: u8) -> fastgate_di
     else {
         return Ok(());
     };
+    let own = costs.as_ref().map(|costs| costs.command.id.clone());
+    let mut history = history;
+    let listed = history
+        .as_mut()
+        .map(|history| history.listed(own.as_deref()));
+    let mut listed = listed.unwrap_or_default();
+    if let Some(costs) = &mut costs {
+        listed.extend(costs.seen_to_end(&listed));
+    }
     let runs = history.map(|history| history.kept(exit)).transpose()?;
     let runs: Vec<_> = runs.iter().flatten().map(Kept::rows).collect();
-    if runs.is_empty() && costs.is_none() {
+    if runs.is_empty() && listed.is_empty() && costs.is_none() {
         return Ok(());
     }
     let mut store = match exit {
@@ -117,18 +128,21 @@ fn keep(history: Option<History>, costs: Option<Costs>, exit: u8) -> fastgate_di
         .as_ref()
         .map(|costs| disks([home.root(), &costs.origin.root]))
         .unwrap_or_default();
-    let (command, held) = costs
-        .map(|mut costs| {
-            let held = costs.held.take();
-            (costs.settled(exit), held)
-        })
-        .unzip();
-    let held = held.flatten();
+    let (mut held, mut records) = (None, Records::default());
+    let command = costs.map(|mut costs| {
+        held = costs.held.take();
+        records = costs.records(|project, worktree, before| {
+            commands::started_before(&store, (project, worktree), before).ok()
+        });
+        costs.settled(exit)
+    });
     commands::record_ended(
         &mut store,
         Ended {
             runs: &runs,
             command: command.as_ref(),
+            records: Some(&records),
+            listed: &listed,
             held: held.as_ref(),
             disks: &disks,
         },
@@ -188,6 +202,21 @@ impl History {
         self
     }
 
+    /// The cases of every target that ran, taken out of these rows. They are kept of a stopped run
+    /// too. `own` is the command that they belong to. Without one each belongs to its run.
+    fn listed(&mut self, own: Option<&str>) -> Vec<Listed> {
+        let ended_ms = i64::try_from(fastgate_base::time::now_ms()).unwrap_or(i64::MAX);
+        let project = self.project.as_str();
+        let rows = self.rows.iter_mut();
+        rows.flat_map(|row| {
+            let of = (project, own.unwrap_or(&row.id));
+            let cases = std::mem::take(&mut row.listed).into_iter();
+            let kept: Vec<_> = cases.map(|cases| cases.kept(of, ended_ms)).collect();
+            kept
+        })
+        .collect()
+    }
+
     /// The rows worth keeping after `exit`: none of an interrupted run, and no pass of a run that
     /// could not finish its work.
     fn kept(self, exit: u8) -> fastgate_diag::Result<Vec<Kept>> {
@@ -237,6 +266,7 @@ impl Pending {
                 .map(|target| target_row(target, report.stopped.as_ref()))
                 .collect(),
             cases: case_rows(report),
+            listed: listed::of(report),
             memory: None,
         }
     }
@@ -436,6 +466,7 @@ mod tests {
                 },
                 targets: vec![target],
                 cases: Vec::new(),
+                listed: Vec::new(),
                 memory: None,
             }],
         };

@@ -193,7 +193,7 @@ pub(crate) fn query<T>(
     run().map_err(read_error)
 }
 
-pub(super) fn read_error(e: rusqlite::Error) -> Box<fastgate_diag::Diagnostic> {
+pub(crate) fn read_error(e: rusqlite::Error) -> Box<fastgate_diag::Diagnostic> {
     fastgate_diag::Diagnostic::error(
         &fastgate_diag::codes::home::STORE_OPEN,
         format!("reading timings from the store failed: {e}"),

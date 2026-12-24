@@ -129,6 +129,7 @@ fn a_wait_is_said_by_the_queues_own_word_for_it() {
         ("behind-lock", Some("in line")),
         ("disk-floor", Some("for disk")),
         ("narrow", Some("for threads")),
+        ("lane", Some("for a build folder")),
         ("stalled", None),
     ];
     for (kind, text) in said {

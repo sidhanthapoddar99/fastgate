@@ -67,9 +67,7 @@ fn a_shared_file_without_an_answer_takes_one_worker_and_not_all() {
     let limit = Duration::from_secs(1);
     let began = std::time::Instant::now();
     for _ in 0..6 {
-        let refusal = verify_within(&root, &stamps, vec![hung.clone()], limit).unwrap_err();
-        assert!(!refusal.differs, "nobody read the file");
-        let why = refusal.why;
+        let why = verify_within(&root, &stamps, vec![hung.clone()], limit).unwrap_err();
         assert!(
             why.contains("hung\" (") && why.contains("no answer in 1 s"),
             "{why}"

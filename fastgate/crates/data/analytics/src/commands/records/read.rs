@@ -1,0 +1,164 @@
+//! Reading the records back.
+
+use super::cases::unpacked;
+use super::{Changed, Listed, Proof, Question, Records, StepCost};
+use crate::commands::read::{duration, lines};
+use crate::store::RECORDS_SCHEMA;
+use crate::timings::read_error;
+use crate::{Reader, Store};
+use rusqlite::{Connection, OptionalExtension, Row, params};
+
+/// The record of one command and the cases of its targets.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Kept {
+    pub records: Records,
+    /// A target without one here: nobody knows its cases.
+    pub cases: Vec<Listed>,
+}
+
+/// What the command `id` left. `None` when an older fastgate wrote it, or the store has no such
+/// command.
+pub fn records(reader: &Reader, id: &str) -> fastgate_diag::Result<Option<Kept>> {
+    if reader.schema().written < RECORDS_SCHEMA {
+        return Ok(None);
+    }
+    reader.in_one_snapshot(|reader| read(reader.connection(), id).map_err(read_error))
+}
+
+/// When the last kept command of a project's checkout started before `before_ms`. `None`: the
+/// store has none.
+pub fn started_before(
+    store: &Store,
+    (project, worktree): (&str, &str),
+    before_ms: i64,
+) -> fastgate_diag::Result<Option<i64>> {
+    let mut last = store
+        .connection()
+        .prepare_cached(
+            "SELECT started_ms FROM command_run
+             WHERE worktree = ?2 AND started_ms < ?3 AND project = ?1
+             ORDER BY started_ms DESC LIMIT 1",
+        )
+        .map_err(read_error)?;
+    let found = last.query_row(params![project, worktree, before_ms], |row| row.get(0));
+    found.optional().map_err(read_error)
+}
+
+fn read(conn: &Connection, id: &str) -> rusqlite::Result<Option<Kept>> {
+    let of_run = conn
+        .query_row(
+            "SELECT shared_folder_wait_ns, changed_files, changed_count
+             FROM command_run WHERE id = ?1",
+            [id],
+            |row| {
+                let names: Option<String> = row.get(1)?;
+                let count: Option<u32> = row.get(2)?;
+                Ok(Records {
+                    shared_folder_wait: duration(row, 0)?,
+                    changed: names.zip(count).map(|(names, count)| Changed {
+                        count,
+                        names: lines(Some(&names)),
+                    }),
+                    ..Records::default()
+                })
+            },
+        )
+        .optional()?;
+    let Some(mut records) = of_run else {
+        return Ok(None);
+    };
+    records.steps = all(
+        conn,
+        "SELECT kind, step, status, start_ns, wall_ns, start_wait_ns FROM command_step
+         WHERE command_id = ?1 ORDER BY start_ns, kind, step",
+        id,
+        |row| {
+            Ok(StepCost {
+                kind: row.get(0)?,
+                step: row.get(1)?,
+                status: row.get(2)?,
+                start: duration(row, 3)?,
+                wall: duration(row, 4)?.unwrap_or_default(),
+                start_wait: duration(row, 5)?,
+            })
+        },
+    )?;
+    records.proofs = all(
+        conn,
+        "SELECT target, part, work, build, filtered, packages, doctests, evidence, checked,
+           checked_why, first_red_ns, needs, kind
+         FROM command_proof WHERE command_id = ?1 ORDER BY kind, target, part",
+        id,
+        proof,
+    )?;
+    let cases = all(
+        conn,
+        "SELECT c.command_id, c.target, c.part, c.ended_ms, c.whole, c.unproved, c.project, l.names
+         FROM command_cases c JOIN case_list l ON l.id = c.list_id
+         WHERE c.command_id = ?1 ORDER BY c.target, c.part",
+        id,
+        cases,
+    )?;
+    let silent = records == Records::default() && cases.is_empty();
+    Ok((!silent).then_some(Kept { records, cases }))
+}
+
+fn all<T>(
+    conn: &Connection,
+    sql: &str,
+    id: &str,
+    each: fn(&Row<'_>) -> rusqlite::Result<T>,
+) -> rusqlite::Result<Vec<T>> {
+    let mut statement = conn.prepare_cached(sql)?;
+    let rows = statement.query_map([id], each)?;
+    rows.collect()
+}
+
+fn part(row: &Row<'_>, at: usize) -> rusqlite::Result<Option<String>> {
+    let part: String = row.get(at)?;
+    Ok(Some(part).filter(|part| !part.is_empty()))
+}
+
+fn proof(row: &Row<'_>) -> rusqlite::Result<Proof> {
+    let list = |at| -> rusqlite::Result<Option<Vec<String>>> {
+        let text: Option<String> = row.get(at)?;
+        Ok(text.map(|text| lines(Some(&text))))
+    };
+    let filtered: Option<bool> = row.get(4)?;
+    let (packages, doctests) = (list(5)?, row.get(6)?);
+    Ok(Proof {
+        kind: row.get(12)?,
+        target: row.get(0)?,
+        part: part(row, 1)?,
+        work: row.get(2)?,
+        build: row.get(3)?,
+        question: filtered.map(|filtered| Question {
+            filtered,
+            packages,
+            doctests,
+        }),
+        evidence: row.get(7)?,
+        checked: row.get(8)?,
+        checked_why: row.get(9)?,
+        first_red: duration(row, 10)?,
+        needs: list(11)?,
+    })
+}
+
+fn cases(row: &Row<'_>) -> rusqlite::Result<Listed> {
+    let marks = |at| {
+        let bytes: Vec<u8> = row.get(at)?;
+        let damaged = || rusqlite::Error::IntegralValueOutOfRange(at, bytes.len() as i64);
+        unpacked(&bytes).ok_or_else(damaged)
+    };
+    Ok(Listed {
+        run: row.get(0)?,
+        target: row.get(1)?,
+        part: part(row, 2)?,
+        ended_ms: row.get(3)?,
+        whole: row.get(4)?,
+        unproved: marks(5)?,
+        project: row.get(6)?,
+        cases: marks(7)?,
+    })
+}

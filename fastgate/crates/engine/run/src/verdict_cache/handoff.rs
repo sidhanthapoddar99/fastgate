@@ -223,6 +223,7 @@ impl Run<'_> {
                 watch: _,
                 observed: _,
                 learned: _,
+                unread: _,
             } = pending;
             if !accepts(target) || !Arc::ptr_eq(&before.files, base_files) {
                 continue;
@@ -455,6 +456,7 @@ impl Run<'_> {
                     watch: boundary::Watch::Idle,
                     observed: Vec::new(),
                     learned: boundary::Recorded::default(),
+                    unread: false,
                     attempt: Attempt::from_handoff(attempt, &self.store)?,
                     before: Snapshot::from_handoff(
                         before,

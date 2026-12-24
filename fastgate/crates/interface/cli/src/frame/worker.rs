@@ -403,6 +403,9 @@ pub(crate) struct LeafEvidence {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unmatched: Vec<String>,
     pub cases: Vec<fastgate_analytics::timings::CaseRow>,
+    /// Of a part. A whole target's go with its history.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub listed: Vec<crate::runview::listed::Cases>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stale_shared_build: Option<fastgate_run::verdict_cache::StaleSharedBuild>,
 }

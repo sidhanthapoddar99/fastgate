@@ -108,6 +108,12 @@ pub fn is_doc(id: &CaseId) -> bool {
     docs::is_doc(id)
 }
 
+/// Whether the doctests of its packages belong to what `filter` asks of a target: they do unless it
+/// has none or the filter names a case that is no doctest.
+pub fn asks_doctests(settings: &RustTest, filter: Option<&Filter>) -> bool {
+    settings.runs_doctests() && !matches!(filter, Some(Filter::Case(id)) if !is_doc(id))
+}
+
 /// What the runner settled before it joined the run's pool.
 struct Planned<'p> {
     metadata: &'p crate::metadata::runner::Metadata,
@@ -203,9 +209,8 @@ impl RustRunner<'_> {
         let compiler_cell = std::sync::OnceLock::new();
         let (automatic_docs, doc_packages, profile_config) = {
             let _plan = fastgate_base::trace::target_span("build_plan", ctx.target);
-            let automatic_docs = self.settings.runs_doctests()
-                && !matches!(self.schedule, Schedule::Around(_))
-                && !matches!(filter, Some(Filter::Case(id)) if !is_doc(id));
+            let automatic_docs = asks_doctests(self.settings, filter)
+                && !matches!(self.schedule, Schedule::Around(_));
             let doc_packages = if automatic_docs {
                 metadata.doc_packages(
                     ctx,

@@ -159,6 +159,9 @@ fn handoff_round_trips_skips_worker_before_snapshot_and_stores_pass() {
         "expected stored pass: {:?}",
         finished.notes["alpha"]
     );
+    let work = coord.decisions["alpha"].1.told.work;
+    assert!(work.is_some());
+    assert_eq!(finished.notes["alpha"].told.work, work);
 
     // A follow-up run must reuse the pass stored by the worker.
     let next_lang = CountingLang::default();
@@ -387,11 +390,9 @@ fn a_worker_gets_every_field_of_the_decision_and_the_look() {
     pending.choice = Choice {
         missed: false,
         matched: true,
-        moved: vec![key("moved")],
         key: key("own"),
         grouped: Some(key("grouped")),
         failed: key("failed"),
-        looked: std::time::UNIX_EPOCH,
         sampled: Some(VerdictPass {
             names: Some("names".into()),
             left_over: vec![1],
@@ -442,7 +443,7 @@ fn half_a_decision_and_a_file_of_another_version_are_refused() {
 
     let whole = serde_json::to_value(&handoff.bundle.entries[0]).unwrap();
     assert!(serde_json::from_value::<TargetHandoff>(whole.clone()).is_ok());
-    for (part, count) in [("", 7), ("/choice", 8), ("/before", 8)] {
+    for (part, count) in [("", 7), ("/choice", 6), ("/before", 8)] {
         let fields = whole.pointer(part).unwrap().as_object().unwrap();
         assert_eq!(fields.len(), count, "{part}");
         for field in fields.keys() {

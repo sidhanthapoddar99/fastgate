@@ -5,7 +5,7 @@ use crate::admit::plan_observed;
 use crate::machine::procs;
 use crate::store::{CpuWindow, Damaged, Liveness, liveness};
 use fastgate_base::RunId;
-use fastgate_base::progress::Target;
+use fastgate_base::progress::{Step, Target};
 use fastgate_base::starter::Starter;
 use fastgate_base::time::now_ms;
 use fastgate_schedule::model::Machine;
@@ -104,6 +104,9 @@ pub struct Running {
     /// What each of its targets does now, when the run says so.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub targets: Option<Vec<Target>>,
+    /// The steps that those targets need. They are not in the queue's JSON.
+    #[serde(skip)]
+    pub steps: Vec<Step>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group_uncertainty: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -137,6 +140,7 @@ impl Running {
             parent_project: None,
             claim: false,
             targets: None,
+            steps: Vec::new(),
             disk_start_block: None,
             group_uncertainty: None,
             launch_uncertainty: None,
@@ -293,8 +297,9 @@ impl Queue {
             .map(|l| running(&self.store, l, now, &disk, &scan.leases, explain))
             .collect();
         let boards = self.store.boards(running.iter().map(|r| &r.run));
-        for (run, targets) in running.iter_mut().zip(boards) {
-            run.targets = targets;
+        for (run, doing) in running.iter_mut().zip(boards) {
+            let Some(doing) = doing else { continue };
+            (run.targets, run.steps) = (Some(doing.targets), doing.steps);
         }
         let mut waiting = planned_waiting(
             &plan,

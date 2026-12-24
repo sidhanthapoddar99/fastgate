@@ -217,7 +217,7 @@ pub(super) fn settled(
                 "the log of the reused target `{name}` was not written"
             ))
         })?;
-    Ok((report, Notes::from([(name.into(), answer.note.clone())])))
+    Ok((report, Notes::from([(name.into(), answer.noted())])))
 }
 
 /// The report of a run whose `targets` all reused verified passes: no worker ran them, so it used
