@@ -11,6 +11,10 @@ Added
 
 An older fastgate can still open the store, and the runs that it writes have none of this.
 
+Changed
+
+- **mise is asked far less.** After a fresh run, fastgate asked `mise which` for each program that a target can start, and every target of a run asked again. Now one answer counts for later runs too, as long as mise's own program, its folders, its tools with their versions, its variables and the folder it is asked from stay the same, and for at most a month. When any of them changes, mise is asked again.
+
 Fixed
 
 - **A CTest test that failed no longer keeps the pass of its program.** After a failure under `--no-cache`, `--filter` or `--case`, or in the check of the target's own pass, the next run could answer the test from its older pass. Now every failure ends every pass of the test, whichever way the run was asked for, and so does a pass at a second try or over the budget.

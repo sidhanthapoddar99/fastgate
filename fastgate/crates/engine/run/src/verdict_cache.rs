@@ -637,7 +637,7 @@ impl<'a> Run<'a> {
         // The tools answered before the commands ran. Asking again after them is what lets a
         // compiler that changed during the run refuse the store. An answer that the look at the
         // checkout and the answers asked again still settle is kept.
-        self.answers.run_ended();
+        self.answers.run_ended(self.store.agreed(&self.loaded.root));
         let mut jobs: Vec<(usize, Pending)> = Vec::new();
         let mut skipped: BTreeMap<usize, Withheld> = BTreeMap::new();
         for (index, target) in ended_targets.iter().enumerate() {
@@ -685,6 +685,9 @@ impl<'a> Run<'a> {
             .zip(afters)
             .map(|((index, pending), after)| (index, (pending, after)))
             .collect();
+        if let Some(agreed) = self.answers.agreed() {
+            self.store.keep_agreed(&self.loaded.root, agreed);
+        }
         self.mark_red_ends(
             ready
                 .iter()

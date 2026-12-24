@@ -34,8 +34,9 @@ fn runs_all(project: &Project, tools: &Tools, targets: &[&str], state: &str) -> 
 }
 
 /// Three questions tell a run that reuses its pass what it needs: one for mise's folders, and one
-/// each for rustup's `cargo` and `rustc`. A run that stores a pass asks mise for each program once,
-/// after its command.
+/// each for rustup's `cargo` and `rustc`. The first run that stores a pass asks mise for each program
+/// once, after its command, and a later one takes that for its answer while mise has the same folders
+/// and tools.
 #[test]
 fn an_unchanged_run_asks_each_question_once_and_mise_only_for_its_folders() {
     if guard_off() {
@@ -47,13 +48,19 @@ fn an_unchanged_run_asks_each_question_once_and_mise_only_for_its_folders() {
     }
     let asked = |tool: &str, words: &str| tools.count(tool, words);
 
+    let whiches = |each: usize| {
+        let mise = tools.read("mise");
+        for name in ["node", "npm", TOOL] {
+            assert_eq!(asked("mise", &format!("which {name}")), each, "{mise}");
+        }
+        assert_eq!(asked("mise", "ls --current --json"), 1, "{mise}");
+    };
     runs(&project, &tools, "fresh");
+    whiches(1);
     project.write("data/input.txt", "two");
     runs(&project, &tools, "fresh");
+    whiches(0);
     let mise = tools.read("mise");
-    for name in ["node", "npm", TOOL] {
-        assert_eq!(asked("mise", &format!("which {name}")), 1, "{mise}");
-    }
     // Once for the look before the run, once for the worker's own before it starts, and once beside
     // mise's own answers after the command.
     assert_eq!(asked("mise", "bin-paths"), 3, "{mise}");
@@ -93,6 +100,28 @@ fn a_mise_that_disagrees_with_its_folders_for_one_program_stores_no_pass() {
     std::fs::remove_file(tools.dir().join(says)).unwrap();
     runs(&project, &tools, "fresh");
     runs(&project, &tools, "reused");
+}
+
+/// A tool can have a program in a folder that mise's list leaves out, and mise names it all the same.
+/// The list of tools shows that the tool came, so mise is asked again.
+#[test]
+fn a_new_tool_that_adds_no_folder_has_mise_asked_again() {
+    if guard_off() {
+        return;
+    }
+    let (project, tools) = (project(), Tools::new());
+    runs(&project, &tools, "fresh");
+    project.write("data/input.txt", "two");
+    runs(&project, &tools, "fresh");
+    assert_eq!(tools.count("mise", "which"), 0);
+
+    let other = tools.dir().join("two").join(TOOL).display().to_string();
+    tools.write("tools", "{\"other\": []}\n");
+    tools.write(&format!("says-{TOOL}"), &format!("{other}\n"));
+    project.write("data/input.txt", "three");
+    let report = runs(&project, &tools, "fresh");
+    let why = why(&report);
+    assert!(why.contains(&other), "{why}");
 }
 
 /// The program that mise names lies behind its stand-in on the search path too, so the look before

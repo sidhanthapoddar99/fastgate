@@ -14,7 +14,7 @@ const SYSTEM: &str = "/usr/bin:/bin";
 pub(crate) const TOOL: &str = "perl";
 
 /// `perl` is mise's stand-in, and mise lists the folders in `folders`, or in `later` once it was
-/// asked for them `switch` times. For a program with a file `says-<name>`, mise names and starts what
+/// asked for them `switch` times. The tools that it uses are in `tools`. For a program with a file `says-<name>`, mise names and starts what
 /// that file says, whatever its folders hold.
 pub(crate) struct Tools {
     dir: tempfile::TempDir,
@@ -39,6 +39,7 @@ impl Tools {
              which() {{ cat \"says-$1\" 2>/dev/null || find \"$1\"; }}\n\
              case \"${{0##*/}} $1\" in\n\
              'mise bin-paths') echo \"$*\" >> mise; list;;\n\
+             'mise ls') echo \"$*\" >> mise; cat tools;;\n\
              'mise which') echo \"$*\" >> mise; which \"$2\";;\n\
              *) p=$(which \"${{0##*/}}\") || exit 1; exec \"$p\" \"$@\";;\nesac\n"
         );
@@ -49,6 +50,7 @@ impl Tools {
         write_script(&tools.dir().join("two").join(TOOL), "#!/bin/sh\nexit 1\n");
         tools.write("folders", &format!("{root}/one\n"));
         tools.write("later", &format!("{root}/two\n"));
+        tools.write("tools", "{}\n");
         tools
     }
 
