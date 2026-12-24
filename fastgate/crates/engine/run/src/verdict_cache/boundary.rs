@@ -258,7 +258,7 @@ impl Run<'_> {
 
     fn watch_reach(&self, target: &str, pending: &Pending) -> watch::Reach {
         if pending.before.computed.is_empty() {
-            watch::Reach::of(&self.loaded.project, &self.place.repo.prefix, target)
+            watch::Reach::of(self.loaded, &self.place.repo.prefix, target)
         } else {
             watch::Reach::checkout()
         }

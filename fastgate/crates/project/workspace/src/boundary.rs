@@ -16,9 +16,10 @@ pub use filter::{Filter, Scope};
 pub use ignored::{Tracking, default_ignored, default_ignored_as, is_code, is_doc};
 
 use crate::config::project::{BoundaryDef, ProjectFile};
+use crate::select::Compiled;
 use crate::select::matcher::project_glob;
 use globset::{GlobSet, GlobSetBuilder};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// All globs of a target's boundary and its transitive dependencies. A diamond contributes each
 /// boundary once. A name with no test target has no input paths.
@@ -37,6 +38,37 @@ pub fn paths(project: &ProjectFile, target: &str) -> Vec<String> {
 pub fn lanes(project: &ProjectFile, target: &str) -> Vec<String> {
     let named = named_dependencies(project, target).unwrap_or_default();
     named.into_iter().map(|(name, _)| name.to_owned()).collect()
+}
+
+/// The boundaries beside [`lanes`] whose files count for the target, because its work is that of a
+/// unit there too, or because a unit there `reaches` it.
+pub fn beside<'a>(
+    project: &'a ProjectFile,
+    compiled: &'a Compiled,
+    target: &str,
+) -> BTreeMap<&'a str, &'a BoundaryDef> {
+    let own = lanes(project, target);
+    let names = compiled.boundaries(target).into_iter();
+    let others = names.filter(|name| own.iter().all(|own| own != name));
+    others
+        .filter_map(|name| Some((name, &project.boundary.get(name)?.value)))
+        .collect()
+}
+
+/// The plain `include` entries of the project and of each boundary whose files count for the target.
+pub fn includes(project: &ProjectFile, compiled: &Compiled, target: &str) -> Vec<String> {
+    let own = dependencies(project, target)
+        .unwrap_or_default()
+        .into_iter();
+    let all = own.chain(beside(project, compiled, target).into_values());
+    let all = project
+        .include
+        .iter()
+        .chain(all.flat_map(|boundary| &boundary.include));
+    let plain = all
+        .map(|glob| &glob.value)
+        .filter(|glob| !glob.starts_with('!'));
+    plain.cloned().collect()
 }
 
 fn dependencies<'a>(
@@ -145,6 +177,8 @@ impl Owners {
     }
 }
 
+#[cfg(test)]
+mod beside_tests;
 #[cfg(test)]
 mod docs_tests;
 #[cfg(test)]

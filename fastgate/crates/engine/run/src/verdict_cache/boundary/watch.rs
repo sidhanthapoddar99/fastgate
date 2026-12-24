@@ -6,7 +6,7 @@ use fastgate_cache::files::Files;
 use fastgate_cache::outputs::{ANY, Outputs, cache_name, tagged};
 use fastgate_reuse::observe::{self, Marker, Observed, Observer, Together, Watched};
 use fastgate_workspace::boundary::Scope;
-use fastgate_workspace::config::project::ProjectFile;
+use fastgate_workspace::config::Loaded;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -49,8 +49,9 @@ pub(in crate::verdict_cache) struct Plan {
 }
 
 /// Where a target's tests may read a file nobody named: its boundary's paths and those of every
-/// boundary it uses, through `uses`, whatever their filters leave out. A target with no boundary
-/// reaches its whole project. An ignored file out of reach is not watched, like a listed one.
+/// other boundary whose files count for it, such as through `uses`, whatever their filters leave
+/// out. A target with no boundary reaches its whole project. An ignored file out of reach is not
+/// watched, like a listed one.
 pub(in crate::verdict_cache) struct Reach {
     /// The project's folder relative to the checkout's top, where the boundary paths begin.
     prefix: PathBuf,
@@ -68,14 +69,18 @@ impl Reach {
 
     /// The reach of `target`. A boundary that does not compile already kept the target from
     /// having a key, so it never gets here; the whole project stands in for it.
-    pub(in crate::verdict_cache) fn of(project: &ProjectFile, prefix: &str, target: &str) -> Self {
-        let bounded = project
+    pub(in crate::verdict_cache) fn of(loaded: &Loaded, prefix: &str, target: &str) -> Self {
+        let config = (&loaded.project, &loaded.compiled);
+        let bounded = loaded
+            .project
             .target
             .get(target)
             .is_some_and(|t| t.value.boundary.is_some());
         Self {
             prefix: PathBuf::from(prefix),
-            scope: bounded.then(|| Scope::new(project, target).ok()).flatten(),
+            scope: bounded
+                .then(|| Scope::counted(config, target, &[]).ok())
+                .flatten(),
         }
     }
 
