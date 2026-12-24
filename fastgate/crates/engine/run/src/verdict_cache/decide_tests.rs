@@ -834,6 +834,8 @@ fn a_runner_can_only_read_the_same_question_in_the_same_environment_and_phase() 
     assert_eq!(run.answers.calls(), 1, "a lookup starts no tool");
 }
 
+#[cfg(all(test, unix))]
+mod always;
 mod build_folders;
 mod cargo_advice;
 #[cfg(all(test, unix))]

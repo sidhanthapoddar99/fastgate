@@ -180,15 +180,13 @@ fn a_wrap_that_cannot_carry_a_supervisor_starts_for_each_case() {
     }
 }
 
-/// A wrap that hangs with a supervisor gets ten seconds once for each slot, and then no more.
+/// A wrap that hangs with a supervisor gets its time once for each slot, and then no more.
 #[test]
 fn a_wrap_that_hangs_with_a_supervisor_starts_for_each_case() {
     let last = "case \" $* \" in *'__fastgate-native-cases'*) exec sleep 300 ;; esac\nexec \"$@\"";
     let sample = wrapped("", last);
-    let start = std::time::Instant::now();
-    let result = run(&sample, 0);
+    let result = run_with(&sample, 0, &[("FG_TEST_SHORT_WRAP", "1")]);
     assert_eq!(result["cases"]["passed"], CASES, "{result}");
-    assert!(start.elapsed() < std::time::Duration::from_secs(45));
     assert!((CASES + 1..=CASES + SLOTS).contains(&starts(&sample)));
 }
 

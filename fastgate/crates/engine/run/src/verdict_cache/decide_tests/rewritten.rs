@@ -89,7 +89,7 @@ fn rests(why: &str, c: &Checkout, change: impl FnOnce(&Checkout), costs: Option<
 }
 
 /// Whether `a` can rest on its steps when `change` happens while they run, or else after them.
-fn waits(c: &Checkout, change: Change, between: bool) -> Result<(), Unrested> {
+fn waits(c: &Checkout, change: impl FnOnce(&Checkout), between: bool) -> Result<(), Unrested> {
     let (before, after) = around(c, change);
     let dir = c.claim("run");
     let languages = Languages::new();
@@ -330,6 +330,28 @@ fn an_edit_after_the_steps_costs_the_pass_of_a_target_that_waited() {
         assert!(kept.is_ok(), "{rules:?}: {kept:?}");
         let costs = waits(&stage(), |c| c.write("seed", "bad"), false).unwrap_err();
         assert_eq!(costs.changed.as_deref(), Some("`seed`"), "{rules:?}");
+    }
+}
+
+/// The settings of a program lie in the home, so no input holds them. The step ran with the old ones,
+/// and a pass would say that it ran with the new ones.
+#[test]
+fn settings_that_change_around_a_step_cost_the_pass() {
+    let home = tempfile::tempdir().unwrap();
+    let env = format!(
+        "inputs=['prepare']\nenv={{HOME='{}'}}",
+        home.path().display()
+    );
+    let settings = home.path().join(".gitconfig");
+    for (between, when) in [(true, "while the steps"), (false, "after the steps")] {
+        let c = stage(&env, "");
+        c.write("prepare", "git --version\n");
+        fs::write(&settings, "").unwrap();
+        let edit = |_: &Checkout| fs::write(&settings, "[user]").unwrap();
+        let costs = waits(&c, edit, between).unwrap_err();
+        let said = format!("a tool or a package changed {when}");
+        assert!(costs.why.starts_with(&said), "{costs:?}");
+        assert_eq!(costs.changed, None, "{costs:?}");
     }
 }
 

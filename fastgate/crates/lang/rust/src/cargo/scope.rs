@@ -5,7 +5,7 @@ use super::graph::{Graph, Scoped};
 use super::{ChangedPath, all_paths, cargo_input, readers};
 use fastgate_diag::Diagnostic;
 use fastgate_workspace::config::{DataReaders, Loaded, Run, RunKind, RustBuild, RustScope};
-use fastgate_workspace::select::{Changes, Fate, Plan, Planned, Reason, Why};
+use fastgate_workspace::select::{Changes, Plan, Planned, Reason, Why};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -32,6 +32,7 @@ pub fn scope_changed(
         .collect();
     let all = all_paths(&loaded.root, changes, Some(outside));
     let placed = all.len() == changes.paths.len() + changes.outside.len();
+    // What a rule ignores and no target reads reached none, so nobody is asked for its readers.
     let (paths, data): (Vec<_>, Vec<_>) = all
         .into_iter()
         .filter(|path| {
@@ -58,7 +59,6 @@ pub fn scope_changed(
     if !narrow || (first.is_none() && data.is_empty()) {
         return Ok((plan, scopes));
     }
-    let data = read_by_some_target(data, &plan);
     for (name, build, readers) in candidates {
         if let Some(path) = database_path(&plan, name) {
             explain(loaded, &mut plan, name, &[every(&path, DATABASE)]);
@@ -118,19 +118,6 @@ fn said(
     } else {
         graph.scope_with_data(manifest, data, readers)
     })
-}
-
-/// The `data` files that a rule does not ignore. One that it does has no reader, as for every
-/// target, unless the `reads` of a target still name it.
-fn read_by_some_target<'a>(mut data: Vec<ChangedPath<'a>>, plan: &Plan) -> Vec<ChangedPath<'a>> {
-    let ignored: BTreeSet<_> = plan
-        .paths
-        .iter()
-        .filter(|path| matches!(path.fate, Fate::Ignored { .. }) && path.readers.is_empty())
-        .map(|path| path.path.as_str())
-        .collect();
-    data.retain(|file| !ignored.contains(file.name));
-    data
 }
 
 /// Why every package runs because of `path`.

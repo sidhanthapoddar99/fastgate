@@ -96,24 +96,7 @@ fn a_clippy_pass_answers_until_an_edit_to_anything_the_build_read() {
     for key in ["status", "version", "files", "checked", "findings"] {
         assert_eq!(first[key], second[key], "{key}: {shown}");
     }
-    // What a later look at the runs knows of both. A unit that found something names no file.
-    let (made, found) = (&first["proof"], &second["proof"]);
-    assert_eq!([&made["checked"], &found["checked"]], ["stored", "reused"]);
-    for key in ["work", "evidence"] {
-        assert!(made[key].is_string(), "{key}: {before}");
-        assert_eq!(made[key], found[key], "{key}: {shown}");
-    }
-    let (file, good, bad) = EDITS[5];
-    fs::write(sample.dir.path().join(file), bad).unwrap();
-    let (exit, red, shown) = lint(&sample);
-    assert_eq!(
-        (exit, &red["proof"]["checked"]),
-        (1, &"red".into()),
-        "{shown}"
-    );
-    assert!(red["proof"]["work"].is_string() && red["proof"]["work"] != made["work"]);
-    assert!(red["proof"]["evidence"].is_null(), "{shown}");
-    fs::write(sample.dir.path().join(file), good).unwrap();
+    says_what_it_rests_on(&sample, [&first["proof"], &second["proof"]]);
 
     for (file, good, bad) in EDITS {
         let (_, unit, shown) = lint(&sample);
@@ -143,6 +126,24 @@ fn a_clippy_pass_answers_until_an_edit_to_anything_the_build_read() {
     fs::write(tree.join("shared.in"), "bad\n").unwrap();
     let (exit, doc) = run_native_json_in(&sample, &tree, &args, &[]);
     assert_eq!(exit, 1, "{doc}");
+}
+
+/// What a later look at the runs knows of a unit that stored its pass and of one that reused it. A
+/// unit that found something names no file.
+fn says_what_it_rests_on(sample: &Sample, [made, found]: [&Value; 2]) {
+    assert_eq!([&made["checked"], &found["checked"]], ["stored", "reused"]);
+    for key in ["work", "evidence"] {
+        assert!(made[key].is_string(), "{key}: {made}");
+        assert_eq!(made[key], found[key], "{key}");
+    }
+    let (file, good, bad) = EDITS[5];
+    fs::write(sample.dir.path().join(file), bad).unwrap();
+    let (exit, red, shown) = lint(sample);
+    let red = &red["proof"];
+    assert_eq!((exit, &red["checked"]), (1, &"red".into()), "{shown}");
+    assert!(red["work"].is_string() && red["work"] != made["work"]);
+    assert!(red["evidence"].is_null(), "{shown}");
+    fs::write(sample.dir.path().join(file), good).unwrap();
 }
 
 /// A build script that fails unless `check` holds, and says what it reads.
