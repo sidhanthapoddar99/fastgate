@@ -345,7 +345,7 @@ impl Ignored {
     /// across processes, when these file rows already hold every file a read reaches, while a
     /// folder's stamp moves with any new name in it, such as a build folder a tool makes beside a
     /// manifest, and the set of folders with an empty one below a `**` read. A look that brackets
-    /// a command compares the folders' stamps with [`Self::same_read_parents`], and the steps' own
+    /// a command compares the folders' stamps with [`Self::moved_read_parents`], and the steps' own
     /// proof keeps them too.
     pub fn revisions(&self) -> [u8; 32] {
         digest(&self.revisions)

@@ -473,10 +473,12 @@ impl Whole {
                 }
             }
         }
-        if !self.ignored.same_read_parents(now) {
-            return Err(refusal(
-                "a folder covered by a declared read changed during the command",
-            ));
+        // A step that makes its files again moves the folders that hold them. Whether anything else
+        // moved those after it is for [`RunInputs::verify_outputs_kept`] to say.
+        let top = self.kept.files.root();
+        let mut folders = self.ignored.moved_read_parents(now);
+        if folders.any(|folder| !publishing || !self.made.steps_make_in(top, folder)) {
+            return Err(moved_folder());
         }
         self.sort_created(created, out);
         if let Some(reason) = change {
@@ -520,6 +522,10 @@ impl Whole {
             || self.ignored_since(since, |_| true).is_some()
             || files.moved_away_since(moment(since))
     }
+}
+
+fn moved_folder() -> Unkeyable {
+    refusal("a folder covered by a declared read changed during the command")
 }
 
 fn moment((secs, nanos): (i64, i64)) -> SystemTime {
