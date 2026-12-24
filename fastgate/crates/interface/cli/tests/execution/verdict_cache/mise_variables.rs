@@ -245,3 +245,83 @@ fn a_variable_that_changes_during_the_run_stores_no_pass() {
     runs(&project, &tools, "fresh");
     runs(&project, &tools, "reused");
 }
+
+/// Mise sets variables for a tool by its version, such as `JAVA_HOME`, with nothing in a config file
+/// that says so. No program of the target comes from that tool, so its programs stay the same.
+#[test]
+fn another_version_of_a_tool_counts_though_no_config_file_sets_a_variable() {
+    if guard_off() {
+        return;
+    }
+    let (project, tools) = (project(), Tools::new());
+    let folder = |name: &str| tools.dir().join("installs/java").join(name);
+    let lists = |name: &str| {
+        let own = tools.dir().join("one");
+        let text = format!(
+            "{}\n{}\n",
+            own.display(),
+            folder(name).join("bin").display()
+        );
+        tools.write("folders", &text);
+    };
+    for version in ["21.0.3", "21.0.4"] {
+        std::fs::create_dir_all(folder(version).join("bin")).unwrap();
+    }
+    tools.configures("[tools]\njava = '21.0.3'\n", &[]);
+    lists("21.0.3");
+    runs(&project, &tools, "fresh");
+    runs(&project, &tools, "reused");
+    lists("21.0.4");
+    runs(&project, &tools, "fresh");
+    runs(&project, &tools, "reused");
+
+    // The folder of `java = '21'` is a link to the newest one.
+    let link = |to: &str| {
+        let _ = std::fs::remove_file(folder("21"));
+        std::os::unix::fs::symlink(to, folder("21")).unwrap();
+    };
+    link("21.0.3");
+    lists("21");
+    runs(&project, &tools, "fresh");
+    runs(&project, &tools, "reused");
+    link("21.0.4");
+    runs(&project, &tools, "fresh");
+}
+
+/// Every version of Rust has its programs in one folder, and a variable says which one starts.
+#[test]
+fn another_version_of_rust_counts_though_its_folder_stays_the_same() {
+    if guard_off() {
+        return;
+    }
+    let (project, tools) = (project(), Tools::new());
+    tools.configures("[tools]\nrust = '1.80'\n", &[]);
+    let path = tools.dir().join("mise.toml").display().to_string();
+    tools.write(
+        "configs",
+        &format!("[{{\"path\": \"{path}\", \"tools\": [\"rust\"]}}]"),
+    );
+    tools.sets("{\"RUSTUP_TOOLCHAIN\": \"1.80\"}");
+    runs(&project, &tools, "fresh");
+    runs(&project, &tools, "reused");
+    tools.sets("{\"RUSTUP_TOOLCHAIN\": \"1.81\"}");
+    runs(&project, &tools, "fresh");
+    runs(&project, &tools, "reused");
+}
+
+/// It is asked for each program and for its variables in place of its folders.
+#[test]
+fn a_mise_that_does_not_tell_its_folders_still_says_what_it_sets() {
+    if guard_off() {
+        return;
+    }
+    let (project, tools) = (project(), Tools::new());
+    let program = tools.dir().join("one").join(TOOL);
+    tools.write(&format!("says-{TOOL}"), &format!("{}\n", program.display()));
+    std::fs::remove_file(tools.dir().join("folders")).unwrap();
+    tools.sets("{\"JAVA_HOME\": \"/java/21.0.3\"}");
+    runs(&project, &tools, "fresh");
+    runs(&project, &tools, "reused");
+    tools.sets("{\"JAVA_HOME\": \"/java/21.0.4\"}");
+    runs(&project, &tools, "fresh");
+}

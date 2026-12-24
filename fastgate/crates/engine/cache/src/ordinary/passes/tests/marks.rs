@@ -107,8 +107,9 @@ fn a_red_end_while_a_run_waits_for_the_store_reaches_it() {
     let failed = v.key(&v.inputs(&["input"], "same"));
     let ended = |red: &str, ask: &(dyn Fn(&Attempt, PassKeys<'_>) -> bool + Sync)| {
         let key = v.look(&failed);
+        v.store(&v.attempt(&key), keys(&key, &failed), "before")
+            .unwrap();
         let attempt = v.attempt(&key);
-        v.store(&attempt, keys(&key, &failed), "before").unwrap();
         std::thread::scope(|scope| {
             let held = with_ordinary(&v.fixture.store.disabled("t"), LockMode::Exclusive, |_| {
                 let asks = scope.spawn(|| ask(&attempt, keys(&key, &failed)));

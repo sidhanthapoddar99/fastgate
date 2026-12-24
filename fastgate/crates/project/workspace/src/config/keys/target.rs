@@ -113,7 +113,8 @@ macro_rules! definitions {
 
 definitions! {
     /// Which files decide whether this target's earlier pass still holds, so a run can reuse it.
-    /// `auto` uses the boundary and the runner's build inputs. `never` always runs the target.
+    /// `auto` uses the boundary and the runner's build inputs. `never` runs the target every time.
+    /// Only a gate with nothing else to run reuses its green result, for up to 24 hours.
     #[serde(default)]
     pub cache_inputs: CacheInputs,
     /// Whether a pass made in one checkout serves the others of the repository. Set `false` when

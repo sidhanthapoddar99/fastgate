@@ -194,6 +194,7 @@ impl CmakeRunner<'_> {
             words.extend(["-I".into(), file(CHOSEN)]);
         }
         let argv = self.ctest(built, &words);
+        place.reds.ask(taken);
         Ok(Ready { folder, argv })
     }
 

@@ -65,6 +65,8 @@ pub struct Attempt {
     marker: PathBuf,
     /// `None` when the store had no room for one.
     era: Option<String>,
+    /// The pass that its look read, which alone the end of the look may take.
+    found: Option<passes::Made>,
 }
 
 /// Serializable [`Attempt`] for coordinator-to-worker handoff inside one run.
@@ -90,6 +92,8 @@ impl Attempt {
             target: handoff.target,
             marker: handoff.marker,
             era: handoff.era,
+            // The look that found a pass ends in its own process.
+            found: None,
         };
         attempt.check_store(results).ok()?;
         Some(attempt)
