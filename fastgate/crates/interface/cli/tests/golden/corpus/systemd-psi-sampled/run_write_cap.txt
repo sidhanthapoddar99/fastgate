@@ -196,7 +196,24 @@ exit: Some(0)
     "re_execs": 1
   },
   "short_id": <live>,
-  "fastgate": "<version>"
+  "fastgate": "<version>",
+  "widths": {
+    "entries": [
+      {
+        "kind": "started",
+        "at_ms": <live>,
+        "threads": 12,
+        "memory_bytes": 536870912,
+        "queue_saw": {
+          "granted": 0.0,
+          "busy": null,
+          "starting": null,
+          "others": null
+        }
+      }
+    ],
+    "left_out": 0
+  }
 }
 --- stderr
 

@@ -13,7 +13,8 @@ fn held(s: &Sample, run: &str, threads: &str) -> Bg {
 }
 
 /// Two runs hold all 16 threads. The one with a single thread ends, so the run starts on it, and
-/// then the other one, so the run gets the four threads that its two targets use together.
+/// then the other one, so the run gets the threads of the whole machine, because a target that names
+/// no number may use them all.
 #[test]
 fn a_run_that_waits_starts_and_grows_says_so_in_its_report_and_in_the_history() {
     if crate::common::guard_off() {
@@ -51,7 +52,7 @@ fn a_run_that_waits_starts_and_grows_says_so_in_its_report_and_in_the_history() 
     };
     assert_eq!(told(0), json!(["waited", 0, 16.0]), "{doc:#}");
     assert_eq!(told(1), json!(["started", 1, 15.0]), "{doc:#}");
-    assert_eq!(told(2), json!(["changed", 4, 0.0]), "{doc:#}");
+    assert_eq!(told(2), json!(["changed", 16, 0.0]), "{doc:#}");
     let at = |at: usize| entries[at]["at_ms"].as_u64().expect("a time");
     let whole = doc["verdict"]["elapsed_ms"].as_u64().expect("elapsed");
     assert!(at(0) < at(1) && at(1) < at(2) && at(2) <= whole, "{doc:#}");

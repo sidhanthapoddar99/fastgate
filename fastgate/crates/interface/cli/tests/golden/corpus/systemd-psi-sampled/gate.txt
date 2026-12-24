@@ -50,6 +50,23 @@ exit: Some(0)
   "root": "<project>",
   "short_id": <live>,
   "fastgate": "<version>",
+  "widths": {
+    "entries": [
+      {
+        "kind": "started",
+        "at_ms": <live>,
+        "threads": 2,
+        "memory_bytes": 805306368,
+        "queue_saw": {
+          "granted": 0.0,
+          "busy": null,
+          "starting": null,
+          "others": null
+        }
+      }
+    ],
+    "left_out": 0
+  },
   "started_by": "<starter>",
   "checkout": {
     "folder": ".<project-name>",
@@ -421,6 +438,7 @@ exit: Some(0)
   "root": "<project>",
   "short_id": <live>,
   "fastgate": "<version>",
+  "widths": null,
   "started_by": "<starter>",
   "checkout": {
     "folder": ".<project-name>",
@@ -780,6 +798,23 @@ exit: Some(1)
   "root": "<project>",
   "short_id": <live>,
   "fastgate": "<version>",
+  "widths": {
+    "entries": [
+      {
+        "kind": "started",
+        "at_ms": <live>,
+        "threads": 2,
+        "memory_bytes": 805306368,
+        "queue_saw": {
+          "granted": 0.0,
+          "busy": null,
+          "starting": null,
+          "others": null
+        }
+      }
+    ],
+    "left_out": 0
+  },
   "started_by": "<starter>",
   "checkout": {
     "folder": ".<project-name>",
@@ -1158,6 +1193,7 @@ exit: Some(3)
   "root": "<project>",
   "short_id": <live>,
   "fastgate": "<version>",
+  "widths": null,
   "started_by": "<starter>",
   "checkout": {
     "folder": ".<project-name>",

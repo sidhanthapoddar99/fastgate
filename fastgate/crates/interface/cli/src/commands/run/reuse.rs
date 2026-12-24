@@ -12,7 +12,7 @@ use fastgate_lang_rust::cargo::scoped_runs;
 use fastgate_queue::launch::OWN_TMPDIR;
 use fastgate_run::{
     language::Languages,
-    verdict_cache::{self, Always, Filters, Mark},
+    verdict_cache::{self, Always, Filters, Known, Mark},
 };
 use fastgate_workspace::config::{Config, Loaded, Run};
 use std::{borrow::Cow, cell::RefCell, collections::BTreeMap};
@@ -116,6 +116,8 @@ pub(super) struct Keyed<'a> {
     home: &'a Home,
     dir: &'a Folder,
     said: RefCell<Vec<Diagnostic>>,
+    /// What the first red case of a target asked, for the target's end.
+    known: RefCell<BTreeMap<String, Known>>,
 }
 
 impl super::machine::Work<'_> {
@@ -138,6 +140,7 @@ impl super::machine::Work<'_> {
             home,
             dir,
             said: RefCell::default(),
+            known: RefCell::default(),
         }
     }
 }
@@ -182,16 +185,16 @@ impl<'a> Keyed<'a> {
         match mark {
             Mark::Start => {
                 others.into_iter().for_each(|leaf| note(leaf, false));
-                self.mark_passes(run, &always, mark);
+                self.mark_passes(run, &always, (mark, false));
             }
             Mark::Failing { since } => {
                 others.into_iter().for_each(|leaf| note(leaf, true));
                 if since.is_some() {
-                    self.mark_passes(run, targets, Mark::Red { since });
+                    self.mark_passes(run, targets, (Mark::Red { since }, true));
                 }
             }
             Mark::Kept => targets.iter().for_each(|leaf| ends.close(&what(leaf))),
-            Mark::Red { .. } => match self.mark_passes(run, targets, mark) {
+            Mark::Red { .. } => match self.mark_passes(run, targets, (mark, false)) {
                 true => targets.iter().for_each(|leaf| ends.close(&what(leaf))),
                 false => targets.iter().for_each(|leaf| note(leaf, true)),
             },
@@ -199,14 +202,23 @@ impl<'a> Keyed<'a> {
     }
 
     /// Remembers `mark` in the store, and says whether no older pass of `targets` can answer after a
-    /// red one.
-    fn mark_passes(&self, run: &Started<'_>, targets: &[&str], mark: Mark) -> bool {
+    /// red one. With `goes_on` the targets still run, so their end asks the same once more.
+    fn mark_passes(
+        &self,
+        run: &Started<'_>,
+        targets: &[&str],
+        (mark, goes_on): (Mark, bool),
+    ) -> bool {
         if targets.is_empty() {
             return true;
         }
         let Some(mut verdicts) = self.verdicts(run.args) else {
             return false;
         };
+        let known = |name: &&str| self.known.borrow_mut().remove(*name);
+        if let Some(known) = targets.iter().find_map(known) {
+            verdicts = verdicts.knowing(known);
+        }
         let unknown = targets.iter().copied();
         let unknown: Vec<&str> = unknown.filter(|name| !verdicts.mark(name, mark)).collect();
         let mut ended = true;
@@ -227,6 +239,10 @@ impl<'a> Keyed<'a> {
             if said.iter().all(|said| said.cause != new.cause) {
                 said.push(new);
             }
+        }
+        if let Some(target) = targets.first().filter(|_| goes_on) {
+            let known = verdicts.known();
+            self.known.borrow_mut().insert((*target).to_owned(), known);
         }
         ended
     }

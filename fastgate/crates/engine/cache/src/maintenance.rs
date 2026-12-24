@@ -142,6 +142,7 @@ pub(crate) mod full {
     }
 
     /// Does `step` with a full disk, for this thread alone.
+    #[cfg(unix)]
     pub(crate) fn during<T>(step: impl FnOnce() -> T) -> T {
         FULL.set(true);
         let done = step();
