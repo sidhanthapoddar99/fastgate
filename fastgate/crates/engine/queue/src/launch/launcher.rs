@@ -23,6 +23,7 @@ use crate::store::{Admission, AttachedTree, LaunchMove, LaunchRecord, Store, res
 use fastgate_base::RunId;
 use fastgate_base::deadline::MonotonicDeadline;
 use fastgate_diag::{Diagnostic, codes::queue as code};
+use fastgate_exec::process::placing::placing_until;
 use fastgate_schedule::model::{Registration, TempLimits};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -222,7 +223,9 @@ impl Call {
         // The last quarter is for saying why, because the acknowledgement has the same cutoff.
         let now = Instant::now();
         let end = now + end.saturating_duration_since(now) * 3 / 4;
-        slice.enter_scope(ack_name(&self.ack), self.options.scope_memory, end)
+        let (ack, registration) = (self.ack.clone(), self.registration.clone());
+        let enter = || slice.enter_scope(ack_name(&self.ack), self.options.scope_memory, end);
+        placing_until(move || cancelled(&ack, &registration), enter)
     }
 }
 
@@ -300,6 +303,16 @@ fn read_stamp(encoded: &str) -> Option<MonotonicDeadline> {
     )))
 }
 
+/// Whether the queue of the acknowledgement `ack` holds a request to end this run.
+fn cancelled(ack: &Path, registration: &Registration) -> bool {
+    let store = ack.parent().and_then(Path::parent).map(Store::for_launcher);
+    store.is_some_and(|store| {
+        store
+            .and_then(|store| store.cancelled(registration))
+            .unwrap_or(false)
+    })
+}
+
 /// `fastgate __launch …`: runs the command under watch and returns the launcher's exit: the
 /// command's code, or 128 plus the signal that ended it; 3 after a cancel, or when it cannot write
 /// its acknowledgement or watch; 2 for a malformed call; 127 when the command cannot be started.
@@ -330,7 +343,11 @@ pub fn launcher(args: &[OsString]) -> i32 {
         return 3;
     };
     if let Err(why) = placed {
-        let _ = ack.line(&format!("failed {why}"));
+        let line = match cancelled(&call.ack, &call.registration) {
+            true => "cancelled".to_owned(),
+            false => format!("failed {why}"),
+        };
+        let _ = ack.line(&line);
         return 3;
     }
     let Some(root) = call.ack.parent().and_then(Path::parent) else {

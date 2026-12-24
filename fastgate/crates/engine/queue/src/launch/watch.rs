@@ -4,7 +4,7 @@ use crate::machine;
 use fastgate_base::deadline::MonotonicDeadline;
 use fastgate_base::kernel_files;
 use fastgate_diag::{Diagnostic, Result as GateResult, codes::queue as code};
-use fastgate_exec::process::room::Wait;
+use fastgate_exec::process::{placing::PLACEMENT, room::Wait};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -26,14 +26,14 @@ pub(super) enum StartWindow {
     Unlimited,
 }
 
-pub(super) const OPENING_TIMEOUT: Duration = Duration::from_secs(20);
+/// The opening waits for systemd above all.
+pub(super) const OPENING_TIMEOUT: Duration = PLACEMENT;
 
 pub(super) fn opening_timeout() -> Duration {
     #[cfg(feature = "test-queue")]
-    if std::env::var_os(fastgate_base::env::PRIVATE_QUEUE_ENV).is_some_and(|value| value == "1")
-        && std::env::var_os("FG_TEST_SHORT_OPENING").is_some_and(|value| value == "1")
-    {
-        return Duration::from_secs(3);
+    if let Some(short) = std::env::var_os("FG_TEST_OPENING_SECONDS") {
+        let seconds = short.to_str().and_then(|short| short.parse().ok());
+        return Duration::from_secs(seconds.expect("FG_TEST_OPENING_SECONDS is a number"));
     }
     OPENING_TIMEOUT
 }
@@ -60,8 +60,8 @@ impl StartTimers {
 
 #[cfg(test)]
 #[test]
-fn the_opening_watchdog_default_is_twenty_seconds() {
-    assert_eq!(opening_timeout(), Duration::from_secs(20));
+fn an_opening_waits_for_systemd_as_long_as_any_start() {
+    assert_eq!(opening_timeout(), PLACEMENT);
 }
 
 impl StartWait {

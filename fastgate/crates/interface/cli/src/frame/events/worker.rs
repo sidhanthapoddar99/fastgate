@@ -5,12 +5,14 @@
 
 use super::{Live, seen::Seen};
 use fastgate_base::sync::lock;
+use fastgate_exec::process::placing;
 use fastgate_link::{
     Link,
     events::{Endpoint, EventSink, EventTail},
 };
 use serde::{Deserialize, Serialize};
-use std::{io, sync::Mutex};
+use std::io;
+use std::sync::{Arc, Mutex};
 
 const VERSION: u32 = 2;
 
@@ -147,7 +149,7 @@ impl<'a> Channel<'a> {
                     })
             }
             // The steps are the whole run's, and the model knows only those it planned.
-            Seen::Tool { .. } | Seen::Step { .. } => true,
+            Seen::Tool { .. } | Seen::Systemd | Seen::Step { .. } => true,
             Seen::Unit { .. } => self.names_units,
             Seen::Start { target, part }
             | Seen::Around { target, part }
@@ -189,8 +191,9 @@ impl<'a> Channel<'a> {
 
 /// The worker's end. It never blocks the run: what the foreground has not taken yet waits in a
 /// bounded buffer.
+#[derive(Clone)]
 pub(crate) struct Client {
-    sink: EventSink,
+    sink: Arc<Mutex<EventSink>>,
     run: String,
     part: Option<String>,
 }
@@ -198,11 +201,15 @@ pub(crate) struct Client {
 impl Client {
     /// The worker connects after it verifies its lease.
     pub(crate) fn open(address: &Endpoint, run: &str, part: Option<&str>) -> Option<Self> {
-        Some(Self {
-            sink: EventSink::open(address)?,
+        let client = Self {
+            sink: Arc::new(Mutex::new(EventSink::open(address)?)),
             run: run.into(),
             part: part.map(str::to_owned),
-        })
+        };
+        // Whichever thread of the worker waits, nobody else can say it meanwhile.
+        let own = client.clone();
+        placing::on_long_wait(move || own.clone().send(Seen::Systemd));
+        Some(client)
     }
 
     pub(crate) fn send(&mut self, seen: Seen) {
@@ -214,7 +221,7 @@ impl Client {
             case_failed: false,
         };
         if let Ok(bytes) = serde_json::to_vec(&event) {
-            self.sink.send(&bytes);
+            lock(&self.sink).send(&bytes);
         }
     }
 
@@ -227,7 +234,7 @@ impl Client {
             seen: None,
             case_failed: true,
         };
-        self.sink.deliver(&serde_json::to_vec(&event)?)
+        lock(&self.sink).deliver(&serde_json::to_vec(&event)?)
     }
 }
 

@@ -63,13 +63,15 @@ struct Sample {
 
 impl Waits {
     pub(crate) fn new(live: Option<super::events::Live>) -> Self {
-        Self {
+        let waits = Self {
             started: Instant::now(),
-            live: live.map_or_else(OnceLock::new, OnceLock::from),
+            live: OnceLock::new(),
             tickets: Mutex::new(BTreeMap::new()),
             place: Mutex::default(),
             memory: Mutex::default(),
-        }
+        };
+        live.iter().for_each(|live| waits.show_in(live));
+        waits
     }
 
     /// When the command began.
@@ -81,6 +83,8 @@ impl Waits {
     /// queue.
     pub(crate) fn show_in(&self, live: &super::events::Live) {
         let _ = self.live.set(live.clone());
+        let live = live.clone();
+        fastgate_exec::process::placing::on_long_wait(move || live.systemd());
     }
 
     /// Every wait of `run` for memory also says `why` it asks for so much.

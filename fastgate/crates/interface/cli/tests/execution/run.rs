@@ -4,6 +4,8 @@
 mod live;
 mod manager_deadline;
 mod modes;
+#[cfg(target_os = "linux")]
+mod slow_manager;
 
 use crate::common;
 use crate::common::{Sample, code, stdout};

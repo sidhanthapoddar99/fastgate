@@ -29,6 +29,8 @@ pub(crate) enum Seen {
     Tool {
         why: String,
     },
+    /// A start waits long for systemd.
+    Systemd,
     /// The first failure's neighbourhood started, in a target or one part of it.
     Around {
         target: String,

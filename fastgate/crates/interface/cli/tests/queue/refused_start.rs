@@ -194,7 +194,7 @@ fn a_launcher_whose_scope_never_comes_says_so() {
         vec![Rule::when(is_scope).answer(Answer::Path("/job/1".into()))],
     );
     let mut cmd = exec(&s, "never-placed");
-    taken.point(&mut cmd).env("FG_TEST_SHORT_OPENING", "1");
+    taken.point(&mut cmd).env("FG_TEST_OPENING_SECONDS", "20");
     let out = cmd.arg("--").arg("touch").arg(&ran).output().expect("runs");
     assert_eq!(code(&out), 3, "{}", stdout(&out));
     assert!(
