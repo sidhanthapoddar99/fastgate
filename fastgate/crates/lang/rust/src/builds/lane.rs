@@ -18,7 +18,8 @@
 //! - `n/key.json`: what every checkout that builds there must agree on, since the first build.
 //! - `n/cold.json`: how long the builds took until one succeeded.
 //! - `n/waits.json`: when runs waited for the lane in the last week.
-//! - `n/ids/<id>/env`: the ID's wrapper, a link to `env`, which runs the compiler it is given.
+//! - `n/ids/<id>/env`: the ID's wrapper, a link to `env`, which runs the compiler it is given. The
+//!   folder's time is when the checkout last took the lane.
 //! - `n/build`: Cargo's build folder.
 //!
 //! A lane that is being removed is called `.removed-<n>-<time>`, so no run finds it.
@@ -43,6 +44,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 pub use wait::GoOn;
 pub(crate) use wait::built;
 
@@ -175,20 +177,21 @@ impl Lanes {
 
     /// When a run last took the lane, in milliseconds of Unix time.
     fn used_at(&self, number: u32) -> Option<u64> {
-        let lock = fs::metadata(self.dir(number).join(LOCK)).ok()?;
-        unix_ms(lock.modified().ok()?)
+        changed(&self.dir(number).join(LOCK))
     }
 
-    /// Takes a lane no run has and whose key `checkout` agrees with: one that it used before, else
-    /// the one used last. An error names the one free lane that nobody can use.
+    /// Takes a lane no run has and whose key `checkout` agrees with: the one that it used last, else
+    /// the one that anyone did. Each lane keeps the checkout's own crates apart, so in one that it
+    /// does not know all of them are built again. An error names the one free lane that nobody can
+    /// use.
     pub fn free(&self, checkout: &Checkout) -> Result<Option<Held>, String> {
         self.first_free(checkout, &self.numbers())
     }
 
     fn first_free(&self, checkout: &Checkout, numbers: &[u32]) -> Result<Option<Held>, String> {
-        let knows = |n| self.dir(n).join("ids").join(&checkout.id).exists();
+        let own = |n| changed(&self.dir(n).join("ids").join(&checkout.id));
         let mut numbers = numbers.to_owned();
-        numbers.sort_by_cached_key(|&n| Reverse((knows(n), self.used_at(n))));
+        numbers.sort_by_cached_key(|&n| Reverse((own(n), self.used_at(n))));
         let mut broken = None;
         for number in numbers {
             match self.lock(number, checkout, None) {
@@ -395,14 +398,24 @@ fn wrapper_path(dir: &Path, id: &str) -> PathBuf {
     dir.join("ids").join(id).join("env")
 }
 
+/// When `path` last changed, in milliseconds of Unix time.
+fn changed(path: &Path) -> Option<u64> {
+    unix_ms(fs::metadata(path).ok()?.modified().ok()?)
+}
+
 fn wrapper(dir: &Path, id: &str) -> Result<(), String> {
     let path = wrapper_path(dir, id);
-    let made = path.parent().map_or(Ok(()), fs::create_dir_all);
+    let own = path.parent().unwrap_or(dir);
+    let made = fs::create_dir_all(own);
     #[cfg(unix)]
     let made = made.and_then(|()| std::os::unix::fs::symlink("/usr/bin/env", &path));
     match made {
         Err(why) if why.kind() != io::ErrorKind::AlreadyExists => Err(why.to_string()),
-        _ => Ok(()),
+        _ => {
+            // Without its time, the checkout only takes another lane next time.
+            let _ = File::open(own).and_then(|own| own.set_modified(SystemTime::now()));
+            Ok(())
+        }
     }
 }
 

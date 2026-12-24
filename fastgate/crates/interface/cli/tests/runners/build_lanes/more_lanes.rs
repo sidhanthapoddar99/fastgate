@@ -117,3 +117,20 @@ fn a_nearly_full_disk_takes_every_lane_but_the_one_used_last() {
     assert!(said.contains("removed 1 build lane ("), "{said}");
     lab.run(&b).built_in(2, 0);
 }
+
+/// In a lane that a checkout does not know, its own crates are all built again.
+#[test]
+fn a_checkout_goes_back_to_the_lane_that_it_used_last() {
+    let Some(lab) = Lab::new() else { return };
+    let (a, b) = (lab.first(), lab.checkout("b", 2));
+    lab.run(a).built_in(1, 0);
+    lab.run(&b).built_in(1, 0);
+    lab.patience(Duration::from_millis(1));
+    let holder = lab.hold(a);
+    lab.run(&b).built_in(2, 0);
+    release(a, holder);
+    // Both know lane 1, and the other one used it last.
+    lab.run(a).built_in(1, 0);
+    lab.run(&b).built_in(2, 0);
+    lab.run(a).built_in(1, 0);
+}
