@@ -62,9 +62,10 @@ fn a_share_or_the_pressure_on_memory_binds_the_borrowed_threads_too() {
     let mut own = lone();
     own.lease.ticket.cap.threads = Some(26);
     assert_eq!(lent_width(&machine(), &[own.clone()], &own, u32::MAX), 26);
-    let mut pressed = machine();
-    pressed.memory_full10 = Some(50.0);
-    assert_eq!(lent_width(&pressed, &[own.clone()], &own, u32::MAX), 24);
+    let on = |m: Machine| lent_width(&m, &[own.clone()], &own, u32::MAX);
+    let of = |total| Machine::fixed(32, total * GIB, 127 * GIB);
+    assert_eq!((on(of(128)), on(pressed(of(128)))), (26, 26));
+    assert_eq!((on(of(1_024)), on(pressed(of(1_024)))), (26, 24));
 }
 
 #[test]

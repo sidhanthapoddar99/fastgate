@@ -41,9 +41,10 @@ fn a_loan_is_half_of_what_is_free_and_leaves_the_next_run_its_ask() {
     peer.memory_now = None;
     // Of the 5.6 GiB beside both, the next run needs 4.
     assert_eq!(lent(&small(32, 30), &own, &[peer], &[]), 3);
-    let mut stalls = small(32, 30);
-    stalls.memory_full10 = Some(PRESSURE_STOP);
-    assert_eq!(lent(&stalls, &own, &[], &[]), 0);
+    assert_eq!(lent(&pressed(small(32, 30)), &own, &[], &[]), 13);
+    let short = small(128, 30);
+    assert!(lent(&short, &own, &[], &[]) > 0);
+    assert_eq!(lent(&pressed(short), &own, &[], &[]), 0);
     let bound = |gib| Bound {
         dir: PathBuf::from("/sys/fs/cgroup/user.slice/capped.slice"),
         read: Ok(CgroupMemory {

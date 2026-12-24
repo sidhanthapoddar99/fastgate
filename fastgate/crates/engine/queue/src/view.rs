@@ -183,12 +183,9 @@ pub struct Waiting {
 impl Snapshot {
     /// Why a run holding a lease cannot start new work under the current memory reading.
     pub fn memory_start_block(&self) -> Option<String> {
-        crate::launch::start_block(
-            self.machine.memory_available,
-            self.budget.floor,
-            self.machine.memory_full10,
-        )
-        .or_else(|| self.missing_pressure.clone())
+        let look = crate::launch::Reading::of(&self.machine);
+        crate::launch::start_block(&look, self.budget.floor)
+            .or_else(|| self.missing_pressure.clone())
     }
 
     /// The machine with no queue in it yet, for a reader that creates nothing.

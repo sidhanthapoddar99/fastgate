@@ -5,6 +5,7 @@ use fastgate_base::deadline::MonotonicDeadline;
 use fastgate_base::kernel_files;
 use fastgate_diag::{Diagnostic, Result as GateResult, codes::queue as code};
 use fastgate_exec::process::{placing::PLACEMENT, room::Wait};
+use fastgate_schedule::model::{Machine, stalls};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -172,7 +173,8 @@ pub(crate) fn check_time(deadline: Option<Instant>, why: Option<&str>) -> GateRe
 }
 
 /// The memory gate for new work that already has its share.
-pub(crate) fn start_block(available: u64, floor: u64, pressure: Option<f64>) -> Option<String> {
+pub(crate) fn start_block(look: &Reading, floor: u64) -> Option<String> {
+    let available = look.available;
     if available < floor {
         return Some(format!(
             "available memory is {}, below the memory floor of {}",
@@ -180,9 +182,10 @@ pub(crate) fn start_block(available: u64, floor: u64, pressure: Option<f64>) -> 
             fastgate_base::format::bytes(floor)
         ));
     }
-    pressure
-        .filter(|p| *p >= fastgate_schedule::schedule::PRESSURE_STOP)
-        .map(|p| format!("memory PSI full avg10 is {p:.2}%"))
+    stalls(look.total, available, look.full10).map(|full| {
+        let free = fastgate_base::format::bytes(available);
+        format!("{free} of memory is available and memory PSI full avg10 is {full:.2}%")
+    })
 }
 
 /// What a run's starter watches while the run's command runs.
@@ -197,10 +200,20 @@ pub struct Watch {
 
 pub(crate) struct Reading {
     pub(crate) available: u64,
+    /// All memory of the machine.
+    pub(crate) total: u64,
     pub(crate) full10: Option<f64>,
 }
 
 impl Reading {
+    pub(crate) fn of(machine: &Machine) -> Self {
+        Self {
+            available: machine.memory_available,
+            total: machine.memory_total,
+            full10: machine.memory_full10,
+        }
+    }
+
     pub(crate) fn breach(&self, floor: u64) -> Option<String> {
         (self.available < floor).then(|| {
             let pressure = self
@@ -229,18 +242,22 @@ impl Watch {
         }
     }
 
-    pub(crate) fn available(&self) -> Result<u64, String> {
+    /// The memory available now and all of it. With no total to read, any part of it is a small one,
+    /// so pressure alone holds a start back.
+    pub(crate) fn memory(&self) -> Result<(u64, u64), String> {
         if self.meminfo == std::path::Path::new(machine::MEMINFO)
             && let Some(read) = machine::available_memory()
         {
-            return read;
+            return read.map(|available| (available, u64::MAX));
         }
         let file = self.meminfo.display();
         let text = fastgate_base::bounded_io::text(&self.meminfo)
             .map_err(|e| format!("available memory could not be read from {file}: {e}"))?;
-        kernel_files::meminfo(&text, "MemAvailable").ok_or_else(|| {
+        let of = |field| kernel_files::meminfo(&text, field);
+        let available = of("MemAvailable").ok_or_else(|| {
             format!("available memory could not be read: {file} has no `MemAvailable`")
-        })
+        })?;
+        Ok((available, of("MemTotal").unwrap_or(u64::MAX)))
     }
 
     // Reuse the private CLI queue's probe inside the launcher and runner processes. Explicit
@@ -248,10 +265,7 @@ impl Watch {
     pub(crate) fn fixed_reading(&self) -> Option<Result<Reading, String>> {
         let private_file = self.meminfo != std::path::Path::new(machine::MEMINFO);
         match crate::Probe::configured() {
-            crate::Probe::Fixed(machine) if !private_file => Some(Ok(Reading {
-                available: machine.memory_available,
-                full10: machine.memory_full10,
-            })),
+            crate::Probe::Fixed(machine) if !private_file => Some(Ok(Reading::of(&machine))),
             crate::Probe::Fixed(_) => Some(self.file_fixture_reading()),
             crate::Probe::Live if cfg!(test) && private_file => Some(self.file_fixture_reading()),
             crate::Probe::Live => None,
@@ -260,8 +274,10 @@ impl Watch {
 
     // A floor fixture drives MemAvailable through its own file. Its PSI is private too.
     fn file_fixture_reading(&self) -> Result<Reading, String> {
+        let (available, total) = self.memory()?;
         Ok(Reading {
-            available: self.available()?,
+            available,
+            total,
             full10: None,
         })
     }
@@ -270,9 +286,13 @@ impl Watch {
         if let Some(reading) = self.fixed_reading() {
             return reading;
         }
-        let available = self.available()?;
+        let (available, total) = self.memory()?;
         let full10 = machine::memory_pressure().map_err(|d| d.cause)?;
-        Ok(Reading { available, full10 })
+        Ok(Reading {
+            available,
+            total,
+            full10,
+        })
     }
 
     #[cfg(test)]
@@ -326,7 +346,11 @@ mod tests {
     #[test]
     fn a_pressure_spike_waits_until_a_new_sample_clears_it() {
         let pressure = std::cell::Cell::new(Some(12.95));
-        let ready = || match start_block(20 << 30, 10 << 30, pressure.get()) {
+        let look = || Reading {
+            full10: pressure.get(),
+            ..pressed(12)
+        };
+        let ready = || match start_block(&look(), 10 << 30) {
             Some(why) => Err(Box::new(Diagnostic::error(&code::WOULD_WAIT, why))),
             None => Ok("the payload may start"),
         };
@@ -348,6 +372,51 @@ mod tests {
         )
         .expect("pressure recovered");
         assert_eq!(started, "the payload may start");
+        assert_eq!(pressure.get(), Some(0.0), "the first sample held it back");
+    }
+
+    /// A look at a machine with 64 GiB and the pressure that eight gates at their own limits made.
+    fn pressed(available: u64) -> Reading {
+        Reading {
+            available: available << 30,
+            total: 64 << 30,
+            full10: Some(34.69),
+        }
+    }
+
+    #[test]
+    fn pressure_holds_a_command_back_only_while_the_machine_is_short_of_memory() {
+        let block = |look: &Reading| start_block(look, 2 << 30);
+        let why = block(&pressed(15)).expect("a short machine starts nothing");
+        assert!(why.contains("15.0 GiB"), "{why}");
+        assert!(why.contains("memory PSI full avg10 is 34.69%"), "{why}");
+        assert_eq!(block(&pressed(16)), None);
+        let calm = Reading {
+            full10: Some(9.99),
+            ..pressed(15)
+        };
+        assert_eq!(block(&calm), None);
+    }
+
+    /// The commands of a run and the queue read the same two numbers of one file.
+    #[test]
+    fn a_look_at_the_machine_reads_all_of_its_memory_too() {
+        let dir = tempfile::tempdir().expect("temp");
+        let meminfo = dir.path().join("meminfo");
+        let watch = Watch {
+            floor: 0,
+            meminfo: meminfo.clone(),
+        };
+        let total = |text: &str| {
+            std::fs::write(&meminfo, text).expect("write");
+            let (available, total) = watch.memory().expect("a reading");
+            stalls(total, available, Some(50.0))
+        };
+        let of = |available| format!("MemTotal: 8388608 kB\nMemAvailable: {available} kB\n");
+        assert_eq!(total(&of(2_097_152)), None);
+        assert_eq!(total(&of(2_097_151)), Some(50.0));
+        let unknown = total("MemAvailable: 8388608 kB\n");
+        assert_eq!(unknown, Some(50.0), "a doubt holds the start back");
     }
 
     #[test]

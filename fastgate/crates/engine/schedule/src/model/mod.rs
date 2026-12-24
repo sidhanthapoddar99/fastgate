@@ -10,7 +10,7 @@ mod sizing;
 
 pub use disk::DiskPolicy;
 pub use limits::{Budget, Limits, WaitingPolicy, reserved_threads};
-pub use machine::{CgroupMemory, Machine};
+pub use machine::{CgroupMemory, Machine, PRESSURE_STOP, stalls};
 pub use pace::Pace;
 pub use record::{
     ALONE, APPLICATION_GRANT, Ask, Builds, CHECKOUT_CAP, CHILD_ALLOCATION, Cap, Class,

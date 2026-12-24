@@ -21,10 +21,6 @@ pub use grow::{live_growth, live_loan, live_width};
 pub use lend::{beside, even_part, lent_width, outside_threads};
 pub use shares::{CpuShares, cpu_shares, saw};
 
-/// Memory pressure, as `full avg10`, at or above which nothing new starts: a tenth of the time,
-/// every task on the machine stalled on memory.
-pub const PRESSURE_STOP: f64 = 10.0;
-
 #[derive(Debug, Clone)]
 pub(super) struct Room {
     budget: Budget,
@@ -47,7 +43,8 @@ pub(super) struct Room {
     alone: Option<Registration>,
     /// Whether any run holds a lease, granted in this plan or before.
     busy: bool,
-    pressure: Option<f64>,
+    /// The memory pressure that holds new work back.
+    stalls: Option<f64>,
     projects: BTreeMap<String, ProjectShare>,
     paid: Charges,
     children: Children,
@@ -106,7 +103,7 @@ impl Room {
             floor: as_i64(budget.floor),
             alone: None,
             busy: false,
-            pressure: machine.memory_full10,
+            stalls: machine.stalls(),
             projects: BTreeMap::new(),
             paid: Charges::default(),
             children: Children::from_live(leases),
@@ -193,7 +190,7 @@ impl Room {
     }
 
     pub(super) fn build_memory_room(&self) -> u64 {
-        if self.pressure.is_some_and(|value| value >= PRESSURE_STOP) {
+        if self.stalls.is_some() {
             return 0;
         }
         // Retained build files can outlive the grant. Only spare RAM above the reserve may
@@ -255,8 +252,9 @@ impl Room {
         if t.ask.alone && self.busy {
             return Err(Reason::RunsAlone);
         }
-        if let Some(p) = self.pressure.filter(|p| *p >= PRESSURE_STOP) {
-            return Err(Reason::Pressure { full10: p });
+        if let Some(full10) = self.stalls {
+            let available = self.available;
+            return Err(Reason::Pressure { full10, available });
         }
         // Even a warm job can use its full grant. A forecast cannot fund another grant.
         let need = self.incremental(t, bound);

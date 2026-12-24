@@ -3,6 +3,18 @@
 
 use serde::Serialize;
 
+/// Memory pressure, as `full avg10`, at or above which nothing new starts on a machine that is short
+/// of memory: a tenth of the time, all that a busy core had to do was stalled on memory.
+pub const PRESSURE_STOP: f64 = 10.0;
+
+/// The memory pressure `full10` when it holds new work back, on a machine with `total` bytes of
+/// which `available` are. The kernel's number also counts a program that stalls only at the limit of
+/// its own cgroup, such as a container with a memory limit, and one is enough on idle cores. More
+/// free memory does not help that one. A machine that is short itself has little available.
+pub fn stalls(total: u64, available: u64, full10: Option<f64>) -> Option<f64> {
+    full10.filter(|full| *full >= PRESSURE_STOP && available < total / 4)
+}
+
 /// What the probe read. Every process on the machine reads the same host files, so they all plan
 /// from the same numbers; a cgroup limit on one process binds that process alone.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -23,11 +35,16 @@ pub struct Machine {
     /// so the planner cannot mistake a missing reading for an idle machine.
     #[serde(skip)]
     pub cpu_window_ms: Option<u64>,
-    /// `full avg10` of memory pressure: the share of time every task stalled on memory.
+    /// `full avg10` of memory pressure: the share of time that busy cores only stalled on memory.
     pub memory_full10: Option<f64>,
 }
 
 impl Machine {
+    /// The memory pressure that holds new work back, by [`stalls`].
+    pub fn stalls(&self) -> Option<f64> {
+        stalls(self.memory_total, self.memory_available, self.memory_full10)
+    }
+
     /// A machine with these numbers, idle and without pressure, for tests and examples.
     pub fn fixed(threads: u32, memory_total: u64, memory_available: u64) -> Self {
         Self {

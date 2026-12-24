@@ -15,7 +15,6 @@ pub mod share;
 mod walk;
 
 pub use capacity::{most, never_fits};
-pub use room::PRESSURE_STOP;
 
 /// The memory a RAM build may take now: the room the budget and the floor leave, or none under
 /// memory pressure.
@@ -178,9 +177,10 @@ pub struct Outside {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum Reason {
-    /// Memory pressure is at or above [`PRESSURE_STOP`].
+    /// Memory pressure on a machine that is short of memory, by [`Machine::stalls`].
     Pressure {
         full10: f64,
+        available: u64,
     },
     Threads {
         need: u32,

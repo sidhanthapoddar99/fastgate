@@ -211,10 +211,8 @@ pub fn live_loan(
     wanted: u64,
 ) -> u64 {
     let (held, next) = (own.lease.grant.memory, own.lease.ticket.ask.memory);
-    let stalls = machine
-        .memory_full10
-        .is_some_and(|p| p >= super::PRESSURE_STOP);
-    let Some((mut waiter, growth)) = starting_now(own, bounds).filter(|_| !stalls) else {
+    let calm = |_: &_| machine.stalls().is_none();
+    let Some((mut waiter, growth)) = starting_now(own, bounds).filter(calm) else {
         return 0;
     };
     let Some((room, bound)) = without(machine, leases, (own, used), &waiter) else {

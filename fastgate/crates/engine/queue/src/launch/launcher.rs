@@ -1014,7 +1014,12 @@ mod tests {
     #[test]
     fn a_drop_in_available_memory_during_attachment_keeps_the_gate_closed() {
         let available = std::cell::Cell::new(20 << 30);
-        let sample = || match super::super::start_block(available.get(), 10 << 30, None) {
+        let look = || crate::launch::Reading {
+            available: available.get(),
+            total: 64 << 30,
+            full10: None,
+        };
+        let sample = || match super::super::start_block(&look(), 10 << 30) {
             Some(why) => Err(Box::new(Diagnostic::error(&code::WOULD_WAIT, why))),
             None => Ok(()),
         };

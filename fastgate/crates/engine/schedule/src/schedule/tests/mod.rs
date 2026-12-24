@@ -12,7 +12,7 @@ mod sharing;
 mod warm;
 
 use super::*;
-use crate::model::{Cap, Class, Kept, LockMode, Slot};
+use crate::model::{Cap, Class, Kept, LockMode, PRESSURE_STOP, Slot};
 use std::path::PathBuf;
 
 const GIB: u64 = 1 << 30;
@@ -197,12 +197,35 @@ fn saturated_outside_cpu_holds_both_edits_and_suites() {
     );
 }
 
-#[test]
-fn memory_pressure_stops_new_starts() {
-    let mut m = machine();
+/// `m` under so much memory pressure that nothing starts when it is short of memory.
+fn pressed(mut m: Machine) -> Machine {
     m.memory_full10 = Some(PRESSURE_STOP);
-    let p = run(&m, &[], vec![edit("a", "p", 0)]);
-    assert!(matches!(reason(&p, "a"), Reason::Pressure { .. }));
+    m
+}
+
+/// The kernel's number also counts a program at the limit of its own cgroup. Only a machine that has
+/// less than a quarter of its memory left is short itself.
+#[test]
+fn memory_pressure_stops_new_starts_only_on_a_machine_that_is_short_of_memory() {
+    let starts = |m: &Machine| run(m, &[], vec![edit("a", "p", 0)]);
+    let short = Machine::fixed(32, 128 * GIB, 32 * GIB - 1);
+    let p = starts(&pressed(short.clone()));
+    let Reason::Pressure { full10, available } = reason(&p, "a") else {
+        panic!("{:?}", reason(&p, "a"));
+    };
+    assert_eq!((full10, available), (PRESSURE_STOP, short.memory_available));
+    assert_eq!(granted(&starts(&short)).len(), 1, "short and calm");
+    let plenty = Machine::fixed(32, 128 * GIB, 32 * GIB);
+    assert_eq!(granted(&starts(&pressed(plenty))).len(), 1);
+}
+
+#[test]
+fn a_ram_build_gets_no_memory_under_pressure_on_a_short_machine() {
+    let room = |m: &Machine| build_memory_room(&budget(m), m, &[]);
+    let of = |available| Machine::fixed(32, 128 * GIB, available * GIB);
+    assert!(room(&of(31)) > 5 * GIB, "what lies above the reserve");
+    assert_eq!(room(&pressed(of(31))), 0);
+    assert_eq!(room(&pressed(of(32))), room(&of(32)));
 }
 
 #[test]
