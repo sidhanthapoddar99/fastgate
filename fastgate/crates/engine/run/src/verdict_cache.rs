@@ -348,7 +348,7 @@ struct Pending {
     unread: bool,
     attempt: Attempt,
     before: Snapshot,
-    /// Where the target itself starts, when its steps wrote files after `before`.
+    /// Where the target itself starts, when its steps ran after `before`.
     start: Start,
     environment: Vec<(OsString, OsString)>,
     /// The environment the target runs with, which a language's own tools run in too.

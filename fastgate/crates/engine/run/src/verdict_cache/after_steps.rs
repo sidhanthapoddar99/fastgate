@@ -50,7 +50,7 @@ impl IgnoredLook {
 pub(super) enum Start {
     /// At the look that keys it.
     Looked,
-    /// A step wrote after that look, and nobody has looked since.
+    /// A step ran after that look, and nobody has looked since.
     Behind,
     /// At this later look.
     Found(Box<Snapshot>),
@@ -73,15 +73,20 @@ impl Run<'_> {
         for (target, pending) in &mut self.pending {
             let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
             let steps = around::steps(config, above, &config.runs[target]);
-            let mut wrote = steps.iter().filter(|(_, step)| !step.outputs.is_empty());
-            if wrote.any(|(name, _)| *name == ran) {
+            if steps.iter().any(|(name, _)| *name == ran) {
                 pending.start = Start::Behind;
             }
         }
     }
 
-    /// Looks at `target` right before it starts, when its steps wrote files after the look that
-    /// keys it.
+    /// Looks at `target` right before it starts, when its steps ran after the look that keys it, and
+    /// plans its watch again: the key leaves out an ignored file that a step made new, as it does one
+    /// that was there before, so only the watch can learn that a test read it. A step that names no
+    /// `outputs` and moved no name in a folder left nothing that the first look does not know.
+    ///
+    /// Another program may write between this look and the start of the watch. In a folder that the
+    /// plan has, the watch sees the test read what was written, and the pass holds those bytes. An
+    /// entry that comes new after this look is in no plan, as one that comes while the test runs.
     fn look_at_start(&mut self, target: &str) {
         let Some(pending) = self.pending.get(target) else {
             return;
@@ -89,27 +94,34 @@ impl Run<'_> {
         if !matches!(pending.start, Start::Behind) {
             return;
         }
-        let asked = [(target.to_owned(), pending.launched.clone())];
-        let jobs = self.prepare_jobs(&asked);
         let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
         let config = &self.loaded.config;
         let made = around::made(&around::steps(config, above, &config.runs[target]));
+        let whole = pending.before.inputs().whole();
+        let watches = fastgate_reuse::observe::AVAILABLE && !self.audit;
+        let moved = || watches && whole.names_moved_since(pending.learned.decided);
+        if made.is_empty() && !moved() {
+            return;
+        }
+        let asked = [(target.to_owned(), pending.launched.clone())];
+        let jobs = self.prepare_jobs(&asked);
         let makes = fastgate_cache::declared::maker(&self.loaded.root, &made);
         let top = self.place.repo.top.clone();
         let listing = self.moment(&asked, false);
         let found = listing.and_then(|listing| self.take(&jobs, &listing, true).remove(0));
-        match (found, self.pending.get_mut(target)) {
-            (Ok(found), Some(pending)) => {
+        let Some(mut pending) = self.pending.remove(target) else {
+            return;
+        };
+        match found {
+            Ok(found) => {
                 pending.start = Start::Found(Box::new(found));
                 if let Ok(makes) = makes {
                     pending.learned.look_at_start(&top, makes);
                 }
+                self.plan_watch(target, &mut pending);
+                self.pending.insert(target.to_owned(), pending);
             }
-            (Err(why), _) => {
-                self.pending.remove(target);
-                self.refuse(target, why.0);
-            }
-            (Ok(_), None) => {}
+            Err(why) => self.refuse(target, why.0),
         }
     }
 
