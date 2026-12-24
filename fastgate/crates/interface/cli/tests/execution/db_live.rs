@@ -280,20 +280,17 @@ fn wait_for_retirement(queue: &Store, run: &RunId) {
     );
 }
 
+/// Leaves `run` as a week does after its end: the record of its lease is gone, and so is what a sweep
+/// removes with it.
 fn expire_ordinary_retirement(queue: &Store, run: &RunId) {
     let admission = queue.admission().unwrap();
     queue.reclaim(&admission, &[queue.lease_path(run)]).unwrap();
     drop(admission);
+    // A sweep reads the age from the run's name, which says that this run is young.
     let retired = queue.root().join("retired").join(format!("{run}.json"));
-    std::fs::File::options()
-        .write(true)
-        .open(&retired)
-        .unwrap()
-        .set_modified(std::time::SystemTime::now() - Duration::from_secs(8 * 86_400))
-        .unwrap();
+    std::fs::remove_file(retired).unwrap();
     std::fs::write(queue.root().join("pruned"), "0\n\n").unwrap();
     queue.cleanup();
-    assert!(!retired.exists(), "the normal retirement archive expired");
 }
 
 fn tracked_run(path: &Path, starter: &mut Starter) -> RunId {
