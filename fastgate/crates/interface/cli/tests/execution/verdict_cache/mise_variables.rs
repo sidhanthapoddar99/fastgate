@@ -3,7 +3,7 @@
 
 use super::managers::{project, runs, runs_all};
 use super::whole::{Project, why};
-use crate::common::tools::Tools;
+use crate::common::tools::{TOOL, Tools};
 use crate::common::{files_with, guard_off, stdout, write_script};
 
 const ASKS: &str = "env --json";
@@ -189,6 +189,38 @@ fn a_mise_too_old_to_list_its_config_files_is_asked_for_its_variables() {
     for _ in 0..2 {
         runs(&project, &tools, "fresh");
     }
+}
+
+/// The stand-ins lead to a link named `mise`, and it to a file with another name.
+#[test]
+fn a_mise_whose_file_has_another_name_counts_like_any_other() {
+    if guard_off() {
+        return;
+    }
+    let (project, tools) = (project(), Tools::new());
+    let file = tools.downloaded();
+    let changed = |what: &str| {
+        let report = runs(&project, &tools, "fresh");
+        let again = runs(&project, &tools, "reused");
+        assert_eq!(tools.count("mise", "config ls --json"), 1, "{what}");
+        (report, again)
+    };
+    tools.configures("[env]\nFLAVOUR = 'one'\n", &[]);
+    tools.sets("{\"FLAVOUR\": \"one\"}");
+    changed("the first run");
+    tools.sets("{\"FLAVOUR\": \"two\"}");
+    changed("a variable");
+
+    for command in ["/opt/one", "/opt/two"] {
+        tools.wraps(TOOL, command);
+        let (_, again) = changed("a wrapper");
+        let said = again["diagnostics"].to_string();
+        assert!(said.contains("FG4027"), "{said}");
+    }
+
+    let newer = std::fs::read_to_string(&file).unwrap() + "# a newer release\n";
+    write_script(&file, &newer);
+    changed("the program of mise");
 }
 
 /// The command ran with the old value or with the new one, and nobody knows with which.
