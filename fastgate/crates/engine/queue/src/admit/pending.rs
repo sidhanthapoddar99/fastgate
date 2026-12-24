@@ -416,7 +416,9 @@ impl Queue {
                 if self.limits.lends {
                     ticket.ask.borrow_by_measure();
                 }
-                let kept = self.limits.budget(&machine)?.kept();
+                let budget = self.limits.budget(&machine)?;
+                ticket.ask.grow_as_started(budget.threads);
+                let kept = budget.kept();
                 Ok(Planned::Grant(Box::new(Offer {
                     kept: ticket.policy.shared.unwrap_or(kept),
                     ticket,

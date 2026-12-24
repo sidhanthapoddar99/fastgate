@@ -1,7 +1,7 @@
 //! How far a grant grows past its ask, from the room as it is before the grant is taken.
 
 use super::{Room, as_i64};
-use crate::model::{Growth, Ticket};
+use crate::model::{Growth, Ticket, most_of};
 use crate::schedule::{Bound, Live};
 
 /// Memory and threads that are free at one level: the machine, a project's share or a checkout's.
@@ -22,12 +22,9 @@ impl Free {
         u64::try_from(memory * threads / free).unwrap_or(u64::MAX)
     }
 
-    /// The most a run that asked for `asked` may get here: above its ask at most half of the free
-    /// memory. A run keeps its grant until it ends, also when it has lent its threads, so a run
-    /// that took all would leave the ones that borrow them nothing to start with.
+    /// The most a run that asked for `asked` may get here.
     fn most(&self, asked: u64) -> u64 {
-        let free = u64::try_from(self.memory).unwrap_or(0);
-        asked.saturating_add(free / 2).min(free)
+        most_of(asked, u64::try_from(self.memory).unwrap_or(0))
     }
 }
 
@@ -257,7 +254,8 @@ fn without(
 /// It asks for no more than it holds, so where nothing is free it gets nothing new.
 fn starting_now(own: &Live, bounds: &[Bound]) -> Option<(crate::schedule::Waiter, Growth)> {
     let mut ticket = own.lease.ticket.clone();
-    let growth = ticket.ask.grow?;
+    let mut growth = ticket.ask.grow?;
+    growth.per_thread = growth.per_thread.max(growth.each);
     let held = own.lease.grant.memory;
     ticket.ask.memory = ticket.ask.memory.min(held);
     ticket.ask.grow = Some(Growth {

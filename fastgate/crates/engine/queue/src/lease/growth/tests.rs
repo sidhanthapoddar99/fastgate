@@ -291,7 +291,8 @@ fn accepted_by_0_6_1(lease: &model::Lease, runner_memory: u64) -> u32 {
 /// the record damaged, and starts nothing while that run lives.
 #[test]
 fn an_older_program_accepts_every_width_this_one_borrows() {
-    for (memory, borrowed) in [(20, 5), (31, 7), (32, 24), (40, 24), (100, 24)] {
+    // A start on all 24 threads has 70 GiB of the 100 for the first run, and so 2.9 GiB for a thread.
+    for (memory, borrowed) in [(20, 6), (31, 9), (32, 24), (40, 24), (100, 24)] {
         let temp = tempfile::tempdir().unwrap();
         let store = Store::at(temp.path()).unwrap();
         let mut q = Queue::of_a_run(store.clone(), model::Limits::test_defaults());
