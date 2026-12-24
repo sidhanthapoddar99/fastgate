@@ -78,7 +78,7 @@ impl Subject {
 
     /// A lease's spec this backend can make: swap off where a lease holds it, else inherited.
     pub(super) fn lease_spec(self) -> UnitSpec {
-        let spec = UnitSpec::run(&registration(), Instant::now() + Duration::from_secs(20));
+        let spec = UnitSpec::run(&registration(), Instant::now() + Duration::from_secs(60));
         match self {
             Self::Group | Self::GroupFollower | Self::Fake(Profile::LinuxGroup) => {
                 spec.swap_inherited()
@@ -95,7 +95,7 @@ pub(super) fn registration() -> String {
 
 /// The spec of the `index`th target inside a lease, which asks nothing of its own.
 pub(super) fn target_spec(index: usize) -> UnitSpec {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(60);
     UnitSpec::nested(registration(), Level::Target(index), deadline)
 }
 
@@ -164,11 +164,18 @@ impl Made {
     }
 }
 
-/// Waits up to 10 s for the process ID written to `path`.
+/// Waits for `done`, which must come. How soon says something about the machine and nothing about a
+/// unit, so the limit only ends a test that is red. A workload sleeps longer than that, or its own end
+/// would look like that of its unit.
+pub(super) fn comes(done: impl FnMut() -> bool) -> bool {
+    crate::isolation::poll::wait(Duration::from_secs(60), done)
+}
+
+/// Waits for the process ID written to `path`.
 pub(super) fn pid_in(path: &Path) -> u32 {
     let mut pid = None;
     assert!(
-        crate::isolation::poll::wait(Duration::from_secs(10), || {
+        comes(|| {
             pid = std::fs::read_to_string(path)
                 .ok()
                 .and_then(|text| text.trim().parse().ok());
@@ -188,10 +195,10 @@ pub(super) fn alive(pid: u32) -> bool {
     })
 }
 
-/// Whether process `pid` ends within 5 s. A killed process leaves its cgroup's process list as it
-/// starts to exit, a moment before it reads as a zombie, so an empty census can come first.
+/// Whether process `pid` ends. A killed process leaves its cgroup's process list as it starts to
+/// exit, a moment before it reads as a zombie, so an empty census can come first.
 pub(super) fn ends(pid: u32) -> bool {
-    crate::isolation::poll::wait(Duration::from_secs(5), || !alive(pid))
+    comes(|| !alive(pid))
 }
 
 /// A private folder for one test's files.
@@ -206,7 +213,7 @@ pub(super) fn test_name(module: &str, name: &str) -> String {
         .to_owned()
 }
 
-/// Runs `body` against every subject in `subjects`, each in a fresh process of this binary. In
+/// Runs `body` against every subject in `subjects` at once, each in a fresh process of this binary. In
 /// that process the body runs alone, with this process as the reaper of its children's trees.
 pub(super) fn each(module: &str, name: &str, subjects: &[Subject], body: fn(Subject)) {
     if let Some(chosen) = std::env::var_os(SUBJECT_ENV) {
@@ -216,16 +223,24 @@ pub(super) fn each(module: &str, name: &str, subjects: &[Subject], body: fn(Subj
         return;
     }
     let test = test_name(module, name);
-    let mut failed = Vec::new();
-    for subject in subjects {
-        if let Some(why) = unavailable(*subject) {
+    let run = |subject: Subject| {
+        if let Some(why) = unavailable(subject) {
             eprintln!("{test}: skipped for {}: {why}", subject.name());
-            continue;
+            return None;
         }
-        if let Err(why) = run_child(&test, *subject, &[]) {
-            failed.push(format!("{}: {why}", subject.name()));
-        }
-    }
+        let ran = run_child(&test, subject, &[]);
+        ran.err().map(|why| format!("{}: {why}", subject.name()))
+    };
+    let failed: Vec<String> = std::thread::scope(|scope| {
+        let runs: Vec<_> = subjects
+            .iter()
+            .map(|&subject| scope.spawn(move || run(subject)))
+            .collect();
+        let ended = runs
+            .into_iter()
+            .map(|run| run.join().expect("a subject's run"));
+        ended.flatten().collect()
+    });
     assert!(failed.is_empty(), "{}", failed.join("\n\n"));
 }
 

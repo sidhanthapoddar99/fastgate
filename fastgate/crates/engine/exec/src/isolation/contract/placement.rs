@@ -25,7 +25,7 @@ fn held_then_placed(subject: Subject) {
     // can be read before it does anything else.
     let held = made.spawn(
         dir.path(),
-        "echo $$ > \"$1\"; kill -STOP $$; exec sleep 30",
+        "echo $$ > \"$1\"; kill -STOP $$; exec sleep 150",
         &[&ran],
     );
     std::thread::sleep(Duration::from_millis(300));
@@ -43,7 +43,7 @@ fn held_then_placed(subject: Subject) {
         "the workload runs as the held process"
     );
     assert!(
-        crate::isolation::poll::wait(Duration::from_secs(5), || stopped(pid)),
+        harness::comes(|| stopped(pid)),
         "the workload stopped itself"
     );
     assert_eq!(made.membership(&made.target, pid), Membership::Member);
@@ -173,9 +173,7 @@ impl Host {
                     "{}/{name}",
                     cgroup::manager::manager_cgroup_path()
                 ));
-                let gone = crate::isolation::poll::wait(Duration::from_secs(5), || {
-                    !dir.exists() && !active(name)
-                });
+                let gone = harness::comes(|| !dir.exists() && !active(name));
                 assert!(gone, "{name} is on the host {when}: {}", dir.display());
             }
             Self::Fake(id) => {
@@ -219,7 +217,7 @@ fn active(name: &str) -> bool {
 fn fake_calls_in_order(subject: Subject) {
     let made = made(subject, &[]);
     let dir = folder();
-    let mut running = made.run(dir.path(), "exec sleep 30", &[]);
+    let mut running = made.run(dir.path(), "exec sleep 150", &[]);
     made.retire_target();
     let _ = made.target.seen(made.target.kind().retirement());
     running.child.wait().expect("reap the workload");

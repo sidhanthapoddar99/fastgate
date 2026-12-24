@@ -39,8 +39,11 @@ fn two_busy_cases_count_their_cpu_and_the_phases_are_reported_apart() {
     assert!(cpu >= 1_150, "both cases' CPU is counted: {report}");
     let build_cpu = phases["build_cpu_ms"].as_u64().expect("measured build CPU");
     assert!(build_cpu < cpu, "{report}");
+    // How many cores that is on average depends on what else the machine does.
     let width = target["effective_width"].as_f64().expect("a width");
-    assert!(width > 0.5, "the cases' cores show in the width: {report}");
+    let wall = target["wall_ms"].as_f64().expect("the target's time");
+    let used = cpu as f64 / wall;
+    assert!((width - used).abs() < 0.1, "{used} cores in use: {report}");
 }
 
 #[test]

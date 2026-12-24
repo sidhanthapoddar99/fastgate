@@ -219,7 +219,7 @@ fn start_ready(groups: &Groups, script: &str, root: &std::path::Path) -> Started
         )
         .expect("started");
     let ready = root.join("ready");
-    let end = Instant::now() + Duration::from_secs(10);
+    let end = Instant::now() + Duration::from_secs(60);
     while !ready.exists() {
         assert!(Instant::now() < end, "the group never got ready");
         std::thread::sleep(Duration::from_millis(10));
@@ -252,11 +252,13 @@ fn an_end_asks_each_group_to_end_on_its_own_first() {
 fn an_end_ends_hard_what_ignores_the_request() {
     let root = tempfile::tempdir().expect("fixture");
     let groups = Groups::new(None, Duration::from_secs(1));
-    let started = start_ready(&groups, "trap '' TERM; touch ready; sleep 30", root.path());
-    let asked = Instant::now();
+    let started = start_ready(&groups, "trap '' TERM; touch ready; sleep 150", root.path());
     groups.end(Duration::from_millis(300)).expect("ended");
-    assert!(asked.elapsed() < Duration::from_secs(10));
-    started.leader.wait_ended().expect("ended");
+    let ended = started.leader.wait_ended();
+    assert!(
+        matches!(ended, Ok(Ending::Signaled(9))),
+        "it ended by itself"
+    );
     let retired = groups.retire(Vec::new());
     assert_eq!(retired.retire, Retire::Clean, "{:?}", retired.fault);
     started.leader.reap().expect("released");

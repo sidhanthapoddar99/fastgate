@@ -3,12 +3,14 @@
 
 use super::table::{self, Task};
 use fastgate_base::bounded_io;
+use fastgate_base::deadline::MonotonicDeadline;
 use fastgate_base::proc::{self, Seen, stat_path};
 use fastgate_base::process::linux::signal_pinned;
 use rustix::process::{Pid, Signal};
 use std::collections::BTreeMap;
 use std::io;
-use std::time::{Duration, Instant};
+use std::path::Path;
+use std::time::Duration;
 
 mod ancestry;
 mod tree;
@@ -209,10 +211,18 @@ fn processes() -> Result<BTreeMap<u32, Task>, String> {
 }
 
 fn processes_now() -> Result<BTreeMap<u32, Task>, String> {
-    let end = Instant::now() + bounded_io::READ_TIMEOUT;
-    table::entries(|path| bounded_io::text_now(path).map(String::into_bytes))?
+    listed(|path| bounded_io::text_now(path).map(String::into_bytes))
+}
+
+/// Stops at the limit of the read around it, because nobody waits for the answer after that. It has no
+/// shorter one of its own: on a busy machine a run would lose its result by that.
+fn listed(read: impl Fn(&Path) -> io::Result<Vec<u8>>) -> Result<BTreeMap<u32, Task>, String> {
+    let end = bounded_io::call_cutoff();
+    table::entries(read)?
         .map(|entry| match entry {
-            _ if Instant::now() >= end => Err("process group listing deadline elapsed".into()),
+            _ if end.is_some_and(MonotonicDeadline::expired) => {
+                Err("process group listing deadline elapsed".into())
+            }
             entry => entry,
         })
         .collect()

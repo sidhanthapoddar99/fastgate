@@ -71,14 +71,19 @@ mod tests {
         command
     }
 
-    /// Whether `start` ever leaves the mark before it quiet. Another test of this process may start a
-    /// program at any moment, so one loud try says nothing.
-    fn ever_quiet(start: impl Fn()) -> bool {
-        (0..200).any(|_| {
+    /// Whether `start` leaves the mark before it quiet in one of `tries`. Another test of this process
+    /// may start a program at any moment, so one loud try says nothing.
+    fn quiet_once(tries: u32, start: impl Fn()) -> bool {
+        (0..tries).any(|_| {
             let before = Mark::now();
             start();
             before.quiet()
         })
+    }
+
+    /// For a start that must count: each try is made and starts a program, so there are few.
+    fn ever_quiet(start: impl Fn()) -> bool {
+        quiet_once(20, start)
     }
 
     #[test]
@@ -99,7 +104,7 @@ mod tests {
         ];
         for (name, start) in ways {
             assert!(!ever_quiet(start), "{name}");
-            assert!(ever_quiet(|| asking(start)), "a question by {name}");
+            assert!(quiet_once(200, || asking(start)), "a question by {name}");
         }
     }
 

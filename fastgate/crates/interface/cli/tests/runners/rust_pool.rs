@@ -294,9 +294,10 @@ fn sleepers(count: usize) -> String {
 /// still has cases waiting when this one is done.
 const AFTER_ONE: &str = "#[test] fn quick() { marks::wait_for(1); }\n";
 
-/// The cases of `busy` wait for every slot. `docs` comes first in the run's order, so its doctest gets
-/// the next free slot, not one of those cases, and `docs` is over once its own cases are. Its report
-/// holds only its own time, and nothing of it stays for the others.
+/// The cases of `busy` wait for every slot. Room is kept for the doctest of `docs`, so it runs before
+/// all of them are through, and `docs` is over once its own cases are. Its report holds only its own
+/// time, and nothing of it stays for the others. The tests of the run's table hold which of two asks
+/// gets the next free slot.
 #[test]
 fn a_target_gets_a_slot_for_its_doctests_and_ends_while_another_still_has_cases() {
     let busy = sleepers(16);
