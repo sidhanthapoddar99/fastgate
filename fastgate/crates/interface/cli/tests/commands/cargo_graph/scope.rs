@@ -1,6 +1,7 @@
 //! Exercise Cargo's actual build and execution from a changed-workspace plan.
 
 use super::{json_with, workspace_in};
+use crate::common::cargo::{generate_lockfile, write_workspace};
 use crate::common::{LIGHT_JOBS, Sample, commit, fixture, guard_off, write};
 use std::{fs, path::Path};
 
@@ -54,6 +55,62 @@ fn changed_builds_follow_the_package_graph_and_named_test_source() {
     let (run, exit) = json_with(&sample, &["run", "--changed", "HEAD"], &env);
     assert_eq!(exit, 1, "{run}");
     assert_builds(&calls, &[], None);
+}
+
+/// A suite with one Rust part, a workspace of the packages `one` and `two`. The suite names a data
+/// file that a test in `two` reads, and the part does not.
+fn suite_with_a_data_file() -> Sample {
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    let config = "[gate]\nwithout = ['lint', 'typecheck']\n\
+                  [boundary.crates]\npaths = ['Cargo.*', 'one/**', 'two/**']\n\
+                  [target.leaf]\nboundary = 'crates'\nrunner = 'rust'\nselection = 'opt-in'\n\
+                  budget = '60s'\n\
+                  [target.suite]\nboundary = 'crates'\nrunner = 'parts'\nparts = ['leaf']\n\
+                  reads = ['data/x.txt']\n";
+    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
+    let reads = "#[test]\nfn reads() {\n    let text = std::fs::read_to_string(\"../data/x.txt\");\n    \
+                 assert_eq!(text.unwrap(), \"one\");\n}\n";
+    let crates = [("one", "", "#[test]\nfn fine() {}\n"), ("two", "", reads)];
+    write_workspace(root, &crates);
+    write(root, ".gitignore", "target/\n");
+    write(root, "data/x.txt", "one");
+    generate_lockfile(root);
+    commit(root, "a suite that names a file for its part");
+    sample
+}
+
+/// Else the gate would pass over the package that reads the file, where a plain run is red.
+#[test]
+fn a_file_that_only_the_suite_names_runs_every_package_of_its_part() {
+    let sample = suite_with_a_data_file();
+    let root = sample.dir.path();
+    let run = |args: &[&str]| {
+        let (report, exit) = json_with(&sample, args, &[LIGHT_JOBS]);
+        let rung = match args {
+            ["gate", ..] => report["rungs"][2]["details"].clone(),
+            _ => report,
+        };
+        (exit, rung["cases"]["selected"].clone(), rung)
+    };
+    let (exit, cases, report) = run(&["run"]);
+    assert_eq!((exit, cases), (0, 2.into()), "{report}");
+
+    // A change of one package alone still runs the tests of that package alone.
+    write(root, "one/src/lib.rs", "#[test]\nfn still_fine() {}\n");
+    let (exit, cases, report) = run(&["run", "--changed", "HEAD"]);
+    assert_eq!((exit, cases), (0, 1.into()), "{report}");
+
+    write(root, "data/x.txt", "two");
+    let changed: [&[&str]; 3] = [
+        &["gate", "--max-memory", "3GiB"],
+        &["run", "--changed", "HEAD"],
+        &["run"],
+    ];
+    for args in changed.into_iter().skip(usize::from(guard_off())) {
+        let (exit, cases, report) = run(args);
+        assert_eq!((exit, cases), (1, 2.into()), "{args:?}: {report}");
+    }
 }
 
 pub(super) fn scoped_workspace() -> Sample {

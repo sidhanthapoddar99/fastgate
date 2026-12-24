@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.4
+
+Fixed
+
+- **`fastgate gate` and `run --changed` no longer pass over a test whose data file only a `parts` target names.** It took three things at once: a target with `runner = "parts"` names a file in its `reads`, none of its parts names it, and one change held both that file and a Rust file of another package. The run then built and tested only the packages that the Rust file reaches, so a test that reads the data file did not run, and the gate could end green where a plain run was red. This is so since 0.3.0. Now such a file counts for each Rust part, as it already did for the stored passes, and the part runs whole. On an older version, name the file in the `reads` of the Rust part too, or run `fastgate gate --all`. A plain `fastgate run` always found it.
+
 ## 0.7.3
 
 Added
