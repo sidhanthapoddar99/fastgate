@@ -33,6 +33,8 @@ fn kept(name: &str, start: &str) -> bool {
 
 /// Publish or replace one sealed pass under the same lock as the size delta.
 pub(crate) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    #[cfg(test)]
+    super::full::refuse()?;
     let counter = path.with_file_name(COUNT);
     let _writing = size::lock(&counter)?;
     let old = match fs::symlink_metadata(path) {

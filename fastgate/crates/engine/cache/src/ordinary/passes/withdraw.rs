@@ -1,7 +1,10 @@
-//! The way out where a failure cannot be written down, such as on a full disk. The older passes of the
-//! target go, because a file can be deleted on every full disk. Then a file goes in the place of the
-//! target's disable marker, which every version of fastgate asks for, so also a run under way stores
-//! no pass of the target. It is empty when its text does not fit.
+//! The way out where a failure cannot be written down, such as on a full disk. Two steps only delete
+//! files, which every full disk allows. The older passes of the target go. Then the era of the store
+//! ends, so a run under way keeps no pass of any target, although it finds the failure nowhere.
+//!
+//! A version of fastgate that knows no era asks for the target's disable marker. So a file goes in the
+//! place of that too, which the deletions often made the room for. It is empty when its text does not
+//! fit.
 //!
 //! A marker from two wrong passes stands there for its own reason and stays as it is. One of this kind
 //! goes at the first look that can write the mark of an end of all passes.
@@ -14,10 +17,32 @@ use super::take_back::remembered;
 use crate::maintenance::{
     LockMode, NOT_WRITTEN, disabled_reason, record_disable_locked, with_ordinary,
 };
+use fastgate_base::fs::era;
 use std::path::Path;
 use std::{fs, io};
 
+/// The file of the era, beside the passes.
+const ERA: &str = "era";
+
 impl Results {
+    /// The era of the store now.
+    pub(super) fn era(&self) -> Option<String> {
+        era::now(&self.folder.join(ERA))
+    }
+
+    /// Begins the next era of the store after one was ended, or the first one.
+    pub(in crate::ordinary) fn begin_era(&self) {
+        if self.writable && self.era().is_none() {
+            let era = self.folder.join(ERA);
+            // Without one no pass is stored.
+            let _ = with_ordinary(&era, LockMode::Exclusive, |era| {
+                #[cfg(test)]
+                crate::maintenance::full::refuse()?;
+                era::begin(era)
+            });
+        }
+    }
+
     /// Ends every pass of `target` after a failure of the run `run` over files that nobody knows any
     /// more, also a pass that a run under way in any checkout stores later.
     pub fn end_all(&self, target: &str, run: &str) -> Result<(), Outlives> {
@@ -34,13 +59,15 @@ impl Results {
         marked.on_disk()
     }
 
-    /// Takes the way out for `target`, and says whether one of its two steps worked.
+    /// Takes the way out for `target`, and says whether it ended every pass from before.
     pub(super) fn withdraw(&self, target: &str) -> bool {
         let known = owned(&self.folder, target, &Owned::new()).unwrap_or_default();
         with_ordinary(&self.disabled(target), LockMode::Exclusive, |marker| {
             let folder = marker.parent();
             let deleted = folder.is_some_and(|folder| purge(folder, target, &known).is_ok());
-            switch_off(marker, target).is_ok() || deleted
+            // That makes the room of one file too.
+            let ended = era::end(&marker.with_file_name(ERA)).is_ok();
+            switch_off(marker, target).is_ok() || (deleted && ended)
         })
         .unwrap_or(false)
     }
@@ -78,6 +105,8 @@ impl Results {
 
 /// Puts a marker of ours at `marker`, unless one that counts is there.
 fn switch_off(marker: &Path, target: &str) -> io::Result<()> {
+    #[cfg(test)]
+    crate::maintenance::full::refuse()?;
     if marker.exists() && !remembered(marker) {
         fs::remove_file(marker)?;
     }

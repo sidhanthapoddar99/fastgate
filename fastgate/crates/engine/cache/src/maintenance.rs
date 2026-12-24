@@ -125,6 +125,31 @@ pub(crate) fn disabled_reason(marker: &Path) -> Option<String> {
 /// The most bytes of a marker.
 const MAX_REASON: usize = 16 << 10;
 
+/// A disk on which nothing but a deletion works, which no test can fill.
+#[cfg(test)]
+pub(crate) mod full {
+    use std::cell::Cell;
+    use std::io;
+
+    thread_local!(static FULL: Cell<bool> = const { Cell::new(false) });
+
+    /// Fails while the disk is full. Asked before the store makes a file.
+    pub(crate) fn refuse() -> io::Result<()> {
+        match FULL.get() {
+            true => Err(io::ErrorKind::StorageFull.into()),
+            false => Ok(()),
+        }
+    }
+
+    /// Does `step` with a full disk, for this thread alone.
+    pub(crate) fn during<T>(step: impl FnOnce() -> T) -> T {
+        FULL.set(true);
+        let done = step();
+        FULL.set(false);
+        done
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum LockMode {
     Shared,

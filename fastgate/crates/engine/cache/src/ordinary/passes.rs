@@ -10,6 +10,7 @@
 //! - [`Passes::start`] and [`Passes::fail`] mark the start and the red end of a target, which end the
 //!   passes from before them. [`Results::end_all`] marks an end over files that nobody knows.
 //! - [`Results::take_back`] deletes every pass of a target.
+//! - [`withdraw`] is the way out where a failure cannot be written down.
 //!
 //! The marks of a target stand in the key of each of its passes, as [`Passes::since_failure`] put
 //! them there. Whether one came since then is asked in `accept` and in `store`, so no caller can
@@ -221,7 +222,7 @@ impl Passes<'_> {
     /// Whether [`Self::store`] would keep a pass under `keys` now. A run asks before the work that a
     /// pass costs, and `store` asks again.
     pub fn may_store(&self, attempt: &Attempt, keys: PassKeys<'_>) -> Result<(), NotStored> {
-        self.locked(attempt, keys, |_| self.not_ended(keys))?
+        self.locked(attempt, keys, |_| self.not_ended(attempt, keys))?
     }
 
     /// Keeps the pass `pass`, which a run proved for `keys`, with the `artifacts` beside its inputs
@@ -238,7 +239,7 @@ impl Passes<'_> {
     ) -> Result<(), NotStored> {
         let receipt = self.receipt_of(attempt, keys.pass, pass, artifacts)?;
         self.locked(attempt, keys, |path| {
-            self.not_ended(keys)?;
+            self.not_ended(attempt, keys)?;
             Ok(record::publish(path, receipt)?)
         })?
     }
@@ -300,12 +301,16 @@ impl Passes<'_> {
     }
 
     /// The one question behind every pass that is kept: did the target fail, start or lose all its
-    /// passes since the look that made the key?
-    fn not_ended(&self, keys: PassKeys<'_>) -> Result<(), NotStored> {
+    /// passes since the look that made the key? A failure that found no room for its mark ended the
+    /// era of the store.
+    fn not_ended(&self, attempt: &Attempt, keys: PassKeys<'_>) -> Result<(), NotStored> {
         if self.failed_here(keys.failed) {
             return Err(NotStored::RedHere);
         }
-        let stands = self.stands(keys);
+        let Some(began) = &attempt.era else {
+            return Err(Unkeyable::new("the store of passes took no new file".into()).into());
+        };
+        let stands = self.store.era().as_ref() == Some(began) && self.stands(keys);
         stands.then_some(()).ok_or(NotStored::Ended)
     }
 

@@ -175,8 +175,12 @@ pub(super) fn run(
             if !matches!(exit, Ok(0)) {
                 let left = scope.open_ends().left(matches!(exit, Ok(130)));
                 let lost = left.leaves.iter().map(String::as_str).collect();
-                Ground::failed(loaded, &jobs, observed, scope, repo, (&lost, began));
-                left.settled();
+                let lost = (&lost, began);
+                let (said, ended) = Ground::failed(loaded, &jobs, observed, scope, repo, lost);
+                records.extend(said);
+                if ended {
+                    left.settled();
+                }
             }
             let Settled {
                 report,

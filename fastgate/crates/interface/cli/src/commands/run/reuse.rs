@@ -165,8 +165,9 @@ impl<'a> Keyed<'a> {
     }
 
     /// Remembers `mark` of `targets`, which the run did not look up. The start of one says
-    /// nothing against its pass, unless it always runs, so such a run opens the passes only for a
-    /// red end. Until then a note says how far each came. A read audit leaves the store as it is.
+    /// nothing against its pass, unless it always runs, so such a run opens the passes only for its
+    /// first red case and for a red end. A note says how far each came, for a run that is gone before
+    /// that, and it stays when the passes could not be ended. A read audit leaves the store as it is.
     pub(super) fn mark(&self, run: &Started<'_>, targets: &[&str], mark: Mark) {
         if audit(run.args).is_some() {
             return;
@@ -175,52 +176,59 @@ impl<'a> Keyed<'a> {
         let ends = run.open_ends();
         // Two targets can run one part at once.
         let what = |leaf: &str| format!("{}-{leaf}", run.work.run_id);
+        let note = |leaf, failed| ends.note(&what(leaf), &BTreeMap::from([(leaf, failed)]));
+        let (always, others): (Vec<&str>, Vec<&str>) =
+            targets.iter().copied().partition(|leaf| always(leaf));
         match mark {
-            Mark::Start | Mark::Failing => {
-                let (always, noted): (Vec<&str>, Vec<&str>) =
-                    targets.iter().copied().partition(|leaf| always(leaf));
-                for leaf in noted {
-                    ends.note(
-                        &what(leaf),
-                        &BTreeMap::from([(leaf, mark == Mark::Failing)]),
-                    );
-                }
-                if mark == Mark::Start {
-                    self.mark_passes(run, &always, mark);
+            Mark::Start => {
+                others.into_iter().for_each(|leaf| note(leaf, false));
+                self.mark_passes(run, &always, mark);
+            }
+            Mark::Failing { since } => {
+                others.into_iter().for_each(|leaf| note(leaf, true));
+                if since.is_some() {
+                    self.mark_passes(run, targets, Mark::Red { since });
                 }
             }
-            Mark::Kept | Mark::Red { .. } => {
-                if mark != Mark::Kept {
-                    self.mark_passes(run, targets, mark);
-                }
-                for leaf in targets {
-                    ends.close(&what(leaf));
-                }
-            }
+            Mark::Kept => targets.iter().for_each(|leaf| ends.close(&what(leaf))),
+            Mark::Red { .. } => match self.mark_passes(run, targets, mark) {
+                true => targets.iter().for_each(|leaf| ends.close(&what(leaf))),
+                false => targets.iter().for_each(|leaf| note(leaf, true)),
+            },
         }
     }
 
-    fn mark_passes(&self, run: &Started<'_>, targets: &[&str], mark: Mark) {
+    /// Remembers `mark` in the store, and says whether no older pass of `targets` can answer after a
+    /// red one.
+    fn mark_passes(&self, run: &Started<'_>, targets: &[&str], mark: Mark) -> bool {
         if targets.is_empty() {
-            return;
+            return true;
         }
         let Some(mut verdicts) = self.verdicts(run.args) else {
-            return;
+            return false;
         };
         let unknown = targets.iter().copied();
         let unknown: Vec<&str> = unknown.filter(|name| !verdicts.mark(name, mark)).collect();
+        let mut ended = true;
         if let Mark::Red { since } = mark
             && !unknown.is_empty()
         {
             let root = self.planned.root.as_path();
-            super::machine::again::failed(
+            ended = super::machine::again::failed(
                 &unknown,
                 (&run.machine.lease().env(), Stands::Inside),
                 (root, &self.planned.config, self.languages),
                 (&mut verdicts, since.unwrap_or(run.work.started)),
             );
         }
-        self.said.borrow_mut().extend(verdicts.said());
+        let mut said = self.said.borrow_mut();
+        for new in verdicts.said() {
+            // The first red case and the red end find the same store.
+            if said.iter().all(|said| said.cause != new.cause) {
+                said.push(new);
+            }
+        }
+        ended
     }
 
     /// What there is to tell a person of the passes that a red end should have ended.

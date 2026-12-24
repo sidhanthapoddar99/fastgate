@@ -21,7 +21,8 @@
 //! If it did not look, the start says nothing: such a run keeps no pass, so a green end would cost
 //! the next run the whole target. Any end but a green one then ends the passes over the files as
 //! they are at that moment, and every pass of the target when one of its files was written since
-//! the target began. The start of a run that a filter keeps to some cases says nothing either,
+//! the target began. Such a run has no block either, so its first red case does the same before
+//! anyone is told of it. The start of a run that a filter keeps to some cases says nothing either,
 //! because a green end of them brings no new pass of the whole target. Its red end is like that of
 //! any run that looked. Both can be gone before their target ended. So they note that the target
 //! runs and whether a case of it failed, and the process that outlives them ends the pass unless
@@ -60,8 +61,9 @@ use std::time::SystemTime;
 pub enum Mark {
     /// Its first process is about to start.
     Start,
-    /// A case of it failed, and it still runs. Only a run whose start ended no pass says so.
-    Failing,
+    /// A case of it failed, and it still runs. Where no block of the run ends the older passes, this
+    /// does, and `since` is when the target began. Whoever is told of the case hears of it after that.
+    Failing { since: Option<SystemTime> },
     /// It ended, and the passes say all of it. Only a run whose start ended no pass says so.
     Kept,
     /// It ended, and not green. It began at the time `since`, or with the run when there is none.
@@ -76,10 +78,10 @@ impl Run<'_> {
     pub fn mark(&mut self, target: &str, mark: Mark) -> bool {
         let some_cases = self.filters.on(target).is_some() && !self.always_runs(target);
         match mark {
-            Mark::Start | Mark::Failing | Mark::Kept if some_cases => false,
+            Mark::Start | Mark::Failing { .. } | Mark::Kept if some_cases => false,
             Mark::Start => self.mark_start(target),
             // The start of a target that was looked up says all of it.
-            Mark::Failing | Mark::Kept => self.pending.contains_key(target),
+            Mark::Failing { .. } | Mark::Kept => self.pending.contains_key(target),
             Mark::Red { .. } => self.mark_red(target, None),
         }
     }
@@ -93,7 +95,8 @@ impl Run<'_> {
     }
 
     /// Remembers the red end of an attempt at `target` with the block `block`, and says whether it
-    /// could: a run that did not look `target` up has no key for it.
+    /// could: a run that did not look `target` up has no key for it, and a store in which nothing can
+    /// be written or deleted keeps the older passes.
     pub fn mark_red(&mut self, target: &str, block: Option<Block>) -> bool {
         if self.audit {
             return true;
@@ -102,8 +105,7 @@ impl Run<'_> {
             return false;
         };
         let marked = self.passes().fail(&failed, block);
-        self.tell_end(target, marked);
-        true
+        self.tell_end(target, marked)
     }
 
     /// What a failure of `target` is remembered under. `None` when the run did not look it up.
@@ -116,12 +118,12 @@ impl Run<'_> {
     }
 
     /// Tells a person when an older pass of `target` can come back after `marked`, the end of its
-    /// passes.
-    pub(super) fn tell_end(&mut self, target: &str, marked: Result<(), Outlives>) {
-        let Err(why) = marked else {
-            return;
-        };
-        self.tell_once(why.why(target));
+    /// passes, and says whether they are ended now. One that the disk did not confirm is.
+    pub(super) fn tell_end(&mut self, target: &str, marked: Result<(), Outlives>) -> bool {
+        if let Err(why) = marked {
+            self.tell_once(why.why(target));
+        }
+        marked != Err(Outlives::NothingWorked)
     }
 
     fn tell_once(&mut self, cause: String) {
@@ -174,15 +176,15 @@ impl Run<'_> {
                 let marked = self.passes().fail(&now.failed, None);
                 self.tell_end(target, marked);
             }
-            None => self.mark_red_unknown(target),
+            None => _ = self.mark_red_unknown(target),
         }
     }
 
     /// Remembers a red end of `target` over files that nobody knows any more, which ends every pass
-    /// of it.
-    pub(super) fn mark_red_unknown(&mut self, target: &str) {
+    /// of it, and says whether that worked.
+    pub(super) fn mark_red_unknown(&mut self, target: &str) -> bool {
         let ended = self.store.end_all(target, self.invocation);
-        self.tell_end(target, ended);
+        self.tell_end(target, ended)
     }
 
     /// The start of a target ends the pass that this run found and does not reuse. One that found
@@ -193,19 +195,18 @@ impl Run<'_> {
         }
         let always = self.always_runs(target).then(|| self.always_failed(target));
         let passes = self.store.passes(&self.loaded.root, self.invocation);
-        let Some(pending) = self.pending.get_mut(target) else {
-            if let Some(failed) = &always {
-                passes.start([], failed, Within::Checkout);
-            }
-            return always.is_some();
+        let mut choice = self.pending.get_mut(target).map(|found| &mut found.choice);
+        let looked = choice.is_some();
+        let found =
+            (choice.as_ref()).and_then(|choice| choice.matched.then(|| choice.failed.clone()));
+        let keys = (choice.iter_mut())
+            .flat_map(|choice| std::iter::once(&mut choice.key).chain(&mut choice.grouped));
+        let started = match (&always, &found) {
+            (Some(failed), _) => passes.start(keys, failed, Within::Checkout),
+            (None, Some(failed)) => passes.start(keys, failed, Within::Project),
+            (None, None) => Ok(()),
         };
-        let choice = &mut pending.choice;
-        let keys = std::iter::once(&mut choice.key).chain(&mut choice.grouped);
-        if let Some(failed) = &always {
-            passes.start(keys, failed, Within::Checkout);
-        } else if choice.matched {
-            passes.start(keys, &choice.failed, Within::Project);
-        }
-        true
+        self.tell_end(target, started);
+        looked || always.is_some()
     }
 }

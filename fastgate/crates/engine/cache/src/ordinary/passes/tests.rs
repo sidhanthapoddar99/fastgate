@@ -195,8 +195,16 @@ fn a_pass_that_a_mark_ended_is_neither_stored_nor_accepted() {
     let failed = v.key(&v.inputs(&["input"], "same"));
     let red_here = || v.passes("run").fail(&failed, None).unwrap();
     let red = || v.passes("another").fail(&failed, None).unwrap();
-    let started = || v.passes("another").start([], &failed, Within::Checkout);
-    let shared = || v.passes("another").start([], &failed, Within::Project);
+    let started = || {
+        v.passes("another")
+            .start([], &failed, Within::Checkout)
+            .unwrap()
+    };
+    let shared = || {
+        v.passes("another")
+            .start([], &failed, Within::Project)
+            .unwrap()
+    };
     let all = || assert!(store.end_all("t", "another").is_ok());
     let ends: [(&str, &dyn Fn(), NotStored); 5] = [
         ("red in the same run", &red_here, NotStored::RedHere),
@@ -207,7 +215,9 @@ fn a_pass_that_a_mark_ended_is_neither_stored_nor_accepted() {
     ];
     for (what, end, why) in ends {
         // The start of a later run stands in the place of the failure from the round before.
-        v.passes("before").start([], &failed, Within::Project);
+        v.passes("before")
+            .start([], &failed, Within::Project)
+            .unwrap();
         let key = v.look(&failed);
         let of = keys(&key, &failed);
         let attempt = v.attempt(&key);

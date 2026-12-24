@@ -40,30 +40,31 @@ impl Work<'_> {
         let folder = home.project_dir(Area::Logs, self.project).ok();
         let folder = folder.map(|(runs, _)| runs.join(self.run_id));
         let dir = folder.and_then(|folder| Folder::open_private(&folder).ok());
-        let ended = dir.and_then(|dir| {
+        let ended = dir.map(|dir| {
             let lease = (lease, stands);
             self.end_passes(home, &dir, &left.leaves, lease)
         });
-        if ended.is_some() {
+        let (said, ended) = ended.unwrap_or_default();
+        if ended {
             left.settled();
         }
-        ended.unwrap_or_default()
+        said
     }
 
     /// Ends the passes of `leaves` over the files as they are now, and all of one whose files were
-    /// written since the run began, for the run at `dir`, and gives what there is to tell a person of
-    /// that. `None` when the store cannot be opened.
+    /// written since the run began, for the run at `dir`. Gives what there is to tell a person of that,
+    /// and whether it worked.
     pub(super) fn end_passes(
         &self,
         home: &Home,
         dir: &Folder,
         leaves: &BTreeSet<String>,
         (lease, stands): (&Lease, Stands),
-    ) -> Option<Vec<Diagnostic>> {
+    ) -> (Vec<Diagnostic>, bool) {
         let Some(args) = self.args.filter(|_| !leaves.is_empty() && !self.audit) else {
-            return Some(Vec::new());
+            return (Vec::new(), true);
         };
-        self.deciding(
+        let ended = self.deciding(
             home,
             dir,
             args,
@@ -73,9 +74,11 @@ impl Work<'_> {
                 let leaves: Vec<&str> = leaves.iter().map(String::as_str).collect();
                 let place = (self.loaded.root.as_path(), config, languages);
                 let lease = (&lease.env()[..], stands);
-                super::again::failed(&leaves, lease, place, (&mut verdicts, self.started));
-                Some(verdicts.said())
+                let since = (&mut verdicts, self.started);
+                let ended = super::again::failed(&leaves, lease, place, since);
+                Some((verdicts.said(), ended))
             },
-        )
+        );
+        ended.unwrap_or_default()
     }
 }

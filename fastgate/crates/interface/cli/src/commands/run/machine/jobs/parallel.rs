@@ -370,8 +370,8 @@ impl Driver<'_, '_> {
             .filter(|leaf| loaded.borrows_shared(&loaded.config.runs[*leaf]));
         let leaves = borrowed.map(str::to_owned).collect();
         let lease = (self.lease, Stands::Inside);
-        let said = self.work.end_passes(self.home, dir, &leaves, lease);
-        batch.warnings.extend(said.into_iter().flatten());
+        let (said, _) = self.work.end_passes(self.home, dir, &leaves, lease);
+        batch.warnings.extend(said);
     }
 
     /// Place the builds left after reuse.

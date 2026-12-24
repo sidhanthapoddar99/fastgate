@@ -294,8 +294,11 @@ pub(in crate::commands::native_check) fn check(
         None => red.clone(),
     };
     // One of the changed files alone looked up no pass, and contradicts that of the whole unit.
-    let kept_on = Ground::failed(loaded, &selected, observed, scope, repo, (&unknown, began));
-    open.close();
+    let failed = (&unknown, began);
+    let (kept_on, ended) = Ground::failed(loaded, &selected, observed, scope, repo, failed);
+    if ended {
+        open.close();
+    }
     // A pass is kept only once the files every tool read are known to have held still until the
     // tools ended. A failure here gives the command FG9013 and keeps nothing.
     let verify = |receipt: &mut _| super::super::verify_receipt(receipt, loaded);

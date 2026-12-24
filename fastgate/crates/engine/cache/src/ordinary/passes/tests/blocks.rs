@@ -192,7 +192,11 @@ fn a_clean_up_of_the_passes_brings_none_back() {
     let ends: [&dyn Fn(); 3] = [
         &|| v.passes("red").fail(&failed, None).unwrap(),
         &|| v.fixture.store.end_all("t", "red").unwrap(),
-        &|| v.passes("a start").start([], &failed, Within::Project),
+        &|| {
+            v.passes("a start")
+                .start([], &failed, Within::Project)
+                .unwrap()
+        },
     ];
     for (nth, end) in ends.into_iter().enumerate() {
         end();

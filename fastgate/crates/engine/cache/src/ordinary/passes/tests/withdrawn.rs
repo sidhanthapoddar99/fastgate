@@ -2,7 +2,7 @@
 //! for one here.
 
 use super::*;
-use crate::maintenance::{NOT_WRITTEN, disabled_reason};
+use crate::maintenance::{NOT_WRITTEN, disabled_reason, full};
 use std::os::unix::fs::PermissionsExt;
 
 /// Folders that take no new file and give none away until this is dropped.
@@ -191,4 +191,85 @@ fn a_run_says_when_the_disk_did_not_confirm_a_failure() {
     );
     drop(shut);
     assert_eq!(found(&v, &failed).0, Ok(false), "it counts all the same");
+}
+
+/// Not even an empty file fits, so nothing in the store tells of the failure once there is room again.
+/// The green run looked before it and ends after it, also in a process of its own.
+#[test]
+fn a_run_under_way_stores_no_pass_after_a_failure_that_left_nothing_behind() {
+    let v = Verdict::new();
+    let failed = v.key(&v.inputs(&["input"], "same"));
+    for room in [
+        "none",
+        "until its block was made",
+        "until its block was gone",
+    ] {
+        let key = v.look(&failed);
+        let attempt = v.attempt(&key);
+        let red = v.passes("red");
+        match room {
+            "none" => full::during(|| {
+                assert!(red.block(&failed).is_none());
+                assert_eq!(red.fail(&failed, None), Ok(()));
+            }),
+            "until its block was made" => {
+                let block = red.block(&failed);
+                assert!(block.is_some());
+                full::during(|| assert_eq!(red.fail(&failed, block), Ok(())));
+            }
+            _ => {
+                assert!(full::during(|| red.block(&failed)).is_none());
+                assert_eq!(red.fail(&failed, None), Ok(()));
+            }
+        }
+        assert!(!v.fixture.store.disabled("t").exists(), "{room}");
+        let next = anew(&v);
+        assert_eq!(found(&v, &failed).0, Ok(false), "{room}");
+        let handed = Attempt::from_handoff(attempt.to_handoff(), &next);
+        for attempt in [attempt, handed.expect("the same store")] {
+            let stored = v.store(&attempt, keys(&key, &failed), "late");
+            assert_eq!(stored, Err(NotStored::Ended), "{room}");
+        }
+        assert_eq!(found(&v, &failed).0, Ok(false), "{room}");
+        let key = v.look(&failed);
+        v.store(&v.attempt(&key), keys(&key, &failed), "after")
+            .unwrap();
+        assert_eq!(found(&v, &failed).0, Ok(true), "{room}");
+    }
+}
+
+/// It could end no other run's pass, and none could end its own.
+#[test]
+fn a_run_that_began_without_room_stores_no_pass() {
+    let (v, failed) = with_a_pass();
+    let key = full::during(|| {
+        v.passes("red").fail(&failed, None).unwrap();
+        v.look(&failed)
+    });
+    let attempt = v.attempt(&key);
+    let _ = found(&v, &failed);
+    let stored = v.store(&attempt, keys(&key, &failed), "late");
+    assert!(matches!(stored, Err(NotStored::Unwritten(_))), "{stored:?}");
+}
+
+/// The run that starts the target has the last word on its files, whatever becomes of it.
+#[test]
+fn a_start_that_cannot_be_written_down_takes_the_older_passes_away() {
+    for within in [Within::Checkout, Within::Project] {
+        let (v, failed) = with_a_pass();
+        let mut key = v.look(&failed);
+        let attempt = v.attempt(&key);
+        let run = v.passes("a run");
+        let started = full::during(|| run.start([&mut key], &failed, within));
+        assert_eq!(started, Ok(()));
+        assert_eq!(passes_left(&v), 0, "{within:?}");
+        assert_eq!(found(&v, &failed).0, Ok(false), "{within:?}");
+        let stored = v.store(&attempt, keys(&key, &failed), "late");
+        assert_eq!(stored, Err(NotStored::Ended), "{within:?}");
+
+        let (v, failed) = with_a_pass();
+        let _shut = Shut::new(&v, &["marks", "blocks", ""]);
+        let started = v.passes("a run").start([], &failed, within);
+        assert_eq!(started, Err(Outlives::NothingWorked), "{within:?}");
+    }
 }

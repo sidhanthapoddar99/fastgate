@@ -812,7 +812,7 @@ fn reused_by(
 
 /// Runs `t` between the marks that end its older passes: one before its first process, whatever
 /// becomes of the run then, and one as soon as it ended red. Its block ends them too, from the first
-/// red case on or once this process is gone.
+/// red case on or once this process is gone. A run without a block marks its first red case.
 fn launch(
     req: &Request<'_>,
     t: &target::In<'_>,
@@ -823,6 +823,7 @@ fn launch(
     let block = (cache.as_deref()).and_then(|cache| cache.block(t.name));
     let held = block.map(verdict_cache::Held::new);
     let looked = (cache.as_deref_mut()).is_some_and(|cache| cache.mark(t.name, Mark::Start));
+    let noted = !looked || held.is_none();
     if !looked {
         (req.mark)(&[t.name], Mark::Start);
     }
@@ -831,12 +832,13 @@ fn launch(
     let mut watched = |event: Event<'_>| {
         if first_red.is_none() && case_failed(&event) {
             first_red = Some(fastgate_base::time::now_ms());
-            // The next line tells the red, and its mark comes only at the end of the target.
+            // Whoever reads of the red after this can look for a pass at once.
             if let Some(held) = &held {
                 held.let_go();
             }
-            if !looked {
-                (req.mark)(&[t.name], Mark::Failing);
+            if noted {
+                let since = since.filter(|_| held.is_none());
+                (req.mark)(&[t.name], Mark::Failing { since });
             }
         }
         progress(event);
@@ -868,7 +870,7 @@ fn launch(
     };
     if !marked {
         (req.mark)(&[t.name], Mark::Red { since });
-    } else if !looked {
+    } else if noted {
         // A red end is in the store by now, so what the run noted at the start is over.
         (req.mark)(&[t.name], Mark::Kept);
     }

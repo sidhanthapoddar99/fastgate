@@ -41,6 +41,7 @@ impl Passes<'_> {
     ) {
         self.store.settle_blocks();
         self.store.restore(&failed.target, self.run);
+        self.store.begin_era();
         // Without the lock, a block that another run is only just making looks like one that was left.
         let any = self.store.failure(failed);
         let marks = with_ordinary(&any, LockMode::Shared, |_| self.marks(failed));
@@ -58,32 +59,53 @@ impl Passes<'_> {
     ///
     /// Within the project, no earlier pass that `failed` can end answers in any checkout. A failure
     /// of the same run stands: the start leaves its mark, so no green end beside it stores a pass.
+    ///
+    /// Where the mark cannot be written, the passes of the target are taken back, and this start
+    /// stores none.
     pub fn start<'k>(
         &self,
         keys: impl IntoIterator<Item = &'k mut VerdictKey>,
         failed: &VerdictKey,
         within: Within,
-    ) {
+    ) -> Result<(), Outlives> {
         let start = unique(self.run);
-        if within == Within::Checkout {
-            let started = self.started(failed);
-            let _ = with_ordinary(&started, LockMode::Exclusive, |path| {
-                automatic::write(path, &text(&start)?)
-            });
-            return renew(keys, STARTED, &start);
-        }
-        // No failure comes between the look at the last mark and this one.
-        let failure = self.store.failure(failed);
-        let was_red = with_ordinary(&failure, LockMode::Exclusive, |path| {
-            let was_red = self.failed_here(failed);
-            if !was_red {
-                let _ = write(path, &start);
+        let written = match within {
+            Within::Checkout => {
+                renew(keys, STARTED, &start);
+                self.mark_started(failed, &start)
             }
-            was_red
-        });
-        if !was_red.unwrap_or(false) {
-            renew(keys, SINCE, &start);
-        }
+            Within::Project => {
+                let was_red = self.mark_since(failed, &start);
+                if !matches!(was_red, Ok(true)) {
+                    renew(keys, SINCE, &start);
+                }
+                was_red.map(drop)
+            }
+        };
+        let ended = written.is_ok() || self.store.withdraw(&failed.target);
+        ended.then_some(()).ok_or(Outlives::NothingWorked)
+    }
+
+    /// Writes the mark `start` for this checkout alone.
+    fn mark_started(&self, failed: &VerdictKey, start: &str) -> io::Result<()> {
+        with_ordinary(&self.started(failed), LockMode::Exclusive, |path| {
+            automatic::write(path, &text(start)?)
+        })?
+    }
+
+    /// Writes the mark `start` in the place of that of the last failure, and says whether one of this
+    /// run stands there and stays. No failure comes between the look and the mark.
+    fn mark_since(&self, failed: &VerdictKey, start: &str) -> io::Result<bool> {
+        with_ordinary(&self.store.failure(failed), LockMode::Exclusive, |path| {
+            if self.failed_here(failed) {
+                return Ok(true);
+            }
+            let (_, beside) = write(path, start)?;
+            match beside {
+                true => Ok(false),
+                false => Err(io::ErrorKind::Other.into()),
+            }
+        })?
     }
 
     /// Marks a red end over the files of `failed`, and takes away the `block` of the attempt that ended
@@ -218,6 +240,8 @@ fn text(id: &str) -> io::Result<Vec<u8>> {
 /// the caller has locked. Says too whether the second one was written, which only an older version of
 /// fastgate misses.
 pub(super) fn write(path: &Path, id: &str) -> io::Result<(Landed, bool)> {
+    #[cfg(test)]
+    crate::maintenance::full::refuse()?;
     let bytes = text(id)?;
     let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
     let own = atomic::land(&path.with_file_name(MARKS).join(name), &bytes);

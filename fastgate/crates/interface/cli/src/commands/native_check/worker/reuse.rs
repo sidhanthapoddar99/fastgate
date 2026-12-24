@@ -214,7 +214,8 @@ impl<'a> Ground<'a> {
     /// Ends the pass of each check in `failed`, which did not end clean, over the files as they are
     /// now. The next command would be answered from it. A check that reads a file written after
     /// `since`, when the checks began, loses every pass, and so does one that nothing can key any
-    /// more. A clean run opens nothing.
+    /// more. A clean run opens nothing. Gives what there is to tell a person of that, and whether it
+    /// worked.
     pub(super) fn failed(
         loaded: &Loaded,
         jobs: &[Job<'_>],
@@ -222,7 +223,7 @@ impl<'a> Ground<'a> {
         scope: Scoped<'a>,
         repo: &Repo,
         (failed, since): (&BTreeSet<&str>, SystemTime),
-    ) -> Vec<Diagnostic> {
+    ) -> (Vec<Diagnostic>, bool) {
         let units = jobs.iter().map(|job| job.unit);
         let units = units.filter(|unit| failed.contains(unit.name.as_str()));
         let units = units.filter(|unit| fastgate_lint::tools::keeps_pass(unit.tool));
@@ -233,10 +234,10 @@ impl<'a> Ground<'a> {
         });
         let whole: Vec<_> = whole.collect();
         if whole.is_empty() {
-            return Vec::new();
+            return (Vec::new(), true);
         }
         let Some(ground) = Self::over(loaded, &whole, observed, scope, repo) else {
-            return Vec::new();
+            return (Vec::new(), false);
         };
         if let Some(mut verdicts) = ground.verdicts() {
             // The key holds the configs as they are now, and leaves out one that is gone. One that Git
@@ -258,10 +259,11 @@ impl<'a> Ground<'a> {
             let asked = keyed
                 .into_iter()
                 .map(|name| (name, ground.environment.clone(), Vec::new()));
-            verdicts.failed(asked.collect(), &BTreeSet::from_iter(unkeyed), Some(since));
-            return verdicts.said();
+            let unkeyed = BTreeSet::from_iter(unkeyed);
+            let ended = verdicts.failed(asked.collect(), &unkeyed, Some(since));
+            return (verdicts.said(), ended);
         }
-        Vec::new()
+        (Vec::new(), false)
     }
 
     /// What a pass of `job` rests on, when it may keep one.

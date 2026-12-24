@@ -192,15 +192,16 @@ impl Run<'_> {
     /// The run has no key from before the target began, so the files count as they are now. Where
     /// one of them was written after `since`, when the target or its first step began, or nothing
     /// keys the target any more, as `unkeyed` says of some, nobody knows which pass the failure
-    /// contradicts, so every pass of the target goes.
+    /// contradicts, so every pass of the target goes. Says whether no older pass can answer any more.
     pub fn failed(
         &mut self,
         mut asked: Vec<Asked>,
         unkeyed: &BTreeSet<String>,
         since: Option<SystemTime>,
-    ) {
+    ) -> bool {
+        let mut ended = true;
         for name in unkeyed {
-            self.mark_red_unknown(name);
+            ended &= self.mark_red_unknown(name);
         }
         let since = since.and_then(|since| unix(since.checked_sub(TICK)?));
         while !asked.is_empty() {
@@ -213,14 +214,15 @@ impl Run<'_> {
             let known = self.remember_failed(&jobs, since);
             if since.is_some() {
                 for name in names.difference(&known) {
-                    self.mark_red_unknown(name);
+                    ended &= self.mark_red_unknown(name);
                 }
             }
         }
+        ended
     }
 
     /// Remembers a failure of each of `jobs` over the files as they are now, and gives those that
-    /// began with the same files.
+    /// began with the same files and whose older pass is ended.
     fn remember_failed(
         &mut self,
         jobs: &[(String, BTreeMap<String, String>)],
@@ -238,8 +240,8 @@ impl Run<'_> {
                 continue;
             };
             let marked = self.passes().fail(&keys.failed, None);
-            self.tell_end(&job.target, marked);
-            if since.is_none_or(|since| !before.inputs().written_since(since)) {
+            let ended = self.tell_end(&job.target, marked);
+            if ended && since.is_none_or(|since| !before.inputs().written_since(since)) {
                 known.insert(job.target);
             }
         }

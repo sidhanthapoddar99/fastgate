@@ -86,6 +86,8 @@ impl Results {
     /// Makes the file and locks it in one step with the lock of the store, so nobody finds a block
     /// that its owner does not hold yet.
     fn place(&self, failed: &VerdictKey, id: &str) -> io::Result<Block> {
+        #[cfg(test)]
+        crate::maintenance::full::refuse()?;
         let mark = self.failure(failed);
         let name = format!("{}.{id}", marks::hash_of(&mark));
         let sign = with_ordinary(&mark, LockMode::Exclusive, |mark| {

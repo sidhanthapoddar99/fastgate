@@ -83,15 +83,15 @@ pub(crate) fn keyed_leaf(
 
 /// Ends the passes of `leaves`, which were red in a run that looked for no pass of them, over files
 /// that count as unknown when they were written after `since`. Each can have one for itself and one
-/// below the steps of every target it is a part of.
+/// below the steps of every target it is a part of. Says whether none of them can answer any more.
 pub(in crate::commands::run) fn failed(
     leaves: &[&str],
     lease: Lease<'_>,
     place: (&Path, &Config, &Languages<'_>),
     (verdicts, since): (&mut verdict_cache::Run<'_>, SystemTime),
-) {
+) -> bool {
     let (asked, unkeyed) = red_jobs(leaves, lease, place);
-    verdicts.failed(asked, &unkeyed, Some(since));
+    verdicts.failed(asked, &unkeyed, Some(since))
 }
 
 /// Every pass that one of `leaves` can have, and the leaves that nothing can key.

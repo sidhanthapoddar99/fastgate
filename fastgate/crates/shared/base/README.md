@@ -9,6 +9,7 @@ Small helpers that two or more fastgate crates need, with no domain types beyond
 | `fs` | `io_fault`: the `FG5005` diagnostic for a filesystem step that failed |
 | `fs::regular` | `open`, `read`, `read_from`, `absent_or_regular`, `open_plain_dir` and `Refused`: open only a regular file, never through a link and never blocking on a pipe, and read at most a bounded number of bytes |
 | `fs::atomic` | `write`, `write_with`, `create_new`, `create_dir`, `write_before` (Linux), `land` and its `Landed` (a file in place whose flush comes later), `Written`, `TEMP_PREFIX`, `temp_prefix`, `made_by_another`: replace a file atomically and flush its folder; a failure is `FG5005` |
+| `fs::era` | `begin`, `now` and `end`: the era of a folder of results. A result is kept only when the era in which its making began still lasts, and a full disk lets anyone end it, because that only deletes a file |
 | `fs::alive` | `Sign::of_life` makes a file that says that its owner lives, and `owner` asks it: `Lives`, `Gone` or `None`. The system takes the lock back when the process ends, however it ends |
 | `fs::mapped` | `refused`: why no file in a folder may be written through a map now, because a full btrfs ends the process at such a write |
 | `fs::flock` | `FileLock`: an advisory lock released when its owner is done, even while another descriptor is open |

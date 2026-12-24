@@ -106,6 +106,7 @@ impl Results {
             let attempt = Attempt {
                 target: target.into(),
                 marker: marker.clone(),
+                era: self.era(),
             };
             BoundLookup {
                 decision,
