@@ -322,7 +322,11 @@ impl Lease {
             Some((slice, cap)) => {
                 let Some(owned) =
                     self.submit_slice(slice, &registration, ack_name, deadline, || {
-                        create(slice, ack_name, cap, scope::weight(self.cpu_class()))
+                        // The command's limit can be an hour, which no silent systemd may hold.
+                        let end = Instant::now() + watch::opening_timeout();
+                        fastgate_base::bounded_io::within(Some(end), || {
+                            create(slice, ack_name, cap, scope::weight(self.cpu_class()))
+                        })
                     })?
                 else {
                     return self.cancel_unstarted(&registration, &ack, deadline, None);

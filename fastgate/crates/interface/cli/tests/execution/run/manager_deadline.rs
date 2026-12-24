@@ -4,48 +4,14 @@ use fastgate_fake_systemd::{Answer, Call, FakeSystemd, Rule, Value};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-/// systemd has its own 20 s to make a target's slice, and that wait is none of the target's time: a
-/// target whose limit is over by then still runs, and has work to do for a moment. The slice of the
-/// whole run is asked for with a time limit too, which a stand-in for `busctl` checks.
+/// systemd has 20 s to make a slice, and that wait is none of the target's time: a target whose limit
+/// is over by then still runs, and has work to do for a moment.
 #[test]
 fn a_target_slice_gets_the_time_of_systemd_and_not_of_the_target() {
     if guard_off() {
         return;
     }
-    let s = Sample::new();
-    let config = |timeout: &str| {
-        crate::common::write_project(
-            s.dir.path().join("fastgate.toml"),
-            format!(
-                "[target.t]\nrunner = \"command\"\ncommand = [\"sleep\", \"0.3\"]\ntimeout = \"{timeout}\"\n"
-            ),
-        )
-        .expect("config");
-    };
-    config("30s");
-    let dir = s.dir.path().join("bin");
-    std::fs::create_dir(&dir).expect("shims");
-    write_script(
-        &dir.join("busctl"),
-        r#"#!/bin/sh
-case "$*" in
-  *' StartTransientUnit '*)
-    budget=${2#--timeout=}
-    micros=${budget%us}
-    [ "$micros" -gt 15000000 ] && [ "$micros" -le 30000000 ] || exit 83 ;;
-esac
-PATH="$FG_REAL_PATH" exec busctl "$@"
-"#,
-    );
-    let real_path = std::env::var("PATH").expect("PATH");
-    let path = format!("{}:{real_path}", dir.display());
-    let out = s.run_env(
-        &["run", "t", "--json"],
-        &[("PATH", &path), ("FG_REAL_PATH", &real_path)],
-    );
-    assert_eq!(code(&out), 0, "{}", stdout(&out));
-
-    config("3s");
+    let s = sleeps_a_moment("3s");
     let target = |call: &Call| {
         let unit = call.first.as_deref().unwrap_or_default();
         let own = unit.rsplit('-').next().unwrap_or_default();
@@ -64,6 +30,48 @@ PATH="$FG_REAL_PATH" exec busctl "$@"
     let asked = bus.calls_to("StartTransientUnit");
     let asked = asked.iter().filter(|call| target(call)).count();
     assert_eq!(asked, 1, "the run asks once: {}", stdout(&out));
+}
+
+/// A systemd that does not answer holds no run for as long as its target may take: the lease's slice is
+/// asked for with 20 s, which a stand-in for `busctl` writes down.
+#[test]
+fn a_leases_slice_is_not_asked_for_with_the_limit_of_the_target() {
+    if guard_off() {
+        return;
+    }
+    let s = sleeps_a_moment("10m");
+    let dir = s.dir.path().join("bin");
+    std::fs::create_dir(&dir).expect("shims");
+    write_script(
+        &dir.join("busctl"),
+        r#"#!/bin/sh
+case "$*" in *' StartTransientUnit '*) echo "$*" >> asked ;; esac
+PATH="$FG_REAL_PATH" exec busctl "$@"
+"#,
+    );
+    let real_path = std::env::var("PATH").expect("PATH");
+    let path = format!("{}:{real_path}", dir.display());
+    let env = [("PATH", path.as_str()), ("FG_REAL_PATH", &real_path)];
+    let out = s.run_env(&["run", "t", "--json"], &env);
+    assert_eq!(code(&out), 0, "{}", stdout(&out));
+    let asked = std::fs::read_to_string(s.dir.path().join("asked")).expect("the lease's slice");
+    for call in asked.lines() {
+        let mut words = call.split(' ');
+        let time = words.find_map(|word| word.strip_prefix("--timeout=")?.strip_suffix("us"));
+        let time = Duration::from_micros(time.expect("a time").parse().expect("a number"));
+        let most = Duration::from_secs(20);
+        assert!(time > most / 2 && time <= most, "{call}");
+    }
+}
+
+/// A project with the target `t`, which may take `timeout`.
+fn sleeps_a_moment(timeout: &str) -> Sample {
+    let s = Sample::new();
+    let config = format!(
+        "[target.t]\nrunner = \"command\"\ncommand = [\"sleep\", \"0.3\"]\ntimeout = \"{timeout}\"\n"
+    );
+    crate::common::write_project(s.dir.path().join("fastgate.toml"), config).expect("config");
+    s
 }
 
 #[test]

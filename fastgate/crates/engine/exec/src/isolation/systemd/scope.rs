@@ -430,9 +430,10 @@ impl Slice {
     }
 }
 
-/// How long systemd may take to make a command's slice and its scope and to put the command in it.
-/// Under a very full machine this takes seconds; a target's own limit can be an hour.
-const PLACEMENT: Duration = Duration::from_secs(20);
+/// How long systemd may take to make a run's slice, or a command's slice and its scope, and to put
+/// the command in it. Under a very full machine this takes seconds; a target's own limit can be an
+/// hour.
+pub(in crate::isolation) const PLACEMENT: Duration = Duration::from_secs(20);
 
 /// What every scope of fastgate's starts with, around the process `pid`: its slice, and a memory
 /// kill that systemd leaves to fastgate.
