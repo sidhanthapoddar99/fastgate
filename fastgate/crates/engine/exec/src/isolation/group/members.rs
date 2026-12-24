@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 mod ancestry;
 mod tree;
 
-use ancestry::{climb, grouped, led_by, runs_below};
+use ancestry::{among, climb, grouped, led_by, runs_below};
 pub use tree::{presence, sweep};
 
 pub fn leader_running(pid: u32, start: u64) -> Result<bool, String> {
@@ -132,6 +132,12 @@ pub fn signal_descendants(
 ) -> Result<(), String> {
     let (_, err) = signal_descendants_best_effort(candidates, sig);
     err.map_or(Ok(()), Err)
+}
+
+/// Whether process `pid` is one of `these` descendants of this process, or runs below one of them. A
+/// process whose parent ended runs below whoever the kernel gave it to.
+pub fn held_by(pid: u32, these: &std::collections::BTreeSet<u32>) -> Result<bool, String> {
+    climb(pid, look, among(these, std::process::id()))
 }
 
 /// Signals every eligible descendant in `candidates`, continuing past per-process failures so later
