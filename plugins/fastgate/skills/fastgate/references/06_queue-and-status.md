@@ -4,7 +4,7 @@ Run `fastgate queue` or `fastgate status --machine` from any folder. Project sta
 
 ## Why a run waits
 
-A waiting run prints a line such as `run <id> waiting (place 1): it needs 1 thread and 0 are free`. This is normal, and the run starts by itself when its share is free. Do not kill it and start it again, because a new run goes to the back of the queue.
+A waiting run prints a line such as `run <id> waiting (place 1): it needs 1 thread and 0 are free`. This is normal, and the run starts by itself when its share is free. From 0.8.1, `fastgate queue`, `fastgate queue why` and `fastgate status --machine` name what it waits for before the numbers, such as `for memory` or `for a build folder`, in the words that the end of a run and the live view use too. Do not kill it and start it again, because a new run goes to the back of the queue.
 
 A command whose stored passes answer everything never joins the queue, so it ends at once on a full machine. `run` does this, and so does a gate of the tests alone, such as `gate --test-all`. `lint`, `typecheck` and the whole `gate` do it too, when every unit kept a pass: a gate asks the queue as before when a lint or type tool printed a warning last time, because only a run without findings keeps a pass, or it selects such a tool's unit with `cache-inputs = "never"`. A command unit or a test target with that key does not hold it up (`04_reuse.md` § A gate with nothing else to run).
 

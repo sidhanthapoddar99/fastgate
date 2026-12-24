@@ -39,6 +39,7 @@
           "description": "Verified reason an empty run passed, when there was one."
         },
         "widths": { "$ref": "envelope.json#/$defs/widths" },
+        "end_set_by": { "$ref": "envelope.json#/$defs/end_set_by" },
         "stopped": {
           "oneOf": [
             { "type": "null" },
@@ -812,8 +813,13 @@
           "description": "From the run's grant to the start of this target, including worker setup. Excludes machine admission and the target's wall time. Absent for reused targets and when the run has no grant time of its own."
         },
         "in_run_queue_reason": {
-          "enum": ["setup", "threads", "memory", "copies", "serial"],
-          "description": "The first group starts after setup. Later groups waited for threads, for the run's memory, for a free copy of a kept service, or for serial execution. The reason names what the target waited for last, not every millisecond of the interval."
+          "enum": ["setup", "step", "threads", "memory", "copies", "serial"],
+          "description": "The first group starts after setup, and a target that needs shared scripts after the last of them (step). Later groups waited for threads, for the run's memory, for a free copy of a kept service, or for serial execution. The reason names what the target waited for last, not every millisecond of the interval."
+        },
+        "shared_builds": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/shared_build" },
+          "description": "The builds of other targets of this run that the target used, because they were the same as its own would be. Absent when it used none. The time of such a build is in the wall time of the target that made it."
         },
         "idle_ms": {
           "type": ["integer", "null"],
@@ -884,6 +890,20 @@
         "reused": { "$ref": "#/$defs/reused_pass" },
         "cache": { "$ref": "#/$defs/verdict_cache" },
         "proof": { "$ref": "envelope.json#/$defs/proof" }
+      }
+    },
+    "shared_build": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["made_by", "packages", "started_ms", "wall_ms", "cpu_ms", "passed", "waited_ms"],
+      "properties": {
+        "made_by": { "type": "string", "description": "The target that made the build." },
+        "packages": { "type": "array", "items": { "type": "string" }, "description": "What it built. Empty when it built all there is." },
+        "started_ms": { "type": "integer", "description": "When it began, in milliseconds since 1970." },
+        "wall_ms": { "type": "integer", "minimum": 0 },
+        "cpu_ms": { "type": ["integer", "null"], "minimum": 0, "description": "Its core time. Null when nothing counted it." },
+        "passed": { "type": "boolean" },
+        "waited_ms": { "type": "integer", "minimum": 0, "description": "How long this target waited for it. Zero when the build had ended before." }
       }
     },
     "verdict": {

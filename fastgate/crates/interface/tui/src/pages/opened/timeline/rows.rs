@@ -2,9 +2,10 @@
 
 use crate::app::opened::{OpenTarget, Spot};
 use crate::fmt;
-use crate::model::runs::silent;
+use crate::model::runs::{outcome, silent};
 use crate::pages::opened::timebox::Drawn;
-use fastgate_status::{CommandRun, Part, outcome};
+use crate::theme::Role;
+use fastgate_status::{CommandRun, Part, SharedBuild};
 
 /// One row of the time line.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,6 +17,8 @@ pub(in crate::pages::opened) enum Row {
     Parts,
     /// Why the parts are not known.
     Unknown,
+    /// A place among the builds that served more than one target.
+    Build(usize),
     /// A place among the run's targets.
     Target(usize),
     /// The targets that have no row of their own.
@@ -32,9 +35,12 @@ impl Row {
         match self {
             Self::Whole => Some(Spot::Whole),
             Self::Target(at) => Some(Spot::Target(*at)),
-            Self::Parts | Self::Unknown | Self::Others(_) | Self::Reused | Self::ReusedOne(_) => {
-                None
-            }
+            Self::Parts
+            | Self::Unknown
+            | Self::Build(_)
+            | Self::Others(_)
+            | Self::Reused
+            | Self::ReusedOne(_) => None,
         }
     }
 
@@ -70,12 +76,39 @@ pub(in crate::pages::opened) fn rows(drawn: &Drawn<'_>, most: usize) -> Vec<Row>
         parts = None;
     }
     let left = room - taken(&parts, &reused);
-    let middle = folded(targets, drawn.chosen, left);
+    // The table and the graph tell of them too, so they stand here only beside every target.
+    let builds = shared_builds(drawn.run).len();
+    let builds = match builds + targets.len() <= left {
+        true => builds,
+        false => 0,
+    };
+    let middle = folded(targets, drawn.chosen, left - builds);
     std::iter::once(Row::Whole)
         .chain(parts)
+        .chain((0..builds).map(Row::Build))
         .chain(middle)
         .chain(reused)
         .collect()
+}
+
+/// Those that the run recorded.
+pub(super) fn shared_builds(run: &CommandRun) -> &[SharedBuild] {
+    let graph = run.graph.as_ref();
+    let builds = graph.and_then(|graph| graph.builds.as_deref());
+    builds.unwrap_or_default()
+}
+
+/// `build api, web`, so that nobody takes it for a target.
+pub(super) fn build_name(build: &SharedBuild) -> String {
+    format!("build {}", build.title())
+}
+
+/// `✓ for 3 targets`.
+pub(super) fn build_result(build: &SharedBuild) -> (Role, String) {
+    let (sign, _, role) = outcome(&build.status);
+    let served = 1 + build.users.len() as u64;
+    let served = fmt::count(served, "target", "targets");
+    (role, format!("{sign} for {served}"))
 }
 
 /// What stands under the bar of the run to explain it.
@@ -99,7 +132,7 @@ fn folded(targets: &[OpenTarget<'_>], chosen: Option<usize>, room: usize) -> Vec
     let passed = |at: usize| {
         targets[at]
             .cost
-            .is_some_and(|c| c.status == outcome::PASSED)
+            .is_some_and(|c| c.status == fastgate_status::outcome::PASSED)
     };
     let wall = |at: usize| targets[at].cost.map_or(0, |c| c.wall_ms);
     let mut kept: Vec<usize> = (0..targets.len()).collect();
@@ -144,7 +177,9 @@ fn longest_result(drawn: &Drawn<'_>) -> u16 {
     let results = costs.map(|cost| super::result(cost).1);
     let failed = drawn.run.failures.iter().map(|f| super::ended(&f.status).1);
     let reused = drawn.run.reused.first().map(|_| super::REUSED.to_owned());
-    let all = results.chain(failed).chain(reused);
+    let builds = shared_builds(drawn.run).iter();
+    let builds = builds.map(|build| build_result(build).1);
+    let all = results.chain(failed).chain(reused).chain(builds);
     let all = all.chain([super::ended(&drawn.run.result).1]);
     let longest = all.map(|text| fmt::cells(&text)).max().unwrap_or(0);
     u16::try_from(longest).unwrap_or(u16::MAX)
@@ -155,7 +190,10 @@ impl Columns {
         let reused = drawn.run.reused.iter().map(|r| r.target.as_str());
         let reused = reused.filter(|_| drawn.chosen.is_none());
         let names = drawn.targets.iter().map(|t| t.name).chain(reused);
-        let longest = names.map(fmt::cells).max().unwrap_or(0);
+        let names = names.map(fmt::cells);
+        let builds = shared_builds(drawn.run).iter();
+        let builds = builds.map(|build| fmt::cells(&build_name(build)));
+        let longest = names.chain(builds).max().unwrap_or(0);
         let longest = u16::try_from(longest).unwrap_or(u16::MAX);
         let room = |result: u16| width.saturating_sub(4 * GAP + TOOK + result);
         let wide = match drawn.chosen {

@@ -6,6 +6,8 @@ use crate::testing::{NOW, graphs};
 use fastgate_base::progress;
 use fastgate_status::{CommandRun, RunGraph, Running, TargetCost, outcome};
 
+mod builds;
+
 fn graph(run: &CommandRun) -> Graph {
     of_run(run, &targets_of(run)).expect("the run says what its targets needed")
 }

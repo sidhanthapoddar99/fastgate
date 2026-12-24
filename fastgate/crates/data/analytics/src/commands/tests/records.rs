@@ -3,8 +3,8 @@
 
 use super::*;
 use crate::commands::{
-    Anchor, By, Changed, Graph, Kept, Listed, Proof, Question, Records, StepCost, WindowAsk,
-    case_mark, records, window,
+    Anchor, BuildUse, By, Changed, Graph, Kept, Listed, Proof, Question, Records, StepCost,
+    WindowAsk, case_mark, records, window,
 };
 use crate::store::{COMMAND_TABLES, RECORDS_SCHEMA};
 use std::collections::BTreeSet;
@@ -33,6 +33,20 @@ fn cases_of(run: &str, ended_ms: i64, names: &[&str], unproved: &[&str]) -> List
         whole: true,
         cases: marks(names),
         unproved: marks(unproved),
+    }
+}
+
+/// That `target` waited so long for the build that `t` made.
+fn used(target: &str, waited_ms: u64) -> BuildUse {
+    BuildUse {
+        target: target.into(),
+        maker: "t".into(),
+        status: "passed".into(),
+        packages: vec!["api".into(), "web".into()],
+        start: Duration::from_millis(3_000),
+        wall: Duration::from_secs(16),
+        cpu: Some(Duration::from_secs(118)),
+        waited: Duration::from_millis(waited_ms),
     }
 }
 
@@ -85,6 +99,7 @@ fn full() -> Records {
                 ..Proof::default()
             },
         ],
+        builds: Some(vec![used("one", 14_000), used("two", 0)]),
     }
 }
 
@@ -296,6 +311,7 @@ fn a_listed_command_says_its_scripts_and_what_each_target_needed_with_its_parts_
     let graph = graphs(dir.path(), "a").expect("a graph");
     assert_eq!(graph.scripts, told.steps);
     assert_eq!(graph.folder_wait, told.shared_folder_wait);
+    assert_eq!(graph, Graph::of(&told), "the same before the store has it");
     let targets: Vec<_> = graph
         .targets
         .iter()
@@ -332,4 +348,51 @@ fn what_one_part_does_not_say_is_unknown_of_the_whole_target() {
     let graph = graphs(dir.path(), "a").expect("a graph");
     assert_eq!(graph.targets[1].target, "t");
     assert_eq!(graph.targets[1].scripts, None);
+}
+
+#[test]
+fn a_shared_build_is_one_with_all_who_used_it() {
+    let dir = tempfile::tempdir().expect("temp");
+    let mut store = open(dir.path());
+    let mut told = full();
+    let mut other = used("one", 300);
+    (other.maker, other.start) = ("two".into(), Duration::from_millis(20_000));
+    (other.cpu, other.packages) = (None, Vec::new());
+    told.builds.as_mut().expect("builds").push(other);
+    write(&mut store, &command("a", NOON), &told, &[]);
+    let builds = graphs(dir.path(), "a").expect("a graph").builds;
+    let builds = builds.expect("it says them");
+    let ms = Duration::from_millis;
+    let users = |at: usize| builds[at].users.clone();
+    assert_eq!(builds.len(), 2);
+    assert_eq!(
+        users(0),
+        [("one".into(), ms(14_000)), ("two".into(), ms(0))]
+    );
+    assert_eq!((builds[1].maker.as_str(), builds[1].cpu), ("two", None));
+    assert_eq!(builds[1].packages, [""; 0], "all of them, by no name");
+    let count: i64 = one(dir.path(), "SELECT shared_builds FROM command_run");
+    assert_eq!(count, 2);
+}
+
+/// A run without a shared build says so, and one that reused everything writes nothing of them.
+#[test]
+fn no_shared_build_is_not_the_same_as_none_recorded() {
+    let dir = tempfile::tempdir().expect("temp");
+    let mut store = open(dir.path());
+    for (at, (id, builds)) in [("none", Some(Vec::new())), ("silent", None)]
+        .into_iter()
+        .enumerate()
+    {
+        let told = Records { builds, ..full() };
+        write(&mut store, &command(id, NOON + at as i64), &told, &[]);
+    }
+    let of = |id: &str| graphs(dir.path(), id).expect("a graph").builds;
+    assert_eq!(of("none"), Some(Vec::new()));
+    assert_eq!(of("silent"), None);
+    let recorded = |id: &str| kept(dir.path(), id).expect("a record").records.builds;
+    assert_eq!(recorded("none"), Some(Vec::new()));
+    assert_eq!(recorded("silent"), None);
+    let rows: i64 = one(dir.path(), "SELECT count(*) FROM command_build");
+    assert_eq!(rows, 0);
 }

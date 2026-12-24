@@ -4,7 +4,7 @@
 use crate::{Comparison, Failures, Filter, Findings, Machine, NoTime, Read, Reuse, Summary};
 use crate::{TargetCosts, compare, failures, findings, machine, reuse, summary};
 use fastgate_analytics::commands::{
-    Busy, Cases, Cause, Command, Failed, Parts, Phases, Reused, TargetCost, Waits, WhyRan,
+    Busy, Cases, Cause, Command, Failed, Held, Parts, Phases, Reused, TargetCost, Waits, WhyRan,
 };
 use fastgate_analytics::local_time::Day;
 use fastgate_analytics::outcome;
@@ -58,6 +58,7 @@ fn target((kind, name, (start, end), built, busy): Ran<'_>) -> TargetCost {
             others: Some(Duration::ZERO),
             broker: Some(Duration::ZERO),
         },
+        held: Held::default(),
         why_ran: None,
         placement: None,
         peak_bytes: Some(3 << 30),

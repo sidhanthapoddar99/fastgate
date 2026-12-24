@@ -1,7 +1,7 @@
 //! The steps of a gate beside its tests: lint, typecheck and check, each counted as one target.
 
 use super::Stages;
-use fastgate_analytics::commands::{Measured, Phases, TargetCost, Waits};
+use fastgate_analytics::commands::{Held, Measured, Phases, TargetCost, Waits};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -49,6 +49,7 @@ fn cost(rung: &Rung<'_>, stages: &Stages) -> TargetCost {
             ..Phases::default()
         }),
         waits: Waits::default(),
+        held: Held::default(),
         why_ran: None,
         placement: None,
         peak_bytes: None,

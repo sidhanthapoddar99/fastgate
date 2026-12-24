@@ -28,6 +28,8 @@ fn all() -> Vec<(&'static str, Graph)> {
             live(&graphs::thirteen_now(true)),
         ),
         ("a gate", graph(&graphs::checked())),
+        ("one shared build", graph(&graphs::two_of_one_build())),
+        ("three shared builds", graph(&graphs::three_builds())),
         ("100 targets", graph(&graphs::hundred(false))),
         ("100 targets, one red", graph(&graphs::hundred(true))),
         ("100 targets at work", live(&graphs::hundred_now(false))),
@@ -318,10 +320,52 @@ fn the_mouse_says_what_is_known_of_a_node() {
     says(&text, &["it waits for ui-bundle"]);
 }
 
+#[test]
+fn the_mouse_says_what_a_shared_build_cost_and_whom_it_served() {
+    let run = graphs::two_of_one_build();
+    let has = |name: &str, all: &[&str]| {
+        let text = told(&run, name);
+        for words in all {
+            assert!(text.contains(words), "no {words:?} in {text}");
+        }
+    };
+    let build = [
+        "build of api, web passed",
+        "16s",
+        "4s into the run",
+        "1m 58s in all",
+        "api-tests, in its time",
+        "web-tests, which waited 14s",
+    ];
+    has("api, web", &build);
+    // What the line leaves out, because the build has it: the whole time of the target.
+    has("api-tests", &["25s"]);
+    has("web-tests", &["18s", "14s"]);
+}
+
+/// Three waits have a line each and the last one counts the others. A box with few lines has fewer.
+#[test]
+fn the_longest_waits_for_a_build_are_named_and_the_others_counted() {
+    let graph = graph(&graphs::three_builds());
+    let waits = |size| {
+        let text = text(&graph, size);
+        let waited = text.matches(" for the build that ").count();
+        let counted = text.lines().find_map(|line| line.split_once(", and "));
+        (waited, counted.map(|(_, more)| more.trim().to_owned()))
+    };
+    assert_eq!(waits((110, 24)), (3, Some("4 more waited".into())));
+    assert_eq!(waits((56, 16)).0, 2);
+    let two = self::graph(&graphs::two_of_one_build());
+    let one = "web-tests waited 14s for the build that api-tests made";
+    let text = text(&two, (110, 24));
+    assert!(text.lines().any(|line| line.trim() == one), "{text}");
+}
+
 /// The runs that the screens show, with the keys to each: those that ended on their own page, and
-/// those that go on in the details of the page Now.
+/// those that go on in the details of the page Now. Of runs with shared builds the time line too,
+/// which has a row for each.
 fn shown() -> Vec<(&'static str, &'static str, Status)> {
-    let (ended, now) = ("2 enter v", "1 v");
+    let (ended, line, now) = ("2 enter v", "2 enter", "1 v");
     vec![
         ("13 targets", ended, with_run(graphs::thirteen(false))),
         (
@@ -348,6 +392,18 @@ fn shown() -> Vec<(&'static str, &'static str, Status)> {
             with_running(graphs::hundred_now(true)),
         ),
         ("a run without a record", ended, story()),
+        ("one build", ended, with_run(graphs::two_of_one_build())),
+        ("three builds", ended, with_run(graphs::three_builds())),
+        (
+            "one build on the time line",
+            line,
+            with_run(graphs::two_of_one_build()),
+        ),
+        (
+            "three builds on the time line",
+            line,
+            with_run(graphs::three_builds()),
+        ),
     ]
 }
 

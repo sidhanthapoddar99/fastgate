@@ -3,10 +3,10 @@
 //! read, so that a new one is a new entry here and nothing else.
 
 use super::read::{duration, unsigned};
-use super::{Command, TargetCost, Waits, short_id, why_ran};
+use super::{Command, Held, TargetCost, Waits, short_id, why_ran};
 use crate::store::{
-    ASKED_SCHEMA, MEANS_SCHEMA, OVERLAP_SCHEMA, SAVED_SCHEMA, SHORT_ID_SCHEMA, STARTER_SCHEMA,
-    UNITS_SCHEMA, WAITS_SCHEMA, WHY_RAN_SCHEMA, WIDTHS_SCHEMA,
+    ASKED_SCHEMA, BUILDS_SCHEMA, MEANS_SCHEMA, OVERLAP_SCHEMA, SAVED_SCHEMA, SHORT_ID_SCHEMA,
+    STARTER_SCHEMA, UNITS_SCHEMA, WAITS_SCHEMA, WHY_RAN_SCHEMA, WIDTHS_SCHEMA,
 };
 use crate::timings::{clamp, nanos};
 use fastgate_base::starter::Starter;
@@ -175,6 +175,26 @@ pub(super) const OF_TARGET: &[Newer<TargetCost>] = &[
         read: |t, cells| {
             let (why, name) = (cells.get("why_ran")?, cells.get("ran_name")?);
             t.why_ran = why_ran::read(why, cells.get("ran_changed")?, name);
+            Ok(())
+        },
+    },
+    Newer {
+        schema: BUILDS_SCHEMA,
+        names: &["queued_ns", "queued_for", "start_wait_ns"],
+        cells: |t| {
+            let held = &t.held;
+            vec![
+                held.queued.map(nanos).into(),
+                held.queued_for.clone().into(),
+                held.room.map(nanos).into(),
+            ]
+        },
+        read: |t, cells| {
+            t.held = Held {
+                queued: cells.time("queued_ns")?,
+                queued_for: cells.get("queued_for")?,
+                room: cells.time("start_wait_ns")?,
+            };
             Ok(())
         },
     },

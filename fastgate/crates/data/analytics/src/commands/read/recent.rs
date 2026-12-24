@@ -4,7 +4,9 @@ use super::Listing;
 use super::window::list;
 use super::{duration, lines, measured, parts, unsigned};
 use crate::commands::records::fill_graphs;
-use crate::commands::{Busy, Cases, Cause, Command, Failed, Phases, Reused, TargetCost, Waits};
+use crate::commands::{
+    Busy, Cases, Cause, Command, Failed, Held, Phases, Reused, TargetCost, Waits,
+};
 use crate::commands::{columns, units};
 use fastgate_base::starter::Starter;
 use rusqlite::{Connection, Row, params};
@@ -178,6 +180,7 @@ fn target(row: &Row<'_>) -> rusqlite::Result<TargetCost> {
         cpu: measured(busy, row.get(11)?),
         phases: phases_reason.map_or(Ok(phases), Err),
         waits: Waits::default(),
+        held: Held::default(),
         why_ran: None,
         placement: placement
             .map(|name| Ok::<_, rusqlite::Error>((name, row.get(17)?)))

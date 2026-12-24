@@ -241,19 +241,13 @@ fn waiting(w: &fastgate_queue::view::Waiting) -> Waiting {
         memory: w.memory,
         waited_ms: w.waited_ms,
         place: w.place,
-        kind: w.reason.as_ref().and_then(reason_kind),
+        kind: w.reason.as_ref().and_then(crate::wait::kind),
         why: w.why.clone(),
         expected_ms: w.expected_ms,
         ahead: w.ahead.iter().map(ToString::to_string).collect(),
         holding: w.holding.iter().map(ToString::to_string).collect(),
         estimate_ms: w.estimate_ms,
     }
-}
-
-/// The reason's `kind`, as the queue's own JSON names it, so the two never differ.
-fn reason_kind(reason: &fastgate_schedule::schedule::Reason) -> Option<String> {
-    let value = serde_json::to_value(reason).ok()?;
-    value.get("kind")?.as_str().map(str::to_owned)
 }
 
 fn priority(p: Priority) -> &'static str {

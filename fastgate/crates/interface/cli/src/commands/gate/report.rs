@@ -73,6 +73,9 @@ pub(super) struct Report {
     short_id: Option<String>,
     /// What its grant held until it ended, once its costs are known.
     widths: Option<Widths>,
+    /// What set its end, once its costs are known.
+    #[serde(skip)]
+    end_set_by: Option<serde_json::Value>,
     /// What it shows until it prints this, once it asked the queue.
     #[serde(skip)]
     pub(super) shown: Option<super::shown::Shown>,
@@ -130,6 +133,7 @@ impl Report {
             kept: None,
             short_id: None,
             widths: None,
+            end_set_by: None,
             shown: None,
             packages: None,
             day_old: None,

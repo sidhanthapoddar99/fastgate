@@ -3,7 +3,7 @@
 use super::super::{GIB, SECOND, starter, tree};
 use super::log_of;
 use fastgate_status::{
-    CaseCounts, CommandFailure, CommandParts, CommandRun, Cpu, Part, ReusedPass, ShownBy,
+    CaseCounts, CommandFailure, CommandParts, CommandRun, Cpu, Held, Part, ReusedPass, ShownBy,
     TargetCost, TargetPhases, Writes,
 };
 
@@ -58,6 +58,7 @@ pub(super) fn cost(project: &str, run: &str, ran: &Ran) -> TargetCost {
         average_bytes: Some((peak * 0.6 * GIB as f64) as u64),
         log: Some(log_of(project, run, target)),
         why_ran: None,
+        held: Held::default(),
     }
 }
 

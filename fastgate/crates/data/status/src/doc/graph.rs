@@ -17,6 +17,60 @@ pub struct RunGraph {
     /// did not wait for one that it knows of.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder_wait_ms: Option<u64>,
+    /// The builds that served more than one target, in the order they started. `None`: not
+    /// recorded, so each build is only known as time of a target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub builds: Option<Vec<SharedBuild>>,
+}
+
+/// A build that one target of the run made and others used too.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedBuild {
+    /// The target that made it, in whose time it is.
+    pub made_by: String,
+    /// What it built, by name. Empty: all there is.
+    pub packages: Vec<String>,
+    /// `passed` or `failed`.
+    pub status: String,
+    pub start_ms: u64,
+    pub wall_ms: u64,
+    /// `None`: nothing counted it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_ms: Option<u64>,
+    /// The other targets that used it, by name.
+    pub users: Vec<BuildUser>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuildUser {
+    pub target: String,
+    /// How long it waited for the build.
+    pub waited_ms: u64,
+}
+
+impl SharedBuild {
+    pub fn end_ms(&self) -> u64 {
+        self.start_ms.saturating_add(self.wall_ms)
+    }
+
+    /// `api, web`, or the first of them and how many more there are.
+    pub fn title(&self) -> String {
+        match self.packages.as_slice() {
+            [] => "all packages".into(),
+            [one, more @ ..] if more.len() > 1 => format!("{one} and {} more", more.len()),
+            few => few.join(", "),
+        }
+    }
+
+    /// `the build of api and web`.
+    pub fn in_words(&self) -> String {
+        match self.packages.as_slice() {
+            [] => "the build of all packages".into(),
+            [one] => format!("the build of {one}"),
+            [one, two] => format!("the build of {one} and {two}"),
+            _ => format!("the build of {}", self.title()),
+        }
+    }
 }
 
 /// One script that ran for the targets that need it.

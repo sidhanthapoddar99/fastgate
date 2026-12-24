@@ -121,6 +121,14 @@ fn running_line(r: &Running) -> String {
     )
 }
 
+/// What it waits for in the one word every view has for that: ` for memory`. Empty where its own
+/// reason says it alone.
+fn waits_for(w: &Waiting) -> String {
+    let kind = w.reason.as_ref().and_then(fastgate_status::wait::kind);
+    let word = kind.as_deref().and_then(fastgate_status::wait::for_what);
+    word.map(|word| format!(" {word}")).unwrap_or_default()
+}
+
 fn waiting_line(w: &Waiting) -> String {
     let place = if w.place > 0 {
         format!("{}.", w.place)
@@ -132,13 +140,14 @@ fn waiting_line(w: &Waiting) -> String {
         .map(|e| format!(" (about {} more)", duration(e)))
         .unwrap_or_default();
     format!(
-        "  {place} {}  {}  {}  {} ({})  waited {}{eta}, started by {}: {}\n",
+        "  {place} {}  {}  {}  {} ({})  waited {}{}{eta}, started by {}: {}\n",
         w.run,
         w.project,
         folder(&w.worktree),
         w.target,
         w.class.name(),
         duration(w.waited_ms),
+        waits_for(w),
         w.started_by.label(),
         w.why
     )
@@ -290,7 +299,7 @@ fn why_text(w: &Why) -> String {
     if wait.place > 0 {
         let _ = write!(out, " at place {}", wait.place);
     }
-    let _ = write!(out, ": {}", wait.why);
+    let _ = write!(out, "{}: {}", waits_for(wait), wait.why);
     if !w.ahead.is_empty() {
         let names: Vec<String> = w.ahead.iter().map(ToString::to_string).collect();
         let _ = write!(out, "; ahead of it: {}", names.join(", "));
@@ -483,5 +492,32 @@ mod tests {
             why_text(&why),
             "run run-b waits at place 1: it needs 2 threads; about 400ms more\n"
         );
+    }
+
+    /// A reason with numbers of its own stands behind the word that every view has for it.
+    #[test]
+    fn a_wait_has_the_word_that_every_view_has_for_it() {
+        use fastgate_schedule::schedule::Reason;
+        let mut w = waiting(48_000, None);
+        w.reason = Some(Reason::ShareMemory {
+            need: 2,
+            free: 1,
+            checkout: false,
+        });
+        let line = waiting_line(&w);
+        assert!(
+            line.contains("  waited 48s for memory, started by"),
+            "{line}"
+        );
+        let why = Why {
+            run: &w.run,
+            state: "waiting",
+            ahead: Vec::new(),
+            waiting: Some(&w),
+            running: None,
+            memory_start_block: None,
+        };
+        let said = "run run-b waits at place 1 for memory: it needs 2 threads\n";
+        assert_eq!(why_text(&why), said);
     }
 }

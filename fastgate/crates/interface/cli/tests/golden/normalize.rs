@@ -21,6 +21,7 @@ const LIVE_KEYS: &[&str] = &[
     "waiting_ms",
     "idle_ms",
     "in_run_queue_ms",
+    "queued_ms",
     "running_ms",
     "waited_ms",
     "memory_now",

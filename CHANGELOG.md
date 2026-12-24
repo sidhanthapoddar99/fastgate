@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.1
+
+Added
+
+- **The graph of a run shows the builds that several targets shared.** Such a build stands in a column of its own between the scripts and the tests, with its packages and its time, and lines to each target that used it. A test behind it shows only its own time, so the times on a line add up. The time line has a row for each such build. A run in which no build served two targets has no new column: a target that built for itself says `build 2s, tests 5s` on its line.
+- **The line below the graph names the build too in what set the end of the run,** such as `gen-types 3s, then the build of api and web 16s, then api-tests 9s set the end`. For a gate it names what set the end of each rung. Below it stand the longest waits for a build of another target: `web-tests waited 14s for the build that api-tests made`.
+- **The plain output of a run and the text of a gate have the same line,** once these parts took 5 seconds together. `--json` has it as `end_set_by`, with each part and its time.
+- `--json` says of each target which builds of other targets it used, who made them, what they cost and how long it waited (`targets[].shared_builds`). `fastgate status --machine --json` has the builds of a run that ended in `graph.builds`, and what each target waited for before its start in `held`.
+
+Changed
+
+- **One wait has the same words everywhere.** `fastgate queue`, `fastgate queue why`, `fastgate status --machine`, the live view and the end of a run now all say `for memory`, `for threads`, `for a build folder`, `for a script` and so on, and the queue's numbers follow: `waited 48s for memory, started by you: it needs 4.0 GiB and 2.1 GiB is free`.
+- A target that waited for a script it needs now has the reason `step` in `in_run_queue_reason`. Before, it had `setup`, as the targets that start first have.
+
 ## 0.8.0
 
 Added

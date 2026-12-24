@@ -7,6 +7,7 @@
 //! a view.
 
 pub mod builds;
+pub mod chain;
 pub mod doc;
 mod gather;
 pub mod outcome;
@@ -18,6 +19,7 @@ pub use doc::*;
 pub use gather::{Disk, Gatherer, Runs, Setup};
 /// How many causes the document lists.
 pub use read::commands::CAUSES;
+pub use read::commands::ended as ended_run;
 /// How many of the newest runs the history, and the per-project runs and times, count.
 pub use read::history::RUNS as HISTORY_RUNS;
 pub use read::machine::system;

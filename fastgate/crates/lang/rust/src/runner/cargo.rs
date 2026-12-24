@@ -13,7 +13,7 @@ use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::Retire;
 use fastgate_exec::process::capture::MAX_OUTPUT;
 use fastgate_exec::process::drain::Watch;
-use fastgate_run::contract::{Built, RunCtx};
+use fastgate_run::contract::{Built, MadeBuild, RunCtx};
 use fastgate_run::judge::tool_error::ToolError;
 use fastgate_run::placement::Placement;
 use fastgate_run::process::{Apart, Captured, Launcher};
@@ -262,6 +262,50 @@ pub(super) struct GuardedBuild {
     pub compiler: Option<String>,
     pub stale_guard: Option<fastgate_diag::StaleBuildGuard>,
     pub observed_inputs: Option<crate::stale_guard::ObservedInputs>,
+    /// Who made it and what that took. `None` for a question, which builds nothing.
+    pub made: Option<MadeBuild>,
+}
+
+/// The calls of one build so far: when the first began, how long until the last ended, and the
+/// processor time of all of them for as long as it is known.
+struct Calls {
+    began_ms: u64,
+    began: Instant,
+    wall: Duration,
+    cpu: Option<Duration>,
+}
+
+impl Calls {
+    fn new() -> Self {
+        Self {
+            began_ms: fastgate_base::time::now_ms(),
+            began: Instant::now(),
+            wall: Duration::ZERO,
+            cpu: Some(Duration::ZERO),
+        }
+    }
+
+    /// Runs `call` and counts what the target's processes used meanwhile.
+    fn count<T>(&mut self, ctx: &RunCtx<'_>, call: impl FnOnce() -> T) -> T {
+        let before = ctx.launcher.charged();
+        let out = call();
+        let used = ctx.launcher.charged_since(before);
+        self.cpu = self.cpu.zip(used).map(|(all, one)| all + one);
+        self.wall = self.began.elapsed();
+        out
+    }
+
+    /// The build of `argv` that they were, `passed` or not.
+    fn made(&self, ctx: &RunCtx<'_>, argv: &[String], passed: bool) -> MadeBuild {
+        MadeBuild {
+            made_by: ctx.whole_target().to_owned(),
+            packages: super::args::packages(argv),
+            started_ms: self.began_ms,
+            wall_ms: fastgate_base::time::millis(self.wall),
+            cpu_ms: self.cpu.map(fastgate_base::time::millis),
+            passed,
+        }
+    }
 }
 
 /// The target's built binaries, or why they did not build, and what the result says of the build.
@@ -454,7 +498,8 @@ pub(super) fn guarded_build(
             )
         })
     };
-    let mut captured = compiled(first)?;
+    let mut calls = Calls::new();
+    let mut captured = calls.count(ctx, || compiled(first))?;
 
     let mut retry_lock = None;
     for call_num in 1..=MAX_CALLS {
@@ -464,6 +509,7 @@ pub(super) fn guarded_build(
                 compiler: compiler_version,
                 stale_guard: guard().report(ctx.root),
                 observed_inputs: None,
+                made: Some(calls.made(ctx, argv, false)),
             });
         }
         // Release the session mutex before the exit hook needs it again.
@@ -481,17 +527,20 @@ pub(super) fn guarded_build(
         if !again {
             break;
         }
-        captured = compiled(turn()?)?;
+        let next = turn()?;
+        captured = calls.count(ctx, || compiled(next))?;
     }
 
     let mut guard = guard();
     guard.record();
     drop(retry_lock);
+    let passed = captured.end.exit == Some(0);
     Ok(GuardedBuild {
         captured,
         compiler: compiler_version,
         stale_guard: guard.report(ctx.root),
         observed_inputs: collect_observed.then(|| guard.observed_inputs()),
+        made: Some(calls.made(ctx, argv, passed)),
     })
 }
 

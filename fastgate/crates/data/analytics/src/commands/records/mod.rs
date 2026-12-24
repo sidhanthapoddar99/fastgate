@@ -2,10 +2,12 @@
 //! each target worked on, how it was built, what was asked of it and what else its pass rests on.
 //! Each of the four stands on its own, and `None` always means that nobody knows it.
 
+mod builds;
 mod cases;
 mod graph;
 mod read;
 
+pub use builds::{BuildUse, SharedBuild, shared_builds};
 pub use cases::{Listed, case_mark};
 pub use graph::{Graph, Needs};
 pub use read::{Kept, records, started_before};
@@ -32,6 +34,9 @@ pub struct Records {
     /// One for each target it was to run, or for each part of a target that has parts, and one for
     /// each unit of a gate's lint, typecheck and check steps.
     pub proofs: Vec<Proof>,
+    /// The targets that took their tests from a build of another one. `None`: nobody looked, as in a
+    /// command that ran no target.
+    pub builds: Option<Vec<BuildUse>>,
 }
 
 /// The files that Git tracks and that were saved since the checkout's last kept command started,
@@ -156,7 +161,7 @@ pub(super) fn insert(
     for proof in &records.proofs {
         insert_proof(tx, &c.id, proof)?;
     }
-    Ok(())
+    builds::insert(tx, &c.id, records.builds.as_deref(), known)
 }
 
 fn insert_proof(tx: &Transaction<'_>, id: &str, p: &Proof) -> rusqlite::Result<()> {

@@ -29,8 +29,8 @@ pub use read::{
     first_of_version, newest_end, project_of, projects, read, started_in, versions, window,
 };
 pub use records::{
-    Changed, Graph, Kept, Listed, Needs, Proof, Question, Records, StepCost, case_mark, records,
-    started_before,
+    BuildUse, Changed, Graph, Kept, Listed, Needs, Proof, Question, Records, SharedBuild, StepCost,
+    case_mark, records, shared_builds, started_before,
 };
 pub(crate) use short_id::fill_all;
 pub use short_id::{SHORT_ID_LEAST, SHORT_ID_LEN, ShownBy, find, is_short_id};
@@ -181,6 +181,8 @@ pub struct TargetCost {
     pub phases: Measured<Phases>,
     /// What it waited for others inside its wall time.
     pub waits: Waits,
+    /// What it waited for before its own work began.
+    pub held: Held,
     /// What its own look for a pass said. `None`: not recorded, as before 0.7.1, or it did not
     /// look. [`Command::why_ran`] has the whole answer.
     pub why_ran: Option<WhyRan>,
@@ -230,6 +232,18 @@ pub struct Waits {
     /// How long at least one of its cases waited for a connection of the test database broker that
     /// other runs held. Other cases of the target can have run meanwhile.
     pub broker: Option<Duration>,
+}
+
+/// What kept a target from its start. `None`: nobody recorded it, as in every row that fastgate
+/// wrote before 0.8.1, or it had no such wait.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Held {
+    /// From the grant of the command to the start of the target.
+    pub queued: Option<Duration>,
+    /// What that was for last, as a word of [`fastgate_base::wait_for::WaitFor`].
+    pub queued_for: Option<String>,
+    /// How long its commands waited until the machine had room to start them.
+    pub room: Option<Duration>,
 }
 
 /// A target whose verified pass was reused.

@@ -77,6 +77,7 @@ Runs targets and judges each case against its time limit. A case with no result 
 - After a failure fastgate starts no new work, apart from the other cases in the failing case's module.
 - Choose the output with one flag. `--agent` prints a short summary and is the default through a pipe. `--json` prints one document. `--events` streams JSON Lines. `--headless` prints nothing and leaves the verdict to the exit code.
 - Every run writes a log, and `--agent` and `--json` name it. `--log <path>` picks the file, which must lie below `logs/` in fastgate's home.
+- From 0.8.1, a run and a gate say what set their end, once that took 5 seconds: `gen-types 3.0s, then the build of api and web 16s, then api-tests 9.0s set the end of the run`. When a run is too slow, look at these first.
 - `--max-output <lines>` sets the most lines of failures shown, 30 by default; the log holds the rest. On Linux, `--write-cap <bytes>` stops the run once its measured disk writes pass that amount.
 
 Exit 1 means that a case failed, crashed or ran over its limit, or that a build failed. A case whose process something else killed, such as the kernel when memory is short, has no result. Exit 3 means that something has no result, or that `--changed` found no change (FG6026). When a Rust target's tests do not build, its doctests do not run either, also with `--no-fail-fast`, and the target's log and the `notes` of the error in `--json` say so.

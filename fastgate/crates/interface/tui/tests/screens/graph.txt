@@ -139,6 +139,56 @@ Builds are not recorded one by one: each is in the time of its target
 It waited 4s for a free build folder before it queued
 Builds are not recorded one by one: each is in the time
 of its target
+=== one shared build, 110 cells, 24 lines ===
+ Scripts              Builds               Tests
+ ✓ gen-types  3s  ━━━ ✓ api, web  16s  ━┯━ ✓ api-tests  1,208 passed                   9s ◂
+                                        └─ ✓ web-tests  480 passed                     4s
+                                           ✓ docs       12 passed, build 2s, tests 5s  7s
+◂ gen-types 3s, then the build of api and web 16s, then api-tests 9s set the end
+web-tests waited 14s for the build that api-tests made
+=== one shared build, 56 cells, 16 lines ===
+ ✓ gen-types                                      3s
+ ┗ ✓ api, web                                    16s
+   ┡ ✓ api-tests  1,208 passed                    9s ◂
+   └ ✓ web-tests  480 passed                      4s
+ ✓ docs           12 passed, build 2s, tests 5s   7s
+◂ gen-types 3s, then the build of api and web 16s, then
+api-tests 9s set the end
+web-tests waited 14s for the build that api-tests made
+=== three shared builds, 110 cells, 24 lines ===
+ Scripts                 Builds                      Tests
+ ✓ gen-types   3s  ━━━━━ ✓ core and 4 more  42s  ━┱─ ✓ core-api    1,208 passed                     31s
+                                                  ┠─ ✓ core-http   310 passed                       12s
+                                                  ┠─ ✓ core-queue  96 passed                         9s
+                                                  ┠─ ✓ core-store  214 passed                       26s
+                                                  ┡━ ✓ core-cli    604 passed                       52s ◂
+                                                  └─ ✓ core-tui    853 passed                       19s
+ ✓ ui-bundle  14s  ───── ✓ ui               23s  ─┬─ ✓ ui-browser  31 passed, also needs gen-types  39s
+                                                  └─ ✓ ui-unit     74 passed                         6s
+                         ✓ all packages      9s  ─┬─ ✓ tools       9 passed                          2s
+                                                  └─ ✓ tools-docs  4 passed                          1s
+                                                     ✓ lints       1 passed                          3s
+◂ gen-types 3s, then the build of core and 4 more 42s, then core-cli 52s set the end
+core-http waited 41s for the build that core-api made
+core-queue waited 41s for the build that core-api made
+core-store waited 40s for the build that core-api made, and 4 more waited
+=== three shared builds, 56 cells, 16 lines ===
+ ✓ gen-types                                        3s
+ ┗ ✓ core and 4 more                               42s
+   ┡ ✓ core-cli         604 passed                 52s ◂
+   └ ✓ 5 more           passed                   ≤ 31s
+ ✓ ui-bundle                                       14s
+ └ ✓ ui                                            23s
+   ├ ✓ ui-browser       31 passed, also needs …    39s
+   └ ✓ ui-unit          74 passed                   6s
+ ✓ all packages                                     9s
+ └ ✓ 2 of them          passed                    ≤ 2s
+ ✓ lints                1 passed                    3s
+◂ gen-types 3s, then the build of core and 4 more 42s,
+then core-cli 52s set the end
+core-http waited 41s for the build that core-api made
+core-queue waited 41s for the build that core-api made,
+and 5 more waited
 === 100 targets, 110 cells, 24 lines ===
  Scripts              Tests
  ✓ gen-types  3s  ─┬─ ✓ crate-14  40 passed    13s

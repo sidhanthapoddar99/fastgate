@@ -4,13 +4,27 @@
 use super::Sheet;
 use crate::cx::Cx;
 use crate::fmt;
-use crate::model::graph::{Column, Graph, Last, State};
+use crate::model::graph::{Column, Graph, Last, Node, State, Wait};
 use crate::say::list;
 use crate::theme::Role;
 use crate::widgets::wrapped;
 use ratatui::text::{Line, Span};
 
-pub(super) fn lines(cx: &Cx<'_>, graph: &Graph, width: u16) -> Vec<Line<'static>> {
+/// The waits for a build that have a line of their own.
+const WAITS: usize = 3;
+
+/// In `rows` lines with the picture. The waits have fewer lines where all of this would take more
+/// than a third of them.
+pub(super) fn lines(cx: &Cx<'_>, graph: &Graph, (width, rows): (u16, usize)) -> Vec<Line<'static>> {
+    let most = graph.waits.len().min(WAITS);
+    let fits = (1..=most).rev().find_map(|waits| {
+        let lines = with(cx, graph, width, waits);
+        (waits == 1 || lines.len() * 3 <= rows).then_some(lines)
+    });
+    fits.unwrap_or_else(|| with(cx, graph, width, 0))
+}
+
+fn with(cx: &Cx<'_>, graph: &Graph, width: u16, waits: usize) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     if !graph.outside.is_empty() {
         let (sign, ..) = State::Failed.look();
@@ -23,7 +37,7 @@ pub(super) fn lines(cx: &Cx<'_>, graph: &Graph, width: u16) -> Vec<Line<'static>
     if let Some(last) = graph.last {
         lines.extend(wrapped(cx.theme, Role::Text, &ended(graph, last), width));
     }
-    for text in said(graph) {
+    for text in waited(graph, waits).into_iter().chain(said(graph)) {
         lines.extend(wrapped(cx.theme, Role::Dim, &text, width));
     }
     lines
@@ -33,6 +47,9 @@ pub(super) fn lines(cx: &Cx<'_>, graph: &Graph, width: u16) -> Vec<Line<'static>
 fn ended(graph: &Graph, last: Last) -> String {
     let name = &graph.nodes[last.node].name;
     let sign = super::label::LAST;
+    if let Some(chain) = &graph.chain {
+        return format!("{sign} {chain} set the end");
+    }
     match last.after {
         Some(script) => format!(
             "{sign} {name} ended last, and it started once {} was done",
@@ -40,6 +57,21 @@ fn ended(graph: &Graph, last: Last) -> String {
         ),
         None => format!("{sign} {name} ended last"),
     }
+}
+
+/// The `most` longest waits for the build of another target. The last line counts the others.
+fn waited(graph: &Graph, most: usize) -> Vec<String> {
+    let line = |wait: &Wait| {
+        let (target, took, maker) = (&wait.target, fmt::took(wait.ms), &wait.maker);
+        format!("{target} waited {took} for the build that {maker} made")
+    };
+    let lines = graph.waits.iter().take(most).map(line);
+    let mut lines: Vec<String> = lines.collect();
+    let more = graph.waits.len().saturating_sub(most);
+    if let Some(last) = lines.last_mut().filter(|_| more > 0) {
+        last.push_str(&format!(", and {} more waited", fmt::number(more as u64)));
+    }
+    lines
 }
 
 fn said(graph: &Graph) -> Vec<String> {
@@ -67,7 +99,8 @@ fn said(graph: &Graph) -> Vec<String> {
         1..=3 => said.push(format!("What {} needed is not recorded", list(&unknown))),
         n => said.push(format!("What {n} of its targets needed is not recorded")),
     }
-    if targets().any(|n| n.state != State::Reused && n.ms.is_some()) {
+    let ran = |n: &Node| n.state != State::Reused && n.ms.is_some();
+    if !graph.knows_builds && targets().any(ran) {
         said.push("Builds are not recorded one by one: each is in the time of its target".into());
     }
     said

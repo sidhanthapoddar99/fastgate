@@ -1,8 +1,8 @@
 use super::*;
-use crate::commands::Waits;
 use crate::commands::{
     Busy, Cases, Command, Ended, Parts, Phases, Reused, TargetCost, record_ended,
 };
+use crate::commands::{Held, Waits};
 use crate::store::MIGRATIONS;
 use crate::{Reader, Store};
 use fastgate_base::starter::Starter;
@@ -125,6 +125,7 @@ fn measured(target: &str) -> TargetCost {
         placement: None,
         peak_bytes: Some(500),
         waits: Waits::default(),
+        held: Held::default(),
         why_ran: None,
         average_bytes: Some(300),
         log: None,
@@ -140,6 +141,7 @@ fn unmeasured(target: &str) -> TargetCost {
         cpu: Err("no cgroup measured it".into()),
         peak_bytes: None,
         waits: Waits::default(),
+        held: Held::default(),
         why_ran: None,
         average_bytes: None,
         ..measured(target)

@@ -180,27 +180,33 @@ enum WorkerEvent {
 }
 
 /// Why a leaf starts only now. One that could have started before says what it `waited` for then,
-/// also when it is the first to start after the run's `setup`.
-fn reason(setup: bool, waited: Option<WaitFor>, parallel: bool) -> WaitFor {
-    match waited {
-        _ if !parallel && !setup => WaitFor::Serial,
-        Some(why) if parallel => why,
-        _ if setup => WaitFor::Setup,
-        _ => WaitFor::Threads,
+/// also when it is the first to start after what it had to wait for: `begins` says whether that is
+/// the run's setup or the shared scripts.
+fn reason(begins: Option<WaitFor>, waited: Option<WaitFor>, parallel: bool) -> WaitFor {
+    match (begins, waited) {
+        (None, _) if !parallel => WaitFor::Serial,
+        (_, Some(why)) if parallel => why,
+        (Some(begins), _) => begins,
+        (None, _) => WaitFor::Threads,
     }
 }
 
 #[test]
 fn a_leaf_says_what_it_waited_for_last() {
-    for (setup, waited, parallel, why) in [
-        (true, None, true, WaitFor::Setup),
-        (true, Some(WaitFor::Memory), true, WaitFor::Memory),
-        (false, Some(WaitFor::Copies), true, WaitFor::Copies),
-        (false, None, true, WaitFor::Threads),
-        (true, None, false, WaitFor::Setup),
-        (false, Some(WaitFor::Threads), false, WaitFor::Serial),
+    let (setup, step) = (Some(WaitFor::Setup), Some(WaitFor::Step));
+    for (begins, waited, parallel, why) in [
+        (setup, None, true, WaitFor::Setup),
+        (setup, Some(WaitFor::Memory), true, WaitFor::Memory),
+        (step, None, true, WaitFor::Step),
+        (step, Some(WaitFor::Memory), true, WaitFor::Memory),
+        (step, None, false, WaitFor::Step),
+        (None, Some(WaitFor::Copies), true, WaitFor::Copies),
+        (None, None, true, WaitFor::Threads),
+        (setup, None, false, WaitFor::Setup),
+        (None, Some(WaitFor::Threads), false, WaitFor::Serial),
     ] {
-        assert_eq!(reason(setup, waited, parallel), why, "{setup} {waited:?}");
+        let told = reason(begins, waited, parallel);
+        assert_eq!(told, why, "{begins:?} {waited:?}");
     }
 }
 
@@ -629,8 +635,11 @@ impl Driver<'_, '_> {
         let left = self.waits(batch, &ready);
         let waited = std::mem::replace(&mut batch.waits, left);
         let why = |id: &JobId| {
-            let setup = first || after_steps && prepare::needs_steps(config, id);
-            reason(setup, waited.get(id).copied(), parallel)
+            let begins = match after_steps && prepare::needs_steps(config, id) {
+                true => Some(WaitFor::Step),
+                false => first.then_some(WaitFor::Setup),
+            };
+            reason(begins, waited.get(id).copied(), parallel)
         };
         let initial_wave = batch.spans.is_empty() && batch.steps.is_empty();
         let result = batch.graph.submit_ready_where(

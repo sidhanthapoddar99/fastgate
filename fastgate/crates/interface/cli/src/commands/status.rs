@@ -229,7 +229,10 @@ fn text(s: &Status) -> String {
         }
         for waiting in &queue.waiting {
             let context = waiting.queue_context();
-            let _ = write!(out, "waiting   {} {}", waiting.run, waiting.why);
+            let word = waiting.kind.as_deref();
+            let word = word.and_then(fastgate_status::wait::for_what);
+            let word = word.map(|word| format!(" {word}:")).unwrap_or_default();
+            let _ = write!(out, "waiting   {}{word} {}", waiting.run, waiting.why);
             if !context.is_empty() {
                 let _ = write!(out, " · {context}");
             }

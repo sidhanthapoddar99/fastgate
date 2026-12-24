@@ -3,8 +3,8 @@
 
 use super::*;
 use crate::store::{
-    ASKED_SCHEMA, MEANS_SCHEMA, OVERLAP_SCHEMA, SAVED_SCHEMA, SHORT_ID_SCHEMA, STARTER_SCHEMA,
-    UNITS_SCHEMA, WAITS_SCHEMA, WHY_RAN_SCHEMA, WIDTHS_SCHEMA,
+    ASKED_SCHEMA, BUILDS_SCHEMA, MEANS_SCHEMA, OVERLAP_SCHEMA, SAVED_SCHEMA, SHORT_ID_SCHEMA,
+    STARTER_SCHEMA, UNITS_SCHEMA, WAITS_SCHEMA, WHY_RAN_SCHEMA, WIDTHS_SCHEMA,
 };
 use fastgate_base::widths::{Cores, Kind, Saw, Width, Widths};
 
@@ -56,6 +56,11 @@ fn told() -> Command {
         others: Some(Duration::from_millis(11)),
         broker: Some(Duration::from_millis(12)),
     };
+    t.held = Held {
+        queued: Some(Duration::from_millis(13)),
+        queued_for: Some("threads".into()),
+        room: Some(Duration::from_millis(14)),
+    };
     t.why_ran = Some(WhyRan {
         changed: vec!["files".into(), "toolchain".into()],
         name: Some("HOME".into()),
@@ -103,6 +108,9 @@ fn known_at(step: u32) -> Command {
     }
     if lacks(WHY_RAN_SCHEMA) {
         t.why_ran = None;
+    }
+    if lacks(BUILDS_SCHEMA) {
+        t.held = Held::default();
     }
     c
 }

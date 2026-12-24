@@ -1,14 +1,15 @@
 //! The graph of a run that ended, from what it recorded.
 
-use super::{Column, Graph, Last, Node, Source, State, TEST, Unit};
+use super::{Column, Graph, Last, Node, Source, State, TEST, Unit, Wait};
 use crate::app::opened::OpenTarget;
 use crate::fmt;
-use crate::model::runs::{cases_of, silent};
+use crate::model::runs::cases_of;
 use crate::model::spent::started;
+use fastgate_status::chain::{self, Chain, Work};
 use fastgate_status::{CommandFailure, CommandRun, RunGraph, TargetCost, outcome};
 
-/// What needs a script starts this soon after its end, unless something else holds it.
-const AT_ONCE_MS: u64 = 1_000;
+/// The shortest wait for a build that is worth a line.
+const A_LONG_WAIT_MS: u64 = 1_000;
 
 /// `targets`: those of the run by start time. `None`: the run did not record what they needed.
 pub(crate) fn of_run(run: &CommandRun, targets: &[OpenTarget<'_>]) -> Option<Graph> {
@@ -26,11 +27,19 @@ pub(crate) fn of_run(run: &CommandRun, targets: &[OpenTarget<'_>]) -> Option<Gra
     }
     made.reused();
     made.never_ran();
-    let (last, red) = (made.last(), made.red_first());
+    let chain = Chain::of(run);
+    let mut last = chain.as_ref().and_then(|chain| made.last(chain));
+    let red = made.red_first();
     let outside = made.outside();
+    made.builds(last.as_mut());
+    let links = chain.map(|chain| chain.links(run)).unwrap_or_default();
+    let told = record.builds.is_some() && links.len() > 1;
     let mut graph = Graph {
+        waits: made.waits(),
         nodes: made.nodes,
         last,
+        chain: told.then(|| chain::in_words(&links, fmt::took)),
+        knows_builds: record.builds.is_some(),
         goes_on: false,
         folder_wait_ms: record.folder_wait_ms,
         outside,
@@ -89,6 +98,7 @@ impl Made<'_> {
             ms: target.cost.filter(|c| started(c)).map(|c| c.wall_ms),
             says: target.cost.map_or_else(String::new, |c| says(c, &units)),
             why: failure.filter(|_| state == State::NotRun).and_then(why_not),
+            phases: target.cost.and_then(|cost| self.phases(cost)),
             units,
             source: Source::Target(at),
             ..Node::new(Column::of(kind), target.name, state)
@@ -100,6 +110,15 @@ impl Made<'_> {
             self.first_red.push((ms, self.nodes.len()));
         }
         self.nodes.push(node);
+    }
+
+    /// What it built and tested itself. A run that did not record its shared builds does not say
+    /// whether the build was its own.
+    fn phases(&self, cost: &TargetCost) -> Option<(u64, u64)> {
+        let phases = cost.phases.read()?;
+        let known = self.record.builds.is_some() && cost.kind == TEST;
+        let build = phases.build_ms.filter(|ms| known && *ms > 0)?;
+        Some((build, phases.test_ms?))
     }
 
     /// A failure under a name that no target has: one of the scripts, or the run itself.
@@ -227,47 +246,87 @@ impl Made<'_> {
         }
     }
 
-    /// When each node ended, from the run's start. Not all of them say it.
-    fn ends(&self) -> Vec<(u64, usize)> {
-        let scripts = self.record.scripts.iter().enumerate();
-        let scripts = scripts.filter_map(|(at, s)| Some((s.start_ms? + s.wall_ms, at)));
-        let targets = self.nodes.iter().enumerate().filter_map(|(at, node)| {
-            let cost = self.cost(node)?;
-            Some((cost.end_ms.filter(|_| started(cost))?, at))
-        });
-        scripts.chain(targets).collect()
+    /// The place of the test target `name`.
+    fn test(&self, name: &str) -> Option<usize> {
+        let is_it = |node: &Node| node.column == Column::Tests && node.name == name;
+        self.nodes.iter().position(is_it)
     }
 
-    fn cost(&self, node: &Node) -> Option<&TargetCost> {
-        let kind = |cost: &&TargetCost| Column::of(&cost.kind) == node.column;
-        let named = |cost: &&TargetCost| cost.target == node.name;
-        let mut costs = self.run.targets.iter().filter(kind).filter(named);
-        costs.next().filter(|_| node.column != Column::Scripts)
-    }
-
-    /// Only of a run that came to its own end. The script that let the last target start is known
-    /// where the target started as the script ended and nothing else ended between the two: else
-    /// it may have waited for threads or memory, which no run records.
-    fn last(&self) -> Option<Last> {
-        if self.run.result == outcome::INTERRUPTED || silent(self.run).is_some() {
-            return None;
+    /// Adds the shared builds after all else, so nothing moves, and joins each to the scripts of its
+    /// maker and to the targets that used it. `last`: the one that set the end of the run.
+    fn builds(&mut self, last: Option<&mut Last>) {
+        let first = self.nodes.len();
+        let builds = self.record.builds.as_deref().unwrap_or_default();
+        for (at, build) in builds.iter().enumerate() {
+            let maker = self.test(&build.made_by).map(|at| &self.nodes[at]);
+            self.nodes.push(Node {
+                ms: Some(build.wall_ms),
+                needs: maker.and_then(|node| node.needs.clone()),
+                from: maker.map_or_else(Vec::new, |node| node.from.clone()),
+                source: Source::Build(at),
+                ..Node::new(Column::Builds, build.title(), state_of(&build.status))
+            });
         }
-        let ends = self.ends();
-        let (_, node) = *ends.iter().max_by_key(|(ms, _)| *ms)?;
-        let start = self.cost(&self.nodes[node]).and_then(|cost| cost.start_ms);
-        let of = |place: usize| ends.iter().find(|(_, at)| *at == place).map(|(ms, _)| *ms);
-        let needed = self.nodes[node].from.iter();
-        let script = needed.filter_map(|at| Some((of(*at)?, *at))).max();
-        let after = script.zip(start).filter(|((ended, script), start)| {
-            let between = |(ms, at): &(u64, usize)| at != script && *ms > *ended && ms <= start;
-            start.saturating_sub(*ended) <= AT_ONCE_MS
-                && start + AT_ONCE_MS >= *ended
-                && !ends.iter().any(between)
-        });
+        let mut order: Vec<usize> = (0..builds.len()).collect();
+        order.sort_by_key(|at| builds[*at].end_ms());
+        for at in order {
+            let users = builds[at].users.iter().map(|user| &user.target);
+            for name in users.chain([&builds[at].made_by]) {
+                if let Some(target) = self.test(name) {
+                    self.nodes[target].build = Some(first + at);
+                }
+            }
+        }
+        if let Some((last, at)) = last.and_then(|last| last.build.map(|at| (last, at))) {
+            last.build = Some(first + at);
+            self.nodes[last.node].build = last.build;
+        }
+        let behind = self.nodes.iter_mut().filter(|node| node.build.is_some());
+        for node in behind {
+            let build = node.build.map(|at| &builds[at - first]);
+            let mut costs = self.run.targets.iter();
+            let cost = costs.find(|cost| cost.kind == TEST && cost.target == node.name);
+            // The build has its time beside it, so what stands here is the rest.
+            let rest = cost
+                .zip(build)
+                .and_then(|(cost, build)| cost.after_build(build));
+            node.ms = node.ms.map(|ms| rest.unwrap_or(ms));
+            node.phases = None;
+        }
+    }
+
+    /// The end that `chain` tells, with the build still as its place in the record.
+    fn last(&self, chain: &Chain) -> Option<Last> {
+        let node = match chain.last {
+            // They stand first, in the order of the record.
+            Work::Script(at) => at,
+            Work::Target(at) => {
+                let cost = &self.run.targets[at];
+                let column = Column::of(&cost.kind);
+                let is_it = |node: &Node| node.column == column && node.name == cost.target;
+                self.nodes.iter().position(is_it)?
+            }
+        };
         Some(Last {
             node,
-            after: after.map(|((_, script), _)| script),
+            build: chain.build,
+            after: chain.script,
         })
+    }
+
+    fn waits(&self) -> Vec<Wait> {
+        let builds = self.record.builds.iter().flatten();
+        let waits = builds.flat_map(|build| {
+            let waited = |user: &fastgate_status::BuildUser| Wait {
+                target: user.target.clone(),
+                maker: build.made_by.clone(),
+                ms: user.waited_ms,
+            };
+            build.users.iter().map(waited)
+        });
+        let mut waits: Vec<Wait> = waits.filter(|wait| wait.ms >= A_LONG_WAIT_MS).collect();
+        waits.sort_by(|a, b| (b.ms, &a.target).cmp(&(a.ms, &b.target)));
+        waits
     }
 
     /// The first thing that was red. A run stops at that, so what did not run afterwards did not

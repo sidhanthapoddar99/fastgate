@@ -234,7 +234,11 @@ exit: Some(0)
               "placement_reason": "this runner has no managed native Cargo entry",
               "peak_bytes": <live>,
               "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/pass.log",
-              "why_ran": "the first run in this checkout"
+              "why_ran": "the first run in this checkout",
+              "held": {
+                "queued_ms": <live>,
+                "queued_for": "setup"
+              }
             }
           ],
           "reused": [],
@@ -247,7 +251,8 @@ exit: Some(0)
                 "target": "pass",
                 "needs": []
               }
-            ]
+            ],
+            "builds": []
           }
         }
       ],

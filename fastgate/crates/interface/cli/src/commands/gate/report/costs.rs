@@ -35,6 +35,7 @@ impl Report {
         let mut costs = costs::of("gate", origin, &report, &rungs, (&stages, whole, exit))?;
         self.short_id.clone_from(&costs.command.short_id);
         self.widths.clone_from(&costs.command.widths);
+        self.end_set_by = costs.end_set_by();
         costs.held.clone_from(&self.insights);
         Some(costs)
     }
