@@ -1,7 +1,7 @@
 //! Finding the broker's containers: some by their IDs, as `docker inspect` shows them, or every one
 //! of a home, as `docker ps` lists it.
 
-use super::{HOME_LABEL, IDENTITY_LABEL, docker, failed, stdout};
+use super::{HOME_LABEL, IDENTITY_LABEL, PORT_LABEL, docker, failed, stdout};
 use std::collections::BTreeMap;
 use std::process::Output;
 
@@ -30,7 +30,8 @@ pub(crate) struct Inspected {
     pub identity: Option<String>,
     #[cfg(feature = "test-fixtures")]
     pub(crate) fixture: Option<String>,
-    /// The loopback port mapped to the server's 5432, when one is.
+    /// The loopback port the server answers on: the one Docker maps to its 5432, or its label's on
+    /// the machine's own network, where Docker maps none.
     pub port: Option<u16>,
 }
 
@@ -79,12 +80,16 @@ fn answered(ids: &[&str], out: &Output) -> fastgate_diag::Result<BTreeMap<String
 
 fn inspected(c: &serde_json::Value) -> Inspected {
     let label = |k: &str| c["Config"]["Labels"][k].as_str().map(str::to_owned);
-    let port = c["NetworkSettings"]["Ports"]["5432/tcp"]
+    let published = c["NetworkSettings"]["Ports"]["5432/tcp"]
         .as_array()
         .into_iter()
         .flatten()
         .find(|b| b["HostIp"].as_str() == Some("127.0.0.1"))
         .and_then(|b| b["HostPort"].as_str()?.parse().ok());
+    let port = match c["HostConfig"]["NetworkMode"].as_str() {
+        Some("host") => label(PORT_LABEL).and_then(|port| port.parse().ok()),
+        _ => published,
+    };
     let status = c["State"]["Status"].as_str();
     Inspected {
         id: c["Id"].as_str().unwrap_or_default().to_owned(),
@@ -158,6 +163,32 @@ mod tests {
             stdout: serde_json::to_vec(&docs).unwrap(),
             stderr: stderr.into(),
         }
+    }
+
+    /// A label alone names no port: Docker's own map does, but for a container on the machine's
+    /// network, which has none.
+    #[test]
+    fn a_port_is_dockers_map_or_the_label_of_a_container_on_the_machines_network() {
+        let port = |mode: &str, label: Option<&str>, mapped: Option<&str>| {
+            let map =
+                mapped.map(|port| serde_json::json!([{"HostIp": "127.0.0.1", "HostPort": port}]));
+            inspected(&serde_json::json!({
+                "HostConfig": {"NetworkMode": mode},
+                "Config": {"Labels": {PORT_LABEL: label}},
+                "NetworkSettings": {"Ports": {"5432/tcp": map}},
+            }))
+            .port
+        };
+        assert_eq!(port("host", Some("41007"), None), Some(41_007));
+        assert_eq!(port("host", None, None), None);
+        assert_eq!(port("host", Some("port"), None), None);
+        assert_eq!(
+            port("bridge", None, Some("41008")),
+            Some(41_008),
+            "an older one"
+        );
+        assert_eq!(port("bridge", Some("41007"), Some("41008")), Some(41_008));
+        assert_eq!(port("bridge", Some("41007"), None), None);
     }
 
     #[test]

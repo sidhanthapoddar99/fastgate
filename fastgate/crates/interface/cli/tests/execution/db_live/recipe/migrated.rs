@@ -10,9 +10,12 @@ const NOTE: &str = r#"phase=$1; shift
 echo "$phase [$*] url=$DATABASE_URL app=$APP_URL db=$FASTGATE_DB_URL all=$FASTGATE_DB_URLS base=$FASTGATE_DB_BASE_URL name=$FASTGATE_DB_NAME schemas=$FASTGATE_DB_SCHEMAS case=$FASTGATE_DB_CASE owner=${FASTGATE_DB_WRAPPER_PID:+set}${FASTGATE_DB_WRAPPER_BIRTH:+set}" >> "NOTES"
 "#;
 
+/// The broker's server can be on the machine's own network, where it publishes no port and its label
+/// names it. Inside the container, an address with no port is the server's on either network.
 const BUILD: &str = r#"port=${FASTGATE_DB_URL##*127.0.0.1:}; port=${port%%/*}
-inside=$(echo "$FASTGATE_DB_URL" | sed 's/@127.0.0.1:[0-9]*/@127.0.0.1:5432/')
-docker exec "$(docker ps -q --filter "publish=$port")" psql -Xq "$inside" -c "CREATE TABLE $TABLE (id int)"
+inside=$(echo "$FASTGATE_DB_URL" | sed 's/@127.0.0.1:[0-9]*/@127.0.0.1/')
+server=$(docker ps -q --filter "publish=$port")
+docker exec "${server:-$(docker ps -q --filter "label=fastgate.db.port=$port")}" psql -Xq "$inside" -c "CREATE TABLE $TABLE (id int)"
 "#;
 
 const HOOKS: &str = r#"[database.d]

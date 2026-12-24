@@ -1,13 +1,17 @@
 //! Starting a server: its containers, its password, its records and roles, then its record. The
 //! caller holds the exclusive lock.
 
+mod host;
+
 use super::{
     RECORD_FORMAT, Record, Shard, Spec, USER, home_tag, management, sql_error, state_error,
     write_private,
 };
+use crate::docker::Network;
 use crate::ident::{self, Identity};
 use crate::{docker, wire};
 use fastgate_diag::{Diagnostic, codes::db as code};
+use host::Tried;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -16,6 +20,11 @@ const READY_WAIT: Duration = Duration::from_secs(90);
 
 /// The loopback ports the broker picks from at random.
 const PORTS: std::ops::Range<u16> = 41_000..49_000;
+/// How many ports a start picks before it counts the range as taken.
+const PORT_TRIES: usize = 8;
+
+/// What a new shard needs once it answers.
+type SetUp<'a> = dyn Fn(&Shard, &str) -> fastgate_diag::Result<()> + 'a;
 
 /// Start every shard and write the record. The caller holds the exclusive lock.
 pub(super) fn start(
@@ -65,22 +74,14 @@ fn start_with_setup(
         dedicated: funding.is_some(),
     };
     let outcome = (|| {
-        start_shards(
-            (db_dir, &tag, generation),
+        let shards = Shards {
+            at: (db_dir, &tag, generation),
             spec,
-            &password,
-            &mut record,
+            password: &password,
             funding,
-        )?;
-        #[cfg(feature = "test-fixtures")]
-        crate::test_fixture::startup_stage(
-            "waiting for PostgreSQL to answer and initializing the broker",
-        );
-        let deadline = Instant::now() + READY_WAIT;
-        for shard in &record.shards {
-            wait_ready(shard, &password, deadline)?;
-            setup(shard, &password)?;
-        }
+            engine: docker::engine()?,
+        };
+        shards.start(&mut record, &setup)?;
         crate::owners::watch(&record, &password)?;
         let json = serde_json::to_vec_pretty(&record).expect("a record serialises");
         write_private(&dir.join("server.json"), &json)
@@ -103,41 +104,124 @@ fn roll_back(record: &Record, tag: &str, error: &mut Diagnostic) {
     }
 }
 
-fn start_shards(
-    (db_dir, tag, generation): (&Path, &str, &str),
-    spec: &Spec,
-    password: &str,
-    record: &mut Record,
-    funding: Option<&fastgate_queue::Lease>,
-) -> fastgate_diag::Result<()> {
-    #[cfg(feature = "test-fixtures")]
-    crate::test_fixture::startup_stage("admitting Docker memory");
-    let (_admission, engine) = docker::reserve_memory(&spec.memory, spec.shards)?;
-    #[cfg(feature = "test-fixtures")]
-    crate::test_fixture::startup_stage("starting the Docker containers");
-    for index in 0..spec.shards {
-        check_running()?;
-        let name = format!(
-            "{}{tag}-{}-{index}-{generation}",
-            ident::CONTAINER_PREFIX,
-            record.identity
-        );
-        let launch = launch(
-            &name,
-            tag,
-            &record.identity,
-            &record.image_id,
-            spec,
-            &record.settings,
-            password,
-        );
-        record.shards.push(start_shard(
-            db_dir,
-            launch,
-            funding.map(|lease| (lease, engine.as_str())),
-        )?);
+/// The shards of one server, as every try to start them needs them.
+struct Shards<'a> {
+    /// The home's folder and its tag, and the generation in the containers' names.
+    at: (&'a Path, &'a str, &'a str),
+    spec: &'a Spec,
+    password: &'a str,
+    funding: Option<&'a fastgate_queue::Lease>,
+    engine: docker::Engine,
+}
+
+impl Shards<'_> {
+    /// Starts every shard and sets each up once it answers: on the machine's own network where the
+    /// project and the engine allow it, or else with a published port. A try on the machine's
+    /// network that fails costs one start, so nothing remembers it.
+    fn start(&self, record: &mut Record, setup: &SetUp<'_>) -> fastgate_diag::Result<()> {
+        if self.spec.may_share_network()
+            && docker::shares_loopback(&self.engine)
+            && self.start_on_host(record, setup)?
+        {
+            return Ok(());
+        }
+        self.create(Network::Published, record)?;
+        waits_to_answer();
+        let deadline = Instant::now() + READY_WAIT;
+        for shard in &record.shards {
+            wait_ready(shard, self.password, deadline)?;
+            setup(shard, self.password)?;
+        }
+        Ok(())
     }
-    Ok(())
+
+    /// Whether every shard runs on the machine's own network now. None of their containers is left
+    /// when one does not.
+    fn start_on_host(&self, record: &mut Record, setup: &SetUp<'_>) -> fastgate_diag::Result<bool> {
+        let mut why = format!("{PORT_TRIES} ports were taken before it listened");
+        for _ in 0..PORT_TRIES {
+            let tried = self.try_on_host(record, setup)?;
+            if tried == Tried::Ready {
+                return Ok(true);
+            }
+            for shard in &record.shards {
+                docker::remove(&shard.container_id, self.at.1, &record.identity)?;
+            }
+            record.shards.clear();
+            if let Tried::Unfit(said) = tried {
+                why = said;
+                break;
+            }
+        }
+        eprintln!(
+            "fastgate: warning: the test server does not run on this machine's own network, so \
+             Docker forwards its port, which costs each case time: {why}"
+        );
+        Ok(false)
+    }
+
+    fn try_on_host(&self, record: &mut Record, setup: &SetUp<'_>) -> fastgate_diag::Result<Tried> {
+        match self.create(Network::Host, record) {
+            Ok(()) => {}
+            // Docker's own refusal, such as a rule against the host's network.
+            Err(e) if [code::DOCKER_FAILED.id, code::NO_PORT.id].contains(&e.code.id) => {
+                return Ok(Tried::Unfit(e.cause.clone()));
+            }
+            Err(e) => return Err(e),
+        }
+        waits_to_answer();
+        let deadline = Instant::now() + READY_WAIT;
+        for shard in &record.shards {
+            match host::wait_ready(shard, self.password, deadline)? {
+                Tried::Ready => setup(shard, self.password)?,
+                other => return Ok(other),
+            }
+        }
+        Ok(Tried::Ready)
+    }
+
+    /// Creates and starts each shard's container, within Docker's memory.
+    fn create(&self, network: Network, record: &mut Record) -> fastgate_diag::Result<()> {
+        let (db_dir, tag, generation) = self.at;
+        #[cfg(feature = "test-fixtures")]
+        crate::test_fixture::startup_stage("admitting Docker memory");
+        let _admission = docker::reserve_memory(&self.engine, &self.spec.memory, self.spec.shards)?;
+        #[cfg(feature = "test-fixtures")]
+        crate::test_fixture::startup_stage("starting the Docker containers");
+        for index in 0..self.spec.shards {
+            check_running()?;
+            let name = format!(
+                "{}{tag}-{}-{index}-{generation}",
+                ident::CONTAINER_PREFIX,
+                record.identity
+            );
+            let launch = docker::Launch {
+                name: &name,
+                image_id: &record.image_id,
+                home_label: tag,
+                identity: &record.identity,
+                network,
+                port: 0,
+                user: USER,
+                password: self.password,
+                initdb_args: &self.spec.initdb_args,
+                settings: &record.settings,
+                memory: &self.spec.memory,
+                tmpfs: &self.spec.tmpfs,
+            };
+            let funding = self.funding.map(|lease| (lease, &*self.engine.id));
+            let shard = start_shard(db_dir, launch, funding, &record.shards)?;
+            record.shards.push(shard);
+        }
+        Ok(())
+    }
+}
+
+fn waits_to_answer() {
+    #[cfg(feature = "test-fixtures")]
+    crate::test_fixture::startup_stage(
+        "waiting for PostgreSQL to answer and initializing the broker",
+    );
 }
 
 /// This home's containers of this server that Docker no longer runs as recorded, removed by ID
@@ -219,9 +303,15 @@ fn start_shard(
     db_dir: &Path,
     mut launch: docker::Launch<'_>,
     funding: Option<(&fastgate_queue::Lease, &str)>,
+    beside: &[Shard],
 ) -> fastgate_diag::Result<Shard> {
-    for _ in 0..8 {
+    for _ in 0..PORT_TRIES {
         let port = random_port()?;
+        // Docker says at once that a port to publish is taken. On the machine's own network only
+        // PostgreSQL finds that out, a second later.
+        if launch.network == Network::Host && !host::is_free(port, beside) {
+            continue;
+        }
         launch.port = port;
         match docker::start(&launch, db_dir, funding)? {
             Ok(id) => {
@@ -238,7 +328,7 @@ fn start_shard(
     Err(Diagnostic::error(
         &code::NO_PORT,
         format!(
-            "eight loopback ports in {}..{} were taken",
+            "{PORT_TRIES} loopback ports in {}..{} were taken",
             PORTS.start, PORTS.end
         ),
     )
@@ -286,31 +376,6 @@ fn random_port() -> fastgate_diag::Result<u16> {
         wire::random_hex(2).map_err(|e| state_error(Path::new("/dev/urandom"), "read", &e))?;
     let n = u16::from_str_radix(&hex, 16).expect("four hex digits");
     Ok(PORTS.start + n % (PORTS.end - PORTS.start))
-}
-
-/// The container to start for one shard, on a port still to pick.
-fn launch<'a>(
-    name: &'a str,
-    tag: &'a str,
-    identity: &'a str,
-    image_id: &'a str,
-    spec: &'a Spec,
-    settings: &'a [String],
-    password: &'a str,
-) -> docker::Launch<'a> {
-    docker::Launch {
-        name,
-        image_id,
-        home_label: tag,
-        identity,
-        port: 0,
-        user: USER,
-        password,
-        initdb_args: &spec.initdb_args,
-        settings,
-        memory: &spec.memory,
-        tmpfs: &spec.tmpfs,
-    }
 }
 
 fn name_taken(name: &str) -> Box<Diagnostic> {

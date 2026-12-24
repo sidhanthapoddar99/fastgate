@@ -127,9 +127,8 @@ pub const NO_PORT: Code = Code {
     id: "FG7012",
     exit: ExitClass::CouldNotRun,
     title: "no free loopback port for the test server",
-    explain: "The broker publishes each server container on a loopback port it picks at random, \
-because containerised clients reach the server on the host network only through a port \
-published by number. Every port it tried was taken. Free some ports, or run again.",
+    explain: "The broker gives each server a loopback port that it picks at random between 41000 \
+and 49000. Every port it tried was taken. Free some ports, or run again.",
     next: Some("fastgate db status"),
 };
 

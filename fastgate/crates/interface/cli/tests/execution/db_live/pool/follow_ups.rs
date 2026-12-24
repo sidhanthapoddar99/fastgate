@@ -5,7 +5,7 @@ mod crash;
 /// Drops the database the case made beside its copy, through the server's own superuser.
 const DROP_EXTRA: &str = r#"
 hp=${FASTGATE_DB_BASE_URL#*@}; hp=${hp%%/*}; port=${hp##*:}
-c=$(docker ps --format '{{.ID}} {{.Ports}}' | grep ":$port->" | cut -d' ' -f1)
+c=$(docker ps -q --filter "label=fastgate.db.port=$port")
 docker exec "$c" psql -U fastgate -d postgres -v ON_ERROR_STOP=1 \
   -c "DROP DATABASE \"${FASTGATE_DB_NAME}_extra\"" > hook.out 2>&1
 "#;

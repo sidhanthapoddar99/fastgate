@@ -43,7 +43,8 @@ pub struct DatabaseDef {
     pub build_template: Sourced<Vec<String>>,
     /// Variables for `build-template`. Values take `{url}`, `{schema}`, `{base-url}`,
     /// `{database}`, `{root}`, the checkout's own path, and `{container}`, the Docker id of the
-    /// server's container, which a migration container joins with `--network container:<id>`.
+    /// server's container, which a migration container joins with `--network container:<id>`. A
+    /// table that names it has a server with a network and a published port of its own.
     #[serde(default)]
     pub build_env: BTreeMap<String, String>,
     /// Servers to spread copies over. More than one only where one published port runs out of

@@ -37,6 +37,7 @@ pub(super) fn database(loaded: &Loaded, name: &str) -> Result<Database, Failure>
             image: def.image.value.clone(),
             initdb_args: def.initdb_args.clone(),
             settings: def.settings.clone(),
+            container_named: names_container(def),
             shards: def.shards.value,
             max_connections: global.max_connections,
             memory: global.memory,
@@ -78,6 +79,16 @@ fn build_program(db: &Database) -> Option<PathBuf> {
     fastgate_cache::declared::program(root, &search, name, &ask_managers(root, &known))
         .ok()
         .flatten()
+}
+
+/// Whether a value of the table or a word of its commands names the server's container.
+fn names_container(def: &DatabaseDef) -> bool {
+    let hooks = [&def.before_rename, &def.after_copy, &def.before_drop];
+    let words = hooks.into_iter().flatten().flat_map(|h| &h.command.value);
+    (def.env.values().chain(def.build_env.values()))
+        .chain(&def.build_template.value)
+        .chain(words)
+        .any(|text| text.contains("{container}"))
 }
 
 fn hook(h: &HookDef) -> Hook {

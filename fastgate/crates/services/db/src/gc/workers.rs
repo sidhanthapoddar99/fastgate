@@ -91,7 +91,7 @@ fn group_servers<'a>(
     ours: &'a BTreeSet<String>,
     tag: &str,
 ) -> Result<BTreeMap<&'a str, BTreeSet<&'a str>>> {
-    let (engine, _) = docker::engine_memory()?;
+    let engine = docker::engine()?.id;
     let mut groups = BTreeMap::<&str, BTreeSet<&str>>::new();
     for entry in ours {
         let parts = entry.split('/').collect::<Vec<_>>();

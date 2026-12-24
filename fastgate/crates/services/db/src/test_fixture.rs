@@ -129,7 +129,7 @@ pub(crate) fn launch(db_dir: &Path) -> Result<Option<Launch>> {
             &std::io::Error::other("invalid fixture path"),
         ));
     };
-    let (current, _) = docker::engine_memory()?;
+    let current = docker::engine()?.id;
     if engine != current.as_str() {
         return Err(state(
             db_dir,
@@ -211,7 +211,7 @@ fn root() -> Result<PathBuf> {
 }
 
 fn registry() -> Result<PathBuf> {
-    let (engine, _) = docker::engine_memory()?;
+    let engine = docker::engine()?.id;
     Ok(root()?.join(engine))
 }
 

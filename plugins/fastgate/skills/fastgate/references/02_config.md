@@ -777,7 +777,7 @@ The keys of `[database.<name>]`, which goes in `fastgate.toml` or a file it incl
 
 `env` and `build-env` values take these placeholders: `{url}`, the same as `{url:0}`; `{url:N}` and `{schema:N}`, counted from 0 over `schemas`; `{urls}`, every schema's URL; `{schema}`; `{base-url}`; `{database}`; `{root}`, the checkout's path; and `{container}`, the Docker id of the server container that holds the database. Any other word in braces stops the load, so write `{{` for a literal brace. A target's own `env` fills only `{root}` and leaves other braces as written.
 
-A build that migrates in a container of its own joins the server's network with `{container}`, rather than finding the server from the published port in `{url}`:
+A build that migrates in a container of its own runs it on the machine's network, where `{url}` works as it is:
 
 ```toml
 # fastgate.toml
@@ -786,19 +786,33 @@ image = "postgres:18"
 schemas = ["app"]
 inputs = ["migrations/*.sql", "scripts/migrate.sh"]
 build-template = ["sh", "scripts/migrate.sh"]
-build-env = { DATABASE_URL = "{url}", SERVER = "{container}" }
+build-env = { DATABASE_URL = "{url}" }
 ```
 
 ```sh
-# scripts/migrate.sh: the same URL, with the port the server listens on inside its container
+# scripts/migrate.sh
+exec docker run --rm --network host -e DATABASE_URL app-migrations
+```
+
+With Docker Desktop, rootless Docker or Podman, that network is not the machine's own. There the build joins the server's network with `{container}`:
+
+```sh
+# scripts/migrate.sh, with SERVER = "{container}" in build-env as well
 inside=$(printf '%s' "$DATABASE_URL" | sed 's|@127.0.0.1:[0-9]*/|@127.0.0.1:5432/|')
 exec docker run --rm --network "container:$SERVER" -e DATABASE_URL="$inside" app-migrations
 ```
 
-- Inside the server's network the server listens on its own port, 5432, not the published port in `{url}`. Keep the rest of the URL as it is: its user, password, database and search path are the build's.
+- A table that names `{container}` in any value has a server with a network of its own. Inside it the server listens on PostgreSQL's own port, 5432, not the published port in `{url}`. Keep the rest of the URL as it is: its user, password, database and search path are the build's.
 - The build's environment is cleared, so a project whose Docker needs `DOCKER_HOST` or `DOCKER_CONTEXT` sets it in `build-env`.
 - `{container}` changes when the server restarts, so it never counts toward the template's key. Write nothing derived from it into the template.
 - Where no container is recorded, `{container}` stops the build or the case with an error, never an empty word.
+
+On Linux with Docker's own engine, any other server runs on the machine's own network, so Docker carries no byte between a test and its database:
+
+- The server listens on `127.0.0.1` alone and asks for its password there. fastgate tries both from outside before a test uses the server: the password has to get in, and a sign-in without one has to be refused. If either goes wrong, fastgate says so in a warning and starts the server again with a published port.
+- `docker ps --filter publish=<port>` finds nothing for such a server. Find the container with `docker ps --filter label=fastgate.db.port=<port>`, which works on either network.
+- A script that runs `psql` in the container with `docker exec` leaves the port out of the address, as in `psql -h 127.0.0.1`. `psql` then takes the server's port on either network.
+- The port stays published for a table that names `{container}`, whose `initdb-args` hold `--auth`, `--auth-host`, `--auth-local` or `-A`, or whose `settings` set `listen_addresses`, `port`, `unix_socket_directories`, `hba_file` or `config_file`. It also does with Docker Desktop, rootless Docker, Podman, WSL and a Docker on another machine. So a table that names `{container}` only to find its server pays for Docker's forwarding in every test: use `--network host` or the label in its place.
 
 - Put a variable that only these cases need in the `env` of `[database.<name>]`, not of the target. Name no `lib` or `test` either, unless you select modules with `case-prefixes` (§ Rust targets). The package's plain target then shares the same build.
 - Each case may hold `connections-per-case` connections at once, 16 unless the table sets it, whatever the machine or the run's width, so a case passes or fails alike everywhere. When the server has no room for one more case of that size, the next case waits for one to end, outside its time budget. A server too small for a single case stops the target before any case starts (FG7022): lower the key or ask the user to raise `[db] max-connections` (below). A server that refuses a sign-in because every connection it allows is taken stops the case instead (FG7017), because other runs hold them: wait and run again, and ask the user to raise `[db] max-connections` if it keeps happening.

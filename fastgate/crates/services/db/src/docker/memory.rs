@@ -4,10 +4,10 @@
 //! container limits then stand for the reservation, including between database runs.
 
 use super::find::{Inspected, inspect_all};
+use super::network::Engine;
 use super::{HOME_LABEL, IDENTITY_LABEL, docker, failed, stdout};
 use crate::lock::{self, Held, Mode};
 use fastgate_diag::{Diagnostic, codes::db as code};
-use sha2::{Digest, Sha256};
 
 pub(crate) fn total_memory(per_shard: &str, shards: u16) -> fastgate_diag::Result<u64> {
     size(per_shard)
@@ -16,39 +16,20 @@ pub(crate) fn total_memory(per_shard: &str, shards: u16) -> fastgate_diag::Resul
         .ok_or_else(|| state("the aggregate Docker memory limit is invalid"))
 }
 
+/// Holds the engine's admissions once its memory has room for `shards` more containers.
 pub(crate) fn reserve_memory(
+    engine: &Engine,
     per_shard: &str,
     shards: u16,
-) -> fastgate_diag::Result<(Held, String)> {
+) -> fastgate_diag::Result<Held> {
     let requested = total_memory(per_shard, shards)?;
-    let (engine, total) = engine_memory()?;
     let directory = lock::admission_dir().map_err(|e| state(format!("database admission: {e}")))?;
-    let path = directory.join(format!("docker-{engine}.lock"));
+    let path = directory.join(format!("docker-{}.lock", engine.id));
     let held = lock::acquire(&path, Mode::Exclusive)
         .map_err(|e| crate::server::state_error(&path, "locked", &e))?;
     prune_unstarted(&[], UNSTARTED);
-    check(total, charged_memory()?, requested)?;
-    Ok((held, engine))
-}
-
-pub(crate) fn engine_memory() -> fastgate_diag::Result<(String, u64)> {
-    let out = docker(&["info", "--format", "{{.ID}} {{.MemTotal}}"])?;
-    if !out.status.success() {
-        return Err(failed("read the Docker engine's memory capacity", &out));
-    }
-    let text = stdout(&out);
-    let (id, limit) = text
-        .split_once(' ')
-        .ok_or_else(|| state("the Docker engine supplied no ID and memory limit"))?;
-    let total = limit
-        .parse::<u64>()
-        .ok()
-        .filter(|n| *n > 0)
-        .ok_or_else(|| state("the Docker engine's memory capacity is unknown"))?;
-    if id.is_empty() {
-        return Err(state("the Docker engine's identity is unknown"));
-    }
-    Ok((fastgate_base::hex::encode(Sha256::digest(id)), total))
+    check(engine.memory, charged_memory()?, requested)?;
+    Ok(held)
 }
 
 /// How old a container that never started must be before it counts as a start that was cut off.

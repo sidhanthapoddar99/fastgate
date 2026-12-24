@@ -729,7 +729,7 @@
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Variables for `build-template`. Values take `{url}`, `{schema}`, `{base-url}`,\n`{database}`, `{root}`, the checkout's own path, and `{container}`, the Docker id of the\nserver's container, which a migration container joins with `--network container:<id>`.",
+          "description": "Variables for `build-template`. Values take `{url}`, `{schema}`, `{base-url}`,\n`{database}`, `{root}`, the checkout's own path, and `{container}`, the Docker id of the\nserver's container, which a migration container joins with `--network container:<id>`. A\ntable that names it has a server with a network and a published port of its own.",
           "default": {}
         },
         "shards": {
