@@ -14,7 +14,7 @@ mod native;
 mod pool;
 mod pretty;
 pub(crate) mod shared;
-mod test_profile;
+pub(crate) mod test_profile;
 
 use crate::builds::turn::Turns;
 use fastgate_base::fs::inspect::Identity;

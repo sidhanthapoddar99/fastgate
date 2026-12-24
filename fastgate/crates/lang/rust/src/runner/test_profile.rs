@@ -8,7 +8,7 @@ use crate::inputs::{CargoSources, document};
 use crate::metadata::{Query, profile as resolved_meta, runner as runner_meta};
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_run::contract::RunCtx;
-use fastgate_workspace::config::{RustBuild, TestProfile};
+use fastgate_workspace::config::{DebugInfo, RustBuild, TestProfile};
 use plan::{
     CrateGraph, Existing, FIELDS, Settings, render_profile_toml, selector_matches,
     validate_strict_packages,
@@ -22,6 +22,10 @@ use std::time::Instant;
 use toml::{Table, Value};
 
 type Environment = BTreeMap<OsString, OsString>;
+
+/// Cargo's profile of the tests' build, and the one of Clippy.
+const TEST: &str = "test";
+const DEV: &str = "dev";
 
 /// Prepared Cargo profile inputs for a test build: an optional generated `--config <file>` path
 /// and an optional `CARGO_INCREMENTAL` value (`"1"` or `"0"`).
@@ -112,6 +116,26 @@ pub(super) fn prepare(
         config_arg,
         incremental_env,
     })
+}
+
+/// Cargo settings that give each of `crates` in Clippy's profile what the tests' build gives it, as
+/// `tests` says. `None` when the tests' build changes nothing there.
+pub(crate) fn for_clippy(
+    cwd: &Path,
+    workspace: &Path,
+    tests: &TestProfile,
+    crates: impl IntoIterator<Item = (String, String)>,
+) -> Result<Option<String>, String> {
+    // A value for the dependencies alone leaves out those that only a build script needs, and Cargo
+    // gives such a one a debug level only when something else needs it too.
+    let debug = !matches!(tests.debug, None | Some(DebugInfo::Level(0)));
+    if debug || !tests.dependencies.is_empty() {
+        return Ok(None);
+    }
+    let env = std::env::vars_os();
+    let env = env.filter(|(name, _)| name.to_str().is_some_and(profile_environment));
+    let graph = CrateGraph::named(crates);
+    config(cwd, workspace, &env.collect(), (tests, false), &graph, DEV)
 }
 
 fn package_hits_workspace(
@@ -339,7 +363,7 @@ fn prepare_config(
     explicit_debug: bool,
     graph: &CrateGraph,
 ) -> Result<Option<String>, String> {
-    let Some(text) = config(cwd, workspace, env, profile, explicit_debug, graph)? else {
+    let Some(text) = config(cwd, workspace, env, (profile, explicit_debug), graph, TEST)? else {
         return Ok(None);
     };
     // Targets of a group pass the same path to Cargo if and only if they have the same overrides.
@@ -364,9 +388,9 @@ fn config(
     cwd: &Path,
     workspace: &Path,
     env: &Environment,
-    settings: &TestProfile,
-    explicit_debug: bool,
+    (settings, explicit_debug): (&TestProfile, bool),
     graph: &CrateGraph,
+    of: &'static str,
 ) -> Result<Option<String>, String> {
     let mut profiles = BTreeMap::new();
     let manifest = workspace.join("Cargo.toml");
@@ -386,8 +410,8 @@ fn config(
         debug: settings.debug.filter(|_| explicit_debug),
         ..settings.clone()
     })?;
-    let existing = selectors(&profiles, env, &explicit, graph)?;
-    render_profile_toml(&Settings::new(settings)?, &existing, graph)
+    let existing = selectors(&profiles, env, &explicit, graph, of)?;
+    render_profile_toml(&Settings::new(settings)?, &existing, graph, of)
 }
 
 #[derive(Default)]
@@ -447,17 +471,18 @@ fn table<'a>(file: &Path, key: &str, value: &'a Value) -> Result<&'a Table, Stri
         .ok_or_else(|| format!("Cargo {key} in {} must be a table", file.display()))
 }
 
-/// Collects every package selector Cargo already applies along the `test` inheritance chain and
-/// which profile fields each selector sets.
+/// Collects every package selector Cargo already applies along the inheritance chain of the profile
+/// `of` and which profile fields each selector sets.
 fn selectors(
     profiles: &BTreeMap<String, Profile>,
     env: &Environment,
     explicit: &Settings,
     graph: &CrateGraph,
+    of: &str,
 ) -> Result<Existing, String> {
     let mut seen = BTreeSet::new();
     let mut packages = Existing::new();
-    let mut next = Some("test");
+    let mut next = Some(of);
     while let Some(name) = next {
         if !seen.insert(name) {
             return Err(format!("Cargo profile inheritance cycle at {name}"));

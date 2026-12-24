@@ -208,7 +208,7 @@ pub(in crate::commands::native_check) fn check(
             .start_scan(&loaded.root, threads, left_out)
     };
     let started = LeftOut::new(&loaded.root, loaded.project.fastignore.clone())
-        .map(|left_out| left_out.building_in(build_folders.values().cloned()))
+        .map(|left_out| left_out.building_in(build_folders.values().map(|it| it.path.clone())))
         .map(|left_out| match reads(&selected, observed) {
             Some(reads) => left_out.standing(&pick.tracked, threads, reads),
             None => left_out,

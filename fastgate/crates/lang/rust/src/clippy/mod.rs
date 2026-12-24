@@ -1,5 +1,6 @@
 //! Cargo chooses the build targets. Only a finished build with per-package coverage can pass.
 
+mod alike;
 pub(crate) mod configs;
 mod dependencies;
 mod driver;
@@ -13,10 +14,11 @@ use fastgate_diag::findings::finding::{Finding, Level, Place};
 use fastgate_diag::findings::result::{Evidence, Invocation, InvocationExit, UnitResult};
 use fastgate_lint::run::{BuildDirFault, CheckoutDir, Ctx, Watch, invoke, keyed};
 use fastgate_workspace::check::{Tool, Unit};
+use fastgate_workspace::config::TestProfile;
 pub(crate) use folder::is_own;
 pub use folder::{builds_in, of_tests};
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// Runs this process as the Cargo that Clippy's front end starts, when it is one.
@@ -76,7 +78,16 @@ pub fn run(
     };
     let own = CheckoutDir::open(ctx).map_err(|fault| no_folder(unit, fault))?;
     let linked = linked(unit, ctx, (&launch, &own), &kind)?;
-    let target_dir = build_dir(unit, ctx, &own, &workspace.workspace_root)?;
+    let (target_dir, tests) = build_dir(unit, ctx, &own, &workspace.workspace_root)?;
+    if let Some((cwd, tests)) = tests {
+        let place = (cwd.as_path(), workspace.workspace_root.as_path());
+        let settings = alike::settings(unit, ctx, (&launch, &own), place, tests);
+        words.extend(
+            settings
+                .into_iter()
+                .flat_map(|file| ["--config".to_owned(), file]),
+        );
+    }
     let mut environment = argv.env;
     environment.push(("CARGO_TARGET_DIR".into(), target_dir.clone()));
     environment.push(("CARGO_BUILD_BUILD_DIR".into(), target_dir.clone()));
@@ -309,13 +320,13 @@ fn linked<'a>(
 
 /// The folder that the Clippy units of a workspace build in: the one of the workspace's tests, or
 /// else one in fastgate's home, in the checkout's `own`. A unit for another system has its own below
-/// it.
-fn build_dir(
+/// it. With the folder of the tests, how their build is started and set.
+fn build_dir<'a>(
     unit: &Unit,
-    ctx: &Ctx<'_>,
+    ctx: &Ctx<'a>,
     own: &CheckoutDir,
     workspace: &Path,
-) -> invoke::Result<String> {
+) -> invoke::Result<(String, Option<&'a (PathBuf, TestProfile)>)> {
     let shares = folder::marked(&unit.cwd(ctx.root));
     let folders = ctx.control.build_folders.filter(|_| shares);
     let of_tests = folders.and_then(|folders| {
@@ -323,13 +334,15 @@ fn build_dir(
         folders.get(&workspace)
     });
     let dir = match of_tests {
-        Some(dir) => dir.clone(),
+        Some(folder) => folder.path.clone(),
         None => (own.folder(&keyed("rust", workspace))).map_err(|why| no_folder(unit, why))?,
     };
-    folder::own(&unit.args, dir)
-        .to_str()
+    let target_dir = folder::own(&unit.args, dir.clone());
+    let tests = of_tests.filter(|_| target_dir == dir);
+    let target_dir = (target_dir.to_str())
         .map(str::to_owned)
-        .ok_or_else(|| invoke::unreadable(unit, "its Cargo build directory must be UTF-8"))
+        .ok_or_else(|| invoke::unreadable(unit, "its Cargo build directory must be UTF-8"))?;
+    Ok((target_dir, tests.and_then(|folder| folder.tests.as_ref())))
 }
 
 /// Why the unit has no folder in the project's lint cache, outside the checkout.
