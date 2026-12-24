@@ -10,7 +10,7 @@ use crate::session::ReusedPass;
 use fastgate_base::time::unix;
 use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::RunInputs;
-use fastgate_cache::ordinary::VerdictNote;
+use fastgate_cache::ordinary::{VerdictNote, Why};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, SystemTime};
@@ -167,7 +167,7 @@ impl Run<'_> {
                 .zip(since)
                 .and_then(|(inputs, since)| self.change(inputs, since))
                 .unwrap_or_default();
-            change.forgotten = self.store.forget_verdicts(&name).is_ok();
+            change.forgotten = self.store.take_back(&name, Why::Moved).is_ok();
             (name, change)
         });
         told.collect()
@@ -186,9 +186,8 @@ impl Run<'_> {
         unkeyed: &BTreeSet<String>,
         since: Option<SystemTime>,
     ) {
-        // A store that cannot be written keeps its passes, as after any other failure.
         for name in unkeyed {
-            let _ = self.store.end_verdicts(name, self.run_id);
+            self.mark_red_unknown(name);
         }
         let since = since.and_then(|since| unix(since.checked_sub(TICK)?));
         while !asked.is_empty() {
@@ -201,7 +200,7 @@ impl Run<'_> {
             let known = self.remember_failed(&jobs, since);
             if since.is_some() {
                 for name in names.difference(&known) {
-                    let _ = self.store.end_verdicts(name, self.run_id);
+                    self.mark_red_unknown(name);
                 }
             }
         }
@@ -225,7 +224,7 @@ impl Run<'_> {
             let Some(keys) = self.keys(&job.target, &job.effective, &before) else {
                 continue;
             };
-            self.store.remember_failure(&keys.failed, self.invocation);
+            self.passes().fail(&keys.failed);
             if since.is_none_or(|since| !before.inputs().written_since(since)) {
                 known.insert(job.target);
             }

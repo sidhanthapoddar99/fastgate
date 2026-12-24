@@ -1,9 +1,6 @@
 use super::*;
 use crate::declared::Stamps;
-use crate::input::{InputKind, declared_input};
-use std::fs;
 
-mod disabled;
 // The target triple is one of a key's parts, so the pinned bytes are those of this one platform.
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 mod verdict_key_bytes_do_not_move;
@@ -39,7 +36,7 @@ impl Fixture {
     }
 }
 
-fn counts() -> PassCounts {
+pub(super) fn counts() -> PassCounts {
     PassCounts {
         passed: 1.try_into().unwrap(),
         skipped: 0,
@@ -58,12 +55,14 @@ fn input_warning_is_claimed_once_per_physical_checkout() {
 }
 
 /// The attempt a lookup binds, whatever it decided.
-fn attempt(store: &Results, root: &Path, target: &str, key: &VerdictKey) -> Attempt {
-    let (attempt, _) = store
-        .lookup_verdict(root, target, key, &Stamps::default(), SampleRate(0))
-        .into_attempt()
-        .unwrap();
-    attempt
+pub(super) fn attempt(store: &Results, root: &Path, key: &VerdictKey) -> Attempt {
+    look_up(store, root, key).0
+}
+
+fn look_up(store: &Results, root: &Path, key: &VerdictKey) -> (Attempt, Lookup<VerdictPass>) {
+    let passes = store.passes(root, "a look");
+    let found = passes.look_up(key, Within::Project, &Stamps::default(), SampleRate(0));
+    found.into_attempt().unwrap()
 }
 
 #[test]
@@ -167,63 +166,6 @@ fn settings_enter_their_own_part() {
     assert_ne!(key_a.selector, key_b.selector);
     assert_eq!(key_a.parts["action"], key_b.parts["action"]);
     assert_ne!(key_a.parts["settings"], key_b.parts["settings"]);
-}
-
-#[test]
-fn a_pass_a_power_cut_tore_is_no_pass() {
-    let fixture = Fixture::new();
-    let store = &fixture.store;
-    let root = fixture.root.path();
-    let input = root.join("one");
-    fs::write(&input, "evidence").unwrap();
-    let stamp = declared_input(root, input, InputKind::NativeContent).unwrap();
-    let inputs = [stamp.clone().relative_to(root)];
-    let scope = VerdictScope {
-        root,
-        common_git_dir: &root.join(".git"),
-        project_prefix: "",
-    };
-    let run = KeyedRun {
-        inputs: &inputs,
-        ..Default::default()
-    };
-    let key = store.verdict_key(scope, "t", run);
-    let remember = || {
-        let pass = VerdictPass::new("first", counts(), store.verdict_cases(["case"]));
-        let attempt = attempt(store, root, "t", &key);
-        store
-            .remember_verdict(root, &attempt, &key, pass, vec![stamp.clone()])
-            .unwrap();
-    };
-    let hit = || {
-        let (_, found) = store
-            .lookup_verdict(root, "t", &key, &Stamps::default(), SampleRate(0))
-            .into_attempt()
-            .unwrap();
-        matches!(found, Lookup::Hit(_))
-    };
-    remember();
-    assert!(hit());
-    let path = store.entry(&key.selector);
-    let whole = fs::read(&path).unwrap();
-    let mut other_run = whole.clone();
-    let at = other_run
-        .windows(5)
-        .position(|w| w == b"first")
-        .expect("the origin");
-    other_run[at..at + 5].copy_from_slice(b"other");
-    for torn in [
-        &whole[..0],
-        &whole[..whole.len() / 2],
-        &whole[sealed::HEAD..],
-        &vec![0; whole.len()],
-        &other_run,
-    ] {
-        fs::write(&path, torn).unwrap();
-        assert!(!hit(), "{} bytes", torn.len());
-    }
-    remember();
-    assert!(hit());
 }
 
 /// The notice that a host cannot watch omitted reads shows on a checkout's first run, once for all

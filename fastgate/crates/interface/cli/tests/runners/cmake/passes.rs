@@ -57,6 +57,10 @@ fn a_pass_rests_on_each_header_that_a_compiler_read() {
     let (doc, exit) = run();
     assert_eq!(exit, 1, "{doc:#}");
     fs::write(&header, "#define SYSTEM 10\n").expect("the first header");
+    // The red run could have read this one, so it ended the pass over it.
+    let again = run();
+    passes(&again);
+    assert!(again.0["targets"][0]["reused"].is_null(), "{:#}", again.0);
     assert_reused(&run().0, &["c"]);
 }
 
@@ -131,6 +135,9 @@ fn a_pass_rests_on_the_files_outside_the_checkout_that_cmake_read() {
     let (doc, exit) = project.run(&["c"]);
     assert_eq!(exit, 1, "{doc:#}");
     fs::write(&options, "add_compile_definitions(WANTED=10)\n").expect("written");
+    let again = project.run(&["c"]);
+    passes(&again);
+    assert!(again.0["targets"][0]["reused"].is_null(), "{:#}", again.0);
     assert_reused(&project.run(&["c"]).0, &["c"]);
 
     // Once the project no longer takes it in, the pass is the same in every worktree.

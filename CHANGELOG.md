@@ -16,6 +16,9 @@ Fixed
 - **A build no longer stops the targets that wait for a shared step.** In a new checkout, and again after each edit, Cargo wrote its programs into `target/` while other targets waited behind a step. Their check just before the start saw that something had changed, so they could not run (`FG6025`), and the run ended with exit 3. What the build tools of a run's other targets write in their own folders now stops no target. A file there that a step names in its `inputs` still does.
 - **Such a build no longer makes the steps run twice,** when each step names its `inputs` and none of them names a file that was built. A step that names none may have read the older program: it runs once more as before, and a program that is built again after the steps costs the target its pass and gives the warning `FG6046`.
 - fastgate makes Cargo's build folder before the first build. It now leaves the mark in it that Cargo leaves in a folder of its own (`CACHEDIR.TAG`), so backup tools and other checks take it for a cache.
+- **A CTest test that failed no longer keeps the pass of its program.** After a failure under `--no-cache`, `--filter` or `--case`, or in the check of the target's own pass, the next run could answer the test from its older pass. Now every failure ends every pass of the test, whichever way the run was asked for, and so does a pass at a second try or over the budget.
+- A failure now ends the target's pass also when a file that is checked beside the pass was edited since, such as an ignored file that a test opened or a header outside the checkout. The file can have been the old one while the test ran. So after a failure and an undo of such an edit, the target runs once more.
+- A pass can no longer be stored or reused at the very moment in which another run of the target ends red.
 
 ## 0.7.2
 
