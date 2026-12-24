@@ -2,9 +2,10 @@
 //! for as long as no such program ran since, so whoever keeps an answer keeps the [`Mark`] of the
 //! moment before it was read, and asks the mark instead of a flag that each caller must set.
 //!
-//! Every start counts, because one that is left out makes an old answer look like a new one. A
-//! program that only answers a question, such as `git ls-files`, starts inside [`asking`] and does
-//! not count. A question that is not started so costs a look too many and nothing else.
+//! Every start counts, because one that is left out makes an old answer look like a new one. So does
+//! each wait in the queue, because other runs start their programs meanwhile. A program that only
+//! answers a question, such as `git ls-files`, starts inside [`asking`] and does not count. A question
+//! that is not started so costs a look too many and nothing else.
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering};

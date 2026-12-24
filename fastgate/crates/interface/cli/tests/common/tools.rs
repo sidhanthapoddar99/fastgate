@@ -41,7 +41,7 @@ impl Tools {
              case \"${{0##*/}} $1\" in\n\
              'mise bin-paths') echo \"$*\" >> mise; list;;\n\
              'mise ls') echo \"$*\" >> mise; cat tools;;\n\
-             'mise config') echo \"$*\" >> mise; cat usage >&2 2>/dev/null && exit 2; cat configs;;\n\
+             'mise config') echo \"$*\" >> mise; [ ! -e grows ] || echo >> \"$(cat grows)\"; cat usage >&2 2>/dev/null && exit 2; cat configs;;\n\
              'mise env') echo \"$*\" >> mise; sed \"s/PID/$$/\" sets || exit 1;;\n\
              'mise which') echo \"$*\" >> mise; which \"$2\";;\n\
              *) p=$(which \"${{0##*/}}\") && cd \"$here\" || exit 1; exec \"$p\" \"$@\";;\nesac\n"
@@ -107,6 +107,11 @@ impl Tools {
     /// each start.
     pub(crate) fn sets(&self, sets: &str) {
         self.write("sets", sets);
+    }
+
+    /// The file `name` gets another line each time that mise is asked for its config files.
+    pub(crate) fn grows(&self, name: &str) {
+        self.write("grows", name);
     }
 
     /// Rustup's stand-ins for `cargo` and `rustc` come first on the search path.

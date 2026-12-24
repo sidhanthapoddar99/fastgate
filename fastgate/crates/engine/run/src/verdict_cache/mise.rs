@@ -5,6 +5,8 @@
 //! files. Only when one of them lets it set variables is it asked for them, as a `wrap` is: their
 //! values go into one digest and nowhere else. Fastgate never opens a file with variables.
 
+mod once;
+
 use super::Unkeyable;
 use super::apart::{Apart, Before};
 use super::inside::{Inside, Launch, Says, Under};
@@ -125,11 +127,11 @@ impl Reader<'_> {
                 if wrappers.stand_in(&mise, &listed.configs) {
                     self.count_files(inputs, listed.configs.keys())?;
                 }
+                let versions = versions(&folders.unwrap_or_default());
                 if listed.sets() {
-                    let inside = self.mise_sets(&mise, place, &listed)?;
+                    let inside = self.mise_sets(&mise, place, (&listed, &versions))?;
                     sets.push(inside.digest(self.answers.keys(), &self.loaded.root));
                 }
-                let versions = versions(&folders.unwrap_or_default());
                 tools.push(text_digest(&versions, &self.loaded.root));
             }
         }
@@ -144,19 +146,17 @@ impl Reader<'_> {
         })
     }
 
-    /// What `mise` sets and takes away with the config files `listed`.
+    /// What `mise` sets and takes away with the config files `listed` and the tools in `versions`.
     fn mise_sets(
         &self,
         mise: &str,
         place: &Place<'_>,
-        listed: &Listed,
+        (listed, versions): (&Listed, &str),
     ) -> Result<Arc<Inside>, Unkeyable> {
         let words = [mise, "env", "--json"].map(str::to_owned);
-        let configs = || listed.configs.values();
-        let removes: BTreeSet<_> = (configs().flat_map(|config| &config.removes))
-            .cloned()
-            .collect();
-        let moves = listed.unknown || configs().any(|config| config.moves);
+        let removes = listed.configs.values().flat_map(|config| &config.removes);
+        let removes: BTreeSet<_> = removes.cloned().collect();
+        let moves = listed.moves();
         let (effective, env) = place.launch;
         let under = Under {
             wrap: &words,
@@ -168,7 +168,10 @@ impl Reader<'_> {
             },
             steady: &|name| !moves || self.steady(name),
         };
-        self.answers.inside(&under).map_err(Unkeyable::new)
+        let decides = once::decides((mise, &removes), place, (listed, versions));
+        once::once(decides, || {
+            self.answers.inside(&under).map_err(Unkeyable::new)
+        })
     }
 }
 
@@ -187,6 +190,8 @@ fn versions(folders: &str) -> String {
 /// What decides around the tools in one place.
 struct Listed {
     configs: BTreeMap<PathBuf, MiseConfig>,
+    /// Every file that mise lists, also those that only mise opens.
+    files: Vec<PathBuf>,
     /// Whether mise takes variables from a file that is no config file, or sets one for a tool that
     /// the folder of the tool does not tell.
     variables: bool,
@@ -199,6 +204,7 @@ impl Listed {
     fn unknown() -> Self {
         Self {
             configs: BTreeMap::new(),
+            files: Vec::new(),
             variables: false,
             unknown: true,
         }
@@ -217,6 +223,7 @@ impl Listed {
         let entries: Vec<Entry> = serde_json::from_str(answer).map_err(|_| unread())?;
         let mut all = Self {
             configs: BTreeMap::new(),
+            files: entries.iter().map(|entry| entry.path.clone()).collect(),
             // Not every release of mise lists that file.
             variables: env.contains_key("MISE_ENV_FILE"),
             unknown: false,
@@ -235,6 +242,11 @@ impl Listed {
             all.configs.insert(path, config);
         }
         Ok(all)
+    }
+
+    /// Whether a variable may get another value at each start.
+    fn moves(&self) -> bool {
+        self.unknown || self.configs.values().any(|config| config.moves)
     }
 
     fn sets(&self) -> bool {

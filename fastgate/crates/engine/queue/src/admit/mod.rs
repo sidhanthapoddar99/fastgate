@@ -316,6 +316,11 @@ impl Queue {
         }
         let wait = wait::for_fixture(wait)?;
         let waiting_for = WaitFor(wait, interrupt);
+        // Other runs start their programs meanwhile, so what was read before the wait is old.
+        let waiting = &mut |verdict: &Verdict| {
+            fastgate_base::started::count();
+            waiting(verdict);
+        };
         waiting_for.check(&req.run)?;
         if self.parent.is_none()
             && let Some(outer) = lease::inherited(self)?

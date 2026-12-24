@@ -52,6 +52,7 @@ Changed
 - **`fastgate check --reads` also names what a step reads.** The watch now begins before the steps of the target. The steps of a `parts` target still run before it.
 - `fastgate check` names a step without `inputs` before a target whose boundary leaves out some files. If the step reads one of those, an edit to it starts nothing again.
 - **The keys `git-ignore` and `[cache] default-excludes` do nothing, and `fastgate check` now says so** (`FG2032`). They had no effect on a pass since 0.7.0, but the guide still said that `git-ignore = false` counts ignored files. To count one, name it in `reads`, in a boundary's `include` or with a `!` line in `.fastignore`.
+- A gate asks mise once which variables its `[env]` sets, and no longer once for its tests and once for each other rung. It asks again after it started a program or waited in the queue, and when one of mise's config files, a tool or a variable changed.
 
 Fixed
 
