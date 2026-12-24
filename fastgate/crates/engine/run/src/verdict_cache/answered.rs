@@ -109,6 +109,7 @@ impl Run<'_> {
     ) -> Answered {
         let at = unix_now();
         self.draw_test_samples();
+        self.graph_leaves_misses();
         let mut decided = self.decide_all(asked);
         // A partial answer travels under a size limit. Even a hit can be
         // left behind for its worker, making its recipe necessary. Leave
@@ -374,6 +375,7 @@ mod tests {
                 origin: Some("run-1".into()),
                 unwatched: Vec::new(),
                 protected_unwatched: 0,
+                graph: None,
                 told: Told::default(),
             },
             told: Told {

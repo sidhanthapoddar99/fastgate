@@ -8,15 +8,23 @@
 //! A work is what a pass is keyed by, whatever was asked of it and however it was built. Its scope
 //! is what a failure of it counts for. A [`Row`] is one judged work with all that its result rests
 //! on. Where a run does not know one of these fields, it writes no row and says which one.
+//!
+//! Before a run writes anything of a work, it asks a [`Question`] about it. The [`Reply`] says what
+//! the graph would have done, so that a run can lay it beside what the passes did.
 
 mod beside;
+mod desk;
+mod files;
 mod keeper;
+mod looking;
 mod numbers;
+mod question;
 mod row;
 mod work;
 
-pub use beside::{Beside, Opens, withdraw_everywhere};
+pub use beside::{Beside, Folder, Opens, withdraw_everywhere};
 pub(crate) use numbers::Role;
+pub use question::{Builds, Files, PassSide, Proved, Question, Reply, Written};
 pub use row::{Asked, Built, End, Origin, Row, Things};
 pub use work::{Scope, Work, run_number};
 

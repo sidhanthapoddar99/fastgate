@@ -80,6 +80,28 @@ impl Role {
             (_, false) => Self::Opened,
         }
     }
+
+    /// How a file of this role is looked at, as [`Self::beside`] took it.
+    pub(super) const fn looked_at(self) -> InputKind {
+        match self {
+            Self::BuiltFromFolder | Self::OpenedFolder => InputKind::CompiledDir,
+            Self::BuiltThroughLink | Self::OpenedLink => InputKind::CompiledLink,
+            _ => InputKind::CompiledBytes,
+        }
+    }
+
+    /// The role beside the work that bears `number`.
+    pub(super) fn beside_of(number: u8) -> Option<Self> {
+        let all = [
+            Self::BuiltFrom,
+            Self::BuiltFromFolder,
+            Self::BuiltThroughLink,
+            Self::Opened,
+            Self::OpenedFolder,
+            Self::OpenedLink,
+        ];
+        all.into_iter().find(|role| *role as u8 == number)
+    }
 }
 
 /// What a detail of a result says.
@@ -96,6 +118,8 @@ pub(super) enum Says {
     Rests = 4,
     /// The run it comes from, and the numbers that the history knows it by.
     Origin = 5,
+    /// The key of the pass that the same run proved, as far as it is not that of the work.
+    Pass = 6,
 }
 
 #[test]
@@ -135,6 +159,7 @@ fn a_number_keeps_its_meaning() {
         (Says::Built, 3),
         (Says::Rests, 4),
         (Says::Origin, 5),
+        (Says::Pass, 6),
     ];
     let same = kinds.iter().all(|(kind, number)| *kind as u8 == *number)
         && roles.iter().all(|(role, number)| *role as u8 == *number)

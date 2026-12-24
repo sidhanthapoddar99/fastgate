@@ -11,8 +11,10 @@
 
 use super::Run;
 use super::filtered::CHOSEN;
+use super::graph::group_of;
 use crate::language::TestsFrom;
 use fastgate_cache::declared::Stamps;
+use fastgate_cache::graph::{self, Built};
 use fastgate_cache::ordinary::{Attempt, Lookup, SampleRate, VerdictKey, VerdictPass, Within};
 use fastgate_workspace::config::{Reuse, RunKind};
 
@@ -81,6 +83,27 @@ impl Keys {
             (None, true) => Stands::Held,
             _ => Stands::Same,
         }
+    }
+
+    /// The builds that the run may take the tests from, as the run graph names them.
+    pub(super) fn answering(&self) -> graph::Builds {
+        // Where there is one way only, the work itself says so.
+        let mut all = graph::Builds {
+            sure: vec![Built::OneWay],
+            if_held: Vec::new(),
+        };
+        for builds in self.whole.iter().chain([&self.own]) {
+            for (key, grouped) in builds.each().zip([false, true]) {
+                let of = match self.stands(grouped) {
+                    Stands::Same => &mut all.sure,
+                    Stands::Held => &mut all.if_held,
+                    Stands::Other(_) => continue,
+                };
+                of.push(group_of(key));
+                of.extend((!grouped).then_some(Built::Alone));
+            }
+        }
+        all
     }
 
     /// Every key that a pass is looked for under.

@@ -37,7 +37,7 @@ pub use verdict::{
 };
 pub use verdict_notes::{ChangedEnvironment, Told, VerdictDiff, VerdictNote, VerdictState};
 pub use verdict_notes::{
-    PreparationChange, PreparationOutcome, Unverified, compiled, counted, ignored,
+    PreparationChange, PreparationOutcome, Unverified, compared, compiled, counted, ignored,
 };
 
 const MAX_ENTRY: usize = 16 << 20;

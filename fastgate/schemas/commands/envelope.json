@@ -369,6 +369,7 @@
         "checkout": { "$ref": "#/$defs/checkout" },
         "outcome": { "enum": ["checked", "no-work"] },
         "summary": { "$ref": "#/$defs/check-summary" },
+        "run_graph": { "$ref": "#/$defs/run_graph" },
         "units": { "type": "array", "items": { "$ref": "#/$defs/native-unit" } },
         "skipped_units": { "type": "array", "items": { "type": "string" } },
         "shared_units": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Each unit that asked for the same check as another one, with the unit whose run answered for it." },
@@ -488,7 +489,63 @@
           "type": "array",
           "items": { "type": "string" },
           "description": "The first folders that Git ignores and whose files are not in the key of a target that declares no inputs."
+        },
+        "graph": { "$ref": "#/$defs/compared" }
+      }
+    },
+    "compared": {
+      "type": "object",
+      "description": "What the project's run graph would have done, beside what the passes did. The passes alone decide. Absent where no graph was asked.",
+      "required": ["result"],
+      "additionalProperties": false,
+      "properties": {
+        "result": {
+          "enum": ["both_reuse", "both_run", "only_passes_reuse", "only_graph_reuses", "not_compared"],
+          "description": "A pass that is run to check it counts as one that the passes reuse."
+        },
+        "why": { "type": "string", "description": "Why the graph would have run it, or why nobody can say what it would have done." },
+        "origin": { "type": "string", "description": "The run whose result the graph would have given." },
+        "saw": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string" },
+          "description": "With only_graph_reuses: what the passes saw and the graph did not."
+        },
+        "afterwards": {
+          "enum": ["same", "other_cases", "red", "wrong_green", "unknown"],
+          "description": "How the fresh run ended that the graph would have spared: same when it found what the graph's result had found, other_cases when it is green over other cases or files, red when nobody can say that its files stood still, wrong_green when it is red over the very files that the graph would have called green."
+        },
+        "others": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 9,
+          "items": { "type": "string" },
+          "description": "With other_cases: the first names that only one of the two results has, or that ended another way."
+        },
+        "keys": {
+          "type": "object",
+          "description": "With only_graph_reuses: the parts of both keys, each a hash.",
+          "required": ["graph", "passes"],
+          "additionalProperties": false,
+          "properties": {
+            "graph": { "type": "object", "additionalProperties": { "type": "string" } },
+            "passes": { "type": "object", "additionalProperties": { "type": "string" } }
+          }
         }
+      }
+    },
+    "run_graph": {
+      "type": "object",
+      "description": "How often the project's run graph would have done what the passes did, over the targets and parts, or the checks, of the run. Absent where no graph was asked.",
+      "required": ["both_reuse", "both_run", "only_passes_reuse", "only_graph_reuses", "not_compared", "wrong_greens"],
+      "additionalProperties": false,
+      "properties": {
+        "both_reuse": { "type": "integer", "minimum": 0 },
+        "both_run": { "type": "integer", "minimum": 0 },
+        "only_passes_reuse": { "type": "integer", "minimum": 0 },
+        "only_graph_reuses": { "type": "integer", "minimum": 0 },
+        "not_compared": { "type": "integer", "minimum": 0 },
+        "wrong_greens": { "type": "integer", "minimum": 0, "description": "Those that the graph would have reused and that ended red over the same files." }
       }
     },
     "native-unit": {

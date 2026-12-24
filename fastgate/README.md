@@ -295,8 +295,16 @@ A run writes one row for each target and check that ran: the files, tools and se
 result rests on, what was asked, how it was built, which cases it found and how it ended. It reads
 and hashes no file for that. Where it does not know one of these, there is no row. A start is written
 before the first process, a failure is on the disk before the run tells of it, and the rows follow at
-the end. A run that its passes answer does not open the graph. One with `--no-cache` looks nothing up,
+the end. A run that its passes answer writes nothing. One with `--no-cache` looks nothing up,
 so it has no keys and writes no rows. It tells the graph only that a target ended red.
+
+Each run also asks the graph what it would have done. The passes decide first and never wait for it.
+The graph answers from what it held before the run wrote anything of the target, and once the run is
+over both answers are laid side by side. It compares files by the stamps that the passes made, and
+reads only those that they did not look at. An attempt of a target without an end is compared with
+nothing, because nobody can say here whether its run still lives. When the graph would have answered a
+target that then ends red over the same files, `run-graph.log` and the target's record say `WRONG GREEN`.
+The counts are `run_graph` in the JSON report, and `fastgate why <target>` shows one target.
 
 The graph has a thread of its own, and a run waits at most a second for it, once. Whatever goes wrong
 there, the run goes on without it, and one line in `run-graph.log` in the run's folder says why. After

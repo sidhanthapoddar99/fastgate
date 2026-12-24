@@ -2,7 +2,8 @@
 //! [`super::Beside`].
 
 use super::numbers::{Kind, Role, Says};
-use super::row::{Asked, Built, Row, Things};
+use super::question::Written;
+use super::row::{Asked, Row, Things};
 use super::work::{Scope, Work, new_name, print_of};
 use crate::key::feed;
 use fastgate_graph::{
@@ -14,16 +15,16 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 /// Of the bytes of every detail here. Raise it when they say something else.
-const VERSION: u16 = 1;
-
-/// What became of the rows that a run told, by the name of the work: written, or why not.
-pub(super) type Written = Vec<(String, Result<(), String>)>;
+pub(super) const VERSION: u16 = 1;
 
 pub(super) struct Keeper {
     folder: PathBuf,
-    graph: Graph,
+    pub(super) graph: Graph,
     /// The number of the run that makes the attempts.
-    run: u64,
+    pub(super) run: u64,
+    /// How often this process has begun the graph anew. A number of a thing in it says nothing in
+    /// the next one.
+    pub(super) life: u32,
     /// The attempts of this process that have not ended.
     open: HashMap<Scope, Attempt>,
     /// The scopes in which this process saw a failure.
@@ -40,6 +41,7 @@ impl Keeper {
             folder,
             graph,
             run,
+            life: 0,
             open: HashMap::new(),
             failed: HashSet::new(),
         })
@@ -55,6 +57,7 @@ impl Keeper {
         };
         Ok(Self {
             graph,
+            life: self.life + 1,
             open: HashMap::new(),
             ..self
         })
@@ -106,8 +109,8 @@ impl Keeper {
     }
 
     /// Writes `rows` in one go and then ends every attempt that none of them ended.
-    pub(super) fn finish(&mut self, rows: Vec<Row>) -> Answer<Written> {
-        let mut written = Written::new();
+    pub(super) fn finish(&mut self, rows: Vec<Row>) -> Answer<Vec<Written>> {
+        let mut written = Vec::new();
         let mut attempts = Vec::new();
         let mut judged = Vec::new();
         for row in rows {
@@ -119,15 +122,25 @@ impl Keeper {
                 Some(attempt) => {
                     self.open.insert(row.work.scope.clone(), attempt);
                     let why = "its files moved between its look and its start";
-                    written.push((row.work.scope.name, Err(why.into())));
+                    written.push(Written::not(row.work.scope.name, why));
                 }
                 None => {
                     let why = "the run graph does not know its start";
-                    written.push((row.work.scope.name, Err(why.into())));
+                    written.push(Written::not(row.work.scope.name, why));
                 }
             }
         }
-        let ends = attempts.iter().copied().zip(self.outcomes(&judged)?);
+        let outcomes = self.outcomes(&judged)?;
+        let mut others = Vec::new();
+        for (row, outcome) in judged.iter().zip(&outcomes) {
+            let old = row.expects.filter(|list| list.life == self.life);
+            let of = old.map(|list| list.names).zip(outcome.found);
+            others.push(
+                of.map(|(old, new)| self.others(old, new.names))
+                    .transpose()?,
+            );
+        }
+        let ends = attempts.iter().copied().zip(outcomes);
         let ends = ends.map(|(attempt, outcome)| End {
             attempt,
             how: How::Judged(outcome),
@@ -147,9 +160,12 @@ impl Keeper {
             ends,
             ..Piece::default()
         })?;
-        let became = attempts.iter().map(|attempt| became(&added, attempt));
-        let names = judged.into_iter().map(|row| row.work.scope.name);
-        written.extend(names.zip(became));
+        let judged = judged.into_iter().zip(others).zip(&attempts);
+        written.extend(judged.map(|((row, others), attempt)| Written {
+            name: row.work.scope.name,
+            kept: became(&added, attempt),
+            others,
+        }));
         Ok(written)
     }
 
@@ -271,11 +287,8 @@ fn details(row: &Row) -> Vec<(u8, NewDetail)> {
     if let Asked::Some(words) = &row.asked {
         all.push((Says::Asked, words.clone()));
     }
-    match &row.built {
-        Built::OneWay => {}
-        Built::Alone => all.push((Says::Built, b"alone".to_vec())),
-        Built::Group(group) => all.push((Says::Built, [b"group ", &group[..]].concat())),
-    }
+    all.extend(row.built.words().map(|words| (Says::Built, words)));
+    all.extend(row.pass.iter().map(|pass| (Says::Pass, json(pass))));
     if !row.rests.is_empty() {
         let mut rests = Vec::new();
         for rest in &row.rests {

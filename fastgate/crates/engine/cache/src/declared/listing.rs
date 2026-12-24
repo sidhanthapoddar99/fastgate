@@ -59,7 +59,7 @@ pub struct Listing<'a> {
     wide: Mutex<BTreeMap<String, WideCell<'a>>>,
     /// The look of the moment before, whose extended looks this moment's extend from.
     earlier: Option<Arc<Files>>,
-    pub(super) stamps: Stamps,
+    pub(super) stamps: Arc<Stamps>,
     /// What Git ignored and what the ignored walks read from disk, shared by this moment's views:
     /// a look widened from this one keeps it, and a later look starts its own.
     pub(super) observed: Arc<Observation>,
@@ -118,7 +118,7 @@ impl<'a> Listing<'a> {
             everything: OnceLock::new(),
             wide: Mutex::default(),
             earlier: None,
-            stamps: Stamps::default(),
+            stamps: Arc::default(),
             observed,
             whole: Shared::default(),
         }
@@ -153,7 +153,7 @@ impl<'a> Listing<'a> {
     }
 
     /// The stamps of inputs beside the checkout's files, which each snapshot of the moment shares.
-    pub fn stamps(&self) -> &Stamps {
+    pub fn stamps(&self) -> &Arc<Stamps> {
         &self.stamps
     }
 

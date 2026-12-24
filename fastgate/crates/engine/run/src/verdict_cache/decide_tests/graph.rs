@@ -58,7 +58,7 @@ fn work_of(case: &Case) -> Print {
     print.expect("a look")
 }
 
-fn stopped(case: &Case) -> TargetReport {
+pub(super) fn stopped(case: &Case) -> TargetReport {
     let mut report = case.green();
     report.status = TargetStatus::NotRun;
     report.cases.clear();
@@ -85,7 +85,7 @@ fn a_machine_that_keeps_no_graphs_gets_none() {
 }
 
 #[test]
-fn a_run_that_its_passes_answer_opens_no_graph() {
+fn a_run_that_its_passes_answer_makes_no_graph() {
     let case = Case::new();
     off(&case);
     let _ = case.ended(Asks::All, case.green());
@@ -282,7 +282,7 @@ fn a_graph_that_can_not_be_made_costs_one_line() {
 }
 
 /// Every log of trouble below `folder`.
-fn logs(folder: &Path) -> Vec<std::path::PathBuf> {
+pub(super) fn logs(folder: &Path) -> Vec<std::path::PathBuf> {
     let entries = fs::read_dir(folder)
         .unwrap()
         .map(|entry| entry.unwrap().path());

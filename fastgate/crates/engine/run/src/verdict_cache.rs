@@ -75,6 +75,7 @@ use fastgate_cache::{
     Unkeyable,
     declared::{Listing, Place},
     files::Files,
+    graph::Builds,
     input::InputStamp,
     ordinary::{
         Attempt, PassKeys, Passes, Results, VerdictKey, VerdictNote, VerdictPass, VerdictState,
@@ -319,6 +320,7 @@ struct Choice {
     /// two the run makes.
     #[serde(deserialize_with = "Option::deserialize")]
     grouped: Option<VerdictKey>,
+    builds: Builds,
     /// The key that a failure is remembered under.
     failed: VerdictKey,
     #[serde(deserialize_with = "Option::deserialize")]
@@ -544,6 +546,7 @@ impl<'a> Run<'a> {
     /// decision. A coordinator ends its decisions this way: each target it did not reuse goes to
     /// a worker, which decides that target again and keeps its own note.
     pub fn keep_reused(mut self) -> Notes {
+        self.graph_compare_reused();
         let decisions = std::mem::take(&mut self.decisions);
         let reused = decisions
             .into_iter()
@@ -570,6 +573,9 @@ impl<'a> Run<'a> {
             .into_iter()
             .map(|(name, (key, mut note))| {
                 note.why = redactor.apply(&note.why);
+                for text in note.graph.iter_mut().flat_map(|graph| graph.texts()) {
+                    *text = redactor.apply(text);
+                }
                 for told in [&mut note.told.kept, &mut note.told.graph] {
                     if let Some(Err(why)) = told {
                         *why = redactor.apply(why);
@@ -690,11 +696,12 @@ impl<'a> Run<'a> {
             .zip(afters)
             .map(|((index, pending), after)| (index, (pending, after)))
             .collect();
-        self.mark_red_ends(
+        let stood_still = self.mark_red_ends(
             ready
                 .iter()
                 .map(|(index, end)| (ended_targets[*index], end)),
         );
+        self.graph_ended(&ended_targets, stood_still);
         // One config check after every after-snapshot covers each target's run.
         let config = !ready.is_empty() && self.config_matches();
         for (index, target) in ended_targets.iter().enumerate() {

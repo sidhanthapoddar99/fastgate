@@ -140,6 +140,11 @@ fn text_masks() -> &'static [(Regex, &'static str)] {
             // The gate's run and lease IDs: a hex clock, a hex process ID of one to eight digits,
             // and a sequence.
             (r"\b[0-9a-f]{11}-[0-9a-f]{1,8}-[0-9]+\b", "<gate-run>"),
+            // What a result worked on and rests on, each keyed by the fixture's own home.
+            (
+                r"(\x22(work|evidence)\x22: )\x22[0-9a-f]{16}\x22",
+                "$1<keyed hash>",
+            ),
             // The short ID of a run, also one that holds no letter.
             (r"\bID [0-9a-f]{12}\b", "ID <hex>"),
             // Seconds a rung took, as the gate prints them.

@@ -53,6 +53,7 @@ use super::{Pending, Run, Snapshot};
 use crate::session::{TargetReport, ended_red};
 use fastgate_cache::Unkeyable;
 use fastgate_cache::ordinary::{Distrust, VerdictKey, Why, Within};
+use std::collections::BTreeSet;
 use std::time::SystemTime;
 
 /// What a run remembers about a target.
@@ -108,10 +109,12 @@ impl Run<'_> {
     pub(super) fn mark_red_ends<'e>(
         &self,
         ends: impl Iterator<Item = (&'e TargetReport, &'e (Pending, Result<Snapshot, Unkeyable>))>,
-    ) {
-        for (target, (pending, after)) in ends.filter(|(target, _)| ended_red(target)) {
-            self.mark_red_after(&target.name, pending, after.as_ref());
-        }
+    ) -> BTreeSet<String> {
+        let red = ends.filter(|(target, _)| ended_red(target));
+        let red = red.filter(|(target, (pending, after))| {
+            self.mark_red_after(&target.name, pending, after.as_ref())
+        });
+        red.map(|(target, _)| target.name.clone()).collect()
     }
 
     /// Remembers the red end of `target`, looked up as `pending`, for its files as `after` finds them
@@ -122,14 +125,15 @@ impl Run<'_> {
         target: &str,
         pending: &Pending,
         after: Result<&Snapshot, &Unkeyable>,
-    ) {
+    ) -> bool {
         let now = after.ok();
         let now = now.and_then(|after| self.keys(target, &pending.environment, after));
         match now {
-            Some(now) if now.failed.selector == pending.choice.failed.selector => {}
+            Some(now) if now.failed.selector == pending.choice.failed.selector => return true,
             Some(now) => self.fail(target, &now.failed),
             None => self.mark_red_unknown(target),
         }
+        false
     }
 
     /// Remembers a failure of `target` under the key `failed`.

@@ -4,25 +4,31 @@
 //! A row holds only what the run knew anyway: no file is read or hashed for it. Where one of its
 //! fields is not known, there is no row, and the note of the target says why.
 
+mod compared;
+
+pub(super) use compared::Passes;
+
 use super::{Choice, Pending, Run, compiled::Extras, proof::Proved};
 use crate::CaseResult;
 use crate::session::TargetReport;
 use crate::verdict::{CaseStatus, TargetStatus};
 use fastgate_cache::graph::{
-    Asked, Beside, Built, End, Origin, Row, Scope, Things, Work, run_number,
+    Asked, Beside, Built, End, Folder, Origin, PassSide, Reply, Row, Scope, Things, Work,
+    run_number,
 };
 use fastgate_cache::ordinary::{CaseNames, VerdictKey};
 use fastgate_store::run_graphs::Place;
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::{RunKind, keys::global::RunGraph, run_graph};
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 /// The file in a run's folder that says what went wrong with the graph.
 const LOG: &str = "run-graph.log";
 
-/// The graph of one run, which is opened when the first target starts.
+/// The graph of one run, which is opened when it decides its first target.
 pub(super) struct Graph<'a> {
     home: &'a Home,
     project: &'a ProjectId,
@@ -30,6 +36,13 @@ pub(super) struct Graph<'a> {
     beside: OnceLock<Option<Beside>>,
     /// What the run has proved so far. It is written in one go at the end.
     rows: Vec<Row>,
+    /// The checkout, resolved once.
+    root: OnceLock<PathBuf>,
+    /// The targets that the graph was asked about, with what the passes did.
+    asked: BTreeMap<String, compared::Side>,
+    ends: compared::Ends,
+    /// Whether another process decides again what this one does not reuse, and asks for it.
+    leaves_misses: bool,
 }
 
 impl<'a> Graph<'a> {
@@ -39,6 +52,10 @@ impl<'a> Graph<'a> {
             project,
             beside: OnceLock::new(),
             rows: Vec::new(),
+            root: OnceLock::new(),
+            asked: BTreeMap::new(),
+            ends: compared::Ends::default(),
+            leaves_misses: false,
         }
     }
 }
@@ -69,17 +86,32 @@ impl Run<'_> {
         let common_git_dir = self.common_git_dir.clone();
         let prefix = self.place.repo.prefix.clone();
         let run = run_number(self.invocation);
-        let opens = move || {
+        let opens = move |of| {
             let place = Place {
                 project: &project,
                 common_git_dir: &common_git_dir,
                 prefix: &prefix,
             };
+            // One that is there counts as used, also when a run only asks it.
+            if of == Folder::IfThere && !place.folder(&home).is_dir() {
+                return Ok(None);
+            }
             let folder = place.make(&home).map_err(|why| why.to_string())?;
-            Ok((folder, run))
+            Ok(Some((folder, run)))
         };
         let log = self.dir.path().join(LOG);
         Beside::new(Box::new(opens), Box::new(move |line| say(&log, line)))
+    }
+
+    fn graph_root(&self) -> &Path {
+        let root = &self.loaded.root;
+        let real = || fastgate_base::path::canonical(root).unwrap_or_else(|_| root.clone());
+        self.graph.root.get_or_init(real)
+    }
+
+    /// Leaves each target that this process does not reuse to the one that decides it again.
+    pub(super) fn graph_leaves_misses(&mut self) {
+        self.graph.leaves_misses = true;
     }
 
     /// Whether `target` is a check that a tool makes.
@@ -182,18 +214,27 @@ impl Run<'_> {
         let root = &self.loaded.root;
         let held = Things::held(root, key, pending.before.inputs().stamps(), &self.configs);
         let told = self.decisions.get(name).map(|(_, note)| &note.told);
+        let numbers = told.map(|told| (told.work, told.evidence));
+        let (work, evidence) = numbers.unwrap_or_default();
         let origin = Origin {
             run: self.run_id.to_owned(),
-            work: told.and_then(|told| told.work),
-            evidence: told.and_then(|told| told.evidence),
+            work,
+            evidence,
         };
+        let built = built(target, choice);
+        let pass = compared::key_of(&built, (&choice.key, choice.grouped.as_ref()));
+        let pass = PassSide::new(pass, key);
         let row = Row::new(
             (self.graph_work(name, choice), key),
             end,
-            (self.asked(name), built(target, choice)),
+            (self.asked(name), built),
             (held, found, complete),
             origin,
         );
+        let row = match proved {
+            Some(_) => row.with_pass(pass),
+            None => row,
+        };
         let read = extras.into_iter().flat_map(|extras| &extras.stamps);
         Ok(row.rests_on(root, read, &pending.observed))
     }
@@ -225,7 +266,7 @@ impl Run<'_> {
 
     /// Keeps `why` the graph gets no row of `target`, unless an earlier reason stands.
     pub(super) fn graph_lacks(&mut self, target: &str, why: &str) {
-        if self.beside().is_none() || self.graph.rows.iter().any(|row| row.is_of(target)) {
+        if self.beside().is_none() || self.graph.rows.iter().any(|row| row.target() == target) {
             return;
         }
         if let Some((_, note)) = self.decisions.get_mut(target) {
@@ -233,18 +274,45 @@ impl Run<'_> {
         }
     }
 
-    /// Writes the rows and ends every start that has none. Only a run that told the graph something
-    /// has it open.
+    /// Keeps which of `ended` are red. Those of `stood_still` are so over the files of their look.
+    pub(super) fn graph_ended(&mut self, ended: &[&TargetReport], stood_still: BTreeSet<String>) {
+        let failed = |target: &TargetReport| {
+            let mut cases = target.cases.iter();
+            target.status == TargetStatus::Failed || cases.any(|c| c.status == CaseStatus::Failed)
+        };
+        let red = ended.iter().filter(|target| failed(target));
+        self.graph.ends = compared::Ends {
+            red: red.map(|target| target.name.clone()).collect(),
+            stood_still,
+        };
+    }
+
+    /// Compares what the graph would have done with what the run did, writes the rows and ends every
+    /// start that has none. Only a run that asked or told the graph something has it open.
     pub(super) fn graph_finish(&mut self) {
+        let replies = self.graph_replies();
         let rows = std::mem::take(&mut self.graph.rows);
         let Some(Some(beside)) = self.graph.beside.get() else {
             return;
         };
-        for (target, written) in beside.finish(rows) {
-            if let Some((_, note)) = self.decisions.get_mut(&target) {
-                note.told.graph = Some(written);
+        let rows = rows.into_iter().map(|row| match replies.get(row.target()) {
+            Some(Reply::Proved(proved)) => row.beside(proved),
+            _ => row,
+        });
+        let mut written = beside.finish(rows.collect());
+        let others = compared::others(&mut written);
+        for of in written {
+            if let Some((_, note)) = self.decisions.get_mut(&of.name) {
+                note.told.graph = Some(of.kept);
             }
         }
+        self.graph_compare(replies, &others);
+    }
+
+    /// Compares for the targets that this process reused, which is all it does.
+    pub(super) fn graph_compare_reused(&mut self) {
+        let replies = self.graph_replies();
+        self.graph_compare(replies, &BTreeMap::new());
     }
 }
 
@@ -282,13 +350,15 @@ fn tried_again(case: &CaseResult) -> bool {
 fn built(target: &TargetReport, choice: &Choice) -> Built {
     match target.build_mode {
         None => Built::OneWay,
-        Some("group") => {
-            let key = choice.grouped.as_ref().unwrap_or(&choice.key);
-            let action = key.parts.get("action");
-            Built::Group(action.cloned().unwrap_or_default().into_bytes())
-        }
+        Some("group") => group_of(choice.grouped.as_ref().unwrap_or(&choice.key)),
         Some(_) => Built::Alone,
     }
+}
+
+/// The build with the group that `key` names.
+pub(super) fn group_of(key: &VerdictKey) -> Built {
+    let action = key.parts.get("action").cloned();
+    Built::Group(action.unwrap_or_default().into_bytes())
 }
 
 /// Adds `line` to the file at `log`. Where not even that can be written, nobody is told, because the

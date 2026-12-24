@@ -4,7 +4,8 @@ use super::*;
 use crate::contract::Filter;
 use crate::session::{Report, TargetReport};
 use crate::verdict_cache::Filters;
-use fastgate_cache::ordinary::Told;
+use crate::verdict_cache::check::Checks;
+use fastgate_cache::ordinary::{Told, VerdictNote};
 use fastgate_diag::{Diagnostic, codes::run::TARGET_FAILED};
 use fastgate_reuse::compiled::{CompiledDigest, CompiledInputs};
 use fastgate_workspace::config::{Reuse, keys::target::CacheInputs};
@@ -64,6 +65,38 @@ impl Case {
         report: impl FnOnce() -> TargetReport,
         meanwhile: impl FnOnce(&mut Run<'_>),
     ) -> (VerdictState, Told) {
+        let note = self.note(asks, report, meanwhile);
+        (note.state, note.told)
+    }
+
+    /// As [`Self::told`], with all that the note says.
+    pub(super) fn note(
+        &self,
+        asks: Asks,
+        report: impl FnOnce() -> TargetReport,
+        meanwhile: impl FnOnce(&mut Run<'_>),
+    ) -> VerdictNote {
+        self.noted((asks, None), report, meanwhile)
+    }
+
+    /// The note of a run that starts `t` to check the pass that matches, as `checks` has it.
+    pub(super) fn sampled(
+        &self,
+        checks: Checks,
+        report: impl FnOnce() -> TargetReport,
+    ) -> VerdictNote {
+        let start = |run: &mut Run<'_>| {
+            run.mark("t", crate::verdict_cache::Mark::Start);
+        };
+        self.noted((Asks::All, Some(checks)), report, start)
+    }
+
+    fn noted(
+        &self,
+        (asks, checks): (Asks, Option<Checks>),
+        report: impl FnOnce() -> TargetReport,
+        meanwhile: impl FnOnce(&mut Run<'_>),
+    ) -> VerdictNote {
         let c = &self.checkout;
         self.runs.set(self.runs.get() + 1);
         let dir = c.claim(&format!("run-{}", self.runs.get()));
@@ -83,6 +116,9 @@ impl Case {
         let id = format!("run-{}", self.runs.get());
         let mut run = drawn_run(asked);
         run.part_of(&id);
+        if let Some(checks) = checks {
+            run.checks = checks;
+        }
         let names = &c.names[..1];
         let reused = run.decide_all(&c.asked(names)).reused.remove("t");
         meanwhile(&mut run);
@@ -92,8 +128,7 @@ impl Case {
             targets: vec![target],
             ..passing_report(&["t"])
         };
-        let note = run.finish(&report, Ok(())).notes.remove("t").unwrap();
-        (note.state, note.told)
+        run.finish(&report, Ok(())).notes.remove("t").unwrap()
     }
 
     pub(super) fn ended(&self, asks: Asks, report: TargetReport) -> (VerdictState, Told) {

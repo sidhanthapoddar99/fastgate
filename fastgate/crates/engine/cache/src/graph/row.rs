@@ -1,11 +1,13 @@
 //! One judged work, and the bytes that stand for all that its result rests on.
 
 use super::numbers::{Kind, Role};
+use super::question::{List, PassSide};
 use super::work::{Work, print_of};
 use crate::input::InputStamp;
 use crate::key::feed;
 use crate::ordinary::{CaseNames, VerdictKey, ignored, input_role, of_the_system};
 use fastgate_graph::{Print, State};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -20,7 +22,7 @@ pub enum Asked {
 }
 
 /// How the tests were really built.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Built {
     /// Nothing was built, or there is one way only.
     OneWay,
@@ -29,6 +31,28 @@ pub enum Built {
     /// With a group, whose members and features these bytes stand for.
     Group(Vec<u8>),
 }
+
+impl Built {
+    /// The words that a detail holds for it, and none for the one way.
+    pub(super) fn words(&self) -> Option<Vec<u8>> {
+        match self {
+            Self::OneWay => None,
+            Self::Alone => Some(ALONE.to_vec()),
+            Self::Group(group) => Some([GROUP, &group[..]].concat()),
+        }
+    }
+
+    pub(super) fn read(words: &[u8]) -> Option<Self> {
+        let group = || words.strip_prefix(GROUP);
+        match words == ALONE {
+            true => Some(Self::Alone),
+            false => group().map(|group| Self::Group(group.to_vec())),
+        }
+    }
+}
+
+const ALONE: &[u8] = b"alone";
+const GROUP: &[u8] = b"group ";
 
 /// How a work ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,7 +129,7 @@ impl Things {
 }
 
 /// Where a result comes from.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Origin {
     /// The run, as a person knows it.
     pub run: String,
@@ -142,6 +166,9 @@ pub struct Row {
     /// The parts of the work's key.
     pub(super) parts: BTreeMap<String, String>,
     pub(super) origin: Origin,
+    pub(super) pass: Option<PassSide>,
+    /// What the result found that would have answered.
+    pub(super) expects: Option<List>,
 }
 
 impl Row {
@@ -166,7 +193,16 @@ impl Row {
             tied: Print::ABSENT,
             parts: key.parts.clone(),
             origin,
+            pass: None,
+            expects: None,
         }
+    }
+
+    /// The same run may keep a pass under a key of its own, of which `pass` says the rest.
+    #[must_use]
+    pub fn with_pass(mut self, pass: PassSide) -> Self {
+        self.pass = Some(pass);
+        self
     }
 
     /// The result of a run in the checkout at `root` also rests on what `built` and `opened` stamp:
@@ -199,9 +235,9 @@ impl Row {
         self
     }
 
-    /// Whether it is of the target or check `name`.
-    pub fn is_of(&self, name: &str) -> bool {
-        self.work.scope.name == name
+    /// The name of its target or check.
+    pub fn target(&self) -> &str {
+        &self.work.scope.name
     }
 
     pub(super) fn state(&self) -> State {
@@ -214,9 +250,7 @@ impl Row {
 
     /// Stands for what was asked for.
     pub(super) fn question(&self) -> Print {
-        let mut hash = Sha256::new();
-        feed_question(&mut hash, &self.asked);
-        print_of(hash)
+        self.asked.print()
     }
 
     /// Stands for the work together with all that is known only after it ran.
@@ -247,6 +281,15 @@ impl Row {
     }
 }
 
+impl Asked {
+    /// What a stored result is found by, among those of its work.
+    pub(super) fn print(&self) -> Print {
+        let mut hash = Sha256::new();
+        feed_question(&mut hash, self);
+        print_of(hash)
+    }
+}
+
 fn feed_question(hash: &mut Sha256, asked: &Asked) {
     match asked {
         Asked::All => feed(hash, b"asked for all", b""),
@@ -255,7 +298,7 @@ fn feed_question(hash: &mut Sha256, asked: &Asked) {
 }
 
 /// Stands for the checkout at `root`.
-fn checkout(root: &Path) -> Print {
+pub(super) fn checkout(root: &Path) -> Print {
     let mut hash = Sha256::new();
     feed(&mut hash, b"checkout", &bytes(root));
     print_of(hash)

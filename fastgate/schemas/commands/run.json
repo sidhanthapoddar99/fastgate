@@ -25,6 +25,7 @@
           "type": "string"
         },
         "short_id": { "$ref": "envelope.json#/$defs/short_id" },
+        "run_graph": { "$ref": "envelope.json#/$defs/run_graph" },
         "fastgate": { "type": "string", "description": "The version of fastgate that ran it. Absent when nothing of the run was kept." },
         "started_by": { "$ref": "envelope.json#/$defs/starter" },
         "base": {

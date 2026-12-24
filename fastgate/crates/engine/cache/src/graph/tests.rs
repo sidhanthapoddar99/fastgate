@@ -1,4 +1,4 @@
-use super::beside::Opens;
+use super::beside::{Folder, Opens};
 use super::*;
 use crate::input::{InputKind, InputStamp, declared_input};
 use crate::ordinary::tests::Fixture;
@@ -9,6 +9,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+mod asked;
 
 struct Case {
     fixture: Fixture,
@@ -36,13 +38,14 @@ impl Case {
     fn run(&self, number: u64) -> Beside {
         let folder = self.graph.clone();
         // A computer that is busy must not turn a test red.
-        self.beside(Duration::from_secs(60), move || Ok((folder, number)))
+        let opens = move |_| Ok(Some((folder.clone(), number)));
+        self.beside(Duration::from_secs(60), opens)
     }
 
     fn beside(
         &self,
         patience: Duration,
-        opens: impl FnOnce() -> Result<(PathBuf, u64), String> + Send + 'static,
+        opens: impl FnMut(Folder) -> Result<Option<(PathBuf, u64)>, String> + Send + 'static,
     ) -> Beside {
         let said = Arc::clone(&self.said);
         let says = Box::new(move |line: &str| said.lock().unwrap().push(line.to_owned()));
@@ -106,7 +109,7 @@ impl Case {
         if end != End::Green {
             run.red(&row.work.scope);
         }
-        run.finish(vec![row]).remove(0).1
+        run.finish(vec![row]).remove(0).kept
     }
 
     fn known(&self, text: &str) -> Option<Known> {
@@ -120,6 +123,11 @@ impl Case {
         let known = self.known(text);
         known.map_or_else(Vec::new, |known| known.answers(None).to_vec())
     }
+}
+
+/// What became of each row.
+fn kept(written: Vec<Written>) -> Vec<(String, Result<(), String>)> {
+    written.into_iter().map(|it| (it.name, it.kept)).collect()
 }
 
 #[test]
@@ -152,7 +160,7 @@ fn a_green_whose_work_failed_in_another_run_meanwhile_is_not_kept() {
     let (one, two) = (case.run(1), case.run(2));
     one.start(&row.work);
     two.red(&row.work.scope);
-    let written = one.finish(vec![row]).remove(0).1;
+    let written = one.finish(vec![row]).remove(0).kept;
     assert_eq!(written, Err("it failed elsewhere while it ran".into()));
     assert!(case.answers("one").is_empty());
 }
@@ -210,7 +218,7 @@ fn a_result_of_another_work_than_the_one_that_began_is_not_kept() {
     };
     let why = "its files moved between its look and its start";
     let written = run.finish(vec![row]);
-    assert_eq!(written, [("t".to_owned(), Err(why.to_owned()))]);
+    assert_eq!(kept(written), [("t".to_owned(), Err(why.to_owned()))]);
 }
 
 #[test]
@@ -395,7 +403,7 @@ fn what_a_result_says_can_be_read_again() {
     let run = case.run(1);
     run.start(&row.work);
     let print = row.work.print;
-    assert_eq!(run.finish(vec![row]), [("t".to_owned(), Ok(()))]);
+    assert_eq!(kept(run.finish(vec![row])), [("t".to_owned(), Ok(()))]);
 
     let mut graph = Graph::open(&case.graph).expect("the graph");
     let known = graph
@@ -437,10 +445,10 @@ fn a_graph_that_can_not_be_opened_costs_a_run_one_line() {
     let case = Case::new();
     let row = case.row("one", End::Red);
     let ways: [(&str, Opens); 2] = [
-        ("no folder", Box::new(|| Err("no folder".into()))),
+        ("no folder", Box::new(|_| Err("no folder".into()))),
         (
             "the run graph broke off",
-            Box::new(|| panic!("a fault in the code")),
+            Box::new(|_| panic!("a fault in the code")),
         ),
     ];
     for (why, opens) in ways {
@@ -448,7 +456,7 @@ fn a_graph_that_can_not_be_opened_costs_a_run_one_line() {
         run.start(&row.work);
         run.red(&row.work.scope);
         let written = run.finish(vec![row.clone()]);
-        assert_eq!(written, [("t".to_owned(), Err(why.to_owned()))]);
+        assert_eq!(kept(written), [("t".to_owned(), Err(why.to_owned()))]);
         assert_eq!(std::mem::take(&mut *case.said.lock().unwrap()), [why]);
     }
 }
@@ -457,7 +465,7 @@ fn a_graph_that_can_not_be_opened_costs_a_run_one_line() {
 #[test]
 fn a_run_that_told_nothing_opens_no_graph() {
     let case = Case::new();
-    let run = case.beside(Duration::from_secs(60), || Err("opened".into()));
+    let run = case.beside(Duration::from_secs(60), |_| Err("opened".into()));
     assert!(run.finish(Vec::new()).is_empty());
     assert_eq!(case.said(), Vec::<String>::new());
 }
@@ -468,9 +476,9 @@ fn a_run_waits_once_for_a_graph_that_does_not_answer() {
     let row = case.row("one", End::Green);
     let (go_on, waits) = std::sync::mpsc::channel::<()>();
     let folder = case.graph.clone();
-    let run = case.beside(Duration::from_millis(50), move || {
+    let run = case.beside(Duration::from_millis(50), move |_| {
         waits.recv().expect("the test lets it go on");
-        Ok((folder, 1))
+        Ok(Some((folder.clone(), 1)))
     });
     run.start(&row.work);
     let since = std::time::Instant::now();
@@ -483,7 +491,7 @@ fn a_run_waits_once_for_a_graph_that_does_not_answer() {
         "a thousand waits take 50 s"
     );
     assert_eq!(
-        written,
+        kept(written),
         [("t".to_owned(), Err("the run graph did not answer".into()))]
     );
     let line = "the run graph did not answer in time, so the run goes on without it";
@@ -505,7 +513,7 @@ fn a_graph_that_was_begun_anew_gets_the_failures_and_no_results() {
     assert_eq!(case.answers("one").len(), 1);
     run.red(&row.work.scope);
     assert!(case.answers("one").is_empty(), "it failed after that green");
-    let written = run.finish(vec![row]).remove(0).1;
+    let written = run.finish(vec![row]).remove(0).kept;
     assert_eq!(written, Err("the run graph does not know its start".into()));
     assert_eq!(case.said(), [""; 0], "nothing is wrong with the graph");
 }

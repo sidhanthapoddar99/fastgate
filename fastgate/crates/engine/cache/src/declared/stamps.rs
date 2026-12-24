@@ -74,6 +74,13 @@ impl Stamps {
         Arc::clone(cells.entry((root.to_owned(), path, kind)).or_default())
     }
 
+    /// What a look of this moment saw at `path`, when there was one. It registers nothing.
+    pub(crate) fn seen(&self, root: &Path, path: PathBuf, kind: InputKind) -> Option<[u8; 32]> {
+        let cells = self.cells.lock().unwrap_or_else(PoisonError::into_inner);
+        let stamp = cells.get(&(root.to_owned(), path, kind))?.get()?;
+        stamp.as_ref().ok().map(|stamp| *stamp.digest())
+    }
+
     /// Remembers that the look at `path` had no answer in its time.
     pub(crate) fn mark_silent(&self, root: &Path, path: PathBuf, kind: InputKind) {
         let mut silent = self.silent.lock().unwrap_or_else(PoisonError::into_inner);

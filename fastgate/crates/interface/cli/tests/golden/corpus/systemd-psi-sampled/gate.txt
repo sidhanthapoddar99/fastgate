@@ -470,12 +470,16 @@ exit: Some(0)
             "cache": {
               "state": "reused",
               "why": "the action, tools, environment and inputs match a verified pass",
-              "origin": "<gate-run>"
+              "origin": "<gate-run>",
+              "graph": {
+                "result": "both_reuse",
+                "origin": "<gate-run>"
+              }
             },
             "proof": {
-              "work": null,
+              "work": <keyed hash>,
               "build": null,
-              "evidence": null,
+              "evidence": <keyed hash>,
               "checked": "reused",
               "checked_why": null,
               "first_red_ms": null
@@ -484,6 +488,14 @@ exit: Some(0)
           }
         ],
         "skipped_units": [],
+        "run_graph": {
+          "both_reuse": 1,
+          "both_run": 0,
+          "only_passes_reuse": 0,
+          "only_graph_reuses": 0,
+          "not_compared": 0,
+          "wrong_greens": 0
+        },
         "lease": null,
         "threads": null,
         "memory_bytes": null,
@@ -533,12 +545,16 @@ exit: Some(0)
             "cache": {
               "state": "reused",
               "why": "the action, tools, environment and inputs match a verified pass",
-              "origin": "<gate-run>"
+              "origin": "<gate-run>",
+              "graph": {
+                "result": "both_reuse",
+                "origin": "<gate-run>"
+              }
             },
             "proof": {
-              "work": null,
+              "work": <keyed hash>,
               "build": null,
-              "evidence": null,
+              "evidence": <keyed hash>,
               "checked": "reused",
               "checked_why": null,
               "first_red_ms": null
@@ -547,6 +563,14 @@ exit: Some(0)
           }
         ],
         "skipped_units": [],
+        "run_graph": {
+          "both_reuse": 1,
+          "both_run": 0,
+          "only_passes_reuse": 0,
+          "only_graph_reuses": 0,
+          "not_compared": 0,
+          "wrong_greens": 0
+        },
         "lease": null,
         "threads": null,
         "memory_bytes": null,
@@ -615,7 +639,11 @@ exit: Some(0)
             "cache": {
               "state": "reused",
               "why": "the action, tools, environment and inputs match a verified pass",
-              "origin": "<gate-run>"
+              "origin": "<gate-run>",
+              "graph": {
+                "result": "both_reuse",
+                "origin": "<gate-run>"
+              }
             },
             "settings": {
               "build": {},
@@ -646,9 +674,9 @@ exit: Some(0)
               "lock_wait_ms": null
             },
             "proof": {
-              "work": null,
+              "work": <keyed hash>,
               "build": null,
-              "evidence": null,
+              "evidence": <keyed hash>,
               "checked": "reused",
               "checked_why": null,
               "first_red_ms": null
@@ -667,6 +695,14 @@ exit: Some(0)
         },
         "failures": [],
         "truncated": false,
+        "run_graph": {
+          "both_reuse": 1,
+          "both_run": 0,
+          "only_passes_reuse": 0,
+          "only_graph_reuses": 0,
+          "not_compared": 0,
+          "wrong_greens": 0
+        },
         "root": "<project>",
         "diagnostics": [],
         "next": [

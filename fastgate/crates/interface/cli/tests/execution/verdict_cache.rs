@@ -10,6 +10,7 @@ mod cache_names;
 mod check_reads;
 #[cfg(not(target_os = "linux"))]
 mod check_reads_elsewhere;
+mod compared;
 mod containers;
 mod coordinator;
 mod created;
