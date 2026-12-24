@@ -685,6 +685,10 @@ impl<'a> Run<'a> {
             && let Some(why) = looked.pending.before.draft.take()
         {
             looked.note.why = why;
+            // The pass that matches and answers nothing for this reason alone. A person hears of that.
+            if let Lookup::Hit(pass) | Lookup::Sample(pass) = &decision {
+                looked.note.origin = Some(pass.origin.clone());
+            }
             self.wait(looked, None);
             return None;
         }

@@ -290,6 +290,18 @@ impl RunInputs {
         self.whole.feed_beside(hash, leaves_out);
     }
 
+    /// The digest of what the ignored files hold, but not of the paths that `leaves_out` accepts, each
+    /// relative to the checkout's top.
+    pub fn ignored_beside(&self, leaves_out: &dyn Fn(&Path) -> bool) -> [u8; 32] {
+        self.whole.ignored_beside(leaves_out)
+    }
+
+    /// Whether `path`, relative to the checkout's top, counts as a file or folder that Git ignores,
+    /// that no package manager installed and that no command of the target or its steps names.
+    pub fn loosely_ignored(&self, path: &Path) -> bool {
+        self.whole.loosely_ignored(path)
+    }
+
     /// The digest of the stamps of the folders of declared reads, which
     /// [`Self::feed_verdict_state`] leaves out, or `None` with no such folder.
     pub fn folder_stamps(&self) -> Option<[u8; 32]> {

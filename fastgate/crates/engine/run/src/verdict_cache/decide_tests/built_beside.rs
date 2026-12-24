@@ -1,13 +1,18 @@
-//! Another target's build tool writes into its own output folder between the look after the shared
-//! steps and the look of a worker.
+//! Something writes a file that Git ignores between the look after the shared steps and the look of a
+//! worker, such as the build tool of another target or its command.
 use super::preparation::{consumers, handing, put, recommit};
 use super::*;
 use crate::verdict_cache::built_beside::Builds;
 use crate::verdict_cache::preparation::{Evidence, Seal};
 
+#[cfg(all(test, unix))]
+mod links;
+
 /// The program that the tool of `native` builds. Nothing marks its folder as a cache, and the
 /// folder it is in is new in a fresh checkout too.
 const PROGRAM: &str = "out/build/app";
+/// The file that declares `web`.
+const FRONT: &str = ".fastgate/boundaries/web-src.toml";
 
 /// How the worker of `web`, which counts every file, starts.
 #[derive(Debug, PartialEq)]
@@ -19,11 +24,30 @@ enum Starts {
     Not,
 }
 
-fn unkept(path: &str, moved: &str, warns: bool) -> Starts {
+/// A step without `inputs` may have looked for the new file at `path`.
+fn new(path: &str) -> Starts {
     let why = format!(
-        "`{path}` {moved} after the steps it needs had run, so no pass can say what they read"
+        "`{path}` appeared after the steps it needs had run, and a step that names no `inputs` may \
+         have looked for it"
     );
-    Starts::Unkept(why, warns)
+    Starts::Unkept(why, false)
+}
+
+/// A step without `inputs` may have read the file at `path`.
+fn read(path: &str) -> Starts {
+    let why = format!(
+        "`{path}` changed after the steps it needs had run, so no pass can say what they read"
+    );
+    Starts::Unkept(why, true)
+}
+
+/// A step without `outputs` may have made the file at `path`.
+fn made(path: &str) -> Starts {
+    let why = format!(
+        "`{path}` changed after the steps it needs had run, and a step that names no `outputs` may \
+         have made it"
+    );
+    Starts::Unkept(why, true)
 }
 
 /// `web` behind a step that names `inputs`, beside `native`, whose tool names `out/build`.
@@ -88,7 +112,10 @@ fn starts(
         Ok(false) => {
             assert!(!worker.pending.contains_key("web"), "it can store no pass");
             let warns = worker.wrong.iter().any(|said| said.code.id == "FG6046");
-            Starts::Unkept(worker.decisions["web"].1.why.clone(), warns)
+            let why = &worker.decisions["web"].1.why;
+            let (why, advice) = why.split_once(". ").unwrap_or((why, ""));
+            assert_eq!(why.contains("appeared"), advice.contains(".fastignore"));
+            Starts::Unkept(why.to_owned(), warns)
         }
         Err(_) => Starts::Not,
     }
@@ -99,14 +126,19 @@ fn all(run: &Run) -> Builds {
 }
 
 const NAMES: &str = "inputs=['seed']";
+/// It says what it makes too.
+const SAYS: &str = "inputs=['seed']\noutputs=['gen/out']";
 
 #[test]
 fn what_another_targets_tool_builds_stops_no_consumer() {
     let build = |c: &Checkout| put(c, PROGRAM, "built");
     // The first build of a checkout.
     assert_eq!(starts(&beside(NAMES), build, all), Starts::Whole);
-    let new = unkept(PROGRAM, "appeared", false);
-    assert_eq!(starts(&beside(""), build, all), new, "no step saw it");
+    assert_eq!(
+        starts(&beside(""), build, all),
+        new(PROGRAM),
+        "no step saw it"
+    );
     let c = beside("");
     put(
         &c,
@@ -121,39 +153,140 @@ fn what_another_targets_tool_builds_stops_no_consumer() {
     );
     // Every later one.
     assert_eq!(starts(&built(NAMES), build, all), Starts::Whole);
-    let read = unkept(PROGRAM, "changed", true);
     assert_eq!(
         starts(&built(""), build, all),
-        read,
+        read(PROGRAM),
         "a step may have read it"
     );
 }
 
+/// No tool names this one. A command of another target can write it, and so can a person.
+const NOTE: &str = "notes/one";
+
+/// A checkout that holds the file already.
+fn noted(inputs: &str) -> Checkout {
+    let c = beside(inputs);
+    put(&c, NOTE, "one");
+    c
+}
+
+fn none(run: &Run) -> Builds {
+    run.builds(|_| false)
+}
+
 #[test]
-fn what_a_step_names_and_what_nobody_builds_still_stop_the_consumer() {
+fn an_ignored_file_that_no_step_names_stops_no_consumer() {
+    let write = |c: &Checkout| put(c, NOTE, "two");
+    let remove = |c: &Checkout| fs::remove_file(c.loaded.root.join(NOTE)).unwrap();
+    // It came after every step, so none of them made it.
+    assert_eq!(starts(&beside(SAYS), write, none), Starts::Whole);
+    assert_eq!(starts(&beside(NAMES), write, none), Starts::Whole);
+    assert_eq!(starts(&beside(""), write, none), new(NOTE));
+
+    assert_eq!(starts(&noted(SAYS), write, none), Starts::Whole);
+    assert_eq!(starts(&noted(NAMES), write, none), made(NOTE));
+    assert_eq!(starts(&noted(""), write, none), read(NOTE));
+
+    // It holds what the step left, whoever wrote it again.
+    let again = |c: &Checkout| {
+        fs::remove_file(c.loaded.root.join(NOTE)).unwrap();
+        put(c, NOTE, "one");
+    };
+    assert_eq!(starts(&noted(NAMES), again, none), Starts::Whole);
+    assert_eq!(starts(&noted(""), again, none), read(NOTE));
+
+    assert_eq!(starts(&noted(SAYS), remove, none), Starts::Whole);
+    for inputs in [NAMES, ""] {
+        let Starts::Unkept(why, true) = starts(&noted(inputs), remove, none) else {
+            panic!("a step may have used the file that is gone");
+        };
+        assert!(why.starts_with("an ignored file changed"), "{why}");
+    }
+}
+
+/// One of the steps does not say what it reads, so nobody knows what they all read.
+#[test]
+fn every_step_before_a_consumer_has_to_name_its_inputs() {
+    let write = |c: &Checkout| put(c, NOTE, "two");
+    for (silent, found) in [("", read(NOTE)), (NAMES, made(NOTE)), (SAYS, Starts::Whole)] {
+        let mut c = noted(SAYS);
+        let step = format!(
+            "[step.build]\ncommand=['sh','prepare']\n{SAYS}\n[step.silent]\ncommand=['true']\n{silent}\n"
+        );
+        c.write("fastgate.toml", &step);
+        let front = fs::read_to_string(c.loaded.root.join(FRONT)).unwrap();
+        let both = front.replace("needs=['build']", "needs=['build','silent']");
+        assert_ne!(both, front);
+        c.write(FRONT, &both);
+        recommit(&mut c);
+        assert_eq!(starts(&c, write, none), found, "{silent}");
+    }
+}
+
+/// A build and a stranger wrote at once. The build alone costs nothing.
+#[test]
+fn a_build_does_not_hide_what_else_moved() {
+    let write = |c: &Checkout| {
+        put(c, PROGRAM, "built");
+        put(c, NOTE, "two");
+    };
+    let there = |inputs: &str| {
+        let c = noted(inputs);
+        put(&c, PROGRAM, "older");
+        c
+    };
+    assert_eq!(starts(&there(SAYS), write, all), Starts::Whole);
+    assert_eq!(starts(&there(NAMES), write, all), made(NOTE));
+    let build = |c: &Checkout| put(c, PROGRAM, "built");
+    assert_eq!(starts(&there(NAMES), build, all), Starts::Whole);
+    assert_eq!(starts(&there(NAMES), build, none), made(PROGRAM));
+}
+
+#[test]
+fn what_a_step_names_still_stops_the_consumer() {
     let build = |c: &Checkout| put(c, PROGRAM, "built");
     for inputs in [
         "inputs=['seed','out/build/app']",
         "inputs=['seed','out/**']",
+        "inputs=['seed','out']",
     ] {
         assert_eq!(starts(&built(inputs), build, all), Starts::Not, "{inputs}");
+        assert_eq!(starts(&beside(inputs), build, all), Starts::Not, "{inputs}");
     }
-    // `native` reuses its pass, so its tool does not run, and a stranger wrote the file.
-    let reused = |run: &Run| run.builds(|name| name != "native");
-    assert_eq!(starts(&beside(NAMES), build, reused), Starts::Not);
-    // The project says that a test reads it.
-    let mut c = beside(NAMES);
-    let ignore = fs::read_to_string(c.loaded.root.join(".fastignore")).unwrap();
-    c.write(".fastignore", &format!("{ignore}!/out/build/app\n"));
-    recommit(&mut c);
-    assert_eq!(starts(&c, build, all), Starts::Not);
-    for other in ["web/run", "seed", "notes/new", "out/other"] {
-        let more = |c: &Checkout| {
-            build(c);
-            put(c, other, "echo other\n");
-        };
-        assert_eq!(starts(&beside(NAMES), more, all), Starts::Not, "{other}");
-        assert_eq!(starts(&beside(""), more, all), Starts::Not, "{other}");
+}
+
+#[test]
+fn a_file_that_git_does_not_ignore_and_a_package_still_stop_the_consumer() {
+    let site = "web/.venv/lib/python3.14/site-packages";
+    let record = format!("{site}/pkg-1.0.dist-info/RECORD");
+    let packages = [
+        (
+            "web/node_modules/pkg/package.json",
+            "{\"version\":\"2.0.0\"}",
+        ),
+        (
+            "web/node_modules/new/package.json",
+            "{\"version\":\"1.0.0\"}",
+        ),
+        (&*record, "pkg/__init__.py,sha256=other,1\n"),
+        // Something installed the same package again, and may not have ended.
+        (&*record, "pkg/__init__.py,sha256=one,1\n"),
+    ];
+    let listed = ["web/run", "web/new", "seed"].map(|path| (path, "echo other\n"));
+    for inputs in [SAYS, NAMES, ""] {
+        for (other, text) in packages.into_iter().chain(listed) {
+            let mut c = beside(inputs);
+            c.write(".gitignore", "node_modules/\n.venv/\n/out/\n");
+            recommit(&mut c);
+            put(&c, "web/.venv/pyvenv.cfg", "home = /usr/bin\n");
+            put(&c, &record, "pkg/__init__.py,sha256=one,1\n");
+            put(&c, &format!("{site}/pkg/__init__.py"), "x");
+            let more = |c: &Checkout| {
+                put(c, PROGRAM, "built");
+                put(c, other, text);
+            };
+            assert_eq!(starts(&c, more, all), Starts::Not, "{inputs}: {other}");
+        }
     }
 }
 
@@ -170,8 +303,7 @@ fn the_folders_that_a_tool_makes_in_every_project_count_as_built() {
         Builds::of(&loaded.config.runs["net"].kind, &[])
     };
     let build = |c: &Checkout| put(c, "net/obj/net.dll", "built");
-    let new = unkept("net/obj/net.dll", "appeared", false);
-    assert_eq!(starts(&beside(""), build, net), new);
+    assert_eq!(starts(&beside(""), build, net), new("net/obj/net.dll"));
 }
 
 /// What moves while the steps run. The steps run again when one of them may have read it.

@@ -177,6 +177,60 @@ fn a_run_says_when_nothing_ends_an_older_pass() {
     assert_eq!(found(&v, &failed).0, Err(NO_BLOCKS.into()));
 }
 
+/// Six runs come to their red end at once, two of them over the same files each time, on a disk that has
+/// room for only some of what they write. Each one either ends the older pass or says that it could not.
+#[test]
+fn of_several_failures_at_once_each_ends_the_older_pass_or_says_that_it_could_not() {
+    let mut seen = std::collections::BTreeSet::new();
+    for (room, shut) in (0..24).flat_map(|room| [(room, &[][..]), (room, &[""])]) {
+        let v = Verdict::new();
+        let targets = ["a", "b", "c"].map(|target| {
+            let failed = v.target_key(target, &[], &v.inputs(&[target], "same"));
+            let key = v.look(&failed);
+            v.store(&v.attempt(&key), keys(&key, &failed), "before")
+                .unwrap();
+            failed
+        });
+        let shut = Shut::new(&v, shut);
+        let disk = full::Room::new(room.into());
+        let together = std::sync::Barrier::new(2 * targets.len());
+        let red = |failed: &VerdictKey, run: &str| {
+            let store = anew(&v);
+            let run = store.passes(&v.root, run);
+            full::with(&disk, || {
+                together.wait();
+                let block = run.block(failed);
+                let blocked = block.is_some();
+                together.wait();
+                (blocked, run.fail(failed, block))
+            })
+        };
+        let ends = std::thread::scope(|scope| {
+            let runs = targets.each_ref().map(|failed| {
+                ["one", "two"].map(|run| {
+                    let red = &red;
+                    scope.spawn(move || red(failed, run))
+                })
+            });
+            runs.map(|runs| runs.map(|run| run.join().unwrap()))
+        });
+        let nothing_shut = shut.0.is_empty();
+        drop(shut);
+        for (failed, ends) in targets.iter().zip(ends) {
+            let answers = found(&v, failed).0 == Ok(true);
+            let ended = ends
+                .iter()
+                .any(|(_, end)| *end != Err(Outlives::NothingWorked));
+            assert!(!(answers && ended), "room for {room}: {ends:?}");
+            // Deleting files works on every full disk.
+            assert!(ended || !nothing_shut, "room for {room}: {ends:?}");
+            seen.extend(ends.map(|(blocked, end)| (blocked, end == Err(Outlives::NothingWorked))));
+        }
+    }
+    let all = [(false, false), (false, true), (true, false)];
+    assert_eq!(seen, all.into(), "with a block, and whether nothing worked");
+}
+
 /// A folder that can be written and not read cannot be opened to wait for the disk.
 #[test]
 fn a_run_says_when_the_disk_did_not_confirm_a_failure() {

@@ -19,7 +19,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -53,23 +53,40 @@ impl Workspace for Metadata {
 /// the answer anew.
 static ANSWERS: Mutex<BTreeMap<String, Answer<Metadata>>> = Mutex::new(BTreeMap::new());
 
+/// The manifests that Cargo gave no answer for in time. No process of a run asks for one again: each
+/// would wait as long, and one that got its answer after all would narrow a target that the process
+/// before it did not. No later run knows of them.
+static IN_VAIN: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
 /// Where this process keeps answers for later commands, when it may.
 static ON_DISK: Mutex<Option<PathBuf>> = Mutex::new(None);
 
-/// Every answer this process holds, for a worker to [`receive`]. Empty when it holds none.
+/// Every answer this process holds and what it waited for in vain, for a worker to [`receive`].
+/// Empty when there is neither.
 pub fn answers() -> Vec<u8> {
-    let held = lock(&ANSWERS);
-    if held.is_empty() {
+    let (held, in_vain) = (lock(&ANSWERS), lock(&IN_VAIN));
+    if held.is_empty() && in_vain.is_empty() {
         return Vec::new();
     }
-    serde_json::to_vec(&*held).unwrap_or_default()
+    serde_json::to_vec(&(&*held, &*in_vain)).unwrap_or_default()
 }
 
 /// Takes over the [`answers`] of the process that started this one.
 pub fn receive(answers: &[u8]) {
-    if let Ok(answers) = serde_json::from_slice::<BTreeMap<String, Answer<Metadata>>>(answers) {
+    type Told = (BTreeMap<String, Answer<Metadata>>, BTreeSet<PathBuf>);
+    if let Ok((answers, in_vain)) = serde_json::from_slice::<Told>(answers) {
         lock(&ANSWERS).extend(answers);
+        lock(&IN_VAIN).extend(in_vain);
     }
+}
+
+/// Whether this process, or one before it in the run, got no answer for `manifest` in time.
+pub(super) fn in_vain(manifest: &Path) -> bool {
+    lock(&IN_VAIN).contains(manifest)
+}
+
+pub(super) fn note_in_vain(manifest: &Path) {
+    lock(&IN_VAIN).insert(manifest.to_owned());
 }
 
 /// Keeps this process's answers in `folder` for later commands, and reads theirs from it. The

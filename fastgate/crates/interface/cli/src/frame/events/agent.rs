@@ -410,7 +410,7 @@ fn warning_lines(doc: &Value) -> Vec<String> {
         .collect()
 }
 
-/// Coded notes and shared preparation changes need a line on every run.
+/// Coded notes, shared preparation changes and passes that matched in vain need a line on every run.
 pub(super) fn cache_information(doc: &Value) -> impl Iterator<Item = String> + '_ {
     rows(doc, "targets")
         .flat_map(|target| std::iter::once(target).chain(rows(target, "parts")))
@@ -429,6 +429,7 @@ pub(super) fn cache_information(doc: &Value) -> impl Iterator<Item = String> + '
                     ))
                 })
         })
+        .chain(crate::runview::cache::unused_passes(doc))
 }
 
 /// The headless end: nothing, unless no log could keep the result, when the diagnostics and why

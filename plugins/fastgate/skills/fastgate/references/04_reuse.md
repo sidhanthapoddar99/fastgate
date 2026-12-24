@@ -29,7 +29,9 @@ fastgate can reuse a successful test when the declared inputs, build facts and s
 
    | The `cache:` line says | Do this |
    |---|---|
-   | commit `x` before relying on its boundaries, or on its ignore rules | Review the file named in the message, then commit it. The pass that this run stored answers after that commit. Its bytes must match the committed version at `HEAD` or the result of Git’s checkout conversion |
+   | commit `x` before relying on its boundaries, or on its ignore rules | Review the file named in the message, then commit it. The pass that this run stored answers after that commit. Its bytes must match the committed version at `HEAD` or the result of Git’s checkout conversion. When a target ran though a stored pass matches, the plain output of the run says so too, in one line at its end |
+   | `x` appeared after the steps it needs had run, and a step that names no `inputs` may have looked for it | Another target of the run made `x`. Name what each step reads in its `inputs`, and add `x` to `.fastignore` if no test reads it. See `02_config.md` § Where a step's files go |
+   | `x` changed after the steps it needs had run | The same (FG6046). If a step makes `x`, let no other target write it |
    | the ignored `x` (and N more files) was read and changed during the command (FG6038) | If this target alone writes them during its run, commit the `rewrites` line the warning prints: it names every such file of the run, and the files put back too. If the message says that `x` was last written before the target started, name it in the `outputs` of the step that writes it instead. If `x` is a cache, add the suggested path to `.fastignore`. See § What counts as a change |
    | the ignored `x` that a test opened changed while fastgate recorded it | Keep other programs away from `x` while the tests run |
    | `x` appeared during the command, or changed during the command | Write `x` to a temporary folder. Or, if no test reads `x`, add it to `.gitignore` and to `.fastignore` |
@@ -532,7 +534,7 @@ A reused pass can be wrong when one of these decides the result. Give such a tar
 
 ## Runs over a change: Rust and Go packages
 
-After boundary selection, `gate` and `run --changed` can narrow a Rust target to the packages an edit reaches through Cargo’s graph. That holds for a target that sets none of `packages`, `features`, `lib`, `bins`, `tests`, `test`, `doc = true`, `filter`, `cwd`, `env`, `wrap` and `needs`, because fastgate then keeps the exact selection the config gives. A selected target that sets one runs all its configured packages. So keep those keys off the target that covers a whole workspace, and put them on smaller targets that name their `packages`. Such a pass answers only those packages, never a whole run. `[cache] reuse = "whole"` stores no such pass.
+After boundary selection, `gate` and `run --changed` can narrow a Rust target to the packages an edit reaches through Cargo’s graph. That holds for a target that sets none of `packages`, `features`, `lib`, `bins`, `tests`, `test`, `doc = true`, `filter`, `cwd`, `env`, `wrap` and `needs`, because fastgate then keeps the exact selection the config gives. A selected target that sets one runs all its configured packages. So does every target when Cargo gives no answer within 60 seconds, for example because another Cargo holds its lock. So keep those keys off the target that covers a whole workspace, and put them on smaller targets that name their `packages`. Such a pass answers only those packages, never a whole run. `[cache] reuse = "whole"` stores no such pass.
 
 A Rust target's `data-readers` (`02_config.md` § Which packages a changed data file runs) lets a change to a data file run only some packages too. It only chooses the packages:
 

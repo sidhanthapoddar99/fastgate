@@ -492,7 +492,7 @@
       "properties": {
         "state": { "enum": ["fresh", "reused", "sampled"] },
         "why": { "type": "string" },
-        "origin": { "type": "string" },
+        "origin": { "type": "string", "description": "The run that made the pass. In a `fresh` row a pass matched and could not answer, and `why` says why not." },
         "changed": { "type": "array", "items": { "type": "string" }, "description": "The parts of the key that differ from the last decision in this checkout, or in `compared_with` when it is present." },
         "compared_with": { "type": "string", "description": "The other worktree whose last run `changed` compares with. Present when no earlier run is recorded in this checkout and another worktree has one." },
         "preparation": {

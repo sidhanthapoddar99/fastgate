@@ -16,7 +16,7 @@ pub struct Revision {
     pub paths: std::sync::Arc<Preparation>,
     /// What the snapshot stands for, while the steps may still run again.
     pub look: Option<super::unsettled::Look>,
-    /// The same inputs without what the build tools of the run's other targets write.
+    /// The same inputs without the ignored files that no step names.
     pub beside: Option<super::built_beside::Beside>,
 }
 
@@ -274,7 +274,7 @@ impl Run<'_> {
             unnamed,
             new_folders,
         } = match row {
-            Some(row) => self.named_changes(&row.paths, seal),
+            Some(row) => self.named_changes(target, row, seal),
             None => Named::none(None),
         };
         let mut note = super::preparation_note::change(
@@ -332,7 +332,8 @@ impl Run<'_> {
     }
 
     /// The paths that differ from the coordinator's index, or why none can be named.
-    fn named_changes(&self, current: &Preparation, seal: &Seal) -> Named {
+    fn named_changes(&self, target: &str, row: &Revision, seal: &Seal) -> Named {
+        let current = &row.paths;
         let none = |why: String| Named::none(Some(why));
         if seal.folders == Some(current.digest()) {
             return none(
@@ -354,11 +355,17 @@ impl Run<'_> {
                 ));
             }
         };
-        let (paths, removed) = current.worker_changes(&bytes);
+        let (mut paths, removed) = current.worker_changes(&bytes);
         if paths.is_empty() && removed == 0 {
             return none(
                 "every row matches the coordinator's index, though the two proofs differ".into(),
             );
+        }
+        // What stops no consumer is no cause, unless nothing else is known.
+        if let Some(unread) = self.unread_since(target, row, seal)
+            && !paths.iter().all(|path| unread(path))
+        {
+            paths.retain(|path| !unread(path));
         }
         let new_folders = (current.new_folders(&bytes, &paths).into_iter())
             .map(std::path::Path::to_path_buf)

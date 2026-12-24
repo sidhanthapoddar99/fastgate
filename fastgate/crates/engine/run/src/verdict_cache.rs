@@ -73,7 +73,7 @@ pub use shadow::{Agreement, Binary, LastPass, Shadow};
 pub use suites::check_suite_reads;
 pub(crate) use tools::Probes;
 pub(crate) use tools::{NO_ANSWER, ask_managers_within};
-pub use tools::{SharedMetadata, Told, Waited, ask_managers, run as ask_tool};
+pub use tools::{SharedMetadata, Told, Waited, ask_managers, limit as ask_limit, run as ask_tool};
 
 use crate::language::Languages;
 use crate::session::{Report, TargetReport, ended_red, run_redactor};
@@ -1326,8 +1326,8 @@ impl Run<'_> {
         if self.keyless_before(target, seal) {
             return Ok(false);
         }
-        if self.moved_by_builds_alone(target, seal) {
-            return Ok(self.rests_beside_builds(target, seal));
+        if let Some(beside) = self.moved_unread_alone(target, seal) {
+            return Ok(self.rests_beside(target, beside, seal));
         }
         self.forget(target);
         self.settled.remove(target);

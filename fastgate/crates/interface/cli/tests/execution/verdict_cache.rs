@@ -24,6 +24,8 @@ mod hidden;
 mod holes;
 mod last_round;
 mod left_behind;
+#[cfg(unix)]
+mod linked_config;
 #[cfg(target_os = "linux")]
 mod lost_ends;
 mod made_folders;

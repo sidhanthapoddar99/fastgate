@@ -3,6 +3,7 @@
 
 use super::outside::never_kept;
 use super::{Project, TSC};
+use crate::common::commit;
 use fastgate_base::fs::link::symlink;
 use serde_json::Value;
 use std::fs;
@@ -150,4 +151,69 @@ fn a_link_the_key_holds_keeps_the_pass_and_one_it_does_not_hold_leaves_none() {
     project.reads("link/.cache/d.d.ts");
     project.write("web/a.ts", "// a cache\n");
     never_kept(&project, "ts", "the tool read `shared/.cache/d.d.ts`");
+}
+
+/// The tool reads its rules through a link, and an edit goes to the file behind it. It is green on a
+/// file without the word `bad`, so a pass that answers for one with it is wrong. A config that fastgate
+/// itself resolves for a tool cannot be a link at all.
+#[test]
+fn rules_that_a_link_leads_to_count_as_the_tool_found_them() {
+    let (_folder, outside) = outside();
+    let outside = outside.join("rules.json").display().to_string();
+    for (link, file) in [
+        ("../shared/rules.json", "shared/rules.json"),
+        ("../out/rules.json", "out/rules.json"),
+        ("../again", "shared/rules.json"),
+        (&outside, &outside),
+    ] {
+        let project = Project::new();
+        let file = project.root().join(file);
+        let write = |text: &str| fs::write(&file, text).unwrap();
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        write("{}\n");
+        symlink("shared/rules.json".as_ref(), &project.root().join("again")).unwrap();
+        project.link("rules.json", link);
+        let reads = "if grep -q bad rules.json";
+        project.write("web/tsc", &TSC.replace("if [ -e ../.git/fail ]", reads));
+        commit(project.root(), "a config behind a link");
+        project.write("web/a.ts", "export const a = 2\n");
+        let red = |why: &str| {
+            let before = project.checks("ts");
+            let (doc, exit) = project.check("ts");
+            let started = project.checks("ts") - before;
+            assert_eq!((exit, started), (1, 1), "{link}, {why}: {doc}");
+        };
+        project.fresh("ts", "the first check");
+        write("{\"bad\": 1}\n");
+        red("an edit");
+        write("{}\n// two\n");
+        project.fresh("ts", "the next edit");
+
+        let shown = file.display();
+        // The tool looks at its config after this.
+        let good = format!("echo '{{}}' > '{shown}'\n");
+        let bad = "{\"bad\": 2}\n";
+        for (what, begins, during, ends) in [
+            ("an edit during the check", "{}\n// three\n", "", bad),
+            ("a file put back during the check", bad, &good[..], bad),
+        ] {
+            write(begins);
+            let tool = TSC.replace("if [ -e ../.git/fail ]", reads);
+            let back =
+                format!("fi\n[ ! -e ../.git/after ] || cp ../.git/after '{shown}'\nfiles\n\"");
+            assert!(tool.contains("fi\nfiles\n"));
+            project.write(
+                "web/tsc",
+                &tool.replace("fi\nfiles\n", back.trim_end_matches('"')),
+            );
+            project.write(".git/during", during);
+            project.write(".git/after", ends);
+            let (doc, exit) = project.check("ts");
+            assert!([0, 3].contains(&exit), "{link}, {what}: {doc}");
+            for file in ["during", "after"] {
+                fs::remove_file(project.root().join(".git").join(file)).unwrap();
+            }
+            red(what);
+        }
+    }
 }

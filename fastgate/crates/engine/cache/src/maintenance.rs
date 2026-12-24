@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 
 pub(crate) mod automatic;
 pub use automatic::trim_passes;
+mod step;
+pub(crate) use step::step;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -125,17 +127,28 @@ pub(crate) fn disabled_reason(marker: &Path) -> Option<String> {
 /// The most bytes of a marker.
 const MAX_REASON: usize = 16 << 10;
 
-/// A disk on which nothing but a deletion works, which no test can fill.
+/// A disk on which nothing but a deletion works, or that has room for a few more files. No test can
+/// fill one.
 #[cfg(test)]
 pub(crate) mod full {
-    use std::cell::Cell;
+    use std::cell::RefCell;
     use std::io;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
-    thread_local!(static FULL: Cell<bool> = const { Cell::new(false) });
+    /// How many files still fit, for each thread that shares the disk.
+    pub(crate) type Room = Arc<AtomicUsize>;
+
+    thread_local!(static ROOM: RefCell<Option<Room>> = const { RefCell::new(None) });
 
     /// Fails while the disk is full. Asked before the store makes a file.
     pub(crate) fn refuse() -> io::Result<()> {
-        match FULL.get() {
+        let took = |room: &Room| {
+            let one_less = |left: usize| left.checked_sub(1);
+            room.try_update(Ordering::SeqCst, Ordering::SeqCst, one_less)
+        };
+        let full = ROOM.with_borrow(|room| room.as_ref().is_some_and(|room| took(room).is_err()));
+        match full {
             true => Err(io::ErrorKind::StorageFull.into()),
             false => Ok(()),
         }
@@ -144,9 +157,15 @@ pub(crate) mod full {
     /// Does `step` with a full disk, for this thread alone.
     #[cfg(unix)]
     pub(crate) fn during<T>(step: impl FnOnce() -> T) -> T {
-        FULL.set(true);
+        with(&Room::default(), step)
+    }
+
+    /// Does `step` on a disk with `room`.
+    #[cfg(unix)]
+    pub(crate) fn with<T>(room: &Room, step: impl FnOnce() -> T) -> T {
+        ROOM.set(Some(Arc::clone(room)));
         let done = step();
-        FULL.set(false);
+        ROOM.set(None);
         done
     }
 }
