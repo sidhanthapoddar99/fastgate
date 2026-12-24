@@ -572,18 +572,21 @@ fn a_gate_that_its_passes_answered_did_not_run_again() {
 }
 
 #[test]
-fn a_suggestion_wins_the_end_of_its_target_or_no_more_than_the_split_of_its_one_test() {
+fn a_suggestion_wins_the_end_of_its_target_or_no_more_than_was_measured_of_it() {
     let mut late = run("b", 1);
     late.targets.push(target("web", 15, 88));
     // `api` ends 80 s and 7 s after everything else.
     let runs = [run("a", 0), late];
     let costs = TargetCosts::of(runs.iter().collect(), &[]);
-    let wins = |key: &str, split| costs.can_win((key, 0), 0, split);
+    let wins = |key: &str, most| costs.can_win((key, 0), 0, most);
     assert_eq!(wins("FG6911:test:api:", None), Ok(secs(87)));
     let one = "FG6910:test:api:cart::empties";
-    assert_eq!(wins(one, Some(secs(10))), Ok(secs(17)));
-    // Without the measured split its whole target would be a promise that one test cannot keep.
-    assert_eq!(wins(one, None), Err(NoTime::Unknown));
+    let image = "FG6919:test:api:";
+    for key in [one, image] {
+        assert_eq!(wins(key, Some(secs(10))), Ok(secs(17)));
+        // Without a measured time its whole target would be a promise that neither can keep.
+        assert_eq!(wins(key, None), Err(NoTime::Unknown));
+    }
     // It ran, and never ended last.
     assert_eq!(wins("FG6911:test:web:", None), Ok(Duration::ZERO));
     assert_eq!(wins("FG6911:test:docs:", None), Err(NoTime::Unknown));

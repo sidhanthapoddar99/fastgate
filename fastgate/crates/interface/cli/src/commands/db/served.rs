@@ -10,6 +10,10 @@ pub(crate) use target::Databases;
 
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use clap::ArgMatches;
+use fastgate_analytics::insights;
+use fastgate_store::{Area, Home};
+use fastgate_workspace::config::Loaded;
+use std::collections::BTreeMap;
 
 /// The subcommands that read or start the broker's servers and sessions.
 pub(super) fn served(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
@@ -35,14 +39,36 @@ fn maintain_borrower(
     }
 }
 
-pub(super) fn shard(loaded: &fastgate_workspace::config::Loaded) -> fastgate_diag::Result<u64> {
+/// The server of each target with a database, where one of its image has started in this home.
+pub(crate) fn known_databases(home: &Home, loaded: &Loaded) -> Vec<insights::Database> {
+    let db = home.path(Area::Db);
+    let databases = loaded.project.database.iter();
+    let known: BTreeMap<_, _> = databases
+        .filter_map(|(name, def)| {
+            let image = &def.value.image.value;
+            Some((name, (image, fastgate_db::server::version(&db, image)?)))
+        })
+        .collect();
+    let runs = loaded.config.runs.iter();
+    runs.filter_map(|(target, run)| {
+        let (image, version) = known.get(run.database.as_ref()?)?;
+        Some(insights::Database {
+            target: target.clone(),
+            image: (*image).clone(),
+            version: version.clone(),
+        })
+    })
+    .collect()
+}
+
+pub(super) fn shard(loaded: &Loaded) -> fastgate_diag::Result<u64> {
     fastgate_db::Database::shard_memory(&loaded.global_db().memory)
 }
 
 /// The starter still holds the queue grant even if the worker died.
 pub(super) fn finish_workers(lease: &fastgate_queue::Lease) -> Result<(), Failure> {
-    let home = fastgate_store::Home::open(&fastgate_store::locate()?)?;
-    let db = home.path(fastgate_store::Area::Db);
+    let home = Home::open(&fastgate_store::locate()?)?;
+    let db = home.path(Area::Db);
     if lease.external_memory() != 0 {
         fastgate_db::gc::finish_workers(&db, lease, maintain_borrower)?;
     }
@@ -51,3 +77,6 @@ pub(super) fn finish_workers(lease: &fastgate_queue::Lease) -> Result<(), Failur
         failures => Err(failures.into()),
     }
 }
+
+#[cfg(test)]
+mod tests;

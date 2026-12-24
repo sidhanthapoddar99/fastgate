@@ -374,6 +374,7 @@ fn a_stopped_run_keeps_what_was_asked_its_cases_and_the_files_that_changed() {
             std::time::SystemTime::now(),
             &report,
         )],
+        databases: Vec::new(),
     };
     let mut row = self::target("api", "not_run");
     row["proof"] = json!({"build": "alone"});

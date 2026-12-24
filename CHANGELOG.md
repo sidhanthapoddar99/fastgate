@@ -15,6 +15,7 @@ Added
 - In a window too short for the log of a run and its picture, `v` now shows the picture in the place of the log, and `Enter` the log. Before, no key showed the time line there.
 - `fastgate status --machine --json` has the same for each run: `graph` for one that ended, and `steps` and the `needs` of each target for one that goes on. `why_ran` says why a target ran again.
 - **Each run and each gate records what it held of the machine over time,** and the JSON report shows it as `widths`: when it began to wait, when it started, and each later change of its threads, with its memory from then on. Beside each stands what the queue counted at that moment: the threads that other runs held, the cores that they really used, and the cores that other programs used. So you can see afterwards whether a run waited, or stayed narrow, because the machine was busy or because other runs held threads they did not use. An older fastgate can still open the store, and the runs that it writes have none of this.
+- **Improve says when a database runs on an image that costs time.** PostgreSQL on an `-alpine` image gives memory back to the system after nearly each statement, and takes it again for the next one. In our measurement with a small project of 400 tests, the Debian image of the same version took 28% less processor time and 25% less time. fastgate knows such an image by what the server says of itself, not by its name. Debian sorts text in another order. The suggestion (FG6919) names the setting that keeps the order of Alpine: `initdb-args = ["--locale=C.UTF-8"]`. A server that a resource file starts is not seen.
 
 Changed
 
@@ -57,6 +58,8 @@ Changed
 - A gate asks mise once which variables its `[env]` sets, and no longer once for its tests and once for each other rung. It asks again after it started a program or waited in the queue, and when one of mise's config files, a tool or a variable changed.
 - **A tool that never answers is waited for once in a run,** as a `wrap` is since 0.7.3. fastgate asks a tool such as `bun` for its version and gives it 60 seconds. Before, the start of the run, its coordinator and the target's worker each waited that long, and under a `wrap` the tool was started once more to install it. A gate now goes on from what it knows when it looks again, for a tool and for a `wrap`, and waits once more only after a command of the project ran. A tool that is only slow, and answers in time, counts as ever.
 - `FG4026` says how long the run waited in all for the tool or the `wrap`, in a note and as `waited_ms` in the JSON report. A gate names it once, and no longer under each rung.
+- **Each test gets its copy of the database sooner.** fastgate copies the files of the template, where PostgreSQL by default sends each page through its log. In our measurement with a small project of 400 tests, that took 7% less processor time and 7% less time. The larger the template, the more it wins: with one of 40 MB a third of the time, and with one of 190 MB more than half. The PostgreSQL recipe of the skill does the same. Copy its `postgres.sh` again to have it.
+- The PostgreSQL recipes and the template `fullstack` of the skill name a Debian image, `postgres:19.0` in the place of `postgres:19.0-alpine`, with a line on the order of sorted text.
 
 Fixed
 

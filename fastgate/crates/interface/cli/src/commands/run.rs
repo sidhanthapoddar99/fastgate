@@ -315,7 +315,7 @@ fn with_timings(
     ctx: &Ctx<'_>,
     home: &Home,
     project: &ProjectId,
-    root: &std::path::Path,
+    loaded: &Loaded,
     outcome: Outcome,
     timing: Option<record::Pending>,
 ) -> Outcome {
@@ -323,7 +323,7 @@ fn with_timings(
         if ctx.run_worker.is_some() {
             return outcome.job_timings(timing);
         }
-        record::defer(ctx.live, home, project, root, vec![timing]);
+        record::defer(ctx.live, home, project, loaded, vec![timing]);
     }
     outcome
 }

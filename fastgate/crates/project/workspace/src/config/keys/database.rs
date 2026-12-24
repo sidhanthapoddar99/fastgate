@@ -13,9 +13,9 @@ use std::collections::BTreeMap;
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 #[cfg_attr(feature = "schema", schemars(extend("required" = ["image", "schemas", "build-template"])))]
 pub struct DatabaseDef {
-    /// The PostgreSQL image the server runs, such as `postgres:19.0-alpine`. Pin the one
-    /// production runs. The server is keyed by the image's content ID, so a moved tag starts a new
-    /// server.
+    /// The PostgreSQL image the server runs, such as `postgres:19.0`. Pin the version production
+    /// runs, from a Debian image, because PostgreSQL needs more processor time on an `-alpine` one.
+    /// The server is keyed by the image's content ID, so a moved tag starts a new server.
     pub image: Sourced<String>,
     /// Server settings, `name=value`, each passed as `-c name=value`, such as
     /// `default_toast_compression=pglz`. The broker adds `fsync=off`, `synchronous_commit=off`,

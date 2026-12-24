@@ -193,13 +193,6 @@ impl Plan<'_> {
             &report,
             (verdicts.deferred, stale_shared),
         );
-        with_timings(
-            self.ctx,
-            self.home,
-            work.project,
-            &loaded.root,
-            outcome,
-            timing,
-        )
+        with_timings(self.ctx, self.home, work.project, loaded, outcome, timing)
     }
 }

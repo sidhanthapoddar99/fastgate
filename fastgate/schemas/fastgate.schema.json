@@ -682,7 +682,7 @@
       "properties": {
         "image": {
           "type": "string",
-          "description": "The PostgreSQL image the server runs, such as `postgres:19.0-alpine`. Pin the one\nproduction runs. The server is keyed by the image's content ID, so a moved tag starts a new\nserver."
+          "description": "The PostgreSQL image the server runs, such as `postgres:19.0`. Pin the version production\nruns, from a Debian image, because PostgreSQL needs more processor time on an `-alpine` one.\nThe server is keyed by the image's content ID, so a moved tag starts a new server."
         },
         "settings": {
           "type": "array",

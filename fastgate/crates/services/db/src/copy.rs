@@ -123,9 +123,9 @@ pub(crate) fn create_with_options(
         Err(e) => return Err(failed(name, "make its role", &e)),
     }
     let sql = format!(
-        "CREATE DATABASE {0} OWNER {0} TEMPLATE {1}{2} ALLOW_CONNECTIONS false",
+        "CREATE DATABASE {0} OWNER {0} {1}{2} ALLOW_CONNECTIONS false",
         q(name),
-        q(template),
+        crate::ident::copy_of(template),
         crate::roles::connection_limit(options.limit),
     );
     match elapsed(&mut timings.create_us, || mgmt.execute(&sql)) {
