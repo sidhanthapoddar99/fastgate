@@ -108,7 +108,9 @@ The scan leaves out a listed name below the checkout, as every key does, unless 
 path or something below it. It also leaves out Cargo's build folder when Git ignores all of it, because \
 a test run beside the check writes there, so a check that reads a generated file in it without naming \
 the file does not notice a change to that file; a file that the tool names still counts, and \
-`!/target/` in `.fastignore` has the whole folder watched.",
+`!/target/` in `.fastignore` has the whole folder watched. An ignored folder that another command \
+makes during the check, such as `logs/`, is left out too when it holds nothing that a tool of the check \
+reads: no source, no config and no package.",
     next: Some("fastgate config show"),
 };
 

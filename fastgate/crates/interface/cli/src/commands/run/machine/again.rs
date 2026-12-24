@@ -222,10 +222,15 @@ pub(in crate::commands) fn refusal(target: &str, moved: &Moved) -> Diagnostic {
     Diagnostic::error(
         &code::REUSED_PASS_MOVED,
         format!(
-            "`{target}` was answered from its last pass, and then {what} while the rest of the run \
-             went on. {next}{hint}"
+            "{}, and then {what} while the rest of the run went on. {next}{hint}",
+            answered(target)
         ),
     )
+}
+
+/// How the refusal of `target` begins, by which a report tells whose it is.
+pub(super) fn answered(target: &str) -> String {
+    format!("`{target}` was answered from its last pass")
 }
 
 #[cfg(all(test, unix))]
