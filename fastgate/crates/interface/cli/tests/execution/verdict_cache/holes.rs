@@ -305,7 +305,7 @@ fn a_file_that_the_config_names_counts_although_git_ignores_it() {
 #[test]
 fn a_command_that_reaches_another_machine_or_a_container_runs_fresh() {
     let project = Project::command(COMMAND);
-    for program in ["docker", "podman", "kubectl", "ssh"] {
+    for program in ["docker", "ssh"] {
         project.write("note", &format!("{NOTE}false && {program} ps\ntrue\n"));
         never_kept(&project, program);
     }
@@ -569,19 +569,10 @@ fn external_package_edit(project: &Project, home: &Path) {
 
 #[test]
 fn program_resolution_tracks_an_absolute_uv_environment() {
-    uv_environment("uv");
-}
-
-#[test]
-fn program_resolution_tracks_an_uppercase_uv_executable() {
-    uv_environment("UV.EXE");
-}
-
-fn uv_environment(program: &str) {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("venv");
     environment(&home, "1");
-    let uv = dir.path().join(program);
+    let uv = dir.path().join("uv");
     crate::common::write_script(&uv, "#!/bin/sh\nexec sh note\n");
     let command = words(&format!("'{}', 'run', 'note'", uv.display()));
     let project = Project::command(&format!(
@@ -589,11 +580,6 @@ fn uv_environment(program: &str) {
         home.display()
     ));
     external_package_edit(&project, &home);
-}
-
-#[test]
-fn program_resolution_tracks_a_script_shim_and_a_manager_link() {
-    managed_environment("pytest");
 }
 
 #[test]

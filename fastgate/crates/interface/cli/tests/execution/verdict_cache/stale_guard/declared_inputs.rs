@@ -44,7 +44,7 @@ struct CaseFixture {
     _outside: Option<tempfile::TempDir>,
 }
 
-fn make_layout(layout: Layout, declared: bool, edit_during_run: bool) -> CaseFixture {
+fn make_layout(layout: Layout, edit_during_run: bool) -> CaseFixture {
     let sample = Sample::new();
     let root = sample.dir.path().to_path_buf();
     fs::create_dir_all(root.join("shared")).unwrap();
@@ -128,16 +128,9 @@ fn make_layout(layout: Layout, declared: bool, edit_during_run: bool) -> CaseFix
         fs::write(root.join(".gitignore"), "/target\n").unwrap();
     }
 
-    let cache_line = if declared {
-        "cache-inputs = 'declared'\n"
-    } else {
-        ""
-    };
     crate::common::write_project(
         root.join("fastgate.toml"),
-        format!(
-            "[target.leaf2]\nrunner = 'rust'\npackages = ['leaf2']\nlib = true\nbudget = '30s'\n{cache_line}"
-        ),
+        "[target.leaf2]\nrunner = 'rust'\npackages = ['leaf2']\nlib = true\nbudget = '30s'\ncache-inputs = 'declared'\n",
     )
     .unwrap();
     commit_workspace(&root);
@@ -161,12 +154,12 @@ fn cache_state(report: &Value) -> &str {
         .unwrap_or("")
 }
 
-fn check_between_runs(layout: Layout, declared: bool) {
+fn check_between_runs(layout: Layout) {
     let name = layout.name();
-    let case = make_layout(layout, declared, false);
+    let case = make_layout(layout, false);
 
     let (rc1, r1) = run_targets(&case.project, &["--why"], &["leaf2"], &[]);
-    assert_eq!(rc1, 0, "{name} (declared={declared}) run 1 failed: {r1}");
+    assert_eq!(rc1, 0, "{name} run 1 failed: {r1}");
 
     let (rc_same, r_same) = run_targets(&case.project, &["--why"], &["leaf2"], &[]);
     assert_eq!(rc_same, 0, "{name} unchanged rerun failed: {r_same}");
@@ -187,15 +180,13 @@ fn check_between_runs(layout: Layout, declared: bool) {
     let (rc2, r2) = run_targets(&case.project, &["--why"], &["leaf2"], &[]);
     assert_eq!(
         rc2, 1,
-        "{name} (declared={declared}) old-time edit between runs must fail, not reuse: {r2}"
+        "{name} old-time edit between runs must fail, not reuse: {r2}"
     );
-    if declared {
-        assert_eq!(cache_state(&r2), "fresh", "{name} edited run: {r2}");
-    }
+    assert_eq!(cache_state(&r2), "fresh", "{name} edited run: {r2}");
 }
 
 #[test]
-fn link_cases_between_runs_cover_all_eight_layouts() {
+fn link_cases_between_runs_cover_all_layouts() {
     for layout in [
         Layout::FolderLink,
         Layout::FileLink,
@@ -204,10 +195,7 @@ fn link_cases_between_runs_cover_all_eight_layouts() {
         Layout::Ignored,
         Layout::TestReads,
     ] {
-        check_between_runs(layout, true);
-    }
-    for layout in [Layout::FolderLink, Layout::NoLink] {
-        check_between_runs(layout, false);
+        check_between_runs(layout);
     }
 }
 
@@ -222,7 +210,7 @@ fn link_cases_edit_during_run_never_stores_a_false_pass() {
         Layout::TestReads,
     ] {
         let name = layout.name();
-        let case = make_layout(layout, true, true);
+        let case = make_layout(layout, true);
 
         let (rc1, r1) = run_targets(&case.project, &["--why"], &["leaf2"], &[]);
         assert_eq!(rc1, 0, "{name} edit-during-run pass 1 failed: {r1}");

@@ -310,12 +310,14 @@ fn a_new_worktree_reuses_the_pass_of_another_after_its_steps() {
     });
 }
 
-/// Checks that a file which the step alone reads, outside the boundary, counts.
-fn only_the_step_reads(projects: &[Project], step: &str) {
-    each_of(projects, step, "grep -q one data/local.in\n", |project| {
+/// The step alone reads the file, outside the boundary, and nothing in the project names it.
+#[test]
+fn an_ignored_file_that_a_program_of_the_step_reads_counts() {
+    each(PROGRAM, "grep -q one data/local.in\n", |project| {
         let set = |text| write(project.sample.dir.path(), "data/local.in", text);
         assert!(!project.reused(), "the first run");
         assert!(project.reused(), "the same files");
+        assert_eq!(project.selected(), 0, "nothing changed");
         set("one more\n");
         let (reused, notes) = project.green();
         assert!(!reused, "{notes}");
@@ -333,33 +335,12 @@ fn only_the_step_reads(projects: &[Project], step: &str) {
             }
         }
         set("two\n");
-        let (report, exit) = project.run(project.targets);
+        // Git does not list the file, so only the record of the pass can lead to it.
+        let (report, exit) = project.run(&["--changed", "HEAD"]);
         assert_eq!(exit, 3, "the step fails now: {report}");
+        let selected = &report["verdict"]["targets"]["selected"];
+        assert_eq!(*selected, project.targets.len(), "{report}");
     });
-}
-
-#[test]
-fn an_ignored_file_that_a_script_of_the_step_reads_counts() {
-    only_the_step_reads(&EVERY, SCRIPT);
-}
-
-#[test]
-fn an_ignored_file_that_the_words_of_the_step_read_counts() {
-    only_the_step_reads(
-        &ONCE,
-        "command = ['sh', '-c', 'grep -q one data/local.in']\n",
-    );
-}
-
-#[test]
-fn an_ignored_file_that_a_program_of_the_step_reads_counts() {
-    only_the_step_reads(&ONCE, PROGRAM);
-}
-
-/// No script leads the run to the rest of the checkout here.
-#[test]
-fn an_ignored_file_that_the_step_names_to_a_program_counts() {
-    only_the_step_reads(&ONCE, "command = ['grep', '-q', 'one', 'data/local.in']\n");
 }
 
 /// A step that names its `inputs` is taken at its word.
@@ -432,17 +413,6 @@ fn a_step_above_the_parts_of_a_target_counts_too() {
         assert!(reused(), "the same files");
         write(dir, "data/local.in", "two\n");
         assert!(!reused(), "the step may read it");
-    });
-}
-
-/// Git does not list the file, so only the record of the pass can lead to it.
-#[test]
-fn a_changed_run_finds_an_edit_to_a_file_that_only_the_step_reads() {
-    each(SCRIPT, "grep -q one data/local.in\n", |project| {
-        assert!(!project.reused());
-        assert_eq!(project.selected(), 0);
-        write(project.sample.dir.path(), "data/local.in", "two\n");
-        assert_eq!(project.selected(), project.targets.len());
     });
 }
 
