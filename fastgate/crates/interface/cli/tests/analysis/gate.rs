@@ -16,6 +16,7 @@ pub(crate) mod merge;
 pub(crate) mod packages;
 mod review;
 mod shown;
+mod silent;
 mod spelled_reads;
 mod suite_budget;
 mod test_start;

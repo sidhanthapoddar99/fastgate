@@ -261,6 +261,7 @@ impl Coordinator<'_, '_> {
             answered,
             answers_hold: true,
             drawn: &none,
+            waited: tests.waited,
         };
         ground.runs(tests.picked);
         let found = match selected

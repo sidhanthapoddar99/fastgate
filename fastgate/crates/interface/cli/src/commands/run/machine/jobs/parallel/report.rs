@@ -702,6 +702,7 @@ mod tests {
             stopping: Default::default(),
             sampled: Default::default(),
             handoff: None,
+            waited: Default::default(),
             baseline: Default::default(),
             writes: Default::default(),
             starts: Default::default(),

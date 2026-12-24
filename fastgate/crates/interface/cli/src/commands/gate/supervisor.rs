@@ -18,9 +18,11 @@ use fastgate_base::RunId;
 use fastgate_diag::Diagnostic;
 use fastgate_exec::process::guard::Guard;
 use fastgate_queue::{Lease, Queue, launch::Interrupt};
+use fastgate_run::verdict_cache::Waited;
 use fastgate_schedule::{Cap, Class};
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::git::Repo;
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 
 mod admission;
@@ -85,6 +87,8 @@ struct Earlier {
     held: Option<Lease>,
     /// The round that was stopped at its own memory limit.
     stopped: Option<Before>,
+    /// What the gate waited for in vain.
+    waited: Waited,
     /// Why the gate begins again, for the one who watches it.
     why: String,
 }
@@ -173,6 +177,7 @@ fn work(
         cap,
     )?;
     let relay = (ctx.event_address).and_then(|to| Relay::open(to, lease.run().as_str()));
+    let waited = RefCell::new(answered.waited.clone());
     let work = Work {
         ctx,
         relay: relay.as_ref(),
@@ -189,6 +194,7 @@ fn work(
         // the supervisor read a pass for is another since.
         answers_hold: worker.files() == ground.began(),
         drawn: &worker.drawn(),
+        waited: &waited,
     };
     work.run(&lease, tests, ground, report)?;
     Ok(machine.warnings)
@@ -340,10 +346,12 @@ impl Coordinator<'_, '_> {
         // The tests, and whether their selection could be made. Without one there are none here.
         (picked, selected): (&Picked, bool),
         (binding, mut ground): (String, Ground),
-        (Earlier { held, stopped, .. }, interrupt): (Earlier, &Interrupt),
+        (earlier, interrupt): (Earlier, &Interrupt),
         report: &mut Report,
         warnings: &mut Vec<Diagnostic>,
     ) -> Result<Option<Earlier>, Failure> {
+        let Earlier { held, stopped, .. } = earlier;
+        let in_vain = RefCell::new(earlier.waited);
         let loaded = &self.inputs.loaded;
         let queue = &self.queue;
         let id = held
@@ -360,8 +368,9 @@ impl Coordinator<'_, '_> {
             commit: self.inputs.head().ok().flatten(),
             borrows: true,
             tells: None,
+            waited: &in_vain,
         };
-        let answered = tests.look(queue, &BTreeSet::new());
+        let mut answered = tests.look(queue, &BTreeSet::new());
         report.other_rust.clear();
         for said in run::other_rust::find(loaded, &picked.targets, &answered) {
             warnings.push(said.warning);
@@ -420,6 +429,7 @@ impl Coordinator<'_, '_> {
             return Ok(Some(Earlier {
                 held: Some(lease),
                 stopped,
+                waited: in_vain.take(),
                 why: format!("{changed} while the gate waited, so it chose its work again"),
             }));
         }
@@ -438,6 +448,8 @@ impl Coordinator<'_, '_> {
         if let Some(origin) = &mut report.origin {
             origin.granted(lease.memory(), lease.threads());
         }
+        // The looks at the other rungs waited too.
+        answered.waited = in_vain.borrow().clone();
         let plan = crate::frame::WorkerPlan::Gate {
             binding,
             answered,
@@ -464,8 +476,10 @@ impl Coordinator<'_, '_> {
             let place = (self.home, self.project);
             open_ends::end_lost(place, id.as_str(), interrupt.requested());
         }
+        in_vain.borrow_mut().reopen();
         Ok(ran?.map(|stopped| Earlier {
             held: None,
+            waited: in_vain.take(),
             why: stopped.said().cause,
             stopped: Some(stopped),
         }))

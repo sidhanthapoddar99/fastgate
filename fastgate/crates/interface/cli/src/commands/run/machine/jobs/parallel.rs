@@ -30,6 +30,7 @@ use fastgate_run::session::{
     graph::{Completion, Graph, Observation, State},
     resource_order::Stop,
 };
+use fastgate_run::verdict_cache::Waited;
 use fastgate_run::verdict_cache::built_beside::Builds;
 use fastgate_run::verdict_cache::unsettled::{Unsettled, may_not_fit};
 use fastgate_run::width::{Ready, split};
@@ -149,6 +150,8 @@ struct Batch {
     sampled: BTreeSet<String>,
     /// What the coordinator's look left for the workers of the targets that run.
     handoff: Option<reused::Handoff>,
+    /// What the run waited for in vain before its first worker.
+    waited: Waited,
     /// What each leaf that needs steps depended on at the last look before its worker.
     baseline: fastgate_run::verdict_cache::preparation::Revisions,
     /// Where the build tools of the leaves that run write in the checkout.
@@ -278,6 +281,7 @@ impl Driver<'_, '_> {
             stopping: BTreeSet::new(),
             sampled: BTreeSet::new(),
             handoff: None,
+            waited: (self.work.answered).map_or_else(Waited::default, |a| a.waited.clone()),
             baseline: Default::default(),
             writes: Builds::default(),
             starts: Starts::new(),
@@ -648,8 +652,9 @@ impl Driver<'_, '_> {
                 let (shared, demand) = self.demand(&mut batch.services, id)?;
                 let run = runs[id].clone();
                 let job = self.job(id, (run.clone(), threads), (&batch.builds, allowance, logs))?;
-                let leaf = LeafWork {
+                let mut leaf = LeafWork {
                     shared,
+                    waited: batch.waited.clone(),
                     prepared: batch
                         .prepared
                         .as_ref()
@@ -696,6 +701,10 @@ impl Driver<'_, '_> {
                         .as_ref()
                         .is_some_and(crate::frame::WorkerPlan::of_gate),
                 };
+                // The shared steps may have made what a tool waited for.
+                if leaf.prepared.is_some() {
+                    leaf.waited.reopen();
+                }
                 if let Some(build) = &leaf.build {
                     let told = batch.suites.starts(run.as_str(), build.place);
                     told.map_err(fault)?;

@@ -71,7 +71,7 @@ pub use shadow::{Agreement, Binary, LastPass, Shadow};
 pub use suites::check_suite_reads;
 pub(crate) use tools::Probes;
 pub(crate) use tools::{NO_ANSWER, ask_managers_within};
-pub use tools::{SharedMetadata, ask_managers, run as ask_tool};
+pub use tools::{SharedMetadata, Waited, ask_managers, run as ask_tool};
 
 use crate::language::Languages;
 use crate::session::{Report, TargetReport, ended_red, run_redactor};

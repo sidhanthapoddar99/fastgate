@@ -54,6 +54,8 @@ Changed
 - `fastgate check` names a step without `inputs` before a target whose boundary leaves out some files. If the step reads one of those, an edit to it starts nothing again.
 - **The keys `git-ignore` and `[cache] default-excludes` do nothing, and `fastgate check` now says so** (`FG2032`). They had no effect on a pass since 0.7.0, but the guide still said that `git-ignore = false` counts ignored files. To count one, name it in `reads`, in a boundary's `include` or with a `!` line in `.fastignore`.
 - A gate asks mise once which variables its `[env]` sets, and no longer once for its tests and once for each other rung. It asks again after it started a program or waited in the queue, and when one of mise's config files, a tool or a variable changed.
+- **A tool that never answers is waited for once in a run,** as a `wrap` is since 0.7.3. fastgate asks a tool such as `bun` for its version and gives it 60 seconds. Before, the start of the run, its coordinator and the target's worker each waited that long, and under a `wrap` the tool was started once more to install it. A gate now goes on from what it knows when it looks again, for a tool and for a `wrap`, and waits once more only after a command of the project ran. A tool that is only slow, and answers in time, counts as ever.
+- `FG4026` says how long the run waited in all for the tool or the `wrap`, in a note and as `waited_ms` in the JSON report. A gate names it once, and no longer under each rung.
 
 Fixed
 
