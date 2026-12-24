@@ -62,6 +62,20 @@ impl Ran {
         self
     }
 
+    /// A process that ended while this case ran.
+    #[cfg(test)]
+    pub(crate) fn died_in(file: &str, name: &str) -> Self {
+        Self {
+            end: Some(Err(Fault::NoEnd)),
+            running: vec![CaseKey {
+                file: file.to_owned(),
+                project: None,
+                name: Some(name.to_owned()),
+            }],
+            ..Self::default()
+        }
+    }
+
     /// The process has ended, so its whole stream is there to be judged.
     pub(super) fn finish(
         &mut self,

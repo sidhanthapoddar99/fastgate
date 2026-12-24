@@ -67,6 +67,11 @@ fn ran(order: &[&str], red: &[&str]) -> Ran {
     ran
 }
 
+/// The names of the failures that `stop` tells now.
+fn told(stop: &mut Stop<'_>) -> Vec<String> {
+    stop.told().into_iter().map(|row| row.id.0).collect()
+}
+
 fn ends(files: &[&str]) -> Option<Vec<String>> {
     Some(files.iter().map(|&file| file.to_owned()).collect())
 }
@@ -158,7 +163,62 @@ fn a_run_of_everything_never_ends_early() {
     let last = Last::new();
     let mut stop = Stop::new(&last.jobs, last.proof(true), false);
     assert_eq!(stop.until(0, &ran(&["a.py"], &["a.py"])), None);
+    // The check of the project's own order may still start beside it and take the failure back.
+    assert_eq!(told(&mut stop), [""; 0]);
     assert_eq!(stop.watched(&mut Vec::new()).stopped, None);
+}
+
+#[test]
+fn a_certain_failure_is_told_once_and_while_its_process_runs() {
+    let last = Last::new();
+    let mut stop = last.stop();
+    stop.until(1, &ran(&["y.py"], &["y.py"]));
+    assert_eq!(told(&mut stop), [""; 0], "it may only miss `x.py`");
+    let mut first = ran(&["a.py", "b.py"], &["b.py"]);
+    stop.until(0, &first);
+    assert_eq!(told(&mut stop), ["b.py test"]);
+    // The file goes on for a while, and its next failure is as certain.
+    let next = CaseResult::new(CaseId("b.py next".to_owned()), Reported::Failed, None);
+    first.failed.push(("b.py".to_owned(), next));
+    stop.until(0, &first);
+    assert_eq!(told(&mut stop), ["b.py next"]);
+    stop.ended(0, &first.whole());
+    assert_eq!(told(&mut stop), [""; 0]);
+}
+
+#[test]
+fn failures_below_the_projects_limit_wait_because_a_check_may_still_start() {
+    let last = Last::new();
+    let mut stop = last.stop();
+    let mut one = ran(&["a.py"], &["a.py"]);
+    one.limit = Some(2);
+    stop.until(0, &one);
+    assert_eq!(told(&mut stop), [""; 0]);
+    let mut two = ran(&["x.py"], &["x.py"]);
+    two.limit = Some(2);
+    stop.until(1, &two);
+    assert_eq!(told(&mut stop), ["a.py test", "x.py test"]);
+}
+
+#[test]
+fn one_process_tells_each_failure_at_once_also_in_a_run_of_everything() {
+    let last = Last::new();
+    let one = [Job::default()];
+    let mut stop = Stop::new(&one, last.proof(false), false);
+    let new = ran(&["new.py", "a.py"], &["new.py"]);
+    assert_eq!(stop.until(0, &new), None);
+    assert_eq!(told(&mut stop), ["new.py test"]);
+    assert_eq!(stop.watched(&mut Vec::new()).stopped, None);
+}
+
+#[test]
+fn a_case_that_kills_its_process_is_told_while_the_others_run() {
+    let last = Last::new();
+    for stops in [true, false] {
+        let mut stop = Stop::new(&last.jobs, last.proof(true), stops);
+        assert!(stop.ended(1, &Ran::died_in("x.py", "test")).is_none());
+        assert_eq!(told(&mut stop), ["x.py test"], "stops: {stops}");
+    }
 }
 
 #[test]

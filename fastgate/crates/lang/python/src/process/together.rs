@@ -24,10 +24,16 @@ pub(crate) trait Watch {
 
     /// The files after which a process that still runs is to end, once that is known. With an empty
     /// list it ends after its present case. Its teardowns run both ways, so it leaves nothing behind
-    /// that the next process would meet. Asked of a job that `stops`, after each read of its
-    /// results, and a later answer replaces one before it.
+    /// that the next process would meet. Asked after each read of its results, and a later answer
+    /// replaces one before it. Only a job that `stops` can be told.
     fn until(&mut self, _place: usize, _ran: &Ran) -> Option<Vec<String>> {
         None
+    }
+
+    /// The failures that nothing can explain away any more, each once. Asked after each of the
+    /// other two, so a run tells them while its processes still run.
+    fn told(&mut self) -> Vec<CaseResult> {
+        Vec::new()
     }
 }
 
@@ -61,22 +67,25 @@ impl Child<'_> {
         if let Some(thread) = self.thread.take_if(|thread| thread.is_finished()) {
             let stopped = |_| Err(cannot(&"its thread stopped"));
             self.close(thread.join().unwrap_or_else(stopped), live);
-            return watch.ended(place, &self.ran);
+            let more = watch.ended(place, &self.ran);
+            watch.told().into_iter().for_each(live);
+            return more;
         }
         if self.thread.is_some() {
             let Self { events, ran, .. } = self;
             // Every later call gives a fault again, so it is judged at the end.
             let _ = events.more(&mut |event| ran.take(event, live));
             self.tell(place, watch);
+            watch.told().into_iter().for_each(live);
         }
         None
     }
 
     fn tell(&mut self, place: usize, watch: &mut dyn Watch) {
+        let until = watch.until(place, &self.ran);
         let Some(ends) = &self.ends else {
             return;
         };
-        let until = watch.until(place, &self.ran);
         if until.is_some() && until != self.told {
             // A process that cannot be told runs on to its own end, which costs time alone.
             let list = serde_json::to_vec(&until).unwrap_or_default();

@@ -2,7 +2,7 @@
 
 use fastgate_run::CaseId;
 use serde_json::json;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 /// Which tests one process runs. With no list at all it runs everything, as plain pytest does.
@@ -24,10 +24,6 @@ pub(crate) struct Job {
     pub holds: Option<Vec<String>>,
     /// Its place among the processes beside it, and their number.
     pub worker: Option<(usize, usize)>,
-    /// The file that says how many steps each test file stands from the change, once the scan has
-    /// said it. The process starts the nearest files first. Only a group gets one, because one
-    /// process alone keeps the project's own order, which proves a failure where it stands.
-    pub near: Option<PathBuf>,
 }
 
 impl Job {
@@ -55,7 +51,7 @@ impl Job {
         json!({
             "root": root, "cap": cap.map(|cap| cap.as_secs_f64()), "worker": worker,
             "mine": self.mine, "others": self.others, "until": self.until,
-            "ends": ends, "near": self.near,
+            "ends": ends,
             "skip": left_out.iter().map(|id| &id.0).collect::<Vec<_>>(),
             "exact_filter":self.exact_filter,"batch":batch,
             "cases": self.cases, "holds": self.holds,
