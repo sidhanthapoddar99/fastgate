@@ -45,6 +45,7 @@ Changed
 
 Fixed
 
+- **A run in one worktree of a Go project no longer makes the packages of the others run again.** Go finds the result of a package by the list of files that its tests opened last, and worktrees share the place of that list. So after a run elsewhere, a small edit ran every package again that reads a file: in Prometheus it took 53 s instead of 9. Each checkout now gets its own lists back before a run. A new worktree still takes the results that hold for it.
 - **One cold build no longer makes every later run look slow to the queue.** fastgate planned with the time of the run that had kept the most cores busy, and that was often a cold build: it expected 209 s of a run that takes 45. So a run that was about to end counted as one that still takes minutes, and the next one started on the few threads that were free just then and kept them to its end. Now it expects the time of the last run.
 - When a fresh run contradicts a kept pass (`FG6037`), a run that was already going on can no longer keep its own result from before that.
 - **Improve has suggestions for projects with very many tests too.** With more than 75,000 test times in the last runs of all its targets, such a project got no new suggestion from its runs at all. Now each target's newest runs count first, as far as that limit goes.

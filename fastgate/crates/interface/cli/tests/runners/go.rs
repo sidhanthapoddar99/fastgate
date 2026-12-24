@@ -16,6 +16,7 @@ mod rests;
 mod reuse;
 mod seeded;
 mod stale;
+mod worktrees;
 
 const CONFIG: &str = "
 [target.go]

@@ -11,6 +11,7 @@
 //! After either, the results saved before are never asked for again: every later run carries a new
 //! `-skip` pattern that no test can match, and Go keys each result by that pattern.
 
+use crate::lists::Lists;
 use fastgate_base::fs::{atomic, file, flock};
 use fastgate_base::{hex, time::unique};
 use fastgate_workspace::git::Repo;
@@ -40,6 +41,7 @@ struct Files {
 
 /// One run that lets Go answer from its saved results.
 pub(crate) struct Trust {
+    cache: PathBuf,
     folder: PathBuf,
     root: PathBuf,
     before: Files,
@@ -73,12 +75,18 @@ impl Trust {
         let mark = read(&folder.join(MARK))?;
         Ok(Self {
             word: word(mark.as_deref(), before.hidden),
+            cache: cache.to_owned(),
             folder,
             root,
             before,
             open,
             _lock: lock,
         })
+    }
+
+    /// Go's lists of opened files that this checkout keeps.
+    pub(crate) fn lists(&self) -> Lists {
+        Lists::take(&self.cache, &self.folder)
     }
 
     /// The flag that keeps Go from results saved before the last change it could not see. A `:` is
