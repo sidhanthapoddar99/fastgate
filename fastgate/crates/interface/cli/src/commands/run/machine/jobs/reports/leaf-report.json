@@ -122,6 +122,17 @@
           "cpu": null,
           "peak_bytes": null
         }
+      ],
+      "listed": [
+        {
+          "target": "a",
+          "part": null,
+          "whole": true,
+          "all": [
+            222752054364699
+          ],
+          "unproved": []
+        }
       ]
     }
   }

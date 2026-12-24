@@ -10,20 +10,20 @@ fn said(doc: &Value, words: &str) -> bool {
     doc["diagnostics"].to_string().contains(words)
 }
 
+/// Each of the two flags would leave the case out by itself.
 #[test]
 fn goflags_cannot_leave_a_case_out() {
     let sample = project(
         "package fixture\nimport \"testing\"\nfunc TestLeftOut(t *testing.T) { t.Fatal(\"it ran\") }\n",
     );
     let dir = sample.dir.path();
-    for flag in ["-skip=^TestLeftOut$", "-run=^TestNone$"] {
-        let config = CONFIG.replace("GOFLAGS = ''", &format!("GOFLAGS = '{flag}'"));
-        crate::common::write_project(dir.join("fastgate.toml"), config).expect("test selection");
-        let (doc, exit) = run(&sample, dir, &[], &[]);
-        assert_eq!(exit, 1, "{doc}");
-        assert_eq!(doc["cases"]["failed"], 1, "{doc}");
-        assert!(said(&doc, "has no effect"), "{doc}");
-    }
+    let flags = "GOFLAGS = '-skip=^TestLeftOut$ -run=^TestNone$'";
+    let config = CONFIG.replace("GOFLAGS = ''", flags);
+    crate::common::write_project(dir.join("fastgate.toml"), config).expect("test selection");
+    let (doc, exit) = run(&sample, dir, &[], &[]);
+    assert_eq!(exit, 1, "{doc}");
+    assert_eq!(doc["cases"]["failed"], 1, "{doc}");
+    assert!(said(&doc, "has no effect"), "{doc}");
 }
 
 #[test]
@@ -189,28 +189,35 @@ func TestQuiet(t *testing.T) { t.Fatal("the last word") }
 fn a_go_failure_names_its_file_with_its_folder() {
     let sample = project(PLAIN);
     let dir = sample.dir.path();
-    write(
-        dir,
-        "store/store.go",
-        "package store\n\nvar kept map[string]int\n\nfunc Keep() { kept[\"a\"] = 1 }\n",
-    );
     let test = "package store\nimport \"testing\"\nfunc TestKeep(t *testing.T) { BODY }\n";
-    for (body, cause, place) in [
+    let failures = [
         (
+            "store",
             "Keep()",
             "panic: assignment to entry in nil map",
             "store/store.go:5",
         ),
         (
+            "other",
             "t.Error(\"no\")",
             "store_test.go:3: no",
-            "store/store_test.go:3",
+            "other/store_test.go:3",
         ),
-    ] {
-        write(dir, "store/store_test.go", &test.replace("BODY", body));
-        let (doc, exit) = run(&sample, dir, &["--no-fail-fast"], &[]);
-        assert_eq!(exit, 1, "{doc}");
-        let failure = &doc["failures"][0];
+    ];
+    for (folder, body, _, _) in failures {
+        let source =
+            "package store\n\nvar kept map[string]int\n\nfunc Keep() { kept[\"a\"] = 1 }\n";
+        write(dir, &format!("{folder}/store.go"), source);
+        let test = test.replace("BODY", body);
+        write(dir, &format!("{folder}/store_test.go"), &test);
+    }
+    let (doc, exit) = run(&sample, dir, &["--no-fail-fast"], &[]);
+    assert_eq!(exit, 1, "{doc}");
+    for (folder, _, cause, place) in failures {
+        let case = format!("example.test/fixture/{folder} TestKeep");
+        let rows = doc["failures"].as_array().unwrap();
+        let failure = rows.iter().find(|row| row["case"] == case.as_str());
+        let failure = failure.unwrap_or_else(|| panic!("{case}: {doc}"));
         let said = failure["cause"][0].as_str().expect("a cause");
         assert!(said.contains(cause), "{doc}");
         assert_eq!(failure["location"], place, "{doc}");

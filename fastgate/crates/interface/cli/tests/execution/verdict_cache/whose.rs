@@ -372,13 +372,7 @@ fn a_pass_holds_whatever_is_asked_beside_it() {
         let others: Vec<_> = TARGETS.into_iter().filter(|other| *other != name).collect();
         assert_eq!(ran(&sample, &others), BTreeSet::new(), "without {name}");
     }
-}
-
-/// A full run skips a unit that another target covers, so that target answers for its files.
-#[test]
-fn a_full_run_tests_an_edit_of_a_unit_that_another_target_covers() {
-    let sample = project();
-    assert!(ran(&sample, &[]).contains("outer"));
+    // A full run skips a unit that another target covers, so that target answers for its files.
     write(sample.dir.path(), "inner/test.sh", "exit 0 # two\n");
     assert_eq!(ran(&sample, &[]), names(&["outer"]));
 }

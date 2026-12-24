@@ -3,7 +3,7 @@
 //! boundary.
 
 use super::paths::{scan_warnings, warned};
-use super::{EXAMPLE, doctest, doctested, fails_with, kept, package, ran, write};
+use super::{EXAMPLE, doctest, doctested, fails_with, kept, names_every_read, package, ran, write};
 use crate::common::Sample;
 
 #[test]
@@ -56,11 +56,12 @@ fn a_target_whose_scan_is_sure_leaves_other_docs_out() {
     fails_with(&sample, "left: \"bad\"");
 }
 
-/// The scan is sure: the first run stores a pass with no warning from the scan, and the next one
-/// reuses it.
+/// The scan is sure: the first run stores a pass with no warning from the scan, and names every
+/// file that was read. The next one reuses it.
 #[track_caller]
 pub(super) fn scanned(sample: &Sample) {
     let first = ran(sample);
+    names_every_read(&first);
     assert!(scan_warnings(&first).is_empty(), "{first}");
     kept(sample);
 }

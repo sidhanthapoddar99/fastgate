@@ -182,6 +182,17 @@ fn the_same_edit_a_second_time_starts_nothing() {
     project.run(&CHANGED, &["alpha"]);
     project.edit("alpha", "edited");
     project.reused(&CHANGED, ALPHA);
+
+    // The folder that a run starts in is no part of what a test sees.
+    let below = project.root().join("alpha/src");
+    project.run(&WHOLE, &["alpha", "beta"]);
+    assert_reused(&project.run_in(&below, &WHOLE, (0, &[])), &["t"]);
+    // The build folder holds the whole build now, so a narrowed run takes its tests from there, and
+    // its pass is stored by that build.
+    project.edit("alpha", "edited below");
+    let narrowed = project.run_in(&below, &CHANGED, (0, &["alpha"]));
+    assert_eq!(target(&narrowed, "t")["rust_build"], "whole", "{narrowed}");
+    project.reused(&CHANGED, ALPHA);
 }
 
 #[test]
@@ -193,18 +204,6 @@ fn a_second_gate_of_the_same_edit_starts_nothing() {
     let second = project.gate(&[]);
     assert_reused(&second, &["t"]);
     assert!(why(&second).contains(ALPHA), "{second}");
-}
-
-/// The build folder holds the whole build after a whole run, so the narrowed run takes its tests
-/// from there, and its pass is stored by that build.
-#[test]
-fn a_pass_from_the_whole_build_answers_the_same_edit_too() {
-    let project = Project::new(CONFIG);
-    project.run(&WHOLE, &["alpha", "beta"]);
-    project.edit("alpha", "edited");
-    let first = project.run(&CHANGED, &["alpha"]);
-    assert_eq!(target(&first, "t")["rust_build"], "whole", "{first}");
-    project.reused(&CHANGED, ALPHA);
 }
 
 #[test]
@@ -419,19 +418,6 @@ fn a_narrowed_pass_whose_files_moved_during_the_run_is_taken_back() {
     fs::remove_file(&moves).expect("the mark");
     project.edit("alpha", "edited");
     project.run(&CHANGED, &["alpha"]);
-}
-
-/// The folder that a run starts in is no part of what a test sees.
-#[test]
-fn a_run_in_a_subfolder_reuses_the_pass_made_at_the_root() {
-    let project = Project::new(CONFIG);
-    project.run(&WHOLE, &["alpha", "beta"]);
-    let below = project.root().join("alpha/src");
-    let report = project.run_in(&below, &WHOLE, (0, &[]));
-    assert_reused(&report, &["t"]);
-    project.edit("alpha", "edited");
-    project.run_in(&below, &CHANGED, (0, &["alpha"]));
-    project.reused(&CHANGED, ALPHA);
 }
 
 /// The edit reaches `alpha` alone, and a test of `beta` opens an ignored file that moved too. Git

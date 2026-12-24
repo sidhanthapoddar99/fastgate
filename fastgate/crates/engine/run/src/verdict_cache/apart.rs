@@ -4,7 +4,7 @@
 //! starts, the modules it loads and the settings it reads are then found in its own environment.
 //! What stands before a `wrap`, its first word, starts in another environment than what follows it.
 
-use super::inside::{self, Inside, Launch, Under};
+use super::inside::{self, Inside, Launch, Says, Under};
 use super::key::step_launch_sets;
 use super::snapshot::Reader;
 use fastgate_cache::{Unkeyable, declared};
@@ -142,6 +142,7 @@ impl<'a> Reader<'a> {
         let steady = |name: &str| self.steady(name);
         let under = Under {
             wrap,
+            says: Says::Itself,
             cwd: asked,
             launch,
             steady: &steady,

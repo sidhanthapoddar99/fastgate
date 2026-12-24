@@ -98,7 +98,7 @@ pub(super) fn fill(
                 status: row.get(2)?,
                 reused: row.get(3)?,
                 time: duration(row, 4)?,
-                why_ran: why_ran::read(row, 5)?,
+                why_ran: why_ran::read(row.get(5)?, row.get(6)?, row.get(7)?),
             })
         })?;
         gate.units = rows.collect::<Result<_, _>>()?;

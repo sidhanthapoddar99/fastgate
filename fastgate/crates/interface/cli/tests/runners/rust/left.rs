@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 /// In the words of the process that is left. Nothing tells fastgate that it is a secret.
 const SECRET: &str = "fixture-sentinel-417";
-const VARS: [(&str, &str); 1] = [("FG_TEST_SHORT_RETIREMENT", "1")];
+const VARS: [(&str, &str); 1] = [common::SHORT_RETIREMENT];
 
 /// The folders of cases below `folder` that hold nothing.
 fn empty_folders(folder: &Path) -> Vec<PathBuf> {

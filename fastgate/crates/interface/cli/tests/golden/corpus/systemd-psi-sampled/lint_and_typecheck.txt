@@ -133,6 +133,14 @@ exit: Some(1)
       ],
       "files": 1,
       "checked": 1,
+      "proof": {
+        "work": null,
+        "build": null,
+        "evidence": null,
+        "checked": "red",
+        "checked_why": null,
+        "first_red_ms": null
+      },
       "millis": <live>
     }
   ],
@@ -206,6 +214,14 @@ exit: Some(0)
         "state": "reused",
         "why": "the action, tools, environment and inputs match a verified pass",
         "origin": "<gate-run>"
+      },
+      "proof": {
+        "work": "<hex>",
+        "build": null,
+        "evidence": "<hex>",
+        "checked": "reused",
+        "checked_why": null,
+        "first_red_ms": null
       },
       "millis": <live>
     }

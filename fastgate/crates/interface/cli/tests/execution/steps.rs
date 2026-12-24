@@ -51,22 +51,6 @@ fn prepare_calls(doc: &Value) -> usize {
 }
 
 #[test]
-fn a_step_two_targets_need_runs_once_before_them() {
-    let s = Sample::new();
-    let config = needing(&s, 0);
-    let (doc, out) = s.json(&["run", "--config", &config]);
-    assert_eq!(code(&out), 0, "{doc}");
-    assert_eq!(prepare_calls(&doc), 1, "{doc}");
-    assert_eq!(names(&doc, "steps"), ["prep"]);
-    assert_eq!(doc["steps"][0]["passed"], true);
-    assert_eq!(doc["cases"]["passed"], 2, "{doc}");
-    assert!(
-        ran(&s, "a") && ran(&s, "b"),
-        "both ran after the step: {doc}"
-    );
-}
-
-#[test]
 fn run_changed_runs_exactly_the_targets_plan_names() {
     let s = Sample::new();
     let dir = s.dir.path();
@@ -329,6 +313,7 @@ fn a_later_step_cannot_write_through_a_link_planted_during_an_earlier_step() {
 }
 
 /// The reader cannot succeed until the writer runs, and neither may run before prep.
+mod built_beside;
 mod cargo_hint;
 mod ignored_parents;
 mod made_cwd;
@@ -431,6 +416,8 @@ fn a_shared_step_past_its_limit_leaves_the_target_beside_it_running() {
     let config = config.to_str().expect("UTF-8");
     let (doc, _) = s.json_env(&["run", "--config", config], &[crate::common::FIXED_QUEUE]);
     assert_eq!(doc["steps"][0]["passed"], false, "{doc}");
+    // The step ran in a worker of its own, whose report the run merges.
+    timeout::says_so(&doc, ["a", "b"], ("prep", "5s"));
     assert_eq!(
         crate::common::target(&doc, "peer")["status"],
         "passed",

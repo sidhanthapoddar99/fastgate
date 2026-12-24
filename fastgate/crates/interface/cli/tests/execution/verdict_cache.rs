@@ -26,6 +26,7 @@ mod left_behind;
 mod lost_ends;
 mod managers;
 mod memory_cap;
+mod mise_variables;
 mod moved;
 mod moving_names;
 mod narrowed;
@@ -242,58 +243,46 @@ fn a_command_that_says_never_or_a_project_without_reuse_runs_every_time() {
     }
 }
 
+/// Each run is compared with the one before it.
 #[test]
-fn a_changed_internal_dependency_runs_fresh() {
-    Fixture::new().changed("files", |f| f.write("shared.in", "dependency two"));
-}
-
-#[test]
-fn a_changed_root_config_runs_fresh() {
-    Fixture::new().changed("configuration", |f| {
-        f.write(
-            "fastgate.toml",
-            &format!("{CONFIG}\n# changed root config\n"),
-        )
-    });
-}
-
-#[test]
-fn an_optional_input_appearing_runs_fresh() {
-    Fixture::new().changed("files", |f| f.write("optional.in", "now present"));
-}
-
-#[test]
-fn a_changed_install_marker_runs_fresh() {
+fn a_change_to_any_part_of_the_key_runs_fresh_and_names_the_part() {
     let f = Fixture::new();
     f.write("node_modules/.package-lock.json", "{}");
-    f.changed("installed packages", |f| {
-        f.write("node_modules/.package-lock.json", "{\"stale\":true}")
-    });
-}
-
-#[test]
-fn a_changed_lockfile_runs_fresh() {
-    Fixture::new().changed("files", |f| {
-        f.write("package-lock.json", "{\"lockfileVersion\":3}")
-    });
-}
-
-#[test]
-fn a_changed_tool_version_runs_fresh() {
-    Fixture::new().changed("tools", |f| f.tool("two"));
-}
-
-#[test]
-fn changed_database_image_and_migration_inputs_run_fresh() {
-    let f = Fixture::new();
     f.prime();
-    let before = f.count();
-    f.write("db-image.lock", "postgres@sha256:after");
-    f.run("one");
-    assert_eq!(f.count(), before + 1);
-    f.write("migrations/001.sql", "select 2;");
-    f.run("one");
-    assert_eq!(f.count(), before + 2);
+    let config = format!("{CONFIG}\n# changed root config\n");
+    let changes: [(&str, &str, &str); 7] = [
+        ("shared.in", "dependency two", "files"),
+        ("optional.in", "now present", "files"),
+        ("package-lock.json", "{\"lockfileVersion\":3}", "files"),
+        ("db-image.lock", "postgres@sha256:after", "files"),
+        ("migrations/001.sql", "select 2;", "files"),
+        (
+            "node_modules/.package-lock.json",
+            "{\"stale\":true}",
+            "installed packages",
+        ),
+        ("fastgate.toml", &config, "configuration"),
+    ];
+    let mut wrong = Vec::new();
+    let mut runs = |what: &str, part: &str| {
+        let before = f.count();
+        let report = f.run("one");
+        let changed = &report["targets"][0]["cache"]["changed"];
+        let named = changed
+            .as_array()
+            .is_some_and(|all| all.contains(&part.into()));
+        if f.count() != before + 1 || !named {
+            let ran = f.count() - before;
+            wrong.push(format!("{what}: {changed}, no {part}, ran {ran}"));
+        }
+    };
+    for (path, text, part) in changes {
+        f.write(path, text);
+        runs(path, part);
+    }
+    f.tool("two");
+    runs("the version of the tool", "tools");
+    assert!(wrong.is_empty(), "{}", wrong.join("; "));
 }
 
 #[test]

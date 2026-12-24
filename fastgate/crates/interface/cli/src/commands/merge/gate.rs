@@ -1,7 +1,7 @@
 //! The merge's gate: `fastgate gate --all --exact <commit>` as a child, on the same project in the
 //! branch's checkout, and the check of its receipt before its pass counts.
 
-use super::super::gate::{RUNGS, passing_status};
+use super::super::gate::{Step, passing_status};
 use fastgate_base::env::CONFIG_ENV;
 use fastgate_merge::GateVerdict;
 use serde_json::Value;
@@ -186,11 +186,12 @@ fn every_rung(doc: &Value) -> Result<(), String> {
         .iter()
         .map(|rung| rung["name"].as_str().unwrap_or("?"))
         .collect();
-    if names != RUNGS {
+    let all = Step::ALL.map(Step::name);
+    if names != all {
         return Err(format!(
             "the gate's report lists the rungs [{}], not [{}]",
             names.join(", "),
-            RUNGS.join(", ")
+            all.join(", ")
         ));
     }
     let bad = rungs
@@ -215,9 +216,9 @@ mod tests {
     type Edit = dyn Fn(&mut Vec<Value>);
 
     fn passing(root: &Path) -> Value {
-        let rungs: Vec<Value> = RUNGS
+        let rungs: Vec<Value> = Step::ALL
             .iter()
-            .map(|name| json!({"name": name, "status": "passed"}))
+            .map(|step| json!({"name": step.name(), "status": "passed"}))
             .collect();
         json!({
             "command": "gate", "mode": "all", "exit_code": 0, "exact": "c0ffee",

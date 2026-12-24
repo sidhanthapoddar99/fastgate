@@ -6,12 +6,10 @@
 //! and kills a tree its own way.
 
 use crate::common;
-use crate::common::{Sample, alive, code, tidy, write_script};
+use crate::common::{SHORT_RETIREMENT, Sample, alive, code, tidy, write_script};
 use serde_json::Value;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
-
-const SHORT_RETIREMENT: (&str, &str) = ("FG_TEST_SHORT_RETIREMENT", "1");
 
 /// The guard settings to try on this machine.
 fn guards() -> Vec<&'static str> {
@@ -67,29 +65,6 @@ fn output_that_is_not_utf8_is_shown_and_never_cuts_the_child_off() {
     }
 }
 
-#[test]
-fn a_process_left_running_after_the_command_is_killed_and_never_green() {
-    let s = Sample::new();
-    for guard in guards() {
-        let pid_file = s.dir.path().join(format!("left-{guard}"));
-        let script = format!(
-            "sleep 300 </dev/null >/dev/null 2>&1 & echo $! > {}; echo done",
-            pid_file.display()
-        );
-        let (doc, exit, took) = run(&s, &script, guard, &[SHORT_RETIREMENT]);
-        assert_eq!(exit, 3, "guard {guard}: {doc}");
-        assert!(doc.to_string().contains("FG6027"), "guard {guard}: {doc}");
-        assert!(
-            took < Duration::from_secs(40),
-            "guard {guard}: took {took:?}"
-        );
-        assert!(
-            !alive(read_pid(&pid_file)),
-            "guard {guard}: the leftover still runs"
-        );
-    }
-}
-
 /// systemd removes a stopped slice in its own time, so what the slice says of kills for memory
 /// must be read before the stop. One target rarely loses that race, and several at once do.
 #[test]
@@ -112,32 +87,6 @@ fn a_stopped_leftover_never_reads_as_a_possible_kill_for_memory() {
     assert_eq!(causes.len(), 8, "{causes:#?}");
     let left = |cause: &&str| cause.contains("processes it left running");
     assert!(causes.iter().all(left), "{causes:#?}");
-}
-
-#[test]
-fn a_process_holding_the_output_open_is_killed_after_the_grace() {
-    let s = Sample::new();
-    for guard in guards() {
-        let pid_file = s.dir.path().join(format!("held-{guard}"));
-        // The background process keeps stderr, the pipe fastgate reads, open.
-        let script = format!(
-            "sleep 300 </dev/null >/dev/null & echo $! > {}; echo done",
-            pid_file.display()
-        );
-        let (doc, exit, _) = run(&s, &script, guard, &[SHORT_RETIREMENT]);
-        assert_eq!(exit, 3, "guard {guard}: {doc}");
-        let wall_ms = doc["targets"][0]["wall_ms"]
-            .as_f64()
-            .expect("target wall time");
-        assert!(
-            wall_ms < 10_000.0,
-            "guard {guard}: the fixture paid the production grace: {doc}"
-        );
-        assert!(
-            !alive(read_pid(&pid_file)),
-            "guard {guard}: the holder still runs"
-        );
-    }
 }
 
 #[test]
@@ -248,7 +197,7 @@ command = ["touch", "consumer-started"]
 "#,
     )
     .unwrap();
-    let (doc, out) = s.json(&["run", "e"]);
+    let (doc, out) = s.json_env(&["run", "e"], &[SHORT_RETIREMENT]);
     assert_eq!(code(&out), 3, "{doc}");
     let log = std::fs::read_to_string(doc["steps"][0]["log"].as_str().unwrap()).unwrap();
     assert!(log.contains("child-started"), "{log}");
@@ -514,83 +463,74 @@ exec {} "$@"
     );
 }
 
-/// The log says only when the command itself ended, so the wait after it needs a name.
+/// A process that is left holds the command's output open or only outlives it. It is killed after the
+/// grace, and the target is never green. The log says only when the command itself ended, so the
+/// report names the wait after it. The words of a process can hold a secret that fastgate knows
+/// nothing of, so it never tells them.
 #[test]
-fn a_report_names_what_a_target_left_running_and_the_wait_for_it() {
-    let s = Sample::new();
-    let script = |name: &str, script: &str| {
-        let script = serde_json::to_string(script).expect("quote the script");
-        format!(
-            "[target.{name}]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", {script}]\nbudget = \"1m\"\n"
-        )
-    };
-    let quiet = "</dev/null >/dev/null 2>&1";
-    let config = [
-        script("holds", "sleep 301 </dev/null & :"),
-        script("quiet", &format!("sleep 302 {quiet} & :")),
-    ];
-    s.write("fastgate.toml", &common::bounded(config.concat()));
-    let sleep = common::program("sleep");
-    for guard in guards() {
-        let env = [SHORT_RETIREMENT, ("FASTGATE_GUARD", guard)];
-        let (doc, out) = s.json_env(&["run", "--no-fail-fast"], &env);
-        assert_eq!(code(&out), 3, "{doc}");
-        common::conforms(&s, &["run"], &doc);
-        for name in ["holds", "quiet"] {
-            let target = common::target(&doc, name);
-            let left = &target["left_running"];
-            assert_eq!(left["program"], sleep, "{guard}: {target}");
-            assert_eq!(left["stopped"], true, "{guard}: {target}");
-            let waited = left["waited_ms"].as_u64().expect("a wait");
-            assert!((500..10_000).contains(&waited), "{guard}: {target}");
-            let log = std::fs::read_to_string(target["log"].as_str().unwrap()).unwrap();
-            let line = format!("for `{sleep}`, which the target left running, then stopped it");
-            assert_eq!(log.matches(&line).count(), 1, "{guard}: {log}");
-        }
-        let told = common::stdout(&s.run_env(&["run", "--no-fail-fast"], &env));
-        let line = "target `quiet`: fastgate waited ";
-        assert_eq!(told.matches(line).count(), 1, "{guard}: {told}");
-        let line = format!("for `{sleep}`, which it left running, then stopped it");
-        assert_eq!(told.matches(&line).count(), 2, "{guard}: {told}");
-    }
-}
-
-/// The words of a process can hold a secret that fastgate knows nothing of, so it never tells them.
-#[test]
-fn the_words_of_a_leftover_are_told_nowhere() {
+fn what_a_target_leaves_running_is_killed_and_named_without_its_words() {
     const SECRETS: [&str; 2] = ["live-word-417", "live-key-418"];
     let s = Sample::new();
     let [password, key] = SECRETS;
     let words = format!("psql postgres://ana:{password}@db/test --api-key={key}");
-    let leaves = |to: &str| format!("sh -c 'sleep 303; :' {words} </dev/null {to} &\n");
-    // One holds the command's output open, and one only outlives it.
-    let scripts = [("holds", ""), ("quiet", ">/dev/null 2>&1")];
+    let scripts = [("holds", ">/dev/null"), ("quiet", ">/dev/null 2>&1")];
     let target = |(name, to): (&str, &str)| {
-        s.write(&format!("{name}.sh"), &leaves(to));
+        let leaves =
+            format!("sh -c 'sleep 303; :' {words} </dev/null {to} &\necho $! > {name}.pid\n");
+        s.write(&format!("{name}.sh"), &leaves);
         format!(
             "[target.{name}]\nrunner = \"command\"\ncommand = [\"sh\", \"{name}.sh\"]\nbudget = \"1m\"\n"
         )
     };
     let config = scripts.map(target).concat();
     s.write("fastgate.toml", &common::bounded(config));
+    let names = scripts.map(|(name, _)| name);
+    let shell = common::program("sh");
     for guard in guards() {
         let env = [SHORT_RETIREMENT, ("FASTGATE_GUARD", guard)];
-        let (doc, out) = s.json_env(&["run", "--no-fail-fast"], &env);
-        assert_eq!(code(&out), 3, "{doc}");
-        let text = s.run_env(&["run", "--no-fail-fast"], &env);
-        for secret in SECRETS {
-            for out in [&out, &text] {
-                let told = common::stdout(out) + &common::stderr(out);
-                assert!(!told.contains(secret), "{guard}: {told}");
+        let run = |args: &[&str]| {
+            let out = s.run_env(args, &env);
+            let told = common::stdout(&out) + &common::stderr(&out);
+            assert_eq!(code(&out), 3, "{guard}: {told}");
+            for name in names {
+                let pid = s.dir.path().join(format!("{name}.pid"));
+                assert!(!alive(read_pid(&pid)), "{guard}: `{name}` still runs");
+                std::fs::remove_file(pid).unwrap();
             }
-            let files = common::files_with(s.home.path(), secret);
-            assert!(files.is_empty(), "{guard}: {files:?}");
+            for secret in SECRETS {
+                assert!(!told.contains(secret), "{guard}: {told}");
+                let files = common::files_with(s.home.path(), secret);
+                assert!(files.is_empty(), "{guard}: {files:?}");
+            }
+            out
+        };
+        let doc = run(&["run", "--no-fail-fast", "--json"]).stdout;
+        let doc: Value = serde_json::from_slice(&doc).expect("a report");
+        common::conforms(&s, &["run"], &doc);
+        let told = doc["diagnostics"].as_array().expect("diagnostics");
+        let told = told.iter().filter(|it| it["code"] == "FG6027").count();
+        assert_eq!(told, 2, "{guard}: {doc}");
+        for name in names {
+            says_what_was_left(common::target(&doc, name), &shell);
         }
-        for (name, _) in scripts {
-            let left = &common::target(&doc, name)["left_running"];
-            assert_eq!(left["program"], common::program("sh"), "{guard}: {doc}");
-        }
+        let told = common::stdout(&run(&["run", "--no-fail-fast"]));
+        let line = "target `quiet`: fastgate waited ";
+        assert_eq!(told.matches(line).count(), 1, "{guard}: {told}");
+        let line = format!("for `{shell}`, which it left running, then stopped it");
+        assert_eq!(told.matches(&line).count(), 2, "{guard}: {told}");
     }
+}
+
+/// The report of `target` and its log name the `program` that it left running and the wait for it.
+fn says_what_was_left(target: &Value, program: &str) {
+    let left = &target["left_running"];
+    assert_eq!(left["program"], program, "{target}");
+    assert_eq!(left["stopped"], true, "{target}");
+    let waited = left["waited_ms"].as_u64().expect("a wait");
+    assert!((500..10_000).contains(&waited), "{target}");
+    let log = std::fs::read_to_string(target["log"].as_str().unwrap()).unwrap();
+    let line = format!("for `{program}`, which the target left running, then stopped it");
+    assert_eq!(log.matches(&line).count(), 1, "{log}");
 }
 
 /// Nothing had to be stopped, so the run stays green and only the time is told.

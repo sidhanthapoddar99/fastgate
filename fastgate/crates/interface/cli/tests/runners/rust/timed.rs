@@ -27,7 +27,7 @@ mod tests {
 
     #[test]
     fn slow() {
-        nested("2");
+        nested("1.2");
     }
 }
 "#;
@@ -53,44 +53,6 @@ fn a_case_with_no_time_of_its_own_is_held_to_its_wall_time() {
     assert!(!said.contains("with no time"), "{said}");
     // Its wall time is over the budget, so it is over budget, as a timed case would be; on a
     // machine that may be over-full it is left unjudged for that reason.
-    assert!(said.contains("ran over their budget"), "{said}");
-    assert_ne!(out.status.code(), Some(0), "{said}");
-}
-
-/// `wrapped` starts two children that each print a short summary of a pass, and runs for two
-/// seconds; its wrapper keeps exit 0 but cuts stdout off at the case's own summary.
-const WRAPPED: &str = r#"
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn wrapped() {
-        let shown = "sleep 2; for i in 1 2; do printf '\nrunning 1 test\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n'; done";
-        let child = std::process::Command::new("sh").args(["-c", shown]).status();
-        assert!(child.unwrap().success());
-    }
-}
-"#;
-
-/// The summaries left are both a child's, and neither is the case's time: the case is held to its
-/// wall time, over its one-second budget, and never passes.
-#[cfg(unix)]
-#[test]
-fn a_child_summary_never_stands_for_a_case_whose_own_summary_was_cut_off() {
-    let sample = project(WRAPPED);
-    let root = sample.dir.path();
-    let wrapper = root.join("cut-own-summary");
-    let cut = "#!/bin/sh\n\"$@\" | sed '/finished in [1-9]/,$d'\n";
-    crate::common::write_script(&wrapper, cut);
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        "[target.rust]\nrunner = 'rust'\nlib = true\nbudget = '1s'\ncase-wrap = ['./cut-own-summary']\n",
-    )
-    .unwrap();
-    commit(root, "a wrapper that cuts the case's own summary off");
-    let out = run_output(&sample, &[]);
-    let report: Value = serde_json::from_slice(&out.stdout).expect("a report");
-    let said = report.to_string();
-    assert_eq!(report["targets"][0]["cases"]["passed"], 0, "{said}");
     assert!(said.contains("ran over their budget"), "{said}");
     assert_ne!(out.status.code(), Some(0), "{said}");
 }

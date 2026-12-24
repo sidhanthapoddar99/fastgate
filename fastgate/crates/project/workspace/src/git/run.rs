@@ -1,6 +1,6 @@
 //! Runs one git command and reads its output, with every failure as a diagnostic.
 
-use fastgate_base::launch;
+use fastgate_base::{launch, started::asking};
 use fastgate_diag::{Diagnostic, codes};
 use std::io::{ErrorKind, Write};
 use std::path::Path;
@@ -41,13 +41,13 @@ fn local_vars() -> fastgate_diag::Result<&'static [String]> {
             return Ok(Vec::new());
         }
         let _timer = fastgate_base::trace::span("git");
-        let out = launch::output(
-            Command::new(fastgate_base::executable::program("git"))
-                .args(["rev-parse", "--local-env-vars"])
-                .env_remove("GIT_DIR")
-                .env_remove("GIT_WORK_TREE"),
-        )
-        .map_err(|e| format!("`git rev-parse --local-env-vars` could not start: {e}"))?;
+        let mut names = Command::new(fastgate_base::executable::program("git"));
+        names
+            .args(["rev-parse", "--local-env-vars"])
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE");
+        let out = asking(|| launch::output(&mut names))
+            .map_err(|e| format!("`git rev-parse --local-env-vars` could not start: {e}"))?;
         if !out.status.success() {
             return Err(format!(
                 "`git rev-parse --local-env-vars` failed: {}",
@@ -155,7 +155,7 @@ pub(super) fn git_with(
         c.env("GIT_INDEX_FILE", index);
     }
     let _timer = fastgate_base::trace::span("git");
-    settle(args, allowed, launch::output(c.args(args)))
+    settle(args, allowed, asking(|| launch::output(c.args(args))))
 }
 
 /// As [`git`], with `input` written to git's standard input, for a batch command that reads its
@@ -172,7 +172,7 @@ pub(super) fn git_input(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let _timer = fastgate_base::trace::span("git");
-    let out = launch::spawn(&mut c).and_then(|mut child| {
+    let out = asking(|| launch::spawn(&mut c)).and_then(|mut child| {
         let written = child.stdin.take().map(|mut stdin| stdin.write_all(input));
         let out = child.wait_with_output()?;
         match written {

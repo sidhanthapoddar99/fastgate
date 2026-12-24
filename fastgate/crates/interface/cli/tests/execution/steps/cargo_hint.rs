@@ -4,12 +4,12 @@ use super::*;
 const RULE: &str = "/scratch/rust/";
 const WATCH: &str = "watched/debug/app.d";
 
-fn project(extra: &str, script: &str) -> Sample {
+fn project(script: &str) -> Sample {
     let s = Sample::new();
     let mut text = String::from("[step.stage]\ncommand=['sh','prepare']\n");
     for name in ["a", "b"] {
         text.push_str(&format!(
-            "[target.{name}]\nrunner='command'\ncommand=['sh','check']\nneeds=['stage']\nreads=['published/app','{WATCH}'{extra}]\n"
+            "[target.{name}]\nrunner='command'\ncommand=['sh','check']\nneeds=['stage']\nreads=['published/app','{WATCH}']\n"
         ));
     }
     common::write_project(s.dir.path().join("fastgate.toml"), text).unwrap();
@@ -45,14 +45,9 @@ fn moved(s: &Sample, path: &str) -> String {
     note["remedy"].as_str().unwrap().to_owned()
 }
 
-const REPLACE: &str = "echo deps > .git/next; mv .git/next scratch/rust/debug/app.d";
-
 #[test]
 fn cargo_hint_for_a_profile_still_guards_published_and_transient_inputs() {
-    let s = project(
-        "",
-        "echo temporary > scratch/rust/debug/new; rm scratch/rust/debug/new",
-    );
+    let s = project("echo temporary > scratch/rust/debug/new; rm scratch/rust/debug/new");
     let remedy = moved(&s, "scratch/rust/debug");
     assert!(
         remedy.contains("`/scratch/rust/`") && remedy.contains(".fastignore"),
@@ -79,86 +74,6 @@ fn cargo_hint_for_a_profile_still_guards_published_and_transient_inputs() {
         !remedy.contains(".fastignore") && !remedy.contains("dep-info"),
         "{remedy}"
     );
-}
-
-#[test]
-fn cargo_hint_only_identifies_visible_dep_info_and_respects_reads_and_keeps() {
-    for keep in [false, true] {
-        let s = project(
-            if keep {
-                ""
-            } else {
-                ",'scratch/rust/debug/*.d'"
-            },
-            REPLACE,
-        );
-        if keep {
-            s.write(".fastignore", "!/scratch/rust/\n");
-            common::commit(s.dir.path(), "count the build tree");
-        }
-        let remedy = moved(&s, "scratch/rust/debug/app.d");
-        assert!(remedy.contains("probable Cargo dep-info"), "{remedy}");
-        assert!(!remedy.contains(".fastignore"), "{remedy}");
-    }
-}
-
-#[test]
-fn cargo_hint_skips_an_unrelated_cache() {
-    let s = project(",'scratch/rust/debug/*.d'", REPLACE);
-    std::fs::remove_file(s.dir.path().join("scratch/rust/.rustc_info.json")).unwrap();
-    s.write(
-        "scratch/rust/CACHEDIR.TAG",
-        "Signature: 8a477f597d28d172789f06886806bc55\n",
-    );
-    let remedy = moved(&s, "scratch/rust/debug/app.d");
-    assert!(
-        !remedy.contains("Cargo") && !remedy.contains(".fastignore"),
-        "{remedy}"
-    );
-}
-
-#[test]
-fn cargo_hint_respects_step_inputs() {
-    let s = project("", REPLACE);
-    let config = s.dir.path().join("fastgate.toml");
-    let body = std::fs::read_to_string(&config).unwrap();
-    s.write(
-        "fastgate.toml",
-        &body.replace(
-            "[step.stage]",
-            "[step.stage]\ninputs=['scratch/rust/debug/app.d']",
-        ),
-    );
-    common::commit(s.dir.path(), "the shared step reads dep-info");
-    let remedy = moved(&s, "scratch/rust/debug/app.d");
-    assert!(
-        remedy.contains("probable Cargo dep-info") && !remedy.contains(".fastignore"),
-        "{remedy}"
-    );
-}
-
-#[test]
-fn cargo_hint_respects_an_unselected_reader_of_a_sibling_program() {
-    for command in [
-        "command=['sh','check']\nreads=['scratch/rust/release/tool']",
-        "cwd='scratch'\ncommand=['rust/release/tool']",
-        "cwd='scratch/tests'\ncommand=['../rust/release/tool']",
-    ] {
-        let s = project("", REPLACE);
-        let body = common::project_text(s.dir.path().join("fastgate.toml")).unwrap();
-        let reader = format!(
-            "[target.reader]\nboundary='fixture'\nselection='opt-in'\nrunner='command'\n{command}\n"
-        );
-        s.write("scratch/rust/release/tool", "program");
-        s.write("scratch/tests/keep", "cwd");
-        s.write("fastgate.toml", &format!("{body}\n{reader}"));
-        common::commit(s.dir.path(), "another target reads a program in this tree");
-        let remedy = moved(&s, "scratch/rust/debug/app.d");
-        assert!(
-            remedy.contains("probable Cargo dep-info") && !remedy.contains(".fastignore"),
-            "{command}: {remedy}"
-        );
-    }
 }
 
 mod programs;

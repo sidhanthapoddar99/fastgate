@@ -30,6 +30,16 @@ fn at_once(run: Child) -> Value {
 
 use crate::common::passes;
 
+/// What `ticket` asks for, without the most memory it may grow to. That is what the machine had free
+/// at that moment, and other work moves it between two tickets.
+fn asked(ticket: &Value) -> Value {
+    let mut ask = ticket["ask"].clone();
+    if let Some(grow) = ask["grow"].as_object_mut() {
+        grow.remove("most");
+    }
+    ask
+}
+
 fn source(root: &Path, name: &str) -> PathBuf {
     root.join(name).join("src/lib.rs")
 }
@@ -38,28 +48,6 @@ fn source(root: &Path, name: &str) -> PathBuf {
 fn edit(project: &Sample, name: &str, comment: &str) {
     let text = format!("{}// {comment}\n", counted(name));
     fs::write(source(project.dir.path(), name), text).unwrap();
-}
-
-/// The starter has no lease or funding. A shadow run sends the same targets to workers
-/// with both, so their keys must find the very passes the starter used.
-#[test]
-fn the_first_look_and_the_workers_match_the_same_pass_for_each_target() {
-    let project = workspace();
-    run_all(&project, &[]);
-    let before = tickets(&project);
-    let lookup = super::fully_reused(&project, &[]);
-    assert_eq!(tickets(&project), before, "{lookup}");
-
-    let ran = executions(&project).len();
-    let (exit, workers) = super::run_in_shell(&project, &["--cache-shadow"], &[]);
-    assert_eq!(exit, 0, "{workers}");
-    assert_only_ran(&workers, &executions(&project)[ran..], &NAMES);
-    for name in NAMES {
-        let reused = &target(&lookup, name)["reused"];
-        let shadow = &target(&workers, name)["shadow"];
-        assert_eq!(shadow["would_reuse"], true, "{name}: {workers}");
-        assert_eq!(shadow["origin"], reused["origin"], "{name}: {workers}");
-    }
 }
 
 #[test]
@@ -92,6 +80,18 @@ fn a_fully_reused_run_ends_while_another_run_holds_the_machine() {
     let why = assert_json_exit(&project.kept_command().args(why).output().unwrap(), 0);
     let note = &why["explanation"]["cache"];
     assert_eq!(note["state"], "reused", "{why}");
+
+    // The starter has no lease or funding. A shadow run sends the same targets to workers with
+    // both, so their keys must find the very passes the starter used.
+    let (exit, workers) = super::run_in_shell(&project, &["--cache-shadow"], &[]);
+    assert_eq!(exit, 0, "{workers}");
+    assert_only_ran(&workers, &executions(&project)[3..], &NAMES);
+    for name in NAMES {
+        let reused = &target(&report, name)["reused"];
+        let shadow = &target(&workers, name)["shadow"];
+        assert_eq!(shadow["would_reuse"], true, "{name}: {workers}");
+        assert_eq!(shadow["origin"], reused["origin"], "{name}: {workers}");
+    }
 }
 
 #[test]
@@ -108,7 +108,7 @@ fn a_run_asks_only_for_the_targets_that_no_pass_answers() {
         let (asked, expected) = (&ticket["who"][part], &only_alpha["who"][part]);
         assert_eq!(asked, expected, "{ticket}\n{only_alpha}");
     }
-    assert_eq!(ticket["ask"], only_alpha["ask"], "{ticket}\n{only_alpha}");
+    assert_eq!(asked(&ticket), asked(&only_alpha), "{ticket}\n{only_alpha}");
     busy.free();
     let before = 3;
     let report = assert_json_exit(&run.wait_with_output().unwrap(), 0);
@@ -118,27 +118,23 @@ fn a_run_asks_only_for_the_targets_that_no_pass_answers() {
     let names = report["targets"].as_array().unwrap().iter();
     assert!(names.map(|row| &row["name"]).eq(NAMES), "{report}");
     assert!(target(&report, "alpha")["reused"].is_null(), "{report}");
-}
 
-#[test]
-fn a_run_that_no_pass_answers_asks_for_what_a_fresh_one_asks() {
-    let project = workspace();
-    run_all(&project, &[]);
+    // One that no pass answers asks for what a fresh one asks.
     for name in NAMES {
-        edit(&project, name, "edited");
+        edit(&project, name, "edited again");
     }
+    let before = executions(&project).len();
     let busy = Busy::new(&project);
     let (run, ticket) = busy.waiting(&RUN, &[]);
-    let mut fresh = RUN.to_vec();
-    fresh.push("--no-cache");
+    let fresh = [&RUN[..], &["--no-cache"]].concat();
     let (other, expected) = busy.waiting(&fresh, &[]);
     assert_eq!(ticket["who"]["target"], "run:targets", "{ticket}");
-    assert_eq!(ticket["ask"], expected["ask"], "{ticket}\n{expected}");
+    assert_eq!(asked(&ticket), asked(&expected), "{ticket}\n{expected}");
     busy.free();
     for run in [run, other] {
         assert_json_exit(&run.wait_with_output().unwrap(), 0);
     }
-    assert_eq!(executions(&project).len(), 9);
+    assert_eq!(executions(&project).len(), before + 6);
 }
 
 #[test]

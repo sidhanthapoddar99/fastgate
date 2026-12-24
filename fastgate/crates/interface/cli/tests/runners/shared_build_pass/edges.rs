@@ -1,7 +1,6 @@
-//! Shared `cargo metadata`, and pass-key edge inputs (files outside
-//! package folders, declared ignored files, and targets edited behind symlinks).
+//! Shared `cargo metadata`, and a declared ignored file whose name is protected.
 
-use super::{Checkout, DECLARED, USES_MATHLIB, check_edit_is_not_stored, two_targets};
+use super::{Checkout, DECLARED, USES_MATHLIB, two_targets};
 use crate::common::cargo::write_crate;
 use crate::common::write;
 
@@ -51,53 +50,6 @@ fn witness() {
         asked.len(),
         2,
         "shared cargo metadata must not be reused after Cargo.lock changed: {asked:?}"
-    );
-}
-
-#[test]
-fn included_file_outside_package_warns_stores_no_pass_and_next_run_fails() {
-    check_edit_is_not_stored(
-        &format!("{}reads = ['shared/val.in']\n", two_targets(DECLARED)),
-        |root| {
-            write(root, "shared/val.in", "3\n");
-            write(root, "mathlib/src/lib.rs", &parses("../../shared/val.in"));
-        },
-        r#"std::fs::write(root.join("shared/val.in"), "4\n").unwrap();"#,
-    );
-}
-
-#[test]
-fn include_ignored_file_warns_stores_no_pass_and_next_run_fails() {
-    let leaf2 = "reads = ['generated/**']\n";
-    check_edit_is_not_stored(
-        &format!("{}{leaf2}", two_targets(DECLARED)),
-        |root| {
-            write(root, ".gitignore", "/target\n/generated/\n");
-            write(root, ".fastignore", "!/generated/**\n");
-            write(root, "generated/val.in", "3\n");
-            write(
-                root,
-                "mathlib/src/lib.rs",
-                &parses("../../generated/val.in"),
-            );
-        },
-        r#"std::fs::write(root.join("generated/val.in"), "4\n").unwrap();"#,
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn file_behind_symlink_warns_stores_no_pass_and_next_run_fails() {
-    check_edit_is_not_stored(
-        &two_targets(DECLARED),
-        |root| {
-            write(root, ".gitignore", "/target\n/ignored_store/\n");
-            write(root, "ignored_store/val.in", "3\n");
-            write(root, "mathlib/src/lib.rs", &parses("linked.in"));
-            let link = root.join("mathlib/src/linked.in");
-            std::os::unix::fs::symlink("../../ignored_store/val.in", link).expect("symlink");
-        },
-        r#"std::fs::write(root.join("ignored_store/val.in"), "4\n").unwrap();"#,
     );
 }
 

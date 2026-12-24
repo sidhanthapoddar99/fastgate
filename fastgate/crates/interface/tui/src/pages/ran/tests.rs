@@ -22,6 +22,7 @@ pub(crate) fn several() -> Status {
             usual_ms: usual.map(|s| s * SECOND),
             tests: Some(120),
             waits: None,
+            needs: Vec::new(),
         }
     };
     let Some(Part::Read(queue)) = Some(&mut doc.queue) else {

@@ -97,12 +97,12 @@ impl Run<'_> {
         self.store.verdict_key(self.scope(), target, keyed)
     }
 
-    /// Why the pass that `key` finds no longer answers for `target`, when it always runs.
-    pub(super) fn too_old(&self, target: &str, key: &VerdictKey) -> Option<String> {
+    /// Why a pass that was stored at the time `saved` no longer answers for `target`, when it always
+    /// runs.
+    pub(super) fn too_old(&self, target: &str, saved: Option<SystemTime>) -> Option<String> {
         if !self.always_runs(target) {
             return None;
         }
-        let saved = self.store.saved(key);
         let holds = saved.is_some_and(|saved| holds(saved, SystemTime::now()));
         (!holds).then(|| "the pass of a target that always runs is older than a day".to_owned())
     }

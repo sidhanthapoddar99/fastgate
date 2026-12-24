@@ -26,5 +26,5 @@ fn an_index_change_while_typecheck_runs_stops_the_gate_before_its_tests() {
         "{doc}"
     );
     let said = doc["diagnostics"][0]["cause"].as_str().unwrap_or_default();
-    assert!(said.contains("changed before its test rung"), "{doc}");
+    assert!(said.starts_with("Git's index, "), "{doc}");
 }

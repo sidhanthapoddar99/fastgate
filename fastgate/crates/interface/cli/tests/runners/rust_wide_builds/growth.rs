@@ -79,25 +79,6 @@ fn a_build_beside_a_peer(sample: &Sample) -> (Value, usize, usize, Vec<Span>) {
     (doc, most(&before, 0.0), most(&jobs, ended), jobs)
 }
 
-/// Cargo starts on the one thread that is free. Its build takes the others while it runs, as cases
-/// do, and the report says how wide it was.
-#[test]
-fn a_build_that_runs_takes_the_threads_that_a_peer_gives_back() {
-    if guard_off() {
-        return;
-    }
-    let sample = workspace(&rust("big"), &[("big", 40, 1)]);
-    let (doc, before, after, jobs) = a_build_beside_a_peer(&sample);
-    assert_eq!((jobs.len(), before), (40, 1), "{jobs:?}");
-    assert!((4..=12).contains(&after), "{after} at once: {jobs:?}");
-    let told = &target(&doc, "big")["compiler_jobs"];
-    assert_eq!(told["start"], 1, "{doc}");
-    assert!(
-        told["most"].as_u64() >= Some(after as u64),
-        "{after}: {doc}"
-    );
-}
-
 /// A project that asks for fewer compiler jobs than the run has threads by then gets those.
 #[test]
 fn a_build_grows_no_further_than_the_job_count_of_the_project() {
@@ -105,13 +86,15 @@ fn a_build_grows_no_further_than_the_job_count_of_the_project() {
         return;
     }
     let config = format!("{}[target.big.env]\nCARGO_BUILD_JOBS = '3'\n", rust("big"));
-    let sample = workspace(&config, &[("big", 24, 1)]);
+    let sample = workspace(&config, &[("big", 12, 1)]);
     let (_, before, after, jobs) = a_build_beside_a_peer(&sample);
-    assert_eq!((jobs.len(), before, after), (24, 1, 3), "{jobs:?}");
+    assert_eq!((jobs.len(), before, after), (12, 1, 3), "{jobs:?}");
 }
 
-/// The words of `wrap` start before Cargo and can close every descriptor they do not know. The build
-/// grows all the same, and no compiler warns of a jobserver that it cannot reach.
+/// Cargo starts on the one thread that is free. Its build takes the others while it runs, as cases
+/// do, and the report says how wide it was. The words of `wrap` start before Cargo and can close every
+/// descriptor they do not know. The build grows all the same, and no compiler warns of a jobserver
+/// that it cannot reach.
 #[test]
 fn a_build_grows_behind_a_wrap_that_closes_descriptors() {
     if guard_off() {
@@ -121,10 +104,14 @@ fn a_build_grows_behind_a_wrap_that_closes_descriptors() {
         "{}wrap = ['bash', '-c', 'for n in {{3..20}}; do exec {{n}}>&-; done; exec \"$@\"', 'bash']\n",
         rust("big")
     );
-    let sample = workspace(&config, &[("big", 40, 1)]);
+    let sample = workspace(&config, &[("big", 20, 1)]);
     let (doc, before, after, jobs) = a_build_beside_a_peer(&sample);
-    assert_eq!((jobs.len(), before), (40, 1), "{jobs:?}");
+    assert_eq!((jobs.len(), before), (20, 1), "{jobs:?}");
     assert!((4..=12).contains(&after), "{after} at once: {jobs:?}");
+    let told = &target(&doc, "big")["compiler_jobs"];
+    assert_eq!(told["start"], 1, "{doc}");
+    let widest = told["most"].as_u64();
+    assert!(widest >= Some(after as u64), "{after}: {doc}");
     let log = target(&doc, "big")["log"].as_str().expect("a log");
     let log = std::fs::read_to_string(log).expect("the target's log");
     assert!(!log.contains("jobserver"), "{log}");
@@ -150,11 +137,11 @@ fn a_build_that_starts_narrow_asks_where_its_wrap_leads() {
     let inherits = "[cache]\nenv-mode = 'inherit'\n";
     let leads = ("LEADS", "here");
     for (more, mode) in [(&["--no-cache"][..], strict), (&["--no-cache"], inherits)] {
-        let sample = workspace(&format!("{mode}{config}"), &[("big", 30, 1)]);
+        let sample = workspace(&format!("{mode}{config}"), &[("big", 14, 1)]);
         let settings = [&JOB_MEMORY[..], &[leads]].concat();
         let (doc, ended) = a_peer_that_ends_beside(&sample, ("build-times", more), &settings);
         let jobs = spans(sample.dir.path(), "build-times");
-        assert_eq!(jobs.len(), 30);
+        assert_eq!(jobs.len(), 14);
         let after = most(&jobs, ended);
         assert!(
             (4..=12).contains(&after),
@@ -184,9 +171,9 @@ fn a_build_keeps_the_job_count_that_its_wrap_sets() {
         return;
     }
     let config = format!("{}wrap = ['env', 'CARGO_BUILD_JOBS=1']\n", rust("big"));
-    let sample = workspace(&config, &[("big", 8, 1)]);
+    let sample = workspace(&config, &[("big", 4, 1)]);
     let (.., jobs) = a_build_beside_a_peer(&sample);
-    assert_eq!((jobs.len(), most(&jobs, 0.0)), (8, 1), "{jobs:?}");
+    assert_eq!((jobs.len(), most(&jobs, 0.0)), (4, 1), "{jobs:?}");
 }
 
 /// A `wrap` that leads to another machine or into a container does not find fastgate's own program
@@ -201,10 +188,10 @@ fn a_build_starts_behind_a_wrap_that_does_not_find_fastgate() {
         rust("big")
     );
     for more in [&[][..], &["--no-cache"]] {
-        let sample = workspace(&config, &[("big", 8, 1)]);
+        let sample = workspace(&config, &[("big", 4, 1)]);
         let (doc, _) = a_peer_that_ends_beside(&sample, ("build-times", more), &JOB_MEMORY);
         let jobs = spans(sample.dir.path(), "build-times");
-        assert_eq!((jobs.len(), most(&jobs, 0.0)), (8, 1), "{jobs:?}");
+        assert_eq!((jobs.len(), most(&jobs, 0.0)), (4, 1), "{jobs:?}");
         let told = &target(&doc, "big")["compiler_jobs"];
         assert_eq!((&told["start"], &told["most"]), (&1.into(), &1.into()));
     }

@@ -393,7 +393,6 @@ impl HeldStart {
         let output = Command::new("busctl")
             .args([
                 "--user",
-                "--timeout=3s",
                 "call",
                 "org.freedesktop.systemd1",
                 "/org/freedesktop/systemd1",

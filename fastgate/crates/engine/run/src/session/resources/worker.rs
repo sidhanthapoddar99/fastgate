@@ -301,3 +301,33 @@ pub(super) fn port() -> std::result::Result<String, String> {
         .port()
         .to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_export_has_a_name_of_its_own_and_one_plain_value() {
+        let read = |text: &[u8]| {
+            let mut bound = BTreeMap::from([("LOG".to_owned(), "the target's".to_owned())]);
+            let mut step = BTreeMap::new();
+            exports(text, &mut bound, &mut step).map(|()| (bound, step))
+        };
+        let (bound, step) = read(b"FILE=/a/b\nQUERY=x=y\nEMPTY=\n").unwrap();
+        assert_eq!(step["QUERY"], "x=y");
+        assert_eq!((step.len(), bound.len()), (3, 4));
+        for text in [
+            &b"PATH=override"[..],
+            b"FASTGATE_ID=other",
+            b"LOG=override",
+            b"log=override",
+            b"FILE=one\nFILE=two",
+            b"malformed",
+            b"FILE=one\0two",
+            b"FILE=\xff",
+        ] {
+            let said = String::from_utf8_lossy(text);
+            assert!(read(text).is_err(), "{said}");
+        }
+    }
+}

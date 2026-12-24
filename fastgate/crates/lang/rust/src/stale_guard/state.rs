@@ -9,6 +9,7 @@
 use fastgate_base::fs::file;
 use fastgate_base::fs::inspect::Identity;
 use fastgate_base::hex;
+use fastgate_base::ignored::{CARGO_TAG, make_build_folder};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -210,7 +211,7 @@ pub(super) fn forget_checkout(
 /// temporary name in the existing guard store if it uses the same clock.
 /// Creating that store here would claim an unverified build as our own.
 pub(super) fn touch_marker(output_dir: &Path) -> Option<Timestamp> {
-    fs::create_dir_all(output_dir).ok()?;
+    make_build_folder(output_dir, Some(CARGO_TAG)).ok()?;
     let store = store_dir(output_dir);
     let private = fs::symlink_metadata(&store).ok().is_some_and(|meta| {
         meta.is_dir()

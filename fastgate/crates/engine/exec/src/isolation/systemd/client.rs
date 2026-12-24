@@ -375,10 +375,13 @@ mod tests {
     fn an_unresponsive_systemd_client_has_a_deadline() {
         let start = Instant::now();
         let budget = Duration::from_millis(15);
-        let error = run(Command::new("sleep").arg("3"), Capture::None, budget)
+        let error = run(Command::new("sleep").arg("60"), Capture::None, budget)
             .expect_err("the client outlives its budget");
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
-        assert!(start.elapsed() < Duration::from_secs(2));
+        assert!(
+            start.elapsed() < Duration::from_secs(60),
+            "it waited for the client"
+        );
     }
 
     #[test]

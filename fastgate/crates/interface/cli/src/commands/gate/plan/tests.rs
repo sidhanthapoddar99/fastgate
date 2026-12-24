@@ -1,4 +1,5 @@
 use super::{Inputs, Mode, Scope, Selection, Sight};
+use crate::frame::spec::Failure;
 use clap::ArgMatches;
 use fastgate_workspace::git::Repo;
 use std::fs;
@@ -62,11 +63,14 @@ fn args(root: &Path) -> ArgMatches {
     matches.remove_subcommand().unwrap().1
 }
 
+fn load(root: &Path, mode: &Mode<'_>) -> Result<Inputs, Failure> {
+    let loaded = crate::selection::load(&args(root))?;
+    let repo = Repo::open(&loaded.root)?;
+    Inputs::select(loaded, repo, mode)
+}
+
 fn binding(root: &Path, mode: &Mode<'_>) -> String {
-    Inputs::load(&args(root), mode)
-        .unwrap()
-        .binding(None)
-        .unwrap()
+    load(root, mode).unwrap().binding(None).unwrap()
 }
 
 /// The repository opened first, as the supervisor does before it locks the checkout.
@@ -157,7 +161,7 @@ fn opening_then_selecting_binds_the_same_as_loading_at_once() {
             let selection = Selection::make(loaded, repo, &mode, Sight::Save(None)).unwrap();
             let tests = selection.tests.as_ref().ok();
             assert!(tests.is_some(), "the test plan is kept with its inputs");
-            let at_once = Inputs::load(&args(root), &mode).unwrap();
+            let at_once = load(root, &mode).unwrap();
             assert_eq!(
                 selection.inputs.binding(tests).unwrap(),
                 at_once.binding(at_once.tests(&mode).as_ref().ok()).unwrap()
@@ -246,7 +250,7 @@ fn a_hidden_index_flag_selects_every_automatic_test_and_is_bound() {
             );
             fs::write(root.join("project/inside"), "hidden edit").unwrap();
             assert_ne!(binding(root, &mode), clean, "the flag is bound");
-            let inputs = Inputs::load(&args(root), &mode).unwrap();
+            let inputs = load(root, &mode).unwrap();
             let tests = inputs.tests(&mode).unwrap();
             assert_eq!(tests.targets, ["t"]);
             let warned: Vec<_> = tests.warnings.iter().map(|w| w.code.id).collect();
@@ -273,7 +277,7 @@ fn unavailable_resources_stop_gate_selection_before_reuse() {
         )
         .unwrap();
         let mode = Mode::Test(vec!["t".into()]);
-        let inputs = Inputs::load(&args(dir.path()), &mode).unwrap();
+        let inputs = load(dir.path(), &mode).unwrap();
         let Err(error) = inputs.tests(&mode) else {
             panic!("unsupported resource reached the gate")
         };
@@ -298,10 +302,10 @@ fn gate_binding_seals_the_cost_loaded_before_the_first_snapshot() {
         let global = Path::new(&std::env::var_os("FASTGATE_HOME").unwrap()).join("fastgate.toml");
         fs::write(&global, "[resources]\ncontainer-memory='1GiB'").unwrap();
         let mode = Mode::Test(vec!["a".into(), "b".into()]);
-        let before = Inputs::load(&args(dir.path()), &mode).unwrap();
+        let before = load(dir.path(), &mode).unwrap();
         fs::write(&global, "[resources]\ncontainer-memory='2GiB'").unwrap();
         let tests = before.tests(&mode).unwrap();
-        let after = Inputs::load(&args(dir.path()), &mode).unwrap();
+        let after = load(dir.path(), &mode).unwrap();
         assert_ne!(
             before.loaded.container_memory(),
             after.loaded.container_memory()

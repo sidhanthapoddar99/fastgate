@@ -114,6 +114,10 @@ pub(crate) enum WorkerPlan {
         /// What the starter's selection found out about the files that Git does not list.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         seen: Option<Seen>,
+        /// Names the state of the checkout's files that `answered` was settled for, when something
+        /// stands for them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        files: Option<String>,
     },
     Native {
         binding: String,
@@ -353,6 +357,14 @@ impl WorkerPlan {
         }
     }
 
+    /// The state of the checkout's files that a gate's starter settled its answers for.
+    pub(crate) fn files(&self) -> Option<&str> {
+        match self {
+            Self::Gate { files, .. } => files.as_deref(),
+            _ => None,
+        }
+    }
+
     /// What was settled before the queue, for the worker that runs the rest.
     pub(crate) fn answered(&self) -> Answered {
         match self {
@@ -403,6 +415,9 @@ pub(crate) struct LeafEvidence {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unmatched: Vec<String>,
     pub cases: Vec<fastgate_analytics::timings::CaseRow>,
+    /// Of a part. A whole target's go with its history.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub listed: Vec<crate::runview::listed::Cases>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stale_shared_build: Option<fastgate_run::verdict_cache::StaleSharedBuild>,
 }

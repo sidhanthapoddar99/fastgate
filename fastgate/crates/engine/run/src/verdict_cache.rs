@@ -7,6 +7,7 @@ mod apart;
 mod around;
 mod boundary;
 mod build_folders;
+pub mod built_beside;
 mod cargo_advice;
 mod check;
 mod checks;
@@ -20,6 +21,7 @@ mod inside;
 mod key;
 mod left;
 mod mark;
+mod mise;
 mod miss;
 mod narrowed;
 mod outside;
@@ -37,9 +39,11 @@ mod self_selecting;
 mod shadow;
 mod snapshot;
 mod suites;
+mod told;
 mod tools;
 pub mod unsettled;
 mod waiting;
+mod wrappers;
 
 pub use after_steps::Content;
 use after_steps::{IgnoredLook, Start};
@@ -75,7 +79,8 @@ use fastgate_cache::{
     files::Files,
     input::InputStamp,
     ordinary::{
-        Attempt, Results, VerdictKey, VerdictNote, VerdictPass, VerdictState, ignored::Baseline,
+        Attempt, PassKeys, Passes, Results, VerdictKey, VerdictNote, VerdictPass, VerdictState,
+        ignored::Baseline,
     },
 };
 use fastgate_diag::Diagnostic;
@@ -193,7 +198,9 @@ pub struct Run<'a> {
     /// another one.
     seen: BTreeMap<String, waiting::Seen>,
     /// The build folders in the checkout that each target's last look found missing.
-    unbuilt: BTreeMap<String, Vec<PathBuf>>,
+    unbuilt: BTreeMap<String, Vec<build_folders::Unbuilt>>,
+    /// Where the tools of each target write in the checkout, as its last look found.
+    builds: BTreeMap<String, built_beside::Builds>,
     /// Whether this process may still make them. A worker never may, because its coordinator did.
     /// No run may once a command of it ran, because the targets before may read beside them.
     makes_build_folders: bool,
@@ -309,9 +316,6 @@ struct Choice {
     missed: bool,
     /// Whether the store held a pass that matches, which a start of the target then ends.
     matched: bool,
-    /// The keys whose pass rests on a file beside the key that was another one at the look, so a
-    /// failure of this run leaves that pass.
-    moved: Vec<VerdictKey>,
     /// The key of what the run makes, under which a green end stores its pass.
     key: VerdictKey,
     /// The key of the same target built with its group, when the build folder decides which of the
@@ -320,8 +324,6 @@ struct Choice {
     grouped: Option<VerdictKey>,
     /// The key that a failure is remembered under.
     failed: VerdictKey,
-    /// When the store held no pass.
-    looked: SystemTime,
     #[serde(deserialize_with = "Option::deserialize")]
     sampled: Option<VerdictPass>,
 }
@@ -334,6 +336,9 @@ struct Pending {
     observed: Vec<InputStamp>,
     /// The files that a test opened in this run or for an earlier pass.
     learned: boundary::Recorded,
+    /// Whether the target did not pass and opened a file beside its key, or may have. Only a pass
+    /// is worth reading such a file for.
+    unread: bool,
     attempt: Attempt,
     before: Snapshot,
     /// Where the target itself starts, when its steps wrote files after `before`.
@@ -427,6 +432,7 @@ impl<'a> Run<'a> {
             after_steps: BTreeMap::new(),
             seen: BTreeMap::new(),
             unbuilt: BTreeMap::new(),
+            builds: BTreeMap::new(),
             makes_build_folders: true,
             run_started: None,
             stale_shared_build: Vec::new(),
@@ -467,6 +473,11 @@ impl<'a> Run<'a> {
             self.starting_snapshots.insert(target, digest);
         }
         self.run_started = started_at;
+    }
+
+    /// The passes of the project, as this run decides about them.
+    fn passes(&self) -> Passes<'_> {
+        self.store.passes(&self.loaded.root, self.invocation)
     }
 
     /// Runs every matching pass fresh to verify it, for a target whose coordinator already drew
@@ -562,6 +573,9 @@ impl<'a> Run<'a> {
             .into_iter()
             .map(|(name, (key, mut note))| {
                 note.why = redactor.apply(&note.why);
+                if let Some(Err(why)) = &mut note.told.kept {
+                    *why = redactor.apply(why);
+                }
                 note.compared_with = note.compared_with.map(|at| redactor.apply(&at));
                 note.preparation = self.preparation.get(&name).cloned();
                 if let Some(changes) = &mut note.changed_ignored {
@@ -629,7 +643,7 @@ impl<'a> Run<'a> {
         // The tools answered before the commands ran. Asking again after them is what lets a
         // compiler that changed during the run refuse the store. An answer that the look at the
         // checkout and the answers asked again still settle is kept.
-        self.answers.run_ended();
+        self.answers.run_ended(self.store.agreed(&self.loaded.root));
         let mut jobs: Vec<(usize, Pending)> = Vec::new();
         let mut skipped: BTreeMap<usize, Withheld> = BTreeMap::new();
         for (index, target) in ended_targets.iter().enumerate() {
@@ -677,6 +691,9 @@ impl<'a> Run<'a> {
             .zip(afters)
             .map(|((index, pending), after)| (index, (pending, after)))
             .collect();
+        if let Some(agreed) = self.answers.agreed() {
+            self.store.keep_agreed(&self.loaded.root, agreed);
+        }
         self.mark_red_ends(
             ready
                 .iter()
@@ -713,15 +730,15 @@ impl<'a> Run<'a> {
                     target.rested()
                 ));
             }
-            if let Some(result) = publication {
+            let said =
+                publication.map(|result| result.map_or_else(|why| why.0, |said| said.into_owned()));
+            if let Some(said) = &said {
                 note.why.push_str(". ");
-                match result {
-                    Ok(reason) => note.why.push_str(&reason),
-                    Err(why) => note.why.push_str(&why.0),
-                }
+                note.why.push_str(said);
             } else if note.state == VerdictState::Reused && target.reused.is_none() {
                 *note = fresh("the run could not retain the reuse evidence");
             }
+            self.tell_kept(target, said);
         }
         let redactor = self.redactor();
         let shadow = self.shadow.as_ref().map_or_else(BTreeMap::new, |ledger| {
@@ -907,21 +924,17 @@ impl<'a> Run<'a> {
         {
             self.list_compiled(&target.name, &extras.named);
         }
+        self.tell_evidence(target, &pending, (extras.as_ref(), pass.is_some()));
         let key = match (&pending.choice.grouped, target.build_mode) {
             (Some(grouped), Some("group")) => grouped,
             _ => &pending.choice.key,
         };
-        // Another run may have been red over the same files since this target began, or may have
-        // started it anew. A pass from before that must not stay behind, because the store can drop
-        // the older mark first.
         let failed = &pending.choice.failed;
-        if pass.is_some() && self.store.failed_in(failed, self.invocation) {
-            return Ok("the target was red once in this run, so its pass is not stored");
-        }
-        if pass.is_some() && !self.store.same_failure(key, failed, &self.loaded.root) {
-            return Ok(
-                "the target was red elsewhere or started again while it ran, so its pass is not stored",
-            );
+        let keys = PassKeys { pass: key, failed };
+        if pass.is_some()
+            && let Err(refused) = self.passes().may_store(&pending.attempt, keys)
+        {
+            return Ok(refused.why());
         }
         if let Some(Proved {
             mut pass,
@@ -941,7 +954,9 @@ impl<'a> Run<'a> {
             };
             self.complete(target, &mut pass, names);
             let before = (key, &pending.before);
-            let (named, at) = created.as_ref().map_or(before, |created| (created, &after));
+            let (named, at) = created
+                .as_ref()
+                .map_or(before, |created| (&created.pass, &after));
             let ignored = at.ignored();
             let named = ignored.and_then(|ignored| Baseline::of(named, ignored, &pass.origin));
             let of = (target.name.as_str(), &after);
@@ -951,17 +966,17 @@ impl<'a> Run<'a> {
                 self.defer(&pending, key, pass, (artifacts, record));
                 return Ok("pass awaits shared resource retirement");
             }
-            let store = |key: &VerdictKey, pass, artifacts| {
-                let (root, attempt) = (&self.loaded.root, &pending.attempt);
-                (self.store).remember_verdict(root, attempt, key, pass, artifacts)
+            let store = |keys: PassKeys<'_>, pass, artifacts| {
+                let passes = self.passes();
+                passes.store(&pending.attempt, keys, pass, artifacts)
             };
             let publish = || {
                 // A pass lost here costs the next run its reuse and never an answer.
                 let created = created.filter(|created| {
-                    let own = created.selector == key.selector;
-                    own || store(created, pass.clone(), artifacts.clone()).is_ok()
+                    let own = created.pass.selector == key.selector;
+                    own || store(created.keys(), pass.clone(), artifacts.clone()).is_ok()
                 });
-                store(key, pass, artifacts).is_ok().then_some(created)
+                store(keys, pass, artifacts).is_ok().then_some(created)
             };
             let kept = self.keep_counted(&target.name, record.as_ref(), publish);
             let Ok(kept) = kept else {
@@ -972,7 +987,7 @@ impl<'a> Run<'a> {
             };
             if !some_cases {
                 let (key, at) = match &reused {
-                    Some(created) => (created, &after),
+                    Some(created) => (&created.pass, &after),
                     None => (key, &pending.before),
                 };
                 self.record_ignored(&target.name, key, at);
@@ -1261,24 +1276,28 @@ impl Run<'_> {
     }
 
     /// The worker's ordinary first lookup also verifies any prepared artifacts
-    /// before they can be installed. Never publish a pass across that gap.
+    /// before they can be installed. Never publish a pass across that gap. `false`
+    /// when the target may start, and no pass can rest on its steps.
     pub(crate) fn verify_preparation(
         &mut self,
         target: &str,
         now: Option<&String>,
         seal: &preparation::Seal,
-    ) -> Result<(), Unkeyable> {
+    ) -> Result<bool, Unkeyable> {
         let prior = self.starting_snapshots.get(target);
         let now = now.or_else(|| self.worker_revision(target).map(|row| &row.snapshot));
         let same = prior
             .zip(now)
             .is_some_and(|(prior, now)| snapshot::handoff(prior) == snapshot::handoff(now));
         if same && self.confirms(target, seal) {
-            return Ok(());
+            return Ok(true);
         }
         if prior.is_none() && now.is_none() && !seal.blocked() && !self.requires_preparation(target)
         {
-            return Ok(());
+            return Ok(true);
+        }
+        if self.moved_by_builds_alone(target, seal) {
+            return Ok(self.rests_beside_builds(target, seal));
         }
         self.forget(target);
         self.settled.remove(target);
@@ -1352,11 +1371,12 @@ impl Run<'_> {
         self.starting_snapshots = self.starting_looks(asked);
     }
 
-    /// A target of a serial run or a step before it ran its commands, which may have changed a tool
-    /// that the next look names.
-    pub(crate) fn commands_ran(&mut self) {
-        self.answers.next_phase();
-        self.makes_build_folders = false;
+    /// A target of a serial run or a step before it ended. When it started a program, that may have
+    /// changed a tool that the next look names.
+    pub(crate) fn commands_ended(&mut self) {
+        if self.answers.after_commands() {
+            self.makes_build_folders = false;
+        }
     }
 }
 

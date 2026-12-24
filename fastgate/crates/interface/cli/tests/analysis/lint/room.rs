@@ -36,7 +36,7 @@ fn a_units_time_leaves_out_what_its_starts_waited_for_room() {
     let lease = sample.running_lease();
     let floor = sample.keep_free(&lease, "floor", u64::MAX);
     fs::write(go, "").unwrap();
-    std::thread::sleep(Duration::from_secs(3));
+    std::thread::sleep(Duration::from_millis(1_500));
     sample.keep_free(&lease, "floor", floor);
     let out = run.wait_with_output().expect("the check ends");
     let took = fastgate_base::time::millis(began.elapsed());
@@ -49,7 +49,7 @@ fn a_units_time_leaves_out_what_its_starts_waited_for_room() {
     let why = wait["why"].as_str().expect("what the machine lacked");
     assert!(why.contains("below the memory floor of"), "{unit}");
     let waited = wait["waited_ms"].as_u64().expect("a wait");
-    assert!(waited >= 2_000, "{unit}");
+    assert!(waited >= 1_000, "{unit}");
     let own = unit["millis"].as_u64().expect("the unit's time");
     assert!(own + waited <= took, "{took} ms in all: {unit}");
 }

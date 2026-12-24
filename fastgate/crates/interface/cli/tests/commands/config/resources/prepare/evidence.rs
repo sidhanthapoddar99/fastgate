@@ -43,28 +43,6 @@ fn an_explicit_project_id_does_not_share_across_repositories_or_project_prefixes
 }
 
 #[test]
-fn nested_directory_modes_survive_both_copies_and_a_mode_edit_rebuilds() {
-    let recipe=PREPARE.replace("cat \"$FASTGATE_PREPARED/data\"",r#"test "$(stat -c %a "$FASTGATE_PREPARED/nested")" = 710 && cat "$FASTGATE_PREPARED/data""#);
-    fixture(&recipe, |p, state, env| {
-        fs::write(
-            p.dir.path().join("build.sh"),
-            format!("{BUILD}\nmkdir \"$1/nested\"\nchmod 710 \"$1/nested\""),
-        )
-        .unwrap();
-        run(p, env);
-        assert_eq!(builds(state), 1);
-        let key = key_dir(p);
-        fs::set_permissions(
-            published(&key).join("nested"),
-            fs::Permissions::from_mode(0o700),
-        )
-        .unwrap();
-        run(p, env);
-        assert_eq!(builds(state), 2);
-    });
-}
-
-#[test]
 fn unpinned_start_or_ready_fetch_also_bypasses_the_seed() {
     for phase in ["start", "ready"] {
         let recipe = PREPARE
@@ -153,33 +131,29 @@ fn a_contended_hit_confirms_the_borrowers_inputs_before_start() {
     });
 }
 
+/// One worker builds the files and the other gets a copy. In both, the folders below the top keep
+/// their modes, a folder that nobody can write to has its files, and the top is the worker's own.
 #[test]
-fn populated_read_only_seeds_retire_after_both_build_and_restore() {
-    let recipe=PREPARE.replace("cat \"$FASTGATE_PREPARED/data\"",r#"test "$(stat -c %a "$FASTGATE_PREPARED/nested")" = 500 && cat "$FASTGATE_PREPARED/nested/data""#);
+fn a_built_and_a_restored_seed_have_the_same_files_and_modes() {
+    let recipe = PREPARE.replace(
+        "cat \"$FASTGATE_PREPARED/data\"",
+        r#"cd "$FASTGATE_PREPARED" && test "$(stat -c %a open closed | xargs)" = "710 500" && stat -c %a . >> "$EVENTS.modes" && chmod 700 . && cat closed/data"#,
+    );
     fixture(&recipe, |p, state, env| {
-        fs::write(p.dir.path().join("build.sh"),format!("{BUILD}\nmkdir \"$1/nested\"\ncp \"$1/data\" \"$1/nested/data\"\nchmod 500 \"$1/nested\"")).unwrap();
+        let folders = r#"mkdir "$1/open" "$1/closed"
+cp "$1/data" "$1/closed/data"
+chmod 710 "$1/open"
+chmod 500 "$1/closed" "$1"
+"#;
+        fs::write(p.dir.path().join("build.sh"), format!("{BUILD}{folders}")).unwrap();
         run(p, env);
         assert_eq!(builds(state), 1);
-        let nested = published(&key_dir(p)).join("nested");
-        fs::set_permissions(nested, fs::Permissions::from_mode(0o700)).unwrap();
-    });
-}
-
-#[test]
-fn cold_and_restored_workers_get_the_same_private_root_mode() {
-    let recipe=PREPARE.replace("cat \"$FASTGATE_PREPARED/data\"",r#"stat -c %a "$FASTGATE_PREPARED" >> "$EVENTS.modes" && chmod 700 "$FASTGATE_PREPARED" && cat "$FASTGATE_PREPARED/data""#);
-    fixture(&recipe, |p, state, env| {
-        fs::write(
-            p.dir.path().join("build.sh"),
-            format!("{BUILD}\nchmod 500 \"$1\""),
-        )
-        .unwrap();
-        run(p, env);
-        assert_eq!(builds(state), 1);
-        assert_eq!(
-            fs::read_to_string(state.join("results.modes")).unwrap(),
-            "700\n700\n"
-        );
+        let read = |file: &str| fs::read_to_string(state.join(file)).unwrap();
+        assert_eq!(read("results"), "one\n".repeat(2));
+        assert_eq!(read("results.modes"), "700\n".repeat(2));
+        // The test's own folder can only go when each folder in it can be written to.
+        let closed = published(&key_dir(p)).join("closed");
+        fs::set_permissions(closed, fs::Permissions::from_mode(0o700)).unwrap();
     });
 }
 

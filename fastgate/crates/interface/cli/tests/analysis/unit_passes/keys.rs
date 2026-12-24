@@ -4,70 +4,43 @@ use super::{ALL, Project};
 use crate::common::{document, git};
 use std::fs;
 
-/// A project whose units all have a pass, so that a fresh check says that the pass did not count.
-fn checked_once() -> Project {
+/// A new name counts for every tool, whatever its kind, and the content of a file for the tools that
+/// open its kind alone: a Rust edit must not start tsc, and a Python edit no more. A run also shows
+/// that the pass of the run before is there for the units that an edit does not reach.
+#[test]
+fn a_file_counts_by_its_name_for_all_and_by_its_content_for_the_tools_that_open_it() {
     let project = Project::new();
-    for unit in ALL {
-        project.settled(unit, "the first check");
-    }
-    project
-}
-
-/// A Rust edit must not start tsc, and a Python edit no more.
-#[test]
-fn a_file_that_no_tool_opens_does_not_count() {
-    let project = checked_once();
-    for file in ["src/lib.rs", "notes.md"] {
-        project.write(file, "two\n");
-        for unit in ALL {
-            project.reused(unit, file);
-        }
-    }
-}
-
-#[test]
-fn the_content_of_a_file_that_typescript_opens_counts_for_it_alone() {
-    let project = checked_once();
-    for (file, text) in [("web/other.mts", "export {}\n"), ("data.json", "{}\n")] {
-        project.write(file, text);
-        for unit in ALL {
-            project.settled(unit, "a new name counts for every tool");
-        }
-        project.write(file, &format!("{text}\n"));
-        project.settled("ts", file);
-        project.reused("py", file);
-        project.reused("ty", file);
-    }
-}
-
-#[test]
-fn the_content_of_a_python_file_counts_for_the_python_tools_alone() {
-    let project = checked_once();
-    for file in ["app/other.py", "app/stubs/a.pyi", "app/py.typed"] {
+    let root = project.root();
+    project.all(&ALL, "the first check");
+    for file in ["web/other.mts", "app/other.py", "app/stubs/a.pyi"] {
         project.write(file, "");
-        for unit in ALL {
-            project.settled(unit, "a new name counts for every tool");
-        }
-        project.write(file, "# partial\n");
-        project.reused("ts", file);
-        project.settled("py", file);
-        project.settled("ty", file);
     }
-}
-
-#[test]
-fn a_new_a_renamed_and_a_removed_file_count_whatever_their_kind() {
-    let project = Project::new();
-    let root = project.root().to_owned();
-    for unit in ALL {
-        project.settled(unit, "the first check");
-        project.write("notes.txt", "");
-        project.settled(unit, "a new file");
-        fs::rename(root.join("notes.txt"), root.join("words.txt")).unwrap();
-        project.settled(unit, "a renamed file");
-        fs::remove_file(root.join("words.txt")).unwrap();
-        project.reused(unit, "the files are as they were");
+    project.write("data.json", "{}\n");
+    project.write("app/py.typed", "");
+    project.write("notes.txt", "");
+    project.all(&ALL, "new files");
+    let (typescript, python) = (&["ts"][..], &["py", "ty"][..]);
+    for (file, ran) in [
+        ("web/other.mts", typescript),
+        ("app/other.py", python),
+        ("data.json", typescript),
+        ("app/stubs/a.pyi", python),
+        ("src/lib.rs", &[]),
+        ("app/py.typed", python),
+        ("notes.md", &[]),
+    ] {
+        let text = fs::read_to_string(root.join(file)).unwrap();
+        project.write(file, &format!("{text}\n"));
+        project.all(ran, file);
     }
+    let (notes, words) = (root.join("notes.txt"), root.join("words.txt"));
+    fs::rename(&notes, &words).unwrap();
+    project.all(&ALL, "a renamed file");
+    fs::rename(&words, &notes).unwrap();
+    project.all(&[], "the files are as they were");
+    fs::remove_file(&notes).unwrap();
+    project.all(&ALL, "a removed file");
+    project.all(&[], "nothing changed");
 }
 
 #[test]
@@ -105,13 +78,9 @@ fn installed_packages_count_for_the_tool_that_reads_them() {
     }
     fs::remove_file(project.root().join(".git/read")).unwrap();
     lock("1.2.0");
-    for unit in ALL {
-        project.settled(unit, "the first check");
-    }
+    project.all(&ALL, "the first check");
     lock("2.0.0");
-    project.settled("ts", "another npm package");
-    project.reused("py", "another npm package");
-    project.reused("ty", "another npm package");
+    project.all(&["ts"], "another npm package");
     let python = ".venv/lib/python3.13/site-packages";
     project.write(".venv/pyvenv.cfg", "version = 3.13.0\n");
     for version in ["1.0", "2.0"] {
@@ -119,36 +88,38 @@ fn installed_packages_count_for_the_tool_that_reads_them() {
         let record = format!("a-{version}.dist-info/RECORD,,\na.py,sha256={version},1\n");
         project.write(&format!("{python}/a-{version}.dist-info/RECORD"), &record);
         project.write(&format!("{python}/a.py"), "a = 1\n");
-        project.settled("py", "another Python package");
-        project.settled("ty", "another Python package");
+        project.all(&["py", "ty"], "another Python package");
     }
+    project.all(&[], "nothing changed");
 }
 
 #[test]
 fn the_tool_its_words_and_its_configs_count() {
     let project = Project::new();
-    for unit in ALL {
-        project.settled(unit, "the first check");
-    }
-    for (unit, file) in [("ts", "web/tsc"), ("py", "app/mypy"), ("ty", "app/ty")] {
+    project.all(&ALL, "the first check");
+    let edit = |file: &str, unit: &str| {
         let text = fs::read_to_string(project.root().join(file)).unwrap();
         project.write(file, &format!("{text}\n"));
-        project.settled(unit, "another program");
-    }
-    project.reused("ts", "a program of the others");
-    for (unit, file) in [("py", "app/mypy.ini"), ("ty", "app/ty.toml")] {
-        project.write(file, "");
-        project.settled(unit, "a new config file");
-        project.write(file, "# two\n");
-        project.settled(unit, file);
+        project.all(&[unit], file);
+    };
+    for (unit, program) in [("ts", "web/tsc"), ("py", "app/mypy"), ("ty", "app/ty")] {
+        edit(program, unit);
     }
     // TypeScript takes a config of any kind, which its inventory of sources does not hold.
     project.write("web/tsconfig.json", r#"{"extends":"./base.txt"}"#);
     project.write("web/base.txt", "{}");
     project.write("web/base.json", "{}");
-    project.settled("ts", "a config that another one extends");
-    project.write("web/base.txt", "{ }");
-    project.settled("ts", "web/base.txt");
+    project.write("app/mypy.ini", "");
+    project.write("app/ty.toml", "");
+    project.all(&ALL, "new config files");
+    for (unit, config) in [
+        ("ts", "web/base.txt"),
+        ("py", "app/mypy.ini"),
+        ("ty", "app/ty.toml"),
+    ] {
+        edit(config, unit);
+    }
+    project.all(&[], "nothing changed");
     // No file says what a flag sets.
     let flag = ["--set", "python.typecheck.mypy.incremental=true"];
     let out = project.run(&["typecheck", "py", flag[0], flag[1], "--json"]);

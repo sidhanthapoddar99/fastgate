@@ -189,32 +189,41 @@ mod tests {
         RetirementError::new(RetirementStage::Stop, "manager refused Stop")
     }
 
+    /// Fails if the look that runs now may go on for longer than the grace after a refusal.
+    fn ends_with_the_grace() {
+        let cutoff = bounded_io::call_cutoff().expect("every look has a cutoff");
+        assert!(cutoff.remaining() <= COLLECTION_GRACE, "{cutoff:?}");
+    }
+
     /// The reads run on the test's own thread, because the shared readers can be busy with other
     /// tests' reads for longer than the shortest deadline here, and this test times the stop alone.
     #[test]
-    fn a_refused_stop_keeps_a_linked_pin_and_returns_within_the_grace() {
+    fn a_refused_stop_keeps_a_linked_pin_and_is_followed_for_the_grace_alone() {
         for given in [Duration::from_millis(80), Duration::from_secs(60)] {
             let (_root, path, pin) = fixture();
-            let began = Instant::now();
+            let refused = std::cell::Cell::new(false);
             let error = bounded_io::testing::inline(|| {
                 pinned_with(
                     pin,
                     INVOCATION,
-                    began + given,
+                    Instant::now() + given,
                     true,
                     &|| false,
-                    |_, _| Err(refused_stop()),
-                    unlinked,
+                    |_, _| {
+                        refused.set(true);
+                        Err(refused_stop())
+                    },
+                    |group| {
+                        if refused.get() {
+                            ends_with_the_grace();
+                        }
+                        unlinked(group)
+                    },
                 )
             })
             .expect_err("a refused Stop with a linked pin stays unproved");
             assert_eq!(error.stage, RetirementStage::Stop);
             assert!(error.detail.starts_with("manager refused Stop"));
-            assert!(
-                began.elapsed() < COLLECTION_GRACE * 2,
-                "{:?}",
-                began.elapsed()
-            );
             assert!(path.is_dir());
         }
     }
@@ -302,23 +311,25 @@ mod tests {
         ] {
             let (_root, path, pin) = fixture();
             let began = Instant::now();
+            let interrupted = std::cell::Cell::new(false);
             let error = pinned_with(
                 pin,
                 INVOCATION,
                 began + Duration::from_secs(60),
                 true,
-                &|| began.elapsed() >= stop_after,
+                &|| {
+                    interrupted.set(began.elapsed() >= stop_after);
+                    interrupted.get()
+                },
                 |_, _| Err(failure()),
-                unlinked,
+                |group| {
+                    assert!(!interrupted.get(), "it looked again after the interrupt");
+                    unlinked(group)
+                },
             )
             .expect_err("a linked pin stays unproved");
-            let elapsed = began.elapsed();
             assert_eq!(error.stage, failure().stage);
-            // Both bounds sit well inside the refusal grace and the lost reply's cutoff.
-            assert!(
-                elapsed >= stop_after && elapsed < COLLECTION_GRACE / 2,
-                "{elapsed:?}"
-            );
+            assert!(interrupted.get(), "it ended before the interrupt");
             assert!(path.is_dir());
         }
     }
@@ -329,11 +340,10 @@ mod tests {
         let (release, held) = std::sync::mpsc::channel::<()>();
         let held = Arc::new(std::sync::Mutex::new(held));
         let mut probes = 0;
-        let began = Instant::now();
         let error = pinned_with(
             pin,
             INVOCATION,
-            began + Duration::from_secs(10),
+            Instant::now() + Duration::from_secs(60),
             true,
             &|| false,
             |_, _| Err(refused_stop()),
@@ -342,26 +352,25 @@ mod tests {
                 if probes == 1 {
                     return Ok(false);
                 }
+                ends_with_the_grace();
                 let held = Arc::clone(&held);
                 bounded_io::with_deadline(move || {
                     let _ = held
                         .lock()
                         .expect("stall")
-                        .recv_timeout(Duration::from_secs(10));
+                        .recv_timeout(Duration::from_secs(60));
                     Ok(false)
                 })
                 .map_err(|e| RetirementError::new(RetirementStage::UnlinkRead, e.to_string()))
             },
         )
         .expect_err("a stalled read proves nothing");
-        let elapsed = began.elapsed();
-        drop(release);
+        assert!(release.send(()).is_ok(), "it waited for the stalled read");
         assert_eq!(error.stage, RetirementStage::Stop, "{error}");
         assert!(
             error.detail.starts_with("manager refused Stop. Also"),
             "{error}"
         );
-        assert!(elapsed < bounded_io::READ_TIMEOUT, "{elapsed:?}");
         assert!(probes >= 2, "a read ran after the refusal");
     }
 
@@ -426,9 +435,9 @@ mod tests {
     }
 
     #[test]
-    fn a_lost_manager_reply_leaves_time_to_read_the_unlinked_pin() {
+    fn a_stop_leaves_a_quarter_of_the_time_to_read_the_pin() {
         let (_root, path, pin) = fixture();
-        let cutoff = Instant::now() + Duration::from_millis(800);
+        let cutoff = Instant::now() + Duration::from_secs(2);
         pinned_with(
             pin,
             INVOCATION,
@@ -436,16 +445,14 @@ mod tests {
             true,
             &|| false,
             |_, manager_end| {
+                let left = cutoff.saturating_duration_since(Instant::now());
+                assert!(cutoff - manager_end >= left / 4, "{left:?}");
                 fs::remove_dir(path).expect("the Stop took effect");
-                std::thread::sleep(manager_end.saturating_duration_since(Instant::now()));
-                Err(RetirementError::new(
-                    RetirementStage::StopUnconfirmed,
-                    "Stop reply timed out",
-                ))
+                Err(unconfirmed())
             },
             unlinked,
         )
-        .expect("unlink is readable after the manager spent its whole share");
+        .expect("the unlink is read after the manager's share");
     }
 
     #[test]

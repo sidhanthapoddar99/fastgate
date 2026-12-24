@@ -186,7 +186,8 @@ fn cargo(cwd: &Path, env: &BTreeMap<String, String>, words: &[&str]) -> Result<S
         .current_dir(cwd)
         .envs(env)
         .envs(fastgate_base::env::ASK_ONLY);
-    let out = fastgate_base::launch::output(&mut command).ok();
+    let ask = || fastgate_base::launch::output(&mut command);
+    let out = fastgate_base::started::asking(ask).ok();
     let out = out.filter(|out| out.status.success());
     out.and_then(|out| String::from_utf8(out.stdout).ok())
         .ok_or_else(|| format!("`cargo {}` failed", words[0]))

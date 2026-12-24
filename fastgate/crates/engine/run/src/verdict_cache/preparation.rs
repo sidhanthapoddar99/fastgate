@@ -15,6 +15,8 @@ pub struct Revision {
     pub paths: std::sync::Arc<Preparation>,
     /// What the snapshot stands for, while the steps may still run again.
     pub look: Option<super::unsettled::Look>,
+    /// The same inputs without what the build tools of the run's other targets write.
+    pub beside: Option<super::built_beside::Beside>,
 }
 
 impl PartialEq for Revision {
@@ -67,8 +69,11 @@ pub struct Seal {
     /// Why the target stores no pass, though it may start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unsettled: Option<String>,
+    /// What must still be so of a consumer whose inputs moved, for it to start all the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    details: Option<SealedFile>,
+    pub beside: Option<super::built_beside::Beside>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) details: Option<SealedFile>,
     /// Why `details` is absent, when the coordinator tried to write it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     unindexed: Option<Unindexed>,
@@ -218,6 +223,7 @@ impl Run<'_> {
                 snapshot: before.key().into(),
                 paths: before.inputs().shared_preparation().map_err(|why| why.0)?,
                 look: Some(before.look()),
+                beside: None,
             })
         });
         rows.insert(target.to_owned(), row);

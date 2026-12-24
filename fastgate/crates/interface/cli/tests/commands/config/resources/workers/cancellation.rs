@@ -94,56 +94,69 @@ enum Case {
 }
 
 fn exercise(case: Case) {
+    match case {
+        Case::Ready | Case::FrozenGate => beside_a_live_peer(|| cancelled(case)),
+        Case::Client | Case::FrozenRun => cancelled(case),
+    }
+}
+
+/// Runs `during` while a run of another project holds its own server, which must outlive it.
+fn beside_a_live_peer(during: impl FnOnce()) {
+    with_fixture(SERVER, |peer, _, env| {
+        let notice = fixture(peer, false, false);
+        std::thread::scope(|scope| {
+            let running = scope.spawn(|| launch(peer, &notice, env, false));
+            let (mut stream, dir, pids) = live(&notice);
+            during();
+            assert!(dir.exists() && pids.iter().all(|p| p.exists()));
+            stream.write_all(b"x").unwrap();
+            assert!(running.join().unwrap().status.success());
+        });
+    });
+}
+
+fn cancelled(case: Case) {
     let during_ready = matches!(case, Case::Ready);
     let freeze_worker = matches!(case, Case::FrozenRun | Case::FrozenGate);
     let gate = matches!(case, Case::FrozenGate);
     with_fixture(SERVER, |p, _, env| {
-        with_fixture(SERVER, |peer, _, other| {
-            let one = fixture(p, during_ready, freeze_worker);
-            let two = fixture(peer, false, false);
-            std::thread::scope(|scope| {
-                let victim = scope.spawn(|| launch(p, &one, env, gate));
-                let (_blocked, dir, owned) = live(&one);
-                let running = scope.spawn(|| launch(peer, &two, other, false));
-                let (mut stream, theirs, other_pids) = live(&two);
-                assert_ne!(dir, theirs);
-                cancel(p, env);
-                let result = victim.join().unwrap();
-                assert!(!result.status.success());
-                let _ = one.accept().unwrap();
-                assert!(
-                    !dir.exists() && owned.iter().all(|p| !p.exists()),
-                    "{dir:?} dir={} processes={:?} {} {}",
-                    dir.exists(),
-                    owned
-                        .iter()
-                        .map(|path| fs::read_to_string(path.join("stat")).ok())
-                        .collect::<Vec<_>>(),
-                    stderr(&result),
-                    String::from_utf8_lossy(&result.stdout)
-                );
-                let scratch = env
+        let one = fixture(p, during_ready, freeze_worker);
+        std::thread::scope(|scope| {
+            let victim = scope.spawn(|| launch(p, &one, env, gate));
+            let (_blocked, dir, owned) = live(&one);
+            cancel(p, env);
+            let result = victim.join().unwrap();
+            assert!(!result.status.success());
+            let _ = one.accept().unwrap();
+            assert!(
+                !dir.exists() && owned.iter().all(|p| !p.exists()),
+                "{dir:?} dir={} processes={:?} {} {}",
+                dir.exists(),
+                owned
                     .iter()
-                    .find(|(name, _)| *name == "FG_TEST_RUNTIME")
-                    .unwrap()
-                    .1;
-                let claims = Path::new(scratch).join("fastgate/scratch");
-                let leftovers: Vec<_> = fs::read_dir(claims)
-                    .unwrap()
-                    .flatten()
-                    .filter(|f| f.path().is_dir())
-                    .map(|f| f.file_name())
-                    .collect();
-                assert!(leftovers.is_empty(), "{leftovers:?} {}", stderr(&result));
-                assert!(theirs.exists() && other_pids.iter().all(|p| p.exists()));
-                stream.write_all(b"x").unwrap();
-                assert!(running.join().unwrap().status.success());
+                    .map(|path| fs::read_to_string(path.join("stat")).ok())
+                    .collect::<Vec<_>>(),
+                stderr(&result),
+                String::from_utf8_lossy(&result.stdout)
+            );
+            let scratch = env
+                .iter()
+                .find(|(name, _)| *name == "FG_TEST_RUNTIME")
+                .unwrap()
+                .1;
+            let claims = Path::new(scratch).join("fastgate/scratch");
+            let leftovers: Vec<_> = fs::read_dir(claims)
+                .unwrap()
+                .flatten()
+                .filter(|f| f.path().is_dir())
+                .map(|f| f.file_name())
+                .collect();
+            assert!(leftovers.is_empty(), "{leftovers:?} {}", stderr(&result));
 
-                let retry = scope.spawn(|| launch(p, &one, env, false));
-                let (mut fresh, _, _) = live(&one);
-                fresh.write_all(b"x").unwrap();
-                assert!(retry.join().unwrap().status.success());
-            });
+            let retry = scope.spawn(|| launch(p, &one, env, false));
+            let (mut fresh, _, _) = live(&one);
+            fresh.write_all(b"x").unwrap();
+            assert!(retry.join().unwrap().status.success());
         });
     });
 }

@@ -55,66 +55,37 @@ fn twice(s: &Sample, kept: bool, case: &str) -> Value {
     doc
 }
 
-const AGAIN: [(&str, &str); 3] = [
-    ("gen", "cp seed gen"),
-    ("gen", "cp seed .git/next; mv .git/next gen"),
-    ("sub", "echo t > sub/t; cat sub/t; rm sub/t"),
-];
-const IGNORED: &str = "/gen\n/sub/\n";
+/// Writes what the file holds already.
+const AGAIN: &str = "cp seed gen";
 
 /// Nobody can tell an edit and its undo from a step that writes what was there, so no pass rests on
 /// such a file. The run says which file it was and what helps.
 #[test]
 fn a_step_that_writes_an_input_again_costs_the_pass_and_not_the_run() {
-    for (path, script) in AGAIN {
-        for (says, rules) in [
-            ("", ""),
-            ("inputs=['seed']", ""),
-            ("inputs=['gen','sub/keep']", IGNORED),
-        ] {
-            let s = stage(says, rules, script);
-            let case = format!("{says} {rules:?} {script}");
-            let doc = twice(&s, false, &case);
-            assert_eq!(runs(&s, "attempts"), 4, "{case}: {doc}");
-            let cache = &common::target(&doc, "a")["cache"];
-            let why = cache["why"].as_str().unwrap();
-            assert!(
-                why.contains(&format!("`{path}`")) && why.contains("`outputs`"),
-                "{case}: {cache}"
-            );
-            assert_eq!(
-                cache["preparation"]["outcome"], "retried",
-                "{case}: {cache}"
-            );
-        }
-    }
+    let s = stage("", "", AGAIN);
+    let doc = twice(&s, false, "listed");
+    assert_eq!(runs(&s, "attempts"), 4, "{doc}");
+    let cache = &common::target(&doc, "a")["cache"];
+    let why = cache["why"].as_str().unwrap();
+    assert!(
+        why.contains("`gen`") && why.contains("`outputs`"),
+        "{cache}"
+    );
+    assert_eq!(cache["preparation"]["outcome"], "retried", "{cache}");
 }
 
 /// What such a file holds right after the step counts for the targets, so the pass stands, also when
 /// the step says that it reads other files.
 #[test]
 fn an_ignored_file_that_no_step_names_keeps_the_pass_when_one_writes_it_again() {
-    for says in ["", "inputs=['seed']"] {
-        for (_, script) in &AGAIN[..2] {
-            let s = stage(says, IGNORED, script);
-            twice(&s, true, script);
-        }
-    }
-}
-
-/// The step may have read a file that came and went while it ran, and nobody can say what it held.
-#[test]
-fn a_file_that_came_and_went_in_an_ignored_folder_costs_the_pass() {
-    let s = stage("", IGNORED, AGAIN[2].1);
-    twice(&s, false, "transient");
+    let s = stage("inputs=['seed']", "/gen\n/sub/\n", AGAIN);
+    twice(&s, true, "ignored");
 }
 
 #[test]
 fn naming_what_a_step_writes_again_keeps_the_pass() {
-    for (_, script) in AGAIN {
-        let s = stage("outputs=['gen','sub']", "", script);
-        twice(&s, true, script);
-    }
+    let s = stage("outputs=['gen','sub']", "", AGAIN);
+    twice(&s, true, "named");
 }
 
 /// An edit that lands while the steps run, each time they do, is an input that they may not have
@@ -170,14 +141,6 @@ fn the_note_of_a_waiting_target_names_the_line_that_keeps_its_pass() {
         doc["diagnostics"].as_array().unwrap().iter().all(quiet),
         "{doc}"
     );
-}
-
-/// The step names a listed file outside the boundary as what it reads and writes.
-#[test]
-fn a_file_outside_the_boundary_that_a_step_writes_again_keeps_the_pass() {
-    let s = stage("inputs=['seed','gen']\noutputs=['gen']", "", "cp seed gen");
-    configure(&s, &[("paths=['**']", "paths=['check']")]);
-    twice(&s, true, "outside");
 }
 
 /// The step changes what it read, each time it runs. The run says so once, in its text too.

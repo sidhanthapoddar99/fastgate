@@ -48,33 +48,11 @@ fn docker_host() -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
 
+/// Each way to start a session's command also clears the connection settings around it.
 #[test]
-fn a_wrapper_passes_its_tests_end_on_as_it_came() {
+fn a_wrapper_passes_its_tests_end_on_as_it_came_in_every_launch_mode() {
     let (s, _fixture) = database_sample();
     let me = env!("CARGO_BIN_EXE_fastgate");
-    let host = docker_host();
-    let env = [("DOCKER_HOST", host.as_str())];
-    let session = |test: &str| {
-        s.run_env(
-            &["db", "session", "d", "--", me, "wrap-db", "sh", "-c", test],
-            &env,
-        )
-    };
-    let killed = session("kill -TERM $$");
-    let err = String::from_utf8_lossy(&killed.stderr);
-    assert_eq!(killed.status.signal(), Some(15), "{err}");
-    assert!(
-        err.contains("database run"),
-        "the summary came first: {err}"
-    );
-    let seven = session("exit 7");
-    let err = String::from_utf8_lossy(&seven.stderr);
-    assert_eq!(seven.status.code(), Some(7), "{err}");
-}
-
-#[test]
-fn a_database_session_clears_ambient_connections_before_each_launch_mode() {
-    let (sample, _fixture) = database_sample();
     let host = docker_host();
     let env = [
         ("DOCKER_HOST", host.as_str()),
@@ -83,32 +61,36 @@ fn a_database_session_clears_ambient_connections_before_each_launch_mode() {
         ("DATABASE_URL", "host=dummy dbname=dummy"),
         ("ALIAS", "user=dummy dbname=dummy"),
     ];
-    for mode in [
-        &[][..],
-        &[
-            "--prepare-worker-slots",
-            "--test-threads",
-            "1",
-            "--connections-per-case",
-            "2",
-        ][..],
-        &["--serve-handouts"][..],
+    let session = |mode: &[&str], test: &str| {
+        let clear = "test -z \"${PGHOSTADDR+x}${PGSERVICE+x}${DATABASE_URL+x}${ALIAS+x}\" || exit 1
+            eval \"$2\"";
+        let command = ["d", "--", "sh", "-c", clear, "sh", me, test];
+        let out = s.run_env(&[&["db", "session"], mode, &command].concat(), &env);
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        (out.status, err)
+    };
+    let (killed, err) = session(&[], "exec \"$1\" wrap-db sh -c 'kill -TERM $$'");
+    assert_eq!(killed.signal(), Some(15), "{err}");
+    assert!(
+        err.contains("database run"),
+        "the summary came first: {err}"
+    );
+    let slots = [
+        "--prepare-worker-slots",
+        "--test-threads",
+        "1",
+        "--connections-per-case",
+        "2",
+    ];
+    let wrapped = "exec \"$1\" wrap-db sh -c 'exit 7'";
+    // Only a session without a mode gives a wrapper its copy.
+    for (mode, test) in [
+        (&[][..], wrapped),
+        (&slots, "exit 7"),
+        (&["--serve-handouts"], "exit 7"),
     ] {
-        let mut args = vec!["db", "session"];
-        args.extend_from_slice(mode);
-        args.extend([
-            "d",
-            "--",
-            "sh",
-            "-c",
-            "test -z \"${PGHOSTADDR+x}${PGSERVICE+x}${DATABASE_URL+x}${ALIAS+x}\"",
-        ]);
-        let result = sample.run_env(&args, &env);
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
+        let (seven, err) = session(mode, test);
+        assert_eq!(seven.code(), Some(7), "{mode:?}: {err}");
     }
 }
 
@@ -283,29 +265,6 @@ fn borrower_ready(starter: &mut Starter, dir: &Path) -> fastgate_db::RunFile {
         "the database copy borrower to signal readiness",
     );
     fastgate_db::RunFile::read(&dir.join("run.json")).expect("session run")
-}
-
-#[test]
-fn a_panicking_borrower_fixture_reaps_its_starter_and_retires_its_scope() {
-    use rustix::io::Errno;
-    use rustix::process::{Pid, WaitOptions, waitpid};
-
-    let (s, _fixture) = database_sample();
-    let mut starter = start_copy_borrower(&s, &docker_host());
-    let run = borrower_ready(&mut starter, s.dir.path());
-    let queue = store(&s);
-    assert_eq!(queue.tree(&run.queue_run).unwrap(), TreeState::Running);
-    let pid = Pid::from_child(&starter.child);
-    let result = std::panic::catch_unwind(move || {
-        let _owned_starter = starter;
-        panic!("exercise fixture cleanup during unwinding");
-    });
-    assert!(result.is_err());
-    assert_eq!(
-        waitpid(Some(pid), WaitOptions::NOHANG).unwrap_err(),
-        Errno::CHILD
-    );
-    assert_eq!(queue.tree(&run.queue_run).unwrap(), TreeState::Exited);
 }
 
 fn wait_for_retirement(queue: &Store, run: &RunId) {

@@ -173,6 +173,52 @@ fn command_resource_rejects_bad_arguments_globs_and_environment() {
     }
 }
 
+/// The memory of a resource is a size above zero, and `{memory}` stands for it.
+#[test]
+fn a_memory_is_a_size_above_zero_and_its_placeholder_needs_one() {
+    let bound = api(BOUND);
+    let recipe = |memory: &str| memory.to_owned() + &SERVICE.replace("{port}", "{memory}");
+    for size in ["0MiB", "50%", "lots", "1g"] {
+        let why = refused(&[(MAIL, &recipe(&format!("memory: {size}\n"))), (API, &bound)]);
+        let told = |e: &(_, String, _, String)| e.1 == MAIL && e.3.contains("768MiB");
+        assert!(why.iter().any(told), "{size}: {why:?}");
+    }
+    let why = refused(&[(MAIL, &recipe("")), (API, &bound)]);
+    let needs = "needs the resource's `memory` key";
+    assert!(why.iter().any(|e| e.3.contains(needs)), "{why:?}");
+    loads(&[(MAIL, &recipe("memory: 1.5GiB\n")), (API, &bound)]);
+}
+
+/// The memory that a service without a size of its own counts for is a matter of the machine, so only
+/// the global config sets it.
+#[test]
+fn the_memory_of_every_service_is_a_size_in_the_global_config_alone() {
+    let (dir, _) = project(&[(API, &api("paths=['api/**']"))]);
+    let home = dir.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    let with = |size: &str| {
+        let text = format!("[resources]\ncontainer-memory='{size}'\n");
+        std::fs::write(home.join("fastgate.toml"), text).unwrap();
+        let project = Find::File(dir.path().join("fastgate.toml"));
+        load(&LoadOptions {
+            home: Some(home.clone()),
+            ..LoadOptions::files_only(project)
+        })
+    };
+    for size in ["0MiB", "50%", "invalid"] {
+        let Err(faults) = with(size) else {
+            panic!("{size} is no size")
+        };
+        let told = |fault: &Diagnostic| fault.cause.contains("container-memory");
+        assert!(faults.iter().any(told), "{size}: {faults:?}");
+    }
+    let loaded = with("256MiB").unwrap();
+    assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+    let own = "[resources]\ncontainer-memory='256MiB'\n";
+    let why = refused(&[("fastgate.toml", own)]);
+    assert!(why.iter().any(|e| e.0 == "FG2018"), "{why:?}");
+}
+
 #[test]
 fn resource_files_count_toward_config_trust() {
     let (root, result) = project(&[(MAIL, SERVICE), (API, &api(BOUND))]);

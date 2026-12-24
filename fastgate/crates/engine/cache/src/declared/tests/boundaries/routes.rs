@@ -87,3 +87,22 @@ fn an_exception_into_a_cargo_folder_counts_its_file_without_programs() {
     fs::write(objects.join("fixture.json"), "second").unwrap();
     assert_ne!(parts(), first);
 }
+
+/// A program that Cargo leaves for others to start counts though the boundary names nothing of its
+/// folder, whether Cargo's note or only its tag says whose folder it is.
+#[test]
+fn a_program_in_a_cargo_folder_counts_beyond_the_boundary() {
+    use fastgate_base::ignored::{CACHE_TAG, CARGO_MARKER, CARGO_TAG};
+    for (mark, text) in [(CARGO_MARKER, "{}"), (CACHE_TAG, CARGO_TAG)] {
+        let repo = fixture();
+        let root = repo.path();
+        fs::write(root.join(".gitignore"), "/objects/\n").unwrap();
+        fs::create_dir_all(root.join("objects/debug")).unwrap();
+        fs::write(root.join("objects").join(mark), text).unwrap();
+        let program = root.join("objects/debug/app.wasm");
+        fs::write(&program, "first").unwrap();
+        let first = scoped(root).unwrap().whole().parts();
+        fs::write(&program, "second").unwrap();
+        assert_ne!(scoped(root).unwrap().whole().parts(), first, "{mark}");
+    }
+}

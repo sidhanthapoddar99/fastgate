@@ -11,6 +11,7 @@ use crate::frame::spec::Failure;
 use crate::runview::{self, Picked};
 use crate::selection::unseen::{Seen, Sight};
 use clap::ArgMatches;
+use fastgate_base::started::Mark;
 use fastgate_diag::Diagnostic;
 use fastgate_lint::inputs::snapshot::Snapshot;
 use fastgate_workspace::config::Loaded;
@@ -19,9 +20,13 @@ use fastgate_workspace::select::Rung;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 #[cfg(test)]
 mod tests;
+
+/// How long the check that the config files are as they were may list folders for includes.
+const CONFIG_LIMIT: Duration = Duration::from_secs(4);
 
 pub(super) enum Mode<'a> {
     Changed,
@@ -68,6 +73,9 @@ impl<'a> Mode<'a> {
 }
 
 pub(super) struct Inputs {
+    /// Taken before the checkout was read for these inputs: while it is quiet, nothing that this
+    /// process started can have moved one of them.
+    pub(super) mark: Mark,
     pub(super) loaded: Loaded,
     /// The config the native rungs check with: each `tsc` unit on its chosen checker, and every
     /// unit that keeps state checking with none. The test rung's jobs load the project themselves
@@ -125,14 +133,16 @@ impl Selection {
 }
 
 impl Inputs {
-    /// The inputs as they are now: the config, which must not have changed since the ladder
-    /// began, and the tree, compared with Git again, so a later rung checks a file saved while an
-    /// earlier one ran.
-    ///
-    /// The tree is compared with the commit this gate resolved as its base when it began, not
-    /// with the reference again: a commit made meanwhile would otherwise move the base and hide
-    /// the files it holds. A base that is no longer HEAD's ancestor is a fault.
-    pub(super) fn current(&self, args: &ArgMatches, mode: &Mode<'_>) -> Result<Self, Failure> {
+    /// Fails when the config is not the one that the gate began with.
+    pub(super) fn same_config(&self, args: &ArgMatches) -> Result<(), Failure> {
+        if self.loaded.unchanged(Instant::now() + CONFIG_LIMIT) {
+            return Ok(());
+        }
+        // A file that cannot be shown to be as it was may still say the same.
+        self.config_again(args).map(drop)
+    }
+
+    fn config_again(&self, args: &ArgMatches) -> Result<Loaded, Failure> {
         let loaded = crate::selection::load(args)?;
         let (now, then) = (&loaded, &self.loaded);
         if now.root != then.root
@@ -143,6 +153,19 @@ impl Inputs {
                 "the gate config changed while the ladder ran",
             ));
         }
+        Ok(loaded)
+    }
+
+    /// The inputs as they are now: the config, which must not have changed since the ladder
+    /// began, and the tree, compared with Git again, so a later rung checks a file saved while an
+    /// earlier one ran.
+    ///
+    /// The tree is compared with the commit this gate resolved as its base when it began, not
+    /// with the reference again: a commit made meanwhile would otherwise move the base and hide
+    /// the files it holds. A base that is no longer HEAD's ancestor is a fault.
+    pub(super) fn current(&self, args: &ArgMatches, mode: &Mode<'_>) -> Result<Self, Failure> {
+        let loaded = self.config_again(args)?;
+        self.repo.list_again()?;
         let repo = Repo::open(&loaded.root)?;
         let mut current = Self::select_at(loaded, repo, self.base().or(mode.reference()))?;
         current.seen.clone_from(&self.seen);
@@ -162,19 +185,6 @@ impl Inputs {
         ))
     }
 
-    pub(super) fn load(args: &ArgMatches, mode: &Mode<'_>) -> Result<Self, Failure> {
-        let loaded = crate::selection::load(args)?;
-        let repo = Repo::open(&loaded.root)?;
-        Self::select(loaded, repo, mode)
-    }
-
-    /// The inputs of a gate that begins now, which goes on from what this one found out.
-    pub(super) fn again(&self, args: &ArgMatches, mode: &Mode<'_>) -> Result<Self, Failure> {
-        let mut again = Self::load(args, mode)?;
-        again.seen.clone_from(&self.seen);
-        Ok(again)
-    }
-
     fn sight(&self) -> Sight<'_> {
         Sight::Save(self.seen.as_ref())
     }
@@ -192,6 +202,7 @@ impl Inputs {
 
     /// The scope step against `reference`, or over every tracked file when there is none.
     fn select_at(loaded: Loaded, repo: Repo, reference: Option<&str>) -> Result<Self, Failure> {
+        let mark = Mark::now();
         let mut checked = loaded.clone();
         crate::selection::cold(&mut checked);
         let scope = match reference {
@@ -201,14 +212,16 @@ impl Inputs {
                 Scope::Changed(Box::new(changed), inventory)
             }
             None => {
-                // The binding, the native picks and the first look all read this listing.
-                repo.list_now()?;
+                // The listing of the gate's look at the files, which the binding, the native picks
+                // and the first look at the stored passes read too.
+                repo.listing()?;
                 Scope::All {
                     tracked: repo.tracked()?,
                 }
             }
         };
         Ok(Self {
+            mark,
             loaded,
             checked,
             repo,
@@ -216,6 +229,11 @@ impl Inputs {
             head: OnceLock::new(),
             seen: None,
         })
+    }
+
+    /// Whether changes select the checks, and not every unit that runs by itself.
+    pub(super) fn picks_changes(&self) -> bool {
+        matches!(self.scope, Scope::Changed(..))
     }
 
     /// The commit checked out, or `None` on a branch with no commit yet.
@@ -477,17 +495,6 @@ impl Inputs {
         ))
         .map_err(|error| super::supervisor::fault(error.to_string()))?;
         Ok(fastgate_base::hex::encode(Sha256::digest(bytes)))
-    }
-
-    /// The digest that this gate would have if it selected its checks again now.
-    pub(super) fn binding_now(
-        &self,
-        args: &ArgMatches,
-        mode: &Mode<'_>,
-    ) -> Result<String, Failure> {
-        let current = self.again(args, mode)?;
-        let tests = current.tests(mode);
-        current.binding(tests.as_ref().ok())
     }
 
     fn snapshot(&self, changed: Option<&Changed>) -> Result<Snapshot, Failure> {

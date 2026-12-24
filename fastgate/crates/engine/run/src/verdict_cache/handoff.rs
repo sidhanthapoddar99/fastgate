@@ -223,6 +223,7 @@ impl Run<'_> {
                 watch: _,
                 observed: _,
                 learned: _,
+                unread: _,
             } = pending;
             if !accepts(target) || !Arc::ptr_eq(&before.files, base_files) {
                 continue;
@@ -332,6 +333,7 @@ impl Run<'_> {
         self.answers.look_at(&base_files);
         for mut looked in built {
             self.warn_computed(&looked.target, &looked.pending.before.computed);
+            self.warn_wrapped(&looked.target, looked.pending.before.wrapped.as_ref());
             self.note_start(
                 &looked.target,
                 &looked.pending.before,
@@ -455,6 +457,7 @@ impl Run<'_> {
                     watch: boundary::Watch::Idle,
                     observed: Vec::new(),
                     learned: boundary::Recorded::default(),
+                    unread: false,
                     attempt: Attempt::from_handoff(attempt, &self.store)?,
                     before: Snapshot::from_handoff(
                         before,

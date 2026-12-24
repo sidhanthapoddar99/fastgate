@@ -232,7 +232,7 @@ fn a_report_that_is_cut_off_or_disagrees_is_no_pass() {
 
 #[test]
 fn a_run_killed_at_its_cap_keeps_the_case_that_ended() {
-    let project = Project::new("runner = 'vitest'\ntimeout = '8s'");
+    let project = Project::new("runner = 'vitest'\ntimeout = '5s'");
     let begun = r#"{"t":"begin","file":"a.test.ts","name":"slow"}"#;
     project.reports(&[&case("a", "failed", 1), begun]);
     let cut = project.told("report");

@@ -21,7 +21,7 @@ mod worktree;
 
 use crate::select::{Reason, Why};
 pub use diff::Hidden;
-use fastgate_base::fs::own_output;
+use fastgate_base::{fs::own_output, started::Mark};
 use fastgate_diag::codes;
 pub use inherited::Inherited;
 pub use listing::{ForLook, LsFiles, Reading, Turn};
@@ -31,6 +31,7 @@ use run::{fail, git, git_with, line, nul_paths, value};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+pub use uncommitted::{Differs, Uncommitted};
 pub use worktree::{Target, Worktree};
 
 #[cfg(unix)]
@@ -359,7 +360,7 @@ impl Repo {
     /// output to is no change of the project. `listed` takes the entries and the untracked paths
     /// from the listing this process kept, when it was read from the index that was copied.
     fn changed_paths(&self, base: &str, listed: bool) -> fastgate_diag::Result<Listed> {
-        let began = Some(std::time::Instant::now());
+        let (mark, began) = (Mark::now(), Some(std::time::Instant::now()));
         let (scratch, read_from) = self.scratch_index()?;
         let index = scratch.path().join("index");
         let read =
@@ -400,6 +401,7 @@ impl Repo {
             let reading = listing::Reading {
                 identity: read_from,
                 began,
+                mark,
             };
             self.keep_read(reading, Arc::unwrap_or_clone(listed));
         }

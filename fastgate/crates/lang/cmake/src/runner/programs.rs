@@ -13,17 +13,16 @@ mod places;
 
 use super::apart::Again;
 use super::call::Place;
-use crate::folder::PASSES;
-use fastgate_reuse::program::{Facts, Files, Key, Look, Mode, Passes, storable};
+use super::reds::{dir, passed_within, test};
+use fastgate_reuse::program::{Facts, Files, Look, Mode, Passes, Under, storable};
 use fastgate_run::{CaseId, CaseResult, Replay, Reported};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 /// What one run decided for its programs before CTest ran.
 pub(super) struct Decided {
     passes: Passes,
-    /// The key each looked-at test runs under, and whether it runs to check a kept pass.
-    keys: BTreeMap<CaseId, (Key, bool)>,
+    /// Where the pass of each looked-at test lies, and whether it runs to check a kept one.
+    keys: BTreeMap<CaseId, (Under, bool)>,
     /// The facts of each looked-at test before CTest ran, and the files of their working folders.
     before: BTreeMap<CaseId, Facts>,
     folders: BTreeMap<String, Files>,
@@ -37,7 +36,7 @@ pub(super) fn decide(
     let Some(programs) = place.ctx.programs else {
         return (None, Vec::new());
     };
-    let dir = passes_dir(place);
+    let dir = dir(place.built);
     let ids: Vec<CaseId> = chosen.iter().map(|id| (*id).clone()).collect();
     let Some(facts::Gathered {
         found,
@@ -59,14 +58,15 @@ pub(super) fn decide(
                 continue;
             }
         };
-        let key = facts.key();
-        match passes.look(&key, programs.mode, &mut || programs.draw()) {
+        let test = test(place.ctx.target, &id);
+        let (look, under) = passes.look(facts.key(), &test, programs.mode, &mut || programs.draw());
+        match look {
             Look::Kept => {
                 chosen.remove(&id);
                 rows.push(kept(id, place.ctx.run.budget));
             }
             look => {
-                keys.insert(id.clone(), (key, look == Look::Check));
+                keys.insert(id.clone(), (under, look == Look::Check));
                 before.insert(id, facts);
             }
         }
@@ -99,13 +99,17 @@ pub(super) fn settle(place: &Place<'_>, decided: Decided, rows: &[CaseResult], a
     } = decided;
     let mut passed = Vec::new();
     for row in rows {
-        let Some((key, checked)) = keys.get(&row.id) else {
+        let Some((under, checked)) = keys.get(&row.id) else {
             continue;
         };
         if passed_within(row, place.ctx.run.budget) {
             passed.push(row.id.clone());
-        } else if *checked {
-            passes.forget(key);
+            continue;
+        }
+        passes.forget(under);
+        if *checked {
+            // The test may have been skipped, which ends no other pass.
+            place.reds.end(&row.id);
             let line = format!(
                 "{}: its kept pass did not hold when the test ran to check it, so it is dropped \
                  (FG6037)",
@@ -119,7 +123,7 @@ pub(super) fn settle(place: &Place<'_>, decided: Decided, rows: &[CaseResult], a
         place.ctx.launcher.note(line);
         return;
     }
-    if let Some(after) = facts::gather(place, &passes_dir(place), &passed) {
+    if let Some(after) = facts::gather(place, &dir(place.built), &passed) {
         store(place, &passes, &keys, &old, &folders, after);
     }
 }
@@ -129,7 +133,7 @@ pub(super) fn settle(place: &Place<'_>, decided: Decided, rows: &[CaseResult], a
 fn store(
     place: &Place<'_>,
     passes: &Passes,
-    keys: &BTreeMap<CaseId, (Key, bool)>,
+    keys: &BTreeMap<CaseId, (Under, bool)>,
     old: &BTreeMap<CaseId, Facts>,
     folders: &BTreeMap<String, Files>,
     after: facts::Gathered,
@@ -137,7 +141,7 @@ fn store(
     let mut stored = 0;
     let mut unread = BTreeMap::<String, usize>::new();
     for (id, facts) in &after.found {
-        let Some((before, _)) = keys.get(id) else {
+        let Some((under, _)) = keys.get(id) else {
             continue;
         };
         let now = match facts {
@@ -147,7 +151,7 @@ fn store(
                 None
             }
         };
-        if storable(true, before, now.as_ref()) && passes.store(before).is_ok() {
+        if storable(true, &under.key, now.as_ref()) && passes.store(under).is_ok() {
             stored += 1;
         }
     }
@@ -174,24 +178,6 @@ fn told_after(place: &Place<'_>, stored: usize, unread: BTreeMap<String, usize>)
         let line = format!("kept the pass of {stored} test program{plural} under its own key");
         place.ctx.launcher.note(&line);
     }
-}
-
-fn passes_dir(place: &Place<'_>) -> std::path::PathBuf {
-    // The build folder is `<all>/<id>/build`.
-    let all = place.built.dir.parent().and_then(Path::parent);
-    all.map_or_else(|| place.built.dir.join(PASSES), |all| all.join(PASSES))
-}
-
-/// Whether the test passed on its first attempt within its budget, as the judge will find it, so
-/// its pass may be kept. The budget is one of the target's settings, which the key holds.
-fn passed_within(row: &CaseResult, budget: Option<std::time::Duration>) -> bool {
-    let timed = budget.is_none_or(|budget| row.time_or_bound().is_some_and(|took| took <= budget));
-    row.reported == Reported::Passed && first_attempt(row) && timed
-}
-
-/// Whether the runner says the test ran once: a retry count of none and no earlier attempt.
-fn first_attempt(row: &CaseResult) -> bool {
-    row.retries == Some(0) && !row.retried()
 }
 
 /// Whether the test ran more than once, or the runner cannot say. A skipped test has no count.

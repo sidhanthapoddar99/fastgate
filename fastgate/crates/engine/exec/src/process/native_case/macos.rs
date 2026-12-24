@@ -41,6 +41,7 @@ fn run_supervisor(
     max_output: usize,
     requested: Option<&dyn Fn() -> bool>,
 ) -> io::Result<Finished> {
+    fastgate_base::started::count();
     let mut child = fastgate_base::launch::locked(|| supervisor.spawn())?;
     let _control = child
         .stdin

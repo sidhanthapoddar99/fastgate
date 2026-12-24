@@ -1,0 +1,254 @@
+//! What mise does around the tools of a target behind its shims: it sets variables, and it may start
+//! another program in place of a command. A shim is the same file whatever it does. The config files
+//! that decide it can lie above the checkout or in the user's settings, and can name other files with
+//! variables, such as a `.env`. So where a program of the target is a shim, mise lists its config
+//! files. Only when one of them lets it set variables is it asked for them, as a `wrap` is: their
+//! values go into one digest and nowhere else. Fastgate never opens a file with variables.
+
+use super::Unkeyable;
+use super::apart::{Apart, Before};
+use super::inside::{Inside, Launch, Says, Under};
+use super::snapshot::Reader;
+use super::wrappers::Wrappers;
+use fastgate_cache::declared::{MiseConfig, RunInputs};
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// The name of the fact that a key holds of what mise sets.
+pub(super) const FACT: &str = "the variables that mise sets";
+
+/// Where programs of a target start: the folder, and the environment that counts and the whole one.
+pub(super) type Place<'a> = (
+    &'a Path,
+    &'a [(OsString, OsString)],
+    &'a BTreeMap<String, String>,
+);
+
+/// Where the programs of a target start, as `own`, those of its steps that start `apart` in the
+/// project's folder, and those before a `wrap`.
+pub(super) fn places<'a>(
+    own: Place<'a>,
+    (root, apart): (&'a Path, &'a [Apart]),
+    before: &'a [Before<'_>],
+) -> Vec<Place<'a>> {
+    let apart = (apart.iter()).map(|it| (root, &it.effective[..], &*it.env));
+    let before = (before.iter()).map(|it| (it.asked, &it.launch.effective[..], &it.launch.env));
+    std::iter::once(own).chain(apart).chain(before).collect()
+}
+
+/// What mise does around the tools of a target.
+pub(super) struct ByMise {
+    /// One digest of the variables that it sets in each place, when it sets some.
+    pub(super) sets: Option<String>,
+    /// What a run tells of its wrappers.
+    pub(super) wrapped: Option<String>,
+}
+
+impl Reader<'_> {
+    /// What mise does in each of `places` where it was asked for a program. Adds its config files to
+    /// `inputs` when one of them wraps a command that `inputs` found.
+    pub(super) fn by_mise(
+        &self,
+        inputs: &mut RunInputs,
+        places: &[Place<'_>],
+    ) -> Result<ByMise, Unkeyable> {
+        let mut wrappers = Wrappers::of(inputs);
+        let mut sets = Vec::new();
+        for &place @ (cwd, effective, env) in places {
+            for mise in self.answers.mises(cwd, effective) {
+                let listed = self.answers.mise_configs(&mise, cwd, (effective, env));
+                let listed = match listed.map_err(Unkeyable::new)? {
+                    Some(answer) => Listed::read(&answer, env)?,
+                    None => Listed::unknown(),
+                };
+                if wrappers.stand_in(&mise, &listed.configs) {
+                    self.count_files(inputs, listed.configs.keys())?;
+                }
+                if listed.sets() {
+                    let inside = self.mise_sets(&mise, place, &listed)?;
+                    sets.push(inside.digest(self.answers.keys(), &self.loaded.root));
+                }
+            }
+        }
+        // Each place stands at its own position, also one where mise sets what is set already.
+        let any = sets.iter().any(Option::is_some);
+        let sets = sets.into_iter().map(Option::unwrap_or_default);
+        Ok(ByMise {
+            sets: any.then(|| sets.collect::<Vec<_>>().join(" ")),
+            wrapped: wrappers.told(),
+        })
+    }
+
+    /// What `mise` sets and takes away with the config files `listed`.
+    fn mise_sets(
+        &self,
+        mise: &str,
+        (cwd, effective, env): Place<'_>,
+        listed: &Listed,
+    ) -> Result<Arc<Inside>, Unkeyable> {
+        let words = [mise, "env", "--json"].map(str::to_owned);
+        let configs = || listed.configs.values();
+        let removes: BTreeSet<_> = (configs().flat_map(|config| &config.removes))
+            .cloned()
+            .collect();
+        let moves = listed.unknown || configs().any(|config| config.moves);
+        let under = Under {
+            wrap: &words,
+            says: Says::Mise(&removes),
+            cwd,
+            launch: &Launch {
+                effective: effective.to_vec(),
+                env: env.clone(),
+            },
+            steady: &|name| !moves || self.steady(name),
+        };
+        self.answers.inside(&under).map_err(Unkeyable::new)
+    }
+}
+
+/// What decides around the tools in one place.
+struct Listed {
+    configs: BTreeMap<PathBuf, MiseConfig>,
+    /// Whether mise takes variables from a file that is no config file.
+    variables: bool,
+    /// Whether nobody knows the config files, so mise may set any variable.
+    unknown: bool,
+}
+
+impl Listed {
+    /// Of a mise that is too old to list its config files. It still says what it sets.
+    fn unknown() -> Self {
+        Self {
+            configs: BTreeMap::new(),
+            variables: false,
+            unknown: true,
+        }
+    }
+
+    /// Reads the `answer` of `mise config ls --json`, and each config file in it. Mise lists the files
+    /// that it takes variables from as well, and only it opens those.
+    fn read(answer: &str, env: &BTreeMap<String, String>) -> Result<Self, Unkeyable> {
+        #[derive(serde::Deserialize)]
+        struct Entry {
+            path: PathBuf,
+            /// The tools that it names. A file with variables names none.
+            #[serde(default)]
+            tools: Vec<String>,
+        }
+        let entries: Vec<Entry> = serde_json::from_str(answer).map_err(|_| unread())?;
+        let mut all = Self {
+            configs: BTreeMap::new(),
+            // Not every release of mise lists that file.
+            variables: env.contains_key("MISE_ENV_FILE"),
+            unknown: false,
+        };
+        for Entry { path, tools } in entries {
+            if tools.is_empty() && !is_config(&path, env) {
+                all.variables = true;
+                continue;
+            }
+            // Any other config file says only versions.
+            let config = match path.extension().is_some_and(|ending| ending == "toml") {
+                true => MiseConfig::read(&text(&path).ok_or_else(unread)?),
+                false => MiseConfig::default(),
+            };
+            all.configs.insert(path, config);
+        }
+        Ok(all)
+    }
+
+    fn sets(&self) -> bool {
+        self.variables || self.unknown || self.configs.values().any(|config| config.sets)
+    }
+}
+
+fn text(path: &Path) -> Option<String> {
+    std::fs::read_to_string(fastgate_base::path::resolve_guarded(path)?).ok()
+}
+
+/// Whether `path` has a name by which mise finds its config files, or one that a variable gives it.
+fn is_config(path: &Path, env: &BTreeMap<String, String>) -> bool {
+    let text = |name: Option<&OsStr>| name.unwrap_or_default().to_string_lossy().into_owned();
+    let (file, folder) = (text(path.file_name()), path.parent().unwrap_or(path));
+    let given = |ending: &str, is: &Path| {
+        let of_config = |name: &str| name.starts_with("MISE_") && name.ends_with(ending);
+        let mut values = env.iter().filter(|(name, _)| of_config(name));
+        values.any(|(_, value)| value.split(':').any(|part| Path::new(part) == is))
+    };
+    // A folder with config files of mise.
+    let holds = |folder: &Path| {
+        let own = text(folder.file_name());
+        own.trim_start_matches('.') == "mise" || given("CONFIG_DIR", folder)
+    };
+    let own = file.trim_start_matches('.');
+    let named = given("CONFIG_FILE", path) || given("CONFIG_FILENAMES", Path::new(&file));
+    named
+        || own == "tool-versions"
+        || own.ends_with(".toml")
+            && (own.starts_with("mise.")
+                || own.starts_with("config.") && holds(folder)
+                || text(folder.file_name()) == "conf.d" && folder.parent().is_some_and(holds))
+}
+
+pub(super) fn unread() -> Unkeyable {
+    Unkeyable::new("the config files of mise could not be read".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Listed, is_config};
+    use std::collections::BTreeMap;
+    use std::path::Path;
+
+    /// Neither file is there, so a look that opened one would fail.
+    #[test]
+    fn a_file_with_variables_is_a_sign_and_is_never_opened() {
+        let none = BTreeMap::new();
+        let read = |answer: &str, env| Listed::read(answer, env).map(|listed| listed.sets());
+        assert_eq!(read("[]", &none).ok(), Some(false));
+        let versions = "[{\"path\": \"/none/.nvmrc\", \"tools\": [\"node\"]}]";
+        assert_eq!(read(versions, &none).ok(), Some(false));
+        let variables = "[{\"path\": \"/none/.env\", \"tools\": []}]";
+        assert_eq!(read(variables, &none).ok(), Some(true));
+        let by_name = BTreeMap::from([("MISE_ENV_FILE".to_owned(), ".env".to_owned())]);
+        assert_eq!(read("[]", &by_name).ok(), Some(true));
+        assert!(read("[{\"path\": \"/none/mise.toml\"}]", &none).is_err());
+    }
+
+    #[test]
+    fn a_file_is_opened_only_when_mise_finds_its_config_by_that_name() {
+        let given = [
+            ("MISE_CONFIG_DIR", "/c"),
+            ("MISE_GLOBAL_CONFIG_FILE", "/g/all.toml"),
+            ("MISE_ENV_FILE", "vars.toml"),
+        ];
+        let env: BTreeMap<_, _> = given.map(|(a, b)| (a.to_owned(), b.to_owned())).into();
+        for config in [
+            "/p/mise.toml",
+            "/p/.mise.local.toml",
+            "/p/.config/mise/config.toml",
+            "/p/.mise/config.ci.toml",
+            "/p/mise/conf.d/a.toml",
+            "/p/.tool-versions",
+            "/c/config.toml",
+            "/c/conf.d/a.toml",
+            "/g/all.toml",
+        ] {
+            assert!(is_config(Path::new(config), &env), "{config}");
+        }
+        for other in [
+            "/p/.env",
+            "/p/vars.toml",
+            "/p/config.toml",
+            "/p/conf.d/a.toml",
+            "/p/mise.env",
+            "/p/mise/vars.toml",
+            "/c/vars.env",
+            "/c/a.json",
+        ] {
+            assert!(!is_config(Path::new(other), &env), "{other}");
+        }
+    }
+}

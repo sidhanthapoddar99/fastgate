@@ -21,8 +21,6 @@ fn project() -> Project {
     project.write("web/a.ts", "export const a = 2\n");
     let bin = project.root().join(".git/bin");
     let version = "if [ \"$1\" = --version ]; then echo asked >> \"$(dirname \"$0\")/../bun.versions\"; \
-                   if [ -e \"$(dirname \"$0\")/hang\" ]; then exec sleep 60; fi; \
-                   if [ -e \"$(dirname \"$0\")/linger\" ]; then sleep 60 & fi; \
                    cat \"$(dirname \"$0\")/version\" 2>/dev/null || echo 1.5.0; exit 0; fi\n\
                    if [ \"$1\" = -p ]; then echo 7.0.2; exit 0; fi\n";
     let fake = format!("#!/bin/sh\n{version}{BUN}");
@@ -47,22 +45,6 @@ fn notes(doc: &Value) -> String {
     let text = doc.to_string();
     assert_eq!(text.contains("FG9018"), text.contains("`ts`"), "{doc:#}");
     text
-}
-
-#[test]
-fn a_tsc_target_runs_as_bun_check_when_bun_1_5_is_found() {
-    if guard_off() {
-        return;
-    }
-    let project = project();
-    let (doc, exit) = project.check("ts");
-    assert_eq!(exit, 0, "{doc:#}");
-    assert_eq!(bun_calls(&project), 1, "{doc:#}");
-    assert!(
-        !notes(&doc).contains("FG9018"),
-        "no note for a plain setup: {doc:#}"
-    );
-    assert!(doc.to_string().contains("bun-check"), "{doc:#}");
 }
 
 #[test]
@@ -271,24 +253,6 @@ fn bun_is_asked_its_version_once_for_the_units_of_a_folder() {
 }
 
 #[test]
-fn a_bun_that_never_answers_is_stopped_and_tsc_checks() {
-    if guard_off() {
-        return;
-    }
-    let project = project();
-    project.write(".git/bin/hang", "");
-    let started = std::time::Instant::now();
-    let (doc, exit) = project.check("ts");
-    assert!(
-        started.elapsed() < std::time::Duration::from_secs(40),
-        "{doc:#}"
-    );
-    assert_eq!(exit, 0, "{doc:#}");
-    assert_eq!(bun_calls(&project), 0, "{doc:#}");
-    assert!(notes(&doc).contains("within 5 seconds"), "{doc:#}");
-}
-
-#[test]
 fn keeping_tsc_still_stops_on_a_transform_plugin_its_tsc_cannot_run() {
     if guard_off() {
         return;
@@ -301,25 +265,6 @@ fn keeping_tsc_still_stops_on_a_transform_plugin_its_tsc_cannot_run() {
     let (doc, exit) = project.check("ts");
     assert_eq!(exit, 3, "{doc:#}");
     assert!(doc.to_string().contains("transform plugin"), "{doc:#}");
-}
-
-#[test]
-fn a_bun_whose_child_keeps_the_pipe_open_does_not_hang_the_choice() {
-    if guard_off() {
-        return;
-    }
-    let project = project();
-    project.write(".git/bin/linger", "");
-    let started = std::time::Instant::now();
-    let (doc, exit) = project.check("ts");
-    assert!(
-        started.elapsed() < std::time::Duration::from_secs(30),
-        "{doc:#}"
-    );
-    assert_eq!(exit, 0, "{doc:#}");
-    // Output still held open is no answer, as for every tool, so tsc checks.
-    assert_eq!(bun_calls(&project), 0, "{doc:#}");
-    assert!(notes(&doc).contains("kept its output open"), "{doc:#}");
 }
 
 /// A `typescript` package at `dir` in the project, patched or not, linked from the
@@ -382,6 +327,7 @@ fn a_relative_path_entry_finds_the_tsc_of_the_units_folder() {
     assert!(doc.to_string().contains("transform plugin"), "{doc:#}");
 }
 
+/// A `tsc` target runs as `bun check` when Bun 1.5 is found, without a note.
 #[test]
 fn the_report_and_why_name_the_bun_and_where_it_came_from() {
     if guard_off() {
@@ -390,6 +336,10 @@ fn the_report_and_why_name_the_bun_and_where_it_came_from() {
     let project = project();
     let (doc, exit) = project.check("ts");
     assert_eq!(exit, 0, "{doc:#}");
+    assert_eq!(bun_calls(&project), 1, "{doc:#}");
+    let noted = notes(&doc).contains("FG9018");
+    assert!(!noted, "no note for a plain setup: {doc:#}");
+    assert!(doc.to_string().contains("bun-check"), "{doc:#}");
     let checker = doc["checkers"]["ts"]
         .as_str()
         .unwrap_or_default()

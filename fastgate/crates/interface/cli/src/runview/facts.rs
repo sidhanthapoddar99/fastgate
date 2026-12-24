@@ -1,0 +1,206 @@
+//! What a target's report says of its waits and of what it used. This is the one place that takes
+//! these facts from a run, writes them into a report, reads them back out of it, and joins those of
+//! a target's parts, so that a new fact is a field here and nothing else.
+
+use super::phases::Phases;
+use fastgate_base::time::millis;
+use fastgate_base::wait_for::WaitFor;
+use fastgate_run::session::TargetReport;
+use serde_json::{Value, json};
+use std::time::Duration;
+
+/// `None` everywhere: nobody measured it, or it had no such wait. It is never 0 for that.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Facts {
+    /// How long it stood in the run's own line before it started, and what for.
+    in_run_queue: Option<(u64, Value)>,
+    /// How long it waited for others while it ran and did nothing itself.
+    pub others_wait_ms: Option<u64>,
+    pub broker_wait_ms: Option<u64>,
+    /// The waits that say more than a time, by the names of [`TOLD_WAITS`].
+    told: [Option<Value>; TOLD_WAITS.len()],
+    pub cpu_ms: Option<u64>,
+    /// The time none of its processes used a CPU.
+    pub waiting_ms: Option<u64>,
+    pub phases: Option<Phases>,
+}
+
+/// The waits that are objects with a `waited_ms`. Of a target's parts, the longest one is shown.
+const TOLD_WAITS: [&str; 3] = ["left_running", "start_wait", FILE_LOCK];
+
+/// Seen by the run that watches a target's processes, so only it writes this one.
+const FILE_LOCK: &str = "file_lock";
+
+impl Facts {
+    /// Those of a target of this run. `ran`: it started a workload of its own.
+    pub(crate) fn of(t: &TargetReport, ran: bool) -> Self {
+        let ms = |wait: Duration| wait.as_millis() as u64;
+        let reason = if ran { WaitFor::Serial } else { WaitFor::Setup };
+        Self {
+            in_run_queue: t.in_run_queue_ms.map(|ms| (ms, json!(reason.word()))),
+            others_wait_ms: t.waits.others.map(ms),
+            broker_wait_ms: t.waits.broker.map(ms),
+            told: [
+                t.left_running.as_ref().map(|left| json!(left)),
+                t.start_wait.as_ref().map(|room| json!(room)),
+                None,
+            ],
+            cpu_ms: t.busy.map(|busy| millis(busy.cpu)),
+            waiting_ms: t.busy.map(|busy| millis(busy.waiting)),
+            phases: Some(Phases::of(t)),
+        }
+    }
+
+    /// Those that a target of a report carries.
+    pub(crate) fn read(target: &Value) -> Self {
+        let ms = |key: &str| target[key].as_u64();
+        Self {
+            in_run_queue: ms("in_run_queue_ms")
+                .map(|waited| (waited, target["in_run_queue_reason"].clone())),
+            others_wait_ms: ms("others_wait_ms"),
+            broker_wait_ms: ms("broker_wait_ms"),
+            told: TOLD_WAITS.map(|key| Some(&target[key]).filter(|w| w.is_object()).cloned()),
+            cpu_ms: ms("cpu_ms"),
+            waiting_ms: ms("waiting_ms"),
+            phases: Phases::read(&target["phases"]),
+        }
+    }
+
+    /// What it waited for, before and while it ran. A wait it did not have is left out.
+    pub(crate) fn write_waits(&self, target: &mut Value) {
+        if let Some((ms, reason)) = &self.in_run_queue {
+            target["in_run_queue_ms"] = json!(ms);
+            target["in_run_queue_reason"] = reason.clone();
+        }
+        let times = [
+            ("others_wait_ms", self.others_wait_ms),
+            ("broker_wait_ms", self.broker_wait_ms),
+        ];
+        for (key, ms) in times {
+            if let Some(ms) = ms {
+                target[key] = json!(ms);
+            }
+        }
+        for (key, wait) in TOLD_WAITS.iter().zip(&self.told) {
+            if let Some(wait) = wait {
+                target[*key] = wait.clone();
+            }
+        }
+    }
+
+    /// What it used in a wall time of `wall_ms`: its CPU time and the time none of its processes
+    /// ran, and from them its effective width, the cores it kept busy on average, and its waiting
+    /// share of the wall time. Each is `null` when nothing measured it.
+    pub(crate) fn write_used(&self, target: &mut Value, wall_ms: f64) {
+        let of_wall = |ms: u64| (wall_ms > 0.0).then(|| ms as f64 / wall_ms);
+        let width = self.cpu_ms.and_then(of_wall);
+        let waiting = self.waiting_ms.and_then(of_wall);
+        target["cpu_ms"] = json!(self.cpu_ms);
+        target["idle_ms"] = json!(self.waiting_ms);
+        // Keep the original name for readers of earlier reports.
+        target["waiting_ms"] = json!(self.waiting_ms);
+        target["effective_width"] = json!(width.map(|w| round_to(w, 10.0)));
+        target["waiting_share"] = json!(waiting.map(|w| round_to(w.min(1.0), 100.0)));
+        target["phases"] = json!(self.phases);
+    }
+
+    /// Those of a whole target whose parts ran side by side. No counter says when all of them
+    /// waited, so that stays unknown, while their CPU times and their phases add up. `worked` are
+    /// the parts that started one, `told` those that have a result. Without `all` of them, a sum
+    /// would leave a part's time out, so there is none.
+    pub(crate) fn joined(told: &[Self], worked: &[Self], all: bool) -> Self {
+        let cpu: Option<Vec<u64>> = worked.iter().map(|part| part.cpu_ms).collect();
+        let cpu = cpu.filter(|times| all && !times.is_empty());
+        let phases = || super::phases::summed(worked.iter().map(|part| part.phases));
+        let started = told.iter().filter_map(|part| part.in_run_queue.as_ref());
+        let waited_ms = |wait: &&Value| wait["waited_ms"].as_u64();
+        Self {
+            // A split target starts when its first fresh part starts.
+            in_run_queue: all
+                .then(|| started.min_by_key(|(ms, _)| *ms).cloned())
+                .flatten(),
+            others_wait_ms: None,
+            broker_wait_ms: (told.iter().filter_map(|part| part.broker_wait_ms))
+                .reduce(|a, b| a + b),
+            told: std::array::from_fn(|at| {
+                let mut waits = told.iter().filter_map(|part| part.told[at].as_ref());
+                match TOLD_WAITS[at] {
+                    FILE_LOCK => waits.next().cloned(),
+                    _ => waits.max_by_key(waited_ms).cloned(),
+                }
+            }),
+            cpu_ms: cpu.map(|times| times.into_iter().fold(0, u64::saturating_add)),
+            waiting_ms: None,
+            phases: all.then(phases).flatten(),
+        }
+    }
+}
+
+fn round_to(x: f64, per: f64) -> f64 {
+    (x * per).round() / per
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn told() -> Value {
+        json!({
+            "in_run_queue_ms": 9, "in_run_queue_reason": "memory",
+            "others_wait_ms": 7, "broker_wait_ms": 5,
+            "left_running": {"waited_ms": 3}, "start_wait": {"waited_ms": 2},
+            "file_lock": {"holder": 1},
+            "cpu_ms": 250, "idle_ms": 30, "waiting_ms": 30, "effective_width": 2.5,
+            "waiting_share": 0.3,
+            "phases": {"build_ms": 1, "build_cpu_ms": 2, "test_ms": 3, "lock_wait_ms": 4},
+        })
+    }
+
+    fn written(facts: &Facts) -> Value {
+        let mut doc = json!({});
+        facts.write_waits(&mut doc);
+        facts.write_used(&mut doc, 100.0);
+        doc
+    }
+
+    #[test]
+    fn a_report_gives_back_every_fact_that_was_written_into_it() {
+        assert_eq!(
+            written(&Facts::read(&told())).to_string(),
+            told().to_string()
+        );
+        let nothing = json!({
+            "cpu_ms": null, "idle_ms": null, "waiting_ms": null, "effective_width": null,
+            "waiting_share": null, "phases": null,
+        });
+        assert_eq!(written(&Facts::read(&json!({}))), nothing, "never 0");
+    }
+
+    #[test]
+    fn parts_show_the_first_start_the_longest_wait_and_the_sums() {
+        let one = Facts::read(&told());
+        let mut other = told();
+        other["in_run_queue_ms"] = json!(4);
+        other["in_run_queue_reason"] = json!("threads");
+        other["start_wait"] = json!({"waited_ms": 8});
+        other["file_lock"] = json!({"holder": 2});
+        let parts = [one, Facts::read(&other), Facts::default()];
+        let joined = written(&Facts::joined(&parts, &parts[..2], true));
+        let whole = json!({
+            "in_run_queue_ms": 4, "in_run_queue_reason": "threads", "broker_wait_ms": 10,
+            "left_running": {"waited_ms": 3}, "start_wait": {"waited_ms": 8},
+            "file_lock": {"holder": 1},
+            "cpu_ms": 500, "idle_ms": null, "waiting_ms": null, "effective_width": 5.0,
+            "waiting_share": null,
+            "phases": {"build_ms": 2, "build_cpu_ms": 4, "test_ms": 6, "lock_wait_ms": 8},
+        });
+        assert_eq!(joined, whole);
+        let lost = written(&Facts::joined(&parts, &parts[..2], false));
+        assert!(
+            lost["cpu_ms"].is_null() && lost["phases"].is_null(),
+            "{lost}"
+        );
+        let unmeasured = written(&Facts::joined(&parts, &parts, true));
+        assert!(unmeasured["cpu_ms"].is_null() && unmeasured["phases"].is_null());
+    }
+}

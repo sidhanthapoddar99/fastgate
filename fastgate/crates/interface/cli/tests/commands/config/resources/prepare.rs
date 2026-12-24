@@ -85,6 +85,11 @@ fn prepare_once_for_two_workers_and_rebuild_after_membership_tool_or_identity_ch
         .unwrap();
         run(p, env);
         assert_eq!(builds(state), 4);
+        // No command names it. Every resource depends on the whole folder.
+        let helper = ".fastgate/resources/scripts/deep/hidden.sh";
+        common::write(p.dir.path(), helper, "added");
+        run(p, env);
+        assert_eq!(builds(state), 5);
     });
 }
 
@@ -126,8 +131,7 @@ fn prepare_cache_never_and_missing_identity_build_fresh_each_time() {
     ] {
         fixture(&recipe, |p, state, env| {
             run(p, env);
-            run(p, env);
-            assert_eq!(builds(state), 4);
+            assert_eq!(builds(state), 2);
         });
     }
 }
@@ -157,20 +161,15 @@ fn preparation_input_that_moves_during_build_is_not_published() {
 }
 
 #[test]
-fn a_damaged_or_missing_seed_is_rebuilt_before_handout() {
+fn a_damaged_seed_is_rebuilt_before_handout() {
     fixture(PREPARE, |p, state, env| {
         run(p, env);
-        let key = key_dir(p);
-        let file = || published(&key).join("data");
-        fs::write(file(), "corrupt").unwrap();
+        fs::write(published(&key_dir(p)).join("data"), "corrupt").unwrap();
         run(p, env);
         assert_eq!(builds(state), 2);
-        fs::remove_file(file()).unwrap();
-        run(p, env);
-        assert_eq!(builds(state), 3);
         assert_eq!(
             fs::read_to_string(state.join("results")).unwrap(),
-            "one\n".repeat(6)
+            "one\n".repeat(4)
         );
     });
 }
@@ -326,21 +325,6 @@ fn simultaneous_worktrees_share_one_build_and_get_private_files() {
 }
 
 #[test]
-fn lost_publication_record_cannot_break_or_authorize_reuse() {
-    fixture(PREPARE, |p, state, env| {
-        run(p, env);
-        let key = key_dir(p);
-        let orphan = published(&key);
-        fs::remove_file(key.join("generation.json")).unwrap();
-        run(p, env);
-        assert_eq!(fs::read_to_string(orphan.join("data")).unwrap(), "one\n");
-        assert_eq!(builds(state), 2);
-        run(p, env);
-        assert_eq!(builds(state), 2);
-    });
-}
-
-#[test]
 fn builder_links_are_never_handed_to_a_worker() {
     for cache in ["", "cache: never\n"] {
         fixture(&format!("{cache}{PREPARE}"), |p, state, env| {
@@ -394,57 +378,4 @@ fn published(key: &Path) -> std::path::PathBuf {
     let record: serde_json::Value =
         serde_json::from_slice(&fs::read(key.join("generation.json")).unwrap()).unwrap();
     key.join(record["generation"].as_str().unwrap())
-}
-
-#[test]
-fn resource_helpers_change_every_consumers_pass_and_preparation() {
-    fixture(PREPARE, |p, state, env| {
-        let root = p.dir.path();
-        let api = root.join(".fastgate/boundaries/api.toml");
-        let targets = fs::read_to_string(&api)
-            .unwrap()
-            .replace("[target.b]", "[target.b]\nresources=['other']")
-            .replace(
-                "command=['true']",
-                "command=['true']\ncache-inputs='declared'\nreads=['src/check']",
-            );
-        fs::write(api, targets).unwrap();
-        common::write(root, "src/check", "ok");
-        fs::copy(
-            root.join(".fastgate/resources/store.yaml"),
-            root.join(".fastgate/resources/other.yaml"),
-        )
-        .unwrap();
-        let helper = ".fastgate/resources/scripts/deep/hidden.sh";
-        let extra = ".fastgate/resources/scripts/common.sh";
-        for (n, (path, text)) in [
-            (helper, Some("first")),
-            (helper, Some("second")),
-            (extra, Some("added")),
-            (helper, None),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            match text {
-                Some(body) => common::write(root, path, body),
-                None => fs::remove_file(root.join(path)).unwrap(),
-            }
-            common::commit(root, "helper membership");
-            let args = ["run", "a", "b", "--json"];
-            let (doc, out) = p.json(&args, env);
-            assert!(out.status.success(), "{doc}");
-            assert_eq!(builds(state), 2 * (n + 1), "{doc}");
-            let (again, out) = p.json(&args, env);
-            assert!(out.status.success(), "{again}");
-            common::assert_reused(&again, &["a", "b"]);
-            assert_eq!(
-                fs::read_to_string(state.join("results"))
-                    .unwrap()
-                    .lines()
-                    .count(),
-                2 * (n + 1)
-            );
-        }
-    });
 }

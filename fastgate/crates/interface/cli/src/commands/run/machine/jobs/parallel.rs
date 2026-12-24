@@ -20,6 +20,7 @@ use crate::commands::run::Stands;
 use crate::frame::LogDirectory;
 use crate::frame::worker::{BuildFolder, Coordinator, LeafWork, SharedSteps, Starts};
 use fastgate_base::RunId;
+use fastgate_base::wait_for::WaitFor;
 use fastgate_diag::Diagnostic;
 use fastgate_exec::process::capture::locks;
 use fastgate_lang_rust::builds::turn::{Lack, Suite};
@@ -29,6 +30,7 @@ use fastgate_run::session::{
     graph::{Completion, Graph, Observation, State},
     resource_order::Stop,
 };
+use fastgate_run::verdict_cache::built_beside::Builds;
 use fastgate_run::verdict_cache::unsettled::{Unsettled, may_not_fit};
 use fastgate_workspace::config::JobId;
 use serde_json::Value;
@@ -99,7 +101,7 @@ struct JobSpan {
     probe: Option<locks::Probe>,
     start: Instant,
     end: Option<Instant>,
-    reason: &'static str,
+    reason: WaitFor,
 }
 
 struct Batch {
@@ -127,7 +129,7 @@ struct Batch {
     /// Every started leaf's share of the width, which goes back only once it is shown retired.
     shares: BTreeMap<JobId, TargetShare>,
     /// What each leaf that could start waited for when leaves last started.
-    waits: BTreeMap<JobId, &'static str>,
+    waits: BTreeMap<JobId, WaitFor>,
     /// The slots and the memory of the run's suites, beside its Rust builds and cases.
     suites: super::suites::Suites,
     /// Each leaf's place in the run's order, from 1. The shared steps go before them all.
@@ -148,6 +150,8 @@ struct Batch {
     handoff: Option<reused::Handoff>,
     /// What each leaf that needs steps depended on at the last look before its worker.
     baseline: fastgate_run::verdict_cache::preparation::Revisions,
+    /// Where the build tools of the leaves that run write in the checkout.
+    writes: Builds,
     /// From where each leaf that may store a pass starts: the look before the first worker or, for
     /// one that needs the shared steps, the look after them.
     starts: Starts,
@@ -176,24 +180,24 @@ enum WorkerEvent {
 
 /// Why a leaf starts only now. One that could have started before says what it `waited` for then,
 /// also when it is the first to start after the run's `setup`.
-fn reason(setup: bool, waited: Option<&'static str>, parallel: bool) -> &'static str {
+fn reason(setup: bool, waited: Option<WaitFor>, parallel: bool) -> WaitFor {
     match waited {
-        _ if !parallel && !setup => "serial",
+        _ if !parallel && !setup => WaitFor::Serial,
         Some(why) if parallel => why,
-        _ if setup => "setup",
-        _ => "threads",
+        _ if setup => WaitFor::Setup,
+        _ => WaitFor::Threads,
     }
 }
 
 #[test]
 fn a_leaf_says_what_it_waited_for_last() {
     for (setup, waited, parallel, why) in [
-        (true, None, true, "setup"),
-        (true, Some("memory"), true, "memory"),
-        (false, Some("copies"), true, "copies"),
-        (false, None, true, "threads"),
-        (true, None, false, "setup"),
-        (false, Some("threads"), false, "serial"),
+        (true, None, true, WaitFor::Setup),
+        (true, Some(WaitFor::Memory), true, WaitFor::Memory),
+        (false, Some(WaitFor::Copies), true, WaitFor::Copies),
+        (false, None, true, WaitFor::Threads),
+        (true, None, false, WaitFor::Setup),
+        (false, Some(WaitFor::Threads), false, WaitFor::Serial),
     ] {
         assert_eq!(reason(setup, waited, parallel), why, "{setup} {waited:?}");
     }
@@ -274,6 +278,7 @@ impl Driver<'_, '_> {
             sampled: BTreeSet::new(),
             handoff: None,
             baseline: Default::default(),
+            writes: Builds::default(),
             starts: Starts::new(),
             unsettled: Unsettled::new(),
             builds: BuildFolder::Disk("no workload started".into()),
@@ -653,6 +658,7 @@ impl Driver<'_, '_> {
                             prepared.seal.unsettled = unsettled.map(|found| found.why.clone());
                             if let Some(Ok(row)) = batch.baseline.get(id.run_name()) {
                                 evidence.attach(&mut prepared.seal, &row.paths);
+                                prepared.seal.beside.clone_from(&row.beside);
                                 for peer in batch.active.keys().take(3) {
                                     prepared.seal.remember_peer(peer.run_name());
                                 }
@@ -769,15 +775,11 @@ impl Driver<'_, '_> {
 
     /// What each leaf that could start and is not in `started` waits for: the run's memory, what its
     /// service lacks, or threads.
-    fn waits(
-        &self,
-        batch: &Batch,
-        started: &BTreeMap<JobId, u32>,
-    ) -> BTreeMap<JobId, &'static str> {
+    fn waits(&self, batch: &Batch, started: &BTreeMap<JobId, u32>) -> BTreeMap<JobId, WaitFor> {
         let allowed = batch.services.ready();
         let stop = match batch.services.stop() {
-            Some(Stop::Copies) => "copies",
-            _ => "memory",
+            Some(Stop::Copies) => WaitFor::Copies,
+            _ => WaitFor::Memory,
         };
         let graph = &batch.graph;
         let left = graph.nodes().filter(|id| {
@@ -787,8 +789,8 @@ impl Driver<'_, '_> {
         });
         left.map(|id| {
             let why = match batch.suites.lacks(id) {
-                Some(Lack::Memory) => "memory",
-                _ if batch.services.allows(id, &allowed) => "threads",
+                Some(Lack::Memory) => WaitFor::Memory,
+                _ if batch.services.allows(id, &allowed) => WaitFor::Threads,
                 _ => stop,
             };
             (id.clone(), why)
@@ -1055,7 +1057,7 @@ impl Driver<'_, '_> {
                         && packet.worker.document["targets"][0]["in_run_queue_ms"].is_u64()
                     {
                         packet.worker.document["targets"][0]["in_run_queue_reason"] =
-                            span.reason.into();
+                            span.reason.word().into();
                     }
                 }
                 batch.results.insert(id, result);

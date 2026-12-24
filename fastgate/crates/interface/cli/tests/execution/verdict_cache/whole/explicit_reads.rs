@@ -150,33 +150,21 @@ fn linked_read(read: &str) -> Project {
 fn a_read_through_a_folder_link_tracks_the_destination() {
     let p = linked_input();
     check_edit(&p, "out/v1/input.json", "out/v1/other.json", false);
-}
 
-#[cfg(unix)]
-#[test]
-fn a_read_through_a_folder_link_tracks_retargeting_even_with_identical_bytes() {
-    let p = linked_input();
-    p.fresh_once("the initial link");
-    let link = p.root().join("out/current");
-    fs::remove_file(&link).unwrap();
-    std::os::unix::fs::symlink("v2", &link).unwrap();
+    // The other folder holds the bytes that passed in the first one.
+    let turn = |link: &str, to: &str| {
+        let link = p.root().join(link);
+        let _ = fs::remove_file(&link);
+        std::os::unix::fs::symlink(to, link).unwrap();
+    };
+    turn("out/current", "v2");
     p.fresh_once("the link now selects a different folder");
-    p.write("out/v1/input.json", "0\n");
+    p.write("out/v1/input.json", "1\n");
     p.reused("the old destination no longer counts");
-}
-
-#[cfg(unix)]
-#[test]
-fn a_read_through_a_folder_link_tracks_an_intermediate_hop() {
-    let p = linked_input();
-    let link = p.root().join("out/current");
-    let middle = p.root().join("out/middle");
-    fs::remove_file(&link).unwrap();
-    std::os::unix::fs::symlink("middle", link).unwrap();
-    std::os::unix::fs::symlink("v1", &middle).unwrap();
-    p.fresh_once("both links resolve to the first folder");
-    fs::remove_file(&middle).unwrap();
-    std::os::unix::fs::symlink("v2", middle).unwrap();
+    turn("out/middle", "v1");
+    turn("out/current", "middle");
+    p.fresh_once("both links lead to the first folder");
+    turn("out/middle", "v2");
     p.fresh_once("only the intermediate link changed");
 }
 

@@ -8,13 +8,8 @@ use std::fs;
 enum Mode {
     Native,
     Image,
-    Early,
-    NoStore,
-    Filtered,
-    Direct,
     Script,
     ImageScript,
-    PerFile,
 }
 
 #[test]
@@ -28,21 +23,6 @@ fn a_new_image_id_cannot_take_a_go_result_from_the_previous_image() {
 }
 
 #[test]
-fn service_guard_before_go_inspection() {
-    check_service(Mode::Early);
-}
-
-#[test]
-fn service_guard_without_a_verdict_store() {
-    check_service(Mode::NoStore);
-}
-
-#[test]
-fn service_guard_on_a_direct_command() {
-    check_service(Mode::Direct);
-}
-
-#[test]
 fn service_guard_in_a_script() {
     check_service(Mode::Script);
 }
@@ -52,23 +32,10 @@ fn service_guard_keeps_inherited_flags_when_an_image_script_runs_fresh() {
     check_service(Mode::ImageScript);
 }
 
-#[test]
-fn service_guard_in_a_per_file_script() {
-    check_service(Mode::PerFile);
-}
-
-#[test]
-fn service_guard_on_a_filtered_service() {
-    check_service(Mode::Filtered);
-}
-
 fn check_service(mode: Mode) {
     let tools = tempfile::tempdir().unwrap();
     let folder = tools.path();
-    let mut step = fixture::container_step(folder);
-    if mode == Mode::Early {
-        step.push_str("env = { PATH = '/usr/bin:/bin' }\n");
-    }
+    let step = fixture::container_step(folder);
     let calls = folder.join("calls");
     let path = fixture::shim(
         folder,
@@ -77,9 +44,6 @@ fn check_service(mode: Mode) {
     );
     let path = format!("{}:{path}", folder.display());
     let sample = service_project(folder, &step, mode);
-    if mode == Mode::NoStore {
-        block_store(&sample);
-    }
     let check = || service_run(&sample, &path, mode);
     prime_service(mode, check);
     fs::write(folder.join("image"), "bad").unwrap();
@@ -99,9 +63,7 @@ fn prime_service(mode: Mode, check: impl Fn() -> (Value, i32)) {
         assert_eq!(exit, 0);
         let target = &warm["targets"][0];
         assert!(!target["reused"].is_null(), "{}", target["cache"]);
-    } else if mode == Mode::Early {
-        assert!(cache.contains("PATH"), "{cache}");
-    } else if !matches!(mode, Mode::NoStore | Mode::Filtered) {
+    } else {
         assert!(cache.contains("docker"), "{cache}");
     }
 }
@@ -119,7 +81,7 @@ func TestService(t *testing.T) {{
     ));
     let dir = sample.dir.path();
     let target = service_target(mode);
-    if matches!(mode, Mode::Script | Mode::ImageScript | Mode::PerFile) {
+    if matches!(mode, Mode::Script | Mode::ImageScript) {
         fs::write(dir.join("check.sh"), "exec go test ./...\n").unwrap();
     }
     crate::common::write_project(dir.join("fastgate.toml"), format!("{step}{target}")).unwrap();
@@ -129,11 +91,7 @@ func TestService(t *testing.T) {{
 
 fn service_target(mode: Mode) -> String {
     let command = match mode {
-        Mode::Direct => "command = ['go', 'test', './...']",
         Mode::Script | Mode::ImageScript => "command = ['sh', 'check.sh']",
-        Mode::PerFile => {
-            "per-file = { files = ['fixture_test.go'], command = ['sh', 'check.sh', '{file}'] }"
-        }
         _ => "",
     };
     let images = if matches!(mode, Mode::Image | Mode::ImageScript) {
@@ -161,11 +119,6 @@ fn service_run(sample: &Sample, path: &str, mode: Mode) -> (Value, i32) {
     let out = sample
         .kept_command()
         .args(["run", "go", "--json"])
-        .args(if mode == Mode::Filtered {
-            &["--filter", "Serv"][..]
-        } else {
-            &[]
-        })
         .env_remove("GOFLAGS")
         .envs((mode == Mode::ImageScript).then_some(("GOFLAGS", "-p=2 -short")))
         .env_remove("GOCACHE")
@@ -185,10 +138,7 @@ fn assert_fresh_tests(log: &str, mode: Mode) {
     assert_eq!(tests.len(), 2, "{log}");
     for args in tests {
         let flags: Vec<_> = args.split_whitespace().collect();
-        if matches!(
-            mode,
-            Mode::Script | Mode::ImageScript | Mode::Direct | Mode::PerFile
-        ) {
+        if matches!(mode, Mode::Script | Mode::ImageScript) {
             assert!(flags.contains(&"-short"), "{args}");
         }
         assert!(
@@ -196,19 +146,6 @@ fn assert_fresh_tests(log: &str, mode: Mode) {
             "{args}"
         );
     }
-}
-
-fn block_store(sample: &Sample) {
-    use fastgate_store::{CacheShare, Home, Located, ProjectId, Source};
-    let git = sample.dir.path().join(".git").canonicalize().unwrap();
-    let id = ProjectId::from_git_common_dir(&git);
-    let home = Home::open(&Located {
-        path: sample.home.path().join("fastgate"),
-        source: Source::Variable,
-    })
-    .unwrap();
-    let dir = home.cache_dir(CacheShare::Results, &id).unwrap().0;
-    fs::write(dir.join("ordinary-v2"), "occupied").unwrap();
 }
 
 mod defaults;

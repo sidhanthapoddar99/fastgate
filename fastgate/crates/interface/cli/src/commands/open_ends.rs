@@ -8,7 +8,7 @@
 //! [`Mark`]: fastgate_run::verdict_cache::Mark
 
 use fastgate_base::fs::claimed::Claimed as Folder;
-use fastgate_cache::ordinary::Results;
+use fastgate_cache::ordinary::{Results, Why};
 use fastgate_exec::process::owned;
 use fastgate_store::{Area, Home, ProjectId};
 use std::collections::{BTreeMap, BTreeSet};
@@ -115,7 +115,7 @@ fn end((home, project): (&Home, &ProjectId), (notes, lease): (&str, &str), stopp
     if !left.leaves.is_empty() {
         let store = Results::open_verdict(home, project);
         for leaf in &left.leaves {
-            let end = |store: &Results| store.end_verdicts(leaf, lease).is_ok();
+            let end = |store: &Results| store.take_back(leaf, Why::Red(lease)).is_ok();
             ended &= store.as_ref().is_ok_and(end);
         }
     }

@@ -6,6 +6,7 @@ use super::{Request, RunUnit, StepReport, TargetReport, faulted, target};
 use crate::case::CaseId;
 use crate::command::whole_end;
 use crate::contract::Listing;
+use crate::judge::driver::Event;
 use crate::judge::evidence::Evidence;
 use crate::process::{Ended, Launcher};
 use crate::verdict::{self, TargetStatus};
@@ -56,7 +57,7 @@ pub(super) fn shared(
     req: &Request<'_>,
     (names, staging, fresh): (&[String], PathBuf, bool),
     (slice, share): (Option<&RunUnit>, &dyn crate::machine::Share),
-    done: &mut Done,
+    (done, progress): (&mut Done, &mut dyn FnMut(Event<'_>)),
 ) -> Prepared {
     let preparation = Preparation {
         root: req.root,
@@ -75,7 +76,7 @@ pub(super) fn shared(
         failed: None,
     };
     for name in names {
-        if !run_one(&preparation, name, done, slice, share) {
+        if !run_one(&preparation, name, (done, progress), slice, share) {
             let why = done.reports.last().and_then(|r| r.why.clone());
             result.failed = Some((name.clone(), why));
             mark_needing(req, None, name);
@@ -169,7 +170,7 @@ pub(super) fn run_needed(
     req: &Request<'_>,
     run: &Run,
     mut cache: Option<&mut crate::verdict_cache::Run<'_>>,
-    done: &mut Done,
+    (done, progress): (&mut Done, &mut dyn FnMut(Event<'_>)),
     slice: Option<&RunUnit>,
     share: &dyn crate::machine::Share,
 ) -> Option<(String, Option<String>)> {
@@ -210,13 +211,13 @@ pub(super) fn run_needed(
             waiting = super::reuse::waiting(req, name, (share, slice), cache);
             cache.look_before_step(&waiting);
         }
-        if !run_one(&local, name, done, slice, share) {
+        if !run_one(&local, name, (done, progress), slice, share) {
             let why = done.reports.last().and_then(|report| report.why.clone());
             mark_needing(req, cache.as_deref(), name);
             return Some((name.clone(), why));
         }
         if let Some(cache) = cache.as_deref_mut() {
-            cache.commands_ran();
+            cache.commands_ended();
             cache.step_ran(name);
             cache.look_past_step(waiting);
             let behind = super::reuse::behind(req, (name, done), (share, slice), cache);
@@ -256,13 +257,15 @@ fn mark_needing(req: &Request<'_>, cache: Option<&crate::verdict_cache::Run<'_>>
 fn run_one(
     req: &Preparation<'_>,
     name: &str,
-    done: &mut Done,
+    (done, progress): (&mut Done, &mut dyn FnMut(Event<'_>)),
     slice: Option<&RunUnit>,
     share: &dyn crate::machine::Share,
 ) -> bool {
     let index = FIRST_STEP_SLICE + done.reports.len();
+    progress(Event::Step(name, None));
     let report = one(req, name, slice.and_then(|s| s.target(index)), share);
     let passed = report.passed;
+    progress(Event::Step(name, Some(passed)));
     done.reports.push(report);
     passed
 }
@@ -291,6 +294,7 @@ fn one(
     let failed = |log: PathBuf, why: String| StepReport {
         name: name.to_owned(),
         passed: false,
+        started_ms: None,
         wall: Duration::ZERO,
         log,
         why: Some(why),
@@ -344,6 +348,7 @@ fn one(
         Ok(launcher) => launcher,
         Err(d) => return failed(log, d.cause.clone()),
     };
+    let started_ms = Some(fastgate_base::time::now_ms());
     let ended = launcher.run(&step.argv, &[], step.timeout, &mut |_| true);
     let finished = launcher.finish();
     let (mut evidence, wall) = match &ended {
@@ -369,6 +374,7 @@ fn one(
     StepReport {
         name: name.to_owned(),
         passed,
+        started_ms,
         wall,
         log,
         why,

@@ -127,6 +127,10 @@ pub struct TargetReport {
     /// How the runner built the tests it ran, when it names one, such as Rust's `group` or
     /// `alone` features. `None` when nothing was built or the runner has one way to build.
     pub build_mode: Option<&'static str>,
+    /// When its first red result was sure, in milliseconds since the Unix epoch: that of a case, as
+    /// soon as its runner said it, or else the end of a target that failed. `None` for one with
+    /// none, and for one that could not run.
+    pub first_red_ms: Option<u64>,
     /// Present when the target used a build another target of the run made.
     pub shared_build: Option<crate::contract::SharedBuild>,
     /// The test executables the runner built and ran, as each was when its build ended.
@@ -227,6 +231,7 @@ impl TargetReport {
             tool: None,
             filterable: false,
             build_mode: None,
+            first_red_ms: None,
             shared_build: None,
             binaries: Vec::new(),
             stale_guard: None,
@@ -330,6 +335,9 @@ pub fn exit_of(targets: &[TargetReport]) -> u8 {
 pub struct StepReport {
     pub name: String,
     pub passed: bool,
+    /// When it was to start, in milliseconds since the Unix epoch, so any wait for room is after
+    /// it. `None` when it could not start.
+    pub started_ms: Option<u64>,
     pub wall: Duration,
     pub log: PathBuf,
     /// Why the step could not start, when its log cannot say: it has no config, or its log or
@@ -453,10 +461,12 @@ pub fn prepare(
     req: &Request<'_>,
     names: &[String],
     (staging, fresh): (std::path::PathBuf, bool),
+    progress: &mut dyn FnMut(Event<'_>),
 ) -> fastgate_diag::Result<Report> {
     verify_assignment(req)?;
     let mut report = supervised(req, |share, homes, _, done| {
-        let prepared = steps::shared(req, (names, staging, fresh), (homes, share), done);
+        let steps = (names, staging, fresh);
+        let prepared = steps::shared(req, steps, (homes, share), (done, progress));
         (Vec::new(), None, Some(prepared))
     })?;
     let failure =
@@ -724,13 +734,11 @@ fn each_target(
             }
         };
         progress(Event::End(name, report.status));
-        if report.reused.is_none() {
-            if !report.wall.is_zero() {
-                report.in_run_queue_ms = delay;
-            }
-            if let Some(cache) = cache.as_deref_mut() {
-                cache.commands_ran();
-            }
+        if report.reused.is_none() && !report.wall.is_zero() {
+            report.in_run_queue_ms = delay;
+        }
+        if let Some(cache) = cache.as_deref_mut() {
+            cache.commands_ended();
         }
         targets.push(report);
         if !matches!(phase, Phase::Running) {
@@ -762,7 +770,7 @@ fn run_target(
         req,
         t.run,
         cache.as_deref_mut(),
-        stage.done,
+        (stage.done, stage.progress),
         t.slice,
         t.share,
     );
@@ -813,12 +821,14 @@ fn launch(
     if !looked {
         (req.mark)(&[t.name], Mark::Start);
     }
-    let mut failing = false;
+    let mut first_red = None;
     let progress = &mut *stage.progress;
     let mut watched = |event: Event<'_>| {
-        if !looked && !failing && case_failed(&event) {
-            failing = true;
-            (req.mark)(&[t.name], Mark::Failing);
+        if first_red.is_none() && case_failed(&event) {
+            first_red = Some(fastgate_base::time::now_ms());
+            if !looked {
+                (req.mark)(&[t.name], Mark::Failing);
+            }
         }
         progress(event);
     };
@@ -829,12 +839,14 @@ fn launch(
         progress: &mut watched,
         phase: stage.phase,
     };
-    let leaf = start(req, t, &mut stage, cache.as_deref_mut());
+    let mut leaf = start(req, t, &mut stage, cache.as_deref_mut());
     if looked {
         stage.serial.settled(t.name);
     }
     let red = Mark::Red { since };
     let ended_red = ended_red(&leaf.report);
+    let failed = leaf.report.status == TargetStatus::Failed;
+    leaf.report.first_red_ms = first_red.or_else(|| failed.then(fastgate_base::time::now_ms));
     if ended_red && !cache.is_some_and(|cache| cache.mark(t.name, red)) {
         (req.mark)(&[t.name], red);
     } else if !looked {

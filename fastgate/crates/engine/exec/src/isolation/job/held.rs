@@ -28,6 +28,7 @@ impl Held {
 
     /// Lets the tool run its first instruction.
     pub fn release(mut self) -> io::Result<Running> {
+        fastgate_base::started::count();
         self.child.resume()?;
         let identity = self.child.identity().clone();
         Ok(Running {

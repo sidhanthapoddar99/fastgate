@@ -5,7 +5,7 @@ use std::time::Duration;
 /// Where a command's whole time went.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Parts {
-    /// In the machine's queue.
+    /// For a build folder, and then in the machine's queue.
     pub waited: Duration,
     /// Choosing targets, checking for reuse and starting workers.
     pub ready: Duration,
@@ -36,11 +36,15 @@ enum Kind {
     Tested,
 }
 
+/// The stage in which a run waits for a free one of the build folders that the project's checkouts
+/// share. It is over before the run joins the queue.
+pub const LANE_WAIT: &str = "lane_wait";
+
 /// The stages that count as a part of the run, by the names the runners give them. A runner whose
 /// stage is missing here has no bar in a run's time line.
 fn kind(name: &str) -> Option<Kind> {
     match name {
-        "queue_admission" => Some(Kind::Waited),
+        LANE_WAIT | "queue_admission" => Some(Kind::Waited),
         "build_compile_link" | "cmake_build" => Some(Kind::Built),
         "test_discover" | "test_run" | "doctest" | "go_test" | "pytest" | "web_test" | "ctest"
         | "dotnet_test" | "command_run" | "check_run" => Some(Kind::Tested),
@@ -106,6 +110,13 @@ pub fn extent(spans: &[Span<'_>]) -> Option<(Duration, Duration)> {
     Some((at(from), at(to)))
 }
 
+/// How long the stage `name` took, all of its times together. `None` when the run had no such one.
+pub fn spent_in(spans: &[Span<'_>], name: &str) -> Option<Duration> {
+    let took = |s: &Span<'_>| Duration::from_secs_f64((s.end_ms - s.start_ms).max(0.0) / 1000.0);
+    let of = spans.iter().filter(|s| s.name == name);
+    of.map(took).reduce(|a, b| a + b)
+}
+
 fn micros(d: Duration) -> u64 {
     u64::try_from(d.as_micros()).unwrap_or(u64::MAX)
 }
@@ -148,6 +159,22 @@ mod tests {
         let parts = split(&spans, whole);
         assert_eq!(ms(parts), [20, 10, 110, 60, 6]);
         assert_eq!(parts.total(), whole);
+    }
+
+    #[test]
+    fn the_wait_for_a_build_folder_is_a_wait_and_is_known_apart() {
+        let spans = [
+            span(LANE_WAIT, 5.0, 45.0),
+            span("queue_admission", 45.0, 50.0),
+            span("test_run", 50.0, 60.0),
+        ];
+        assert_eq!(
+            ms(split(&spans, Duration::from_millis(60))),
+            [45, 5, 0, 10, 0]
+        );
+        let spent = |name| spent_in(&spans, name);
+        assert_eq!(spent(LANE_WAIT), Some(Duration::from_millis(40)));
+        assert_eq!(spent("pytest"), None, "never 0");
     }
 
     #[test]

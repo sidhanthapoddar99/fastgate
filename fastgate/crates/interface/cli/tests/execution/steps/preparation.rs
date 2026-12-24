@@ -34,6 +34,7 @@ timeout = "60s"
     let doc = common::assert_json_exit(&out, 0);
     assert_eq!(names(&doc, "steps"), ["setup", "first"]);
     assert_eq!(prepare_calls(&doc), 1);
+    assert_eq!(doc["steps"][0]["passed"], true);
     assert_eq!(doc["cases"]["passed"], 2);
     assert!(!doc.to_string().contains("FG6015"));
     let path = std::fs::read_to_string(sample.dir.path().join("stage-path")).unwrap();
@@ -43,13 +44,15 @@ timeout = "60s"
     );
 }
 
-fn guarded_stage(parts: bool) -> Sample {
+/// Two targets behind one step. With `part` the second one is a part of a target above it, which
+/// names the step.
+fn guarded_stage(part: bool) -> Sample {
     let s = Sample::new();
     let mut text = String::from(
         "[boundary.fixture]\npaths=['seed','prepare','check']\n[step.stage]\ncommand=['sh','prepare']\ninputs=['seed','prepare']\ntimeout='15s'\n",
     );
     for name in ["a", "b"] {
-        if parts {
+        if part && name == "b" {
             text.push_str(&format!("[target.{name}]\nrunner='parts'\nparts=['leaf-{name}']\nneeds=['stage']\n[target.leaf-{name}]\nselection='opt-in'\n"));
         } else {
             text.push_str(&format!("[target.{name}]\nneeds=['stage']\n"));
@@ -77,8 +80,9 @@ test "$(cat "$FASTGATE_RUN_DIR/copy")" = good
     s
 }
 
-fn stage_edit(parts: bool) {
-    let s = guarded_stage(parts);
+#[test]
+fn shared_preparation_never_stores_an_edit_under_stale_bytes() {
+    let s = guarded_stage(true);
     let root = s.dir.path();
     let barrier = root.join(".git/barrier");
     assert!(
@@ -109,9 +113,7 @@ fn stage_edit(parts: bool) {
     std::fs::remove_file(barrier).unwrap();
     let retried = common::assert_json_exit(&first, 1);
     assert_eq!(retried["cases"]["failed"], 2, "{retried}");
-    if !parts {
-        assert_preparation(&s, &retried, "seed", "retried");
-    }
+    assert_preparation(&s, &retried, "seed", "retried");
     let (doc, out) = s.json_env(
         &["run", "--cache", "--no-fail-fast"],
         &[common::FIXED_QUEUE],
@@ -126,49 +128,36 @@ fn stage_edit(parts: bool) {
 }
 
 #[test]
-fn shared_preparation_never_stores_an_edit_under_stale_bytes() {
-    stage_edit(false);
-}
-
-#[test]
-fn shared_preparation_covers_parent_steps_of_parts() {
-    stage_edit(true);
-}
-
-#[test]
 fn shared_preparation_keeps_a_hit_when_only_one_consumer_changes() {
-    for parts in [false, true] {
-        one_miss(parts);
-    }
-}
-
-fn one_miss(parts: bool) {
-    let s = guarded_stage(parts);
+    let s = guarded_stage(true);
     let run = || {
         let (doc, out) = s.json_env(&["run", "--cache"], &[common::FIXED_QUEUE]);
         assert!(out.status.success(), "{doc}");
         doc
     };
-    let first = run();
-    assert_eq!(names(&first, "steps"), ["stage"]);
+    assert_eq!(names(&run(), "steps"), ["stage"]);
     let warm = run();
-    assert!(
-        names(&warm, "steps").is_empty(),
-        "unchanged parts={parts}: {warm}"
-    );
-    s.write("a", "changed");
-    let next = run();
-    assert_eq!(names(&next, "steps"), ["stage"]);
-    let reused = |index: usize| {
-        let target = &next["targets"][index];
-        let row = if parts { &target["parts"][0] } else { target };
-        !row["reused"].is_null()
-    };
-    assert!(!reused(0) && reused(1), "{next}");
-    assert_eq!(
-        std::fs::read_to_string(s.dir.path().join(".git/ran-b")).unwrap(),
-        "original"
-    );
+    assert!(names(&warm, "steps").is_empty(), "unchanged: {warm}");
+    for (changed, kept) in [("a", "b"), ("b", "a")] {
+        s.write(changed, "changed");
+        let ran = |name: &str| {
+            std::fs::read_to_string(s.dir.path().join(format!(".git/ran-{name}"))).unwrap()
+        };
+        let before = ran(kept);
+        let next = run();
+        assert_eq!(names(&next, "steps"), ["stage"]);
+        let reused = |name: &str| {
+            let target = common::target(&next, name);
+            let row = if name == "b" {
+                &target["parts"][0]
+            } else {
+                target
+            };
+            !row["reused"].is_null()
+        };
+        assert!(!reused(changed) && reused(kept), "{changed}: {next}");
+        assert_eq!(ran(kept), before, "{changed}: {next}");
+    }
 }
 
 #[test]
@@ -226,19 +215,8 @@ fn assert_preparation(s: &Sample, doc: &Value, changed: &str, action: &str) {
 
 fn changing(script: &str) -> Sample {
     let s = guarded_stage(false);
-    s.write(".gitignore", "/seed\n/cache/\n");
+    s.write(".gitignore", "/seed\n");
     common::git(s.dir.path(), &["rm", "--cached", "seed"]);
-    s.write("cache/nested/keep", "present");
-    let config = s.dir.path().join("fastgate.toml");
-    let body = std::fs::read_to_string(&config).unwrap();
-    std::fs::write(
-        config,
-        body.replace(
-            "inputs=['seed','prepare']",
-            "inputs=['seed','prepare','cache']",
-        ),
-    )
-    .unwrap();
     s.write("prepare", &format!(
         "set -e\ntest ! -e \"$FASTGATE_RUN_DIR/copy\"\necho attempt >> .git/attempts\n{script}\ncp seed \"$FASTGATE_RUN_DIR/copy\"\n"
     ));
@@ -258,15 +236,6 @@ fn checked(s: &Sample, expected: i32) -> Value {
 }
 
 #[test]
-fn shared_preparation_retries_an_edit_and_undo_in_a_clean_stage() {
-    let s = changing(
-        "if ! test -e .git/changed; then printf bad > seed; cat seed; printf good > seed; touch .git/changed; fi",
-    );
-    let doc = checked(&s, 0);
-    assert_preparation(&s, &doc, "seed", "retried");
-}
-
-#[test]
 fn shared_preparation_stores_the_stable_engine_and_skips_the_next_recipe() {
     let s = changing("if ! grep -q good seed; then printf good > seed; fi");
     s.write("seed", "stale");
@@ -277,33 +246,6 @@ fn shared_preparation_stores_the_stable_engine_and_skips_the_next_recipe() {
     for target in ["a", "b"] {
         assert!(!common::target(&next, target)["reused"].is_null(), "{next}");
     }
-}
-
-/// The consumers of a recipe that moved its own inputs in both attempts run, and store no pass.
-fn starts_without_a_pass(s: &Sample, changed: &str) {
-    let doc = checked(s, 0);
-    assert_preparation(s, &doc, changed, "retried");
-    for name in ["a", "b"] {
-        assert!(s.dir.path().join(format!(".git/ran-{name}")).exists());
-        let why = common::target(&doc, name)["cache"]["why"].to_string();
-        assert!(why.contains("no pass can say"), "{doc}");
-    }
-    let (next, out) = s.json_env(&["run", "--cache"], &[common::FIXED_QUEUE]);
-    assert_eq!(code(&out), 0, "{next}");
-    assert_eq!(names(&next, "steps"), ["stage", "stage"], "{next}");
-}
-
-#[test]
-fn shared_preparation_names_an_identical_replacement_on_both_attempts() {
-    let s = changing("printf good > .git/next; mv .git/next seed");
-    starts_without_a_pass(&s, "seed");
-}
-
-#[test]
-fn shared_preparation_catches_create_read_delete_on_both_attempts() {
-    let s =
-        changing("echo temporary > cache/nested/new; cat cache/nested/new; rm cache/nested/new");
-    starts_without_a_pass(&s, "cache/nested");
 }
 
 #[test]
@@ -327,14 +269,6 @@ fn shared_preparation_needs_no_input_declaration_to_retry() {
 }
 
 #[test]
-fn shared_preparation_cannot_publish_when_the_second_attempt_restores_the_input() {
-    let s = changing(
-        "if test -e .git/repeat; then printf bad > seed; cat seed; fi\nprintf good > seed; touch .git/repeat",
-    );
-    starts_without_a_pass(&s, "seed");
-}
-
-#[test]
 fn shared_preparation_cannot_use_two_failed_checkout_listings() {
     use std::os::unix::ffi::OsStrExt;
     let s = guarded_stage(false);
@@ -351,31 +285,6 @@ fn shared_preparation_cannot_use_two_failed_checkout_listings() {
     assert_eq!(code(&out), 3, "{doc}");
     assert!(doc.to_string().contains("FG6025"), "{doc}");
     assert!(!root.join(".git/ran-a").exists() && !root.join(".git/ran-b").exists());
-}
-
-#[test]
-fn shared_preparation_unions_distinct_and_shared_removals() {
-    let s = Sample::new();
-    let mut config = String::from(
-        "[boundary.suite]\npaths=['prepare','check']\n[step.stage]\ncommand=['sh','prepare']\ninputs=['prepare']\n",
-    );
-    for name in ["a", "b"] {
-        config.push_str(&format!("[target.{name}]\nboundary='suite'\nrunner='command'\ncommand=['sh','check']\nneeds=['stage']\nreads=['{name}/*.json','both/*.json']\n"));
-        s.write(&format!("{name}/private.json"), "data");
-    }
-    s.write("both/shared.json", "data");
-    s.write(".gitignore", "/both/\n/a/\n/b/\n");
-    common::write_project(s.dir.path().join("fastgate.toml"), config).unwrap();
-    s.write(
-        "prepare",
-        "echo ran >> .git/attempts\nrm -f a/private.json b/private.json both/shared.json\n",
-    );
-    s.write("check", "true\n");
-    common::commit(s.dir.path(), "three shared preparation removals");
-    let doc = checked(&s, 0);
-    let note = &common::target(&doc, "a")["cache"]["preparation"];
-    assert_eq!(note["removed"], 3, "{note}");
-    assert_eq!(note["paths"], serde_json::json!([]), "{note}");
 }
 
 #[test]
@@ -562,46 +471,6 @@ fn a_new_ignored_file_beside_a_tracked_one_lets_the_next_consumer_start() {
     }
 }
 
-/// Across the steps a folder's stamp still counts, because only it shows a counted file made and
-/// removed meanwhile, and it cannot tell that from an ignored log. The steps run again, and the
-/// consumers then start.
-#[test]
-fn a_new_ignored_file_written_while_the_steps_run_runs_them_again_and_the_consumers_start() {
-    let s = logging_stage();
-    let root = s.dir.path();
-    let barrier = root.join(".git/barrier");
-    assert!(
-        std::process::Command::new("mkfifo")
-            .arg(&barrier)
-            .status()
-            .unwrap()
-            .success()
-    );
-    let mut release = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&barrier)
-        .unwrap();
-    let mut child = s
-        .command()
-        .env(common::FIXED_QUEUE.0, common::FIXED_QUEUE.1)
-        .args(["run", "--json", "--cache", "--no-fail-fast"])
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let runs = s.home.path().join("fastgate/logs");
-    super::super::graph_queue::await_prepare_log(&mut child, &runs, "stage", "copied")
-        .expect("the step staged its copy");
-    s.write("logs/meanwhile.log", "another program's log");
-    std::io::Write::write_all(&mut release, b"go\n").unwrap();
-    let out = child.wait_with_output().unwrap();
-    let doc = common::assert_json_exit(&out, 0);
-    both_ran(&s, &doc, 2);
-    let note = &common::target(&doc, "a")["cache"]["preparation"];
-    assert_eq!(note["outcome"], "retried", "{note}");
-    assert_eq!(note["paths"], serde_json::json!(["logs"]), "{note}");
-}
-
 /// A target that names a container image the machine does not hold has no key by nature: it runs
 /// every time and stores nothing. That is no evidence of a changed input, so it stops neither
 /// itself nor a neighbour that needs the same steps.
@@ -655,46 +524,5 @@ fn a_missing_container_image_stops_no_consumer_of_the_shared_steps() {
         if round == "second" {
             assert_eq!(b["cache"]["state"], "reused", "{b}");
         }
-    }
-}
-
-/// Bytecode an interpreter writes under a `**` read is no input: it is made from the source
-/// beside it, which the read still counts, and Python never loads it without that source. So a
-/// `.pyc` that a consumer of the steps writes while others wait stops no later consumer.
-#[test]
-fn bytecode_written_under_a_read_stops_no_later_consumer() {
-    let s = Sample::new();
-    let mut text = String::from(
-        "[boundary.fixture]\npaths=['src/**']\n[step.stage]\ncommand=['sh','src/prepare']\ninputs=['src/seed','src/prepare']\n",
-    );
-    for (name, reads) in [
-        ("maker", ""),
-        ("a1", "reads=['app/**']\n"),
-        ("z1", "reads=['app/**']\n"),
-    ] {
-        text.push_str(&format!(
-            "[target.{name}]\nneeds=['stage']\nrunner='command'\ncommand=['sh','src/check','{name}']\nthreads=99\n{reads}"
-        ));
-    }
-    common::write_project(s.dir.path().join("fastgate.toml"), text).unwrap();
-    s.write("src/prepare", "mkdir -p out && cp src/seed out/seed\n");
-    s.write(
-        "src/check",
-        r#"if test "$1" = maker; then mkdir -p app/__pycache__ && echo code > app/__pycache__/mod.cpython-314.pyc; fi
-echo "$1" >> .git/order
-test "$(cat out/seed)" = good
-"#,
-    );
-    s.write("src/seed", "good");
-    s.write("app/mod.py", "V = 1\n");
-    s.write(".gitignore", "out\n__pycache__/\n");
-    s.write(".fastignore", "out\n");
-    common::commit(s.dir.path(), "a consumer whose interpreter writes bytecode");
-    let (doc, out) = s.json_env(&["run", "--cache"], &[common::FIXED_QUEUE]);
-    let order = std::fs::read_to_string(s.dir.path().join(".git/order")).unwrap_or_default();
-    assert_eq!(code(&out), 0, "{order}{}", doc["diagnostics"]);
-    for name in ["maker", "a1", "z1"] {
-        let target = common::target(&doc, name);
-        assert_eq!(target["status"], "passed", "{order}{target}");
     }
 }

@@ -6,7 +6,7 @@
 
 pub(crate) mod human;
 
-use fastgate_base::progress::{State, Target as Shown, time_left};
+use fastgate_base::progress::{self, Doing, State, time_left};
 use fastgate_base::time::millis;
 use fastgate_status::wait::QueueWait;
 use serde::Serialize;
@@ -22,6 +22,20 @@ pub(crate) struct Planned {
     pub median: Option<Duration>,
     /// The cases that the newest of those runs judged; `None` with no history.
     pub cases: Option<usize>,
+    /// The steps it needs.
+    pub needs: Vec<String>,
+}
+
+/// One step that targets of the run need.
+#[derive(Debug, Clone)]
+struct Step {
+    name: String,
+    state: State,
+    /// How many workers run it now.
+    running: usize,
+    failed: bool,
+    started: Option<Instant>,
+    ended: Option<Instant>,
 }
 
 #[derive(Debug, Clone)]
@@ -47,6 +61,8 @@ impl Target {
 pub(crate) struct Model {
     origin: Instant,
     targets: Vec<Target>,
+    /// Those that the targets need, each once.
+    steps: Vec<Step>,
     /// The targets run one after another in one lease, as one lane; otherwise each target is a
     /// lane of its own.
     serial: bool,
@@ -56,8 +72,22 @@ pub(crate) struct Model {
 
 impl Model {
     pub(crate) fn new(origin: Instant, planned: Vec<Planned>) -> Self {
+        let mut steps: Vec<Step> = Vec::new();
+        for name in planned.iter().flat_map(|plan| &plan.needs) {
+            if steps.iter().all(|step| step.name != *name) {
+                steps.push(Step {
+                    name: name.clone(),
+                    state: State::Queued,
+                    running: 0,
+                    failed: false,
+                    started: None,
+                    ended: None,
+                });
+            }
+        }
         Self {
             origin,
+            steps,
             targets: planned
                 .into_iter()
                 .map(|plan| Target {
@@ -110,6 +140,27 @@ impl Model {
             t.waits.clear();
             t.becomes(state)
         })
+    }
+
+    /// The step starts, or it ended and `passed` or not. Targets that prepare apart run it once
+    /// each, and then it runs until the last of them told its end.
+    pub(crate) fn step(&mut self, name: &str, passed: Option<bool>, now: Instant) -> bool {
+        let Some(step) = self.steps.iter_mut().find(|step| step.name == name) else {
+            return false;
+        };
+        step.started.get_or_insert(now);
+        step.running = match passed {
+            None => step.running + 1,
+            Some(_) => step.running.saturating_sub(1),
+        };
+        step.failed |= passed == Some(false);
+        step.ended = (step.running == 0).then_some(now);
+        let state = match (step.running, step.failed) {
+            (0, true) => State::Failed,
+            (0, false) => State::Passed,
+            _ => State::Running,
+        };
+        std::mem::replace(&mut step.state, state) != state
     }
 
     /// A command of the target, or of a step it needs, waits for room to start, for want of `why`.
@@ -182,12 +233,13 @@ impl Model {
         self.queue.as_ref().map(|(wait, _)| wait)
     }
 
-    /// The targets as other programs see them, with moments on the clock that read `now_ms` at
-    /// `now`. A target that ended without starting answered from its stored pass.
-    pub(crate) fn shown(&self, (now, now_ms): (Instant, u64)) -> Vec<Shown> {
+    /// The run as other programs see it, with moments on the clock that read `now_ms` at `now`. A
+    /// target that ended without starting answered from its stored pass. A step with no end is over
+    /// once every target that needs it has ended.
+    pub(crate) fn shown(&self, (now, now_ms): (Instant, u64)) -> Doing {
         let origin = now_ms.saturating_sub(millis(now.saturating_duration_since(self.origin)));
         let at = |t: Instant| origin + millis(t.saturating_duration_since(self.origin));
-        let targets = self.targets.iter().map(|t| Shown {
+        let targets = self.targets.iter().map(|t| progress::Target {
             name: t.plan.name.clone(),
             state: t.state,
             started_ms: t.started.map(at),
@@ -196,8 +248,25 @@ impl Model {
             usual_ms: t.plan.median.map(millis),
             tests: t.plan.cases.and_then(|n| u64::try_from(n).ok()),
             waits: t.waits.last().cloned(),
+            needs: t.plan.needs.clone(),
         });
-        targets.collect()
+        let wanted = |step: &Step| {
+            let mut left = self.targets.iter().filter(|t| !t.state.ended());
+            left.any(|t| t.plan.needs.contains(&step.name))
+        };
+        let steps = self.steps.iter().map(|step| progress::Step {
+            name: step.name.clone(),
+            state: match step.state {
+                State::Queued | State::Running if !wanted(step) => State::NotRun,
+                state => state,
+            },
+            started_ms: step.started.map(at),
+            ended_ms: step.ended.map(at),
+        });
+        Doing {
+            targets: targets.collect(),
+            steps: steps.collect(),
+        }
     }
 
     pub(crate) fn snapshot(&self, now: Instant) -> Snapshot {

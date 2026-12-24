@@ -2,8 +2,10 @@ use super::*;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 
+/// Both clients of a run have the same service, side by side and one after another, and no pass of
+/// theirs is stored before it has stopped.
 #[test]
-fn no_pass_can_be_read_during_stop() {
+fn one_service_for_each_run_and_no_pass_can_be_read_during_its_stop() {
     for serial in [false, true] {
         for action in ["pass", "fail", "edit"] {
             barrier(serial, action);
@@ -56,7 +58,30 @@ fi
                 "{serial} {action} {doc}"
             );
         });
+        if action == "pass" {
+            one_service(p, root, env, serial);
+        }
     });
+}
+
+/// After a run of both clients that passed: they had one service, which has stopped. A reused pass
+/// starts none, and the next run that starts a client has a service of its own.
+fn one_service(p: &Project, root: &Path, env: &[(&str, &str)], serial: bool) {
+    let read = |file: &str| fs::read_to_string(root.join(file)).unwrap();
+    let starts = read("starts");
+    assert_eq!(starts.lines().count(), 1, "serial {serial}");
+    assert_eq!(read("uses"), starts.repeat(2), "serial {serial}");
+    assert_eq!(read("stops"), starts, "serial {serial}");
+    if serial {
+        return;
+    }
+    common::assert_reused(&p.json(BOTH, env).0, &["a", "b"]);
+    assert_eq!(read("starts"), starts);
+    let again = p.run(&["run", "a", "b", "--no-cache"], env);
+    assert!(again.status.success(), "{}", stderr(&again));
+    let after = read("starts");
+    assert_eq!(after.lines().count(), 2);
+    assert_ne!(after.lines().next(), after.lines().last());
 }
 
 #[test]

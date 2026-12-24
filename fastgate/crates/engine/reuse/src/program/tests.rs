@@ -1,4 +1,4 @@
-use super::{Facts, Hash, Look, Mode, Passes, checkout, storable};
+use super::{Facts, Hash, Look, Mode, Passes, Under, checkout, storable};
 use crate::table::{Language, Table};
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -53,39 +53,119 @@ fn the_order_a_language_finds_libraries_and_names_in_is_no_fact() {
     assert_eq!(turned.key(), facts().key());
 }
 
+/// The answer for the test `test` with `facts` when no pass is drawn, and where its pass lies.
+fn look(passes: &Passes, facts: &Facts, test: &str) -> (Look, Under) {
+    passes.look(facts.key(), test, Mode::On, &mut || false)
+}
+
 #[test]
-fn a_stored_pass_is_kept_until_it_is_forgotten() {
+fn a_stored_pass_is_kept_until_its_test_was_red() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let folder = dir.path().join("passes");
+    let passes = Passes::open(&folder);
+    let store = |facts: &Facts, test: &str| {
+        let (_, under) = look(&passes, facts, test);
+        passes.store(&under).expect("stored");
+    };
+    let is = |facts: &Facts, test: &str| look(&passes, facts, test).0;
+    let (facts, other) = (facts(), Facts::default());
+    assert_eq!(is(&facts, "a"), Look::Run);
+    for of in [&facts, &other] {
+        store(of, "a");
+        assert_eq!(is(of, "a"), Look::Kept);
+    }
+    // An older version of fastgate names a pass by its key alone, and finds it.
+    assert!(folder.join(facts.key().as_str()).is_file());
+    let another = Facts {
+        program: [7; 32],
+        ..Facts::default()
+    };
+    store(&another, "b");
+    // So a run that knows the key deletes that file beside the mark.
+    let (_, under) = look(&passes, &other, "a");
+    passes.forget(&under);
+    assert!(!folder.join(other.key().as_str()).exists());
+    store(&other, "a");
+    // A run of the test alone, or one that reuses nothing, opens the same folder and knows no key.
+    let elsewhere = Passes::new(&folder);
+    for round in ["once", "twice"] {
+        elsewhere.red("a");
+        for of in [&facts, &other] {
+            assert_eq!(is(of, "a"), Look::Run, "{round}");
+        }
+        assert_eq!(is(&another, "b"), Look::Kept, "{round}");
+        store(&facts, "a");
+        assert_eq!(is(&facts, "a"), Look::Kept, "{round}");
+        assert_eq!(is(&other, "a"), Look::Run, "{round}");
+    }
+}
+
+/// Both runs start the test over the same files. The green one began before the red one ended, so
+/// what it stores counts for nothing.
+#[test]
+fn a_run_that_began_before_a_red_end_stores_no_pass() {
     let dir = tempfile::tempdir().expect("a folder");
     let passes = Passes::open(&dir.path().join("passes"));
-    let (key, other) = (facts().key(), Facts::default().key());
-    let mut never = || false;
-    assert_eq!(passes.look(&key, Mode::On, &mut never), Look::Run);
-    passes.store(&key).expect("stored");
-    assert_eq!(passes.look(&key, Mode::On, &mut never), Look::Kept);
-    assert_eq!(passes.look(&other, Mode::On, &mut never), Look::Run);
-    // Another run of the project opens the same passes.
-    let again = Passes::open(&dir.path().join("passes"));
-    assert_eq!(again.look(&key, Mode::On, &mut never), Look::Kept);
-    again.forget(&key);
-    assert_eq!(passes.look(&key, Mode::On, &mut never), Look::Run);
+    let facts = facts();
+    // The first look makes the folder, so the red end leaves its mark although no pass is there.
+    let (_, first) = look(&passes, &facts, "a");
+    passes.red("a");
+    passes.store(&first).expect_err("red meanwhile");
+    let (_, second) = look(&passes, &facts, "a");
+    // A writer that a version without marks held back stores under the old name.
+    fs::write(dir.path().join("passes").join(facts.key().as_str()), "").expect("write");
+    assert_eq!(look(&passes, &facts, "a").0, Look::Run);
+    passes.store(&second).expect("stored");
+    assert_eq!(look(&passes, &facts, "a").0, Look::Kept);
+    passes.red("a");
+    passes.store(&second).expect_err("red again");
+}
+
+/// A folder that nothing ever looked in stays as it is. Where the mark cannot be written, all passes
+/// go, and one whose mark cannot be read is none.
+#[test]
+fn a_mark_that_cannot_be_kept_or_read_leaves_no_pass() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let folder = dir.path().join("passes");
+    let passes = Passes::open(&folder);
+    passes.red("a");
+    assert!(!folder.exists());
+    let facts = facts();
+    let (_, under) = look(&passes, &facts, "a");
+    passes.store(&under).expect("stored");
+    // A file in the place of the marks' folder refuses the mark, as a full disk does.
+    fs::write(folder.join("red"), "").expect("write");
+    passes.red("a");
+    fs::remove_file(folder.join("red")).ok();
+    assert_eq!(look(&passes, &facts, "a").0, Look::Run);
+
+    passes.red("a");
+    let mark = fs::read_dir(folder.join("red")).expect("the marks");
+    let mark = mark.map(|mark| mark.expect("a mark").path()).next();
+    let mark = mark.expect("a mark");
+    fs::remove_file(&mark).expect("removed");
+    fs::create_dir(&mark).expect("a folder");
+    let (found, under) = look(&passes, &facts, "a");
+    assert_eq!(found, Look::Run);
+    passes.store(&under).expect_err("no mark");
 }
 
 #[test]
 fn a_kept_pass_runs_with_reuse_off_and_is_checked_in_a_sample_or_a_shadow_run() {
     let dir = tempfile::tempdir().expect("a folder");
     let passes = Passes::open(dir.path());
-    let key = facts().key();
-    passes.store(&key).expect("stored");
+    let (_, under) = look(&passes, &facts(), "a");
+    passes.store(&under).expect("stored");
     let mut asked = Vec::new();
     let mut draw = || {
         asked.push(());
         true
     };
-    assert_eq!(passes.look(&key, Mode::On, &mut draw), Look::Check);
-    assert_eq!(passes.look(&key, Mode::Shadow, &mut draw), Look::Check);
-    assert_eq!(passes.look(&key, Mode::Off, &mut draw), Look::Run);
-    let unstored = Facts::default().key();
-    assert_eq!(passes.look(&unstored, Mode::Shadow, &mut draw), Look::Run);
+    let mut look = |facts: Facts, mode| passes.look(facts.key(), "a", mode, &mut draw).0;
+    assert_eq!(look(facts(), Mode::On), Look::Check);
+    assert_eq!(look(facts(), Mode::Shadow), Look::Check);
+    assert_eq!(look(facts(), Mode::Off), Look::Run);
+    assert_eq!(look(Facts::default(), Mode::Shadow), Look::Run);
     assert_eq!(asked.len(), 1, "only a kept pass is drawn");
 }
 

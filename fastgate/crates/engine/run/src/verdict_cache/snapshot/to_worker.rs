@@ -18,6 +18,8 @@ pub(in crate::verdict_cache) struct SnapshotHandoff {
     warning: Option<String>,
     computed: BTreeSet<String>,
     #[serde(deserialize_with = "Option::deserialize")]
+    wrapped: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
     test_files: Option<Vec<String>>,
     leads_back: bool,
     #[serde(deserialize_with = "Option::deserialize")]
@@ -38,6 +40,7 @@ impl Snapshot {
         let Self {
             warning,
             computed,
+            wrapped,
             test_files,
             leads_back,
             tests_from,
@@ -47,9 +50,11 @@ impl Snapshot {
             outputs,
             // The target's note, which goes with it, ends with these words.
             data_note: _,
-            // The coordinator is done with both: it has decided, and made the build folders.
+            // The coordinator is done with these: it has decided, made the build folders, and tells
+            // each worker behind a step where the others build.
             draft: _,
             unbuilt: _,
+            builds: _,
             // Each is a hash of the fields above.
             digest: _,
             toolchain: _,
@@ -62,6 +67,7 @@ impl Snapshot {
         Some(SnapshotHandoff {
             warning: warning.clone(),
             computed: computed.clone(),
+            wrapped: wrapped.clone(),
             test_files: test_files.clone(),
             leads_back: *leads_back,
             tests_from: *tests_from,
@@ -83,6 +89,7 @@ impl Snapshot {
         let SnapshotHandoff {
             warning,
             computed,
+            wrapped,
             test_files,
             leads_back,
             tests_from,
@@ -97,6 +104,7 @@ impl Snapshot {
         let outputs = Outputs::from_handoff(outputs, top, prefix, &place.exclude, root)?;
         Some(Self {
             computed,
+            wrapped,
             test_files,
             leads_back,
             tests_from,

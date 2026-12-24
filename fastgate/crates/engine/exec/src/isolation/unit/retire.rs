@@ -3,7 +3,7 @@
 
 use super::Unit;
 use crate::isolation::handle::Retirement;
-use crate::isolation::phase::{UnitEvent, UnitPhase};
+use crate::isolation::phase::{Illegal, UnitEvent, UnitPhase};
 use crate::isolation::stop::{StopEvent, StopPlan, StopReason, StopSent, StopStep};
 use std::time::{Duration, Instant};
 
@@ -26,21 +26,10 @@ impl Unit {
             Err(illegal) => return Retirement::Unknown(illegal.to_string()),
         };
         loop {
-            if let Some(step) = step_due(&phase) {
-                let sent = match self.stop(step) {
-                    Ok(sent) => sent,
-                    Err(why) => {
-                        trouble = why;
-                        StopSent::Sent(step)
-                    }
-                };
-                if matches!(phase, UnitPhase::Stopping(StopPlan::Asked { .. })) {
-                    phase = match phase.advance(UnitEvent::Stop(StopEvent::Sent(sent))) {
-                        Ok(phase) => phase,
-                        Err(illegal) => return Retirement::Unknown(illegal.to_string()),
-                    };
-                }
-            }
+            phase = match self.send_due(phase, &mut trouble) {
+                Ok(phase) => phase,
+                Err(illegal) => return Retirement::Unknown(illegal.to_string()),
+            };
             let census = self.census();
             if let crate::isolation::handle::Census::Unreadable(why) = &census {
                 trouble.clone_from(why);
@@ -68,6 +57,26 @@ impl Unit {
                 Err(illegal) => return Retirement::Unknown(illegal.to_string()),
             };
         }
+    }
+
+    /// Sends the step `phase` is due, and notes in `trouble` why it could not be sent. A backend
+    /// without a polite stop gets the hard one at the same look, because a look at a busy machine
+    /// can outlast the grace, and the next one would then give up with nothing sent.
+    fn send_due(&self, mut phase: UnitPhase, trouble: &mut String) -> Result<UnitPhase, Illegal> {
+        while let Some(step) = step_due(&phase) {
+            let sent = self.stop(step).unwrap_or_else(|why| {
+                *trouble = why;
+                StopSent::Sent(step)
+            });
+            let first = matches!(phase, UnitPhase::Stopping(StopPlan::Asked { .. }));
+            if first {
+                phase = phase.advance(UnitEvent::Stop(StopEvent::Sent(sent)))?;
+            }
+            if !(first && matches!(sent, StopSent::Unavailable { .. })) {
+                break;
+            }
+        }
+        Ok(phase)
     }
 }
 

@@ -32,15 +32,16 @@ fn typecheck(doc: &Value) -> &Value {
     &doc["rungs"][1]
 }
 
-#[test]
-fn a_lint_clippy_pass_covers_the_typecheck_rung_without_a_typecheck_unit() {
-    let sample = lint_clippy_with("");
-    sample.write("src/child.rs", "pub fn child() { /* changed */ }\n");
-    let (doc, invocations) = counted(&sample, &["gate", "--changed"], 0);
-    assert_eq!(invocations, 1, "{doc:#}");
+/// Asserts that lint Clippy ran `runs` times for `args` and covers the typecheck rung, which has no
+/// unit of its own, and returns the modules that it credits.
+fn credited(sample: &Sample, args: &[&str], runs: usize) -> Value {
+    let (doc, invocations) = counted(sample, args, 0);
+    assert_eq!(invocations, runs, "{doc:#}");
     let rung = typecheck(&doc);
     assert_eq!(rung["status"], "passed", "{doc:#}");
-    assert_eq!(rung["details"]["lint_credit"]["clippy"][0], "src/child.rs");
+    let credit = &rung["details"]["lint_credit"]["clippy"];
+    assert!(credit.is_array(), "{doc:#}");
+    credit.clone()
 }
 
 /// fastgate never opens such a program, so no later command may rest on its pass. The gate that
@@ -78,31 +79,21 @@ fn a_clippy_from_a_private_folder_covers_the_typecheck_rung_of_its_own_gate_alon
 fn a_second_gate_credits_from_its_own_lint_pass_and_never_from_the_first() {
     let sample = lint_clippy_with("");
     sample.write("src/child.rs", "pub fn child() { /* changed */ }\n");
-    let (first, invocations) = counted(&sample, &["gate", "--changed"], 0);
-    assert_eq!(invocations, 1, "{first:#}");
+    let first = credited(&sample, &["gate", "--changed"], 1);
+    assert_eq!(first[0], "src/child.rs");
     // A new file ends the lint unit's pass, so the next gate checks again and credits only what
     // that check proved.
     sample.write("notes.txt", "not a Rust input\n");
-    let (doc, invocations) = counted(&sample, &["gate", "--changed"], 0);
-    assert_eq!(invocations, 1, "{doc:#}");
-    let rung = typecheck(&doc);
-    assert_eq!(rung["status"], "passed", "{doc:#}");
-    assert_eq!(rung["details"]["lint_credit"]["clippy"][0], "src/child.rs");
+    let second = credited(&sample, &["gate", "--changed"], 1);
+    assert_eq!(second[0], "src/child.rs");
 }
 
 #[test]
-fn an_unchanged_gate_credits_from_the_kept_lint_pass() {
+fn a_full_gate_credits_from_the_lint_pass_and_an_unchanged_one_from_the_kept_pass() {
     let sample = lint_clippy_with("");
-    let (first, invocations) = counted(&sample, &["gate", "--all"], 0);
-    assert_eq!(invocations, 1, "{first:#}");
-    let (doc, invocations) = counted(&sample, &["gate", "--all"], 0);
-    assert_eq!(invocations, 0, "{doc:#}");
-    let rung = typecheck(&doc);
-    assert_eq!(rung["status"], "passed", "{doc:#}");
-    assert!(
-        rung["details"]["lint_credit"]["clippy"].is_array(),
-        "{doc:#}"
-    );
+    for runs in [1, 0] {
+        credited(&sample, &["gate", "--all"], runs);
+    }
 }
 
 /// Its lint twin may be answered by a pass, and such a unit takes no stored answer.
@@ -145,19 +136,6 @@ fn an_orphan_module_stays_uncovered_on_both_rungs() {
         assert!(diagnostics.contains("FG9016"), "{rung}");
         assert!(diagnostics.contains("src/orphan.rs"), "{rung}");
     }
-}
-
-#[test]
-fn a_full_gate_needs_the_lint_clippy_pass_for_a_provider_only_typecheck_rung() {
-    let sample = lint_clippy_with("");
-    let (doc, invocations) = counted(&sample, &["gate", "--all"], 0);
-    assert_eq!(invocations, 1, "{doc:#}");
-    let rung = typecheck(&doc);
-    assert_eq!(rung["status"], "passed", "{doc:#}");
-    assert!(
-        rung["details"]["lint_credit"]["clippy"].is_array(),
-        "{doc:#}"
-    );
 }
 
 #[test]
@@ -220,16 +198,19 @@ fn a_gate_with_uncommitted_ignore_rules_lends_the_lint_pass() {
 /// A lint command unit that adds a Rust file after the gate chose the typecheck rung's work.
 const ADDS_EXTRA: &str = "[target.lint-command]\nrunner = \"command\"\nrung = \"lint\"\ncommand = [\"sh\", \"-c\", \"printf 'pub fn extra() {}\\\\n' > src/extra.rs\"]\nboundary = 'lane-test'\n";
 
-/// The typecheck rung's work was chosen before the lint rung ran, so a file that a lint process
-/// added makes the rung choose again, and the gate stops on the move rather than pass without it.
+/// The typecheck rung's work was chosen before the lint rung ran, so the gate stops on a file that
+/// a lint process added rather than pass without it.
 #[test]
 fn a_file_that_a_lint_command_unit_adds_stops_the_typecheck_rung() {
     let sample = lint_clippy_with(ADDS_EXTRA);
     sample.write("src/child.rs", "pub fn child() { /* changed */ }\n");
     let (doc, _) = counted(&sample, &["gate", "--changed"], 3);
-    let rung = typecheck(&doc);
-    assert_eq!(rung["status"], "could-not-run", "{doc:#}");
-    assert!(rung.to_string().contains("FG9013"), "{rung}");
+    assert_eq!(typecheck(&doc)["status"], "not-run", "{doc:#}");
+    let said = doc["diagnostics"].to_string();
+    assert!(
+        said.contains("FG9013") && said.contains("src/extra.rs"),
+        "{doc:#}"
+    );
 }
 
 /// The gate whose typecheck command unit moved `src/child.rs` stops that rung with FG9013, which
@@ -242,7 +223,7 @@ fn withdrawn(sample: &Sample) {
     let diagnostics = rung["details"]["diagnostics"].to_string();
     assert!(diagnostics.contains("FG9013"), "{rung}");
     assert!(
-        diagnostics.contains("while its command units ran: ")
+        diagnostics.contains("changed before the typecheck rung ended: ")
             && diagnostics.contains("src/child.rs"),
         "{rung}"
     );

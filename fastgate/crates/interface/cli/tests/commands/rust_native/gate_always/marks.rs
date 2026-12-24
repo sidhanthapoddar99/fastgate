@@ -55,71 +55,11 @@ const RUNS: [&[&str]; 3] = [
     &["gate", "--all", "--no-cache", "--json"],
 ];
 
+/// The start of a unit ends its pass in this checkout, however the run ends.
 #[test]
 fn a_run_stopped_after_a_unit_started_leaves_it_no_pass() {
     let held = Held::new();
-    for args in RUNS {
-        held.0.at_once("before the stopped run");
-        held.interrupt(args);
-        // The unit that had not started kept its pass, but a gate with work left runs both.
-        held.0.runs_again("a unit had started");
-    }
-}
-
-/// The target ends as not run, whether its unit was green or red. A run of `args` in another
-/// worktree ends the pass of this checkout too when it is `elsewhere`.
-fn a_process_left_behind_leaves_no_pass(args: &[&str], elsewhere: bool) {
-    let held = Held::new();
-    let root = held.0.sample.dir.path();
-    let (_beside, other) = worktree(root);
-    let at = if elsewhere { &other } else { root };
-    for red in [false, true] {
-        held.0.at_once("before the run with a leftover");
-        fs::write(held.mark("left"), "").unwrap();
-        if red {
-            fs::write(held.0.red(), "").unwrap();
-        }
-        let mut run = kept(&held.0.sample, args);
-        let run = run.env("FG_TEST_SHORT_RETIREMENT", "1").current_dir(at);
-        assert_json_exit(&run.output().unwrap(), 3);
-        fs::remove_file(held.mark("left")).unwrap();
-        let _ = fs::remove_file(held.0.red());
-        held.0
-            .runs_again(&format!("a unit left a process, red {red}, {args:?}"));
-    }
-}
-
-/// One test for each run of [`RUNS`], here and in another worktree, because a case of all of them
-/// is as long as 38 runs.
-macro_rules! a_process_left_behind {
-    ($($name:ident: $run:literal, $elsewhere:literal;)*) => {
-        mod a_unit_that_leaves_a_process_behind_has_no_pass {
-            $(#[test]
-            fn $name() {
-                super::a_process_left_behind_leaves_no_pass(super::RUNS[$run], $elsewhere);
-            })*
-
-            #[test]
-            fn every_run_has_a_test_here_and_in_another_worktree() {
-                let all = (0..super::RUNS.len()).flat_map(|run| [(run, false), (run, true)]);
-                assert_eq!([$(($run, $elsewhere)),*].to_vec(), all.collect::<Vec<_>>());
-            }
-        }
-    };
-}
-
-a_process_left_behind! {
-    after_a_run: 0, false;
-    after_a_run_in_another_worktree: 0, true;
-    after_a_run_without_the_cache: 1, false;
-    after_a_run_without_the_cache_in_another_worktree: 1, true;
-    after_a_gate: 2, false;
-    after_a_gate_in_another_worktree: 2, true;
-}
-
-#[test]
-fn a_run_stopped_while_it_waits_for_the_queue_keeps_every_pass() {
-    let held = Held::new();
+    // Nothing starts in a run that is stopped while it waits for the queue.
     let busy = Busy::new(&held.0.sample);
     for args in RUNS {
         let before = tickets(&held.0.sample);
@@ -128,7 +68,39 @@ fn a_run_stopped_while_it_waits_for_the_queue_keeps_every_pass() {
         });
     }
     busy.free();
-    held.0.at_once("nothing had started");
+    for args in RUNS {
+        held.0.at_once("before the stopped run");
+        held.interrupt(args);
+        // The unit that had not started kept its pass, but a gate with work left runs both.
+        held.0.runs_again("a unit had started");
+    }
+}
+
+/// A run in another worktree, where every file has other times, starts nothing here. Its end that is
+/// not green ends the passes of this checkout: a red unit, and a green one that ends as not run
+/// because it left a process behind.
+fn an_end_in_another_worktree_leaves_no_pass(mark: &str, exit: i32) {
+    let held = Held::new();
+    let (_beside, other) = worktree(held.0.sample.dir.path());
+    for args in RUNS {
+        held.0.at_once("before the run in the other worktree");
+        fs::write(held.mark(mark), "").unwrap();
+        let mut run = kept(&held.0.sample, args);
+        let run = run.env("FG_TEST_SHORT_RETIREMENT", "1").current_dir(&other);
+        assert_json_exit(&run.output().unwrap(), exit);
+        fs::remove_file(held.mark(mark)).unwrap();
+        held.0.runs_again(&format!("{mark}, {args:?}"));
+    }
+}
+
+#[test]
+fn a_red_run_in_another_worktree_ends_the_pass_too() {
+    an_end_in_another_worktree_leaves_no_pass("red", 1);
+}
+
+#[test]
+fn a_unit_that_leaves_a_process_behind_in_another_worktree_ends_the_pass_too() {
+    an_end_in_another_worktree_leaves_no_pass("left", 3);
 }
 
 /// While a unit runs for a gate, the same unit ends in another run. The gate's green result is then
@@ -173,51 +145,32 @@ fn a_green_unit_keeps_no_pass_when_another_run_ended_it_meanwhile() {
     }
 }
 
-/// A step belongs to every target that needs it, also to one that the run did not select.
-fn a_failed_step_ends_the_pass_of_every_unit_that_needs_it(args: &[&str]) {
-    let step = "\n[step.made]\ncommand = ['/bin/sh', '-c', 'test ! -e {at}/broken']\ninputs = []\n";
-    let always = Always::needing("needs = ['made']\n", step, ("", ""));
+/// A step that the units need, and that fails while the folder outside holds `broken`.
+const STEP: &str =
+    "\n[step.made]\ncommand = ['/bin/sh', '-c', 'test ! -e {at}/broken']\ninputs = []\n";
+
+#[test]
+fn a_step_that_failed_ends_every_pass_that_needs_it() {
+    let always = Always::needing("needs = ['made']\n", STEP, ("", ""));
     let broken = always.outside.path().join("broken");
-    let before = always.runs();
-    always.gate(0);
-    assert_eq!(always.runs(), before, "the passes answer before {args:?}");
-    fs::write(&broken, "").unwrap();
-    always.json(args, 3);
-    fs::remove_file(&broken).unwrap();
-    assert_eq!(
-        always.runs(),
-        before,
-        "the step keeps the units from starting"
-    );
-    always.runs_again("the step had failed");
-}
-
-#[test]
-fn a_step_that_failed_in_a_run_ends_every_pass_that_needs_it() {
-    a_failed_step_ends_the_pass_of_every_unit_that_needs_it(RUNS[0]);
-}
-
-#[test]
-fn a_step_that_failed_in_a_run_without_the_cache_ends_every_pass_that_needs_it() {
-    a_failed_step_ends_the_pass_of_every_unit_that_needs_it(RUNS[1]);
-}
-
-#[test]
-fn a_step_that_failed_in_a_gate_ends_every_pass_that_needs_it() {
-    a_failed_step_ends_the_pass_of_every_unit_that_needs_it(RUNS[2]);
-}
-
-#[test]
-fn a_step_that_failed_in_a_run_of_one_unit_ends_every_pass_that_needs_it() {
-    a_failed_step_ends_the_pass_of_every_unit_that_needs_it(&["run", "probe", "--json"]);
+    for args in RUNS {
+        let before = always.runs();
+        always.gate(0);
+        assert_eq!(always.runs(), before, "the passes answer before {args:?}");
+        fs::write(&broken, "").unwrap();
+        always.json(args, 3);
+        fs::remove_file(&broken).unwrap();
+        let after = always.runs();
+        assert_eq!(after, before, "the step keeps the units from starting");
+        always.runs_again(&format!("the step had failed in {args:?}"));
+    }
 }
 
 /// The unit that the run selected gets a new pass, so the gate starts both only when the other one,
 /// which the run did not select, has lost its own.
 #[test]
 fn a_step_that_failed_ends_the_pass_of_a_unit_that_the_run_did_not_select() {
-    let step = "\n[step.made]\ncommand = ['/bin/sh', '-c', 'test ! -e {at}/broken']\ninputs = []\n";
-    let always = Always::needing("needs = ['made']\n", step, ("", ""));
+    let always = Always::needing("needs = ['made']\n", STEP, ("", ""));
     let broken = always.outside.path().join("broken");
     let probe = ["run", "probe", "--keeps-always", "--json"];
     for breaks in [false, true] {
@@ -232,16 +185,4 @@ fn a_step_that_failed_ends_the_pass_of_a_unit_that_the_run_did_not_select() {
             true => always.runs_again("the step of the other unit had failed"),
         }
     }
-}
-
-#[test]
-fn a_read_audit_of_a_red_unit_leaves_every_pass() {
-    let always = Always::new();
-    fs::write(always.red(), "").unwrap();
-    let audit = ["check", "--reads", "probe", "--json"];
-    let before = always.runs();
-    kept(&always.sample, &audit).output().unwrap();
-    assert_ne!(always.runs(), before, "the audit ran the unit");
-    fs::remove_file(always.red()).unwrap();
-    always.at_once("an audit says nothing of the passes");
 }

@@ -177,6 +177,16 @@ fn shared_build_check_requires_matching_coordinator_digest_and_compiler() {
         None,
     );
     assert_eq!(shared_build_check(&same, &snap2, Some(snap2.key())), None);
+
+    std::fs::remove_file(dir.path().join("in.txt")).unwrap();
+    assert_shared_refused(
+        &same,
+        &snapshot_fixture("rustc 1.100.1", dir.path()),
+        Some(snap2.key()),
+        Some(SharedChange::Files),
+        "files changed",
+        Some("compiler"),
+    );
 }
 
 /// A coordinator key whose files part matches and whose strict part does not differs only in the

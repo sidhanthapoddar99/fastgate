@@ -10,6 +10,7 @@ mod git;
 mod handoff;
 pub mod ignored;
 mod list;
+mod moves;
 mod opens;
 mod owners;
 mod pool;
@@ -21,6 +22,7 @@ mod store;
 
 pub use changes::Changed;
 pub use git::HEAD_LOG;
+pub use moves::{Move, Moves};
 pub use opens::Opens;
 pub use seen::Kind;
 

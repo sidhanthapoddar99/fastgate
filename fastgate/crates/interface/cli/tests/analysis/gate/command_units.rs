@@ -48,6 +48,8 @@ pub(super) fn commands(doc: &Value, rung: usize) -> Vec<String> {
         .collect()
 }
 
+/// Each unit runs on its own rung and fails it, a gate of changes runs only the units that they
+/// reach, and an unchanged unit answers from its pass.
 #[test]
 fn command_units_run_on_their_rungs_and_fail_them() {
     if guard_off() {
@@ -61,51 +63,28 @@ fn command_units_run_on_their_rungs_and_fail_them() {
     assert_eq!(commands(&doc, 1), ["app-shapes"], "{doc:#}");
     assert_eq!(commands(&doc, 3), ["app-layout"], "{doc:#}");
 
-    fs::write(root.join("app/style.txt"), "bad\n").unwrap();
-    commit(root, "a style the lint command refuses");
-    let doc = gate(&sample, &["--all"], 1);
-    assert_eq!(statuses(&doc), ["failed", "not-run", "not-run", "not-run"]);
-
-    fs::write(root.join("app/style.txt"), "ok\n").unwrap();
-    fs::write(root.join("app/layout.txt"), "bad\n").unwrap();
-    commit(root, "a layout the check command refuses");
-    let doc = gate(&sample, &["--all"], 1);
-    assert_eq!(statuses(&doc), ["passed", "passed", "passed", "failed"]);
-}
-
-#[test]
-fn an_unchanged_command_unit_answers_from_its_pass() {
-    if guard_off() {
-        return;
-    }
-    let sample = with_command_units();
-    gate(&sample, &["--all"], 0);
     let doc = gate(&sample, &["--all"], 0);
     for rung in [0, 1, 3] {
         let targets = &doc["rungs"][rung]["details"]["commands"]["targets"];
         let reused = targets[0]["reused"]["origin"].as_str();
-        assert!(
-            reused.is_some(),
-            "rung {rung} ran its command again: {doc:#}"
-        );
+        assert!(reused.is_some(), "rung {rung} ran again: {doc:#}");
     }
-}
 
-#[test]
-fn a_changed_gate_runs_the_command_units_its_changes_reach() {
-    if guard_off() {
-        return;
-    }
-    let sample = with_command_units();
-    let root = sample.dir.path();
     fs::write(root.join("app/layout.txt"), "bad\n").unwrap();
     let doc = gate(&sample, &["--changed"], 1);
     assert_eq!(statuses(&doc)[3], "failed", "{doc:#}");
     assert_eq!(commands(&doc, 3), ["app-layout"], "{doc:#}");
-    assert!(
-        commands(&doc, 0).is_empty(),
-        "the style did not change: {doc:#}"
-    );
+    let style = commands(&doc, 0);
+    assert!(style.is_empty(), "the style did not change: {doc:#}");
+    commit(root, "a layout the check command refuses");
+    let doc = gate(&sample, &["--all"], 1);
+    assert_eq!(statuses(&doc), ["passed", "passed", "passed", "failed"]);
+
+    fs::write(root.join("app/layout.txt"), "ok\n").unwrap();
+    fs::write(root.join("app/style.txt"), "bad\n").unwrap();
+    commit(root, "a style the lint command refuses");
+    let doc = gate(&sample, &["--all"], 1);
+    assert_eq!(statuses(&doc), ["failed", "not-run", "not-run", "not-run"]);
 }
 
 #[test]

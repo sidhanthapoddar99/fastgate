@@ -148,6 +148,7 @@ fn the_start_line_and_heartbeat_say_unknown_rather_than_guess() {
         filter: None,
         median: median.map(Duration::from_secs),
         cases,
+        needs: Vec::new(),
     };
     let known = Model::new(
         origin,
@@ -178,6 +179,7 @@ fn the_progress_says_what_a_start_waits_for_until_the_wait_is_over() {
         filter: None,
         median: None,
         cases: None,
+        needs: Vec::new(),
     };
     let mut model = Model::new(origin, ["a", "b", "c"].map(plan).into());
     let line = |model: &Model| heartbeat(&model.snapshot(origin));
@@ -188,7 +190,7 @@ fn the_progress_says_what_a_start_waits_for_until_the_wait_is_over() {
     assert_eq!(line(&model), said);
     assert!(model.waited("b"));
     assert_eq!(line(&model), said);
-    let shown = model.shown((origin, 0));
+    let shown = model.shown((origin, 0)).targets;
     let waits: Vec<_> = shown.iter().map(|t| t.waits.as_deref()).collect();
     assert_eq!(waits, [None, Some("memory is low"), None]);
     model.waits("c", "memory is low");

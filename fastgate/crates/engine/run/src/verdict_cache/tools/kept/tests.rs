@@ -137,6 +137,19 @@ fn the_list_is_kept_while_no_file_moved_and_the_tool_says_the_same() {
     }
 }
 
+/// A target that only answered from its pass, or stopped before its command, leaves the answers.
+#[test]
+fn the_answers_hold_while_nothing_was_started() {
+    let mut answers = Fixture::new().answers();
+    // Another test of this process may start a program at any moment, so one loud try says nothing.
+    assert!((0..200).any(|_| {
+        answers.next_phase();
+        !answers.after_commands()
+    }));
+    fastgate_base::started::count();
+    assert!(answers.after_commands());
+}
+
 #[test]
 fn a_file_that_moved_asks_the_list_again() {
     let fixture = Fixture::new();

@@ -2,7 +2,9 @@
 //! with other bytes loses every pass it holds, or finds one that another run stored.
 
 use super::*;
+use crate::input::{InputKind, InputStamp};
 use std::collections::BTreeMap;
+use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
 const CASE_KEY: [u8; 32] = *b"fastgate pinned verdict key 0001";
@@ -157,11 +159,12 @@ fn after_a_failure() {
     let failed = pinned_key(store, b"");
     let mut key = pinned_key(store, b"{\"build\":{}}");
     let root = fixture.root.path();
-    store.since_failure([&mut key], &failed, root);
+    let passes = store.passes(root, "run-1");
+    passes.since_failure([&mut key], &failed);
     assert_eq!(key.selector, SELECTOR, "no failure is remembered yet");
-    store.remember_failure(&failed, "run-1");
+    passes.fail(&failed);
     let mut other = failed.clone();
-    store.since_failure([&mut key, &mut other], &failed, root);
+    passes.since_failure([&mut key, &mut other], &failed);
     let since = |key: &VerdictKey, plain: &str| {
         let suffix = key.selector.strip_prefix(plain).unwrap().to_owned();
         assert!(suffix.starts_with(" since run-1-"), "{suffix}");
@@ -184,16 +187,14 @@ fn a_pass_of_the_last_format_is_not_found() {
     let mut last = key.clone();
     last.selector = LAST_FORMAT_SELECTOR.into();
     let pass = VerdictPass::new("last", counts(), store.verdict_cases(["case"]));
-    let attempt = attempt(store, root, "unit:core", &last);
-    store
-        .remember_verdict(root, &attempt, &last, pass, Vec::new())
-        .unwrap();
-    let found = |key: &VerdictKey| {
-        let lookup =
-            store.lookup_verdict(root, "unit:core", key, &Stamps::default(), SampleRate(0));
-        let (_, found) = lookup.into_attempt().unwrap();
-        matches!(found, Lookup::Hit(_))
+    let attempt = attempt(store, root, &last);
+    let keys = PassKeys {
+        pass: &last,
+        failed: &last,
     };
+    let passes = store.passes(root, "last");
+    passes.store(&attempt, keys, pass, Vec::new()).unwrap();
+    let found = |key: &VerdictKey| matches!(look_up(store, root, key).1, Lookup::Hit(_));
     assert!(found(&last), "the pass of the last format is stored");
     assert!(!found(&key), "and this format does not find it");
 }

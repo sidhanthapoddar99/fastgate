@@ -11,15 +11,18 @@ pub(crate) mod cap;
 pub(crate) mod costs;
 pub(crate) mod covered;
 pub(crate) mod explain;
+pub(crate) mod facts;
 pub(crate) mod failure_output;
 pub(crate) mod failures;
 pub(crate) mod faults;
+pub(crate) mod listed;
 pub(crate) mod model;
 pub(crate) mod order;
 pub(crate) mod output;
 pub(crate) mod overlap;
 pub(crate) mod phases;
 pub(crate) mod progress;
+pub(crate) mod proof;
 pub(crate) mod record;
 pub(crate) mod reused;
 pub(crate) mod skip_list;
@@ -340,9 +343,8 @@ pub(crate) fn last_times<'a>(
 /// say nothing of the whole target, nor it of them. History is a help, never a need: what cannot
 /// be read is unknown.
 pub(crate) fn expected(
-    home: &Home,
-    project: &ProjectId,
-    targets: &[String],
+    (home, project): (&Home, &ProjectId),
+    (graph, targets): (&fastgate_workspace::config::RunGraph, &[String]),
     filter: Option<&str>,
 ) -> Vec<model::Planned> {
     let reader = fastgate_analytics::timings::open_reader(home)
@@ -365,6 +367,7 @@ pub(crate) fn expected(
                 filter: filter.map(str::to_owned),
                 median: stats.map(|s| std::time::Duration::from_secs_f64(s.p50_ms / 1000.0)),
                 cases,
+                needs: graph.steps(name),
             }
         })
         .collect()

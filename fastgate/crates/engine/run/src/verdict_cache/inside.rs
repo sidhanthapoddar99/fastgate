@@ -7,7 +7,7 @@
 //! passes through it to a file, so they travel hidden under a key made for that one start. The key
 //! goes over stdin, because everybody on the machine can read the arguments of a program.
 
-use super::tools::{Answers, LIMIT, Told, start_wrap};
+use super::tools::{Answers, Told, start_wrap};
 use crate::language::ToolQuery;
 use crate::process::{Launcher, Opening};
 use fastgate_base::env::{ASK_ONLY, LAUNCHER_STRIPPED_NAMES, SLICE_ENV};
@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
@@ -295,9 +295,20 @@ impl Inside {
     }
 }
 
+/// Who says what changes for the programs under a `wrap`.
+#[derive(Clone, Copy)]
+pub(super) enum Says<'a> {
+    /// Fastgate's own program, which the `wrap` starts.
+    Itself,
+    /// Mise, whose shims stand around a tool as a `wrap` does. The words are then the question that has
+    /// its variables for an answer. It leaves out those that it takes away, which these are.
+    Mise(&'a BTreeSet<String>),
+}
+
 /// What a look asks under one `wrap`.
 pub(super) struct Under<'a> {
     pub(super) wrap: &'a [String],
+    pub(super) says: Says<'a>,
     pub(super) cwd: &'a Path,
     pub(super) launch: &'a Launch,
     /// Whether the variable is one whose value stays from start to start, as the project's language
@@ -305,11 +316,30 @@ pub(super) struct Under<'a> {
     pub(super) steady: &'a (dyn Fn(&str) -> bool + Sync),
 }
 
+/// Why nobody can tell what a `wrap` changes.
+struct Refused {
+    why: String,
+    /// What a user can do for the passes.
+    then: &'static str,
+    /// Whether the time ran out, so another start would only wait as long again.
+    late: bool,
+}
+
+impl From<(String, &'static str)> for Refused {
+    fn from((why, then): (String, &'static str)) -> Self {
+        let late = false;
+        Self { why, then, late }
+    }
+}
+
 impl Under<'_> {
     /// Names the `wrap` in a message by its first word, because another one can hold a secret.
     fn named(&self) -> String {
         let first = self.wrap.first().map_or("", String::as_str);
-        format!("the `wrap` that starts `{first}`")
+        match self.says {
+            Says::Itself => format!("the `wrap` that starts `{first}`"),
+            Says::Mise(_) => format!("`{}`", self.wrap.join(" ")),
+        }
     }
 
     /// The command that installs what is missing as the target's own start under the `wrap` does.
@@ -317,27 +347,59 @@ impl Under<'_> {
         question(self.wrap, self.cwd).map(|query| (query, self.named()))
     }
 
-    /// What fastgate's own program says under the `wrap`, when it runs there as this run does. An
-    /// error is why it does not, and what a user can do for the passes.
-    fn said(&self, limit: Duration) -> Result<Said, (String, &'static str)> {
+    /// Why fastgate's own program said nothing under the `wrap`, or nothing in time when it is `late`.
+    fn silent(&self, late: bool) -> Refused {
+        let answered = if late { "answer in time" } else { "answer" };
         let named = self.named();
-        let silent = || {
-            let then = "Start `cat` under this `wrap` by hand to see whether it starts and gets its \
-                        input.";
-            let why = format!("fastgate's own program did not answer under {named}");
-            (why, then)
+        let (why, then) = match self.says {
+            Says::Itself => (
+                format!("fastgate's own program did not {answered} under {named}"),
+                "Start `cat` under this `wrap` by hand to see whether it starts and gets its input.",
+            ),
+            Says::Mise(_) => (
+                format!("{named} did not {answered}"),
+                "Start it by hand in the target's folder to see why.",
+            ),
         };
+        Refused { why, then, late }
+    }
+
+    /// Tells what follows from `no`, and gives its reason.
+    fn tells(&self, no: Refused, answers: &Answers) -> String {
+        let then = no.then;
+        let waits = if no.late {
+            ", and each run waits for it"
+        } else {
+            ""
+        };
+        let what = match self.says {
+            Says::Itself => "nothing that starts under it keeps a pass",
+            Says::Mise(_) => "no target that starts a tool through mise's shims keeps a pass",
+        };
+        let then = format!(", so {what}{waits}. {then}");
+        answers.tell(&no.why, Told::to_do(then));
+        no.why
+    }
+
+    /// The reason that stands for the answer once this run waited for it in vain.
+    pub(super) fn too_late(&self, answers: &Answers) -> String {
+        self.tells(self.silent(true), answers)
+    }
+
+    /// What fastgate's own program says under the `wrap`, when it runs there as this run does.
+    fn said(&self, limit: Duration) -> Result<Said, Refused> {
+        let named = self.named();
+        let silent = || self.silent(false);
         let query = question(self.wrap, self.cwd).ok_or_else(silent)?;
         let key = fastgate_base::random::uuid().map_err(|_| silent())?;
         let printed = start_wrap(&query, &self.launch.env, (&key, limit));
-        let printed = printed.ok_or_else(silent)?;
-        let said = read(&key, &printed).ok_or_else(silent)?;
-        drop(printed);
+        let printed = printed.map_err(|why| self.silent(why.kind() == ErrorKind::TimedOut))?;
+        let said = read(&key, &printed.ok_or_else(silent)?).ok_or_else(silent)?;
         if said.place != place(self.cwd) {
             let then =
                 "To keep passes, start fastgate itself where the `wrap` leads, without the `wrap`.";
             let why = format!("{named} leads to other files than this run reads");
-            return Err((why, then));
+            return Err((why, then).into());
         }
         let outside = Who::now();
         if !said.who.may_the_same_as(&outside) {
@@ -346,29 +408,49 @@ impl Under<'_> {
                 "{named} starts its programs as another user or group, or apart from the network, \
                  the users or the processes of this run"
             );
-            return Err((why, then));
+            return Err((why, then).into());
         }
         let own = fastgate_base::path::canonical(self.cwd).ok();
         if own != fastgate_base::path::canonical(&said.cwd).ok() {
             let then = "To keep passes, name that folder with `cwd` instead.";
             let why = format!("{named} starts its programs in another folder than its own `cwd`");
-            return Err((why, then));
+            return Err((why, then).into());
         }
         Ok(said)
     }
 
+    /// What mise says that it sets for a tool behind its shims, less what it takes away.
+    fn mise_says(&self, removed: &BTreeSet<String>, limit: Duration) -> Result<Changed, Refused> {
+        let silent = || self.silent(false);
+        let (program, args) = self.wrap.split_first().ok_or_else(silent)?;
+        let query = ToolQuery::new(program, args.iter().cloned(), self.cwd);
+        let given = &self.launch.env;
+        let printed = start_wrap(&query, given, ("", limit));
+        let printed = printed.map_err(|why| self.silent(why.kind() == ErrorKind::TimedOut))?;
+        let set: Option<Env> = printed.and_then(|set| serde_json::from_str(&set).ok());
+        let mut said = given.clone();
+        said.retain(|name, _| !removed.contains(name));
+        said.extend(set.ok_or_else(silent)?);
+        Ok(difference(given, said))
+    }
+
     /// Asks once.
     fn ask(&self, answers: &Answers) -> Result<(Changed, Around), String> {
-        let refused = |(why, then): (String, &str)| {
-            let then = format!(", so nothing that starts under it keeps a pass. {then}");
-            answers.tell(&why, Told::to_do(then));
-            why
+        let refused = |no: Refused| {
+            if no.late {
+                answers.waited_for(self);
+            }
+            self.tells(no, answers)
         };
-        let said = self.said(LIMIT).map_err(refused)?;
+        if let Says::Mise(removed) = self.says {
+            let changed = self.mise_says(removed, answers.wrap_limit);
+            return Ok((changed.map_err(refused)?, Around::default()));
+        }
+        let said = self.said(answers.wrap_limit).map_err(refused)?;
         let Some(env) = said.env else {
             let then = "To keep passes, let it set only text.";
             let why = format!("{} sets a variable that is not text", self.named());
-            return Err(refused((why, then)));
+            return Err(refused((why, then).into()));
         };
         let mut given = self.launch.env.clone();
         let asks = ASK_ONLY.map(|(name, value)| (name.into(), value.into()));
@@ -511,6 +593,7 @@ impl Asks<'_> {
         }
         let under = Under {
             wrap,
+            says: Says::Itself,
             cwd,
             launch: &Launch { effective, env },
             steady: &|_| true,

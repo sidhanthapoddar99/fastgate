@@ -52,15 +52,9 @@ fn a_rung_with_only_command_units_runs_them_in_every_mode() {
     let doc = gate(&sample, &["--delta", "HEAD~1"], 1);
     assert_eq!(statuses(&doc)[..2], ["no-work", "failed"], "{doc:#}");
     assert_eq!(commands(&doc, 1), ["app-shapes"], "{doc:#}");
-}
 
-#[test]
-fn a_source_with_no_native_checker_still_fails_coverage() {
-    if guard_off() {
-        return;
-    }
-    let sample = command_only();
-    fs::write(sample.dir.path().join("app/lint.py"), "value = 2\n").unwrap();
+    // A source file still needs a checker of its own.
+    fs::write(root.join("app/lint.py"), "value = 2\n").unwrap();
     let doc = gate(&sample, &["--changed"], 3);
     assert_eq!(statuses(&doc)[0], "could-not-run", "{doc:#}");
 }
@@ -118,18 +112,18 @@ fn a_new_ignored_input_selects_its_command() {
     assert_eq!(commands(&doc, 0), ["app-schema"], "{doc:#}");
 }
 
-/// A gate with `args` whose test rung waits, after it writes `.git/ready`, until `between` has
-/// run; the check rung's command then judges `layout/rules.txt`. The test opens the pipe before
-/// it says it is ready, and the pipe is gone once released, so a second run of the test fails at
-/// once instead of waiting for a writer that never comes.
+/// The start of a unit's command that waits, after it writes `.git/ready`, until the gate's
+/// [`paused`] releases it. It opens the pipe before it says it is ready, and the pipe is gone once
+/// released, so a second run of the unit fails at once instead of waiting for a writer that never
+/// comes.
+pub(super) const WAITS: &str = "exec 3< .git/release; touch .git/ready; cat <&3 > /dev/null;";
+
+/// A gate with `args` whose test rung waits until `between` has run; the check rung's command then
+/// judges `layout/rules.txt`.
 fn check_after_tests_pause(args: &[&str], between: impl FnOnce(&Path)) -> Value {
     let sample = fixture();
     let root = sample.dir.path();
-    let release = root.join(".git/release");
-    fifo(&release);
-    let tests = with_test_command(
-        "exec 3< .git/release; touch .git/ready; cat <&3 > /dev/null; test \\\"$(cat verdict.txt)\\\" = pass",
-    );
+    let tests = with_test_command(&format!("{WAITS} test \\\"$(cat verdict.txt)\\\" = pass"));
     let config = tests + &unit_at("layout", "check", "layout/rules.txt");
     fs::create_dir(root.join("layout")).unwrap();
     fs::write(root.join("layout/rules.txt"), "ok\n").unwrap();
@@ -137,6 +131,16 @@ fn check_after_tests_pause(args: &[&str], between: impl FnOnce(&Path)) -> Value 
     commit(root, "a check command in a boundary of its own");
     // Only the test target's boundary changed when the gate starts.
     fs::write(root.join("app/note.txt"), "a note\n").unwrap();
+    paused(&sample, args, between)
+}
+
+/// A gate of `sample` with `args`, one unit of which [`WAITS`] until `between` has run.
+pub(super) fn paused(sample: &Sample, args: &[&str], between: impl FnOnce(&Path)) -> Value {
+    let root = sample.dir.path();
+    let release = root.join(".git/release");
+    let ready = root.join(".git/ready");
+    let _ = fs::remove_file(&ready);
+    fifo(&release);
     // Held open for reading and writing, so neither side's open waits; the test's `cat` ends
     // when this end closes.
     let barrier = fs::OpenOptions::new()
@@ -153,7 +157,6 @@ fn check_after_tests_pause(args: &[&str], between: impl FnOnce(&Path)) -> Value 
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    let ready = root.join(".git/ready");
     let deadline = Instant::now() + Duration::from_secs(60);
     while !ready.is_file() {
         if child.try_wait().unwrap().is_some() {
@@ -267,15 +270,15 @@ fn a_command_that_follows_a_native_unit_runs_when_only_its_config_changed() {
     if guard_off() {
         return;
     }
-    for extra in ["", "covered-by = [\"app-lint\"]\n"] {
+    let covered = "covered-by = [\"app-lint\"]\n";
+    for (extra, mode) in [("", &["--changed"][..]), (covered, &["--delta", "HEAD~1"])] {
         let sample = with_config_policy(extra);
         let root = sample.dir.path();
         fs::write(root.join("app/ruff.toml"), "line-length = 200\n").unwrap();
-        let doc = gate(&sample, &["--changed"], 1);
-        assert_eq!(statuses(&doc)[0], "failed", "{extra}{doc:#}");
-        assert_eq!(commands(&doc, 0), ["ruff-policy"], "{extra}{doc:#}");
-        commit(root, "a Ruff setting the policy forbids");
-        let doc = gate(&sample, &["--delta", "HEAD~1"], 1);
+        if mode[0] == "--delta" {
+            commit(root, "a Ruff setting the policy forbids");
+        }
+        let doc = gate(&sample, mode, 1);
         assert_eq!(statuses(&doc)[0], "failed", "{extra}{doc:#}");
         assert_eq!(commands(&doc, 0), ["ruff-policy"], "{extra}{doc:#}");
     }
@@ -327,7 +330,10 @@ fn a_native_config_change_selects_its_followers_on_every_rung() {
     if guard_off() {
         return;
     }
-    for (rung, index) in [("typecheck", 1), ("check", 3)] {
+    for (rung, index, mode) in [
+        ("typecheck", 1, &["--delta", "HEAD~1"][..]),
+        ("check", 3, &["--changed"]),
+    ] {
         let sample = fixture();
         let root = sample.dir.path();
         let sources = r#"paths = ["verdict.txt", "app/ruff", "app/tsc", "app/*.py", "app/*.ts", "app/*.json"]"#;
@@ -344,11 +350,10 @@ fn a_native_config_change_selects_its_followers_on_every_rung() {
         let name = format!("ruff-policy-{rung}");
 
         fs::write(root.join("app/ruff.toml"), "line-length = 200\n").unwrap();
-        let doc = gate(&sample, &["--changed"], 1);
-        assert_eq!(statuses(&doc)[index], "failed", "{rung}: {doc:#}");
-        assert_eq!(commands(&doc, index), [name.as_str()], "{rung}: {doc:#}");
-        commit(root, "a Ruff setting the policy forbids");
-        let doc = gate(&sample, &["--delta", "HEAD~1"], 1);
+        if mode[0] == "--delta" {
+            commit(root, "a Ruff setting the policy forbids");
+        }
+        let doc = gate(&sample, mode, 1);
         assert_eq!(statuses(&doc)[index], "failed", "{rung}: {doc:#}");
         assert_eq!(commands(&doc, index), [name.as_str()], "{rung}: {doc:#}");
     }

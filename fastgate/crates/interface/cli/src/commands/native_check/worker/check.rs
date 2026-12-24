@@ -6,6 +6,7 @@ use super::reuse::{Ground, Scoped, Settled};
 use super::{fault, schedule};
 use crate::commands::native_check::{check_context, outcome, pick::Pick, probe::Observation};
 use crate::frame::spec::{Failure, Outcome};
+use crate::runview::proof;
 use fastgate_cache::ordinary::Results;
 use fastgate_diag::findings::{Status, UnitResult};
 use fastgate_exec::process::{capture::Session, owned::WorkPhase, room::Waits};
@@ -48,8 +49,6 @@ pub(in crate::commands::native_check) struct Checked {
     pub answered: Vec<UnitResult>,
     /// The units whose pass the store holds now: the answered ones, and each fresh one it took.
     pub stored: BTreeSet<String>,
-    /// Whether the check started a tool, whatever it found. `fresh` keeps the passes alone.
-    pub ran: bool,
 }
 
 /// What a check came to.
@@ -118,6 +117,13 @@ pub(in crate::commands::native_check) fn check(
         for unit in &mut units {
             let note = settled.notes.get(unit.name());
             unit.cache = note.and_then(|note| serde_json::to_value(note).ok());
+            let end = proof::End {
+                note,
+                reused: unit.reused_from().is_some(),
+                red: unit.status() == Status::Failed,
+                ..proof::End::default()
+            };
+            unit.proof = Some(end.document());
         }
         let judged = outcome(
             json,
@@ -146,7 +152,6 @@ pub(in crate::commands::native_check) fn check(
             fresh: Vec::new(),
             answered: carried,
             stored,
-            ran: false,
         })));
     }
     let Some(lease) = scope.lease else {
@@ -327,7 +332,6 @@ pub(in crate::commands::native_check) fn check(
         fresh: kept,
         answered: carried,
         stored,
-        ran: true,
     })))
 }
 

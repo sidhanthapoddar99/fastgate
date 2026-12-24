@@ -152,9 +152,10 @@ fn an_edit_no_program_reads_keeps_the_pass_and_any_other_runs_the_target() {
     let (exit, report, counts) = run(&sample);
     assert_ne!(exit, 0, "the compiler read the changed document: {report}");
     assert_eq!(counts[1], 1, "{report}");
-    // The build's own record of the document answers for it, beside the key. The failure was over the
-    // changed one, so the pass is right again once that is undone.
+    // The build's own record of the document answers for it, beside the key. So nobody can say which
+    // text the failure was over, and it ended the pass over the first one too.
     sample.write("docs/included.md", "ok\n");
+    ran(&sample);
     kept(&sample);
 
     sample.write("crates/b/src/extra.txt", "a new file in a package\n");
@@ -182,6 +183,13 @@ fn an_edit_no_program_reads_keeps_the_pass_and_any_other_runs_the_target() {
     ran(&sample);
     sample.write("docs/notes.md", "notes read by b now\n");
     ran(&sample);
+
+    // A table that says nothing of `a` hides none of the files that its tests read.
+    sample.write(".fastgate/reads.toml", "[rust]\n\"b\" = [\"docs/**\"]\n");
+    ran(&sample);
+    kept(&sample);
+    sample.write("data/input.txt", "broken\n");
+    fails_with(&sample, "left: \"broken\"");
 }
 
 #[test]
@@ -220,15 +228,6 @@ fn the_boundary_counts_a_wrapper_from_the_checkout() {
     sample.write("scripts/wrap.sh", "# reads what it likes\nexec \"$@\"\n");
     let report = ran(&sample);
     assert!(report["targets"][0]["reused"].is_null(), "{report}");
-}
-
-#[test]
-fn a_table_that_omits_a_boundary_input_cannot_hide_a_failure() {
-    let sample = project(Some("[rust]\n\"b\" = [\"docs/**\"]\n"));
-    ran(&sample);
-    kept(&sample);
-    sample.write("data/input.txt", "broken\n");
-    fails_with(&sample, "left: \"broken\"");
 }
 
 #[test]
