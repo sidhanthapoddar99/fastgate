@@ -70,15 +70,19 @@ impl Observation {
         })
     }
 
-    pub(super) fn finish(self) -> Result<super::worker::report::Evidence, Failure> {
+    /// What the units rest on, as it was before they ran, and what they proved.
+    pub(super) fn finish(
+        self,
+    ) -> Result<(CommandBaseline, super::worker::report::Evidence), Failure> {
         let live = self
             .receipts
             .finish()
             .map_err(|_| drift("native input receipts could not be completed"))?;
-        Ok(super::worker::report::Evidence {
+        let evidence = super::worker::report::Evidence {
             live,
             fresh_work: self.fresh_work.into_inner(),
-        })
+        };
+        Ok((self.before, evidence))
     }
 
     pub(super) fn baseline(&self) -> &CommandBaseline {
@@ -94,6 +98,7 @@ impl Observation {
         pick.binding(loaded, &self.before, reference)
     }
 
+    /// Fails when a lone check would select or rest on something else now than when it began.
     pub(super) fn confirm(
         &self,
         m: &ArgMatches,
@@ -111,26 +116,13 @@ impl Observation {
                     kind.name()
                 ))
             })?;
-        self.confirm_pick(loaded, pick, &current_config, &repo, &current, has_jobs)
-    }
-
-    pub(super) fn confirm_pick(
-        &self,
-        loaded: &Loaded,
-        pick: &Pick,
-        current_config: &Loaded,
-        repo: &Repo,
-        current: &Pick,
-        has_jobs: bool,
-    ) -> Result<(), Failure> {
-        let kind = pick.kind;
-        let after = Self::take(current_config, repo, current, has_jobs).map_err(|_| {
+        let after = Self::take(&current_config, &repo, &current, has_jobs).map_err(|_| {
             drift(format!(
                 "the {} input baseline could not be verified after checking",
                 kind.name()
             ))
         })?;
-        if current != pick
+        if current != *pick
             || current_config.root != loaded.root
             || current_config.project != loaded.project
             || after.before != self.before

@@ -139,7 +139,7 @@ pub(in crate::stale_guard) fn list_git_files(repo_top: &Path) -> Result<Vec<List
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null());
-        let output = fastgate_base::launch::output(&mut cmd)
+        let output = fastgate_base::started::asking(|| fastgate_base::launch::output(&mut cmd))
             .map_err(|why| format!("could not run git ls-files in {}: {why}", repo.display()))?;
         if !output.status.success() {
             return Err(format!("git ls-files failed in {}", repo.display()));

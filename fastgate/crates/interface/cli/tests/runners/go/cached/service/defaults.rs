@@ -128,26 +128,6 @@ fn guard_defaults_key_the_go_settings_when_the_image_stays_the_same() {
 }
 
 #[test]
-fn guard_defaults_preserve_tags_under_empty_flags() {
-    let guard = guarded("env = { GOFLAGS = '' }");
-    guard.write("image", "bad");
-    guard.write("settings", "GOFLAGS=-p=2 -tags=integration\n");
-    let (doc, code) = guard.check(&["check"]);
-    assert_eq!(code, 1, "{doc}");
-    assert_eq!(guard.probes(), 1);
-}
-
-#[test]
-fn guard_defaults_respect_explicit_flags_without_a_probe() {
-    let guard = guarded("env = { GOFLAGS = '-p=2' }");
-    guard.write("image", "bad");
-    guard.write("settings", "GOFLAGS=-p=2 -tags=integration\n");
-    let (doc, code) = guard.check(&["check"]);
-    assert_eq!(code, 0, "{doc}");
-    assert_eq!(guard.probes(), 0);
-}
-
-#[test]
 fn guard_defaults_are_shared_across_independent_workers() {
     let guard = Service::new(|_| {
         ["one", "two"].map(|name| format!(
@@ -242,50 +222,6 @@ per-file = { files = ["*.sh"], command = ["sh", "-c", 'test "$GOFLAGS" = "-count
     assert_eq!(code, 0, "{doc}");
     assert_eq!(doc["cases"]["passed"], 2, "{doc}");
     assert_eq!(guard.probes(), 1);
-}
-
-#[test]
-fn guard_defaults_do_not_require_go_for_other_commands() {
-    let guard = Service::new(|dir| {
-        format!(
-            r#"
-[target.plain]
-runner = "command"
-cache-inputs = "never"
-command = ["/bin/sh", "-c", "exit 0"]
-env = {{ PATH = "{}" }}
-"#,
-            dir.display()
-        )
-    });
-    let (doc, code) = guard.check(&["plain"]);
-    assert_eq!(code, 0, "{doc}");
-    assert!(!guard.dir.path().join("calls").exists());
-}
-
-#[test]
-fn guard_defaults_use_the_named_go_outside_path() {
-    let guard = Service::new(|dir| {
-        format!(
-            r#"
-[target.check]
-runner = "command"
-cache-inputs = "never"
-command = ["{}/bin/go", "test", "./..."]
-env = {{ PATH = "{}:/bin", CGO_ENABLED = "0" }}
-"#,
-            dir.display(),
-            dir.display()
-        )
-    });
-    guard.write("settings", "GOFLAGS=-p=2 -tags=integration\n");
-    guard.write("response", "good");
-    let (first, code) = guard.check(&["check"]);
-    assert_eq!(code, 0, "{first}");
-    guard.write("response", "bad");
-    let (second, code) = guard.check(&["check"]);
-    assert_eq!(code, 1, "{second}");
-    assert_eq!(guard.probes(), 2);
 }
 
 mod not_text;

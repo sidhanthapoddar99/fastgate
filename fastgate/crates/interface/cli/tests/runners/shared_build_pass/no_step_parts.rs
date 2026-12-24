@@ -1,7 +1,7 @@
 //! Parts sharing a Cargo build need a pre-build snapshot even without a prepare step.
 
 use super::{
-    Checkout, DECLARED, LEAF2_ASSERT_3, ONE_THREAD, assert_no_stale_warning,
+    Checkout, DECLARED, LEAF2_ASSERT_3, ONE_THREAD, PASS_3, assert_no_stale_warning,
     assert_one_stale_warning, targets,
 };
 use crate::common::{fixture, target};
@@ -28,31 +28,10 @@ fn run(checkout: &Checkout) -> Value {
     doc
 }
 
+/// Each file below `.git` is out of sight of the parts: `armed` asks the next build for one edit of
+/// the shared source, after the parts were looked at and before Cargo reads it.
 #[test]
-fn both_parts_store_and_reuse_after_one_clean_build() {
-    let checkout = checkout();
-    let first = run(&checkout);
-    assert_no_stale_warning(&first);
-    assert_eq!(checkout.builds().len(), 1, "{first}");
-    for part in target(&first, "pair")["parts"].as_array().unwrap() {
-        assert!(
-            part["cache"]["why"]
-                .as_str()
-                .unwrap()
-                .contains("a verified pass was stored"),
-            "{part}"
-        );
-    }
-    let second = run(&checkout);
-    for part in target(&second, "pair")["parts"].as_array().unwrap() {
-        assert_eq!(part["cache"]["state"], "reused", "{part}");
-        assert!(part["reused"]["origin"].is_string(), "{part}");
-    }
-    assert_eq!(checkout.builds().len(), 1);
-}
-
-#[test]
-fn edit_after_snapshot_before_cargo_build_forces_a_fresh_followup() {
+fn both_parts_store_and_reuse_but_not_after_an_edit_between_the_look_and_the_build() {
     let mut checkout = checkout();
     checkout.path = fixture::cargo_shim(
         checkout.tools.path(),
@@ -60,44 +39,49 @@ fn edit_after_snapshot_before_cargo_build_forces_a_fresh_followup() {
 if [ "$1" = test ]; then
     for arg in "$@"; do
         if [ "$arg" = --no-run ]; then
-            if [ ! -e .git/edited ]; then
+            if rm .git/armed 2>/dev/null; then
                 echo '// edited before Cargo reads the shared source' >> mathlib/src/lib.rs
             fi
-            echo "$*" >> .git/edited
+            echo "$*" >> .git/built
         fi
     done
 fi
 "#,
     );
+    let git = checkout.dir.join(".git");
     let builds = || {
-        std::fs::read_to_string(checkout.dir.join(".git/edited"))
-            .unwrap()
-            .lines()
-            .count()
+        let built = std::fs::read_to_string(git.join("built")).unwrap();
+        built.lines().count()
     };
+    let parts = |doc: &Value| target(doc, "pair")["parts"].as_array().unwrap().clone();
+    let why = |part: &Value| part["cache"]["why"].as_str().unwrap_or("").to_owned();
+
     let first = run(&checkout);
+    assert_no_stale_warning(&first);
+    assert_eq!(builds(), 1, "{first}");
+    for part in parts(&first) {
+        assert!(why(&part).contains("a verified pass was stored"), "{part}");
+    }
+    for part in parts(&run(&checkout)) {
+        assert_eq!(part["cache"]["state"], "reused", "{part}");
+        assert!(part["reused"]["origin"].is_string(), "{part}");
+    }
     assert_eq!(builds(), 1);
-    let borrower = target(&first, "pair")["parts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|part| part["name"] == "leaf2")
-        .unwrap();
-    assert!(
-        borrower["cache"]["why"]
-            .as_str()
-            .unwrap()
-            .contains("used another target's build, so its pass was not stored"),
-        "{borrower}"
-    );
-    assert_one_stale_warning(&first, &["leaf2"]);
-    let second = run(&checkout);
-    assert!(
-        builds() >= 2,
-        "the follow-up must rebuild the edited source"
-    );
-    assert_no_stale_warning(&second);
-    for part in target(&second, "pair")["parts"].as_array().unwrap() {
+
+    let source = checkout.dir.join("mathlib/src/lib.rs");
+    std::fs::write(&source, format!("{PASS_3}// another version\n")).unwrap();
+    std::fs::write(git.join("armed"), "").unwrap();
+    let edited = run(&checkout);
+    assert_eq!(builds(), 2, "{edited}");
+    let used = "used another target's build, so its pass was not stored";
+    let mut borrowers = parts(&edited);
+    borrowers.retain(|part| why(part).contains(used));
+    assert_eq!(borrowers.len(), 1, "{edited}");
+    assert_one_stale_warning(&edited, &[borrowers[0]["name"].as_str().unwrap()]);
+    let after = run(&checkout);
+    assert!(builds() >= 3, "the next run must rebuild the edited source");
+    assert_no_stale_warning(&after);
+    for part in parts(&after) {
         assert!(part["reused"].is_null(), "{part}");
     }
 }

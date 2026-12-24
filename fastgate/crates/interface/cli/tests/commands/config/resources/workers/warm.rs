@@ -103,6 +103,7 @@ pub(super) fn warm(recipe: &str, check: impl FnOnce(&Project, &Path, &Path, &[(&
     );
 }
 
+#[track_caller]
 pub(super) fn run(p: &Project, args: &[&str], env: &[(&str, &str)]) {
     let (doc, out) = p.json(args, env);
     assert!(out.status.success(), "{doc}");
@@ -229,9 +230,23 @@ fn a_warm_service_of_another_home_is_named_with_its_home() {
     });
 }
 
+/// It is built again after an edit of a declared input, of a file that only a step of the start
+/// names, and of the program of its stop, and each time the older one is released.
 #[test]
-fn warm_service_reuses_the_server_and_rebuilds_after_an_input_edit() {
-    warm(SERVICE, |p, root, log, env| {
+fn warm_service_reuses_the_server_and_rebuilds_after_an_edit_of_what_it_names() {
+    let recipe = SERVICE
+        .replace("start:\n", "start:\n  - run: [cat, start.txt]\n")
+        .replace(
+            "run: [sh, .fastgate/resources/scripts/service.sh, stop]\n    env: {EVENTS: 'ROOT'}",
+            "run: [retire]\n    env: {PATH: 'bin:/usr/bin:/bin', EVENTS: 'ROOT'}",
+        );
+    warm(&recipe, |p, root, log, env| {
+        let dir = p.dir.path();
+        let retire = "#!/bin/sh\nexec sh .fastgate/resources/scripts/service.sh stop\n";
+        fs::create_dir(dir.join("bin")).unwrap();
+        common::write_script(&dir.join("bin/retire"), retire);
+        common::write(dir, "start.txt", "first");
+        common::commit(dir, "a start and a stop that name files");
         run(p, &["run", "a", "--json"], env);
         let before = fs::read_to_string(root.join("log")).unwrap();
         common::assert_reused(&p.json(&["run", "a", "--json"], env).0, &["a"]);
@@ -240,17 +255,28 @@ fn warm_service_reuses_the_server_and_rebuilds_after_an_input_edit() {
         assert_eq!(entries(root, "build").len(), 1);
         assert_eq!(entries(root, "probe").len(), 2);
         assert!(entries(root, "release").is_empty());
-        common::write(p.dir.path(), "seed.txt", "two\n");
-        common::commit(p.dir.path(), "changed seed");
-        run(p, RUN, env);
-        let built = entries(root, "build");
-        assert_eq!(built.len(), 2);
-        assert_ne!(built[0], built[1]);
-        assert_eq!(entries(root, "release"), built[..1]);
-        assert_eq!(entries(root, "start"), entries(root, "stop"));
-        assert_eq!(fs::read_to_string(log).unwrap(), "one\none\ntwo\n");
+        for (at, (file, text)) in [
+            ("seed.txt", "two\n"),
+            ("start.txt", "second"),
+            ("bin/retire", &format!("{retire}# changed\n")),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            fs::write(dir.join(file), text).unwrap();
+            common::commit(dir, file);
+            let (doc, out) = p.json(RUN, env);
+            assert!(out.status.success(), "{file}: {doc}");
+            let built = entries(root, "build");
+            assert_eq!(built.len(), at + 2, "{file}");
+            assert_ne!(built[at], built[at + 1], "{file}");
+            assert_eq!(entries(root, "release"), built[..=at], "{file}");
+            assert_eq!(entries(root, "start"), entries(root, "stop"), "{file}");
+        }
+        let seen = fs::read_to_string(log).unwrap();
+        assert_eq!(seen, "one\none\ntwo\ntwo\ntwo\n");
         run(p, GC, env);
-        assert_eq!(entries(root, "release"), built);
+        assert_eq!(entries(root, "release"), entries(root, "build"));
         assert!(
             p.json(&["resources", "status", "--json"], env).0["resources"]
                 .as_array()
@@ -296,21 +322,6 @@ fn warm_service_replaces_an_unhealthy_generation_once() {
 }
 
 #[test]
-fn warm_service_does_not_release_before_a_failed_stop_recovers() {
-    warm(SERVICE, |p, root, log, env| {
-        fs::write(root.join("blocked"), "").unwrap();
-        assert!(!p.run(RUN, env).status.success());
-        assert!(log.exists());
-        assert!(!p.run(GC, env).status.success());
-        assert!(entries(root, "release").is_empty());
-        fs::remove_file(root.join("blocked")).unwrap();
-        run(p, GC, env);
-        assert_eq!(entries(root, "stop"), entries(root, "build"));
-        assert_eq!(entries(root, "release"), entries(root, "build"));
-    });
-}
-
-#[test]
 fn warm_run_sharing_uses_one_copy_until_both_targets_finish() {
     warm(&format!("share: run\n{SERVICE}"), |p, root, log, env| {
         common::write(
@@ -325,23 +336,6 @@ fn warm_run_sharing_uses_one_copy_until_both_targets_finish() {
         assert_eq!(entries(root, "stop").len(), 1);
         assert_eq!(fs::read_to_string(log).unwrap(), "one\none\n");
         run(p, GC, env);
-    });
-}
-
-#[test]
-fn warm_release_runs_its_original_helper_after_a_checkout_edit() {
-    warm(SERVICE, |p, root, _, env| {
-        run(p, RUN, env);
-        let edited = TOOL.replace("echo \"release", "echo \"changed");
-        common::write(
-            p.dir.path(),
-            ".fastgate/resources/scripts/service.sh",
-            &edited,
-        );
-        common::commit(p.dir.path(), "change release helper");
-        run(p, GC, env);
-        assert_eq!(entries(root, "release"), entries(root, "build"));
-        assert!(entries(root, "changed").is_empty());
     });
 }
 

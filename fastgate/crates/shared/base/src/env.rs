@@ -370,7 +370,7 @@ fn probe_fixed_locale() -> &'static str {
     let run = |program: &str| {
         let mut command = std::process::Command::new(program);
         command.arg("-a").env("LC_ALL", "C");
-        crate::launch::output(&mut command)
+        crate::started::asking(|| crate::launch::output(&mut command))
     };
     let output = match run("locale") {
         Ok(out) => Ok(out),

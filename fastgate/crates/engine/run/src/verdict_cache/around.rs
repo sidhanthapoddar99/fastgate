@@ -32,6 +32,15 @@ const RUST_PROGRAMS: [&str; 3] = ["cargo", "cc", "rustc"];
 /// project file. Git names the ignored files in one of them when it tracks another file there.
 const DOTNET_MADE: [&str; 4] = ["**/[Bb]in", "**/[Oo]bj", "**/artifacts", "**/TestResults"];
 
+/// The folders that the target's own tool writes in every project, wherever it lies, as globs from
+/// the project's folder.
+pub(super) fn tool_writes(kind: &RunKind) -> &'static [&'static str] {
+    match kind {
+        RunKind::Suite(suite) if matches!(suite.tool, SuiteTool::Dotnet { .. }) => &DOTNET_MADE,
+        _ => &[],
+    }
+}
+
 /// The steps a target needs, by name: those of the `parts` target that runs it first, then its
 /// own, each once.
 pub(super) fn steps<'a>(
@@ -238,17 +247,16 @@ impl Beside {
                 programs: &RUST_PROGRAMS,
                 ..Self::default()
             },
-            RunKind::Suite(suite) if matches!(suite.tool, SuiteTool::Dotnet { .. }) => Self {
-                made: DOTNET_MADE.map(|glob| unplaced(glob.to_owned())).into(),
-                ..Self::default()
-            },
             // Its language names the compilers, with the versions they report, as facts. A
             // program of the checkout's can stand in for Go and report the same version.
             RunKind::Go(_) => Self {
                 required: vec!["go".to_owned()],
                 ..Self::default()
             },
-            RunKind::Suite(_) | RunKind::Parts(_) => Self::default(),
+            RunKind::Suite(_) | RunKind::Parts(_) => Self {
+                made: tool_writes(kind).iter().copied().map(written).collect(),
+                ..Self::default()
+            },
         }
     }
 }
@@ -268,6 +276,11 @@ pub(super) fn placed(path: &StepPath) -> Pattern {
     }
 }
 
+/// A glob of [`tool_writes`].
+pub(super) fn written(glob: &str) -> Pattern {
+    unplaced(glob.to_owned())
+}
+
 fn unplaced(glob: String) -> Pattern {
     Pattern {
         glob,
@@ -282,9 +295,5 @@ pub(super) fn which<'a>(
     cwd: &'a Path,
     (effective, launched): (&'a [(OsString, OsString)], &'a BTreeMap<String, String>),
 ) -> Box<Which<'a>> {
-    Box::new(move |manager, name| {
-        super::tools::manager_choice((manager, name), cwd, |query| {
-            answers.ask(query, effective, launched)
-        })
-    })
+    Box::new(move |manager, name| answers.choice((manager, name), cwd, (effective, launched)))
 }

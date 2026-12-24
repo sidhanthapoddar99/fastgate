@@ -734,13 +734,11 @@ fn each_target(
             }
         };
         progress(Event::End(name, report.status));
-        if report.reused.is_none() {
-            if !report.wall.is_zero() {
-                report.in_run_queue_ms = delay;
-            }
-            if let Some(cache) = cache.as_deref_mut() {
-                cache.commands_ran();
-            }
+        if report.reused.is_none() && !report.wall.is_zero() {
+            report.in_run_queue_ms = delay;
+        }
+        if let Some(cache) = cache.as_deref_mut() {
+            cache.commands_ended();
         }
         targets.push(report);
         if !matches!(phase, Phase::Running) {

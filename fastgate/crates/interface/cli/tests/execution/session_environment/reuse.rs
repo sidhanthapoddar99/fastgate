@@ -258,203 +258,147 @@ impl Project {
     }
 }
 
-#[test]
-fn noise_variables_and_inherited_locale_reuse_every_pass() {
-    let project = Project::new(RUST_TARGET, PROBE);
-    let mut env_one: Vec<(&str, &str)> = NOISE_NAMES.iter().map(|&n| (n, "terminal-one")).collect();
-    env_one.extend([
-        ("LANG", "en_US.UTF-8"),
-        ("LANGUAGE", "en_US:en"),
-        ("LC_ALL", "en_US.UTF-8"),
-        ("LC_TIME", "de_DE.UTF-8"),
-    ]);
-    let (exit, first) = project.run_target("rust", &[], &env_one);
-    assert_eq!(exit, 0, "{first}");
-    assert_eq!(project.count(), 1, "{first}");
+/// The names that an application sets for its own use, also those that systemd knows too.
+const OF_THE_PROJECT: [&str; 3] = ["FIXTURE_CUSTOM_INPUT", "LISTEN_PORT", "REMOTE_ADDR"];
 
-    let mut env_two: Vec<(&str, &str)> = NOISE_NAMES.iter().map(|&n| (n, "terminal-two")).collect();
-    env_two.extend([
-        ("LANG", "C"),
-        ("LANGUAGE", "C"),
-        ("LC_ALL", "C"),
-        ("LC_TIME", "fr_FR.UTF-8"),
-    ]);
-    project.assert_reuses_origin("rust", &env_two, first["run_id"].as_str().unwrap());
+/// The environment of a shell whose session, terminal and unit say `noise` and whose locale is
+/// `locale`, with `own` for each name of [`OF_THE_PROJECT`].
+fn shell<'a>(noise: &'a str, locale: &'a str, own: &'a str) -> Vec<(&'a str, &'a str)> {
+    let locales = ["LANG", "LANGUAGE", "LC_ALL", "LC_TIME"].map(|name| (name, locale));
+    let same = [("CACHE_DIRECTORY", "/fixture/cache"), ("EXIT_CODE", "42")];
+    let noise = NOISE_NAMES.iter().map(|name| (*name, noise));
+    let own = OF_THE_PROJECT.map(|name| (name, own));
+    noise.chain(locales).chain(own).chain(same).collect()
 }
 
+/// That the last [`PROBE`] saw what the project sets, and nothing that `noise` told.
+#[track_caller]
+fn assert_saw_only_the_projects(project: &Project, noise: &str, own: &str) {
+    for name in NOISE_NAMES {
+        // A shell on the way sets a few of them anew.
+        assert_ne!(project.seen(name).as_deref(), Some(noise), "{name}");
+    }
+    let unset = "CLAUDECODE CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID CSWAP_ACCOUNT DISPLAY \
+                 HC_TERMINAL_SOCKET XDG_SESSION_ID TERM COLORTERM FASTGATE_DISPLAY_TERM PWD \
+                 JOURNAL_STREAM MEMORY_PRESSURE_WATCH GATE_LID LANG LANGUAGE LC_TIME";
+    for name in unset.split_whitespace() {
+        assert_eq!(project.seen(name), None, "{name}");
+    }
+    project.assert_seen(&[
+        ("LC_ALL", Some("C.UTF-8")),
+        ("CACHE_DIRECTORY", Some("/fixture/cache")),
+        ("EXIT_CODE", Some("42")),
+    ]);
+    project.assert_seen(&OF_THE_PROJECT.map(|name| (name, Some(own))));
+}
+
+/// What a session, a terminal, a login, a systemd unit and a locale set reaches no test and changes
+/// no key. Every other variable does both, and the report names it without its value. A value that
+/// the target sets itself wins.
 #[test]
-fn removed_variables_are_unset_and_fixed_locale_is_set_in_both_runs() {
+fn a_test_sees_and_counts_every_variable_but_noise_and_the_locale() {
     let config = format!(
         "{RUST_TARGET}\n[target.explicit]\nrunner = 'rust'\nlib = true\nbudget = '30s'\n\
-         cache-inputs = 'declared'\nenv = {{ CLAUDECODE = 'from-target', LC_ALL = 'C' }}\n"
+         cache-inputs = 'declared'\n\
+         env = {{ CLAUDECODE = 'from-target', LC_ALL = 'C', MEMORY_PRESSURE_WATCH = 'first' }}\n"
     );
     let project = Project::new(&config, PROBE);
-    for (tag, lang) in [("first", "en_US.UTF-8"), ("second", "fr_FR.UTF-8")] {
-        let (exit, report) = project.run_target(
-            "rust",
-            &["--no-cache"],
-            &[
-                ("CLAUDECODE", tag),
-                ("CLAUDE_CODE_SESSION_ID", tag),
-                ("CODEX_THREAD_ID", tag),
-                ("CSWAP_ACCOUNT", tag),
-                ("HC_TERMINAL_SOCKET", tag),
-                ("DISPLAY", ":99"),
-                ("XDG_SESSION_ID", tag),
-                ("TERM", "xterm-256color"),
-                ("PWD", "/tmp"),
-                ("JOURNAL_STREAM", "9:12345"),
-                ("GATE_LID", "1"),
-                ("LANG", lang),
-                ("LANGUAGE", lang),
-                ("LC_TIME", lang),
-                ("LC_ALL", lang),
-            ],
-        );
-        assert_eq!(exit, 0, "{report}");
-        for name in [
-            "CLAUDECODE",
-            "CLAUDE_CODE_SESSION_ID",
-            "CODEX_THREAD_ID",
-            "CSWAP_ACCOUNT",
-            "HC_TERMINAL_SOCKET",
-            "DISPLAY",
-            "XDG_SESSION_ID",
-            "TERM",
-            "PWD",
-            "JOURNAL_STREAM",
-            "GATE_LID",
-            "LANG",
-            "LANGUAGE",
-            "LC_TIME",
-        ] {
-            assert_eq!(project.seen(name), None, "run {tag}: {name}");
-        }
-        let locale = project.seen("LC_ALL");
-        assert_eq!(locale.as_deref(), Some("C.UTF-8"), "run {tag}");
-    }
+    let one = shell("shell-one", "en_US.UTF-8", "secret-alpha");
+    let (exit, first) = project.run_target("rust", &[], &one);
+    assert_eq!((exit, project.count()), (0, 1), "{first}");
+    assert_saw_only_the_projects(&project, "shell-one", "secret-alpha");
 
-    let (exit, report) = project.run_target(
-        "explicit",
-        &["--no-cache"],
-        &[("CLAUDECODE", "ambient"), ("LC_ALL", "en_US.UTF-8")],
-    );
-    assert_eq!(exit, 0, "{report}");
-    // The target's own settings win.
-    assert_eq!(project.seen("CLAUDECODE").as_deref(), Some("from-target"));
-    assert_eq!(project.seen("LC_ALL").as_deref(), Some("C"));
-}
+    let two = shell("shell-two", "fr_FR.UTF-8", "secret-alpha");
+    project.assert_reuses_origin("rust", &two, first["run_id"].as_str().unwrap());
+    let (exit, fresh) = project.run_target("rust", &["--no-cache"], &two);
+    assert_eq!((exit, project.count()), (0, 2), "{fresh}");
+    assert_saw_only_the_projects(&project, "shell-two", "secret-alpha");
 
-#[test]
-fn undeclared_variable_change_misses_and_names_the_variable() {
-    let project = Project::new(RUST_TARGET, PROBE);
-    let (exit, first) =
-        project.run_target("rust", &[], &[("FIXTURE_CUSTOM_INPUT", "secret-alpha")]);
-    assert_eq!(exit, 0, "{first}");
-    assert_eq!(project.count(), 1, "{first}");
-
-    let (exit, second) =
-        project.run_target("rust", &[], &[("FIXTURE_CUSTOM_INPUT", "secret-beta")]);
-    assert_eq!(exit, 0, "{second}");
-    assert_eq!(project.count(), 2, "{second}");
-    assert!(second["targets"][0]["reused"].is_null(), "{second}");
-
-    let cache = &second["targets"][0]["cache"];
+    let changed = shell("shell-two", "fr_FR.UTF-8", "secret-beta");
+    let (exit, second) = project.run_target("rust", &[], &changed);
+    assert_eq!((exit, project.count()), (0, 3), "{second}");
+    assert_saw_only_the_projects(&project, "shell-two", "secret-beta");
+    let target = &second["targets"][0];
+    assert!(target["reused"].is_null(), "{second}");
+    let names = serde_json::json!(OF_THE_PROJECT);
     assert_eq!(
-        cache["changed"],
-        serde_json::json!(["environment"]),
-        "{second}"
+        target["cache"]["changed"],
+        serde_json::json!(["environment"])
     );
-    assert_eq!(
-        cache["changed_environment"],
-        serde_json::json!(["FIXTURE_CUSTOM_INPUT"]),
-        "{second}"
-    );
-    let why = cache["why"].as_str().unwrap_or_default();
+    assert_eq!(target["cache"]["changed_environment"], names, "{second}");
+    let why = target["cache"]["why"].as_str().unwrap_or_default();
     assert!(why.contains("FIXTURE_CUSTOM_INPUT"), "{second}");
-    assert!(
-        !why.contains("secret-alpha") && !why.contains("secret-beta"),
-        "{second}"
-    );
+    assert!(!why.contains("secret-"), "{second}");
 
-    let why_json_out = project.invoke(&["why", "rust", "--json"], &[]);
-    assert_eq!(code(&why_json_out), 0, "{}", stdout(&why_json_out));
-    let why_doc: Value = serde_json::from_slice(&why_json_out.stdout).unwrap();
-    assert_eq!(
-        why_doc["explanation"]["cache"]["changed_environment"],
-        serde_json::json!(["FIXTURE_CUSTOM_INPUT"]),
-        "{why_doc}"
-    );
+    let out = project.invoke(&["why", "rust", "--json"], &[]);
+    assert_eq!(code(&out), 0, "{}", stdout(&out));
+    let why: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let told = &why["explanation"]["cache"]["changed_environment"];
+    assert_eq!(told, &names, "{why}");
+    let out = project.invoke(&["why", "rust"], &[]);
+    let text = stdout(&out);
+    assert_eq!(code(&out), 0, "{text}");
+    assert!(text.contains("FIXTURE_CUSTOM_INPUT"), "{text}");
+    assert!(!text.contains("secret-"), "{text}");
 
-    let why_text_out = project.invoke(&["why", "rust"], &[]);
-    assert_eq!(code(&why_text_out), 0, "{}", stdout(&why_text_out));
-    let why_text = stdout(&why_text_out);
-    assert!(why_text.contains("FIXTURE_CUSTOM_INPUT"), "{why_text}");
-    assert!(!why_text.contains("secret-beta"), "{why_text}");
+    let (exit, report) = project.run_target("explicit", &["--no-cache"], &one);
+    assert_eq!(exit, 0, "{report}");
+    project.assert_seen(&[
+        ("CLAUDECODE", Some("from-target")),
+        ("LC_ALL", Some("C")),
+        ("MEMORY_PRESSURE_WATCH", Some("first")),
+    ]);
 }
 
+/// Strict mode leaves out every other name, also one that no shell can set as a variable, the
+/// loader's path and the terminal's. None of them changes the key.
 #[test]
 fn strict_mode_passes_only_declared_names_and_tool_list() {
     let config = format!(
         "[cache]\nenv-mode = 'strict'\npass-env = ['ALLOWED_PASS']\n\n{RUST_TARGET}env = {{ DECLARED_VAR = 'from-config' }}\n"
     );
     let project = Project::new(&config, PROBE);
-    let assert_declared_only = |allowed: &str| {
-        for (name, value) in [
-            ("DECLARED_VAR", "from-config"),
-            ("LC_ALL", "C.UTF-8"),
-            ("ALLOWED_PASS", allowed),
-        ] {
-            assert_eq!(project.seen(name).as_deref(), Some(value), "{name}");
-        }
+    let shell = |allowed, other| {
+        let left_out = [
+            "AMBIENT_EXTRA",
+            "USER",
+            "my-mode",
+            "BASH_FUNC_helper%%",
+            "TERM",
+            "COLORTERM",
+            "LD_LIBRARY_PATH",
+        ];
+        let left_out = left_out.map(|name| (name, other));
+        [&[("ALLOWED_PASS", allowed)][..], &left_out].concat()
+    };
+    let assert_declared_only = |allowed: &str, other: &str| {
+        project.assert_seen(&[
+            ("DECLARED_VAR", Some("from-config")),
+            ("LC_ALL", Some("C.UTF-8")),
+            ("ALLOWED_PASS", Some(allowed)),
+            ("XDG_RUNTIME_DIR", None),
+        ]);
         for name in ["PATH", "HOME"] {
             assert!(project.seen(name).is_some(), "{name} missing");
         }
-        for name in ["AMBIENT_EXTRA", "USER", "XDG_RUNTIME_DIR"] {
-            assert_eq!(project.seen(name), None, "{name} leaked");
+        // Cargo and fastgate set a loader path of their own.
+        for (name, value) in env_dump(&project.sample.dir.path().join(".git/env")) {
+            assert!(!value.contains(other), "{name} leaked: {value}");
         }
     };
 
-    let (exit, first) = project.run_target(
-        "rust",
-        &[],
-        &[
-            ("ALLOWED_PASS", "pass-one"),
-            ("AMBIENT_EXTRA", "noise-one"),
-            ("USER", "alice"),
-        ],
-    );
-    assert_eq!(exit, 0, "{first}");
-    assert_eq!(project.count(), 1, "{first}");
-    assert_declared_only("pass-one");
+    let (exit, first) = project.run_target("rust", &[], &shell("pass-one", "/noise-one"));
+    assert_eq!((exit, project.count()), (0, 1), "{first}");
+    assert_declared_only("pass-one", "/noise-one");
 
-    // Changing an undeclared ambient variable still reuses the pass in strict mode.
-    project.assert_reuses_origin(
-        "rust",
-        &[
-            ("ALLOWED_PASS", "pass-one"),
-            ("AMBIENT_EXTRA", "noise-two"),
-            ("USER", "bob"),
-        ],
-        first["run_id"].as_str().unwrap(),
-    );
-    assert_declared_only("pass-one");
+    let origin = first["run_id"].as_str().unwrap();
+    project.assert_reuses_origin("rust", &shell("pass-one", "/noise-two"), origin);
 
     // Changing a pass-env variable misses, runs fresh with the new value, and names it.
-    let before = project.count();
-    let (exit, changed) = project.run_target(
-        "rust",
-        &[],
-        &[
-            ("ALLOWED_PASS", "pass-two"),
-            ("AMBIENT_EXTRA", "noise-two"),
-            ("USER", "bob"),
-        ],
-    );
-    assert_eq!(exit, 0, "{changed}");
-    assert_eq!(project.count(), before + 1, "{changed}");
+    let (exit, changed) = project.run_target("rust", &[], &shell("pass-two", "/noise-two"));
+    assert_eq!((exit, project.count()), (0, 2), "{changed}");
     assert!(changed["targets"][0]["reused"].is_null(), "{changed}");
-    assert_declared_only("pass-two");
+    assert_declared_only("pass-two", "/noise-two");
     assert_eq!(
         changed["targets"][0]["cache"]["changed_environment"],
         serde_json::json!(["ALLOWED_PASS"]),

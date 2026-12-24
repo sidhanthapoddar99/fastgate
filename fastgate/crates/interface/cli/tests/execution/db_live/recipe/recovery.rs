@@ -2,11 +2,19 @@
 
 use super::*;
 
+/// Each part takes a copy of its own and puts back what it changed, so they share one server.
+#[test]
+fn a_drop_takes_what_is_left_and_says_when_it_cannot_know() {
+    let server = Generation::sealed("", "CREATE TABLE orders (id int)");
+    a_drop_ends_what_the_test_left_and_may_repeat(&server);
+    a_drop_on_a_stopped_server_has_nothing_to_do(&server);
+    a_cleanup_without_an_answer_from_docker_fails(&server);
+    copies::a_copy_owns_its_database_and_enters_no_other(&server);
+}
+
 /// A drop ends what the test left behind, a prepared transaction and an open connection included,
 /// and may run again after an interruption.
-#[test]
-fn a_drop_ends_what_the_test_left_and_may_repeat() {
-    let server = Generation::sealed("", "CREATE TABLE orders (id int)");
+fn a_drop_ends_what_the_test_left_and_may_repeat(server: &Generation) {
     let url = &server.copy(1, &[])["DATABASE_URL"];
     let left = "BEGIN; INSERT INTO orders VALUES (1); PREPARE TRANSACTION 'left'";
     server.query(url, left).unwrap();
@@ -27,7 +35,7 @@ fn a_drop_ends_what_the_test_left_and_may_repeat() {
     }
     assert!(!open.wait().unwrap().success(), "the open session ended");
     // A copy that was never made has nothing to drop.
-    run(&mut server.copy_command(2, &["drop"]));
+    run(&mut server.copy_command(9, &["drop"]));
 }
 
 /// A server that is gone is no error to clean up after, and a kept one that is gone is not ready.
@@ -54,10 +62,10 @@ fn a_server_that_is_gone_is_released_and_never_ready() {
 /// keeps it, however long its test stays quiet.
 #[test]
 fn an_unused_server_stops_itself_and_a_copy_keeps_it() {
-    let server = Generation::started("", 3);
+    let server = Generation::started("", 2);
     run(&mut server.shared(&["seal"]));
     server.copy(1, &[]);
-    std::thread::sleep(Duration::from_secs(8));
+    std::thread::sleep(Duration::from_secs(5));
     assert_ne!(server.containers(), "", "a copy keeps its server");
     run(&mut server.copy_command(1, &["drop"]));
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -91,6 +99,48 @@ fn a_server_over_its_limit_is_reported_when_it_is_released() {
     let said = text(&out);
     assert!(said.contains("killed for memory"), "{said}");
     assert_eq!(server.containers(), "");
+}
+
+/// The kernel kills one process of a kept server, and the server goes on. So the drop works, and
+/// only the count since the copy was made shows it. No later copy, use or release has to do with it.
+#[test]
+fn a_kill_in_a_kept_server_is_told_of_the_copies_it_served() {
+    let server = Generation::sealed("", "CREATE TABLE orders (id int)");
+    let killed = |out: Output| {
+        assert!(out.status.success(), "{out:?}");
+        text(&out).contains("killed for memory")
+    };
+    let drop = |n| killed(run(&mut server.copy_command(n, &["drop"])));
+    server.copy(1, &[]);
+    server.copy(2, &[]);
+    assert!(!drop(1), "nothing was killed yet");
+    let filled = Command::new("docker")
+        .args(["exec", &server.container(), "tail", "/dev/zero"])
+        .output()
+        .unwrap();
+    assert_eq!(filled.status.code(), Some(137), "the kernel ended it");
+    server
+        .query(&server.copy(3, &[])["DATABASE_URL"], "SELECT 1")
+        .unwrap();
+    assert!(drop(2), "it was there while the kernel killed");
+    assert!(!drop(3), "it was made after that");
+    run(&mut server.shared(&["ready"]));
+    server.copy(4, &[]);
+    assert!(!drop(4));
+    assert!(!killed(run(&mut server.shared(&["release"]))));
+}
+
+/// A step of `prepare` can pass although the server lost a process.
+#[test]
+fn a_server_that_lost_a_process_makes_no_template() {
+    let server = Generation::started("", 1800);
+    let filled = Command::new("docker")
+        .args(["exec", &server.container(), "tail", "/dev/zero"])
+        .output()
+        .unwrap();
+    assert_eq!(filled.status.code(), Some(137), "the kernel ended it");
+    let said = refused(&mut server.shared(&["seal"]));
+    assert!(said.contains("killed for memory"), "{said}");
 }
 
 /// A killed copy's SQL runs on inside the server. The drop ends it first, and one that connects only
@@ -137,10 +187,8 @@ fn a_copy_killed_half_way_makes_nothing_after_its_drop() {
 }
 
 /// A server that died took its clones with it, even while Docker still knows its container.
-#[test]
-fn a_drop_on_a_stopped_server_has_nothing_to_do() {
-    let server = Generation::sealed("", "CREATE TABLE orders (id int)");
-    server.copy(1, &[]);
+fn a_drop_on_a_stopped_server_has_nothing_to_do(server: &Generation) {
+    server.copy(2, &[]);
     let id = server.container();
     // A container Docker keeps after its end is what a removal still under way looks like.
     let kept = format!("{}-kept", server.id);
@@ -151,7 +199,7 @@ fn a_drop_on_a_stopped_server_has_nothing_to_do() {
     let state = server.dir.path().join("prepared/server");
     let known = std::fs::read_to_string(&state).unwrap();
     std::fs::write(&state, known.replace(&id, &kept_id)).unwrap();
-    let dropped = server.copy_command(1, &["drop"]).output().unwrap();
+    let dropped = server.copy_command(2, &["drop"]).output().unwrap();
     std::fs::write(&state, known).unwrap();
     run(Command::new("docker").args(["rm", "-f", "-v", &kept]));
     assert!(dropped.status.success(), "{dropped:?}");
@@ -159,10 +207,8 @@ fn a_drop_on_a_stopped_server_has_nothing_to_do() {
 
 /// Without an answer from Docker nothing is known to be clean, so a cleanup fails. The server's
 /// port leads nowhere here, so a `psql` on this machine reaches it no more than Docker does.
-#[test]
-fn a_cleanup_without_an_answer_from_docker_fails() {
-    let server = Generation::sealed("", "CREATE TABLE orders (id int)");
-    server.copy(1, &[]);
+fn a_cleanup_without_an_answer_from_docker_fails(server: &Generation) {
+    server.copy(3, &[]);
     let state = server.dir.path().join("prepared/server");
     let known = std::fs::read_to_string(&state).unwrap();
     let mut lines: Vec<&str> = known.lines().collect();
@@ -171,12 +217,12 @@ fn a_cleanup_without_an_answer_from_docker_fails() {
     let nowhere = "unix:///nonexistent/docker.sock";
     refused(
         server
-            .copy_command(1, &["drop"])
+            .copy_command(3, &["drop"])
             .env("DOCKER_HOST", nowhere),
     );
     refused(server.shared(&["release"]).env("DOCKER_HOST", nowhere));
     std::fs::write(&state, known).unwrap();
-    run(&mut server.copy_command(1, &["drop"]));
+    run(&mut server.copy_command(3, &["drop"]));
 }
 
 /// A container that Docker could not remove is still there, whether or not it runs.

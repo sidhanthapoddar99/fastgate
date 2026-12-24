@@ -95,6 +95,13 @@ fn resource_explanation_tracks_override_and_hides_sensitive_service_values() {
     std::fs::write(source, text).unwrap();
     let (doc, out) = p.json(&["config", "show", "--effective", "--json"], &[]);
     assert!(out.status.success() && !doc.to_string().contains("hidden-fixture-token"));
+    let mut rows = doc["values"].as_array().unwrap().iter();
+    let row = rows.find(|row| row["key"] == "target.bound.resources[0]");
+    assert_eq!(
+        row.unwrap()["from_key"],
+        "boundary.api.resources[0]",
+        "{doc}"
+    );
     for (name, expected) in [
         ("bound", serde_json::json!(["mail"])),
         ("plain", serde_json::json!([])),
@@ -111,81 +118,6 @@ fn resource_explanation_tracks_override_and_hides_sensitive_service_values() {
             "{doc}"
         );
     }
-}
-
-#[test]
-fn effective_show_names_the_boundary_that_supplied_the_resource() {
-    let (doc, out) = example().json(&["config", "show", "--effective", "--json"], &[]);
-    assert!(out.status.success());
-    let row = doc["values"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|v| v["key"] == "target.bound.resources[0]")
-        .unwrap();
-    assert_eq!(row["from_key"], "boundary.api.resources[0]", "{row}");
-}
-
-#[test]
-fn resource_budget_is_global_and_must_be_a_positive_size() {
-    let p = example();
-    let env = [("FASTGATE_HOME", p.home.path().to_str().unwrap())];
-    let global = p.home.path().join("fastgate.toml");
-    for value in ["0MiB", "50%", "invalid"] {
-        std::fs::write(
-            &global,
-            format!("[resources]\ncontainer-memory='{value}'\n"),
-        )
-        .unwrap();
-        let out = p.run(&["check"], &env);
-        assert!(
-            !out.status.success() && stderr(&out).contains("container-memory"),
-            "{out:?}"
-        );
-    }
-    std::fs::write(&global, "[resources]\ncontainer-memory='256MiB'").unwrap();
-    let out = p.run(&["check"], &env);
-    assert!(
-        out.status.success() && !stderr(&out).contains("unknown"),
-        "{out:?}"
-    );
-    std::fs::write(
-        p.dir.path().join("fastgate.toml"),
-        "[resources]\ncontainer-memory='256MiB'",
-    )
-    .unwrap();
-    let out = p.run(&["check"], &env);
-    assert!(
-        !out.status.success() && stderr(&out).contains("FG2018"),
-        "{out:?}"
-    );
-}
-
-#[test]
-fn a_resource_memory_is_a_positive_size_and_its_placeholder_needs_it() {
-    let p = example();
-    let file = p.dir.path().join(".fastgate/resources/mail.yaml");
-    let check = |memory: &str, arg: &str| {
-        let text = format!("{memory}inputs: []\nstart: [{{run: [mail, '{arg}']}}]\nstop: []");
-        std::fs::write(&file, text).unwrap();
-        p.run(&["check"], &[])
-    };
-    for size in ["0MiB", "50%", "lots", "1g"] {
-        let out = check(&format!("memory: {size}\n"), "serve");
-        let said = stderr(&out);
-        assert!(
-            !out.status.success() && said.contains("768MiB") && said.contains("mail.yaml"),
-            "{size}: {said}"
-        );
-    }
-    let out = check("", "{memory}");
-    let said = stderr(&out);
-    assert!(
-        !out.status.success() && said.contains("needs the resource's `memory` key"),
-        "{said}"
-    );
-    let out = check("memory: 1.5GiB\n", "{memory}");
-    assert!(out.status.success(), "{}", stderr(&out));
 }
 
 #[test]
@@ -218,56 +150,102 @@ fn a_superseded_container_declaration_cannot_create_a_service() {
     assert!(!p.dir.path().join("ran").exists());
 }
 
+/// The files that the commands of a resource name and its `inputs` do not list, each once: what a
+/// command reads, a Compose file after `-f`, and a script that it runs. A listed script can read
+/// more, so it is told too, and one in the folder for scripts never is. No command starts.
 #[test]
-fn check_warns_once_per_added_resource_file_without_running_commands() {
+fn check_warns_once_of_each_file_that_a_resource_uses_without_starting_a_command() {
     let p = example();
     let root = p.dir.path();
-    std::fs::write(root.join("seed.sql"), "select 1").unwrap();
-    std::fs::write(root.join(".fastgate/resources/mail.yaml"),"inputs: []\nidentity: {run: [touch, invoked]}\nstart: [{run: [cat, seed.sql, seed.sql]}]\nstop: []").unwrap();
-    let (doc, out) = p.json(&["check", "--json"], &[]);
-    assert!(out.status.success(), "{doc}");
-    let added = doc["diagnostics"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|d| {
-            d["cause"]
-                .as_str()
-                .is_some_and(|s| s.contains("seed.sql") && s.contains("inputs"))
-        })
-        .count();
-    assert_eq!(added, 1, "{doc}");
-    assert!(!root.join("invoked").exists());
-}
-
-#[test]
-fn resource_compose_files_following_f_warn_once_each_without_running_docker() {
-    let p = example();
-    let root = p.dir.path();
-    for name in ["stack.yaml", "override.yaml"] {
-        std::fs::write(root.join(name), "services: {}\n").unwrap();
-    }
-    std::fs::write(
-        root.join(".fastgate/resources/mail.yaml"),
-        r#"inputs: []
+    let recipes = [
+        (
+            "seed",
+            "inputs: []\nidentity: {run: [touch, invoked]}\nstart: [{run: [cat, seed.sql, seed.sql]}]\nstop: []\n",
+        ),
+        (
+            "stack",
+            r#"inputs: []
 start:
   - run: [docker, compose, -p, "{id}", -f, stack.yaml, -f, override.yaml, up, -d, --wait]
 stop:
   - run: [sh, -c, 'docker compose -p "$FASTGATE_ID" -f stack.yaml -f override.yaml down -v']
 "#,
-    )
-    .unwrap();
-    let (doc, out) = p.json(&["check", "--json"], &[]);
-    assert!(out.status.success(), "{doc}");
-    for name in ["stack.yaml", "override.yaml"] {
-        let matches = doc["diagnostics"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|d| d["code"] == "FG2062" && d["cause"].as_str().unwrap().contains(name))
-            .count();
-        assert_eq!(matches, 1, "{doc}");
+        ),
+        (
+            "mail",
+            r#"inputs: [direct, shell.sh, data.sh]
+start:
+  - run: [./direct]
+  - run: [sh, shell.sh]
+  - run: [sh, -c, 'python3 nested.py']
+  - run: [cat, data.sh]
+  - run: [sh, .fastgate/resources/scripts/inside.sh]
+stop: []
+"#,
+        ),
+        (
+            "warm",
+            r#"inputs: []
+prepare: [{run: [touch, invoked]}]
+release: [{run: [sh, cleanup.sh]}]
+max-copies: 3
+start: [{run: [touch, invoked]}]
+ready: [{run: ['true']}]
+stop: []
+"#,
+        ),
+    ];
+    for (name, recipe) in recipes {
+        common::write(root, &format!(".fastgate/resources/{name}.yaml"), recipe);
     }
+    for file in ["stack.yaml", "override.yaml", "seed.sql"] {
+        common::write(root, file, "services: {}\n");
+    }
+    for file in ["direct", "shell.sh", "nested.py", "data.sh", "cleanup.sh"] {
+        common::write_script(&root.join(file), "#!/bin/sh\ntouch invoked\n");
+    }
+    common::write(root, ".fastgate/resources/scripts/inside.sh", "exit 0");
+    let api = root.join(".fastgate/boundaries/api.toml");
+    let text = std::fs::read_to_string(&api).unwrap();
+    let text = text.replace("['mail']", "['seed','stack','mail','warm']");
+    std::fs::write(api, text).unwrap();
+    let (doc, out) = p.json(&["check", "--json"], &[]);
+    assert!(
+        out.status.success() && !root.join("invoked").exists(),
+        "{doc}"
+    );
+    let mut told: Vec<_> = doc["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|told| told["code"] == "FG2062")
+        .map(|told| told["cause"].as_str().unwrap())
+        .collect();
+    let moves = "Move it to `.fastgate/resources/scripts/` or list everything it reads in `inputs`";
+    let mut missing = Vec::new();
+    for (resource, file, script) in [
+        ("seed", "seed.sql", false),
+        ("stack", "stack.yaml", false),
+        ("stack", "override.yaml", false),
+        ("mail", "direct", true),
+        ("mail", "shell.sh", true),
+        ("mail", "nested.py", true),
+        ("warm", "cleanup.sh", true),
+    ] {
+        let of = |cause: &&str| {
+            let [resource, file] = [resource, file].map(|name| format!("`{name}`"));
+            let says = cause.contains(moves) == script && cause.contains("inputs");
+            says && cause.contains(&resource) && cause.contains(&file)
+        };
+        match told.iter().position(of) {
+            Some(at) => drop(told.remove(at)),
+            None => missing.push(file),
+        }
+    }
+    assert!(
+        missing.is_empty() && told.is_empty(),
+        "missing {missing:?}, beyond {told:?}"
+    );
 }
 
 #[cfg(target_os = "linux")]
@@ -287,102 +265,3 @@ mod prepare;
 
 #[cfg(target_os = "linux")]
 mod recipes;
-
-#[test]
-fn resource_helpers_warn_on_outside_scripts_even_when_listed() {
-    let p = example();
-    let root = p.dir.path();
-    for file in ["direct", "shell.sh", "nested.py", "data.sh"] {
-        common::write_script(&root.join(file), "#!/bin/sh\ntouch invoked\n");
-    }
-    std::fs::write(
-        root.join(".fastgate/resources/mail.yaml"),
-        r#"inputs: [direct, shell.sh, data.sh]
-start:
-  - run: [./direct]
-  - run: [sh, shell.sh]
-  - run: [sh, -c, 'python3 nested.py']
-  - run: [cat, data.sh]
-stop: []
-"#,
-    )
-    .unwrap();
-    let (doc, out) = p.json(&["check", "--json"], &[]);
-    assert!(
-        out.status.success() && !root.join("invoked").exists(),
-        "{doc}"
-    );
-    let warnings: Vec<_> = doc["diagnostics"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|d| d["code"] == "FG2062")
-        .collect();
-    assert_eq!(warnings.len(), 3, "{doc}");
-    for file in ["direct", "shell.sh", "nested.py"] {
-        assert!(
-            warnings.iter().any(|d| {
-                let cause = d["cause"].as_str().unwrap();
-                cause.contains(file)
-                    && cause.contains(".fastgate/resources/scripts/")
-                    && cause.contains("inputs")
-            }),
-            "{doc}"
-        );
-    }
-}
-
-#[test]
-fn resource_helpers_inside_the_folder_need_no_extra_declaration() {
-    let p = example();
-    let root = p.dir.path();
-    common::write(root, ".fastgate/resources/scripts/inside.sh", "exit 0");
-    std::fs::write(
-        root.join(".fastgate/resources/mail.yaml"),
-        "inputs: []\nstart: [{run: [sh, .fastgate/resources/scripts/inside.sh]}]\nstop: []",
-    )
-    .unwrap();
-    let (doc, out) = p.json(&["check", "--json"], &[]);
-    assert!(
-        out.status.success() && !doc.to_string().contains("FG2062"),
-        "{doc}"
-    );
-}
-
-#[test]
-fn warm_resource_checks_the_release_script() {
-    let p = example();
-    let root = p.dir.path();
-    common::write(
-        root,
-        ".fastgate/resources/first.yaml",
-        "inputs: []\nstart: [{run: [touch, launched]}]\nstop: []",
-    );
-    common::write(
-        root,
-        ".fastgate/resources/mail.yaml",
-        r#"inputs: []
-prepare: [{run: [touch, prepared]}]
-release: [{run: [sh, cleanup.sh]}]
-max-copies: 3
-start: [{run: [touch, launched]}]
-ready: [{run: ['true']}]
-stop: []
-"#,
-    );
-    common::write(root, "cleanup.sh", "exit 0");
-    let path = root.join(".fastgate/boundaries/api.toml");
-    std::fs::write(
-        &path,
-        std::fs::read_to_string(&path)
-            .unwrap()
-            .replace("['mail']", "['first','mail']"),
-    )
-    .unwrap();
-    common::commit(root, "warm resource");
-    let (doc, out) = p.json(&["check", "--json"], &[]);
-    assert!(
-        out.status.success() && doc.to_string().contains("cleanup.sh"),
-        "{doc}"
-    );
-}

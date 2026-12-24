@@ -280,6 +280,62 @@ fn both_helpers_see_a_kill_that_docker_has_not_heard_of() {
     }
 }
 
+/// Docker starts its answers anew with each start of a container. A restart alone says nothing,
+/// because a service may well restart until the one it needs is up.
+#[test]
+fn a_restarted_container_counts_when_docker_saw_the_kernel_kill() {
+    let dir = tempfile::tempdir().unwrap();
+    let calls = dir.path().join("calls");
+    let fake = "#!/bin/sh\necho \"$*\" >> \"$CALLS\"\ncase $1 in\n\
+        inspect) echo \"false 0 box $RESTARTS 2026-12-24T01:37:01.1Z\" ;;\n\
+        ps) echo box ;;\n\
+        events) echo \"$SAW\" ;;\nesac\n";
+    common::write_script(&dir.path().join("docker"), fake);
+    for (restarts, saw, killed) in [("2", "oom", true), ("2", "", false), ("0", "oom", false)] {
+        fs::write(&calls, "").unwrap();
+        let mut command = Command::new("/bin/sh");
+        command
+            .arg(recipes().join("docker.sh"))
+            .args(["killed", "a=b"]);
+        command
+            .env("PATH", format!("{}:/usr/bin:/bin", dir.path().display()))
+            .env("CALLS", &calls)
+            .env("RESTARTS", restarts)
+            .env("SAW", saw);
+        let out = command.output().unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(
+            said.contains("killed for memory"),
+            killed,
+            "{restarts}: {said}"
+        );
+        let calls = fs::read_to_string(&calls).unwrap();
+        assert_eq!(calls.contains("events "), restarts != "0", "{calls}");
+    }
+}
+
+/// Docker keeps saying that a kept server was killed for memory once. Only how it ended tells
+/// whether it was again.
+#[test]
+fn an_old_kill_is_not_told_again_of_a_kept_server_that_ended() {
+    let postgres = Postgres::new();
+    let root = postgres.dir.path();
+    let fake = "#!/bin/sh\ncase $1 in\n\
+        inspect) echo \"true 0 box $CODE\" ;;\n\
+        ps) echo box ;;\nesac\n";
+    common::write_script(&root.join("docker"), fake);
+    for (seen, code, killed) in [("1", "0", false), ("1", "137", true), ("0", "0", true)] {
+        fs::write(root.join("kills"), format!("{seen}\n")).unwrap();
+        let (passed, said, _) = postgres.answer(&["release"], true, &[("CODE", code)]);
+        assert!(passed, "{said}");
+        assert_eq!(
+            said.contains("killed for memory"),
+            killed,
+            "{seen} {code}: {said}"
+        );
+    }
+}
+
 #[test]
 fn the_postgres_helper_holds_its_server_to_the_memory_of_the_resource() {
     let postgres = Postgres::new();

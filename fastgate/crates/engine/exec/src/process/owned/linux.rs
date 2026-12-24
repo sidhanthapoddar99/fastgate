@@ -79,6 +79,8 @@ pub(in crate::process) fn launch_in(
         can_authorize(deadline).map_err(|e| fault(&e))?;
         before_work(deadline, &mut || {
             can_authorize(deadline).map_err(|e| fault(&e))?;
+            // The payload runs from here on, however long it waited at the gate.
+            fastgate_base::started::count();
             child
                 .stdin
                 .as_mut()

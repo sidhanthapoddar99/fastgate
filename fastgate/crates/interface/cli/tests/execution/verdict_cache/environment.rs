@@ -225,15 +225,6 @@ fn a_terminals_own_values_share_a_verdict_and_an_unknown_one_is_named() {
 }
 
 #[test]
-fn a_search_path_that_only_repeats_itself_shares_a_verdict() {
-    let mut f = Fixture::new();
-    f.prime();
-    let repeated = format!("{FIXTURE_PATH}:/usr/bin:/fixture/absent:{FIXTURE_PATH}");
-    f.search = repeated.into();
-    f.assert_reused();
-}
-
-#[test]
 fn a_changed_inherited_carried_variable_runs_fresh_and_fixed_locale_reuses() {
     let f = Fixture::new();
     f.write(

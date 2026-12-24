@@ -42,16 +42,29 @@ fn breaks_a(sample: &Sample) {
 }
 
 #[test]
-fn a_git_ignored_file_the_table_names_counts_by_content() {
-    // Git ignores a whole folder, and a file beside a tracked one.
-    let ignored = ["fixtures/gen.json", "data/local.json"];
+fn a_git_ignored_file_the_table_or_the_target_names_counts_by_content() {
+    // Git ignores two whole folders, and a file beside a tracked one. The table names two of the
+    // files, and the target's own `reads` the others.
+    let ignored = [
+        "fixtures/gen.json",
+        "data/local.json",
+        "generated/schema.json",
+    ];
+    let private = "fixtures/.env.fixture";
     let table = "[rust]\n\"a\" = [\"data/**\", \"fixtures/**\"]\n";
     let sample = project_with(Some(table), |dir| {
-        ignore(dir, "/fixtures/");
-        ignore(dir, "/data/local.json");
+        for path in ["/fixtures/", "/data/local.json", "/generated/"] {
+            ignore(dir, path);
+        }
         for path in ignored {
             write(dir, path, "ok\n");
         }
+        write(dir, private, "one\n");
+        let config = format!(
+            "[target.rust]\nrunner = 'rust'\nlib = true\nbudget = '30s'\n\
+             reads = ['generated/schema.json', '{private}']\n"
+        );
+        crate::common::write_project(dir.join("fastgate.toml"), config).unwrap();
         let body = ignored.map(reads_ok).join("\n    ");
         package(dir, "a", "", &format!("{READS_DATA}\n    {body}"));
     });
@@ -62,39 +75,10 @@ fn a_git_ignored_file_the_table_names_counts_by_content() {
         fails_with(&sample, &format!("left: \"bad {path}\""));
         sample.write(path, "ok\n");
     }
-}
-
-#[test]
-fn a_git_ignored_file_the_target_includes_counts_by_content() {
-    let sample = project_with(Some(TABLE), |dir| {
-        ignore(dir, "/generated/");
-        write(dir, "generated/schema.json", "ok\n");
-        let config = "[target.rust]\nrunner = 'rust'\nlib = true\nbudget = '30s'\n\
-                      reads = ['generated/schema.json']\n";
-        crate::common::write_project(dir.join("fastgate.toml"), config).unwrap();
-        let body = format!("{READS_DATA}\n    {}", reads_ok("generated/schema.json"));
-        package(dir, "a", "", &body);
-    });
-    names_every_read(&ran(&sample));
+    // fastgate never opens a credential file, and no test here reads this one: it counts by its
+    // size and time.
     kept(&sample);
-    sample.write("generated/schema.json", "bad\n");
-    breaks_a(&sample);
-}
-
-#[test]
-fn a_git_ignored_credential_file_the_target_includes_still_counts_by_its_size() {
-    // fastgate never opens such a file, and no test here reads it: it counts by size and time.
-    let table = "[rust]\n\"a\" = [\"data/**\", \"fixtures/**\"]\n";
-    let sample = project_with(Some(table), |dir| {
-        ignore(dir, "/fixtures/");
-        write(dir, "fixtures/.env.fixture", "one\n");
-        let config = "[target.rust]\nrunner = 'rust'\nlib = true\nbudget = '30s'\n\
-                      reads = ['fixtures/.env.fixture']\n";
-        crate::common::write_project(dir.join("fastgate.toml"), config).unwrap();
-    });
-    ran(&sample);
-    kept(&sample);
-    sample.write("fixtures/.env.fixture", "one more\n");
+    sample.write(private, "one more\n");
     ran(&sample);
 }
 
@@ -265,8 +249,7 @@ fn with_doctest(table: &str, assert: &str) -> Sample {
 fn a_doc_example_can_read_a_force_included_file() {
     // rustdoc builds the example with no record of the files it reads. Doctests start in the
     // package's folder.
-    let assert =
-        r#"assert_eq!(std::fs::read_to_string("../../docs/example.txt").unwrap().trim(), "ok");"#;
+    let assert = r#"assert_eq!(std::fs::read_to_string(concat!("../../docs/", "example.txt")).unwrap().trim(), "ok");"#;
     let sample = with_doctest(TABLE, assert);
     ran(&sample);
     kept(&sample);
@@ -274,20 +257,6 @@ fn a_doc_example_can_read_a_force_included_file() {
     kept(&sample);
     sample.write("docs/example.txt", "bad\n");
     breaks_a(&sample);
-}
-
-#[test]
-fn a_doctest_can_read_a_force_included_file_through_concat() {
-    let assert = r#"assert_eq!(std::fs::read_to_string(concat!("../../docs/", "example.txt")).unwrap().trim(), "ok");"#;
-    // An entry for the package cannot say what its docs read, because nothing checks it.
-    let table = "[rust]\n\"a\" = [\"docs/example.txt\"]\n\"b\" = [\"docs/included.md\"]\n";
-    let sample = with_doctest(table, assert);
-    ran(&sample);
-    kept(&sample);
-    sample.write("docs/notes.md", "other notes\n");
-    kept(&sample);
-    sample.write("docs/example.txt", "bad\n");
-    fails_with(&sample, "left: \"bad\"");
 }
 
 /// Package `a` with a build script that reads `docs/version.txt`, outside its folder, and does not

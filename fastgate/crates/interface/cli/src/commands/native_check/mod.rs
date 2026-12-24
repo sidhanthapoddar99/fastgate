@@ -54,6 +54,14 @@ impl Kind {
         }
     }
 
+    /// This kind's one of a pair that was made for both.
+    pub(in crate::commands) fn of<T>(self, [lint, typecheck]: &[T; 2]) -> &T {
+        match self {
+            Self::Lint => lint,
+            Self::Typecheck => typecheck,
+        }
+    }
+
     pub(in crate::commands) fn rungs(self) -> &'static [Rung] {
         self.gate_rung().units()
     }

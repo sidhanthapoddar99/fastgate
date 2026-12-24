@@ -220,9 +220,9 @@ exit: Some(0)
         }
       },
       "proof": {
-        "work": <keyed hash>,
+        "work": "<hex>",
         "build": null,
-        "evidence": <keyed hash>,
+        "evidence": "<hex>",
         "checked": "reused",
         "checked_why": null,
         "first_red_ms": null

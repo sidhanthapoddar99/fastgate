@@ -315,11 +315,15 @@ fn with_docs_included_a_tracked_doc_is_counted_and_not_reported() {
     assert_eq!(named(&doc), expected, "{doc}");
 }
 
-/// The line for a boundary goes at the top of its own file, which has no table of its name.
-/// Committed, it counts the doc.
+/// A tracked doc that a test reads and the config does not name is not counted. The line for a
+/// boundary goes at the top of its own file, which has no table of its name. Committed, it counts
+/// the doc.
 #[test]
 fn an_include_is_printed_for_the_boundarys_own_file() {
     let sample = project("web/README.md");
+    run(&sample, "fresh");
+    sample.write("web/README.md", "not counted yet");
+    run(&sample, "reused");
     let file = ".fastgate/boundaries/front.toml";
     let (doc, exit) = audit(&sample, "ui");
     assert_eq!(exit, 0, "{doc}");
@@ -333,6 +337,7 @@ fn an_include_is_printed_for_the_boundarys_own_file() {
         (&Value::from(file), &Value::Null, &Value::from(include)),
         "{doc}"
     );
+    assert_eq!(line["table"], "boundary.front", "{doc}");
     let out = sample
         .kept_command()
         .args(["check", "--reads", "ui"])
@@ -413,42 +418,6 @@ fn the_report_changes_no_pass() {
     }
     assert!(changed.is_empty(), "a stored file changed: {changed:?}");
     run(&sample, "reused");
-}
-
-/// A tracked doc a test reads and the config does not name is not counted: an edit to it reuses
-/// the pass. `fastgate check --reads` prints the `include` line for it, and once that line is
-/// committed an edit to the doc starts the target again.
-#[test]
-fn a_tracked_doc_a_test_reads_counts_only_once_its_printed_include_is_committed() {
-    let path = "web/README.md";
-    let sample = project(path);
-    run(&sample, "fresh");
-    sample.write(path, "edited");
-    run(&sample, "reused");
-    let out = sample
-        .kept_command()
-        .args(["check", "--json", "--reads", "ui"])
-        .output()
-        .unwrap();
-    let (doc, exit) = document(&out);
-    assert_eq!(exit, 0, "{doc}");
-    let lines = doc["reads"]["lines"].as_array().unwrap();
-    let [line] = lines.as_slice() else {
-        panic!("one line: {doc}");
-    };
-    assert_eq!(line["table"], "boundary.front", "{doc}");
-    assert_eq!(line["line"], r#"include = ["web/README.md"]"#, "{doc}");
-    let file = sample.dir.path().join("fastgate.toml");
-    let config = crate::common::project_text(file).unwrap().replace(
-        "[boundary.front]",
-        &format!("[boundary.front]\n{}", line["line"].as_str().unwrap()),
-    );
-    sample.write("fastgate.toml", &config);
-    commit(sample.dir.path(), "the printed include");
-    run(&sample, "fresh");
-    run(&sample, "reused");
-    sample.write(path, "edited again");
-    run(&sample, "fresh");
 }
 
 /// A target that does not exist, or no name, is a usage error.

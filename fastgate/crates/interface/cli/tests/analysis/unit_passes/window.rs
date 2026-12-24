@@ -217,27 +217,10 @@ fn a_check_that_loses_its_program_and_fails_ends_its_pass() {
     }
 }
 
-/// Warms `ts` in a project of its own, then lets it fail while `during` changes the file or folder
-/// `name`, which is as before when the next check begins. With `known` the index holds `name` from a
-/// time before, though it was not there when the failed check began.
+/// Lets `ts`, which has a pass, fail while `during` runs. Then `back` makes everything as it was when
+/// that check began, and the failure must have ended the pass.
 #[track_caller]
-fn fails_meanwhile(during: &str, name: &str, known: bool) {
-    let project = Project::new();
-    let (at, aside) = (project.root().join(name), project.root().join(".git/aside"));
-    let base = "{\"compilerOptions\":{}}\n";
-    project.write("web/tsconfig.json", "{\"extends\":\"../out/base.json\"}\n");
-    project.write("out/base.json", base);
-    project.write("moved/sub/input.md", "one\n");
-    let other = "{\"compilerOptions\":{\"strict\":true}}\n";
-    project.write(".git/other/base.json", other);
-    if known {
-        if name == "extra.md" {
-            project.write(name, "old\n");
-        }
-        project.settled("ts", "with the name");
-        fs::rename(&at, &aside).expect("away");
-    }
-    project.settled("ts", "the check before the failure");
+fn fails_meanwhile(project: &Project, during: &str, back: impl FnOnce()) {
     // The index counts its own age in whole seconds.
     std::thread::sleep(Duration::from_millis(1_100));
     project.write(".git/fail", "");
@@ -246,92 +229,80 @@ fn fails_meanwhile(during: &str, name: &str, known: bool) {
     assert_ne!(exit, 0, "{doc}");
     project.write(".git/during", "true\n");
     fs::remove_file(project.root().join(".git/fail")).expect("removed");
-    match name {
-        "notes.md" => project.write(name, "one\n"),
-        "out/base.json" => {
-            // Nothing is there, or a folder in the place of the file.
-            let _ = fs::remove_dir(&at);
-            project.write(name, base);
-        }
-        _ => fs::rename(&at, project.root().join(".git/away")).expect("the check made it"),
-    }
+    back();
     project.settled("ts", during);
 }
 
-/// The key of a check holds the name of every file in the checkout, and the content of its configs.
-/// So a failure over one set of files says nothing of the set that is there when it ends.
+/// The key of a check holds the name of every file in the checkout. So a failure over one set of
+/// files says nothing of the set that is there when it ends.
 #[test]
-fn a_check_that_fails_while_a_file_goes_ends_its_pass() {
-    fails_meanwhile("rm ../notes.md\n", "notes.md", false);
-}
-
-#[test]
-fn a_check_that_fails_while_a_file_comes_ends_its_pass() {
-    fails_meanwhile("echo new > ../extra.md\n", "extra.md", false);
-}
-
-#[test]
-fn a_check_that_fails_while_a_file_comes_back_ends_its_pass() {
-    fails_meanwhile("echo new > ../extra.md\n", "extra.md", true);
-}
-
-/// The file in the folder keeps the times it had elsewhere.
-#[test]
-fn a_check_that_fails_while_a_folder_is_moved_in_ends_its_pass() {
-    fails_meanwhile("mv ../.git/aside ../moved\n", "moved", true);
-}
-
-/// Git ignores the file, and the check reads it as a config.
-#[test]
-fn a_check_that_fails_while_an_ignored_config_goes_ends_its_pass() {
-    fails_meanwhile("rm ../out/base.json\n", "out/base.json", false);
-}
-
-/// Nothing that is still there says that the folder went.
-#[test]
-fn a_check_that_fails_while_the_folder_of_an_ignored_config_goes_ends_its_pass() {
-    fails_meanwhile("mv ../out ../.git/gone\n", "out/base.json", false);
-}
-
-/// The other file has old times too, and Git tells of neither.
-#[test]
-fn a_check_that_fails_while_the_folder_of_an_ignored_config_is_swapped_ends_its_pass() {
-    let swap = "mv ../out ../.git/was; mv ../.git/other ../out\n";
-    fails_meanwhile(swap, "out/base.json", false);
-}
-
-#[test]
-fn a_check_that_fails_while_an_ignored_config_becomes_a_folder_ends_its_pass() {
-    let turn = "rm ../out/base.json; mkdir ../out/base.json\n";
-    fails_meanwhile(turn, "out/base.json", false);
-}
-
-/// Nothing watches a folder outside the checkout, and the file in the other one has old times.
-#[test]
-fn a_check_that_fails_while_the_folder_of_an_outside_config_is_swapped_ends_its_pass() {
+fn a_check_that_fails_while_a_name_goes_or_comes_ends_its_pass() {
     let project = Project::new();
+    let moves = |from: &str, to: &str| {
+        let [from, to] = [from, to].map(|name| project.root().join(name));
+        fs::rename(&from, &to).unwrap_or_else(|why| panic!("{why}: {from:?}"));
+    };
+    project.settled("ts", "the first check");
+    let back = || project.write("notes.md", "one\n");
+    fails_meanwhile(&project, "rm ../notes.md\n", back);
+    let comes = "echo new > ../extra.md\n";
+    fails_meanwhile(&project, comes, || moves("extra.md", ".git/new"));
+
+    // Now the index holds the name from a time before, though it is not there when the check begins.
+    project.write("extra.md", "old\n");
+    project.settled("ts", "with the name");
+    moves("extra.md", ".git/old");
+    project.reused("ts", "without it again");
+    fails_meanwhile(&project, comes, || moves("extra.md", ".git/newer"));
+
+    // The file in the folder keeps the times it had elsewhere.
+    project.write("moved/sub/input.md", "one\n");
+    project.settled("ts", "with the folder");
+    moves("moved", ".git/aside");
+    project.reused("ts", "without the folder again");
+    let comes = "mv ../.git/aside ../moved\n";
+    fails_meanwhile(&project, comes, || moves("moved", ".git/away"));
+}
+
+/// The key of a check holds the content of its configs too. Git tells nothing of one that it ignores
+/// or that lies outside the checkout, and one in another folder can have old times.
+#[test]
+fn a_check_that_fails_while_a_config_goes_or_is_swapped_ends_its_pass() {
+    let project = Project::new();
+    let base = "{\"compilerOptions\":{}}\n";
+    let other = "{\"compilerOptions\":{\"strict\":true}}\n";
+    project.write("web/tsconfig.json", "{\"extends\":\"../out/base.json\"}\n");
+    project.write("out/base.json", base);
+    project.write(".git/other/base.json", other);
+    project.settled("ts", "the first check");
+    let back = || {
+        // Nothing is there, or a folder in the place of the file.
+        let _ = fs::remove_dir(project.root().join("out/base.json"));
+        project.write("out/base.json", base);
+    };
+    fails_meanwhile(&project, "rm ../out/base.json\n", back);
+    // Nothing that is still there says that the folder went.
+    fails_meanwhile(&project, "mv ../out ../.git/gone\n", back);
+    let swap = "mv ../out ../.git/was; mv ../.git/other ../out\n";
+    fails_meanwhile(&project, swap, back);
+    let turn = "rm ../out/base.json; mkdir ../out/base.json\n";
+    fails_meanwhile(&project, turn, back);
+
+    // Nothing watches a folder outside the checkout.
     let outside = tempfile::tempdir().unwrap();
     let outside = outside.path().canonicalize().unwrap();
-    let [used, other, was] = ["used", "other", "was"].map(|name| outside.join(name));
-    for (folder, strict) in [(&used, false), (&other, true)] {
-        let options = format!("{{\"compilerOptions\":{{\"strict\":{strict}}}}}\n");
+    let [used, spare, was] = ["used", "spare", "was"].map(|name| outside.join(name));
+    for (folder, text) in [(&used, base), (&spare, other)] {
         fs::create_dir(folder).unwrap();
-        fs::write(folder.join("base.json"), options).unwrap();
+        fs::write(folder.join("base.json"), text).unwrap();
     }
     let config = format!("{{\"extends\":\"{}/base.json\"}}\n", used.display());
     project.write("web/tsconfig.json", &config);
-    project.settled("ts", "the check before the failure");
-    std::thread::sleep(Duration::from_millis(1_100));
+    project.settled("ts", "with a config outside");
     let (from, to) = (used.display(), was.display());
-    let swap = format!("mv '{from}' '{to}'; mv '{}' '{from}'\n", other.display());
-    project.write(".git/fail", "");
-    project.write(".git/during", &swap);
-    let (doc, exit) = document(&project.run(&["typecheck", "ts", "--no-cache", "--json"]));
-    assert_ne!(exit, 0, "{doc}");
-    assert!(was.is_dir(), "the check swapped the folders: {doc}");
-    project.write(".git/during", "true\n");
-    fs::remove_file(project.root().join(".git/fail")).expect("removed");
-    fs::rename(&used, &other).unwrap();
-    fs::rename(&was, &used).unwrap();
-    project.settled("ts", "the check failed over the other folder");
+    let swap = format!("mv '{from}' '{to}'; mv '{}' '{from}'\n", spare.display());
+    fails_meanwhile(&project, &swap, || {
+        fs::rename(&used, &spare).unwrap();
+        fs::rename(&was, &used).unwrap();
+    });
 }

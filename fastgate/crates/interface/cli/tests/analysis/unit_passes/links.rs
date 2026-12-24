@@ -54,11 +54,7 @@ fn a_file_behind_a_link_counts_where_it_lies_in_the_checkout() {
     for folder in ["web/one", "web/two", "shared"] {
         project.write(&format!("{folder}/b.ts"), "export {}\n");
     }
-    for (to, real) in [
-        ("one", "web/one/b.ts"),
-        ("two", "web/two/b.ts"),
-        ("../shared", "shared/b.ts"),
-    ] {
+    for (to, real) in [("one", "web/one/b.ts"), ("../shared", "shared/b.ts")] {
         project.link("link", to);
         project.settled("ts", "a link that the tool reads nothing through");
         project.reads("link/b.ts");

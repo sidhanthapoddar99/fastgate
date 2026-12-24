@@ -84,7 +84,7 @@ fn list(
         // a Go that a version manager has not installed fails.
         .env("GOPROXY", "off")
         .envs(fastgate_base::env::ASK_ONLY);
-    let out = fastgate_base::launch::output(&mut command)
+    let out = fastgate_base::started::asking(|| fastgate_base::launch::output(&mut command))
         .map_err(|why| format!("`go` did not start: {why}"))?;
     if !out.status.success() {
         let said = String::from_utf8_lossy(&out.stderr);

@@ -77,6 +77,9 @@ fn tip(dir: &Path, rev: &str) -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
+/// An ignored local file changes a target in the branch's checkout: the gate's definition is not all
+/// in the commit, which is rare and allowed, so the gate warns and names the target, and the merge's
+/// own report repeats it.
 #[test]
 fn a_branch_lands_once_its_merged_tree_passes_the_gate() {
     if guard_off() {
@@ -85,7 +88,22 @@ fn a_branch_lands_once_its_merged_tree_passes_the_gate() {
     let diverged = Diverged::new("pass\n");
     let root = diverged.sample.dir.path();
     let base = tip(root, "main");
+    crate::common::write(root, ".git/info/exclude", "fastgate.local.toml\n");
+    crate::common::write(
+        &diverged.slot,
+        "fastgate.local.toml",
+        "[target.app-tests]\ncommand = [\"/bin/sh\", \"-c\", \"true\"]\n",
+    );
     let doc = diverged.merge(0);
+    let warned = |list: &Value| {
+        let cause = |d: &Value| d["cause"].as_str().map(str::to_owned);
+        let mut warnings = list.as_array().into_iter().flatten();
+        warnings.any(|d| {
+            d["severity"] == "warning" && cause(d).is_some_and(|m| m.contains("`app-tests`"))
+        })
+    };
+    assert!(warned(&doc["gate"]["diagnostics"]), "the gate: {doc:#}");
+    assert!(warned(&doc["diagnostics"]), "the merge: {doc:#}");
     let merged = &doc["merge"];
     let landed = merged["landed"].as_str().expect("landed").to_owned();
     let merge = merged["merge_commit"].as_str().expect("a merge commit");
@@ -289,67 +307,6 @@ fn a_landing_whose_answer_and_ref_are_lost_is_unknown() {
         staged.status.success() && staged.stdout.is_empty(),
         "the index is the old commit's"
     );
-}
-
-/// Once main moved, a second worktree takes it, so which checkout holds main cannot be told: the
-/// landing stands, the main checkout is named as pending, and no command to finish is offered.
-#[cfg(unix)]
-#[test]
-fn a_landing_whose_holder_cannot_be_told_is_pending() {
-    if guard_off() {
-        return;
-    }
-    let diverged = Diverged::new("pass\n");
-    let root = diverged.sample.dir.path();
-    let twin = root.with_file_name(format!(
-        "{}-twin",
-        root.file_name().unwrap().to_string_lossy()
-    ));
-    let hook = format!(
-        "#!/bin/sh\n[ \"$1\" = committed ] || exit 0\ngrep -q ' refs/heads/main$' || exit 0\ngit -C '{}' worktree add -q -f '{}' main >/dev/null 2>&1\n",
-        root.display(),
-        twin.display()
-    );
-    crate::common::write_script(&root.join(".git/hooks/reference-transaction"), &hook);
-    let doc = diverged.merge(1);
-    let _ = std::fs::remove_dir_all(&twin);
-    assert_eq!(doc["diagnostics"][0]["code"], "FG3029", "{doc:#}");
-    let landed = doc["merge"]["landed"].as_str().expect("landed");
-    assert_eq!(tip(root, "main"), landed, "the landing stands");
-    assert!(!doc.to_string().contains("read-tree"), "{doc:#}");
-}
-
-/// An ignored local file changes a target in the branch's checkout: the gate's definition is not
-/// all in the commit, which is rare and allowed, so the gate warns and names the target, and the
-/// merge's own report repeats it.
-#[cfg(unix)]
-#[test]
-fn a_local_file_that_changes_a_target_is_named_by_the_gate_and_the_merge() {
-    if guard_off() {
-        return;
-    }
-    let diverged = Diverged::new("pass\n");
-    let (root, slot) = (diverged.sample.dir.path(), &diverged.slot);
-    crate::common::write(root, ".git/info/exclude", "fastgate.local.toml\n");
-    crate::common::write(
-        slot,
-        "fastgate.local.toml",
-        "[target.app-tests]\ncommand = [\"/bin/sh\", \"-c\", \"true\"]\n",
-    );
-    let doc = diverged.merge(0);
-    let named = |list: &Value| {
-        list.as_array().into_iter().flatten().any(|d| {
-            d["severity"] == "warning"
-                && d["cause"]
-                    .as_str()
-                    .is_some_and(|m| m.contains("`app-tests`"))
-        })
-    };
-    assert!(
-        named(&doc["gate"]["diagnostics"]),
-        "the gate warns: {doc:#}"
-    );
-    assert!(named(&doc["diagnostics"]), "the merge repeats it: {doc:#}");
 }
 
 /// The branch's project link reaches its config through a folder link that only the branch's

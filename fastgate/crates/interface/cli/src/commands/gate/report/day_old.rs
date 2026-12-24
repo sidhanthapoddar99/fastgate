@@ -73,8 +73,8 @@ impl Again {
 
     /// What of this the rungs of the gate bear out. The look finds it before anything runs, and
     /// then a gate may be refused or stopped, or a rung may fail before the targets' turn.
-    pub(super) fn borne_out(&self, rungs: &[Row]) -> Option<Self> {
-        let targets = rungs.iter().filter_map(|rung| rung.details.as_ref());
+    pub(super) fn borne_out<'r>(&self, rungs: impl Iterator<Item = &'r Row>) -> Option<Self> {
+        let targets = rungs.filter_map(|rung| rung.details.as_ref());
         let targets =
             targets.flat_map(|own| rows(own, "targets").chain(rows(&own["commands"], "targets")));
         let ran = targets.filter(|row| {

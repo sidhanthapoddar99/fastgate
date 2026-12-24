@@ -256,3 +256,37 @@ pub(super) fn equipped(
         .with_share(share, limit)
         .with_unit_evidence(share.unit()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// fastgate's own `LC_ALL` goes when a workload names another locale variable, because it would
+    /// hide that one, and stays when anybody says what `LC_ALL` is.
+    #[test]
+    fn the_fixed_locale_gives_way_to_another_locale_unless_lc_all_is_named() {
+        let fixed = fixed_locale().is_some();
+        for (own, pass_env, drops, drops_for_passed) in [
+            (&["LANG"][..], &[][..], true, false),
+            (&["LC_TIME"], &["FOO"], true, false),
+            (&["LANG"], &["LC_ALL"], false, false),
+            (&["LANG", "LC_ALL"], &[], false, false),
+            (&["FOO"], &["LANG"], false, true),
+            (&["FOO"], &["LANG", "LC_ALL"], false, false),
+            (&["LC_ALL"], &["LANG"], false, false),
+            (&[], &[], false, false),
+        ] {
+            let named = format!("{own:?} with {pass_env:?}");
+            let own = own.iter().map(|name| ((*name).to_owned(), "x".to_owned()));
+            let own: BTreeMap<_, _> = own.collect();
+            let pass_env: Vec<_> = pass_env.iter().map(|name| (*name).to_owned()).collect();
+            assert_eq!(
+                drops_fixed_locale(&own, &pass_env),
+                fixed && drops,
+                "{named}"
+            );
+            let passed = hides_locale(&own, &pass_env, pass_env.iter());
+            assert_eq!(passed, fixed && drops_for_passed, "{named}, passed on");
+        }
+    }
+}

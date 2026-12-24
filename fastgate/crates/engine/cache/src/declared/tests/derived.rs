@@ -352,6 +352,20 @@ fn what_git_ignores_behind_a_link_neither_counts_nor_refuses() {
     }));
 }
 
+/// A link to one file is a file of the package itself, so what it leads to counts, also when Git
+/// ignores that.
+#[cfg(unix)]
+#[test]
+fn an_ignored_file_behind_a_link_to_it_changes_the_key() {
+    let fixture = Fixture::new();
+    fixture.main.write(".gitignore", "/store/\n");
+    fixture.main.write("store/val.in", "one\n");
+    let link = fixture.main.root.join("a/src/linked.in");
+    std::os::unix::fs::symlink("../../store/val.in", link).unwrap();
+    assert!(fixture.moves(|c| c.write("store/val.in", "two\n")));
+    assert!(!fixture.moves(|c| c.write("store/other.in", "new\n")));
+}
+
 #[cfg(unix)]
 #[test]
 fn a_second_link_that_leaves_the_checkout_is_refused() {

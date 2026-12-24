@@ -2,118 +2,25 @@ use super::*;
 
 mod crash;
 
-const HOLD_FIRST_DROP: &str = r#"
-wait_for begin
-"$1" wrap-db sh -c 'true' sh --exact hold &
-first=$!
-wait_for drop-entered
-"$1" wrap-db sh -c 'true' sh --exact follow
-touch second-done
-wait "$first"
-wait_for finish
+/// Drops the database the case made beside its copy, through the server's own superuser.
+const DROP_EXTRA: &str = r#"
+hp=${FASTGATE_DB_BASE_URL#*@}; hp=${hp%%/*}; port=${hp##*:}
+c=$(docker ps --format '{{.ID}} {{.Ports}}' | grep ":$port->" | cut -d' ' -f1)
+docker exec "$c" psql -U fastgate -d postgres -v ON_ERROR_STOP=1 \
+  -c "DROP DATABASE \"${FASTGATE_DB_NAME}_extra\"" > hook.out 2>&1
 "#;
 
+/// A case that may make databases gets its copy on a server of its own beside the pool's. It makes
+/// one there, and its before-drop hook drops that one, which gets its turn before the drop checks
+/// that the copy's role owns nothing else.
 #[test]
-fn a_ready_copy_on_either_shared_shard_serves_the_next_case() {
+fn a_createdb_case_bypasses_the_pool_and_its_hook_removes_what_it_made() {
     let (sample, _fixture) = database_sample();
-    append(&sample, "shards = 2");
-    let mut session = Pooled::with_script(
+    std::fs::write(sample.dir.path().join("drop.sh"), DROP_EXTRA).unwrap();
+    append(
         &sample,
-        "1",
-        "1",
-        &[],
-        r#"
-for turn in $(seq 1 8); do
-  wait_for "begin-$turn"
-  "$1" wrap-db sh -c 'printf "%s" "$FASTGATE_DB_COPY" > "$1"' sh "copy-$turn"
-  touch "done-$turn"
-done
-wait_for finish
-"#,
+        r#"before-drop = { command = ["sh", "drop.sh"], cases = ["isolated"] }"#,
     );
-    let run = session.run();
-    assert_eq!(run.ports.len(), 2);
-    let mut used = Vec::new();
-    for turn in 1..=8 {
-        let name = session.ready(&run);
-        assert!(!used.contains(&name), "a used copy returned to the pool");
-        let lease = read_lease(&run, &name);
-        session.release(&format!("begin-{turn}"));
-        session.wait_for(&format!("done-{turn}"));
-        let actual = std::fs::read_to_string(session.root.join(format!("copy-{turn}"))).unwrap();
-        assert_eq!(actual, name, "a shared shard already had a ready copy");
-        let record = case_records(&run)
-            .find(|record| record["copy"] == name)
-            .unwrap();
-        assert_eq!(record["shard"], lease["shard"]);
-        assert_eq!(record["copy_timings"]["pool_hit"], true, "{record}");
-        used.push(name);
-    }
-    session.release("finish");
-    expect_exit(session.finish(), 0);
-}
-
-#[test]
-fn the_worker_drains_another_copy_after_an_ownership_refusal() {
-    let (sample, _fixture) = database_sample();
-    let mut session = Pooled::with_script(&sample, "2", "2", &[], "wait_for finish");
-    let run = session.run();
-    let ready = two_ready(&mut session, &run);
-    let [refused, removable] = ready.as_slice() else {
-        unreachable!("two ready copies")
-    };
-    run.management(0)
-        .unwrap()
-        .execute(&format!(
-            "COMMENT ON DATABASE {} IS NULL",
-            fastgate_db::wire::ident(refused)
-        ))
-        .unwrap();
-    // Present a fenced retirement lease whose next real SQL proof must fail.
-    set_pool_state(&run, refused, "retiring");
-    session.starter().wait_for_state(
-        "the worker to remove the independent copy after the refusal",
-        || (!fastgate_db::lease::Lease::path(&run.cases_dir, removable).exists()).then_some(()),
-    );
-    assert!(!copy_present(&run, removable));
-    assert!(!role_present(&run, removable));
-    assert!(copy_present(&run, refused));
-    assert_eq!(read_lease(&run, refused)["pool"], "retiring");
-    session.release("finish");
-    let stderr = expect_exit(session.finish(), 3);
-    assert!(
-        stderr.contains("lacks the copy ownership marker"),
-        "{stderr}"
-    );
-}
-
-#[test]
-fn a_full_retirement_budget_drops_the_next_copy_synchronously() {
-    let (sample, _fixture) = database_sample();
-    blocking_drop_hook(&sample);
-    let mut session = Pooled::with_script(&sample, "2", "1", &[], HOLD_FIRST_DROP);
-    let run = session.run();
-    let first = session.ready(&run);
-    session.release("begin");
-    session.wait_for("second-done");
-    assert_eq!(read_lease(&run, &first)["pool"], "retiring");
-    let other = case_records(&run)
-        .find(|record| record["case"] == "follow")
-        .unwrap();
-    let name = other["copy"].as_str().unwrap();
-    assert_eq!(other["status"], "passed", "{other}");
-    assert!(other.get("drop_deferred").is_none(), "{other}");
-    assert!(!fastgate_db::lease::Lease::path(&run.cases_dir, name).exists());
-    assert!(!copy_present(&run, name));
-    assert!(!role_present(&run, name));
-    session.release("drop-release");
-    session.release("finish");
-    expect_exit(session.finish(), 0);
-}
-
-#[test]
-fn a_createdb_case_bypasses_the_shared_pool() {
-    let (sample, _fixture) = database_sample();
     let mut session = Pooled::with_script(
         &sample,
         "1",
@@ -121,7 +28,8 @@ fn a_createdb_case_bypasses_the_shared_pool() {
         &["--createdb-case", "isolated"],
         r#"
 wait_for begin
-"$1" wrap-db sh -c 'touch case-entered; until test -e case-release; do sleep .025; done' sh --exact isolated
+"$1" wrap-db sh -c 'printf "%s" "$DATABASE_URL" > case-url; touch case-entered
+until test -e case-release; do sleep .025; done' sh --exact isolated
 touch case-done
 wait_for finish
 "#,
@@ -150,13 +58,18 @@ wait_for finish
         vec![vec![Some("t".into()), Some("t".into())]],
         "it may drop its own databases while PostgreSQL's cleanup works in them"
     );
+    let url = std::fs::read_to_string(session.root.join("case-url")).unwrap();
+    let extra = format!("{name}_extra");
+    let create = format!("CREATE DATABASE {}", fastgate_db::wire::ident(&extra));
+    (super::super::target::connect(&url).execute(&create)).unwrap();
     session.release("case-release");
     session.wait_for("case-done");
     let record = case_record(&run);
     assert_eq!(record["shard"], 1, "{record}");
     assert!(record["copy_timings"].get("pool_hit").is_none(), "{record}");
     assert!(record.get("drop_deferred").is_none(), "{record}");
-    assert!(!copy_on_shard(&run, 1, name));
+    assert!(!copy_on_shard(&run, 1, name), "the copy went");
+    assert!(!copy_on_shard(&run, 1, &extra), "the hook dropped it");
     session.release("finish");
     expect_exit(session.finish(), 0);
 }

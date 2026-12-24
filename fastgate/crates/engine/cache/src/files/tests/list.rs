@@ -134,6 +134,70 @@ fn a_change_after_a_moved_look_is_named_by_the_next_again() {
     assert_eq!(next.again(until()), changed(&["b"]));
 }
 
+/// A reader that says whose work a move touches needs to know what kind of move it is.
+#[test]
+fn a_move_says_whether_the_file_holds_other_bytes_and_whether_git_tracks_it() {
+    let fixture = Fixture::new(&["a", "b", "c"]);
+    fixture.write("loose", "one");
+    later();
+    let files = fixture.look();
+    assert!(files.next(until()).expect("a look").is_none());
+    fixture.write("a", "edited");
+    let same = fs::read_to_string(fixture.root.join("b")).expect("read");
+    fixture.write("b", &same);
+    fs::remove_file(fixture.root.join("c")).expect("removed");
+    fixture.write("loose", "two");
+    fixture.write("new", "x");
+    let (next, moves) = files.next(until()).expect("a look").expect("a move");
+    let told = moves.files.iter();
+    let told: Vec<_> = told
+        .map(|moved| (moved.path.as_str(), moved.other, moved.untracked))
+        .collect();
+    let all = [
+        ("a", true, false),
+        ("b", false, false),
+        ("c", true, false),
+        ("loose", true, true),
+        ("new", true, true),
+    ];
+    assert_eq!(told, all);
+    assert!(!moves.head && !moves.staged);
+    git(&fixture.root, &["add", "a"]);
+    let (next, moves) = next.next(until()).expect("a look").expect("a move");
+    assert!(moves.files.is_empty() && !moves.head && moves.staged);
+    // The digest of what is staged is an input of every answer of Git.
+    assert_ne!(next.staged(), files.staged());
+    git(&fixture.root, &["commit", "-qm", "a"]);
+    let (_, moves) = next.next(until()).expect("a look").expect("a move");
+    assert!(moves.files.is_empty() && moves.head);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_edit_behind_a_link_writes_no_link() {
+    let fixture = Fixture::new(&["a", "b"]);
+    link("a", fixture.root.join("to"));
+    git(&fixture.root, &["add", "to"]);
+    later();
+    let files = fixture.look();
+    let relinked = |files: &Files| {
+        let (next, moves) = files.next(until()).expect("a look").expect("a move");
+        let to = moves.files.into_iter().find(|moved| moved.path == "to");
+        let to = to.expect("the link moved");
+        assert!(to.other);
+        (next, to.relinked)
+    };
+    fixture.write("a", "edited");
+    let (files, edited) = relinked(&files);
+    assert!(!edited);
+    fs::remove_file(fixture.root.join("to")).expect("removed");
+    link("b", fixture.root.join("to"));
+    let (files, elsewhere) = relinked(&files);
+    assert!(elsewhere);
+    fs::remove_file(fixture.root.join("to")).expect("removed");
+    assert!(relinked(&files).1);
+}
+
 #[test]
 fn a_moved_look_gives_the_refusals_a_fresh_look_gives() {
     let fixture = Fixture::new(&["a"]);

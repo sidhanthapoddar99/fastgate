@@ -20,11 +20,31 @@ Added
 
 An older fastgate can still open the store, and the runs that it writes have none of this.
 
+Changed
+
+- **mise is asked far less.** After a fresh run, fastgate asked `mise which` for each program that a target can start, and every target of a run asked again. Now one answer counts for later runs too, as long as mise's own program, its folders, its tools with their versions, its variables and the folder it is asked from stay the same, and for at most a month. When any of them changes, mise is asked again.
+- **rustup is asked once for all programs of a toolchain,** and no longer for `cargo` and `rustc` apart: they lie in one folder.
+- **A `wrap` that never answers is waited for once in a run.** fastgate asks a target's `wrap` what it changes and gives it 60 seconds. Before, the start of the run, its coordinator and the target's worker each waited that long, and the first two waits held back every other target. A `wrap` that fails at once is still asked again, and so is every `wrap` after a target's steps and in the next run.
+- **A green run says in its normal output which tool or `wrap` gave no answer** (`FG4026`), once for all targets, with what to do, and whether each run waits for it. Before, only the JSON report and the run's log had it.
+
 Fixed
 
+- **A changed `[wrappers]` entry of mise no longer keeps an old pass** when it stands in a `mise.toml` above the project or in the user's config. Where such an entry puts another program in place of a command, every config file that mise reads now counts. What the wrapper's own program does is not followed, so each run names the wrapper once (`FG4027`).
+- **A changed variable of mise's `[env]` no longer keeps an old pass** when a tool starts through mise's shims. A shim sets these variables only inside itself, so an edit in `mise.local.toml`, in a `mise.toml` above the project, in the user's config or in a file that `_.file` names went unseen. Now mise is asked which variables it sets, once for each folder and environment, and only in a project where one of its config files can set some. The pass keeps one keyed digest and no value. The first run after the update starts such targets again. A mise older than 2024.10.8 cannot list its config files, so it is asked for its variables in every project.
+- Both also hold for a mise whose file has another name than `mise`, such as a downloaded `mise-v2026.12.15-linux-x64` with a link `mise` to it. fastgate knew mise only by the name of the file.
 - **A CTest test that failed no longer keeps the pass of its program.** After a failure under `--no-cache`, `--filter` or `--case`, or in the check of the target's own pass, the next run could answer the test from its older pass. Now every failure ends every pass of the test, whichever way the run was asked for, and so does a pass at a second try or over the budget.
 - A failure now ends the target's pass also when a file that is checked beside the pass was edited since, such as an ignored file that a test opened or a header outside the checkout. The file can have been the old one while the test ran. So after a failure and an undo of such an edit, the target runs once more.
 - A pass can no longer be stored or reused at the very moment in which another run of the target ends red.
+- **A systemd that does not answer no longer holds a run for the time limit of its first target,** an hour by default. The run now ends after 20 seconds with exit 3 and names what systemd did not make. A target's own part of the machine had this limit already.
+- **A build no longer stops the targets that wait for a shared step.** In a new checkout, and again after each edit, Cargo wrote its programs into `target/` while other targets waited behind a step. Their check just before the start saw that something had changed, so they could not run (`FG6025`), and the run ended with exit 3. What the build tools of a run's other targets write in their own folders now stops no target. A file there that a step names in its `inputs` still does.
+- **Such a build no longer makes the steps run twice,** when each step names its `inputs` and none of them names a file that was built. A step that names none may have read the older program: it runs once more as before, and a program that is built again after the steps costs the target its pass and gives the warning `FG6046`.
+- fastgate makes Cargo's build folder before the first build. It now leaves the mark in it that Cargo leaves in a folder of its own (`CACHEDIR.TAG`), so backup tools and other checks take it for a cache.
+- **A pass no longer outlives a program that Cargo built again when Cargo compiles in a folder of its own.** With `build.build-dir`, or with `CARGO_CACHE_RUSTC_INFO=0`, `target/` has no `.rustc_info.json`. fastgate then took it for a cache, and a test that starts `target/debug/app` was answered by its pass on the older program. fastgate now knows a folder of Cargo by the tag that Cargo leaves in it too.
+- **A gate is green only when all its parts read the same files.** An edit from another program could slip in while a rung was answered from stored passes, between two rungs, or during the tests, so lint had passed one state of the checkout and the tests another. The gate now looks at the whole checkout before it starts, before the tests and at its end. When a file that a part read has changed, it ends with exit 3 and names the file, the part and the time (`FG9013`). A test that writes other bytes into a file that Git tracks and that the test reads also ends the gate so: name the file in the target's `rewrites`, or in the `outputs` of the step that writes it.
+- **An edit while a gate waits in the queue no longer ends it.** It chooses its work again from the files as they are then, and keeps its place. Before, it waited for its turn and then ended with exit 3.
+- An edit to a file that no part of a gate reads no longer stops a gate that stored passes answer.
+- A run no longer ends with exit 3 and "did not acknowledge startup in time" (`FG8011`) when its command started in time and only fastgate itself was held up, such as on a very full machine.
+- A gate over Rust code asks Cargo for its package graph once for lint and typecheck. Before, it asked up to three times.
 
 ## 0.7.2
 
@@ -46,9 +66,9 @@ Changed
 
 Fixed
 
-- The PostgreSQL and Docker recipes now say that a server was killed for memory right after the kill. They asked Docker, which can hear of it later than the test does. They now read the kernel's own count. Copy `postgres.sh` or `docker.sh` from the skill again to get it.
-- The check of a stored pass by a second run no longer takes a pass away because a case's name moved by itself, such as `test[{'b', 'a'}]` for a set or `<object at 0x7f…>`. A case that is missing, new or red still ends the pass.
-- A lint or type check no longer ends with `FG9013` when another command makes a folder that Git ignores, such as `logs/`, at the same moment. A file in it that a tool names still counts, and so does every folder that was there before.
+- The PostgreSQL and Docker recipes now say that a server was killed for memory right after the kill. They asked Docker, which can hear of it later than the test does. They now read the kernel's own count. A PostgreSQL server that is kept between runs says it too when it lives on, and only of the runs it served at that moment. Copy `postgres.sh` or `docker.sh` from the skill again to get it.
+- The check of a stored pass by a second run no longer takes a pass away because a case's name moved by itself, such as `test[{'b', 'a'}]` for a set or `<object at 0x7f…>`. Any other part of a name still counts, such as a plain number `0xdeadbeef`. A case that is missing, new or red still ends the pass.
+- A lint or type check no longer ends with `FG9013` when another command makes a folder that Git ignores, such as `logs/`, at the same moment. The folder still counts when it holds something for a tool of the check, such as a source file, a type stub, a config or a package, and so does every folder that was there before.
 - **A run works in a plain container, and for an account that never logged in.** Such an account has no runtime folder (`/run/user/<uid>`), so every run exited 3 with "private scratch could not be prepared". Its private files now go to the machine's memory disk, `/dev/shm` or a `/tmp` in RAM, in a folder that only the account can enter. A folder there that is a link or open to others is refused.
 - FG5008 for a linked folder in fastgate's home, such as `cache`, names the two ways to keep it on another disk.
 - When a test ends pytest itself, for example with `pytest.exit()`, the report says that the tool stopped early and names the test. Before, it said that the results could not be read. The target could not pass before either.

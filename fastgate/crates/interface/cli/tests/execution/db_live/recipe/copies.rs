@@ -54,10 +54,8 @@ fn a_template_that_names_its_schema_as_text_is_refused() {
 
 /// With a `psql` on this machine the SQL goes through it, and the variables of a developer's own
 /// server do not lead it elsewhere.
-#[test]
-fn a_copy_uses_this_machines_psql() {
-    let server = Generation::sealed("app_a", "CREATE TABLE orders (id int)");
-    let bin = server.dir.path().join("bin");
+pub(super) fn a_copy_uses_this_machines_psql(server: &Generation) {
+    let bin = server.dir.path().join("psql-bin");
     let log = server.dir.path().join("calls");
     std::fs::create_dir(&bin).unwrap();
     let client = format!(
@@ -70,7 +68,7 @@ fn a_copy_uses_this_machines_psql() {
     run(Command::new("chmod").arg("+x").arg(&psql));
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
     let through = |args: &[&str]| {
-        let mut command = server.copy_command(1, args);
+        let mut command = server.copy_command(4, args);
         command
             .env("PATH", &path)
             .env("PGHOSTADDR", "192.0.2.1")
@@ -79,23 +77,21 @@ fn a_copy_uses_this_machines_psql() {
         run(&mut command);
     };
     through(&["copy"]);
-    let url = &exports(&server.output(1))["DATABASE_URL"];
+    let own = exports(&server.output(4));
     assert_eq!(
-        server.query(url, "SELECT count(*) FROM orders").unwrap(),
+        (server.query(&own["DATABASE_URL"], "SELECT count(*) FROM orders")).unwrap(),
         "0"
     );
     through(&["drop"]);
-    let left = "SELECT count(*) FROM pg_roles WHERE rolname LIKE 'copy%'";
-    assert_eq!(server.admin(left), "0");
+    let left = "SELECT count(*) FROM pg_roles WHERE rolname = ";
+    assert_eq!(server.admin(&format!("{left}'{}'", own["PGUSER"])), "0");
     assert_eq!(std::fs::read_to_string(&log).unwrap(), "call\ncall\n");
 }
 
 /// With no schemas of its own a template keeps everything in `public`, and there too a test may
 /// create what it likes. It still cannot enter the databases that every server has.
-#[test]
-fn a_copy_owns_its_database_and_enters_no_other() {
-    let server = Generation::sealed("", "CREATE TABLE orders (id int)");
-    let one = server.copy(1, &[]);
+pub(super) fn a_copy_owns_its_database_and_enters_no_other(server: &Generation) {
+    let one = server.copy(4, &[]);
     let url = &one["DATABASE_URL"];
     let change =
         "CREATE TABLE scratch (id int); CREATE SCHEMA own; ALTER TABLE orders ADD note text;
@@ -121,15 +117,13 @@ fn a_reserved_schema_name_is_refused_before_a_server_starts() {
 }
 
 /// A name that the copy sets anyway may be given its own text, and then it stands there once.
-#[test]
-fn a_projects_own_value_takes_the_place_of_the_copys() {
-    let server = Generation::sealed("app_a", "CREATE TABLE orders (id int)");
+pub(super) fn a_projects_own_value_takes_the_place_of_the_copys(server: &Generation) {
     let own = [
         "DATABASE_URL={base-url}",
         "PGOPTIONS=-c lock_timeout=5s",
         "APP={url}",
     ];
-    let one = server.copy(1, &own);
+    let one = server.copy(3, &own);
     assert!(!one["DATABASE_URL"].contains("search_path"), "{one:?}");
     assert_eq!(one["PGOPTIONS"], "-c lock_timeout=5s");
     assert!(one["APP"].starts_with(&one["DATABASE_URL"]), "{one:?}");

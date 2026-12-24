@@ -42,6 +42,30 @@ impl<'a> PublicationInputs<'a> {
         Ok((watch.names, watch.configs))
     }
 
+    /// Those of `paths`, relative to the project, whose content the check of `unit` rests on: its
+    /// configs, and each file of a kind that its tool opens. Of a tool that opens only the files
+    /// that it is given, only what it watches counts, now or by `watched`, which holds the names of
+    /// an earlier [`PublicationInputs::watch`], because a file may be gone since.
+    pub fn rests_on<'p>(
+        &self,
+        unit: &Unit,
+        paths: &[&'p str],
+        watched: Option<&BTreeSet<String>>,
+    ) -> invoke::Result<Vec<&'p str>> {
+        let (watches, configs) = self.watch(unit)?;
+        let watched = |path: &str| {
+            watches.contains(path) || watched.is_some_and(|names| names.contains(path))
+        };
+        let reads = crate::tools::pass_reads(unit.tool).unwrap_or_default();
+        // One without an ending is a tool whose kinds nobody knows.
+        let given = reads.own_files || reads.every || reads.endings.is_empty();
+        let rests = |path: &&&str| {
+            let own = !given || watched(path);
+            configs.contains(**path) || own && reads.opens(Path::new(path))
+        };
+        Ok(paths.iter().filter(rests).copied().collect())
+    }
+
     fn project_walk(&self, unit: &Unit) -> invoke::Result<&BTreeSet<String>> {
         self.project_walk
             .get_or_init(|| inputs::baseline::project_candidates(self.root))
@@ -76,6 +100,42 @@ mod tests {
         let after = PublicationInputs::new(root, &[]);
         let (updated, _) = after.watch(&typescript("b")).unwrap();
         assert!(updated.contains("b/extra.ts"));
+    }
+
+    /// A file that no check opens may move beside the checks.
+    #[test]
+    fn a_unit_rests_on_what_it_watches_and_on_the_kinds_that_its_tool_opens() {
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path();
+        for name in ["app/a.py", "app/a.ts", "app/a.md", "lib/b.py"] {
+            std::fs::create_dir_all(root.join(name).parent().unwrap()).unwrap();
+            std::fs::write(root.join(name), "\n").unwrap();
+        }
+        // The last one is gone since the checks ended.
+        let files = ["app/a.py", "app/a.ts", "app/a.md", "lib/b.py", "app/c.py"];
+        let gone = ["app/c.py".to_owned()].into();
+        let listed = files[..4].iter().map(|&name| name.to_owned());
+        let listed: Vec<_> = listed.collect();
+        let look = PublicationInputs::new(root, &listed);
+        let rests = |tool: Tool| {
+            let given = (tool != Tool::Tsc).then(|| "app".to_owned());
+            let paths = given.into_iter().collect();
+            let unit = Unit {
+                tool,
+                paths,
+                ..typescript("")
+            };
+            look.rests_on(&unit, &files, Some(&gone)).unwrap()
+        };
+        // Ruff opens only files of the folder that it is given. Mypy may import from anywhere.
+        assert_eq!(rests(Tool::Ruff), ["app/a.py", "app/c.py"]);
+        assert_eq!(rests(Tool::Mypy), ["app/a.py", "lib/b.py", "app/c.py"]);
+        assert_eq!(rests(Tool::Oxlint), ["app/a.ts"]);
+        assert_eq!(
+            rests(Tool::Oxfmt),
+            ["app/a.py", "app/a.ts", "app/a.md", "app/c.py"]
+        );
+        assert_eq!(rests(Tool::Tsc), ["app/a.ts"]);
     }
 
     fn typescript(root: &str) -> Unit {

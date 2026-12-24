@@ -240,6 +240,9 @@ fn a_package_keys_its_own_folder_and_its_local_dependencies_only() {
         found.build_outputs,
         [root.join("products"), root.join("intermediate")]
     );
+    // The finished programs in `products` count for a target that sees every file.
+    let marked = found.build_mark.map(|(folder, _)| folder);
+    assert_eq!(marked, Some(root.join("intermediate")));
     assert!(found.files.contains(&root.join("Cargo.toml")));
     assert!(found.files.contains(&root.join("Cargo.lock")));
     let names: Vec<_> = found.facts.iter().map(Fact::name).collect();

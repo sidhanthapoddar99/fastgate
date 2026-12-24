@@ -88,6 +88,59 @@ fn any_change_cargo_could_see_asks_cargo_again() {
     assert!(same().recall::<Metadata>().is_none(), "an edited manifest");
 }
 
+/// Git shows none of these changes, so nothing but the proof of the kept answer can tell of them.
+#[test]
+fn a_config_a_lock_file_or_a_package_outside_that_moved_asks_cargo_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = &dir.path().canonicalize().unwrap();
+    let (root, kept) = (dir.join("w"), dir.join("kept"));
+    let mut answer = workspace(&root);
+    write(dir, "outside/Cargo.toml", "[package]\nname = 'b'\n");
+    write(dir, "outside/src/lib.rs", "");
+    let outside = json!({
+        "id": "b",
+        "name": "b",
+        "version": "0.1.0",
+        "manifest_path": dir.join("outside/Cargo.toml"),
+        "dependencies": [],
+        "targets": [{ "src_path": dir.join("outside/src/lib.rs"), "name": "b", "kind": ["lib"] }],
+    });
+    let outside = serde_json::from_value(outside).unwrap();
+    answer.packages.push(outside);
+    write(&root, "Cargo.lock", "version = 4\n");
+    write(&root, ".cargo/config.toml", "[net]\nretry = 1\n");
+    let home = |name: &str| (name == "CARGO_HOME").then(|| dir.join("home").into_os_string());
+    let asked = || Question {
+        configs: proof::configs_with(&root, LATER, home).unwrap(),
+        ..question("k", "cargo 1", &kept, LATER)
+    };
+    // The same bytes with another time are an edit to whoever looks at the file.
+    let touched = |name: &str| {
+        let file = fs::File::options().write(true).open(dir.join(name));
+        file.unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+    };
+    let changes: [(&str, &dyn Fn()); 6] = [
+        ("the lock file", &|| touched("w/Cargo.lock")),
+        ("a manifest outside", &|| touched("outside/Cargo.toml")),
+        ("a target outside", &|| {
+            write(dir, "outside/tests/it.rs", "")
+        }),
+        ("a config gone", &|| {
+            fs::remove_file(root.join(".cargo/config.toml")).unwrap();
+        }),
+        ("a new config", &|| write(&root, ".cargo/config", "")),
+        ("a new config at home", &|| {
+            write(dir, "home/config.toml", "")
+        }),
+    ];
+    for (what, change) in changes {
+        asked().remember(&answer);
+        assert!(asked().recall::<Metadata>().is_some(), "before {what}");
+        change();
+        assert!(asked().recall::<Metadata>().is_none(), "{what}");
+    }
+}
+
 #[test]
 fn an_answer_whose_files_are_newer_than_the_question_is_never_kept() {
     let dir = tempfile::tempdir().unwrap();

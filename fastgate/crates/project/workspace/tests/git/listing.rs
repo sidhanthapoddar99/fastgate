@@ -270,6 +270,38 @@ child_tests! {
         assert!(matches!(r.listing_for_look(until), ForLook::Own(_)));
     }
 
+    fn a_program_that_started_since_a_look_keeps_its_listing_from_the_next_one() {
+        let tmp = repo(&["a.txt"]);
+        let r = Repo::open(tmp.path()).unwrap();
+        let until = Instant::now() + Duration::from_secs(60);
+        let look = || match r.listing_for_look(until) {
+            ForLook::Taken(taken) => taken.tracked.len(),
+            _ => 0,
+        };
+        let listed = r.list_now().unwrap().tracked.len();
+        assert_eq!([look(), look()], [listed, 0], "one look takes it");
+        r.offer_listing();
+        assert_eq!(look(), listed, "nothing started but Git's own questions");
+        let mut touch = std::process::Command::new("touch");
+        fastgate_base::launch::status(touch.arg(tmp.path().join("new.txt"))).unwrap();
+        r.offer_listing();
+        assert_eq!(look(), 0, "the program may have made a file");
+        r.list_now().unwrap();
+        assert_eq!([look(), look()], [listed, 0]);
+        r.offer_listing();
+        assert_eq!(look(), listed, "nothing started since the new listing");
+        write(tmp.path(), "by-hand.txt", "x\n");
+        let sees = || {
+            r.list_again().unwrap();
+            let files = r.first_candidates().unwrap();
+            files.iter().any(|name| name == "by-hand.txt")
+        };
+        assert!(!sees(), "nothing started, so Git is not asked again");
+        let mut touch = std::process::Command::new("touch");
+        fastgate_base::launch::status(touch.arg(tmp.path().join("new.txt"))).unwrap();
+        assert!(sees());
+    }
+
     fn the_index_entries_are_those_git_prints() {
         let tmp = repo(&["a.txt", "b/c.txt"]);
         let dir = tmp.path();

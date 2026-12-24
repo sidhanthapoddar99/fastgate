@@ -252,23 +252,42 @@ fn a_gate_refuses_a_failed_check_whose_source_moved_while_it_ran() {
     assert!(lint.to_string().contains("FG9013"), "{doc:#}");
 }
 
-/// The same with a move that only the gate's look sees: Git's own exclude file, which the
-/// scan of the build's sources leaves out.
+/// A move that only the gate's look sees: Git's own exclude file, which the scan of the build's
+/// sources leaves out. No test starts after it. A finding stands all the same, as it does for a
+/// lone check, because no rule about ignored files takes it back.
 #[test]
-fn a_gate_refuses_a_failed_check_whose_ignore_rules_moved_while_it_ran() {
+fn a_gate_refuses_a_check_whose_ignore_rules_moved_while_it_ran() {
     let sample = project();
     sample.write(
         "src/lib.rs",
         &format!("{LIB}// exclude-during-check bad-type\n"),
     );
+    let doc = report(&sample, &["gate", "--changed"], 1);
+    assert_eq!(doc["rungs"][0]["status"], "failed", "{doc:#}");
+    sample.write("src/lib.rs", &format!("{LIB}// exclude-during-check\n"));
+    let doc = report(&sample, &["gate", "--changed"], 3);
+    let said = doc["diagnostics"].to_string();
+    assert!(
+        said.contains("FG9013") && said.contains("exclude"),
+        "{doc:#}"
+    );
+    assert_eq!(doc["rungs"][2]["status"], "not-run", "{doc:#}");
+}
+
+/// The scan of the tool that ran beside it refuses the lint rung. The tests, which read the very
+/// bytes that were there before, still say what they find.
+#[test]
+fn a_source_that_the_build_generates_again_leaves_the_tests_running() {
+    let sample = project();
+    sample.write("src/lib.rs", &format!("{LIB}// generated-during-check\n"));
     let doc = report(&sample, &["gate", "--changed"], 3);
     let lint = &doc["rungs"][0];
-    assert_eq!(lint["status"], "could-not-run", "{doc:#}");
-    assert!(lint.to_string().contains("FG9013"), "{doc:#}");
+    assert!(lint.to_string().contains("scan refused"), "{doc:#}");
+    assert_eq!(doc["rungs"][2]["status"], "passed", "{doc:#}");
 }
 
 /// A lint command unit, the rung's only work, adds a Rust file. The typecheck rung chose no work
-/// before it ran, so it chooses again and stops on the move rather than pass over the file.
+/// before it ran, so the gate stops on the move rather than pass over the file.
 #[test]
 fn a_file_that_a_lint_command_unit_adds_stops_a_typecheck_rung_that_had_no_work() {
     let sample = project();
@@ -284,9 +303,12 @@ fn a_file_that_a_lint_command_unit_adds_stops_a_typecheck_rung_that_had_no_work(
     );
     sample.write("note.txt", "a note\n");
     let doc = report(&sample, &["gate", "--changed"], 3);
-    let rung = &doc["rungs"][1];
-    assert_eq!(rung["status"], "could-not-run", "{doc:#}");
-    assert!(rung.to_string().contains("FG9013"), "{doc:#}");
+    assert_eq!(doc["rungs"][1]["status"], "not-run", "{doc:#}");
+    let said = doc["diagnostics"].to_string();
+    assert!(
+        said.contains("FG9013") && said.contains("src/extra.rs"),
+        "{doc:#}"
+    );
 }
 
 /// A gate in which nothing ran takes its tests from one look, which spoke for the checkout

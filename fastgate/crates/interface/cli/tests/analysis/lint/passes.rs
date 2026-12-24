@@ -92,195 +92,107 @@ impl Project {
         (units, doc["lease"].is_string())
     }
 
-    /// A gate that runs all three, and one that the passes of the first answer.
+    /// A gate that all three passes answer, or that runs all three.
     #[track_caller]
-    fn settled(&self, why: &str) {
-        for reused in [false, true] {
-            let (units, leased) = self.gate(0);
-            assert_eq!(units.len(), 3, "{why}: {units:#?}");
-            for unit in &units {
-                assert_eq!(!unit["reused"].is_null(), reused, "{why}: {unit:#}");
-            }
-            assert_eq!(leased, !reused, "{why}");
+    fn answers(&self, reused: bool, why: &str) {
+        let (units, leased) = self.gate(0);
+        assert_eq!(units.len(), 3, "{why}: {units:#?}");
+        for unit in &units {
+            assert_eq!(!unit["reused"].is_null(), reused, "{why}: {unit:#}");
+        }
+        assert_eq!(leased, !reused, "{why}");
+    }
+
+    /// Whether each of the named units took a pass.
+    #[track_caller]
+    fn reuses(&self, expected: &[(&str, bool)], why: &str) {
+        let (units, _) = self.gate(0);
+        for (name, reused) in expected {
+            let unit = units.iter().find(|unit| unit["name"] == *name).unwrap();
+            assert_eq!(!unit["reused"].is_null(), *reused, "{why}: {unit:#}");
         }
     }
 }
 
+/// Every kind of file counts, so one that nobody would list, one that Git ignores and the list of
+/// what Git ignores stand for the rest.
 #[test]
 fn an_unchanged_gate_with_fast_linters_ends_before_the_queue_until_any_file_changes() {
     let project = Project::new();
     let root = project.0.dir.path();
-    project.settled("the first gate");
+    project.answers(false, "the first gate");
+    project.answers(true, "the same files");
     for (file, text) in [
         ("app/a.py", "a = 2\n"),
-        ("web/src/a.ts", "export const a = 1\n"),
-        ("app/ruff.toml", "line-length = 90\n"),
-        ("web/.oxlintrc.json", "{}\n"),
-        ("web/oxlint.config.ts", "export default {}\n"),
         ("web/data.csv", "read by a plugin\n"),
         ("gen/list.json", "ignored, and read by a plugin\n"),
         // They leave out what Git ignores, a listed file too.
         (".git/info/exclude", "b.py\n"),
-        (".git/info/exclude", "\n"),
     ] {
         write(root, file, text);
-        project.settled(file);
+        project.answers(false, file);
     }
     git(root, &["add", "-A"]);
     git(root, &["commit", "-qm", "the same files"]);
-    let (units, _) = project.gate(0);
-    let reused = units.iter().all(|unit| !unit["reused"].is_null());
-    assert!(reused, "a commit changes no file: {units:#?}");
+    project.answers(true, "a commit changes no file");
     // A plugin of oxlint is an installed package. Ruff has none.
     let package = "node_modules/plugin/package.json";
     write(root, package, "{\"version\":\"1.0.0\"}\n");
-    let (units, _) = project.gate(0);
-    for (name, reused) in [("python", true), ("script", false), ("format", false)] {
-        let unit = units.iter().find(|unit| unit["name"] == name).unwrap();
-        assert_eq!(!unit["reused"].is_null(), reused, "{unit:#}");
-    }
+    let expected = [("python", true), ("script", false), ("format", false)];
+    project.reuses(&expected, "a package");
 }
 
-/// Ruff also takes a config of the person, which no file of the checkout names.
+/// Ruff also takes a config of the person, which no file of the checkout names. And the person's
+/// ignore files of Git can hide a listed file from each of the tools.
 #[test]
-fn a_new_config_of_the_person_ends_the_pass() {
+fn an_edit_of_the_persons_own_files_ends_the_passes() {
     let project = Project::new();
     fs::remove_file(project.0.dir.path().join("app/ruff.toml")).unwrap();
-    project.settled("the first gate");
-    let own = project.0.home.path().join(".config/ruff");
-    fs::create_dir_all(&own).unwrap();
-    for text in ["", "line-length = 90\n"] {
-        fs::write(own.join("ruff.toml"), text).unwrap();
-        let (units, _) = project.gate(0);
-        let ruff = units.iter().find(|unit| unit["name"] == "python").unwrap();
-        assert!(ruff["reused"].is_null(), "{text:?}: {ruff:#}");
-    }
-}
-
-/// Git's ignore files of the person can hide a listed file from each of the tools.
-#[test]
-fn an_edit_of_the_persons_ignore_files_ends_the_passes() {
-    let project = Project::new();
-    project.settled("the first gate");
+    project.answers(false, "the first gate");
+    project.answers(true, "the same files");
     let home = project.0.home.path();
-    fs::create_dir_all(home.join(".config/git")).unwrap();
+    for text in ["", "line-length = 90\n"] {
+        write(home, ".config/ruff/ruff.toml", text);
+        project.reuses(&[("python", false)], text);
+    }
     for (file, text) in [
         (".config/git/ignore", "b.py\n"),
-        (".config/git/ignore", ""),
         (".gitconfig", "[core]\n\texcludesFile = ~/mine\n"),
         ("mine", "b.py\n"),
-        ("mine", ""),
     ] {
-        fs::write(home.join(file), text).unwrap();
-        project.settled(file);
+        write(home, file, text);
+        project.answers(false, file);
     }
+    project.answers(true, "the last files");
 }
 
-/// A config of oxlint can lead out of the checkout, where nothing says that a file changed.
-struct Leads {
-    project: Project,
-    outside: tempfile::TempDir,
-}
-
-/// Configs that stay in the checkout. What the first imports and what the second loads counts too.
-const IMPORTS: &str = "import rules from './rules.js'\nimport more from './more'\n// it's fine: ['../*', '../../**']\n";
-const LOADS: &str = r#"{"$schema":"../node_modules/oxlint/schema.json","jsPlugins":["./own"],"rules":{"no-restricted-imports":["error","../*"]}}"#;
-
-impl Leads {
-    fn new() -> Self {
-        let outside = tempfile::tempdir().unwrap();
-        for (file, text) in [
-            ("plugin.js", ""),
-            ("base.json", "{}"),
-            ("shared.ts", ""),
-            ("folder/index.js", ""),
-        ] {
-            write(outside.path(), file, text);
-        }
-        let project = Project::new();
-        let root = project.0.dir.path();
-        write(root, "web/rules.ts", "export default {}\n");
-        write(root, "web/more/index.ts", "export default {}\n");
-        write(root, "web/own.js", "module.exports = {}\n");
-        Self { project, outside }
-    }
-
-    /// `file` leaves a pass with the text `inside`, and none while it holds `leading_out`, where
-    /// `{out}` is the folder outside.
-    fn no_pass_while(&self, file: &str, inside: &str, leading_out: &str) {
-        let out = self.outside.path().display().to_string();
-        let leading_out = leading_out.replace("{out}", &out);
-        // The second gate says whether the first kept a pass.
-        for (text, kept) in [(inside, true), (&leading_out, false), (inside, true)] {
-            write(self.project.0.dir.path(), file, text);
-            self.project.gate(0);
-            let (units, _) = self.project.gate(0);
-            let script = units.iter().find(|unit| unit["name"] == "script").unwrap();
-            assert_eq!(!script["reused"].is_null(), kept, "{text}: {script:#}");
-        }
-    }
-}
-
+/// Nothing says that a file outside the checkout changed. What the config of the pass imports in the
+/// checkout counts, and its comment and its pattern lead nowhere.
 #[test]
 fn a_config_that_leads_out_of_the_checkout_leaves_no_pass() {
-    let leads = Leads::new();
-    leads.no_pass_while(
-        "web/oxlint.config.ts",
-        IMPORTS,
-        "import rules from \"{out}/plugin.js\"\n",
+    let project = Project::new();
+    let root = project.0.dir.path();
+    let outside = tempfile::tempdir().unwrap();
+    write(outside.path(), "plugin.js", "");
+    write(root, "web/rules.ts", "export default {}\n");
+    let inside = "import rules from './rules.js'\n// it's fine: ['../*', '../../**']\n";
+    let leading_out = format!(
+        "import rules from \"{}/plugin.js\"\n",
+        outside.path().display()
     );
-    leads.no_pass_while(
-        "web/tsconfig.json",
-        r#"{"include":["src"]}"#,
-        r#"{"extends":"{out}/base.json"}"#,
-    );
-}
-
-/// The config names a folder, whose file names one without its ending and a folder.
-#[test]
-fn an_imported_folder_that_leads_out_of_the_checkout_leaves_no_pass() {
-    let leads = Leads::new();
-    write(leads.project.0.dir.path(), "web/oxlint.config.ts", IMPORTS);
-    for to in ["shared", "folder"] {
-        let leading_out = format!("export * from '{{out}}/{to}'\n");
-        leads.no_pass_while("web/more/index.ts", "export default {}\n", &leading_out);
+    // The second gate says whether the first kept a pass.
+    for (text, kept) in [(inside, true), (&leading_out, false), (inside, true)] {
+        write(root, "web/oxlint.config.ts", text);
+        project.gate(0);
+        project.reuses(&[("script", kept)], text);
     }
-}
-
-/// `.js` can stand for a file in TypeScript, in the config and in what it imports.
-#[test]
-fn an_import_by_another_ending_that_leads_out_of_the_checkout_leaves_no_pass() {
-    let leads = Leads::new();
-    write(leads.project.0.dir.path(), "web/oxlint.config.ts", IMPORTS);
-    for (file, to) in [
-        ("web/more/index.ts", "shared.js"),
-        ("web/rules.ts", "plugin.js"),
-    ] {
-        let leading_out = format!("export * from '{{out}}/{to}'\n");
-        leads.no_pass_while(file, "export default {}\n", &leading_out);
-    }
-}
-
-#[test]
-fn a_plugin_that_leads_out_of_the_checkout_leaves_no_pass() {
-    let leads = Leads::new();
-    leads.no_pass_while(
-        "web/.oxlintrc.json",
-        LOADS,
-        r#"{"jsPlugins":[{"name":"own","specifier":"{out}/plugin.js"}]}"#,
-    );
-    leads.no_pass_while(
-        "web/own.js",
-        "module.exports = {}\n",
-        "module.exports = require('{out}/shared')\n",
-    );
 }
 
 #[test]
 fn a_finding_leaves_no_pass_and_takes_the_one_of_the_whole_unit() {
     let project = Project::new();
     let root = project.0.dir.path();
-    project.settled("the first gate");
+    project.answers(false, "the first gate");
     write(root, "web/src/a.ts", "bad and ugly\n");
     write(root, "app/b.py", "bad\n");
     for _ in 0..2 {

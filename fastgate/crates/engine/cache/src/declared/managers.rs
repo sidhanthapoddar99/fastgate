@@ -20,6 +20,9 @@ pub type Which<'a> = dyn Fn(&Path, &str) -> Result<Option<String>, String> + Syn
 /// The managers that keep one `shims` folder in their own folder, which carries their name.
 const WITH_SHIMS: [&str; 7] = ["asdf", "goenv", "jenv", "mise", "nodenv", "pyenv", "rbenv"];
 
+/// How many links one after another the system follows.
+const MAX_LINKS: usize = 40;
+
 /// Whether a version manager can choose by the variable `name`: where a user's files and settings
 /// are, or a variable of the manager's own, such as `PYENV_VERSION`.
 pub fn manager_reads(name: &str) -> bool {
@@ -151,8 +154,10 @@ fn manager(
     let real = fastgate_base::path::canonical(path)
         .map_err(|_| refusal("an executable could not be resolved"))?;
     let stem = program_name(&real).unwrap_or_default();
-    if stem == "mise" && name != "mise" {
-        return Ok(Some(real));
+    if name != "mise"
+        && let Some(mise) = mise(path, &real)
+    {
+        return Ok(Some(mise));
     }
     if stem == "volta-shim" {
         return sibling(&real, "volta")
@@ -186,6 +191,21 @@ fn manager(
         }
     }
     Err(absent(owner.1))
+}
+
+/// Mise's own program, when `path` is a link that leads to it at `real`: that file, or else a link on
+/// the way, is named `mise`. A release that somebody downloaded can keep its own name, and mise makes
+/// its stand-ins for the `mise` on the search path, which is then a link.
+pub(super) fn mise(path: &Path, real: &Path) -> Option<PathBuf> {
+    let named = |path: &Path| program_name(path) == Some("mise");
+    if named(real) {
+        return Some(real.to_owned());
+    }
+    let next = |link: &PathBuf| Some(link.parent()?.join(fs::read_link(link).ok()?));
+    let links = std::iter::successors(next(&path.to_owned()), next);
+    let link = links.take(MAX_LINKS).find(|link| named(link))?;
+    let folder = fastgate_base::path::canonical(link.parent()?).ok()?;
+    Some(folder.join(link.file_name()?))
 }
 
 fn absent(manager: &str) -> Unkeyable {
@@ -233,6 +253,40 @@ fn same_program(left: &Path, right: &Path) -> std::io::Result<bool> {
         if one[..n] != two[..n] {
             return Ok(false);
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn mise_is_known_by_its_file_and_by_a_link_that_leads_there() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let root = fastgate_base::path::canonical(dir.path()).unwrap();
+    for folder in ["bin", "opt", "shims"] {
+        fs::create_dir(root.join(folder)).unwrap();
+    }
+    let at = |path: &str| root.join(path);
+    for file in ["opt/mise-2026-linux-x64", "opt/mise", "opt/node"] {
+        fs::write(at(file), "").unwrap();
+    }
+    symlink("../opt/mise-2026-linux-x64", at("bin/mise")).unwrap();
+    for (link, to) in [
+        ("shims/by-link", "../bin/mise"),
+        ("shims/by-file", "../opt/mise"),
+        ("shims/by-neither", "../opt/mise-2026-linux-x64"),
+        ("shims/other", "../opt/node"),
+    ] {
+        symlink(to, at(link)).unwrap();
+    }
+    let found = |path: &str, name| manager(&at(path), name, (&root, OsStr::new(""))).unwrap();
+    assert_eq!(found("shims/by-link", "node"), Some(at("bin/mise")));
+    assert_eq!(found("shims/by-file", "node"), Some(at("opt/mise")));
+    for (itself, name) in [
+        ("shims/by-neither", "node"),
+        ("shims/other", "node"),
+        ("bin/mise", "mise"),
+    ] {
+        assert_eq!(found(itself, name), None, "{itself}");
     }
 }
 

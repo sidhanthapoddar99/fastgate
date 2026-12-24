@@ -32,6 +32,7 @@ impl Held {
 
     /// Lets the workload start, then closes its standard input.
     pub fn release(mut self) -> io::Result<Running> {
+        fastgate_base::started::count();
         let written = self
             .child
             .stdin

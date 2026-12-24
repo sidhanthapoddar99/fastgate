@@ -42,24 +42,25 @@ fn a_private_folder_on_the_search_path_neither_reaches_a_tool_nor_costs_a_pass()
     let mut project = project(NOT_PRIVATE);
     let outside = tempfile::tempdir().unwrap();
     project.env = vec![("PATH", session(outside.path(), "one").1)];
-    for unit in ALL {
-        project.settled(unit, "the folder holds another program");
-    }
+    project.all(&ALL, "the folder holds another program");
+    project.all(&[], "nothing changed");
     project.env = vec![("PATH", session(outside.path(), "two").1)];
-    for unit in ALL {
-        project.reused(unit, "another session's folder");
-    }
+    project.all(&[], "another session's folder");
 }
 
-/// The tool's one warning, which names the units, `program` and `folder`.
+/// The one warning about `program`, which names all its `units` and `folder`.
 #[track_caller]
-fn warned(doc: &serde_json::Value, unit: &str, program: &str, folder: &Path) {
+fn warned(doc: &serde_json::Value, units: &[&str], program: &str, folder: &Path) {
     let said = doc["diagnostics"].as_array().unwrap();
-    let said: Vec<_> = said.iter().filter(|one| one["code"] == "FG9002").collect();
-    assert_eq!(said.len(), 1, "{doc:#}");
+    let own = |one: &&serde_json::Value| {
+        let cause = one["cause"].as_str().unwrap_or_default();
+        one["code"] == "FG9002" && cause.contains(&format!("`{program}`"))
+    };
+    let said: Vec<_> = said.iter().filter(own).collect();
+    assert_eq!(said.len(), 1, "{program}: {doc:#}");
     assert_eq!(said[0]["severity"], "warning", "{doc:#}");
     let cause = said[0]["cause"].as_str().unwrap();
-    for word in [unit, program, &folder.display().to_string()] {
+    for word in [units, &[&folder.display().to_string()]].concat() {
         assert!(cause.contains(&format!("`{word}`")), "{word}: {cause}");
     }
 }
@@ -76,11 +77,9 @@ fn a_program_that_a_private_folder_puts_first_runs_and_leaves_no_pass() {
         "#!/bin/sh\nCOPY=private exec /bin/sh \"$@\"\n",
     );
     project.env = vec![("PATH", path)];
-    for unit in ALL {
-        for _ in 0..2 {
-            let doc = project.fresh(unit, "nothing can key its interpreter");
-            warned(&doc, unit, "sh", &private);
-        }
+    for _ in 0..2 {
+        let doc = project.all(&ALL, "nothing can key its interpreter");
+        warned(&doc, &ALL, "sh", &private);
     }
 }
 
@@ -100,7 +99,7 @@ fn a_tool_in_a_private_folder_runs_beside_the_passes_of_another_copy() {
     for (tool, text) in [("tsc", TSC), ("mypy", MYPY), ("ty", TY)] {
         config = config.replace(&format!("'./{tool}'"), &format!("'{tool}'"));
         write_script(&copies.path().join(tool), &format!("#!/bin/sh\n{text}"));
-        let text = format!("#!/bin/sh\necho private >> ../.git/private\n{text}");
+        let text = format!("#!/bin/sh\necho {tool} >> ../.git/private\n{text}");
         write_script(&private.join(tool), &text);
     }
     project.write("fastgate.toml", &config);
@@ -119,34 +118,23 @@ fn a_tool_in_a_private_folder_runs_beside_the_passes_of_another_copy() {
         ("PATH", path(&[&private, copies.path()])),
         ("VIRTUAL_ENV", environment.clone()),
     ];
-    for (unit, tool) in ALL.into_iter().zip(["tsc", "mypy", "ty"]) {
-        project.env.clone_from(&plain);
-        project.settled(unit, "another copy");
-        assert!(!project.root().join(".git/private").exists(), "{unit}");
-        project.env.clone_from(&active);
-        for _ in 0..2 {
-            let doc = project.fresh(unit, "nothing can key the private copy");
-            warned(&doc, unit, tool, &private);
+    let calls = project.root().join(".git/private");
+    let started = || std::fs::read_to_string(&calls).unwrap_or_default();
+    project.env.clone_from(&plain);
+    project.all(&ALL, "another copy");
+    assert_eq!(started(), "", "no private copy started");
+    project.env.clone_from(&active);
+    for _ in 0..2 {
+        let doc = project.all(&ALL, "nothing can key the private copy");
+        for (unit, tool) in ALL.into_iter().zip(["tsc", "mypy", "ty"]) {
+            warned(&doc, &[unit], tool, &private);
         }
-        std::fs::remove_file(project.root().join(".git/private")).expect("the private copy ran");
-        project.env.clone_from(&plain);
-        project.reused(unit, "the pass of the other copy stands");
     }
-}
-
-/// One command names all its units in one warning.
-#[test]
-fn units_of_one_private_folder_share_one_warning() {
-    let mut project = project("");
-    let outside = tempfile::tempdir().unwrap();
-    let (private, path) = session(outside.path(), "one");
-    write_script(&private.join("sh"), "#!/bin/sh\nexec /bin/sh \"$@\"\n");
-    project.env = vec![("PATH", path)];
-    let (doc, exit) = crate::common::document(&project.run(&["typecheck", "--json"]));
-    assert_eq!(exit, 0, "{doc:#}");
-    for unit in ALL {
-        warned(&doc, unit, "sh", &private);
+    for tool in ["tsc", "mypy", "ty"] {
+        assert!(started().contains(tool), "the private {tool} ran");
     }
+    project.env.clone_from(&plain);
+    project.all(&[], "the passes of the other copy stand");
 }
 
 /// The first call of each tool makes a folder that `PATH` names. The pass is kept under a `PATH`
@@ -184,7 +172,6 @@ fn a_private_folder_or_link_in_the_checkout_neither_stops_a_check_nor_costs_its_
         &project.root().join("web/.env"),
     )
     .unwrap();
-    for unit in ALL {
-        project.settled(unit, "an environment and a link");
-    }
+    project.all(&ALL, "an environment and a link");
+    project.all(&[], "nothing changed");
 }

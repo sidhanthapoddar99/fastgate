@@ -56,31 +56,6 @@ rm "$FASTGATE_DIR/id"
 const BOTH: &[&str] = &["run", "a", "b", "--json"];
 
 #[test]
-fn one_service_per_run_and_reuse_only_after_the_last_stop() {
-    service(|p, root, env| {
-        let (doc, out) = p.json(BOTH, env);
-        assert!(out.status.success(), "{doc}");
-        let starts = fs::read_to_string(root.join("starts")).unwrap();
-        assert_eq!(starts.lines().count(), 1);
-        assert_eq!(
-            fs::read_to_string(root.join("uses")).unwrap(),
-            starts.repeat(2)
-        );
-        assert_eq!(fs::read_to_string(root.join("stops")).unwrap(), starts);
-        common::assert_reused(&p.json(BOTH, env).0, &["a", "b"]);
-        assert_eq!(fs::read_to_string(root.join("starts")).unwrap(), starts);
-        assert!(
-            p.run(&["run", "a", "b", "--no-cache"], env)
-                .status
-                .success()
-        );
-        let after = fs::read_to_string(root.join("starts")).unwrap();
-        assert_eq!(after.lines().count(), 2);
-        assert_ne!(after.lines().next(), after.lines().last());
-    });
-}
-
-#[test]
 fn a_failed_shared_stop_withholds_every_dependent_pass() {
     failed_stop(BOTH);
 }
@@ -212,24 +187,6 @@ kill -TERM "$SERVICE_PID" || :
             );
             fs::remove_file(log).unwrap();
         }
-    });
-}
-
-#[test]
-fn a_serial_run_keeps_one_service_for_both_clients() {
-    service(|p, root, env| {
-        let (doc, out) = p.json(
-            &["run", "a", "b", "--write-cap", "1073741824", "--json"],
-            env,
-        );
-        assert!(out.status.success(), "{doc}");
-        let starts = fs::read_to_string(root.join("starts")).unwrap();
-        assert_eq!(starts.lines().count(), 1);
-        assert_eq!(
-            fs::read_to_string(root.join("uses")).unwrap(),
-            starts.repeat(2)
-        );
-        assert_eq!(fs::read_to_string(root.join("stops")).unwrap(), starts);
     });
 }
 

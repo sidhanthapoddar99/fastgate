@@ -708,7 +708,7 @@ fn run_targets(
         verdicts.audit_reads();
     }
     if let (Some(verdicts), Some(answered)) = (verdicts.as_mut(), work.answered) {
-        verdicts.sample(&answered.sampled);
+        verdicts.goes_on_from(answered);
     }
     if let Some(verdicts) = verdicts.as_mut()
         && let (Some(job), Some(leaf)) = (run.job, leaf)

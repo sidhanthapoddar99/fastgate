@@ -230,7 +230,115 @@ fn usable(root: &Path, folder: &Path, made: &mut Vec<PathBuf>) -> Option<PathBuf
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fastgate_workspace::config::{Find, LoadOptions, load, migrate::write_test_project};
     use std::fs;
+
+    /// The one Clippy unit of [`folders`], which starts in a member of the workspace.
+    fn unit() -> Unit {
+        Unit {
+            name: "lint".into(),
+            tool: Tool::Clippy,
+            root: "leaf".into(),
+            paths: Vec::new(),
+            args: Vec::new(),
+            version: String::new(),
+            launcher: Vec::new(),
+            executable: None,
+            project_file: None,
+            clippy: Default::default(),
+            incremental: false,
+        }
+    }
+
+    /// What [`of_tests`] finds for a workspace whose test targets are `targets`, with the files
+    /// `more`: the folder below the checkout. Nothing is made there when it finds none.
+    fn folder(targets: &str, more: &[(&str, &str)]) -> Option<PathBuf> {
+        let dir = tempfile::tempdir().unwrap();
+        let root = canonical(dir.path()).unwrap();
+        let leaf = "[package]\nname = 'leaf'\nversion = '0.1.0'\nedition = '2024'\n";
+        let pin = include_str!("../../../../../rust-toolchain.toml");
+        let own = [
+            (
+                "Cargo.toml",
+                "[workspace]\nresolver = '3'\nmembers = ['leaf']\n",
+            ),
+            ("leaf/Cargo.toml", leaf),
+            ("leaf/src/lib.rs", ""),
+            ("rust-toolchain.toml", pin),
+        ];
+        for (file, text) in own.iter().chain(more) {
+            let file = root.join(file);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, text).unwrap();
+        }
+        fastgate_workspace::git::run_git(&root, &["init", "-q"], &[]).unwrap();
+        let config = format!("[boundary.sources]\npaths = ['**']\n{targets}");
+        write_test_project(root.join("fastgate.toml"), config).unwrap();
+        let loaded = load(&LoadOptions::files_only(Find::Upward(root.clone()))).unwrap();
+        let mut found = of_tests(&root, [unit()].iter(), loaded.config.runs.values());
+        let folder = found.remove(&root);
+        assert!(found.is_empty(), "{found:?}");
+        assert_eq!(folder.is_some(), root.join("target").exists());
+        folder.map(|folder| folder.strip_prefix(&root).unwrap().to_owned())
+    }
+
+    /// All tests of the workspace build in one folder that Git ignores, with the compiler, the
+    /// variables and the Cargo configs that Clippy has.
+    #[test]
+    fn clippy_takes_the_folder_of_the_tests_only_when_it_suits() {
+        let target = |name: &str, more: &str| {
+            format!("[target.{name}]\nboundary = 'sources'\nrunner = 'rust'\n{more}")
+        };
+        let plain = target("unit", "");
+        let one = target("unit", "target-dir = 'target/one'\n");
+        let two = one.clone() + &target("other", "target-dir = 'target/two'\n");
+        let set = target("unit", "env = { WATCHED = '1' }\n");
+        let under = target("unit", "wrap = ['env', 'WATCHED=1']\n");
+        let ignored = (".gitignore", "/target\n");
+        let watched = "[env]\nWATCHED = '1'\n";
+        // Cargo reads the configs above the folder that it starts in: Clippy's `leaf`, the tests' root.
+        let (above, below) = (".cargo/config.toml", "leaf/.cargo/config.toml");
+        let wrapper = (above, "[build]\nrustc-wrapper = 'false'\n");
+        let mut wrong = Vec::new();
+        for (what, targets, more, expected) in [
+            ("the usual folder", &plain, vec![ignored], Some("target")),
+            ("another folder", &one, vec![ignored], Some("target/one")),
+            ("two folders", &two, vec![ignored], None),
+            ("a folder that Git lists", &plain, vec![], None),
+            (
+                "a wrapper of the compiler",
+                &plain,
+                vec![ignored, wrapper],
+                None,
+            ),
+            ("a variable of the tests alone", &set, vec![ignored], None),
+            ("a wrap of the tests", &under, vec![ignored], None),
+            (
+                "the same variable for both",
+                &set,
+                vec![ignored, (above, watched)],
+                Some("target"),
+            ),
+            (
+                "a config for Clippy alone",
+                &plain,
+                vec![ignored, (below, watched)],
+                None,
+            ),
+            (
+                "a config for both",
+                &plain,
+                vec![ignored, (above, watched)],
+                Some("target"),
+            ),
+        ] {
+            let found = folder(targets, &more);
+            if found.as_deref() != expected.map(Path::new) {
+                wrong.push(format!("{what}: {found:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("; "));
+    }
 
     #[test]
     fn a_unit_for_another_system_builds_below_the_folder_of_the_others() {

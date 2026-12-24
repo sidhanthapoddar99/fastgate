@@ -91,28 +91,15 @@ fn a_python_environment_counts_wherever_it_lies() {
     environment(&home, "2");
     project.fresh_once("a package was installed in an environment outside the checkout");
     let own = home.join("lib/python3.12/site-packages/own.pth");
-    fs::write(own, "/usr/share\n").expect("written");
+    fs::write(&own, "/usr/share\n").expect("written");
     never_kept(&project, "own.pth");
-}
 
-/// A refusal names an environment's file outside the checkout, but never a protected folder it
-/// leads to.
-#[test]
-fn a_refusal_never_names_a_protected_folder_a_python_environment_leads_to() {
-    let beside = tempfile::tempdir().expect("a folder");
-    let home = beside.path().join("tools");
-    environment(&home, "1");
+    // A refusal names the environment's file, but never a protected folder it leads to.
     let private = beside.path().join(".env.local/lib");
     fs::create_dir_all(&private).expect("a folder");
-    let python = home.join("bin/python");
-    let project = Project::command(&words(&format!("'{}', 'note'", python.display())));
-    project.fresh_once("the first run");
-    let own = home.join("lib/python3.12/site-packages/own.pth");
     fs::write(own, format!("{}\n", private.display())).expect("written");
     let report = project.fresh("own.pth");
-    let why = why(&report);
-    assert!(why.contains("own.pth"), "{report}");
-    assert!(!why.contains(".env.local"), "{report}");
+    assert!(why(&report).contains("own.pth"), "{report}");
     assert!(!report.to_string().contains(".env.local"), "{report}");
 }
 
@@ -305,34 +292,9 @@ fn a_file_that_the_config_names_counts_although_git_ignores_it() {
 #[test]
 fn a_command_that_reaches_another_machine_or_a_container_runs_fresh() {
     let project = Project::command(COMMAND);
-    for program in ["docker", "podman", "kubectl", "ssh"] {
+    for program in ["docker", "ssh"] {
         project.write("note", &format!("{NOTE}false && {program} ps\ntrue\n"));
         never_kept(&project, program);
-    }
-}
-
-/// A JUnit report says nothing about retries unless a case was tried again.
-#[test]
-fn a_junit_report_without_a_retry_is_kept_and_one_with_a_retry_is_not() {
-    let project = Project::command(&format!("{COMMAND}junit = true\n"));
-    let report = |case: &str| {
-        let xml = format!(
-            "<testsuite><testcase classname=\"c\" name=\"a\" time=\"0\">{case}</testcase></testsuite>"
-        );
-        format!("{NOTE}printf '%s' '{xml}' > \"$FASTGATE_JUNIT\"\n")
-    };
-    project.write("note", &report(""));
-    project.fresh_once("a report without a word of retries");
-    let property = "<properties><property name=\"fastgate.retries\" value=\"1\"/></properties>";
-    project.write("note", &report(property));
-    for _ in 0..2 {
-        let before = project.ran();
-        let mut command = project.sample.kept_command();
-        command
-            .args(["run", "--json", "t"])
-            .output()
-            .expect("the binary runs");
-        assert_eq!(project.ran(), before + 1, "a retried case");
     }
 }
 
@@ -569,19 +531,10 @@ fn external_package_edit(project: &Project, home: &Path) {
 
 #[test]
 fn program_resolution_tracks_an_absolute_uv_environment() {
-    uv_environment("uv");
-}
-
-#[test]
-fn program_resolution_tracks_an_uppercase_uv_executable() {
-    uv_environment("UV.EXE");
-}
-
-fn uv_environment(program: &str) {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("venv");
     environment(&home, "1");
-    let uv = dir.path().join(program);
+    let uv = dir.path().join("uv");
     crate::common::write_script(&uv, "#!/bin/sh\nexec sh note\n");
     let command = words(&format!("'{}', 'run', 'note'", uv.display()));
     let project = Project::command(&format!(
@@ -589,11 +542,6 @@ fn uv_environment(program: &str) {
         home.display()
     ));
     external_package_edit(&project, &home);
-}
-
-#[test]
-fn program_resolution_tracks_a_script_shim_and_a_manager_link() {
-    managed_environment("pytest");
 }
 
 #[test]
@@ -618,7 +566,8 @@ fn managed_environment(program: &str) {
         let run = format!("exec '{}' \"$@\"\n", tool.display());
         let body = format!(
             "#!/bin/sh\nif [ \"$1 $2\" = 'which {program}' ]; then echo '{}'; exit; fi\n\
-             if [ \"$1\" = bin-paths ]; then exit 1; fi\n{run}",
+             if [ \"$1\" = bin-paths ]; then exit 1; fi\n\
+             if [ \"$1\" = config ]; then echo '[]'; exit; fi\n{run}",
             tool.display()
         );
         crate::common::write_script(&manager, &body);

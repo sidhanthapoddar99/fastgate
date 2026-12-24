@@ -30,6 +30,17 @@ use std::time::{Duration, Instant};
 /// time limit then holds for it.
 const START: Duration = Duration::from_secs(10);
 
+/// [`START`], shortened only in test builds with `FG_TEST_SHORT_WRAP=1` under `FG_TEST_RUNTIME`.
+fn start_limit() -> Duration {
+    #[cfg(feature = "test-retirement")]
+    if std::env::var_os("FG_TEST_RUNTIME").is_some()
+        && std::env::var_os("FG_TEST_SHORT_WRAP").is_some_and(|value| value == "1")
+    {
+        return Duration::from_secs(1);
+    }
+    START
+}
+
 /// The wraps that cannot carry a supervisor, each with the folder it starts in, so no later case
 /// asks them again.
 static REFUSED: Mutex<BTreeSet<(Vec<String>, PathBuf)>> = Mutex::new(BTreeSet::new());
@@ -79,7 +90,8 @@ impl Setting {
             .process_group(0);
         fastgate_base::trace::record_child_process();
         let child = owned::launching(|| reaper::spawn(&mut command))?;
-        let limit = START.min(request.cap);
+        let whole = start_limit();
+        let limit = whole.min(request.cap);
         let answered = answer(&listener, &child, (limit, request.stop));
         let quiet = said.metadata().is_ok_and(|said| said.len() == 0);
         let refused = match answered {
@@ -102,7 +114,7 @@ impl Setting {
                 Ok(true)
             }
             // A case near the end of its target's time leaves the wrap too little of it to judge.
-            Ok(Answer::Silent) => Ok(limit == START),
+            Ok(Answer::Silent) => Ok(limit == whole),
             Err(why) => Err(why),
         };
         end(child)?;

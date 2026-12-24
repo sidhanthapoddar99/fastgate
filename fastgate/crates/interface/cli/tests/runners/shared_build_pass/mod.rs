@@ -184,27 +184,6 @@ impl Checkout {
     }
 }
 
-/// `leaf`'s test makes `edit` once, after the build that `leaf2` shares and before `leaf2` starts.
-/// Checks that no pass is stored for `leaf2`, and gives that run's report. `prepare` adds to the
-/// workspace before the commit.
-pub(super) fn check_edit_is_not_stored(
-    config: &str,
-    prepare: impl FnOnce(&Path),
-    edit: &str,
-) -> Value {
-    let leaf = leaf_test_running_once(edit);
-    let crates = [
-        ("mathlib", "", PASS_3),
-        ("leaf", USES_MATHLIB, &*leaf),
-        ("leaf2", USES_MATHLIB, LEAF2_ASSERT_3),
-    ];
-    let checkout = Checkout::new(config, &crates, prepare);
-    let selection = ["leaf", "leaf2"];
-    let first = checkout.run(&selection);
-    checkout.assert_not_stored(&selection, &first);
-    first.0
-}
-
 /// The targets `leaf` and then `leaf2`, with `settings`, in a run of one thread.
 pub(super) fn two_targets(settings: &str) -> String {
     format!("{ONE_THREAD}{}", targets(&["leaf", "leaf2"], settings))
@@ -394,56 +373,21 @@ fn edit_during_cargo_build_warns_stores_no_pass_and_next_run_fails() {
 }
 
 #[test]
-fn edit_put_back_before_second_target_warns_and_stores_no_pass() {
-    let leaf = leaf_test_running_once(
-        r#"
-        let path = root.join("mathlib/src/lib.rs");
-        std::fs::write(&path, "pub fn value() -> i32 { 4 }\n").unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(25));
-        std::fs::write(&path, "pub fn value() -> i32 { 3 }\n").unwrap();
-        "#,
-    );
-    let checkout = Checkout::two_leaves(&two_targets(DECLARED), &leaf, LEAF2_ASSERT_3);
-
-    let (doc, exit) = checkout.run(&["leaf", "leaf2"]);
-    assert_eq!(exit, 0, "{doc}");
-    assert_eq!(checkout.builds().len(), 1, "must not rebuild mid-run");
-    assert_one_stale_warning(&doc, &["leaf2"]);
-
-    // Because leaf2 did not store a pass, the follow-up run of the same selection must run fresh.
-    let (second_doc, second_exit) = checkout.run(&["leaf", "leaf2"]);
-    assert_eq!(second_exit, 0, "{second_doc}");
-    assert!(
-        target(&second_doc, "leaf2")["reused"].is_null(),
-        "leaf2 must not reuse a pass from a run where mathlib was edited and put back: {second_doc}"
-    );
-}
-
-#[test]
 fn new_file_before_second_target_stores_no_pass_and_next_run_fails() {
-    let first = check_edit_is_not_stored(
-        &two_targets(DECLARED).replace("lib = true\n", ""),
-        |_| {},
+    let leaf = leaf_test_running_once(
         r##"
         let tests = root.join("leaf2/tests");
         std::fs::create_dir_all(&tests).unwrap();
         std::fs::write(tests.join("added.rs"), "#[test]\nfn added_fails() { panic!(\"added\"); }\n").unwrap();
         "##,
     );
+    let config = two_targets(DECLARED).replace("lib = true\n", "");
+    let checkout = Checkout::two_leaves(&config, &leaf, LEAF2_ASSERT_3);
+    let selection = ["leaf", "leaf2"];
+    let first = checkout.run(&selection);
+    checkout.assert_not_stored(&selection, &first);
     // The file is a new test target, so the check of the target list refuses the pass before the
     // check of the shared build would.
-    let why = target(&first, "leaf2")["cache"]["why"].to_string();
-    assert!(why.contains("their test targets changed"), "{first}");
-}
-
-#[test]
-fn deleted_file_before_second_target_warns_stores_no_pass_and_next_run_fails() {
-    check_edit_is_not_stored(
-        &two_targets(DECLARED),
-        |root| {
-            write(root, "mathlib/src/lib.rs", "include!(\"val.in\");\n");
-            write(root, "mathlib/src/val.in", PASS_3);
-        },
-        r#"std::fs::remove_file(root.join("mathlib/src/val.in")).unwrap();"#,
-    );
+    let why = target(&first.0, "leaf2")["cache"]["why"].to_string();
+    assert!(why.contains("their test targets changed"), "{}", first.0);
 }

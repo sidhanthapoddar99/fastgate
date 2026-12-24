@@ -302,7 +302,8 @@ fn a_slice_start_without_an_answer_releases_startup_at_the_deadline() {
 }
 
 /// Starts `touch ran` in a scope of a target slice that is made for it, as the child of a test whose
-/// manager is a fake, and says how the start went.
+/// manager is a fake, and says how the start went. The slice and the scope share one limit, so a slow
+/// slice leaves the scope only the rest of it.
 fn touch_in_a_scope(folder: &Path, limit: Duration) -> Result<PathBuf, String> {
     use crate::isolation::held;
     let end = client::default_deadline();
@@ -316,9 +317,12 @@ fn touch_in_a_scope(folder: &Path, limit: Duration) -> Result<PathBuf, String> {
     touch.arg(folder.join("ran"));
     let mut child =
         held::launch(words, &touch, &[], held::Place::Beside).expect("the startup shell");
-    let began = Instant::now();
-    let placed = slice.place_until(child.id(), began + limit);
-    assert!(began.elapsed() < limit + Duration::from_secs(5));
+    bus::ASKED.take();
+    let end = Instant::now() + limit;
+    let placed = slice.place_until(child.id(), end);
+    let asked = bus::ASKED.take();
+    assert!(asked.iter().all(|(_, until)| *until == end), "{asked:?}");
+    assert!(asked.len() == 2 || placed.is_err(), "{asked:?}");
     if placed.is_ok() {
         let mut gate = child.stdin.take().expect("the gate");
         io::Write::write_all(&mut gate, b"start\n").expect("open the gate");
@@ -381,59 +385,38 @@ fn a_command_runs_only_once_one_call_put_it_in_its_scope() {
 fn a_scope_that_was_not_made_is_an_error_and_its_command_never_runs() {
     if let Some(folder) = std::env::var_os(SCOPED) {
         let folder = PathBuf::from(folder);
-        let limit = Duration::from_secs(2);
+        let limit = std::fs::read_to_string(folder.join("limit")).expect("a limit");
+        let limit = Duration::from_secs(limit.parse().expect("seconds"));
         let why = touch_in_a_scope(&folder, limit).expect_err("no scope");
         std::fs::write(folder.join("why"), why).expect("say why");
         return;
     }
     let refusal = || Answer::error("org.freedesktop.DBus.Error.Failed", "fixture refusal");
-    for (answer, says) in [
-        (refusal(), "fixture refusal"),
-        (Answer::Hang, "deadline elapsed"),
-        (Answer::Drop, "no answer"),
-        // The manager took the call, and the process never arrived.
-        (Answer::Path("/job/1".into()), "did not enter"),
+    let late = "deadline elapsed";
+    for (answer, limit, says) in [
+        (refusal(), PLACEMENT, ["fixture refusal"; 2]),
+        (Answer::Drop, PLACEMENT, ["no answer"; 2]),
+        (Answer::Hang, Duration::from_secs(1), [late; 2]),
+        // The manager took the call, and the process never arrived. On a full machine the slice
+        // before it can take the whole limit, which ends the same way.
+        (
+            Answer::Path("/job/1".into()),
+            Duration::from_secs(1),
+            ["did not enter", late],
+        ),
     ] {
         let folder = tempfile::tempdir().expect("folder");
+        let limit = limit.as_secs().to_string();
+        std::fs::write(folder.path().join("limit"), limit).expect("the limit");
         let rule = Rule::on("StartTransientUnit").and(is_scope).answer(answer);
         let bus = FakeSystemd::start(vec![rule]).expect("fake bus");
         let name = "a_scope_that_was_not_made_is_an_error_and_its_command_never_runs";
         scoped(&bus, name, folder.path());
         let why = std::fs::read_to_string(folder.path().join("why")).expect("the reason");
-        assert!(why.contains(says), "{why}");
-        assert!(
-            !folder.path().join("ran").exists(),
-            "{says}: the command ran"
-        );
+        assert!(says.iter().any(|says| why.contains(says)), "{why}");
+        let ran = folder.path().join("ran").exists();
+        assert!(!ran, "{why}: the command ran");
     }
-}
-
-/// The slice of a target and the scope of its first command share one limit. Here each answer comes
-/// within it and both together do not, so the call for the scope is not waited for to its answer.
-#[test]
-fn a_slow_slice_leaves_its_first_scope_only_the_rest_of_the_limit() {
-    if let Some(folder) = std::env::var_os(SCOPED) {
-        let limit = Duration::from_secs(4);
-        let why = touch_in_a_scope(Path::new(&folder), limit).expect_err("no scope");
-        assert!(why.contains("deadline elapsed"), "{why}");
-        return;
-    }
-    let of_target = |call: &fastgate_fake_systemd::Call| {
-        let unit = call.first.as_deref().unwrap_or_default();
-        let own = unit.rsplit('-').next().unwrap_or_default();
-        own.starts_with('t') && own.ends_with(".slice")
-    };
-    let slice = Rule::on("StartTransientUnit").and(of_target);
-    let slice = slice.before(|_| std::thread::sleep(Duration::from_secs(2)));
-    let scope = Rule::on("StartTransientUnit").and(is_scope);
-    let scope = scope.before(|_| std::thread::sleep(Duration::from_secs(3)));
-    let scope = scope.answer(Answer::Path("/job/1".into()));
-    let bus = FakeSystemd::start(vec![slice, scope]).expect("fake bus");
-    let folder = tempfile::tempdir().expect("folder");
-    let name = "a_slow_slice_leaves_its_first_scope_only_the_rest_of_the_limit";
-    scoped(&bus, name, folder.path());
-    let asked = bus.calls().into_iter().filter(is_scope).count();
-    assert_eq!(asked, 1, "the slice was made, and the scope was asked for");
 }
 
 fn pending_runner(root: &Path, id: &str) -> RunSlice {

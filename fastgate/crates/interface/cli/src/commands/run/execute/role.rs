@@ -162,6 +162,7 @@ fn gate_and_native_plans_cannot_be_run_workers() {
             answered: Default::default(),
             drawn: Default::default(),
             seen: None,
+            files: None,
         },
     ] {
         let mut selection = vec!["t".to_owned()];

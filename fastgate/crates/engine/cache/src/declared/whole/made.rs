@@ -11,8 +11,14 @@ use std::path::{Path, PathBuf};
 
 /// Whether the steps that write `made` in the project at `root` make the file at `path`.
 pub fn makes(root: &Path, made: &[Pattern], path: &Path) -> Result<bool, Unkeyable> {
+    Ok(maker(root, made)?(path))
+}
+
+/// [`makes`] for many files.
+pub fn maker(root: &Path, made: &[Pattern]) -> Result<impl Fn(&Path) -> bool + use<>, Unkeyable> {
     let made = GlobScope::new(&explicit::with_folders(root, made))?;
-    Ok(path.strip_prefix(root).is_ok_and(|own| made.includes(own)))
+    let root = root.to_owned();
+    Ok(move |path: &Path| path.strip_prefix(&root).is_ok_and(|own| made.includes(own)))
 }
 
 /// What the run writes, as its config declares it. Equal ends cannot show that no other program

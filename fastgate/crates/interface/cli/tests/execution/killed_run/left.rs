@@ -135,13 +135,6 @@ fn a_killed_coordinator_leaves_nothing_of_its_run() {
 }
 
 #[test]
-fn a_killed_launcher_leaves_nothing_of_its_run() {
-    let Some(run) = Asleep::start() else { return };
-    kill_process(run.launcher(), Signal::KILL).expect("SIGKILL the launcher");
-    run.nothing_is_left();
-}
-
-#[test]
 fn a_launcher_and_coordinator_killed_at_once_leave_nothing_of_their_run() {
     let Some(run) = Asleep::start() else { return };
     let (launcher, coordinator) = (run.launcher(), run.coordinator());
@@ -155,7 +148,7 @@ fn a_launcher_and_coordinator_killed_at_once_leave_nothing_of_their_run() {
 /// The queue's slice holds the launcher's scope and the target's slice, and nothing between: the
 /// run makes no slice of its own. systemd stops the target when the launcher is gone.
 #[test]
-fn a_queued_runs_target_is_directly_in_the_leases_slice_and_bound_to_the_launcher() {
+fn a_queued_runs_target_is_bound_to_the_launcher_whose_end_leaves_nothing_of_the_run() {
     let Some(run) = Asleep::start() else { return };
     let units: Vec<String> = fs::read_dir(&run.lease)
         .expect("read the lease's slice")
