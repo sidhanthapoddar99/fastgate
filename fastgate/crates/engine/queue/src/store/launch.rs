@@ -10,6 +10,7 @@ use super::{Admission, Presence, Store, io, staged};
 use crate::scope::SliceOwnership;
 use fastgate_base::RunId;
 use fastgate_base::process::Identity;
+use fastgate_base::widths::Widths;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_exec::isolation::handle::Handle;
 use fastgate_exec::isolation::stop::StopStep;
@@ -103,6 +104,10 @@ pub struct LaunchRecord {
     /// the file's own time does not say this. A record of an older version has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) width_since_ms: Option<u64>,
+    /// What the run held since it began to wait, for the record of its command. Whichever of its
+    /// processes changes the width notes it here, so no change is missed.
+    #[serde(default, skip_serializing_if = "Widths::is_empty")]
+    pub(crate) widths: Widths,
     /// The run had more threads than its grant at some time, on a machine that lends. A run that is
     /// stopped gives them back as its last targets end, so its width at the end does not say this.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -145,6 +150,7 @@ impl LaunchRecord {
             remaining_threads: None,
             gave_way: false,
             width_since_ms: None,
+            widths: Widths::default(),
             borrowed: false,
             external_memory: None,
             external_services: Default::default(),
@@ -182,6 +188,7 @@ impl LaunchRecord {
             remaining_threads: _,
             gave_way: _,
             width_since_ms: _,
+            widths: _,
             borrowed: _,
             external_memory: _,
             external_services: _,
@@ -206,6 +213,7 @@ impl LaunchRecord {
             remaining_threads: None,
             gave_way: false,
             width_since_ms: None,
+            widths: Widths::default(),
             borrowed: false,
             external_memory: None,
             external_services: Default::default(),

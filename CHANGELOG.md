@@ -13,6 +13,7 @@ Added
 - In a large run, the targets of the graph that need the same scripts stand in one line with a count. What ended last, the target that you chose and the first red one always stand alone, and a line that holds a red target has the red sign and says how many failed. A click on a line shows each of its targets, and `z` shows all.
 - In a window too short for the log of a run and its picture, `v` now shows the picture in the place of the log, and `Enter` the log. Before, no key showed the time line there.
 - `fastgate status --machine --json` has the same for each run: `graph` for one that ended, and `steps` and the `needs` of each target for one that goes on. `why_ran` says why a target ran again.
+- **Each run and each gate records what it held of the machine over time,** and the JSON report shows it as `widths`: when it began to wait, when it started, and each later change of its threads, with its memory from then on. Beside each stands what the queue counted at that moment: the threads that other runs held, the cores that they really used, and the cores that other programs used. So you can see afterwards whether a run waited, or stayed narrow, because the machine was busy or because other runs held threads they did not use. An older fastgate can still open the store, and the runs that it writes have none of this.
 
 Changed
 
@@ -48,6 +49,7 @@ Fixed
 - A failure is on the disk before the run ends, so a power cut after that does not bring an older pass back.
 - The clean-up of the stored passes no longer removes the memory of a failure while a pass from before it can still answer. Such a memory goes after a month.
 - **fastgate no longer dies without a word when a btrfs disk is full.** The system ended it when a write to its history found no room. Now a run gives its result with a warning that the history could not be opened (`FG5010`), and `fastgate analyze` ends with that message.
+- **Below a memory limit, a run no longer waits for memory that is free.** In a container or a systemd slice with a limit, fastgate took what its running runs held off the limit twice: as used, and as promised to them. With a limit of 16 GiB and one run that held its 7, a run that asked for 6 was told that 2 were free, and not 9. A running run that wants more memory was held back in the same way. This needs a user systemd manager, which gives each run a cgroup of its own. With `FASTGATE_GUARD=off` nobody can tell what a run holds, so there it still counts twice.
 
 ## 0.7.3
 

@@ -7,6 +7,7 @@ use crate::frame::{
     spec::{Failure, Outcome},
 };
 use crate::runview::rows;
+use fastgate_base::widths::Widths;
 use fastgate_diag::Diagnostic;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -69,6 +70,8 @@ pub(super) struct Report {
     pub(super) kept: Option<Kept>,
     /// The short ID of the gate's record, once its costs are known.
     short_id: Option<String>,
+    /// What its grant held until it ended, once its costs are known.
+    widths: Option<Widths>,
     /// What a check of the project's packages needs, once the gate knows its project.
     #[serde(skip)]
     pub(super) packages: Option<crate::commands::vulnerabilities::Project>,
@@ -122,6 +125,7 @@ impl Report {
             origin: None,
             kept: None,
             short_id: None,
+            widths: None,
             packages: None,
             day_old: None,
             again: None,

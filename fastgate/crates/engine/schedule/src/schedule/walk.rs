@@ -8,24 +8,23 @@ use fastgate_base::RunId;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-/// For each cgroup a waiter names, what the running leases under it count against its limit: their
-/// grants, or what they use when that is more.
+/// For each cgroup a waiter names, what the running leases under it count against its limit beside
+/// its use: their grants, or what they use when that is more. What the slice of one holds inside the
+/// cgroup is part of that use, so only the rest of its grant counts.
 pub(super) fn spent_under(leases: &[Live], waiters: &[Waiter]) -> BTreeMap<PathBuf, Charges> {
     let mut spent = BTreeMap::new();
     for b in waiters.iter().flat_map(|w| &w.bounds) {
         if spent.contains_key(&b.dir) {
             continue;
         }
-        let under = |l: &&Live| {
-            l.lease.ticket.bounds.contains(&b.dir)
-                || l.slice.as_deref().is_some_and(|s| s.starts_with(&b.dir))
-        };
+        let under = |l: &&Live| l.lease.ticket.bounds.contains(&b.dir) || l.is_inside(&b.dir);
         let charges = leases
             .iter()
             .filter(|l| super::machine_charge(&l.lease.ticket, leases))
             .filter(under)
             .fold(Charges::default(), |mut spent, live| {
-                spent.take(&live.lease.ticket, live.charged());
+                let used = live.used_inside(&b.dir);
+                spent.take_used(&live.lease.ticket, live.charged(), used);
                 spent
             });
         spent.insert(b.dir.clone(), charges);

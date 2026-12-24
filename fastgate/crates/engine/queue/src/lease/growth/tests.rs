@@ -6,9 +6,11 @@ mod loan;
 mod nested;
 mod raise;
 mod waiters;
+mod widths;
 
 use super::*;
 use crate::{Probe, Queue, Store};
+use fastgate_base::widths::{Kind, Width, Widths};
 use fastgate_schedule::{Request, Wait};
 use model::{Machine, Ticket};
 use std::sync::mpsc;
@@ -445,6 +447,18 @@ fn a_supplemental_claim_under_a_grown_parent_never_inherits_parent_accounting() 
     assert_eq!(record.ack, None);
 }
 
+fn noted() -> Widths {
+    let mut widths = Widths::default();
+    widths.push(Width {
+        kind: Kind::Changed,
+        at_ms: 12,
+        threads: 4,
+        memory_bytes: GIB,
+        queue_saw: None,
+    });
+    widths
+}
+
 fn populated_parent() -> LaunchRecord {
     use crate::scope::SliceOwnership;
     use crate::store::reservation::Reservation;
@@ -479,6 +493,7 @@ fn populated_parent() -> LaunchRecord {
         remaining_threads: Some(4),
         gave_way: true,
         width_since_ms: Some(12),
+        widths: noted(),
         borrowed: true,
         external_memory: NonZeroU64::new(GIB),
         external_services: ["pg-1".into()].into_iter().collect(),
@@ -508,6 +523,7 @@ fn supplemental_claim_launch_keeps_tree_identity_and_clears_parent_accounting() 
         remaining_threads: None,
         gave_way: false,
         width_since_ms: None,
+        widths: Widths::default(),
         borrowed: false,
         external_memory: None,
         external_services: Default::default(),

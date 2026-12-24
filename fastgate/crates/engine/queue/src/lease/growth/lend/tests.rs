@@ -210,6 +210,28 @@ fn a_gate_gives_back_what_it_borrowed_and_never_takes_threads_of_another_run() {
     assert_eq!(lone.back_to_grant(6), 12, "nobody has them now");
 }
 
+/// Every change has what the queue saw at the look that brought it.
+#[test]
+fn a_run_notes_what_it_borrows_and_what_it_gives_back_to_another() {
+    let lone = Lone::new();
+    lone.adjust(12, 12);
+    let second = lone.runs(ticket("second", (1, 2), 2), 2);
+    let waits = lone.waits(&ticket("third", (1, 64), 3));
+    let width = lone.adjust(16, 5);
+    assert_eq!(lone.adjust(width, 5), width, "no change, no entry");
+    let widths = lone.lease.widths().expect("its changes").entries;
+    let told = |at: usize| {
+        let (width, saw) = (widths[at], widths[at].queue_saw.expect("a look"));
+        (width.threads, width.memory_bytes, saw.granted.number())
+    };
+    assert_eq!(widths.len(), 2, "{widths:?}");
+    assert_eq!(
+        (told(0), told(1)),
+        ((16, GIB, 0.0), (width.max(5), GIB, 2.0))
+    );
+    drop((waits, second));
+}
+
 /// What has not started yet is held to the new width before another run can see free threads.
 #[test]
 fn the_new_width_is_settled_before_the_ledger_goes_down() {

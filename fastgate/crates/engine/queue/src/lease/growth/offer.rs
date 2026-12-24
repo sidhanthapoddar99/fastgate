@@ -2,6 +2,7 @@
 
 use super::CapacityEvents;
 use crate::store::{Admission, Scan, Store};
+use fastgate_base::widths::Saw;
 use fastgate_schedule::model::{Machine, Ticket};
 use fastgate_schedule::schedule::{self, Bound, Live, Reason, Verdict};
 use std::collections::BTreeSet;
@@ -15,6 +16,21 @@ pub(super) struct Seen {
     pub(super) bounds: Vec<Bound>,
 }
 
+/// What a live run may have from now on.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Offer {
+    pub(super) width: u32,
+    pub(super) memory: u64,
+    pub(super) saw: Saw,
+}
+
+impl Seen {
+    fn saw(&self) -> Saw {
+        let own = self.own.lease.ticket.registration();
+        schedule::saw(&self.machine, &self.leases, Some(&own))
+    }
+}
+
 impl CapacityEvents {
     /// Unavailable observations or a damaged peer can withhold an offer,
     /// but cannot invalidate the work already funded by this registration.
@@ -24,7 +40,7 @@ impl CapacityEvents {
         admission: &Admission,
         (width, ceiling): (u32, u32),
         (held, raises): (u64, bool),
-    ) -> Option<(u32, u64)> {
+    ) -> Option<Offer> {
         let seen = self.seen(store, admission)?;
         let (machine, leases, own) = (&seen.machine, &seen.leases, &seen.own);
         if own.charged_threads() != width {
@@ -32,19 +48,19 @@ impl CapacityEvents {
         }
         if raises {
             let own = (own, own.held);
-            return Some(schedule::live_growth(
-                machine,
-                leases,
-                own,
-                &seen.bounds,
-                ceiling,
-            ));
+            let (width, memory) =
+                schedule::live_growth(machine, leases, own, &seen.bounds, ceiling);
+            let saw = seen.saw();
+            return Some(Offer { width, memory, saw });
         }
         // Its slice allows what the runner holds: services may have a part of the grant, and a limit
         // that did not go up is charged all the same.
         let funded = own.lease.width_limit(held);
-        let next = schedule::live_width(machine, leases, own, ceiling.min(funded));
-        Some((next, held))
+        Some(Offer {
+            width: schedule::live_width(machine, leases, own, ceiling.min(funded)),
+            memory: held,
+            saw: seen.saw(),
+        })
     }
 
     /// The queue as it is, or `None` when it cannot be told or while a run waits for room that this one
@@ -61,13 +77,15 @@ impl CapacityEvents {
         store.reclaim(admission, &scan.dead).ok()?;
         let machine = self.queue.measured(admission, &mut scan).ok()?;
         let next = self.goes_first(&machine, &mut scan)?;
+        let ticket = scan.registered(&self.registration)?.lease.ticket.clone();
+        let bounds = crate::admit::bounds_above(&ticket, &mut scan.leases);
         let own = scan.registered(&self.registration)?.clone();
         let aside = next
             .iter()
             .map(|ticket| schedule::expected(&machine, &scan.leases, ticket));
         Some(Seen {
             leases: scan.leases.iter().cloned().chain(aside).collect(),
-            bounds: crate::admit::bounds_above(&own.lease.ticket),
+            bounds,
             machine,
             own,
         })

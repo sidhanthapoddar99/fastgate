@@ -28,8 +28,8 @@ pub struct CompilerJobs {
 pub struct Phases {
     /// The build calls' wall time, summed.
     pub build: Option<Duration>,
-    /// The time in which at least one test process ran. A target can test what its build has
-    /// finished and then wait for the rest of it, which other targets may share.
+    /// The time in which at least one test process ran. Neither a build nor a wait between two
+    /// tests is testing.
     pub test: Option<Duration>,
     /// How long the build tool said it waited on a file lock, summed over the calls a runner
     /// watched; zero when it watched and the tool never waited.
@@ -274,7 +274,7 @@ mod tests {
         assert_eq!(activity.case_unknown, 0);
     }
 
-    /// The first binary of a build can run its tests long before the last one is linked.
+    /// The next test can wait long after the last one ended, such as for a slot.
     #[test]
     fn a_wait_between_tests_is_no_testing() {
         let work = Work::default();

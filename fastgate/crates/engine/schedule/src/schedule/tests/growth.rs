@@ -353,6 +353,9 @@ fn a_live_run_gets_the_memory_for_the_threads_it_takes() {
     let mut inside = own.clone();
     assert_eq!(holds(4, &m, &inside, &[], &[of(10, 6)]), (2, 4));
     inside.slice = Some("/sys/fs/cgroup/user.slice/capped.slice/run.slice".into());
+    // What it gave back while the limit was read may be free there already.
+    assert_eq!(holds(4, &m, &inside, &[], &[of(10, 6)]), (2, 4));
+    inside.in_limits = 4 * GIB;
     assert_eq!(holds(4, &m, &inside, &[], &[of(10, 6)]), (4, 8));
     // It started with three quarters of its ask, and is not lifted to the ask where none is free.
     let mut less = own.clone();
