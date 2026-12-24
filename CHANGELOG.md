@@ -47,6 +47,8 @@ Changed
 - After a gate was stopped for memory, the next gate of the same tests asks for more from the start, as `fastgate run` does.
 - **A run that was stopped with all the memory it may have gets fewer threads next.** Nobody has to change a number. The next run gets half the threads, and a gate runs again so at once. What each thread of that run used says how many threads the memory holds, so the number grows again by itself. More memory still comes first: a run gets fewer threads only when there is no more to have. The report says so (FG8039). Before, the message told you to set a smaller number of threads yourself.
 - What fastgate says when memory runs out names what helps: `[reserve]`, `[db] memory` and `container-memory` in the global config, or a lower `min` in a resource file.
+- **Ctrl-C and `fastgate queue cancel` let a run clean up for 10 seconds,** as a run that stops at its first failure already did. Before, the run was killed after 3 seconds, or at once when more than one target ran and it was cancelled, so a suite could leave its container or its test database behind. A process that ignores the request now holds the run for 10 seconds. Windows has no such request, so nothing changes there.
+- **A second Ctrl-C ends the run at once.** The targets are killed, and on Linux the report still has what had ended before. Only a press half a second or more after the first counts, because script runners such as `npm run` pass the first one on to fastgate a second time.
 
 Fixed
 
@@ -59,6 +61,8 @@ Fixed
 - **fastgate no longer dies without a word when a btrfs disk is full.** The system ended it when a write to its history found no room. Now a run gives its result with a warning that the history could not be opened (`FG5010`), and `fastgate analyze` ends with that message.
 - **Below a memory limit, a run no longer waits for memory that is free.** In a container or a systemd slice with a limit, fastgate took what its running runs held off the limit twice: as used, and as promised to them. With a limit of 16 GiB and one run that held its 7, a run that asked for 6 was told that 2 were free, and not 9. A running run that wants more memory was held back in the same way. This needs a user systemd manager, which gives each run a cgroup of its own. With `FASTGATE_GUARD=off` nobody can tell what a run holds, so there it still counts twice.
 - A run that stalls for want of memory under its own limit now counts as stopped at that limit. The next run asks for more. Before, only a run in which the kernel ended a program did.
+- **Each process of a stopped run gets one `SIGTERM`.** Up to three parts of fastgate each asked every process, so the second request could end a clean-up that the first one had started. Now each part asks only the one below it, and the last one asks the target. When one of them has died, the one above it asks what that one left.
+- A parent is always asked before its children, whichever part of fastgate asks.
 
 ## 0.7.3
 

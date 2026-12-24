@@ -215,26 +215,10 @@ pub(crate) fn kill_child(pid: i32) {
     });
 }
 
-/// Sends `SIGTERM` to one unreaped direct child's process group. Returns `false` only when the
-/// child is no longer tracked or the signal could not be delivered.
+/// Sends `SIGTERM` to one unreaped direct child, and not to the rest of its process group: a worker
+/// asks what it started itself. Returns `false` only when the child is no longer tracked or the
+/// signal could not be delivered.
 pub(crate) fn terminate_child(pid: i32) -> bool {
-    with_children(|children| {
-        if !children.contains(&pid) {
-            return false;
-        }
-        let Some(id) = rustix::process::Pid::from_raw(pid) else {
-            return false;
-        };
-        matches!(
-            rustix::process::kill_process_group(id, rustix::process::Signal::TERM),
-            Ok(()) | Err(rustix::io::Errno::SRCH)
-        )
-    })
-}
-
-/// Sends `SIGTERM` to one unreaped direct child process alone (not its process group), so retrying
-/// a failed leader never re-signals helpers in the same group that already received `SIGTERM`.
-pub(super) fn terminate_child_leader(pid: i32) -> bool {
     with_children(|children| {
         if !children.contains(&pid) {
             return false;
@@ -297,12 +281,12 @@ pub(super) fn stop_everything() -> Result<(), String> {
         let o = lock(&OWNED);
         (o.slice.clone(), o.unguarded)
     };
-    if slice.is_none() && !unguarded {
+    if !super::polite::stop_tree(slice.as_ref(), [0, 1].map(crate::process::stop_grace)) {
         kill_children();
-        return Ok(());
     }
-    if !super::polite::stop_tree(slice.as_ref(), crate::process::retirement_grace()) {
-        kill_children();
+    // A coordinator's workers each have a slice of their own, which proves its end itself.
+    if slice.is_none() && !unguarded {
+        return Ok(());
     }
     let slice = match slice {
         Some(slice) => slice.stop(),

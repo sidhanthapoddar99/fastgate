@@ -1,9 +1,10 @@
 //! The first dispatch cut packs independent jobs from separate synthetic checkouts.
 
-use crate::common::interrupt::interrupt_when_ready;
-use crate::common::{Sample, code, stdout};
+use crate::common::interrupt::{interrupt_until_the_end, interrupt_when_ready};
+use crate::common::{SHORT_RETIREMENT, Sample, code, stdout};
 use serde_json::{Value, json};
 use std::path::Path;
+use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
 const CONFIG: &str = r#"
@@ -324,14 +325,14 @@ command = ["sh", "-c", "sleep 10"]"#;
 
 #[test]
 fn an_interrupt_preserves_the_passed_target_and_the_started_cancellation() {
-    interrupt_after_pass("", "touch held; sleep 12");
+    interrupt_after_pass("", "touch held; sleep 12", interrupt_when_ready);
 }
 
 #[test]
-fn an_interrupt_keeps_settled_results_when_a_worker_ignores_term() {
-    // Install the disposition before publishing readiness. The coordinator's
-    // interrupt budget expires before this worker's polite stop can finish.
-    let doc = interrupt_after_pass("", IGNORE_TERM);
+fn a_second_ctrl_c_keeps_the_settled_results() {
+    // Install the disposition before publishing readiness. The run ends before this worker's polite
+    // stop can finish.
+    let doc = interrupt_after_pass("", IGNORE_TERM, interrupt_until_the_end);
     assert!(
         doc["diagnostics"]
             .as_array()
@@ -355,12 +356,17 @@ parts = ["unit"]
 selection = "opt-in"
 "#,
         IGNORE_TERM,
+        |command, ready| interrupt_when_ready(command.envs([SHORT_RETIREMENT]), ready),
     );
     assert_eq!(doc["targets"][0]["parts"][0]["name"], "unit", "{doc}");
     assert_eq!(doc["targets"][0]["parts"][0]["status"], "passed", "{doc}");
 }
 
-fn interrupt_after_pass(part: &str, hold: &str) -> Value {
+fn interrupt_after_pass(
+    part: &str,
+    hold: &str,
+    interrupt: impl FnOnce(&mut Command, &Path) -> Output,
+) -> Value {
     let sample = Sample::new();
     let root = sample.dir.path();
     crate::common::write_project(
@@ -387,7 +393,7 @@ command = ["touch", "later.ran"]
         ),
     )
     .unwrap();
-    let out = interrupt_when_ready(
+    let out = interrupt(
         sample
             .command()
             // The second leaf can start only after the first capture retired.

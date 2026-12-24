@@ -1,9 +1,7 @@
 use super::super::linux::{own, stop_everything};
-use super::{Left, Looks, Tree, ask_all, stop_until};
+use super::{Left, Looks, Tree, stop_until};
 use crate::isolation::group::tree::Look;
 use crate::rerun;
-use std::cell::RefCell;
-use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -81,6 +79,10 @@ impl Tree for Scripted {
         !std::mem::replace(&mut self.asked, true)
     }
 
+    fn deadline(&self) -> Instant {
+        Instant::now() + Duration::from_secs(60)
+    }
+
     fn wait(&mut self, _: Duration) -> bool {
         true
     }
@@ -93,10 +95,7 @@ fn unused(before: Seen, after: Vec<Seen>) -> usize {
         after: after.into_iter(),
         asked: false,
     };
-    assert!(stop_until(
-        &mut tree,
-        Instant::now() + Duration::from_secs(60)
-    ));
+    assert!(stop_until(&mut tree));
     tree.after.len()
 }
 
@@ -124,53 +123,6 @@ fn a_look_from_before_the_slice_was_busy_settles_nothing_after_it() {
     assert_eq!(unused(Seen::Busy, after), 0);
 }
 
-#[test]
-fn nothing_is_asked_or_looked_for_after_the_deadline() {
-    let looked = RefCell::new(0);
-    let asked = RefCell::new(Vec::new());
-    let deadline = Instant::now() + Duration::from_millis(100);
-    let mut known = BTreeSet::new();
-    ask_all(
-        deadline,
-        &mut known,
-        || {
-            *looked.borrow_mut() += 1;
-            vec![1, 2, 3]
-        },
-        |pid, _| {
-            asked.borrow_mut().push(pid);
-            std::thread::sleep(Duration::from_millis(150));
-            true
-        },
-    );
-    assert_eq!((looked.into_inner(), asked.into_inner()), (1, vec![1]));
-    assert_eq!(known, BTreeSet::from([1]));
-}
-
-/// Process 1 ends at the signal and leaves 2, which it forked just before. Process 3 cleans up, and
-/// its helper 4 is left alone for as long as 3 runs.
-#[test]
-fn a_process_is_asked_once_and_one_that_an_asked_process_holds_is_left_to_it() {
-    let end = Instant::now() + Duration::from_secs(30);
-    let (mut known, mut order) = (BTreeSet::new(), Vec::new());
-    let mut search = |lists: &[&[u32]], held: &[u32]| {
-        let mut lists = lists.iter();
-        ask_all(
-            end,
-            &mut known,
-            || lists.next().expect("a search after nobody new").to_vec(),
-            |pid, before| {
-                let ask = before.is_empty() || !held.contains(&pid);
-                order.extend(ask.then_some(pid));
-                ask
-            },
-        )
-    };
-    assert!(search(&[&[1, 3], &[1, 2, 3, 4], &[2, 3, 4]], &[4]));
-    assert!(!search(&[&[2, 3, 4], &[4]], &[]));
-    assert_eq!(order, [1, 3, 2, 4]);
-}
-
 const ALONE: &str = "FASTGATE_STOP_TEST";
 
 /// Runs `case` in a process of its own, because a stop signals every child of its process.
@@ -189,11 +141,15 @@ fn alone(name: &str, case: impl FnOnce(&Path)) {
 /// Stops a run without a slice whose one child is in no register of the run. Its owner collects
 /// the exit `late` after the child ended. The whole stop must prove the child gone.
 fn stops(dir: &Path, script: &str, late: Duration) -> Duration {
+    let mut command = Command::new("sh");
+    command.args(["-c", script]).current_dir(dir);
+    stops_command(dir, command, late)
+}
+
+fn stops_command(dir: &Path, mut command: Command, late: Duration) -> Duration {
     // As a worker does, so a child whose parent ends first stays below this process.
     crate::isolation::group::tree::become_subreaper().expect("a subreaper");
     own(None);
-    let mut command = Command::new("sh");
-    command.args(["-c", script]).current_dir(dir);
     let mut child = fastgate_base::reaper::spawn(&mut command).expect("a child");
     let ready =
         crate::isolation::poll::wait(Duration::from_secs(10), || dir.join("ready").exists());
@@ -234,6 +190,52 @@ fn a_stop_leaves_the_programs_of_a_clean_up_alone() {
                       sleep 30 & echo > ready; wait";
         stops(dir, script, Duration::ZERO);
         assert!(dir.join("cleaned").exists(), "its `sleep` was asked to end");
+    });
+}
+
+/// What the fastgate between a stop and a script does once it is asked to end.
+const BETWEEN: &str = "FASTGATE_STOP_TEST_BETWEEN";
+
+/// The process between a stop and the script: this program again, which catches `SIGTERM`.
+fn between(dir: &Path, how: &str) {
+    let ended = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    match how {
+        "asks" => crate::process::owned::install().expect("a watcher"),
+        _ => signal_hook::flag::register(signal_hook::consts::SIGTERM, ended.clone())
+            .map(drop)
+            .expect("a handler"),
+    }
+    own(None);
+    let script = "trap 'echo term >> asked; sleep 0.5 && echo cleaned >> asked' TERM; \
+                  echo > ready; until grep -qs cleaned asked; do sleep 0.1; done";
+    let mut command = Command::new("sh");
+    command.args(["-c", script]).current_dir(dir);
+    fastgate_base::reaper::spawn(&mut command).expect("the script");
+    while !ended.load(std::sync::atomic::Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // It outlives the search that asked it, so only a later one can find what it leaves.
+    std::thread::sleep(Duration::from_millis(500));
+    std::process::exit(0);
+}
+
+/// Either way the script is asked once and can clean up.
+#[test]
+fn a_stop_asks_another_fastgate_and_what_that_one_leaves_behind() {
+    let name = "a_stop_asks_another_fastgate_and_what_that_one_leaves_behind";
+    alone(name, |dir| {
+        if let Ok(how) = std::env::var(BETWEEN) {
+            return between(dir, &how);
+        }
+        for how in ["asks", "leaves"] {
+            let dir = dir.join(how);
+            std::fs::create_dir(&dir).expect("a folder");
+            let mut command = rerun::again(module_path!(), name);
+            command.env(ALONE, &dir).env(BETWEEN, how);
+            stops_command(&dir, command, Duration::ZERO);
+            let asked = std::fs::read_to_string(dir.join("asked")).unwrap_or_default();
+            assert_eq!(asked, "term\ncleaned\n", "{how}");
+        }
     });
 }
 

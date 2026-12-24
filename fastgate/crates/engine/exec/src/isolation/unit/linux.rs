@@ -112,7 +112,9 @@ impl Unit {
                 }
             }
             Os::Group => {
-                group::members::signal_descendants(group::members::descendants()?, signal)?;
+                let found =
+                    crate::isolation::signal::ordered(group::members::descendants()?, signal);
+                group::members::signal_descendants(found, signal)?;
             }
             #[cfg(any(test, feature = "test-isolation"))]
             Os::Fake(fake) => return fake.stop(step),

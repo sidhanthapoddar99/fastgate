@@ -317,8 +317,11 @@ pub fn launcher(args: &[OsString]) -> i32 {
     // Caught, so a SIGTERM sent to the run's tree reaches the launcher as a request to end it. The
     // command starts with every signal at its default, because a caught signal is reset by exec.
     let asked = Arc::new(AtomicBool::new(false));
+    let at_once = Arc::new(AtomicBool::new(false));
     // Caught for the whole life of the launcher, so never released.
-    if crate::machine::interrupt::on_stop(&asked, &mut Vec::new()).is_err() {
+    let caught = crate::machine::interrupt::on_stop(&asked, &mut Vec::new())
+        .and_then(|()| crate::machine::interrupt::on_user_signal(&at_once, &mut Vec::new()));
+    if caught.is_err() {
         return 3;
     }
     let Ok(mut ack) = fastgate_base::bounded_io::within_cutoff(Some(call.startup.opening), || {
@@ -422,7 +425,14 @@ pub fn launcher(args: &[OsString]) -> i32 {
         .err()
         .or_else(|| written.err().map(|e| e.to_string()));
     super::supervise::run(
-        &call, &store, &mut child, &mut ack, &asked, resources, owner, trouble,
+        &call,
+        &store,
+        &mut child,
+        &mut ack,
+        [&asked, &at_once],
+        resources,
+        owner,
+        trouble,
     )
 }
 

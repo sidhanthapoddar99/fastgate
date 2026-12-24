@@ -205,6 +205,22 @@ impl Look {
     }
 }
 
+impl Look {
+    /// `found`, each after its parent. What this look did not show comes last. A shell that waits for
+    /// its child would else see it end before its own signal came, and go on without its clean-up.
+    pub(crate) fn parents_first(&self, mut found: BTreeSet<u32>) -> Vec<u32> {
+        let seen = self.live.iter().copied();
+        let mut order: Vec<u32> = seen.filter(|pid| found.remove(pid)).collect();
+        order.extend(found);
+        order
+    }
+}
+
+/// `found`, each after its parent, by a look of its own at the process table.
+pub(crate) fn parents_first(found: BTreeSet<u32>) -> Vec<u32> {
+    look_until(Instant::now() + fastgate_base::bounded_io::READ_TIMEOUT).parents_first(found)
+}
+
 /// Looks until `end`, off this thread. A look that ran out of time is not whole.
 pub(crate) fn look_until(end: Instant) -> Look {
     fastgate_base::bounded_io::with_deadline(move || {

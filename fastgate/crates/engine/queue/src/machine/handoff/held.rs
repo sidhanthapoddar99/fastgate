@@ -12,6 +12,7 @@
 //! No starter's interrupt reaches the launcher through a socket here. A starter that is
 //! interrupted marks the run cancelled, which the launcher reads before it authorizes the start.
 
+use fastgate_base::own_program;
 use fastgate_base::sync::lock;
 use fastgate_exec::isolation::handle::{Census, Handle};
 use fastgate_exec::isolation::spec::{Level, UnitName, UnitSpec};
@@ -352,6 +353,7 @@ impl Handoff {
             return Err(timeout());
         }
         Ok(Payload {
+            passes_a_stop_on: own_program::runs_as(cmd.get_program()),
             unit: self.unit.clone(),
             slot: Arc::new(Mutex::new(Slot::Waiting(Box::new(cmd)))),
         })
@@ -432,6 +434,7 @@ impl Run {
 
 /// The run's payload: started in the run's unit once authorized.
 pub(crate) struct Payload {
+    passes_a_stop_on: bool,
     unit: Option<LeaseUnit>,
     slot: Arc<Mutex<Slot>>,
 }
@@ -442,6 +445,19 @@ impl Payload {
         match &*lock(&self.slot) {
             Slot::Running(started) => started.id(),
             Slot::Waiting(_) | Slot::Stopped => 0,
+        }
+    }
+
+    /// Whether the payload is another fastgate, which catches a request to end and asks what it
+    /// started itself. No other system than Linux can ask a run to end so.
+    pub(crate) fn passes_a_stop_on(&self) -> bool {
+        cfg!(unix) && self.passes_a_stop_on
+    }
+
+    pub(crate) fn ended(&self) -> bool {
+        match &mut *lock(&self.slot) {
+            Slot::Running(run) => matches!(run.try_wait(), Ok(Some(_))),
+            Slot::Waiting(_) | Slot::Stopped => false,
         }
     }
 
@@ -486,9 +502,28 @@ pub(crate) fn stop(child: Payload) {
     }
 }
 
-/// Stops a plain payload inside an enclosing run. Only a hard stop reaches it here, so a polite
-/// one fails and the stop escalates after its grace.
+/// Asks the payload alone to end. It is not reaped while it runs, so its ID is its own.
+#[cfg(unix)]
+fn ask(child: &Payload) -> io::Result<()> {
+    use rustix::process::{Pid, Signal, kill_process};
+    let Slot::Running(run) = &mut *lock(&child.slot) else {
+        return Ok(());
+    };
+    if run.try_wait()?.is_some() {
+        return Ok(());
+    }
+    let pid = i32::try_from(run.id()).ok().and_then(Pid::from_raw);
+    let pid = pid.ok_or_else(|| io::Error::other("the payload has no process ID"))?;
+    Ok(kill_process(pid, Signal::TERM)?)
+}
+
+/// Stops the payload alone, and with a hard stop the whole of the run's unit. No request to end
+/// reaches it on Windows, so the stop escalates there after its grace.
 pub(crate) fn signal_child(child: &Payload, sig: crate::machine::procs::Signal) -> io::Result<()> {
+    #[cfg(unix)]
+    if sig == crate::machine::procs::Signal::TERM {
+        return ask(child);
+    }
     if sig != crate::machine::procs::Signal::KILL {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,

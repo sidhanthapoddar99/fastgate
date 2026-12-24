@@ -275,6 +275,43 @@ fn a_started_group_is_live_until_its_home_lets_it_go() {
     started.leader.reap().expect("released");
 }
 
+/// A worker leads the group and has its suite in a group of its own. Asked to end, it asks the suite
+/// itself, or ends and leaves it. The suite is asked once either way, and cleans up.
+#[test]
+fn an_end_asks_a_worker_alone_and_what_it_leaves_behind() {
+    for (how, asked) in [
+        // Late enough for the suite to tell this request from another one.
+        (
+            "sleep 0.3; kill -TERM $suite; wait $suite; exit",
+            "the worker asks",
+        ),
+        ("exit", "the worker leaves it"),
+    ] {
+        let root = tempfile::tempdir().expect("fixture");
+        let suite = "trap \"echo term >> said; sleep 0.5 && echo cleaned >> said\" TERM; \
+                     touch ready; until grep -qs cleaned said; do sleep 0.1; done";
+        let worker = format!(
+            "/usr/bin/perl -e 'setpgrp(0,0); exec @ARGV' /bin/sh -c '{suite}' </dev/null >/dev/null 2>&1 & \
+             suite=$!; trap '{how}' TERM; wait $suite"
+        );
+        let groups = Groups::new(None, Duration::from_secs(1));
+        let started = start_ready(&groups, &worker, root.path());
+        {
+            let mut group = lock(&started.leader.group);
+            group.passes_a_stop_on = true;
+            // Its watch finds the suite's own group.
+            let _ = group.try_wait();
+        }
+        groups.end(Duration::from_secs(5)).expect("ended");
+        let said = std::fs::read_to_string(root.path().join("said")).unwrap_or_default();
+        assert_eq!(said, "term\ncleaned\n", "{asked}");
+        started.leader.wait_ended().expect("ended");
+        let retired = groups.retire(Vec::new());
+        assert_eq!(retired.retire, Retire::Clean, "{:?}", retired.fault);
+        started.leader.reap().expect("released");
+    }
+}
+
 /// Two-layer Darwin stop: the coordinator holds the worker group; the worker runs a suite in its
 /// own process group (same session, as `Group::spawn` does on macOS) and forwards one SIGTERM on
 /// catching SIGTERM. The suite restores default SIGTERM inside its cleanup handler (like a real
