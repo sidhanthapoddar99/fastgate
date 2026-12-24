@@ -119,6 +119,9 @@ impl Report {
             document["fastgate"] = json!(crate::version::shown());
             document["widths"] = json!(self.widths);
         }
+        if let Some(end) = &self.end_set_by {
+            document["end_set_by"] = end.clone();
+        }
         document["started_by"] = json!(Starter::of_this_process());
         if let Some(root) = &self.root {
             document["checkout"] = json!(Place::of(root));
@@ -177,6 +180,10 @@ impl Report {
         }
         if let Some(again) = self.ran_again() {
             let _ = writeln!(text, "{}", again.text());
+        }
+        let end = json!({"end_set_by": self.end_set_by});
+        if let Some(line) = crate::runview::costs::run_end_line(&end) {
+            let _ = writeln!(text, "{line}");
         }
         let verdict = match exit {
             0 => "passed",

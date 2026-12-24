@@ -1,4 +1,5 @@
 use super::{Sample, fs, review::hold_target, stdout};
+use crate::common::busy::until_beside;
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     fd::OwnedFd,
@@ -12,8 +13,6 @@ use std::{
     os::unix::fs::OpenOptionsExt,
     path::Path,
     process::{Child, Stdio},
-    thread,
-    time::{Duration, Instant},
 };
 
 #[test]
@@ -81,19 +80,9 @@ fn enclosing_lease(sample: &Sample, mode: &str) -> Child {
     ]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("enclosing lease")
 }
 
+#[track_caller]
 fn wait_until(child: &mut Child, ready: impl Fn() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !ready() {
-        assert!(
-            child.try_wait().unwrap().is_none(),
-            "the enclosing lease ended early"
-        );
-        assert!(
-            Instant::now() < deadline,
-            "the foreground did not reach the expected state"
-        );
-        thread::sleep(Duration::from_millis(20));
-    }
+    until_beside(child, "the foreground was ready", ready);
 }
 
 fn settled_run(sample: &Sample) -> bool {

@@ -2,7 +2,8 @@
 //! is asked to end once, and its clean-up can finish, whatever runs between it and whoever stops the
 //! run. Nothing is left when one of those in between is gone or does not answer.
 
-use crate::common::interrupt::output_within;
+use crate::common::busy::until_beside;
+use crate::common::interrupt::{STOPS, output_within};
 use crate::common::{
     EXEC_FIXTURE_MEMORY, FIXED_QUEUE, LIGHT_JOBS, SHORT_RETIREMENT, Sample, alive, code, commit,
     stdout,
@@ -84,16 +85,8 @@ impl Running {
     }
 
     fn waits_for(&mut self, file: &Path) {
-        let end = Instant::now() + Duration::from_mins(1);
-        while !file.exists() {
-            let child = self.child.as_mut().expect("a running fastgate");
-            assert!(
-                child.try_wait().expect("status").is_none() && Instant::now() < end,
-                "no {}",
-                file.display()
-            );
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        let child = self.child.as_mut().expect("a running fastgate");
+        until_beside(child, &file.display().to_string(), || file.exists());
     }
 
     /// The suite's own process and the one that started it.
@@ -127,7 +120,7 @@ impl Running {
         let mut child = self.child.take().expect("a running fastgate");
         let out = match child.try_wait().expect("status") {
             Some(_) => child.wait_with_output().expect("fastgate's output"),
-            None => output_within(child, Duration::from_secs(25), "the run did not end"),
+            None => output_within(child, STOPS, "the run did not end"),
         };
         for suite in self.suites {
             let [suite, _] = self.pids(suite);

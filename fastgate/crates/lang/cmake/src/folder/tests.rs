@@ -10,9 +10,17 @@ fn take(all: &Path, root: &Path) -> Result<Folder, String> {
 
 /// Cleans after a look on the day before.
 fn clean(all: &Path, how: How) -> (Pruned, Option<Shared>) {
-    let mut first = Look::new(all, How::Preview, Notes::default(), now_ms() - DAY_MS);
+    let mut first = Look::new(
+        all,
+        How::Preview,
+        Notes::default(),
+        (now_ms() - DAY_MS, KEPT),
+    );
     upkeep::clean(all, &mut first);
-    upkeep::clean(all, &mut Look::new(all, how, first.into_notes(), now_ms()))
+    upkeep::clean(
+        all,
+        &mut Look::new(all, how, first.into_notes(), (now_ms(), KEPT)),
+    )
 }
 
 #[test]

@@ -16,6 +16,7 @@ use crate::isolation::{Backend, Unit};
 use crate::process::Retire;
 use crate::process::owned::{self, WorkPhase};
 use crate::rerun;
+use fastgate_base::test_wait::until;
 use std::io::Read;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -310,14 +311,12 @@ fn a_kill_from_the_home_ends_a_running_producer() {
     };
     let fixture = fixture(&driver);
     let producer = fixture
-        .start("echo up; exec sleep 30", None)
+        .start("echo up; exec sleep 600", None)
         .expect("it starts");
     let id = fixture.unit();
-    let end = Instant::now() + Duration::from_secs(10);
-    while scan::members(id).expect("the census reads").is_empty() {
-        assert!(Instant::now() < end, "the producer never ran");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    until("the producer to run", || {
+        !scan::members(id).expect("the census reads").is_empty()
+    });
     fixture.home.kill().expect("the kill is sent");
     let (_, ending, exited) = drain(producer);
     assert_eq!(ending, Ending::Signaled(9));

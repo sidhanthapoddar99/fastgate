@@ -1,8 +1,15 @@
 //! Present bounded, advisory project analytics in the existing output modes, and copy a launcher's
 //! measured memory into the samples the analytics keep.
 
-use fastgate_analytics::insights::{Insight, MemorySample, Receipt, Snapshot, TempPeaks, UnitKind};
+use fastgate_analytics::insights::{
+    Configured, Insight, MemorySample, Receipt, Snapshot, TargetSettings, TempPeaks, TimeLimit,
+    UnitKind,
+};
+use fastgate_store::Home;
+use fastgate_workspace::config::Loaded;
+use fastgate_workspace::select::SelectionKind;
 use std::fmt::Write;
+use std::path::Path;
 
 const TEXT_LIMIT: usize = 3;
 
@@ -20,6 +27,32 @@ pub(crate) fn text(snapshot: &Snapshot) -> String {
 
 pub(crate) fn suggestions(snapshot: &Snapshot) -> Option<&[Insight]> {
     (!snapshot.suggestions.is_empty()).then_some(&snapshot.suggestions)
+}
+
+/// What the project's config says of its test targets now.
+pub(crate) fn configured(home: &Home, loaded: &Loaded) -> Configured {
+    let targets = loaded.config.runs.keys().filter_map(|name| {
+        let of = loaded.config.model.targets.get(name)?;
+        let report = loaded.target_settings_report(name)?;
+        let written = |key: &str, ms: u64| {
+            let place = report.sources.get(key)?;
+            let file = Path::new(place.file.as_ref()?);
+            let file = file.strip_prefix(&loaded.root).unwrap_or(file);
+            let place = format!("`{}` line {}", file.display(), place.line?);
+            Some(TimeLimit { ms, place })
+        };
+        let set = &report.settings.run;
+        let settings = TargetSettings {
+            timeout: written("timeout", set.timeout_ms),
+            budget: set.budget_ms.and_then(|ms| written("budget", ms)),
+            opt_in: of.selection == SelectionKind::OptIn,
+        };
+        Some((name.clone(), settings))
+    });
+    Configured {
+        targets: targets.collect(),
+        databases: super::db::known_databases(home, loaded),
+    }
 }
 
 /// One finished unit's memory sample, or `None` when its numbers cannot stand for its need. Only the

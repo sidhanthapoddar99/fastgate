@@ -81,6 +81,7 @@ Set `min-version` to the newest release whose keys the config uses and that you 
 
 | Version | What it adds |
 |---|---|
+| 0.8.1 | `[cache] run-graph` in the global config |
 | 0.6.2 | `[reserve] idle-cores` and `priority` in the global config |
 | 0.5.2 | `[vulnerabilities]` and `[[vulnerabilities.accept]]`; `memory` in a resource file |
 | 0.5.1 | `copies: { min, max }` in a resource file |
@@ -133,7 +134,7 @@ A key in the wrong file stops the load and names the file it belongs in, because
 | `[vulnerabilities]` `enabled`, `refresh-days`, `npm-malware` | no (FG2018) | no | no | no | yes |
 | boundaries and targets | no (FG2057) | no (FG2057) | changes to them, and one person's opt-in targets | yes | no |
 | `[step]`, `[database]`, `[[rule]]`, `[group]`, `[external]`, `[merge]`, `[gate]`, `[selection]`, `[warnings]`, `[cache]`, `[beta]` | yes | yes | yes | no (FG2053) | no, except the `[cache]` keys below |
-| `[ram]`, `[db]`, `[resources]`, `[reserve]`, `[general] check-updates`, `[retention] max-trace-bytes`, `old-builds-after-days`, `old-builds-keep`, `listed-runs` | no (FG2018; FG2038 for `[reserve]`) | no | no | no | yes |
+| `[ram]`, `[db]`, `[resources]`, `[reserve]`, `[general] check-updates`, `[cache] run-graph`, `[retention] max-trace-bytes`, `history-days`, `cache-days`, `old-builds-after-days`, `old-builds-keep`, `listed-runs` | no (FG2018; FG2038 for `[reserve]`) | no | no | no | yes |
 | `[cache] reuse`, `env-mode`, `pass-env`, `strip-session-env`, `[log]`, `[retention] max-pass-bytes`, `[test]`, `[lint]`, `[format]`, `[typecheck]` and the language tables such as `[rust.test]` | yes | yes | yes | no | yes, as the machine's default, which a project's own value beats |
 
 - Put project exclusions in `.fastignore` files. A root `ignore` key is an error (FG2057).
@@ -321,7 +322,7 @@ Put a `.fastignore` beside `fastgate.toml` or in a project subfolder. Each file 
 - A winning `!` restores a path, including a built-in skip such as `!/target/fixture.json`. Git cannot reach a child of an explicitly excluded parent. The example excludes the contents of `recorded` so its parent remains open. If a prior line skips the directory itself, put `!/services/api/recorded/` before those last two lines. A rule file inside an excluded folder cannot reopen it.
 - A `!` line widens selection only when it keeps a file that Git ignores, because Git never shows an edit to that file. Then every target whose boundaries, rules or `reads` can hold the line's literal start, such as `services/api/recorded` above, is looked up on every change set. A line that starts with a wildcard, such as `!*.gen`, or has no `/`, starts at its rule file's folder, so it widens selection for every target there. A `!` line that keeps only tracked files, such as `!/logs/.gitignore` after `/logs/*` with `logs/*` in `.gitignore`, widens nothing. `fastgate plan` names the file and line, such as `.fastignore:4`, with the reason `ignored-declared`. To keep the lookup narrow, anchor the line at the folder that holds the file.
 - A target's `reads` or `rewrites` take back a Git-ignored path that a line leaves out only when they name it. For a line `/logs/`, `logs/**`, `logs/run.txt` and `**/logs/*.txt` count what they match, and `**`, `*.md` or `log*/**` take back nothing there. To count one file that a line such as `*.scratch` names, write the whole path or a `!` line. A file that Git lists still counts for every read that covers it.
-- These rules cover tracked and untracked paths in every boundary. Review them against test data and build inputs. A project exclusion also hides the path from the read audit, so that audit cannot verify the exclusion. FG2054 identifies an unreadable rule file or invalid line.
+- These rules cover tracked and untracked paths in every boundary. Review them against test data and build inputs. A project exclusion also hides the path from the read audit, so that audit cannot verify the exclusion. Only a program that Cargo left in an excluded build folder, such as `target/debug/app` under a line `/target/`, is still named when a test opens it and nothing counts it. FG2054 identifies an unreadable rule file or invalid line.
 - Commit each rule file. A change to the set of files or their contents changes the project configuration. An untracked file hidden by Git has no effect. See FG2059 above.
 
 ### What counts inside a boundary
@@ -360,7 +361,7 @@ A target is `[target.<name>]` in the file of the boundary it tests. Its `runner`
 |---|---|---|
 | `rust` | Cargo tests, each case judged on its own | `packages` (as `cargo test -p` takes them), `manifest` (default `Cargo.toml`), `features`, `filter` (case name substring), `case-prefixes` (whole modules, § Whole modules), `run-ignored`, `database`, `case-wrap` (a command before each case), `data-readers` (§ Which packages a changed data file runs) |
 | `go` | `go test`, each top-level test, example and fuzz target judged on its own | `packages` (default `["./..."]`), `cwd`, `trimpath` |
-| `pytest` | the project's own pytest, in groups of test files side by side. Each group keeps the project's own order, also in a run over a change, because a failure counts at once only when the files that ran before its file did so in the last pass too | `cwd`, `paths` (default: what pytest collects), `args`, `executable` (default: the project's environment, then the active one), `split = false` for one process, `database` with `worker-urls-env` for a PostgreSQL server per xdist worker (§ A PostgreSQL server for each pytest-xdist worker) |
+| `pytest` | the project's own pytest, in groups of test files side by side. Each group keeps the project's own order, also in a run over a change, because a failure counts at once only when the files that ran before its file did so in the last pass too. The first run knows no times, so when a group has ended, a new process takes files that still wait in another | `cwd`, `paths` (default: what pytest collects), `args`, `executable` (default: the project's environment, then the active one), `split = false` for one process, `database` with `worker-urls-env` for a PostgreSQL server per xdist worker (§ A PostgreSQL server for each pytest-xdist worker) |
 | `cmake` | a CMake project's CTest tests, built in a folder of fastgate's own | `source` (the folder of the top `CMakeLists.txt`), `preset`, `profile` (the build type), `configure` (words for the configure call), `share-compiles = false` (no store of shared objects), `args` (words for CTest, such as `["-LE", "slow"]`) |
 | `vitest`, `jest`, `bun` | the project's own installed tool, once. In a run over a change, Vitest and Jest start the files that import the changed code first, after those that failed last time, unless the project names its own sequencer; every file still runs | `cwd`, `paths` (files or folders, default all), `args`, `threads`, `isolate`, `test-files` and `bunfig` (Bun), `runtime` (Vitest), `launcher` (words before the tool, or the project's own test command when it ends in `{args}`) |
 | `dotnet` | `dotnet test`, once over one solution or project | `project-file` (default: the only one in `cwd`), `profile` (the configuration), `args`, `parallel`, `cwd` |
@@ -634,6 +635,7 @@ components = ["clippy", "rustfmt"]
 - Name another folder for `clippy.toml` with `CLIPPY_CONF_DIR` under `[env]` in Cargo's config. A unit could not run when a package's build script sets that variable, because fastgate cannot tell which config counted.
 - Every Clippy unit of a workspace builds in one folder, whichever packages it picks, so the outside crates are compiled once for all of them. A unit with `--target` has its own. Units of different workspaces run side by side.
 - Clippy builds in the target folder of the workspace's `runner = "rust"` tests, so what both need is compiled once. That holds when all of these tests build in one folder, the folder lies in the checkout, Git ignores all of it, no Cargo config names a `rustc-wrapper`, and both calls use the same compiler, Cargo configs and variables. Cargo reads the `.cargo/config.toml` files above the folder it starts in: the unit's `root` for Clippy, and the target's `cwd`, else the project's root, for the tests. So a `.cargo/config.toml` beside a nested workspace, or an `env` or a `wrap` on a test target, keeps the two apart, because each build would otherwise run the other's build scripts again. Otherwise the workspace's units share one folder in fastgate's home. Cargo lets one build at a time into a folder, so a lint beside a test build waits for it, and the unit then prints `waited for another Cargo build in <folder>` (`waited_for_build_in` in `--json`). Raise the unit's `timeout` when it runs out behind a long test build.
+- In that shared folder, C code of an outside crate, such as `aws-lc-sys`, `librocksdb-sys` or a bundled SQLite, is built once for Clippy and the tests. Cargo runs a build script again for other profile values, and the tests' build has `debug = 0`. So Clippy's Cargo gets the tests' values of `[rust.test.profile]` for the crates that `cc` or `cmake` compiles for, and for what their build scripts need. Every other crate, your findings and the tests' build stay as they are. Your own `cargo clippy` in the same `target/` has other values there, so it builds the C code for itself, and the crates above it once. A `debug` level other than 0 in `[rust.test.profile]`, a `[rust.test.profile.dependencies]` table, a target with a `profile` of its own and C code in a crate of the workspace keep two builds.
 - A passing Clippy unit on the lint rung also covers the gate's typecheck rung for every module it checked, because Clippy runs the compiler's full type check before its lints. One Clippy unit, as `rung = "lint"`, then covers a changed Rust file on both rungs (FG9016), and the gate's typecheck rung shows `lint_credit` with the files it took. Only `fastgate gate` does this: a lone `fastgate typecheck` checks its own units only, and with none it exits 3 (FG9014). The unit must run by default, not only by name, and `[gate] without` must not leave out the lint rung.
 - A typecheck Clippy unit beside it still runs, because it asks for its own check: a different `all-targets`, `no-deps`, `args`, `root` or timeout checks different code. Keep it only for that check. When it has the same root, version, arguments and timeout as the lint one, the typecheck rung reuses the lint result (`shared_clippy`), and Clippy runs once.
 - Traps: a module that no `mod` line reaches, a file read as text by `include_str!`, or code under a `cfg` that is off is never checked, so the lint pass covers none of them, and FG9016 names it. Clippy on the typecheck rung never covers the lint rung.
@@ -686,7 +688,7 @@ fastgate chooses how to build. Change these keys only for the reason in the last
 | `target-dir` on a target | what Cargo picks | a test or a tool needs the build at a fixed path. It turns off the shared build folders and builds in memory for that target, it never joins another target's build, and a folder outside the checkout makes every run over a change look the target up. Checkouts that build into one such folder replace each other's programs, so `fastgate check` names it, also when `CARGO_TARGET_DIR` or Cargo's config sets it |
 | `[rust.test.profile] debug` | `0`: no debug info | `"line-tables-only"` gives backtraces line numbers. `"project"` uses the value in `Cargo.toml`. Use it when your tests call `cargo build` or `cargo run` on this workspace |
 | `[rust.test.profile] opt-level`, `codegen-units`, `incremental`, `split-debuginfo` | the project's own | you tune build time. `.dependencies` and `.package.<name>` tables do the same for other crates |
-| `[retention] old-builds-after-days`, in the global config only | `2`: once a day a run removes old incremental builds that no build wrote for this many days from `target/`, the shared build folders and those of lints (Linux) | `0` turns that off, and also the daily removal of build folders whose checkout is gone or that nobody used for 30 days; up to `30` |
+| `[retention] old-builds-after-days`, in the global config only | `2`: once a day a run removes old incremental builds that no build wrote for this many days from `target/`, the shared build folders and those of lints (Linux) | `0` turns that off, and also the daily removal of build folders whose checkout is gone or that nobody used for `cache-days`; up to `30` |
 | `[retention] old-builds-keep`, in the global config only | `8`: the newest copies of each crate always stay, whatever their age | `1` to `32` |
 | `[ram] budget`, in the global config only | off | the machine's owner wants Rust builds in memory. Ask first, because it takes memory from every project |
 
@@ -788,7 +790,7 @@ The keys of `[database.<name>]`, which goes in `fastgate.toml` or a file it incl
 
 `env` and `build-env` values take these placeholders: `{url}`, the same as `{url:0}`; `{url:N}` and `{schema:N}`, counted from 0 over `schemas`; `{urls}`, every schema's URL; `{schema}`; `{base-url}`; `{database}`; `{root}`, the checkout's path; and `{container}`, the Docker id of the server container that holds the database. Any other word in braces stops the load, so write `{{` for a literal brace. A target's own `env` fills only `{root}` and leaves other braces as written.
 
-A build that migrates in a container of its own joins the server's network with `{container}`, rather than finding the server from the published port in `{url}`:
+A build that migrates in a container of its own runs it on the machine's network, where `{url}` works as it is:
 
 ```toml
 # fastgate.toml
@@ -797,19 +799,33 @@ image = "postgres:18"
 schemas = ["app"]
 inputs = ["migrations/*.sql", "scripts/migrate.sh"]
 build-template = ["sh", "scripts/migrate.sh"]
-build-env = { DATABASE_URL = "{url}", SERVER = "{container}" }
+build-env = { DATABASE_URL = "{url}" }
 ```
 
 ```sh
-# scripts/migrate.sh: the same URL, with the port the server listens on inside its container
+# scripts/migrate.sh
+exec docker run --rm --network host -e DATABASE_URL app-migrations
+```
+
+With Docker Desktop, rootless Docker or Podman, that network is not the machine's own. There the build joins the server's network with `{container}`:
+
+```sh
+# scripts/migrate.sh, with SERVER = "{container}" in build-env as well
 inside=$(printf '%s' "$DATABASE_URL" | sed 's|@127.0.0.1:[0-9]*/|@127.0.0.1:5432/|')
 exec docker run --rm --network "container:$SERVER" -e DATABASE_URL="$inside" app-migrations
 ```
 
-- Inside the server's network the server listens on its own port, 5432, not the published port in `{url}`. Keep the rest of the URL as it is: its user, password, database and search path are the build's.
+- A table that names `{container}` in any value has a server with a network of its own. Inside it the server listens on PostgreSQL's own port, 5432, not the published port in `{url}`. Keep the rest of the URL as it is: its user, password, database and search path are the build's.
 - The build's environment is cleared, so a project whose Docker needs `DOCKER_HOST` or `DOCKER_CONTEXT` sets it in `build-env`.
 - `{container}` changes when the server restarts, so it never counts toward the template's key. Write nothing derived from it into the template.
 - Where no container is recorded, `{container}` stops the build or the case with an error, never an empty word.
+
+On Linux with Docker's own engine, any other server runs on the machine's own network, so Docker carries no byte between a test and its database:
+
+- The server listens on `127.0.0.1` alone and asks for its password there. fastgate tries both from outside before a test uses the server: the password has to get in, and a sign-in without one has to be refused. If either goes wrong, fastgate says so in a warning and starts the server again with a published port.
+- `docker ps --filter publish=<port>` finds nothing for such a server. Find the container with `docker ps --filter label=fastgate.db.port=<port>`, which works on either network.
+- A script that runs `psql` in the container with `docker exec` leaves the port out of the address, as in `psql -h 127.0.0.1`. `psql` then takes the server's port on either network.
+- The port stays published for a table that names `{container}`, whose `initdb-args` hold `--auth`, `--auth-host`, `--auth-local` or `-A`, or whose `settings` set `listen_addresses`, `port`, `unix_socket_directories`, `hba_file` or `config_file`. It also does with Docker Desktop, rootless Docker, Podman, WSL and a Docker on another machine. So a table that names `{container}` only to find its server pays for Docker's forwarding in every test: use `--network host` or the label in its place.
 
 - Put a variable that only these cases need in the `env` of `[database.<name>]`, not of the target. Name no `lib` or `test` either, unless you select modules with `case-prefixes` (§ Rust targets). The package's plain target then shares the same build.
 - Each case may hold `connections-per-case` connections at once, 16 unless the table sets it, whatever the machine or the run's width, so a case passes or fails alike everywhere. When the server has no room for one more case of that size, the next case waits for one to end, outside its time budget. A server too small for a single case stops the target before any case starts (FG7022): lower the key or ask the user to raise `[db] max-connections` (below). A server that refuses a sign-in because every connection it allows is taken stops the case instead (FG7017), because other runs hold them: wait and run again, and ask the user to raise `[db] max-connections` if it keeps happening.
@@ -940,6 +956,7 @@ A file a test reads that no boundary path, `include` or `reads` names is not cou
 - a file in the target's boundary, or in one it uses, that the filters leave out, such as a doc: `include` on that boundary;
 - a file outside those boundaries: `reads` on the target;
 - a file Git ignores: the same lines. Linux can count an eligible read only if the run observes it. An ordinary run can watch up to 4,096 folders. The audit can watch up to 65,536. The suggested line counts the file on every system.
+- a program in Cargo's build folder that nothing counts, such as `target/debug/app` when a test of another package starts it: `reads` on the target. The report says so in a sentence of its own, and `--json` marks it with `program`. Without the line, the old pass still answers after a new build of the program. This holds for a `command` target too, also when a `.fastignore` line such as `/target/` leaves the folder out, because `reads` wins over that line. A `command` target, or one with a step before it, gets no such sentence when its pass counts the program's sources, because nothing says which programs a command or a step builds. When they only start the program, add the line yourself.
 
 ```text
 `ui` opened 2 file(s) outside its initial pass key
@@ -955,6 +972,7 @@ reads = ["api/input"]
 ```
 
 - Commit the lines you agree with. Only a committed line counts.
+- What Cargo keeps in its build folder for itself, such as its locks and fingerprints, is not listed. Neither is a program that the target builds from files that count. When rustc's note on a program's sources is gone, the report does not say that nothing counts it: the program stands in the list like any other file.
 - For a file that a step reads, name it in the step's `inputs` instead of `reads`, because then it counts for every target that needs the step. The steps of a `parts` target, or of one of its parts, run before the watch begins.
 - Each line goes in the boundary's own file. `include` goes above the first `[target.<name>]`, and `reads` under its target's header. Add to the list when the key is there already.
 - It answers from no pass, stores none and keeps nothing a later run reads. A failing target still gives its list.
@@ -982,13 +1000,13 @@ reads = ["api/input"]
 | `[test]` | `budget`, `fail-fast`, `parallel` |
 | `[step.<name>]` | a preparation command that several targets `needs`, run once per run (§ Preparation steps) |
 | `[selection]` | `ignore-untracked`: untracked paths that never count as changed |
-| `[cache]` | `reuse` accepts `true`, `"whole"` or `false`. `git-ignore` and `default-excludes` do nothing any more (FG2032). See § The variables a test sees for `env-mode`, `pass-env` and `strip-session-env` |
+| `[cache]` | `reuse` accepts `true`, `"whole"` or `false`. Only the global config can set `run-graph`: `"beside"` (default) or `"off"` (`04_reuse.md` § The run graph). `git-ignore` and `default-excludes` do nothing any more (FG2032). See § The variables a test sees for `env-mode`, `pass-env` and `strip-session-env` |
 | `[log]` | `enabled` (default `true`) writes `run.log` and `report.json` for every run; `false` stops that, but `--headless` writes them anyway. `dir` must lie below the `logs/` folder of fastgate's home, else the run does not start, so it cannot put logs in the project |
 | `[external.<name>]` | a folder outside Git that targets read, as `root = "~/models"` with `targets = ["inference"]`. Each listed target never reuses a pass and is selected by every run over a change. `root` must exist as a folder when the config loads, else every command stops (FG2013), so a machine without it cannot load the project |
 | `config-dir` | the folder of the machine settings instead of fastgate's home, for one checkout. It warns on every load (FG2028), the folder must hold a readable `fastgate.toml` (FG2027), and a `[reserve]` there has no effect (FG2029). Prefer `--config-dir` or `FASTGATE_CONFIG_DIR` in CI |
 | `[beta]` | `intelligence.enabled` is reserved and changes nothing yet |
 | `[vulnerabilities]` | what a known vulnerability does to a gate, and in the global config how the lists are kept (§ Known vulnerabilities) |
-| `[retention]` | `max-pass-bytes` sets the space for stored passes across this project's worktrees. Only the global config can set `max-trace-bytes`, `old-builds-after-days`, `old-builds-keep` and `listed-runs`, the newest runs each live view document carries for its other pages; the Runs page lists every kept run in windows (default 1,000, 100 to 10,000; `06_queue-and-status.md`). `clean-old-builds = false` loads as `old-builds-after-days = 0`, with a warning that names the new key: `fastgate config migrate --global` rewrites it |
+| `[retention]` | `max-pass-bytes` sets the space for stored passes across this project's worktrees. Only the global config can set `max-trace-bytes`, `history-days`, `cache-days` (`04_reuse.md` § Cleaning up), `old-builds-after-days`, `old-builds-keep` and `listed-runs`, the newest runs each live view document carries for its other pages; the Runs page lists every kept run in windows (default 1,000, 100 to 10,000; `06_queue-and-status.md`). `clean-old-builds = false` loads as `old-builds-after-days = 0`, with a warning that names the new key: `fastgate config migrate --global` rewrites it |
 | `[merge]` | for `fastgate merge`: `into`, the branch that receives a merge; `version`, a command that sets the versions, with `{base}` for the receiving branch's commit; `after`, a command run once the merge landed, with `{commit}`, whose standard output the merge shows last. Each command is a list of words, not a shell line (`03_commands.md` § `fastgate merge`), as in the example below |
 | `[gate]` | `without`: the rungs, `"lint"` or `"typecheck"`, that the project checks nothing in on purpose; `[gate.without-paths]`: per rung, the paths it leaves unchecked on purpose (§ Lint, format and typecheck units) |
 | `[ram]`, `[reserve]` (global config only) | memory for Rust builds and the part of the machine fastgate never takes: `cpu`, `memory`, `memory-floor`, `disk-floor` (default `5%`, the free space that each output filesystem must have before a run starts. From 0.7.1 a run that has started goes on below it, but it starts no command on a disk with less free than the smallest of 1%, 512 MiB and `disk-floor` (FG8037). `0` turns both limits off), `starve-after` (default `10m`, how long a run waits before nothing new may pass it), `idle-cores` (`keep`, or `lend` for a run that is alone) and `priority` (`normal` or `low`, for all that a run starts). A project file that sets `[reserve]` stops with FG2038. One command can change `reserve.cpu`, `reserve.memory` and `reserve.memory-floor` with `--set` (`06_queue-and-status.md`) |

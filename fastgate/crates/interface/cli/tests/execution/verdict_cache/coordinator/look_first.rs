@@ -10,6 +10,7 @@ use super::super::Fixture;
 use super::{NAMES, assert_only_ran, counted, executions, run_all, workspace};
 use crate::common::busy::{Busy, piped, tickets};
 use crate::common::{Sample, assert_json_exit, assert_reused, commit, target, write};
+use fastgate_base::test_wait::HUNG;
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -22,7 +23,7 @@ const RUN: [&str; 5] = ["run", "--json", "alpha", "beta", "gamma"];
 fn at_once(run: Child) -> Value {
     let output = crate::common::interrupt::output_within(
         run,
-        std::time::Duration::from_secs(20),
+        HUNG,
         "the run did not end while the machine was held",
     );
     assert_json_exit(&output, 0)

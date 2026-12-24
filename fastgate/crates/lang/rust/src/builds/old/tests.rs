@@ -1,4 +1,5 @@
 use super::*;
+use fastgate_base::test_wait::until;
 use std::collections::BTreeSet;
 use std::os::unix::fs::symlink;
 use std::process::Command;
@@ -387,10 +388,7 @@ fn a_running_cargo_keeps_its_versions_and_builds_nothing_again_after_a_cleanup()
         std::thread::sleep(std::time::Duration::from_millis(10)) } }\n";
     fixture.write("build.rs", script);
     let mut build = incremental_build(&fixture).spawn().expect("cargo");
-    let until = Instant::now() + Duration::from_secs(60);
-    while !fixture.path("started").exists() && Instant::now() < until {
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    until("Cargo to build", || fixture.path("started").exists());
     let cleaned = fixture.clean();
     fixture.write("go", "");
     assert!(build.wait().expect("the build").success());

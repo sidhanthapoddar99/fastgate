@@ -822,6 +822,7 @@ dependencies = [
  "fastgate-diag",
  "fastgate-exec",
  "fastgate-fake-systemd",
+ "fastgate-graph",
  "fastgate-lang-cmake",
  "fastgate-lang-dotnet",
  "fastgate-lang-go",
@@ -909,6 +910,7 @@ name = "fastgate-cache"
 version = "0.0.0"
 dependencies = [
  "fastgate-base",
+ "fastgate-graph",
  "fastgate-store",
  "fastgate-workspace",
  "getrandom 0.4.3",
@@ -986,6 +988,17 @@ dependencies = [
  "rustix",
  "tempfile",
  "zbus",
+]
+
+[[package]]
+name = "fastgate-graph"
+version = "0.0.0"
+dependencies = [
+ "crc32fast",
+ "fastgate-base",
+ "rusqlite",
+ "rustix",
+ "tempfile",
 ]
 
 [[package]]
@@ -1144,6 +1157,7 @@ dependencies = [
  "fastgate-analytics",
  "fastgate-base",
  "fastgate-diag",
+ "fastgate-graph",
  "fastgate-queue",
  "fastgate-store",
  "fastgate-vulnerabilities",
@@ -1216,6 +1230,7 @@ dependencies = [
  "fastgate-cache",
  "fastgate-diag",
  "fastgate-exec",
+ "fastgate-graph",
  "fastgate-resources",
  "fastgate-reuse",
  "fastgate-store",

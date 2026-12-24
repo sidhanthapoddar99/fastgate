@@ -1,4 +1,5 @@
 use super::*;
+use crate::common::interrupt::STOPS;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 
@@ -141,8 +142,7 @@ fn warm_cancel_during_prepare_cleans_the_recorded_service_before_any_copy() {
             let active = scope.spawn(|| cancellation::launch(p, &notice, env, false));
             let mut conn = wait(&notice);
             cancellation::cancel(p, env);
-            conn.set_read_timeout(Some(std::time::Duration::from_secs(20)))
-                .unwrap();
+            conn.set_read_timeout(Some(STOPS)).unwrap();
             assert_eq!(conn.read(&mut [0u8]).unwrap(), 0);
             assert!(!active.join().unwrap().status.success());
         });

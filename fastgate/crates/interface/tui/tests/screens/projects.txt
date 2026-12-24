@@ -80,7 +80,7 @@
  │▌9 !1  │ │ [ ]  trial-07             5  Wed          47 MB  temporary       │▐
  │ ·     │ │ [ ]  trial-08             6  Wed          48 MB  temporary       │
  ╰───────╯ │ [ ]  trial-09             7  Wed          49 MB  temporary, gone │
- find: trial   12 of 58 match
+ find: trial   12 of 60 match
  ↑↓ select  Enter open  c copy  Space choose  Esc clear find  ? explain  q quit
 === chosen, 80 x 20 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
@@ -158,9 +158,9 @@
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ 7     │ ╭ Clean up projects · nothing goes before you say yes ─────────────╮
  │ · !2  │ │ Choose the temporary ones  a   none can go now                   │
- │ ·     │ │▌Remove the chosen ones     X   none is chosen                    │▐
+ │ ·     │ │▌Remove the chosen ones     X   none is chosen                    │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯▐
- │ 8     │ ╭ Remote ──────────────────────────────────────────────────────────╮
+ │ 8     │ ╭ Remote ──────────────────────────────────────────────────────────╮▐
  │▌9 !1  │ │ Nothing to set yet: fastgate runs every check on this machine.   │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  ╰───────╯ ╭ Experimental ────────────────────────────────────────────────────╮
@@ -328,14 +328,14 @@
  │ fastgate slot-3    │
  │ ○ this project     │
  ╰────────────────────╯
- find: trial   12 of 61 match
+ find: trial   12 of 63 match
  ↑↓ select  Enter open  / find  c copy  Space choose  d recommended  D all of them  Esc clear find    ? explain  q quit
 === chosen, 120 x 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Global   What may fastgate use on this machine?         ~/projects/fastgate/.worktrees/slot-3
  │ Now           ●3 1 │
- │ Runs             2 │ ╭ Storage ────────────────────────────────────────────────────────────────────────────────────╮
- │ Errors        ✗2 3 │ │ Stored passes, and their room per project      512 MiB           ✓ recommended  … default   │
+ │ Runs             2 │ │ Days the history of runs stays                 90 days           ✓ recommended              │
+ │ Errors        ✗2 3 │ │ Days unused passes, logs and builds stay       30 days           ✓ recommended              │
  │                    │ │ Clean old Rust builds: after how many days     2 days            ✓ recommended              │
  │ Resources          │ │ Clean old Rust builds: copies of each crate …  8 copies          ✓ recommended              │
  │ Speed            4 │ │ clean-old-builds                               2                 ✓ recommended  2  global   │
@@ -375,8 +375,8 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Global   What may fastgate use on this machine?         ~/projects/fastgate/.worktrees/slot-3
  │ Now           ●3 1 │
- │ Runs             2 │ ╭ Storage ────────────────────────────────────────────────────────────────────────────────────╮
- │ Errors        ✗2 3 │ │ Stored passes, and their room per project      512 MiB           ✓ recommended  … default   │
+ │ Runs             2 │ │ Days the history of runs stays                 90 days           ✓ recommended              │
+ │ Errors        ✗2 3 │ │ Days unused passes, logs and builds stay       30 days           ✓ recommended              │
  │                    │ │ Clean old Rust builds: after how many days     2 days            ✓ recommended              │
  │ Resources          │ │ Clean old Rust builds: copies of each crate …  8 copies          ✓ recommended              │
  │ Speed            4 │ │ clean-old-builds                               2                 ✓ recommended  2  global   │
@@ -416,8 +416,8 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Global   What may fastgate use on this machine?         ~/projects/fastgate/.worktrees/slot-3
  │ Now           ●3 1 │
- │ Runs             2 │ ╭ Storage ────────────────────────────────────────────────────────────────────────────────────╮
- │ Errors        ✗2 3 │ │ Stored passes, and their room per project      512 MiB           ✓ recommended  … default   │
+ │ Runs             2 │ │ Days the history of runs stays                 90 days           ✓ recommended              │
+ │ Errors        ✗2 3 │ │ Days unused passes, logs and builds stay       30 days           ✓ recommended              │
  │                    │ │ Clean old Rust builds: after how many days     2 days            ✓ recommended              │
  │ Resources          │ │ Clean old Rust builds: copies of each crate …  8 copies          ✓ recommended              │
  │ Speed            4 │ │ clean-old-builds                               2                 ✓ recommended  2  global   │
@@ -457,8 +457,8 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Global   What may fastgate use on this machine?         ~/projects/fastgate/.worktrees/slot-3
  │ Now           ●3 1 │
- │ Runs             2 │ ╭ Storage ────────────────────────────────────────────────────────────────────────────────────╮
- │ Errors        ✗2 3 │ │ Stored passes, and their room per project      512 MiB           ✓ recommended  … default   │
+ │ Runs             2 │ │ Days the history of runs stays                 90 days           ✓ recommended              │
+ │ Errors        ✗2 3 │ │ Days unused passes, logs and builds stay       30 days           ✓ recommended              │
  │                    │ │ Clean old Rust builds: after how many days     2 days            ✓ recommended              │
  │ Resources          │ │ Clean old Rust builds: copies of each crate …  8 copies          ✓ recommended              │
  │ Speed            4 │ │ clean-old-builds                               2                 ✓ recommended  2  global   │
@@ -471,7 +471,7 @@
  │ Improve          7 │ │ Room left                     429 GB free on fastgate's disk                                │
  │ Vulnerable    !2 · │ │ fastgate cache status         Shows the bytes each project keeps.                           │
  │ AI slop guard    · │ │ fastgate cache prune          Shows what the retention settings would remove, and removes … │
- │ Code quality     · │ │ fastgate cache prune --apply  Removes it: old passes and old Rust build files past the ret… │▐
+ │ Code quality     · │ │ fastgate cache prune --apply  Removes it: old passes and old Rust build files past the ret… │
  │                    │ │ fastgate db gc                Drops what ended test runs left in their databases, and stop… │▐
  │ Settings           │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
  │ In force         8 │ ╭ Projects · Space or a click on [ ] chooses one ─────────────────────────────────────────────╮▐
@@ -688,26 +688,26 @@
  │ fastgate slot-3    │
  │ ○ this project     │
  ╰────────────────────╯
- find: trial   12 of 61 match
+ find: trial   12 of 63 match
  ↑↓ select  Enter open  / find  c copy  Space choose  d recommended  D all of them  Esc clear find                                            ? explain  q quit
 === chosen, 160 x 48 ===
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Global   What may fastgate use on this machine?                                                 ~/projects/fastgate/.worktrees/slot-3
  │ Now           ●3 1 │
- │ Runs             2 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Errors        ✗2 3 │ ╭ Abilities ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │                    │ │ ! off      Bytes a run is writing right now      [turn it on now] f  systemd does not share the disk counter with your user         │
- │ Resources          │ │ ✓ on       Stop and measure each run as a whole  systemd keeps each run's programs together                                         │
- │ Speed            4 │ │ ✓ on       Hold new runs when memory is short    Linux says when programs must wait for memory                                      │
- │ Disk             5 │ │ ✓ on       Hold a run to its write limit         fastgate counts as it runs, and can miss a very short program                      │
- │ Activity         6 │ │ ✓ on       How worn the disk is                  the disk says so itself, and no password is needed                                 │
- │ Remote CI        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- │                    │ ╭ Storage ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ Analytics          │ │ Stored passes, and their room per project                512 MiB           ✓ recommended  512 MiB  default                          │
+ │ Runs             2 │ │ ! off      Bytes a run is writing right now      [turn it on now] f  systemd does not share the disk counter with your user         │
+ │ Errors        ✗2 3 │ │ ✓ on       Stop and measure each run as a whole  systemd keeps each run's programs together                                         │
+ │                    │ │ ✓ on       Hold new runs when memory is short    Linux says when programs must wait for memory                                      │
+ │ Resources          │ │ ✓ on       Hold a run to its write limit         fastgate counts as it runs, and can miss a very short program                      │
+ │ Speed            4 │ │ ✓ on       How worn the disk is                  the disk says so itself, and no password is needed                                 │
+ │ Disk             5 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Activity         6 │ ╭ Storage ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ Remote CI        · │ │ Stored passes, and their room per project                512 MiB           ✓ recommended  512 MiB  default                          │
+ │                    │ │ Days the history of runs stays                           90 days           ✓ recommended                                            │
+ │ Analytics          │ │ Days unused passes, logs and builds stay                 30 days           ✓ recommended                                            │
  │ Analytics        · │ │ Clean old Rust builds: after how many days               2 days            ✓ recommended                                            │
  │ Improve          7 │ │ Clean old Rust builds: copies of each crate always kept  8 copies          ✓ recommended                                            │
  │ Vulnerable    !2 · │ │ clean-old-builds                                         2                 ✓ recommended  2  global                                 │
- │ AI slop guard    · │ │ cache.env-mode                                           ·                 ✓ recommended  strict  default                           │▐
+ │ AI slop guard    · │ │ cache.env-mode                                           ·                 ✓ recommended  strict  default                           │
  │ Code quality     · │ │ log.keep                                                 100               50             100  global                               │▐
  │                    │ │ db.path                                                  ·                 ✓ recommended  unset                                     │▐
  │ Settings           │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯▐
@@ -743,20 +743,20 @@
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Global   What may fastgate use on this machine?                                                 ~/projects/fastgate/.worktrees/slot-3
  │ Now           ●3 1 │
- │ Runs             2 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Errors        ✗2 3 │ ╭ Abilities ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │                    │ │ ! off      Bytes a run is writing right now      [turn it on now] f  systemd does not share the disk counter with your user         │
- │ Resources          │ │ ✓ on       Stop and measure each run as a whole  systemd keeps each run's programs together                                         │
- │ Speed            4 │ │ ✓ on       Hold new runs when memory is short    Linux says when programs must wait for memory                                      │
- │ Disk             5 │ │ ✓ on       Hold a run to its write limit         fastgate counts as it runs, and can miss a very short program                      │
- │ Activity         6 │ │ ✓ on       How worn the disk is                  the disk says so itself, and no password is needed                                 │
- │ Remote CI        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- │                    │ ╭ Storage ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ Analytics          │ │ Sto╭ Projects · Remove 11 projects? ──────────────────────────────────────────────────────────────────────────────────────────╮     │
+ │ Runs             2 │ │ ! off      Bytes a run is writing right now      [turn it on now] f  systemd does not share the disk counter with your user         │
+ │ Errors        ✗2 3 │ │ ✓ on       Stop and measure each run as a whole  systemd keeps each run's programs together                                         │
+ │                    │ │ ✓ on       Hold new runs when memory is short    Linux says when programs must wait for memory                                      │
+ │ Resources          │ │ ✓ on       Hold a run to its write limit         fastgate counts as it runs, and can miss a very short program                      │
+ │ Speed            4 │ │ ✓ on       How worn the disk is                  the disk says so itself, and no password is needed                                 │
+ │ Disk             5 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Activity         6 │ ╭ Storage ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ Remote CI        · │ │ Stored passes, and their room per project                512 MiB           ✓ recommended  512 MiB  default                          │
+ │                    │ │ Days the history of runs stays                           90 days           ✓ recommended                                            │
+ │ Analytics          │ │ Day╭ Projects · Remove 11 projects? ──────────────────────────────────────────────────────────────────────────────────────────╮     │
  │ Analytics        · │ │ Cle│ This cannot be undone. Everything fastgate keeps of them goes: runs, failures, logs, passes and builds. Their own        │     │
  │ Improve          7 │ │ Cle│ folders stay.                                                                                                            │     │
  │ Vulnerable    !2 · │ │ cle│ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │     │
- │ AI slop guard    · │ │ cac│ trial-01-5a3f9c110001                                                                                   4 runs     41 MB │     │▐
+ │ AI slop guard    · │ │ cac│ trial-01-5a3f9c110001                                                                                   4 runs     41 MB │     │
  │ Code quality     · │ │ log│ trial-03-5a3f9c110003                                                                                   6 runs     43 MB │     │▐
  │                    │ │ db.│ trial-04-5a3f9c110004                                                                                   7 runs     44 MB │     │▐
  │ Settings           │ ╰────│ trial-05-5a3f9c110005                                                                                   3 runs     45 MB │─────╯▐
@@ -792,20 +792,20 @@
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Global   What may fastgate use on this machine?                                                 ~/projects/fastgate/.worktrees/slot-3
  │ Now           ●3 1 │
- │ Runs             2 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Errors        ✗2 3 │ ╭ Abilities ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │                    │ │ ! off      Bytes a run is writing right now      [turn it on now] f  systemd does not share the disk counter with your user         │
- │ Resources          │ │ ✓ on       Stop and measure each run as a whole  systemd keeps each run's programs together                                         │
- │ Speed            4 │ │ ✓ on       Hold new runs when memory is short    Linux says when programs must wait for memory                                      │
- │ Disk             5 │ │ ✓ on       Hold a run to its write limit         fastgate counts as it runs, and can miss a very short program                      │
- │ Activity         6 │ │ ✓ on       How worn the disk is                  the disk says so itself, and no password is needed                                 │
- │ Remote CI        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- │                    │ ╭ Storage ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ Analytics          │ │ Sto╭ Projects · Remove 11 projects? ──────────────────────────────────────────────────────────────────────────────────────────╮     │
+ │ Runs             2 │ │ ! off      Bytes a run is writing right now      [turn it on now] f  systemd does not share the disk counter with your user         │
+ │ Errors        ✗2 3 │ │ ✓ on       Stop and measure each run as a whole  systemd keeps each run's programs together                                         │
+ │                    │ │ ✓ on       Hold new runs when memory is short    Linux says when programs must wait for memory                                      │
+ │ Resources          │ │ ✓ on       Hold a run to its write limit         fastgate counts as it runs, and can miss a very short program                      │
+ │ Speed            4 │ │ ✓ on       How worn the disk is                  the disk says so itself, and no password is needed                                 │
+ │ Disk             5 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Activity         6 │ ╭ Storage ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ Remote CI        · │ │ Stored passes, and their room per project                512 MiB           ✓ recommended  512 MiB  default                          │
+ │                    │ │ Days the history of runs stays                           90 days           ✓ recommended                                            │
+ │ Analytics          │ │ Day╭ Projects · Remove 11 projects? ──────────────────────────────────────────────────────────────────────────────────────────╮     │
  │ Analytics        · │ │ Cle│ This cannot be undone. Everything fastgate keeps of them goes: runs, failures, logs, passes and builds. Their own        │     │
  │ Improve          7 │ │ Cle│ folders stay.                                                                                                            │     │
  │ Vulnerable    !2 · │ │ cle│ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │     │
- │ AI slop guard    · │ │ cac│ trial-01-5a3f9c110001                                                                                   4 runs     41 MB │     │▐
+ │ AI slop guard    · │ │ cac│ trial-01-5a3f9c110001                                                                                   4 runs     41 MB │     │
  │ Code quality     · │ │ log│ trial-03-5a3f9c110003                                                                                   6 runs     43 MB │     │▐
  │                    │ │ db.│ trial-04-5a3f9c110004                                                                                   7 runs     44 MB │     │▐
  │ Settings           │ ╰────│ trial-05-5a3f9c110005                                                                                   3 runs     45 MB │─────╯▐
@@ -841,21 +841,21 @@
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Global   What may fastgate use on this machine?                                                 ~/projects/fastgate/.worktrees/slot-3
  │ Now           ●3 1 │
- │ Runs             2 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Errors        ✗2 3 │ ╭ Abilities ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │                    │ │ ! off      Bytes a run is writing right now      [turn it on now] f  systemd does not share the disk counter with your user         │
- │ Resources          │ │ ✓ on       Stop and measure each run as a whole  systemd keeps each run's programs together                                         │
- │ Speed            4 │ │ ✓ on       Hold new runs when memory is short    Linux says when programs must wait for memory                                      │
- │ Disk             5 │ │ ✓ on       Hold a run to its write limit         fastgate counts as it runs, and can miss a very short program                      │
- │ Activity         6 │ │ ✓ on       How worn the disk is                  the disk says so itself, and no password is needed                                 │
- │ Remote CI        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- │                    │ ╭ Storage ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ Analytics          │ │ Stored passes, and their room per project                512 MiB           ✓ recommended  512 MiB  default                          │
+ │ Runs             2 │ │ ! off      Bytes a run is writing right now      [turn it on now] f  systemd does not share the disk counter with your user         │
+ │ Errors        ✗2 3 │ │ ✓ on       Stop and measure each run as a whole  systemd keeps each run's programs together                                         │
+ │                    │ │ ✓ on       Hold new runs when memory is short    Linux says when programs must wait for memory                                      │
+ │ Resources          │ │ ✓ on       Hold a run to its write limit         fastgate counts as it runs, and can miss a very short program                      │
+ │ Speed            4 │ │ ✓ on       How worn the disk is                  the disk says so itself, and no password is needed                                 │
+ │ Disk             5 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Activity         6 │ ╭ Storage ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ Remote CI        · │ │ Stored passes, and their room per project                512 MiB           ✓ recommended  512 MiB  default                          │
+ │                    │ │ Days the history of runs stays                           90 days           ✓ recommended                                            │
+ │ Analytics          │ │ Days unused passes, logs and builds stay                 30 days           ✓ recommended                                            │
  │ Analytics        · │ │ Clean old Rust builds: after how many days               2 days            ✓ recommended                                            │
  │ Improve          7 │ │ Clean old Rust builds: copies of each crate always kept  8 copies          ✓ recommended                                            │
  │ Vulnerable    !2 · │ │ clean-old-builds                                         2                 ✓ recommended  2  global                                 │
  │ AI slop guard    · │ │ cache.env-mode                                           ·                 ✓ recommended  strict  default                           │
- │ Code quality     · │ │ log.keep                                                 100               50             100  global                               │▐
+ │ Code quality     · │ │ log.keep                                                 100               50             100  global                               │
  │                    │ │ db.path                                                  ·                 ✓ recommended  unset                                     │▐
  │ Settings           │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯▐
  │ In force         8 │ ╭ Storage · on disk, and what clears it ──────────────────────────────────────────────────────────────────────────────────────────────╮▐

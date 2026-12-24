@@ -101,6 +101,10 @@
             },
             "broker": null
           },
+          "tests": {
+            "last": null,
+            "setup": null
+          },
           "tool": null,
           "peak_bytes": 4583424,
           "peak_scope": "cgroup slice",

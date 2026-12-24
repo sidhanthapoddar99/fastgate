@@ -112,6 +112,8 @@ pub struct Gatherer {
     commands: commands::Reader,
     /// Whose newest commands the document lists, and how many: `[retention] listed-runs`.
     listed: Listed,
+    /// How many days of commands the store is told to keep: `[retention] history-days`.
+    keep_days: u32,
     activity: activity::Reader,
     runs_window: window::Reader,
     disks: disks::Reader,
@@ -163,6 +165,7 @@ impl Gatherer {
         Self {
             cases_wanted: setup.cases,
             listed: read::commands::every_project(setup.runs),
+            keep_days: commands::keep_days(None),
             setup,
             window: CpuWindow::default(),
             queue: read::queue::QueueReader::default(),
@@ -419,6 +422,7 @@ impl Gatherer {
         if self.setup.runs == Runs::Setting {
             self.listed.limit = commands::listed_runs(global.as_ref().ok());
         }
+        self.keep_days = commands::keep_days(global.as_ref().ok());
         let config = match &self.setup.config {
             Some(options) => read::config::read(options, global.as_ref(), at_ms),
             None => read::config::Read::from_view(Part::None {
@@ -449,9 +453,10 @@ impl Gatherer {
             let read = Stored::read(home, stamp, now, |r| history::read(r, at_ms, known));
             self.store = Some(read);
         }
-        let (listed, times) = ((every, &self.listed), (now, at_ms));
+        let (listed, times) = ((every, &self.listed, self.keep_days), (now, at_ms));
         self.commands.refresh(home, stamp, times, listed);
-        self.activity.refresh(home, stamp, (now, at_ms));
+        self.activity
+            .refresh(home, stamp, (now, at_ms), self.keep_days);
         self.runs_window.refresh(home, stamp, (now, at_ms), every);
         if self.cases_wanted && !Stored::stands(self.cases.as_ref(), stamp, now, CASES_EVERY) {
             let read = Stored::read(home, stamp, now, |r| history::read_cases(r, at_ms));

@@ -4,6 +4,7 @@
 
 use crate::common;
 use crate::common::{Sample, code, git, write};
+use fastgate_base::test_wait::HUNG;
 use serde_json::Value;
 
 fn names(doc: &Value, key: &str) -> Vec<String> {
@@ -474,7 +475,7 @@ fn a_panic_in_the_steps_supervisor_ends_the_run() {
             let made = std::process::Command::new("mkfifo").arg(&fifo).status();
             assert!(made.expect("mkfifo").success());
             text += &format!(
-                "\n[target.peer]\nrunner = \"command\"\ntimeout = \"60s\"\ncommand = [\"sh\", \"-c\", 'read line < \"{}\"']\n",
+                "\n[target.peer]\nrunner = \"command\"\ntimeout = \"600s\"\ncommand = [\"sh\", \"-c\", 'read line < \"{}\"']\n",
                 fifo.display()
             );
         }
@@ -490,7 +491,7 @@ fn a_panic_in_the_steps_supervisor_ends_the_run() {
             .expect("fastgate");
         let out = crate::common::interrupt::output_within(
             child,
-            std::time::Duration::from_secs(30),
+            HUNG,
             "the run kept waiting after its steps' supervisor panicked",
         );
         let doc: Value = serde_json::from_slice(&out.stdout).expect("a report");
@@ -526,7 +527,7 @@ fn fail_fast_stops_the_shared_steps_and_starts_no_later_one() {
             )
         };
         let text = format!(
-            "[machine]\ncpu = \"3\"\n\n[step.one]\ntimeout = \"60s\"\ncommand = [\"sh\", \"-c\", '{first}']\n\n\
+            "[machine]\ncpu = \"3\"\n\n[step.one]\ntimeout = \"600s\"\ncommand = [\"sh\", \"-c\", '{first}']\n\n\
              [step.two]\ncommand = [\"touch\", \"{}\"]\n\n{}\n{}\n\
              [target.peer]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", '{peer}']\n",
             dir.join("second-ran").display(),
@@ -548,7 +549,7 @@ fn fail_fast_stops_the_shared_steps_and_starts_no_later_one() {
             .expect("fastgate");
         let out = crate::common::interrupt::output_within(
             child,
-            std::time::Duration::from_secs(40),
+            HUNG,
             "the run waited for a shared step after a failure stopped it",
         );
         let doc: Value = serde_json::from_slice(&out.stdout).expect("a report");

@@ -556,3 +556,251 @@
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
 
  Tab target  v time line  c copy  i copy ID  Esc back                                                 ? explain  q quit
+=== one build, 80 by 20 ===
+  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭───────╮  Runs › harbor 3 targets in slot-2, 14:32, by Cla…  ✓ passed in 30s
+ │ 1 ●3  │
+ │▌2     │ ╭ Run it again ──────────────────── Run ID c15ed98ee61b  ⧉ i  ⧉ c ─╮
+ │ 3 ✗2  │ │ fastgate run api-tests web-tests docs                            │
+ │ 4     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 5     │ ╭  Time line  [Graph] v ───────────────────────────────────────────╮
+ │ 6     │ │  ✓ gen-types                                      3s             │
+ │ ·     │ │  ┗ ✓ api, web                                    16s             │
+ │ ·     │ │    ┡ ✓ api-tests  1,208 passed                    9s ◂           │
+ │ 7     │ │    └ ✓ web-tests  480 passed                      4s             │
+ │ · !2  │ │ ▌✓ docs           12 passed, build 2s, tests 5s   7s             │
+ │ ·     │ │ ◂ gen-types 3s, then the build of api and web 16s, then          │
+ │ ·     │ │ api-tests 9s set the end                                         │
+ │ 8     │ │ web-tests waited 14s for the build that api-tests made           │
+ │ 9 !1  │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │
+ ╰───────╯
+
+ ↑↓ graph  Tab target  v time line  c copy  Esc back          ? explain  q quit
+=== one build, 120 by 40 ===
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮  Runs › harbor 3 targets in slot-2, 14:32, by Claude Code, commit 4be19c2      ✓ passed in 30s
+ │ Now           ●3 1 │
+ │▌Runs             2 │ ╭ Whole time ─────╮ ╭ Tests ─────────╮ ╭ Written ───╮ ╭ Most memory ───╮ ╭ Busy threads ──────╮
+ │ Errors        ✗2 3 │ │ 30s             │ │ 1,700 passed   │ │ 600 MB     │ │ 1.0 GiB        │ │ 1.9 of 32          │
+ │                    │ │ no usual time   │ │ all of them    │ │ to disk    │ │ by web-tests   │ │ on average         │
+ │ Resources          │ ╰─────────────────╯ ╰────────────────╯ ╰────────────╯ ╰────────────────╯ ╰────────────────────╯
+ │ Speed            4 │ ╭ Run it again ───────────────────────────── Run ID c15ed98ee61b  ⧉ i  ⧉ c  fastgate 0.1.230 ─╮
+ │ Disk             5 │ │ fastgate run api-tests web-tests docs                                                       │
+ │ Activity         6 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Remote CI        · │ ╭  Time line  [Graph] v ──────────────────────────────────────────────────────────────────────╮
+ │                    │ │  Scripts              Builds               Tests                                            │
+ │ Analytics          │ │  ✓ gen-types  3s  ━━━ ✓ api, web  16s  ━┯━ ✓ api-tests  1,208 passed                   9s ◂ │
+ │ Analytics        · │ │                                         └─ ✓ web-tests  480 passed                     4s   │
+ │ Improve          7 │ │                                           ▌✓ docs       12 passed, build 2s, tests 5s  7s   │
+ │ Vulnerable    !2 · │ │ ◂ gen-types 3s, then the build of api and web 16s, then api-tests 9s set the end            │
+ │ AI slop guard    · │ │ web-tests waited 14s for the build that api-tests made                                      │
+ │ Code quality     · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Log of docs ────────────────────────────────────────────────────────────────────────────────╮
+ │ Settings           │ │   This log is no longer on disk.                                                            │
+ │ In force         8 │ │                                                                                             │
+ │ Global        !1 9 │ │                                                                                             │
+ │ Project          · │ │                                                                                             │
+ │ Project local    · │ │                                                                                             │
+ │ Export           · │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │ Help             ? │ │                                                                                             │
+ │ Integrations     · │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │ Machine            │ │                                                                                             │
+ │ Processor      72% │ │                                                                                             │
+ │ Memory         65% │ │                                                                                             │
+ │ Writes    212 MB/s │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │ fastgate slot-3    │ │                                                                                             │
+ │ ○ this project     │ │                                                                                             │
+ ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ Tab target  v time line  z unfold  c copy  i copy ID  Esc back                                       ? explain  q quit
+=== three builds, 80 by 20 ===
+  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭───────╮  Runs › harbor 11 targets in slot-2, 14:32, by…  ✓ passed in 1m 40s
+ │ 1 ●3  │
+ │▌2     │ ╭ Run it again ──────────────────── Run ID e5f63613ae93  ⧉ i  ⧉ c ─╮
+ │ 3 ✗2  │ │ fastgate run core-api core-http core-queue core-store core-cli   │
+ │ 4     │ │ core-tui ui-unit ui-browser tools tools-docs lints               │
+ │ 5     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 6     │ ╭  Time line  [Graph] v ───────── ↑ 1 above, ↓ 6 below, the wheel ─╮
+ │ ·     │ │  ┗ ✓ core and 4 more                                       42s   │
+ │ ·     │ │    ┡ ✓ core-cli         604 passed                         52s ◂ │
+ │ 7     │ │    └ ✓ 5 more           passed                           ≤ 31s   │
+ │ · !2  │ │  ✓ ui-bundle                                               14s   │
+ │ ·     │ │  └ ✓ ui                                                    23s   │
+ │ ·     │ │    ├ ✓ ui-browser       31 passed, also needs gen-types    39s   │
+ │ 8     │ │    └ ✓ ui-unit          74 passed                           6s   │
+ │ 9 !1  │ │  ✓ all packages                                             9s   │
+ │ ·     │ │  ├▌✓ tools              9 passed                            2s   │
+ ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
+
+ ↑↓ graph  Tab target  v time line  c copy  Esc back          ? explain  q quit
+=== three builds, 120 by 40 ===
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮  Runs › harbor 11 targets in slot-2, 14:32, by Claude Code, commit 4be19c2  ✓ passed in 1m 40s
+ │ Now           ●3 1 │
+ │▌Runs             2 │ ╭ Whole time ─────╮ ╭ Tests ─────────╮ ╭ Written ───╮ ╭ Most memory ───╮ ╭ Busy threads ──────╮
+ │ Errors        ✗2 3 │ │ 1m 40s          │ │ 3,404 passed   │ │ 2.2 GB     │ │ 1.0 GiB        │ │ 6.2 of 32          │
+ │                    │ │ no usual time   │ │ all of them    │ │ to disk    │ │ by ui-unit     │ │ on average         │
+ │ Resources          │ ╰─────────────────╯ ╰────────────────╯ ╰────────────╯ ╰────────────────╯ ╰────────────────────╯
+ │ Speed            4 │ ╭ Run it again ───────────────────────────── Run ID e5f63613ae93  ⧉ i  ⧉ c  fastgate 0.1.230 ─╮
+ │ Disk             5 │ │ fastgate run core-api core-http core-queue core-store core-cli core-tui ui-unit ui-browser  │
+ │ Activity         6 │ │ tools tools-docs lints                                                                      │
+ │ Remote CI        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭  Time line  [Graph] v ──────────────────────────────────────────────────────────────────────╮
+ │ Analytics          │ │  Scripts                 Builds                     Tests                                   │
+ │ Analytics        · │ │  ✓ gen-types   3s  ━━━━━ ✓ core and 4 mo…  42s  ━┱─ ✓ core-api    1,208 passed      31s     │
+ │ Improve          7 │ │                                                  ┠─ ✓ core-http   310 passed        12s     │
+ │ Vulnerable    !2 · │ │                                                  ┠─ ✓ core-queue  96 passed          9s     │
+ │ AI slop guard    · │ │                                                  ┠─ ✓ core-store  214 passed        26s     │
+ │ Code quality     · │ │                                                  ┡━ ✓ core-cli    604 passed        52s ◂   │
+ │                    │ │                                                  └─ ✓ core-tui    853 passed        19s     │
+ │ Settings           │ │  ✓ ui-bundle  14s  ───── ✓ ui              23s  ─┬─ ✓ ui-browser  31 passed, also…  39s     │
+ │ In force         8 │ │                                                  └─ ✓ ui-unit     74 passed          6s     │
+ │ Global        !1 9 │ │                          ✓ all packages     9s  ─┬─▌✓ tools       9 passed           2s     │
+ │ Project          · │ │                                                  └─ ✓ tools-docs  4 passed           1s     │
+ │ Project local    · │ │                                                     ✓ lints       1 passed           3s     │
+ │ Export           · │ │ ◂ gen-types 3s, then the build of core and 4 more 42s, then core-cli 52s set the end        │
+ │                    │ │ core-http waited 41s for the build that core-api made                                       │
+ │ Help             ? │ │ core-queue waited 41s for the build that core-api made                                      │
+ │ Integrations     · │ │ core-store waited 40s for the build that core-api made, and 4 more waited                   │
+ │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Log of tools ───────────────────────────────────────────────────────────────────────────────╮
+ │ Machine            │ │   This log is no longer on disk.                                                            │
+ │ Processor      72% │ │                                                                                             │
+ │ Memory         65% │ │                                                                                             │
+ │ Writes    212 MB/s │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │ fastgate slot-3    │ │                                                                                             │
+ │ ○ this project     │ │                                                                                             │
+ ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ Tab target  v time line  z unfold  c copy  i copy ID  Esc back                                       ? explain  q quit
+=== one build on the time line, 80 by 20 ===
+  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭───────╮  Runs › harbor 3 targets in slot-2, 14:32, by Cla…  ✓ passed in 30s
+ │ 1 ●3  │
+ │▌2     │ ╭ Run it again ──────────────────── Run ID c15ed98ee61b  ⧉ i  ⧉ c ─╮
+ │ 3 ✗2  │ │ fastgate run api-tests web-tests docs                            │
+ │ 4     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 5     │ ╭ [Time line]  Graph  v ───────────────────────────────────────────╮
+ │ 6     │ │   3 targets   0s             20s 30s      Took  Result           │
+ │ ·     │ │   whole run   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████▒       30s  ✓ passed         │
+ │ ·     │ │   build api…     ▓▓▓▓▓▓▓▓▓▓▓▓              16s  ✓ for 2 targets  │
+ │ 7     │ │ ▌ docs         ▓████                        7s  ✓ 12 passed      │
+ │ · !2  │ │   api-tests      ▓▓▓▓▓▓▓▓▓▓▓▓██████        25s  ✓ 1,208 passed   │
+ │ ·     │ │   web-tests       ···········███           18s  ✓ 480 passed     │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 8     │ ╭ Log of docs ─────────────────────────────────────────────────────╮
+ │ 9 !1  │ │   This log is no longer on disk.                                 │
+ │ ·     │ │                                                                  │
+ ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
+
+ Tab target  v graph  c copy  i copy ID  Esc back             ? explain  q quit
+=== one build on the time line, 120 by 40 ===
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮  Runs › harbor 3 targets in slot-2, 14:32, by Claude Code, commit 4be19c2      ✓ passed in 30s
+ │ Now           ●3 1 │
+ │▌Runs             2 │ ╭ Whole time ─────╮ ╭ Tests ─────────╮ ╭ Written ───╮ ╭ Most memory ───╮ ╭ Busy threads ──────╮
+ │ Errors        ✗2 3 │ │ 30s             │ │ 1,700 passed   │ │ 600 MB     │ │ 1.0 GiB        │ │ 1.9 of 32          │
+ │                    │ │ no usual time   │ │ all of them    │ │ to disk    │ │ by web-tests   │ │ on average         │
+ │ Resources          │ ╰─────────────────╯ ╰────────────────╯ ╰────────────╯ ╰────────────────╯ ╰────────────────────╯
+ │ Speed            4 │ ╭ Run it again ───────────────────────────── Run ID c15ed98ee61b  ⧉ i  ⧉ c  fastgate 0.1.230 ─╮
+ │ Disk             5 │ │ fastgate run api-tests web-tests docs                                                       │
+ │ Activity         6 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Remote CI        · │ ╭ [Time line]  Graph  v ──────────────────────────────────────────────────────────────────────╮
+ │                    │ │   3 targets       0s             10s            20s         30s      Took  Result           │
+ │ Analytics          │ │   whole run       ░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████▒       30s  ✓ passed         │
+ │ Analytics        · │ │   build api, web        ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓                      16s  ✓ for 2 targets  │
+ │ Improve          7 │ │ ▌ docs              ▓▓▓███████                                         7s  ✓ 12 passed      │
+ │ Vulnerable    !2 · │ │   api-tests             ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████        25s  ✓ 1,208 passed   │
+ │ AI slop guard    · │ │   web-tests                ·····················██████                18s  ✓ 480 passed     │
+ │ Code quality     · │ │ ─────────────────────────────────────────────────────────────────────────────────────────── │
+ │                    │ │   Targets    Busy threads  · Wait  ▓ Build  █ Test  ░▒ Others  Total   Memory  Written      │
+ │ Settings           │ │ ▌ docs                2.1       —       2s      5s          —     7s  0.6 GiB   200 MB      │
+ │ In force         8 │ │   api-tests           1.1       —      16s      9s          —    25s  0.6 GiB   200 MB      │
+ │ Global        !1 9 │ │   web-tests           0.7     14s        —      4s          —    18s  0.6 GiB   200 MB      │
+ │ Project          · │ │ ─────────────────────────────────────────────────────────────────────────────────────────── │
+ │ Project local    · │ │   whole run           1.9       —      19s      9s         2s    30s  1.0 GiB   600 MB      │
+ │ Export           · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Log of docs ────────────────────────────────────────────────────────────────────────────────╮
+ │ Help             ? │ │   This log is no longer on disk.                                                            │
+ │ Integrations     · │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │ Machine            │ │                                                                                             │
+ │ Processor      72% │ │                                                                                             │
+ │ Memory         65% │ │                                                                                             │
+ │ Writes    212 MB/s │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │ fastgate slot-3    │ │                                                                                             │
+ │ ○ this project     │ │                                                                                             │
+ ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ Tab target  v graph  c copy  i copy ID  Esc back                                                     ? explain  q quit
+=== three builds on the time line, 80 by 20 ===
+  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭───────╮  Runs › harbor 11 targets in slot-2, 14:32, by…  ✓ passed in 1m 40s
+ │ 1 ●3  │
+ │▌2     │ ╭ Run it again ──────────────────── Run ID e5f63613ae93  ⧉ i  ⧉ c ─╮
+ │ 3 ✗2  │ │ fastgate run core-api core-http core-queue core-store core-cli   │
+ │ 4     │ │ core-tui ui-unit ui-browser tools tools-docs lints               │
+ │ 5     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 6     │ ╭ [Time line]  Graph  v ───────────────────────────────────────────╮
+ │ ·     │ │   11 targets  0s              1m 40s      Took  Result           │
+ │ ·     │ │   whole run   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████▒    1m 40s  ✓ passed         │
+ │ 7     │ │ ▌ tools       ▓▓█                          11s  ✓ 9 passed       │
+ │ · !2  │ │   core-cli      ········████████████    1m 30s  ✓ 604 passed     │
+ │ ·     │ │   and 9 more  core-api, tools-docs,…            ✓ all passed     │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 8     │ ╭ Log of tools ────────────────────────────────────────────────────╮
+ │ 9 !1  │ │   This log is no longer on disk.                                 │
+ │ ·     │ │                                                                  │
+ ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
+
+ Tab target  v graph  c copy  i copy ID  Esc back             ? explain  q quit
+=== three builds on the time line, 120 by 40 ===
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮  Runs › harbor 11 targets in slot-2, 14:32, by Claude Code, commit 4be19c2  ✓ passed in 1m 40s
+ │ Now           ●3 1 │
+ │▌Runs             2 │ ╭ Whole time ─────╮ ╭ Tests ─────────╮ ╭ Written ───╮ ╭ Most memory ───╮ ╭ Busy threads ──────╮
+ │ Errors        ✗2 3 │ │ 1m 40s          │ │ 3,404 passed   │ │ 2.2 GB     │ │ 1.0 GiB        │ │ 6.2 of 32          │
+ │                    │ │ no usual time   │ │ all of them    │ │ to disk    │ │ by ui-unit     │ │ on average         │
+ │ Resources          │ ╰─────────────────╯ ╰────────────────╯ ╰────────────╯ ╰────────────────╯ ╰────────────────────╯
+ │ Speed            4 │ ╭ Run it again ───────────────────────────── Run ID e5f63613ae93  ⧉ i  ⧉ c  fastgate 0.1.230 ─╮
+ │ Disk             5 │ │ fastgate run core-api core-http core-queue core-store core-cli core-tui ui-unit ui-browser  │
+ │ Activity         6 │ │ tools tools-docs lints                                                                      │
+ │ Remote CI        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ [Time line]  Graph  v ──────────────────────────────────────────────────────────────────────╮
+ │ Analytics          │ │   11 targets             0s                     1m 00s   1m 40s      Took  Result           │
+ │ Analytics        · │ │   whole run              ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████▒    1m 40s  ✓ passed         │
+ │ Improve          7 │ │ ▌ tools                  ▓▓▓▓█                                        11s  ✓ 9 passed       │
+ │ Vulnerable    !2 · │ │   core-api                 ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████             1m 13s  ✓ 1,208 passed   │
+ │ AI slop guard    · │ │   tools-docs             ····█                                        10s  ✓ 4 passed       │
+ │ Code quality     · │ │   ui-unit                       ▓▓▓▓▓▓▓▓▓██                           29s  ✓ 74 passed      │
+ │                    │ │   lints                              █                                 3s  ✓ 1 passed       │
+ │ Settings           │ │   ui-browser                     ········██████████████            1m 00s  ✓ 31 passed      │
+ │ In force         8 │ │   core-http                ···············█████                       53s  ✓ 310 passed     │
+ │ Global        !1 9 │ │   core-queue               ···············████                        50s  ✓ 96 passed      │
+ │ Project          · │ │   core-store               ···············██████████               1m 06s  ✓ 214 passed     │
+ │ Project local    · │ │   core-cli                  ··············████████████████████     1m 30s  ✓ 604 passed     │
+ │ Export           · │ │   core-tui                             ···████████                    27s  ✓ 853 passed     │
+ │                    │ │ ─────────────────────────────────────────────────────────────────────────────────────────── │
+ │ Help             ? │ │   Targets     Busy threads  · Wait  ▓ Build  █ Test  ░▒ Others   Total   Memory  Written    │
+ │ Integrations     · │ │ ▌ tools                0.5       —       9s      2s          —     11s  0.6 GiB   200 MB    │
+ │                    │ │   core-api             1.3       —      42s     31s          —  1m 13s  0.6 GiB   200 MB    │
+ │                    │ │   9 more below                                                                              │
+ │ Machine            │ │   whole run            6.2       —   1m 06s     31s         3s  1m 40s  2.9 GiB   2.2 GB    │
+ │ Processor      72% │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Memory         65% │ ╭ Log of tools ───────────────────────────────────────────────────────────────────────────────╮
+ │ Writes    212 MB/s │ │   This log is no longer on disk.                                                            │
+ │                    │ │                                                                                             │
+ │ fastgate slot-3    │ │                                                                                             │
+ │ ○ this project     │ │                                                                                             │
+ ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ Tab target  v graph  c copy  i copy ID  Esc back                                                     ? explain  q quit

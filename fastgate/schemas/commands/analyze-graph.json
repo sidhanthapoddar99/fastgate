@@ -1,0 +1,379 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate analyze graph --json",
+  "description": "How often the project's run graph would have given the same answer as the kept passes, which alone decide, and every green result of the graph that was red.",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "envelope.json#/$defs/analyzed_source"
+        },
+        "period": {
+          "$ref": "envelope.json#/$defs/analyzed_period"
+        },
+        "filter": {
+          "$ref": "envelope.json#/$defs/analyzed_filter"
+        },
+        "read": {
+          "$ref": "envelope.json#/$defs/analyzed_read"
+        },
+        "graph": {
+          "type": "object",
+          "required": [
+            "runs",
+            "unstated",
+            "results",
+            "kinds",
+            "started",
+            "avoided",
+            "ended",
+            "reasons",
+            "reasons_in_all",
+            "red"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "runs": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The runs that say what the graph would have done."
+            },
+            "unstated": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The runs that do not, though something ran in them or a pass answered, as those of a fastgate before 0.8.1. They are in no number here."
+            },
+            "results": {
+              "$ref": "#/$defs/results"
+            },
+            "kinds": {
+              "type": "array",
+              "description": "The same for the tests and for each step of a gate by itself.",
+              "items": {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "both_reuse",
+                  "both_run",
+                  "only_passes_reuse",
+                  "only_graph_reuses",
+                  "not_compared"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "description": "`test` for a target or a part of one, or the gate's step for one of its checks: `lint`, `typecheck` or `check`."
+                  },
+                  "both_reuse": {
+                    "$ref": "#/$defs/runs",
+                    "description": "Both had a green result. A pass answered, or the work ran to check that pass."
+                  },
+                  "both_run": {
+                    "$ref": "#/$defs/runs",
+                    "description": "Neither had one."
+                  },
+                  "only_passes_reuse": {
+                    "$ref": "#/$defs/runs",
+                    "description": "A pass answered, and the graph would have run it."
+                  },
+                  "only_graph_reuses": {
+                    "$ref": "#/$defs/runs",
+                    "description": "It ran, and the graph would have answered it."
+                  },
+                  "not_compared": {
+                    "$ref": "#/$defs/runs",
+                    "description": "Nobody can say what the graph would have done. A result that this fastgate does not know counts here too."
+                  }
+                }
+              }
+            },
+            "started": {
+              "type": "object",
+              "description": "The work that started, which the shares are taken of.",
+              "required": [
+                "all",
+                "compared"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "all": {
+                  "$ref": "#/$defs/runs"
+                },
+                "compared": {
+                  "$ref": "#/$defs/runs",
+                  "description": "The part of it for which it is known what the graph would have done."
+                }
+              }
+            },
+            "avoided": {
+              "$ref": "#/$defs/runs",
+              "description": "The work that ran, that the graph alone would have answered, and that did not end red."
+            },
+            "ended": {
+              "type": "array",
+              "description": "How the work ended that the graph had a green result for and that ran, the best end first. An end that no work had is left out.",
+              "items": {
+                "type": "object",
+                "required": [
+                  "ended",
+                  "times",
+                  "time",
+                  "core"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "ended": {
+                    "enum": [
+                      "same",
+                      "other_cases",
+                      "unknown",
+                      "red",
+                      "wrong_green"
+                    ],
+                    "description": "`same`: it found what the graph's result had found. `other_cases`: it is green over other cases or files. `unknown`: nothing says it, such as after a run that was stopped. `red`: it is red, and nobody can say that it is so over the same files. `wrong_green`: it is red over the very files that the graph would have called green."
+                  },
+                  "times": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "How many targets, parts and checks."
+                  },
+                  "time": {
+                    "$ref": "envelope.json#/$defs/analyzed_time",
+                    "description": "Of work that ran, how long it ran without what it is known to have waited for others. Of work that a pass answered, how long it took when it last ran; unknown for one part of a target."
+                  },
+                  "core": {
+                    "$ref": "envelope.json#/$defs/analyzed_time",
+                    "description": "The processor time of the work that ran. Unknown for a check, whose processor time fastgate does not measure, for one of several parts that ran, and for work that a pass answered."
+                  }
+                }
+              }
+            },
+            "reasons": {
+              "type": "array",
+              "description": "Why the two did not say the same or were not compared, the reason with the most time first, at most `--top` of them.",
+              "items": {
+                "$ref": "#/$defs/reason"
+              }
+            },
+            "reasons_in_all": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "How many there are, listed or not."
+            },
+            "red": {
+              "type": "array",
+              "description": "Every one, the newest first, whatever `--top` says.",
+              "items": {
+                "$ref": "#/$defs/red"
+              }
+            }
+          }
+        }
+      },
+      "dependentRequired": {
+        "graph": [
+          "source",
+          "period",
+          "filter",
+          "read"
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "runs": {
+      "type": "object",
+      "description": "So much work, with its time.",
+      "required": [
+        "times",
+        "time",
+        "core"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "times": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many targets, parts and checks."
+        },
+        "time": {
+          "$ref": "envelope.json#/$defs/analyzed_time",
+          "description": "Of work that ran, how long it ran without what it is known to have waited for others. Of work that a pass answered, how long it took when it last ran; unknown for one part of a target."
+        },
+        "core": {
+          "$ref": "envelope.json#/$defs/analyzed_time",
+          "description": "The processor time of the work that ran. Unknown for a check, whose processor time fastgate does not measure, for one of several parts that ran, and for work that a pass answered."
+        }
+      }
+    },
+    "results": {
+      "type": "object",
+      "description": "How the two answers stood to each other.",
+      "required": [
+        "both_reuse",
+        "both_run",
+        "only_passes_reuse",
+        "only_graph_reuses",
+        "not_compared"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "both_reuse": {
+          "$ref": "#/$defs/runs",
+          "description": "Both had a green result. A pass answered, or the work ran to check that pass."
+        },
+        "both_run": {
+          "$ref": "#/$defs/runs",
+          "description": "Neither had one."
+        },
+        "only_passes_reuse": {
+          "$ref": "#/$defs/runs",
+          "description": "A pass answered, and the graph would have run it."
+        },
+        "only_graph_reuses": {
+          "$ref": "#/$defs/runs",
+          "description": "It ran, and the graph would have answered it."
+        },
+        "not_compared": {
+          "$ref": "#/$defs/runs",
+          "description": "Nobody can say what the graph would have done. A result that this fastgate does not know counts here too."
+        }
+      }
+    },
+    "reason": {
+      "type": "object",
+      "description": "One reason, with all the work that has it.",
+      "required": [
+        "result",
+        "why",
+        "times",
+        "time",
+        "core",
+        "names"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "result": {
+          "type": "string",
+          "description": "`only_passes_reuse`, `only_graph_reuses` or `not_compared`."
+        },
+        "why": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the graph would have run it, what the passes saw and the graph did not, or why nobody can say. A sentence for a person, which can change."
+        },
+        "times": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many targets, parts and checks."
+        },
+        "time": {
+          "$ref": "envelope.json#/$defs/analyzed_time",
+          "description": "Of work that ran, how long it ran without what it is known to have waited for others. Of work that a pass answered, how long it took when it last ran; unknown for one part of a target."
+        },
+        "core": {
+          "$ref": "envelope.json#/$defs/analyzed_time",
+          "description": "The processor time of the work that ran. Unknown for a check, whose processor time fastgate does not measure, for one of several parts that ran, and for work that a pass answered."
+        },
+        "names": {
+          "type": "array",
+          "maxItems": 3,
+          "description": "The targets and checks it was given for the most often. Empty for `not_compared`, of which only the number is kept.",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "times"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "times": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    "red": {
+      "type": "object",
+      "description": "A target, a part of one or a check that the graph had a green result for and that ended red.",
+      "required": [
+        "run",
+        "kind",
+        "target",
+        "part",
+        "wrong_green",
+        "only_graph",
+        "only_warnings",
+        "origin",
+        "origin_short_id",
+        "why"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "run": {
+          "$ref": "envelope.json#/$defs/analyzed_run"
+        },
+        "kind": {
+          "type": "string",
+          "description": "`test` for a target or a part of one, or the gate's step for one of its checks: `lint`, `typecheck` or `check`."
+        },
+        "target": {
+          "type": "string",
+          "description": "The name of the target or the check."
+        },
+        "part": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "wrong_green": {
+          "type": "boolean",
+          "description": "Whether it ended red over the very files that the graph would have called green. With false nobody can say that its files stood still while it ran."
+        },
+        "only_graph": {
+          "type": "boolean",
+          "description": "Whether it ran because no pass stood for it. With false one did, and it ran to check that."
+        },
+        "only_warnings": {
+          "type": "boolean",
+          "description": "Whether it is a check that found warnings alone, which its step lets pass. No pass is kept of one, so it counts as red."
+        },
+        "origin": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The `run_id` of the run whose green result the graph had."
+        },
+        "origin_short_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Its short ID, when it is one of the runs that were read."
+        },
+        "why": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What the passes saw and the graph did not."
+        }
+      }
+    }
+  }
+}

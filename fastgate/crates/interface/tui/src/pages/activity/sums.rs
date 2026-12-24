@@ -168,17 +168,17 @@ pub(super) struct Slot {
 
 /// The slots of the days in view: hours for today, a few together where each hour's bar would
 /// touch its neighbour in `cells`; days while their bars fit with a gap between two; else weeks.
-pub(super) fn spans(days: Days, cells: u16, hour_now: u8) -> Vec<Span> {
-    let count = usize::try_from(days.count()).unwrap_or(usize::MAX);
+pub(super) fn spans((days, count): (Days, u32), cells: u16, hour_now: u8) -> Vec<Span> {
+    let fit = usize::try_from(count).is_ok_and(|count| Spacing::fits(count, cells));
     match days {
         Days::Today => hours(cells, hour_now),
-        _ if Spacing::fits(count, cells) => (0..days.count()).rev().map(Span::Day).collect(),
+        _ if fit => (0..count).rev().map(Span::Day).collect(),
         _ => {
-            let weeks = days.count().div_ceil(7);
+            let weeks = count.div_ceil(7);
             (0..weeks)
                 .rev()
                 .map(|w| Span::Week {
-                    from: (7 * w + 6).min(days.count() - 1),
+                    from: (7 * w + 6).min(count - 1),
                     to: 7 * w,
                 })
                 .collect()
@@ -279,10 +279,14 @@ mod tests {
         }
     }
 
+    fn of(days: Days) -> (Days, u32) {
+        (days, days.count())
+    }
+
     #[test]
     fn a_day_before_the_oldest_is_missing_and_one_after_is_zero() {
         let days = [bucket(1, None, "Codex", 2)];
-        let spans = spans(Days::Week, 100, 9);
+        let spans = spans(of(Days::Week), 100, 9);
         let slots = slots(&spans, (&[], &days), None, Some(3));
         let held: Vec<bool> = slots.iter().map(|s| s.held).collect();
         assert_eq!(held, [false, false, false, true, true, true, true]);
@@ -291,34 +295,37 @@ mod tests {
     }
 
     #[test]
-    fn today_is_by_hour_and_92_days_fall_into_weeks_when_narrow() {
+    fn today_is_by_hour_and_90_days_fall_into_weeks_when_narrow() {
         let hours = [bucket(0, Some(9), "person", 3)];
-        let today = spans(Days::Today, 100, 9);
+        let today = spans(of(Days::Today), 100, 9);
         assert_eq!(today.len(), 10);
         let slots = slots(&today, (&hours, &[]), None, Some(0));
         assert_eq!(slots[9].all.runs, 3);
-        let kept = spans(Days::Kept, 60, 9);
-        assert_eq!(kept.len(), 14);
+        let kept = spans((Days::Kept, 90), 60, 9);
+        assert_eq!(kept.len(), 13);
         assert_eq!(kept.last(), Some(&Span::Week { from: 6, to: 0 }));
-        assert_eq!(kept.first(), Some(&Span::Week { from: 91, to: 91 }));
+        assert_eq!(kept.first(), Some(&Span::Week { from: 89, to: 84 }));
     }
 
     #[test]
     fn hours_and_days_too_many_to_stand_apart_are_taken_together() {
         // 24 hours need 47 cells to stand apart; in 20 they go three at a time.
-        let narrow = spans(Days::Today, 20, 23);
+        let narrow = spans(of(Days::Today), 20, 23);
         assert_eq!(narrow.len(), 8);
         assert_eq!(narrow[0], Span::Hours { from: 0, to: 2 });
         assert_eq!(narrow[7], Span::Hours { from: 21, to: 23 });
-        assert_eq!(spans(Days::Today, 47, 23).len(), 24);
+        assert_eq!(spans(of(Days::Today), 47, 23).len(), 24);
         // An hour still running stays in the last slot, which may be short.
         assert_eq!(
-            spans(Days::Today, 20, 22).last(),
+            spans(of(Days::Today), 20, 22).last(),
             Some(&Span::Hours { from: 21, to: 22 })
         );
         // 30 days need 59 cells; in 58 they fall into weeks.
-        assert_eq!(spans(Days::Month, 59, 9).len(), 30);
-        assert!(matches!(spans(Days::Month, 58, 9)[0], Span::Week { .. }));
+        assert_eq!(spans(of(Days::Month), 59, 9).len(), 30);
+        assert!(matches!(
+            spans(of(Days::Month), 58, 9)[0],
+            Span::Week { .. }
+        ));
     }
 
     #[test]

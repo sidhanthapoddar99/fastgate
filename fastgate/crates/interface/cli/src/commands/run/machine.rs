@@ -68,6 +68,8 @@ pub(super) struct Reserved {
     allowance: Option<Allowance>,
     /// What the machine keeps free, for the threads the run takes while it runs.
     limits: fastgate_schedule::Limits,
+    /// When the run of this worker began, where the grant is that of its gate.
+    gate_run_began_ms: Option<u64>,
     /// Who hears of a start that waits for room, once someone shows the run.
     tells: OnceLock<Arc<Teller>>,
 }
@@ -113,6 +115,7 @@ impl Reserved {
         worker: bool,
         width: Option<u32>,
         limits: fastgate_schedule::Limits,
+        gate_run_began_ms: Option<u64>,
     ) -> Result<Self, Failure> {
         use fastgate_exec::capabilities::{Asked, Declared, Enforcement, Kind, Probed, plan};
         let slice = worker_dirs(&lease)?;
@@ -148,6 +151,7 @@ impl Reserved {
             width,
             allowance,
             limits,
+            gate_run_began_ms,
             tells: OnceLock::new(),
         })
     }
@@ -358,7 +362,9 @@ impl Share for ShareOf<'_> {
     fn granted_at_ms(&self) -> Option<u64> {
         let lease = &self.of.lease;
         // A containing command may have held its lease long before this run began.
-        (!lease.is_explicit_share() && !is_gate(lease)).then_some(lease.record().grant.at_ms)
+        let own = !lease.is_explicit_share() && !is_gate(lease);
+        let grant = own.then_some(lease.record().grant.at_ms);
+        grant.or(self.of.gate_run_began_ms)
     }
 
     fn width(&self) -> u32 {
@@ -729,7 +735,7 @@ fn keep_timings(
             project: work.project.clone(),
             root: work.loaded.root.clone(),
             rows,
-            databases: Vec::new(),
+            configured: Default::default(),
         };
         record::settle(Some(history), None, outcome.exit_code(true));
     } else {

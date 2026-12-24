@@ -288,7 +288,7 @@ fn a_suggestion_without_a_time_says_why_and_takes_none_of_another_kind() {
     for said in [
         "   older  cli-tests: find what made it slower",
         "older: its target got slower before",
-        "  dropped        split its longest case",
+        "  dropped        split the case that it waits for",
     ] {
         assert!(text.contains(said), "{said}: {text}");
     }

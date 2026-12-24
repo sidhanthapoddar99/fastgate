@@ -19,6 +19,9 @@ pub(crate) struct Facts {
     pub broker_wait_ms: Option<u64>,
     /// The waits that say more than a time, by the names of [`TOLD_WAITS`].
     told: [Option<Value>; TOLD_WAITS.len()],
+    /// The builds of other targets that it used, each with what is known of it and how long this one
+    /// waited for it.
+    shared_builds: Vec<Value>,
     pub cpu_ms: Option<u64>,
     /// The time none of its processes used a CPU.
     pub waiting_ms: Option<u64>,
@@ -45,6 +48,7 @@ impl Facts {
                 t.start_wait.as_ref().map(|room| json!(room)),
                 None,
             ],
+            shared_builds: shared_build(t).into_iter().collect(),
             cpu_ms: t.busy.map(|busy| millis(busy.cpu)),
             waiting_ms: t.busy.map(|busy| millis(busy.waiting)),
             phases: Some(Phases::of(t)),
@@ -60,6 +64,7 @@ impl Facts {
             others_wait_ms: ms("others_wait_ms"),
             broker_wait_ms: ms("broker_wait_ms"),
             told: TOLD_WAITS.map(|key| Some(&target[key]).filter(|w| w.is_object()).cloned()),
+            shared_builds: super::rows(target, "shared_builds").cloned().collect(),
             cpu_ms: ms("cpu_ms"),
             waiting_ms: ms("waiting_ms"),
             phases: Phases::read(&target["phases"]),
@@ -85,6 +90,9 @@ impl Facts {
             if let Some(wait) = wait {
                 target[*key] = wait.clone();
             }
+        }
+        if !self.shared_builds.is_empty() {
+            target["shared_builds"] = json!(self.shared_builds);
         }
     }
 
@@ -129,11 +137,37 @@ impl Facts {
                     _ => waits.max_by_key(waited_ms).cloned(),
                 }
             }),
+            shared_builds: each_once(told.iter().flat_map(|part| &part.shared_builds)),
             cpu_ms: cpu.map(|times| times.into_iter().fold(0, u64::saturating_add)),
             waiting_ms: None,
             phases: all.then(phases).flatten(),
         }
     }
+}
+
+/// The build that `t` got from another target. One of its own parts is no other target.
+fn shared_build(t: &TargetReport) -> Option<Value> {
+    let shared = t.shared_build.as_ref()?;
+    let made = shared.made.as_ref().filter(|made| made.made_by != t.name)?;
+    let mut build = json!(made);
+    build["waited_ms"] = json!(millis(shared.waited));
+    Some(build)
+}
+
+/// `builds` without those that several parts used. The parts waited side by side, so the longest
+/// wait is the target's.
+fn each_once<'a>(builds: impl Iterator<Item = &'a Value>) -> Vec<Value> {
+    let mut found: Vec<Value> = Vec::new();
+    for build in builds {
+        let is_it = |b: &&mut Value| ["made_by", "started_ms"].iter().all(|k| b[*k] == build[*k]);
+        let waited = |b: &Value| b["waited_ms"].as_u64();
+        match found.iter_mut().find(is_it) {
+            Some(known) if waited(known) < waited(build) => *known = build.clone(),
+            Some(_) => {}
+            None => found.push(build.clone()),
+        }
+    }
+    found
 }
 
 fn round_to(x: f64, per: f64) -> f64 {
@@ -144,12 +178,17 @@ fn round_to(x: f64, per: f64) -> f64 {
 mod tests {
     use super::*;
 
+    fn build(by: &str, waited_ms: u64) -> Value {
+        json!({"made_by": by, "started_ms": 3, "waited_ms": waited_ms})
+    }
+
     fn told() -> Value {
         json!({
             "in_run_queue_ms": 9, "in_run_queue_reason": "memory",
             "others_wait_ms": 7, "broker_wait_ms": 5,
             "left_running": {"waited_ms": 3}, "start_wait": {"waited_ms": 2},
             "file_lock": {"holder": 1},
+            "shared_builds": [build("one", 14)],
             "cpu_ms": 250, "idle_ms": 30, "waiting_ms": 30, "effective_width": 2.5,
             "waiting_share": 0.3,
             "phases": {"build_ms": 1, "build_cpu_ms": 2, "test_ms": 3, "lock_wait_ms": 4},
@@ -184,12 +223,14 @@ mod tests {
         other["in_run_queue_reason"] = json!("threads");
         other["start_wait"] = json!({"waited_ms": 8});
         other["file_lock"] = json!({"holder": 2});
+        other["shared_builds"] = json!([build("one", 20), build("two", 1)]);
         let parts = [one, Facts::read(&other), Facts::default()];
         let joined = written(&Facts::joined(&parts, &parts[..2], true));
         let whole = json!({
             "in_run_queue_ms": 4, "in_run_queue_reason": "threads", "broker_wait_ms": 10,
             "left_running": {"waited_ms": 3}, "start_wait": {"waited_ms": 8},
             "file_lock": {"holder": 1},
+            "shared_builds": [build("one", 20), build("two", 1)],
             "cpu_ms": 500, "idle_ms": null, "waiting_ms": null, "effective_width": 5.0,
             "waiting_share": null,
             "phases": {"build_ms": 2, "build_cpu_ms": 4, "test_ms": 6, "lock_wait_ms": 8},

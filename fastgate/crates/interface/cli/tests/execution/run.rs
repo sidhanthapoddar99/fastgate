@@ -8,7 +8,9 @@ mod modes;
 mod slow_manager;
 
 use crate::common;
+use crate::common::busy::until_beside;
 use crate::common::{Sample, code, stdout};
+use fastgate_base::test_wait::once;
 use serde_json::Value;
 
 #[test]
@@ -79,7 +81,6 @@ pub(super) fn after_a_wait(
     meanwhile: impl FnOnce(),
 ) -> std::process::Output {
     use std::process::Stdio;
-    use std::time::{Duration, Instant};
 
     let mut full = crate::queue::fill(sample);
 
@@ -89,24 +90,18 @@ pub(super) fn after_a_wait(
         .stderr(log.reopen().expect("stderr writer"))
         .spawn()
         .expect("the job coordinator started");
-    let end = Instant::now() + Duration::from_secs(15);
-    let saw_wait = loop {
+    once(|| {
         let text = std::fs::read_to_string(log.path()).expect("progress");
-        if waiting_tickets(&text) == 1 {
-            break true;
-        }
-        if Instant::now() >= end {
-            break false;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    };
+        let waits = waiting_tickets(&text) == 1;
+        waits
+            .then_some(())
+            .ok_or_else(|| format!("the wait:\n{text}"))
+    });
     meanwhile();
     let cancelled = sample.run(&["queue", "cancel", "full"]);
     assert_eq!(code(&cancelled), 0, "{}", stdout(&cancelled));
-    assert_eq!(full.ends(Duration::from_secs(10)), Some(3));
-    let out = child.wait_with_output().expect("the job completed");
-    assert!(saw_wait, "{}", std::fs::read_to_string(log.path()).unwrap());
-    out
+    assert_eq!(full.ends(), Some(3));
+    child.wait_with_output().expect("the job completed")
 }
 
 fn waiting_tickets(text: &str) -> usize {
@@ -924,7 +919,6 @@ command = ["sh", "-c", 'test -f "$LEDGER/$FASTGATE_LEASE.json"']
 #[test]
 fn independent_targets_share_one_charged_lease_and_combine_their_results() {
     use std::process::Stdio;
-    use std::time::{Duration, Instant};
 
     let s = Sample::new();
     let root = s.dir.path();
@@ -951,15 +945,9 @@ command = ["sh", "-c", 'printf "%s" "$FASTGATE_LEASE" > second-lease; until test
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(15);
-    while !(root.join("first-lease").is_file() && root.join("second-lease").is_file()) {
-        assert!(
-            child.try_wait().unwrap().is_none(),
-            "a target ended before the overlap barrier"
-        );
-        assert!(Instant::now() < deadline, "the targets did not overlap");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    until_beside(&mut child, "both targets ran at once", || {
+        root.join("first-lease").is_file() && root.join("second-lease").is_file()
+    });
     let store = fastgate_queue::Store::at(&s.runtime().join("fastgate/queue")).unwrap();
     let scan = store.scan().unwrap();
     let charged: Vec<_> = scan
@@ -1017,7 +1005,7 @@ command = ["true"]
 
 fn changed_recipe(replacement: &str) {
     use std::process::Stdio;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     let s = Sample::new();
     let root = s.dir.path();
@@ -1052,15 +1040,9 @@ command = ["sh", "-c", 'touch first-started; until test -e continue; do sleep 0.
         );
         std::thread::sleep(Duration::from_millis(10));
     }
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !root.join("first-started").exists() {
-        assert!(child.try_wait().unwrap().is_none(), "first leaf exited");
-        assert!(
-            Instant::now() < deadline,
-            "first leaf did not reach its barrier"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    until_beside(&mut child, "the first leaf reached its barrier", || {
+        root.join("first-started").exists()
+    });
     let first = if replacement.contains("[step.seed]") {
         first.replace("runner = ", "needs = [\"seed\"]\nrunner = ")
     } else {
@@ -1133,7 +1115,7 @@ timeout = "30s"
     pidfd_send_signal(pidfd, Signal::INT).unwrap();
     let out = crate::common::interrupt::output_within(
         queued,
-        Duration::from_secs(4),
+        crate::common::interrupt::STOPS,
         "interrupt was deferred until the holder left",
     );
     let holder = crate::queue::queue(&s)["running"][0].clone();

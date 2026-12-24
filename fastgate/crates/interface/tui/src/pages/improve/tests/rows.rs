@@ -91,22 +91,29 @@ fn what_nobody_can_act_on_is_counted_in_the_last_line_and_l_shows_it() {
     let screen = on(&story(), "end").screen(ROOMY.0, ROOMY.1);
     let listed = rows(&screen);
     let last = listed.last().expect("rows");
-    assert!(last.starts_with("1 more left out. l shows it"), "{screen}");
+    assert!(
+        last.starts_with("2 more left out. l shows them"),
+        "{screen}"
+    );
     assert!(
         !listed.iter().any(|row| row.ends_with("unknown")),
         "{screen}"
     );
-    let why = "Left out 1 with no measured gain";
+    let why = "Left out 2 with no measured gain";
     assert!(said(&screen).contains(why), "{screen}");
     for key in ["l", "enter"] {
         let mut stage = on(&story(), "end");
         stage.press(key);
         let screen = stage.screen(ROOMY.0, ROOMY.1);
         let all = rows(&screen);
-        assert_eq!(all.len(), listed.len() + 1, "{screen}");
-        let last = all.last().expect("rows");
-        assert!(last.starts_with("fastgate: find what made it slower"));
-        assert!(last.ends_with("unknown"), "{screen}");
+        assert_eq!(all.len(), listed.len() + 2, "{screen}");
+        let [.., older, limit] = &all[..] else {
+            panic!("{screen}");
+        };
+        assert!(older.starts_with("fastgate: find what made it slower"));
+        assert!(older.ends_with("unknown"), "{screen}");
+        // No run of the week ran into the limit.
+        assert!(limit.starts_with("api: lower its time limit"), "{screen}");
         stage.press("l");
         assert_eq!(rows(&stage.screen(ROOMY.0, ROOMY.1)), listed);
     }

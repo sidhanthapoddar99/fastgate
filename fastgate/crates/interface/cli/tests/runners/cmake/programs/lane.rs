@@ -161,6 +161,9 @@ fn the_run_in_which_a_program_makes_an_ignored_file_keeps_no_pass() {
         cause.contains("the ignored `dist/made.txt` came"),
         "{cause}"
     );
+    let said = report["targets"][0]["cache"]["programs"].as_array();
+    let last = said.and_then(|lines| lines.last());
+    assert_eq!(last, Some(&cause.into()), "`why` says it too: {report}");
     makes("two");
     assert_eq!(programs.ran(&[]), ["a", "b"], "b may have read it");
     makes("three");

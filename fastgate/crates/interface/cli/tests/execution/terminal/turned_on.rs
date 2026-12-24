@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::common::io_host::{IoHost, State};
+use fastgate_base::test_wait::until;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
@@ -84,11 +85,7 @@ impl Repair {
         let pid = std::fs::read_to_string(self.file("pid")).expect("it started");
         let alive = || PathBuf::from(format!("/proc/{}", pid.trim())).exists();
         self.view.press("typed at the shell\r");
-        let end = Instant::now() + Duration::from_secs(5);
-        while alive() {
-            assert!(Instant::now() < end, "it still waits for a password");
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        until("the one that asks for a password ends", || !alive());
         let read = std::fs::read_to_string(self.file("read")).unwrap_or_default();
         assert!(!read.contains("typed at the shell"), "{read}");
     }
@@ -107,7 +104,7 @@ fn a_request_to_stop_at_a_password_gives_the_terminal_back_and_ends_the_question
         for signal in [Signal::TERM, Signal::HUP] {
             let mut repair = Repair::at_the_password();
             repair.view.signal(signal);
-            repair.view.ends_within(ENDS);
+            repair.view.ends();
             repair.view.is_given_back();
             repair.nothing_reads_on();
         }
@@ -120,7 +117,7 @@ fn a_view_that_is_killed_at_a_password_leaves_nobody_who_reads_the_terminal() {
     in_session(|| {
         let mut repair = Repair::at_the_password();
         repair.view.signal(Signal::KILL);
-        repair.view.ends_within(ENDS);
+        repair.view.ends();
         repair.nothing_reads_on();
     });
 }
@@ -136,7 +133,7 @@ fn a_ctrl_c_ends_the_password_and_then_the_wait_and_the_view_goes_on() {
         repair.view.press("\x03");
         repair.is_back();
         repair.view.press("q");
-        assert!(repair.view.ends_within(ENDS).success());
+        assert!(repair.view.ends().success());
         repair.view.is_given_back();
         repair.nothing_reads_on();
     });
@@ -154,7 +151,7 @@ fn a_ctrl_c_at_the_question_changes_nothing_and_the_view_goes_on() {
         repair.is_back();
         assert!(!repair.file("pid").exists(), "nothing started");
         repair.view.press("q");
-        assert!(repair.view.ends_within(ENDS).success());
+        assert!(repair.view.ends().success());
         repair.view.is_given_back();
     });
 }

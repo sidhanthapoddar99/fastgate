@@ -4,7 +4,7 @@ use super::{Ran, command::Options, go_test, results::Results, selection::Selecti
 use crate::{listed, trust::Trust, wide::Wide};
 use fastgate_run::contract::{ResultSink, RunCtx};
 use fastgate_run::process::Ended;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// Runs the tests and lets Go answer from its saved results, then runs again each package whose
 /// answer does not stand.
@@ -16,7 +16,15 @@ pub(super) fn run(
     (results, sink): (&mut Results, &mut dyn ResultSink),
 ) -> fastgate_diag::Result<Ran> {
     let started = Instant::now();
+    let lists = trust.lists();
+    let back = lists.put_back();
+    if back > 0 {
+        ctx.launcher.note(&format!(
+            "{back} of Go's lists of opened files came from another worktree, and this one's are back"
+        ));
+    }
     let argv = options.test(selection, Some(&trust));
+    let start = SystemTime::now();
     // The question costs the run no time of its own: Go builds meanwhile.
     let (end, wide) = std::thread::scope(|scope| {
         let wide = scope.spawn(|| ask(ctx, options, &selection.packages));
@@ -26,6 +34,7 @@ pub(super) fn run(
     let end = end?;
     let wide = wide.unwrap_or_else(|_| Err("the packages could not be read".into()));
     let stopped = end.exit.is_none() || end.killed;
+    lists.keep(start, &results.savings);
     look_again(ctx, trust, stopped || results.saved());
     let again = withdrawn(ctx, only_source, results, &wide);
     results.settle(sink);

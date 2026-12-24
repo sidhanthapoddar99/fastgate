@@ -172,6 +172,68 @@ fn a_cold_checkout_passes_under_a_short_toolchain_name() {
     assert!(sample.dir.path().join("target/.rustc_info.json").is_file());
 }
 
+/// Cargo runs a build script again for other profile values, and C code takes long to build. The
+/// tests' build has values of its own, so Clippy builds what compiles C, and all below it, with them.
+#[test]
+fn c_code_that_clippy_and_the_tests_need_is_built_once() {
+    let sample = workspace(true, RUST, &[""]);
+    let root = sample.dir.path();
+    let script = "fn main() {\n    println!(\"cargo::rerun-if-changed=build.rs\");\n    let out = std::env::var(\"OUT_DIR\").unwrap();\n    std::fs::write(out + \"/ran.txt\", std::env::var(\"DEBUG\").unwrap()).unwrap();\n}\n";
+    // A crate of a registry whose build script needs `cc`, which needs one with a script of its own.
+    let registry =
+        "[source.crates-io]\nreplace-with = 'here'\n[source.here]\ndirectory = 'outside/vendor'\n";
+    fs::create_dir(root.join(".cargo")).unwrap();
+    fs::write(root.join(".cargo/config.toml"), registry).unwrap();
+    for (name, needs) in [
+        ("native", "[build-dependencies]\ncc = '0.1'\n"),
+        ("cc", "[dependencies]\nlibc = '0.1'\n"),
+        ("libc", ""),
+    ] {
+        let folder = root.join("outside/vendor").join(name);
+        fs::create_dir_all(folder.join("src")).unwrap();
+        let manifest = format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n{needs}");
+        fs::write(folder.join("Cargo.toml"), manifest).unwrap();
+        fs::write(folder.join(".cargo-checksum.json"), "{\"files\":{}}").unwrap();
+        fs::write(folder.join("src/lib.rs"), "").unwrap();
+        if name != "cc" {
+            fs::write(folder.join("build.rs"), script).unwrap();
+        }
+    }
+    let outside = root.join("outside/Cargo.toml");
+    let needs = "[dependencies]\nnative = '0.1'\n";
+    fs::write(&outside, fs::read_to_string(&outside).unwrap() + needs).unwrap();
+    let native = root.join("target/debug/build/native");
+    // Whatever debug level the project sets, and where: the tests are built without one.
+    for (at, (manifest, variable)) in [
+        ("", None),
+        ("[profile.dev]\ndebug = 1\n", None),
+        ("[profile.test]\ndebug = 1\n", None),
+        ("[profile.dev.package.native]\ndebug = 1\n", None),
+        ("[profile.dev.package.'*']\ndebug = 1\n", None),
+        ("# one\n", Some(("CARGO_PROFILE_DEV_DEBUG", "1"))),
+        ("# two\n", Some(("CARGO_PROFILE_TEST_DEBUG", "1"))),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        fs::write(root.join("Cargo.toml"), format!("{MEMBERS}{manifest}")).unwrap();
+        commit_workspace(root);
+        let env: Vec<_> = [RUN_MEMORY].into_iter().chain(variable).collect();
+        let gate = if at % 2 == 0 {
+            [LINT, TESTS]
+        } else {
+            [TESTS, LINT]
+        };
+        for args in gate {
+            let (rc, doc) = run_native_json_with(&sample, &args, &env);
+            assert_eq!(rc, 0, "{manifest} {variable:?}: {doc}");
+        }
+        let ran = files(&native, "ran", ".txt");
+        assert_eq!(ran.len(), 1, "{manifest} {variable:?}: {ran:?}");
+        assert_eq!(fs::read_to_string(&ran[0]).unwrap(), "false");
+    }
+}
+
 #[test]
 fn every_finding_shows_whichever_of_clippy_and_the_tests_builds_first() {
     for tests_first in [false, true] {

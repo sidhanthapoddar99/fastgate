@@ -395,7 +395,7 @@ fn run_with_part_barrier(sample: &Sample, args: &[&str]) -> (Value, std::process
     let _one = PARALLEL_PARTS_BARRIER
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let available = std::thread::available_parallelism().expect("read available CPUs");
+    let available = fastgate_base::threads::own().expect("read available CPUs");
     assert!(
         available.get() >= 2,
         "could not run the parallel parts fixture: slot wait needs 2 CPUs and only {available} are available"

@@ -191,6 +191,7 @@ every_example_exits_as_it_says_and_passes_its_commands_schema! {
     analyze_compare: "analyze compare";
     analyze_trend: "analyze trend";
     analyze_reuse: "analyze reuse";
+    analyze_graph: "analyze graph";
     analyze_time: "analyze time";
     analyze_machine: "analyze machine";
     analyze_failures: "analyze failures";
@@ -414,6 +415,36 @@ reads = ["app/pkg/*.py"]
     // Run the examples through a real worker and verify the unit fields, too.
     std::fs::write(root.join("app/pkg/a.py"), "value: int = 2\n").expect("changed typecheck input");
     sample
+}
+
+/// A rule about a field that the document does not have never holds, so it checks nothing.
+#[test]
+fn what_a_field_asks_for_is_asked_by_a_field_that_there_is() {
+    fn rules(at: &Value, file: &str, met: &mut usize) {
+        let inner: Vec<&Value> = match at {
+            Value::Object(fields) => fields.values().collect(),
+            Value::Array(rows) => rows.iter().collect(),
+            _ => return,
+        };
+        if let Some(rule) = at["dependentRequired"].as_object() {
+            *met += 1;
+            for (field, asked) in rule {
+                let asked = asked.as_array().expect("a list of fields");
+                for name in asked.iter().filter_map(Value::as_str).chain([&**field]) {
+                    let known = at["properties"].get(name).is_some();
+                    assert!(known, "{file}: no field is named {name}");
+                }
+            }
+        }
+        inner.into_iter().for_each(|of| rules(of, file, met));
+    }
+    let mut met = 0;
+    for file in std::fs::read_dir(schemas_dir()).expect("the schemas") {
+        let name = file.expect("a schema").file_name();
+        let name = name.to_str().expect("a plain name");
+        rules(&read_schema(name), name, &mut met);
+    }
+    assert!(met > 0, "no schema has such a rule");
 }
 
 #[test]

@@ -150,6 +150,7 @@ impl<'a> Plan<'a> {
             self.role.is_worker(),
             width,
             queue.limits,
+            (self.role.plan()).and_then(|plan| plan.gate_run_began_ms(work.started)),
         )?;
         reserved.place_builds(
             (job, self.role.plan()),

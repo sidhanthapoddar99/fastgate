@@ -30,7 +30,7 @@ pub fn shared(all: &Path) -> Option<Shared> {
 }
 
 /// Cleans the build folders below `all`, and the shared compiled files when no build used them for
-/// [`upkeep::KEPT`]. A build that starts at this moment only compiles again what it does not find.
+/// as long as `look` says. A build that starts at this moment only compiles again what it does not find.
 pub fn clean(all: &Path, look: &mut Look) -> (Pruned, Option<Shared>) {
     let mut pruned = upkeep::clean(folders(all), &Rule::OWNED, look);
     let dir = all.join(OBJECTS);
@@ -59,7 +59,7 @@ fn used(dir: &Path) -> Option<SystemTime> {
 }
 
 /// The build folders that fastgate made below `all`. Whatever else lies there is not looked into.
-fn folders(all: &Path) -> Vec<PathBuf> {
+pub fn folders(all: &Path) -> Vec<PathBuf> {
     let mut dirs = upkeep::folders(all);
     let is_build = |dir: &Path| {
         let name = dir.file_name().unwrap_or_default().to_string_lossy();

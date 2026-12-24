@@ -205,7 +205,7 @@ mod tests {
                 study(View::Reuse, None, None),
                 None,
                 Days::Kept,
-                "reuse --since 92d --all-projects",
+                "reuse --since 365d --all-projects",
             ),
             (
                 study(View::Failures, None, None),

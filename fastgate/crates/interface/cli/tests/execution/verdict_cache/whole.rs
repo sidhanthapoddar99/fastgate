@@ -8,12 +8,13 @@ mod hints;
 pub(super) use hints::assert_hint;
 
 use super::rust::project_with;
+use crate::common::busy::until_beside;
 use crate::common::{Sample, commit, document, git, target};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// The fixture writer adds a project-wide boundary to these targets.
 pub(super) const COMMAND: &str = "[target.t]\nrunner = 'command'\ncommand = ['sh', 'note']\n";
@@ -159,12 +160,9 @@ impl Project {
             .stderr(Stdio::piped())
             .spawn();
         let mut child = child.expect("the binary starts");
-        let until = Instant::now() + Duration::from_secs(60);
-        while !self.git.join("ready").is_file() {
-            let running = child.try_wait().expect("its state").is_none();
-            assert!(running && Instant::now() < until, "the test never ran");
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        until_beside(&mut child, "the test ran", || {
+            self.git.join("ready").is_file()
+        });
         change(self);
         self.write(".git/release", "");
         let out = child.wait_with_output().expect("its end");

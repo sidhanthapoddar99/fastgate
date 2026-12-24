@@ -3,6 +3,7 @@
 use super::{SHOP, failed, older, ran_for, reused, run, secs, target, timed, unit};
 use crate::{Finding, Findings, MOST, Next, NoTime, Rule, Sure, TargetCosts, findings};
 use fastgate_analytics::commands::{Busy, Command, Phases, UnitCost, WhyRan};
+use fastgate_analytics::insights::Most;
 use fastgate_analytics::local_time::Day;
 use std::time::Duration;
 
@@ -578,7 +579,7 @@ fn a_suggestion_wins_the_end_of_its_target_or_no_more_than_was_measured_of_it() 
     // `api` ends 80 s and 7 s after everything else.
     let runs = [run("a", 0), late];
     let costs = TargetCosts::of(runs.iter().collect(), &[]);
-    let wins = |key: &str, most| costs.can_win((key, 0), 0, most);
+    let wins = |key: &str, most: Option<Duration>| costs.can_win((key, 0), 0, most.map(Most::from));
     assert_eq!(wins("FG6911:test:api:", None), Ok(secs(87)));
     let one = "FG6910:test:api:cart::empties";
     let image = "FG6919:test:api:";
@@ -590,6 +591,22 @@ fn a_suggestion_wins_the_end_of_its_target_or_no_more_than_was_measured_of_it() 
     // It ran, and never ended last.
     assert_eq!(wins("FG6911:test:web:", None), Ok(Duration::ZERO));
     assert_eq!(wins("FG6911:test:docs:", None), Err(NoTime::Unknown));
+    // A lower limit wins only of a run that ran into the old one: `api` took 80 s and passed.
+    let limit = |runs: &[Command]| {
+        let costs = TargetCosts::of(runs.iter().collect(), &[]);
+        let most = Most {
+            of_a_run: secs(50),
+            stopped_at: Some(secs(60)),
+        };
+        costs.can_win(("FG6921:test:api:timeout", 0), 0, Some(most))
+    };
+    assert_eq!(limit(&runs), Ok(Duration::ZERO));
+    let mut hung = runs.clone();
+    hung[0].targets[0].status = "not_run".into();
+    assert_eq!(limit(&hung), Ok(secs(50)));
+    hung[1].targets[0].status = "failed".into();
+    hung[1].targets[0].wall = secs(59);
+    assert_eq!(limit(&hung), Ok(secs(50)), "it ended before the limit");
     // A slowdown from before these runs.
     let old = costs.can_win(("FG6914:test:api:", 5), 6, None);
     assert_eq!(old, Err(NoTime::Older));

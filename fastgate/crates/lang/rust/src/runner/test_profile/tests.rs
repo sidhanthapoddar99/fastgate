@@ -67,7 +67,7 @@ fn written(
     settings: &TestProfile,
     graph: &CrateGraph,
 ) -> Result<Option<String>, String> {
-    config(root, root, env, settings, false, graph)
+    config(root, root, env, (settings, false), graph, TEST)
 }
 
 /// The `[profile.test]` table fastgate writes for a project with this `Cargo.toml`, empty when it
@@ -656,4 +656,29 @@ fn every_value_is_written_as_cargo_spells_it() {
             )
         );
     }
+}
+
+#[test]
+fn clippys_profile_names_each_crate_and_keeps_the_projects_selectors() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let manifest = "[profile.dev]\ndebug = 1\n[profile.dev.package.cc]\nopt-level = 1\n";
+    std::fs::write(root.join("Cargo.toml"), manifest).unwrap();
+    let crates = [("cc", "1.0.0"), ("native", "1.2.3")];
+    let asked = |settings: &TestProfile| {
+        let crates = crates.map(|(name, version)| (name.to_owned(), version.to_owned()));
+        for_clippy(root, root, settings, crates).unwrap()
+    };
+    let text = asked(&debug_settings()).expect("a value of the tests");
+    let wanted = "[profile.dev.package]\ncc.debug = 0\n'native@1.2.3'.debug = 0\n";
+    let wanted: Table = wanted.parse().unwrap();
+    assert_eq!(text.parse::<Table>().unwrap(), wanted);
+    // Without a value of fastgate's, both builds have the project's own.
+    assert_eq!(asked(&TestProfile::default()), None);
+    let debug = Some(DebugInfo::Level(1));
+    let level = TestProfile {
+        debug,
+        ..TestProfile::default()
+    };
+    assert_eq!(asked(&level), None);
 }

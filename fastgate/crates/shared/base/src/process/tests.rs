@@ -21,6 +21,7 @@ fn a_program_kept_by_its_version_has_the_name_of_its_folder() {
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
+    use crate::test_wait::{once, until};
     use std::time::Duration;
 
     fn ticks(identity: &Identity) -> u64 {
@@ -72,13 +73,10 @@ mod linux {
     fn orphan_probe(dir: &std::path::Path) {
         let parent = Identity::parent().expect("read").expect("the shell runs");
         std::fs::write(dir.join("recorded"), parent.pid.to_string()).expect("answer");
-        let end = Instant::now() + Duration::from_secs(20);
-        while rustix::process::getppid().map(|pid| pid.as_raw_nonzero().get() as u32)
-            == Some(parent.pid)
-        {
-            assert!(Instant::now() < end, "the shell never exited");
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        until("the shell to exit", || {
+            let above = rustix::process::getppid().map(|pid| pid.as_raw_nonzero().get() as u32);
+            above != Some(parent.pid)
+        });
         let after = match Identity::parent().expect("read") {
             None => "none".to_owned(),
             Some(other) => other.pid.to_string(),
@@ -87,16 +85,11 @@ mod linux {
     }
 
     fn await_file(path: &std::path::Path) -> String {
-        let end = Instant::now() + Duration::from_secs(20);
-        loop {
-            if let Ok(text) = std::fs::read_to_string(path)
-                && !text.is_empty()
-            {
-                return text;
-            }
-            assert!(Instant::now() < end, "{} never came", path.display());
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        once(|| {
+            let text = std::fs::read_to_string(path).unwrap_or_default();
+            let there = !text.is_empty();
+            there.then_some(text).ok_or(path.display())
+        })
     }
 
     #[test]

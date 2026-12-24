@@ -6,8 +6,8 @@ use crate::launch::launcher::{Call, args};
 use crate::launch::{StartTimers, StartWindow};
 use crate::scope::SliceOwnership;
 use crate::store::Admission;
+use fastgate_base::test_wait::until;
 use std::sync::atomic::AtomicBool;
-use std::time::{Duration, Instant};
 
 /// Whether a command inside the run of `lease` may start, when `change` writes the run's record
 /// between the two times the launch reads it.
@@ -47,9 +47,5 @@ fn wait_for_a_second_look_at(lock: &str) {
         let files = files.filter_map(|file| std::fs::read_link(file.ok()?.path()).ok());
         files.filter(|file| file.ends_with(lock)).count()
     };
-    let end = Instant::now() + Duration::from_secs(8);
-    while open() < 2 {
-        assert!(Instant::now() < end, "the launch did not come to the lock");
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    until("the launch to come to the lock", || open() >= 2);
 }

@@ -127,12 +127,14 @@ pub(crate) fn insights() -> ProjectInsights {
         kind: UnitKind::Test,
         subject: Some("queue admission::a_full_machine_waits".into()),
         evidence: BTreeMap::from([
-            ("median_ms".into(), 14_200),
-            ("peer_floor_ms".into(), 8_300),
-            ("program_scope".into(), 1),
+            ("alone_ms".into(), 14_200),
+            ("last_runs".into(), 9),
+            ("runs".into(), 12),
+            ("target_median_wall_ms".into(), 183_000),
         ]),
-        message: "Split queue admission::a_full_machine_waits. Its 14.2s median sets the \
-                  estimated minimum for the executable queue at width 16."
+        message: "Split queue admission::a_full_machine_waits, or shorten what it waits for. It \
+                  ended last in 9 of 12 full runs over 4 days, and ran on for 14s after every \
+                  other test had ended."
             .into(),
         next: times("fastgate"),
         strength: 14_200,
@@ -148,6 +150,66 @@ pub(crate) fn insights() -> ProjectInsights {
             .into(),
         next: times("fastgate"),
         strength: 6_100,
+    };
+    let setup = Insight {
+        code: "FG6920".into(),
+        target: "api".into(),
+        kind: UnitKind::Test,
+        subject: None,
+        evidence: BTreeMap::from([
+            ("most_saved_ms".into(), 98_800),
+            ("setup_ms".into(), 988_000),
+            ("tests_ms".into(), 532_000),
+            ("runs".into(), 12),
+            ("most_ms".into(), 610_000),
+            ("most_times".into(), 412),
+        ]),
+        message: "Cut the setup of api, most of all the fixture `database`. In 12 full runs over \
+                  4 days its tests took 8m52s and their setup 16m28s, added up over all tests. \
+                  Of the newest run's setup, the fixture `database` took 10m10s and happened 412 times."
+            .into(),
+        next: times("api"),
+        strength: 98_800,
+    };
+    let limit = Insight {
+        code: "FG6921".into(),
+        target: "api".into(),
+        kind: UnitKind::Test,
+        subject: Some("timeout".into()),
+        evidence: BTreeMap::from([
+            ("limit_ms".into(), 7_200_000),
+            ("proposed_ms".into(), 900_000),
+            ("longest_ms".into(), 152_000),
+            ("runs".into(), 12),
+        ]),
+        message: "Set `timeout = \"15m\"` for api. It is 2h now, in `fastgate.toml` line 31, and \
+                  the longest of 12 full runs over 4 days took 2m32s. So a target that hangs \
+                  holds a run up for 2h00m."
+            .into(),
+        next: ["fastgate", "config", "explain", "--", "api", "timeout"]
+            .map(str::to_owned)
+            .into(),
+        strength: 7_200_000,
+    };
+    let never_red = Insight {
+        code: "FG6922".into(),
+        target: "rust".into(),
+        kind: UnitKind::Test,
+        subject: None,
+        evidence: BTreeMap::from([
+            ("runs".into(), 124),
+            ("days".into(), 28),
+            ("week_ms".into(), 1_023_000),
+        ]),
+        message: "Look at what rust guards, and run it less often if that seldom changes. It was \
+                  never red in 124 full runs over 28 days, and costs 17m03s a week. That does not \
+                  show that it guards nothing. `selection = \"opt-in\"` leaves it out of a plain \
+                  `fastgate run` and of the gate, and `fastgate run rust` still runs it."
+            .into(),
+        next: ["fastgate", "analyze", "--since", "30d", "--target", "rust"]
+            .map(str::to_owned)
+            .into(),
+        strength: 1_023_000,
     };
     // Each with a history: one in progress, two never looked at, one called fixed that came back.
     let followed = |s: &Insight, id: &str, status: &str, (seen, days): (u64, u64)| Tracked {
@@ -181,6 +243,9 @@ pub(crate) fn insights() -> ProjectInsights {
             "not-addressed",
             (9, 6),
         ),
+        followed(&setup, "91f4b7c6", "not-started", (4, 3)),
+        followed(&limit, "2d6e80a5", "not-started", (4, 3)),
+        followed(&never_red, "e07c35d1", "not-started", (2, 1)),
     ];
     let of = |project: &str, suggestions: Vec<Insight>| InsightProject {
         project: project.into(),
@@ -195,7 +260,8 @@ pub(crate) fn insights() -> ProjectInsights {
     ProjectInsights {
         projects: vec![
             of(FASTGATE, vec![split, slowest, slower("fastgate", 152, 192)]),
-            of(HARBOR, vec![slower("api", 116, 152)]),
+            of(HARBOR, vec![slower("api", 116, 152), setup, limit]),
+            of(AGENT_KS, vec![never_red]),
         ],
         read_at_ms: READ,
     }

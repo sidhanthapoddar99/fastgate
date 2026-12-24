@@ -9,17 +9,14 @@ use fastgate_base::executable::{candidates, passed_by};
 use fastgate_base::forbidden;
 use fastgate_base::parallel::ordered_beside_waits;
 use fastgate_base::path::{AskedPaths, GuardedPath};
+use fastgate_base::threads;
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError};
 
-/// The most threads that ask version managers at once in one snapshot. The machine is asked once,
-/// because the answer takes several reads and each target needs it.
-static MAX_THREADS: LazyLock<usize> = LazyLock::new(|| {
-    let cores = std::thread::available_parallelism().map_or(1, usize::from);
-    cores.min(8)
-});
+/// The most threads that ask version managers at once in one snapshot.
+const MAX_THREADS: usize = 8;
 
 type ToolInputs = BTreeSet<(PathBuf, InputKind)>;
 
@@ -46,7 +43,8 @@ pub(super) fn tools(request: &Request<'_>, paths: &AskedPaths) -> Result<ToolInp
         resolve_one(search, name)
     };
     let mut inputs = BTreeSet::new();
-    for found in ordered_beside_waits(&names, *MAX_THREADS, work) {
+    let threads = threads::own_or_one().min(MAX_THREADS);
+    for found in ordered_beside_waits(&names, threads, work) {
         let unfinished = || refusal("a tool resolution worker did not finish");
         inputs.extend(found.ok_or_else(unfinished)??);
     }

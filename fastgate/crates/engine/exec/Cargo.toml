@@ -16,7 +16,7 @@ test-scratch = []
 # Shortens retirement and stop grace in fixture tests. Only test builds turn it on.
 test-retirement = []
 # Test hooks of a lease's slice for the queue's own tests. Only test builds turn it on.
-test-lease = []
+test-lease = ["fastgate-base/test-wait"]
 # The fake isolation backend, which runs real processes under any platform's declared profile and
 # faults. Only test builds turn it on; a test checks that no shipped build does.
 test-isolation = []
@@ -53,7 +53,7 @@ fastgate-fake-systemd.workspace = true
 
 [dev-dependencies]
 # The bounded readers' test hooks, so a test that holds a short deadline reads on its own thread.
-fastgate-base = { workspace = true, features = ["test-pool"] }
+fastgate-base = { workspace = true, features = ["test-pool", "test-wait"] }
 toml.workspace = true
 
 [lints]

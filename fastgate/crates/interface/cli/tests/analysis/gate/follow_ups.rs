@@ -1,12 +1,8 @@
 use super::{CONFIG, Sample, code, fifo, fixture, gate, guard_off};
+use crate::common::busy::until_beside;
 use crate::common::{LIGHT_JOBS, conforms, stdout};
 use serde_json::Value;
-use std::{
-    fs,
-    path::Path,
-    process::Stdio,
-    time::{Duration, Instant},
-};
+use std::{fs, path::Path, process::Stdio};
 
 #[test]
 fn a_failed_gate_shows_its_failure_as_run_does_and_last_knows_it() {
@@ -181,11 +177,7 @@ fn observe_second_output_refusal(sample: &Sample, build: &Path) -> Value {
         .spawn()
         .unwrap();
     let ready = git.join("first-ready");
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !ready.is_file() {
-        assert!(child.try_wait().unwrap().is_none() && Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    until_beside(&mut child, "the first job ran", || ready.is_file());
     // Both jobs name this directory. The first job still holds the only test thread.
     fs::remove_dir(build).unwrap();
     std::os::unix::fs::symlink(build, build).unwrap();

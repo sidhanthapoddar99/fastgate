@@ -48,6 +48,9 @@ pub(crate) const COMPILES: &str = "compiles.log";
 /// The files that the build made and compiled and that a test opened too, beside `build`.
 #[cfg(target_os = "linux")]
 pub(crate) const OPENED: &str = "opened";
+/// What the last run found of each test's key, beside `build`.
+#[cfg(target_os = "linux")]
+pub(crate) const LOOKED: &str = "looked.json";
 /// Where CMake writes what a configure call does, beside `build`.
 pub(crate) const TRACE: &str = "trace.json";
 const MAX_RECORD: usize = 256 << 20;

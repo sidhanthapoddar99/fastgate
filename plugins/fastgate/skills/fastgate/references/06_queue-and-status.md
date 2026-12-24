@@ -4,7 +4,7 @@ Run `fastgate queue` or `fastgate status --machine` from any folder. Project sta
 
 ## Why a run waits
 
-A waiting run prints a line such as `run <id> waiting (place 1): it needs 1 thread and 0 are free`. This is normal, and the run starts by itself when its share is free. Do not kill it and start it again, because a new run goes to the back of the queue.
+A waiting run prints a line such as `run <id> waiting (place 1): it needs 1 thread and 0 are free`. This is normal, and the run starts by itself when its share is free. From 0.8.1, `fastgate queue`, `fastgate queue why` and `fastgate status --machine` name what it waits for before the numbers, such as `for memory` or `for a build folder`, in the words that the end of a run and the live view use too. Do not kill it and start it again, because a new run goes to the back of the queue.
 
 A command whose stored passes answer everything never joins the queue, so it ends at once on a full machine. `run` does this, and so does a gate of the tests alone, such as `gate --test-all`. `lint`, `typecheck` and the whole `gate` do it too, when every unit kept a pass: a gate asks the queue as before when a lint or type tool printed a warning last time, because only a run without findings keeps a pass, or it selects such a tool's unit with `cache-inputs = "never"`. A command unit or a test target with that key does not hold it up (`04_reuse.md` § A gate with nothing else to run).
 
@@ -82,7 +82,7 @@ Most test tools keep the number of threads they start with. So a whole test run 
 - a run that fastgate expects to end within 10 s on the threads that are free;
 - a run whose own deadline is less than 10 s away, or a measured one whose targets all have a `timeout` of 20 s or less.
 
-A run may wait longer than 10 s in all. When fastgate expects another run to end soon, and this one gets done sooner on that run's threads than on the few that are free now, it waits for that run first. That wait uses up none of the 10 s. It ends once the run has been in the queue for ten minutes (`[reserve] starve-after`), or for half of the longest `timeout` of its targets when that is less, and the run does not wait for one that it expects to end later than that (from 0.8.0).
+A run may wait longer than 10 s in all. When fastgate expects another run to end soon, and this one gets done sooner on that run's threads than on the few that are free now, it waits for that run first. That wait uses up none of the 10 s. It ends once the run has been in the queue for ten minutes (`[reserve] starve-after`), or for half of the longest `timeout` of its targets when that is less, and the run does not wait for one that it expects to end later than that (from 0.8.0). fastgate expects a run to take as long as the last run of the same targets, and longer on fewer threads than those targets can keep busy (from 0.8.1). A run that is past that time counts for a quarter of it more, and from twice that time on no run waits for it.
 
 Of two such runs the older one starts first. A run with `--filter` still goes ahead of both.
 
@@ -150,4 +150,4 @@ The queue keeps one small file for each run that ended, in `~/.fastgate/queue/v5
 
 `fastgate status --machine --disk` also measures each worktree's build folders. A part that could not be read says `unknown` and why, never 0.
 
-`fastgate status --machine --json --activity <days>` (1, 7, 30 or 92) also adds up the kept commands of those days and as many before: runs, tests, time, processor and memory by hour, day, who started them and project, the numbers of the live view's Activity page (called Analytics before 0.7.1). Ask for it only when you need it, because on a busy store it is megabytes.
+`fastgate status --machine --json --activity <days>` (1, 7, 30, or `all` for every kept day) also adds up the kept commands of those days and as many before: runs, tests, time, processor and memory by hour, day, who started them and project, the numbers of the live view's Activity page (called Analytics before 0.7.1). Ask for it only when you need it, because on a busy store it is megabytes.

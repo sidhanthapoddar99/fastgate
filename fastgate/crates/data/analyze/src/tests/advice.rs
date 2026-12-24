@@ -58,7 +58,10 @@ fn without_a_finding_the_entry_says_its_best_way() {
     let says = "api: review its slowest cases";
     let longest = wins("FG6910:test:api:cart::empties", Ok(9_000));
     let first = told(&[], &[longest, two[0], two[1]]).remove(0);
-    assert_eq!(first.title, "api: split its longest case", "of any case");
+    assert_eq!(
+        first.title, "api: split the case that it waits for",
+        "of any case"
+    );
     // Two about different cases of one target are two entries, and each names its case.
     let varies = [
         "FG6915:test:api:cart::adds",
@@ -101,6 +104,37 @@ fn another_cause_kind_or_project_is_another_entry() {
             "api: split it into smaller targets",
         ]
     );
+}
+
+/// The setup and the last test are parts of the same time, so their gains are never added up.
+#[test]
+fn what_makes_a_target_long_is_one_entry_and_its_time_limit_another() {
+    let suggested = [
+        wins("FG6910:test:api:cart::empties", Ok(9_000)),
+        wins("FG6920:test:api:", Ok(12_000)),
+        wins("FG6922:test:api:", Ok(20_000)),
+        wins("FG6921:test:api:timeout", Ok(60_000)),
+        wins("FG6921:test:api:budget", Err(NoTime::Unknown)),
+    ];
+    let all = told(&[], &suggested);
+    let rows: Vec<_> = all
+        .iter()
+        .map(|one| (one.title.as_str(), one.wins, one.aside))
+        .collect();
+    let rarely = "api: run it less often, because it was never red";
+    assert_eq!(
+        rows,
+        [
+            ("api: lower its time limit", Some(Ok(60_000)), None),
+            (rarely, Some(Ok(20_000)), None),
+            (
+                "api: lower the time limit of its cases",
+                Some(Err(NoTime::Unknown)),
+                Some(Aside::NoGain)
+            ),
+        ]
+    );
+    assert_eq!(all[1].ways, [2, 1, 0]);
 }
 
 #[test]

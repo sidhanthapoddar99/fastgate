@@ -17,6 +17,8 @@ pub(super) struct Ready {
     pub events: PathBuf,
     /// Where the process looks for the files after which it ends.
     pub ends: Option<PathBuf>,
+    /// The folder of the claims on its files.
+    pub claims: Option<PathBuf>,
 }
 
 /// How one process ended.

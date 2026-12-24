@@ -5,13 +5,14 @@
 use super::whole::{COMMAND, NOTE, Project};
 use crate::common::interrupt::interrupt_when;
 use crate::common::{commit, document};
+use fastgate_base::test_wait::HUNG;
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
 
 /// Each line does what it says while `.git` holds the file it names.
 const ENDS: &str = "if [ -e 'GIT/left' ]; then sleep 60 </dev/null >/dev/null 2>&1 & fi\n\
-                    if [ -e 'GIT/slow' ]; then sleep 60; fi\n\
+                    if [ -e 'GIT/slow' ]; then sleep 600; fi\n\
                     if [ -e 'GIT/writes' ]; then echo x > data/input.txt; exit 1; fi\n\
                     if [ -e 'GIT/deletes' ]; then rm data/input.txt; exit 1; fi\n\
                     if [ -e 'GIT/turns' ]; then rm data/input.txt; mkdir data/input.txt; exit 1; fi\n\
@@ -258,8 +259,7 @@ fn a_target_stopped_by_the_failure_of_another_one_keeps_its_pass() {
     command.envs(project.capacity);
     command.args(["run", "--json", "--no-cache", "t", "bad"]);
     let run = crate::common::busy::piped(&mut command);
-    let limit = std::time::Duration::from_secs(60);
-    let out = crate::common::interrupt::output_within(run, limit, "the run did not stop `t`");
+    let out = crate::common::interrupt::output_within(run, HUNG, "the run did not stop `t`");
     let (report, exit) = document(&out);
     assert_eq!(exit, 1, "{report}");
     for mark in ["hold", "ready"] {

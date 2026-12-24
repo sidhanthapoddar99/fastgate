@@ -68,8 +68,7 @@ impl Probe {
                 if Self::fixture_has_fixed_capacity() {
                     return 16;
                 }
-                std::thread::available_parallelism()
-                    .map_or(1, |count| u32::try_from(count.get()).unwrap_or(u32::MAX))
+                u32::try_from(fastgate_base::threads::own_or_one()).unwrap_or(u32::MAX)
             });
             let memory = named.memory.unwrap_or(128 << 30);
             return Self::Fixed(Machine::fixed(threads, memory, memory));

@@ -29,7 +29,8 @@ impl Free {
 }
 
 impl Room {
-    fn available_to(&self, t: &Ticket) -> i64 {
+    /// The memory of the whole machine that `t` could take now.
+    pub(in crate::schedule) fn available_to(&self, t: &Ticket) -> i64 {
         self.memory
             .min(self.live.saturating_sub(self.floor))
             .saturating_add(as_i64(self.paid.covered(t)))

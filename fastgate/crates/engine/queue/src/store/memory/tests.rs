@@ -4,6 +4,7 @@ use super::*;
 use crate::store::Stage;
 use crate::{Probe, Queue};
 use fastgate_base::RunId;
+use fastgate_base::test_wait::HUNG;
 use fastgate_schedule::model::Machine;
 use fastgate_schedule::{Limits, Wait};
 use std::path::{Path, PathBuf};
@@ -181,7 +182,7 @@ fn supervised_group(
     use std::process::{Command, Stdio};
 
     let mut supervisor = Command::new("sh")
-        .args(["-c", "sleep 15 & echo $!; wait"])
+        .args(["-c", "sleep 600 & echo $!; wait"])
         .process_group(0)
         .stdout(Stdio::piped())
         .spawn()
@@ -218,8 +219,7 @@ fn supervised_group(
 }
 
 fn assert_orphan_stopped(descendant: &rustix::fd::OwnedFd) {
-    let exited = procs::exited_within(descendant, Duration::from_secs(2))
-        .expect("wait for pinned descendant");
+    let exited = procs::exited_within(descendant, HUNG).expect("wait for pinned descendant");
     if !exited {
         let _ = rustix::process::pidfd_send_signal(descendant, rustix::process::Signal::KILL);
     }

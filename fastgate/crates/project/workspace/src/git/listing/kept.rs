@@ -271,6 +271,13 @@ impl Repo {
         Ok(turn.keep(LsFiles::read(read)?))
     }
 
+    /// Starts [`Repo::listing`] in a thread, for a process that will need it. The reader that comes
+    /// first waits for the rest of it, or lists the checkout itself when the thread did not begin.
+    pub fn list_ahead(&self) {
+        let repo = self.clone();
+        fastgate_base::questions::beside(move || drop(repo.listing()));
+    }
+
     /// What a look that a later look confirms starts from: the listing that a reader before it
     /// made, when no look took that listing yet. The confirming look lists anew and names every
     /// file that came or went since this look began, and a file that came between the listing and

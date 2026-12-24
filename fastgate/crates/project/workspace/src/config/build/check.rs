@@ -233,15 +233,29 @@ fn amounts(node: &Node, section: &str, forms: &[(&str, Unit)], faults: &mut Vec<
     }
 }
 
-/// `[retention]`: the old Rust builds cleanup's numbers and the listed runs are in their ranges.
+/// `[retention]`: the days, the old Rust builds cleanup's numbers and the listed runs are in their
+/// ranges.
 fn retention(node: &Node, faults: &mut Vec<Diagnostic>) {
-    use crate::config::keys::global::{LISTED_RUNS, OLD_BUILDS_AFTER_DAYS, OLD_BUILDS_KEEP};
+    use crate::config::keys::global::{
+        CACHE_DAYS, HISTORY_DAYS, LISTED_RUNS, OLD_BUILDS_AFTER_DAYS, OLD_BUILDS_KEEP,
+    };
     let each = [
+        ("history-days", HISTORY_DAYS),
         ("old-builds-after-days", OLD_BUILDS_AFTER_DAYS),
         ("old-builds-keep", OLD_BUILDS_KEEP),
         ("listed-runs", LISTED_RUNS),
     ];
     ranges(node, "retention", &each, faults);
+    let mut too_long = Vec::new();
+    ranges(
+        node,
+        "retention",
+        &[("cache-days", CACHE_DAYS)],
+        &mut too_long,
+    );
+    let why = "a stored pass answers for 30 days at most, and the failure that ended it is forgotten \
+               a day later, so one that is kept for longer could answer again";
+    faults.extend(too_long.into_iter().map(|fault| fault.note(why)));
 }
 
 /// Each number of a section is in its range. A value of the wrong type was reported already.

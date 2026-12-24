@@ -1,6 +1,8 @@
 //! Tests whose sources the build makes into the one folder that all of them run in.
 
 use super::Programs;
+use crate::common::{commit, conforms, git, stdout};
+use std::path::Path;
 
 /// Each test is made from a `.function` file beside a list of data that it reads when it runs, and
 /// `made.h`, which the sources of `a` and `c` include, from a template.
@@ -98,4 +100,63 @@ fn a_made_source_that_a_test_opens_counts_by_its_content() {
     let (report, exit) = programs.run(&[]);
     assert_eq!(exit, 1, "{report}");
     assert!(programs.said().contains(&"b".to_owned()), "{report}");
+}
+
+/// What `fastgate why` says of the target in the checkout `root`, from its `cache:` line on.
+fn why(programs: &Programs, root: &Path) -> String {
+    let mut command = programs.project.sample.kept_command();
+    let out = command.current_dir(root).args(["why", "c"]).output();
+    let said = stdout(&out.expect("run fastgate"));
+    let from = said.find("cache:").unwrap_or_else(|| panic!("{said}"));
+    said[from..].to_owned()
+}
+
+#[test]
+fn why_names_the_part_of_the_key_and_the_file_that_make_a_test_run() {
+    let Some(programs) = project("b.datax") else {
+        return;
+    };
+    let root = programs.project.sample.dir.path();
+    commit(root, "The tests");
+    let beside = tempfile::tempdir().expect("a folder");
+    let tree = beside.path().join("linked");
+    git(
+        root,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            tree.to_str().expect("a plain path"),
+        ],
+    );
+    assert_eq!(programs.ran(&[]), ["a", "b", "c"]);
+    let first = why(&programs, root);
+    assert!(first.contains("\n  no test kept its pass\n"), "{first}");
+    assert!(!first.contains("their key"), "no run came before: {first}");
+
+    programs.edit("a.data", "2\n");
+    assert_eq!(programs.ran(&[]), ["a", "b", "c"]);
+    let data = why(&programs, root);
+    let changed = "3 test(s) run again, because their key changed since the last run: \
+                   its working folder (3)\n  <build>/gen changed since the last run: a.datax\n";
+    assert!(data.contains(changed), "{data}");
+
+    programs.edit("a.function", &a(2));
+    assert_eq!(programs.ran(&[]), ["a"]);
+    let source = why(&programs, root);
+    let changed = "2 test(s) kept their pass: their programs and reads did not change\n  \
+                   1 test(s) run again, because their key changed since the last run: \
+                   its program (1)\n";
+    assert!(source.contains(changed), "{source}");
+    let (doc, _) = programs.project.sample.json(&["why", "c"]);
+    conforms(&programs.project.sample, &["why"], &doc);
+    let told = &doc["explanation"]["cache"]["programs"];
+    assert_eq!(told.as_array().map(Vec::len), Some(3), "{doc:#}");
+
+    std::fs::write(tree.join("b.data"), "3\n").expect("an edit");
+    super::super::project::passes(&programs.project.run_in(&tree, &["c"], &[]));
+    let other = why(&programs, &tree);
+    let differs = "differs from the last run in another build folder: a.datax, b.datax\n";
+    assert!(other.contains(differs), "{other}");
 }

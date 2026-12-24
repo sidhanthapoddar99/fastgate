@@ -103,7 +103,7 @@ fn a_foreground_interrupt_preserves_lints_retirement_refusal_and_exits_130() {
     let slow = RUFF.replace(
         "out='[]'",
         &format!(
-            "echo 'changed during lint' > a.py\ntouch '{}'\nexec sleep 60\nout='[]'",
+            "echo 'changed during lint' > a.py\ntouch '{}'\nexec sleep 600\nout='[]'",
             ready.display()
         ),
     );

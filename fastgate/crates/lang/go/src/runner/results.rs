@@ -1,6 +1,7 @@
 //! Keep terminal events for top-level cases. The package and parent test account for subtests.
 
 use super::protocol::{self, Event, Packages};
+use crate::lists::Saving;
 use fastgate_run::case::output::Output;
 use fastgate_run::running::Running;
 use fastgate_run::{CaseId, CaseResult, Replay, Reported, contract::ResultSink};
@@ -37,6 +38,8 @@ pub(super) struct Results {
     /// The cases that a crash of their package kept from a result, where a failed case explains
     /// the crash.
     pub cut: Vec<CaseId>,
+    /// When Go saved the results of each package that ran and passed.
+    pub savings: Vec<Saving>,
     /// The packages that have started and not ended.
     open: BTreeMap<String, Open>,
     /// The cases of packages that Go answered from an earlier run, until that answer is taken.
@@ -68,6 +71,8 @@ struct Open {
     /// Go gave the time of a run, not `(cached)`. Without a word from Go, the package counts as
     /// replayed, which is the side that looks closer.
     timed: bool,
+    /// When Go began to save its result.
+    saving: Option<u64>,
     no_tests: bool,
 }
 
@@ -138,6 +143,7 @@ impl Results {
         if let Some(line) = event.passed_line() {
             let open = self.open.entry(event.package.clone()).or_default();
             open.timed = !line.starts_with("(cached)");
+            open.saving = event.in_minute().filter(|_| open.timed);
             open.no_tests = line.contains("[no tests to run]");
         } else if matches!(event.action.as_str(), "pass" | "fail" | "skip") {
             return self.package_end(&event, sink);
@@ -231,6 +237,8 @@ impl Results {
             self.silent.push(event.package.clone());
         }
         let replayed = passed && !open.timed;
+        let saving = open.saving.zip(event.in_minute());
+        self.savings.extend(saving.filter(|_| passed));
         let (unfinished, ended) = open.close();
         if replayed {
             self.replayed.insert(event.package.clone(), ended);

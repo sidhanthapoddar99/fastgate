@@ -5,6 +5,7 @@
 use super::{git, keyed, request_for_project, verdict};
 use crate::declared::{Derived, Hints, Sees};
 use crate::ordinary::{KeyedRun, Results, VerdictScope};
+use fastgate_base::test_wait::once;
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::{Find, LoadOptions, Loaded, load};
 use std::ffi::OsString;
@@ -401,17 +402,7 @@ fn hints_are_written_once_and_read_by_the_next_run() {
     let keep = |known: &Hints| store.keep_hints(root, known, std::iter::once(&collect()));
     // A file that was written a moment ago gives no hint, because its time can hide the next edit.
     assert!(keep(&none).is_none());
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    let kept = loop {
-        if let Some(kept) = keep(&none) {
-            break kept;
-        }
-        assert!(
-            std::time::Instant::now() < until,
-            "the compiler gave no hint"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    };
+    let kept = once(|| keep(&none).ok_or("a hint for the compiler"));
     let known = store.hints(root);
     assert_eq!(known.len(), kept.len());
     assert!(keep(&known).is_none());

@@ -9,7 +9,9 @@ use super::watch::{Moment, Plan, Watch, ordinary_routes};
 use super::{Claims, Pending, Run};
 use crate::process::redact::Redactor;
 use crate::session::{Report, TargetReport};
-use crate::verdict_cache::Finished;
+use crate::verdict_cache::{Finished, around};
+use fastgate_base::ignored::build_state;
+use fastgate_cache::files::ignored::{cargo_left, cargo_sources};
 use fastgate_cache::{Unkeyable, declared::Listing, files::Files, outputs::Outputs};
 use fastgate_reuse::observe::{Folders, Gap, Observed};
 use serde::{Deserialize, Serialize};
@@ -53,6 +55,10 @@ pub struct Unclaimed {
     /// Whether the file is eligible for an ordinary Linux watch. The audit
     /// has a larger watch budget, so an ordinary run can still miss the read.
     pub watched: bool,
+    /// Whether it is a program that Cargo left for others to start, and the key does not count its
+    /// sources either.
+    #[serde(default)]
+    pub program: bool,
 }
 
 impl Audit {
@@ -128,6 +134,8 @@ pub(super) struct Sorting<'a> {
     pub(super) watched: &'a mut dyn FnMut(&Path) -> bool,
     /// Whether the key counts the file at an absolute path.
     pub(super) claims: &'a dyn Fn(&Path) -> bool,
+    /// Whether the file at an absolute path is a program of Cargo's that the key counts in no way.
+    pub(super) program: &'a dyn Fn(&Path) -> bool,
 }
 
 /// The audit of `target` from what its watch saw. A watch that could not start is no audit,
@@ -177,6 +185,7 @@ fn visible_roots(
 impl Sorting<'_> {
     /// The file at the absolute `path` as the audit names it. Git's own files are no input.
     fn record(&mut self, path: &Path, found: &mut Audit) {
+        let program = (self.program)(path);
         let Ok(relative) = path.strip_prefix(self.root) else {
             return;
         };
@@ -208,6 +217,7 @@ impl Sorting<'_> {
             own,
             listed,
             watched: !listed && (self.watched)(relative),
+            program,
         });
     }
 }
@@ -356,8 +366,11 @@ impl Run<'_> {
             listed: &|_| false,
             watched: &mut |_| false,
             claims: &|path| {
-                self.excluded_read(path) || compiled.as_ref().is_some_and(|set| set.contains(path))
+                self.excluded_read(path)
+                    || build_state(path)
+                    || compiled.as_ref().is_some_and(|set| set.contains(path))
             },
+            program: &|_| false,
         };
         let mut found = audit(name, observed, &mut sorting);
         if found.unwatched.is_none() {
@@ -388,14 +401,32 @@ impl Run<'_> {
             std::mem::take(&mut observed.marked),
         );
         // The steps make their outputs anew before each run, so nobody has to count one.
+        let config = &self.loaded.config;
+        let above = self.above.get(name).map_or(&[][..], Vec::as_slice);
+        let steps = around::steps(config, above, &config.runs[name]);
         let makes = self.step_makes(name);
+        // A build that says what it read answers for its own programs. Else the key does, as for a
+        // command that calls Cargo or a step that may.
+        let alone = steps.is_empty() && !claims.compiled.is_empty();
+        let source = |path: &Path| match alone {
+            true => claims.compiled.contains(path),
+            false => claims.holds(path),
+        };
+        let program = |path: &Path| cargo_left(path) && cargo_sources(path, source) == Some(false);
         let mut sorting = Sorting {
             redactor: self.redactor(),
             root: files.root(),
             prefix,
             listed: &|relative| files.lists(relative),
             watched: &mut watched,
-            claims: &|path| claims.holds(path) || self.excluded_read(path) || makes(path),
+            claims: &|path| {
+                claims.holds(path)
+                    || self.excluded_read(path) && !program(path)
+                    || build_state(path)
+                    || makes(path)
+                    || cargo_sources(path, source) == Some(true)
+            },
+            program: &program,
         };
         audit(name, observed, &mut sorting)
     }

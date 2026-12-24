@@ -2,11 +2,12 @@
 
 use crate::common::interrupt::interrupt_when;
 use crate::common::{Sample, code, fixture, git, guard_off, scratch_runtime};
+use fastgate_base::test_wait::until;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 mod by_default;
 mod mixes;
@@ -305,15 +306,6 @@ fn commit(root: &Path) {
     git(root, &["init", "-q"]);
     git(root, &["add", "-A"]);
     git(root, &["commit", "-qm", "fixture"]);
-}
-
-#[track_caller]
-fn until(what: &str, mut holds: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while !holds() {
-        assert!(Instant::now() < deadline, "{what} did not come");
-        std::thread::sleep(Duration::from_millis(20));
-    }
 }
 
 /// Lets the test that [`Lab::hold`] waits for end, and the run `child` with it.

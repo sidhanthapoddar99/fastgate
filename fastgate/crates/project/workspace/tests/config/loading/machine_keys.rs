@@ -1,8 +1,10 @@
-//! `general.check-updates`: a key of a section that projects share, which only the machine sets.
+//! `general.check-updates` and `cache.run-graph`: keys of sections that projects share, which only
+//! the machine sets.
 
 use crate::config::common::{Setup, TARGET};
+use fastgate_workspace::config::global::RunGraph;
 use fastgate_workspace::config::show::{effective, global, set_values};
-use fastgate_workspace::config::{Loaded, check_updates, load_global};
+use fastgate_workspace::config::{Loaded, check_updates, load_global, run_graph};
 
 const KEY: &str = "general.check-updates";
 const OFF: &str = "[general]\ncheck-updates = false\n";
@@ -26,6 +28,37 @@ fn it_is_on_until_the_machine_turns_it_off_and_off_when_the_file_does_not_load()
         let s = with_global(text);
         assert_eq!(check_updates(s.home.path()), looks, "{text:?}");
     }
+}
+
+#[test]
+fn the_run_graph_stands_beside_the_passes_until_the_machine_turns_it_off() {
+    let none = Setup::new(&[("fastgate.toml", TARGET)], &[]);
+    assert_eq!(run_graph(none.home.path()), RunGraph::Beside, "no file");
+    for (text, graph) in [
+        ("[cache]\nreuse = \"whole\"\n", RunGraph::Beside),
+        ("[cache]\nrun-graph = \"beside\"\n", RunGraph::Beside),
+        ("[cache]\nrun-graph = \"off\"\n", RunGraph::Off),
+        ("[cache]\nrun-graph = false\n", RunGraph::Off),
+        ("[cache\n", RunGraph::Off),
+    ] {
+        let s = with_global(text);
+        assert_eq!(run_graph(s.home.path()), graph, "{text:?}");
+    }
+}
+
+#[test]
+fn a_project_can_not_set_the_run_graph_and_resolves_to_the_same_with_it() {
+    let project = format!("[cache]\nrun-graph = \"off\"\n{TARGET}");
+    let s = Setup::new(&[("fastgate.toml", &project)], &[]);
+    let faults = s.load(&[], &[]).expect_err("a machine key");
+    assert_eq!((faults.len(), faults[0].code.id), (1, "FG2018"));
+    let rest = "[cache]\nreuse = \"whole\"\n";
+    let s = with_global(rest);
+    let without = s.load(&[], &[]).expect("loads");
+    let global = s.home.path().join("fastgate.toml");
+    std::fs::write(global, format!("{rest}run-graph = \"off\"\n")).expect("write");
+    let off = s.load(&[], &[]).expect("loads beside the shared keys");
+    assert_eq!(resolved(&without), resolved(&off));
 }
 
 #[test]

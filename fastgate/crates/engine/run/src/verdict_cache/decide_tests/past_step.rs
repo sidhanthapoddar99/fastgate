@@ -79,6 +79,8 @@ fn shared(after: impl FnOnce(&Checkout)) -> Vec<String> {
     for target in &mut report.targets {
         target.shared_build = Some(crate::contract::SharedBuild {
             compiler: Some("rustc 1.100.1".into()),
+            made: None,
+            waited: std::time::Duration::ZERO,
         });
     }
     let notes = run.finish(&report, Ok(())).notes;

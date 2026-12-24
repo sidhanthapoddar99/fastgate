@@ -51,20 +51,24 @@ fn the_first_wrong_pass_deletes_them_all_and_the_second_turns_reuse_off_for_a_mo
     let inputs = v.inputs(&["input"], "unchanged");
     let key = v.key(&inputs);
     let bound = v.attempt(&key);
-    let distrust = |why: &str| v.fixture.store.take_back("t", Why::Disagreed(why));
-    let keep = || v.remember(&bound, &key, "kept");
+    let distrust = |why: &str| v.fixture.store.take_back("t", disagreed(why));
+    let keep = || {
+        let look = v.look(&key);
+        v.store(&v.attempt(&look), keys(&look, &key), "kept")
+    };
+    let found = || v.decision(&v.look(&key));
 
     keep().unwrap();
     assert_eq!(distrust("first"), Ok(Distrust::Dropped));
-    assert!(matches!(v.decision(&key), Lookup::Miss(_)));
+    assert!(matches!(found(), Lookup::Miss(_)));
     keep().unwrap();
-    assert!(matches!(v.decision(&key), Lookup::Hit(_)));
+    assert!(matches!(found(), Lookup::Hit(_)));
 
     // Passes whose files moved go too, and that says nothing against them.
     assert!(!v.fixture.store.files_move("t"));
     v.fixture.store.take_back("t", Why::Moved).unwrap();
     assert!(v.fixture.store.files_move("t"));
-    assert!(matches!(v.decision(&key), Lookup::Miss(_)));
+    assert!(matches!(found(), Lookup::Miss(_)));
 
     // A first time that is long ago is forgotten.
     let old = |path: PathBuf| {
@@ -88,7 +92,17 @@ fn the_first_wrong_pass_deletes_them_all_and_the_second_turns_reuse_off_for_a_mo
 
     old(disabled);
     keep().unwrap();
-    assert!(matches!(v.decision(&key), Lookup::Hit(_)));
+    assert!(matches!(found(), Lookup::Hit(_)));
+}
+
+#[test]
+fn a_run_from_before_a_pass_was_wrong_stores_none() {
+    let v = Verdict::new();
+    let key = v.key(&v.inputs(&["input"], "unchanged"));
+    let bound = v.attempt(&key);
+    let taken = v.fixture.store.take_back("t", disagreed("wrong"));
+    assert_eq!(taken, Ok(Distrust::Dropped));
+    assert_eq!(v.remember(&bound, &key, "late"), Err(NotStored::Ended));
 }
 
 #[test]

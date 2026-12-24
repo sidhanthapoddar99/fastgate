@@ -1,4 +1,5 @@
 use super::*;
+use fastgate_graph::{Graph, NewName, Piece, Print, RunGraph};
 use fastgate_workspace::config::migrate::write_test_project;
 use fastgate_workspace::config::{Find, LoadOptions, load};
 use std::ffi::OsStr;
@@ -61,6 +62,56 @@ fn a_home_of_an_older_fastgate_gets_the_folder_of_the_note() {
     assert!(turn.write());
 }
 
+/// The folder of the project's run graph, whose log is long and holds no result.
+fn long_graph(after: &AfterAnswer, checkout: &Path) -> PathBuf {
+    let place = fastgate_store::run_graphs::Place {
+        project: &after.project,
+        common_git_dir: checkout,
+        prefix: "",
+    };
+    let folder = place.make(&after.home).expect("a folder");
+    let mut graph = Graph::open(&folder).expect("a graph");
+    let long = NewName {
+        kind: 1,
+        print: Print([1; 16]),
+        text: vec![b'x'; 2 << 20],
+    };
+    let piece = Piece {
+        names: vec![long],
+        ..Piece::default()
+    };
+    graph.add(&piece).expect("a name");
+    assert!(Graph::is_long(&folder));
+    folder
+}
+
+/// It comes after every answer and waits for no look of the day.
+#[test]
+fn a_long_log_of_the_projects_run_graph_is_folded_after_the_answer() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let after = after(&dir.path().join("home"), dir.path(), Vec::new());
+    assert!(after.look().is_empty() && !Day::read(&after.home).is_over());
+    let folder = long_graph(&after, dir.path());
+    after.clean(true);
+    assert!(!Graph::is_long(&folder));
+    assert!(Graph::size(&folder) > 2 << 20, "it is only folded");
+}
+
+#[test]
+fn the_look_of_the_day_says_which_run_graphs_it_began_anew() {
+    let said = |anew| {
+        let swept = Swept {
+            anew,
+            ..Swept::default()
+        };
+        said_of(&swept, upkeep::KEPT)
+    };
+    let line = "began 1 run graph anew that took over 100 times the room of the newest results";
+    assert_eq!(said(1), [line]);
+    assert_eq!(said(2), [line.replace("1 run graph", "2 run graphs")]);
+    assert!(said(0).is_empty());
+}
+
 /// As on a full disk. Each run would look again after its answer.
 #[test]
 fn without_a_note_of_it_there_is_no_look() {
@@ -107,4 +158,80 @@ fn a_checkout_whose_path_is_no_text_is_cleaned_once() {
     assert!(after.is_new(&Day::default()));
     after.look();
     assert!(!after.is_new(&Day::read(&after.home)));
+}
+
+/// Makes the lock of a build folder in the home, and the folder, last used so many days ago.
+fn build(cache: &Path, name: &str, days: u64, bytes: usize) -> PathBuf {
+    let dir = cache.join(name);
+    fs::create_dir_all(&dir).expect("a build folder");
+    fs::write(dir.join("object"), vec![b'x'; bytes]).expect("an object");
+    let lock = open_lock_file(&dir.join("lock")).expect("its lock");
+    let then = std::time::SystemTime::now() - Duration::from_millis(days * DAY_MS + 1000);
+    lock.set_modified(then).expect("a time");
+    dir
+}
+
+/// The warm build of a worktree that somebody works in would cost minutes at the next edit.
+#[test]
+fn a_full_disk_takes_the_build_unused_longest_first_and_never_one_in_use() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let cache = dir.path();
+    let key = |digit: &str, count| digit.repeat(count);
+    let folders = [
+        build(cache, "one/lanes/1", 0, 10),
+        build(cache, "one/lanes/2", 0, 9_000),
+        build(cache, "one/lanes/3", 2, 10),
+        build(cache, &format!("two/cmake/{}", key("a", 24)), 2, 9_000),
+        build(cache, &format!("two/lint/checkout-{}", key("b", 32)), 5, 10),
+    ];
+    let held = build(cache, "two/lanes/1", 9, 9_000);
+    let lock = open_lock_file(&held.join("lock")).expect("its lock");
+    let held_by_a_run = FileLock::try_exclusive(lock).expect("held");
+    let foreign = [
+        build(cache, "one/target", 365, 9_000),
+        build(cache, "one/lanes/target", 365, 9_000),
+        build(cache, "two/cmake/build", 365, 9_000),
+        build(cache, "two/lint/node_modules", 365, 9_000),
+    ];
+    let went = std::cell::RefCell::new(Vec::new());
+    let low = || {
+        let gone = (0..folders.len()).filter(|&at| !folders[at].exists());
+        let gone = gone
+            .filter(|at| !went.borrow().contains(at))
+            .collect::<Vec<_>>();
+        went.borrow_mut().extend(gone);
+        went.borrow().len() < 4
+    };
+    let said = unused_longest(cache, &low).expect("something went");
+    assert_eq!(*went.borrow(), [4, 3, 2, 1], "days first, then size");
+    assert!(folders[0].exists(), "the disk has room again");
+    let line = "the 4 build folders that were unused longest (";
+    assert!(said.contains(line), "{said}");
+    assert!(unused_longest(cache, &|| true).is_some());
+    assert!(!folders[0].exists());
+    assert!(held.join("object").exists());
+    assert!(foreign.iter().all(|dir| dir.join("object").exists()));
+    assert_eq!(unused_longest(cache, &|| true), None);
+    drop(held_by_a_run);
+}
+
+/// The look of the day has two seconds, and what they do not reach is for the next answer.
+#[test]
+fn a_look_without_time_clears_nothing_and_is_not_over() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let home = Home::fixture(dir.path().join("home"));
+    let set = RetentionSection {
+        cache_days: 7,
+        ..RetentionSection::default()
+    };
+    let project = ProjectId::explicit("demo").expect("an ID");
+    let (logs, _) = home.project_dir(Area::Logs, &project).expect("its logs");
+    build(&logs, "a-run", 8, 10);
+    let log = logs.join("a-run/lock");
+    let mut said = Vec::new();
+    assert!(!by_days::clear(&home, &set, Instant::now(), &mut said));
+    assert!(log.exists() && said.is_empty(), "{said:?}");
+    let later = Instant::now() + Duration::from_secs(60);
+    assert!(by_days::clear(&home, &set, later, &mut said));
+    assert!(!log.exists(), "{said:?}");
 }

@@ -8,7 +8,7 @@ mod memory;
 mod passes;
 
 pub(super) use busy::{idle_cores, priority};
-pub(super) use cleanup::{old_builds_after, old_builds_keep};
+pub(super) use cleanup::{cache_days, history_days, old_builds_after, old_builds_keep};
 pub(super) use cores::reserve;
 pub(super) use memory::ram;
 pub(super) use passes::passes;

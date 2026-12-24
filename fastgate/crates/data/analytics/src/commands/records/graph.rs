@@ -1,11 +1,12 @@
 //! What a listed command shows of its records: the scripts that ran, which of them each target
 //! needed and when each was first red. Reading only these keeps a long list of commands cheap.
 
-use super::StepCost;
+use super::builds::{self, BuildUse, SharedBuild, shared_builds};
 use super::read::step;
+use super::{Records, StepCost};
 use crate::commands::Command;
 use crate::commands::read::{duration, lines};
-use crate::store::RECORDS_SCHEMA;
+use crate::store::{BUILDS_SCHEMA, RECORDS_SCHEMA};
 use rusqlite::{Connection, Row};
 use std::collections::HashMap;
 use std::time::Duration;
@@ -19,6 +20,35 @@ pub struct Graph {
     pub targets: Vec<Needs>,
     /// How long it waited for a free build folder before it queued.
     pub folder_wait: Option<Duration>,
+    /// The builds that served more than one target, in the order they started. `None`: the command
+    /// did not say.
+    pub builds: Option<Vec<SharedBuild>>,
+}
+
+impl Graph {
+    /// That of a command which left `records`, as a list would show it.
+    pub fn of(records: &Records) -> Self {
+        let mut graph = Self {
+            scripts: records.steps.clone(),
+            folder_wait: records.shared_folder_wait,
+            builds: records.builds.as_deref().map(shared_builds),
+            ..Self::default()
+        };
+        let start = |step: &StepCost| (step.start, step.kind.clone(), step.step.clone());
+        graph.scripts.sort_by_key(start);
+        let mut parts: Vec<_> = records.proofs.iter().collect();
+        parts.sort_by_key(|proof| (&proof.kind, &proof.target, &proof.part));
+        for proof in parts {
+            let part = Needs {
+                kind: proof.kind.clone(),
+                target: proof.target.clone(),
+                scripts: proof.needs.clone(),
+                first_red: proof.first_red,
+            };
+            add(&mut graph.targets, part);
+        }
+        graph
+    }
 }
 
 /// What one target needed, all of its parts together.
@@ -85,8 +115,44 @@ pub(in crate::commands) fn fill(
             Ok(())
         },
     )?;
+    if written >= BUILDS_SCHEMA {
+        fill_builds(conn, (&ids, &mut graphs))?;
+    }
     for command in commands {
         command.graph = graphs.remove(&command.id);
+    }
+    Ok(())
+}
+
+fn fill_builds(
+    conn: &Connection,
+    (ids, graphs): (&str, &mut HashMap<String, Graph>),
+) -> rusqlite::Result<()> {
+    each(
+        conn,
+        "SELECT id FROM command_run
+         WHERE id IN (SELECT value FROM json_each(?1)) AND shared_builds IS NOT NULL",
+        (ids, graphs),
+        |_, graph| {
+            graph.builds = Some(Vec::new());
+            Ok(())
+        },
+    )?;
+    let mut uses: HashMap<String, Vec<BuildUse>> = HashMap::new();
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT command_id, {} FROM command_build
+         WHERE command_id IN (SELECT value FROM json_each(?1))",
+        builds::COLUMNS
+    ))?;
+    let mut rows = statement.query([ids])?;
+    while let Some(row) = rows.next()? {
+        let of = uses.entry(row.get(0)?).or_default();
+        of.push(builds::used(row, 1)?);
+    }
+    for (id, uses) in uses {
+        if let Some(graph) = graphs.get_mut(&id) {
+            graph.builds = Some(shared_builds(&uses));
+        }
     }
     Ok(())
 }

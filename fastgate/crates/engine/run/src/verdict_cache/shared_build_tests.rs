@@ -129,11 +129,13 @@ fn shared_build_check_requires_matching_coordinator_digest_and_compiler() {
 
     let same = SharedBuild {
         compiler: Some("rustc 1.100.1".into()),
+        ..SharedBuild::default()
     };
     let other = SharedBuild {
         compiler: Some("rustc 1.100.2".into()),
+        ..SharedBuild::default()
     };
-    let unknown = SharedBuild { compiler: None };
+    let unknown = SharedBuild::default();
 
     assert_shared_refused(&same, &snap2, None, None, "starting snapshot", None);
     assert_shared_refused(
@@ -203,6 +205,7 @@ fn fg6034_tells_moved_folders_from_changed_files() {
     let (inputs, toolchain) = (parts.next().unwrap(), parts.next().unwrap());
     let same = SharedBuild {
         compiler: Some("rustc 1.100.1".into()),
+        ..SharedBuild::default()
     };
     let folders = format!("{inputs}:{toolchain}:{}", "f".repeat(64));
     let found = shared_build_check(&same, &snap, Some(&folders)).map(|(_, change)| change);
@@ -221,6 +224,7 @@ fn an_old_or_a_damaged_coordinator_key_says_that_files_changed() {
     let (toolchain, strict) = (snap.toolchain_digest(), snap.strict_inputs_digest());
     let same = crate::contract::SharedBuild {
         compiler: Some("rustc 1.100.1".into()),
+        ..crate::contract::SharedBuild::default()
     };
     let damaged = [
         String::new(),

@@ -234,7 +234,11 @@ exit: Some(0)
               "placement_reason": "this runner has no managed native Cargo entry",
               "peak_bytes": <live>,
               "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/pass.log",
-              "why_ran": "the first run in this checkout"
+              "why_ran": "the first run in this checkout",
+              "held": {
+                "queued_ms": <live>,
+                "queued_for": "setup"
+              }
             }
           ],
           "reused": [],
@@ -247,7 +251,8 @@ exit: Some(0)
                 "target": "pass",
                 "needs": []
               }
-            ]
+            ],
+            "builds": []
           }
         }
       ],
@@ -258,7 +263,7 @@ exit: Some(0)
       "ahead": 0,
       "kept": 1,
       "oldest_ms": <ms>,
-      "keep_days": 92,
+      "keep_days": 90,
       "causes": [],
       "days": [
         {
@@ -502,6 +507,12 @@ exit: Some(0)
           "overrides": 0
         },
         {
+          "key": "cache.run-graph",
+          "value": "beside",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
           "key": "cache.strip-session-env",
           "value": "[]",
           "source": "built-in default",
@@ -606,6 +617,18 @@ exit: Some(0)
         {
           "key": "reserve.starve-after",
           "value": "10m",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "retention.cache-days",
+          "value": "30",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "retention.history-days",
+          "value": "90",
           "source": "built-in default",
           "overrides": 0
         },

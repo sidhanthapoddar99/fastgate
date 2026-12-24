@@ -5,8 +5,8 @@ use super::{ALL, Project};
 use crate::analysis::gate::worker::{edit_at, git_calls, recording_git};
 use crate::common::busy::{Busy, piped, tickets};
 use crate::common::{assert_json_exit, conforms, interrupt::output_within};
+use fastgate_base::test_wait::HUNG;
 use std::fs;
-use std::time::Duration;
 
 const EVERY: [&str; 2] = ["typecheck", "--json"];
 
@@ -28,7 +28,7 @@ fn an_unchanged_check_ends_while_another_run_holds_the_machine() {
     let before = tickets(&project.sample);
     let run = piped(project.sample.kept_command().args(EVERY));
     let why = "the check did not end while the machine was held";
-    let doc = assert_json_exit(&output_within(run, Duration::from_secs(20), why), 0);
+    let doc = assert_json_exit(&output_within(run, HUNG, why), 0);
     assert_eq!(tickets(&project.sample), before, "{doc}");
     conforms(&project.sample, &["typecheck"], &doc);
     for row in doc["units"].as_array().unwrap() {

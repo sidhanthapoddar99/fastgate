@@ -43,18 +43,19 @@ impl Run<'_> {
     }
 
     /// Whether the report of `target`, which proved no pass, names all that a pass would have
-    /// checked. A build that failed does not say what else it would have read, a check says what it
-    /// read only when it found nothing, and no file that a test opened is read after a red run.
-    fn names_all(&self, target: &TargetReport, pending: &Pending) -> bool {
+    /// checked. A build that failed does not say what else it would have read, and neither does a
+    /// check whose tool broke off, and no file that a test opened is read after a red run.
+    pub(super) fn names_all(&self, target: &TargetReport, pending: &Pending) -> bool {
         let red = || target.cases.iter().any(|c| c.status == CaseStatus::Failed);
         let mut said = target.diagnostics.iter();
         let mut unbuilt = || said.any(|said| said.code.id == TARGET_FAILED.id);
-        !self.checked.contains_key(&target.name)
-            && match target.status {
-                TargetStatus::Passed => true,
-                TargetStatus::Failed => !pending.unread && red() && !unbuilt(),
-                TargetStatus::NotRun | TargetStatus::NoTests => false,
-            }
+        let is_check = self.checked.contains_key(&target.name);
+        match target.status {
+            TargetStatus::Failed if is_check => self.coverage.contains_key(&target.name),
+            TargetStatus::Failed => !pending.unread && red() && !unbuilt(),
+            TargetStatus::Passed => !is_check,
+            TargetStatus::NotRun | TargetStatus::NoTests => false,
+        }
     }
 
     /// Tells what became of the pass of `target`, which ended. `said` is what its note got to say of

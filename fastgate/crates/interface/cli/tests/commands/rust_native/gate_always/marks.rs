@@ -1,12 +1,12 @@
 //! The pass of a unit that always runs answers only for the unit's last start, whatever ended it.
 
 use super::{Always, fs, kept};
-use crate::common::busy::{Busy, piped, tickets, until};
+use crate::common::busy::{Busy, piped, tickets};
 use crate::common::interrupt::{interrupt_when, output_within};
 use crate::common::{assert_json_exit, git};
+use fastgate_base::test_wait::{HUNG, until};
 use std::path::{Path, PathBuf};
 use std::process::Output;
-use std::time::Duration;
 
 /// The first unit that starts while the folder outside holds `hold` waits until its `held` is gone.
 /// While that folder holds `left`, a unit leaves a process running.
@@ -136,7 +136,7 @@ fn a_green_unit_keeps_no_pass_when_another_run_ended_it_meanwhile() {
             let _ = fs::remove_file(red);
         }
         fs::remove_file(held.mark("held")).unwrap();
-        let out = output_within(gate, Duration::from_secs(60), "the gate did not end");
+        let out = output_within(gate, HUNG, "the gate did not end");
         assert_json_exit(&out, 0);
         match between {
             None => drop(held.0.at_once("no other run came between")),

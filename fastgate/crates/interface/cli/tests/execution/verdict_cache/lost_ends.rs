@@ -6,6 +6,7 @@ use crate::common::interrupt::{interrupt_when, kills_fastgate};
 use crate::common::{commit, document, target};
 use serde_json::Value;
 use std::fs;
+use std::path::Path;
 
 const MACHINE: &str = "[machine]\ncpu = '4'\nmemory = '2GiB'\n";
 const PROGRAM: &str = env!("CARGO_BIN_EXE_fastgate");
@@ -131,7 +132,7 @@ fn two_cases() -> Project {
                   per-file = { files = ['cases/*.txt'], command = ['sh', 'case', '{file}'] }\n";
     let project = project(MACHINE, target);
     let case = "case $1 in *1.txt) echo run >> 'GIT/ran';; esac\n[ -e 'GIT/red' ] || exit 0\n\
-                ! mkdir 'GIT/red/first' || exit 1\ntouch 'GIT/red/ready'\nsleep 60\n";
+                ! mkdir 'GIT/red/first' || exit 1\ntouch 'GIT/red/ready'\nsleep 600\n";
     project.write("case", case);
     project.write("cases/1.txt", "one");
     project.write("cases/2.txt", "two");
@@ -155,6 +156,54 @@ fn a_run_stopped_while_a_case_is_red_ends_the_pass() {
         fs::remove_dir_all(project.git.join("red")).expect("removed");
         project.fresh_once(&format!("a case was red when {words} was stopped"));
     }
+}
+
+/// A person sees the red case at once, and by then nothing may answer for it any more. That holds
+/// for a run that asks for no pass too.
+#[test]
+fn a_red_case_is_in_the_run_graph_while_its_target_still_runs() {
+    let words = "run --json --no-fail-fast t";
+    for words in [words, FRESH] {
+        red_while_it_runs(words);
+    }
+}
+
+fn red_while_it_runs(words: &str) {
+    let project = two_cases();
+    project.fresh_once("the graph is made");
+    let case = "if mkdir 'GIT/first'; then touch 'GIT/began'\n\
+                while [ ! -e 'GIT/go' ]; do sleep 0.05; done; exit 1; fi\n\
+                touch 'GIT/ready'\nsleep 60\n";
+    project.write("case", case);
+    let graph = || {
+        let list = |folder: &Path| fs::read_dir(folder).expect("listed");
+        let graphs = project.sample.home.path().join("fastgate/run-graphs");
+        let graph = list(&graphs).next().expect("a graph").expect("read");
+        let files = list(&graph.path()).map(|file| file.expect("read").path());
+        let logs = files.filter(|file| file.extension().is_some_and(|end| end == "log"));
+        logs.map(|log| fs::read(log).expect("a log"))
+            .collect::<Vec<_>>()
+    };
+    let is_there = |name: &str| project.git.join(name).is_file();
+    let (mut began, mut red) = (None, None);
+    let mut command = project.sample.kept_command();
+    command.envs(project.capacity);
+    command.args(words.split(' '));
+    let out = interrupt_when(&mut command, || {
+        if began.is_none() && is_there("began") {
+            began = Some(graph());
+            project.write(".git/go", "");
+        }
+        if is_there("ready") {
+            red = Some(graph());
+        }
+        red.is_some()
+    });
+    assert_eq!(out.status.code(), Some(130), "{out:?}");
+    assert!(
+        began.is_some() && began != red,
+        "{words}: only the start is there"
+    );
 }
 
 /// A script under a lease can stop a run of its own, as `timeout` does, and start the next one.
@@ -194,7 +243,7 @@ fn a_run_that_was_killed_before_its_lease_was_stopped_ends_its_pass() {
     let killed = format!(
         "'{PROGRAM}' {FRESH} & run=$!\n\
          while [ ! -e '{git}/red/ready' ]; do sleep 0.05; done\nkill -9 $run; wait $run\n\
-         touch '{git}/red/gone'\nsleep 60\n"
+         touch '{git}/red/gone'\nsleep 600\n"
     );
     let alive = format!("'{PROGRAM}' {FRESH}");
     for (script, until, ends) in [(&killed, "red/gone", true), (&alive, "red/ready", false)] {

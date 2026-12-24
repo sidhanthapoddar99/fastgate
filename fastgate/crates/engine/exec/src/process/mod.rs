@@ -21,17 +21,19 @@ pub const RETIREMENT_GRACE: Duration = Duration::from_secs(10);
 /// own hard kill and prove the retirement before the level above it does.
 const LEVEL_MARGIN: Duration = Duration::from_secs(2);
 
-#[cfg(feature = "test-retirement")]
-const FIXTURE_GRACE: Duration = Duration::from_millis(500);
-
-/// The active retirement and polite-stop grace; shortened only in test builds with
-/// `FG_TEST_SHORT_RETIREMENT=1` under `FG_TEST_RUNTIME`.
+/// The active retirement and polite-stop grace. Only a test build has another one, under
+/// `FG_TEST_RUNTIME`: half a second with `FG_TEST_SHORT_RETIREMENT=1`, and with
+/// `FG_TEST_LONG_RETIREMENT=1` one that no test reaches.
 pub fn retirement_grace() -> Duration {
     #[cfg(feature = "test-retirement")]
-    if std::env::var_os("FG_TEST_RUNTIME").is_some()
-        && std::env::var_os("FG_TEST_SHORT_RETIREMENT").is_some_and(|value| value == "1")
-    {
-        return FIXTURE_GRACE;
+    if std::env::var_os("FG_TEST_RUNTIME").is_some() {
+        let set = |name| std::env::var_os(name).is_some_and(|value| value == "1");
+        if set("FG_TEST_SHORT_RETIREMENT") {
+            return Duration::from_millis(500);
+        }
+        if set("FG_TEST_LONG_RETIREMENT") {
+            return Duration::from_secs(600);
+        }
     }
     RETIREMENT_GRACE
 }

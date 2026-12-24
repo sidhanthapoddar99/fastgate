@@ -1,11 +1,9 @@
 use super::{LIGHT_JOBS, Sample, code, fixture, fs, records, stdout, verify_stream};
+use crate::common::busy::until_beside;
 use crate::common::{self, interrupt, write};
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
 use serde_json::Value;
-use std::{
-    process::Stdio,
-    time::{Duration, Instant},
-};
+use std::process::Stdio;
 
 #[test]
 fn a_red_build_points_to_the_failed_targets_build_log() {
@@ -78,22 +76,9 @@ fn the_unguarded_foreground_inside_an_enclosing_lease_finishes_its_stream() {
         "fixture", env!("CARGO_BIN_EXE_fastgate"),
     ]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("enclosing lease");
     let root = sample.dir.path();
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !root.join("workload-ready").is_file() {
-        if child.try_wait().expect("queue status").is_some() {
-            let out = child.wait_with_output().unwrap();
-            panic!(
-                "enclosing lease ended before the workload started: {}\n{}",
-                stdout(&out),
-                common::stderr(&out)
-            );
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the unguarded target did not start"
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    until_beside(&mut child, "the unguarded target started", || {
+        root.join("workload-ready").is_file()
+    });
     let inner = fs::read_to_string(root.join("inner.pid")).unwrap();
     let pid = Pid::from_raw(inner.trim().parse().unwrap()).unwrap();
     let pin = pidfd_open(pid, PidfdFlags::empty()).expect("the foreground still owns the workload");

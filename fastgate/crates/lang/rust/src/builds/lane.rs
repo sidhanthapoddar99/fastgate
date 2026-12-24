@@ -157,7 +157,7 @@ impl Lanes {
     }
 
     /// The folder of each lane.
-    pub(super) fn dirs(&self) -> Vec<PathBuf> {
+    pub fn dirs(&self) -> Vec<PathBuf> {
         let numbers = self.numbers().into_iter();
         numbers.map(|number| self.dir(number)).collect()
     }
@@ -257,18 +257,6 @@ impl Lanes {
             },
             _lock: lock,
         }))
-    }
-
-    /// Every lane but the one used last, each with when that was. A project goes on without them: its
-    /// runs then take turns.
-    pub fn spare(&self) -> Vec<(Option<u64>, PathBuf)> {
-        let numbers = self.numbers().into_iter();
-        let mut lanes: Vec<_> = numbers
-            .map(|number| (self.used_at(number), self.dir(number)))
-            .collect();
-        lanes.sort();
-        lanes.pop();
-        lanes
     }
 
     /// Every lane with its size, the one unused longest first.

@@ -39,6 +39,7 @@ fn database(name: &str, helper: &str, root: &Path, marks: &Path) -> Database {
             image: IMAGE.into(),
             initdb_args: vec!["--no-data-checksums".into()],
             settings: vec!["default_toast_compression=pglz".into()],
+            container_named: true,
             shards: 1,
             max_connections: 100,
             memory: "1g".into(),

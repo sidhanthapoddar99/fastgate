@@ -7,9 +7,10 @@ use crate::app::opened::OpenTarget;
 use crate::cx::Cx;
 use crate::fmt;
 use crate::model::graph::{Column, Graph, Node, Source, State};
-use crate::pages::ran;
+use crate::pages::ran::{self, some};
 use crate::pages::said::Tip;
 use fastgate_base::progress::Target;
+use fastgate_base::wait_for::WaitFor;
 use fastgate_status::CommandRun;
 
 /// The record that a graph was made from.
@@ -19,9 +20,6 @@ pub(crate) enum Subject<'a> {
     /// One that goes on, at this moment on the clock of its targets.
     Doing(&'a [Target], u64),
 }
-
-/// So many names or checks stand in a tip.
-const MOST: usize = 6;
 
 pub(crate) fn tip(cx: &Cx<'_>, (graph, of): (&Graph, &Subject<'_>), on: &On) -> Tip {
     match on {
@@ -49,10 +47,17 @@ fn node(cx: &Cx<'_>, graph: &Graph, of: &Subject<'_>, at: usize) -> Tip {
             let by: Vec<usize> = graph.needing(at).collect();
             tip.fact("Needed by", names(&by).unwrap_or_else(|| "nothing".into()))
         }
-        _ => tip.fact("Needs", needs(graph, node)),
+        _ => {
+            let build = match (of, node.build.map(|at| graph.nodes[at].source)) {
+                (Subject::Ended(run, _), Some(Source::Build(at))) => tested(run, at, &node.name),
+                _ => None,
+            };
+            tip.maybe("Build", build).fact("Needs", needs(graph, node))
+        }
     };
     let last = graph.last.and_then(|last| match () {
         () if last.node == at => Some("the run could not end before it"),
+        () if last.build == Some(at) => Some("what ended last had to wait for it"),
         () if last.after == Some(at) => Some("what ended last started once it was done"),
         () => None,
     });
@@ -78,6 +83,9 @@ fn known(cx: &Cx<'_>, node: &Node, of: &Subject<'_>) -> Tip {
         (Subject::Ended(run, _), Source::Reused(at)) if at < run.reused.len() => {
             ran::reused(&run.reused[at])
         }
+        (Subject::Ended(run, _), Source::Build(at)) => {
+            ran::shared_build(run, at).unwrap_or_else(|| Tip::new(node.name.clone()))
+        }
         (Subject::Doing(targets, now_ms), Source::Target(at)) if at < targets.len() => {
             ran::doing_tip(&targets[at], *now_ms)
         }
@@ -93,6 +101,16 @@ fn known(cx: &Cx<'_>, node: &Node, of: &Subject<'_>) -> Tip {
     }
 }
 
+/// Which shared build the target `name` took its tests from.
+fn tested(run: &CommandRun, at: usize, name: &str) -> Option<String> {
+    let build = run.graph.as_ref()?.builds.as_ref()?.get(at)?;
+    let title = build.title();
+    Some(match build.made_by == name {
+        true => format!("{title}, which other targets used too"),
+        false => format!("{title}, which {} made", build.made_by),
+    })
+}
+
 /// What only the record of a script says.
 fn ran_script(tip: Tip, run: &CommandRun, at: usize) -> Tip {
     let scripts = run.graph.as_ref().map(|graph| graph.scripts.as_slice());
@@ -101,7 +119,7 @@ fn ran_script(tip: Tip, run: &CommandRun, at: usize) -> Tip {
     };
     let into = |ms| format!("{} into the run", fmt::took(ms));
     let waited = script.waited_ms.filter(|ms| *ms > 0);
-    let waited = waited.map(|ms| format!("{} for room on the machine", fmt::took(ms)));
+    let waited = waited.map(|ms| format!("{} {}", fmt::took(ms), WaitFor::Room.text()));
     tip.maybe("Started", script.start_ms.map(into))
         .maybe("Waited", waited)
 }
@@ -143,14 +161,4 @@ fn fold(graph: &Graph, nodes: &[usize]) -> Tip {
         .fact("They are", label::counts(of(), false))
         .fact("Names", some(&names))
         .fact("Open", "a click shows each of them, z all of the picture")
-}
-
-/// The first of them by name, and how many more there are.
-fn some(names: &[&str]) -> String {
-    let more = names.len().saturating_sub(MOST);
-    let shown = names[..names.len() - more].join(", ");
-    match more {
-        0 => shown,
-        n => format!("{shown} and {n} more"),
-    }
 }

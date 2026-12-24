@@ -8,6 +8,7 @@ pub(crate) mod admin;
 mod files;
 mod found;
 mod image;
+mod network;
 mod start;
 
 use files::{RECORD_FORMAT, write_private};
@@ -44,6 +45,9 @@ pub struct Spec {
     pub initdb_args: Vec<String>,
     /// The project's server settings, `name=value`, in order.
     pub settings: Vec<String>,
+    /// Whether a value of the project's table names the server's container, so something reaches
+    /// the server there, on PostgreSQL's own port.
+    pub container_named: bool,
     pub shards: u16,
     pub max_connections: u32,
     pub memory: String,
@@ -74,7 +78,7 @@ impl Spec {
     /// The container layout: shards and the caps of each. A change makes another server, never a
     /// silent reuse of one with other caps, and never a replacement of a server another checkout uses.
     pub fn layout(&self) -> Vec<String> {
-        vec![
+        let mut layout = vec![
             format!("records={}", crate::records::FORMAT),
             "database-acl=3".into(),
             format!("case-parameters={}", crate::roles::CASE_PARAMETERS),
@@ -82,7 +86,11 @@ impl Spec {
             format!("shards={}", self.shards),
             format!("memory={}", self.memory),
             format!("tmpfs={}", self.tmpfs),
-        ]
+        ];
+        if self.may_share_network() {
+            layout.push("network=machine".into());
+        }
+        layout
     }
 }
 

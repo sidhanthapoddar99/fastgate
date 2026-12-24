@@ -4,6 +4,7 @@
 
 use super::rust_pool::{builds_until, log, own_harness, step_until, workspace};
 use crate::common::{Sample, fixture, target, write};
+use fastgate_base::test_wait::HUNG;
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
@@ -163,9 +164,9 @@ fn a_target_takes_the_slots_of_one_that_ended_before_it_asked() {
     write(root, "late/tests/cases.rs", LISTS_LATE);
 
     let (child, runtime) = spawned(&sample, &["run", "first", "late", "--json"]);
-    let deadline = Instant::now() + Duration::from_secs(100);
+    let begun = Instant::now();
     let over = || state_of(&sample, runtime.path(), "first").as_deref() == Some("passed");
-    while !over() && Instant::now() < deadline {
+    while !over() && begun.elapsed() < HUNG {
         std::thread::sleep(Duration::from_millis(50));
     }
     let over = over();
@@ -324,9 +325,9 @@ fn a_target_that_waits_to_build_again_holds_no_slot() {
 
     let args = ["run", "first", "later", "--json", "--no-fail-fast"];
     let (child, _runtime) = spawned(&sample, &args);
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let begun = Instant::now();
     let taken = || fs::read_dir(root.join("seats")).map_or(0, Iterator::count);
-    while taken() < MACHINE && Instant::now() < deadline {
+    while taken() < MACHINE && begun.elapsed() < HUNG {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(taken(), MACHINE, "`later` runs on every slot");

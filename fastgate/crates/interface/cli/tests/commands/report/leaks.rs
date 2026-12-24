@@ -4,6 +4,7 @@
 
 use super::{PINNED, WHAT, draft, fake_gh, gh_calls, read};
 use crate::common::{Sample, code, git, stdout};
+use fastgate_base::test_wait::until;
 use std::fs;
 
 /// Another checkout on this machine, under the account's home, whose run holds a lease while the
@@ -16,7 +17,7 @@ fn the_doctor_part_names_no_other_checkout_and_no_disk() {
     fs::create_dir_all(other.join("target")).expect("another checkout");
     crate::common::write_project(
         other.join("fastgate.toml"),
-        "[target.t]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"touch started; sleep 60\"]\n",
+        "[target.t]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"touch started; sleep 600\"]\n",
     )
     .expect("its config");
     git(&other, &["init", "-q", "-b", "main"]);
@@ -38,14 +39,7 @@ fn the_doctor_part_names_no_other_checkout_and_no_disk() {
     let mut running = s.command();
     running.args(["run", "--dir", &at]).env("PATH", &path);
     let mut running = Running(running.spawn().expect("a run in the other checkout"));
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while !other.join("started").exists() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the other run never started"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
+    until("the other run starts", || other.join("started").exists());
     let (_, file) = draft(&s, &path, WHAT, &[]);
     running.stop();
     let text = read(&file);

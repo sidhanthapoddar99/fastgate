@@ -208,7 +208,7 @@ pub(in crate::commands::native_check) fn check(
             .start_scan(&loaded.root, threads, left_out)
     };
     let started = LeftOut::new(&loaded.root, loaded.project.fastignore.clone())
-        .map(|left_out| left_out.building_in(build_folders.values().cloned()))
+        .map(|left_out| left_out.building_in(build_folders.values().map(|it| it.path.clone())))
         .map(|left_out| match reads(&selected, observed) {
             Some(reads) => left_out.standing(&pick.tracked, threads, reads),
             None => left_out,
@@ -309,10 +309,10 @@ pub(in crate::commands::native_check) fn check(
     held.map_err(|why| super::super::scan_failed(&why, loaded))??;
     let proved = fresh.iter().map(|unit| {
         let mut proved = retained.checked(unit);
-        if let Some(clean) = &mut proved.clean {
+        if let Some(over) = &mut proved.coverage {
             // One build answered for a twin too.
             let ran = twins.get(unit.name()).copied().unwrap_or(unit.name());
-            clean.built = build_reads.of(ran);
+            over.built = build_reads.of(ran);
         }
         (unit.name().to_owned(), proved)
     });

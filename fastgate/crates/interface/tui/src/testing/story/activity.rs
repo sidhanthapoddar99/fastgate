@@ -48,7 +48,7 @@ pub(super) fn activity() -> Activity {
     Activity {
         read_at_ms: super::NOW as u64 - 300,
         oldest_ms: Some(at(i64::from(OLDEST), "09:12")),
-        keep_days: 92,
+        keep_days: 90,
         hours,
         days,
         starters,
@@ -151,10 +151,10 @@ fn add(day: &mut Vec<Bucket>, b: &Bucket) {
     d.waited_memory += b.waited_memory;
 }
 
-/// The habits of each starter over 1, 7, 30 and 92 days.
+/// The habits of each starter over 1, 7, 30 and 90 days.
 fn sums(days: &[Bucket]) -> Vec<StarterSums> {
     let mut all = Vec::new();
-    for range in [1u32, 7, 30, 92] {
+    for range in [1u32, 7, 30, 90] {
         for (starter, _) in STARTERS {
             let mine = days
                 .iter()

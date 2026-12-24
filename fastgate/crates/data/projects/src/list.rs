@@ -5,10 +5,15 @@ use crate::holds::{self, Bytes};
 use crate::place::{Places, Temporary};
 use fastgate_analytics::projects::Stored;
 use fastgate_analytics::timings;
+use fastgate_base::fs::io_fault;
+use fastgate_base::time::now_ms;
 use fastgate_diag::{Diagnostic, codes::home as code};
-use fastgate_store::{Area, Home, ProjectId};
+use fastgate_store::{Area, Home, Kind, ProjectId, run_graphs};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
+
+/// How long after its last run a temporary project is removed by itself.
+const TEMPORARY_FOR_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 /// What fastgate keeps of one project.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -41,6 +46,13 @@ impl Project {
     /// Measures what it takes on the disk, which walks its folders in the home.
     pub fn measure(&mut self, home: &Home) {
         self.bytes = self.id().map(|id| Bytes::of(home, &id));
+    }
+
+    /// Whether all of it goes by itself: it is temporary, and nothing used it for a week.
+    pub fn goes(&self) -> bool {
+        let long_ago = i64::try_from(now_ms()).unwrap_or(0) - TEMPORARY_FOR_MS;
+        let is_unused = self.last_use_ms.is_some_and(|last| last < long_ago);
+        self.temporary && is_unused && self.active.is_none()
     }
 
     pub(crate) fn id(&self) -> Option<ProjectId> {
@@ -102,12 +114,18 @@ pub(crate) fn known(home: &Home) -> fastgate_diag::Result<BTreeMap<String, Store
         Some(reader) => fastgate_analytics::projects::stored(&reader)?,
         None => BTreeMap::new(),
     };
-    // The queue's folders do not record their project, and one that has a folder there ran.
-    let recorded = holds::areas().filter(|area| *area != Area::Queue);
+    // The queue's folders do not record their project, and one that has a folder there ran. The
+    // graphs have a note of their own.
+    let recorded = holds::areas().filter(|area| area.kind() == Kind::PerProject);
     for area in recorded.chain([Area::Removed]) {
         for project in home.projects_in(area)? {
             found.entry(project.to_string()).or_default();
         }
+    }
+    let graphs = home.path(Area::RunGraphs);
+    let graphs = run_graphs::all(home).map_err(|e| io_fault(&graphs, "listed", &e))?;
+    for project in graphs.into_iter().filter_map(|graph| graph.project) {
+        found.entry(project.to_string()).or_default();
     }
     let checked = fastgate_vulnerabilities::checkouts(home);
     for (project, checkout, at_ms) in checked.map_err(|why| unread(&why))? {

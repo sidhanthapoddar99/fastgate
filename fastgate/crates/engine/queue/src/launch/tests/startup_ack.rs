@@ -3,9 +3,10 @@ use crate::machine::procs;
 use crate::stalls;
 use crate::store::Liveness;
 use fastgate_base::deadline::MonotonicDeadline;
+use fastgate_base::test_wait::{HUNG, once, until};
 use std::ffi::OsString;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const DISPATCH: &str = "held-startup-ack-launcher";
 
@@ -238,8 +239,8 @@ fn a_missing_startup_ack_retires_the_owned_launcher_and_keeps_the_charge() {
         Liveness::Dead
     );
     std::fs::write(&release, b"").unwrap();
-    assert!(procs::exited_within(&launcher, Duration::from_secs(30)).unwrap());
-    assert!(procs::exited_within(&payload, Duration::from_secs(30)).unwrap());
+    assert!(procs::exited_within(&launcher, HUNG).unwrap());
+    assert!(procs::exited_within(&payload, HUNG).unwrap());
     let receipt = read_ack(&ack, registration.seq)
         .unwrap()
         .expect("retirement receipt");
@@ -292,11 +293,7 @@ fn a_first_look_after_the_start_limit_finds_the_command_that_started_in_time() {
     else {
         panic!("unexpected cancellation");
     };
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while started.command_pid().is_none() {
-        assert!(Instant::now() < deadline, "the command did not start");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    until("the command to start", || started.command_pid().is_some());
     started.startup.opening = MonotonicDeadline::after(Duration::ZERO).unwrap();
     // The command ends only once this look has found it.
     started.observe_command(move |_, _| std::fs::write(&release, "").is_ok());
@@ -330,7 +327,7 @@ fn payload(ready: &Path, retiring: &Path, release: &Path) -> Vec<OsString> {
         "-c",
         r#"trap 'touch "$2"; while [ ! -e "$3" ]; do sleep 0.02; done; exit 0' TERM
 printf '%s\n' "$$" > "$1"
-sleep 120 & wait"#,
+sleep 600 & wait"#,
         "hold-until-retirement",
     ]
     .into_iter()
@@ -339,32 +336,16 @@ sleep 120 & wait"#,
     .collect()
 }
 
+#[track_caller]
 pub(crate) fn wait_for(path: &Path) {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !path.is_file() {
-        assert!(
-            Instant::now() < deadline,
-            "{} did not arrive",
-            path.display()
-        );
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    until(&path.display().to_string(), || path.is_file());
 }
 
 fn started_payload(ready: &Path) -> u32 {
-    wait_for(ready);
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        let text = std::fs::read_to_string(ready).unwrap();
-        if let Ok(pid) = text.trim().parse() {
-            return pid;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the payload did not write its PID"
-        );
-        std::thread::yield_now();
-    }
+    once(|| {
+        let text = std::fs::read_to_string(ready).unwrap_or_default();
+        text.trim().parse().map_err(|_| "the payload's PID")
+    })
 }
 
 #[test]

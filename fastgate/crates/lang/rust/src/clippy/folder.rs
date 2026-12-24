@@ -4,8 +4,9 @@
 use crate::inputs::Surroundings;
 use crate::toolchain;
 use fastgate_base::path::{canonical, lexical};
+use fastgate_lint::run::BuildFolder;
 use fastgate_workspace::check::{Tool, Unit};
-use fastgate_workspace::config::Run;
+use fastgate_workspace::config::{Run, RunKind, TestProfile};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -26,7 +27,7 @@ pub fn of_tests<'a>(
     root: &Path,
     units: impl Iterator<Item = &'a Unit>,
     runs: impl Iterator<Item = &'a Run>,
-) -> BTreeMap<PathBuf, PathBuf> {
+) -> BTreeMap<PathBuf, BuildFolder> {
     let clippy = units.filter(|unit| unit.tool == Tool::Clippy);
     let around: BTreeMap<PathBuf, Around> = clippy
         .filter_map(|unit| Some((canonical(unit.cwd(root)).ok()?, unit)))
@@ -41,6 +42,7 @@ pub fn of_tests<'a>(
     let mut compilers = Compilers::default();
     let mut found: BTreeMap<PathBuf, BTreeSet<PathBuf>> = BTreeMap::new();
     let mut apart = BTreeSet::new();
+    let mut ways: BTreeMap<PathBuf, Vec<(&Path, Option<&TestProfile>)>> = BTreeMap::new();
     for run in runs {
         let paths = match crate::builds::disk_paths(root, run) {
             None => continue,
@@ -63,6 +65,8 @@ pub fn of_tests<'a>(
             }
             _ => continue,
         }
+        let way = (run.cwd.as_deref().unwrap_or(root), profile(run));
+        ways.entry(workspace.clone()).or_default().push(way);
         found.entry(workspace).or_default().insert(lexical(target));
     }
     found.retain(|workspace, _| !apart.contains(workspace));
@@ -75,7 +79,15 @@ pub fn of_tests<'a>(
         let (Some(folder), None) = (folders.next(), folders.next()) else {
             return None;
         };
-        Some((workspace, usable(&root, &folder, &mut made)?))
+        let path = usable(&root, &folder, &mut made)?;
+        // Tests that build in two ways leave no single way to build like them.
+        let mut ways = ways.remove(&workspace).unwrap_or_default();
+        ways.dedup_by_key(|(_, profile)| *profile);
+        let tests = match ways[..] {
+            [(cwd, Some(profile))] => Some((cwd.to_owned(), profile.clone())),
+            _ => None,
+        };
+        Some((workspace, BuildFolder { path, tests }))
     };
     let usable = found.into_iter().filter_map(one).collect();
     if !made.is_empty() {
@@ -90,7 +102,7 @@ pub fn of_tests<'a>(
 pub fn builds_in(
     root: &Path,
     unit: &Unit,
-    folders: &BTreeMap<PathBuf, PathBuf>,
+    folders: &BTreeMap<PathBuf, BuildFolder>,
 ) -> Option<PathBuf> {
     if unit.tool != Tool::Clippy {
         return None;
@@ -98,8 +110,17 @@ pub fn builds_in(
     let manifest = unit.cwd(root).join("Cargo.toml");
     let workspace = crate::builds::workspace::root_of(root, manifest.to_str()?).ok()?;
     let workspace = canonical(&workspace).ok()?;
-    let shared = folders.get(&workspace).cloned().unwrap_or(workspace);
-    Some(own(&unit.args, shared))
+    let shared = folders.get(&workspace).map(|folder| folder.path.clone());
+    Some(own(&unit.args, shared.unwrap_or(workspace)))
+}
+
+/// fastgate's settings of Cargo's test profile for `run`. `None` when the run names a profile of its
+/// own.
+fn profile(run: &Run) -> Option<&TestProfile> {
+    match &run.kind {
+        RunKind::Rust(test) if test.build.profile.is_none() => Some(&test.build.settings.profile),
+        _ => None,
+    }
 }
 
 /// Where a unit with `args` builds when its workspace builds in `folder`: there, or in a folder of its
@@ -279,7 +300,7 @@ mod tests {
         let folder = found.remove(&root);
         assert!(found.is_empty(), "{found:?}");
         assert_eq!(folder.is_some(), root.join("target").exists());
-        folder.map(|folder| folder.strip_prefix(&root).unwrap().to_owned())
+        folder.map(|folder| folder.path.strip_prefix(&root).unwrap().to_owned())
     }
 
     /// All tests of the workspace build in one folder that Git ignores, with the compiler, the

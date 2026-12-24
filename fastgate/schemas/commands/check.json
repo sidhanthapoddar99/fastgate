@@ -170,6 +170,10 @@
                     "type": "boolean",
                     "description": "Whether the file is eligible for automatic tracking on Linux. The run must observe the read. An ordinary run can watch up to 4,096 folders and an audit up to 65,536."
                   },
+                  "program": {
+                    "type": "boolean",
+                    "description": "Whether it is a program in Cargo's build folder that nothing counts, neither itself nor its sources. After a new build of it the old pass still answers."
+                  },
                   "place": {
                     "oneOf": [
                       {
@@ -204,6 +208,7 @@
                   "own",
                   "git",
                   "counted_on_linux",
+                  "program",
                   "place"
                 ],
                 "additionalProperties": false

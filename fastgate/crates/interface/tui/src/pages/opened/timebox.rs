@@ -64,6 +64,10 @@ pub(crate) fn scrolled(cx: &Cx<'_>, run: &CommandRun, width: u16) -> Said {
     for (row, line) in rows.iter().zip(lines) {
         match row {
             Row::Whole => said.parts(line, timeline::parts(cx, &drawn, width)),
+            Row::Build(at) => match ran::shared_build(run, *at) {
+                Some(tip) => said.told(line, tip),
+                None => said.add([line]),
+            },
             Row::Target(at) => said.told(line, table::tip(cx, &drawn, Spot::Target(*at))),
             Row::ReusedOne(at) => said.told(line, ran::reused(&run.reused[*at])),
             _ => said.add([line]),
@@ -152,8 +156,12 @@ impl<'a> TimeBox<'a> {
     }
 
     /// All that is known of the row of the table on this line. A bar has its row for that, so it
-    /// tells it only where there is no room for the table.
+    /// tells it only where there is no room for the table. A build has no row there.
     pub(crate) fn tip(&self, cx: &Cx<'_>, line: usize) -> Option<Tip> {
+        let bar = line.checked_sub(1).and_then(|at| self.bars.get(at));
+        if let Some(Row::Build(at)) = bar {
+            return ran::shared_build(self.drawn.run, *at);
+        }
         if self.table.is_some() && self.in_table(line).is_none() {
             return None;
         }

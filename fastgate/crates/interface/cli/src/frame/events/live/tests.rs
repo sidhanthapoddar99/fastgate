@@ -250,6 +250,23 @@ fn the_summary_marks_each_target_and_ends_with_the_verdict_next_and_the_log() {
     );
 }
 
+/// It has a line of its own, where the longest waits stand. A run that has nothing to say of its end
+/// has none.
+#[test]
+fn a_run_says_what_set_its_end_below_its_verdict() {
+    let mut doc = settled("green", false);
+    doc["targets"][0]["start_wait"] = json!({"waited_ms": 62_000, "why": "memory is low"});
+    let shown = |doc: &Value| text(&run::summary(&summary(doc, Some("/l")), 120, &theme()));
+    let without = shown(&doc);
+    let said = "gen 9.0s, then the build of api and web 16s, then api 1m02s set the end of the run";
+    doc["end_set_by"] = json!({"works": [], "text": said});
+    let line = format!("end: {said}\n");
+    let with = shown(&doc);
+    assert_eq!(with.replacen(&line, "", 1), without);
+    let after = with.split_once(&line).expect("its line").1;
+    assert!(after.starts_with("waited: target `api`: "), "{with}");
+}
+
 /// A green run names what a pass does not count and what it waited for in vain, each in one line.
 #[test]
 fn a_green_run_ends_with_each_warning_of_what_a_pass_counts() {

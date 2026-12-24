@@ -75,6 +75,9 @@ pub(crate) fn of_doing(targets: &[Target], steps: &[Step], now_ms: u64) -> Graph
     let mut graph = Graph {
         nodes,
         last: None,
+        chain: None,
+        waits: Vec::new(),
+        knows_builds: false,
         goes_on: true,
         folder_wait_ms: None,
         outside: Vec::new(),

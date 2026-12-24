@@ -2,6 +2,7 @@
 //! holds the lease's unit, or the coordinator, which started the targets and records them.
 
 use super::*;
+use crate::common::busy::until_beside;
 
 /// The target ignores SIGTERM and has a child in a session of its own, which no process group
 /// reaches. `quick` is the next run, which clears what a killed one recorded.
@@ -97,16 +98,12 @@ impl Asleep {
     /// one more run, its private records are gone.
     fn nothing_is_left(mut self) {
         for (who, label) in self.tree.iter().zip(["sleeper", "detached child"]) {
-            assert_exits_within(who, ARRIVES, label);
+            assert_exits(who, label);
         }
         self.guard.sleeper_pid = None;
         let answer = self.starter.wait().expect("the starter ends");
         assert_ne!(answer.code(), Some(0), "a killed run never passes");
-        let gone = Instant::now() + ARRIVES;
-        while self.lease.exists() && Instant::now() < gone {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert!(!self.lease.exists(), "left: {}", self.lease.display());
+        until("the lease's unit goes", || !self.lease.exists());
         let next = self.sample.run(&["run", "quick", "--json"]);
         assert_eq!(next.status.code(), Some(0), "{next:?}");
         let records: Vec<_> = fs::read_dir(self.sample.scratch())
@@ -256,12 +253,9 @@ budget = "30s"
         .stderr(Stdio::null())
         .spawn()
         .expect("spawn the shared lease");
-    let started = Instant::now() + ARRIVES;
-    while !(at("detached.pid").exists() && at("other-started").exists()) {
-        assert!(Instant::now() < started, "both targets start");
-        assert!(shell.try_wait().expect("poll the shell").is_none());
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    until_beside(&mut shell, "both targets started", || {
+        at("detached.pid").exists() && at("other-started").exists()
+    });
     let who = |file: &str| {
         let pid = fs::read_to_string(at(file)).expect("read a pid");
         Identity::of(pid.trim().parse().expect("a pid"))
@@ -276,11 +270,11 @@ budget = "30s"
     kill_process(pid, Signal::KILL).expect("SIGKILL one coordinator");
     // The command ends too, so nothing but the unit still names the detached child.
     fs::write(at("release-killed"), "").expect("let the command end");
-    assert_exits_within(&leader, ARRIVES, "the killed run's command");
+    assert_exits(&leader, "the killed run's command");
 
     let next = sample.run(&["run", "quick", "--json"]);
     assert_eq!(next.status.code(), Some(0), "{next:?}");
-    assert_exits_within(&detached, ARRIVES, "the killed run's detached child");
+    assert_exits(&detached, "the killed run's detached child");
     guard.sleeper_pid = None;
     assert!(
         shell.try_wait().expect("poll the shell").is_none(),

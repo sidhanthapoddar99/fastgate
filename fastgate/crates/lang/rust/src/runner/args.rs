@@ -30,6 +30,12 @@ pub(super) fn cargo_selection_args(build: &RustBuild) -> Vec<String> {
     args
 }
 
+/// The packages that Cargo's words `argv` name. None when they ask for all of them.
+pub(super) fn packages(argv: &[String]) -> Vec<String> {
+    let named = argv.windows(2).filter(|two| two[0] == "-p");
+    named.map(|two| two[1].clone()).collect()
+}
+
 pub(super) fn cargo_target_args(targets: &RustTargets) -> impl Iterator<Item = String> + '_ {
     [
         (targets.lib, "--lib"),

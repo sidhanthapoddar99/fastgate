@@ -1,5 +1,6 @@
 //! A command can request one private copy per process it starts.
 use super::*;
+use crate::common::interrupt::STOPS;
 
 const BATCH: &str = r#"inputs: []
 copies: 3
@@ -189,8 +190,7 @@ except TimeoutError:
             let manifest = Path::new(path.trim_end());
             assert!(manifest.is_file());
             cancellation::cancel(p, env);
-            conn.set_read_timeout(Some(std::time::Duration::from_secs(15)))
-                .unwrap();
+            conn.set_read_timeout(Some(STOPS)).unwrap();
             assert_eq!(
                 conn.read(&mut [0u8; 1]).unwrap(),
                 0,

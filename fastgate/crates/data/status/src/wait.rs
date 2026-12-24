@@ -73,6 +73,12 @@ fn holder(r: &Running) -> Holder {
     }
 }
 
+/// The queue's own word for `reason`, as its JSON has it, so the two never differ.
+pub fn kind(reason: &fastgate_schedule::schedule::Reason) -> Option<String> {
+    let value = serde_json::to_value(reason).ok()?;
+    value.get("kind")?.as_str().map(str::to_owned)
+}
+
 /// What a run waited for, to say after a time: `18s for memory`. `kind` is the queue's own word.
 /// `None`: the word says nothing to a person, or a newer queue made it.
 pub fn for_what(kind: &str) -> Option<&'static str> {

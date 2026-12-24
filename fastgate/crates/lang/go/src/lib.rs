@@ -6,6 +6,7 @@
 pub mod cache;
 mod goflags;
 mod listed;
+mod lists;
 mod pass;
 mod runner;
 mod settings;

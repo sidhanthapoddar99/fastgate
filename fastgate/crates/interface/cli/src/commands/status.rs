@@ -4,6 +4,7 @@ mod worktree;
 
 use super::load_args::{CONFIG_VARS, load_args, load_options};
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
+use clap::builder::PossibleValue;
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_base::format::bytes;
 use fastgate_base::progress::runs_long;
@@ -100,10 +101,16 @@ fn command() -> Command {
             Arg::new("activity")
                 .long("activity")
                 .value_name("DAYS")
-                .value_parser(["1", "7", "30", "92"])
+                .value_parser([
+                    PossibleValue::new("1"),
+                    PossibleValue::new("7"),
+                    PossibleValue::new("30"),
+                    // The number that the store kept before a person could set it.
+                    PossibleValue::new(ALL).alias("92"),
+                ])
                 .requires("machine")
                 .requires("json")
-                .help("Also add up the kept commands of the last DAYS days and as many before, by hour, day, starter and project, as the live view's Activity page shows them [default: not read]"),
+                .help("Also add up the kept commands of the last DAYS days, or of all that `[retention] history-days` keeps, and as many before, by hour, day, starter and project, as the live view's Activity page shows them [default: not read]"),
         )
         .args(load_args())
 }
@@ -115,6 +122,9 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         worktree::run(m)
     }
 }
+
+/// The word for every day that is kept.
+const ALL: &str = "all";
 
 /// How many runs a one-shot document lists unless `--runs` says, so a script that reads it stays
 /// small.
@@ -147,12 +157,12 @@ fn machine_status(m: &ArgMatches) -> Result<Outcome, Failure> {
     let mut gatherer = Gatherer::new(setup);
     // The sums behind the view's Activity page come only when asked: they can be megabytes on a
     // busy store, and the read adds up every kept command.
-    let days = m
-        .get_one::<String>("activity")
-        .and_then(|d| d.parse::<u32>().ok());
+    let days = m.get_one::<String>("activity");
     gatherer.want_activity(days.is_some());
     let mut status = gatherer.gather();
     if let (Some(days), Part::Read(activity)) = (days, &mut status.activity) {
+        // Every day but the three numbers stands for all of them, which are at least the 30.
+        let days = days.parse().unwrap_or(activity.keep_days.max(30));
         keep_days(activity, days);
     }
     Ok(Outcome::new()
@@ -229,7 +239,10 @@ fn text(s: &Status) -> String {
         }
         for waiting in &queue.waiting {
             let context = waiting.queue_context();
-            let _ = write!(out, "waiting   {} {}", waiting.run, waiting.why);
+            let word = waiting.kind.as_deref();
+            let word = word.and_then(fastgate_status::wait::for_what);
+            let word = word.map(|word| format!(" {word}:")).unwrap_or_default();
+            let _ = write!(out, "waiting   {}{word} {}", waiting.run, waiting.why);
             if !context.is_empty() {
                 let _ = write!(out, " · {context}");
             }

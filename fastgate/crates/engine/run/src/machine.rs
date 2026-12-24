@@ -33,7 +33,8 @@ pub type Tell = Box<dyn Fn(Told<'_>) + Send + Sync>;
 
 /// A held share. The run drops it only after its process trees retire.
 pub trait Share {
-    /// Unix milliseconds when this run received its own grant, when known.
+    /// Unix milliseconds when this run received its own grant, or when it began in the older grant
+    /// of its gate. `None` when nobody knows it.
     fn granted_at_ms(&self) -> Option<u64> {
         None
     }
@@ -302,7 +303,7 @@ fn sample(files: &mut PressureFiles) -> Result<(f64, bool), ()> {
         };
         return Ok((load, over_full(Some(load), Some(1.0), Some(0.0), Some(0.0))));
     }
-    let cpus = std::thread::available_parallelism().map_err(|_| ())?.get() as f64;
+    let cpus = fastgate_base::threads::own().map_err(|_| ())?.get() as f64;
     let load = host::loadavg().ok_or(())? / cpus;
     let memory = host::available_memory_share().ok_or(())?;
     let cpu = host::pressure("cpu", "some", &mut files.cpu);

@@ -71,7 +71,7 @@ fn commands_that_build_in_one_folder_take_turns_with_all_threads() {
     assert_eq!(widths, "8\n8\n8\n");
     assert_eq!(reasons(&doc), ["builds", "builds", "setup"], "{doc}");
     let log = fs::read_to_string(doc["log"]["path"].as_str().expect("a log")).expect("a log");
-    let told = log.contains("longest in-run queue") && log.contains(" for builds)");
+    let told = log.contains("longest in-run queue") && log.contains(" for another build)");
     assert!(told, "{log}");
 }
 

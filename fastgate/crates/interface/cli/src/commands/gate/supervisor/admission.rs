@@ -118,7 +118,7 @@ impl Learns<'_> {
     /// Records a green gate that settled and cleaned up. Only one that ran all of these targets
     /// fresh says what they need. A history that cannot be written changes nothing for this gate.
     pub(super) fn green(self, lease: &Lease, sample: MeasuredRun, report: &Report) {
-        let sample = sample.without_loan(lease);
+        let sample = sample.without_loan(lease).started_on(lease.threads());
         if let Some(history) = self.history
             && report.ran_fresh(&self.targets)
         {

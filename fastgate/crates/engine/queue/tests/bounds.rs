@@ -2,6 +2,7 @@
 //! after a run asked still counts the runs under it, and one lowered below the ask, or that cannot
 //! be read, ends the wait.
 
+use fastgate_base::test_wait::until;
 use fastgate_diag::codes::queue as code;
 use fastgate_queue::{Probe, Queue, Store};
 use fastgate_schedule::Machine;
@@ -71,11 +72,7 @@ fn wait_then(change: impl FnOnce(&Path)) -> fastgate_diag::Diagnostic {
     std::thread::sleep(Duration::from_millis(300));
     assert!(!waiter.is_finished(), "the waiter waits for threads");
     change(&cg);
-    let end = std::time::Instant::now() + Duration::from_secs(30);
-    while !waiter.is_finished() {
-        assert!(std::time::Instant::now() < end, "the waiter still waits");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    until("the waiter to give up", || waiter.is_finished());
     *waiter.join().expect("joins").expect_err("it never starts")
 }
 

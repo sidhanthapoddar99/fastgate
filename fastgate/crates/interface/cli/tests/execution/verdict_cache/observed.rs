@@ -5,9 +5,9 @@
 
 use super::whole::{Project, why};
 use crate::common::{commit, document, target};
+use fastgate_base::test_wait::until;
 use serde_json::Value;
 use std::fs;
-use std::time::{Duration, Instant};
 
 /// A lane of the note and `data`, beside the lane `other`.
 const LANE: &str = "[boundary.fixture]\npaths = ['note', 'data/**']\n\
@@ -47,11 +47,9 @@ fn said<'a>(report: &'a Value, code: &str) -> Vec<&'a str> {
 
 /// Waits until the test made the mark `name`, a state, while the run holds.
 fn mark(project: &Project, name: &str) {
-    let until = Instant::now() + Duration::from_secs(60);
-    while !project.git.join(name).is_file() {
-        assert!(Instant::now() < until, "the test never made `{name}`");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    until(&format!("the test makes `{name}`"), || {
+        project.git.join(name).is_file()
+    });
 }
 
 fn clear(project: &Project, marks: &[&str]) {

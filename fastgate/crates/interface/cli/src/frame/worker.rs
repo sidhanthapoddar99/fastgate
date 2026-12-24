@@ -236,9 +236,10 @@ pub(crate) struct LeafWork {
     /// stores none itself still names its compiler.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shares_passes: bool,
-    /// Whether the run is a rung of a gate.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub of_gate: bool,
+    /// When the run began, for one that is a rung of a gate, whose grant is older than that. In
+    /// milliseconds since 1970.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gate_run_began_ms: Option<u64>,
 }
 
 /// The shared steps of a run, which one worker runs in a tree of its own, as a leaf runs.
@@ -349,8 +350,19 @@ impl WorkerPlan {
     pub(crate) fn of_gate(&self) -> bool {
         match self {
             Self::Run { coordinator, .. } => coordinator.is_some(),
-            Self::Target { task, .. } => task.leaf().is_some_and(|leaf| leaf.of_gate),
+            Self::Target { task, .. } => {
+                (task.leaf()).is_some_and(|leaf| leaf.gate_run_began_ms.is_some())
+            }
             Self::Gate { .. } | Self::Native { .. } => false,
+        }
+    }
+
+    /// When the worker's run began in the older grant of its gate, in milliseconds since 1970.
+    /// `started`: when the command of this process did. `None` where the run is no rung of a gate.
+    pub(crate) fn gate_run_began_ms(&self, started: std::time::SystemTime) -> Option<u64> {
+        match self {
+            Self::Target { task, .. } => task.leaf()?.gate_run_began_ms,
+            _ => (self.of_gate()).then(|| fastgate_base::time::unix_ms(started).unwrap_or(0)),
         }
     }
 
@@ -563,7 +575,7 @@ mod tests {
         // A job carries no key at all of what its coordinator did not draw or look at.
         let plain = serde_json::to_value(plan("second", LeafWork::default())).unwrap();
         let leaf = &plain["plan"]["task"]["leaf"];
-        for key in ["sample", "start", "of_gate"] {
+        for key in ["sample", "start", "gate_run_began_ms"] {
             let left_out = leaf.is_object() && leaf.get(key).is_none();
             assert!(left_out, "{key}: {plain}");
         }

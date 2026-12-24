@@ -1,8 +1,9 @@
 //! Supervised runs and their shared resources.
 
 use crate::common;
+use fastgate_base::test_wait::{HUNG, LOOK};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 #[test]
 fn simultaneous_children_of_a_serial_grant_debit_with_and_without_the_hint() {
@@ -148,7 +149,7 @@ pub(super) fn await_prepare_log(
     step: &str,
     marker: &str,
 ) -> Option<PathBuf> {
-    let cutoff = Instant::now() + Duration::from_secs(45);
+    let cutoff = Instant::now() + HUNG;
     loop {
         if let Some(log) = prepare_log_at_barrier(runs, step, marker) {
             return Some(log);
@@ -156,7 +157,7 @@ pub(super) fn await_prepare_log(
         if child.try_wait().unwrap().is_some() || Instant::now() >= cutoff {
             return None;
         }
-        std::thread::sleep(Duration::from_millis(10));
+        std::thread::sleep(LOOK);
     }
 }
 

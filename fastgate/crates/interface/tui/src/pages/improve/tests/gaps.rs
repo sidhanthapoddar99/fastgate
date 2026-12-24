@@ -19,7 +19,7 @@ fn it_opens_at_once_with_what_is_known_and_says_what_is_being_read() {
     let now = rows(&screen);
     let split = now
         .iter()
-        .find(|row| row.starts_with("fastgate: split its longest case"));
+        .find(|row| row.starts_with("fastgate: split the case that it waits for"));
     let split = split.expect("the stored ones stand already");
     assert!(split.ends_with("reading…"), "{screen}");
     let folder = now.iter().find(|row| row.contains("delete its builds"));
@@ -41,7 +41,7 @@ fn a_store_that_cannot_be_read_says_why_and_the_stored_ones_still_stand() {
     let rows = rows(&screen);
     let split = rows
         .iter()
-        .find(|row| row.starts_with("fastgate: split its longest case"));
+        .find(|row| row.starts_with("fastgate: split the case that it waits for"));
     assert!(
         split.expect("a stored one").ends_with("not read"),
         "{screen}"

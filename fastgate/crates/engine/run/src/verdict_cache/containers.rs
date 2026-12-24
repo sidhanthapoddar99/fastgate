@@ -137,6 +137,11 @@ pub(super) fn changed<'a>(
     image_fact(key)?.split_once(": ").map(|(_, name)| name)
 }
 
+/// Whether the fact `key` is the ID of an image.
+pub(super) fn is_image(key: &str) -> bool {
+    image_fact(key).is_some()
+}
+
 /// The image fact `key` names, without the `step.<name>: ` a step's fact starts with, or `None`
 /// when it names no image.
 fn image_fact(key: &str) -> Option<&str> {

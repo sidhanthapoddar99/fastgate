@@ -16,12 +16,13 @@ mod entries;
 use super::walk::runs;
 use crate::Unkeyable;
 use crate::files::Files;
+use crate::files::git::Answer;
 use crate::files::seen::Look;
 use crate::files::stamp::Stamp;
 use cells::{Budget, Cells};
 pub use entries::Entries;
 pub(super) use entries::Entry;
-use fastgate_base::fs::file::is_absent;
+use fastgate_base::fs::file::{is_absent, stamped_now};
 use fastgate_workspace::git::{LsFiles, Repo};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
@@ -40,12 +41,36 @@ const MOST_KEPT: usize = 128 << 20;
 /// The last observation made beside each listing that this process still keeps.
 static BESIDE: Mutex<Vec<(Weak<LsFiles>, Arc<Observation>)>> = Mutex::new(Vec::new());
 
+/// The start of a look at a checkout, for the look's [`Observation`].
+pub(crate) struct Began {
+    at: (i64, i64),
+    /// Whether a later look confirms this one, so it may start from the listing before it.
+    first: bool,
+    ignored: Option<Answer>,
+}
+
+impl Began {
+    /// Notes the time, and asks Git what it ignores in `repo`'s checkout while the look lists it.
+    /// A `first` look that finds an earlier look's observation takes the answer from there.
+    pub(crate) fn now(repo: &Repo, first: bool) -> Self {
+        let at = stamped_now();
+        let known = first && Observation::before(repo).is_some();
+        Self {
+            at,
+            first,
+            ignored: (!known).then(|| Answer::ignored(repo)),
+        }
+    }
+}
+
 /// What a moment's ignored walks share.
 pub struct Observation {
     /// Which observation of this process it is, for the trace of the walks that share it.
     id: u64,
     /// When the look began that listed the files, on the clock that a change time is told by.
     pub(crate) began: (i64, i64),
+    /// What Git ignores, asked for as the look began, until somebody takes the answer.
+    asked: Mutex<Option<Answer>>,
     entries: OnceLock<Result<Arc<Entries>, Unkeyable>>,
     budget: Budget,
     folders: Cells<Folder>,
@@ -138,6 +163,7 @@ impl Observation {
         Self {
             id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             began: Default::default(),
+            asked: Mutex::default(),
             entries: OnceLock::new(),
             budget: Budget::new(most),
             folders: Cells::default(),
@@ -150,28 +176,33 @@ impl Observation {
     /// of the look before it takes that look's observation too: both were read while nothing ran,
     /// and the later look that confirms every answer of this one observes the checkout anew. Any
     /// other look, which `began` then, gets a new one.
-    pub(crate) fn of_look(repo: &Repo, first: bool, began: (i64, i64)) -> Arc<Self> {
-        let new = || {
-            Arc::new(Self {
-                began,
-                ..Self::default()
-            })
-        };
-        let Some(listed) = repo.kept_listing() else {
-            return new();
-        };
-        let mut beside = BESIDE.lock().unwrap_or_else(PoisonError::into_inner);
-        let own = |(of, _): &(Weak<LsFiles>, _)| of.as_ptr() == Arc::as_ptr(&listed);
-        if first && let Some((_, observed)) = beside.iter().find(|kept| own(kept)) {
-            // An answer that came too late once is asked for again.
-            if !matches!(observed.entries.get(), Some(Err(_))) {
-                return Arc::clone(observed);
-            }
+    pub(crate) fn of_look(repo: &Repo, began: Began) -> Arc<Self> {
+        if began.first
+            && let Some(observed) = Self::before(repo)
+        {
+            return observed;
         }
-        beside.retain(|kept| kept.0.strong_count() > 0 && !own(kept));
-        let observed = new();
-        beside.push((Arc::downgrade(&listed), Arc::clone(&observed)));
+        let observed = Arc::new(Self {
+            began: began.at,
+            asked: Mutex::new(began.ignored),
+            ..Self::default()
+        });
+        if let Some(listed) = repo.kept_listing() {
+            let mut beside = BESIDE.lock().unwrap_or_else(PoisonError::into_inner);
+            beside.retain(|(of, _)| of.strong_count() > 0 && of.as_ptr() != Arc::as_ptr(&listed));
+            beside.push((Arc::downgrade(&listed), Arc::clone(&observed)));
+        }
         observed
+    }
+
+    /// The observation beside the listing of `repo`'s checkout that this process keeps now. One
+    /// whose answer came too late is none, so Git is asked again.
+    fn before(repo: &Repo) -> Option<Arc<Self>> {
+        let listed = repo.kept_listing()?;
+        let beside = BESIDE.lock().unwrap_or_else(PoisonError::into_inner);
+        let own = |(of, _): &&(Weak<LsFiles>, _)| of.as_ptr() == Arc::as_ptr(&listed);
+        let (_, observed) = beside.iter().find(own)?;
+        (!matches!(observed.entries.get(), Some(Err(_)))).then(|| Arc::clone(observed))
     }
 
     /// Which observation of this process it is.
@@ -181,9 +212,12 @@ impl Observation {
 
     /// What Git ignores at this moment, asked once for every view of it.
     pub fn entries(&self, files: &Files, until: Instant) -> Result<Arc<Entries>, Unkeyable> {
-        let entries = self
-            .entries
-            .get_or_init(|| files.ignored_entries(until).map(Arc::new));
+        let entries = self.entries.get_or_init(|| {
+            let mut asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
+            files
+                .ignored_entries_asked(asked.take(), until)
+                .map(Arc::new)
+        });
         entries.clone()
     }
 

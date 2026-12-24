@@ -7,6 +7,7 @@ mod turned_on;
 
 use crate::common::Sample;
 use crate::common::terminal::pair;
+use fastgate_base::test_wait::once;
 use rustix::fd::{AsFd, OwnedFd};
 use rustix::process::{Pid, Signal, kill_process};
 use rustix::termios::{LocalModes, Termios, tcgetattr};
@@ -15,7 +16,7 @@ use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, ExitStatus};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const ENTERS: &str = "\x1b[?1049h";
 const LEAVES: &str = "\x1b[?1049l";
@@ -69,9 +70,6 @@ fn first_page(text: &str) -> bool {
         LazyLock::new(|| regex::Regex::new(r"Global +(?:![1-9]\+? +)?9 │").unwrap());
     text.contains("Running") && GLOBAL.is_match(&STYLE.replace_all(text, ""))
 }
-
-/// How long to wait for a view that must end.
-const ENDS: Duration = Duration::from_secs(30);
 
 struct View {
     child: Child,
@@ -180,11 +178,10 @@ impl View {
     }
 
     fn wait_for(&self, what: &str, holds: impl Fn(&Self) -> bool) {
-        let end = Instant::now() + Duration::from_secs(20);
-        while !holds(self) {
-            assert!(Instant::now() < end, "no {what}:\n{:?}", self.text());
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        once(|| {
+            let missing = || format!("{what}:\n{:?}", self.text());
+            holds(self).then_some(()).ok_or_else(missing)
+        });
     }
 
     fn press(&self, keys: &str) {
@@ -196,15 +193,12 @@ impl View {
         kill_process(Pid::from_child(&self.child), signal).expect("the signal arrives");
     }
 
-    fn ends_within(&mut self, most: Duration) -> ExitStatus {
-        let start = Instant::now();
-        loop {
-            if let Some(status) = self.child.try_wait().expect("its state") {
-                return status;
-            }
-            assert!(start.elapsed() < most, "it still runs:\n{:?}", self.text());
-            std::thread::sleep(Duration::from_millis(20));
-        }
+    #[track_caller]
+    fn ends(&mut self) -> ExitStatus {
+        once(|| {
+            let ended = self.child.try_wait().expect("its state");
+            ended.ok_or_else(|| format!("its end:\n{:?}", self.text()))
+        })
     }
 
     /// The modes as before, the first screen, and the cursor.
@@ -227,7 +221,7 @@ fn q_gives_the_terminal_back() {
     in_session(|| {
         let mut view = View::open();
         view.press("q");
-        assert!(view.ends_within(ENDS).success());
+        assert!(view.ends().success());
         view.is_given_back();
     });
 }
@@ -238,7 +232,7 @@ fn a_request_to_stop_gives_the_terminal_back() {
         for signal in [Signal::TERM, Signal::HUP] {
             let mut view = View::open();
             view.signal(signal);
-            assert!(view.ends_within(ENDS).success());
+            assert!(view.ends().success());
             view.is_given_back();
         }
     });
@@ -268,7 +262,7 @@ fn ctrl_z_gives_the_terminal_to_the_shell_until_it_goes_on() {
             });
         }
         view.press("2q");
-        assert!(view.ends_within(ENDS).success());
+        assert!(view.ends().success());
         view.is_given_back();
     });
 }
@@ -287,7 +281,7 @@ fn a_terminal_that_takes_no_output_gets_its_modes_back_too() {
             std::thread::sleep(Duration::from_millis(50));
         }
         view.signal(Signal::TERM);
-        assert_eq!(view.ends_within(ENDS).code(), Some(3));
+        assert_eq!(view.ends().code(), Some(3));
         let now = tcgetattr(&view.slave).expect("its modes");
         assert_eq!(now.local_modes, view.before.local_modes);
         assert_eq!(now.input_modes, view.before.input_modes);
@@ -301,7 +295,7 @@ fn a_closed_terminal_ends_it() {
     in_session(|| {
         let mut view = View::open();
         view.close();
-        let status = view.ends_within(ENDS);
+        let status = view.ends();
         assert!(!status.success(), "the view could not go on");
     });
 }

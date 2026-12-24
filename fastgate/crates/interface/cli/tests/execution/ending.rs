@@ -6,7 +6,9 @@
 //! and kills a tree its own way.
 
 use crate::common;
+use crate::common::interrupt::STOPS;
 use crate::common::{SHORT_RETIREMENT, Sample, alive, code, tidy, write_script};
+use fastgate_base::test_wait::{HUNG, LOOK};
 use serde_json::Value;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -110,8 +112,8 @@ fn a_signal_stops_every_process_of_the_run_and_exits_130() {
             .expect("starts");
         let started = s.await_admission(&mut child);
         let written = || std::fs::read_to_string(&pid_file).is_ok_and(|t| t.ends_with('\n'));
-        while !written() && started.elapsed() < Duration::from_secs(30) {
-            std::thread::sleep(Duration::from_millis(20));
+        while !written() && started.elapsed() < HUNG {
+            std::thread::sleep(LOOK);
         }
         let ready = written();
         Command::new("kill")
@@ -123,8 +125,8 @@ fn a_signal_stops_every_process_of_the_run_and_exits_130() {
         assert!(ready, "guard {guard}: no producer PID after admission");
         let pid = read_pid(&pid_file);
         let gone = Instant::now();
-        while alive(pid) && gone.elapsed() < Duration::from_secs(5) {
-            std::thread::sleep(Duration::from_millis(20));
+        while alive(pid) && gone.elapsed() < STOPS {
+            std::thread::sleep(LOOK);
         }
         assert!(
             !alive(pid),
@@ -232,8 +234,8 @@ fn a_signal_stops_processes_started_while_the_run_is_being_stopped() {
             .expect("starts");
         let started = s.await_admission(&mut child);
         let enough = || std::fs::read_to_string(&pid_file).is_ok_and(|t| t.lines().count() > 200);
-        while !enough() && started.elapsed() < Duration::from_secs(30) {
-            std::thread::sleep(Duration::from_millis(20));
+        while !enough() && started.elapsed() < HUNG {
+            std::thread::sleep(LOOK);
         }
         let ready = enough();
         Command::new("kill")

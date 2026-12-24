@@ -29,6 +29,13 @@ fn folders(cache: &Path) -> Vec<PathBuf> {
     all
 }
 
+/// The build folders in the lint cache at `cache` that have a lock of their own.
+pub fn owned(cache: &Path) -> Vec<PathBuf> {
+    let mut all = folders(cache);
+    all.retain(|dir| !is_older(dir));
+    all
+}
+
 /// Whether the name of `dir` is one of `starts`, a hyphen and 32 digits.
 fn named(dir: &Path, starts: &[&str]) -> bool {
     let name = dir.file_name().unwrap_or_default().to_string_lossy();

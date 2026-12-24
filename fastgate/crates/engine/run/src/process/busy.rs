@@ -119,6 +119,26 @@ impl super::Launcher {
         }
     }
 
+    /// The CPU that the target's slice was charged since `before`, an earlier reading of it.
+    /// `None` where either is not known.
+    pub fn charged_since(&self, before: Reading) -> Option<Duration> {
+        let before = match before {
+            Reading::Usec(usec) => usec,
+            // Its first process had not started.
+            Reading::Absent => 0,
+            Reading::Unknown => return None,
+        };
+        match self.charged() {
+            Reading::Usec(now) => now.checked_sub(before).map(Duration::from_micros),
+            Reading::Absent | Reading::Unknown => None,
+        }
+    }
+
+    /// The slice's CPU counter now.
+    pub fn charged(&self) -> Reading {
+        reading(self.slice().as_deref())
+    }
+
     /// A reader of the memory the slice holds, for the sampler.
     pub fn memory_reader(&self) -> impl Fn() -> Option<u64> + Send + Sync + use<> {
         let slice = self.slice();

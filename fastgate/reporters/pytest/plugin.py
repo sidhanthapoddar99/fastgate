@@ -4,6 +4,7 @@ import faulthandler
 import json
 import os
 import sys
+from itertools import groupby
 from time import perf_counter
 
 import pytest
@@ -12,6 +13,7 @@ import pytest
 clock, dumps, pid, real, write = perf_counter, json.dumps, os.getpid, os.path.realpath, os.write
 loads, opened = json.loads, open
 MESSAGE, OUTPUT = 8 << 10, 64 << 10
+FIXTURES = 20  # That many of a process are named, the costliest first.
 # Plugins that may end a case and start it over.
 AGAIN = ("flaky", "pytest_retry", "pytest-retry", "rerunfailures")
 CONTROLLER = ("pytest_configure_node", "pytest_testnodedown")
@@ -25,6 +27,7 @@ class Case:
     def __init__(self, file, name):
         self.file, self.name, self.began = file, name, clock()
         self.outcome, self.seconds, self.setups, self.reruns = None, 0.0, 0, 0
+        self.around = 0.0  # The seconds of its setup and teardown.
         self.message, self.output, self.ended, self.took = "", "", False, 0.0
 
 
@@ -40,11 +43,17 @@ class Plugin:
         self.skip = set(job.get("skip") or ())
         self.holds, self.until, self.cap = job.get("holds"), set(job.get("until") or ()), job.get("cap")
         self.ends, self.told = job.get("ends"), None
+        # Kept here, because a test may replace them for good. The files by their place in its order.
+        self.claims, self.make, self.shut = job.get("claims"), os.open, os.close
+        self.order, self.own = {}, set()
         self.stderr = os.dup(2)  # pytest puts a file in the place of the first one.
         self.numbers, self.keys, self.open, self.origins = {}, {}, {}, set()
         # Per file: planned cases that have not ended, seconds spent, fixture names its cases use.
         self.left, self.spent, self.uses = {}, {}, {}
         self.collected, self.file, self.session_fixtures = False, None, set()
+        # Per fixture: the seconds of its own setup and how often it ran. Per open setup: the
+        # seconds of the fixtures that it asked for while it ran.
+        self.fixtures, self.asked = {}, []
         # Per item: how often its setup began, and its function. A retry by any plugin counts here.
         self.runs, self.failed_workers = {}, set()
         version, root = pytest.__version__, real(job["root"])
@@ -220,6 +229,10 @@ class Plugin:
             self.uses.setdefault(file, set()).update(getattr(item, "fixturenames", ()))
             self.left[file] = self.left.get(file, 0) + 1
         self.collected = True
+        files = [file for file, _ in groupby(self.key(item)[0] for item in session.items)]
+        if self.claims and len(files) == len(set(files)):  # Only a whole file can go elsewhere.
+            self.order = {file: str(place) for place, file in enumerate(files)}
+            self.send("order", files=files)
         for file in [file for file, left in self.left.items() if not left]:
             self.end_file(file, True)
 
@@ -256,13 +269,45 @@ class Plugin:
         yield
         if not self.controller:
             self.finish(item.nodeid, max(counts))
-        if self.ends and nextitem is not None:
-            self.end_early(item, nextitem)
+        if nextitem is not None:
+            if not self.claim(self.key(nextitem)[0]):
+                self.drop(nextitem)
+            elif self.ends:
+                self.end_early(item, nextitem)
 
     @pytest.hookimpl(tryfirst=True)
     def pytest_runtestloop(self, session):
         if self.ends and session.items and not self.controller:  # It may be told while it collects.
             self.end_early(None, session.items[0])
+
+    def claim(self, file):
+        """Whether `file` is still its own. fastgate may give the last files that wait here to another
+        process. Whoever makes the claim of a file first has that one and all after it."""
+        if file not in self.order or file in self.own or pid() != self.pid:
+            return True
+        try:
+            self.shut(self.make(self.claims + self.order[file], os.O_CREAT | os.O_EXCL))
+        except FileExistsError:
+            return False
+        except OSError:  # A test took the folder away. Two may run the file now, and none loses it.
+            pass
+        self.own.add(file)
+        return True
+
+    def drop(self, following, keep=0):
+        """Leaves out the cases from the place `keep` on, `following` or a later one, and names those
+        that no other process has."""
+        items, names = following.session.items, {}
+        keep = max(keep, next(n for n, other in enumerate(items) if other is following))
+        for other in items[keep:]:  # A file that lost a case has no end, so it proves nothing.
+            file, name = self.key(other)
+            self.left.pop(file, None)
+            names.setdefault(file, []).append(name)
+        for file, lost in names.items():
+            if not self.claim(file):
+                break
+            self.send("unrun", file=file, names=lost)
+        del items[keep:]  # pytest walks this very list.
 
     def end_early(self, item, following):
         """Drops the cases after the last file that fastgate asks for, once it has said which. It
@@ -274,16 +319,9 @@ class Plugin:
             return
         if until == self.told or until and item and self.key(following)[0] == self.key(item)[0]:
             return
-        self.told, items, names = until, following.session.items, {}
-        asked = [n for n, other in enumerate(items, 1) if self.key(other)[0] in until]
-        keep = max(asked + [next(n for n, other in enumerate(items) if other is following)])
-        for other in items[keep:]:  # A file that lost a case has no end, so it proves nothing.
-            file, name = self.key(other)
-            self.left.pop(file, None)
-            names.setdefault(file, []).append(name)
-        for file, lost in names.items():
-            self.send("unrun", file=file, names=lost)
-        del items[keep:]  # pytest walks this very list.
+        self.told = until
+        asked = (n for n, other in enumerate(following.session.items, 1) if self.key(other)[0] in until)
+        self.drop(following, max(asked, default=0))
 
     @pytest.hookimpl(hookwrapper=True)
     def pytest_runtest_setup(self, item):
@@ -312,6 +350,8 @@ class Plugin:
             self.pytest_runtest_logstart(report.nodeid)
         case = self.open[report.nodeid]
         case.seconds += getattr(report, "duration", 0.0)
+        if report.when in ("setup", "teardown"):
+            case.around += getattr(report, "duration", 0.0)
         if report.when == "setup":
             case.setups, case.outcome = case.setups + 1, None
         if report.outcome not in ("passed", "failed", "skipped"):
@@ -339,7 +379,7 @@ class Plugin:
         output = case.output if case.outcome == "failed" else ""
         self.send(
             "case", file=case.file, name=case.name, outcome=case.outcome, ms=case.seconds * 1000,
-            attempts=max(case.setups, case.reruns + 1, runs),
+            setup_ms=case.around * 1000, attempts=max(case.setups, case.reruns + 1, runs),
             message=case.message[:MESSAGE] or None,
             output=output[:OUTPUT] or None, dropped=len(output[OUTPUT:]) or None,
         )  # fmt: skip
@@ -351,11 +391,17 @@ class Plugin:
     @pytest.hookimpl(hookwrapper=True)
     def pytest_fixture_setup(self, fixturedef):
         began = clock()
+        self.asked.append(0.0)
         yield
+        took, name = clock() - began, fixturedef.argname
+        own = took - self.asked.pop()
+        if self.asked:
+            self.asked[-1] += took
+        before = self.fixtures.get(name, (0.0, 0))
+        self.fixtures[name] = before[0] + own, before[1] + 1
         if fixturedef.scope == "session":
-            self.session_fixtures.add(fixturedef.argname)
-            ms = (clock() - began) * 1000
-            self.send("fixture", name=fixturedef.argname, file=self.file, ms=ms)
+            self.session_fixtures.add(name)
+            self.send("fixture", name=name, file=self.file, ms=took * 1000)
 
     def end_file(self, file, finished):
         self.modules(file)
@@ -385,6 +431,8 @@ class Plugin:
         for file in list(self.left):
             self.end_file(file, False)
         self.modules(None)
+        for name, (took, times) in sorted(self.fixtures.items(), key=lambda one: -one[1][0])[:FIXTURES]:
+            self.send("setup", name="the fixture `%s`" % name, ms=took * 1000, times=times)
         self.send("end", lines=self.lines, left=left)
 
 

@@ -100,6 +100,13 @@ pub struct RunCtx<'a> {
     pub(crate) hears: &'a crate::running::Hears<'a>,
 }
 
+impl RunCtx<'_> {
+    /// The target as the run names it, which is the whole one for a part.
+    pub fn whole_target(&self) -> &str {
+        self.part_of.unwrap_or(self.target)
+    }
+}
+
 /// A runner's test results are independent of its build cache.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ToolReplay {
@@ -123,6 +130,7 @@ pub struct Programs {
     pub watched: Vec<PathBuf>,
     sample: fastgate_cache::ordinary::SampleRate,
     left: Mutex<Vec<(Passes, Vec<Under>)>>,
+    told: Mutex<Vec<String>>,
 }
 
 impl Programs {
@@ -137,6 +145,7 @@ impl Programs {
             watched,
             sample,
             left: Mutex::default(),
+            told: Mutex::default(),
         }
     }
 
@@ -145,6 +154,18 @@ impl Programs {
     pub fn leave(&self, passes: Passes, under: Vec<Under>) {
         let mut left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
         left.push((passes, under));
+    }
+
+    /// Says for `fastgate why` what the runner found of the tests' passes, one line at a time.
+    pub fn tell(&self, line: String) {
+        let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        told.push(line);
+    }
+
+    /// Every line that a runner told.
+    pub(crate) fn told(&self) -> Vec<String> {
+        let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut told)
     }
 
     /// Every pass that a runner left.
@@ -353,10 +374,30 @@ pub enum BuilderCompiler<'a> {
 }
 
 /// Evidence that a target used a build another target of the same run made.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SharedBuild {
     /// The compiler version answer the builder recorded for that shared build, when known.
     pub compiler: Option<String>,
+    /// Who made it and what that took. `None`: its record does not say.
+    pub made: Option<MadeBuild>,
+    /// How long this target waited for it.
+    pub waited: std::time::Duration,
+}
+
+/// One build that a target made for itself and for whoever needs the same one.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct MadeBuild {
+    /// The target that made it.
+    pub made_by: String,
+    /// The packages it was asked for by name. Empty when it was asked for all of them.
+    pub packages: Vec<String>,
+    /// When its first call began, in Unix milliseconds.
+    pub started_ms: u64,
+    pub wall_ms: u64,
+    /// The processor time of its calls. `None` where nothing counted it.
+    pub cpu_ms: Option<u64>,
+    /// Whether it ended without an error.
+    pub passed: bool,
 }
 
 /// One test executable a runner built.

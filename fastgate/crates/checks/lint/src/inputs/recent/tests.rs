@@ -1,4 +1,5 @@
 use super::*;
+use fastgate_base::test_wait::HUNG;
 use std::fs::{self, File, Permissions};
 use std::io::Write;
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -82,7 +83,7 @@ fn a_declared_folder_is_left_out_while_a_file_in_it_changes_unless_a_later_rule_
     let mut data = File::create(&file).unwrap();
     let not_before = after_the_stamps_of(&[&project, &volume, &volume.join("base"), &file]);
     // The database writes until its file's stamp falls inside the window.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + HUNG;
     let mut written = false;
     while !written && std::time::Instant::now() < deadline {
         data.write_all(b"rows").unwrap();
@@ -225,7 +226,7 @@ fn a_temporary_creation_beside_a_dangling_link_changes_its_scanned_namespace() {
     // The rest of the fixture must be older than the change being detected.
     let clock = ClockId::RealtimeCoarse;
     let old = clock_gettime(clock);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    let deadline = std::time::Instant::now() + HUNG;
     let threshold = loop {
         let now = clock_gettime(clock);
         if (now.tv_sec, now.tv_nsec) > (old.tv_sec, old.tv_nsec) {

@@ -114,7 +114,7 @@ fn store_speed() {
         file / 1_000_000
     );
     let reader = reader(dir.path());
-    let (activity, analytics) = seven(|| activity(&reader, NOW).expect("read").expect("kept"));
+    let (activity, analytics) = seven(|| activity(&reader, NOW, 90).expect("read").expect("kept"));
     eprintln!(
         "analytics read (fastest, median, slowest): {analytics:?}; {} hour and {} day buckets",
         activity.hours.len(),

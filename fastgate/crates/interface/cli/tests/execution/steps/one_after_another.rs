@@ -2,7 +2,7 @@
 //! edit what it read before the last of them starts. A pass then says what the step saw, or there
 //! is none, and the run says so.
 use super::*;
-use std::time::{Duration, Instant};
+use crate::common::busy::until_beside;
 
 /// The step `build` copies `seed` into its output, which `a` and then `b` check. A step with
 /// `outputs` keeps the targets that need it one after another. Each script holds once while
@@ -71,14 +71,7 @@ fn edited_at(s: &Sample, during: &str, (path, texts): (&str, &[&str])) -> Value 
         .stdout(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    let until = Instant::now() + Duration::from_secs(60);
-    while !at.exists() {
-        if child.try_wait().unwrap().is_some() {
-            panic!("ended before the hold: {:?}", child.wait_with_output());
-        }
-        assert!(Instant::now() < until, "`{during}` never held");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    until_beside(&mut child, &format!("`{during}` held"), || at.exists());
     for text in texts {
         s.write(path, text);
     }

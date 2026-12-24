@@ -19,12 +19,29 @@ pub(crate) struct Event {
     #[serde(default)]
     pub output: String,
     pub elapsed: Option<f64>,
+    #[serde(default)]
+    pub time: String,
     /// The package whose failed build failed this one.
     #[serde(default)]
     pub failed_build: String,
 }
 
 impl Event {
+    /// When Go sent it, as the nanoseconds since the minute began, from a time such as
+    /// `2026-12-25T02:01:07.123456789+05:30`.
+    pub(crate) fn in_minute(&self) -> Option<u64> {
+        let (_, clock) = self.time.split_once('T')?;
+        let second: u64 = clock.get(6..8)?.parse().ok()?;
+        let part = clock.get(8..)?.strip_prefix('.').unwrap_or_default();
+        let digits: String = part
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .take(9)
+            .collect();
+        let nanos: u64 = format!("{digits:0<9}").parse().ok()?;
+        Some(second * 1_000_000_000 + nanos)
+    }
+
     /// The line Go ends a passed package with: its time or `(cached)`, and then notes such as
     /// `[no tests to run]`. Nothing else in the stream says that Go replayed an earlier run.
     pub(crate) fn passed_line(&self) -> Option<&str> {

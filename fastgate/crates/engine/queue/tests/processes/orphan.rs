@@ -3,6 +3,7 @@
 //! launcher lives, no admission touches the tree.
 
 use super::{helper, id, serial};
+use fastgate_base::test_wait::until;
 use fastgate_diag::codes::queue as code;
 use fastgate_queue::TreeState;
 use fastgate_queue::machine::procs;
@@ -120,11 +121,7 @@ fn leaf_swept(parent_dies: bool) {
         "the fixture runs in a process group"
     );
     let leaf = helper::await_pid(&dir.path().join("leaf-pid"));
-    let end = Instant::now() + Duration::from_secs(20);
-    while !witnessed(&q, leaf) {
-        assert!(Instant::now() < end, "the launcher never named the leaf");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    until("the launcher to name the leaf", || witnessed(&q, leaf));
     let leaf = procs::pin(leaf).expect("pin the leaf");
     proof.kill_launcher();
     if parent_dies {

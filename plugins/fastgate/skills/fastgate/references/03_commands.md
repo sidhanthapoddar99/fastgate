@@ -77,6 +77,7 @@ Runs targets and judges each case against its time limit. A case with no result 
 - After a failure fastgate starts no new work, apart from the other cases in the failing case's module.
 - Choose the output with one flag. `--agent` prints a short summary and is the default through a pipe. `--json` prints one document. `--events` streams JSON Lines. `--headless` prints nothing and leaves the verdict to the exit code.
 - Every run writes a log, and `--agent` and `--json` name it. `--log <path>` picks the file, which must lie below `logs/` in fastgate's home.
+- From 0.8.1, a run and a gate say what set their end, once that took 5 seconds: `gen-types 3.0s, then the build of api and web 16s, then api-tests 9.0s set the end of the run`. When a run is too slow, look at these first. A target that took its turn in one build folder stands after the one that built there before.
 - `--max-output <lines>` sets the most lines of failures shown, 30 by default; the log holds the rest. On Linux, `--write-cap <bytes>` stops the run once its measured disk writes pass that amount.
 
 Exit 1 means that a case failed, crashed or ran over its limit, or that a build failed. A case whose process something else killed, such as the kernel when memory is short, has no result. Exit 3 means that something has no result, or that `--changed` found no change (FG6026). When a Rust target's tests do not build, its doctests do not run either, also with `--no-fail-fast`, and the target's log and the `notes` of the error in `--json` say so.
@@ -170,6 +171,7 @@ Both exit 0 when no change needed a check. When a change selects a command unit,
 | `fastgate analyze compare` | from 0.7.1, whether something got faster: two periods, two versions of fastgate or two runs, like against like (`19_analyze.md` § Did it get faster) |
 | `fastgate analyze trend <target>` | from 0.7.1, one target per day and per version, and the days on which it changed |
 | `fastgate analyze reuse` | from 0.7.1, how often an earlier pass answered for a test target or a unit of a gate, and why the others ran (`19_analyze.md` § Why targets ran again) |
+| `fastgate analyze graph` | from 0.8.1, how often the project's run graph would have answered as the kept passes did, and every green of the graph that was red (`19_analyze.md` § What the run graph would have done) |
 | `fastgate analyze time` | from 0.7.1, where the time went by day, or with `--by` by project, target, command, worktree, starter, session or hour (`19_analyze.md` § The time by one thing) |
 | `fastgate analyze machine` | from 0.7.1, what the runs waited for, how many were at work at once, and how much of their memory their targets held |
 | `fastgate analyze failures` | from 0.7.1, what went red, each cause once, and the targets that were red and green in one state |
@@ -186,15 +188,15 @@ Both exit 0 when no change needed a check. When a change selects a command unit,
 
 ## `fastgate projects`
 
-From 0.7.1, `fastgate projects` lists what fastgate keeps of every project on this machine: its kept runs, its last run, the bytes of its logs, passes and builds in fastgate's home, and a mark. `active` has a run or a kept service that is alive, `temporary` has every checkout in the system's folders for temporary files, such as `/tmp` and `/var/tmp`, whatever `TMPDIR` says, and `gone` has no folder any more.
+From 0.7.1, `fastgate projects` lists what fastgate keeps of every project on this machine: its kept runs, its last run, the bytes of its logs, passes, builds and run graph in fastgate's home, what the next clean-up takes of that, and a mark. `active` has a run or a kept service that is alive, `temporary` has every checkout in the system's folders for temporary files, such as `/tmp` and `/var/tmp`, whatever `TMPDIR` says, and `gone` has no folder any more.
 
 Use `fastgate projects remove` after you made a project to try something, and when the user asks to clean up:
 
 ```text
 $ fastgate projects remove trial
 Would remove 1 project, 3 runs, 152.0 KiB in fastgate's home (41 rows of the history):
-project             runs  last run       logs    passes   builds  mark       folder of the last run
-trial-4f2a9c01d7be     3  1h ago    124.0 KiB  20.0 KiB  8.0 KiB  temporary  /tmp/trial
+project             runs  last run      logs    passes   builds     graph  mark       folder of the last run
+trial-4f2a9c01d7be     3  1h ago    96.0 KiB  20.0 KiB  8.0 KiB  28.0 KiB  temporary  /tmp/trial
 Nothing was removed. --apply removes them, and that can not be undone. The sums of a day by who started the runs name no project, so they stay as they are.
 $ fastgate projects remove trial --apply
 Removed 1 project, 3 runs, 152.0 KiB in fastgate's home (41 rows of the history):
@@ -202,7 +204,7 @@ Removed 1 project, 3 runs, 152.0 KiB in fastgate's home (41 rows of the history)
 
 - Name one or more projects, or choose them with `--temporary`, `--gone` and `--unused 30d`. Several filters choose the projects that fit all of them.
 - Without `--apply` it only shows what would go. A removal can not be undone, so remove without asking only a project that you made yourself in this session. For any other, show the user the preview and ask.
-- It removes the runs, times, failures, suggestions, logs, passes and builds in fastgate's home. It never touches the project's own folder, and a removed project that runs again starts as a new one.
+- It removes the runs, times, failures, suggestions, logs, passes, builds and run graphs in fastgate's home. It never touches the project's own folder, and a removed project that runs again starts as a new one.
 - `gone` also fits a project on a disk that is not mounted. Check the folder's path before you apply `--gone`.
 - An active project is refused by name (FG1035). With a filter it stays, and the others go.
 - A temporary project goes by itself seven days after its last run, so leave the ones that are not yours.

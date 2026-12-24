@@ -6,6 +6,7 @@
 
 use super::floor::{OOM_CAP, start_oom_fixture, wait_for_start_receipt};
 use super::{held, helper, serial};
+use fastgate_base::test_wait::HUNG;
 use fastgate_queue::Ended;
 use fastgate_queue::launch::GRACE;
 use fastgate_schedule::{Class, Wait};
@@ -49,7 +50,7 @@ fn held_in_scope(name: &str) -> Option<HeldInScope> {
     let command = [
         "/bin/bash".into(),
         "-c".into(),
-        format!("{}\nexec sleep 30", held::hold_script()).into(),
+        format!("{}\nexec sleep 600", held::hold_script()).into(),
     ];
     let started = helper::started(lease.launch(&command, |cmd| {
         cmd.stdin(input);
@@ -88,7 +89,7 @@ fn an_oomd_mark_ends_the_launcher_scope_as_a_memory_retirement() {
     let oomd = std::thread::spawn(move || {
         std::thread::sleep(WAITER_STARTS);
         mark(&scope);
-        if ended.recv_timeout(Duration::from_secs(10)).is_err() {
+        if ended.recv_timeout(HUNG).is_err() {
             // Nothing ended the scope: end it so the test fails on time instead of hanging.
             let _ = std::fs::write(scope.join("cgroup.kill"), "1");
             return false;
@@ -139,7 +140,7 @@ fn settles_after_the_mark(mut fixture: HeldInScope) -> Duration {
         pidfd_send_signal(&proof.launcher, Signal::STOP).expect("stop the launcher");
         mark(&scope);
         let marked = Instant::now();
-        if ended.recv_timeout(Duration::from_secs(10)).is_err() {
+        if ended.recv_timeout(HUNG).is_err() {
             // Nothing ended the scope: end it so the test fails on time instead of hanging.
             let _ = std::fs::write(scope.join("cgroup.kill"), "1");
         }
@@ -174,7 +175,7 @@ fn sibling_scope(slice: &Path) -> std::process::Child {
         .args(["-p", "OOMPolicy=continue", "--", "sleep", "300"])
         .spawn()
         .expect("start the sibling scope");
-    let cutoff = Instant::now() + Duration::from_secs(10);
+    let cutoff = Instant::now() + HUNG;
     let placed = format!("/{unit}/");
     let reached = loop {
         let cgroup = std::fs::read_to_string(format!("/proc/{}/cgroup", child.id()));

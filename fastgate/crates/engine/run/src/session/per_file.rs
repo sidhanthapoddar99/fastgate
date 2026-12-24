@@ -94,6 +94,7 @@ pub(super) fn execute(
         wall: started.elapsed(),
         waits: waits.so_far(),
         left: batch.left.take(),
+        tests: group.times().shown(&show),
     };
     let retired = !batch.unretired;
     let report = report(req, target, (verdict, list), batch, samples, log);
@@ -296,6 +297,7 @@ struct Samples {
     wall: Duration,
     waits: super::Waits,
     left: Option<Left>,
+    tests: crate::running::TestTimes,
 }
 
 fn report(
@@ -323,6 +325,7 @@ fn report(
         unmatched: verdict.unmatched,
         filterable: true,
         waits: samples.waits,
+        test_times: samples.tests,
         start_wait: batch.start_wait,
         wall: samples.wall,
         peak_bytes: samples.peak,

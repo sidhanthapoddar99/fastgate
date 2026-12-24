@@ -437,7 +437,7 @@ fn a_run_stopped_while_the_template_builds_leaves_no_session() {
 fn stopped_while_the_template_builds() -> bool {
     let project = Project::new();
     let building = project.seen.join("building");
-    let script = format!("touch {}\nsleep 30\n", building.display());
+    let script = format!("touch {}\nsleep 600\n", building.display());
     project.write("build.sh", &script);
     let mut command = project.command(&["run", "db"]);
     // The stop sweep can kill Docker while the opening thread checks
@@ -462,7 +462,7 @@ fn stopped_while_the_template_builds() -> bool {
 fn a_worker_killed_before_its_cleanup_leaves_no_session() {
     let project = Project::new();
     let building = project.seen.join("building");
-    let script = format!("trap '' TERM\ntouch '{}'\nsleep 30\n", building.display());
+    let script = format!("trap '' TERM\ntouch '{}'\nsleep 600\n", building.display());
     project.write("build.sh", &script);
     let mut command = project.command(&["run", "db"]);
     let bin = tempfile::tempdir().unwrap();

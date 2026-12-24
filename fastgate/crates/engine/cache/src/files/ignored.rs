@@ -4,6 +4,7 @@
 //! known: an installed package folder counts by what its package manager wrote down, Cargo's
 //! build folder by the programs in it, and a cache not at all.
 
+mod cargo;
 mod cover;
 mod glob;
 mod moved;
@@ -21,9 +22,11 @@ use super::{Files, Opens, Stop};
 use crate::Unkeyable;
 use crate::key::feed;
 use crate::outputs::Outputs;
+pub use cargo::{cargo_left, cargo_sources};
 use fastgate_workspace::boundary::Scope;
 use fastgate_workspace::select::Pattern;
 pub(crate) use glob::Globs;
+pub(crate) use observed::Began;
 use observed::Entry;
 pub use observed::{Entries, Observation};
 use output::Output;

@@ -388,7 +388,8 @@ fn dispatch(
         // Shared Git answers are needed during configuration loading.
         worker::receive_known(fastgate_link::report::SEAL);
     }
-    let run_config = (name == "run").then(|| crate::commands::run::prepare(sub));
+    let run_config =
+        (name == "run").then(|| crate::commands::run::prepare(sub, run_worker.is_none()));
     if name == "run" && run_worker.is_none() {
         let _setup = fastgate_base::trace::span("run_setup");
         stream.get_or_init(|| start(sub, json));

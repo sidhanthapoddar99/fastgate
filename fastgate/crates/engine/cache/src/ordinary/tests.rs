@@ -8,7 +8,7 @@ mod verdict_key_bytes_do_not_move;
 /// An empty project folder and the results store of that project in a home of its own. Only the
 /// prune test, which runs on Linux, reads `home` and `project`.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(super) struct Fixture {
+pub(crate) struct Fixture {
     pub root: tempfile::TempDir,
     _temp: tempfile::TempDir,
     pub home: Home,
@@ -17,7 +17,7 @@ pub(super) struct Fixture {
 }
 
 impl Fixture {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::in_home(|_| {})
     }
 

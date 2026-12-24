@@ -7,12 +7,14 @@
 
 mod find;
 mod memory;
+mod network;
 mod remove;
 
 #[cfg(feature = "test-fixtures")]
 pub(crate) use find::list_with_label;
 pub(crate) use find::{Found, inspect, inspect_all, list};
-pub(crate) use memory::{engine_memory, reserve_memory, total_memory};
+pub(crate) use memory::{reserve_memory, total_memory};
+pub(crate) use network::{Engine, Network, answers_inside, engine, programs, shares_loopback};
 #[cfg(feature = "test-fixtures")]
 pub(crate) use remove::remove_fixture;
 pub(crate) use remove::{ended, remove};
@@ -25,6 +27,9 @@ use std::process::{Command, Output, Stdio};
 pub(crate) const HOME_LABEL: &str = "fastgate.db.home";
 /// The label that holds the server identity.
 pub(crate) const IDENTITY_LABEL: &str = "fastgate.db.identity";
+/// The label that holds the port the server answers on at this machine's loopback address. Docker
+/// shows no port of a container on the machine's own network, so there it is the only word of it.
+pub(crate) const PORT_LABEL: &str = "fastgate.db.port";
 
 /// How the container of one shard is started.
 #[derive(Clone, Copy)]
@@ -33,6 +38,7 @@ pub(crate) struct Launch<'a> {
     pub image_id: &'a str,
     pub home_label: &'a str,
     pub identity: &'a str,
+    pub network: Network,
     pub port: u16,
     pub user: &'a str,
     pub password: &'a str,
@@ -191,6 +197,8 @@ fn create_args(l: &Launch<'_>, fixture_label: Option<&str>) -> Vec<String> {
         &format!("{HOME_LABEL}={}", l.home_label),
         "--label",
         &format!("{IDENTITY_LABEL}={}", l.identity),
+        "--label",
+        &format!("{PORT_LABEL}={}", l.port),
         "--tmpfs",
         &format!("{DATA_MOUNT}:rw,size={}", l.tmpfs),
         "--shm-size",
@@ -199,12 +207,14 @@ fn create_args(l: &Launch<'_>, fixture_label: Option<&str>) -> Vec<String> {
         l.memory,
         "--memory-swap",
         l.memory,
-        "-p",
-        &format!("127.0.0.1:{}:5432", l.port),
     ]
     .iter()
     .map(|a| a.to_string())
     .collect();
+    args.extend(match l.network {
+        Network::Host => ["--network".to_owned(), "host".to_owned()],
+        Network::Published => ["-p".to_owned(), format!("127.0.0.1:{}:5432", l.port)],
+    });
     if let Some(label) = fixture_label {
         args.extend(["--label".into(), label.into()]);
     }
@@ -212,22 +222,41 @@ fn create_args(l: &Launch<'_>, fixture_label: Option<&str>) -> Vec<String> {
         args.extend(["-e".to_owned(), e]);
     }
     args.push(l.image_id.to_owned());
-    for s in l.settings {
+    // The last word on a setting wins, so on the machine's network neither the project nor a file
+    // of the image moves the server from its port or opens it wider.
+    let own = match l.network {
+        Network::Host => vec![format!("port={}", l.port), LOOPBACK_ONLY.to_owned()],
+        Network::Published => Vec::new(),
+    };
+    for s in l.settings.iter().cloned().chain(own) {
         args.push("-c".into());
-        args.push(s.clone());
+        args.push(s);
     }
     args
 }
 
+/// Keeps a server on the machine's own network off every address but the loopback one.
+const LOOPBACK_ONLY: &str = "listen_addresses=127.0.0.1";
+/// Has `initdb` ask every connection over TCP for the password. The official image lets the
+/// loopback address in without one, which on the machine's own network is every user of it.
+const ASK_FOR_PASSWORD: &str = "--auth-host=scram-sha-256";
+
 /// The image's variables. The password is passed by name, so it never shows in the process list.
-fn env_args(l: &Launch<'_>) -> [String; 5] {
-    [
+/// On the machine's own network `PGPORT` tells every program in the container the server's port.
+fn env_args(l: &Launch<'_>) -> Vec<String> {
+    let mut initdb_args = l.initdb_args.join(" ");
+    let mut env = vec![
         format!("PGDATA={PGDATA}"),
         format!("POSTGRES_USER={}", l.user),
         "POSTGRES_PASSWORD".to_owned(),
         format!("POSTGRES_DB={}", crate::ident::MANAGEMENT_DB),
-        format!("POSTGRES_INITDB_ARGS={}", l.initdb_args.join(" ")),
-    ]
+    ];
+    if l.network == Network::Host {
+        initdb_args = format!("{initdb_args} {ASK_FOR_PASSWORD}");
+        env.push(format!("PGPORT={}", l.port));
+    }
+    env.push(format!("POSTGRES_INITDB_ARGS={initdb_args}"));
+    env
 }
 
 fn docker_with_password(args: &[String], password: &str) -> fastgate_diag::Result<Output> {
@@ -385,32 +414,66 @@ mod tests {
         );
     }
 
-    #[test]
-    fn no_docker_argument_holds_the_password() {
-        let settings = vec!["fsync=off".to_owned()];
-        let l = Launch {
+    fn launch(network: Network, settings: &[String]) -> Launch<'_> {
+        Launch {
             name: "fastgate-pg-x-y-0",
             image_id: "sha256:aa",
             home_label: "x",
             identity: "y",
+            network,
             port: 41_000,
             user: "fastgate",
             password: "s3cret-password",
             initdb_args: &[],
-            settings: &settings,
+            settings,
             memory: "1g",
             tmpfs: "1g",
-        };
-        let args = create_args(&l, None);
-        assert!(
-            args.iter().all(|a| !a.contains("s3cret-password")),
-            "{args:?}"
-        );
-        assert!(args.contains(&"POSTGRES_PASSWORD".to_owned()));
-        assert!(args.contains(&format!("PGDATA={PGDATA}")));
-        assert!(
-            args.iter()
-                .any(|a| a.starts_with(&format!("{DATA_MOUNT}:")))
-        );
+        }
+    }
+
+    #[test]
+    fn no_docker_argument_holds_the_password() {
+        let settings = vec!["fsync=off".to_owned()];
+        for network in [Network::Host, Network::Published] {
+            let args = create_args(&launch(network, &settings), None);
+            assert!(
+                args.iter().all(|a| !a.contains("s3cret-password")),
+                "{args:?}"
+            );
+            assert!(args.contains(&"POSTGRES_PASSWORD".to_owned()));
+            assert!(args.contains(&format!("PGDATA={PGDATA}")));
+            assert!(
+                args.iter()
+                    .any(|a| a.starts_with(&format!("{DATA_MOUNT}:")))
+            );
+        }
+    }
+
+    /// On the machine's own network the server listens on the loopback address alone, whatever a
+    /// setting before says, and asks for the password there. Nothing of the container is mounted
+    /// from the machine, so its Unix socket, which asks nobody, stays inside.
+    #[test]
+    fn a_server_on_the_machines_network_is_open_to_its_password_alone() {
+        let settings = ["port=5433", "listen_addresses=*"].map(str::to_owned);
+        let host = create_args(&launch(Network::Host, &settings), None);
+        let published = create_args(&launch(Network::Published, &settings), None);
+        let has = |args: &[String], word: &str| args.iter().any(|a| a.contains(word));
+        assert!(host.ends_with(
+            &["-c", "port=41000", "-c", "listen_addresses=127.0.0.1"].map(str::to_owned)
+        ));
+        assert!(has(&host, "--auth-host=scram-sha-256"), "{host:?}");
+        assert!(has(&host, "PGPORT=41000") && !has(&host, ":5432"));
+        assert!(host.windows(2).any(|two| two == ["--network", "host"]));
+
+        assert_eq!(published.last().unwrap(), "listen_addresses=*");
+        assert!(has(&published, "127.0.0.1:41000:5432"), "{published:?}");
+        for word in ["--network", "PGPORT", "--auth-host"] {
+            assert!(!has(&published, word), "{word}: {published:?}");
+        }
+        for args in [&host, &published] {
+            assert!(args.contains(&format!("{PORT_LABEL}=41000")), "{args:?}");
+            let mounts = ["-v", "--volume", "--mount", "--volumes-from"];
+            assert!(!args.iter().any(|a| mounts.contains(&&**a)), "{args:?}");
+        }
     }
 }

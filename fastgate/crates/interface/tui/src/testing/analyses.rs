@@ -151,13 +151,13 @@ impl Runs {
             let own = of.tracked.into_iter();
             own.map(move |tracked| {
                 let found = of.suggestions.iter().find(|s| s.key() == tracked.key);
-                (of.project.clone(), tracked, found.and_then(split))
+                (of.project.clone(), tracked, found.and_then(measured))
             })
         });
         let followed = followed.filter(|(of, ..)| project.is_none_or(|project| project == of));
-        let wins = followed.map(|(of, tracked, split)| {
+        let wins = followed.map(|(of, tracked, most)| {
             let first_ms = i64::try_from(tracked.first_ms).expect("a time");
-            let wins = runs.can_win(&of, (&tracked.key, first_ms), since, split);
+            let wins = runs.can_win(&of, (&tracked.key, first_ms), since, most);
             ((of, tracked.key), wins)
         });
         let other = self.follows.map(|key| {
@@ -173,11 +173,15 @@ impl Runs {
     }
 }
 
-/// What the suggestion about one long test measured, as the program reads it.
-fn split(found: &Insight) -> Option<Duration> {
-    let of = |name| found.evidence.get(name).copied();
-    let (took, others) = of("median_ms").zip(of("peer_floor_ms"))?;
-    Some(Duration::from_millis(took - others))
+/// What the suggestion measured of one run, and the limit that only a stopped run reaches, as the
+/// program reads them.
+fn measured(found: &Insight) -> Option<(Duration, Option<Duration>)> {
+    let ms = |name| Some(Duration::from_millis(*found.evidence.get(name)?));
+    match (ms("limit_ms"), ms("alone_ms").or(ms("most_saved_ms"))) {
+        (Some(limit), _) => Some((limit - ms("proposed_ms")?, Some(limit))),
+        (None, Some(most)) => Some((most, None)),
+        (None, None) => Some((ms("median_ms")? - ms("peer_floor_ms")?, None)),
+    }
 }
 
 fn worth(runs: &Example, most: usize) -> Worth {

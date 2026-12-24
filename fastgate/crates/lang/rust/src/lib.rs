@@ -6,7 +6,6 @@
 pub mod builds;
 pub mod cargo;
 pub mod clippy;
-pub(crate) mod dep_info;
 pub mod inputs;
 pub mod jobs;
 pub mod jobserver;

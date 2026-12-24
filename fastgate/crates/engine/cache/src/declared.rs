@@ -75,6 +75,7 @@ pub use mise_config::MiseConfig;
 pub(crate) use owned::{Owned, deciding};
 pub use programs::{program, program_in, search};
 pub use stamps::Stamps;
+pub(crate) use stamps::from_project;
 pub use unowned::unowned;
 pub use verdict_tools::{interpreter, interpreter_chain};
 pub use whole::{

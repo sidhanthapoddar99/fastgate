@@ -2,11 +2,11 @@
 //! holds.
 
 use super::Project;
-use crate::common::busy::{Busy, piped};
+use crate::common::busy::{Busy, piped, until_beside};
 use crate::common::document;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Checks `py` once, and expects FG9013 for the reason `cause` names.
 #[track_caller]
@@ -155,12 +155,9 @@ fn a_check_that_fails_ends_the_pass_that_another_one_stored_meanwhile() {
     command.envs(project.env.iter().map(|(name, value)| (name, value)));
     command.args(["typecheck", "ts", "--json"]);
     let mut late = piped(&mut command);
-    let until = Instant::now() + Duration::from_secs(60);
-    while !project.root().join(".git/ready").is_file() {
-        let running = late.try_wait().expect("its state").is_none();
-        assert!(running && Instant::now() < until, "the check never began");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    until_beside(&mut late, "the check began", || {
+        project.root().join(".git/ready").is_file()
+    });
     busy.free();
     project.write(".git/during", "true\n");
     project.fresh("ts", "beside the check that fails");

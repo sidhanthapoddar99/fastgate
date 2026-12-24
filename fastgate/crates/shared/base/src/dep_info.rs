@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 /// The input paths of a rustc `.d` file, with relative ones resolved against `base`, or `None` when
 /// it lists none. Cargo reads the file the same way.
-pub(crate) fn parse(text: &str, base: &Path) -> Option<BTreeSet<PathBuf>> {
+pub fn parse(text: &str, base: &Path) -> Option<BTreeSet<PathBuf>> {
     let rules = text.lines().filter(|line| !line.starts_with('#'));
     let found: BTreeSet<PathBuf> = rules
         .filter_map(|line| line.split_once(": "))
@@ -16,7 +16,7 @@ pub(crate) fn parse(text: &str, base: &Path) -> Option<BTreeSet<PathBuf>> {
 }
 
 /// The names of the environment variables that the crate read while it compiled, as `env!` does.
-pub(crate) fn env_names(text: &str) -> BTreeSet<String> {
+pub fn env_names(text: &str) -> BTreeSet<String> {
     text.lines()
         .filter_map(|line| line.trim().strip_prefix("# env-dep:"))
         .map(|entry| entry.split_once('=').map_or(entry, |(name, _)| name))

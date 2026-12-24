@@ -2,12 +2,12 @@
 
 use crate::doc::{
     CaseCounts, CausePlace, CauseState, CommandDay, CommandFailure, CommandParts, CommandRun,
-    Commands, Cpu, FailureCause, Listed, Part, ReusedPass, ShownBy, Spread, TargetCost, TargetDay,
-    TargetPhases, Writes,
+    Commands, Cpu, FailureCause, Held, Listed, Part, ReusedPass, ShownBy, Spread, TargetCost,
+    TargetDay, TargetPhases, Writes,
 };
 use crate::outcome;
 use fastgate_analytics::Reader;
-use fastgate_analytics::commands::{self as kept, KEEP_DAYS, Measured};
+use fastgate_analytics::commands::{self as kept, Measured};
 use fastgate_base::time::millis;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -45,7 +45,11 @@ pub(crate) fn every_project(runs: crate::gather::Runs) -> Listed {
 }
 
 /// Reads the kept commands, with the newest of those `listed` names.
-pub(crate) fn read(reader: &Reader, now_ms: u64, listed: &Listed) -> fastgate_diag::Result<Read> {
+pub(crate) fn read(
+    reader: &Reader,
+    now_ms: u64,
+    (listed, keep_days): (&Listed, u32),
+) -> fastgate_diag::Result<Read> {
     let listing = kept::Listing {
         project: listed.project.as_deref(),
         without: &listed.without,
@@ -73,7 +77,7 @@ pub(crate) fn read(reader: &Reader, now_ms: u64, listed: &Listed) -> fastgate_di
             kept: read.kept,
             ahead: read.ahead,
             oldest_ms: read.oldest_ms,
-            keep_days: KEEP_DAYS,
+            keep_days,
             causes: read.causes.iter().map(cause).collect(),
             days: days(&read.command_days),
             targets: read.days.iter().map(target_day).collect(),
@@ -98,6 +102,15 @@ fn mark_gone(runs: &mut [CommandRun]) {
 /// A folder that cannot be looked at may be there, so only a certain answer counts.
 fn gone(worktree: &str) -> bool {
     matches!(Path::new(worktree).try_exists(), Ok(false))
+}
+
+/// The run that `c` was, before the store has it: what it needed is in its `records`.
+pub fn ended(c: &kept::Command, records: &kept::Records) -> CommandRun {
+    let graph = kept::Graph::of(records);
+    CommandRun {
+        graph: Some(super::graph::of(&graph, &c.units)),
+        ..run(c)
+    }
 }
 
 pub(crate) fn run(c: &kept::Command) -> CommandRun {
@@ -192,6 +205,11 @@ fn target(c: &kept::Command, t: &kept::TargetCost) -> TargetCost {
         average_bytes: t.average_bytes,
         log: t.log.clone(),
         why_ran: c.why_ran(t).map(|why| why.in_full()),
+        held: Held {
+            queued_ms: t.held.queued.map(millis),
+            queued_for: t.held.queued_for.clone(),
+            room_ms: t.held.room.map(millis),
+        },
     }
 }
 

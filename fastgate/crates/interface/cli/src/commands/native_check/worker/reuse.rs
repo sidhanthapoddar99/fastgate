@@ -22,7 +22,7 @@ use fastgate_queue::Lease;
 use fastgate_reuse::compiled::CompiledInputs;
 use fastgate_run::language::{Languages, PassInputs};
 use fastgate_run::verdict::TargetStatus;
-use fastgate_run::verdict_cache::{self, Check, Checked, Clean, Notes};
+use fastgate_run::verdict_cache::{self, Check, Checked, Coverage, Notes};
 use fastgate_store::{Area, Home, ProjectId};
 use fastgate_workspace::config::keys::target::CacheInputs;
 use fastgate_workspace::config::{DEFAULT_TIMEOUT, Loaded, Reuse, Run, RunKind};
@@ -435,8 +435,8 @@ impl<'a> Ground<'a> {
         let ran = ran.filter(|(name, _)| self.checks.contains_key(name));
         let ran = ran.map(|(name, mut checked)| {
             let builds = self.builds.contains(&name);
-            if let Some(clean) = checked.clean.as_mut().filter(|_| builds) {
-                clean.built.get_or_insert_with(|| CompiledInputs {
+            if let Some(over) = checked.coverage.as_mut().filter(|_| builds) {
+                over.built.get_or_insert_with(|| CompiledInputs {
                     refusal: Some("the build did not say what it read".into()),
                     ..CompiledInputs::default()
                 });
@@ -527,7 +527,7 @@ fn keyed(basis: Basis, cwd: PathBuf, own_files: Option<HashSet<PathBuf>>) -> (Ru
     (run, check)
 }
 
-/// What a fresh check proved. One with a finding of any level proves no pass.
+/// What a fresh check showed. One with a finding of any level proves no pass.
 pub(super) fn checked(unit: &UnitResult) -> Checked {
     let quiet = unit.findings().is_empty() && unit.problems().is_empty();
     let status = match unit.status() {
@@ -535,10 +535,12 @@ pub(super) fn checked(unit: &UnitResult) -> Checked {
         Status::Passed if quiet => TargetStatus::Passed,
         Status::Passed | Status::Failed => TargetStatus::Failed,
     };
-    let clean = (status == TargetStatus::Passed).then(|| Clean {
+    // A tool that broke off covered nothing, whatever it had found by then.
+    let ended = status != TargetStatus::NotRun && !unit.covered_paths().is_empty();
+    let coverage = ended.then(|| Coverage {
         covered: unit.covered_paths().clone(),
         read: unit.input_witness().clone(),
         built: None,
     });
-    Checked { status, clean }
+    Checked { status, coverage }
 }

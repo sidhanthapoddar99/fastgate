@@ -16,13 +16,16 @@ use std::path::Path;
 
 /// The tables that hold the kept commands and what became of them. Not the cases of their targets,
 /// which are blobs, and an export leaves those out.
-pub const COMMAND_TABLES: [&str; 8] = [
+pub const COMMAND_TABLES: [&str; 11] = [
     "command_run",
     "command_target",
     "command_reused",
     "command_unit",
     "command_proof",
+    "command_graph",
+    "command_graph_alike",
     "command_step",
+    "command_build",
     "command_failure",
     "failure_cause",
 ];

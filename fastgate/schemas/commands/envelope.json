@@ -188,6 +188,32 @@
         "left_out": { "type": "integer", "minimum": 0, "description": "How many later changes had no room in the list." }
       }
     },
+    "end_set_by": {
+      "type": "object",
+      "description": "What set the end of the run: the work that ended last, the build of several targets that it made or waited for, and the script that let that begin. Absent when these works took less than 5 seconds together, when only one work ran, when the run was stopped, and when nothing of it was kept.",
+      "additionalProperties": false,
+      "required": ["works", "text"],
+      "properties": {
+        "works": {
+          "type": "array",
+          "minItems": 1,
+          "description": "In their order, the first one first. Each time is the work's own, so a target has only the time after the build. A gate has one after another what set the end of each rung, without an earlier rung that took less than a second. A rung that has no targets, such as lint, is one target.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "ms"],
+            "properties": {
+              "kind": { "enum": ["step", "build", "target"] },
+              "name": { "type": "string", "description": "Of a step or a target." },
+              "made_by": { "type": "string", "description": "Of a build: the target that made it." },
+              "packages": { "type": "array", "items": { "type": "string" }, "description": "Of a build: what it built. Empty when it built all there is." },
+              "ms": { "type": "integer", "minimum": 0 }
+            }
+          }
+        },
+        "text": { "type": "string", "description": "The same in words, as the result as text has it." }
+      }
+    },
     "width": {
       "type": "object",
       "additionalProperties": false,
@@ -354,7 +380,7 @@
       "additionalProperties": false,
       "required": ["code", "target", "kind", "subject", "evidence", "message", "next", "strength"],
       "properties": {
-        "code": {"enum": ["FG6910", "FG6911", "FG6912", "FG6913", "FG6914", "FG6915", "FG6916", "FG6917", "FG6918", "FG6919"]},
+        "code": {"enum": ["FG6910", "FG6911", "FG6912", "FG6913", "FG6914", "FG6915", "FG6916", "FG6917", "FG6918", "FG6919", "FG6920", "FG6921", "FG6922"]},
         "target": {"type": "string", "minLength": 1},
         "kind": {"enum": ["test", "lint", "typecheck", "gate"]},
         "subject": {"type": ["string", "null"]},
@@ -446,6 +472,7 @@
         "checkout": { "$ref": "#/$defs/checkout" },
         "outcome": { "enum": ["checked", "no-work"] },
         "summary": { "$ref": "#/$defs/check-summary" },
+        "run_graph": { "$ref": "#/$defs/run_graph" },
         "units": { "type": "array", "items": { "$ref": "#/$defs/native-unit" } },
         "skipped_units": { "type": "array", "items": { "type": "string" } },
         "shared_units": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Each unit that asked for the same check as another one, with the unit whose run answered for it." },
@@ -526,6 +553,11 @@
             "unverified_count": { "type": "integer", "minimum": 1, "description": "How many consumers lack a revision on either side of the steps, the ones `unverified` names included." }
           }
         },
+        "programs": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "For a CMake target whose tests keep passes of their own: how many kept theirs, which parts of the keys of the others changed since the last run, and which files of their working folders. One line each."
+        },
         "changed_ignored": {
           "type": "object",
           "description": "Ignored entries differing from the verified pass at lookup. An entry can reflect a stamp change. Partial results omit some or all paths.",
@@ -565,7 +597,63 @@
           "type": "array",
           "items": { "type": "string" },
           "description": "The first folders that Git ignores and whose files are not in the key of a target that declares no inputs."
+        },
+        "graph": { "$ref": "#/$defs/compared" }
+      }
+    },
+    "compared": {
+      "type": "object",
+      "description": "What the project's run graph would have done, beside what the passes did. The passes alone decide. Absent where no graph was asked.",
+      "required": ["result"],
+      "additionalProperties": false,
+      "properties": {
+        "result": {
+          "enum": ["both_reuse", "both_run", "only_passes_reuse", "only_graph_reuses", "not_compared"],
+          "description": "A pass that is run to check it counts as one that the passes reuse."
+        },
+        "why": { "type": "string", "description": "Why the graph would have run it, or why nobody can say what it would have done." },
+        "origin": { "type": "string", "description": "The run whose result the graph would have given." },
+        "saw": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string" },
+          "description": "With only_graph_reuses: what the passes saw and the graph did not."
+        },
+        "afterwards": {
+          "enum": ["same", "other_cases", "red", "wrong_green", "unknown"],
+          "description": "How the fresh run ended that the graph would have spared: same when it found what the graph's result had found, other_cases when it is green over other cases or files, red when nobody can say that its files stood still, wrong_green when it is red over the very files that the graph would have called green."
+        },
+        "others": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 9,
+          "items": { "type": "string" },
+          "description": "With other_cases: the first names that only one of the two results has, or that ended another way."
+        },
+        "keys": {
+          "type": "object",
+          "description": "With only_graph_reuses: the parts of both keys, each a hash.",
+          "required": ["graph", "passes"],
+          "additionalProperties": false,
+          "properties": {
+            "graph": { "type": "object", "additionalProperties": { "type": "string" } },
+            "passes": { "type": "object", "additionalProperties": { "type": "string" } }
+          }
         }
+      }
+    },
+    "run_graph": {
+      "type": "object",
+      "description": "How often the project's run graph would have done what the passes did, over the targets and parts, or the checks, of the run. Absent where no graph was asked.",
+      "required": ["both_reuse", "both_run", "only_passes_reuse", "only_graph_reuses", "not_compared", "wrong_greens"],
+      "additionalProperties": false,
+      "properties": {
+        "both_reuse": { "type": "integer", "minimum": 0 },
+        "both_run": { "type": "integer", "minimum": 0 },
+        "only_passes_reuse": { "type": "integer", "minimum": 0 },
+        "only_graph_reuses": { "type": "integer", "minimum": 0 },
+        "not_compared": { "type": "integer", "minimum": 0 },
+        "wrong_greens": { "type": "integer", "minimum": 0, "description": "Those that the graph would have reused and that ended red over the same files." }
       }
     },
     "native-unit": {
@@ -1681,6 +1769,7 @@
             "logs",
             "passes",
             "builds",
+            "graph",
             "removed"
           ],
           "additionalProperties": false,
@@ -1696,6 +1785,10 @@
             "builds": {
               "$ref": "#/$defs/kept_bytes",
               "description": "Builds, findings and what else its tools keep in the home."
+            },
+            "graph": {
+              "$ref": "#/$defs/kept_bytes",
+              "description": "What each check read, found and gave: the run graph of each place that the project lies in."
             },
             "removed": {
               "$ref": "#/$defs/kept_bytes",

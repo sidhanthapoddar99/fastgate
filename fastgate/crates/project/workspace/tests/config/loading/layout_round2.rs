@@ -363,3 +363,40 @@ fn the_listed_runs_default_to_a_thousand_and_are_checked_against_their_range() {
         assert!(err[0].cause.contains("is out of range"), "{err:?}");
     }
 }
+
+#[test]
+fn the_days_of_the_history_and_of_the_passes_stay_in_their_ranges_and_only_this_machine_sets_them()
+{
+    let global = |text: &str| {
+        let s = Setup::new(&[("fastgate.toml", "")], &[("fastgate.toml", text)]);
+        fastgate_workspace::config::load_global(s.home.path())
+    };
+    let days = |text: &str| {
+        let set = global(text).expect(text).global.retention;
+        (set.history_days, set.cache_days)
+    };
+    assert_eq!(days(""), (90, 30));
+    let set = "[retention]\nhistory-days = 365\ncache-days = 1\n";
+    assert_eq!(days(set), (365, 1));
+    let refused = |text: &str| global(text).expect_err(text).remove(0);
+    for text in ["history-days = 6", "history-days = 366", "cache-days = 0"] {
+        let fault = refused(&format!("[retention]\n{text}\n"));
+        assert!(fault.cause.contains("is out of range"), "{fault:?}");
+    }
+    let fault = refused("[retention]\ncache-days = 31\n");
+    assert!(fault.cause.contains("use 1 to 30"), "{fault:?}");
+    let why = "answers for 30 days at most";
+    assert!(
+        fault.notes.iter().any(|note| note.contains(why)),
+        "{fault:?}"
+    );
+
+    for key in ["history-days", "cache-days"] {
+        let text = format!("[retention]\n{key} = 20\n");
+        let s = Setup::new(&[("fastgate.toml", &text)], &[]);
+        assert!(
+            s.load(&[], &[]).is_err(),
+            "a project file may not set `{key}`"
+        );
+    }
+}

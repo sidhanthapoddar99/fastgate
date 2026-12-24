@@ -12,6 +12,7 @@ test-steps = []
 
 [dependencies]
 fastgate-base.workspace = true
+fastgate-graph.workspace = true
 fastgate-workspace.workspace = true
 fastgate-store.workspace = true
 getrandom.workspace = true
@@ -25,7 +26,7 @@ toml.workspace = true
 rustix.workspace = true
 
 [dev-dependencies]
-fastgate-base = { workspace = true, features = ["test-git"] }
+fastgate-base = { workspace = true, features = ["test-git", "test-wait"] }
 fastgate-workspace = { workspace = true, features = ["test-project"] }
 # A test build never uses the account's own home.
 fastgate-store = { workspace = true, features = ["test-home"] }

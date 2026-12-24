@@ -226,6 +226,9 @@ pub mod profile {
         pub id: String,
         pub name: String,
         pub version: String,
+        /// The native library its build script answers for, which lets other scripts read its output.
+        #[serde(default)]
+        pub links: Option<String>,
         #[serde(default)]
         pub targets: Vec<Target>,
     }

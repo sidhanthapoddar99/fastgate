@@ -265,7 +265,8 @@ impl Runs {
     }
 }
 
-fn most(names: BTreeMap<String, usize>) -> Vec<Named> {
+/// The names met the most often, at most three.
+pub(crate) fn most(names: BTreeMap<String, usize>) -> Vec<Named> {
     let mut names: Vec<_> = names.into_iter().collect();
     names.sort_by_key(|(_, times)| Reverse(*times));
     let names = names.into_iter().take(NAMES);

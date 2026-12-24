@@ -2,7 +2,8 @@
 //! `--case`, is held against the runs with the same filter alone.
 
 use super::start_room::{go, held};
-use crate::common::{self, FIXED_QUEUE, Sample, busy, code};
+use crate::common::{self, FIXED_QUEUE, Sample, code};
+use fastgate_base::test_wait::until;
 use serde_json::Value;
 
 /// A target that is slow while the file `full` is there, after a step that ends once the test says
@@ -24,7 +25,7 @@ fn row(s: &Sample, args: &[&str]) -> Value {
     }
     let (run, _) = held(s, args);
     let mut row = Value::Null;
-    busy::until("the run tells its target", || {
+    until("the run tells its target", || {
         let (doc, _) = s.json_env(&["status", "--machine"], &[FIXED_QUEUE]);
         common::conforms(s, &["status"], &doc);
         row = doc["status"]["queue"]["running"][0].clone();

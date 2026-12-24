@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::common::{assert_json_exit, code, conforms, guard_off, stderr, stdout};
+use fastgate_base::test_wait::{HUNG, once};
 use fastgate_fake_systemd::{Answer, Call, FakeSystemd, Gate, Rule};
 
 /// `fastgate queue exec` of `run` on every thread the machine has.
@@ -65,14 +66,7 @@ fn start(cmd: &mut Command) -> std::process::Child {
 /// What `read` gives once it gives anything.
 #[track_caller]
 fn eventually<T>(what: &str, mut read: impl FnMut() -> Option<T>) -> T {
-    let end = Instant::now() + Duration::from_secs(30);
-    loop {
-        if let Some(value) = read() {
-            return value;
-        }
-        assert!(Instant::now() < end, "{what}");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    once(|| read().ok_or(what))
 }
 
 fn written(path: &std::path::Path) -> Option<String> {
@@ -420,7 +414,7 @@ fn a_login_with_another_manager_settles_an_accepted_start_through_the_accounts_o
     })])
     .expect("the account's bus");
     let mut starter = start(&mut exec_on(&s, "accepted", &own));
-    assert!(accepted.wait_for(Duration::from_secs(30)), "no start came");
+    assert!(accepted.wait_for(HUNG), "no start came");
     let call = first_call(&own, "StartTransientUnit").expect("the start");
     let unit = call.first.expect("the unit's name");
     let _ = starter.kill();

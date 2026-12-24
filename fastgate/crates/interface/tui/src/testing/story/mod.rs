@@ -139,7 +139,7 @@ fn commands() -> Commands {
         ahead: 0,
         kept: days.iter().map(count).sum(),
         oldest_ms: Some(at(13, "09:12")),
-        keep_days: 92,
+        keep_days: 90,
         causes: causes::all(),
         days,
         targets: days::targets(),

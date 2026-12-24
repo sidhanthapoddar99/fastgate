@@ -199,7 +199,7 @@ needs = ["slow"]
     fs::create_dir(root.join("held")).expect("folder");
     fs::write(root.join("held/a.txt"), "exit 0\n").expect("script");
     let ready = root.join("ready");
-    let waits = format!("touch '{}'\nsleep 30\n", ready.display());
+    let waits = format!("touch '{}'\nsleep 600\n", ready.display());
     fs::write(root.join("held/b.txt"), waits).expect("script");
     commit(root, "held");
     let mut run = sample.command();

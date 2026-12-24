@@ -33,7 +33,7 @@ impl Case {
 
     /// Cleans at the time `now` of the clock, with the `notes` of the looks before.
     fn look(&self, how: How, now: u64, notes: &mut Notes) -> Pruned {
-        let mut look = Look::new(&self.at("all"), how, notes.clone(), now);
+        let mut look = Look::new(&self.at("all"), how, notes.clone(), (now, KEPT));
         let pruned = clean(folders(&self.at("all")), &Rule::OWNED, &mut look);
         *notes = look.into_notes();
         pruned

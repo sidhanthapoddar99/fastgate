@@ -268,6 +268,7 @@ fn scope_unit(slice: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fastgate_base::test_wait::{HUNG, until};
 
     #[test]
     fn a_slice_name_never_nests() {
@@ -336,13 +337,12 @@ mod tests {
         let bound = testing::bind_live(&slice, &created);
         let policy = slice.bind_launcher_monitor(&created);
         let scope = slice.dir().join(&slice.scope);
-        let end = Instant::now() + Duration::from_secs(5);
-        while testing::populated(&scope) != Some(true) && Instant::now() < end {
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        until("the command to run", || {
+            testing::populated(&scope) == Some(true)
+        });
         // systemd leaves the group kill to fastgate, which asks for it before the payload starts.
         let left = read_memory_limit(&scope, "memory.oom.group");
-        let set = cgroup::kill_as_group(&scope, end);
+        let set = cgroup::kill_as_group(&scope, Instant::now() + HUNG);
         let group = read_memory_limit(&scope, "memory.oom.group");
         drop(child.stdin.take());
         let _ = child.wait().expect("reap the command");

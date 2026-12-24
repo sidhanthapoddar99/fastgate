@@ -8,6 +8,7 @@
 mod changed;
 mod facts;
 mod loader;
+mod looked;
 mod named;
 mod places;
 mod sources;
@@ -17,6 +18,7 @@ use super::call::Place;
 use super::reds::{dir, passed_within, test};
 use fastgate_reuse::program::{Facts, Files, Look, Mode, Passes, Under, storable};
 use fastgate_run::{CaseId, CaseResult, Replay, Reported};
+use looked::Looked;
 use sources::Sources;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -54,6 +56,7 @@ pub(super) fn decide(
     let passes = Passes::open(&dir);
     let (mut keys, mut rows, mut before) = (BTreeMap::new(), Vec::new(), BTreeMap::new());
     let mut not = BTreeMap::<String, usize>::new();
+    let mut looked = Looked::new(&folders);
     for (id, facts) in found {
         let facts = match facts {
             Ok(facts) => facts,
@@ -62,6 +65,7 @@ pub(super) fn decide(
                 continue;
             }
         };
+        looked.add(place, &id, &facts);
         let test = test(place.ctx.target, &id);
         let (look, under) = passes.look(facts.key(), &test, programs.mode, &mut || programs.draw());
         match look {
@@ -76,10 +80,12 @@ pub(super) fn decide(
         }
     }
     let checked = keys.values().filter(|(_, check)| *check).count();
-    place
-        .ctx
-        .launcher
-        .note(&told(programs.mode, rows.len(), checked, &not));
+    let run = keys.iter().filter(|(_, (_, check))| !check);
+    let mut lines = vec![told(programs.mode, rows.len(), checked, &not)];
+    lines.extend(looked.lines(place, run.map(|(id, _)| id)));
+    for line in lines {
+        say(place, line);
+    }
     let decided = Decided {
         passes,
         keys,
@@ -122,12 +128,12 @@ pub(super) fn settle(place: &Place<'_>, decided: Decided, rows: &[CaseResult], a
                  (FG6037)",
                 row.id
             );
-            place.ctx.launcher.note(&line);
+            say(place, line);
         }
     }
     if again.0 || rows.iter().any(ran_again) {
         let line = "kept no pass of a test program: a test ran a second time in this run";
-        place.ctx.launcher.note(line);
+        say(place, line.to_owned());
         return;
     }
     if let Some(first) = opened.first() {
@@ -136,11 +142,19 @@ pub(super) fn settle(place: &Place<'_>, decided: Decided, rows: &[CaseResult], a
              compiled. From the next run on its content counts for every test in its folder",
             first.trim_end()
         );
-        place.ctx.launcher.note(&line);
+        say(place, line);
         return;
     }
     if let Some(after) = facts::gather(place, &dir(place.built), &passed, &sources.files) {
         store(place, passes, &keys, &old, &folders, after);
+    }
+}
+
+/// Says `line` in the log, and for `fastgate why`.
+fn say(place: &Place<'_>, line: String) {
+    place.ctx.launcher.note(&line);
+    if let Some(programs) = place.ctx.programs {
+        programs.tell(line);
     }
 }
 
@@ -175,8 +189,8 @@ fn store(
         .found
         .iter()
         .filter_map(|(id, facts)| Some((old.get(id)?, facts.as_ref().ok()?)));
-    for line in changed::lines(pairs, folders, &after.folders) {
-        place.ctx.launcher.note(&line);
+    for line in changed::lines(changed::MEANWHILE, pairs, folders, &after.folders) {
+        say(place, line);
     }
     told_after(place, held.len(), unread);
     if let Some(programs) = place.ctx.programs {
@@ -190,7 +204,7 @@ fn told_after(place: &Place<'_>, held: usize, unread: BTreeMap<String, usize>) {
         let line = format!(
             "kept no pass of {count} test(s) whose key could not be read after the run: {why}"
         );
-        place.ctx.launcher.note(&line);
+        say(place, line);
     }
     if held > 0 {
         let plural = if held == 1 { "" } else { "s" };
@@ -198,7 +212,7 @@ fn told_after(place: &Place<'_>, held: usize, unread: BTreeMap<String, usize>) {
             "the pass of {held} test program{plural} is kept under its own key, unless the run \
              says otherwise (FG2065)"
         );
-        place.ctx.launcher.note(&line);
+        say(place, line);
     }
 }
 
@@ -224,6 +238,7 @@ fn told(mode: Mode, kept: usize, checked: usize, not: &BTreeMap<String, usize>) 
         Mode::Shadow => {
             format!("{checked} test(s) would have kept their pass, and run to check it")
         }
+        _ if kept == 0 => "no test kept its pass".to_owned(),
         _ => format!("{kept} test(s) kept their pass: their programs and reads did not change"),
     };
     if mode != Mode::Shadow && checked > 0 {

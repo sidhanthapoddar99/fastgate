@@ -2,14 +2,15 @@
 //! local files, process launch and a count of it, a process named by its ID and birth, the request
 //! to end this process as an event, the credential-name rule, the secret-name rule, the executable
 //! lookup, the search path a tool gets, the amount and duration parsers, the path glob dialect, one
-//! spelling for a resolved path, process facts from `/proc`, parsers for the kernel's text files,
-//! hex, the byte and duration formatters, the clock and monotonic deadlines, bounded waits for
-//! filesystem calls that can stall, the environment names, and the run ID. Nothing here knows a
-//! config section or a queue.
+//! spelling for a resolved path, process facts from `/proc`, parsers for the kernel's text files
+//! and for rustc's `.d` files, hex, the byte and duration formatters, the threads a process may use, the clock and monotonic
+//! deadlines, bounded waits for filesystem calls that can stall, the environment names, and the run
+//! ID. Nothing here knows a config section or a queue.
 
 pub mod amount;
 pub mod bounded_io;
 pub mod deadline;
+pub mod dep_info;
 pub mod duration;
 pub mod env;
 pub mod executable;
@@ -36,6 +37,7 @@ pub mod plain;
 pub mod proc;
 pub mod process;
 pub mod progress;
+pub mod questions;
 pub mod random;
 #[cfg(target_os = "linux")]
 pub mod reaper;
@@ -51,6 +53,9 @@ pub mod sync;
 pub mod terminal;
 #[cfg(any(test, feature = "test-git"))]
 pub mod test_git;
+#[cfg(any(test, feature = "test-wait"))]
+pub mod test_wait;
+pub mod threads;
 pub mod time;
 pub mod trace;
 pub mod version;

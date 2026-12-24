@@ -44,7 +44,7 @@ pub struct Activity {
     pub hours: Vec<Bucket>,
     /// One per local day, starter and project with commands, for every kept day, newest first.
     pub days: Vec<Bucket>,
-    /// One per range in [`starters::RANGES`] and starter with commands in it.
+    /// One per range and starter with commands in it: 1, 7 and 30 days, and all that are kept.
     pub starters: Vec<StarterSums>,
     /// Buckets the bound left out, the oldest ones. 0: nothing was left out.
     pub left_out: u64,
@@ -53,20 +53,24 @@ pub struct Activity {
 /// Reads the kept commands' summaries as they stand at `now_ms`, in one snapshot, with the
 /// commands still queued for them added as a writer would add them. A store from before the
 /// summaries is read by folding every kept command. `None` for a store from before the kept
-/// commands.
-pub fn activity(reader: &Reader, now_ms: i64) -> fastgate_diag::Result<Option<Activity>> {
+/// commands. `kept` is how many days the store is told to keep.
+pub fn activity(
+    reader: &Reader,
+    now_ms: i64,
+    kept: u32,
+) -> fastgate_diag::Result<Option<Activity>> {
     let written = reader.schema().written;
     if written < COMMANDS_SCHEMA {
         return Ok(None);
     }
     reader.in_one_snapshot(|reader| {
-        read_all(reader.connection(), (written, now_ms), MOST_BUCKETS).map(Some)
+        read_all(reader.connection(), (written, now_ms, kept), MOST_BUCKETS).map(Some)
     })
 }
 
 fn read_all(
     conn: &Connection,
-    (written, now_ms): (u32, i64),
+    (written, now_ms, kept): (u32, i64, u32),
     most: usize,
 ) -> fastgate_diag::Result<Activity> {
     let failed = |e: rusqlite::Error| {
@@ -82,7 +86,7 @@ fn read_all(
     let mut ages = Ages::new(&today.day);
     let summed = (stored, &queued);
     let lists = buckets::read(conn, &mut ages, summed, most).map_err(failed)?;
-    let starters = starters::read(conn, &mut ages, summed).map_err(failed)?;
+    let starters = starters::read(conn, &mut ages, summed, kept).map_err(failed)?;
     Ok(Activity {
         today,
         oldest_ms: lists.oldest_ms,

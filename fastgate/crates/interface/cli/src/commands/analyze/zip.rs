@@ -14,8 +14,8 @@ use zip::read::read_zipfile_from_stream;
 const TABLES: &str = "analytics/";
 const ROWS: &str = ".jsonl";
 
-/// How much of a zip is read. 92 days of a machine with 1,600 runs a day take about a seventh of
-/// these bytes.
+/// How much of a zip is read. A year of a machine with 1,600 runs a day, the longest that a history
+/// can be, takes a little over half of these bytes.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Limits {
     /// The entries up to the last table: the settings files and the tables.

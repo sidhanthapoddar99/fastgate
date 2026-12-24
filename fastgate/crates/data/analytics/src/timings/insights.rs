@@ -1,10 +1,13 @@
 //! One bounded sample of a project's full, measured runs for advisory analytics.
 
 mod checkpoint;
+mod record;
+
+pub use record::Record;
 
 use super::cases::{Known, passed_first_attempts};
 use super::read::query;
-use super::{CaseRow, Completion, TargetRow};
+use super::{CaseRow, Completion, TargetRow, TestTimes, test_times};
 use crate::Reader;
 use crate::commands::{Waits, duration};
 use crate::outcome;
@@ -36,14 +39,23 @@ pub struct Target {
     /// Output evidence from completed runs, including failed and filtered attempts.
     pub log_runs: Vec<Run>,
     pub cases: Vec<Case>,
+    /// How many of `runs`, the newest first, have the times of their cases there.
+    pub case_runs: usize,
+    /// One of the newest runs was red, a filtered one with them.
+    pub red: bool,
+    /// Its last weeks, as far as the store has added them up.
+    pub record: Option<Record>,
 }
 
 #[derive(Clone)]
 pub struct Run {
     pub id: String,
+    /// When it started, in milliseconds since the Unix epoch.
+    pub started_ms: i64,
     pub tool: Option<String>,
     pub wall_ms: u64,
     pub waits: Waits,
+    pub tests: TestTimes,
     pub log: Option<String>,
 }
 
@@ -56,6 +68,7 @@ pub struct Case {
 #[derive(Clone, Copy)]
 pub struct CurrentRun<'a> {
     pub id: &'a str,
+    pub started_ms: i64,
     pub width: u32,
     pub filtered: bool,
     pub over_full: bool,
@@ -84,7 +97,7 @@ pub fn read(
     if !present {
         let targets = by_target(current_observations(current)?);
         return Ok(History {
-            targets: collect_cases(targets, None, current, deadline)?,
+            targets: collect_cases(targets, (None, current), (CASE_ROWS, deadline))?,
         });
     }
     let read = || read_store(&path, project, deadline, checkpointed_only, current);
@@ -121,6 +134,7 @@ fn snapshot(
     deadline: Instant,
 ) -> fastgate_diag::Result<History> {
     let schema = reader.schema().written;
+    let mut records = record::records(reader, project)?;
     let mut observations = current_observations(current)?;
     if schema >= TIMINGS_SCHEMA {
         let fresh_ids: BTreeSet<&str> = current.iter().map(|run| run.id).collect();
@@ -130,27 +144,99 @@ fn snapshot(
                 .filter(|row| !fresh_ids.contains(row.run.id.as_str())),
         );
     }
-    let targets = by_target(observations);
+    let mut targets = by_target(observations);
+    for (name, target) in &mut targets {
+        target.record = records.remove(name);
+    }
     Ok(History {
-        targets: collect_cases(targets, Some(reader), current, deadline)?,
+        targets: collect_cases(targets, (Some(reader), current), (CASE_ROWS, deadline))?,
     })
 }
 
+/// Gives the targets the times of their cases, as long as there is room for more rows: first those
+/// of each target's newest run, then of the one before it, and so on. So a project with very many
+/// cases has the times of fewer runs, and still those of each target.
 fn collect_cases(
-    mut targets: BTreeMap<String, Target>,
-    store: Option<&Reader>,
-    current: &[CurrentRun<'_>],
-    deadline: Instant,
+    targets: BTreeMap<String, Target>,
+    from: (Option<&Reader>, &[CurrentRun<'_>]),
+    (mut room, deadline): (usize, Instant),
 ) -> fastgate_diag::Result<Vec<Target>> {
-    let mut remaining = CASE_ROWS;
-    for target in targets.values_mut() {
-        if Instant::now() >= deadline {
-            return Err(limit("insight timing scan reached its deadline"));
+    let mut all: Vec<_> = targets
+        .into_values()
+        .map(|target| (target, Sampled::default()))
+        .collect();
+    for at in 0..RUN_WINDOW {
+        for (target, sampled) in &mut all {
+            let Some(run) = target.runs.get(at).filter(|_| !sampled.full) else {
+                continue;
+            };
+            if Instant::now() >= deadline {
+                return Err(limit("insight timing scan reached its deadline"));
+            }
+            let Some(rows) = sampled.rows(run, &target.name, from, room)? else {
+                sampled.full = true;
+                continue;
+            };
+            room = room.saturating_sub(rows.len());
+            sampled.add(rows);
         }
-        target.cases = case_history(target, store, current, &mut remaining)?;
     }
-    Ok(targets.into_values().collect())
+    let done = |(mut target, sampled): (Target, Sampled)| {
+        target.case_runs = sampled.runs;
+        target.cases = sampled.cases.into_values().collect();
+        target
+    };
+    Ok(all.into_iter().map(done).collect())
 }
+
+/// The cases of one target's newest run, with their times in the runs that were read.
+#[derive(Default)]
+struct Sampled {
+    cases: BTreeMap<String, Case>,
+    known: Known,
+    runs: usize,
+    /// No run before the ones that were read is read any more.
+    full: bool,
+}
+
+impl Sampled {
+    /// `None` when they are more than there is room for.
+    fn rows(
+        &mut self,
+        run: &Run,
+        target: &str,
+        (store, current): (Option<&Reader>, &[CurrentRun<'_>]),
+        room: usize,
+    ) -> fastgate_diag::Result<Option<Vec<Timed>>> {
+        if let Some(row) = current.iter().find(|row| row.id == run.id) {
+            return Ok(current_cases(row, target, room));
+        }
+        match store {
+            Some(reader) => cases_for_run(reader, &run.id, target, &mut self.known, room),
+            None => Ok(Some(Vec::new())),
+        }
+    }
+
+    fn add(&mut self, rows: Vec<Timed>) {
+        let newest = self.runs == 0;
+        self.runs += 1;
+        let mut seen = BTreeSet::new();
+        for (key, name, millis) in rows {
+            if !seen.insert(key.clone()) {
+                continue;
+            }
+            if newest {
+                let millis = vec![millis];
+                self.cases.insert(key, Case { name, millis });
+            } else if let Some(case) = self.cases.get_mut(&key) {
+                case.millis.push(millis);
+            }
+        }
+    }
+}
+
+/// A case's key, its name and its time.
+type Timed = (String, String, u64);
 
 fn target_history(
     reader: &Reader,
@@ -174,11 +260,12 @@ fn target_history(
              CASE WHEN (SELECT COUNT(*) FROM target_run WHERE run_id = r.id) = 1
                  THEN r.width ELSE NULL END,
              t.wall_ns, t.log, t.tool, t.status = 'passed', r.filter IS NULL AND r.over_full = 0,
-             {waits}
+             {waits}, r.started_ms, {tests}
              FROM run r JOIN target_run t ON r.id = t.run_id
              WHERE r.project = ?1 AND r.width > 0
              AND t.status IN ('passed', 'failed') AND t.wall_ns > 0 {completion}
-             ORDER BY r.started_ms DESC, r.id DESC LIMIT ?2"
+             ORDER BY r.started_ms DESC, r.id DESC LIMIT ?2",
+            tests = test_times::columns(schema),
         ),
         &[project, TARGET_ROWS],
         |row| {
@@ -194,7 +281,10 @@ fn target_history(
                     },
                     log: row.get(4)?,
                     tool: row.get(5)?,
+                    started_ms: row.get(10)?,
+                    tests: TestTimes::read(row, 11)?,
                 },
+                red: !row.get::<_, bool>(6)?,
                 full_pass: row.get::<_, bool>(6)? && row.get::<_, bool>(7)?,
             })
         },
@@ -205,6 +295,7 @@ struct Observation {
     target: String,
     width: Option<u32>,
     run: Run,
+    red: bool,
     full_pass: bool,
 }
 
@@ -229,11 +320,14 @@ fn current_observations(current: &[CurrentRun<'_>]) -> fastgate_diag::Result<Vec
                 width,
                 run: Run {
                     id: run.id.to_owned(),
+                    started_ms: run.started_ms,
                     wall_ms: duration_ms(target.wall),
                     waits: target.waits,
+                    tests: target.tests.clone(),
                     log: target.log.clone(),
                     tool: target.tool.clone(),
                 },
+                red: target.status != outcome::PASSED,
                 full_pass: target.status == outcome::PASSED && !run.filtered && !run.over_full,
             });
         }
@@ -249,6 +343,7 @@ fn by_target(rows: Vec<Observation>) -> BTreeMap<String, Target> {
             name,
             ..Target::default()
         });
+        target.red |= row.red;
         let observation = row.run;
         if target.log_runs.len() < RUN_WINDOW {
             target.log_runs.push(observation.clone());
@@ -270,64 +365,7 @@ fn by_target(rows: Vec<Observation>) -> BTreeMap<String, Target> {
     targets
 }
 
-fn case_history(
-    target: &Target,
-    store: Option<&Reader>,
-    current: &[CurrentRun<'_>],
-    remaining: &mut usize,
-) -> fastgate_diag::Result<Vec<Case>> {
-    let mut groups = BTreeMap::<String, Case>::new();
-    let mut known = Known::default();
-    for (index, run) in target.runs.iter().enumerate() {
-        let observations =
-            observations_for(run, &target.name, store, current, &mut known, *remaining)?;
-        *remaining = remaining.saturating_sub(observations.len());
-        let mut seen = BTreeSet::new();
-        for (key, name, millis) in observations {
-            if !seen.insert(key.clone()) {
-                continue;
-            }
-            if index == 0 {
-                groups.insert(
-                    key,
-                    Case {
-                        name,
-                        millis: vec![millis],
-                    },
-                );
-            } else if let Some(case) = groups.get_mut(&key) {
-                case.millis.push(millis);
-            }
-        }
-    }
-    Ok(groups.into_values().collect())
-}
-
-fn observations_for(
-    run: &Run,
-    target: &str,
-    store: Option<&Reader>,
-    current: &[CurrentRun<'_>],
-    known: &mut Known,
-    remaining: usize,
-) -> fastgate_diag::Result<Vec<(String, String, u64)>> {
-    if let Some(row) = current.iter().find(|row| row.id == run.id) {
-        return current_cases(row, target, remaining);
-    }
-    match store {
-        Some(reader) => cases_for_run(reader, &run.id, target, known, remaining),
-        None => Ok(Vec::new()),
-    }
-}
-
-fn current_cases(
-    run: &CurrentRun<'_>,
-    target: &str,
-    remaining: usize,
-) -> fastgate_diag::Result<Vec<(String, String, u64)>> {
-    if run.cases.len() > CASE_ROWS {
-        return Err(limit("current work exceeded the insight case row limit"));
-    }
+fn current_cases(run: &CurrentRun<'_>, target: &str, room: usize) -> Option<Vec<Timed>> {
     let rows: Vec<_> = run
         .cases
         .iter()
@@ -342,12 +380,9 @@ fn current_cases(
                 duration_ms(duration),
             ))
         })
-        .take(remaining.saturating_add(1))
+        .take(room.saturating_add(1))
         .collect();
-    if rows.len() > remaining {
-        return Err(limit("insight timing scan reached its case row limit"));
-    }
-    Ok(rows)
+    (rows.len() <= room).then_some(rows)
 }
 
 fn cases_for_run(
@@ -355,14 +390,11 @@ fn cases_for_run(
     id: &str,
     target: &str,
     known: &mut Known,
-    remaining: usize,
-) -> fastgate_diag::Result<Vec<(String, String, u64)>> {
-    let rows = passed_first_attempts(reader, (id, target), known, remaining)?
-        .ok_or_else(|| limit("insight timing scan reached its case row limit"))?;
-    Ok(rows
-        .into_iter()
-        .map(|(key, name, time)| (key, name, duration_ms(time)))
-        .collect())
+    room: usize,
+) -> fastgate_diag::Result<Option<Vec<Timed>>> {
+    let rows = passed_first_attempts(reader, (id, target), known, room)?;
+    let timed = |(key, name, time)| (key, name, duration_ms(time));
+    Ok(rows.map(|rows| rows.into_iter().map(timed).collect()))
 }
 
 fn millis(nanos: i64) -> u64 {

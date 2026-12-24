@@ -1,6 +1,7 @@
 mod causes;
 mod columns;
 mod dispatch;
+mod graph;
 mod held;
 mod newest;
 mod periods;
@@ -8,11 +9,13 @@ mod records;
 mod reuse;
 mod short_ids;
 mod units;
+mod upgrade;
 mod window;
 use super::*;
 use crate::store::MIGRATIONS;
 use crate::{Reader, Store};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 const NOON: i64 = 1_797_076_800_000;
 const DAY: i64 = 86_400_000;
@@ -39,7 +42,7 @@ fn still_fails(place: &Place) -> bool {
         .is_none_or(|p| p.at_ms <= place.last_ms)
 }
 
-fn cost(target: &str, writes: Measured<u64>) -> TargetCost {
+pub(crate) fn cost(target: &str, writes: Measured<u64>) -> TargetCost {
     TargetCost {
         kind: "test".into(),
         target: target.into(),
@@ -53,13 +56,14 @@ fn cost(target: &str, writes: Measured<u64>) -> TargetCost {
         placement: None,
         peak_bytes: None,
         waits: Waits::default(),
+        held: Held::default(),
         why_ran: None,
         average_bytes: None,
         log: None,
     }
 }
 
-fn command(id: &str, started_ms: i64) -> Command {
+pub(crate) fn command(id: &str, started_ms: i64) -> Command {
     Command {
         id: id.into(),
         short_id: None,
@@ -92,7 +96,7 @@ fn command(id: &str, started_ms: i64) -> Command {
     }
 }
 
-fn keep(store: &mut Store, command: &Command) {
+pub(crate) fn keep(store: &mut Store, command: &Command) {
     let ended = Ended {
         command: Some(command),
         ..Ended::default()
@@ -266,6 +270,16 @@ fn on_day(id: &str, days: i64) -> Command {
     c
 }
 
+/// How many days these tests keep, which is what a person has who sets nothing.
+const KEEP_DAYS: u32 = 90;
+
+/// Clears the store as `days` days after [`NOON`], to the end.
+fn cleared(store: &mut Store, days: i64) {
+    let until = Instant::now() + Duration::from_secs(600);
+    let cleared = clear(store, KEEP_DAYS, NOON + days * DAY, until).expect("cleared");
+    assert!(!cleared.unfinished);
+}
+
 const KEPT: [&str; 5] = [
     "command_run",
     "command_target",
@@ -285,6 +299,8 @@ fn the_newest_days_with_commands_are_kept_and_one_before_them_goes_with_its_caus
     let count = |table: &str| one::<i64>(dir.path(), &format!("SELECT count(*) FROM {table}"));
     assert_eq!(KEPT.map(count), [days; 5]);
     keep(&mut store, &on_day("next", days));
+    assert_eq!(KEPT.map(count), [days + 1; 5], "a write clears nothing");
+    cleared(&mut store, days);
     assert_eq!(KEPT.map(count), [days; 5]);
     assert_eq!(
         one::<i64>(
@@ -295,7 +311,49 @@ fn the_newest_days_with_commands_are_kept_and_one_before_them_goes_with_its_caus
     );
     // Months without a command take nothing away but the one day the new one needs.
     keep(&mut store, &on_day("after a pause", days + 300));
+    cleared(&mut store, days + 300);
     assert_eq!(KEPT.map(count), [days; 5]);
+}
+
+/// The first look after a person set a smaller number has a whole year to drop.
+#[test]
+fn a_clean_up_that_the_time_stops_leaves_whole_days_and_the_next_one_goes_on() {
+    let dir = tempfile::tempdir().expect("temp");
+    let mut store = open(dir.path());
+    for day in 0..10 {
+        keep(&mut store, &on_day(&format!("d{day}"), day));
+    }
+    let count = |table: &str| one::<i64>(dir.path(), &format!("SELECT count(*) FROM {table}"));
+    let reader = Reader::open(&dir.path().join("store.sqlite"), MIGRATIONS).expect("a reader");
+    let mut one_step = || {
+        let would = would_clear(&reader, 7, NOON + 9 * DAY).expect("a look");
+        let cleared = clear(&mut store, 7, NOON + 9 * DAY, Instant::now()).expect("cleared");
+        (
+            would.into_values().sum::<u64>(),
+            cleared.days,
+            cleared.unfinished,
+        )
+    };
+    for left in [9, 8] {
+        assert_eq!(one_step(), (left - 6, 1, true));
+        let causes = 10;
+        let left = i64::try_from(left).expect("a count");
+        assert_eq!(KEPT.map(count), [left, left, left, left, causes]);
+    }
+    let newest = "SELECT min(started_ms) FROM command_run";
+    assert_eq!(
+        one::<i64>(dir.path(), newest),
+        NOON + 2 * DAY,
+        "the oldest first"
+    );
+    assert_eq!(one_step(), (1, 1, false));
+    assert_eq!(
+        KEPT.map(count),
+        [7; 5],
+        "the last day takes the causes along"
+    );
+    assert_eq!(one_step(), (0, 0, false));
+    assert_eq!(KEPT.map(count), [7; 5]);
 }
 
 #[test]
@@ -309,13 +367,17 @@ fn one_wrong_date_takes_away_at_most_the_oldest_day_and_is_not_shown() {
         }
         keep(&mut store, &on_day("wrong", wrong));
         keep(&mut store, &on_day("right again", 0));
+        if wrong > 0 {
+            cleared(&mut store, wrong);
+        }
+        cleared(&mut store, 0);
         let reader = Reader::open(&dir.path().join("store.sqlite"), MIGRATIONS).expect("reader");
         let read = read(&reader, NOON, (Listing::all(500), 500))
             .expect("read")
             .expect("kept");
         assert!(read.kept >= u64::from(KEEP_DAYS), "{wrong}: {}", read.kept);
         assert_eq!(read.ahead, u64::from(wrong > 0));
-        // One far behind is the oldest there is, and goes with the next new day.
+        // One far behind is the oldest there is, and goes at once.
         assert!(wrong < 0 || read.commands.iter().all(|c| c.id != "wrong"));
         assert_eq!(read.commands[0].id, "right again");
         assert!(
@@ -325,11 +387,12 @@ fn one_wrong_date_takes_away_at_most_the_oldest_day_and_is_not_shown() {
                     .iter()
                     .all(|c| c.cause.lines != ["cause of wrong"])
         );
-        assert!(read.commands.iter().any(|c| c.id == "d-90"));
+        assert!(read.commands.iter().any(|c| c.id == "d-88"));
         assert!(read.causes.len() >= KEEP_DAYS as usize);
         let oldest = read.days.iter().map(|day| day.age).max();
         assert!(oldest >= Some(KEEP_DAYS - 2), "{oldest:?}");
         keep(&mut store, &on_day("next", 1));
+        cleared(&mut store, 1);
         let behind =
             format!("SELECT count(*) FROM command_run WHERE started_ms < {NOON} - 399 * {DAY}");
         assert_eq!(one::<i64>(dir.path(), &behind), 0);
@@ -354,6 +417,7 @@ fn days_after_today_take_no_room_from_the_days_up_to_it() {
             ..Ended::default()
         };
         record_ended(&mut store, ended).expect("record");
+        cleared(&mut store, day);
     };
     // The clock was ahead for five days, then right for as many days as are kept, and more.
     (400..405).for_each(&mut write);
@@ -486,6 +550,7 @@ fn the_build_before_the_means_still_opens_and_writes_a_store_that_has_them() {
     c.grant_threads = Some(24);
     c.targets = vec![TargetCost {
         waits: Waits::default(),
+        held: Held::default(),
         why_ran: None,
         average_bytes: Some(4),
         ..cost("api", Ok(5))
@@ -804,6 +869,7 @@ fn what_was_written_reads_back_whole() {
             placement: Some(("disk".into(), Some("no budget".into()))),
             peak_bytes: Some(7),
             waits: Waits::default(),
+            held: Held::default(),
             why_ran: None,
             average_bytes: Some(4),
             log: Some("/l".into()),

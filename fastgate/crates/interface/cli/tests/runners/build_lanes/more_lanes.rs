@@ -91,9 +91,9 @@ fn one_more_lane_comes_only_when_the_disk_has_room_for_it() {
     release(a, holder);
 }
 
-/// A run that the disk would stop is worth more than a wait that a second lane spares.
+/// A run that the disk would stop is worth more than a warm build, when nothing else is left to go.
 #[test]
-fn a_nearly_full_disk_takes_every_lane_but_the_one_used_last() {
+fn a_nearly_full_disk_takes_the_lanes_too_and_the_run_begins_a_new_one() {
     let Some(lab) = Lab::new() else { return };
     let (a, b) = (lab.first(), lab.checkout("b", 2));
     lab.run(a).built_in(1, 0);
@@ -106,15 +106,17 @@ fn a_nearly_full_disk_takes_every_lane_but_the_one_used_last() {
     let text = fs::read_to_string(&config).expect("the home's config");
     assert!(text.contains("disk-floor = '0KiB'"), "{text}");
     fs::write(&config, text.replace("'0KiB'", "'2MiB'")).expect("a floor");
-    // The lane holds the file that says how little is left, so the disk has room once the lane is gone.
-    let left = write(&lab.lanes(), "1/left", "1048576");
+    // The larger lane goes first. The other one holds the file that says how little is left, so the
+    // disk has room once both are gone.
+    fs::write(lab.lanes().join("1/large"), vec![1; 16 << 20]).expect("a large file");
+    let left = write(&lab.lanes(), "2/left", "1048576");
     let out = lab.text(&b, &RUN).env("FG_TEST_DISK_LEFT", left).output();
     let out = out.expect("fastgate");
     assert!(out.status.success(), "{out:?}");
     let said = String::from_utf8_lossy(&out.stderr);
-    assert!(said.contains("removed 1 build lane ("), "{said}");
-    assert_eq!(lab.numbers(), [2]);
-    lab.run(&b).built_in(2, 0);
+    let line = "removed the 2 build folders that were unused longest (";
+    assert!(said.contains(line), "{said}");
+    lab.run(&b).built_in(1, 0);
 }
 
 /// In a lane that a checkout does not know, its own crates are all built again.

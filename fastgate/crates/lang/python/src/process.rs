@@ -132,7 +132,7 @@ impl<'a> Bench<'a> {
         let ready = jobs.iter().map(|job| self.ready(job));
         let ready = ready.collect::<Result<Vec<_>, _>>()?;
         let bench = self;
-        let left = Start { bench, beside }.all(ready, live, watch);
+        let left = Start { bench, beside }.all(ready, live, watch)?;
         // Every process has ended and been reaped here, so nothing of it may be left.
         if beside {
             self.ctx.launcher.finish_cases();
@@ -156,6 +156,10 @@ impl<'a> Bench<'a> {
         // Without a budget the target's own limit is the only one.
         let cap = ctx.run.budget.map(|_| ctx.case_cap());
         let ends = job.stops.then(|| file("ends"));
+        let claims = job.gives.then(|| file("claims"));
+        if let Some(folder) = &claims {
+            std::fs::create_dir(folder).map_err(|why| cannot(&why))?;
+        }
         let text = job.text(
             ctx.root,
             cap,
@@ -163,7 +167,7 @@ impl<'a> Bench<'a> {
             ctx.pool_copies
                 .or_else(|| self.suite.pytest_batch_width())
                 .map(|n| (n - 1, self.suite.paths.as_slice())),
-            (ends.as_deref(), ctx.left_out),
+            (ends.as_deref(), claims.as_deref(), ctx.left_out),
         );
         std::fs::write(file("job"), text).map_err(|why| cannot(&why))?;
         let mut argv = vec![
@@ -193,6 +197,7 @@ impl<'a> Bench<'a> {
             env,
             events: file("events"),
             ends,
+            claims,
         })
     }
 

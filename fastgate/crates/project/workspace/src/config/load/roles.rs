@@ -15,6 +15,8 @@ const GLOBAL_ONLY_KEYS: &[&str] = &[
     "ram",
     "reserve",
     "retention.max-trace-bytes",
+    "retention.history-days",
+    "retention.cache-days",
     "retention.clean-old-builds",
     "retention.old-builds-after-days",
     "retention.old-builds-keep",

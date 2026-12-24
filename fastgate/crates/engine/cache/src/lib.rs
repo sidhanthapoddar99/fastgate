@@ -4,6 +4,7 @@ pub mod declared;
 mod evidence;
 pub mod files;
 mod globs;
+pub mod graph;
 pub mod input;
 mod key;
 pub mod maintenance;

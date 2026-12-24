@@ -160,6 +160,12 @@ impl Reading {
     }
 }
 
+/// The counters of a row of `io.stat`, which the kernel prints all together.
+const IO_COUNTERS: [&str; 6] = ["rbytes", "wbytes", "rios", "wios", "dbytes", "dios"];
+
+/// The bytes a cgroup wrote, from its `io.stat` with a row for each device. The kernel leaves all
+/// counters out for a device with no traffic yet, so a row without any counts 0. One with only some
+/// of them is incomplete.
 pub fn cgroup_bytes(stats: &str) -> Option<u64> {
     let mut devices = BTreeSet::new();
     stats.lines().try_fold(0_u64, |total, line| {
@@ -170,8 +176,15 @@ pub fn cgroup_bytes(stats: &str) -> Option<u64> {
         if !devices.insert(device) {
             return None;
         }
-        let mut writes = columns.filter_map(|column| column.strip_prefix("wbytes="));
-        let bytes = writes.next()?.parse::<u64>().ok()?;
+        let counters: Vec<_> = columns
+            .filter_map(|column| column.split_once('='))
+            .filter(|(name, _)| IO_COUNTERS.contains(name))
+            .collect();
+        if counters.is_empty() {
+            return Some(total);
+        }
+        let mut writes = counters.iter().filter(|(name, _)| *name == "wbytes");
+        let bytes = writes.next()?.1.parse::<u64>().ok()?;
         if writes.next().is_some() {
             return None;
         }
@@ -201,6 +214,13 @@ mod tests {
             cgroup_bytes("259:1 rbytes=954 wbytes=1024 rios=1\n7:1 wbytes=4096\n"),
             Some(5120)
         );
+        // As the kernel prints a device with no traffic yet, alone and with a policy's own column.
+        for idle in ["259:0 \n", "259:0  cost.usage=0\n"] {
+            assert_eq!(cgroup_bytes(idle), Some(0), "{idle}");
+            let beside =
+                format!("{idle}259:1 rbytes=0 wbytes=4096 rios=0 wios=1 dbytes=0 dios=0\n");
+            assert_eq!(cgroup_bytes(&beside), Some(4096), "{beside}");
+        }
         for incomplete in [
             "259:1 rios=1",
             "259:1 wbytes=-2",

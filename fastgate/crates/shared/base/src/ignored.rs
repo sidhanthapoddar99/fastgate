@@ -91,25 +91,75 @@ pub fn make_build_folder(build: &Path, mark: Option<&str>) -> io::Result<()> {
 /// The files that Cargo locks in a profile's folder for a whole build. Versions differ in which.
 pub const CARGO_LOCKS: [&str; 2] = [".cargo-build-lock", ".cargo-lock"];
 
-/// Whether the file at the absolute `path` is one that Cargo or fastgate keeps for itself in a
-/// folder that Cargo builds in. No test reads one for its answer. Only known names in their known
-/// place are, because anything else there, such as a program, can decide a test.
-pub fn build_state(path: &Path) -> bool {
+/// Whether `folder` is a profile's, such as `target/debug`. Cargo leaves the programs there that it
+/// built for others to start, and keeps the rest in folders of its own.
+pub fn cargo_profile(folder: &Path) -> bool {
+    CARGO_LOCKS.iter().any(|name| folder.join(name).is_file())
+}
+
+/// The file that CMake writes into each folder whose tests CTest can run.
+const CTEST_LIST: &str = "CTestTestfile.cmake";
+
+/// Whether the absolute `path` is a note that CTest writes in the folder whose tests it runs: how
+/// long each test took, what failed last, the log, and the reports of a dashboard call. Each call
+/// writes them anew. Tests may write into the same folder, so only names that CTest gives count.
+pub fn ctest_note(path: &Path) -> bool {
+    const FOLDER: &str = "Testing";
+    // Most paths end here, before anything is taken apart.
+    if !path.to_str().is_some_and(|path| path.contains(FOLDER)) {
+        return false;
+    }
     path.ancestors().skip(1).any(|folder| {
+        let own = path.strip_prefix(folder).unwrap_or(path).iter();
+        let own: Vec<_> = own.filter_map(|name| name.to_str()).collect();
+        let noted = match own.as_slice() {
+            ["TAG"] => true,
+            ["Temporary", name] => temporary_note(name),
+            [call, ..] => dashboard_call(call),
+            [] => false,
+        };
+        noted && folder.ends_with(FOLDER) && folder.with_file_name(CTEST_LIST).is_file()
+    })
+}
+
+/// Whether CTest gives this name to a file in its folder `Testing/Temporary`. It writes most of
+/// them under a further ending first.
+fn temporary_note(name: &str) -> bool {
+    let name = name.split_once(".tmp").map_or(name, |(name, _)| name);
+    let log = |start| name.starts_with(start) && name.ends_with(".log");
+    matches!(name, "CTestCostData.txt" | "CTestCheckpoint.txt")
+        || log("Last")
+        || log("MemoryChecker.")
+}
+
+/// Whether CTest names the folder of a dashboard call so: by its start, as in `20260131-0900`.
+fn dashboard_call(name: &str) -> bool {
+    let digits =
+        |text: &str, count| text.len() == count && text.bytes().all(|b| b.is_ascii_digit());
+    let parts = name.split_once('-');
+    parts.is_some_and(|(day, time)| digits(day, 8) && digits(time, 4))
+}
+
+/// Whether the file at the absolute `path` is one that a tool keeps for itself where it builds or
+/// runs tests: Cargo's and fastgate's own in a folder that Cargo builds in, and CTest's notes. No
+/// test reads one for its answer. Only known names in their known place are, because anything else
+/// there, such as a program, can decide a test.
+pub fn build_state(path: &Path) -> bool {
+    let cargo = path.ancestors().skip(1).any(|folder| {
         let own = path.strip_prefix(folder).unwrap_or(path).components();
         // A name that is no text is none of the known ones.
         let own: Option<Vec<_>> = own.map(|name| name.as_os_str().to_str()).collect();
         let Some(own) = own else { return false };
-        let holds = |name: &&str| folder.join(name).is_file();
         match own.as_slice() {
             [CARGO_MARKER] => true,
             [ours, _, ..] if ours.starts_with(".fastgate-") => cargo_builds_in(folder),
             [".cargo-lock" | ".cargo-build-lock" | ".cargo-artifact-lock"]
             | [".fingerprint" | "incremental", _, ..]
-            | ["build", _, _, "fingerprint", _, ..] => CARGO_LOCKS.iter().any(holds),
+            | ["build", _, _, "fingerprint", _, ..] => cargo_profile(folder),
             _ => false,
         }
-    })
+    });
+    cargo || ctest_note(path)
 }
 
 /// A folder counts by content up to these sizes, and by path, size and time above them.
@@ -162,6 +212,48 @@ mod tests {
             (false, Some(Tag::Other))
         );
         assert_eq!(folder("unsigned", CACHE_TAG, CARGO_LINE), (false, None));
+    }
+
+    #[test]
+    fn ctest_keeps_only_its_own_names_beside_its_list_of_tests() {
+        let dir = tempfile::tempdir().unwrap();
+        let build = dir.path().join("build");
+        for folder in [&build, &build.join("absl/strings")] {
+            fs::create_dir_all(folder).unwrap();
+            fs::write(folder.join(CTEST_LIST), "").unwrap();
+        }
+        for own in [
+            "Testing/Temporary/CTestCostData.txt",
+            "Testing/Temporary/CTestCostData.txt.tmp",
+            "Testing/Temporary/CTestCheckpoint.txt",
+            "Testing/Temporary/LastTest.log",
+            "Testing/Temporary/LastTest.log.tmp1a2b",
+            "Testing/Temporary/LastTestsFailed_20260131-0900.log",
+            "Testing/Temporary/MemoryChecker.7.log",
+            "absl/strings/Testing/Temporary/CTestCostData.txt",
+            "Testing/TAG",
+            "Testing/20260131-0900",
+            "Testing/20260131-0900/Test.xml",
+        ] {
+            assert!(ctest_note(&build.join(own)), "{own}");
+            assert!(build_state(&build.join(own)), "{own}");
+        }
+        for other in [
+            // What tests write there, and a folder that a project gave this name.
+            "Testing/Temporary/image.png",
+            "Testing/Temporary/Last",
+            "Testing/Temporary/deep/CTestCostData.txt",
+            "Testing/Temporary",
+            "Testing/bin/unit",
+            "Testing/2026-01-31/data.json",
+            "CTestCostData.txt",
+            "Temporary/CTestCostData.txt",
+            "myTesting/Temporary/CTestCostData.txt",
+            // No list of tests beside it.
+            "other/Testing/Temporary/CTestCostData.txt",
+        ] {
+            assert!(!build_state(&build.join(other)), "{other}");
+        }
     }
 
     #[test]

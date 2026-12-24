@@ -15,7 +15,7 @@ use fastgate_base::proc::stat_path;
 use nix::sys::wait::{Id, WaitPidFlag, waitid};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::RwLock;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 static CHILD_OWNERSHIP: RwLock<()> = RwLock::new(());
 
@@ -30,11 +30,17 @@ pub fn with_parallel_children<R>(run: impl FnOnce() -> R) -> Result<R, String> {
     Ok(run())
 }
 
-pub(crate) fn with_exclusive_children<R>(run: impl FnOnce() -> R) -> Result<R, String> {
+/// Runs an exclusive capture. It waits for `limit` at most until this process's own questions
+/// ended, and does not start beside any other child.
+pub(crate) fn with_exclusive_children<R>(
+    limit: Duration,
+    run: impl FnOnce() -> R,
+) -> Result<R, String> {
     let _lease = CHILD_OWNERSHIP
         .write()
         .map_err(|_| "a previous exclusive capture did not finish".to_owned())?;
     require_launches_open()?;
+    fastgate_base::questions::ended(limit);
     require_no_children()?;
     let was_subreaper = nix::sys::prctl::get_child_subreaper()
         .map_err(|e| format!("the child subreaper setting could not be read: {e}"))?;

@@ -4,8 +4,8 @@ use super::{Listing, refusal};
 use crate::Unkeyable;
 use crate::input::{InputKind, InputStamp, recheck_input};
 use crate::probe;
-use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, BTreeSet};
+use std::borrow::Cow;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -23,10 +23,14 @@ pub(super) struct Claimed {
     pub(super) turn: usize,
 }
 
+/// The cells below one resolved root, found by hash: in an order, each search would compare the
+/// path with several others part by part, while the other snapshots wait for the lock.
+type Cells = HashMap<(PathBuf, InputKind), StampCell>;
+
 /// One cell per resolved root, path and kind.
 #[derive(Default)]
 pub struct Stamps {
-    cells: Mutex<BTreeMap<StampKey, StampCell>>,
+    cells: Mutex<HashMap<PathBuf, Cells>>,
     /// Counts snapshots that share cells already registered by another snapshot, so concurrent
     /// helpers enter the shared list from different offsets instead of queuing on one cell.
     shared_turns: AtomicUsize,
@@ -45,14 +49,14 @@ impl Stamps {
         let mut shared = Vec::new();
         {
             let mut cells = self.cells.lock().unwrap_or_else(PoisonError::into_inner);
-            for (path, kind) in inputs {
-                match cells.entry((root.to_owned(), path.clone(), kind)) {
-                    Entry::Vacant(slot) => {
-                        let cell = Arc::new(OnceLock::new());
-                        slot.insert(Arc::clone(&cell));
-                        owned.push((path, kind, cell));
-                    }
-                    Entry::Occupied(slot) => shared.push((path, kind, Arc::clone(slot.get()))),
+            let cells = cells.entry(root.to_owned()).or_default();
+            for input in inputs {
+                if let Some(cell) = cells.get(&input) {
+                    shared.push((input.0, input.1, Arc::clone(cell)));
+                } else {
+                    let cell = StampCell::default();
+                    cells.insert(input.clone(), Arc::clone(&cell));
+                    owned.push((input.0, input.1, cell));
                 }
             }
         }
@@ -71,7 +75,15 @@ impl Stamps {
     /// The one cell of `path` at this moment.
     pub(crate) fn cell(&self, root: &Path, path: PathBuf, kind: InputKind) -> StampCell {
         let mut cells = self.cells.lock().unwrap_or_else(PoisonError::into_inner);
-        Arc::clone(cells.entry((root.to_owned(), path, kind)).or_default())
+        let cells = cells.entry(root.to_owned()).or_default();
+        Arc::clone(cells.entry((path, kind)).or_default())
+    }
+
+    /// What a look of this moment saw at `path`, when there was one. It registers nothing.
+    pub(crate) fn seen(&self, root: &Path, path: PathBuf, kind: InputKind) -> Option<[u8; 32]> {
+        let cells = self.cells.lock().unwrap_or_else(PoisonError::into_inner);
+        let stamp = cells.get(root)?.get(&(path, kind))?.get()?;
+        stamp.as_ref().ok().map(|stamp| *stamp.digest())
     }
 
     /// Remembers that the look at `path` had no answer in its time.
@@ -174,17 +186,17 @@ fn listed(
     };
     let stamp = listing.files().stamp(inside, kind, late)?;
     let prefix = Path::new(&listing.place.repo.prefix);
-    Ok(stamp.map(|stamp| from_project(stamp, inside, prefix)))
+    Ok(stamp.map(|stamp| stamp.at(from_project(inside, prefix).into_owned())))
 }
 
-/// `stamp` of the file at `inside`, relative to the checkout's top, placed at its path from the
-/// project's folder `prefix`, which is the same in every worktree.
-pub(super) fn from_project(stamp: InputStamp, inside: &Path, prefix: &Path) -> InputStamp {
+/// The path from the project's folder `prefix` of the file at `inside`, both relative to the
+/// checkout's top. It is the same in every worktree.
+pub(crate) fn from_project<'p>(inside: &'p Path, prefix: &Path) -> Cow<'p, Path> {
     match inside.strip_prefix(prefix) {
-        Ok(own) => stamp.at(own.to_owned()),
+        Ok(own) => Cow::Borrowed(own),
         Err(_) => {
             let up = prefix.components().map(|_| "..").collect::<PathBuf>();
-            stamp.at(up.join(inside))
+            Cow::Owned(up.join(inside))
         }
     }
 }

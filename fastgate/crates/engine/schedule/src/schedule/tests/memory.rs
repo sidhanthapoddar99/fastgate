@@ -84,6 +84,22 @@ fn running_leases_commit_their_full_grant_under_an_ancestor() {
     }
 }
 
+/// It starts only once both leave enough, so it waits for the one that leaves less.
+#[test]
+fn a_run_that_two_limits_hold_back_names_the_one_that_leaves_less() {
+    let mut other = live(ticket("x", "p", Class::Suite, (1, 1), 1, 0), 1);
+    other.lease.grant.memory = budget(&machine()).memory - 3 * GIB;
+    let need = 7 * GIB;
+    let waits = |room| {
+        let ask = under(ticket("a", "q", Class::Edit, (1, 1), 7, 1), room, 0);
+        reason(&plan_at(std::slice::from_ref(&other), &[ask], 1_000), "a")
+    };
+    let free = 3 * GIB;
+    assert_eq!(waits(6), Reason::Memory { need, free });
+    let (dir, room) = (PathBuf::from(CG), 2 * GIB);
+    assert_eq!(waits(2), Reason::Cgroup { dir, need, room });
+}
+
 /// A run of 7 GiB below [`CG`], whose slice held `gib` GiB all the while the limit was read.
 fn holding(run: &str, at: u64, gib: u64) -> Live {
     let mut running = live(ticket(run, "p", Class::Suite, (1, 1), 7, at), 1);

@@ -143,3 +143,130 @@ fn a_group_is_a_worker_to_the_tests_and_not_while_pytest_is_configured() {
         .run_pytest(job, &[])
         .has(&[("test_a.py test_a", Passed, Some(0))]);
 }
+
+#[test]
+#[ignore = "requires FG_EVENTS_PYTHON, a Python with pytest 7 or newer"]
+fn pytest_tells_the_setup_of_a_case_from_its_test() {
+    let test = "import pytest, time\n\
+        @pytest.fixture\ndef base(): time.sleep(0.05)\n\
+        @pytest.fixture\ndef app(request):\n    request.getfixturevalue('base')\n    yield\n    time.sleep(0.05)\n\
+        def test_a(app): ...\ndef test_b(app): time.sleep(0.06)\n";
+    let ran = Project::new(&[("test_a.py", test)]).run_pytest(json!({}), &[]);
+    let times: Vec<_> = ran
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Case(case) => Some((case.ms.unwrap(), case.setup_ms.unwrap())),
+            _ => None,
+        })
+        .collect();
+    let [(a, a_setup), (b, b_setup)] = times[..] else {
+        panic!("{times:?}");
+    };
+    assert!(a_setup >= 100.0 && a - a_setup < 40.0, "{a} {a_setup}");
+    assert!(b_setup >= 100.0 && b - b_setup >= 60.0, "{b} {b_setup}");
+    let parts: Vec<_> = ran
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Setup { name, ms, times } => Some((name.as_str(), *ms, *times)),
+            _ => None,
+        })
+        .collect();
+    // What `app` asked for while it ran is not its own.
+    let [(first, base, 2), (second, app, 2)] = parts[..] else {
+        panic!("{parts:?}");
+    };
+    assert_eq!((first, second), ("the fixture `base`", "the fixture `app`"));
+    assert!(base >= 100.0 && app < 40.0, "{base} {app}");
+}
+
+/// Three files in one process that claims them below `claims`, and what it left out.
+fn claiming(project: &Project, claimed: &[&str], more: Value) -> (Ran, Vec<String>) {
+    let claims = project.0.path().join("claims");
+    let _ = std::fs::remove_dir_all(&claims);
+    std::fs::create_dir(&claims).unwrap();
+    for name in claimed {
+        std::fs::write(claims.join(name), "").unwrap();
+    }
+    let mut job = json!({ "claims": claims.join("") });
+    job.as_object_mut()
+        .unwrap()
+        .extend(more.as_object().unwrap().clone());
+    let ran = project.run_pytest(job, &[]);
+    let unrun = ran.events.iter().filter_map(|event| match event {
+        Event::Unrun { file, .. } => Some(file.clone()),
+        _ => None,
+    });
+    let unrun = unrun.collect();
+    (ran, unrun)
+}
+
+/// The files that a process said it runs, in their order.
+fn order(ran: &Ran) -> Option<&[String]> {
+    ran.events.iter().find_map(|event| match event {
+        Event::Order { files } => Some(&files[..]),
+        _ => None,
+    })
+}
+
+#[test]
+#[ignore = "requires FG_EVENTS_PYTHON, a Python with pytest 7 or newer"]
+fn pytest_ends_before_the_first_file_that_another_process_claimed() {
+    // What is set up for the whole session is torn down although its last files are gone.
+    let conftest = "import pathlib, pytest\n@pytest.fixture(scope='session', autouse=True)\ndef all():\n    \
+        yield\n    pathlib.Path('down').write_text('')\n";
+    let test = "def test_1(): ...\ndef test_2(): ...\n";
+    let project = Project::new(&[
+        ("conftest.py", conftest),
+        ("test_a.py", test),
+        ("test_b.py", test),
+        ("test_c.py", test),
+        ("test_d.py", test),
+    ]);
+    let ended = |claimed: &[&str], more: Value, files: &[&str], left_out: &[&str]| {
+        let (ran, unrun) = claiming(&project, claimed, more);
+        assert_eq!(order(&ran).unwrap().len(), 4);
+        let cases = |file: &&str| [1, 2].map(|n| format!("{file} test_{n}"));
+        let found: Vec<_> = results(&ran.events)
+            .into_iter()
+            .map(|case| case.0)
+            .collect();
+        assert_eq!(found, files.iter().flat_map(cases).collect::<Vec<_>>());
+        assert_eq!(unrun, left_out);
+        assert!(ran.success && ran.end.unwrap().left == 0);
+        std::fs::remove_file(project.root().join("down")).unwrap();
+    };
+    ended(&["2"], json!({}), &["test_a.py", "test_b.py"], &[]);
+    // It claimed the others itself, so nobody can take them from then on.
+    let claims = project.0.path().join("claims");
+    assert!(claims.join("1").exists() && !claims.join("3").exists());
+    let all = ["test_a.py", "test_b.py", "test_c.py", "test_d.py"];
+    ended(&[], json!({}), &all, &[]);
+    // A process that is told to end names only the files that are still its own.
+    let ends = project.0.path().join("ends");
+    std::fs::write(&ends, r#"["test_a.py"]"#).unwrap();
+    ended(&["3"], json!({ "ends": ends }), &all[..1], &all[1..3]);
+}
+
+#[test]
+#[ignore = "requires FG_EVENTS_PYTHON, a Python with pytest 7 or newer"]
+fn files_whose_cases_a_plugin_mixes_have_no_order_and_all_run() {
+    let mixes =
+        "def pytest_collection_modifyitems(items): items.sort(key=lambda item: item.name)\n";
+    let test = "def test_1(): ...\ndef test_2(): ...\n";
+    let project = Project::new(&[
+        ("conftest.py", mixes),
+        ("test_a.py", test),
+        ("test_b.py", test),
+    ]);
+    let (ran, _) = claiming(&project, &["1"], json!({}));
+    assert_eq!((order(&ran), results(&ran.events).len()), (None, 4));
+    // Nobody can claim a file in a folder that is gone, so each stays where it is.
+    let gone = json!({ "claims": project.0.path().join("gone/") });
+    let ran = Project::new(&[("test_a.py", test), ("test_b.py", test)]).run_pytest(gone, &[]);
+    assert_eq!(
+        (order(&ran).unwrap().len(), results(&ran.events).len()),
+        (2, 4)
+    );
+}

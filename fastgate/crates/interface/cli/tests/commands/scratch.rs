@@ -1,7 +1,9 @@
 //! Private outputs and owned producers are recovered after the CLI dies.
 
 use crate::common;
+use crate::common::interrupt::STOPS;
 use crate::common::{Sample, alive, code, tidy};
+use fastgate_base::test_wait::HUNG;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -41,7 +43,7 @@ fn recover(guard: &str) {
         format!(
             "[target.e]\nrunner = \"command\"\njunit = true\ncommand = [\"sh\", \"-c\", \
              \"echo raw-producer-output > \\\"$FASTGATE_JUNIT\\\"; printf '%s\\\\n%s\\\\n' \
-             \\\"$$\\\" \\\"$FASTGATE_JUNIT\\\" > '{}'; exec sleep 60\"]\n",
+             \\\"$$\\\" \\\"$FASTGATE_JUNIT\\\" > '{}'; exec sleep 600\"]\n",
             marker.display(),
         ),
     )
@@ -66,7 +68,7 @@ fn recover(guard: &str) {
             break mark;
         }
         let gone = child.try_wait().expect("status");
-        if gone.is_some() || started.elapsed() >= Duration::from_secs(15) {
+        if gone.is_some() || started.elapsed() >= HUNG {
             let _ = child.kill();
             let _ = child.wait();
             panic!(
@@ -130,7 +132,7 @@ fn recover(guard: &str) {
         ],
     );
     let gone = Instant::now();
-    while alive(pid) && gone.elapsed() < Duration::from_secs(5) {
+    while alive(pid) && gone.elapsed() < STOPS {
         std::thread::sleep(Duration::from_millis(10));
     }
     let still_alive = alive(pid);

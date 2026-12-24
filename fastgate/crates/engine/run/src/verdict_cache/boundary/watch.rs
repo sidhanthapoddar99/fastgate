@@ -1,6 +1,7 @@
 //! The watch on the ignored files a target's key leaves out, from the target's start to its end.
 //! Only a target that runs fresh is watched: a hit starts nothing and watches nothing.
 
+use crate::verdict_cache::snapshot::until;
 use fastgate_base::ignored::CACHE_TAG;
 use fastgate_cache::files::Files;
 use fastgate_cache::outputs::{ANY, Outputs, cache_name, tagged};
@@ -169,13 +170,17 @@ impl Watch {
     }
 
     /// The wide watch of a read audit: every folder of the checkout `files` looked at, listed or
-    /// ignored, including mixed build trees. A host with no observer plans nothing.
+    /// ignored, including mixed build trees. A folder that `.fastignore` leaves out stays shut, but
+    /// each program that Cargo left there is watched, because a test may start it. A host with no
+    /// observer plans nothing.
     pub(in crate::verdict_cache) fn plan_wide(files: &Arc<Files>, outputs: &Arc<Outputs>) -> Self {
         if !observe::AVAILABLE {
             return Self::Idle;
         }
+        // The key asked Git the same a moment ago. Without an answer now, nothing is said of them.
+        let programs = files.programs_left_out(until()).unwrap_or_default();
         Self::Planned(Plan {
-            entries: vec![files.root().to_owned()],
+            entries: [vec![files.root().to_owned()], programs].concat(),
             outputs: Arc::clone(outputs),
             makes: Arc::new(|_| false),
             listed: Some(Arc::clone(files)),

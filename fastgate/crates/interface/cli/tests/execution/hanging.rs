@@ -2,6 +2,7 @@
 //! the queue, and in the report of one that is stopped. It is never stopped or failed for it.
 
 use crate::common::{self, FIXED_QUEUE, LIGHT_JOBS, Sample, busy, code, fixture};
+use fastgate_base::test_wait::until;
 use serde_json::Value;
 use std::process::Command;
 
@@ -52,7 +53,7 @@ fn rust_project() -> Sample {
 /// What the queue says of the `test` that hangs, once it does.
 fn told_by_the_queue(s: &Sample, (target, test): (&str, &str)) {
     let mut late = Value::Null;
-    busy::until("the queue names the test", || {
+    until("the queue names the test", || {
         let (doc, out) = s.json_env(&["queue"], &[FIXED_QUEUE]);
         late = doc["queue"]["running"][0]["targets"][0]["late"].clone();
         if late.is_array() {
@@ -75,7 +76,7 @@ fn stopped(s: &Sample, args: &[&str], hangs: (&str, &str)) -> (String, Vec<Strin
     let mut run = busy::piped(s.kept_command().args(args).envs([FIXED_QUEUE, LIGHT_JOBS]));
     let began = s.dir.path().join("began");
     let mut over = false;
-    busy::until("the test runs", || {
+    until("the test runs", || {
         over = run.try_wait().expect("the run").is_some();
         over || began.exists()
     });

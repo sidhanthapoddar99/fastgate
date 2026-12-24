@@ -1,7 +1,7 @@
 //! What a suggestion that fastgate follows over time can win, by the same rules as the findings.
 
 use crate::findings::TargetCosts;
-use fastgate_analytics::insights::{Wins, track, wins};
+use fastgate_analytics::insights::{Most, Wins, track, wins};
 use serde::Serialize;
 use std::time::Duration;
 
@@ -25,12 +25,12 @@ impl TargetCosts<'_> {
         &self,
         (key, first_ms): (&str, i64),
         since_ms: i64,
-        most: Option<Duration>,
+        most: Option<Most>,
     ) -> Result<Duration, NoTime> {
         let key = track::parts(key).ok_or(NoTime::Unknown)?;
         match wins(key.code, key.subject).ok_or(NoTime::Unknown)? {
             Wins::EarlierEnd => self.at_the_end(key.kind, key.target),
-            Wins::AtMost => {
+            Wins::AtMost | Wins::Stopped => {
                 let most = most.ok_or(NoTime::Unknown)?;
                 self.at_the_end_by(key.kind, key.target, most)
             }

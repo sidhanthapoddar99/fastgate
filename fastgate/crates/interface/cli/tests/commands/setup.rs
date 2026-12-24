@@ -123,7 +123,7 @@ fn yes_keeps_what_is_set_byte_for_byte_and_writes_no_default() {
     assert_eq!(cpu["set"], "3");
     // A machine with more than 3 cores offers, on its manual row, the cores left to tests.
     let picked = cpu["picked"].as_str().unwrap_or_default();
-    let cores = std::thread::available_parallelism().map_or(0, std::num::NonZero::get);
+    let cores = fastgate_base::threads::own().map_or(0, std::num::NonZero::get);
     let used = cores.saturating_sub(3);
     let expected = match used {
         0 => "3 kept free (set now)".to_owned(),

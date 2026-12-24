@@ -59,7 +59,7 @@ pub fn swap() -> Result<(u64, u64)> {
 }
 
 pub fn own_threads() -> Result<u32> {
-    std::thread::available_parallelism()
+    fastgate_base::threads::own()
         .map(|count| u32::try_from(count.get()).unwrap_or(u32::MAX))
         .map_err(unread)
 }

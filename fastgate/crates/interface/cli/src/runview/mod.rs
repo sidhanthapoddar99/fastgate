@@ -8,6 +8,7 @@ pub(crate) mod retained;
 pub(crate) mod cache;
 pub(crate) mod cached;
 pub(crate) mod cap;
+pub(crate) mod compared;
 pub(crate) mod costs;
 pub(crate) mod covered;
 pub(crate) mod explain;

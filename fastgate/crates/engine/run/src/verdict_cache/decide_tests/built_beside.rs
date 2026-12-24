@@ -2,8 +2,12 @@
 //! worker, such as the build tool of another target or its command.
 use super::preparation::{consumers, handing, put, recommit};
 use super::*;
+use crate::verdict_cache::Mark;
 use crate::verdict_cache::built_beside::Builds;
 use crate::verdict_cache::preparation::{Evidence, Seal};
+use fastgate_cache::Unkeyable;
+use fastgate_graph::{Graph, Print, RunGraph};
+use fastgate_store::run_graphs;
 
 #[cfg(all(test, unix))]
 mod links;
@@ -77,6 +81,30 @@ fn starts(
     change: impl FnOnce(&Checkout),
     builds: impl FnOnce(&Run) -> Builds,
 ) -> Starts {
+    met(c, change, builds, |worker, whole| match whole {
+        Ok(true) => {
+            assert!(worker.pending.contains_key("web"), "it can store its pass");
+            Starts::Whole
+        }
+        Ok(false) => {
+            assert!(!worker.pending.contains_key("web"), "it can store no pass");
+            let warns = worker.wrong.iter().any(|said| said.code.id == "FG6046");
+            let why = &worker.decisions["web"].1.why;
+            let (why, advice) = why.split_once(". ").unwrap_or((why, ""));
+            assert_eq!(why.contains("appeared"), advice.contains(".fastignore"));
+            Starts::Unkept(why.to_owned(), warns)
+        }
+        Err(_) => Starts::Not,
+    })
+}
+
+/// What `then` says of the worker of [`starts`] and of whether its pass can rest on the steps.
+fn met<T>(
+    c: &Checkout,
+    change: impl FnOnce(&Checkout),
+    builds: impl FnOnce(&Run) -> Builds,
+    then: impl FnOnce(Run<'_>, Result<bool, Unkeyable>) -> T,
+) -> T {
     let lang = StubRust {
         builds: vec![c.loaded.root.join("out/build")],
         builds_for: Some("native"),
@@ -104,21 +132,8 @@ fn starts(
     worker.set_coordinator_snapshot("web", Some(row.snapshot.clone()), None);
     worker.expect_preparation("web", &seal);
     let seen = worker.look_up(c.asked(&["web".to_owned()]), &[]);
-    match worker.verify_preparation("web", seen.snapshots.get("web"), &seal) {
-        Ok(true) => {
-            assert!(worker.pending.contains_key("web"), "it can store its pass");
-            Starts::Whole
-        }
-        Ok(false) => {
-            assert!(!worker.pending.contains_key("web"), "it can store no pass");
-            let warns = worker.wrong.iter().any(|said| said.code.id == "FG6046");
-            let why = &worker.decisions["web"].1.why;
-            let (why, advice) = why.split_once(". ").unwrap_or((why, ""));
-            assert_eq!(why.contains("appeared"), advice.contains(".fastignore"));
-            Starts::Unkept(why.to_owned(), warns)
-        }
-        Err(_) => Starts::Not,
-    }
+    let whole = worker.verify_preparation("web", seen.snapshots.get("web"), &seal);
+    then(worker, whole)
 }
 
 fn all(run: &Run) -> Builds {
@@ -354,4 +369,68 @@ fn a_build_that_no_step_reads_runs_no_step_again() {
         fs::remove_file(c.loaded.root.join("out/passing")).unwrap();
     };
     assert!(again(built(NAMES), &gone), "a file that came and went");
+}
+
+/// A look of an ordinary run at `web`, and what `then` does with the run.
+fn looked<T>(c: &Checkout, name: &str, then: impl FnOnce(Run<'_>) -> T) -> T {
+    let lang = StubRust::default();
+    let languages = Languages::new().with(&lang);
+    let dir = c.claim(name);
+    let mut run = c.run(&c.home, &dir, &languages);
+    run.decide_all(&c.asked(&["web".to_owned()]));
+    then(run)
+}
+
+/// How many greens the run graph would answer the work `print` with.
+fn greens(c: &Checkout, print: Print) -> usize {
+    let kept = run_graphs::all(&c.home).unwrap().remove(0);
+    let mut graph = Graph::open(&kept.folder).unwrap();
+    let work = graph.find(&[print]).unwrap().remove(0);
+    work.map_or(0, |work| work.answers(None).len())
+}
+
+/// Such a run looked for a pass, and the graph was asked about the same files. Neither may answer
+/// for it: it leaves no row and no comparison, and its red ends the greens of both.
+#[test]
+fn the_run_graph_gets_no_row_of_a_run_that_can_keep_no_pass_and_its_red_all_the_same() {
+    for red in [false, true] {
+        let c = built("");
+        put(&c, PROGRAM, "built");
+        let print = looked(&c, "first", |mut run| {
+            let print = run.graph_work("web", &run.pending["web"].choice).print();
+            run.mark("web", Mark::Start);
+            let _ = run.finish(&passing_report(&["web"]), Ok(()));
+            print
+        });
+        assert_eq!(greens(&c, print), 1);
+
+        put(&c, PROGRAM, "older");
+        let since = std::time::SystemTime::now();
+        let build = |c: &Checkout| put(c, PROGRAM, "built");
+        let note = met(&c, build, all, |mut worker, whole| {
+            assert!(matches!(whole, Ok(false)), "a step may have read it");
+            worker.mark("web", Mark::Start);
+            let mut report = passing_report(&["web"]);
+            if red {
+                report.targets[0].status = TargetStatus::Failed;
+                report.targets[0].cases[0].status = CaseStatus::Failed;
+                let known = worker.mark("web", Mark::Red { since: Some(since) });
+                assert!(!known, "so the coordinator has to remember it");
+            }
+            worker.finish(&report, Ok(())).notes.remove("web").unwrap()
+        });
+        assert_eq!(note.graph, None);
+        let none = Err("the run had no look at it to end".to_owned());
+        assert_eq!(note.told.graph, Some(none));
+        if red {
+            // By now the program can be another one, and nobody knows over which it was red.
+            put(&c, PROGRAM, "newer");
+            looked(&c, "coordinator-after", |mut run| {
+                let asked = c.asked(&["web".to_owned()]).into_iter();
+                let asked = asked.map(|(name, env)| (name, env, Vec::new()));
+                run.failed(asked.collect(), &BTreeSet::new(), Some(since));
+            });
+        }
+        assert_eq!(greens(&c, print), usize::from(!red), "red: {red}");
+    }
 }

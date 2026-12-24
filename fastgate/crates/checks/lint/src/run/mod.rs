@@ -18,6 +18,7 @@ use fastgate_diag::findings::result::UnitResult;
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_exec::process::capture::Session;
 use fastgate_workspace::check::{Tool, Unit};
+use fastgate_workspace::config::TestProfile;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -79,7 +80,15 @@ pub struct Control<'a> {
     pub build_reads: Option<&'a BuildReads>,
     /// Where a tool that is a build may build inside the checkout, by the folder of the workspace
     /// it checks. A scan of the checkout passes these folders by.
-    pub build_folders: Option<&'a BTreeMap<PathBuf, PathBuf>>,
+    pub build_folders: Option<&'a BTreeMap<PathBuf, BuildFolder>>,
+}
+
+/// A folder that a tool shares with the tests of the workspace it checks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildFolder {
+    pub path: PathBuf,
+    /// Where the tests' build starts, and fastgate's settings of its profile when it has one way.
+    pub tests: Option<(PathBuf, TestProfile)>,
 }
 
 /// Both identities and per-unit membership must agree through command publication.

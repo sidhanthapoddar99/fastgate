@@ -17,11 +17,11 @@ mod window;
 pub use activity::{Activity, Bucket, StarterSums};
 pub use commands::{
     CaseCounts, CausePlace, CauseState, CommandDay, CommandFailure, CommandParts, CommandRun,
-    Commands, Cpu, FailureCause, Listed, ReusedPass, Spread, SpreadBucket, TargetCost, TargetDay,
-    TargetPhases, Writes,
+    Commands, Cpu, FailureCause, Held, Listed, ReusedPass, Spread, SpreadBucket, TargetCost,
+    TargetDay, TargetPhases, Writes,
 };
 pub use disks::{DiskDay, DiskFolder, DiskView, DiskWear, Disks, OnDisks};
-pub use graph::{RunGraph, ScriptCost, TargetNeeds, UnitCost};
+pub use graph::{BuildUser, RunGraph, ScriptCost, SharedBuild, TargetNeeds, UnitCost};
 pub use history::{
     CaseFailure, CaseLists, CaseTimes, History, RunResult, TargetResult, TargetTimes, Timings,
 };

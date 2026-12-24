@@ -4,6 +4,7 @@ use super::steady_names::steady_name;
 use super::{PassCounts, Results, checkout_id, feed, ignored, recipe};
 use crate::Unkeyable;
 use crate::declared::Whole;
+use crate::graph::Role;
 use crate::input::{InputKind, InputStamp};
 use crate::maintenance::{LockMode, with_ordinary};
 use fastgate_base::hex;
@@ -47,6 +48,23 @@ pub struct VerdictKey {
     pub parts: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub environment: BTreeMap<String, String>,
+}
+
+impl VerdictKey {
+    /// The target that the key is for.
+    pub fn target(&self) -> &str {
+        &self.target
+    }
+
+    /// Feeds all that the key holds, and no mark of a failure or a start, which stand in the
+    /// selector alone.
+    pub(crate) fn feed_whole(&self, hash: &mut Sha256) {
+        feed(hash, b"format", FORMAT.as_bytes());
+        feed(hash, b"target", self.target.as_bytes());
+        for (name, value) in &self.parts {
+            feed(hash, name.as_bytes(), value.as_bytes());
+        }
+    }
 }
 
 /// Which cases a pass proved, as digests that a later run compares with its own.
@@ -298,18 +316,16 @@ impl KeyedInputs<'_> {
             feed(&mut chosen_hash, b"chosen cases", chosen);
             parts.insert(CHOSEN.into(), part_hex(self.keys, chosen_hash));
         }
-        let mut selector = Sha256::new();
-        feed(&mut selector, b"format", FORMAT.as_bytes());
-        feed(&mut selector, b"target", target.as_bytes());
-        for (name, value) in &parts {
-            feed(&mut selector, name.as_bytes(), value.as_bytes());
-        }
-        VerdictKey {
+        let mut key = VerdictKey {
             target: target.to_owned(),
-            selector: part_hex(self.keys, selector),
+            selector: String::new(),
             parts,
             environment: self.environment.clone(),
-        }
+        };
+        let mut selector = Sha256::new();
+        key.feed_whole(&mut selector);
+        key.selector = part_hex(self.keys, selector);
+        key
     }
 }
 
@@ -350,7 +366,7 @@ fn environment_parts(
     (part_hex(keys, all), each)
 }
 
-/// One part for each [`category`] that holds any of `inputs`.
+/// One part for each [`Role::part`] that holds any of `inputs`.
 fn input_parts(
     keys: &CaseKeys,
     root: &Path,
@@ -367,7 +383,8 @@ fn input_parts(
     let mut stamps = BTreeMap::<_, Sha256>::new();
     for input in inputs {
         let (path, kind) = input.key();
-        let hash = stamps.entry(category(path, kind, &configs)).or_default();
+        let part = input_role(path, kind, &configs).part();
+        let hash = stamps.entry(part).or_default();
         feed(hash, b"path", path.as_os_str().as_encoded_bytes());
         feed(hash, b"kind", kind.name().as_bytes());
         let digest = global
@@ -404,19 +421,19 @@ fn fact_parts(
     }
 }
 
-/// The part an input of `kind` at `path` joins, where `configs` are the config files' paths as an
-/// input names them.
-fn category(path: &Path, kind: InputKind, configs: &HashSet<&Path>) -> &'static str {
+/// What an input of `kind` at `path` is to its target, where `configs` are the config files' paths as
+/// an input names them. It says which part of the key the input joins.
+pub(crate) fn input_role(path: &Path, kind: InputKind, configs: &HashSet<&Path>) -> Role {
     if configs.contains(path) {
-        "configuration"
+        Role::Config
     } else if matches!(kind, InputKind::Executable | InputKind::NativeContent) {
-        "tools"
+        Role::Tool
     } else if path.ends_with("node_modules/.package-lock.json") {
-        "install marker"
+        Role::InstallMarker
     } else if crate::declared::settings(path) {
-        "lockfiles and tool settings"
+        Role::ToolSettings
     } else {
-        "declared inputs"
+        Role::Declared
     }
 }
 

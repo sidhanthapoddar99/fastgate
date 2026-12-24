@@ -1,5 +1,6 @@
 //! Admission from inside a run, including changes to its enclosing registration.
 use super::{Mode, await_file, exit_status, helper, queue, request, serial};
+use fastgate_base::test_wait::HUNG;
 use fastgate_schedule::{Class, Wait};
 
 #[test]
@@ -124,7 +125,6 @@ fn a_nested_fallback_command_keeps_its_lease_after_starting_a_new_session() {
 fn a_nested_process_cannot_take_a_fresh_grant_after_its_group_loses_its_launcher() {
     use fastgate_queue::machine::procs;
     use rustix::process::{Signal, pidfd_send_signal};
-    use std::time::Duration;
 
     let _one = serial();
     let dir = tempfile::tempdir().expect("temp");
@@ -156,10 +156,7 @@ fn a_nested_process_cannot_take_a_fresh_grant_after_its_group_loses_its_launcher
     await_file(root, "ready");
     let launcher = procs::pin(started.pid()).expect("launcher");
     pidfd_send_signal(&launcher, Signal::KILL).expect("kill the launcher");
-    assert_eq!(
-        procs::exited_within(&launcher, Duration::from_secs(5)),
-        Ok(true)
-    );
+    assert_eq!(procs::exited_within(&launcher, HUNG), Ok(true));
     std::fs::write(root.join("go"), "").expect("run nested admission");
     let code = await_file(root, "result");
     let diagnostic = std::fs::read_to_string(root.join("diagnostic")).expect("diagnostic");

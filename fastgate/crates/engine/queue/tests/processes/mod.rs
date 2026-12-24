@@ -15,6 +15,7 @@ mod orphan;
 mod supervise;
 
 use fastgate_base::RunId;
+use fastgate_base::test_wait::{once, until};
 use fastgate_diag::codes::queue as code;
 use fastgate_queue::TreeState;
 use fastgate_schedule::{Class, Wait};
@@ -129,28 +130,17 @@ fn a_lease_lasts_until_its_last_descendant_exits() {
         .expect_err("its child still holds the lease");
     assert_eq!(d.code.id, code::WOULD_WAIT.id);
     proof.kill_payload();
-    let end = std::time::Instant::now() + Duration::from_secs(10);
-    while q.store.tree(&id("h")).expect("tree") == TreeState::Running {
-        assert!(
-            std::time::Instant::now() < end,
-            "the lease outlived its last process"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    until("the lease to end with its last process", || {
+        q.store.tree(&id("h")).expect("tree") != TreeState::Running
+    });
     // An empty owned slice keeps the full grant until the admission sweep proves unlink.
-    let _lease = loop {
-        match q.admit(request("a", "q", Class::Suite, 6), Wait::No, &mut |_| {}) {
-            Ok(lease) => break lease,
-            Err(d) => {
-                assert_eq!(d.code.id, code::WOULD_WAIT.id);
-                assert!(
-                    std::time::Instant::now() < end,
-                    "cleanup did not release the grant"
-                );
-                std::thread::sleep(Duration::from_millis(20));
-            }
-        }
-    };
+    let _lease = once(|| {
+        let lease = q.admit(request("a", "q", Class::Suite, 6), Wait::No, &mut |_| {});
+        lease.map_err(|d| {
+            assert_eq!(d.code.id, code::WOULD_WAIT.id);
+            "cleanup to release the grant"
+        })
+    });
     assert_eq!(q.store.tree(&id("h")).expect("tree"), TreeState::Exited);
     assert_eq!(
         q.store.tree(&id("never")).expect("tree"),

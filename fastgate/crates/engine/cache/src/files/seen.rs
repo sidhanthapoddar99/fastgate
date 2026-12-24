@@ -67,6 +67,12 @@ impl Seen {
         }
     }
 
+    /// Stands for the content and the kind together.
+    pub(super) fn sealed(&self) -> [u8; 32] {
+        let state = [self.kind as u8, u8::from(self.executable)];
+        sealed(&[&state, &self.digest])
+    }
+
     pub(super) fn newest(&self) -> Option<Time> {
         let stamps = [self.stamp, self.behind].into_iter().flatten();
         stamps.map(|stamp| stamp.newest()).max()

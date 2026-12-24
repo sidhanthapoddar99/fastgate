@@ -10,6 +10,7 @@ publish.workspace = true
 fastgate-analytics.workspace = true
 fastgate-base.workspace = true
 fastgate-diag.workspace = true
+fastgate-graph.workspace = true
 fastgate-queue.workspace = true
 fastgate-store.workspace = true
 fastgate-vulnerabilities.workspace = true

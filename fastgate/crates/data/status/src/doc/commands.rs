@@ -140,6 +140,46 @@ pub struct TargetCost {
     /// recorded, or it never started.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why_ran: Option<String>,
+    /// What it waited for before its own work began.
+    #[serde(default, skip_serializing_if = "Held::is_empty")]
+    pub held: Held,
+}
+
+impl TargetCost {
+    /// The kind of a target with tests.
+    pub const TEST: &str = "test";
+
+    /// Not so for what was still to come when its run ended.
+    pub fn started(&self) -> bool {
+        self.status != crate::outcome::NOT_RUN || self.wall_ms > 0
+    }
+
+    /// The part of its time that came once `build` was there: of one that made it or waited for it
+    /// its tests. `None`: nobody recorded when it ended.
+    pub fn after_build(&self, build: &super::SharedBuild) -> Option<u64> {
+        let left = self.end_ms?.saturating_sub(build.end_ms());
+        Some(left.min(self.wall_ms))
+    }
+}
+
+/// What kept a target from its start. `None`: not recorded, or it had no such wait.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Held {
+    /// How long it stood in the run's own line, once the run had its room on the machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queued_ms: Option<u64>,
+    /// What for, as a word of [`fastgate_base::wait_for::WaitFor`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queued_for: Option<String>,
+    /// How long its commands waited for room to start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room_ms: Option<u64>,
+}
+
+impl Held {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

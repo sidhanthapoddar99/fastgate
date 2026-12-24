@@ -17,7 +17,7 @@ use crate::summary::groups;
 pub(crate) use again::{Both, both_ways, red_cases, repeats};
 pub(crate) use cause::{Met, met};
 use fastgate_analytics::commands::{Command, TargetCost};
-use fastgate_analytics::insights::track;
+use fastgate_analytics::insights::{Most, track};
 use fastgate_analytics::local_time::Day;
 use fastgate_base::format::duration;
 use serde::Serialize;
@@ -270,16 +270,11 @@ impl<'a> TargetCosts<'a> {
     /// How much earlier the runs would have ended at most without the target of this kind. `None`
     /// when it did not run in them, or none of them says when.
     pub fn at_the_end(&self, kind: &str, target: &str) -> Option<Duration> {
-        self.at_the_end_by(kind, target, Duration::MAX)
+        self.at_the_end_by(kind, target, Duration::MAX.into())
     }
 
     /// The same when a change wins no more than `most` of one run.
-    pub(crate) fn at_the_end_by(
-        &self,
-        kind: &str,
-        target: &str,
-        most: Duration,
-    ) -> Option<Duration> {
+    pub(crate) fn at_the_end_by(&self, kind: &str, target: &str, most: Most) -> Option<Duration> {
         if kind != track::GATE {
             return self.ends.time(About { kind, target }, most);
         }

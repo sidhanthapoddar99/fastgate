@@ -8,19 +8,20 @@
 //! - a folder that holds a `CACHEDIR.TAG` with the signature that the tag's own definition gives;
 //! - a name that the project's committed `.fastignore` takes out;
 //! - a name of the one list of caches, [`fastgate_base::ignored::CACHES`], in a path Git ignores;
-//! - a glob that a step before the target says it writes, in a path Git ignores.
+//! - a glob that a step before the target says it writes, in a path Git ignores;
+//! - a name that CTest gives to its own notes, in the folder whose tests it runs.
 //!
 //! What Git tracks, or the config names as a read, is an input wherever it lies, so nobody asks
 //! about it. A file that Git would add is asked with [`Outputs::untracked`], where only a tool's
-//! root, a tag and `.fastignore` prove anything: a name such as `coverage` is also a source
-//! folder, and only Git's ignore is the project's word that a folder so named is not source. A
-//! path that Git ignores is asked with [`Outputs::ignored`], where every proof counts.
-//! An empty folder, which Git can neither track, ignore nor list, holds no source, so it is
-//! asked as a path that Git ignores: a cache name takes it out, as it does an ignored folder.
+//! root, a tag, `.fastignore` and CTest's own file beside its notes prove anything: a name such as
+//! `coverage` is also a source folder, and only Git's ignore is the project's word that a folder so
+//! named is not source. A path that Git ignores is asked with [`Outputs::ignored`], where every
+//! proof counts. An empty folder, which Git can neither track, ignore nor list, holds no source, so
+//! it is asked as a path that Git ignores: a cache name takes it out, as it does an ignored folder.
 
 use crate::Unkeyable;
 use crate::globs::GlobScope;
-use fastgate_base::ignored::{CACHES, cache_tag};
+use fastgate_base::ignored::{CACHES, cache_tag, ctest_note};
 use fastgate_workspace::config::IgnoreDecision;
 use fastgate_workspace::select::Pattern;
 use std::collections::BTreeMap;
@@ -43,6 +44,8 @@ pub enum Proof {
     Excluded,
     /// A step before the target writes it.
     Made,
+    /// CTest wrote it for itself.
+    Note,
 }
 
 /// The outputs of one target in one checkout.
@@ -151,6 +154,7 @@ impl Outputs {
 
     /// The proof that `path`, relative to the checkout's top and ignored by Git, is an output,
     /// found from its names alone. It reads nothing, so a walk asks it before it opens a folder.
+    /// Only a path with the names of CTest's notes costs a look, whether CTest runs tests there.
     pub fn ignored(&self, path: &Path) -> Option<Proof> {
         if self.exclude.keeps(path, false) {
             return None;
@@ -167,7 +171,8 @@ impl Outputs {
     }
 
     /// The proof that the file `path`, relative to the checkout's top, which Git would add, is an
-    /// output: a tool's root, `.fastignore`, or a tag in a folder above it, read once each.
+    /// output: a tool's root, `.fastignore`, a tag in a folder above it, read once each, or one of
+    /// CTest's notes.
     pub fn untracked(&self, path: &Path) -> Option<Proof> {
         let tagged = || {
             let above = path.ancestors().skip(1);
@@ -183,6 +188,7 @@ impl Outputs {
         }
         self.named(path, false)
             .or_else(|| tagged().then_some(Proof::Tagged))
+            .or_else(|| self.note(path))
     }
 
     /// Whether a walk that goes down from the checkout's top leaves the absolute folder `folder`
@@ -256,7 +262,17 @@ impl Outputs {
             return Some(Proof::Cache);
         }
         // A folder of which a step makes everything is an output however the glob is written.
-        (self.made(path) || dir && self.makes_all(path)).then_some(Proof::Made)
+        let made = self.made(path) || dir && self.makes_all(path);
+        made.then_some(Proof::Made).or_else(|| self.note(path))
+    }
+
+    fn note(&self, path: &Path) -> Option<Proof> {
+        self.is_note(path).then_some(Proof::Note)
+    }
+
+    /// Whether CTest wrote the file at `path`, relative to the checkout's top, for itself.
+    pub(crate) fn is_note(&self, path: &Path) -> bool {
+        ctest_note(&self.top.join(path))
     }
 
     fn made(&self, path: &Path) -> bool {

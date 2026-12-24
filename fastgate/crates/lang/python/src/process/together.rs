@@ -30,8 +30,14 @@ pub(crate) trait Watch {
         None
     }
 
-    /// The failures that nothing can explain away any more, each once. Asked after each of the
-    /// other two, so a run tells them while its processes still run.
+    /// The job this gives starts beside the processes that run, in the place of one that ended, and
+    /// its cases are `live`. Asked after each look at all of them.
+    fn more(&mut self, _all: &mut [&mut Ran]) -> Option<Job> {
+        None
+    }
+
+    /// The failures that nothing can explain away any more, each once. Asked after `ended` and
+    /// `until`, so a run tells them while its processes still run.
     fn told(&mut self) -> Vec<CaseResult> {
         Vec::new()
     }
@@ -49,6 +55,8 @@ struct Child<'scope> {
     events: Events,
     ran: Ran,
     thread: Option<ScopedJoinHandle<'scope, Done>>,
+    /// Its cases are handed on the moment they end well.
+    live: bool,
     /// The file that tells the process where to end, and what it was told.
     ends: Option<PathBuf>,
     told: Option<Vec<String>>,
@@ -63,6 +71,7 @@ impl Child<'_> {
         live: &mut dyn FnMut(CaseResult),
         watch: &mut dyn Watch,
     ) -> Option<Job> {
+        let live: &mut dyn FnMut(_) = if self.live { live } else { &mut |_| {} };
         // Asked before the results are read, so a process that is over has all of them read.
         if let Some(thread) = self.thread.take_if(|thread| thread.is_finished()) {
             let stopped = |_| Err(cannot(&"its thread stopped"));
@@ -128,6 +137,8 @@ impl<'a> Start<'a> {
         let left = until.saturating_duration_since(clock::now());
         let events = Events::follow(&ready.events).telling(launcher.running());
         let ends = ready.ends.clone();
+        let mut ran = Ran::default();
+        ran.claims.clone_from(&ready.claims);
         let copy = self.bench.workers.map(|w| &w.binding);
         let thread = scope.spawn(move || match self.beside {
             true => ready.beside(launcher, folder, cwd, left, copy),
@@ -135,8 +146,9 @@ impl<'a> Start<'a> {
         });
         Child {
             events,
-            ran: Ran::default(),
+            ran,
             thread: Some(thread),
+            live: true,
             ends,
             told: None,
             printed: Ok(String::new()),
@@ -149,8 +161,7 @@ impl<'a> Start<'a> {
         ready: Vec<Ready>,
         live: &mut dyn FnMut(CaseResult),
         watch: &mut dyn Watch,
-    ) -> Vec<Left> {
-        let planned = ready.len();
+    ) -> fastgate_diag::Result<Vec<Left>> {
         std::thread::scope(|scope| {
             let start = |ready| self.child(scope, ready);
             let mut children: Vec<_> = ready.into_iter().map(start).collect();
@@ -158,19 +169,23 @@ impl<'a> Start<'a> {
                 std::thread::sleep(LOOK);
                 let mut place = 0;
                 while place < children.len() {
-                    let live: &mut dyn FnMut(_) = match place < planned {
-                        true => &mut *live,
-                        false => &mut |_| {},
-                    };
                     let more = children[place].look(place, live, watch);
                     // A job that cannot be written down is not started. Nothing counts on it.
                     let more = more.and_then(|job| self.bench.ready(&job).ok());
-                    children.extend(more.map(start));
+                    children.extend(more.map(start).map(|child| Child {
+                        live: false,
+                        ..child
+                    }));
                     place += 1;
+                }
+                let mut all: Vec<_> = children.iter_mut().map(|child| &mut child.ran).collect();
+                if let Some(job) = watch.more(&mut all) {
+                    // No other process has its files any more, so without it the run is broken.
+                    children.push(start(self.bench.ready(&job)?));
                 }
             }
             let left = children.into_iter();
-            left.map(|child| (child.ran, child.printed)).collect()
+            Ok(left.map(|child| (child.ran, child.printed)).collect())
         })
     }
 }

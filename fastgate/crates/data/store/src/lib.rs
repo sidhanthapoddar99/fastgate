@@ -1,5 +1,5 @@
 //! Owns the `~/.fastgate` home folder: where it is, its layout, its `VERSION`, the project IDs, the
-//! case keys, the run logs and the checkout lock.
+//! case keys, the folders of the run graphs, the run logs and the checkout lock.
 
 #[cfg(any(test, feature = "test-home"))]
 mod account;
@@ -12,6 +12,7 @@ mod layout;
 mod locate;
 pub mod logs;
 mod project;
+pub mod run_graphs;
 pub mod version;
 
 pub use case_key::CaseKeys;

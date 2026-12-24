@@ -122,6 +122,21 @@ impl CrateGraph {
         }
     }
 
+    /// Outside crates by name and version, for a profile that names each one.
+    pub(super) fn named(crates: impl IntoIterator<Item = (String, String)>) -> Self {
+        let crates = crates.into_iter().map(|(name, version)| CrateInfo {
+            name,
+            version,
+            is_own: false,
+            is_proc_macro: false,
+            is_target_dep: true,
+        });
+        Self {
+            crates: crates.collect(),
+            has_full_graph: false,
+        }
+    }
+
     fn name_counts(&self) -> BTreeMap<&str, usize> {
         let mut counts = BTreeMap::new();
         for c in &self.crates {
@@ -297,23 +312,28 @@ fn chosen<'a>(table: &'a Value, field: &Field) -> Option<ProfileValue<&'a Value>
     })
 }
 
-/// Builds the `[profile.test]` TOML text, or `None` when nothing needs to be written (so no
-/// `--config` is passed to Cargo).
+/// Builds the TOML text of the profile `of`, or `None` when nothing needs to be written (so no
+/// `--config` is passed to Cargo). Only the tests' own profile gets values for every crate; another
+/// one names each crate of `graph`.
 pub(super) fn render_profile_toml(
     settings: &Settings,
     existing: &Existing,
     graph: &CrateGraph,
+    of: &str,
 ) -> Result<Option<String>, String> {
     validate_existing_selectors(existing)?;
     let mut planner = Planner {
         settings,
         existing,
         graph,
+        wide: of == super::TEST,
         name_counts: graph.name_counts(),
         test: Table::new(),
         packages: BTreeMap::new(),
     };
-    if let Some(incremental) = settings.0.get("incremental") {
+    if planner.wide
+        && let Some(incremental) = settings.0.get("incremental")
+    {
         planner
             .test
             .insert("incremental".into(), incremental.clone());
@@ -333,7 +353,7 @@ pub(super) fn render_profile_toml(
     if test.is_empty() {
         return Ok(None);
     }
-    let profile = Table::from_iter([("test".into(), Value::Table(test))]);
+    let profile = Table::from_iter([(of.into(), Value::Table(test))]);
     toml::to_string(&Table::from_iter([(
         "profile".into(),
         Value::Table(profile),
@@ -347,6 +367,8 @@ struct Planner<'a> {
     settings: &'a Settings,
     existing: &'a Existing,
     graph: &'a CrateGraph,
+    /// Whether a value may stand for every crate at once.
+    wide: bool,
     name_counts: BTreeMap<&'a str, usize>,
     test: Table,
     packages: BTreeMap<String, Table>,
@@ -376,7 +398,7 @@ impl Planner<'_> {
             project(settings.package(field, c))
                 || c.is_target_dep && project(settings.dependencies(field))
         });
-        let whole = field.every_crate && !escaped;
+        let whole = self.wide && field.every_crate && !escaped;
         if whole && let Some(value) = settings.wide(field) {
             self.test.insert(field.name.into(), value.clone());
             for (sel, fields) in self.existing {

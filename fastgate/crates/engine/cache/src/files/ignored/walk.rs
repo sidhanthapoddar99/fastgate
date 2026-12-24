@@ -70,7 +70,8 @@ pub(super) struct Walk<'a> {
     pub(super) uncovered: Vec<PathBuf>,
     /// Every folder that counts and is empty or holds a file of its own, also one whose files do
     /// not count. A test that writes into it fails in a checkout that lacks it. One that holds only
-    /// folders is there when they are, and says nothing when all of them are caches.
+    /// folders is there when they are, and says nothing when all of them are caches or when CTest
+    /// alone writes there.
     pub(super) counted: Vec<String>,
     /// The folders among them that this user may not open.
     pub(super) shut: BTreeSet<String>,
@@ -326,7 +327,9 @@ impl<'a> Walk<'a> {
             }
             _ => Take::Named,
         };
-        let holds_a_file = children.iter().any(|child| !child.folder);
+        // A folder that holds only CTest's notes is as one whose folders are all caches.
+        let note = |child: &Child| self.outputs.is_note(&Path::new(path).join(&child.name));
+        let holds_a_file = (children.iter()).any(|child| !child.folder && !note(child));
         if take != Take::Named && (holds_a_file || children.is_empty()) {
             // A retained alias and its directory represent one entry.
             if !self.folder_links.contains(path) {
@@ -393,7 +396,7 @@ impl<'a> Walk<'a> {
             Proof::Cache => {
                 self.globs.opens_cache(path) || self.look.exclude.may_keep_below(path.as_ref())
             }
-            Proof::Tool | Proof::Tagged => {
+            Proof::Tool | Proof::Tagged | Proof::Note => {
                 self.globs.spells(path)
                     || self.globs.named(path)
                     || self.look.exclude.may_keep_below(path.as_ref())

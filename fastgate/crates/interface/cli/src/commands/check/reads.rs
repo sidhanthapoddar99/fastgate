@@ -246,6 +246,8 @@ fn text(report: &Report<'_>) -> String {
             eligible |= file.counted_on_linux;
             text.push_str(&format!("  {}  {}\n", file.path, kind(file)));
         }
+        let programs = report.files.iter().filter(|file| file.program);
+        text.extend(programs.map(|program| uncounted(target, program)));
         if eligible {
             use crate::runview::model::human::count;
             use fastgate_reuse::observe::{FOLDERS, WIDE};
@@ -285,10 +287,24 @@ fn text(report: &Report<'_>) -> String {
     text
 }
 
+/// What it means that nothing counts the `program`, which `target` opened.
+fn uncounted(target: &str, program: &Found) -> String {
+    let (who, line) = match &program.place {
+        Some(place) => (place.name.as_str(), ". The `reads` line below counts it"),
+        None => (target, ""),
+    };
+    format!(
+        "`{who}` opened the program `{}`, and nothing counts it: after a new build of the program, \
+         the old pass still answers{line}\n",
+        program.path
+    )
+}
+
 /// What kind of file `file` is, in words.
 fn kind(file: &Found) -> &'static str {
     match (&file.place, file.git, file.counted_on_linux) {
         (None, ..) => "outside the project's folder, so no line in its config can name it",
+        _ if file.program => "a program in Cargo's build folder",
         (Some(_), "ignored", true) => "ignored by Git, eligible for automatic tracking on Linux",
         (Some(_), "ignored", false) => "ignored by Git, and no run watches it",
         (Some(place), ..) if place.key == "include" => {

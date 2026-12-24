@@ -259,8 +259,16 @@ fn case_args() -> Vec<Arg> {
 
 pub(crate) type Prepared = (Guard, Loaded);
 
-pub(crate) fn prepare(m: &ArgMatches) -> Result<Prepared, Failure> {
-    Ok((Guard::from_env()?, session_environment::load(m)?))
+/// The run's config, in the environment of its commands. The process that `starts` the run looks
+/// at the whole checkout next. With `--changed`, the comparison lists it instead.
+pub(crate) fn prepare(m: &ArgMatches, starts: bool) -> Result<Prepared, Failure> {
+    let guard = Guard::from_env()?;
+    let lists = starts && !m.contains_id("changed");
+    let load = match lists {
+        true => session_environment::load_and_list,
+        false => session_environment::load,
+    };
+    Ok((guard, load(m)?))
 }
 
 fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {

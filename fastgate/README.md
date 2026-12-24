@@ -230,7 +230,7 @@ without an available counter gives exit 3.
 New execution logs and reports live under `FASTGATE_HOME/logs`, which
 defaults to `~/.fastgate/logs`. `fastgate run --log` and `[log].dir` must
 point into that directory. Each text log is capped at 4 MiB. When all log
-writers are idle, fastgate removes logs older than 30 days and removes
+writers are idle, fastgate removes logs older than 30 days, or than `cache-days` says, and removes
 the oldest files until the directory has at most 256 MiB of logs and
 reports. It does this at most once an hour, unless 16 MiB of logs and
 reports were written since the last time, so the directory stays under
@@ -243,19 +243,36 @@ nobody needs. Add `--apply` to remove them. It keeps refusal records.
 fastgate keeps builds in its home: the build lanes, CMake's folders, and the folders that
 lints and typechecks build in. Once a day, after a run, a gate or a lint printed its answer,
 it removes such a folder of any project when its checkout is gone, or when nobody used it for
-30 days, and says so in one line. It never removes a folder that a run holds. When a disk is below
-its floor, the run that the floor would stop does this first.
+30 days, and says so in one line. It never removes a folder that a run holds, and never a project's
+own `target/`, `node_modules` or output. When a disk is below its floor, the run that the floor would
+stop does this first. If that is not enough, it removes one build folder after the other until it is:
+the one unused longest first, and of those last used on the same day the largest. So a build of the
+last 24 hours goes only when no other is left.
 
 A folder that goes too early costs a cold build, and one that stays costs only space, so a folder
 stays when fastgate is not sure. A checkout on a drive that is not mounted, or on a network share,
 is not gone. The folder also says which machine or container saw the checkout, and another one that
-shares the home never calls it gone. A clock can be wrong, so the 30 days count only when two looks,
+shares the home never calls it gone. A clock can be wrong, so these days count only when two looks,
 at least a day apart, find the folder unused. A lint folder that fastgate 0.7.0 or older made does
-not name its checkout. It goes after the 30 days, and never while a program has a file in it open
+not name its checkout. It goes after those days, and never while a program has a file in it open
 (only Linux and Windows tell that).
 
-That look, the one for old temporary projects and the one below are one: the file
-`cache/.last-look` says when it was, and a run that finds it done today does nothing more.
+That look, the one for old temporary projects and run graphs, the two below and the one for old
+Rust builds are one: the file `cleanup/last-look.json` says when it was, and a run that finds it done
+today does nothing more. It takes two seconds at most, after the answer, and what it did not reach is
+for the next answer.
+
+Two settings in the global config say how many days fastgate keeps what it wrote:
+
+- `[retention] history-days` (default 90, 7 to 365): what each command ran, what failed and why, the
+  sums per day and the comparisons of the run graph. Only days with commands count, so a machine that
+  was off keeps what it had. The newest 50 runs of each target stay.
+- `[retention] cache-days` (default 30, 1 to 30): passes, logs, reports and the build folders above
+  that nobody used, and a day more for a run graph. The newest pass of each target stays until it is
+  30 days old. It cannot be more than 30, because no pass answers for longer. The memory of a failure
+  stays for 31 days whatever the settings say, because an older pass could answer again without it.
+
+`fastgate projects` shows beforehand what the next look takes of each project.
 
 Set `max-pass-bytes` under `[retention]` in the project's `fastgate.toml` to override
 the machine default of 512 MiB per project. A value in `fastgate.local.toml` wins
@@ -276,6 +293,73 @@ days, the profile was built in on two later days, and eight newer versions of th
 It starts after the answer is printed, takes Cargo's own locks without waiting, and stops
 after about two seconds. `fastgate cache prune --apply` does the checkout's at once, and
 `[retention] old-builds-after-days` sets how many days unused make a build old (default 2, up to 30; 0 turns off this cleanup and that of the build folders above, and then only `fastgate cache prune --apply` removes them), and `old-builds-keep` how many of each crate always stay (default 8, 1 to 32).
+
+### The run graph
+
+A run graph holds what each check of a project read, found and gave. fastgate writes it beside
+the kept passes, which still decide alone what a run answers and what it runs. `[cache] run-graph = "off"`
+in the global config turns it off for every project; the default is `"beside"`.
+
+It lies at `run-graphs/<name>-<hash>` in fastgate's home. The hash is of Git's common folder and the
+project's path in the repository, never of the configured ID, so every worktree meets in one graph
+and a second clone has its own. A small file in the folder, `place.json`, names the project ID of the
+last run, the Git folder and the path. `fastgate projects` finds a project's graphs by it.
+The folder is made when the first run starts something. The look of the day removes a graph that no
+run used for 31 days, a day more than `cache-days`, and after seven days one whose repository is gone. It moves the folder away
+while it holds the graph's own locks, so no run writes into a graph that goes.
+
+A run writes one row for each target and check that ran: the files, tools and settings that the
+result rests on, what was asked, how it was built, which cases it found and how it ended. It reads
+and hashes no file for that. Where it does not know one of these, there is no row. So a lint or type
+check with findings has one, with the files that it covered. A build that broke off has none, because
+nobody knows what else it would have read. A start is written before the first process, a failure is
+on the disk before the run tells of it, and the rows follow at the end. A run that its passes answer
+writes nothing, except when its worktree takes a result over for the first time: then the graph notes
+which work that worktree used, and the result gets no new age. One with `--no-cache` looks nothing up, so it has no keys and writes no rows. It tells
+the graph only that a target ended red.
+
+A row names each fact that no file holds: the version of a tool, the ID of a container's image, what
+stands for a service. An image's ID stands there as it is, and of every other value only a keyed
+digest, because it may hold a secret. A name that holds the value of a secret variable is masked, and
+a result that rests on such a file answers nothing, because its name leads nowhere. Of a resource it keeps apart what its command said that it is
+and what its settings are. It also points at a list of all files of the checkout, as the look before
+the run found them. A worktree's first list holds all of them, and each later one only what moved. The
+list is there to be read by a person and decides nothing.
+
+A green target that borrows a service from another worker waits for its row as it waits for its pass.
+The worker ends its attempt in the graph and hands the row to the owner of the service, which writes
+it once the service has ended well. If the target failed anywhere meanwhile, the graph refuses it.
+
+Each run also asks the graph what it would have done. The passes decide first and never wait for it.
+The graph answers from what it held before the run wrote anything of the target, and once the run is
+over both answers are laid side by side. It compares files by the stamps that the passes made, and
+reads only those that they did not look at. While another run of the same work goes on, nothing is
+compared, because nobody knows what it will see. When the graph would have answered a
+target that then ends red over the same files, `run-graph.log` and the target's record say `WRONG GREEN`.
+The counts are `run_graph` in the JSON report, and `fastgate why <target>` shows one target. The history
+keeps the comparisons with each run, and `fastgate analyze graph` adds them up.
+
+Not every failure reaches the graph: an older version of fastgate writes none there, and a full disk or
+a damaged graph can keep one out. So each row bears a number for all that had ended passes of its
+target when it started: the marks in its key, and the era of the pass store. A question bears the same
+number as it is now, and a row with another one does not answer. The marks go after 31 days, so a
+result over 30 days old does not answer either, and the clean-up for room leaves a mark that an older
+version wrote until then. After `fastgate projects remove` the era is another one.
+
+A run that is killed cannot end what it began. So each process of a run holds the lock of an empty file
+in the graph's folder `1-runs` from before its first start until its last end. The system frees the lock
+when the process ends, however it ends. The next run that starts something finds the file, ends what the
+lost run began as a failure of that moment, and then removes the file. So no green from before the kill
+answers, and that of the next run does. An attempt whose run left no file stays open.
+
+The graph has a thread of its own, and a run waits at most a second for it, once. Whatever goes wrong
+there, the run goes on without it, and one line in `run-graph.log` in the run's folder says why. A graph
+that is damaged is begun anew, with such a line, and its files are kept once in the folder `1-spoiled`.
+On a full disk the results of a run are lost, and what ends an older one goes into room that the log
+keeps free for that. After the answer, a command folds a log of over 1 MiB into the graph's packed
+files. The look of the day begins a graph anew that takes over 1 MiB and over 100 times the room of the
+newest result of each target and check, plus four times the room of the files of all its worktrees. A
+line says so. It does that only while no run writes into the graph.
 
 ### Retry-aware JUnit reports
 
@@ -331,7 +415,7 @@ zbus 6.8.0 builds and reads the D-Bus messages that `fastgate-exec` exchanges wi
 
 The root `AGENTS.md` lists the stack. These are the crates added beyond that list, each with its reason. Every one is declared once in `[workspace.dependencies]`.
 
-sha1 0.11.0, for Git blob identities. Ordinary file keys also use SHA-256 to bind the working bytes. The binary uses clap for argument parsing. The built-in Rust runner drives Cargo and libtest directly. Crates added with the command line and the home, each declared once in `[workspace.dependencies]`: serde_json, for every `--json` document; strsim, for the closest name to a typo; rusqlite for the home's store, with SQLite bundled by the default build on every platform; sha2, for derived project IDs, and in `fastgate-base` for the key that tells an agent's sessions apart; tempfile, for atomic writes in the home's own folders, and in `fastgate-analytics` for the private copy an export reads the store from; libc, for opening `VERSION`, rustix in `fastgate-store`, which opens the checkout lock without following a link, in `fastgate-base`, which opens a file in a shared folder, such as a runner's report, without following a link or blocking on a pipe, and in `fastgate-lang-rust`, which lets a run's processes inherit the lock of their build lane; jsonschema, a test-only dependency that checks each document against its schema. Crates added with the config: toml and jsonc-parser, because every error must name its line and column; globset, so includes and rules match paths the same way; schemars, so the committed schemas cannot drift from the types, behind `fastgate-workspace`'s `schema` feature, which only the CLI turns on, so the other crates and the cross checks build without it; regex, test-only, which checks the duration and name patterns against their checks. Crates added with the runners: quick-xml 0.42.0, which reads the JUnit report a runner writes; toml in `fastgate-lang-rust`, which reads the Cargo manifests that find the workspace root, for `check` and before each `run`; nix 0.32.0 with only its `event`, `fs`, `process`, `resource`, `signal` and `user` features, which opens a target's folder and the files a child wrote in it without following a link, makes fastgate a child subreaper and reaps its targets, reads the kernel's waited-child write charge, and on macOS finds the account's home in the password database; rustix 1.1.6 with its process API, which signals descendants through pidfds so a reused process ID cannot hit other work; signal-hook 0.3.18, which catches SIGINT, SIGTERM and SIGHUP on a thread, so a stopped run kills its processes and exits 130. The queue also uses rustix to open queue files and folders, wait on a process, and signal it through a pidfd. It uses signal-hook's flag API so the launcher can end the run's tree on cancellation. `fastgate-lang-rust` also uses the existing sha2 dependency to isolate each RAM Cargo namespace by its workspace and original output path. Crates added with the lint units: toml and jsonc-parser in `fastgate-lint` too, to follow config inheritance during checks, and rustix 1.1.6 to apply Linux CPU grants through safe system-call bindings. The findings module in `fastgate-diag` takes serde_json for its documents and jsonschema to test SARIF against its schema. Clippy coverage uses the workspace’s existing `syn` parser to follow Rust module declarations and corroborates them with Cargo compiler dep-info. Modules behind unknown configuration, macros, block-local declarations, or unreadable and unparseable sources earn no coverage. Crates added with the live view: ratatui 0.30.2 without its default features, with `crossterm_0_29` and `layout-cache`, in `fastgate-tui` only, because it draws tables, bars and sparklines on any terminal and its test backend lets the screens be compared as text; toml_edit 0.25.21 in `fastgate-tui`, because saving the theme must keep every comment and key a person wrote in `tui.toml`; the run view adds no crate, because it draws with ratatui's styled lines and crossterm's cursor and clear commands; rustix's `termios` feature, which tells whether bare `fastgate` is the terminal's foreground job, and its `pty` feature for the CLI's tests only, which give that check a real terminal. `fastgate-exec` takes toml for one test only, which reads every crate's manifest and checks that its tests turn the scratch guard on.
+sha1 0.11.0, for Git blob identities. Ordinary file keys also use SHA-256 to bind the working bytes. The binary uses clap for argument parsing. The built-in Rust runner drives Cargo and libtest directly. Crates added with the command line and the home, each declared once in `[workspace.dependencies]`: serde_json, for every `--json` document; strsim, for the closest name to a typo; rusqlite for the home's store, with SQLite bundled by the default build on every platform; sha2, for derived project IDs, and in `fastgate-base` for the key that tells an agent's sessions apart; tempfile, for atomic writes in the home's own folders, and in `fastgate-analytics` for the private copy an export reads the store from; libc, for opening `VERSION`, rustix in `fastgate-store`, which opens the checkout lock without following a link, in `fastgate-base`, which opens a file in a shared folder, such as a runner's report, without following a link or blocking on a pipe, and in `fastgate-lang-rust`, which lets a run's processes inherit the lock of their build lane; jsonschema, a test-only dependency that checks each document against its schema. Crates added with the config: toml and jsonc-parser, because every error must name its line and column; globset, so includes and rules match paths the same way; schemars, so the committed schemas cannot drift from the types, behind `fastgate-workspace`'s `schema` feature, which only the CLI turns on, so the other crates and the cross checks build without it; regex, test-only, which checks the duration and name patterns against their checks. Crates added with the runners: quick-xml 0.42.0, which reads the JUnit report a runner writes; toml in `fastgate-lang-rust`, which reads the Cargo manifests that find the workspace root, for `check` and before each `run`; nix 0.32.0 with only its `event`, `fs`, `process`, `resource`, `signal` and `user` features, which opens a target's folder and the files a child wrote in it without following a link, makes fastgate a child subreaper and reaps its targets, reads the kernel's waited-child write charge, and on macOS finds the account's home in the password database; rustix 1.1.6 with its process API, which signals descendants through pidfds so a reused process ID cannot hit other work; signal-hook 0.3.18, which catches SIGINT, SIGTERM and SIGHUP on a thread, so a stopped run kills its processes and exits 130. The queue also uses rustix to open queue files and folders, wait on a process, and signal it through a pidfd. It uses signal-hook's flag API so the launcher can end the run's tree on cancellation. `fastgate-lang-rust` also uses the existing sha2 dependency to isolate each RAM Cargo namespace by its workspace and original output path. Crates added with the lint units: toml and jsonc-parser in `fastgate-lint` too, to follow config inheritance during checks, and rustix 1.1.6 to apply Linux CPU grants through safe system-call bindings. The findings module in `fastgate-diag` takes serde_json for its documents and jsonschema to test SARIF against its schema. Clippy coverage uses the workspace’s existing `syn` parser to follow Rust module declarations and corroborates them with Cargo compiler dep-info. Modules behind unknown configuration, macros, block-local declarations, or unreadable and unparseable sources earn no coverage. Crates added with the live view: ratatui 0.30.2 without its default features, with `crossterm_0_29` and `layout-cache`, in `fastgate-tui` only, because it draws tables, bars and sparklines on any terminal and its test backend lets the screens be compared as text; toml_edit 0.25.21 in `fastgate-tui`, because saving the theme must keep every comment and key a person wrote in `tui.toml`; the run view adds no crate, because it draws with ratatui's styled lines and crossterm's cursor and clear commands; rustix's `termios` feature, which tells whether bare `fastgate` is the terminal's foreground job, and its `pty` feature for the CLI's tests only, which give that check a real terminal. Added with the run graph: crc32fast 1.5.6 in `fastgate-graph`, for the check sum of every frame and block it writes, because it uses the processor's own instructions for it; rusqlite is there for the tests only, as the judge that the graph's answers are held against. `fastgate-exec` takes toml for one test only, which reads every crate's manifest and checks that its tests turn the scratch guard on.
 
 On Linux, `fastgate-exec` uses systemd command-line tools for bounded unit operations. The native case supervisors use libproc for process-group membership on macOS and firehazard for Job Object operations on Windows. `fastgate-base` names a process by its ID and birth on every platform: it reads the birth from libproc on macOS and from winsafe's `GetProcessTimes` on Windows, reads the Windows boot counter through winsafe's `advapi` registry calls and the macOS boot session UUID through the `sysctl` crate's safe `kern.bootsessionuuid` read (nix and rustix have no `sysctlbyname`), so a record names the boot it was written on, and waits for a macOS process to exit through nix's `event` feature, a safe kqueue with a `NOTE_EXIT` filter, which no other binding in the workspace offers without `unsafe`.
 

@@ -26,7 +26,7 @@ use crate::stale_guard::ObservedInputs;
 use fastgate_base::fs::flock::FileLock;
 use fastgate_diag::StaleBuildGuard;
 use fastgate_exec::process::capture::MAX_OUTPUT;
-use fastgate_run::contract::{BuilderCompiler, RunCtx, SharedBuild};
+use fastgate_run::contract::{BuilderCompiler, MadeBuild, RunCtx, SharedBuild};
 use fastgate_run::process::{Captured, Ended};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -60,6 +60,9 @@ struct Record {
     /// First-party inputs observed per canonical package root during this build.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     observed_inputs: Option<ObservedInputs>,
+    /// Who made it and what that took, of a build.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    made: Option<MadeBuild>,
 }
 
 /// A shared Cargo call, and whether this target used another target's build.
@@ -225,9 +228,11 @@ fn shared(ctx: &RunCtx<'_>, call: &Shared<'_>, deadline: Instant) -> fastgate_di
         }
         super::clock::wait(time);
     };
+    let asked = Instant::now();
     let Some(_held) = wait_for(ctx, &lock, (deadline, sleep))? else {
         return unshared();
     };
+    let waited = asked.elapsed();
     let path = folder.join(format!("{name}.json"));
     let cached = {
         let _record =
@@ -242,6 +247,8 @@ fn shared(ctx: &RunCtx<'_>, call: &Shared<'_>, deadline: Instant) -> fastgate_di
         return Ok(Built {
             shared_build: is_build.then(|| SharedBuild {
                 compiler: cached.compiler.clone(),
+                made: cached.made.clone(),
+                waited,
             }),
             made: cached,
             recorded: true,
@@ -300,6 +307,7 @@ fn fresh(
         compiler: None,
         stale_guard: None,
         observed_inputs: None,
+        made: None,
     })
 }
 
@@ -428,6 +436,7 @@ fn read(
         compiler: record.compiler,
         stale_guard: record.stale_guard,
         observed_inputs: record.observed_inputs,
+        made: record.made,
     })
 }
 
@@ -454,6 +463,7 @@ fn keep(
         compiler: made.compiler.clone(),
         stale_guard: made.stale_guard.clone(),
         observed_inputs: made.observed_inputs.clone(),
+        made: made.made.clone(),
     };
     if let Ok(bytes) = serde_json::to_vec(&record) {
         let _ = fastgate_base::fs::atomic::write_unflushed(path, &bytes);

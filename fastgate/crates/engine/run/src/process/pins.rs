@@ -9,6 +9,7 @@
 //! `FASTGATE_WRITE_GOLDEN=1` writes the files again after a deliberate change.
 
 use super::*;
+use fastgate_base::test_wait::HUNG;
 use fastgate_exec::isolation::systemd::scope::RunSlice;
 // The home reports its start and kill faults in these words itself.
 use fastgate_exec::producer::texts as home_texts;
@@ -202,7 +203,7 @@ fn one_start(slice: Option<Slice>) -> Vec<String> {
     launcher.hold_unit = Some(hold as HoldEvidence);
     let argv = ["/bin/sh".to_owned(), "-c".to_owned(), "echo ran".to_owned()];
     let ended = launcher
-        .run(&argv, &[], Duration::from_secs(30), &mut |line| {
+        .run(&argv, &[], HUNG, &mut |line| {
             call(format!("output {line}"));
             false
         })
@@ -245,16 +246,19 @@ fn a_systemd_producer_makes_the_pinned_calls_in_order() {
         return;
     }
     let reaper = fastgate_exec::isolation::group::reaper::Reaper::start().expect("a reaper");
-    let deadline = Instant::now() + Duration::from_secs(30);
+    // A test that was killed can leave its slice behind, so each has a name of its own.
+    let id = format!("producer-calls-{}", std::process::id());
     let unit = Backend::Systemd(systemd::Driver)
         .create(
             None,
-            &UnitSpec::run("producer-calls", deadline),
+            &UnitSpec::run(&id, Instant::now() + HUNG),
             &|_| Ok(()),
         )
         .expect("a run slice");
-    let calls = one_start(unit.target(0));
+    let started = std::panic::AssertUnwindSafe(|| one_start(unit.target(0)));
+    let calls = std::panic::catch_unwind(started);
     unit.close().expect("the run slice stops");
+    let calls = calls.unwrap_or_else(|why| std::panic::resume_unwind(why));
     drop(reaper);
     assert_eq!(
         calls,

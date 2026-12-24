@@ -3,10 +3,11 @@
 use super::rust::project;
 use crate::common::{self, Sample, fixture};
 use fastgate_analytics::Store;
-use fastgate_analytics::timings::{CaseRow, Completion, RunRow, TargetRow, record};
+use fastgate_analytics::timings::{CaseRow, Completion, RunRow, TargetRow, insights, record};
 use fastgate_store::{Home, Located, Source};
 use serde_json::Value;
-use std::{fs, time::Duration};
+use std::fs;
+use std::time::{Duration, Instant};
 
 const SOURCE: &str = r#"
 fn mark(case: &str) {
@@ -105,6 +106,7 @@ fn seed_run(store: &mut Store, target: &str, now: Duration, index: usize, rows: 
         completion: Completion::Complete,
         wall: Duration::from_secs(1),
         waits: Default::default(),
+        tests: Default::default(),
         tool: None,
         peak_bytes: None,
         peak_scope: None,
@@ -159,7 +161,21 @@ fn history_orders_direct_cases_and_cases_inside_parts() {
         );
         assert_eq!(report["targets"][0]["cases"]["passed"], 8);
         assert_eq!(report["targets"][0]["cases"]["skipped"], 1);
+        // One after another, no case is left alone. A target of parts keeps nothing of it.
+        let last = Some(("fork-fixture c_recovered".to_owned(), Duration::ZERO));
+        assert_eq!(ended_last(&home, target), last.filter(|_| !part));
     }
+}
+
+/// The case that ended last in the newest run, and how long it ran after every other one.
+fn ended_last(home: &Home, target: &str) -> Option<(String, Duration)> {
+    let until = Instant::now() + Duration::from_secs(10);
+    let kept = insights::read(home.root(), "rust-order-fixture", until, false, &[]);
+    let mut targets = kept.expect("history").targets.into_iter();
+    let mut found = targets
+        .find(|kept| kept.name == target)
+        .expect("the target");
+    found.log_runs.swap_remove(0).tests.last
 }
 
 /// The whole loop through a run's own records. The case is the shortest one, so its time alone

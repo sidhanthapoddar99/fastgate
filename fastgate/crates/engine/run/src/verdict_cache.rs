@@ -16,6 +16,7 @@ mod containers;
 mod created;
 mod decide;
 mod filtered;
+mod graph;
 mod handoff;
 mod held;
 mod inside;
@@ -56,7 +57,7 @@ pub use always::{Always, DAY, always_runs};
 pub use answered::{Answer, Answered, Asked, Moved};
 pub(crate) use around::{started, unsaid};
 pub use boundary::{Audit, Unclaimed, compiled_warning, ctest_warning, platform_warning};
-pub use checks::{Check, Checked, Clean, covered};
+pub use checks::{Check, Checked, Coverage, covered};
 pub use decide::{Decided, Reused};
 pub use filtered::Filters;
 pub use handoff::{BeforeHandoff, Handed, SealedFile};
@@ -84,6 +85,7 @@ use fastgate_cache::{
     Unkeyable,
     declared::{Listing, Place},
     files::Files,
+    graph::Builds,
     input::InputStamp,
     ordinary::{
         Attempt, PassKeys, Passes, Results, VerdictKey, VerdictNote, VerdictPass, VerdictState,
@@ -171,9 +173,9 @@ pub struct Run<'a> {
     looked: BTreeSet<String>,
     /// The parts that ran fresh. A run's report holds only what they add up to.
     leaves: Vec<TargetReport>,
-    /// The checks that a tool makes, and of those that ran fresh the ones that found nothing.
+    /// The checks that a tool makes, and what each that ran fresh to its end went over.
     checked: BTreeMap<String, Check>,
-    clean: BTreeMap<String, Clean>,
+    coverage: BTreeMap<String, Coverage>,
     pending: BTreeMap<String, Pending>,
     decisions: BTreeMap<String, (Option<VerdictKey>, VerdictNote)>,
     /// The targets whose fresh pass this run stored.
@@ -226,6 +228,7 @@ pub struct Run<'a> {
     /// Each looked-up target's digest of the key parts that no file holds, which its test
     /// programs' own keys hold.
     settled: BTreeMap<String, String>,
+    graph: graph::Graph<'a>,
     /// Whether the run is a read audit, which answers from no pass and stores or keeps nothing.
     audit: bool,
     always: Always,
@@ -336,8 +339,12 @@ struct Choice {
     /// two the run makes.
     #[serde(deserialize_with = "Option::deserialize")]
     grouped: Option<VerdictKey>,
+    builds: Builds,
     /// The key that a failure is remembered under.
     failed: VerdictKey,
+    /// What [`Results::taken_back`] said at the look.
+    #[serde(deserialize_with = "Option::deserialize")]
+    taken_back: Option<String>,
     #[serde(deserialize_with = "Option::deserialize")]
     sampled: Option<VerdictPass>,
 }
@@ -430,7 +437,7 @@ impl<'a> Run<'a> {
             looked: BTreeSet::new(),
             leaves: Vec::new(),
             checked: BTreeMap::new(),
-            clean: BTreeMap::new(),
+            coverage: BTreeMap::new(),
             stored: BTreeSet::new(),
             pending: BTreeMap::new(),
             decisions: BTreeMap::new(),
@@ -454,6 +461,7 @@ impl<'a> Run<'a> {
             run_started: None,
             stale_shared_build: Vec::new(),
             settled: BTreeMap::new(),
+            graph: graph::Graph::new(run.home, run.project),
             audit: false,
             always: Always::Runs,
             unkeyed: BTreeMap::new(),
@@ -565,6 +573,7 @@ impl<'a> Run<'a> {
     /// decision. A coordinator ends its decisions this way: each target it did not reuse goes to
     /// a worker, which decides that target again and keeps its own note.
     pub fn keep_reused(mut self) -> Notes {
+        self.graph_compare_reused();
         let decisions = std::mem::take(&mut self.decisions);
         let reused = decisions
             .into_iter()
@@ -591,8 +600,16 @@ impl<'a> Run<'a> {
             .into_iter()
             .map(|(name, (key, mut note))| {
                 note.why = redactor.apply(&note.why);
-                if let Some(Err(why)) = &mut note.told.kept {
-                    *why = redactor.apply(why);
+                for line in &mut note.programs {
+                    *line = redactor.apply(line);
+                }
+                for text in note.graph.iter_mut().flat_map(|graph| graph.texts()) {
+                    *text = redactor.apply(text);
+                }
+                for told in [&mut note.told.kept, &mut note.told.graph] {
+                    if let Some(Err(why)) = told {
+                        *why = redactor.apply(why);
+                    }
                 }
                 note.compared_with = note.compared_with.map(|at| redactor.apply(&at));
                 note.preparation = self.preparation.get(&name).cloned();
@@ -712,11 +729,12 @@ impl<'a> Run<'a> {
         if let Some(agreed) = self.answers.agreed() {
             self.store.keep_agreed(&self.loaded.root, agreed);
         }
-        self.mark_red_ends(
+        let stood_still = self.mark_red_ends(
             ready
                 .iter()
                 .map(|(index, end)| (ended_targets[*index], end)),
         );
+        self.graph_ended(&ended_targets, stood_still);
         // One config check after every after-snapshot covers each target's run.
         let config = !ready.is_empty() && self.config_matches();
         for (index, target) in ended_targets.iter().enumerate() {
@@ -756,6 +774,12 @@ impl<'a> Run<'a> {
             } else if note.state == VerdictState::Reused && target.reused.is_none() {
                 *note = fresh("the run could not retain the reuse evidence");
             }
+            if target.reused.is_none() {
+                let why = said
+                    .as_deref()
+                    .unwrap_or("the run had no look at it to end");
+                self.graph_lacks(&target.name, why);
+            }
             self.tell_kept(target, said);
         }
         let reused = ended_targets
@@ -763,6 +787,7 @@ impl<'a> Run<'a> {
             .filter(|target| target.reused.is_some());
         let kept = reused.map(|target| &target.name).chain(&self.stored);
         self.wrong.extend(ctest_warning(self.loaded, kept));
+        self.graph_finish();
         let redactor = self.redactor();
         let shadow = self.shadow.as_ref().map_or_else(BTreeMap::new, |ledger| {
             report
@@ -945,6 +970,7 @@ impl<'a> Run<'a> {
             self.list_compiled(&target.name, &extras.named);
         }
         self.tell_evidence(target, &pending, (extras.as_ref(), pass.is_some()));
+        self.graph_row(target, &pending, (extras.as_ref(), pass.as_ref()));
         let key = match (&pending.choice.grouped, target.build_mode) {
             (Some(grouped), Some("group")) => grouped,
             _ => &pending.choice.key,

@@ -3,9 +3,9 @@
 use super::{Recorder, check, compare};
 use crate::common::io_host::{IoHost, State};
 use crate::common::{LIGHT_JOBS, Sample, git};
+use fastgate_base::test_wait::once;
 use std::fs;
 use std::process::Stdio;
-use std::time::{Duration, Instant};
 
 /// A passing and a failing command target, so `run` shows both verdicts.
 const TARGETS: &str = r#"
@@ -174,8 +174,7 @@ fn exec(sample: &Sample, run: &str, threads: &str, command: &[&str]) -> std::pro
 /// Waits until the fixed queue shows `running` runs and `waiting` waiters, and the holder's
 /// command runs.
 fn settled(sample: &Sample, running: usize, waiting: usize) {
-    let end = Instant::now() + Duration::from_secs(20);
-    loop {
+    once(|| {
         let out = sample.run_env(&["queue", "--json"], &[super::FIXED]);
         let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
         let n = |k: &str| doc["queue"][k].as_array().map_or(0, Vec::len);
@@ -184,12 +183,10 @@ fn settled(sample: &Sample, running: usize, waiting: usize) {
             .ok()
             .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
             .is_some_and(|r| r["stage"] == "running");
-        if n("running") == running && n("waiting") == waiting && started {
-            return;
-        }
-        assert!(Instant::now() < end, "the queue never settled: {doc:#}");
-        std::thread::sleep(Duration::from_millis(50));
-    }
+        let settled = n("running") == running && n("waiting") == waiting && started;
+        let missing = format!("the queue to settle: {doc:#}");
+        settled.then_some(()).ok_or(missing)
+    });
 }
 
 #[test]

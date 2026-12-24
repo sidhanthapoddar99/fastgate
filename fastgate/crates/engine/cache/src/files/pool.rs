@@ -1,10 +1,10 @@
 //! Work over many files at once, on at most eight threads, that never outlasts its caller.
 
 use fastgate_base::io_pool::{WORKER_THREADS, Work, start_workers};
+use std::io;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, mpsc};
 use std::time::Instant;
-use std::{io, thread};
 
 const THREADS: usize = 8;
 const CHUNK: usize = 64;
@@ -25,7 +25,7 @@ where
     R: Send + 'static,
 {
     let total = items.len();
-    let cores = thread::available_parallelism().map_or(1, usize::from);
+    let cores = fastgate_base::threads::own_or_one();
     let (send, receive) = mpsc::channel();
     let drain = Arc::new(drain(items, until, work));
     let lanes = THREADS.min(cores).min(total.div_ceil(CHUNK));

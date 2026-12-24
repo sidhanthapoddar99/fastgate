@@ -1,5 +1,7 @@
 use super::*;
-use crate::insights::Database;
+
+mod measured;
+use crate::insights::{Configured, Database};
 
 #[test]
 fn only_new_materially_worse_and_different_subjects_get_notices() {
@@ -111,6 +113,7 @@ fn a_runs_own_time_and_its_server_give_the_suggestion_until_the_image_is_another
         completion: crate::timings::Completion::Complete,
         wall: std::time::Duration::from_secs(40),
         waits: Default::default(),
+        tests: Default::default(),
         tool: None,
         peak_bytes: None,
         peak_scope: None,
@@ -125,13 +128,17 @@ fn a_runs_own_time_and_its_server_give_the_suggestion_until_the_image_is_another
         let observation = Observation {
             current: vec![crate::insights::CurrentRun {
                 id: "run",
+                started_ms: 1,
                 width: 8,
                 filtered: false,
                 over_full: false,
                 targets: &targets,
                 cases: &[],
             }],
-            databases: vec![server],
+            configured: Configured {
+                databases: vec![server],
+                ..Configured::default()
+            },
             ..Observation::default()
         };
         let deadline = Instant::now() + std::time::Duration::from_secs(2);

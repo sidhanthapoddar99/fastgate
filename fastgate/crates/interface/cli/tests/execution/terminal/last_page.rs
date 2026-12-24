@@ -50,7 +50,7 @@ fn turn(view: &View, sample: &Sample) -> String {
 
 fn killed(mut view: View, signal: Signal) {
     view.signal(signal);
-    view.ends_within(ENDS);
+    view.ends();
 }
 
 /// The view is killed on each page, and the next one goes on from there: one key brings it to the
@@ -83,7 +83,7 @@ fn a_view_whose_terminal_closes_opens_there_again_and_a_plain_one_opens_on_now()
         view.press("3");
         view.wait_for("page kept", |_| page(&sample).as_deref() == Some("Errors"));
         view.close();
-        view.ends_within(ENDS);
+        view.ends();
         killed(ready(&sample, &["tui"]), Signal::KILL);
         assert_eq!(
             page(&sample).as_deref(),
@@ -138,7 +138,7 @@ fn a_broken_place_or_a_home_that_takes_no_file_does_not_disturb_the_view() {
         view.press("3");
         view.wait_for("the page", |v| v.text().contains("Errors"));
         view.press("q");
-        let status = view.ends_within(ENDS);
+        let status = view.ends();
         std::fs::set_permissions(home(&sample), mode(0o700)).expect("as before");
         assert!(status.success());
         view.is_given_back();

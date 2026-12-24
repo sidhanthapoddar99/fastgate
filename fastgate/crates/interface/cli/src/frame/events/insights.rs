@@ -2,7 +2,7 @@
 
 use super::Mode;
 use crate::commands::insights;
-use crate::runview::record::History;
+use crate::runview::record::{History, epoch_ms};
 use fastgate_analytics::insights::{CurrentRun, Observation, Snapshot, refresh};
 use serde_json::{Value, json};
 
@@ -26,6 +26,7 @@ pub(super) fn after_work(
             .iter()
             .map(|row| CurrentRun {
                 id: &row.id,
+                started_ms: epoch_ms(row.timing.started).unwrap_or_default(),
                 width: row.timing.width,
                 filtered: row.timing.filter.is_some(),
                 over_full: row.timing.over_full,
@@ -38,7 +39,7 @@ pub(super) fn after_work(
             .iter()
             .filter_map(|row| row.memory.clone())
             .collect(),
-        databases: history.databases.clone(),
+        configured: history.configured.clone(),
         ..Observation::default()
     };
     let Some(snapshot) = refresh(&history.home, &history.project, observation) else {

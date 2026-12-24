@@ -28,15 +28,16 @@ pub struct Check {
 /// What one check that ran fresh showed.
 pub struct Checked {
     pub status: TargetStatus,
-    /// What it showed when it found nothing at all.
-    pub clean: Option<Clean>,
+    /// What it went over, when its tool came to its end and said so, whatever it found. A build
+    /// that broke off has none.
+    pub coverage: Option<Coverage>,
 }
 
-/// The files that a clean check covered, and every one that its tool says it read.
-pub struct Clean {
+/// The files that a check covered, and every one that its tool says it read.
+pub struct Coverage {
     pub covered: BTreeSet<String>,
     pub read: BTreeSet<String>,
-    /// What its build read, for a tool that is a build. Its pass gets a stamp for each of these
+    /// What its build read, for a tool that is a build. Its result gets a stamp for each of these
     /// that the key does not hold.
     pub built: Option<CompiledInputs>,
 }
@@ -56,24 +57,28 @@ impl<'a> Run<'a> {
     ) -> Finished {
         let log = self.dir.path().to_owned();
         let target = |(name, check): (&String, &Checked)| TargetReport {
-            compiled_inputs: check.clean.as_ref().and_then(|clean| clean.built.clone()),
+            compiled_inputs: check.coverage.as_ref().and_then(|over| over.built.clone()),
             ..TargetReport::unmeasured(name, check.status, log.clone(), "a check is not measured")
         };
         let report = Report {
             targets: ran.iter().map(target).collect(),
             ..Report::default()
         };
-        self.clean = ran
+        self.coverage = ran
             .into_iter()
-            .filter_map(|(name, check)| Some((name, check.clean?)))
+            .filter_map(|(name, check)| Some((name, check.coverage?)))
             .collect();
         self.finish(&report, cap)
     }
 
     /// The pass that a clean check proves. Its record names the files that it covered, so a later
     /// run can say what a reused pass speaks for.
-    pub(super) fn checked_pass(&self, name: &str) -> Option<VerdictPass> {
-        let covered = &self.clean.get(name)?.covered;
+    pub(super) fn checked_pass(&self, check: &TargetReport) -> Option<VerdictPass> {
+        // One that found something says what it covered too.
+        if check.status != TargetStatus::Passed {
+            return None;
+        }
+        let covered = &self.coverage.get(&check.name)?.covered;
         let counts = PassCounts {
             passed: NonZeroUsize::new(covered.len())?,
             skipped: 0,
@@ -85,7 +90,7 @@ impl<'a> Run<'a> {
     /// A place that the check says it read or searched and that its key, taken at `before`, does not
     /// hold.
     pub(super) fn read_beside(&self, name: &str, before: &Snapshot) -> Option<String> {
-        let (check, clean) = (self.checked.get(name)?, self.clean.get(name)?);
+        let (check, over) = (self.checked.get(name)?, self.coverage.get(name)?);
         let whole = before.inputs().whole();
         let root = before.files.root();
         let home = check.inputs.python.as_ref();
@@ -95,7 +100,7 @@ impl<'a> Run<'a> {
         };
         // The check names its files without `..`, and the build as the compiler wrote them. The stamp
         // of each follows the links before a `..`.
-        let built = clean.built.as_ref().map(|built| &built.files);
+        let built = over.built.as_ref().map(|built| &built.files);
         let built: HashSet<PathBuf> = built
             .into_iter()
             .flat_map(|files| files.keys())
@@ -111,9 +116,9 @@ impl<'a> Run<'a> {
                 || check.inputs.files.iter().any(|file| file == path)
                 || built.contains(path)
         };
-        let covered = clean.covered.iter().map(|path| self.loaded.root.join(path));
+        let covered = over.covered.iter().map(|path| self.loaded.root.join(path));
         // Built again from its parts, a path has one spelling.
-        let read = clean
+        let read = over
             .read
             .iter()
             .map(|path| Path::new(path).components().collect());

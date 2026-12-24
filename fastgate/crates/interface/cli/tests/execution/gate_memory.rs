@@ -1,8 +1,9 @@
 //! A gate that is stopped at its own memory limit runs once more: with at least twice as much, or on
 //! half of its threads when it had all that it may have.
 
-use crate::common::busy::{piped, until};
+use crate::common::busy::piped;
 use crate::common::{Sample, assert_json_exit, guard_off, stdout};
+use fastgate_base::test_wait::until;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::PathBuf;
@@ -124,6 +125,17 @@ fn ran(sample: &Sample) -> (usize, Vec<u64>) {
     (read(sample, "linted").lines().count(), tried.collect())
 }
 
+/// How often the run graph and the passes said the same of the test, in a run of it alone.
+fn compared(sample: &Sample) -> Vec<(String, u64)> {
+    let args = ["run", "work", "--json"];
+    let out = sample.kept_command().args(args).envs([COLD]).output();
+    let (doc, exit) = crate::common::document(&out.expect("the binary runs"));
+    assert_eq!(exit, 0, "{doc}");
+    let counts = doc["run_graph"].as_object().into_iter().flatten();
+    let counts = counts.filter_map(|(name, count)| Some((name.clone(), count.as_u64()?)));
+    counts.filter(|(_, count)| *count > 0).collect()
+}
+
 /// The memory of each grant that the gate says it held, in MiB, in the order of their times.
 fn started(doc: &Value) -> Vec<u64> {
     let held = doc["widths"]["entries"].as_array().expect("a grant");
@@ -150,6 +162,8 @@ fn a_gate_stopped_at_its_limit_asks_once_more_and_ends_green() {
     assert_eq!(told[0].0, ONCE_MORE);
     // What had passed before the stop is not run again.
     assert_eq!(ran(&sample), (1, vec![512, 1024]), "{doc}");
+    // The first round ended in the run graph too, so it says of the work what the passes say.
+    assert_eq!(compared(&sample), [("both_reuse".to_owned(), 1)]);
     assert_eq!(started(&doc), [512, 1024], "{doc}");
     // The tests of the next gate need as much, so it asks for that from the start.
     let (doc, exit) = gate(&sample, &["--no-cache"]);

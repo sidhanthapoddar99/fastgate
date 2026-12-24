@@ -81,6 +81,33 @@ fn settled(sample: &Sample, env: &[(&str, &str)], why: &str) {
     assert!(!unit["reused"].is_null(), "{why}: {shown} after {first}");
 }
 
+/// With a finding the build still came to its end, so the run graph knows all that it read. After an
+/// error of the compiler nobody does, and the failure counts all the same.
+#[test]
+fn a_finding_is_a_result_for_the_run_graph_and_a_build_that_broke_off_is_none() {
+    let sample = workspace();
+    let source = sample.dir.path().join("mathlib/src/lib.rs");
+    let why_after = |text: &str| {
+        fs::write(&source, text).unwrap();
+        let (exit, _, shown) = lint(&sample);
+        assert_eq!(exit, 1, "{shown}");
+        let (exit, unit, shown) = lint(&sample);
+        assert_eq!(exit, 1, "{shown}");
+        let graph = &unit["cache"]["graph"];
+        assert_eq!(graph["result"], "both_run", "{shown}");
+        graph["why"].as_str().unwrap_or_default().to_owned()
+    };
+    let finding =
+        why_after(&MATHLIB.replace("b: i32) -> i32 { a + b }", "b: i32) -> i32 { a + b + 0 }"));
+    assert_eq!(
+        finding,
+        "this work failed, or its run was lost, since its last green"
+    );
+    let broke = why_after(&MATHLIB.replace("{ 3 }", "{ \"three\" }"));
+    let unsaid = "this work failed or its run was lost, and it has no result since";
+    assert_eq!(broke, unsaid);
+}
+
 #[test]
 fn a_clippy_pass_answers_until_an_edit_to_anything_the_build_read() {
     let sample = workspace();

@@ -11,6 +11,8 @@ publish.workspace = true
 test-pool = []
 # The one git a test may start, for a fixture repository. Only test builds turn it on.
 test-git = []
+# How a test waits for another program or thread. Only test builds turn it on.
+test-wait = []
 
 [dependencies]
 fastgate-diag.workspace = true

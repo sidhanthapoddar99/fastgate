@@ -4,6 +4,7 @@ use fastgate_base::bounded_io::testing::queue_read;
 use fastgate_base::bounded_io::{READ_TIMEOUT, with_deadline, within, write_before};
 use fastgate_base::deadline::MonotonicDeadline;
 use fastgate_base::io_pool::{WORKER_BACKLOG, WORKER_THREADS};
+use fastgate_base::test_wait::HUNG;
 use std::io;
 use std::sync::Arc;
 use std::sync::mpsc;
@@ -146,8 +147,7 @@ fn withheld_write() -> (
             MonotonicDeadline::after(Duration::from_millis(450)).unwrap(),
             move || {
                 entered.send(()).unwrap();
-                held.recv_timeout(Duration::from_secs(5))
-                    .map_err(io::Error::other)
+                held.recv_timeout(HUNG).map_err(io::Error::other)
             },
         )
     });

@@ -8,6 +8,7 @@
 //! [`Mark`]: fastgate_run::verdict_cache::Mark
 
 use fastgate_base::fs::claimed::Claimed as Folder;
+use fastgate_cache::graph::withdraw_everywhere;
 use fastgate_cache::ordinary::{Outlives, Results};
 use fastgate_exec::process::owned;
 use fastgate_store::{Area, Home, ProjectId};
@@ -110,6 +111,7 @@ fn end((home, project): (&Home, &ProjectId), (notes, lease): (&str, &str), stopp
     let left = left((home, project), notes, stopped);
     let mut ended = true;
     if !left.leaves.is_empty() {
+        withdraw_everywhere(home, project, &left.leaves);
         let store = Results::open_verdict(home, project);
         for leaf in &left.leaves {
             // One that the disk did not confirm is ended all the same.

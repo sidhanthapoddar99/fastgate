@@ -12,6 +12,7 @@ mod widths;
 
 use super::*;
 use crate::{Probe, Queue, Store};
+use fastgate_base::test_wait::HUNG;
 use fastgate_base::widths::{Kind, Width, Widths};
 use fastgate_schedule::{Request, Wait};
 use model::{Machine, Ticket};
@@ -68,9 +69,7 @@ fn a_waiter_goes_first_and_its_departure_wakes_growth_without_a_timer() {
         .unwrap();
     assert_eq!(events.grow(&lease, 1, 6), 1);
     drop(held);
-    receive
-        .recv_timeout(Duration::from_secs(30))
-        .expect("release notification");
+    receive.recv_timeout(HUNG).expect("release notification");
     assert_eq!(events.grow(&lease, 1, 6), 6);
     assert!(!lease.borrowed(), "nothing is lent here");
     let scan = store.scan().unwrap();

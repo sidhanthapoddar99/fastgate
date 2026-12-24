@@ -226,7 +226,7 @@ fn machine() -> Machine {
     Machine {
         cleans_builds: fastgate_lang_rust::builds::old::CLEANS,
         ram_gib: free.and_then(choices::ram_gib),
-        threads: std::thread::available_parallelism()
+        threads: fastgate_base::threads::own()
             .ok()
             .and_then(|n| u64::try_from(n.get()).ok()),
         room_gib: free.map(|bytes| bytes >> 30),

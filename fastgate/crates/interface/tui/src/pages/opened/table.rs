@@ -98,7 +98,12 @@ impl Table<'_> {
         let told = numbers(self.drawn, spot, self.average);
         let told = told.map(|n: Told| Line::from(n.span(t)));
         let note = self.columns.note.and_then(|room| match spot {
-            Spot::Target(at) => note(&self.drawn.targets[at]),
+            Spot::Target(at) => {
+                let (role, texts) = note(self.drawn.run, &self.drawn.targets[at])?;
+                let mut texts = texts.into_iter();
+                let fits = texts.find(|text| fmt::cells(text) <= room);
+                fits.map(|text| (role, text))
+            }
             Spot::Whole => {
                 let mut notes = notes_of_run(self.drawn.run).into_iter();
                 let fits = notes.find(|text| fmt::cells(text) <= room);
@@ -257,13 +262,19 @@ impl Columns {
     }
 }
 
-/// The cells that the notes need: of the targets the longest, and where none has one, those of the
-/// run from the whole of it to the least.
+/// The cells that the notes need: of the targets the longest, first in more words and then in
+/// fewer, and where none has one, those of the run from the whole of it to the least.
 fn notes(drawn: &Drawn<'_>) -> Vec<usize> {
-    let targets = drawn.targets.iter().filter_map(note);
-    match targets.map(|(_, text)| fmt::cells(&text)).max() {
-        Some(longest) => vec![longest],
-        None => {
+    let targets = drawn.targets.iter();
+    let told: Vec<_> = targets.filter_map(|of| note(drawn.run, of)).collect();
+    let longest = |pick: fn(&Vec<String>) -> Option<&String>| {
+        let texts = told.iter().filter_map(|(_, texts)| pick(texts));
+        texts.map(|text| fmt::cells(text)).max()
+    };
+    let (more, fewer) = (longest(|t| t.first()), longest(|t| t.last()));
+    match told.is_empty() {
+        false => more.into_iter().chain(fewer).collect(),
+        true => {
             let run = notes_of_run(drawn.run);
             run.iter().map(|text| fmt::cells(text)).collect()
         }

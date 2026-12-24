@@ -71,7 +71,8 @@ rustix.workspace = true
 fastgate-fake-systemd.workspace = true
 
 [dev-dependencies]
-fastgate-base = { workspace = true, features = ["test-git"] }
+fastgate-base = { workspace = true, features = ["test-git", "test-wait"] }
+fastgate-graph.workspace = true
 # A test can hold a run between two steps of the store of passes, to kill it there.
 fastgate-cache = { workspace = true, features = ["test-steps"] }
 fastgate-workspace = { workspace = true, features = ["test-project"] }

@@ -3,6 +3,7 @@
 use super::{Ended, Finished, Interrupt, Lease, Role, StartWait, planned};
 use crate::machine::procs;
 use crate::scope::Slice;
+use fastgate_base::test_wait::once;
 use std::ffi::OsString;
 use std::path::Path;
 use std::sync::atomic::Ordering;
@@ -102,7 +103,7 @@ fn sleeper(ready: &Path) -> Vec<OsString> {
     [
         "/bin/sh",
         "-c",
-        r#"printf '%s\n' "$$" > "$1"; exec sleep 60"#,
+        r#"printf '%s\n' "$$" > "$1"; exec sleep 600"#,
         "sleeper",
     ]
     .map(OsString::from)
@@ -113,13 +114,10 @@ fn sleeper(ready: &Path) -> Vec<OsString> {
 
 /// Waits for the payload's PID and pins it, so a reused PID cannot pass for it later.
 fn pin_payload(ready: &Path) -> rustix::fd::OwnedFd {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
+    let pid = once(|| {
         let text = std::fs::read_to_string(ready).unwrap_or_default();
-        if let Some(pid) = text.strip_suffix('\n').and_then(|pid| pid.parse().ok()) {
-            return procs::pin(pid).expect("pin the running payload");
-        }
-        assert!(Instant::now() < deadline, "the payload did not start");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+        let pid = text.strip_suffix('\n').and_then(|pid| pid.parse().ok());
+        pid.ok_or("the payload to start")
+    });
+    procs::pin(pid).expect("pin the running payload")
 }

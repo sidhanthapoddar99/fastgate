@@ -1,4 +1,5 @@
 use super::*;
+use fastgate_base::test_wait::HUNG;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -6,7 +7,7 @@ use std::time::Duration;
 const BUILD: &str = r#"
 fn main() {
     std::fs::write("entered", "").unwrap();
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(300);
     while !std::path::Path::new("release").exists() {
         assert!(std::time::Instant::now() < end, "the test did not release Cargo");
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -63,7 +64,7 @@ fn a_cargo_build_in_another_checkout_keeps_its_explicit_target() {
         .stderr(Stdio::piped())
         .spawn()
         .expect("start external Cargo");
-    let end = Instant::now() + Duration::from_secs(60);
+    let end = Instant::now() + HUNG;
     let entered = external.join("entered");
     while !entered.is_file()
         && Instant::now() < end

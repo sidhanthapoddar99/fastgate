@@ -2,10 +2,13 @@
 
 use super::LockMode;
 use super::{Mode, ORDINARY, Policy, Pruned, digest, fs, fs::Folder};
+use crate::ordinary::only_copy;
 use fastgate_store::CacheShare;
 use rustix::fd::AsFd;
 use rustix::fs::{AtFlags, Stat};
-use std::{ffi::CString, io};
+use std::ffi::{CString, OsStr};
+use std::io;
+use std::os::unix::ffi::OsStrExt;
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum Lane {
@@ -83,7 +86,9 @@ pub(super) fn prune(
         } else {
             (&mut passes, policy.max_pass_bytes, &mut pruned.passes)
         };
-        if *used > limit || limit == 0 {
+        let path = || dir.path().join(OsStr::from_bytes(entry.name.as_bytes()));
+        let stays = || !entry.trace() && only_copy(&path());
+        if (*used > limit || limit == 0) && !stays() {
             let bytes = fs::bytes(&entry.stat);
             match remove(entry, &dir, mode.applies())? {
                 true => {

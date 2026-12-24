@@ -43,7 +43,7 @@ impl Observation {
             // The units' looks are independent, so they share the threads of the machine.
             let publication = PublicationInputs::new(&loaded.root, &pick.files);
             let jobs = pick.jobs(loaded);
-            let width = std::thread::available_parallelism().map_or(1, usize::from);
+            let width = fastgate_base::threads::own_or_one();
             let watched = fastgate_base::parallel::ordered(&jobs, width.min(LOOK_THREADS), |job| {
                 publication.watch(job.unit)
             });

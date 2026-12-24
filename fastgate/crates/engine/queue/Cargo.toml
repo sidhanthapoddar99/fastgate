@@ -42,7 +42,7 @@ dirs-sys.workspace = true
 winsafe.workspace = true
 
 [dev-dependencies]
-fastgate-base = { workspace = true, features = ["test-pool"] }
+fastgate-base = { workspace = true, features = ["test-pool", "test-wait"] }
 # A test build takes its scratch from the fixture runtime, never the account's.
 fastgate-exec = { workspace = true, features = ["test-isolation", "test-lease", "test-scratch"] }
 # Keep the private probe and ledger guard when this crate is tested on its own.

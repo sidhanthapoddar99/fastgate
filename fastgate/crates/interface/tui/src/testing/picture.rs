@@ -148,6 +148,8 @@ const STUDY: &[(&str, &str)] = &[
     ("analytics-reuse", "7 esc up enter v v v"),
     ("analytics-failures", "7 esc up enter v v v v"),
     ("improve-list", "7"),
+    // With what it leaves out, and what can be done about the second row.
+    ("improve-ways", "7 l down"),
 ];
 const STUDY_SIZES: [(u16, u16); 2] = [(120, 40), (190, 60)];
 

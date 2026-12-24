@@ -30,6 +30,7 @@ fn sorted(seen: Observed) -> super::Audit {
         listed: &listed,
         watched: &mut |path| path.starts_with("proj/dist"),
         claims: &|path| path == Path::new("/top/proj/src/lib.rs"),
+        program: &|_| false,
     };
     audit("t", seen, &mut sorting)
 }
@@ -40,6 +41,7 @@ fn file(path: &str, own: Option<&str>, listed: bool, watched: bool) -> Unclaimed
         own: own.map(Into::into),
         listed,
         watched,
+        program: false,
     }
 }
 

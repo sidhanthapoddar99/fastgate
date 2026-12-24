@@ -3,7 +3,7 @@
 //! Removal takes the exclusive ordinary lock, for one pass at a time.
 
 use super::{LockMode, with_ordinary};
-use crate::ordinary::{Results, clean_marks};
+use crate::ordinary::{Results, clean_marks, only_copy};
 use fastgate_base::fs::{atomic, file, inspect::Identity, size};
 use fastgate_store::{Home, ProjectId};
 use std::ffi::OsString;
@@ -109,6 +109,7 @@ fn evict(counter: &Path, mut passes: Vec<(OsString, Identity)>, limit: u64) -> i
         let path = counter.with_file_name(name);
         let gone = with_ordinary(&path, LockMode::TryExclusive, |path| {
             match Identity::of_plain_file(path) {
+                Some(now) if now == id && only_copy(path) => Ok(false),
                 Some(now) if now == id => {
                     fs::remove_file(path)?;
                     removed(path.parent().ok_or(io::ErrorKind::InvalidInput)?, id.size());

@@ -232,6 +232,8 @@ pub(super) fn summary(doc: &Value, log: Option<&str>) -> Summary {
         .filter(|(code, _)| agent::OF_A_PASS.contains(code));
     tail.extend(warnings.map(|(code, cause)| (code.to_owned(), single_line(cause))));
     tail.extend(agent::cache_information(doc).map(|line| ("cache".to_owned(), line)));
+    let end = crate::runview::costs::run_end_line(doc);
+    tail.extend(end.map(|line| ("end".to_owned(), line)));
     let waited = crate::runview::waited::lines(doc).into_iter();
     tail.extend(waited.map(|line| ("waited".to_owned(), line)));
     if doc["next_action"].is_object() {

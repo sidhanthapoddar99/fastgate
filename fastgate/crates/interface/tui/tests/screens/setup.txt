@@ -87,7 +87,7 @@
  │ Settings           │ │ budget                                                   ·                 ✓ recommended  4m  project local  +1                     │▐
  │ In force         8 │ │ parallel                                                 ·                 up to project  no  project                               │▐
  │▌Global        !1 9 │ │ lint.fix                                                 ·                 ✓ recommended  yes  project local                        │▐
- │ Project          · │ │ format.mode                                              ·                 ✓ recommended  check  default                            │▐
+ │ Project          · │ │ format.mode                                              ·                 ✓ recommended  check  default                            │
  │ Project local    · │ │ typecheck.budget                                         ·                 ✓ recommended  5m  default                               │
  │ Export           · │ │ warnings.unowned-paths                                   ·                 ✓ recommended  yes  default                              │
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
@@ -106,11 +106,11 @@
  │ ━━━━━━━━━━━╸────── │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  │ 18.6/41.3/64.0 GiB │ ╭ Storage ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
  │                    │ │ Stored passes, and their room per project                512 MiB           ✓ recommended  512 MiB  default                          │
- │ Writes    212 MB/s │ │ Clean old Rust builds: after how many days               2 days            ✓ recommended                                            │
- │                    │ │ Clean old Rust builds: copies of each crate always kept  8 copies          ✓ recommended                                            │
- │ fastgate slot-3    │ │ clean-old-builds                                         2                 ✓ recommended  2  global                                 │
- │ ○ this project     │ │ cache.env-mode                                           ·                 ✓ recommended  strict  default                           │
- ╰────────────────────╯ │ log.keep                                                 100               50             100  global                               │
+ │ Writes    212 MB/s │ │ Days the history of runs stays                           90 days           ✓ recommended                                            │
+ │                    │ │ Days unused passes, logs and builds stay                 30 days           ✓ recommended                                            │
+ │ fastgate slot-3    │ │ Clean old Rust builds: after how many days               2 days            ✓ recommended                                            │
+ │ ○ this project     │ │ Clean old Rust builds: copies of each crate always kept  8 copies          ✓ recommended                                            │
+ ╰────────────────────╯ │ clean-old-builds                                         2                 ✓ recommended  2  global                                 │
 
  ↑↓ select  Enter change  / find  c copy  d recommended  D all of them                                                                        ? explain  q quit
 === Global, at its end, 120 by 40 ===

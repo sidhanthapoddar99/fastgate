@@ -265,10 +265,10 @@ pub(super) fn unit_inputs(
     let dep_path = loc.dep_info.as_deref();
     let dep_path = dep_path.ok_or_else(|| failed("missing dep-info path"))?;
     let text = fs::read_to_string(dep_path).map_err(|_| failed("could not read dep-info"))?;
-    let parsed = crate::dep_info::parse(&text, workspace_root)
+    let parsed = fastgate_base::dep_info::parse(&text, workspace_root)
         .ok_or_else(|| failed("could not parse dep-info"))?;
     let mut read = UnitInputs {
-        env: crate::dep_info::env_names(&text),
+        env: fastgate_base::dep_info::env_names(&text),
         named: true,
         ..UnitInputs::default()
     };

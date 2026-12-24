@@ -1,4 +1,4 @@
-//! What each starter did over the last 1, 7, 30 and 92 days: runs, sessions, the time between a
+//! What each starter did over the last 1, 7 and 30 days and over all that are kept: runs, sessions, the time between a
 //! session's runs, how many runs a failure took to pass, and runs that repeated a pass. Each range
 //! adds up its days' summaries and the queued commands; a run counts under the local day it ended
 //! in, and so do the time since the session's run before it and the streak it ended. Each starter
@@ -6,20 +6,22 @@
 //! added from the two halves.
 
 use super::{Ages, Summed};
-use crate::commands::KEEP_DAYS;
 use crate::commands::read::unsigned;
 use crate::commands::sums::spread::{median, middle_of};
 use rusqlite::{Connection, params};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-/// The ranges, in days back from today, today included.
-pub(super) const RANGES: [u32; 4] = [1, 7, 30, KEEP_DAYS];
+/// The ranges, in days back from today, today included. The longest one takes all `kept` days.
+fn ranges(kept: u32) -> impl Iterator<Item = u32> {
+    let longest = (kept > 30).then_some(kept);
+    [1, 7, 30].into_iter().chain(longest)
+}
 
 /// One starter over one range.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StarterSums {
-    /// 1, 7, 30 or 92: today, or today and the days before it.
+    /// 1, 7, 30 or all that are kept: today, or today and the days before it.
     pub days: u32,
     pub starter: String,
     /// `false`: its full runs only; `true`: every run, narrowed ones included.
@@ -97,10 +99,11 @@ pub(super) fn read(
     conn: &Connection,
     ages: &mut Ages,
     (stored, queued): Summed<'_>,
+    kept: u32,
 ) -> rusqlite::Result<Vec<StarterSums>> {
     let mut out = Vec::new();
     let today = ages.today().to_owned();
-    for days in RANGES {
+    for days in ranges(kept) {
         let back = format!("-{} days", days - 1);
         let range = (today.as_str(), back.as_str());
         let mut by = Views::new();

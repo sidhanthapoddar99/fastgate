@@ -92,10 +92,12 @@ pub fn to_do(key: &str) -> String {
 
 /// The finding whose cause a suggestion answers.
 fn cause(parts: &track::Parts<'_>) -> Option<Rule> {
-    Some(match wins(parts.code, parts.subject)? {
-        Wins::EarlierEnd | Wins::AtMost => Rule::SetsTheEnd,
-        Wins::OldTime => Rule::GotSlower,
-    })
+    match wins(parts.code, parts.subject)? {
+        Wins::EarlierEnd | Wins::AtMost => Some(Rule::SetsTheEnd),
+        Wins::OldTime => Some(Rule::GotSlower),
+        // A run that ran into a limit is another matter than how long the target takes.
+        Wins::Stopped => None,
+    }
 }
 
 /// These findings and suggestions as one list: first what is in it, the most time first, then what

@@ -15,7 +15,39 @@
         "projects": {
           "type": "array",
           "items": {
-            "$ref": "envelope.json#/$defs/kept_project"
+            "allOf": [
+              {
+                "$ref": "envelope.json#/$defs/kept_project"
+              },
+              {
+                "type": "object",
+                "required": ["next_cleanup"],
+                "properties": {
+                  "next_cleanup": {
+                    "description": "What goes of it by itself after the next runs, as `[retention]` in the global config says. A clean-up works two seconds after an answer at most, and the next one goes on. Old versions of incremental builds are not counted. Null when the global config could not be read, because then nothing goes.",
+                    "anyOf": [
+                      { "type": "null" },
+                      {
+                        "type": "object",
+                        "required": ["runs", "logs", "passes", "builds", "graph"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "runs": {
+                            "type": ["integer", "null"],
+                            "minimum": 0,
+                            "description": "How many of its kept runs. Null when the history could not be read."
+                          },
+                          "logs": { "$ref": "envelope.json#/$defs/kept_bytes" },
+                          "passes": { "$ref": "envelope.json#/$defs/kept_bytes" },
+                          "builds": { "$ref": "envelope.json#/$defs/kept_bytes" },
+                          "graph": { "$ref": "envelope.json#/$defs/kept_bytes" }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            ]
           },
           "description": "Every project that fastgate keeps something of here, the one that ran last first."
         }

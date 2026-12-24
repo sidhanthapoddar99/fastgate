@@ -299,7 +299,10 @@ fn borrowed(between: fn(&Checkout)) -> bool {
     assert!(admission.is_ok(), "{admission:?}");
     let mut report = passing_report(&["web"]);
     let compiler = None;
-    report.targets[0].shared_build = Some(crate::contract::SharedBuild { compiler });
+    report.targets[0].shared_build = Some(crate::contract::SharedBuild {
+        compiler,
+        ..crate::contract::SharedBuild::default()
+    });
     let finished = worker.finish(&report, Ok(()));
     let stored = finished.notes["web"]
         .why

@@ -4,6 +4,7 @@ mod observed_wait;
 pub(crate) mod startup_ack;
 
 use super::*;
+use fastgate_base::test_wait::until;
 
 /// Runs `work` with the next cgroup pin on this thread blocked in the shared reader pool, which
 /// the queue's other stalls also use, so only one of them holds a worker at a time.
@@ -88,14 +89,9 @@ impl<'a> Monitor<'a> {
             .create(ack, cap, weight)
             .expect("systemd accepted the unit");
         let monitor = Self { slice, owner };
-        let end = Instant::now() + Duration::from_secs(30);
-        while slice.bind_ownership(&monitor.owner).is_err() {
-            assert!(
-                Instant::now() < end,
-                "the accepted monitor did not activate"
-            );
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        until("the accepted monitor to be active", || {
+            slice.bind_ownership(&monitor.owner).is_ok()
+        });
         monitor
     }
 }
@@ -159,12 +155,10 @@ fn assert_pending_charge(store: &Store, lease: Lease, pending: &Path) {
 }
 
 fn removed(store: &Store, slice: &Slice, pending: &Path) {
-    let end = Instant::now() + Duration::from_secs(30);
-    while pending.exists() {
-        assert!(Instant::now() < end, "cleanup never settled {}", slice.name);
+    until("cleanup to settle the unit", || {
         store.cleanup();
-        std::thread::sleep(Duration::from_millis(20));
-    }
+        !pending.exists()
+    });
     assert!(!slice.dir().exists(), "the owned monitor was removed");
 }
 
@@ -178,15 +172,10 @@ fn assert_released_without_create(store: &Store, lease: Lease, pending: &Path, r
             .threads(),
         2
     );
-    let end = Instant::now() + Duration::from_secs(30);
-    while pending.exists() {
-        assert!(
-            Instant::now() < end,
-            "the never-submitted claim remained after cleanup"
-        );
+    until("cleanup to take the never-submitted claim", || {
         store.cleanup();
-        std::thread::sleep(Duration::from_millis(20));
-    }
+        !pending.exists()
+    });
 }
 
 #[test]
@@ -380,11 +369,7 @@ impl HeldStart {
             .expect("start the dependency");
         assert!(result.success());
         let held = Self { release, unit };
-        let end = Instant::now() + Duration::from_secs(10);
-        while !ready.exists() {
-            assert!(Instant::now() < end, "the dependency did not start");
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        until("the dependency to start", || ready.exists());
         held
     }
 

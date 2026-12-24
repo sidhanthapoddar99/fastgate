@@ -1,30 +1,41 @@
 //! A run of one Rust target takes the threads, and their memory, that a peer gives back.
 
 use super::*;
+use crate::common::busy::until_beside;
 use crate::queue::{Bg, held::hold_script};
+use fastgate_base::test_wait::{HUNG, LOOK};
 use fastgate_fake_systemd::{FakeSystemd, Rule};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// A run of one Rust target of `cases` cases beside [`a_peer_that_ends`] once the first case is
-/// done. Gives the cases that ran and when the peer had ended.
+/// done. From then on each case goes on until four have run at once. Gives the cases that ran and
+/// when the peer was let go.
 fn beside_a_peer_that_ends(cases: usize, settings: &[(&str, &str)]) -> (Vec<Span>, f64) {
     let sample = workspace(&rust("big"), &[("big", 0, cases)]);
-    let (_, ended) = a_peer_that_ends(&sample, "case-times", settings);
+    let (_, ended) = a_peer_that_ends(&sample, ("case-times", 4), settings);
     (spans(sample.dir.path(), "case-times"), ended)
 }
 
 /// A run of `big` in `sample` that starts while `peer` holds eleven of the twelve threads, with the
 /// memory `settings` give it. `peer` ends once `begun` tells of the first work that is done. Gives
-/// the run's report and when `peer` had ended.
-fn a_peer_that_ends(sample: &Sample, begun: &str, settings: &[(&str, &str)]) -> (Value, f64) {
-    a_peer_that_ends_beside(sample, (begun, &[]), settings)
+/// the run's report and when `peer` was let go.
+///
+/// From then on each piece of that work goes on until `wide` of them have run at once, so how soon the
+/// run gets wider on a busy machine decides nothing. With 0 none waits for another.
+fn a_peer_that_ends(
+    sample: &Sample,
+    begun: (&str, usize),
+    settings: &[(&str, &str)],
+) -> (Value, f64) {
+    a_peer_that_ends_beside(sample, begun, &[], settings)
 }
 
 /// [`a_peer_that_ends`] beside a run with the words `more`.
 fn a_peer_that_ends_beside(
     sample: &Sample,
-    (begun, more): (&str, &[&str]),
+    (begun, wide): (&str, usize),
+    more: &[&str],
     settings: &[(&str, &str)],
 ) -> (Value, f64) {
     let root = sample.dir.path();
@@ -44,7 +55,7 @@ fn a_peer_that_ends_beside(
     ];
     let peer = Bg::held(sample, &args, &[FIXED_QUEUE]);
     let mut run = sample.kept_command();
-    let run = run
+    let mut run = run
         .env(FIXED_QUEUE.0, FIXED_QUEUE.1)
         .envs(settings.iter().copied())
         .args(["run", "big", "--json"])
@@ -53,12 +64,13 @@ fn a_peer_that_ends_beside(
         .stderr(std::process::Stdio::piped())
         .spawn()
         .expect("the run starts");
-    let end = Instant::now() + Duration::from_secs(60);
-    while !root.join(begun).exists() && Instant::now() < end {
-        std::thread::sleep(Duration::from_millis(10));
+    until_beside(&mut run, "the first of them", || root.join(begun).exists());
+    // Both come first, because the peer's threads are free before its last process has ended.
+    let ended = now();
+    if wide > 0 {
+        write(root, &format!("{begun}.wide"), &wide.to_string());
     }
     drop(peer);
-    let ended = now();
     let output = run.wait_with_output().expect("the run ends");
     let (doc, exit) = crate::common::document(&output);
     assert_eq!(exit, 0, "{doc}");
@@ -72,8 +84,8 @@ const JOB_MEMORY: [(&str, &str); 2] = [
 ];
 
 /// The build scripts of `sample` that ran, with how many ran at once before and after `peer` ended.
-fn a_build_beside_a_peer(sample: &Sample) -> (Value, usize, usize, Vec<Span>) {
-    let (doc, ended) = a_peer_that_ends(sample, "build-times", &JOB_MEMORY);
+fn a_build_beside_a_peer(sample: &Sample, wide: usize) -> (Value, usize, usize, Vec<Span>) {
+    let (doc, ended) = a_peer_that_ends(sample, ("build-times", wide), &JOB_MEMORY);
     let jobs = spans(sample.dir.path(), "build-times");
     let before: Vec<_> = jobs.iter().filter(|job| job.to < ended).cloned().collect();
     (doc, most(&before, 0.0), most(&jobs, ended), jobs)
@@ -87,7 +99,7 @@ fn a_build_grows_no_further_than_the_job_count_of_the_project() {
     }
     let config = format!("{}[target.big.env]\nCARGO_BUILD_JOBS = '3'\n", rust("big"));
     let sample = workspace(&config, &[("big", 12, 1)]);
-    let (_, before, after, jobs) = a_build_beside_a_peer(&sample);
+    let (_, before, after, jobs) = a_build_beside_a_peer(&sample, 3);
     assert_eq!((jobs.len(), before, after), (12, 1, 3), "{jobs:?}");
 }
 
@@ -105,7 +117,7 @@ fn a_build_grows_behind_a_wrap_that_closes_descriptors() {
         rust("big")
     );
     let sample = workspace(&config, &[("big", 20, 1)]);
-    let (doc, before, after, jobs) = a_build_beside_a_peer(&sample);
+    let (doc, before, after, jobs) = a_build_beside_a_peer(&sample, 4);
     assert_eq!((jobs.len(), before), (20, 1), "{jobs:?}");
     assert!((4..=12).contains(&after), "{after} at once: {jobs:?}");
     let told = &target(&doc, "big")["compiler_jobs"];
@@ -139,7 +151,7 @@ fn a_build_that_starts_narrow_asks_where_its_wrap_leads() {
     for (more, mode) in [(&["--no-cache"][..], strict), (&["--no-cache"], inherits)] {
         let sample = workspace(&format!("{mode}{config}"), &[("big", 14, 1)]);
         let settings = [&JOB_MEMORY[..], &[leads]].concat();
-        let (doc, ended) = a_peer_that_ends_beside(&sample, ("build-times", more), &settings);
+        let (doc, ended) = a_peer_that_ends_beside(&sample, ("build-times", 4), more, &settings);
         let jobs = spans(sample.dir.path(), "build-times");
         assert_eq!(jobs.len(), 14);
         let after = most(&jobs, ended);
@@ -172,7 +184,7 @@ fn a_build_keeps_the_job_count_that_its_wrap_sets() {
     }
     let config = format!("{}wrap = ['env', 'CARGO_BUILD_JOBS=1']\n", rust("big"));
     let sample = workspace(&config, &[("big", 4, 1)]);
-    let (.., jobs) = a_build_beside_a_peer(&sample);
+    let (.., jobs) = a_build_beside_a_peer(&sample, 0);
     assert_eq!((jobs.len(), most(&jobs, 0.0)), (4, 1), "{jobs:?}");
 }
 
@@ -189,7 +201,7 @@ fn a_build_starts_behind_a_wrap_that_does_not_find_fastgate() {
     );
     for more in [&[][..], &["--no-cache"]] {
         let sample = workspace(&config, &[("big", 4, 1)]);
-        let (doc, _) = a_peer_that_ends_beside(&sample, ("build-times", more), &JOB_MEMORY);
+        let (doc, _) = a_peer_that_ends_beside(&sample, ("build-times", 0), more, &JOB_MEMORY);
         let jobs = spans(sample.dir.path(), "build-times");
         assert_eq!((jobs.len(), most(&jobs, 0.0)), (4, 1), "{jobs:?}");
         let told = &target(&doc, "big")["compiler_jobs"];
@@ -298,7 +310,7 @@ fn a_run_of_one_target_takes_the_threads_a_peer_gives_back() {
     assert_eq!(cases.len(), 60);
     let before: Vec<_> = cases.iter().filter(|c| c.to < ended).cloned().collect();
     assert_eq!(most(&before, 0.0), 1, "beside the peer: {cases:?}");
-    // On a busy machine a short case can end before the eighth has started.
+    // A short case can end before the eighth has started.
     let after = most(&cases, ended);
     assert!(
         (4..=8).contains(&after),
@@ -328,6 +340,13 @@ fn the_threads_a_run_takes_later_bring_their_memory() {
     assert!(after >= 4, "{after} at once: {cases:?}");
 }
 
+/// When each case that runs now started.
+fn starts(root: &Path) -> impl Iterator<Item = f64> {
+    let running = fs::read_dir(root.join("case-times.running"));
+    let running = running.into_iter().flatten().flatten();
+    running.filter_map(|case| fs::read_to_string(case.path()).ok()?.parse().ok())
+}
+
 fn now() -> f64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     since.expect("a clock").as_secs_f64()
@@ -343,23 +362,32 @@ fn cases_start_while_the_limit_of_their_run_goes_up() {
         return;
     }
     let slow = [
-        (".slice", 1_000, 0, 14),
-        (".scope", 1_000, 0, 14),
-        (".slice", 2_500, 300, 80),
+        (".slice", 1_000, 0),
+        (".scope", 1_000, 0),
+        (".slice", 2_500, 300),
     ];
-    for (unit, held_ms, later_ms, count) in slow {
+    for (unit, held_ms, later_ms) in slow {
+        let sample = workspace(&rust("big"), &[("big", 0, 80)]);
+        let root = sample.dir.path().to_owned();
+        let late = later_ms > 0;
         let held = Arc::new(Mutex::new(None));
         let set = held.clone();
         let raise = Rule::on("SetUnitProperties")
             .and(move |call| call.first.as_ref().is_some_and(|name| name.ends_with(unit)))
             .after(move |_| {
                 let mut first = set.lock().unwrap();
-                if first.is_none() {
-                    let from = now();
-                    std::thread::sleep(Duration::from_millis(held_ms));
-                    *first = Some((from, now()));
-                } else {
-                    std::thread::sleep(Duration::from_millis(later_ms));
+                if first.is_some() {
+                    return std::thread::sleep(Duration::from_millis(later_ms));
+                }
+                let from = now();
+                std::thread::sleep(Duration::from_millis(held_ms));
+                let begun = Instant::now();
+                while !starts(&root).any(|start| start >= from) && begun.elapsed() < HUNG {
+                    std::thread::sleep(LOOK);
+                }
+                *first = Some((from, now()));
+                if late {
+                    write(&root, "case-times.wide", "4");
                 }
             });
         let bus = FakeSystemd::start(vec![raise]).expect("fake bus");
@@ -368,14 +396,15 @@ fn cases_start_while_the_limit_of_their_run_goes_up() {
             ("FG_TEST_THREAD_MEMORY_MIB", "1536"),
         ];
         let settings: Vec<_> = memory.into_iter().chain(bus.env()).collect();
-        let (cases, _) = beside_a_peer_that_ends(count, &settings);
-        assert_eq!(cases.len(), count, "{unit} {held_ms} ms: {cases:?}");
+        a_peer_that_ends(&sample, ("case-times", 0), &settings);
+        let cases = spans(sample.dir.path(), "case-times");
+        assert_eq!(cases.len(), 80, "{unit} {held_ms} ms: {cases:?}");
         let (from, to) = held.lock().unwrap().expect("a raised limit");
         assert!(
             cases.iter().any(|case| (from..to).contains(&case.from)),
             "{unit} {held_ms} ms, {from} to {to}: {cases:?}"
         );
-        if count > 14 {
+        if late {
             let after = most(&cases, to);
             assert!(after >= 4, "{after} at once after {to}: {cases:?}");
         }

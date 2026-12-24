@@ -7,7 +7,7 @@ use crate::database::TargetDatabase;
 use crate::driver::{CaseEvent, Event};
 use crate::judge::said::Folders;
 use crate::process::{FileLog, busy, clock, target_home};
-use crate::running::Looks;
+use crate::running::{Looks, TestTimes};
 use crate::session::environment;
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
@@ -105,6 +105,11 @@ impl<'a, 'r> Group<'a, 'r> {
             hears: self.req.hears,
             last: Default::default(),
         }
+    }
+
+    /// Where the time of the files went.
+    pub(super) fn times(&self) -> TestTimes {
+        self.log.running().times()
     }
 
     fn history(&self) -> &[CasePriority] {

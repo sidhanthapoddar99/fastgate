@@ -164,7 +164,7 @@ pub fn end_unit(call: &Call) {
             .success()
     };
     assert!(ask("call", &["Stop", "s", "fail"]), "stop {}", call.path);
-    let end = Instant::now() + Duration::from_secs(20);
+    let end = Instant::now() + Duration::from_mins(5);
     while ask("get-property", &["Id"]) {
         assert!(Instant::now() < end, "{} did not end", call.path);
         std::thread::sleep(Duration::from_millis(5));

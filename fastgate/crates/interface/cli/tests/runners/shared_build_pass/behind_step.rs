@@ -3,10 +3,10 @@
 //! and so does a save of what the step had read by then.
 
 use super::{Checkout, ONE_THREAD, assert_no_stale_warning};
+use crate::common::busy::until_beside;
 use crate::common::{document, target, write};
 use serde_json::Value;
 use std::process::Stdio;
-use std::time::{Duration, Instant};
 
 const NAMES: [&str; 4] = ["t1", "t2", "t3", "t4"];
 /// The step waits after its read while `.git/hold` is there. No look lists what lies in `.git`.
@@ -122,12 +122,7 @@ fn a_save_of_what_the_step_had_read_costs_every_pass() {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let mut run = run.spawn().expect("run fastgate");
-        let until = Instant::now() + Duration::from_secs(60);
-        while !git.join("ready").is_file() {
-            let running = run.try_wait().expect("its state").is_none();
-            assert!(running && Instant::now() < until, "the step never ran");
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        until_beside(&mut run, "the step ran", || git.join("ready").is_file());
         write(&checkout.dir, "seed", "bad");
         write(&git, "release", "");
         let (report, exit) = document(&run.wait_with_output().expect("its end"));

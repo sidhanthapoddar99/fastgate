@@ -235,6 +235,7 @@ pub(crate) mod tests {
             completion: Completion::Complete,
             wall: Duration::from_secs(secs),
             waits: Default::default(),
+            tests: Default::default(),
             tool: None,
             peak_bytes: None,
             peak_scope: None,

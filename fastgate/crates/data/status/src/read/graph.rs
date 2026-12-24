@@ -1,6 +1,6 @@
 //! What the targets of a kept run needed, as the document shows it.
 
-use crate::doc::{RunGraph, ScriptCost, TargetNeeds, UnitCost};
+use crate::doc::{BuildUser, RunGraph, ScriptCost, SharedBuild, TargetNeeds, UnitCost};
 use fastgate_analytics::commands as kept;
 use fastgate_base::time::millis;
 
@@ -31,6 +31,23 @@ pub(super) fn of(graph: &kept::Graph, units: &[kept::UnitCost]) -> RunGraph {
         targets: graph.targets.iter().map(target).collect(),
         units: units.iter().map(unit).collect(),
         folder_wait_ms: graph.folder_wait.map(millis),
+        builds: (graph.builds.as_ref()).map(|builds| builds.iter().map(build).collect()),
+    }
+}
+
+fn build(b: &kept::SharedBuild) -> SharedBuild {
+    let user = |(target, waited): &(String, std::time::Duration)| BuildUser {
+        target: target.clone(),
+        waited_ms: millis(*waited),
+    };
+    SharedBuild {
+        made_by: b.maker.clone(),
+        packages: b.packages.clone(),
+        status: b.status.clone(),
+        start_ms: millis(b.start),
+        wall_ms: millis(b.wall),
+        cpu_ms: b.cpu.map(millis),
+        users: b.users.iter().map(user).collect(),
     }
 }
 
@@ -58,6 +75,15 @@ mod tests {
                 first_red: Some(ms(7)),
             }],
             folder_wait: Some(ms(900)),
+            builds: Some(vec![kept::SharedBuild {
+                maker: "one".into(),
+                status: "passed".into(),
+                packages: vec!["api".into()],
+                start: ms(3_000),
+                wall: ms(16_000),
+                cpu: None,
+                users: vec![("two".into(), ms(14_000))],
+            }]),
         };
         let units = [kept::UnitCost {
             step: "lint".into(),
@@ -81,6 +107,11 @@ mod tests {
                     "wall_ms": 10_000,
                 }],
                 "folder_wait_ms": 900,
+                "builds": [{
+                    "made_by": "one", "packages": ["api"], "status": "passed",
+                    "start_ms": 3_000, "wall_ms": 16_000,
+                    "users": [{"target": "two", "waited_ms": 14_000}],
+                }],
             })
         );
     }

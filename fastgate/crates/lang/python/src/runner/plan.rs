@@ -5,6 +5,7 @@ use crate::groups::groups;
 use crate::is_test_file;
 use crate::process::Job;
 use crate::records::{FileRecord, Records};
+use fastgate_base::path::slashes;
 use fastgate_run::CaseId;
 use fastgate_run::contract::{Filter, RunCtx};
 use fastgate_run::width::test_width;
@@ -91,24 +92,56 @@ impl PytestRunner<'_> {
         let cwd = ctx.run.cwd.as_deref().unwrap_or(ctx.root);
         let places: Vec<_> = self.suite.paths.iter().map(|path| cwd.join(path)).collect();
         let files = Repo::open_kept(ctx.root).and_then(|repo| repo.first_files());
-        let mut costs = BTreeMap::new();
-        for name in files.unwrap_or_default() {
-            let path = ctx.root.join(&name);
-            let test = is_test_file(&name);
-            let asked = places.is_empty() && path.starts_with(cwd)
-                || places.iter().any(|place| path.starts_with(place));
-            if test && asked {
-                let bytes = std::fs::metadata(&path).map_or(0, |found| found.len());
-                let ms = bytes as f64 * GUESSED_PER_BYTE;
-                costs.insert(
-                    name,
-                    FileRecord {
-                        ms,
-                        ..FileRecord::default()
-                    },
-                );
-            }
-        }
-        costs
+        let asked = |name: &str| {
+            let path = ctx.root.join(name);
+            places.is_empty() && path.starts_with(cwd)
+                || places.iter().any(|place| path.starts_with(place))
+        };
+        sizes(ctx.root, &files.unwrap_or_default(), &asked)
     }
 }
+
+/// Those of `files` that look like tests and are `asked` for, with a time from their size. pytest
+/// names a file by the way it came to it, so one in a folder that a link leads to has a second name.
+/// Both are in one group, because only pytest knows which it takes.
+fn sizes(
+    root: &Path,
+    files: &[String],
+    asked: &dyn Fn(&str) -> bool,
+) -> BTreeMap<String, FileRecord> {
+    let links = links(root, files);
+    let mut costs = BTreeMap::new();
+    for name in files.iter().filter(|name| is_test_file(name)) {
+        let behind = |(folder, link): &(String, String)| {
+            Some(format!("{link}{}", name.strip_prefix(folder)?))
+        };
+        let names: Vec<_> = links.iter().filter_map(behind).collect();
+        if asked(name) || names.iter().any(|name| asked(name)) {
+            let bytes = std::fs::metadata(root.join(name)).map_or(0, |found| found.len());
+            let mut cost = FileRecord {
+                ms: bytes as f64 * GUESSED_PER_BYTE,
+                ..FileRecord::default()
+            };
+            costs.insert(name.clone(), cost.clone());
+            (cost.ms, cost.needs) = (0.0, Some(name.clone()));
+            costs.extend(names.into_iter().map(|name| (name, cost.clone())));
+        }
+    }
+    costs
+}
+
+/// Each folder of the project that a link in it leads to, with the link. Git lists no folder, so a
+/// name that is one is a link, or a repository of its own.
+fn links(root: &Path, files: &[String]) -> Vec<(String, String)> {
+    let whole = root.canonicalize().unwrap_or_else(|_| root.to_owned());
+    let link = |name: &String| {
+        let path = Some(root.join(name)).filter(|path| path.is_dir())?;
+        let folder = slashes(path.canonicalize().ok()?.strip_prefix(&whole).ok()?)?;
+        let (folder, link) = (format!("{folder}/"), format!("{name}/"));
+        (!link.starts_with(&folder)).then_some((folder, link))
+    };
+    files.iter().filter_map(link).collect()
+}
+
+#[cfg(all(test, unix))]
+mod tests;

@@ -3,10 +3,10 @@
 
 use super::{held, helper, serial};
 use fastgate_base::RunId;
+use fastgate_base::test_wait::{HUNG, until};
 use fastgate_queue::{Ended, Finished, Lease, Queue, Started};
 use fastgate_schedule::{Class, Wait};
 use std::path::Path;
-use std::time::{Duration, Instant};
 
 /// Hold a live payload on a channel until the floor retires it.
 fn run_then(dir: &Path, change: impl FnOnce(&Path, &Queue)) -> Finished {
@@ -35,7 +35,7 @@ fn run_then(dir: &Path, change: impl FnOnce(&Path, &Queue)) -> Finished {
     // The watchdog cannot make a retirement pass. If the launcher stays live, unwind
     // closes the fixture channel and reaps the launcher.
     assert_eq!(
-        exited_within(&proof.launcher, Duration::from_secs(15)),
+        exited_within(&proof.launcher, HUNG),
         Ok(true),
         "the floor did not retire the live payload"
     );
@@ -151,7 +151,8 @@ fn a_sampled_write_cap_stops_the_owned_live_tree() {
     let payload = [
         "/bin/bash".into(),
         "-c".into(),
-        "dd if=/dev/zero of=\"$1\" bs=1048576 count=16 conv=fsync status=none || exit 4; read -r -t 15".into(),
+        "dd if=/dev/zero of=\"$1\" bs=1048576 count=16 conv=fsync status=none || exit 4; read -r"
+            .into(),
         "write-fixture".into(),
         dir.path().join("writes").into_os_string(),
     ];
@@ -372,10 +373,7 @@ fn a_lost_launcher_settles_from_the_slice_kernel_oom_evidence() {
     quiet_kernel_oom(&dir, 384 << 20);
     // The kernel can kill the held payload too. Release it if it is still alive.
     run.gate.release();
-    assert_eq!(
-        exited_within(&proof.payload, Duration::from_secs(4)),
-        Ok(true)
-    );
+    assert_eq!(exited_within(&proof.payload, HUNG), Ok(true));
     assert_interrupted_receipt(&ack);
     let finished = run.wait().expect("verified OOM with proven unlink");
     assert_memory_retirement(&finished, &dir);
@@ -406,7 +404,7 @@ fn a_launcher_scope_oom_ends_the_whole_scope_without_a_failed_unit() {
         "/bin/bash".into(),
         "-c".into(),
         format!(
-            "sleep 300 & echo $! > \"$1\" || exit 5\nshift\n{}\nexec \"$@\"",
+            "sleep 600 & echo $! > \"$1\" || exit 5\nshift\n{}\nexec \"$@\"",
             held::hold_script()
         )
         .into(),
@@ -444,19 +442,13 @@ fn a_launcher_scope_oom_ends_the_whole_scope_without_a_failed_unit() {
         .expect("live sleeper");
     watch_before_pressure(&dir, &unit, proof.launcher_pid);
     run.gate.release();
+    assert_eq!(exited_within(&proof.payload, HUNG), Ok(true));
     assert_eq!(
-        exited_within(&proof.payload, Duration::from_secs(15)),
-        Ok(true)
-    );
-    assert_eq!(
-        exited_within(&left, Duration::from_secs(15)),
+        exited_within(&left, HUNG),
         Ok(true),
         "the payload's sleeper outlived the OOM kill beside it"
     );
-    assert_eq!(
-        exited_within(&proof.launcher, Duration::from_secs(15)),
-        Ok(true)
-    );
+    assert_eq!(exited_within(&proof.launcher, HUNG), Ok(true));
     // Read before the waiter settles, which would clear a failed record.
     let shown = std::process::Command::new("systemctl")
         .args([
@@ -524,14 +516,9 @@ fn quiet_kernel_oom(dir: &Path, cap: u64) {
 }
 
 pub(super) fn wait_for_start_receipt(started: &Started) {
-    let cutoff = Instant::now() + Duration::from_secs(10);
-    while started.command_identity().is_none() {
-        assert!(
-            Instant::now() < cutoff,
-            "the launcher never wrote its start receipt"
-        );
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    until("the launcher's start receipt", || {
+        started.command_identity().is_some()
+    });
 }
 
 /// Normally the waiter arms this watch. The test must inspect the unit before

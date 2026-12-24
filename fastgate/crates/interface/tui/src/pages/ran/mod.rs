@@ -3,6 +3,7 @@
 //! target does now. Every bar and every target says all that is known of it under the mouse.
 
 mod broke;
+mod builds;
 mod ended;
 mod live;
 pub(crate) mod shape;
@@ -17,6 +18,7 @@ use crate::pages::said::Said;
 use crate::theme::Role;
 use crate::widgets::label;
 pub(crate) use broke::is_told;
+pub(crate) use builds::{shared_build, waited};
 pub(crate) use ended::ended;
 use fastgate_status::CommandRun;
 pub(crate) use live::tip as doing_tip;
@@ -27,6 +29,19 @@ pub(crate) use went::{part, whole};
 
 /// What a value says that this fastgate, or this machine, did not keep. It is never a 0.
 pub(crate) const NOT_KEPT: &str = "not recorded";
+
+/// So many names stand in one line of a tip.
+const MOST: usize = 6;
+
+/// The first of them by name, and how many more there are.
+pub(crate) fn some(names: &[&str]) -> String {
+    let more = names.len().saturating_sub(MOST);
+    let shown = names[..names.len() - more].join(", ");
+    match more {
+        0 => shown,
+        n => format!("{shown} and {n} more"),
+    }
+}
 
 /// What the run used. Nothing of one that ran no target or was stopped before it could say.
 fn used(cx: &Cx<'_>, run: &CommandRun, place: (u16, u16)) -> Said {

@@ -112,6 +112,7 @@ impl Run<'_> {
     ) -> Answered {
         let at = unix_now();
         self.draw_test_samples();
+        self.graph_leaves_misses();
         let mut decided = self.decide_all(asked);
         // A partial answer travels under a size limit. Even a hit can be
         // left behind for its worker, making its recipe necessary. Leave
@@ -186,7 +187,7 @@ impl Run<'_> {
                 .zip(since)
                 .and_then(|(inputs, since)| self.change(inputs, since))
                 .unwrap_or_default();
-            change.forgotten = self.store.take_back(&name, Why::Moved).is_ok();
+            change.forgotten = self.take_back(&name, Why::Moved).is_ok();
             (name, change)
         });
         told.collect()
@@ -245,8 +246,7 @@ impl Run<'_> {
             let Some(keys) = self.keys(&job.target, &job.effective, &before) else {
                 continue;
             };
-            let marked = self.passes().fail(&keys.failed, None);
-            let ended = self.tell_end(&job.target, marked);
+            let ended = self.fail(&job.target, &keys.failed, None);
             if ended && since.is_none_or(|since| !before.inputs().written_since(since)) {
                 known.insert(job.target);
             }
@@ -399,13 +399,15 @@ mod tests {
                 compared_with: None,
                 origin: Some("run-1".into()),
                 unwatched: Vec::new(),
+                programs: Vec::new(),
                 protected_unwatched: 0,
+                graph: None,
                 told: Told::default(),
             },
             told: Told {
                 work: Some(7),
                 evidence: Some(9),
-                kept: None,
+                ..Told::default()
             },
         };
         Answered {
