@@ -209,6 +209,7 @@ Every error code, its exit code and its title:
   FG4024  2  a script chooses a program at run time
   FG4025  2  a data name no longer matches its script
   FG4026  3  a tool did not say its version
+  FG4027  2  mise starts a program through a wrapper
   FG5001  2  FASTGATE_HOME is set but empty
   FG5002  2  no home folder could be found
   FG5003  3  the home needs a newer fastgate

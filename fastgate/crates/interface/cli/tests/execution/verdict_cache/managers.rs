@@ -178,3 +178,84 @@ fn another_mise_program_makes_a_stored_pass_miss() {
         runs(&project, &tools, "reused");
     }
 }
+
+/// The mark of the first run says that mise was asked for the same facts, and it still holds after the
+/// edit. It speaks for the program that mise names, and never for the wrapper before it.
+#[test]
+fn another_wrapper_above_the_checkout_misses_while_the_mark_of_mise_holds() {
+    if guard_off() {
+        return;
+    }
+    let (project, tools) = (project(), Tools::new());
+    tools.wraps(TOOL, "/opt/one");
+    runs(&project, &tools, "fresh");
+    assert_eq!(tools.count("mise", &format!("which {TOOL}")), 1);
+    runs(&project, &tools, "reused");
+
+    tools.wraps(TOOL, "/opt/two");
+    let report = runs(&project, &tools, "fresh");
+    assert_eq!(tools.count("mise", "which"), 0, "the mark holds");
+    let changed = &target(&report, "t")["cache"]["changed"];
+    assert_eq!(*changed, serde_json::json!(["tools"]));
+    runs(&project, &tools, "reused");
+
+    // A wrapper that comes later has its stand-in already where another project wraps the command.
+    tools.wraps("another", "/opt/two");
+    runs(&project, &tools, "fresh");
+    runs(&project, &tools, "reused");
+    tools.wraps(TOOL, "/opt/two");
+    project.write("data/input.txt", "two");
+    runs(&project, &tools, "fresh");
+
+    // Another setting of a file that mise reads can change what the wrapper starts.
+    tools.write(".tool-versions", "node 100\n");
+    runs(&project, &tools, "fresh");
+}
+
+/// Each run says once what it does not see, a run that starts nothing too, because its answer is what
+/// can be too old. A project that wraps no command of its own hears nothing of another one's wrapper.
+#[test]
+fn a_run_names_the_wrapper_that_it_does_not_follow_once_in_its_text() {
+    if guard_off() {
+        return;
+    }
+    let target = |name: &str| format!("[target.{name}]\nrunner = 'command'\ncommand = ['true']\n");
+    let project = Project::command(&["t", "u"].map(target).concat());
+    let tools = Tools::new();
+    tools.wraps(TOOL, "/opt/one");
+    let said = |names: &[&str]| {
+        let mut command = project.sample.kept_command();
+        let out = command
+            .env("PATH", &tools.path)
+            .arg("run")
+            .args(names)
+            .output();
+        let out = out.unwrap();
+        assert_eq!(code(&out), 0, "{}", stdout(&out));
+        stdout(&out)
+    };
+    // Nothing is reused, then one of two targets, then both.
+    for (names, reused) in [
+        (&["t"][..], false),
+        (&["t", "u"], false),
+        (&["t", "u"], true),
+    ] {
+        let text = said(names);
+        assert_eq!(text.contains("nothing ran"), reused, "{text}");
+        assert_eq!(text.matches("warning[FG4027]: ").count(), 1, "{text}");
+        let file = tools.dir().join("mise.toml");
+        let says = format!(
+            "mise starts `{TOOL}` through a wrapper, by the `[wrappers]` in `{}`.",
+            file.display()
+        );
+        assert!(
+            text.contains(&says) && text.contains("`--no-cache`"),
+            "{text}"
+        );
+    }
+    tools.wraps("another", "/opt/one");
+    for _ in 0..2 {
+        let text = said(&["t", "u"]);
+        assert!(!text.contains("warning["), "{text}");
+    }
+}

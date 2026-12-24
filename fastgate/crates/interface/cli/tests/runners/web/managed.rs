@@ -95,6 +95,13 @@ fn a_bun_that_never_says_its_version_is_named_once() {
         let starts = asked.lines().filter(|line| *line == "1").count();
         assert_eq!(starts, 1, "{targets} targets: {asked}");
     }
+    let out = project.sample.kept_command().args(["run"]).output();
+    let text = crate::common::stdout(&out.expect("fastgate"));
+    assert_eq!(
+        text.matches("warning[FG4026]: `bun --version`").count(),
+        1,
+        "{text}"
+    );
 }
 
 /// The tool that the `wrap` leads to is not installed. Only a start under the `wrap` installs it, and

@@ -621,6 +621,7 @@ impl<'a> Run<'a> {
             }
         };
         self.warn_computed(&target, &before.computed);
+        self.warn_wrapped(&target, before.wrapped.as_ref());
         if let Some(why) = before.unsaid.as_ref().and_then(Unsaid::refusal) {
             return Err((target, why));
         }
@@ -747,13 +748,16 @@ impl<'a> Run<'a> {
             let cause = format!(
                 "{site} computes a program name, so inputs across the checkout count. Use a literal program name or set `cache-inputs = \"never\"` if the program reads external state."
             );
-            let cause = super::run_redactor(&self.loaded.config, None).apply(&cause);
-            if !self.wrong.iter().any(|d| d.cause == cause) {
-                self.wrong.push(fastgate_diag::Diagnostic::warning(
-                    &fastgate_diag::codes::select::COMPUTED_PROGRAM,
-                    cause,
-                ));
-            }
+            self.warn_once(&fastgate_diag::codes::select::COMPUTED_PROGRAM, &cause);
+        }
+    }
+
+    /// Warns of `cause` when nothing said the same before.
+    pub(super) fn warn_once(&mut self, code: &'static fastgate_diag::Code, cause: &str) {
+        let cause = super::run_redactor(&self.loaded.config, None).apply(cause);
+        if !self.wrong.iter().any(|d| d.cause == cause) {
+            let warning = fastgate_diag::Diagnostic::warning(code, cause);
+            self.wrong.push(warning);
         }
     }
 
@@ -766,14 +770,8 @@ impl<'a> Run<'a> {
         let Some(said) = self.answers.said_instead(why) else {
             return;
         };
-        let cause = format!("{why}{said}");
-        let cause = super::run_redactor(&self.loaded.config, None).apply(&cause);
-        if !self.wrong.iter().any(|d| d.cause == cause) {
-            self.wrong.push(fastgate_diag::Diagnostic::warning(
-                &fastgate_diag::codes::select::TOOL_UNANSWERED,
-                cause,
-            ));
-        }
+        let code = &fastgate_diag::codes::select::TOOL_UNANSWERED;
+        self.warn_once(code, &format!("{why}{said}"));
     }
 
     /// Keeps the note of a target that runs fresh, and what its run needs to store the pass it

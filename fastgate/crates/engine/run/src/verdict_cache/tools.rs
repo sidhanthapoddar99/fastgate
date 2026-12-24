@@ -52,6 +52,9 @@ const MAX_BYTES: u64 = 32 << 20;
 /// starts nothing here. Every other reason says the question itself failed.
 pub(crate) const NO_ANSWER: &str = "did not succeed";
 
+/// How the reason ends when a tool still ran when its time was over.
+const LATE: &str = "did not finish in time";
+
 /// Asks a version manager through `ask` which file it starts for `name` in `cwd`: `None` when it
 /// ran to its end and starts none there, an error when the question itself failed.
 pub(super) fn manager_choice(
@@ -720,7 +723,7 @@ fn run_with(
             failed(match why {
                 Unanswered::NotStarted => "could not start",
                 Unanswered::NoOutput => "gave no output",
-                Unanswered::Late => "did not finish in time",
+                Unanswered::Late => LATE,
                 Unanswered::NotWaited => "could not be waited for",
                 Unanswered::Unreadable => "output could not be read",
                 Unanswered::TooLong => "printed more than the key reads",

@@ -59,7 +59,10 @@ fn a_run_waits_once_for_a_wrap_that_never_answers() {
         let cache = &target(&report, "t")["cache"];
         assert_eq!(cache["state"], "fresh", "{names:?}: {cache:#}");
         let why = cache.to_string();
-        assert!(why.contains("did not answer under the `wrap`"), "{why}");
+        assert!(
+            why.contains("did not answer in time under the `wrap`"),
+            "{why}"
+        );
         assert_eq!(manager.starts(), 2, "{names:?}: a question and the command");
     }
     assert_eq!((project.ran("t"), project.ran("u")), (3, 2));
@@ -68,4 +71,38 @@ fn a_run_waits_once_for_a_wrap_that_never_answers() {
     manager.sets("");
     run(&["t", "u"]);
     assert_reused(&run(&["t", "u"]), &["t", "u"]);
+}
+
+/// A green run says in its text what it waited for, once for all targets, and what to do.
+#[test]
+fn a_green_run_says_in_its_text_what_it_waited_for_in_vain() {
+    let manager = Manager::new(HANGS);
+    let config = format!("{COMMAND}{}\n", manager.wrap());
+    let second = config
+        .replace("[target.t]", "[target.u]")
+        .replace("'t'", "'u'");
+    let project = Project::new(&format!("{config}{second}"));
+    for names in [&["t", "u"][..], &["t", "u"], &["t"]] {
+        let mut command = project.0.command("one");
+        command.env("FG_TEST_WRAP_LIMIT_MS", "1500");
+        let out = command.args(["run", "--cache"]).args(names).output();
+        let out = out.unwrap();
+        let text = stdout(&out);
+        assert_eq!(code(&out), 0, "{text}");
+        assert!(text.contains("fastgate run: green"), "{text}");
+        let lines = text
+            .lines()
+            .filter(|line| line.starts_with("warning[FG4026]: "));
+        let lines: Vec<_> = lines.collect();
+        let [line] = lines[..] else {
+            panic!("one line: {text}");
+        };
+        for part in [
+            "did not answer in time under the `wrap`",
+            "each run waits for it",
+            "Start `cat` under this `wrap` by hand",
+        ] {
+            assert!(line.contains(part), "{part}: {line}");
+        }
+    }
 }

@@ -7,7 +7,7 @@
 //! under the target's `wrap`. A question that still has no answer is told with what its tool said.
 
 use super::super::inside::Under;
-use super::{Answers, Failed, NO_ANSWER, command, shared};
+use super::{Answers, Failed, LATE, NO_ANSWER, command, shared};
 use crate::language::{ToolQuery, ToolStart};
 use crate::process::redact::Redactor;
 use fastgate_base::fs::flock::{FileLock, open_private_lock};
@@ -70,8 +70,13 @@ pub(in crate::verdict_cache) struct Told {
 }
 
 impl Told {
-    fn by_a_tool(said: String) -> Self {
-        let then = ", so no pass that depends on this tool is stored.".to_owned();
+    /// Of a tool that did not answer for the reason `why`, and `said` this instead.
+    fn by_a_tool(why: &str, said: String) -> Self {
+        let then = match why.ends_with(LATE) {
+            true => ", and each run waits for it. Start it by hand to see what it waits for.",
+            false => ".",
+        };
+        let then = format!(", so no pass that depends on this tool is stored{then}");
         Self { then, said }
     }
 
@@ -96,7 +101,7 @@ impl Unanswered {
     /// Keeps what the tool of a question in the environment `env` said, and gives the reason that
     /// stands for its answer.
     pub(super) fn told(&self, failed: Failed, env: &BTreeMap<String, String>) -> String {
-        let told = Told::by_a_tool(failed.said.words(env));
+        let told = Told::by_a_tool(&failed.why, failed.said.words(env));
         self.tell(&failed.why, told);
         failed.why
     }
@@ -243,11 +248,12 @@ impl Answers {
         self.unanswered.tell(why, told);
     }
 
-    /// The rest of the message on a question that has no answer for the reason `why`.
+    /// The rest of the message on a target that has no key for the reason `why`, which names a question
+    /// that has no answer.
     pub(in crate::verdict_cache) fn said_instead(&self, why: &str) -> Option<String> {
         let told = self.unanswered.told.lock();
         let told = told.unwrap_or_else(PoisonError::into_inner);
-        let Told { then, said } = told.get(why)?;
+        let (_, Told { then, said }) = told.iter().find(|(known, _)| why.contains(&known[..]))?;
         Some(match said.is_empty() {
             true => then.clone(),
             false => format!("{then} It said: {said}"),
@@ -310,7 +316,7 @@ impl Answers {
         let said = stderr.as_ref().map(Said::read).unwrap_or_default();
         let said = said.words(&question.env);
         if question.quoted && !said.is_empty() {
-            self.tell(&question.why, Told::by_a_tool(said));
+            self.tell(&question.why, Told::by_a_tool(&question.why, said));
         }
         false
     }

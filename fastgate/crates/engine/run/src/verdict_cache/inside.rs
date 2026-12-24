@@ -335,9 +335,10 @@ impl Under<'_> {
 
     /// Why fastgate's own program said nothing under the `wrap`, or nothing in time when it is `late`.
     fn silent(&self, late: bool) -> Refused {
+        let answered = if late { "answer in time" } else { "answer" };
         Refused {
             why: format!(
-                "fastgate's own program did not answer under {}",
+                "fastgate's own program did not {answered} under {}",
                 self.named()
             ),
             then: "Start `cat` under this `wrap` by hand to see whether it starts and gets its \
@@ -349,7 +350,12 @@ impl Under<'_> {
     /// Tells what follows from `no`, and gives its reason.
     fn tells(&self, no: Refused, answers: &Answers) -> String {
         let then = no.then;
-        let then = format!(", so nothing that starts under it keeps a pass. {then}");
+        let waits = if no.late {
+            ", and each run waits for it"
+        } else {
+            ""
+        };
+        let then = format!(", so nothing that starts under it keeps a pass{waits}. {then}");
         answers.tell(&no.why, Told::to_do(then));
         no.why
     }

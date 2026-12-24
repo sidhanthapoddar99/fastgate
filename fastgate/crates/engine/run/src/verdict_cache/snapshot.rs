@@ -8,7 +8,7 @@ use super::apart::{Apart, Before, Steps};
 use super::around::{self, Beside};
 use super::inside::{self, Launch, Under};
 use super::reach::{Allowed, Reach, reach};
-use super::{Check, Run, containers, outside, python, tools};
+use super::{Check, Run, containers, outside, python, tools, wrappers};
 use crate::language::{Ignored, Languages, PassInputs, TestsFrom, ToolQuery};
 use fastgate_cache::{
     Unkeyable,
@@ -58,6 +58,8 @@ pub(super) fn hooks(loaded: &Loaded, run: &fastgate_workspace::config::Run) -> V
 pub(super) struct Snapshot {
     pub(super) warning: Option<String>,
     pub(super) computed: BTreeSet<String>,
+    /// What a run tells of the wrappers of mise that may stand before a program of the target.
+    pub(super) wrapped: Option<String>,
     pub(super) data_note: String,
     /// Why no stored pass may answer for these inputs yet, though a run may store one.
     pub(super) draft: Option<String>,
@@ -97,6 +99,7 @@ impl Snapshot {
         Self {
             warning,
             computed: BTreeSet::new(),
+            wrapped: None,
             data_note: String::new(),
             draft: None,
             test_files: None,
@@ -440,6 +443,11 @@ impl Reader<'_> {
                 )
             })
             .collect();
+        let places = wrappers::places(
+            (asked, environment, launched),
+            (root_asked, &apart),
+            &before,
+        );
         let steps_elsewhere = (apart.iter().zip(&whiches)).map(|(step, which)| Elsewhere {
             tools: &step.programs,
             programs: beside.programs,
@@ -578,7 +586,8 @@ impl Reader<'_> {
             folders: &folders,
             files: &files,
         };
-        let inputs = declared::collect_shared_verdict(&request, &derived, listing, until())?;
+        let mut inputs = declared::collect_shared_verdict(&request, &derived, listing, until())?;
+        let wrapped = self.wrappers(&mut inputs, &places)?;
         if inspect {
             let place = python::Place {
                 inventory: inputs.whole(),
@@ -624,6 +633,7 @@ impl Reader<'_> {
         snapshot.data_note = data_note;
         snapshot.draft = draft;
         snapshot.computed = reach.computed;
+        snapshot.wrapped = wrapped;
         snapshot.test_files = test_files;
         snapshot.leads_back = leads_back;
         snapshot.tests_from = tests_from;
