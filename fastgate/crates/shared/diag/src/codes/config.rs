@@ -298,7 +298,7 @@ pub const KEY_WITHOUT_EFFECT: Code = Code {
     exit: ExitClass::Usage,
     title: "this config key does nothing any more",
     explain: "The keys `git-ignore` and `cache.default-excludes` once said which ignored files a pass counts. fastgate decides that itself now, for every target alike. To count a file that Git ignores, name it in the target's `reads`, in a boundary's `include` or with a `!` line in `.fastignore`. To leave one out, add it to `.fastignore`. Then take the key out.",
-    next: None,
+    next: Some("fastgate config show"),
 };
 
 pub const DEPRECATED_KEY: Code = Code {
