@@ -68,14 +68,7 @@ fn cargo_path<'a>(name: &'a str, loaded: &Loaded, repo: &Repo) -> Option<(&'a Pa
         .ancestors()
         .skip(usize::from(dep))
         .take_while(|at| !at.as_os_str().is_empty())
-        .find(|at| {
-            loaded
-                .root
-                .join(at)
-                .join(fastgate_base::ignored::CARGO_MARKER)
-                .symlink_metadata()
-                .is_ok_and(|m| m.is_file())
-        })?;
+        .find(|at| fastgate_base::ignored::cargo_builds_in(&loaded.root.join(at)))?;
     Some((root, dep))
 }
 

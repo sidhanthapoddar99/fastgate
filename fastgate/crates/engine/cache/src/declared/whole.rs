@@ -29,7 +29,7 @@ pub(super) use kept::unread;
 use kept::{Kept, kept, reads, rewrites};
 pub use left_out::LeftOut;
 use made::Made;
-pub use made::makes;
+pub use made::{maker, makes};
 use once::Once;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -410,13 +410,22 @@ impl Whole {
             hash.update(part);
         }
         hash.update(self.ignored.revisions());
-        hash.update(match self.made.nothing() && self.opens.is_none() {
-            true => self.kept.revisions(),
-            false => {
-                let keep = |path: &Path| self.opens(path) && !self.made.holds(path);
-                self.kept.files.revisions(&keep)
-            }
-        });
+        hash.update(self.listed_revisions());
+    }
+
+    /// [`Whole::feed_state`] without the ignored files and folders that `leaves_out` accepts.
+    pub(super) fn feed_beside(&self, hash: &mut Sha256, leaves_out: &dyn Fn(&Path) -> bool) {
+        hash.update(self.files());
+        self.ignored.feed_beside(hash, leaves_out);
+        hash.update(self.listed_revisions());
+    }
+
+    fn listed_revisions(&self) -> [u8; 32] {
+        if self.made.nothing() && self.opens.is_none() {
+            return self.kept.revisions();
+        }
+        let keep = |path: &Path| self.opens(path) && !self.made.holds(path);
+        self.kept.files.revisions(&keep)
     }
 
     /// One difference supplies the changed path and the first change of an entry that was there

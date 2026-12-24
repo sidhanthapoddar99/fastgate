@@ -33,14 +33,12 @@ fn gate_reads(fail: bool) -> usize {
 #[test]
 fn a_gate_selects_its_lint_and_typecheck_rungs_from_one_cargo_graph_read() {
     // The worker selects lint and typecheck from one Git snapshot and reads the graph once for
-    // both. Once a process ran, each rung checks its selection again, which reads the tree anew:
-    // the lint rung after its own Clippy, and the typecheck rung because lint's Clippy ran after
-    // its work was chosen.
-    assert_eq!(gate_reads(false), 3);
+    // both. Its looks at the files after a rung say that none moved, so nothing is chosen again.
+    assert_eq!(gate_reads(false), 1);
 }
 
 #[test]
 fn a_failed_cargo_answer_is_shared_by_both_rungs_too() {
     // Cargo answered, if only with a failure, so the second rung takes the same answer.
-    assert_eq!(gate_reads(true), 3);
+    assert_eq!(gate_reads(true), 1);
 }

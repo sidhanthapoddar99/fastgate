@@ -4,7 +4,7 @@
 use super::harness::{self, SUBJECTS, Subject, alive, ends, folder, made, pid_in};
 use crate::capabilities::Kind;
 use crate::isolation::fake::Profile;
-use crate::isolation::handle::{Census, Membership, Retirement};
+use crate::isolation::handle::{Census, Membership};
 use crate::isolation::stop::{StopReason, StopSent, StopStep};
 use std::path::Path;
 
@@ -58,10 +58,7 @@ fn apart(subject: Subject) {
     assert!(ends(one));
     after_one_retired(subject, &second, two);
     // A run over a limit is killed at once, with no polite step first.
-    match second.retire(StopReason::OverLimit, harness::GRACE) {
-        Retirement::Proved(proof) => assert!(proof.meets(second.kind().retirement())),
-        Retirement::Unknown(why) => panic!("the second target was not shown retired: {why}"),
-    }
+    harness::shown_empty(&second, StopReason::OverLimit);
     assert!(ends(two));
     assert!(matches!(second.census(), Census::Empty(_)));
     first.child.wait().expect("reap the first leaf");

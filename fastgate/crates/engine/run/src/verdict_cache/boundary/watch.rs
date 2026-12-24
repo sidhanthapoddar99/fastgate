@@ -1,8 +1,9 @@
 //! The watch on the ignored files a target's key leaves out, from the target's start to its end.
 //! Only a target that runs fresh is watched: a hit starts nothing and watches nothing.
 
+use fastgate_base::ignored::CACHE_TAG;
 use fastgate_cache::files::Files;
-use fastgate_cache::outputs::{Outputs, TAG, tagged};
+use fastgate_cache::outputs::{Outputs, tagged};
 use fastgate_reuse::observe::{self, Marker, Observed, Observer, Watched};
 use fastgate_workspace::boundary::Scope;
 use fastgate_workspace::config::project::ProjectFile;
@@ -214,7 +215,7 @@ impl Plan {
             files: &files,
             prune: &prune,
             cache: Some(Marker {
-                name: TAG,
+                name: CACHE_TAG,
                 marks: &tagged,
             }),
         };

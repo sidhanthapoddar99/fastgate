@@ -25,6 +25,7 @@ pub use shared::SharedMetadata;
 pub(super) use shared::{ManagerCheck, env_digest, is_manager_which, manager_answer_digest};
 
 use crate::language::{SettledAnswer, Settles, ToolQuery};
+use fastgate_base::started::{self, Mark};
 use fastgate_cache::declared::Listing;
 use fastgate_cache::files::{Files, ignored::Entries};
 use fastgate_cache::ordinary::Agreed;
@@ -98,6 +99,8 @@ type AnswerCell = Arc<OnceLock<Result<String, String>>>;
 /// several threads at once.
 pub(super) struct Answers {
     keys: CaseKeys,
+    /// Taken when this phase began.
+    began: Mark,
     local: Mutex<BTreeMap<Asked, AnswerCell>>,
     shared: Option<SharedMetadata>,
     /// The `cargo metadata` answers this phase records to hand to workers, or `None` while nobody
@@ -188,6 +191,7 @@ impl Answers {
     pub(super) fn new(keys: CaseKeys) -> Self {
         Self {
             keys,
+            began: Mark::now(),
             local: Mutex::new(BTreeMap::new()),
             shared: None,
             recorded: None,
@@ -320,11 +324,21 @@ impl Answers {
             .clear();
     }
 
+    /// Begins a new phase if a program started since this one began, and says whether one did.
+    pub(super) fn after_commands(&mut self) -> bool {
+        let ran = !self.began.quiet();
+        if ran {
+            self.next_phase();
+        }
+        ran
+    }
+
     /// Begins a new phase, once commands ran that may have changed a tool: every question is asked
     /// again, but one whose answer this phase's own look at the checkout and other answers settle
     /// may keep it, as [`Self::ask_settled_at`] says. A phase that asked nothing leaves the
     /// answers of the one before, which each use checks again.
     pub(super) fn next_phase(&mut self) {
+        self.began = Mark::now();
         self.databases.forget();
         self.wraps.reopen();
         let moment = self
@@ -725,9 +739,9 @@ fn run_with(
     };
     let mut command = command(query, env, stderr.as_ref());
     command.envs(over.iter().copied());
-    use fastgate_base::launch::Unanswered;
-    let (status, bytes) =
-        fastgate_base::launch::bounded(&mut command, MAX_BYTES, limit).map_err(|why| {
+    use fastgate_base::launch::{self, Unanswered};
+    let (status, bytes) = started::asking(|| launch::bounded(&mut command, MAX_BYTES, limit))
+        .map_err(|why| {
             failed(match why {
                 Unanswered::NotStarted => "could not start",
                 Unanswered::NoOutput => "gave no output",

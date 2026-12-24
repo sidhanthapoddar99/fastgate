@@ -1,4 +1,4 @@
-use super::{LIB, code, fs, project, report};
+use super::{LIB, code, fs, git, project, report};
 use crate::common::write_script;
 use std::path::Path;
 
@@ -179,4 +179,33 @@ fn a_source_whose_manifest_cargo_does_not_report_is_named_with_it() {
     let cause = cause(&doc);
     assert!(cause.contains("src/shared/extra.rs"), "{cause}");
     assert!(cause.contains("src/shared/Cargo.toml"), "{cause}");
+}
+
+/// A folder that came beside Clippy stops it for what a build looks for by itself: its source and its
+/// configs. The pass counts every ignored file, so after any other one the next run starts it again.
+#[test]
+fn a_folder_that_came_beside_clippy_leaves_no_pass_over_it() {
+    let sample = project();
+    let root = sample.dir.path();
+    fs::write(root.join(".git/info/exclude"), "logs/\n").unwrap();
+    fs::write(root.join("src/words.txt"), "one\n").unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "a text that the unit watches"]);
+    for (made, read, exit) in [
+        ("logs/made.rs", "src/words.txt", 3),
+        ("logs/clippy.toml", "src/words.txt", 3),
+        ("logs/run.txt", "src/words.txt", 0),
+        ("logs/run.txt", "logs/run.txt", 0),
+    ] {
+        let _ = fs::remove_dir_all(root.join("logs"));
+        let text = format!("{LIB}// makes-during-check: {made}\n// fixture-deps: {read}\n");
+        fs::write(root.join("src/lib.rs"), text).unwrap();
+        let doc = report(&sample, &["lint"], exit);
+        assert!(root.join(made).exists(), "{doc:#}");
+        if exit == 0 {
+            let next = report(&sample, &["lint"], 0);
+            let clippy = &next["units"][0];
+            assert_eq!(clippy["cache"]["state"], "fresh", "{read}: {next:#}");
+        }
+    }
 }

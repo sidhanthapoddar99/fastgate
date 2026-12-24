@@ -100,7 +100,11 @@ pub const INPUT_CHANGED: Code = Code {
     title: "a file the check read changed while it ran",
     explain: "fastgate compares file metadata before and after a check. A tracked file, selected \
 untracked file, or checker configuration changed during the run, so the check has no verdict for \
-the current files. Stop the edits and run the check again. When the cause says permission denied, \
+the current files. Stop the edits and run the check again. A gate does the same for all of its parts \
+together: it is green only when each of them read the same files, so it says this too when a file \
+that a part reads changed after that part had ended. Where a target itself writes a file that it \
+reads and that Git tracks, name the file in the target's `rewrites`, or in the `outputs` of the \
+step that writes it. When the cause says permission denied, \
 a file or folder the check reads could not be read, Git-ignored ones included, so no change could be \
 ruled out: give the user that runs fastgate read access to it, or, if no check reads it, list its \
 name in `.fastignore`, such as `/pgdata/` for a database volume. \
@@ -108,7 +112,9 @@ The scan leaves out a listed name below the checkout, as every key does, unless 
 path or something below it. It also leaves out Cargo's build folder when Git ignores all of it, because \
 a test run beside the check writes there, so a check that reads a generated file in it without naming \
 the file does not notice a change to that file; a file that the tool names still counts, and \
-`!/target/` in `.fastignore` has the whole folder watched.",
+`!/target/` in `.fastignore` has the whole folder watched. An ignored folder that another command \
+makes during the check, such as `logs/`, is left out too when it holds nothing that a tool of the check \
+reads: no source, no config and no package.",
     next: Some("fastgate config show"),
 };
 

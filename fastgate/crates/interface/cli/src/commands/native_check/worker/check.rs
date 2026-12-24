@@ -11,7 +11,7 @@ use fastgate_cache::ordinary::Results;
 use fastgate_diag::findings::{Status, UnitResult};
 use fastgate_exec::process::{capture::Session, owned::WorkPhase, room::Waits};
 use fastgate_lang_rust::clippy;
-use fastgate_lint::inputs::receipt::LeftOut;
+use fastgate_lint::inputs::receipt::{LeftOut, Reads};
 use fastgate_lint::run::BuildReads;
 use fastgate_lint::{Control, Job, Scope, run_jobs};
 use fastgate_queue::Lease;
@@ -49,8 +49,6 @@ pub(in crate::commands::native_check) struct Checked {
     pub answered: Vec<UnitResult>,
     /// The units whose pass the store holds now: the answered ones, and each fresh one it took.
     pub stored: BTreeSet<String>,
-    /// Whether the check started a tool, whatever it found. `fresh` keeps the passes alone.
-    pub ran: bool,
 }
 
 /// What a check came to.
@@ -154,7 +152,6 @@ pub(in crate::commands::native_check) fn check(
             fresh: Vec::new(),
             answered: carried,
             stored,
-            ran: false,
         })));
     }
     let Some(lease) = scope.lease else {
@@ -208,7 +205,10 @@ pub(in crate::commands::native_check) fn check(
     };
     let started = LeftOut::new(&loaded.root, loaded.project.fastignore.clone())
         .map(|left_out| left_out.building_in(build_folders.values().cloned()))
-        .map(|left_out| left_out.standing(&pick.tracked, threads))
+        .map(|left_out| match reads(&selected, observed) {
+            Some(reads) => left_out.standing(&pick.tracked, threads, reads),
+            None => left_out,
+        })
         .and_then(start);
     started.map_err(|why| super::super::scan_failed(&why, loaded))?;
     let began = SystemTime::now();
@@ -332,8 +332,18 @@ pub(in crate::commands::native_check) fn check(
         fresh: kept,
         answered: carried,
         stored,
-        ran: true,
     })))
+}
+
+/// What the units of `jobs` read. `None` when nobody looked at the inputs of one.
+fn reads(jobs: &[Job<'_>], observed: &Observation) -> Option<Reads> {
+    let baseline = observed.baseline();
+    let units = jobs.iter().map(|job| {
+        let name = &job.unit.name;
+        let files = baseline.units.get(name)?;
+        Some((job.unit, files, baseline.configs.get(name)?))
+    });
+    units.collect::<Option<Vec<_>>>().map(Reads::of)
 }
 
 fn names(units: &[UnitResult]) -> BTreeSet<String> {

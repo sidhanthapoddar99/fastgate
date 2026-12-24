@@ -1,5 +1,5 @@
 //! A gate looks at the stored passes of its tests while it holds the checkout, before it asks the
-//! queue. Its worker refuses what was found when the checkout changed during the wait.
+//! queue. When a file changed while it waited there, it chooses its work again.
 
 use super::super::refusals::{beta_edits, editing_cargo};
 use super::super::{NAMES, executions, run_all, workspace, workspace_with};
@@ -56,24 +56,58 @@ fn a_gate_its_passes_answer_whole_sizes_no_request() {
     assert!(said.iter().all(|d| d["code"] != "FG8026"), "{report}");
 }
 
+/// Nothing of the gate has started while it waits, so it chooses again from the files as they are
+/// then, and keeps the grant that it waited for.
 #[test]
-fn a_gate_that_waited_refuses_a_checkout_edited_since_its_look() {
+fn a_gate_that_waited_chooses_again_from_the_files_as_they_are() {
     let project = workspace();
-    run_all(&project, &[]);
+    let env = [("FG_TEST_COLD_MEMORY_MIB", "2048")];
+    run_all(&project, &env);
     edit(&project, "alpha", "edited");
     let busy = Busy::new(&project);
-    let (run, _) = busy.waiting(&["gate", "--test-all", "--json"], &[]);
+    let (run, ticket) = busy.waiting(&["gate", "--test-all", "--json"], &env);
     edit(&project, "beta", "edited while the gate waits");
     busy.free();
-    let report = assert_json_exit(&run.wait_with_output().unwrap(), 3);
-    assert!(report.to_string().contains("plan changed"), "{report}");
-    assert_eq!(executions(&project).len(), 3);
+    let report = assert_json_exit(&run.wait_with_output().unwrap(), 0);
+    let details = &report["rungs"][2]["details"];
+    assert_reused(details, &["gamma"]);
+    for edited in ["alpha", "beta"] {
+        assert!(target(details, edited)["reused"].is_null(), "{report}");
+    }
+    assert_eq!(report["lease"], ticket["run"], "{report}");
+    assert_eq!(executions(&project).len(), 5);
 }
 
-/// The new file is no input of any target, so every stored pass still matches, but the gate chose
-/// its targets without it.
+/// The config that the gate waited with is no more, and the new one leaves a target out.
 #[test]
-fn a_gate_refuses_a_checkout_edited_while_it_looks() {
+fn a_gate_that_waited_goes_by_the_config_as_it_is() {
+    let project = workspace();
+    let env = [("FG_TEST_COLD_MEMORY_MIB", "2048")];
+    run_all(&project, &env);
+    edit(&project, "alpha", "edited");
+    edit(&project, "beta", "edited");
+    let busy = Busy::new(&project);
+    let (run, _) = busy.waiting(&["gate", "--test-all", "--json"], &env);
+    let config = project.dir.path().join("fastgate.toml");
+    let text = crate::common::project_text(&config).unwrap();
+    assert!(text.contains("[target.beta]\n"), "{text}");
+    let text = text.replace("[target.beta]\n", "[target.beta]\nselection = \"opt-in\"\n");
+    crate::common::write_test_project(&config, text).unwrap();
+    busy.free();
+    let report = assert_json_exit(&run.wait_with_output().unwrap(), 0);
+    let ran = |name: &str| {
+        executions(&project)
+            .iter()
+            .filter(|ran| *ran == name)
+            .count()
+    };
+    assert_eq!((ran("alpha"), ran("beta")), (2, 1), "{report}");
+}
+
+/// The new file is no input of any target, so every stored pass still stands on the files as they
+/// are, and the gate that the passes answered stays green.
+#[test]
+fn a_file_that_no_target_reads_may_come_while_the_gate_looks() {
     let project = workspace_with(beta_edits);
     let tools = tempfile::tempdir().unwrap();
     let new = project.dir.path().join("notes.txt");
@@ -93,8 +127,8 @@ fn a_gate_refuses_a_checkout_edited_while_it_looks() {
     let whole = assert_json_exit(&run(), 0);
     assert_reused(&whole["rungs"][2]["details"], &NAMES);
     fs::write(tools.path().join("arm"), "").unwrap();
-    let report = assert_json_exit(&run(), 3);
+    let report = assert_json_exit(&run(), 0);
     assert!(new.exists(), "the edit never ran: {report}");
-    assert!(report.to_string().contains("plan changed"), "{report}");
+    assert_reused(&report["rungs"][2]["details"], &NAMES);
     assert_eq!(tickets(&project), before, "{report}");
 }

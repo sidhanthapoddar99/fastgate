@@ -19,7 +19,7 @@ fn project(beside: &str) -> Project {
     project.write("text", "one");
     project.write(
         "write",
-        "echo run >> 'GIT/written'\ncat text > out/made\n[ ! -e 'GIT/red' ]\n",
+        "echo run >> 'GIT/written'\ncat text > out/new\nmv out/new out/made\n[ ! -e 'GIT/red' ]\n",
     );
     project
 }
@@ -74,6 +74,24 @@ fn a_target_whose_answer_was_taken_back_runs_once_at_the_end() {
         assert_eq!(told["severity"], "warning", "{report}");
         run(&project, 0);
         assert_eq!((project.ran(), written(&project)), ran, "all reused");
+    }
+}
+
+/// The last round is answered by the passes that this very run stored.
+#[test]
+fn the_text_calls_nothing_reused_that_ran_before_the_last_round() {
+    for beside in ["", BESIDE] {
+        let project = project(beside);
+        let (t, writer) = settled(&project);
+        project.write("text", "two");
+        let mut command = project.sample.kept_command();
+        let out = command.args(["run", "--agent", "--no-fail-fast"]).output();
+        let out = out.expect("the binary runs");
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{said}");
+        assert_eq!((project.ran(), written(&project)), (t + 1, writer + 1));
+        assert!(said.contains("green"), "{said}");
+        assert!(!said.contains("reused"), "{said}");
     }
 }
 

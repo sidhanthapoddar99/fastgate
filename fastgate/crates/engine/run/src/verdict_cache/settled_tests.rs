@@ -198,7 +198,8 @@ impl Checkout {
             true => {
                 during();
                 // As a session does once the target's commands ended.
-                run.commands_ran();
+                fastgate_base::started::count();
+                run.commands_ended();
                 let finished = run.finish(&passing_report(&["go"]), Ok(()));
                 finished.notes["go"].why.clone()
             }
@@ -393,7 +394,8 @@ fn confirming_hit_preserves_recorded_shared_metadata_for_missed_sibling() {
     let dir1 = Folder::claim(&dir.path().join("prime")).unwrap();
     let mut run1 = drawn_run(scope(&loaded, (&home, &project), &dir1, &languages));
     let _ = run1.decide_all(&[("go".into(), env.clone())]);
-    run1.commands_ran();
+    fastgate_base::started::count();
+    run1.commands_ended();
     let fin1 = run1.finish(&passing_report(&["go"]), Ok(()));
     assert!(fin1.notes["go"].why.contains(STORED), "{:?}", fin1.notes);
 

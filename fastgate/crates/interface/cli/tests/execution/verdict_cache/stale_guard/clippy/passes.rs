@@ -82,45 +82,22 @@ fn settled(sample: &Sample, env: &[(&str, &str)], why: &str) {
 }
 
 #[test]
-fn an_unchanged_clippy_unit_is_answered_by_its_last_pass() {
+fn a_clippy_pass_answers_until_an_edit_to_anything_the_build_read() {
     let sample = workspace();
+    let root = sample.dir.path();
+    // The sample keeps its own settings there, which no other worktree has.
+    fs::remove_dir_all(root.join(".fastgate-settings")).unwrap();
     let (exit, first, before) = lint(&sample);
     assert_eq!(exit, 0, "{before}");
     assert!(first["reused"].is_null(), "{before}");
-    let (exit, second, shown) = lint(&sample);
-    assert_eq!(exit, 0, "{shown}");
-    assert!(
-        second["reused"]["origin"].is_string(),
-        "{shown} after {before}"
-    );
+    let (_, second, shown) = lint(&sample);
+    let origin = &second["reused"]["origin"];
+    assert!(origin.is_string(), "{shown} after {before}");
     for key in ["status", "version", "files", "checked", "findings"] {
         assert_eq!(first[key], second[key], "{key}: {shown}");
     }
-    // What a later look at the runs knows of both. A unit that found something names no file.
-    let (made, found) = (&first["proof"], &second["proof"]);
-    assert_eq!([&made["checked"], &found["checked"]], ["stored", "reused"]);
-    for key in ["work", "evidence"] {
-        assert!(made[key].is_string(), "{key}: {before}");
-        assert_eq!(made[key], found[key], "{key}: {shown}");
-    }
-    let (file, _, bad) = EDITS[5];
-    fs::write(sample.dir.path().join(file), bad).unwrap();
-    let (exit, red, shown) = lint(&sample);
-    assert_eq!(
-        (exit, &red["proof"]["checked"]),
-        (1, &"red".into()),
-        "{shown}"
-    );
-    assert!(red["proof"]["work"].is_string() && red["proof"]["work"] != made["work"]);
-    assert!(red["proof"]["evidence"].is_null(), "{shown}");
-}
+    says_what_it_rests_on(&sample, [&first["proof"], &second["proof"]]);
 
-#[test]
-fn an_edit_to_anything_the_build_read_takes_a_clippy_pass_away() {
-    let sample = workspace();
-    let root = sample.dir.path();
-    let (exit, _, shown) = lint(&sample);
-    assert_eq!(exit, 0, "{shown}");
     for (file, good, bad) in EDITS {
         let (_, unit, shown) = lint(&sample);
         assert!(!unit["reused"].is_null(), "before {file}: {shown}");
@@ -131,6 +108,42 @@ fn an_edit_to_anything_the_build_read_takes_a_clippy_pass_away() {
         let (exit, _, shown) = lint(&sample);
         assert_eq!(exit, 0, "{file} restored: {shown}");
     }
+
+    let args = ["lint", "clippy", "--changed", "HEAD~1"];
+    let fresh = [&args[..], &["--no-cache"]].concat();
+    let (exit, doc) = run_native_json_with(&sample, &fresh, &[]);
+    assert_eq!(exit, 0, "{doc}");
+    assert!(doc["units"][0]["reused"].is_null(), "{doc}");
+
+    // Another worktree has its own files, and the pass answers there while they are the same.
+    let beside = tempfile::tempdir().unwrap();
+    let tree = beside.path().join("linked");
+    let path = tree.to_str().unwrap();
+    git(root, &["worktree", "add", "-q", "--detach", path]);
+    let (exit, doc) = run_native_json_in(&sample, &tree, &args, &[]);
+    assert_eq!(exit, 0, "{doc}");
+    assert!(!doc["units"][0]["reused"].is_null(), "{doc}");
+    fs::write(tree.join("shared.in"), "bad\n").unwrap();
+    let (exit, doc) = run_native_json_in(&sample, &tree, &args, &[]);
+    assert_eq!(exit, 1, "{doc}");
+}
+
+/// What a later look at the runs knows of a unit that stored its pass and of one that reused it. A
+/// unit that found something names no file.
+fn says_what_it_rests_on(sample: &Sample, [made, found]: [&Value; 2]) {
+    assert_eq!([&made["checked"], &found["checked"]], ["stored", "reused"]);
+    for key in ["work", "evidence"] {
+        assert!(made[key].is_string(), "{key}: {made}");
+        assert_eq!(made[key], found[key], "{key}");
+    }
+    let (file, good, bad) = EDITS[5];
+    fs::write(sample.dir.path().join(file), bad).unwrap();
+    let (exit, red, shown) = lint(sample);
+    let red = &red["proof"];
+    assert_eq!((exit, &red["checked"]), (1, &"red".into()), "{shown}");
+    assert!(red["work"].is_string() && red["work"] != made["work"]);
+    assert!(red["evidence"].is_null(), "{shown}");
+    fs::write(sample.dir.path().join(file), good).unwrap();
 }
 
 /// A build script that fails unless `check` holds, and says what it reads.
@@ -139,7 +152,7 @@ fn script(says: &str, check: &str) -> String {
 }
 
 #[test]
-fn an_ignored_file_and_a_variable_that_the_build_reads_count_too() {
+fn an_ignored_file_a_variable_and_an_outside_module_that_the_build_reads_count_too() {
     let sample = workspace();
     let root = sample.dir.path();
     fs::write(root.join(".gitignore"), "/target\n/local.in\n").unwrap();
@@ -159,6 +172,18 @@ fn an_ignored_file_and_a_variable_that_the_build_reads_count_too() {
     commit(root, "the build reads a variable");
     settled(&sample, &[], "a variable");
     let (exit, _, shown) = lint_with(&sample, &[("FLAVOUR", "sour")]);
+    assert_eq!(exit, 1, "{shown}");
+
+    // Rust writes such a module as `mathlib/../shared.rs`.
+    fs::write(root.join("shared.rs"), "pub const GOOD: bool = true;\n").unwrap();
+    let build = "#[path = \"../shared.rs\"]\nmod shared;\nfn main() {\n    \
+                 println!(\"cargo::rerun-if-changed=build.rs\");\n    \
+                 if !shared::GOOD {\n        std::process::exit(1);\n    }\n}\n";
+    fs::write(root.join("mathlib/build.rs"), build).unwrap();
+    commit(root, "the build script shares a module");
+    settled(&sample, &[], "a shared module");
+    fs::write(root.join("shared.rs"), "pub const GOOD: bool = false;\n").unwrap();
+    let (exit, _, shown) = lint(&sample);
     assert_eq!(exit, 1, "{shown}");
 }
 
@@ -194,93 +219,28 @@ fn a_local_package_outside_the_workspace_counts_wherever_it_lies() {
         fs::write(&source, "pub fn value() -> u32 { 3 }\n").unwrap();
         let (exit, _, shown) = lint(&sample);
         assert_eq!(exit, 1, "in the checkout: {inside}: {shown}");
+        if inside {
+            continue;
+        }
+
+        // Cargo takes the lints, versions and features that a package inherits from the workspace the
+        // package belongs to, which can be another one than the project's.
+        fs::write(&source, "fn unused() {}\npub fn value() -> i32 { 3 }\n").unwrap();
+        let inherits = format!("{manifest}[lints]\nworkspace = true\n");
+        fs::write(folder.join("Cargo.toml"), inherits).unwrap();
+        let outer = |level: &str| {
+            let text = format!(
+                "[workspace]\nmembers = ['extra']\nresolver = '3'\n\
+                 [workspace.lints.rust]\ndead_code = '{level}'\n"
+            );
+            fs::write(away.path().join("Cargo.toml"), text).unwrap();
+        };
+        outer("allow");
+        settled(&sample, &[], "a package of another workspace");
+        outer("deny");
+        let (exit, _, shown) = lint(&sample);
+        assert_eq!(exit, 1, "{shown}");
     }
-}
-
-/// Rust writes such a module as `mathlib/../shared.rs`.
-#[test]
-fn a_module_that_a_build_script_takes_from_outside_its_package_counts() {
-    let sample = workspace();
-    let root = sample.dir.path();
-    fs::write(root.join("shared.rs"), "pub const GOOD: bool = true;\n").unwrap();
-    let build = "#[path = \"../shared.rs\"]\nmod shared;\nfn main() {\n    \
-                 println!(\"cargo::rerun-if-changed=build.rs\");\n    \
-                 if !shared::GOOD {\n        std::process::exit(1);\n    }\n}\n";
-    fs::write(root.join("mathlib/build.rs"), build).unwrap();
-    commit(root, "the build script shares a module");
-    settled(&sample, &[], "a shared module");
-    fs::write(root.join("shared.rs"), "pub const GOOD: bool = false;\n").unwrap();
-    let (exit, _, shown) = lint(&sample);
-    assert_eq!(exit, 1, "{shown}");
-}
-
-#[test]
-fn a_pass_answers_in_another_worktree_until_a_file_there_differs() {
-    let sample = workspace();
-    // The sample keeps its own settings there, which no other worktree has.
-    fs::remove_dir_all(sample.dir.path().join(".fastgate-settings")).unwrap();
-    settled(&sample, &[], "the first worktree");
-    let beside = tempfile::tempdir().unwrap();
-    let tree = beside.path().join("linked");
-    let path = tree.to_str().unwrap();
-    git(
-        sample.dir.path(),
-        &["worktree", "add", "-q", "--detach", path],
-    );
-    let args = ["lint", "clippy", "--changed", "HEAD~1"];
-    let (exit, doc) = run_native_json_in(&sample, &tree, &args, &[]);
-    assert_eq!(exit, 0, "{doc}");
-    assert!(!doc["units"][0]["reused"].is_null(), "{doc}");
-    fs::write(tree.join("shared.in"), "bad\n").unwrap();
-    let (exit, doc) = run_native_json_in(&sample, &tree, &args, &[]);
-    assert_eq!(exit, 1, "{doc}");
-}
-
-#[test]
-fn a_fresh_check_can_be_asked_for() {
-    let sample = workspace();
-    settled(&sample, &[], "a pass");
-    let args = ["lint", "clippy", "--changed", "HEAD~1", "--no-cache"];
-    let (exit, doc) = run_native_json_with(&sample, &args, &[]);
-    assert_eq!(exit, 0, "{doc}");
-    assert!(doc["units"][0]["reused"].is_null(), "{doc}");
-}
-
-/// Cargo takes the lints, versions and features that a package inherits from the workspace the
-/// package belongs to, which can be another one than the project's.
-#[test]
-fn the_workspace_of_a_package_outside_the_checkout_counts() {
-    let away = tempfile::tempdir().unwrap();
-    let sample = workspace();
-    let root = sample.dir.path();
-    let folder = away.path().join("extra");
-    fs::create_dir_all(folder.join("src")).unwrap();
-    fs::write(
-        folder.join("src/lib.rs"),
-        "fn unused() {}\npub fn value() -> i32 { 3 }\n",
-    )
-    .unwrap();
-    let manifest = "[package]\nname = 'extra'\nversion = '0.1.0'\nedition = '2024'\n\
-                    [lints]\nworkspace = true\n";
-    fs::write(folder.join("Cargo.toml"), manifest).unwrap();
-    let outer = |level: &str| {
-        let text = format!(
-            "[workspace]\nmembers = ['extra']\nresolver = '3'\n\
-             [workspace.lints.rust]\ndead_code = '{level}'\n"
-        );
-        fs::write(away.path().join("Cargo.toml"), text).unwrap();
-    };
-    outer("allow");
-    let leaf = fs::read_to_string(root.join("leaf/Cargo.toml")).unwrap();
-    let leaf = format!("{leaf}extra = {{ path = {folder:?} }}\n");
-    fs::write(root.join("leaf/Cargo.toml"), leaf).unwrap();
-    let uses = "pub fn check() -> i32 { mathlib::value() + extra::value() }\n";
-    fs::write(root.join("leaf/src/lib.rs"), uses).unwrap();
-    commit_workspace(root);
-    settled(&sample, &[], "a package of another workspace");
-    outer("deny");
-    let (exit, _, shown) = lint(&sample);
-    assert_eq!(exit, 1, "{shown}");
 }
 
 /// The typecheck rung takes the lint rung's pass, so what the build read must still stand when

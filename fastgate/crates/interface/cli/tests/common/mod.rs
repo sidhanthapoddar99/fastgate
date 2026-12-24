@@ -104,6 +104,11 @@ pub(crate) fn conforms(s: &Sample, path: &[&str], doc: &Value) {
 /// Plan the fixture's shares against 16 threads, regardless of the CI worker's CPU count.
 pub(crate) const FIXED_QUEUE: (&str, &str) = ("FG_TEST_FIXED_QUEUE_CAPACITY", "1");
 
+/// Gives a process that is left running half a second in place of ten, for a test that does not look
+/// at the length of the wait.
+#[cfg(unix)]
+pub(crate) const SHORT_RETIREMENT: (&str, &str) = ("FG_TEST_SHORT_RETIREMENT", "1");
+
 #[cfg(target_os = "linux")]
 pub(crate) use crate::limits::RUN_MEMORY;
 pub(crate) use crate::limits::{ADMISSION_TIMEOUT, LIGHT_JOBS, NATIVE_MEMORY, fixture_admission};
@@ -476,6 +481,17 @@ fn command(program: &Path, home: &Path, runtime: &Path) -> Command {
         .envs(NO_NETWORK);
     fixture_admission(&mut cmd);
     cmd
+}
+
+/// Where the toolchains of this machine are. A sample has a home of its own, so a test that builds
+/// with the real Cargo passes this on as `RUSTUP_HOME`.
+pub(crate) fn host_rustup_home() -> String {
+    std::env::var_os("RUSTUP_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".rustup")))
+        .expect("host RUSTUP_HOME or HOME")
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// Scratch survives a change of login within one fixture and is private to that fixture.

@@ -5,7 +5,7 @@
 //! It is an ordinary run of the same targets: each of the others is answered by the pass it just
 //! stored. So one that stored none, a red one above all, leaves the run without its last round.
 
-use super::{Ctx, Diagnostic, Failure, Outcome, output_fault};
+use super::{Ctx, Diagnostic, Failure, Outcome, again, output_fault};
 use crate::frame::{emit, render};
 use fastgate_diag::codes::run as code;
 use fastgate_run::TargetStatus;
@@ -23,24 +23,28 @@ struct First {
 }
 
 impl First {
-    /// `None` when anything else kept the run from ending green.
+    /// `None` when anything else kept the run from ending green, and when no answer was taken back.
     fn of(document: &Value) -> Option<Self> {
         let list = |name: &str| document[name].as_array().cloned().unwrap_or_default();
-        let taken_back = |said: &Value| said["code"] == code::REUSED_PASS_MOVED.id;
-        let errors = list("diagnostics");
-        let mut errors = errors.iter().filter(|said| said["severity"] == "error");
-        if document["exit_code"] != 3 || !errors.all(taken_back) {
-            return None;
-        }
+        let mut errors = list("diagnostics");
+        errors.retain(|said| said["severity"] == "error");
         let (passed, others): (Vec<_>, Vec<_>) = list("targets")
             .into_iter()
             .partition(|row| row["status"] == TargetStatus::Passed.name());
+        let names = others.iter().filter_map(|row| row["name"].as_str());
+        let moved: BTreeSet<_> = names.map(str::to_owned).collect();
+        // Each of them has its error, and there is no other one.
         let waits = |row: &Value| row["status"] == TargetStatus::NotRun.name();
-        let names = others.iter().filter(|row| waits(row));
-        let moved: BTreeSet<_> = names
-            .filter_map(|row| row["name"].as_str().map(str::to_owned))
-            .collect();
-        (!moved.is_empty() && moved.len() == others.len()).then_some(Self {
+        let told = |name: &String| {
+            let words = again::answered(name);
+            errors.iter().any(|said| {
+                let cause = said["cause"].as_str();
+                said["code"] == code::REUSED_PASS_MOVED.id
+                    && cause.is_some_and(|cause| cause.starts_with(&words))
+            })
+        };
+        let only = !moved.is_empty() && moved.len() == errors.len() && moved.iter().all(told);
+        (document["exit_code"] == 3 && others.iter().all(waits) && only).then_some(Self {
             moved,
             ran: passed
                 .into_iter()
@@ -144,14 +148,17 @@ fn said(left: &[String]) -> Diagnostic {
 
 #[cfg(test)]
 mod tests {
-    use super::First;
+    use super::{First, again};
     use serde_json::{Value, json};
 
-    fn report(rows: &[(&str, &str)], said: &[(&str, &str)]) -> Value {
+    /// A report with each target's status, and with each thing said: its code, how severe it is, and
+    /// of which target.
+    fn report(rows: &[(&str, &str)], said: &[(&str, &str, &str)]) -> Value {
         let rows = rows.iter();
         let rows = rows.map(|(name, status)| json!({"name": name, "status": status}));
-        let said = said.iter();
-        let said = said.map(|(code, severity)| json!({"code": code, "severity": severity}));
+        let said = said.iter().map(
+            |(code, severity, target)| json!({"code": code, "severity": severity, "cause": again::answered(target)}),
+        );
         json!({
             "exit_code": 3,
             "targets": rows.collect::<Vec<_>>(),
@@ -162,16 +169,22 @@ mod tests {
     /// A red target that ran once more could be green by luck.
     #[test]
     fn only_an_answer_that_was_taken_back_gets_a_last_round() {
-        let moved = ("FG6036", "error");
+        let moved = ("FG6036", "error", "t");
         let all = [("w", "passed"), ("t", "not_run")];
-        let first = First::of(&report(&all, &[moved, ("FG6038", "warning")])).expect("a round");
+        let warned = ("FG6038", "warning", "w");
+        let first = First::of(&report(&all, &[moved, warned])).expect("a round");
         assert_eq!(first.moved, ["t".to_owned()].into());
         assert_eq!(first.ran.len(), 1);
         for (rows, said) in [
             (&[("w", "failed"), ("t", "not_run")][..], &[moved][..]),
             (&[("w", "no_tests"), ("t", "not_run")], &[moved]),
-            (&all, &[moved, ("FG8011", "error")]),
+            (&all, &[moved, ("FG8011", "error", "t")]),
             (&[("w", "passed"), ("t", "passed")], &[moved]),
+            // Nobody says why it has no result, or that is said of another one.
+            (&all, &[]),
+            (&all, &[("FG6036", "warning", "t")]),
+            (&all, &[("FG6036", "error", "w")]),
+            (&[("w", "not_run"), ("t", "not_run")], &[moved]),
         ] {
             assert!(
                 First::of(&report(rows, said)).is_none(),

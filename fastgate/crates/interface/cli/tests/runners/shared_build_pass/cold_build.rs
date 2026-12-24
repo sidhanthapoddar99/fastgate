@@ -51,11 +51,20 @@ pub(super) fn assert_first_run_counts(checkout: &Checkout, names: &[&str]) {
     assert_eq!(checkout.builds().len(), builds, "{next}");
 }
 
+/// A target that reuses its pass builds nothing, so a new checkout gets no build folder for it.
 #[test]
-fn a_cold_build_beside_a_read_at_the_top_keeps_every_pass() {
+fn a_cold_build_beside_a_read_at_the_top_keeps_every_pass_and_a_reused_one_makes_no_folder() {
     for share in [ONE_THREAD, ""] {
         let checkout = reading("data.txt", share, LEAF2_ASSERT_3, None);
         assert_first_run_counts(&checkout, &LEAVES);
+        let built = checkout.dir.join("target");
+        std::fs::remove_dir_all(&built).unwrap();
+        let (doc, exit) = checkout.run(&LEAVES);
+        assert_eq!(exit, 0, "{doc}");
+        for name in LEAVES {
+            assert_eq!(target(&doc, name)["cache"]["state"], "reused", "{doc}");
+        }
+        assert!(!built.exists(), "{doc}");
     }
 }
 
@@ -108,19 +117,4 @@ fn a_name_made_and_removed_beside_a_read_still_costs_the_pass() {
     let cause = stale_cause(&doc);
     assert!(cause.contains("a name was made or removed"), "{cause}");
     assert!(cause.contains("(.)"), "names the top: {cause}");
-}
-
-/// A target that reuses its pass builds nothing, so a new checkout gets no build folder for it.
-#[test]
-fn a_reused_pass_makes_no_build_folder() {
-    let checkout = reading("data.txt", ONE_THREAD, LEAF2_ASSERT_3, None);
-    assert_first_run_counts(&checkout, &LEAVES);
-    let built = checkout.dir.join("target");
-    std::fs::remove_dir_all(&built).unwrap();
-    let (doc, exit) = checkout.run(&LEAVES);
-    assert_eq!(exit, 0, "{doc}");
-    for name in LEAVES {
-        assert_eq!(target(&doc, name)["cache"]["state"], "reused", "{doc}");
-    }
-    assert!(!built.exists(), "{doc}");
 }

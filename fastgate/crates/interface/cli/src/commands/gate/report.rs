@@ -4,11 +4,10 @@ use super::{plan::Mode, supervisor::fault};
 use crate::frame::render;
 use crate::frame::{
     emit::{self, Printed},
-    events,
     spec::{Failure, Outcome},
 };
-use crate::runview::{rows, verdict};
-use fastgate_diag::{Diagnostic, findings::report::from_cache};
+use crate::runview::rows;
+use fastgate_diag::Diagnostic;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{path::PathBuf, time::Duration};
@@ -16,77 +15,24 @@ use std::{path::PathBuf, time::Duration};
 mod costs;
 mod day_old;
 mod insights;
+mod ladder;
 mod publish;
+mod row;
 mod timing;
 mod vulnerabilities;
 
+use ladder::Rungs;
+
 pub(super) use day_old::{Again, DayOld};
+pub(in crate::commands) use ladder::Step;
 pub(super) use publish::Kept;
+pub(in crate::commands) use row::passing_status;
+pub(super) use row::{Row, Status};
 
 #[cfg(test)]
 mod tests;
 
 pub(super) const REPORT_LIMIT: usize = 4 * emit::JOB_REPORT_LIMIT;
-/// The test step's place among the gate's steps.
-pub(super) const TESTS: usize = 2;
-/// The gate's rungs, in the order they run and its report lists them.
-pub(in crate::commands) const RUNGS: [&str; 4] = ["lint", "typecheck", "test", "check"];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub(super) enum Status {
-    Passed,
-    Failed,
-    CouldNotRun,
-    Interrupted,
-    NoWork,
-    NotRun,
-}
-
-/// Whether a rung's status, as the report names it, lets the gate pass: a rung that passed, or one
-/// that had nothing to check.
-pub(in crate::commands) fn passing_status(name: &str) -> bool {
-    serde_json::from_value::<Status>(serde_json::Value::String(name.to_owned()))
-        .is_ok_and(Status::passes)
-}
-
-impl Status {
-    fn exit(self) -> Option<u8> {
-        match self {
-            Self::Passed | Self::NoWork => Some(0),
-            Self::Failed => Some(1),
-            Self::CouldNotRun => Some(3),
-            Self::Interrupted => Some(130),
-            Self::NotRun => None,
-        }
-    }
-
-    /// Whether it lets the gate pass: a rung that passed, or one that had nothing to check.
-    pub(super) fn passes(self) -> bool {
-        self.exit() == Some(0)
-    }
-
-    pub(super) fn stops(self) -> bool {
-        matches!(self, Self::Failed | Self::Interrupted)
-    }
-
-    /// Of two parts of one rung, the status the rung takes: one that stopped wins over one that
-    /// failed, which wins over one that could not run, and any of them over a pass.
-    fn worse(self, other: Self) -> Self {
-        let rank = |status: Self| match status {
-            Self::NotRun | Self::NoWork => 0,
-            Self::Passed => 1,
-            Self::CouldNotRun => 2,
-            Self::Failed => 3,
-            Self::Interrupted => 4,
-        };
-        if rank(other) > rank(self) {
-            other
-        } else {
-            self
-        }
-    }
-}
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Report {
@@ -99,7 +45,7 @@ pub(super) struct Report {
     /// the first rung and after the last.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) exact: Option<String>,
-    pub(super) rungs: [Row; 4],
+    pub(super) rungs: Rungs,
     failure: Option<u8>,
     diagnostics: Vec<Value>,
     #[serde(skip)]
@@ -143,203 +89,10 @@ pub(super) struct Report {
     measured_insight_work: bool,
 }
 
-#[derive(Serialize, Deserialize)]
-pub(super) struct Row {
-    pub(super) status: Status,
-    elapsed_ms: Option<u64>,
-    details: Option<Value>,
-    text: String,
-    /// What the step's processes wrote, where the system counts it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) write_bytes: Option<u64>,
-}
-
-impl Row {
-    pub(super) fn new(
-        status: Status,
-        elapsed: Duration,
-        details: Option<Value>,
-        text: String,
-    ) -> Self {
-        Self {
-            status,
-            elapsed_ms: Some(fastgate_base::time::millis(elapsed)),
-            details,
-            text,
-            write_bytes: None,
-        }
-    }
-
-    pub(super) fn outcome(name: &str, result: Result<Outcome, Failure>, elapsed: Duration) -> Self {
-        let human = result.as_ref().ok().map_or("", |outcome| outcome.parts().0);
-        let mut text = if human.len() <= emit::JOB_REPORT_LIMIT / 2 {
-            human.to_owned()
-        } else {
-            String::new()
-        };
-        let (exit, mut details) = details(name, result);
-        let status = match exit {
-            0 if details["outcome"] == "no-work" => Status::NoWork,
-            0 => Status::Passed,
-            1 | 2 if name == "check" => Status::Failed,
-            1 => Status::Failed,
-            130 => Status::Interrupted,
-            _ => Status::CouldNotRun,
-        };
-        if matches!(status, Status::Passed | Status::NoWork) {
-            text.clear();
-            use std::fmt::Write as _;
-            for unit in rows(&details, "units") {
-                if let (Some(name), Some(cached)) = (unit["name"].as_str(), unit["cached"].as_u64())
-                {
-                    let name = verdict::single_line(name);
-                    let _ = writeln!(text, "  {name}: {}", from_cache(cached));
-                }
-            }
-            for target in rows(&details, "targets").chain(rows(&details, "units")) {
-                if let (Some(name), Some(origin)) =
-                    (target["name"].as_str(), target["reused"]["origin"].as_str())
-                {
-                    let _ = writeln!(
-                        text,
-                        "  {} reused from {}",
-                        verdict::single_line(name),
-                        verdict::single_line(origin)
-                    );
-                }
-            }
-            text.push_str(&ran_text(&details));
-            let credited = details.get("lint_credit").cloned();
-            if let Some(credited) = credited.and_then(|said| serde_json::from_value(said).ok()) {
-                let said = crate::commands::native_check::coverage::credit_text(name, &credited);
-                text.push_str(&said);
-            }
-            let waived = details.get("waived").cloned();
-            if let Some(waived) =
-                waived.and_then(|said| serde_json::from_value::<Vec<_>>(said).ok())
-            {
-                let said = crate::commands::native_check::coverage::waived_text(name, &waived);
-                text.push_str(&said);
-            }
-        }
-        let stopped = matches!(status, Status::Failed | Status::CouldNotRun);
-        if name == "run" && stopped && details["targets"].is_array() {
-            text = test_result(&mut details, exit, elapsed);
-        } else {
-            // A rung with no unit also names itself on the verdict line; its error says the fix.
-            let said = rows(&details, "diagnostics");
-            text.extend(said.filter_map(|diagnostic| diagnostic["rendered"].as_str()));
-        }
-        Self::new(status, elapsed, Some(details), text)
-    }
-
-    /// This rung's row joined with the row of its command units, which the test runner ran: the
-    /// worse status is the rung's, and their report goes under `commands`. They ran after the
-    /// rung's own checks and their time counts from the rung's start, so the joined row takes it.
-    pub(super) fn with_commands(mut self, commands: Row) -> Self {
-        self.status = self.status.worse(commands.status);
-        self.elapsed_ms = commands.elapsed_ms.or(self.elapsed_ms);
-        if let Some(details) = self.details.as_mut() {
-            details["commands"] = commands.details.unwrap_or(Value::Null);
-        }
-        if !commands.text.is_empty() {
-            if !self.text.is_empty() && !self.text.ends_with('\n') {
-                self.text.push('\n');
-            }
-            self.text.push_str(&commands.text);
-        }
-        self
-    }
-
-    pub(super) fn attach_temp(
-        &mut self,
-        usage: &fastgate_queue::launch::TempUsage,
-    ) -> Result<(), Failure> {
-        if let Some(details) = self
-            .details
-            .as_mut()
-            .filter(|doc| doc.get("targets").is_some())
-        {
-            details["tmpfs"] = serde_json::to_value(usage).map_err(|why| fault(why.to_string()))?;
-        }
-        Ok(())
-    }
-
-    fn skipped() -> Self {
-        Self {
-            status: Status::NotRun,
-            elapsed_ms: None,
-            details: None,
-            text: String::new(),
-            write_bytes: None,
-        }
-    }
-}
-
-/// The most names one line of [`ran_text`] gives.
-const NAMED: usize = 3;
-
-/// Why each target and unit of a green rung ran although a stored pass could have answered it: one
-/// line for each reason, because one cause, such as a changed variable, often reaches them all.
-fn ran_text(details: &Value) -> String {
-    let mut reasons: Vec<(&str, Vec<String>)> = Vec::new();
-    for row in rows(details, "targets").chain(rows(details, "units")) {
-        let why = row["cache"]["why"]
-            .as_str()
-            .and_then(|why| why.lines().next());
-        let (Some(name), Some(why)) = (row["name"].as_str(), why) else {
-            continue;
-        };
-        if row["reused"]["origin"].is_string() {
-            continue;
-        }
-        let name = verdict::single_line(name);
-        match reasons.iter_mut().find(|(known, _)| *known == why) {
-            Some((_, names)) => names.push(name),
-            None => reasons.push((why, vec![name])),
-        }
-    }
-    let line = |(why, names): (&str, Vec<String>)| {
-        let more = names.len().saturating_sub(NAMED);
-        let more = (more > 0).then(|| format!(" and {more} more"));
-        let named = names[..names.len().min(NAMED)].join(", ");
-        let why = verdict::single_line(why);
-        format!("  {named}{} ran: {why}\n", more.unwrap_or_default())
-    };
-    reasons.into_iter().map(line).collect()
-}
-
-/// The test step's result as `run` prints it.
-fn test_result(details: &mut Value, exit: u8, elapsed: Duration) -> String {
-    let mut printed = Printed::new(exit, String::new(), String::new());
-    let elapsed_ms = fastgate_base::time::millis(elapsed);
-    verdict::add(&mut printed, details, elapsed_ms, None, events::Mode::Agent);
-    events::agent_result(details, events::MAX_OUTPUT, None)
-}
-
-fn details(name: &str, outcome: Result<Outcome, Failure>) -> (u8, Value) {
-    let printed = match outcome {
-        Ok(outcome) => emit::bounded_result(true, name, outcome, emit::JOB_REPORT_LIMIT),
-        Err(failure) => Ok(emit::result(true, name, Err(failure))),
-    };
-    let parsed = printed.and_then(|printed| {
-        serde_json::from_str::<Value>(&printed.stdout)
-            .map(|value| (printed.exit, value))
-            .map_err(std::io::Error::other)
-    });
-    parsed.unwrap_or_else(|error| {
-        let why = fault(format!(
-            "the {name} rung's report could not be read ({error})"
-        ));
-        let (diagnostics, exit) = (why.diagnostics(), why.exit_code());
-        (3, emit::diagnostics_envelope(name, &diagnostics, exit))
-    })
-}
-
 impl Report {
     /// Whether the gate is green and its worker ran every target of `targets` itself.
     pub(super) fn ran_fresh(&self, targets: &[String]) -> bool {
-        let tests = self.rungs[2].details.as_ref();
+        let tests = self.rungs[Step::Test].details.as_ref();
         let ran = |name: &String| {
             let found = tests.and_then(|details| {
                 rows(details, "targets").find(|target| target["name"] == name.as_str())
@@ -357,7 +110,7 @@ impl Report {
             root: None,
             lease: None,
             exact: None,
-            rungs: std::array::from_fn(|_| Row::skipped()),
+            rungs: Rungs::none_ran(),
             failure: None,
             diagnostics: Vec::new(),
             insights: None,
@@ -401,15 +154,11 @@ impl Report {
 
     pub(super) fn interrupt_worker(&mut self) {
         self.interrupted();
-        let rungs = self.requested_rungs();
-        for row in &mut self.rungs[rungs] {
-            if row.status.stops() {
-                break;
-            }
-            if row.status == Status::NotRun {
-                *row = Row::new(Status::Interrupted, Duration::ZERO, None, String::new());
-                break;
-            }
+        let next = self.asked().iter().find(|step| self.may_tell(**step));
+        if let Some(step) = next {
+            let (status, none) = (Status::Interrupted, Duration::ZERO);
+            self.rungs
+                .tell(Row::new(*step, status, none, None, String::new()));
         }
     }
 
@@ -428,7 +177,8 @@ impl Report {
             };
         }
         let mut exit = 0;
-        for rung in &self.rungs[self.requested_rungs()] {
+        for step in self.asked() {
+            let rung = &self.rungs[*step];
             if rung.status.stops() {
                 return rung.status.exit().expect("a stopping rung has an exit");
             }
@@ -439,12 +189,18 @@ impl Report {
         exit
     }
 
-    pub(super) fn requested_rungs(&self) -> std::ops::Range<usize> {
+    /// The rungs that this gate was asked for.
+    pub(super) fn asked(&self) -> &'static [Step] {
         if self.mode == "test" {
-            2..3
+            &[Step::Test]
         } else {
-            0..RUNGS.len()
+            &Step::ALL
         }
+    }
+
+    /// Whether `step` has no row yet and can have run beside those that are told.
+    pub(super) fn may_tell(&self, step: Step) -> bool {
+        self.rungs[step].status == Status::NotRun && self.rungs.may_run(step, self.asked())
     }
 
     pub(super) fn complete_worker(&mut self, worker: Self, exit: u8) -> Result<(), Failure> {
@@ -454,7 +210,7 @@ impl Report {
             || worker.base != self.base
             || worker.lease != self.lease
             || worker.exit() != exit
-            || !worker.valid_order()
+            || !worker.holds_together()
         {
             return Err(fault(
                 "the gate worker's report contradicts its launch or exit",
@@ -476,24 +232,15 @@ impl Report {
         Ok(())
     }
 
-    fn valid_order(&self) -> bool {
-        let requested = self.requested_rungs();
-        let mut stopped = false;
-        let mut skipped = false;
-        for (index, row) in self.rungs.iter().enumerate() {
-            if !requested.contains(&index) {
-                if row.status != Status::NotRun {
-                    return false;
-                }
-                continue;
-            }
-            if (stopped || skipped) && row.status != Status::NotRun {
-                return false;
-            }
-            skipped |= row.status == Status::NotRun;
-            stopped |= row.status.stops();
-        }
-        !skipped || stopped || self.failure.is_some()
+    /// Whether the rows can come from one gate: only rungs that could run did, and one that did not
+    /// run has a reason.
+    fn holds_together(&self) -> bool {
+        let ran = |step: Step| self.rungs[step].status != Status::NotRun;
+        let could = |step: &Step| !ran(*step) || self.rungs.may_run(*step, self.asked());
+        let stopped = self.rungs.iter().any(|row| row.status.stops());
+        self.rungs.whole()
+            && Step::ALL.iter().all(could)
+            && (stopped || self.failure.is_some() || self.asked().iter().copied().all(ran))
     }
 
     pub(super) fn add(&mut self, diagnostics: impl IntoIterator<Item = Diagnostic>) {

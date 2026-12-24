@@ -2,7 +2,7 @@
 //! `go` file beside the home, so all of them start at once; then it prints each step it finishes.
 
 use super::payload::payload;
-use super::{GO, KILLED, KILLED_ROUNDS, PROJECTS, ROUNDS, ROWS, SHARED_PROJECT, VICTIM_ROWS};
+use super::{DEADLINE, GO, KILLED, PROJECTS, ROUNDS, ROWS, SHARED_PROJECT, VICTIM_ROWS};
 use fastgate_analytics::Store;
 use fastgate_analytics::store::{MIGRATIONS, Migration};
 use fastgate_base::fs::atomic;
@@ -42,20 +42,21 @@ pub(crate) fn barrier(root: &Path) {
 
 /// Writer `n`: its own file in its project, the one contended file, and one batch of rows a round.
 /// Each row's value names the writer and the round, so a reader can count each batch in one query.
-/// A writer the parent will kill loops far longer, so it is always in the middle of its loop when
-/// the kill comes.
+/// A writer the parent will kill never ends its loop by itself before the test's deadline, so it is
+/// always in the middle of it when the kill comes, however fast the machine is.
 pub(crate) fn writer(root: &Path, n: u32) {
-    let rounds = if KILLED.contains(&n) {
-        KILLED_ROUNDS
-    } else {
-        ROUNDS
-    };
+    let killed = KILLED.contains(&n);
+    let deadline = Instant::now() + DEADLINE;
     barrier(root);
     let home = Home::fixture(root);
     let own = project_dir(&home, PROJECTS[n as usize % PROJECTS.len()]);
     let shared = project_dir(&home, SHARED_PROJECT);
     let mut store = Store::open(&home).expect("the store opens");
-    for round in 0..rounds {
+    let goes_on = |round: &u32| match killed {
+        true => Instant::now() < deadline,
+        false => *round < ROUNDS,
+    };
+    for round in (0..).take_while(goes_on) {
         let bytes = payload(n, round);
         let _ = atomic::write(&own.join(format!("writer-{n}.bin")), &bytes).expect("own file");
         let _ = atomic::write(&shared.join("contended.bin"), &bytes).expect("contended file");

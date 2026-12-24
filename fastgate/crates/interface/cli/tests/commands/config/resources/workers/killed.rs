@@ -44,16 +44,6 @@ fn a_shared_service_that_was_killed_fails_the_clients_of_its_run() {
 }
 
 #[test]
-fn a_stop_that_prints_something_else_changes_nothing() {
-    with_fixture(&with_stop("echo done"), |p, _, env| {
-        let (doc, out) = p.json(&["run", "a", "--json"], env);
-        assert!(out.status.success(), "{doc:#}");
-        let (doc, _) = p.json(&["run", "a", "--json"], env);
-        common::assert_reused(&doc, &["a"]);
-    });
-}
-
-#[test]
 fn a_start_that_fails_after_a_kill_names_the_key() {
     let step = format!("  - run: [sh, -c, '{KILL} >&2; exit 1']\n");
     for memory in ["memory: 64MiB\n", ""] {

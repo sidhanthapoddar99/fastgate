@@ -20,6 +20,7 @@ use crate::files::Stop;
 use crate::files::seen::Look;
 use crate::files::stamp::refused;
 use crate::outputs::{Outputs, Proof};
+use fastgate_base::ignored::cargo_builds_in;
 use fastgate_workspace::config::IgnoreDecision;
 use fastgate_workspace::git::Repo;
 use kind::{Child, Kind, known};
@@ -151,12 +152,7 @@ impl<'a> Walk<'a> {
             && !self.wanted.programs
             && !self.globs.below(path)
             && !self.globs.named(path)
-            && self
-                .look
-                .root
-                .join(path)
-                .join(fastgate_base::ignored::CARGO_MARKER)
-                .is_file()
+            && cargo_builds_in(&self.look.root.join(path))
         {
             return Ok(());
         }
@@ -396,8 +392,7 @@ impl<'a> Walk<'a> {
             "vendor" if self.wanted.vendor => VENDOR.iter().any(|file| folder.join(file).is_file()),
             _ => {
                 self.wanted.python && folder.join("pyvenv.cfg").is_file()
-                    || self.wanted.programs
-                        && folder.join(fastgate_base::ignored::CARGO_MARKER).is_file()
+                    || self.wanted.programs && cargo_builds_in(&folder)
             }
         }
     }

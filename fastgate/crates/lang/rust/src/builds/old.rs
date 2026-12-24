@@ -18,7 +18,7 @@ use super::{cargo_config, native_settings, workspace};
 use crate::clippy;
 use fastgate_base::fs::flock::FileLock;
 use fastgate_base::fs::upkeep::{self, bytes};
-use fastgate_base::ignored::CARGO_LOCKS;
+use fastgate_base::ignored::{CACHE_TAG, CARGO_LOCKS};
 use fastgate_base::time::now_ms;
 use fastgate_workspace::config::Run;
 use serde::Serialize;
@@ -30,8 +30,7 @@ use versions::Version;
 
 /// How long a folder stays as it is after a cleanup that ended.
 const AGAIN: Duration = Duration::from_secs(24 * 60 * 60);
-/// What Cargo writes into every build folder it makes.
-const TAG: &str = "CACHEDIR.TAG";
+/// What the tag says that Cargo writes into every build folder it makes.
 const TAG_STARTS: &str = "Signature: 8a477f597d28d172789f06886806bc55\n";
 const TAG_OF_CARGO: &str = "created by cargo";
 /// The folder that holds what was moved aside and is not deleted yet.
@@ -330,12 +329,12 @@ fn locks(profile: &Path) -> Vec<PathBuf> {
 }
 
 /// Whether Cargo builds in the folder, as its own mark there says, or fastgate's. Cargo marks only a
-/// folder that it made itself, and fastgate makes the folder before the first build there.
+/// folder that it made itself, and one that fastgate 0.7.2 or older made for it has no mark.
 fn of_cargo(build: &Path) -> bool {
     if crate::stale_guard::has_records(build) {
         return true;
     }
-    let tag = fastgate_base::fs::regular::read(&build.join(TAG), 4096);
+    let tag = fastgate_base::fs::regular::read(&build.join(CACHE_TAG), 4096);
     let tag = tag.ok().flatten().unwrap_or_default();
     let tag = String::from_utf8_lossy(&tag);
     tag.starts_with(TAG_STARTS) && tag.contains(TAG_OF_CARGO)

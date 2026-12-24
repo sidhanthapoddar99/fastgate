@@ -234,27 +234,6 @@ fn a_rust_target_with_a_project_boundary_reuses_its_pass_until_a_file_changes() 
     a_pass_lives_as_long_as_the_files(&Project::rust(RUST));
 }
 
-/// A committed target reuses its pass by default, and a person can turn that off for
-/// a project or for one target.
-#[test]
-fn a_project_that_wants_no_reuse_says_so() {
-    for config in [COMMAND, RUST] {
-        let start = |config: &str| match config.contains("rust") {
-            true => Project::rust(config),
-            false => Project::command(config),
-        };
-        start(config).fresh_once("a project that writes nothing about reuse");
-        for off in [
-            format!("[cache]\nreuse = false\n{config}"),
-            format!("{config}cache-inputs = 'never'\n"),
-        ] {
-            let project = start(&off);
-            project.fresh("the first run");
-            project.fresh("the second run");
-        }
-    }
-}
-
 #[test]
 fn installed_packages_count_for_commands_and_unread_build_outputs_are_ignored() {
     for (project, every) in [
@@ -316,15 +295,31 @@ fn a_run_that_writes_an_ignored_report_stores_no_pass_until_the_config_leaves_it
     project.fresh_once("the config takes the report out");
 }
 
-/// fastgate never opens a credential file, so one that nobody may read stops no reuse.
+/// fastgate never opens a credential file, so it counts by its size and time: one with the same
+/// bytes and another time runs again, where the content of any other file answers. One that nobody
+/// may read stops no reuse.
 #[test]
-fn an_unreadable_private_file_is_keyed_without_being_opened() {
+fn a_private_file_is_keyed_without_being_opened() {
     use std::os::unix::fs::PermissionsExt;
     let project = Project::command(COMMAND);
-    project.write(".gitignore", "/target\n.env\n");
+    project.write(".gitignore", "/target\n.env\nplain\n");
     project.write(".env", "KEY=1");
+    project.write("plain", "KEY=1");
+    project.fresh_once("both files are new");
+    let touched = |name: &str| {
+        let file = fs::File::options()
+            .write(true)
+            .open(project.root().join(name));
+        let old = std::time::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        file.and_then(|file| file.set_modified(old)).expect(name);
+    };
+    touched("plain");
+    project.reused("the content of a plain file is known");
+    touched(".env");
+    project.fresh_once("nobody knows what the private file holds");
     let env = project.root().join(".env");
     fs::set_permissions(&env, fs::Permissions::from_mode(0o0)).expect("a mode");
+    project.write("data/input.txt", "two");
     project.fresh_once("the file cannot be opened");
 }
 

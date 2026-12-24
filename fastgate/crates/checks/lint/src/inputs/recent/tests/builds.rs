@@ -165,6 +165,17 @@ fn a_build_folder_that_git_tracks_a_file_in_is_scanned() {
 }
 
 #[test]
+fn a_declared_folder_is_left_out_even_if_git_tracks_a_file_in_it() {
+    let build = Build::new();
+    build.write("data/README", "a tracked file");
+    build.git(&["add", "data/README"]);
+    let change = |build: &Build| build.write("data/base", "new");
+    assert!(!build.holds("/data/", &[], change).unwrap());
+    let held = build.holds("", &[], |build| build.write("data/base", "newer"));
+    assert_eq!(refused(&build, held), Path::new("data/base"));
+}
+
+#[test]
 fn a_build_folder_that_git_does_not_ignore_is_scanned() {
     let build = Build::new();
     build.write(".gitignore", "");

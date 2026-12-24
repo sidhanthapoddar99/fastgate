@@ -107,3 +107,76 @@ fn child_between_stage_and_publication() {
         .unwrap();
     let _ = std::io::Read::read(&mut socket, &mut [0u8]);
 }
+
+#[cfg(all(test, unix))]
+mod modes {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// Bytes, files and folder modes all count. A copy that differs goes, and one without a readable
+    /// record stays, because nobody knows whose it is.
+    #[test]
+    fn only_an_unchanged_copy_with_its_record_is_handed_out() {
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let set = |path: &Path, mode| fs::set_permissions(path, fs::Permissions::from_mode(mode));
+        type Change<'a> = &'a dyn Fn(&Path, &Path);
+        let changes: [(&str, Change<'_>, bool, bool); 6] = [
+            ("nothing", &|_, _| (), true, true),
+            (
+                "a byte",
+                &|_, copy| fs::write(copy.join("data"), "seeD").unwrap(),
+                false,
+                false,
+            ),
+            (
+                "a file less",
+                &|_, copy| fs::remove_file(copy.join("data")).unwrap(),
+                false,
+                false,
+            ),
+            (
+                "a folder's mode",
+                &|_, copy| set(&copy.join("nested"), 0o700).unwrap(),
+                false,
+                false,
+            ),
+            (
+                "no record",
+                &|key, _| fs::remove_file(key.join(RECEIPT)).unwrap(),
+                false,
+                true,
+            ),
+            (
+                "a torn record",
+                &|key, _| fs::write(key.join(RECEIPT), "{\"generation\":").unwrap(),
+                false,
+                true,
+            ),
+        ];
+        for (name, change, restored, kept) in changes {
+            let home = tempfile::tempdir().unwrap();
+            let seed = Claimed::claim(&home.path().join("seed")).unwrap();
+            fs::write(seed.path().join("data"), "seed").unwrap();
+            fs::create_dir(seed.path().join("nested")).unwrap();
+            fs::write(seed.path().join("nested/more"), "more").unwrap();
+            set(&seed.path().join("nested"), 0o710).unwrap();
+            let slot = lock(home.path(), KEY);
+            let seal = slot.stage(&seed, || Ok(())).unwrap().unwrap();
+            let key = Area::Resources.path(home.path()).join("prepared").join(KEY);
+            let copy = key.join(seal.generation.as_str());
+            slot.publish(seal).unwrap();
+            change(&key, &copy);
+            let mut target = Claimed::claim(&home.path().join("result")).unwrap();
+            let answer = slot.restore(&mut target, || Ok(())).unwrap();
+            assert_eq!((answer, copy.exists()), (restored, kept), "{name}");
+            if restored {
+                assert_eq!(mode(&target.path().join("nested")), 0o710);
+                let more = fs::read_to_string(target.path().join("nested/more"));
+                assert_eq!(more.unwrap(), "more");
+            } else {
+                let left = fs::read_dir(target.path()).unwrap().count();
+                assert_eq!(left, 0, "{name}: bad files reached the borrower");
+            }
+        }
+    }
+}

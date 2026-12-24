@@ -1,12 +1,13 @@
 //! The search of a lane's build folder for what Cargo did not make, and the removal of it.
 
 use fastgate_base::fs::file;
+use fastgate_base::ignored::{CACHE_TAG, CARGO_MARKER};
 use std::collections::BTreeSet;
 use std::fs::{self, Metadata};
 use std::path::{Path, PathBuf};
 
 /// What Cargo and fastgate make at the top of Cargo's build folder, beside one folder per profile.
-const TOP: [&str; 3] = ["CACHEDIR.TAG", ".rustc_info.json", "tmp"];
+const TOP: [&str; 3] = [CACHE_TAG, CARGO_MARKER, "tmp"];
 /// How every name starts that fastgate's check for stale builds gives there.
 const OURS: &str = ".fastgate-";
 /// What marks a profile's folder.

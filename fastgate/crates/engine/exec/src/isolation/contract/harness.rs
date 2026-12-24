@@ -121,6 +121,19 @@ pub(super) fn made(subject: Subject, faults: &[Fault]) -> Made {
     }
 }
 
+/// Stops `unit` for `reason` until it is shown empty at its backend's bar. A machine under load can
+/// take longer than the grace to end a killed process. The answer is then not known yet, so the
+/// unit is asked again.
+pub(super) fn shown_empty(unit: &Unit, reason: StopReason) {
+    for _ in 0..20 {
+        match unit.retire(reason, GRACE) {
+            Retirement::Proved(proof) => return assert!(proof.meets(unit.kind().retirement())),
+            Retirement::Unknown(why) => assert!(why.contains("before its deadline"), "{why}"),
+        }
+    }
+    panic!("the unit was never shown empty");
+}
+
 impl Made {
     /// Starts `script` with `files` as its arguments in the target's unit, held.
     pub(super) fn spawn(&self, dir: &Path, script: &str, files: &[&Path]) -> Held {
@@ -140,10 +153,7 @@ impl Made {
 
     /// Ends every process of the target's unit and checks it was shown empty.
     pub(super) fn retire_target(&self) {
-        match self.target.retire(StopReason::Cancel, GRACE) {
-            Retirement::Proved(proof) => assert!(proof.meets(self.target.kind().retirement())),
-            Retirement::Unknown(why) => panic!("the target was not shown retired: {why}"),
-        }
+        shown_empty(&self.target, StopReason::Cancel);
     }
 
     pub(super) fn membership(&self, unit: &Unit, pid: u32) -> Membership {

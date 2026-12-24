@@ -111,10 +111,11 @@ fn stalled_removal_declines_ram_at_the_deadline_without_holding_admission() {
     let (resume, blocked) = mpsc::channel();
     let (complete, result) = mpsc::channel();
     let peer = store.clone();
+    let ends = Instant::now() + Duration::from_secs(2);
     let attempt = std::thread::spawn(move || {
         let admission = peer.admission().expect("producer admission");
         let _stall = disk::install_eviction_stall(Some((entered, blocked)));
-        let cutoff = MonotonicDeadline::after(Duration::from_secs(2)).expect("placement deadline");
+        let cutoff = MonotonicDeadline::from_instant(ends).expect("placement deadline");
         let claim = claim_before(admission, cutoff, peer, 8192, 8192, next, None);
         complete
             .send(claim.err().map(|error| error.kind()))
@@ -123,8 +124,9 @@ fn stalled_removal_declines_ram_at_the_deadline_without_holding_admission() {
     stall
         .recv_timeout(Duration::from_secs(5))
         .expect("eviction reached the stall");
+    // An attempt that held it would give it back at its own end, and no sooner.
     let other = store
-        .admission_for_start(Some(Instant::now() + Duration::from_millis(250)))
+        .admission_for_start(Some(ends))
         .expect("another admission succeeds during the stalled removal");
     other.release().unwrap();
     assert_eq!(

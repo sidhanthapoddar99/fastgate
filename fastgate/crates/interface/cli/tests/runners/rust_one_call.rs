@@ -173,15 +173,17 @@ fn kinds_that_would_give_a_member_a_test_it_does_not_run_stay_apart() {
     passed(&doc, "gamma", 3);
 }
 
+/// `gamma` is not selected and does not compile. `beta` turns on `dep`'s `extra` in the group, so
+/// `alpha` tells whether it was built alone, as the report says.
 #[test]
-fn a_broken_featured_member_leaves_the_others_green_through_their_own_builds() {
+fn a_broken_member_leaves_the_others_green_through_their_own_builds() {
     let sample = workspace("");
     let root = sample.dir.path();
     fs::write(root.join("gamma/src/lib.rs"), "invalid Rust code").expect("break");
     fs::write(root.join("alpha/build.rs"), SLOW_BUILD).expect("hold alpha back");
     fs::write(
         root.join("alpha/src/lib.rs"),
-        "#[test]\nfn alpha() { assert!(cfg!(feature = \"probe\")); }\n",
+        "#[test]\nfn alpha() { assert!(cfg!(feature = \"probe\") && !dep::extra()); }\n",
     )
     .expect("alpha needs only its own feature");
     commit(root);
@@ -195,6 +197,8 @@ fn a_broken_featured_member_leaves_the_others_green_through_their_own_builds() {
         calls[0].contains("--features alpha/probe,gamma/fast"),
         "{calls:?}"
     );
+    let one = |call: &String| packages(call).len() == 1;
+    assert!(calls[1..].iter().all(one), "then one alone: {calls:?}");
     let alone: Vec<&String> = calls[1..]
         .iter()
         .filter(|call| packages(call) == ["alpha"])
@@ -204,6 +208,14 @@ fn a_broken_featured_member_leaves_the_others_green_through_their_own_builds() {
     passed(&doc, "alpha", 1);
     assert_eq!(target(&doc, "alpha")["rust_build"], "alone", "{doc}");
     passed(&doc, "beta", 2);
+    // The group's build may have reached `beta` before it stopped.
+    let built_alone = calls[1..].iter().any(|call| packages(call) == ["beta"]);
+    let expected = if built_alone { "alone" } else { "group" };
+    assert_eq!(
+        target(&doc, "beta")["rust_build"],
+        expected,
+        "{calls:?}\n{doc}"
+    );
 }
 
 /// `alpha-plain` tests `alpha` with no features. One call would build `alpha` once, with
@@ -318,12 +330,6 @@ fn warm(sample: &Sample, targets: &[&str]) -> Value {
     doc
 }
 
-/// Checks that `alpha` matched no stored pass in the run that `doc` reports.
-fn alpha_ran_fresh(doc: &Value, why: &str) {
-    let state = &target(doc, "alpha")["cache"]["state"];
-    assert_eq!(state, "fresh", "{why}: {doc}");
-}
-
 /// `solo` tests `dep` in its own output folder, so it never builds with `alpha`'s group. Every
 /// run below selects it, so every run has the same shape and the same environment, and only the
 /// build `alpha` gets can tell its passes apart.
@@ -352,42 +358,30 @@ fn cached() -> Sample {
     sample
 }
 
-/// The pass `alpha` stored from its group's call, which turns `dep`'s `extra` on, is reused by the
-/// next group run but never by a run that builds `alpha` alone, where `extra` is off.
+/// `alpha` alone has `dep`'s `extra` off, and its group's call turns it on. Neither build's pass is
+/// ever reused by the other one.
 #[test]
-fn a_pass_from_the_group_call_is_never_reused_by_an_alone_build() {
+fn a_pass_is_never_reused_by_a_build_made_another_way() {
     let sample = cached();
-    expect_extra(&sample);
-    commit(sample.dir.path());
-    let first = warm(&sample, &["alpha", "beta", "solo"]);
-    passed(&first, "alpha", 1);
-    assert_eq!(target(&first, "alpha")["rust_build"], "group", "{first}");
-    let again = run_shared(&sample, &["alpha", "beta", "solo"]);
-    assert_reused(&again, &["alpha"]);
-    // `solo` reuses its pass, so the environment is the same and only `alpha`'s build differs.
-    let alone = run_shared(&sample, &["alpha", "solo"]);
-    assert_reused(&alone, &["solo"]);
-    alpha_ran_fresh(&alone, "an alone build matched the group's pass");
-    assert_eq!(target(&alone, "alpha")["status"], "failed", "{alone}");
-    assert_eq!(target(&alone, "alpha")["rust_build"], "alone", "{alone}");
-}
-
-/// The pass `alpha` stored alone, with `extra` off, is never reused by a group run.
-#[test]
-fn a_pass_from_an_alone_build_is_never_reused_by_the_group_call() {
-    let sample = cached();
-    let first = warm(&sample, &["alpha", "solo"]);
-    passed(&first, "alpha", 1);
-    assert_eq!(target(&first, "alpha")["rust_build"], "alone", "{first}");
-    let again = run_shared(&sample, &["alpha", "solo"]);
-    assert_reused(&again, &["alpha"]);
-    let grouped = run_shared(&sample, &["alpha", "beta", "solo"]);
-    assert_reused(&grouped, &["solo"]);
-    alpha_ran_fresh(&grouped, "a group build matched alpha's pass built alone");
-    assert_eq!(target(&grouped, "alpha")["status"], "failed", "{grouped}");
-    assert_eq!(
-        target(&grouped, "alpha")["rust_build"],
-        "group",
-        "{grouped}"
-    );
+    let (alone, group) = (&["alpha", "solo"][..], &["alpha", "beta", "solo"][..]);
+    for (own, build, other, others) in [
+        (alone, "alone", group, "group"),
+        (group, "group", alone, "alone"),
+    ] {
+        if build == "group" {
+            expect_extra(&sample);
+            commit(sample.dir.path());
+        }
+        let first = warm(&sample, own);
+        passed(&first, "alpha", 1);
+        assert_eq!(target(&first, "alpha")["rust_build"], build, "{first}");
+        assert_reused(&run_shared(&sample, own), &["alpha"]);
+        let next = run_shared(&sample, other);
+        // `solo` reuses its pass, so the environment is the same and only `alpha`'s build differs.
+        assert_reused(&next, &["solo"]);
+        let alpha = target(&next, "alpha");
+        assert_eq!(alpha["cache"]["state"], "fresh", "{others}: {next}");
+        assert_eq!(alpha["status"], "failed", "{next}");
+        assert_eq!(alpha["rust_build"], others, "{next}");
+    }
 }

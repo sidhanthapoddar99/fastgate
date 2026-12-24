@@ -109,6 +109,9 @@ mod tests {
         let chosen = Trimpath::resolve(Some(false), &target, inherited);
         assert_eq!(chosen.argument(), None);
         assert_eq!(chosen.reason(), "Go trimpath is enabled by target GOFLAGS");
+        let target = BTreeMap::from([("GOFLAGS".into(), "-trimpath=false".into())]);
+        let chosen = Trimpath::resolve(None, &target, || Some("-trimpath".into()));
+        assert_eq!(chosen.reason(), "Go trimpath is disabled by target GOFLAGS");
         let cleared = BTreeMap::from([("GOFLAGS".into(), String::new())]);
         let chosen = Trimpath::resolve(None, &cleared, inherited);
         assert_eq!(chosen.argument(), Some("-trimpath"));

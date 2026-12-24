@@ -4,7 +4,7 @@ use super::*;
 use crate::verdict_cache::preparation::{Evidence, Revisions, Seal};
 use crate::verdict_cache::snapshot;
 
-fn consumers() -> Checkout {
+pub(super) fn consumers() -> Checkout {
     let mut checkout = Checkout::new(vec!["native".into(), "web".into()], |_| "seed");
     // These are input lookups only. Give the scripts a local interpreter
     // path even on hosts where the shell is not installed.
@@ -150,7 +150,7 @@ fn with_a_user_of_the_include() -> Checkout {
     c
 }
 
-fn recommit(c: &mut Checkout) {
+pub(super) fn recommit(c: &mut Checkout) {
     let root = c.loaded.root.clone();
     committed_checkout(&root);
     c.loaded = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
@@ -173,6 +173,16 @@ fn a_new_name_beside_the_reads_that_no_read_counts_stops_no_consumer() {
     keyed(with_a_user_of_the_include(), built, None);
     let route = |c: &Checkout| fs::create_dir_all(c.loaded.root.join("web/data/target")).unwrap();
     keyed(with_read_folders("'web/data/target/none.txt'"), route, None);
+    // Python makes its bytecode from the source beside it, and never loads it without that.
+    let mut c = with_read_folders(TREE);
+    put(&c, "web/data/mod.py", "V = 1\n");
+    c.write(
+        ".gitignore",
+        "node_modules/\ntarget/\n.venv/\n__pycache__/\n",
+    );
+    recommit(&mut c);
+    let bytecode = "web/data/__pycache__/mod.cpython-314.pyc";
+    keyed(c, |c| put(c, bytecode, "code"), None);
 }
 
 /// Every change a read counts still stops the consumer: a new file a read matches, one deleted
@@ -305,7 +315,7 @@ fn borrowed(between: fn(&Checkout)) -> bool {
 }
 
 /// Writes `text` at `path`, making its folders.
-fn put(c: &Checkout, path: &str, text: &str) {
+pub(super) fn put(c: &Checkout, path: &str, text: &str) {
     let path = c.loaded.root.join(path);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, text).unwrap();
@@ -410,7 +420,7 @@ fn keyed(c: Checkout, change: impl FnOnce(&Checkout), web_change: Option<&str>) 
 }
 
 /// The coordinator's look of every consumer, from `dir`.
-fn looked(c: &Checkout, dir: &Folder, languages: &Languages<'_>) -> Revisions {
+pub(super) fn looked(c: &Checkout, dir: &Folder, languages: &Languages<'_>) -> Revisions {
     let mut coordinator = c.run(&c.home, dir, languages);
     coordinator.capture_preparation();
     let jobs = c
@@ -496,7 +506,7 @@ fn compare_named(c: Checkout, change: impl FnOnce(&Checkout), web: Expect<'_>) {
 
 /// Makes the files that a coordinator hands its workers in `dir`, as the queue makes them in its
 /// own folder.
-fn handing(dir: &Folder) -> impl Fn() -> std::io::Result<tempfile::NamedTempFile> {
+pub(super) fn handing(dir: &Folder) -> impl Fn() -> std::io::Result<tempfile::NamedTempFile> {
     let dir = dir.path().to_owned();
     move || {
         let mut name = tempfile::Builder::new();

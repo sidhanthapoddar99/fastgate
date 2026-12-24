@@ -52,17 +52,87 @@ fn recipe(text: &str) -> Checkout {
     c
 }
 
+/// Programs and scripts that the commands of a resource can name.
+fn tools(c: &Checkout) {
+    for (file, text) in [
+        ("seed", "#!/usr/bin/env seed-tool\n"),
+        ("bin/seed-tool", "#!/bin/sh\n"),
+        ("bin/retire-tool", "#!/bin/sh\n"),
+        ("stop-{blue}.sh", "exit 0"),
+        ("seed-{blue}.sh", "exit 0"),
+        ("start-1048576.sh", "exit 0"),
+    ] {
+        let path = c.loaded.root.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, text).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    committed_checkout(&c.loaded.root);
+}
+
+/// No `inputs` name the file, only the command does, and the `PATH` is the step's own.
+#[test]
+fn a_file_that_a_command_names_in_any_way_changes_only_consumers() {
+    let on_path = "env: {PATH: 'bin:/usr/bin:/bin'}";
+    let start = "start: [{run: ['true']}]";
+    for (file, steps) in [
+        (
+            "bin/retire-tool",
+            format!("{start}\nstop: [{{run: [env, retire-tool], {on_path}}}]"),
+        ),
+        (
+            "bin/retire-tool",
+            format!("{start}\nstop: [{{run: [sh, -c, 'retire-tool'], {on_path}}}]"),
+        ),
+        (
+            "stop-{blue}.sh",
+            format!("{start}\nstop: [{{run: [sh, 'stop-{{{{blue}}}}.sh']}}]"),
+        ),
+        (
+            "seed-{blue}.sh",
+            "start: [{run: [sh, -c, 'sh \"seed-{{blue}}.sh\"']}]\nstop: []".to_owned(),
+        ),
+        (
+            "start-1048576.sh",
+            "memory: 1MiB\nstart: [{run: [sh, 'start-{memory}.sh']}]\nstop: []".to_owned(),
+        ),
+        (
+            "bin/seed-tool",
+            format!("start: [{{run: [./seed], {on_path}}}]\nstop: []"),
+        ),
+    ] {
+        let c = recipe(&format!("inputs: []\n{steps}"));
+        tools(&c);
+        c.prime(&c.names);
+        let all = ["copy", "mail", "plain"];
+        assert_eq!(reused(&c, "same", || {}), all, "{steps}");
+        let named = c.loaded.root.join(file);
+        let text = fs::read_to_string(&named).unwrap();
+        fs::write(&named, text + "\n# change\n").unwrap();
+        assert_eq!(reused(&c, "change", || {}), ["plain"], "{steps}");
+    }
+}
+
 #[test]
 fn resource_declared_named_and_ignored_files_change_only_consumers() {
     let c = recipe(
         "inputs: ['*.sql', 'generated/*.sql']\nstart: [{run: [cat, '--read=implicit.txt']}]\nstop: []",
     );
+    // Every resource depends on the whole folder of scripts, also on one that no command names.
+    let scripts = c.loaded.root.join(".fastgate/resources/scripts/deep");
+    fs::create_dir_all(&scripts).unwrap();
+    c.write(".fastgate/resources/scripts/deep/hidden.sh", "one");
+    committed_checkout(&c.loaded.root);
     c.prime(&c.names);
-    assert_eq!(reused(&c, "hit", || {}), ["copy", "mail", "plain"]);
-    for (index, path) in ["seed.sql", "implicit.txt", "generated/data.sql"]
-        .into_iter()
-        .enumerate()
-    {
+    let all = ["copy", "mail", "plain"];
+    assert_eq!(reused(&c, "hit", || {}), all);
+    let files = [
+        "seed.sql",
+        "implicit.txt",
+        "generated/data.sql",
+        ".fastgate/resources/scripts/deep/hidden.sh",
+    ];
+    for (index, path) in files.into_iter().enumerate() {
         c.write(path, "two");
         assert_eq!(
             reused(&c, &format!("changed-{index}"), || {}),
@@ -71,8 +141,21 @@ fn resource_declared_named_and_ignored_files_change_only_consumers() {
         );
         c.write(path, "one");
     }
-    c.write("generated/new.sql", "added");
-    assert_eq!(reused(&c, "added", || {}), ["plain"]);
+    for (index, path) in [
+        "generated/new.sql",
+        ".fastgate/resources/scripts/deep/more.sh",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        c.write(path, "added");
+        let at = format!("added-{index}");
+        assert_eq!(reused(&c, &at, || {}), ["plain"], "{path}");
+        fs::remove_file(c.loaded.root.join(path)).unwrap();
+    }
+    assert_eq!(reused(&c, "as before", || {}), all);
+    fs::remove_file(scripts.join("hidden.sh")).unwrap();
+    assert_eq!(reused(&c, "one less", || {}), ["plain"]);
 }
 
 #[test]
@@ -80,6 +163,8 @@ fn command_resource_cache_never_and_unpinned_fetch_are_never_credited() {
     for text in [
         "inputs: []\ncache: never\nstart: [{run: ['true']}]\nstop: []",
         "inputs: []\nstart: [{run: [sh, -c, 'curl https://example.invalid/data']}]\nstop: []",
+        // Each copy could find another program in its own folder.
+        "inputs: []\nstart: [{run: ['true'], env: {PATH: '{dir}:/usr/bin:/bin'}}]\nstop: []",
     ] {
         let c = recipe(text);
         let lang = StubRust::default();

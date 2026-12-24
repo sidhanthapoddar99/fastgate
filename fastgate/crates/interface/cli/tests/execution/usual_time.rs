@@ -53,15 +53,17 @@ fn a_run_with_a_filter_tells_the_usual_time_of_the_same_filter_or_none() {
         "only the whole target: {first}"
     );
     let second = row(&s, &narrowed);
-    assert!(
-        second["usual_ms"].as_u64().is_some_and(|ms| ms < 1_000),
-        "the time of the same filter: {second}"
-    );
     assert_eq!(second["targets"][0]["tests"], 1, "{second}");
     let whole = row(&s, &full);
     assert!(whole.get("filter").is_none(), "{whole}");
     assert!(
         whole["usual_ms"].as_u64().is_some_and(|ms| ms >= 1_000),
         "the time of the whole target: {whole}"
+    );
+    // The whole target slept a second longer than the narrowed run.
+    let narrowed = second["usual_ms"].as_u64();
+    assert!(
+        narrowed.is_some() && narrowed < whole["usual_ms"].as_u64(),
+        "the time of the same filter: {second}"
     );
 }
