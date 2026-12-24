@@ -1,4 +1,4 @@
-use super::{Held, Ready, Width, leaf_width, useful_width, width_beside};
+use super::{Held, Ready, leaf_width, split, useful_width, width_beside};
 use fastgate_workspace::config::keys::target::RunIgnored;
 use fastgate_workspace::config::{
     GoTest, RunKind, RustBuild, RustTargets, RustTest, Suite, SuiteTool,
@@ -59,18 +59,6 @@ fn widths(
         ready.iter().map(|(name, kind)| new(name, kind)),
         |_, _, _| false,
     )
-}
-
-/// The threads that the split gives each leaf it starts.
-fn split<'a>(
-    width: u32,
-    held: &[Held],
-    parallel: bool,
-    ready: impl IntoIterator<Item = Ready<'a, &'static str>>,
-    ends_first: impl Fn(&&'static str, Option<&&'static str>, u32) -> bool,
-) -> BTreeMap<&'static str, u32> {
-    let widths = super::split(width, held, parallel, ready, ends_first).into_iter();
-    widths.map(|(id, width)| (id, width.threads)).collect()
 }
 
 /// Threads that are taken, and nobody knows for how long.
@@ -548,39 +536,4 @@ fn a_count_of_tests_never_takes_a_thread_that_a_copy_needs() {
     };
     let split = split(8, &[], true, [ready], |_, _, _| false);
     assert_eq!(split, BTreeMap::from([("a", 4)]));
-}
-
-/// Where threads that the split gives a leaf turn out to be in use, it starts on what it would have
-/// waited for, and never on fewer: half of what it can use, or its part of the work when that is
-/// less.
-#[test]
-fn a_leaf_settles_for_the_threads_that_it_waits_for() {
-    let (jest, one) = (suite(SuiteTool::Jest, true), command(false));
-    let alone = |leaf| {
-        let widths = super::split(8, &[], true, [leaf], |_, _, _| false);
-        let width = widths.into_values().next().expect("it starts");
-        (width.threads, width.least)
-    };
-    assert_eq!(alone(new("a", &jest)), (8, 4));
-    assert_eq!(alone(with_tests("a", &jest, 3)), (3, 2));
-    assert_eq!(alone(new("a", &one)), (1, 1));
-    let pool = Ready {
-        least: 6,
-        ..new("a", &jest)
-    };
-    assert_eq!(alone(pool), (8, 6), "no fewer than its range");
-
-    // `small` has a tenth of the work, and gets six threads only because `few` can use no more.
-    let few = Ready {
-        cases: NonZeroU32::new(2),
-        ..sized("few", &jest, 90)
-    };
-    let small = sized("small", &jest, 10);
-    let widths = super::split(8, &[], true, [few, small], |_, _, _| false);
-    let width = |threads, least| Width { threads, least };
-    let expected = [("few", width(2, 1)), ("small", width(6, 1))];
-    assert_eq!(widths, BTreeMap::from(expected));
-    // One that starts on fewer than it waits for, because it ends soon, has no more to give up.
-    let widths = super::split(8, &held(&[6]), true, [new("a", &jest)], |_, _, _| true);
-    assert_eq!(widths["a"], width(2, 2));
 }

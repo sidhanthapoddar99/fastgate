@@ -34,7 +34,7 @@ use fastgate_run::session::{
 use fastgate_run::verdict_cache::Waited;
 use fastgate_run::verdict_cache::built_beside::Builds;
 use fastgate_run::verdict_cache::unsettled::{Unsettled, may_not_fit};
-use fastgate_run::width::{Ready, Width, split};
+use fastgate_run::width::{Ready, split};
 use fastgate_workspace::config::JobId;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -645,7 +645,7 @@ impl Driver<'_, '_> {
         let result = batch.graph.submit_ready_where(
             |id| ready.contains_key(id),
             |id| {
-                let threads = ready[id].threads;
+                let threads = ready[id];
                 let mut logs = logs;
                 if matches!(id, JobId::Target(name) if !config.runs[name].needs.is_empty())
                     && let LogDirectory::Invocation(identity) = logs
@@ -753,47 +753,42 @@ impl Driver<'_, '_> {
 
     /// The run of each leaf in `ready` that may start now: every Rust one, whose builds and cases
     /// take their room themselves, and each suite whose slots and memory are free. The others wait
-    /// in the run's line. A suite may get fewer slots than it asked for: with a range of copies, or once
-    /// others kept the rest for a while. `ready` then gives it that many threads.
+    /// in the run's line. A suite with a range of copies may get fewer slots than it asked for, and
+    /// `ready` then gives it that many threads.
     fn fund(
         &self,
         batch: &mut Batch,
-        ready: &mut BTreeMap<JobId, Width>,
+        ready: &mut BTreeMap<JobId, u32>,
     ) -> Result<BTreeMap<JobId, RunId>, Failure> {
         let config = &self.work.loaded.config;
         batch
             .suites
             .leave(|id| ready.contains_key(id))
             .map_err(fault)?;
-        let settles = batch.suites.settles(batch.width).map_err(fault)?;
         let window = std::cell::OnceCell::new();
         let mut runs = BTreeMap::new();
         // In the run's order, so of two that fit only one at a time the first gets the room.
         let mut order: Vec<_> = ready.iter_mut().collect();
         order.sort_by_key(|(id, _)| batch.places[*id]);
-        for (id, width) in order {
+        for (id, threads) in order {
             let run = &config.runs[id.run_name()];
             if self.is_rust(id) {
                 runs.insert(id.clone(), RunId::generate());
                 continue;
             }
-            // With a fixed number of copies it starts them all, on any number of threads.
-            if settles && self.work.loaded.copy_width(run) > 1 {
-                width.threads = width.least;
-            }
-            let slots = self.slots(id, width.threads);
-            let least = self.least_slots(id, slots, settles.then_some(width.least));
+            let slots = self.slots(id, *threads);
+            let least = self.least_slots(id, slots);
             let suite = Suite {
                 place: batch.places[id],
                 slots,
                 least,
-                processes: self.processes(id.run_name(), width.threads),
+                processes: self.processes(id.run_name(), *threads),
                 each: crate::languages::case_bytes(run),
                 passes: order::passes(batch, id, &window),
             };
             if let Some((run, got)) = batch.suites.start(id, suite).map_err(fault)? {
                 if got < slots {
-                    width.threads = got;
+                    *threads = got;
                 }
                 runs.insert(id.clone(), run);
             }
@@ -803,7 +798,7 @@ impl Driver<'_, '_> {
 
     /// What each leaf that could start and is not in `started` waits for: a build in its folder, the
     /// run's memory, what its service lacks, or threads.
-    fn waits(&self, batch: &Batch, started: &BTreeMap<JobId, Width>) -> BTreeMap<JobId, WaitFor> {
+    fn waits(&self, batch: &Batch, started: &BTreeMap<JobId, u32>) -> BTreeMap<JobId, WaitFor> {
         let allowed = batch.services.ready();
         let stop = match batch.services.stop() {
             Some(Stop::Copies) => WaitFor::Copies,
@@ -838,10 +833,10 @@ impl Driver<'_, '_> {
     }
 
     /// The fewest of its `slots` that the suite `id` starts on beside the cases that run now: all of
-    /// them, or fewer with a range of copies, or what it `settles` for.
-    fn least_slots(&self, id: &JobId, slots: u32, settles: Option<u32>) -> u32 {
-        let least = self.range_start(id.run_name()).or(settles);
-        least.map_or(slots, |least| least.min(slots))
+    /// them, or fewer with a range of copies.
+    fn least_slots(&self, id: &JobId, slots: u32) -> u32 {
+        self.range_start(id.run_name())
+            .map_or(slots, |least| least.min(slots))
     }
 
     fn databases(&self) -> Option<&crate::frame::worker::DatabaseWork> {
@@ -896,7 +891,7 @@ impl Driver<'_, '_> {
     /// The ready leaves that may start now, and each one's width. The suites and the shared steps
     /// divide the run's threads. A Rust target takes no part in that: it starts at once, is told how
     /// many cases it may run at once, and each of them takes a slot of its own.
-    fn widths(&self, batch: &Batch) -> BTreeMap<JobId, Width> {
+    fn widths(&self, batch: &Batch) -> BTreeMap<JobId, u32> {
         let config = &self.work.loaded.config;
         // While the shared steps run, only the leaves that need none may start.
         let allowed = batch.services.ready();
@@ -937,9 +932,8 @@ impl Driver<'_, '_> {
         });
         let mut widths = split(batch.width, &held, parallel, suites, ends_first);
         let kept = self.kept(batch);
-        for (id, width) in &mut widths {
-            width.threads = told(width.threads, self.slots(id, width.threads), kept);
-            width.least = width.least.min(width.threads);
+        for (id, threads) in &mut widths {
+            *threads = told(*threads, self.slots(id, *threads), kept);
         }
         widths.extend(self.rust_widths(batch, rust));
         widths
@@ -962,13 +956,12 @@ impl Driver<'_, '_> {
         &self,
         batch: &Batch,
         ready: impl Iterator<Item = &'i JobId>,
-    ) -> BTreeMap<JobId, Width> {
+    ) -> BTreeMap<JobId, u32> {
         let running = batch.active.keys().filter(|id| self.is_rust(id)).count();
         let kept = self.kept(batch);
         let named = |id: &JobId| {
             let kind = &self.work.loaded.config.runs[id.run_name()].kind;
-            let threads = fastgate_run::width::leaf_width(kind).min(kept);
-            (id.clone(), Width { threads, least: 1 })
+            (id.clone(), fastgate_run::width::leaf_width(kind).min(kept))
         };
         let more = (batch.width as usize).saturating_sub(running);
         ready.take(more).map(named).collect()
