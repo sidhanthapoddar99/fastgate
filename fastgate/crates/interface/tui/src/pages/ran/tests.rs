@@ -1,7 +1,7 @@
 //! What a detail tells of a run with several targets, read off the screen as a person does.
 
 use crate::testing::{Stage, story};
-use fastgate_base::progress::{State, Target};
+use fastgate_base::progress::{Late, State, Target};
 use fastgate_status::{Part, Status};
 use ratatui::crossterm::event::MouseEventKind;
 
@@ -23,6 +23,7 @@ pub(crate) fn several() -> Status {
             tests: Some(120),
             waits: None,
             needs: Vec::new(),
+            late: Vec::new(),
         }
     };
     let Some(Part::Read(queue)) = Some(&mut doc.queue) else {
@@ -119,6 +120,61 @@ fn a_running_run_lists_what_each_of_its_targets_does() {
             "reused",
         ],
     );
+}
+
+/// Two targets of [`several`] run long: one because of a test that hangs, one as a whole.
+fn hanging() -> Status {
+    let mut doc = several();
+    let now = doc.at_ms;
+    if let Part::Read(queue) = &mut doc.queue {
+        let late = |test: Option<&str>, ago: u64, not_back| Late {
+            test: test.map(str::to_owned),
+            started_ms: now - ago * SECOND,
+            usual_ms: Some(400),
+            cap_ms: Some(900 * SECOND),
+            not_back,
+        };
+        let targets = queue.running[0].targets.as_mut().expect("its targets");
+        targets[2].late = vec![late(Some("orders::waits_for_a_reply"), 63, None)];
+        targets[3].late = vec![late(None, 20, Some(14))];
+    }
+    doc
+}
+
+#[test]
+fn a_test_that_hangs_is_named_under_its_target() {
+    let screen = stage(hanging(), SIZE).screen(SIZE.0, SIZE.1);
+    in_order(
+        &screen,
+        &[
+            "▶ api ",
+            "! orders::waits_for_a_reply: 1m 03s, usually within 400ms",
+            "▷ web ",
+            "! far over its usual time, and 14 tests are not back",
+            "· docs ",
+        ],
+    );
+}
+
+/// A box with few rows has no line for a run's only target, so the test has a named line.
+#[test]
+fn a_small_box_names_the_test_that_hangs_too() {
+    let mut doc = hanging();
+    if let Part::Read(queue) = &mut doc.queue {
+        let run = &mut queue.running[0];
+        run.target = "api".into();
+        let targets = run.targets.as_mut().expect("its targets");
+        targets.retain(|t| t.name == "api");
+    }
+    let mut stage = stage(doc, SIZE);
+    let app = stage.app();
+    let (cx, shown) = (app.cx().expect("a document"), app.shown.as_ref());
+    let (width, rows) = (100, 24);
+    let room = crate::pages::Room { width, rows };
+    let detail = shown.expect("a page").model.detail(&cx, 0, room);
+    let lines = detail.lines.iter().map(|l| crate::widgets::plain(&l.spans));
+    let said = "Runs long    api: orders::waits_for_a_reply has run 1m 03s, usually within 400ms";
+    has(&lines.collect::<Vec<_>>().join("\n"), &[said]);
 }
 
 /// Its line says what the lines of many say, where the box has room for more than the key facts.

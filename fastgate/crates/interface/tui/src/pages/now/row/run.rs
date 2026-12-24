@@ -15,7 +15,7 @@ use crate::say::{fitting, list};
 use crate::theme::Role;
 use crate::widgets::bar::bar;
 use crate::widgets::{label, told, told_in, wrapped};
-use fastgate_base::progress::{State, Target};
+use fastgate_base::progress::{State, Target, runs_long};
 use fastgate_diag::room::ROOM;
 use fastgate_status::outcome;
 use fastgate_status::{CommandRun, Commands, QueueView, Running, TargetCost};
@@ -119,6 +119,7 @@ fn doing(cx: &Cx<'_>, r: &Running, room: Room) -> Vec<Line<'static>> {
     let said = [
         asked(r),
         does(r, room),
+        late(cx, r, room),
         waits(r),
         waited_for(cx, q, r),
         inside(cx, r),
@@ -157,6 +158,13 @@ fn does(r: &Running, room: Room) -> Fact {
         _ => return None,
     };
     Some(("Does", text.to_owned()))
+}
+
+/// What of its targets has gone on longest far over its usual time, where no line of a target says
+/// it.
+fn late(cx: &Cx<'_>, r: &Running, room: Room) -> Fact {
+    let targets = r.targets.as_deref().filter(|_| lined(r, room).is_none())?;
+    Some(("Runs long", runs_long(targets, cx.now_ms, fmt::took)?))
 }
 
 /// The targets that wait for room to start a command, and what the machine lacks.

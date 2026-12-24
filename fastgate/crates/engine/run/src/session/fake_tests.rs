@@ -154,6 +154,7 @@ fn run_with(
         queue_job: false,
         prepared: None,
         shares_passes: false,
+        hears: &|_| {},
     };
     let report = run(&req, &mut |_| {}, None).expect("the run reports");
     (report, runs)

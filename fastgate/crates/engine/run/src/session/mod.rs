@@ -99,6 +99,8 @@ pub struct Request<'a> {
     /// Whether another worker of this run may store a pass from a build this one makes, so a
     /// builder that stores none itself still names its compiler.
     pub shares_passes: bool,
+    /// Hears which tests have run for a while. Nothing the run does depends on it.
+    pub hears: &'a crate::running::Hears<'a>,
 }
 
 /// One target's result.

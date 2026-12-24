@@ -221,6 +221,7 @@ impl Starter<'_> {
         let (ctx, queue, work, lease) = (self.ctx, self.queue, self.work, &grant.lease);
         if let Some(live) = ctx.live {
             live.granted(lease.memory(), lease.threads());
+            live.stopped_by(grant.interrupt.flag());
             // Only a view reads it, so a run goes on without it.
             if let Ok(board) = queue.store.board(lease.run()) {
                 live.share(board);

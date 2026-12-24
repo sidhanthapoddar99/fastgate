@@ -1037,7 +1037,22 @@
               "filter": {"type": "string", "description": "The filter of a run that was given --filter or --case."},
               "usual_ms": {"type": "integer", "minimum": 0, "description": "The median time of its full runs, or of those with the same filter. Absent when it is not known."},
               "tests": {"type": "integer", "minimum": 0, "description": "The tests that the newest of those runs judged."},
-              "waits": {"type": "string", "description": "What the machine lacks, while a command of the target waits for room to start. Absent while none waits."}
+              "waits": {"type": "string", "description": "What the machine lacks, while a command of the target waits for room to start. Absent while none waits."},
+              "late": {
+                "type": "array",
+                "description": "What of the target has gone on far longer than it usually does, the longest first: more than twice its usual time and at least ten seconds over it, or with no usual time more than a tenth of its limit. Nothing is stopped by it. Absent while nothing does.",
+                "items": {
+                  "type": "object",
+                  "required": ["started_ms"],
+                  "properties": {
+                    "test": {"type": "string", "description": "The test. Absent for the target as a whole, when nothing says which of its tests it is."},
+                    "started_ms": {"type": "integer", "minimum": 0},
+                    "usual_ms": {"type": "integer", "minimum": 0, "description": "The time that 19 of 20 passes of the test stayed within, or the median time of the target. Absent when it is not known."},
+                    "cap_ms": {"type": "integer", "minimum": 0, "description": "The time the test may take at most."},
+                    "not_back": {"type": "integer", "minimum": 0, "description": "Only for the target as a whole: how many of its tests have not ended, by the number that its last such run had."}
+                  }
+                }
+              }
             }
           }
         },

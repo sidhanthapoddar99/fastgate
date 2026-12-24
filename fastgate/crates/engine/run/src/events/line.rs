@@ -11,9 +11,9 @@ pub enum Event {
     Start(Start),
     /// A case started. Jest reports none.
     Begin(CaseKey),
-    /// What runs now in the tool's own process, whose crash would leave no other word of it. It
-    /// needs no end: the next one replaces it. Only Jest reports these.
-    Now(CaseKey),
+    /// What runs now. It needs no end: the next one of its file replaces it. Only Jest reports
+    /// these.
+    Now(Now),
     Case(Case),
     File(FileEnd),
     /// A session fixture was set up, for the file that asked for it first.
@@ -63,6 +63,15 @@ pub struct CaseKey {
     pub project: Option<String>,
     /// Absent when the result belongs to the whole file, such as a failed import.
     pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Now {
+    #[serde(flatten)]
+    pub key: CaseKey,
+    /// It runs in the tool's own process, whose crash would leave no other word of it.
+    #[serde(default)]
+    pub own: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -115,6 +124,11 @@ pub struct End {
 }
 
 impl CaseKey {
+    /// The file, and the project that runs it.
+    pub(super) fn place(&self) -> (String, Option<String>) {
+        (self.file.clone(), self.project.clone())
+    }
+
     /// The case's ID in fastgate: its file, a space, its project when it has one, and its name.
     /// A result of the whole file has the file's name alone.
     pub fn id(&self) -> CaseId {

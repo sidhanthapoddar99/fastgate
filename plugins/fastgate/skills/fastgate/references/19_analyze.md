@@ -44,9 +44,9 @@ The output of `fastgate analyze --project shop --top 3`:
 ```text
 60 runs from 2026-12-16 15:24 to 2026-12-23 15:24, from this machine's store
 projects: shop-4f2a9c01d7be (60)
-of these runs, 2 do not say where their time went, 3 lack the core time of a target
+of these runs, 2 do not say where their time went, 4 targets lack their core time
 
-core time 2h57m (4 unknown), from command to verdict 53m02s, granted threads used 30%
+core time 2h57m (4 targets unknown), from command to verdict 53m02s, granted threads used 30%
 
 Where the time went
   stage        time  share

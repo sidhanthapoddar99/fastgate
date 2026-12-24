@@ -97,6 +97,10 @@ pub(super) fn runs(n: usize) -> String {
     fmt::count(n as u64, "run", "runs")
 }
 
+pub(super) fn targets(n: u64) -> String {
+    fmt::count(n, "target", "targets")
+}
+
 /// The command as it was typed, or the part of it that is kept.
 pub(super) fn command(run: &RunRow) -> String {
     match &run.args {

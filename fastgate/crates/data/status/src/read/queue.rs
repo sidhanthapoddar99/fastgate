@@ -405,6 +405,7 @@ mod tests {
                 tests: None,
                 waits: None,
                 needs: Vec::new(),
+                late: Vec::new(),
             }]
         };
         let whole = || Some(557_000);

@@ -7,6 +7,7 @@
 use super::folder;
 use fastgate_diag::{Diagnostic, ExitClass, Location, Severity};
 use serde::Serialize;
+use serde_json::Value;
 use std::fmt::Write;
 
 /// The next command this diagnostic's hint names: the occurrence's, else the code's, else
@@ -116,10 +117,44 @@ pub(crate) fn json(d: &Diagnostic) -> Json<'_> {
     }
 }
 
+/// Puts more notes before those of a diagnostic that a document already holds.
+pub(crate) fn note_first(diagnostic: &mut Value, more: &[String]) {
+    let Some(notes) = diagnostic["notes"].as_array_mut() else {
+        return;
+    };
+    notes.splice(0..0, more.iter().map(|note| Value::from(note.as_str())));
+    let Some(rendered) = diagnostic["rendered"].as_str() else {
+        return;
+    };
+    let after = ["  = note: ", "  hint: "].map(|start| rendered.find(start));
+    let at = after.into_iter().flatten().min().unwrap_or(rendered.len());
+    let lines: String = more
+        .iter()
+        .map(|note| format!("  = note: {note}\n"))
+        .collect();
+    let (before, rest) = rendered.split_at(at);
+    diagnostic["rendered"] = format!("{before}{lines}{rest}").into();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use fastgate_diag::codes;
+
+    #[test]
+    fn notes_that_come_later_read_as_if_they_had_been_there_first() {
+        for own in [vec![], vec!["one fact"]] {
+            let error = || Diagnostic::error(&codes::cli::USAGE, "bad flag");
+            let noted = |notes: &[&str]| notes.iter().fold(error(), |d, note| d.note(*note));
+            let mut late = serde_json::to_value(json(&noted(&own))).expect("JSON");
+            note_first(&mut late, &["first".into(), "second".into()]);
+            let whole = [&["first", "second"], &own[..]].concat();
+            assert_eq!(
+                late,
+                serde_json::to_value(json(&noted(&whole))).expect("JSON")
+            );
+        }
+    }
 
     #[test]
     fn text_has_cause_location_notes_and_hint() {

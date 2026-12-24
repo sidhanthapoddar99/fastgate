@@ -7,6 +7,8 @@ Added
 - **The live view's page Analytics shows where the time of your runs went.** Its tabs are Summary, Compare, Waits, Reuse and Failures, and each says what its command says: `fastgate analyze`, and `compare`, `machine`, `reuse` and `failures` after it. `t` changes the days and `p` the project, and `c` copies the command. The page opens at once and reads the runs in the background.
 - **Compare holds the runs against the days before, or against another version of fastgate** (`w`). It counts how many targets got clearly faster or slower, and a row says how much less or more, no clear difference or too few runs, as the command does.
 - **`e` on Analytics reads an export from another machine:** one of the zips that `fastgate export` wrote, with every tab.
+- **A run names a test that hangs.** When a test goes on far over its usual time, the live view, the plain output, the run's log, `fastgate queue` and `fastgate status --machine` say which target, which test, how long it has run and its usual time. "Far over" is one rule for every project: more than twice the usual time and at least 10 seconds over it, or for a new test more than a tenth of its time limit. It is only said: nothing is stopped or failed for it. Rust, pytest, Vitest, Jest, Go, CTest and `per-file` commands name the test or the file. For Bun, .NET, Unity and other commands, the line names the target and how many of its tests are not back. `fastgate gate` does not say it while it runs, because it shows no progress of its targets.
+- **The report of a run that was stopped, or of a target that met its time limit, names the tests that were still running,** with how long each ran.
 
 Changed
 
@@ -15,6 +17,8 @@ Changed
 - **Improve leaves out what nobody can act on:** suggestions that the last gate no longer found, and those with no measured gain. The last line says how many there are, and `l` shows them. One that a person marked stays in the list while a gate finds it.
 - **`fastgate improve` prints the same list,** joined in the same way with the findings of `fastgate analyze`. `--all` lists what is left out too. `--json` always holds everything, with the new list `changes`.
 - `fastgate analyze compare` says "faster" and "slower" for time. For core time and threads used it still says "less" and "more".
+- `fastgate analyze` says in one number how much of its core time is unknown: the targets for which nobody measured it. Before, one line counted targets and another line counted runs. In the JSON, `lacking.core_targets` is that number.
+- At its end, the live view of a run that could not go on shows the notes of the error, as the plain output does.
 - `fastgate improve` counts for a single long test at most what splitting it wins. Before, it gave the test the whole time of its target.
 
 ## 0.7.3

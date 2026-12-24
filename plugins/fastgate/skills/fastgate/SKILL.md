@@ -28,7 +28,7 @@ Find your task in the table. Open its file before your first command or edit for
 | See which projects fastgate keeps something of on this machine, or remove one: `fastgate projects` | `references/03_commands.md` § `fastgate projects` |
 | A target runs every time, or a pass looks wrong | `references/04_reuse.md` § A target runs every time? |
 | Read a failed run or an FG code | `references/10_fg-codes.md` |
-| A test is flaky or slow, or a case ran over its time limit | `references/07_flaky-and-slow.md` |
+| A test is flaky, slow or hangs, or a case ran over its time limit | `references/07_flaky-and-slow.md` |
 | A run waits, or stops for memory | `references/06_queue-and-status.md` |
 | Say where the time of many runs went and what is worth doing about it, or why one run took so long or failed, by the run ID a person gives you or from another machine's export: `fastgate analyze`. Say whether something got faster since a week, a version or a run, and on which day: `fastgate analyze compare` and `trend`. Say on which day, in which worktree or by which agent the time went, whether the machine held the runs back, what goes red again and again, or why targets ran again: `fastgate analyze time`, `machine`, `failures` and `reuse` | `references/19_analyze.md` |
 | Parse `--json` or the event stream, or branch on the exit code | `references/08_json-and-exit-codes.md` |

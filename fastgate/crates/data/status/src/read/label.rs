@@ -96,6 +96,7 @@ mod tests {
             tests: None,
             waits: None,
             needs: Vec::new(),
+            late: Vec::new(),
         };
         let two = [target("api"), target("web")];
         let shown = |label: &str, targets| of_run(label, targets).shown;

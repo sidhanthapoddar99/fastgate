@@ -13,6 +13,7 @@ use crate::judge::said::{self, Folders, Reached};
 use crate::language::{CaseMemory, Languages};
 use crate::machine::LoadWatch;
 use crate::process::{Launcher, clock};
+use crate::running::Looks;
 use crate::skips::SkipList;
 use crate::verdict;
 use crate::verdict::{CaseStatus, TargetStatus};
@@ -320,6 +321,8 @@ pub(super) fn run(
         leads_back,
         programs,
         replay,
+        part_of: t.part.map(|part| part.parent),
+        hears: req.hears,
     };
     progress(in_part(
         Event::Start {
@@ -504,11 +507,23 @@ pub(super) fn judged(
 ) -> Pass {
     watch.begin_window();
     let (read, memory) = (ctx.launcher.sampler(), ctx.launcher.memory_reader());
-    let ((driven, finished), used) = crate::process::busy::watched(&read, &memory, || {
+    let tests = Looks {
+        running: ctx.launcher.running(),
+        target: ctx.part_of.unwrap_or(ctx.target),
+        part: ctx.part_of.map(|_| ctx.target),
+        history: ctx.case_order,
+        cap: ctx.case_cap(),
+        shown: &|id| ctx.launcher.redact(id),
+        hears: ctx.hears,
+        last: Default::default(),
+    };
+    let look = |at| tests.look(at);
+    let ((driven, finished), used) = crate::process::busy::watched(&read, &memory, &look, || {
         let driven = drive(ctx, languages, filter, schedule, phase, progress);
         (driven, ctx.launcher.finish())
     });
     let mut evidence = driven.evidence;
+    evidence.cut = tests.end(|id| evidence.has_result(id));
     evidence.pressure = super::pressure(watch, |why| {
         Diagnostic::error(&code::NOT_RUN, format!("target `{}`: {why}", ctx.target))
     });

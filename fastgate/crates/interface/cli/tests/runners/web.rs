@@ -82,6 +82,13 @@ impl Project {
         write(self.bin.path(), "report", &text);
     }
 
+    /// The tool ends after it wrote so many lines of its report.
+    fn cut_after(&self, lines: usize) {
+        let report = self.told("report");
+        let begun: String = report.split_inclusive('\n').take(lines).collect();
+        write(self.bin.path(), "report", &begun);
+    }
+
     fn run(&self, args: &[&str]) -> (Value, i32) {
         let args = [&["run", "web"], args].concat();
         let (doc, out) = self.sample.json_env(&args, &[LIGHT_JOBS]);
@@ -235,18 +242,29 @@ fn a_run_killed_at_its_cap_keeps_the_case_that_ended() {
     let project = Project::new("runner = 'vitest'\ntimeout = '8s'");
     let begun = r#"{"t":"begin","file":"a.test.ts","name":"slow"}"#;
     project.reports(&[&case("a", "failed", 1), begun]);
-    let cut = project.told("report");
-    let cut: String = cut
-        .lines()
-        .take(3)
-        .map(|line| format!("{line}\n"))
-        .collect();
-    write(project.bin.path(), "report", &cut);
+    project.cut_after(3);
     write(project.bin.path(), "hangs", "");
     let (doc, exit) = project.run(&[]);
     assert_ne!(exit, 0, "{doc:#}");
     assert_eq!(doc["failures"][0]["case"], "a.test.ts a", "{doc:#}");
-    assert!(doc.to_string().contains("a.test.ts slow"), "{doc:#}");
+    says(&doc, "FG6027", "ran until the stop: a.test.ts slow, for ");
+}
+
+/// Jest says what runs in its workers too, and their crash never ends Jest itself. So only what ran
+/// in Jest's own process fails when that ends.
+#[test]
+fn an_end_of_jest_itself_fails_only_what_ran_in_its_own_process() {
+    let project = Project::new("runner = 'jest'");
+    for (own, expected) in [(true, 1), (false, 3)] {
+        let now = format!(r#"{{"t":"now","file":"a.test.ts","name":"dies","own":{own}}}"#);
+        project.reports(&[&now]);
+        project.cut_after(2);
+        project.ends(1, "");
+        let (doc, exit) = project.run(&[]);
+        assert_eq!(exit, expected, "{doc:#}");
+        let failed = &doc["failures"][0]["case"];
+        assert_eq!(failed == "a.test.ts dies", own, "{doc:#}");
+    }
 }
 
 #[test]

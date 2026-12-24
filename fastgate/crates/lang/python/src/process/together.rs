@@ -117,7 +117,8 @@ impl<'a> Start<'a> {
         let (launcher, folder) = (ctx.launcher, ctx.folder);
         let cwd = ctx.run.cwd.as_deref().unwrap_or(ctx.root);
         let left = until.saturating_duration_since(clock::now());
-        let (events, ends) = (Events::follow(&ready.events), ready.ends.clone());
+        let events = Events::follow(&ready.events).telling(launcher.running());
+        let ends = ready.ends.clone();
         let copy = self.bench.workers.map(|w| &w.binding);
         let thread = scope.spawn(move || match self.beside {
             true => ready.beside(launcher, folder, cwd, left, copy),

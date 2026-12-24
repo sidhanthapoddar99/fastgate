@@ -1,6 +1,6 @@
 # Flaky and slow tests
 
-fastgate fails a test that passes only after a retry, or that runs over its time limit. A check that passes only sometimes, or only on an idle machine, proves nothing.
+fastgate fails a test that passes only after a retry, or that runs over its time limit, and names one that hangs while the run goes on. A check that passes only sometimes, or only on an idle machine, proves nothing.
 
 ## A case that passed only after a retry
 
@@ -39,6 +39,24 @@ Add it too when you ask whether a case passes alone. The pass of the whole targe
 `02_config.md` § Time limits has the defaults. `fastgate times` lists the slowest cases with their newest time, the one before it, the median and the 95th percentile. `fastgate times <target> --slowest 5` narrows it. When you do not know yet which target or run takes the time, start with `fastgate analyze` (`19_analyze.md`).
 
 A preparation step has its own `timeout`. FG6025 names the exceeded limit and the step log. Check that log before changing any test budget. A step that timed out does not get the shared preparation retry.
+
+## A test that hangs
+
+From 0.8.0, a run names a test that goes on far over its usual time: more than twice that time, and at least 10 seconds over it. The usual time is the one that 19 of 20 of its passes stayed within. A test with no history is named after a tenth of its time limit, and after 10 seconds at the earliest. It is only a message: fastgate stops and fails nothing for it, and the time limit stays as it is.
+
+```text
+fastgate run: web: orders::waits_for_a_reply has run 2m03s, usually within 400ms
+```
+
+The run says it once per target when it begins, and again in the progress line that comes each minute. The run's log, `fastgate queue` and `fastgate status --machine` say it too, and in their JSON it is `running[].targets[].late`. When the run is stopped, or the target meets its `timeout`, the report has a note for each test that had not ended: `ran until the stop: web: orders::waits_for_a_reply, for 14m02s, usually within 400ms`. `fastgate gate` shows no progress of its targets, so it names such a test only in its JSON report, when the target met its `timeout`.
+
+| Runner | What it can name |
+|---|---|
+| `rust`, `pytest`, `vitest`, `jest`, `go`, `cmake` | the test |
+| `command` with `per-file` | the file |
+| `bun`, `dotnet`, `unity`, any other `command`, and the doctests of `rust` | the target, and how many of its tests are not back, by the number its last run had |
+
+When you see such a line, do not wait for the time limit. Run that test alone with `--case`, and look for what it waits for: a lock, a port, a reply that never comes. A test that is slow by nature needs no setting, because its usual time grows with its passes. Lower the target's `timeout` when a hang there costs too much.
 
 ## Suggestions for a faster suite
 

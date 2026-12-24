@@ -8,7 +8,7 @@ use crate::frame::spec::Ctx;
 use fastgate_base::sync::lock;
 use fastgate_exec::process::room::Told;
 use fastgate_run::driver::Event;
-use fastgate_run::verdict_cache;
+use fastgate_run::{running, verdict_cache};
 use std::sync::{Arc, Mutex};
 
 /// The most failures one runner process describes in full; every case still counts.
@@ -91,6 +91,12 @@ impl<'a> Progress<'a> {
             let (target, part) = out.now.clone();
             out.send(Seen::told(told, target, part));
         })
+    }
+
+    /// Sends on which tests have run for a while.
+    pub(crate) fn hears(&self) -> impl Fn(running::Told<'_>) + Send + Sync + use<> {
+        let out = Arc::clone(&self.out);
+        move |told| lock(&out).send(Seen::tests(&told))
     }
 
     /// Sends on what the run waits for while it installs a tool.

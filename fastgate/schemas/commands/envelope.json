@@ -1215,6 +1215,7 @@
           "required": [
             "stages",
             "core",
+            "core_targets",
             "threads"
           ],
           "additionalProperties": false,
@@ -1228,6 +1229,11 @@
               "type": "integer",
               "minimum": 0,
               "description": "The processor time of a target."
+            },
+            "core_targets": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "How many targets of those runs lack it. The sum of the processor time leaves out so many."
             },
             "threads": {
               "type": "integer",

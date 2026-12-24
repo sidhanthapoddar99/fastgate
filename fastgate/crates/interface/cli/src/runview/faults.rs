@@ -2,6 +2,7 @@
 //! that stopped. A reader who saw only "0 cases" would have to open a log to learn the first error.
 
 use super::{rows, verdict::single_line};
+use fastgate_diag::codes::run as code;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
@@ -64,7 +65,8 @@ pub(crate) fn of_target(doc: &Value, name: &str) -> Option<String> {
 }
 
 /// The errors no other line shows. One compile error can stop several builds of a target, so it
-/// is named once. A fault without a tool's own error only sums up failed cases when there are any.
+/// is named once. A fault without a tool's own error only sums up failed cases when there are any,
+/// except a stop: it is why cases have no result, and its notes name the tests that ran.
 fn untold(doc: &Value) -> impl Iterator<Item = &Value> {
     let said = said(doc);
     let no_case_failed = rows(doc, "failures").next().is_none();
@@ -72,7 +74,7 @@ fn untold(doc: &Value) -> impl Iterator<Item = &Value> {
     rows(doc, "diagnostics").filter(move |fault| {
         let (cause, tool) = (fault["cause"].as_str(), fault["tool_error"].as_str());
         fault["severity"] == "error"
-            && (no_case_failed || tool.is_some())
+            && (no_case_failed || tool.is_some() || fault["code"] == code::INTERRUPTED.id)
             && (said.is_none() || said != cause)
             && seen.insert(tool.or(cause))
     })
@@ -113,6 +115,24 @@ mod tests {
             "verdict": {"state": state, "reason": reason},
             "diagnostics": faults, "failures": failures,
         })
+    }
+
+    #[test]
+    fn a_stop_at_the_time_limit_is_told_beside_the_cases_with_no_result() {
+        let cause = "target `x`: its process tree was killed at its time cap";
+        let ran = "ran until the stop: a::hangs, for 14m02s, usually within 400ms";
+        let killed = json!({
+            "severity": "error", "code": fastgate_diag::codes::run::INTERRUPTED.id,
+            "cause": cause, "tool_error": null, "notes": [ran],
+        });
+        let summed = json!({
+            "severity": "error", "code": "FG6020", "tool_error": null, "notes": [],
+            "cause": "target `x`: 2 case(s) were selected but have no result",
+        });
+        let faults = [summed.clone(), summed, killed];
+        let doc = doc("could_not_run", "x", &faults, &[json!({}), json!({})]);
+        let lines = lines(&doc, true);
+        assert_eq!(lines, [format!("✗ {cause}"), format!("  = note: {ran}")]);
     }
 
     #[test]

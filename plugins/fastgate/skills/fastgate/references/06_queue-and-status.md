@@ -18,6 +18,8 @@ A `fastgate run` that started on fewer threads than its targets can use takes mo
 
 A run that holds its share can still wait before each command it starts: while the machine has less free memory than the memory floor, or while programs stall for want of memory. From 0.7.1 it says so once a wait has lasted a second. The progress line, the run's log and the run's line in `fastgate queue` show `<target> waits for room to start a command: <what is lacking>` while it lasts. The end of the run says `fastgate waited 20s for room to start a command: …` for the target. The wait counts neither as the command's time nor against its time limit. The target's own time stands still too while nothing else of the target runs, a hook of its database included. All waits of one target, step or check unit together last at most its time limit. Then it ends with FG8011 and exit 3, because its command never started. Do not stop such a run. It goes on by itself once memory is free.
 
+From 0.8.0, the same places name a test that has gone on far over its usual time: `<target>: <test> has run 2m03s, usually within 400ms`. Such a run waits for that test and not for the machine. Read `07_flaky-and-slow.md` § A test that hangs.
+
 | Command | Shows |
 |---|---|
 | `fastgate queue` | what runs and what waits, in every project, and who started each: an agent, you, CI or a script |

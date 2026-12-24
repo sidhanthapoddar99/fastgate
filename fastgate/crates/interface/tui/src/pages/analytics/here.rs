@@ -113,17 +113,19 @@ impl<'a> Here<'a> {
             Fact::maybe("First run", when(read.first_ms)),
             Fact::maybe("Last run", when(read.last_ms)),
         ];
+        // The core time is lacking by the target, as its own sum says, so that no reader sees two
+        // numbers for one thing.
+        let lacking = &read.lacking;
+        let of_runs = |runs| (runs > 0).then(|| format!("in {}", say::runs(runs)));
+        let of_targets = |n| (n > 0).then(|| format!("in {}", say::targets(n)));
         let lacking = [
-            ("No stages", read.lacking.stages),
-            ("No core time", read.lacking.core),
-            ("No threads", read.lacking.threads),
+            Fact::maybe("No stages", of_runs(lacking.stages)),
+            Fact::maybe("No core time", of_targets(lacking.core_targets)),
+            Fact::maybe("No threads", of_runs(lacking.threads)),
         ];
-        let lacking = lacking.into_iter().filter(|(_, runs)| *runs > 0);
         vec![
             first.into_iter().flatten().collect(),
-            lacking
-                .map(|(name, runs)| Fact::new(name, format!("in {}", say::runs(runs))))
-                .collect(),
+            lacking.into_iter().flatten().collect(),
         ]
     }
 }

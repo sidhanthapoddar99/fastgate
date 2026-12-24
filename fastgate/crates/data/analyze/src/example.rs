@@ -263,6 +263,16 @@ impl Example {
         self
     }
 
+    /// The same with one of four runs in which nobody measured the processor time of a target.
+    #[must_use]
+    pub fn unmeasured(mut self) -> Self {
+        let runs = self.runs.iter_mut().step_by(4);
+        for target in runs.flat_map(|run| &mut run.targets) {
+            target.cpu = Err("no group counted it".to_owned());
+        }
+        self
+    }
+
     pub fn versions() -> Vec<String> {
         VERSIONS.map(str::to_owned).to_vec()
     }

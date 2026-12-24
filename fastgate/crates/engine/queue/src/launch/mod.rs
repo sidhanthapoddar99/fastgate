@@ -114,6 +114,11 @@ impl Interrupt {
     pub fn requested(&self) -> bool {
         self.asked.load(std::sync::atomic::Ordering::Relaxed)
     }
+
+    /// Set once the stop is asked for, for a view that outlives the wait.
+    pub fn flag(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+        self.asked.clone()
+    }
 }
 
 impl Drop for Interrupt {

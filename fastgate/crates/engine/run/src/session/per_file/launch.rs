@@ -7,6 +7,7 @@ use crate::database::TargetDatabase;
 use crate::driver::{CaseEvent, Event};
 use crate::judge::said::Folders;
 use crate::process::{FileLog, busy, clock, target_home};
+use crate::running::Looks;
 use crate::session::environment;
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
@@ -91,6 +92,26 @@ impl<'a, 'r> Group<'a, 'r> {
         })
     }
 
+    /// The looks at the files that run, for the sampler's thread.
+    pub(super) fn looks<'l>(&'l self, shown: &'l (dyn Fn(&str) -> String + Sync)) -> Looks<'l> {
+        let (name, part) = (self.t.name, self.t.part);
+        Looks {
+            running: self.log.running(),
+            target: part.map_or(name, |part| part.parent),
+            part: part.map(|_| name),
+            history: self.history(),
+            cap: self.case_cap,
+            shown,
+            hears: self.req.hears,
+            last: Default::default(),
+        }
+    }
+
+    fn history(&self) -> &[CasePriority] {
+        let priorities = self.req.priorities.get(self.t.name);
+        priorities.map_or(&[][..], Vec::as_slice)
+    }
+
     /// A reader of the target's CPU counter, for the sampler's thread: its slice's, else its
     /// home's.
     pub(super) fn reader(&self) -> impl Fn() -> busy::Reading + Sync + '_ {
@@ -127,12 +148,7 @@ impl<'a, 'r> Group<'a, 'r> {
             return Batch::default();
         };
         let mut batch = Batch::default();
-        let history = self
-            .req
-            .priorities
-            .get(self.t.name)
-            .map_or(&[][..], Vec::as_slice);
-        let mut jobs = schedule(files, history).into_iter();
+        let mut jobs = schedule(files, self.history()).into_iter();
         if self.parallel_cases() {
             self.parallel(&mut jobs, &mut batch, log, progress);
         } else {

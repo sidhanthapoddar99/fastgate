@@ -5,10 +5,12 @@
 //! runs. Every time is passed in, so the estimates are tested on a fake clock.
 
 pub(crate) mod human;
+mod late;
 
-use fastgate_base::progress::{self, Doing, State, time_left};
+use fastgate_base::progress::{self, Doing, Late, State, time_left};
 use fastgate_base::time::millis;
 use fastgate_status::wait::QueueWait;
+use late::Long;
 use serde::Serialize;
 use std::time::{Duration, Instant};
 
@@ -48,6 +50,8 @@ struct Target {
     ended: Option<Instant>,
     /// What the machine lacks for each of its commands that waits for room to start.
     waits: Vec<String>,
+    /// The tests that have run for a while.
+    long: Vec<Long>,
 }
 
 impl Target {
@@ -98,6 +102,7 @@ impl Model {
                     started: None,
                     ended: None,
                     waits: Vec::new(),
+                    long: Vec::new(),
                 })
                 .collect(),
             serial: false,
@@ -138,6 +143,7 @@ impl Model {
         self.target(name).is_some_and(|t| {
             t.ended.get_or_insert(now);
             t.waits.clear();
+            t.long.clear();
             t.becomes(state)
         })
     }
@@ -197,6 +203,13 @@ impl Model {
         time_left(t.plan.median?, spent.unwrap_or_default())
     }
 
+    /// The milliseconds since the run's start, and the moment they stand for, so that a start is
+    /// the same number however often it is asked for.
+    fn clock(&self, now: Instant) -> (Instant, u64) {
+        let spent = millis(now.saturating_duration_since(self.origin));
+        (self.origin + Duration::from_millis(spent), spent)
+    }
+
     /// The run's time left: its slowest lane, not the sum of every target. Unknown when any
     /// unfinished target's is.
     pub(crate) fn left(&self, now: Instant) -> Option<Duration> {
@@ -249,6 +262,7 @@ impl Model {
             tests: t.plan.cases.and_then(|n| u64::try_from(n).ok()),
             waits: t.waits.last().cloned(),
             needs: t.plan.needs.clone(),
+            late: Self::target_late(t, (now, now_ms)),
         });
         let wanted = |step: &Step| {
             let mut left = self.targets.iter().filter(|t| !t.state.ended());
@@ -270,6 +284,7 @@ impl Model {
     }
 
     pub(crate) fn snapshot(&self, now: Instant) -> Snapshot {
+        let clock = self.clock(now);
         let targets: Vec<TargetSnapshot> = self
             .targets
             .iter()
@@ -284,10 +299,11 @@ impl Model {
                 }),
                 left_ms: Self::target_left(t, now).map(millis),
                 waits: t.waits.last().cloned(),
+                late: Self::target_late(t, clock),
             })
             .collect();
         Snapshot {
-            spent_ms: millis(now.saturating_duration_since(self.origin)),
+            spent_ms: clock.1,
             left_ms: self.left(now).map(millis),
             finish_ms: self.finish_in(now).map(millis),
             targets_total: targets.len(),
@@ -349,6 +365,8 @@ pub(crate) struct TargetSnapshot {
     pub left_ms: Option<u64>,
     /// What the machine lacks, while a command of the target waits for room to start.
     pub waits: Option<String>,
+    /// What of it has gone on far longer than it usually does, on the clock of `spent_ms`.
+    pub late: Vec<Late>,
 }
 
 #[cfg(test)]

@@ -26,6 +26,8 @@ pub(crate) struct Runs {
     pub(crate) none: bool,
     /// Most runs do not say where their time went.
     pub(crate) untold: bool,
+    /// Some runs have targets whose processor time nobody measured.
+    pub(crate) unmeasured: bool,
     /// Why the store cannot be read.
     pub(crate) broken: Option<&'static str>,
     /// The key of another suggestion that is followed in `harbor`.
@@ -55,12 +57,14 @@ impl<'a> Words<'a> {
 }
 
 impl Runs {
-    fn example(&self) -> Example {
+    pub(crate) fn example(&self) -> Example {
         let all = Example::new(NOW, PROJECTS);
-        match (self.none, self.untold) {
-            (true, _) => all.of(None, (0, 0)),
-            (_, true) => all.untold(),
-            _ => all,
+        let all = if self.none { all.of(None, (0, 0)) } else { all };
+        let all = if self.untold { all.untold() } else { all };
+        if self.unmeasured {
+            all.unmeasured()
+        } else {
+            all
         }
     }
 

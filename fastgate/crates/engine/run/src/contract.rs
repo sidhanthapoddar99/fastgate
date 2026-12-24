@@ -92,6 +92,10 @@ pub struct RunCtx<'a> {
     pub test_files: Option<&'a [String]>,
     /// How to handle test results saved by the runner itself.
     pub replay: ToolReplay,
+    /// The target that this one is a part of.
+    pub(crate) part_of: Option<&'a str>,
+    /// Hears which of its tests have run for a while.
+    pub(crate) hears: &'a crate::running::Hears<'a>,
 }
 
 /// A runner's test results are independent of its build cache.

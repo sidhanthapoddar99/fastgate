@@ -198,6 +198,25 @@ fn what_no_run_says_of_its_time_stands_there_once() {
 }
 
 #[test]
+fn a_page_has_one_number_for_the_core_time_that_nobody_measured() {
+    let mut stage = Stage::new(story());
+    stage.analyses.unmeasured = true;
+    stage.styled(190, 60);
+    stage.press(OPEN);
+    let screen = shown(&mut stage);
+    let number = |says: &str, after: &str| {
+        let line = line(&screen, &[says, after]);
+        let before = line.split(after).next().unwrap_or_default();
+        before.split_whitespace().next_back().map(str::to_owned)
+    };
+    let below = number("No core time", " targets").expect("a number");
+    let of_the_sum = number("unknown", " targets unknown").expect("a number");
+    assert_eq!(of_the_sum, below, "{screen}");
+    let runs = stage.analyses.example().read().lacking.core;
+    assert_ne!(below, runs.to_string(), "it counts targets, not runs");
+}
+
+#[test]
 fn a_store_that_cannot_be_read_says_why() {
     let mut stage = Stage::new(story());
     stage.analyses.broken = Some("the store is locked");

@@ -674,6 +674,7 @@ fn run_targets(
         diags.push(warn(d));
         Default::default()
     });
+    let hears = progress.hears();
     let progress = std::cell::RefCell::new(progress);
     let close = || progress.borrow_mut().case_failed();
 
@@ -697,6 +698,7 @@ fn run_targets(
         shares_passes: leaf.is_some_and(|leaf| leaf.shares_passes),
         fail_fast: work.fail_fast,
         close_on_failure: leaf.map(|_| &close as &dyn Fn() -> fastgate_diag::Result<()>),
+        hears: &hears,
         ..run.request(guard, languages, &builds, &mark)
     };
     let mut verdicts = decisions(work.reuse.is_some());
@@ -843,6 +845,7 @@ impl Started<'_> {
             guard,
             fail_fast: false,
             close_on_failure: None,
+            hears: &|_| {},
             mark,
         }
     }

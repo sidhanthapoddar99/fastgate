@@ -3,7 +3,9 @@
 use super::args::Asked;
 use super::findings;
 use super::many::Many;
-use super::page::{Column, Page, count, known, maybe, moment, mostly, percent, time};
+use super::page::{
+    Column, Page, count, known, maybe, moment, mostly, of_targets, percent, time, time_of_targets,
+};
 use super::source::{Kind, Told};
 use fastgate_analyze::{Cost, Filter, OfTarget, Read, RunRow, Stage, Summary};
 use fastgate_base::format::{bytes, duration};
@@ -65,13 +67,17 @@ pub(super) fn projects_and_gaps(
     }
     let lacking = [
         (read.lacking.stages, "do not say where their time went"),
-        (read.lacking.core, "lack the core time of a target"),
         (read.lacking.threads, "lack the threads they were granted"),
     ];
-    let lacking: Vec<String> = (lacking.iter())
+    let mut lacking: Vec<String> = (lacking.iter())
         .filter(|(runs, _)| *runs > 0)
         .map(|(runs, what)| format!("{runs} {what}"))
         .collect();
+    // The number that the sum of the core time says it leaves out, so no reader sees two for it.
+    if read.lacking.core_targets > 0 {
+        let of = of_targets(read.lacking.core_targets);
+        lacking.push(format!("{of} lack their core time"));
+    }
     if !lacking.is_empty() {
         page.line(format!("of these runs, {}", lacking.join(", ")));
     }
@@ -93,7 +99,7 @@ pub(super) fn place(told: &Told) -> String {
 
 pub(super) fn three_numbers(cost: &Cost) -> String {
     let used = maybe(cost.utilisation, percent);
-    let (core, wall) = (time(&cost.core), time(&cost.wall));
+    let (core, wall) = (time_of_targets(&cost.core), time(&cost.wall));
     format!("core time {core}, from command to verdict {wall}, granted threads used {used}")
 }
 

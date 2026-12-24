@@ -7,8 +7,8 @@ use crate::fmt;
 use crate::model::runs::outcome;
 use crate::pages::said::{Said, Tip};
 use crate::theme::Role;
-use crate::widgets::{bar, told};
-use fastgate_base::progress::{State, Target};
+use crate::widgets::{bar, told, wrapped};
+use fastgate_base::progress::{Late, State, Target};
 use fastgate_status::outcome;
 use ratatui::text::{Line, Span};
 
@@ -61,8 +61,40 @@ pub(crate) fn doing(
         });
         line.push_span(t.span(Role::Dim, format!(" {says:>words$}")));
         said.told(line, tip(target, now_ms));
+        for line in late(cx, target, now_ms, width) {
+            said.told(line, tip(target, now_ms));
+        }
     }
     said
+}
+
+/// Under a target, what of it has gone on far over its usual time: its tests that have longest, or
+/// the target itself.
+fn late(cx: &Cx<'_>, target: &Target, now_ms: u64, width: u16) -> Vec<Line<'static>> {
+    const TESTS: usize = 3;
+    const SIGN: &str = "  ! ";
+    let said = |late: &Late| match (&late.test, late.not_back) {
+        (Some(test), _) => format!("{test}: {}", late.time(now_ms, fmt::took)),
+        (None, None | Some(0)) => "far over its usual time".to_owned(),
+        (None, Some(n)) => {
+            let tests = fmt::count(n, "test is", "tests are");
+            format!("far over its usual time, and {tests} not back")
+        }
+    };
+    let more = target.late.len().saturating_sub(TESTS);
+    let more = (more > 0).then(|| format!("{more} more far over their usual time"));
+    let said = target.late.iter().take(TESTS).map(said).chain(more);
+    let indent = fmt::cells(SIGN);
+    let room = width.saturating_sub(indent as u16);
+    let lines = said.flat_map(|text| {
+        let lines = wrapped(cx.theme, Role::Warn, &text, room);
+        lines.into_iter().enumerate().map(|(row, mut line)| {
+            let sign = if row == 0 { SIGN } else { "    " };
+            line.spans.insert(0, cx.theme.span(Role::Warn, sign));
+            line
+        })
+    });
+    lines.collect()
 }
 
 /// How long it has gone on, or took.

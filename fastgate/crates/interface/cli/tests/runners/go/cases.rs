@@ -226,3 +226,18 @@ fn a_go_that_never_starts_its_tests_is_quoted() {
     assert_eq!(exit, 3, "{doc}");
     assert!(said(&doc, "go.mod requires go >= 1.99"), "{doc}");
 }
+
+#[test]
+fn a_go_target_at_its_time_limit_names_the_test_that_ran() {
+    let sample = project(
+        "package fixture\nimport \"testing\"\nfunc TestQuick(t *testing.T) {}\n\
+         func TestHangs(t *testing.T) { select {} }\nfunc init() { go func() { select {} }() }\n",
+    );
+    let dir = sample.dir.path();
+    let config = CONFIG.replace("threads = 2", "threads = 2\ntimeout = '8s'");
+    crate::common::write_project(dir.join("fastgate.toml"), &config).expect("config");
+    let (doc, exit) = run(&sample, dir, &["--no-fail-fast"], &[]);
+    assert_eq!(exit, 3, "{doc}");
+    let ran = "ran until the stop: example.test/fixture TestHangs, for ";
+    assert!(said(&doc, ran), "{doc}");
+}

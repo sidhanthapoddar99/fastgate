@@ -51,7 +51,7 @@ pub(in crate::pages) fn three_numbers(read: &Read, cost: &Cost) -> [Number; 3] {
     let known = |sum: &Time, words: [&str; 2]| match sum.unknown() {
         0 => words.map(str::to_owned),
         unknown => [
-            format!("and {} unknown", fmt::number(unknown)),
+            format!("{} unknown", say::targets(unknown)),
             format!("{} unknown", fmt::number(unknown)),
         ],
     };

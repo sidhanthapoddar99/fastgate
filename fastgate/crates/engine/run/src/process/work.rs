@@ -4,10 +4,12 @@
 //! outside that cgroup and report their CPU only when they end.
 
 use super::{busy::Activity, clock};
+use crate::case::CaseId;
+use crate::running::Running;
 use fastgate_base::sync::lock;
 use fastgate_diag::room::Room;
 use fastgate_exec::process::room::Waits;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// The compiler jobs of a target's build calls. A build that starts on few of them can get more
@@ -91,6 +93,17 @@ impl super::Launcher {
         out
     }
 
+    /// Where a runner says which of the target's tests run now. Every runner that knows when a test
+    /// starts says it, so a run can name one that hangs.
+    pub fn running(&self) -> &Arc<Running> {
+        &self.work.running
+    }
+
+    /// Every start of this launcher is the test `id`, so that test runs while a start does.
+    pub(crate) fn runs_whole(&mut self, id: CaseId) {
+        self.whole = Some(id);
+    }
+
     /// How long the target's starts waited until the machine had room for them, and what the
     /// longest wait was for. Waits at the same time count once.
     pub fn start_wait(&self) -> Option<Room> {
@@ -123,6 +136,8 @@ impl super::Launcher {
 #[derive(Debug, Default)]
 pub(super) struct Work {
     record: Mutex<Record>,
+    /// The tests that run now, as far as the runner says.
+    pub(super) running: Arc<Running>,
     pub(super) waits: Waits,
 }
 
