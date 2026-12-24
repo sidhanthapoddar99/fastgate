@@ -124,7 +124,7 @@ impl Model {
     /// What of each target is late, with the moments counted from the run's start.
     pub(crate) fn late(&self, now: Instant) -> Vec<(String, Vec<Late>)> {
         let clock = self.clock(now);
-        let late = |t: &Target| (t.plan.name.clone(), Self::target_late(t, clock));
+        let late = |t: &Target| (t.label(), Self::target_late(t, clock));
         let late = self.targets.iter().map(late);
         late.filter(|(_, late)| !late.is_empty()).collect()
     }
@@ -133,12 +133,13 @@ impl Model {
     /// while, and the target itself where none is known.
     pub(crate) fn still_running(&self, now: Instant) -> Vec<String> {
         let clock = self.clock(now);
+        let labels: Vec<String> = self.targets.iter().map(Target::label).collect();
         let mut running = Vec::new();
-        for t in &self.targets {
+        for (t, label) in self.targets.iter().zip(&labels) {
             let tests = t.tests_now(clock);
             let whole = t.whole_now(clock).filter(|_| tests.is_empty());
-            let name = Some(t.plan.name.as_str());
-            running.extend(tests.into_iter().chain(whole).map(|late| (name, late)));
+            let late = tests.into_iter().chain(whole);
+            running.extend(late.map(|late| (Some(label.as_str()), late)));
         }
         running.sort_by_key(|(_, late)| late.started_ms);
         ran_until_stop(&running, clock.1)

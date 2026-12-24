@@ -4,6 +4,7 @@ use super::machine::last_round;
 use super::{Stands, machine};
 use crate::commands::gate::{Admission, TARGET};
 use crate::commands::queue::project::Checkout;
+use crate::frame::events::worker::Tells;
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
 use clap::ArgMatches;
@@ -111,6 +112,8 @@ pub(in crate::commands) struct Tests<'a> {
     pub commit: Option<&'a str>,
     /// Whether this rung may borrow the threads the reserve keeps free. Only the tests do.
     pub borrows: bool,
+    /// The way to the gate's view for this rung, when somebody reads it.
+    pub tells: Option<Tells<'a>>,
 }
 
 impl Tests<'_> {
@@ -218,7 +221,11 @@ impl Tests<'_> {
                 .as_ref()
                 .and_then(|plan| plan.databases())
                 .cloned();
-            let work = (work, self.borrows);
+            if let Some(tells) = self.tells {
+                tells.answered(answered.passes.keys());
+                tells.left(work.picked.targets.iter().map(String::as_str));
+            }
+            let work = (work, self.borrows, self.tells);
             machine::gate_launch(&coordinator(ctx), self.home, queue, lease, work, databases)
         })
     }

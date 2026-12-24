@@ -86,7 +86,7 @@ fn text(s: &Snapshot) -> String {
 /// usual time.
 fn holds(r: &Running) -> impl Iterator<Item = String> + '_ {
     let targets = r.targets.as_deref().unwrap_or_default();
-    let waits = |t: &Target| Some(waits_for_room(&t.name, t.waits.as_ref()?));
+    let waits = |t: &Target| Some(waits_for_room(&t.label(), t.waits.as_ref()?));
     let waits = targets.iter().filter_map(waits);
     waits.chain(runs_long(targets, now_ms(), duration))
 }
@@ -387,6 +387,10 @@ mod tests {
         let said = "started by you, web: a::hangs has run 2m03s, usually within 400ms; \
                     1 more far over their usual time\n";
         assert!(line.ends_with(said), "{line}");
+        // A unit of a gate may have the name of a target.
+        r.targets.as_mut().expect("its target")[0].rung = Some("lint".into());
+        let line = running_line(&r);
+        assert!(line.contains(", lint web: a::hangs has run"), "{line}");
     }
 
     fn target(name: &str, waits: Option<&str>) -> fastgate_base::progress::Target {
@@ -400,6 +404,7 @@ mod tests {
             tests: None,
             waits: waits.map(str::to_owned),
             needs: Vec::new(),
+            rung: None,
             late: Vec::new(),
         }
     }

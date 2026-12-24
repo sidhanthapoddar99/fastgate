@@ -5,6 +5,7 @@ use super::{Coordinator, io_fault, settle};
 use crate::commands::gate::report::{Report, Step};
 use crate::commands::open_ends::failed::{self, Failed};
 use crate::commands::run;
+use crate::frame::events::worker::Channel;
 use crate::frame::spec::Failure;
 use fastgate_diag::Diagnostic;
 use fastgate_queue::Lease;
@@ -29,7 +30,9 @@ impl Coordinator<'_, '_> {
         let known = crate::languages::answers();
         capture.write_all(&known).map_err(io_fault)?;
         let writer = capture.try_clone().map_err(io_fault)?;
-        let mut worker = crate::frame::worker_args(lease, plan).map_err(io_fault)?;
+        let channel = (report.shown.as_ref()).and_then(|shown| shown.channel(lease));
+        let address = channel.as_ref().map(Channel::address);
+        let mut worker = crate::frame::worker_args(lease, plan, address).map_err(io_fault)?;
         worker
             .words
             .splice(1..1, crate::commands::gate::git_target::handoff_args());
@@ -40,7 +43,12 @@ impl Coordinator<'_, '_> {
             |command| {
                 command.stdout(writer).stderr(std::process::Stdio::null());
             },
-            |_| |_: &std::path::Path| {},
+            |started| {
+                if let Some(channel) = channel {
+                    channel.observe(started);
+                }
+                |_: &std::path::Path| {}
+            },
         );
         if let Some(origin) = &mut report.origin {
             origin.widths = lease.widths();

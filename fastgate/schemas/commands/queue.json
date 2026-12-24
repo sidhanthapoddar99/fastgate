@@ -271,12 +271,13 @@
         },
         "targets": {
           "type": "array",
-          "description": "What each target of the run does now. Absent when the run's fastgate does not say it.",
+          "description": "What each target of the run does now, and each unit of the lint, typecheck and check rungs of a gate that is left to run. Absent when the run's fastgate does not say it.",
           "items": {
             "type": "object",
             "required": ["name", "state"],
             "properties": {
               "name": {"type": "string"},
+              "rung": {"enum": ["lint", "typecheck", "check"], "description": "The rung of a gate that it is a unit of. Absent for a test target."},
               "state": {"enum": ["queued", "building", "running", "passed", "failed", "not_run"]},
               "started_ms": {"type": "integer", "minimum": 0, "description": "When its first work began, in Unix milliseconds. A target that ended without one was reused."},
               "ended_ms": {"type": "integer", "minimum": 0},

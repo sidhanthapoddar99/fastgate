@@ -19,6 +19,12 @@ pub(crate) enum Seen {
         target: String,
         part: Option<String>,
     },
+    /// A unit of a gate's own `rung`, such as Clippy on the lint rung, is left to run. Its start
+    /// and its end are told as those of a target.
+    Unit {
+        rung: String,
+        name: String,
+    },
     /// The run waits, before its first command, for the start of a tool that may install it.
     Tool {
         why: String,
@@ -130,6 +136,14 @@ impl Ended {
 }
 
 impl Seen {
+    /// A stored pass answered `target`: it ends without a start.
+    pub(crate) fn reused(target: &str) -> Self {
+        Self::End {
+            target: target.to_owned(),
+            status: Ended::Passed,
+        }
+    }
+
     /// The wait of a start in a target, or in its `part`.
     pub(crate) fn told(told: Told<'_>, target: String, part: Option<String>) -> Self {
         match told {

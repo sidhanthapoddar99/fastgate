@@ -135,11 +135,15 @@ fn running(snap: &Snapshot) -> Said {
         Some(expected) => format!("{}/{} cases", count(snap.cases.done), count(expected)),
         None => cases(snap.cases.done),
     };
-    let mut details = vec![Fact::plain(cases)];
+    let tested = snap.targets_total > 0;
+    let mut details: Vec<Fact> = tested.then(|| Fact::plain(cases)).into_iter().collect();
     details.extend(failed(snap.cases.failed));
     details.push(Fact::dim(millis(Some(snap.spent_ms))));
     details.push(Fact::dim(left(snap.left_ms, "time left unknown")));
-    let (verb, words) = if started {
+    let (verb, words) = if !tested {
+        // A gate whose changes reach no test.
+        ("Running", vec![Fact::plain("the checks")])
+    } else if started {
         let done = format!("{}/{}", snap.targets_ended, targets(snap.targets_total));
         ("Running", vec![Fact::plain(done)])
     } else {
@@ -154,6 +158,13 @@ fn running(snap: &Snapshot) -> Said {
 }
 
 fn bar(t: &TargetSnapshot) -> Bar {
+    if t.unit {
+        return Bar {
+            name: t.name.clone(),
+            done: None,
+            details: vec![Fact::dim(millis(Some(t.spent_ms)))],
+        };
+    }
     let running = t.state == State::Running;
     let done = t
         .expected

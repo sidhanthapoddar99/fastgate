@@ -10,12 +10,14 @@ mod live;
 mod log;
 mod observe;
 pub(crate) mod seen;
+mod view;
 mod wire;
 pub(crate) mod worker;
 pub(crate) use agent::{result as agent_result, skipped};
 pub(super) use foreground::{Foreground, stopped};
 pub(crate) use log::{Place as LogPlace, report_text, save};
 pub(crate) use observe::Plan;
+pub(crate) use view::View;
 
 use super::emit::{self, Printed};
 use crate::commands::vulnerabilities::{self, Judged};
@@ -62,6 +64,19 @@ pub(crate) enum Mode {
 }
 
 impl Mode {
+    /// Without a flag that says it: a terminal gets the live view, and a pipe, where agents read,
+    /// gets the agent's compact lines.
+    pub(crate) fn of_output(json: bool) -> Self {
+        use std::io::IsTerminal;
+        if json {
+            Self::Json
+        } else if std::io::stdout().is_terminal() {
+            Self::Live
+        } else {
+            Self::Agent
+        }
+    }
+
     pub(crate) fn json(self) -> bool {
         matches!(self, Self::Json | Self::Events)
     }
@@ -117,13 +132,18 @@ enum Line {
 
 impl Stream {
     pub(crate) fn start(mode: Mode, max_output: usize) -> Self {
+        Self::since(Instant::now(), mode, max_output)
+    }
+
+    /// The same for a command that `started` before.
+    fn since(started: Instant, mode: Mode, max_output: usize) -> Self {
         let (send, receive) = mpsc::sync_channel(QUEUED_LINES);
         let state: Arc<Mutex<State>> = Arc::default();
-        let ticker = wire::Ticker::new(state.clone(), mode);
+        let ticker = wire::Ticker::new(state.clone(), mode, started);
         let writer = std::thread::spawn(move || write_live(&receive, &ticker));
         let live = Live {
             mode,
-            started: Instant::now(),
+            started,
             max_output,
             state,
             output: Some(send),

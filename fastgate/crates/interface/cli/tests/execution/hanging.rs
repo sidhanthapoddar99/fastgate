@@ -1,5 +1,5 @@
-//! A test that hangs is named while its run goes on, in the run's own output and in the queue, and
-//! in the report of a run that is stopped. It is never stopped or failed for it.
+//! A test that hangs is named while its run or its gate goes on, in the command's own output and in
+//! the queue, and in the report of one that is stopped. It is never stopped or failed for it.
 
 use crate::common::{self, FIXED_QUEUE, LIGHT_JOBS, Sample, busy, code, fixture};
 use serde_json::Value;
@@ -14,7 +14,8 @@ fn project() -> Sample {
     s.write(
         "fastgate.toml",
         &common::bounded(
-            "[target.files]\nrunner = 'command'\ntimeout = '60s'\n\
+            "[gate]\nwithout = ['lint', 'typecheck']\n\
+             [target.files]\nrunner = 'command'\ntimeout = '60s'\n\
              per-file = { files = ['*.spec'], command = ['sh', '{file}'] }\n\
              [target.whole]\nrunner = 'command'\ncommand = ['sleep', '300']\n",
         ),
@@ -68,10 +69,9 @@ fn told_by_the_queue(s: &Sample, (target, test): (&str, &str)) {
     assert!(told.contains(&said), "{told}");
 }
 
-/// Runs `targets` until the queue names the test that `hangs`, and stops the run. Gives what it
-/// printed and the tests that its report says ran until the stop.
-fn stopped(s: &Sample, targets: &[&str], hangs: (&str, &str)) -> (String, Vec<String>) {
-    let args = [&["run"], targets].concat();
+/// Gives fastgate the words `args` until the queue names the test that `hangs`, and stops it. Gives
+/// what it printed and the tests that its report says ran until the stop.
+fn stopped(s: &Sample, args: &[&str], hangs: (&str, &str)) -> (String, Vec<String>) {
     let mut run = busy::piped(s.kept_command().args(args).envs([FIXED_QUEUE, LIGHT_JOBS]));
     let began = s.dir.path().join("began");
     let mut over = false;
@@ -89,8 +89,12 @@ fn stopped(s: &Sample, targets: &[&str], hangs: (&str, &str)) -> (String, Vec<St
         .status()
         .expect("kill runs");
     let out = run.wait_with_output().expect("the run ends");
-    let shown = common::stdout(&out);
+    let mut shown = common::stdout(&out);
     assert_eq!(code(&out), 130, "{shown}{}", common::stderr(&out));
+    if args[0] == "gate" {
+        // Its errors stand on stderr.
+        shown.push_str(&common::stderr(&out));
+    }
     let ran = |line: &str| {
         let test = line.strip_prefix("  = note: ran until the stop: ")?;
         Some(test.to_owned())
@@ -99,41 +103,63 @@ fn stopped(s: &Sample, targets: &[&str], hangs: (&str, &str)) -> (String, Vec<St
     (shown, ran)
 }
 
-/// A project, the targets of it that run, and the target and the test that hangs.
+/// A project, the words that run targets of it, and the target and the test that hangs.
 type Hangs = (
     fn() -> Sample,
     &'static [&'static str],
     (&'static str, &'static str),
 );
 
-/// A run of one target has a worker, and one of more has a worker for each and one above them.
+/// The lines by which `shown` says what the command `name` does while it goes on.
+fn progress<'s>(shown: &'s str, name: &str) -> Vec<&'s str> {
+    let begins = format!("fastgate {name}: ");
+    let said = |line: &&str| line.starts_with(&begins) || line.starts_with("… ");
+    shown.lines().filter(said).collect()
+}
+
+/// A run of one target has a worker, and one of more has a worker for each and one above them. A
+/// gate has one above those.
 #[test]
 fn a_test_that_hangs_is_named_by_the_run_the_queue_and_the_report_of_a_stopped_run() {
     let (file, case) = (("files", "hangs.spec"), ("rust", "fixture hangs"));
-    let runs: [Hangs; 3] = [
-        (project, &["files"], file),
-        (project, &["files", "whole"], file),
-        (rust_project, &["rust"], case),
+    let mut runs: Vec<Hangs> = vec![
+        (project, &["run", "files"], file),
+        (project, &["run", "files", "whole"], file),
+        (rust_project, &["run", "rust"], case),
     ];
-    let ended = std::thread::scope(|scope| {
-        runs.map(|(project, targets, hangs)| {
-            scope.spawn(move || stopped(&project(), targets, hangs))
-        })
-        .map(|run| run.join().expect("a stopped run"))
+    if !common::guard_off() {
+        runs.push((project, &["gate", "--all"], file));
+    }
+    let ended: Vec<_> = std::thread::scope(|scope| {
+        let started = runs
+            .iter()
+            .map(|(project, args, hangs)| scope.spawn(move || stopped(&project(), args, *hangs)));
+        let started: Vec<_> = started.collect();
+        let ended = started.into_iter();
+        ended
+            .map(|run| run.join().expect("a stopped run"))
+            .collect()
     });
-    for ((_, targets, (target, test)), (shown, ran)) in runs.iter().zip(&ended) {
-        let said = format!("fastgate run: {target}: {test} has run 1");
+    for ((_, args, (target, test)), (shown, ran)) in runs.iter().zip(&ended) {
+        let said = format!("fastgate {}: {target}: {test} has run 1", args[0]);
         let lines: Vec<_> = shown.lines().filter(|l| l.starts_with(&said)).collect();
         assert_eq!(lines.len(), 1, "once, not each second: {shown}");
         assert!(lines[0].ends_with(LIMIT), "{shown}");
         let begins = format!("{target}: {test}, for 1");
         let named = ran.iter().find(|line| line.starts_with(&begins));
         assert!(named.is_some_and(|line| line.ends_with(LIMIT)), "{shown}");
-        assert_eq!(ran.len(), targets.len(), "{shown}");
+        let targets = if args[0] == "gate" { 2 } else { args.len() - 1 };
+        assert_eq!(ran.len(), targets, "{shown}");
     }
-    let (shown, both) = &ended[1];
-    assert!(
-        both.iter().any(|l| l.starts_with("whole, for 1")),
-        "{shown}"
-    );
+    for (shown, both) in ended.iter().skip(1).step_by(2) {
+        let whole = both.iter().any(|l| l.starts_with("whole, for 1"));
+        assert!(whole, "{shown}");
+    }
+    if let Some((gate, _)) = ended.get(3) {
+        let of_a_run = progress(&ended[1].0, "run").len();
+        let own = progress(gate, "gate");
+        assert!(own.len() <= of_a_run, "{own:#?}");
+        let begins = "fastgate gate: 2 targets · ";
+        assert!(own[0].starts_with(begins), "{own:#?}");
+    }
 }

@@ -56,6 +56,7 @@ fn planned() -> Stream {
         needs: Vec::new(),
     };
     stream.live.plan(Plan {
+        command: "run",
         targets: vec![plan("target"), plan("other")],
         header: "one named target".into(),
         log: None,
@@ -310,4 +311,41 @@ fn send(channel: &Channel, bytes: &[u8]) {
     let mut line = bytes.to_vec();
     line.push(b'\n');
     send_raw(channel, &line);
+}
+
+/// A gate's worker finds the units of its own rungs as it goes. It may tell of one once it named it,
+/// and a run's worker names none.
+#[test]
+fn only_a_gates_worker_names_units_and_each_before_it_tells_of_it() {
+    let lint = |name: &str| Seen::Unit {
+        rung: "lint".into(),
+        name: name.into(),
+    };
+    let line = |seen| serde_json::to_vec(&notice("run-1", seen)).unwrap();
+    let (pid, birth) = me();
+    for &link in Link::every() {
+        let stream = planned();
+        let shown = || {
+            let state = stream.live.state.lock().unwrap();
+            let model = state.progress.model().expect("a planned run");
+            let targets = model.snapshot(std::time::Instant::now()).targets;
+            let of = |t: crate::runview::model::TargetSnapshot| (t.name, t.state);
+            targets.into_iter().skip(2).map(of).collect::<Vec<_>>()
+        };
+        let mut unnamed = channel_on(link, &stream, None).with_units();
+        send(&unnamed, &line(start("clippy", None)));
+        assert!(unnamed.read(pid, birth), "{link:?}");
+        let mut of_run = channel_on(link, &stream, None);
+        send(&of_run, &line(lint("clippy")));
+        assert!(of_run.read(pid, birth), "{link:?}");
+        assert!(shown().is_empty(), "{link:?}");
+
+        let mut channel = channel_on(link, &stream, None).with_units();
+        let text = [line(lint("clippy")), line(start("clippy", None))].join(&b'\n');
+        send(&channel, &text);
+        channel.read(pid, birth);
+        let running = [("lint clippy".to_owned(), State::Running)];
+        assert_eq!(shown(), running, "{link:?}");
+        assert_eq!(done(&stream), 0, "a unit is no target");
+    }
 }

@@ -15,6 +15,7 @@ use crate::commands::{
     },
     run,
 };
+use crate::frame::events::worker::{Relay, Tells};
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
 use clap::ArgMatches;
@@ -27,6 +28,8 @@ use std::time::{Duration, Instant};
 
 pub(super) struct Work<'a, 'b> {
     pub(super) ctx: &'a Ctx<'a>,
+    /// The way to the gate's view, when somebody reads it.
+    pub(super) relay: Option<&'a Relay>,
     pub(super) args: &'a ArgMatches,
     pub(super) mode: &'a Mode<'b>,
     pub(super) inputs: &'a Inputs,
@@ -77,7 +80,13 @@ impl Work<'_, '_> {
             home: self.home,
             project: self.project,
             drawn: self.drawn,
+            tells: None,
         }
+    }
+
+    /// The view's part for the units of `rung`, or without one for the test targets.
+    fn tells(&self, rung: Option<&'static str>) -> Option<Tells<'_>> {
+        self.relay.map(|relay| relay.on(rung))
     }
 
     /// Runs the requested rungs in order under the grant, up to one that stops the gate.
@@ -276,6 +285,7 @@ impl Work<'_, '_> {
             ladder.ground.runs(&picked);
             let tests = run::Tests {
                 borrows: false,
+                tells: self.tells(Some(step.name())),
                 ..self.tests(inputs, &picked)
             };
             let looked = Mark::now();
@@ -296,6 +306,7 @@ impl Work<'_, '_> {
             whole: !self.mode.test_only(),
             commit: inputs.head().ok().flatten(),
             borrows: true,
+            tells: self.tells(None),
         }
     }
 
@@ -350,7 +361,10 @@ impl Work<'_, '_> {
             &checked,
             &self.inputs.repo,
             pick,
-            self.scope(),
+            native_check::Scoped {
+                tells: self.tells(Some(kind.name())),
+                ..self.scope()
+            },
             clippy,
         );
         let outcome = match outcome {

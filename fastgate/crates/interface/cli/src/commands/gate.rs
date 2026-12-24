@@ -7,6 +7,7 @@ mod ground;
 pub(super) mod limits;
 mod plan;
 mod report;
+mod shown;
 mod supervisor;
 
 pub(crate) use git_target::{
@@ -167,10 +168,12 @@ fn run(ctx: &Ctx<'_>, args: &ArgMatches) -> Result<Outcome, Failure> {
             Err(fault) => report.refused(fault).worker(Vec::new()),
         };
     }
+    let ran = report.shown.take().map(shown::Shown::end);
     let (mut report, warnings) = match result {
         Ok(warnings) => (report, warnings),
         Err(fault) => (report.refused(fault), Vec::new()),
     };
+    report.name_running(&ran.unwrap_or_default());
     let costs = report.costs(ctx.admission.evidence());
     crate::runview::record::settle(None, costs, report.exit());
     Ok(report.publish(ctx.json, warnings))

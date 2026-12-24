@@ -6,9 +6,11 @@ use super::{
     limits,
     plan::{Inputs, Mode, Selection},
     report::{Kept, Report},
+    shown::Shown,
 };
 use crate::commands::cache::daily::{AfterAnswer, make_room};
 use crate::commands::{open_ends, queue, run};
+use crate::frame::events::worker::Relay;
 use crate::frame::spec::{Ctx, Failure};
 use crate::runview::{self, Picked};
 use clap::ArgMatches;
@@ -168,8 +170,10 @@ fn work(
         limits::bind(&binding, mode, cap),
         cap,
     )?;
+    let relay = (ctx.event_address).and_then(|to| Relay::open(to, lease.run().as_str()));
     let work = Work {
         ctx,
+        relay: relay.as_ref(),
         args,
         mode,
         inputs: &inputs,
@@ -347,6 +351,7 @@ impl Coordinator<'_, '_> {
             whole: !self.admission.test_only,
             commit: self.inputs.head().ok().flatten(),
             borrows: true,
+            tells: None,
         };
         let answered = tests.look(queue, &BTreeSet::new());
         report.other_rust.clear();
@@ -380,6 +385,8 @@ impl Coordinator<'_, '_> {
             return Ok(None);
         }
         make_room(self.ctx, (queue, &request.worktree), warnings)?;
+        let shown = report.shown.get_or_insert_with(|| Shown::start(self.ctx));
+        shown.plan((loaded, self.home, project), picked, &answered);
         let timeout = fastgate_run::session::start_budget(&loaded.config, &left.targets);
         let asked = (request.clone(), timeout);
         let granted = match held.filter(|held| covers(held, &request)) {
@@ -403,6 +410,9 @@ impl Coordinator<'_, '_> {
             &mut lease,
         )?;
         report.lease = Some(id.to_string());
+        if let Some(shown) = &report.shown {
+            shown.granted(queue, &lease, interrupt);
+        }
         if let Some(origin) = &mut report.origin {
             origin.granted(lease.memory(), lease.threads());
         }

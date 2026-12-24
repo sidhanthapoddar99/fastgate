@@ -167,8 +167,9 @@ fn late(cx: &Cx<'_>, r: &Running, room: Room) -> Fact {
 /// The targets that wait for room to start a command, and what the machine lacks.
 fn waits(r: &Running) -> Fact {
     let targets = r.targets.iter().flatten();
-    let said = targets.filter_map(|t| Some((t.name.as_str(), t.waits.as_ref()?)));
-    let (names, whys): (Vec<_>, Vec<_>) = said.unzip();
+    let said = targets.filter_map(|t| Some((t.label(), t.waits.as_ref()?)));
+    let (names, whys): (Vec<String>, Vec<_>) = said.unzip();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let text = format!("{} for {ROOM}: {}", list(&names), whys.last()?);
     Some(("Waits", text))
 }

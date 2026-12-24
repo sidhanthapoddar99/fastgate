@@ -23,6 +23,7 @@ pub(crate) fn several() -> Status {
             tests: Some(120),
             waits: None,
             needs: Vec::new(),
+            rung: None,
             late: Vec::new(),
         }
     };
@@ -120,6 +121,34 @@ fn a_running_run_lists_what_each_of_its_targets_does() {
             "reused",
         ],
     );
+}
+
+/// A gate has units of its own beside the targets of its tests, and one may have the name of a
+/// target.
+#[test]
+fn a_running_gate_lists_the_units_of_its_rungs_and_counts_them_apart() {
+    let mut doc = several();
+    if let Part::Read(queue) = &mut doc.queue {
+        let targets = queue.running[0].targets.as_mut().expect("its targets");
+        for (at, rung) in [(1, "lint"), (3, "typecheck")] {
+            targets[at].rung = Some(rung.into());
+        }
+        targets[3].name = "api".into();
+        targets[3].state = State::Running;
+    }
+    let mut stage = stage(doc, SIZE);
+    let screen = stage.screen(SIZE.0, SIZE.1);
+    has(
+        &screen,
+        &[
+            "Targets      3: 1 running, 1 queued, 1 passed",
+            "Checks       2: 1 running, 1 passed",
+        ],
+    );
+    let rows = ["▶ api ", "▶ typecheck api ", "running 20s", "✓ lint core "];
+    in_order(&screen, &rows);
+    let tip = over(&mut stage, "▶ typecheck api");
+    has(&tip, &["The gate runs it."]);
 }
 
 /// Two targets of [`several`] run long: one because of a test that hangs, one as a whole.

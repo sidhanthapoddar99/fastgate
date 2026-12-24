@@ -7,7 +7,7 @@
 
 use super::{Ctx, Failure, Home, Outcome, Queue, Work, fault, keep_timings};
 use crate::commands::run::{Stands, max_output, reuse, run_dir, timing_row, worst};
-use crate::frame::events::seen::{Ended, Seen};
+use crate::frame::events::seen::Seen;
 use crate::runview::Picked;
 use crate::runview::output::{self, Shown};
 use crate::runview::record::Pending;
@@ -178,9 +178,8 @@ pub(super) fn tell(ctx: &Ctx<'_>, work: &Work<'_>, answered: &Answered) {
     let Some(live) = ctx.live else {
         return;
     };
-    for target in answered.passes.keys().cloned() {
-        let status = Ended::Passed;
-        live.observe(Some(work.run_id), Seen::End { target, status });
+    for name in answered.passes.keys() {
+        live.observe(Some(work.run_id), Seen::reused(name));
     }
 }
 

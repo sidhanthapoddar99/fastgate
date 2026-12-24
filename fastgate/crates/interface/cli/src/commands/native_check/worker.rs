@@ -67,6 +67,7 @@ pub(super) fn run(
                 home: &home,
                 project: &project,
                 drawn: &drawn.unwrap_or_default(),
+                tells: None,
             };
             if nested {
                 scope.open_ends().end_at_stop();
@@ -102,6 +103,7 @@ pub(super) fn run(
                 home: &home,
                 project: &project,
                 drawn: &BTreeSet::new(),
+                tells: None,
             };
             let mut drawn = BTreeSet::new();
             if queue.child_memory_budget().is_none() {
@@ -295,7 +297,7 @@ fn start(
         drawn,
         seen: seen.clone(),
     };
-    let worker = crate::frame::worker_args(&lease, &plan).map_err(report_fault)?;
+    let worker = crate::frame::worker_args(&lease, &plan, None).map_err(report_fault)?;
     let interrupt = Interrupt::catch().map_err(report_fault)?;
     let finished = lease.run_to_end(
         &worker.words,

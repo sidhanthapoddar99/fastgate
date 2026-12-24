@@ -64,11 +64,12 @@ impl Ticker {
     pub(super) fn new(
         state: std::sync::Arc<std::sync::Mutex<super::State>>,
         mode: super::Mode,
+        started: Instant,
     ) -> Self {
         Self {
             state,
             mode,
-            started: Instant::now(),
+            started,
         }
     }
 

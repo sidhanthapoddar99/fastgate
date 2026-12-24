@@ -49,8 +49,9 @@ pub(crate) struct WorkerCommand {
 pub(crate) fn worker_args(
     lease: &fastgate_queue::Lease,
     plan: &WorkerPlan,
+    live: Option<&fastgate_link::events::Endpoint>,
 ) -> std::io::Result<WorkerCommand> {
-    worker_args_for(lease, plan, None, crate::commands::gate::replay_args())
+    worker_args_for(lease, plan, live, crate::commands::gate::replay_args())
 }
 
 pub(crate) fn strip_trace_args(
@@ -295,10 +296,8 @@ fn invoke(
 }
 
 /// The run's output mode. A flag is the only switch, never a variable, so an agent can always
-/// see why a run looks as it does; with none, a terminal gets the live view and a pipe, where
-/// agents read, gets the agent's compact lines.
+/// see why a run looks as it does; with none, the output says it.
 fn run_mode(run: &ArgMatches, json: bool) -> Mode {
-    use std::io::IsTerminal;
     if run.get_flag("events") {
         Mode::Events
     } else if json {
@@ -307,10 +306,8 @@ fn run_mode(run: &ArgMatches, json: bool) -> Mode {
         Mode::Agent
     } else if run.get_flag("headless") {
         Mode::Headless
-    } else if std::io::stdout().is_terminal() {
-        Mode::Live
     } else {
-        Mode::Agent
+        Mode::of_output(false)
     }
 }
 
