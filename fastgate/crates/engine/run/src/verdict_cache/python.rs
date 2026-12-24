@@ -193,12 +193,10 @@ impl Place<'_> {
                 found.environments.insert(home.to_owned());
             }
         }
-        let told = self.env.get("UV_PROJECT_ENVIRONMENT").filter(|_| {
-            reach.words.iter().any(|word| {
-                let name = base(word);
-                name.eq_ignore_ascii_case("uv") || name.eq_ignore_ascii_case("uv.exe")
-            })
-        });
+        let told = self
+            .env
+            .get("UV_PROJECT_ENVIRONMENT")
+            .filter(|_| reach.words.iter().any(|word| is_uv(base(word))));
         let told = told.map(|home| self.files.root().join(home));
         found.environments.extend(told.filter(|home| home.is_dir()));
     }
@@ -214,6 +212,10 @@ impl Place<'_> {
 fn environment(program: &Path) -> Option<&Path> {
     let home = program.parent()?.parent()?;
     home.join("pyvenv.cfg").is_file().then_some(home)
+}
+
+fn is_uv(name: &str) -> bool {
+    name.eq_ignore_ascii_case("uv") || name.eq_ignore_ascii_case("uv.exe")
 }
 
 fn is_python(name: &str) -> bool {
@@ -232,4 +234,19 @@ fn runs_python(word: &str) -> bool {
         "py.test" | "pytest" | "tox" | "nox" | "mypy" | "pyright" | "ruff"
     );
     tool || is_python(name) || word.contains("/bin/") || word.contains("/Scripts/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uv_counts_in_each_way_a_system_writes_it() {
+        for name in ["uv", "UV", "uv.exe", "UV.EXE"] {
+            assert!(is_uv(name), "{name}");
+        }
+        for name in ["uvx", "uv.py", "my-uv", ""] {
+            assert!(!is_uv(name), "{name}");
+        }
+    }
 }

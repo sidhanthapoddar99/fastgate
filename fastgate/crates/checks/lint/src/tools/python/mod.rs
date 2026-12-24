@@ -66,6 +66,7 @@ pub(crate) fn pass_reads(tool: Tool) -> Option<PassReads> {
     if tool == Tool::Ruff {
         return Some(PassReads {
             every: true,
+            checks: &["py", "pyi", "pyw", "ipynb"],
             git_ignores: true,
             ..PassReads::default()
         });

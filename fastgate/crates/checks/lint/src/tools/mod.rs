@@ -150,6 +150,10 @@ pub struct PassReads {
     /// Whether every file of the checkout counts by content, because the tool's configs or plugins
     /// may lead it to any.
     pub every: bool,
+    /// Of a tool with `every`, the endings of the files that it checks. Empty when it checks files
+    /// of any kind. No key asks for this: a file of another kind may still run the tool again, and
+    /// moves beside it without a word.
+    pub checks: &'static [&'static str],
     /// Endings without the dot.
     pub endings: &'static [&'static str],
     /// Names it opens in any folder.
@@ -167,6 +171,24 @@ pub struct PassReads {
     pub sources: &'static [&'static str],
     /// Whether it leaves out what Git ignores, a file that Git lists all the same too.
     pub git_ignores: bool,
+}
+
+impl PassReads {
+    /// Whether the file at `path` is of a kind that the tool opens.
+    pub(crate) fn opens(&self, path: &Path) -> bool {
+        let named = |part: Option<&std::ffi::OsStr>, known: &[&str]| {
+            part.is_some_and(|part| known.iter().any(|name| part == *name))
+        };
+        let endings = if self.every {
+            self.checks
+        } else {
+            self.endings
+        };
+        endings.is_empty()
+            || named(path.extension(), endings)
+            || named(path.file_name(), self.names)
+            || self.git_ignores && named(path.file_name(), &[".gitignore", ".ignore"])
+    }
 }
 
 /// What a pass of `tool` reads. `None` for a tool whose passes are not kept.

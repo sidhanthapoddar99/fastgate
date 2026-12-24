@@ -351,6 +351,16 @@ impl Ignored {
         digest(&self.revisions)
     }
 
+    /// Feeds everything that the key holds of the ignored files, and their revisions, into `hash`,
+    /// but not the paths that `leaves_out` accepts.
+    pub(crate) fn feed_beside(&self, hash: &mut Sha256, leaves_out: &dyn Fn(&Path) -> bool) {
+        for rows in [&self.installed, &self.files, &self.revisions] {
+            // A folder that counts by its name ends in `/`.
+            let left = |path: &str| leaves_out(Path::new(path.trim_end_matches('/')));
+            hash.update(digest(rows.iter().filter(|(path, _)| !left(path))));
+        }
+    }
+
     /// The digest of the stamp of every folder of a declared read, or `None` with no such folder.
     /// A folder's stamp moves when a name in it is made, even one made and removed again, so a
     /// check that must see what happened between two looks compares it beside the files.

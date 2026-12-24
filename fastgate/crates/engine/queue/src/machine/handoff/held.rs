@@ -83,6 +83,7 @@ pub(crate) fn spawn_if(
             "the start was withdrawn before the launcher ran",
         ));
     }
+    fastgate_base::started::count();
     cmd.spawn()
 }
 
@@ -381,6 +382,7 @@ impl Pending {
                 "the payload was already started or stopped",
             ));
         };
+        fastgate_base::started::count();
         *slot = Slot::Running(match &self.unit {
             Some(unit) => Run::InUnit(Box::new(os::start(unit, *cmd, self.low)?)),
             None => Run::Plain(cmd.spawn()?),

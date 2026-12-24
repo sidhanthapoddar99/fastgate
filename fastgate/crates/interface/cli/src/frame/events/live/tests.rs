@@ -221,6 +221,26 @@ fn the_summary_marks_each_target_and_ends_with_the_verdict_next_and_the_log() {
     );
 }
 
+/// A green run names what a pass does not count and what it waited for in vain, each in one line.
+#[test]
+fn a_green_run_ends_with_each_warning_of_what_a_pass_counts() {
+    let mut doc = settled("green", false);
+    doc["diagnostics"] = json!([
+        {"code": "FG4026", "cause": "`tool` did not finish in time,\nand each run waits for it"},
+        {"code": "FG4027", "cause": "mise starts `node` through a wrapper"},
+        {"code": "FG4022", "cause": "said once for a checkout"},
+    ]);
+    let lines = text(&run::summary(&summary(&doc, None), 200, &theme()));
+    let said: Vec<_> = lines.lines().filter(|line| line.contains("FG")).collect();
+    assert_eq!(
+        said,
+        [
+            "FG4026: `tool` did not finish in time, and each run waits for it",
+            "FG4027: mise starts `node` through a wrapper",
+        ]
+    );
+}
+
 #[test]
 fn a_run_that_could_not_run_says_why_and_never_claims_a_width() {
     let doc = json!({

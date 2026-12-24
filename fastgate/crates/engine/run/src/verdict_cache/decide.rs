@@ -345,6 +345,8 @@ impl<'a> Run<'a> {
                 self.observe_preparation(&job.target, outcome.as_ref().map(|(s, _)| s));
                 if let Ok((before, _)) = &outcome {
                     self.note_unbuilt(&job.target, before);
+                    self.builds
+                        .insert(job.target.clone(), before.builds.clone());
                 }
                 // The checkout proof is independent of a refusal to reuse.
                 // Never let a refused snapshot reach the pass store.
@@ -621,6 +623,7 @@ impl<'a> Run<'a> {
             }
         };
         self.warn_computed(&target, &before.computed);
+        self.warn_wrapped(&target, before.wrapped.as_ref());
         if let Some(why) = before.unsaid.as_ref().and_then(Unsaid::refusal) {
             return Err((target, why));
         }
@@ -638,7 +641,10 @@ impl<'a> Run<'a> {
             place,
         } = match self.find(&target, &keys, listing.stamps(), sample) {
             Ok(found) => found,
-            Err(why) => return Err((target, why)),
+            Err(why) => {
+                self.refuse_known(target, why, &keys.failed);
+                return Ok(None);
+            }
         };
         let of = self.part(&target).map(|part| format!(" of {part}"));
         let of = of.unwrap_or_default();
@@ -673,6 +679,7 @@ impl<'a> Run<'a> {
                 watch: boundary::Watch::Idle,
                 observed: Vec::new(),
                 learned: boundary::Recorded::default(),
+                unread: false,
                 attempt,
                 before,
                 start: Start::Looked,
@@ -743,13 +750,16 @@ impl<'a> Run<'a> {
             let cause = format!(
                 "{site} computes a program name, so inputs across the checkout count. Use a literal program name or set `cache-inputs = \"never\"` if the program reads external state."
             );
-            let cause = super::run_redactor(&self.loaded.config, None).apply(&cause);
-            if !self.wrong.iter().any(|d| d.cause == cause) {
-                self.wrong.push(fastgate_diag::Diagnostic::warning(
-                    &fastgate_diag::codes::select::COMPUTED_PROGRAM,
-                    cause,
-                ));
-            }
+            self.warn_once(&fastgate_diag::codes::select::COMPUTED_PROGRAM, &cause);
+        }
+    }
+
+    /// Warns of `cause` when nothing said the same before.
+    pub(super) fn warn_once(&mut self, code: &'static fastgate_diag::Code, cause: &str) {
+        let cause = super::run_redactor(&self.loaded.config, None).apply(cause);
+        if !self.wrong.iter().any(|d| d.cause == cause) {
+            let warning = fastgate_diag::Diagnostic::warning(code, cause);
+            self.wrong.push(warning);
         }
     }
 
@@ -762,14 +772,8 @@ impl<'a> Run<'a> {
         let Some(said) = self.answers.said_instead(why) else {
             return;
         };
-        let cause = format!("{why}{said}");
-        let cause = super::run_redactor(&self.loaded.config, None).apply(&cause);
-        if !self.wrong.iter().any(|d| d.cause == cause) {
-            self.wrong.push(fastgate_diag::Diagnostic::warning(
-                &fastgate_diag::codes::select::TOOL_UNANSWERED,
-                cause,
-            ));
-        }
+        let code = &fastgate_diag::codes::select::TOOL_UNANSWERED;
+        self.warn_once(code, &format!("{why}{said}"));
     }
 
     /// Keeps the note of a target that runs fresh, and what its run needs to store the pass it
@@ -790,6 +794,7 @@ impl<'a> Run<'a> {
         if !self.audit {
             self.look_learned(&target, &mut pending);
         }
+        note.told.work = self.work(&target, &pending.choice.failed);
         self.decisions
             .insert(target.clone(), (Some(pending.choice.key.clone()), note));
         self.pending.insert(target, pending);
@@ -852,6 +857,8 @@ impl<'a> Run<'a> {
                 let _ = self.store.keep_counted(place, &record, || Some(()));
             }
         }
+        note.told.work = self.work(&target, &pending.choice.failed);
+        note.told.evidence = Some(self.store.evidence(&self.loaded.root, artifacts));
         self.decisions.insert(target, (Some(key), note));
         let reused = ReusedPass {
             origin: pass.origin,

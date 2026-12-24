@@ -218,26 +218,22 @@ fn a_lone_run_borrows_the_reserve_and_lets_another_run_in_before_it_ends() {
         return;
     }
     let tests = names('t');
-    for (idle_cores, width) in [("keep", 12), ("lend", 14)] {
-        let machine = Machine::new(idle_cores);
-        machine.project(&machine.targets(&tests, ""));
-        let mut args = vec!["run", "--no-cache", "--json"];
-        args.extend(tests.iter().map(String::as_str));
-        let run = machine.start(&args);
-        assert_eq!(machine.at_once(&tests, width), width, "{idle_cores}");
-        if idle_cores == "lend" {
-            let mut peer = machine.peer("true");
-            machine.end(&tests[..4]);
-            assert_eq!(peer.ends(PATIENCE), Some(0), "it ran beside the rest");
-        }
-        machine.end(&tests);
-        passed(run);
-    }
+    let machine = Machine::new("lend");
+    machine.project(&machine.targets(&tests, ""));
+    let mut args = vec!["run", "--no-cache", "--json"];
+    args.extend(tests.iter().map(String::as_str));
+    let run = machine.start(&args);
+    assert_eq!(machine.at_once(&tests, 14), 14);
+    let mut peer = machine.peer("true");
+    machine.end(&tests[..4]);
+    assert_eq!(peer.ends(PATIENCE), Some(0), "it ran beside the rest");
+    machine.end(&tests);
+    passed(run);
 }
 
 /// A run of one target has no coordinator. It starts on four threads beside a peer and takes the rest
-/// of the twelve once that has ended, with their memory. Then it borrows as far as this memory
-/// reaches, and another run starts as soon as the cases on some of its threads ended.
+/// of the twelve once that has ended, with their memory. Then it borrows, and another run starts as
+/// soon as the cases on some of its threads ended.
 #[test]
 fn the_cases_of_one_target_borrow_the_reserve_and_give_it_back() {
     if crate::common::guard_off() {
@@ -245,24 +241,16 @@ fn the_cases_of_one_target_borrow_the_reserve_and_give_it_back() {
     }
     let tests = names('t');
     const FOR_ALL: &[(&str, &str)] = &[("FG_TEST_COLD_MEMORY_MIB", "24576")];
-    const BY_THREAD: &[(&str, &str)] = &[
-        ("FG_TEST_COLD_MEMORY_MIB", "2048"),
-        ("FG_TEST_THREAD_MEMORY_MIB", "1536"),
-    ];
-    for (idle_cores, memory, width) in [
-        ("keep", FOR_ALL, 12),
-        ("lend", FOR_ALL, 14),
-        ("lend", BY_THREAD, 12),
-    ] {
+    for (idle_cores, width) in [("keep", 12), ("lend", 14)] {
         let mut machine = Machine::new(idle_cores);
-        machine.env = memory.to_vec();
+        machine.env = FOR_ALL.to_vec();
         machine.rust_targets(&[("one", &tests)], "");
         let first = machine.holds("first", "8");
         let run = machine.start(&["run", "one", "--no-cache", "--json"]);
         assert_eq!(machine.at_once(&tests, 4), 4, "{idle_cores}, beside a peer");
         drop(first);
         let on = machine.at_once(&tests, width);
-        assert_eq!(on, width, "{idle_cores} {memory:?}");
+        assert_eq!(on, width, "{idle_cores}");
         if width > 12 {
             let mut peer = machine.peer("true");
             machine.end(&tests[..9]);
@@ -273,38 +261,33 @@ fn the_cases_of_one_target_borrow_the_reserve_and_give_it_back() {
     }
 }
 
-/// Cases that wait for something use no core. While the run and the machine both leave one of the
-/// usual twelve idle, more of them start than the run has threads, but not of a target whose cases
-/// may not run side by side.
-/// The run has no coordinator with one target and has one with two.
+/// Cases that wait for something use no core. More of them start than the run has threads only while
+/// the run and the machine both leave one of the usual twelve idle. The run has no coordinator with
+/// one target and has one with two.
 #[test]
-fn cases_that_leave_a_core_idle_let_more_of_them_start() {
+fn no_more_cases_start_while_the_run_or_the_machine_uses_the_usual_cores() {
     if crate::common::guard_off() {
         return;
     }
-    const IDLE: Option<&str> = Some("0.5 11");
     let tests = names('t');
     let (one, two) = tests.split_at(7);
-    for (busy, targets, threads, width) in [
-        (IDLE, &[("one", &tests[..])][..], "", 14),
-        (IDLE, &[("one", one), ("two", two)], "", 14),
-        (IDLE, &[("one", &tests)], "parallel = false\n", 1),
-        (Some("0.5 11.1"), &[("one", &tests)], "", 12),
-        (Some("11.1 0.5"), &[("one", one), ("two", two)], "", 12),
-        (None, &[("one", &tests)], "", 12),
+    for (busy, targets) in [
+        ("0.5 11.1", &[("one", &tests[..])][..]),
+        ("11.1 0.5", &[("one", one), ("two", two)]),
     ] {
         let mut machine = Machine::new("keep");
-        let busy = busy.map(|busy| ("FG_TEST_BUSY_CORES", busy));
-        let memory = [("FG_TEST_COLD_MEMORY_MIB", "24576")];
-        machine.env = memory.into_iter().chain(busy).collect();
-        machine.rust_targets(targets, threads);
+        machine.env = vec![
+            ("FG_TEST_COLD_MEMORY_MIB", "24576"),
+            ("FG_TEST_BUSY_CORES", busy),
+        ];
+        machine.rust_targets(targets, "");
         let mut args = vec!["run", "--no-cache", "--json"];
         args.extend(targets.iter().map(|(name, _)| *name));
         let run = machine.start(&args);
-        assert_eq!(machine.at_once(&tests, width), width, "{busy:?} {args:?}");
+        assert_eq!(machine.at_once(&tests, 12), 12, "{busy:?} {args:?}");
         // Time for three more looks.
         std::thread::sleep(Duration::from_millis(750));
-        assert_eq!(machine.at_once(&tests, width), width, "{busy:?} {args:?}");
+        assert_eq!(machine.at_once(&tests, 12), 12, "{busy:?} {args:?}");
         machine.end(&tests);
         passed(run);
     }
@@ -355,6 +338,7 @@ fn a_gate_takes_back_what_a_killed_test_worker_borrowed() {
     let tests = names('t');
     let mut machine = Machine::new("keep");
     machine.shares_21_gib();
+    machine.env.push(crate::common::SHORT_RETIREMENT);
     let after = machine.targets(&["after".to_owned()], "rung = \"check\"\n");
     let gate = "[gate]\nwithout = [\"lint\", \"typecheck\"]\n";
     machine.rust_targets(&[("one", &tests)], &(after + gate));

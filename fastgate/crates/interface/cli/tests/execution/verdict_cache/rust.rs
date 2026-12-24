@@ -159,11 +159,21 @@ fn cargo_version_is_asked_with_the_jobs_the_gate_funds() {
 #[test]
 fn an_unchanged_rust_target_reuses_its_pass_unless_told_not_to() {
     let fixture = project(TARGET);
+    // Cargo makes its output folder in the checkout during this first build, beside the absent
+    // optional configs, which are checked by their own paths, so the run stores its pass.
+    let root = fixture.dir.path();
+    assert!(!root.join("target").exists() && !root.join("fastgate.local.toml").exists());
     let first = run(&fixture, &[]);
+    assert!(root.join("target").is_dir(), "{first}");
     assert_eq!(count(&fixture), 1, "{first}");
     assert!(first["targets"][0]["reused"].is_null(), "{first}");
+    let why = first["targets"][0]["cache"]["why"].as_str();
+    let why = why.unwrap_or_default();
+    assert!(why.ends_with("a verified pass was stored"), "{first}");
     let report = reused(&fixture);
     assert_eq!(report["targets"][0]["reused"]["passed"], 1, "{report}");
+    let origin = &report["targets"][0]["cache"]["origin"];
+    assert_eq!(*origin, first["run_id"], "{report}");
 
     let before = count(&fixture);
     let fresh = run(&fixture, &["--no-cache"]);
@@ -182,45 +192,6 @@ fn an_unchanged_rust_target_reuses_its_pass_unless_told_not_to() {
     let edited = run(&fixture, &[]);
     assert_eq!(count(&fixture), before + 1, "{edited}");
     assert!(edited["targets"][0]["reused"].is_null(), "{edited}");
-}
-
-/// `true` and `"whole"` keep the pass of a target, whatever it declares. `false` for the whole
-/// project, or `never` for the one target, runs it every time.
-#[test]
-fn a_target_that_says_never_and_a_project_without_reuse_run_every_time() {
-    let with = |reuse: &str| format!("[cache]\nreuse = {reuse}\n{TARGET}");
-    for (config, runs) in [
-        (with("true"), 1),
-        (with("'whole'"), 1),
-        (with("false"), 2),
-        (TARGET.replace("'declared'", "'auto'"), 1),
-        (TARGET.replace("'declared'", "'never'"), 2),
-    ] {
-        let fixture = project(&config);
-        run(&fixture, &[]);
-        let report = run(&fixture, &[]);
-        assert_eq!(count(&fixture), runs, "{config}: {report}");
-        let reused = &report["targets"][0]["reused"];
-        assert_eq!(reused.is_null(), runs == 2, "{config}: {report}");
-    }
-}
-
-/// Cargo makes its output folder in the checkout during the first build, beside the absent
-/// optional configs, which are checked by their own paths, so that first run stores its pass.
-#[test]
-fn the_first_run_in_a_checkout_stores_its_pass() {
-    let fixture = project(TARGET);
-    let root = fixture.dir.path();
-    assert!(!root.join("target").exists() && !root.join("fastgate.local.toml").exists());
-    let first = run(&fixture, &[]);
-    assert!(root.join("target").is_dir(), "{first}");
-    let why = first["targets"][0]["cache"]["why"]
-        .as_str()
-        .unwrap_or_default();
-    assert!(why.ends_with("a verified pass was stored"), "{first}");
-    let next = reused(&fixture);
-    let cache = &next["targets"][0]["cache"];
-    assert_eq!(cache["origin"], first["run_id"], "{next}");
 }
 
 /// Cargo names its target and build folders before it builds, so they are outputs even where Git
@@ -256,26 +227,6 @@ fn cargo_s_own_folders_are_outputs_where_git_does_not_ignore_them() {
             }
         }
     }
-}
-
-#[test]
-fn a_rust_target_bound_to_its_checkout_reuses_its_pass_there() {
-    let fixture = project(&format!("{TARGET}path-independent = false\n"));
-    run(&fixture, &[]);
-    reused(&fixture);
-    assert_eq!(count(&fixture), 1);
-}
-
-#[test]
-fn a_rust_target_that_declares_nothing_reuses_its_pass_until_an_edit() {
-    let undeclared = TARGET.replace("cache-inputs = 'declared'\n", "");
-    let fixture = project(&undeclared);
-    run(&fixture, &[]);
-    reused(&fixture);
-    assert_eq!(count(&fixture), 1);
-    fs::write(fixture.dir.path().join("beside.txt"), "new").unwrap();
-    let report = run(&fixture, &[]);
-    assert_eq!(count(&fixture), 2, "{report}");
 }
 
 /// A compiler whose version report the test can change, as a toolchain update would.

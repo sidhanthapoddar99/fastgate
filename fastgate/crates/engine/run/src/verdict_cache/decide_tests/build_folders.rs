@@ -46,6 +46,29 @@ fn the_build_folder_is_there_before_the_look_a_target_starts_from() {
     assert!(!folder.exists(), "a reused target builds nothing");
 }
 
+/// A tool marks only a folder that it makes itself, so the run marks the one that it makes for it.
+/// No other folder of the build gets the mark, because it can hold what a test reads.
+#[test]
+fn the_build_folder_holds_the_mark_of_its_tool() {
+    let c = checkout();
+    let root = &c.loaded.root;
+    let (state, programs) = (root.join("out/state"), root.join("out/programs"));
+    let lang = StubRust {
+        builds: vec![state.clone(), programs.clone()],
+        build_mark: Some((state.clone(), "the tool's own words")),
+        ..StubRust::default()
+    };
+    let (dir, languages) = (c.claim("first"), Languages::new().with(&lang));
+    let mut run = c.run(&c.home, &dir, &languages);
+    run.decide_leaves(asked(&c), &BTreeSet::new());
+    let mark = fastgate_base::ignored::CACHE_TAG;
+    assert_eq!(
+        fs::read_to_string(state.join(mark)).unwrap(),
+        "the tool's own words"
+    );
+    assert!(programs.is_dir() && !programs.join(mark).exists());
+}
+
 #[test]
 fn a_name_made_after_the_starting_look_still_stores_no_pass() {
     let c = checkout();
@@ -169,7 +192,8 @@ fn a_serial_run_makes_no_folder_after_a_command_ran() {
     let (dir, languages) = (c.claim("serial"), Languages::new().with(&lang));
     let mut run = c.run(&c.home, &dir, &languages);
     run.look_up(c.asked(&c.names[..1]), &[]);
-    run.commands_ran();
+    fastgate_base::started::count();
+    run.commands_ended();
     run.look_up(c.asked(&c.names[1..]), &[]);
     assert!(!folder.exists());
     let finished = run.finish(&passing_report(&c.names[..1]), Ok(()));

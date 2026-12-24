@@ -206,16 +206,10 @@ pub(super) fn summary(doc: &Value, log: Option<&str>) -> Summary {
             Some((label.to_owned(), text.to_owned()))
         })
         .collect();
-    for warning in rows(doc, "diagnostics")
-        .filter(|d| d["code"] == fastgate_diag::codes::select::COMPUTED_PROGRAM.id)
-    {
-        if let Some(cause) = warning["cause"].as_str() {
-            tail.push((
-                fastgate_diag::codes::select::COMPUTED_PROGRAM.id.to_owned(),
-                cause.to_owned(),
-            ));
-        }
-    }
+    let warnings = rows(doc, "diagnostics")
+        .filter_map(|d| Some((d["code"].as_str()?, d["cause"].as_str()?)))
+        .filter(|(code, _)| agent::OF_A_PASS.contains(code));
+    tail.extend(warnings.map(|(code, cause)| (code.to_owned(), single_line(cause))));
     tail.extend(agent::cache_information(doc).map(|line| ("cache".to_owned(), line)));
     let waited = crate::runview::waited::lines(doc).into_iter();
     tail.extend(waited.map(|line| ("waited".to_owned(), line)));

@@ -7,6 +7,7 @@ mod apart;
 mod around;
 mod boundary;
 mod build_folders;
+pub mod built_beside;
 mod cargo_advice;
 mod check;
 mod checks;
@@ -20,6 +21,7 @@ mod inside;
 mod key;
 mod left;
 mod mark;
+mod mise;
 mod miss;
 mod narrowed;
 mod outside;
@@ -41,6 +43,7 @@ mod told;
 mod tools;
 pub mod unsettled;
 mod waiting;
+mod wrappers;
 
 pub use after_steps::Content;
 use after_steps::{IgnoredLook, Start};
@@ -61,7 +64,6 @@ pub use reach::check_data_names;
 pub use resources::{DeferredPass, check_resource_inputs, resource_changes};
 pub use shadow::{Agreement, Binary, LastPass, Shadow};
 pub use suites::check_suite_reads;
-pub use told::Told;
 pub(crate) use tools::Probes;
 pub(crate) use tools::{NO_ANSWER, ask_managers_within};
 pub use tools::{SharedMetadata, ask_managers, run as ask_tool};
@@ -196,7 +198,9 @@ pub struct Run<'a> {
     /// another one.
     seen: BTreeMap<String, waiting::Seen>,
     /// The build folders in the checkout that each target's last look found missing.
-    unbuilt: BTreeMap<String, Vec<PathBuf>>,
+    unbuilt: BTreeMap<String, Vec<build_folders::Unbuilt>>,
+    /// Where the tools of each target write in the checkout, as its last look found.
+    builds: BTreeMap<String, built_beside::Builds>,
     /// Whether this process may still make them. A worker never may, because its coordinator did.
     /// No run may once a command of it ran, because the targets before may read beside them.
     makes_build_folders: bool,
@@ -332,6 +336,9 @@ struct Pending {
     observed: Vec<InputStamp>,
     /// The files that a test opened in this run or for an earlier pass.
     learned: boundary::Recorded,
+    /// Whether the target did not pass and opened a file beside its key, or may have. Only a pass
+    /// is worth reading such a file for.
+    unread: bool,
     attempt: Attempt,
     before: Snapshot,
     /// Where the target itself starts, when its steps wrote files after `before`.
@@ -425,6 +432,7 @@ impl<'a> Run<'a> {
             after_steps: BTreeMap::new(),
             seen: BTreeMap::new(),
             unbuilt: BTreeMap::new(),
+            builds: BTreeMap::new(),
             makes_build_folders: true,
             run_started: None,
             stale_shared_build: Vec::new(),
@@ -565,6 +573,9 @@ impl<'a> Run<'a> {
             .into_iter()
             .map(|(name, (key, mut note))| {
                 note.why = redactor.apply(&note.why);
+                if let Some(Err(why)) = &mut note.told.kept {
+                    *why = redactor.apply(why);
+                }
                 note.compared_with = note.compared_with.map(|at| redactor.apply(&at));
                 note.preparation = self.preparation.get(&name).cloned();
                 if let Some(changes) = &mut note.changed_ignored {
@@ -632,7 +643,7 @@ impl<'a> Run<'a> {
         // The tools answered before the commands ran. Asking again after them is what lets a
         // compiler that changed during the run refuse the store. An answer that the look at the
         // checkout and the answers asked again still settle is kept.
-        self.answers.run_ended();
+        self.answers.run_ended(self.store.agreed(&self.loaded.root));
         let mut jobs: Vec<(usize, Pending)> = Vec::new();
         let mut skipped: BTreeMap<usize, Withheld> = BTreeMap::new();
         for (index, target) in ended_targets.iter().enumerate() {
@@ -680,6 +691,9 @@ impl<'a> Run<'a> {
             .zip(afters)
             .map(|((index, pending), after)| (index, (pending, after)))
             .collect();
+        if let Some(agreed) = self.answers.agreed() {
+            self.store.keep_agreed(&self.loaded.root, agreed);
+        }
         self.mark_red_ends(
             ready
                 .iter()
@@ -716,15 +730,15 @@ impl<'a> Run<'a> {
                     target.rested()
                 ));
             }
-            if let Some(result) = publication {
+            let said =
+                publication.map(|result| result.map_or_else(|why| why.0, |said| said.into_owned()));
+            if let Some(said) = &said {
                 note.why.push_str(". ");
-                match result {
-                    Ok(reason) => note.why.push_str(&reason),
-                    Err(why) => note.why.push_str(&why.0),
-                }
+                note.why.push_str(said);
             } else if note.state == VerdictState::Reused && target.reused.is_none() {
                 *note = fresh("the run could not retain the reuse evidence");
             }
+            self.tell_kept(target, said);
         }
         let redactor = self.redactor();
         let shadow = self.shadow.as_ref().map_or_else(BTreeMap::new, |ledger| {
@@ -910,6 +924,7 @@ impl<'a> Run<'a> {
         {
             self.list_compiled(&target.name, &extras.named);
         }
+        self.tell_evidence(target, &pending, (extras.as_ref(), pass.is_some()));
         let key = match (&pending.choice.grouped, target.build_mode) {
             (Some(grouped), Some("group")) => grouped,
             _ => &pending.choice.key,
@@ -1261,24 +1276,28 @@ impl Run<'_> {
     }
 
     /// The worker's ordinary first lookup also verifies any prepared artifacts
-    /// before they can be installed. Never publish a pass across that gap.
+    /// before they can be installed. Never publish a pass across that gap. `false`
+    /// when the target may start, and no pass can rest on its steps.
     pub(crate) fn verify_preparation(
         &mut self,
         target: &str,
         now: Option<&String>,
         seal: &preparation::Seal,
-    ) -> Result<(), Unkeyable> {
+    ) -> Result<bool, Unkeyable> {
         let prior = self.starting_snapshots.get(target);
         let now = now.or_else(|| self.worker_revision(target).map(|row| &row.snapshot));
         let same = prior
             .zip(now)
             .is_some_and(|(prior, now)| snapshot::handoff(prior) == snapshot::handoff(now));
         if same && self.confirms(target, seal) {
-            return Ok(());
+            return Ok(true);
         }
         if prior.is_none() && now.is_none() && !seal.blocked() && !self.requires_preparation(target)
         {
-            return Ok(());
+            return Ok(true);
+        }
+        if self.moved_by_builds_alone(target, seal) {
+            return Ok(self.rests_beside_builds(target, seal));
         }
         self.forget(target);
         self.settled.remove(target);
@@ -1352,11 +1371,12 @@ impl Run<'_> {
         self.starting_snapshots = self.starting_looks(asked);
     }
 
-    /// A target of a serial run or a step before it ran its commands, which may have changed a tool
-    /// that the next look names.
-    pub(crate) fn commands_ran(&mut self) {
-        self.answers.next_phase();
-        self.makes_build_folders = false;
+    /// A target of a serial run or a step before it ended. When it started a program, that may have
+    /// changed a tool that the next look names.
+    pub(crate) fn commands_ended(&mut self) {
+        if self.answers.after_commands() {
+            self.makes_build_folders = false;
+        }
     }
 }
 

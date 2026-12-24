@@ -188,7 +188,9 @@ fn text_masks() -> &'static [(Regex, &'static str)] {
 /// Git object names, digests and the 12-digit hex names of projects, but never a decimal number.
 fn hex() -> &'static Regex {
     static HEX: OnceLock<Regex> = OnceLock::new();
-    HEX.get_or_init(|| Regex::new(r"\b[0-9a-f]{12}([0-9a-f]{28,52})?\b").expect("a valid mask"))
+    HEX.get_or_init(|| {
+        Regex::new(r"\b[0-9a-f]{12}([0-9a-f]{4}|[0-9a-f]{28,52})?\b").expect("a valid mask")
+    })
 }
 
 pub(super) struct Masks {

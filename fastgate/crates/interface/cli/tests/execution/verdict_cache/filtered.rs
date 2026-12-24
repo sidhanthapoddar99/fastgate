@@ -96,6 +96,7 @@ impl Cases {
 
 const COVERS: &str = "a verified pass of the whole target, which covers the chosen cases";
 const SAME: &str = "a verified pass of the chosen cases alone, not of the whole target";
+const SAYS: &str = "reused from the last pass, nothing ran, `--no-cache` runs fresh";
 
 #[test]
 fn a_pass_of_the_whole_target_answers_a_filter_that_names_one_of_its_cases() {
@@ -125,6 +126,17 @@ fn a_pass_of_the_whole_target_answers_a_filter_that_names_one_of_its_cases() {
     assert_reused(&half, &["t"]);
     let said = half["diagnostics"].to_string();
     assert!(said.contains("`nowhere` matches no case"), "{half}");
+
+    // A renamed or a new case is another question, and the pass from before does not answer it.
+    cases.library(&["alpha_one", "alpha_two", "gamma"], "");
+    cases.ends(&BETA, (2, &[]));
+    cases.run(&["t", "--filter", "gamma"], &["gamma"]);
+    cases.library(&["alpha_one", "alpha_two", "beta", "beta_new"], "");
+    cases.mark("fail-beta_new", true);
+    cases.ends(
+        &[&["--no-fail-fast"], &BETA[..]].concat(),
+        (1, &["beta", "beta_new"]),
+    );
 }
 
 #[test]
@@ -139,6 +151,20 @@ fn a_green_filter_answers_itself_and_nothing_else() {
         let report = cases.reused(&words, 2);
         assert_eq!(target(&report, "t")["reused"]["origin"], first["run_id"]);
         assert!(why(&report).contains(SAME), "{report}");
+        assert_eq!(target(&report, "t")["reused"]["says"], SAYS, "{report}");
+    }
+    // A person reads that nothing ran, and how to run the cases again.
+    let out = cases.command().arg("run").args(both).output();
+    let out: Output = out.expect("the binary runs");
+    assert_eq!(code(&out), 0, "{out:?}");
+    let said = format!("{}{}", crate::common::stdout(&out), stderr(&out));
+    assert!(said.contains(SAYS), "{said}");
+    assert!(cases.ran().is_empty(), "{said}");
+    for _ in 0..2 {
+        cases.run(
+            &[&["--no-cache"], &both[..]].concat(),
+            &["alpha_one", "beta"],
+        );
     }
     // Less, more and the whole target are other questions, although each case of the first passed.
     cases.run(&BETA, &["beta"]);
@@ -227,23 +253,6 @@ fn a_whole_pass_does_not_answer_where_its_names_do_not_decide() {
 }
 
 #[test]
-fn a_person_reads_that_nothing_ran_and_how_to_run_the_cases_again() {
-    let cases = Cases::rust(RUST);
-    cases.run(&BETA, &["beta"]);
-    const SAID: &str = "reused from the last pass, nothing ran, `--no-cache` runs fresh";
-    let report = cases.reused(&BETA, 1);
-    assert_eq!(target(&report, "t")["reused"]["says"], SAID, "{report}");
-    let out = cases.command().arg("run").args(BETA).output();
-    let out: Output = out.expect("the binary runs");
-    assert_eq!(code(&out), 0, "{out:?}");
-    let said = format!("{}{}", crate::common::stdout(&out), stderr(&out));
-    assert!(said.contains(SAID), "{said}");
-    for _ in 0..2 {
-        cases.run(&[&["--no-cache"], &BETA[..]].concat(), &["beta"]);
-    }
-}
-
-#[test]
 fn a_filter_runs_again_when_what_it_reads_is_no_longer_the_same() {
     let cases = Cases::rust(RUST);
     cases.run(&BETA, &["beta"]);
@@ -265,22 +274,6 @@ fn a_filter_runs_again_when_what_it_reads_is_no_longer_the_same() {
     let out = command.args(BETA).output().expect("the binary runs");
     let (other, exit) = document(&out);
     assert_eq!((exit, cases.ran()), (0, vec!["beta".to_owned()]), "{other}");
-}
-
-#[test]
-fn a_renamed_or_a_new_case_is_not_answered_from_before() {
-    let cases = Cases::rust(RUST);
-    cases.run(&WHOLE, &CASES);
-    cases.run(&BETA, &[]);
-    cases.library(&["alpha_one", "alpha_two", "gamma"], "");
-    cases.ends(&BETA, (2, &[]));
-    cases.run(&["t", "--filter", "gamma"], &["gamma"]);
-    cases.library(&["alpha_one", "alpha_two", "beta", "beta_new"], "");
-    cases.mark("fail-beta_new", true);
-    cases.ends(
-        &[&["--no-fail-fast"], &BETA[..]].concat(),
-        (1, &["beta", "beta_new"]),
-    );
 }
 
 /// The one reuse in a hundred that a run checks: the same cases of the same filter, compared with
@@ -332,4 +325,44 @@ fn a_text_given_twice_ends_as_it_does_once() {
         let fresh = [words, &["--no-cache"]].concat();
         assert_eq!(ends(&fresh), (true, 0), "{words:?}");
     }
+}
+
+/// By these numbers a later look at the runs finds those that did the same work. A run of some cases
+/// and one of all did, also when one was red and when a pass answered.
+#[test]
+fn every_run_over_the_same_files_tells_the_same_work_whatever_it_was_asked() {
+    let cases = Cases::rust(RUST);
+    cases.mark("fail-beta", true);
+    let all = |words: &[&'static str]| [&["--no-fail-fast"], words].concat();
+    let red = cases.ends(&all(&WHOLE), (1, &CASES));
+    let red_beta = cases.ends(&all(&BETA), (1, &["beta"]));
+    let alpha = cases.run(&ALPHA, &["alpha_one", "alpha_two"]);
+    cases.mark("fail-beta", false);
+    let whole = cases.run(&WHOLE, &CASES);
+    let again = cases.reused(&WHOLE, 3);
+    let some = cases.reused(&ALPHA, 2);
+    let proof = |report: &Value| target(report, "t")["proof"].clone();
+    let first = proof(&red);
+    assert!(
+        first["work"].is_string() && first["evidence"].is_string(),
+        "{red}"
+    );
+    for (report, checked) in [
+        (&red, "red"),
+        (&red_beta, "red"),
+        (&alpha, "stored"),
+        (&whole, "stored"),
+        (&again, "reused"),
+        (&some, "reused"),
+    ] {
+        let now = proof(report);
+        assert_eq!(now["checked"], checked, "{report}");
+        assert_eq!(
+            [&now["work"], &now["evidence"]],
+            [&first["work"], &first["evidence"]]
+        );
+    }
+    cases.0.write("data/input.txt", "two");
+    let edited = proof(&cases.run(&WHOLE, &CASES));
+    assert!(edited["work"].is_string() && edited["work"] != first["work"]);
 }

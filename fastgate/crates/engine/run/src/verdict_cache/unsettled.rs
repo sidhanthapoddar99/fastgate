@@ -3,7 +3,8 @@
 //! side by side in workers. What moved costs the pass and never the run, as for a target that
 //! somebody edits while it runs.
 
-use super::preparation::{Revision, Revisions, Seal};
+use super::built_beside::Builds;
+use super::preparation::{Revision, Revisions, Seal, ready_after};
 use super::snapshot::Snapshot;
 use super::{Run, around};
 use fastgate_cache::declared::{Preparation, RunInputs, Unlike, makes};
@@ -17,6 +18,16 @@ pub struct Look {
     inputs: Arc<RunInputs>,
     /// The digest of what no file of the checkout holds, such as the tools.
     facts: String,
+}
+
+impl Look {
+    pub(super) fn inputs(&self) -> &RunInputs {
+        &self.inputs
+    }
+
+    pub(super) fn facts(&self) -> &str {
+        &self.facts
+    }
 }
 
 impl std::fmt::Debug for Look {
@@ -126,36 +137,59 @@ impl Run<'_> {
     }
 
     /// Each target that no pass can rest on, from its look `before` the steps and the one after
-    /// them, also after a second attempt. `above` has the steps of the `parts` target above each.
+    /// them, also after a second attempt. `above` has the steps of the `parts` target above each,
+    /// and `builds` where the tools of the run's other targets write. Also whether the steps read
+    /// what every target found after them, so that a second attempt would make nothing else.
     pub fn unsettled(
         &self,
         above: &BTreeMap<String, Vec<String>>,
         (before, after): (&Revisions, &Revisions),
-    ) -> Unsettled {
+        builds: &Builds,
+    ) -> (Unsettled, bool) {
         let mut found = Unsettled::new();
+        let mut still = ready_after(before, after);
         for (name, now) in after {
             let Ok(now) = now else { continue };
             let above = above.get(name).map_or(&[][..], Vec::as_slice);
+            let of = (name.as_str(), above);
             let rests = match before.get(name) {
-                Some(Ok(was)) => self.settled((name, above), was, now),
-                _ => Err("its inputs could not be read before the steps it needs ran".into()),
+                Some(Ok(was)) => {
+                    let (rests, read) = self.settled(of, (was, now), builds);
+                    still &= read;
+                    rests
+                }
+                _ => {
+                    still = false;
+                    Err("its inputs could not be read before the steps it needs ran".into())
+                }
             };
             found.extend(rests.err().map(|why| (name.clone(), why)));
         }
-        found
+        (found, still)
     }
 
+    /// Whether a pass of a target can rest on the steps that ran between its looks `was` and `now`,
+    /// and whether they read what the later one found.
     fn settled(
         &self,
         of: (&str, &[String]),
-        was: &Revision,
-        now: &Revision,
-    ) -> Result<(), Unrested> {
-        if let (Some(was), Some(now)) = (&was.look, &now.look) {
-            self.rests(of, (was, now), true)?;
+        (was, now): (&Revision, &Revision),
+        builds: &Builds,
+    ) -> (Result<(), Unrested>, bool) {
+        let rests = match (&was.look, &now.look) {
+            (Some(was), Some(now)) => self.rests(of, (was, now), true),
+            _ => Ok(()),
+        };
+        if was == now || rests.is_err() || !self.steps_read_no_build(of, (was, now), builds) {
+            let rests = rests.and_then(|()| self.none_came_and_went(was, now));
+            return (rests, was == now);
         }
-        // A folder that moved alone tells of a file that came and went meanwhile, and a step may
-        // have read that one.
+        (Ok(()), true)
+    }
+
+    /// A folder that moved alone tells of a file that came and went meanwhile, and a step may have
+    /// read that one.
+    fn none_came_and_went(&self, was: &Revision, now: &Revision) -> Result<(), Unrested> {
         let (moved, _) = Preparation::changes([(&*was.paths, &*now.paths)]);
         let Some(folder) = moved.iter().find(|path| now.paths.observes(path)) else {
             return Ok(());

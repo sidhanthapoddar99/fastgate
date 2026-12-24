@@ -1,7 +1,7 @@
 //! Checkpoint each settled rung on the private worker stream before the next starts.
 
 use super::{
-    report::{REPORT_LIMIT, Report, Row, Status},
+    report::{REPORT_LIMIT, Report, Row, Status, Step},
     supervisor::io_fault,
 };
 use crate::frame::{
@@ -19,11 +19,10 @@ const RUNG: &[u8] = b"rung ";
 #[derive(Serialize, Deserialize)]
 struct Checkpoint<R> {
     lease: String,
-    index: usize,
     row: R,
 }
 
-pub(super) fn checkpoint(report: &Report, index: usize) -> Result<(), Failure> {
+pub(super) fn checkpoint(report: &Report, step: Step) -> Result<(), Failure> {
     let mut frame = Bounded::new(REPORT_LIMIT);
     frame.write_all(RUNG).map_err(io_fault)?;
     serde_json::to_writer(
@@ -33,8 +32,7 @@ pub(super) fn checkpoint(report: &Report, index: usize) -> Result<(), Failure> {
                 .lease
                 .clone()
                 .expect("only the verified worker writes checkpoints"),
-            index,
-            row: &report.rungs[index],
+            row: &report.rungs[step],
         },
     )
     .map_err(io_fault)?;
@@ -73,22 +71,18 @@ impl Captured {
 
     pub(super) fn recover(&self, report: &mut Report) {
         let checkpoints = self.bytes[..self.checkpoints].split_inclusive(|byte| *byte == b'\n');
-        for (index, line) in report.requested_rungs().zip(checkpoints) {
+        for line in checkpoints {
             let Ok(checkpoint) = serde_json::from_slice::<Checkpoint<Row>>(&line[RUNG.len()..])
             else {
                 break;
             };
-            if checkpoint.index != index
-                || report.lease.as_deref() != Some(checkpoint.lease.as_str())
+            if report.lease.as_deref() != Some(checkpoint.lease.as_str())
                 || checkpoint.row.status == Status::NotRun
+                || !report.may_tell(checkpoint.row.step)
             {
                 break;
             }
-            let stop = checkpoint.row.status.stops();
-            report.rungs[index] = checkpoint.row;
-            if stop {
-                break;
-            }
+            report.rungs.tell(checkpoint.row);
         }
     }
 }

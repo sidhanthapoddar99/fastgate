@@ -6,7 +6,8 @@ const HELD: u32 = 17;
 const CAP: &str = "15s";
 
 /// `a` starts at once and waits while `b` builds for longer than `a` may run. Its cases then still
-/// get their copies, because the time of another target's build is not its own.
+/// get their copies, because the time of another target's build is not its own. Its first call of
+/// Cargo waits until `b` builds, so that `b` has the turn. Fastgate's own questions do not wait.
 #[test]
 fn a_case_gets_its_copy_after_its_target_waited_past_its_cap() {
     fixture(RUST, 2, |p, log, env| {
@@ -26,7 +27,7 @@ parallel = true
 timeout = "{CAP}"
 resources = ["web"]
 env = {{ LOG = '{events}' }}
-wrap = ["sh", "-c", 'while [ ! -e "{held}" ]; do sleep 0.05; done; exec "$0" "$@"']
+wrap = ["sh", "-c", '[ "$1" != metadata ] || while [ ! -e "{held}" ]; do sleep 0.05; done; exec "$0" "$@"']
 [target.b]
 runner = "rust"
 manifest = "slow/Cargo.toml"

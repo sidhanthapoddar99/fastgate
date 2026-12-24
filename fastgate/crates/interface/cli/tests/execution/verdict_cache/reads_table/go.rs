@@ -108,21 +108,15 @@ fn broke(sample: &Sample, because: &str) {
     );
 }
 
-/// Each of the two packages holds only a test, so Go compiles that and its test main, and takes the
-/// standard library from the cache that [`project`] filled.
-#[test]
-fn a_fixture_compiles_only_its_own_two_packages() {
-    let sample = project(Some(TABLE), |_| {});
-    ran(&sample);
-    let cache = go_seed::project_cache(&sample);
-    assert!(cache.join("README").is_file(), "Go did not use the cache");
-    assert_eq!(go_seed::compiled_in(&cache), 4);
-}
-
 #[test]
 fn an_edit_no_go_test_reads_keeps_the_pass_and_any_other_runs_the_target() {
     let sample = project(Some(TABLE), |_| {});
     ran(&sample);
+    // Each of the two packages holds only a test, so Go compiles that and its test main, and takes
+    // the standard library from the cache that [`project`] filled.
+    let cache = go_seed::project_cache(&sample);
+    assert!(cache.join("README").is_file(), "Go did not use the cache");
+    assert_eq!(go_seed::compiled_in(&cache), 4);
     kept(&sample);
     sample.write("docs/notes.md", "other notes\n");
     kept(&sample);

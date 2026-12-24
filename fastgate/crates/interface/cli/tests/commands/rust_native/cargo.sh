@@ -134,6 +134,10 @@ case "$1" in
       mkdir -p "${made%/*}"
       : > "$made"
     fi
+    # As a build script that generates a source again on each build.
+    if grep -q 'generated-during-check' src/lib.rs; then
+      cp src/child.rs .git/generated && cat .git/generated > src/child.rs
+    fi
     if grep -q 'exclude-during-check' src/lib.rs; then
       printf '# added by fixture compiler\n' >> .git/info/exclude
     fi

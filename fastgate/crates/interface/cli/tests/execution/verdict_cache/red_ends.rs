@@ -426,3 +426,22 @@ fn a_step_that_failed_ends_the_pass_of_the_target_that_needs_it() {
         project.fresh_once(&format!("the step failed under {way}"));
     }
 }
+
+/// Such a step passes itself, but the target cannot start on what it left. The pass from before says
+/// nothing of that, also once the link is gone.
+#[test]
+fn a_step_that_leads_its_output_elsewhere_ends_the_pass_of_the_target_that_needs_it() {
+    let step = "needs = ['made']\n[step.made]\ninputs = []\noutputs = ['made/output']\n\
+                command = ['sh', '-c', 'if [ -e .git/leads ]; then ln -s data made; fi']\n";
+    let project = project(&format!("{COMMAND}{step}"));
+    for way in WAYS {
+        project.write("data/input.txt", way);
+        project.fresh_once("before the step leads elsewhere");
+        let before = project.ran();
+        let report = run(&project, &[way, "t"], &["leads"], 3);
+        assert_eq!(report["steps"][0]["passed"], true, "{report}");
+        assert_eq!(project.ran(), before, "the step came first");
+        fs::remove_file(project.root().join("made")).expect("the step's link");
+        project.fresh_once(&format!("the output was elsewhere under {way}"));
+    }
+}

@@ -158,13 +158,15 @@ fn alone(name: &str) -> String {
     format!("{name}@0.1.0")
 }
 
-/// Gives the crate the feature `x` and a build script that holds its build for a second, so
-/// builds that were not kept apart would overlap.
-fn featured_and_slow(sample: &crate::common::Sample, name: &str) {
+/// Gives the crate the feature `x` and a build script that holds its build for `millis`, so builds
+/// that were not kept apart would overlap.
+fn featured_and_slow(sample: &crate::common::Sample, name: &str, millis: u32) {
     featured(sample, name);
     fs::write(
         sample.dir.path().join(name).join("build.rs"),
-        "fn main() { std::thread::sleep(std::time::Duration::from_secs(1)); }\n",
+        format!(
+            "fn main() {{ std::thread::sleep(std::time::Duration::from_millis({millis})); }}\n"
+        ),
     )
     .expect("build script");
 }
@@ -197,7 +199,7 @@ fn rust_targets_capped_at_the_whole_share_run_side_by_side_and_build_in_turn() {
     }
     let sample = workspace(&config, &crates);
     for name in ["alpha", "beta", "gamma", "delta"] {
-        featured_and_slow(&sample, name);
+        featured_and_slow(&sample, name, 500);
     }
     let tools = tempfile::tempdir().expect("tools");
     let path = compiles(tools.path());
@@ -265,7 +267,7 @@ fn builds_and_doctest_passes_run_one_at_a_time() {
     }
     let sample = workspace(&config, &crates);
     for (name, _) in &crates {
-        featured_and_slow(&sample, name);
+        featured_and_slow(&sample, name, 500);
     }
     let tools = tempfile::tempdir().expect("tools");
     let path = compiles(tools.path());
@@ -367,7 +369,7 @@ fn a_second_call_for_one_build_waits_for_its_turn() {
         &[("a", "#[test] fn a() {}\n"), ("c", "#[test] fn c() {}\n")],
     );
     featured(&sample, "a");
-    featured_and_slow(&sample, "c");
+    featured_and_slow(&sample, "c", 1000);
     let tools = tempfile::tempdir().expect("tools");
     let path = compiles(tools.path());
     let (doc, exit) = run(&sample, &["a"], &path);

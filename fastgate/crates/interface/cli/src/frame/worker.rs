@@ -114,6 +114,10 @@ pub(crate) enum WorkerPlan {
         /// What the starter's selection found out about the files that Git does not list.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         seen: Option<Seen>,
+        /// Names the state of the checkout's files that `answered` was settled for, when something
+        /// stands for them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        files: Option<String>,
     },
     Native {
         binding: String,
@@ -350,6 +354,14 @@ impl WorkerPlan {
         match self {
             Self::Native { drawn, .. } | Self::Gate { drawn, .. } => drawn.clone(),
             _ => BTreeSet::new(),
+        }
+    }
+
+    /// The state of the checkout's files that a gate's starter settled its answers for.
+    pub(crate) fn files(&self) -> Option<&str> {
+        match self {
+            Self::Gate { files, .. } => files.as_deref(),
+            _ => None,
         }
     }
 

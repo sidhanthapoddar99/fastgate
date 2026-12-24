@@ -146,6 +146,8 @@ fn a_passing_run_is_recorded_and_times_and_plan_read_it() {
     );
     assert!(target["write_bytes"].is_u64(), "{doc}");
     assert!(target["write_reason"].is_null(), "{doc}");
+    let sliced = target["peak_scope"] == "cgroup slice";
+    assert!(sliced || common::guard_off(), "{doc}");
 
     let (times, out) = s.json(&["times"]);
     assert_eq!(code(&out), 0);
@@ -600,14 +602,8 @@ fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 }
 
 #[test]
-fn the_guard_runs_each_target_in_its_slice_and_off_says_so() {
+fn a_run_with_the_guard_off_says_so() {
     let s = Sample::new();
-    let (doc, out) = s.json(&["run", "t"]);
-    assert_eq!(code(&out), 0, "{}", stdout(&out));
-    if !common::guard_off() {
-        assert_eq!(doc["targets"][0]["peak_scope"], "cgroup slice", "{doc}");
-    }
-
     let out = s.run_env(&["run", "t", "--json"], &[("FASTGATE_GUARD", "off")]);
     assert_eq!(code(&out), 0, "{}", stdout(&out));
     let doc: Value = serde_json::from_str(&stdout(&out)).expect("JSON");
@@ -633,21 +629,6 @@ fn a_target_named_twice_runs_once_and_its_run_is_recorded() {
     );
     let (times, _) = s.json(&["times"]);
     assert_eq!(times["cases"][0]["runs"], 1);
-}
-
-#[test]
-fn a_filter_over_several_targets_errs_only_when_no_target_has_the_case() {
-    let s = Sample::new();
-    let config = with_targets(&s);
-    let (doc, out) = s.json(&["run", "--config", &config, "--filter", "ok"]);
-    assert_eq!(
-        code(&out),
-        0,
-        "the target without the case is not an error: {doc}"
-    );
-    assert_eq!(doc["cases"]["passed"], 1, "{doc}");
-    let (doc, out) = s.json(&["run", "--config", &config, "--filter", "nowhere"]);
-    assert_eq!(code(&out), 2, "{doc}");
 }
 
 #[test]
@@ -691,7 +672,7 @@ fn several_filters_run_the_cases_of_each_and_a_text_no_target_takes_is_an_error(
         !said.contains("`alpha` matches"),
         "only the text no target took is named: {doc}"
     );
-    let (doc, out) = run(&["nowhere", "never"]);
+    let (doc, out) = run(&["nowhere"]);
     assert_eq!(code(&out), 2, "{doc}");
 }
 

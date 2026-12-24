@@ -143,8 +143,7 @@ fn cap(subject: Subject, fault: Fault) {
     let made = made(subject, &[fault]);
     let dir = folder();
     let mut running = made.run(dir.path(), "exec sleep 30", &[]);
-    let retired = made.target.retire(StopReason::Cancel, GRACE);
-    assert!(matches!(retired, Retirement::Proved(_)), "{retired:?}");
+    made.retire_target();
     let status = running.child.wait().expect("the workload ended");
     let seen = made.target.seen(made.target.kind().retirement());
     match fault {

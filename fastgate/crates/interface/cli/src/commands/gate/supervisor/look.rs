@@ -6,15 +6,18 @@
 //! pass of a unit that always runs, so only the look here does. It tells and records nothing before
 //! it is sure of every rung.
 
-use super::work::{Left, NATIVE, Work};
-use super::{Coordinator, fault};
+use super::Coordinator;
+use super::work::{Left, Work};
 use crate::commands::gate::{
-    limits,
+    ground::{Ground, Stage},
     plan::{Inputs, Mode},
-    report::{Again, DayOld, RUNGS, Report, Row, TESTS},
+    report::{Again, DayOld, Report, Row, Step},
     run_selected_tests,
 };
-use crate::commands::native_check::pick::{self, Pick};
+use crate::commands::native_check::{
+    Kind,
+    pick::{self, Pick},
+};
 use crate::commands::run::Tests;
 use crate::frame::spec::Failure;
 use crate::runview::{EmptyPlan, Picked, nothing_to_run};
@@ -23,22 +26,21 @@ use fastgate_cache::ordinary::Results;
 use fastgate_queue::{Queue, launch::Interrupt};
 use fastgate_run::verdict_cache::{Answered, always_runs};
 use fastgate_workspace::config::Reuse;
-use fastgate_workspace::select::Rung;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
-/// The place of the check rung, which follows the tests.
-const CHECK: usize = TESTS + 1;
+/// The rungs beside the tests.
+const BESIDE: [Step; 3] = [Step::Lint, Step::Typecheck, Step::Check];
 
 /// Every unit that the gate selects beside its test targets.
 struct Selected {
     /// Both native picks, when both could be made together.
     pair: Option<[Pick; 2]>,
     /// The picks made one by one otherwise. A rung that the config names no unit for has none.
-    alone: Vec<Option<Pick>>,
-    /// The command units of the lint, the typecheck and the check rung. A rung without any has none.
-    commands: Vec<Option<Picked>>,
+    alone: Vec<(Kind, Option<Pick>)>,
+    /// The command units of each rung of [`BESIDE`]. A rung without any has none.
+    commands: Vec<(Step, Option<Picked>)>,
 }
 
 impl Selected {
@@ -47,11 +49,10 @@ impl Selected {
         let pair = inputs.native_pair().ok();
         let alone = match pair {
             Some(_) => Vec::new(),
-            None => NATIVE
-                .into_iter()
-                .map(|(_, kind)| match pick::no_unit(kind, &inputs.checked) {
-                    Some(_) => Some(None),
-                    None => inputs.native(kind).ok().map(Some),
+            None => (BESIDE.into_iter().filter_map(Step::native))
+                .map(|kind| match pick::no_unit(kind, &inputs.checked) {
+                    Some(_) => Some((kind, None)),
+                    None => Some((kind, Some(inputs.native(kind).ok()?))),
                 })
                 .collect::<Option<_>>()?,
         };
@@ -60,35 +61,34 @@ impl Selected {
             alone,
             commands: Vec::new(),
         };
-        let rungs = NATIVE
-            .into_iter()
-            .map(|(_, kind)| kind.rungs())
-            .chain([&[Rung::Check][..]]);
-        for (index, rungs) in rungs.enumerate() {
-            let configs = made.native(index).map(|pick| &pick.changed_configs);
-            let picked = inputs.commands(mode, rungs, configs).ok()?;
-            made.commands.push(picked);
+        for step in BESIDE {
+            let native = step.native().and_then(|kind| made.native(kind));
+            let configs = native.map(|pick| &pick.changed_configs);
+            let picked = inputs.commands(mode, step.units(), configs).ok()?;
+            made.commands.push((step, picked));
         }
         Some(made)
     }
 
-    fn native(&self, index: usize) -> Option<&Pick> {
+    fn native(&self, kind: Kind) -> Option<&Pick> {
         match &self.pair {
-            Some(pair) => pair.get(index),
-            None => self.alone.get(index)?.as_ref(),
+            Some(pair) => Some(kind.of(pair)),
+            None => {
+                (self.alone.iter()).find_map(|(of, pick)| pick.as_ref().filter(|_| *of == kind))
+            }
         }
     }
 
     /// The targets of each rung's command units.
     fn targets(&self) -> impl Iterator<Item = &[String]> {
         let picked = self.commands.iter();
-        picked.map(|picked| picked.as_ref().map_or(&[][..], |picked| &picked.targets))
+        picked.map(|(_, picked)| picked.as_ref().map_or(&[][..], |picked| &picked.targets))
     }
 
     /// Whether stored passes could answer every native unit. A command unit may always keep one.
     fn may_be_answered(&self, inputs: &Inputs) -> bool {
-        (0..2)
-            .filter_map(|index| self.native(index))
+        let native = BESIDE.into_iter().filter_map(Step::native);
+        (native.filter_map(|kind| self.native(kind)))
             .all(|pick| pick.may_be_answered(&inputs.checked))
     }
 
@@ -99,7 +99,6 @@ impl Selected {
 
 /// A rung beside the tests that stored passes answer.
 struct Found<'s> {
-    index: usize,
     /// The row of the native checks, or of the built-in check.
     own: Row,
     /// The command units and the passes that answer them.
@@ -109,30 +108,35 @@ struct Found<'s> {
 
 impl Work<'_, '_> {
     /// Each rung beside the tests, when stored passes and the built-in check alone pass them all.
-    fn found<'s>(&self, selected: &'s Selected) -> Result<Vec<Found<'s>>, Left> {
+    fn found<'s>(
+        &self,
+        selected: &'s Selected,
+        ground: &mut Ground,
+    ) -> Result<Vec<Found<'s>>, Left> {
         let mut clippy = selected
             .pair
             .as_ref()
             .and_then(|pair| self.shared_clippy(pair));
-        let rungs = [0, 1, CHECK].into_iter().zip(&selected.commands);
-        rungs
-            .map(|(index, commands)| {
+        (selected.commands.iter())
+            .map(|(step, commands)| {
                 let start = Instant::now();
-                let _check = fastgate_base::trace::target_span("check_run", RUNGS[index]);
-                let own = match NATIVE.get(index) {
-                    Some((name, kind)) => {
-                        let picked = selected.native(index);
-                        let (outcome, _) = self.native(*kind, picked, clippy.as_mut())?;
-                        Row::outcome(name, outcome, start.elapsed())
+                let _check = fastgate_base::trace::target_span("check_run", step.name());
+                let outcome = match step.native() {
+                    Some(kind) => {
+                        let given = (clippy.as_mut(), &mut *ground);
+                        self.native(kind, selected.native(kind), given)?.0
                     }
-                    None => Row::outcome("check", self.inputs.check(), start.elapsed()),
+                    None => self.inputs.check(),
                 };
+                let own = Row::outcome(*step, outcome, start.elapsed());
                 if !own.status.passes() {
                     return Err(Left::default());
                 }
-                let commands = commands.as_ref().map(|picked| self.answers(picked));
+                let commands = commands.as_ref().map(|picked| {
+                    ground.runs(picked);
+                    self.answers(picked)
+                });
                 Ok(Found {
-                    index,
                     own,
                     commands: commands.transpose()?,
                     took: start.elapsed(),
@@ -143,7 +147,7 @@ impl Work<'_, '_> {
 
     fn answers<'s>(&self, picked: &'s Picked) -> Result<(&'s Picked, Answered), Left> {
         let tests = self.tests(self.inputs, picked);
-        self.offer_look();
+        self.inputs.repo.offer_listing();
         let answered = tests.look_at_all(self.queue, self.drawn);
         let left = tests.left(&answered).targets;
         if left.is_empty() {
@@ -157,33 +161,31 @@ impl Work<'_, '_> {
     }
 
     /// The row of a rung that was found answered. This tells the live view and the history of it.
-    fn told(&self, found: Found<'_>) -> (usize, Row) {
-        let row = match found.commands {
+    fn told(&self, found: Found<'_>) -> Row {
+        match found.commands {
             Some((picked, answered)) => {
                 let tests = self.tests(self.inputs, picked);
                 let outcome = tests.reused(self.ctx, &answered);
-                found
-                    .own
-                    .with_commands(Row::outcome("run", outcome, found.took))
+                let commands = Row::commands(found.own.step, outcome, found.took);
+                found.own.with_commands(commands)
             }
             None => found.own,
-        };
-        (found.index, row)
+        }
     }
 
     /// The row of the test rung, which the gate's first look settled whole.
-    fn told_tests(&self, picked: &Picked) -> (usize, Row) {
+    fn told_tests(&self, picked: &Picked) -> Row {
         let start = Instant::now();
         let outcome = run_selected_tests(picked, || {
             self.tests(self.inputs, picked)
                 .reused(self.ctx, self.answered)
         });
-        (TESTS, Row::outcome("run", outcome, start.elapsed()))
+        Row::outcome(Step::Test, outcome, start.elapsed())
     }
 }
 
-/// The rows of the rungs that the look answered, by their index, or the units it drew.
-type Answer = Result<Vec<(usize, Row)>, BTreeSet<String>>;
+/// The rows of the rungs that the look answered, or the units it drew.
+type Answer = Result<Vec<Row>, BTreeSet<String>>;
 
 /// Whether passes may answer every test target of the gate: `answered` leaves at most targets that
 /// always run.
@@ -227,7 +229,7 @@ impl Coordinator<'_, '_> {
         &self,
         tests: &Tests<'_>,
         answered: &Answered,
-        (run, binding): (&RunId, &str),
+        (run, ground): (&RunId, &mut Ground),
         interrupt: &Interrupt,
         report: &mut Report,
     ) -> Result<Answer, Failure> {
@@ -256,10 +258,14 @@ impl Coordinator<'_, '_> {
             run,
             lease: None,
             answered,
+            answers_hold: true,
             drawn: &none,
-            moved: std::cell::Cell::new(false),
         };
-        let found = match selected.as_ref().map(|selected| work.found(selected)) {
+        ground.runs(tests.picked);
+        let found = match selected
+            .as_ref()
+            .map(|selected| work.found(selected, ground))
+        {
             Some(Err(Left { drawn, commands })) => {
                 report.again = commands.and_then(|commands| {
                     let (left, beside) = *commands;
@@ -270,8 +276,14 @@ impl Coordinator<'_, '_> {
             Some(Ok(found)) => found,
             None => Vec::new(),
         };
-        if !self.still(tests.picked, selected.as_ref(), binding)? {
+        if self.inputs.picks_changes() && !self.still(tests.picked, selected.as_ref()) {
             return Ok(Err(none));
+        }
+        match work.mixture(ground, Stage::Passes)? {
+            // The worker reads the files again, and may find the same passes.
+            Some(mixture) if mixture.rewritten => return Ok(Err(none)),
+            Some(mixture) => return Err(mixture.why),
+            None => {}
         }
         if interrupt.requested() {
             return Ok(Ok(Vec::new()));
@@ -281,7 +293,7 @@ impl Coordinator<'_, '_> {
         let day_old = DayOld::of(&self.inputs.loaded, looks);
         let mut rows: Vec<_> = found.into_iter().map(|found| work.told(found)).collect();
         rows.push(work.told_tests(tests.picked));
-        let passed = rows.iter().all(|(_, row)| row.status.passes());
+        let passed = rows.iter().all(|row| row.status.passes());
         if passed {
             report.day_old = day_old;
         }
@@ -306,23 +318,12 @@ impl Coordinator<'_, '_> {
             .then_some(Some(selected))
     }
 
-    /// Whether the gate would select the same work now. No process ran, but a file may have changed
-    /// during the look, and another checkout may have learned that a unit reads more.
-    fn still(
-        &self,
-        tests: &Picked,
-        before: Option<&Selected>,
-        binding: &str,
-    ) -> Result<bool, Failure> {
-        let now = self.inputs.again(self.args, self.mode)?;
-        let again = now.tests(self.mode);
-        let digest = now.binding(again.as_ref().ok())?;
-        if limits::bind(&digest, self.mode, self.admission.cap) != binding {
-            return Err(fault(
-                "the gate plan changed while its stored passes were read",
-            ));
-        }
-        let same = |before| Selected::of(&now, self.mode).is_some_and(|now| now.same(before));
-        Ok(again?.targets == tests.targets && before.is_none_or(same))
+    /// Whether the same changes would select the same work now. A file that Git ignores is no
+    /// change that Git names: only the passes that count one say whether it moved during the look.
+    fn still(&self, tests: &Picked, before: Option<&Selected>) -> bool {
+        let same =
+            |before| Selected::of(self.inputs, self.mode).is_some_and(|now| now.same(before));
+        let again = self.inputs.tests(self.mode);
+        again.is_ok_and(|again| again.targets == tests.targets) && before.is_none_or(same)
     }
 }

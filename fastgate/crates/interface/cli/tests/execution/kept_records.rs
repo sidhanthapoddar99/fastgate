@@ -8,7 +8,8 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
-/// A target of two parts, one of which has three cases and is red while `red` is there.
+/// A target of two parts, one of which has three cases and is red while `red` is there, in the
+/// checkout or where no key sees it.
 const PARTS: &str = r#"
 [step.gen]
 command = ["true"]
@@ -28,7 +29,7 @@ needs = ["gen"]
 "#;
 
 const CASES: &str = r#"
-bad=; test -e red && bad='<failure message="no"/>'
+bad=; { test -e red || test -e .git/red; } && bad='<failure message="no"/>'
 one() { echo "<testcase classname=\"s\" name=\"$1\" time=\"0.01\">$2</testcase>"; }
 { echo '<testsuites><testsuite name="s">'; one a; one b "$bad"; one c
   echo '</testsuite></testsuites>'; } > "$FASTGATE_JUNIT"
@@ -118,6 +119,48 @@ fn a_pass_that_answers_says_so_and_leaves_the_cases_to_the_run_it_is_from() {
     assert_eq!(kept.cases, []);
     let changed = kept.records.changed.expect("git answered");
     assert_eq!((changed.count, changed.names), (0, Vec::new()));
+}
+
+/// The numbers by which a later look finds two runs of the same work. One part is red and then
+/// green. The other part and a target of its own are answered by then: the target before the run has
+/// a worker, and the part once it has one.
+#[test]
+fn two_runs_over_the_same_files_keep_the_same_numbers_whatever_became_of_them() {
+    let sample = sample();
+    let root = sample.dir.path();
+    let alone = format!("{PARTS}[target.alone]\nrunner = \"command\"\ncommand = [\"true\"]\n");
+    crate::common::write_project(root.join("fastgate.toml"), alone).expect("config");
+    commit(root, "one more");
+    let red = root.join(".git/red");
+    fs::write(&red, "").expect("the mark");
+    let first = run(&sample, 1);
+    fs::remove_file(red).expect("removed");
+    let second = run(&sample, 0);
+    let mut works = BTreeSet::new();
+    for (name, before, after) in [
+        (("all", Some("cases")), Proof::RED, Proof::STORED),
+        (("all", Some("plain")), Proof::STORED, Proof::REUSED),
+        (("alone", None), Proof::STORED, Proof::REUSED),
+    ] {
+        let of = |kept: &Kept| {
+            let mut all = kept.records.proofs.iter();
+            let found = all.find(|proof| (&*proof.target, proof.part.as_deref()) == name);
+            found
+                .cloned()
+                .unwrap_or_else(|| panic!("no {name:?}: {kept:?}"))
+        };
+        let (first, second) = (of(&first), of(&second));
+        let checked = [&first, &second].map(|proof| proof.checked.as_deref());
+        assert_eq!(checked, [Some(before), Some(after)], "{name:?}");
+        assert!(second.work.is_some() && second.evidence.is_some());
+        assert_eq!(
+            (first.work, first.evidence),
+            (second.work, second.evidence),
+            "{name:?}"
+        );
+        works.insert(second.work);
+    }
+    assert_eq!(works.len(), 3, "each has a work of its own");
 }
 
 #[test]

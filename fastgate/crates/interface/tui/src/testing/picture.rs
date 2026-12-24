@@ -22,10 +22,15 @@ const CELL_H: f64 = 19.0;
 const FONT: f64 = 14.0;
 
 /// The README's pictures: the default theme for dark, and a terminal's light colours. They are
-/// tall enough for the blank lines between the menu's groups.
+/// tall enough for the blank lines between the menu's groups. The one of the runs is scrolled down
+/// to the time line in its detail.
 const README: &[(&str, &str, (u16, u16))] = &[
     ("tui-now", "", (120, 40)),
-    ("tui-runs", "2", (120, 40)),
+    (
+        "tui-runs",
+        "2 J J J J J J J J J J J J J J J J J J J J J J J J",
+        (120, 40),
+    ),
     ("tui-activity", "6 v", (120, 40)),
 ];
 

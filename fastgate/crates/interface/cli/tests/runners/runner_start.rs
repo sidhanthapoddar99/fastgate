@@ -155,6 +155,7 @@ fn run_to_preflight(s: &Sample, path: &str) -> std::process::Output {
         .command()
         .args(["run", "--json"])
         .env("PATH", path)
+        .envs([common::SHORT_RETIREMENT])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()

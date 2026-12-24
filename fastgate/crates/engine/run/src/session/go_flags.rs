@@ -314,22 +314,122 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
-    /// `go` is mise's stand-in, and mise does `says`. What `go` said of its GOFLAGS, and the
-    /// questions that mise got.
+    /// A folder on `PATH` whose `go` writes its first word to `asked` and does what it is told.
+    struct Tools {
+        dir: tempfile::TempDir,
+        flags: GoFlags,
+    }
+
+    impl Tools {
+        fn go(says: &str) -> Self {
+            Self::named("go", says)
+        }
+
+        /// `go` is mise's stand-in, and mise does `says`.
+        fn mise(says: &str) -> Self {
+            let tools = Self::named("mise", says);
+            std::os::unix::fs::symlink(tools.path("mise"), tools.path("go")).unwrap();
+            tools
+        }
+
+        fn named(name: &str, says: &str) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let program = dir.path().join(name);
+            let script = format!("#!/bin/sh\necho \"$1\" >> \"${{0%/*}}/asked\"\n{says}\n");
+            std::fs::write(&program, script).unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let flags = GoFlags::default();
+            Self { dir, flags }
+        }
+
+        fn path(&self, name: &str) -> String {
+            self.dir.path().join(name).to_str().unwrap().to_owned()
+        }
+
+        fn search(&self) -> String {
+            format!("{}:/usr/bin:/bin", self.dir.path().display())
+        }
+
+        /// The GOFLAGS that `program` starts with once the guard is on, from the variables `own`.
+        fn guard(&self, program: &str, own: &[(&str, &str)]) -> Result<Option<String>, String> {
+            let mut env = Env::from([("PATH".to_owned(), self.search())]);
+            env.extend(own.iter().map(|&(name, value)| (name.into(), value.into())));
+            let cwd = self.dir.path();
+            let guarded = self.flags.guard(Command { cwd, program }, &mut env, true);
+            guarded.map_err(|why| why.to_string())?;
+            Ok(env.remove("GOFLAGS"))
+        }
+
+        fn questions(&self) -> String {
+            std::fs::read_to_string(self.path("asked")).unwrap_or_default()
+        }
+
+        #[track_caller]
+        fn warns(&self, expected: bool) {
+            assert_eq!(self.flags.take_warning().is_some(), expected);
+        }
+    }
+
+    /// What `go` said of its GOFLAGS, and the questions that mise got.
     fn asked(says: &str) -> (Result<Option<String>, String>, String) {
-        let dir = tempfile::tempdir().unwrap();
-        let (mise, go) = (dir.path().join("mise"), dir.path().join("go"));
-        let script = format!("#!/bin/sh\necho \"$1\" >> \"${{0%/*}}/asked\"\n{says}\n");
-        std::fs::write(&mise, script).unwrap();
-        std::fs::set_permissions(&mise, std::fs::Permissions::from_mode(0o755)).unwrap();
-        std::os::unix::fs::symlink(&mise, &go).unwrap();
-        let search = format!("{}:/usr/bin:/bin", dir.path().display());
-        let env = Env::from([("PATH".to_owned(), search)]);
+        let tools = Tools::mise(says);
+        let env = Env::from([("PATH".to_owned(), tools.search())]);
         // Long enough for a shell to start on a busy machine.
         let limit = Duration::from_secs(2);
-        let flags = configured(dir.path(), go.to_str().unwrap(), &env, limit);
-        let questions = std::fs::read_to_string(dir.path().join("asked")).unwrap();
-        (flags, questions)
+        let flags = configured(tools.dir.path(), &tools.path("go"), &env, limit);
+        (flags, tools.questions())
+    }
+
+    /// Flags of the command's own count and nobody is asked, while empty ones are as none. A `go`
+    /// that the command names is asked although `PATH` does not lead to it.
+    #[test]
+    fn a_count_of_one_goes_before_the_flags_that_go_would_take() {
+        let settings = "echo '-p=2 -tags=integration'";
+        let fills = || Ok(Some("-count=1 -p=2 -tags=integration".to_owned()));
+        let tools = Tools::go(settings);
+        let own = tools.guard("go", &[("GOFLAGS", "-p=3")]);
+        assert_eq!(own, Ok(Some("-count=1 -p=3".to_owned())));
+        assert_eq!(tools.questions(), "");
+        assert_eq!(tools.guard("sh", &[("GOFLAGS", "")]), fills());
+        assert_eq!(tools.guard("go", &[]), fills());
+        assert_eq!(tools.questions(), "env\n", "one answer for both");
+
+        let tools = Tools::go(settings);
+        let named = tools.guard(&tools.path("go"), &[("PATH", "/usr/bin:/bin")]);
+        assert_eq!(named, fills());
+        assert_eq!(tools.questions(), "env\n");
+        tools.warns(false);
+    }
+
+    /// The text of another command proves no launch of Go, so it starts as it is.
+    #[test]
+    fn only_a_go_command_needs_a_go_that_answers() {
+        let broken = Tools::go("exit 127");
+        assert_eq!(broken.guard("sh", &[]), Ok(None));
+        broken.warns(true);
+        let why = broken.guard("go", &[]).unwrap_err();
+        assert!(why.contains("env GOFLAGS"), "{why}");
+
+        let idle = Tools::mise("exit 1");
+        assert_eq!(idle.guard("sh", &[]), Ok(None));
+        let why = idle.guard("go", &[]).unwrap_err();
+        assert!(why.contains("Choose a Go version there"), "{why}");
+        idle.warns(false);
+
+        let none = Tools::named("other", "exit 127");
+        let own = none.path("");
+        assert_eq!(none.guard("/bin/sh", &[("PATH", &own)]), Ok(None));
+        none.warns(false);
+    }
+
+    /// Two commands in one folder can choose different versions by their own variables.
+    #[test]
+    fn a_version_that_one_command_sets_answers_for_it_alone() {
+        let tools = Tools::mise("test -n \"$MISE_GO_VERSION\" && echo");
+        assert_eq!(tools.guard("sh", &[]), Ok(None));
+        let own = tools.guard("sh", &[("MISE_GO_VERSION", "1")]);
+        assert_eq!(own, Ok(Some("-count=1".to_owned())));
+        assert_eq!(tools.guard("sh", &[]), Ok(None));
     }
 
     #[test]

@@ -219,6 +219,22 @@ impl Project {
         self.green(unit, false, why)
     }
 
+    /// One green check of all units, in which the tools of `ran` start and passes answer the others.
+    #[track_caller]
+    fn all(&self, ran: &[&str], why: &str) -> Value {
+        let before = ALL.map(|unit| self.checks(unit));
+        let (doc, exit) = document(&self.run(&["typecheck", "--json"]));
+        assert_eq!(exit, 0, "{why}: {doc}");
+        for (unit, before) in ALL.into_iter().zip(before) {
+            let fresh = ran.contains(&unit);
+            let shown = format!("{unit}, {why}: {} {}", row(&doc, unit), doc["diagnostics"]);
+            let started = self.checks(unit) - before;
+            assert_eq!(started, usize::from(fresh), "{shown}");
+            assert_eq!(row(&doc, unit)["reused"].is_null(), fresh, "{shown}");
+        }
+        doc
+    }
+
     /// A fresh check whose pass answers the next one.
     #[track_caller]
     fn settled(&self, unit: &str, why: &str) {
@@ -229,22 +245,29 @@ impl Project {
 
 const ALL: [&str; 3] = ["ts", "py", "ty"];
 
+/// What `doc` says of `unit`.
+fn row<'a>(doc: &'a Value, unit: &str) -> &'a Value {
+    let rows = doc["units"].as_array().expect("units");
+    let row = rows.iter().find(|row| row["name"] == unit);
+    row.unwrap_or_else(|| panic!("no unit {unit}: {doc}"))
+}
+
 #[test]
 fn an_unchanged_check_is_answered_by_its_last_pass_and_says_so() {
     let project = Project::new();
+    let first = project.all(&ALL, "the first check");
+    let second = project.all(&[], "nothing changed");
+    crate::common::conforms(&project.sample, &["typecheck"], &second);
     for unit in ALL {
-        let first = project.fresh(unit, "the first check");
-        let second = project.reused(unit, "nothing changed");
-        crate::common::conforms(&project.sample, &["typecheck"], &second);
-        let (was, now) = (&first["units"][0], &second["units"][0]);
+        let (was, now) = (row(&first, unit), row(&second, unit));
         assert!(now["reused"]["origin"].is_string(), "{second}");
         for key in ["status", "version", "files", "checked", "findings"] {
             assert_eq!(was[key], now[key], "{key}: {second}");
         }
         assert_eq!(now["cache"]["state"], "reused", "{second}");
-        let text = stdout(&project.run(&["typecheck", unit]));
-        assert!(text.contains("reused from "), "{text}");
     }
+    let text = stdout(&project.run(&["typecheck"]));
+    assert_eq!(text.matches("reused from ").count(), ALL.len(), "{text}");
 }
 
 #[test]
@@ -323,35 +346,37 @@ fn a_check_that_found_anything_leaves_no_pass() {
     }
 }
 
-/// The key cannot hold `.git/fail`, so a pass is there when the fresh check fails.
+/// The key cannot hold `.git/fail`, so a pass is there when the fresh check fails. ty finds nothing,
+/// so its own pass stays.
 #[test]
 fn no_cache_runs_each_unit_fresh_and_a_finding_takes_its_pass() {
     let project = Project::new();
-    let no_cache = |unit: &str| {
-        let before = project.checks(unit);
-        let (doc, exit) = document(&project.run(&["typecheck", unit, "--no-cache", "--json"]));
-        assert_eq!(project.checks(unit), before + 1, "{doc}");
-        assert!(doc["units"][0]["reused"].is_null(), "{doc}");
+    let no_cache = || {
+        let before = ALL.map(|unit| project.checks(unit));
+        let (doc, exit) = document(&project.run(&["typecheck", "--no-cache", "--json"]));
+        let ran = ALL.map(|unit| project.checks(unit));
+        assert_eq!(ran, before.map(|checks| checks + 1), "{doc}");
+        for unit in ALL {
+            assert!(row(&doc, unit)["reused"].is_null(), "{doc}");
+        }
         exit
     };
-    for unit in ALL {
-        project.settled(unit, "the first check");
-        assert_eq!(no_cache(unit), 0);
-        project.reused(unit, "a clean fresh check says nothing against the pass");
-    }
+    project.all(&ALL, "the first check");
+    assert_eq!(no_cache(), 0);
+    project.all(&[], "a clean fresh check says nothing against the pass");
     let config = crate::common::project_text(project.root().join("fastgate.toml")).unwrap();
     for cached in ["# two\n", "[python.typecheck.mypy]\nincremental = true\n"] {
         project.write(
             "fastgate.toml",
             &crate::common::bounded(format!("{config}{cached}")),
         );
-        for unit in ["ts", "py"] {
-            project.settled(unit, "this config");
-            project.write(".git/fail", "");
-            assert_eq!(no_cache(unit), 1);
-            fs::remove_file(project.root().join(".git/fail")).unwrap();
-            project.settled(unit, "its pass is gone");
-        }
+        project.all(&ALL, "this config");
+        project.all(&[], "this config");
+        project.write(".git/fail", "");
+        assert_eq!(no_cache(), 1);
+        fs::remove_file(project.root().join(".git/fail")).unwrap();
+        project.all(&["ts", "py"], "their passes are gone");
+        project.all(&[], "their new passes");
     }
 }
 

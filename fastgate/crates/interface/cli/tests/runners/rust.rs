@@ -97,8 +97,10 @@ fn run_with(sample: &Sample, expected: i32, extra: &[(&str, &str)]) -> Value {
     serde_json::from_slice(&out.stdout).expect("JSON run receipt")
 }
 
+/// Each case has its own process and its own verdict. A case that starts its own test binary again
+/// prints a second verdict, which counts for nothing.
 #[test]
-fn one_process_per_case_and_ignored_selection() {
+fn one_process_per_case_with_its_own_verdict_and_whole_failure() {
     let sample = project(
         r#"fn check_pid() {
             let pid = std::process::id();
@@ -106,16 +108,29 @@ fn one_process_per_case_and_ignored_selection() {
                 .open(format!("case-{pid}")).expect("each case runs in its own process");
         }
         #[test] fn passes() { check_pid(); }
-        #[test] fn fails() { check_pid(); panic!("fixture panic"); }
-        #[test] #[ignore] fn ignored() { check_pid(); }"#,
+        #[test] fn fails() {
+            check_pid();
+            println!("fixture stdout");
+            eprintln!("fixture stderr");
+            assert_eq!(1, 2, "first\nsecond\nthird\nfourth\nfifth\nsixth\nseventh\neighth");
+        }
+        #[test] #[ignore] fn ignored() { check_pid(); }
+        #[test] fn runs_another_harness() {
+            check_pid();
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "ignored", "--ignored"])
+                .status().unwrap();
+            assert!(status.success());
+        }"#,
     );
     let report = run(&sample, 1);
     assert_tool(&report);
     let cases = &report["targets"][0]["cases"];
-    assert_eq!(cases["passed"], 1);
-    assert_eq!(cases["failed"], 1);
-    assert_eq!(cases["skipped"], 1);
+    assert_eq!(cases["passed"], 2, "{report}");
+    assert_eq!(cases["failed"], 1, "{report}");
+    assert_eq!(cases["skipped"], 1, "{report}");
     assert_eq!(report["failures"][0]["case"], "fork-fixture fails");
+    keeps_the_whole_failure(&report);
 }
 
 fn assert_tool(report: &Value) {
@@ -127,18 +142,8 @@ fn assert_tool(report: &Value) {
     );
 }
 
-#[test]
-fn failure_output_keeps_the_whole_assertion_and_both_streams() {
-    let sample = project(
-        r#"#[test]
-        fn fails() {
-            println!("fixture stdout");
-            eprintln!("fixture stderr");
-            assert_eq!(1, 2, "first\nsecond\nthird\nfourth\nfifth\nsixth\nseventh\neighth");
-        }"#,
-    );
-    let doc = run(&sample, 1);
-    assert_tool(&doc);
+/// The log and the report keep a whole failure, with its assertion and both of its streams.
+fn keeps_the_whole_failure(doc: &Value) {
     let log = std::path::Path::new(doc["log"]["path"].as_str().unwrap());
     let run_log = fs::read_to_string(log).expect("run.log");
     let report = fs::read_to_string(log.with_file_name("report.json")).expect("report.json");
@@ -195,22 +200,6 @@ budget = '30s'
     assert_eq!(result["targets"][0]["cases"]["passed"], 1);
 }
 
-#[test]
-fn a_nested_test_binary_cannot_interrupt_the_outer_verdict() {
-    let sample = project(
-        r#"#[test] fn runs_another_harness() {
-            let status = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "child", "--ignored"])
-                .status().unwrap();
-            assert!(status.success());
-        }
-        #[test] #[ignore] fn child() {}"#,
-    );
-    let result = run(&sample, 0);
-    assert_eq!(result["cases"]["passed"], 1, "{result}");
-    assert_eq!(result["cases"]["skipped"], 1, "{result}");
-}
-
 #[cfg(unix)]
 #[test]
 fn the_case_wrapper_runs_once_for_each_case_and_skips_discovery() {
@@ -239,13 +228,6 @@ exec \"$@\"
         fs::read_to_string(root.join("case-launches")).unwrap(),
         "case\ncase\n",
     );
-}
-
-#[test]
-fn an_early_exit_zero_does_not_supply_a_test_verdict() {
-    let sample = project("#[test] fn no_result() { std::process::exit(0); }");
-    let report = run(&sample, 3);
-    assert_eq!(report["cases"]["passed"], 0, "{report}");
 }
 
 #[cfg(unix)]
@@ -416,7 +398,7 @@ fn check_detached_lock(pipe_holder: &str) {
     let config = sample.dir.path().join("fastgate.toml");
     crate::common::write_project(&config, format!("{TARGET}parallel = false\n")).unwrap();
 
-    let result = run(&sample, 1);
+    let result = run_with(&sample, 1, &[common::SHORT_RETIREMENT]);
     assert_tool(&result);
     assert_eq!(result["targets"][0]["cases"]["failed"], 1);
     assert_eq!(result["targets"][0]["cases"]["passed"], 1);

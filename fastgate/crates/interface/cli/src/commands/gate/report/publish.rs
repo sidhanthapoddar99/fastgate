@@ -1,6 +1,6 @@
 //! What a gate prints, and the log and report it leaves for `fastgate last`.
 
-use super::{Again, RUNGS, Report, Row, Status, TESTS, rows, timing};
+use super::{Again, Report, Row, Status, Step, rows, timing};
 use crate::frame::{
     emit::{self, Printed},
     events::{self, LogPlace},
@@ -68,7 +68,10 @@ impl Report {
         let mut text = self.text(exit, false);
         let document = self.document(exit);
         let kept = self.kept.take().map(|kept| {
-            let tests = self.rungs[TESTS].details.as_ref().unwrap_or(&Value::Null);
+            let tests = self.rungs[Step::Test]
+                .details
+                .as_ref()
+                .unwrap_or(&Value::Null);
             kept.save(self.text(exit, true), document.clone(), tests)
         });
         let mut warned = None;
@@ -97,12 +100,10 @@ impl Report {
     }
 
     fn document(&self, exit: u8) -> Value {
-        let rungs: Vec<_> = RUNGS
-            .iter()
-            .zip(&self.rungs)
-            .map(|(name, rung)| {
+        let rungs: Vec<_> = (self.rungs.iter())
+            .map(|rung| {
                 json!({
-                    "name": name, "status": rung.status, "exit_code": rung.status.exit(),
+                    "name": rung.step.name(), "status": rung.status, "exit_code": rung.status.exit(),
                     "elapsed_ms": rung.elapsed_ms, "details": rung.details,
                 })
             })
@@ -150,15 +151,15 @@ impl Report {
     }
 
     fn ran_again(&self) -> Option<Again> {
-        self.again.as_ref()?.borne_out(&self.rungs)
+        self.again.as_ref()?.borne_out(self.rungs.iter())
     }
 
     /// With `whole`, the test step shows every failure, as the log of a run does.
     fn text(&self, exit: u8, whole: bool) -> String {
         let mut text = String::new();
         let mut warned = BTreeSet::new();
-        for (name, rung) in RUNGS.iter().zip(&self.rungs) {
-            timing::rung(&mut text, name, rung);
+        for rung in self.rungs.iter() {
+            timing::rung(&mut text, rung);
             let own = match &rung.details {
                 Some(tests) if whole && tests["verdict"].is_object() => events::report_text(tests),
                 _ => rung.text.clone(),
@@ -213,7 +214,7 @@ impl Report {
 
     /// Why the test step had nothing to do.
     fn untested(&self) -> Option<&'static str> {
-        let tests = Some(&self.rungs[TESTS]).filter(|row| row.status == Status::NoWork)?;
+        let tests = Some(&self.rungs[Step::Test]).filter(|row| row.status == Status::NoWork)?;
         Some(match tests.details.as_ref()?["nothing_changed"].as_bool() {
             Some(true) => "nothing changed",
             _ => "no change needs a test",
@@ -223,17 +224,12 @@ impl Report {
     /// The verdict line's part for the rungs that checked nothing: those `[gate] without` leaves
     /// out, and those the config has no unit for, which keep the gate from passing.
     fn without_unit_text(&self) -> String {
-        let (left_out, missing): (Vec<_>, Vec<_>) = RUNGS
-            .into_iter()
-            .zip(&self.rungs)
-            .filter(|(_, row)| no_unit(row))
-            .partition(|(_, row)| row.details.as_ref().is_some_and(|d| d["left_out"] == true));
-        let names = |rungs: Vec<(&str, &Row)>| {
-            rungs
-                .into_iter()
-                .map(|(name, _)| name)
-                .collect::<Vec<_>>()
-                .join(" and ")
+        let (left_out, missing): (Vec<_>, Vec<_>) = (self.rungs.iter())
+            .filter(|row| no_unit(row))
+            .partition(|row| row.details.as_ref().is_some_and(|d| d["left_out"] == true));
+        let names = |rungs: Vec<&Row>| {
+            let names = rungs.into_iter().map(|row| row.step.name());
+            names.collect::<Vec<_>>().join(" and ")
         };
         let mut text = String::new();
         if !missing.is_empty() {
@@ -255,9 +251,8 @@ impl Report {
 
     /// The rungs that checked nothing because the config has no unit for them.
     fn without_unit(&self) -> Vec<&'static str> {
-        let mut rungs: Vec<_> = RUNGS.into_iter().zip(&self.rungs).collect();
-        rungs.retain(|(_, row)| no_unit(row));
-        rungs.into_iter().map(|(name, _)| name).collect()
+        let rungs = self.rungs.iter().filter(|row| no_unit(row));
+        rungs.map(|row| row.step.name()).collect()
     }
 }
 
@@ -282,4 +277,51 @@ fn said_once<'a>(mut text: String, rung: &'a Row, warned: &mut BTreeSet<&'a str>
         }
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::plan::Mode;
+    use super::*;
+    use std::time::Duration;
+
+    /// The verdict line of a person says why a rung checked nothing, and tells what was left out on
+    /// purpose from what the config lacks.
+    #[test]
+    fn the_verdict_line_names_the_rungs_without_a_unit_and_why() {
+        let missing = "the config has no unit there";
+        let left = "`[gate] without` leaves it out";
+        for (rungs, exit, said) in [
+            (
+                [Some(false), Some(false)],
+                3,
+                format!("could not run in full, without lint and typecheck: {missing} (exit 3)"),
+            ),
+            (
+                [Some(true), Some(true)],
+                0,
+                format!("passed, without lint and typecheck: {left} (exit 0)"),
+            ),
+            (
+                [Some(true), Some(false)],
+                3,
+                format!(
+                    "could not run in full, without typecheck: {missing}, without lint: {left} (exit 3)"
+                ),
+            ),
+            ([None, None], 0, "passed (exit 0)".to_owned()),
+        ] {
+            let mut report = Report::new(&Mode::All);
+            for (step, left_out) in Step::ALL.into_iter().zip(rungs) {
+                let details = left_out
+                    .map(|left_out| serde_json::json!({"no_unit": true, "left_out": left_out}));
+                let (status, none) = (Status::NoWork, Duration::ZERO);
+                let row = Row::new(step, status, none, details, String::new());
+                report.rungs.tell(row);
+            }
+            let text = report.text(exit, false);
+            let line = format!("fastgate gate {said}");
+            assert!(text.contains(&line), "{line} in {text}");
+        }
+    }
 }

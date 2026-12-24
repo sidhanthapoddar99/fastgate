@@ -363,6 +363,12 @@ fn stale_guard_lines(doc: &Value) -> Vec<String> {
         .collect()
 }
 
+/// The warnings of what a pass counts, which each run tells a person and an agent alike.
+pub(super) const OF_A_PASS: [&str; 3] = {
+    use fastgate_diag::codes::select::{COMPUTED_PROGRAM, TOOL_UNANSWERED, WRAPPER_UNSEEN};
+    [COMPUTED_PROGRAM.id, TOOL_UNANSWERED.id, WRAPPER_UNSEEN.id]
+};
+
 /// Run-level warnings that must appear in the compact plain-text report even when a log is kept.
 fn warning_lines(doc: &Value) -> Vec<String> {
     use fastgate_diag::codes::config::SKIP_OVER;
@@ -370,8 +376,7 @@ fn warning_lines(doc: &Value) -> Vec<String> {
         BUILDS_NOT_SHARED, MAY_NOT_FIT, RUN_LEAVES_INPUT, RUN_WRITES_INPUT, SHARED_BUILD_CHANGED,
         SKIP_MATCHES_NOTHING, STORED_PASS_WRONG,
     };
-    const SHOWN: [&str; 10] = [
-        fastgate_diag::codes::select::COMPUTED_PROGRAM.id,
+    const SHOWN: [&str; 9] = [
         SHARED_BUILD_CHANGED.id,
         MAY_NOT_FIT.id,
         BUILDS_NOT_SHARED.id,
@@ -387,7 +392,7 @@ fn warning_lines(doc: &Value) -> Vec<String> {
         .into_iter()
         .flatten()
         .filter_map(|d| Some((d["code"].as_str()?, d["cause"].as_str()?)))
-        .filter(|(code, _)| SHOWN.contains(code))
+        .filter(|(code, _)| OF_A_PASS.contains(code) || SHOWN.contains(code))
         .map(|(code, cause)| format!("warning[{code}]: {}", single_line(cause)))
         .collect()
 }

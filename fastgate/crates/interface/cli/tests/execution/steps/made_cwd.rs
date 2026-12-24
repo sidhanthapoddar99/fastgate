@@ -19,7 +19,8 @@ fn manager(dir: &Path, answers: bool) -> PathBuf {
         false => "exit 1".to_owned(),
     };
     let body = format!(
-        "#!/bin/sh\nif [ \"$1 $2\" = 'which tool' ]; then {which}; fi\nexec '{}' \"$@\"\n",
+        "#!/bin/sh\nif [ \"$1 $2\" = 'which tool' ]; then {which}; fi\n\
+         if [ \"$1\" = config ]; then echo '[]'; exit; fi\nexec '{}' \"$@\"\n",
         tool.display()
     );
     common::write_script(&manager, &body);

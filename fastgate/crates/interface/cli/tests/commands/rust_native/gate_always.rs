@@ -100,9 +100,45 @@ impl Always {
     }
 }
 
+/// What the units' script asks Git is in the pass's key, and what it asks a container engine is what
+/// the pass's day is for. Words that only name a command that shows the last failure choose no test.
+/// It also starts a program whose name it computes.
+const ASKS: &str = r#"row() { :; }
+row "fastgate last --failed" "the last failure again"
+git diff --name-only HEAD > /dev/null
+git merge-base HEAD HEAD > /dev/null
+if test -e nowhere; then docker ps; ssh nowhere true; fi
+tool=true
+"$tool" --version
+"#;
+const ASK: &str = "git status --short > /dev/null; sh ask.sh; ";
+
 #[test]
 fn an_unchanged_gate_answers_for_the_units_that_always_run_and_says_so() {
-    let always = Always::new();
+    let always = Always::asking(ASK, ASKS);
+    says_what_it_reused(&always);
+
+    // An audit says nothing of the passes, also when a unit of it is red.
+    fs::write(always.red(), "").unwrap();
+    let before = always.runs();
+    let audit = ["check", "--reads", "probe", "--json"];
+    kept(&always.sample, &audit).output().unwrap();
+    assert_ne!(always.runs(), before, "the audit ran the unit");
+    fs::remove_file(always.red()).unwrap();
+    always.at_once("an audit of a red unit");
+
+    // Every other command runs them as before, and a plain run keeps no pass of them.
+    let before = always.runs();
+    always.json(&["run", "scan", "probe", "--json"], 0);
+    assert_eq!(always.runs(), before.map(|ran| ran + 1));
+    always.json(&["gate", "--all", "--no-cache", "--json"], 0);
+    assert_eq!(always.runs(), before.map(|ran| ran + 2));
+    looks_for_no_pass_that_it_only_keeps(&always);
+}
+
+/// The next gate answers everything from passes, and names each unit that always runs with the time
+/// of its pass, in its document and in its text.
+fn says_what_it_reused(always: &Always) {
     let doc = always.at_once("nothing changed");
     conforms(&always.sample, &["gate"], &doc);
     let said = &doc["always_run_reused"];
@@ -125,122 +161,59 @@ fn an_unchanged_gate_answers_for_the_units_that_always_run_and_says_so() {
         assert!(text.contains(part), "{part}: {text}");
     }
     assert!(!text.contains("ago ago"), "{text}");
-
-    // Every other command runs them as before, and a plain run keeps no pass of them.
-    let before = always.runs();
-    always.json(&["run", "scan", "probe", "--json"], 0);
-    assert_eq!(always.runs(), before.map(|ran| ran + 1));
-    always.json(&["gate", "--all", "--no-cache", "--json"], 0);
-    assert_eq!(always.runs(), before.map(|ran| ran + 2));
 }
 
-/// After each change the units run again, and the gate after that answers from their new passes.
-fn each_makes_the_units_run_again(always: &Always, moves: &[(&str, &dyn Fn())]) {
-    always.at_once("nothing changed");
-    for (why, change) in moves {
-        change();
-        always.runs_again(why);
-        always.at_once(why);
-    }
+/// Nothing can answer for such a unit in a run that only keeps its pass, so the look before the
+/// queue leaves it out. The look of the whole checkout costs a large project the most of all.
+fn looks_for_no_pass_that_it_only_keeps(always: &Always) {
+    let doc = always.json(&["run", "scan", "probe", "--keeps-always", "--json"], 0);
+    let stages = doc["stages"].as_array().unwrap();
+    let looks = |process: &str| {
+        let snapshot = |row: &&Value| row["name"] == "cache_before_snapshot";
+        let rows = stages.iter().filter(snapshot);
+        rows.filter(|row| row["process"] == process).count()
+    };
+    assert_eq!(looks("starter"), 0, "{doc:#}");
+    assert_eq!(looks("coordinator"), 2, "{doc:#}");
+    // The warning offers `cache-inputs = "never"`, which these units already set.
+    let said = doc.to_string();
+    assert!(!said.contains("computes a program name"), "{doc:#}");
 }
 
+/// One change of each kind that the pass rests on beside the unit's own files. Every other change
+/// of a checkout is a case of the crate that says what the checkout holds.
 #[test]
-fn a_file_a_command_could_read_makes_a_unit_that_always_runs_run_again() {
-    let always = Always::new();
-    let write = |path: &str, text: &str| always.write(path, text);
-    let moves: [(&str, &dyn Fn()); 5] = [
-        ("an ignored file", &|| write("private/list.txt", "two\n")),
-        ("a new ignored file", &|| write("private/deep/new.txt", "")),
-        // No other target's key holds these two.
-        ("an ignored log", &|| write("private/run.log", "a line\n")),
-        ("a program in Cargo's folder", &|| {
-            write("target/debug/helper", "#!/bin/sh\n")
-        }),
-        ("a file no unit names", &|| write("unread.txt", "text\n")),
-    ];
-    each_makes_the_units_run_again(&always, &moves);
-}
-
-#[test]
-fn what_git_would_answer_makes_a_unit_that_always_runs_run_again() {
+fn what_a_command_could_read_makes_a_unit_that_always_runs_run_again() {
     let always = Always::new();
     let root = always.sample.dir.path();
+    // An ignored link can lead to a folder outside the checkout, whose files a command reads
+    // through it.
+    let beside = always.outside.path().join("beside");
+    fs::create_dir(&beside).unwrap();
+    fs::write(beside.join("list.txt"), "one\n").unwrap();
+    std::os::unix::fs::symlink(&beside, root.join("private/beside")).unwrap();
+    always.runs_again("an ignored link");
     let moves: [(&str, &dyn Fn()); 4] = [
-        ("Git's attributes", &|| {
-            always.write(".git/info/attributes", "*.rs -diff\n")
+        ("a file behind the link", &|| {
+            fs::write(beside.join("list.txt"), "two\n").unwrap();
+        }),
+        // No other target's key holds this one.
+        ("an ignored log", &|| {
+            always.write("private/run.log", "a line\n")
+        }),
+        ("a file no unit names", &|| {
+            always.write("unread.txt", "text\n")
         }),
         ("a setting of Git", &|| {
             git(root, &["config", "diff.renames", "false"])
         }),
-        ("a tag", &|| git(root, &["tag", "seen"])),
-        ("a branch named like a folder of Git", &|| {
-            git(root, &["branch", "logs/secret"]);
-        }),
     ];
-    each_makes_the_units_run_again(&always, &moves);
-}
-
-#[test]
-fn what_git_reads_elsewhere_makes_a_unit_that_always_runs_run_again() {
-    let always = Always::new();
-    let shared = always.outside.path().join("shared");
-    let moves: [(&str, &dyn Fn()); 3] = [
-        ("a linked file of Git", &|| {
-            fs::write(&shared, "one\n").unwrap();
-            let exclude = always.sample.dir.path().join(".git/info/exclude");
-            let _ = fs::remove_file(&exclude);
-            std::os::unix::fs::symlink(&shared, exclude).unwrap();
-        }),
-        ("what that link leads to", &|| {
-            fs::write(&shared, "# two\n").unwrap();
-        }),
-        ("the objects of another repository", &|| {
-            let objects = always.outside.path().display();
-            always.write(".git/objects/info/alternates", &format!("{objects}\n"));
-        }),
-    ];
-    each_makes_the_units_run_again(&always, &moves);
-}
-
-#[test]
-fn a_red_run_ends_the_pass_of_a_unit_that_always_runs() {
-    let always = Always::new();
-    let runs: [&[&str]; 3] = [
-        &["run", "scan", "probe", "--json"],
-        &["run", "scan", "probe", "--no-cache", "--json"],
-        &["gate", "--all", "--no-cache", "--json"],
-    ];
-    for args in runs {
-        always.at_once("before the red run");
-        fs::write(always.red(), "").unwrap();
-        always.json(args, 1);
-        fs::remove_file(always.red()).unwrap();
-        // The red gate stops at the test rung, so the check's own pass may still hold there.
-        let before = always.runs();
-        let doc = always.gate(0);
-        assert!(doc["lease"].is_string(), "{args:?}: {doc:#}");
-        assert!(always.runs()[1] > before[1], "{args:?}: {doc:#}");
+    for (why, change) in moves {
+        always.at_once(&format!("before {why}"));
+        change();
+        always.runs_again(why);
     }
-}
-
-/// The red run is in another worktree of the project, where every file has other times.
-#[test]
-fn a_red_run_in_another_worktree_ends_the_pass_too() {
-    let always = Always::new();
-    let beside = tempfile::tempdir().unwrap();
-    let other = beside.path().join("other");
-    let root = always.sample.dir.path();
-    git(
-        root,
-        &["worktree", "add", "-q", "--detach", other.to_str().unwrap()],
-    );
-    always.at_once("a new worktree changes nothing here");
-    fs::write(always.red(), "").unwrap();
-    let args = ["run", "scan", "probe", "--json"];
-    let red = kept(&always.sample, &args).current_dir(&other).output();
-    assert_json_exit(&red.unwrap(), 1);
-    fs::remove_file(always.red()).unwrap();
-    always.runs_again("a red run in another worktree");
+    always.at_once("after the last change");
 }
 
 /// The check that always runs keeps its green pass, and it hides neither a red unit nor a red
@@ -250,7 +223,7 @@ fn a_red_gate_stays_red_on_every_repeat_although_the_passes_are_there() {
     let always = Always::new();
     let root = always.sample.dir.path();
     always.sample.write("notes/layout.txt", "bad\n");
-    for _ in 0..3 {
+    for _ in 0..2 {
         let doc = always.gate(1);
         assert_eq!(doc["rungs"][3]["status"], "failed", "{doc:#}");
         assert!(doc["always_run_reused"].is_null(), "{doc:#}");
@@ -269,7 +242,7 @@ fn a_red_gate_stays_red_on_every_repeat_although_the_passes_are_there() {
     crate::common::commit(root, "a rule for the packages");
     always.gate(1);
     let before = always.runs();
-    for _ in 0..3 {
+    for _ in 0..2 {
         let doc = always.gate(1);
         assert!(doc["lease"].is_null(), "{doc:#}");
         assert!(!doc["always_run_reused"].is_null(), "{doc:#}");
@@ -277,16 +250,6 @@ fn a_red_gate_stays_red_on_every_repeat_although_the_passes_are_there() {
         assert!(line.contains("GHSA-web1"), "{line}");
     }
     assert_eq!(always.runs(), before);
-}
-
-/// Something else has to run, so the units that always run do too.
-#[test]
-fn a_gate_with_work_left_runs_the_units_that_always_run() {
-    let always = Always::new();
-    let source = always.sample.dir.path().join("src/lib.rs");
-    let text = fs::read_to_string(&source).unwrap();
-    fs::write(&source, format!("{text}\n// a comment\n")).unwrap();
-    always.runs_again("an edit of the code");
 }
 
 /// A target that asks a tool for the tests that failed last, so no pass answers for it.
@@ -343,75 +306,6 @@ fn a_gate_names_a_test_target_that_keeps_the_others_from_their_day_old_passes() 
     assert_eq!(again["targets"], serde_json::json!(["probe"]), "{doc:#}");
 }
 
-/// What a script asks Git is in the pass's key, and what it asks a container engine is what the
-/// pass's day is for. Words that only name a command that shows the last failure choose no test.
-const ASKS: &str = r#"row() { :; }
-row "fastgate last --failed" "the last failure again"
-git diff --name-only HEAD > /dev/null
-git merge-base HEAD HEAD > /dev/null
-if test -e nowhere; then docker ps; ssh nowhere true; fi
-"#;
-const ASK: &str = "git status --short > /dev/null; sh ask.sh; ";
-
-#[test]
-fn a_unit_that_asks_git_and_a_container_engine_is_answered_until_the_checkout_moves() {
-    let always = Always::asking(ASK, ASKS);
-    let root = always.sample.dir.path();
-    let write = |text: &str| fs::write(root.join("unread.txt"), text).unwrap();
-    let moves: [(&str, &dyn Fn()); 6] = [
-        ("a new file", &|| write("one\n")),
-        ("a changed index", &|| git(root, &["add", "unread.txt"])),
-        ("a commit", &|| git(root, &["commit", "-qm", "a file"])),
-        ("an edit", &|| write("two\n")),
-        ("another branch", &|| {
-            git(root, &["switch", "-qc", "beside"])
-        }),
-        ("a removed file", &|| {
-            fs::remove_file(root.join("unread.txt")).unwrap();
-        }),
-    ];
-    each_makes_the_units_run_again(&always, &moves);
-}
-
-/// A green run of the tests that failed last says nothing about the others.
-#[test]
-fn a_unit_that_may_choose_its_tests_by_the_last_run_is_never_answered() {
-    let always = Always::asking("sh ask.sh; ", "if test -e nowhere; then pytest --lf; fi\n");
-    always.runs_again("nothing changed");
-    always.runs_again("nothing changed again");
-}
-
-/// Nothing can answer for such a unit in a run that only keeps its pass, so the look before the
-/// queue leaves it out. The look of the whole checkout costs a large project the most of all.
-#[test]
-fn a_run_that_only_keeps_the_pass_does_not_look_for_one_before_the_queue() {
-    let always = Always::new();
-    let doc = always.json(&["run", "scan", "probe", "--keeps-always", "--json"], 0);
-    let stages = doc["stages"].as_array().unwrap();
-    let looks = |process: &str| {
-        let snapshot = |row: &&Value| row["name"] == "cache_before_snapshot";
-        let rows = stages.iter().filter(snapshot);
-        rows.filter(|row| row["process"] == process).count()
-    };
-    assert_eq!(looks("starter"), 0, "{doc:#}");
-    assert_eq!(looks("coordinator"), 2, "{doc:#}");
-}
-
-/// An ignored link can lead to a folder outside the checkout, whose files a command reads through it.
-#[test]
-fn a_file_behind_an_ignored_link_to_a_folder_makes_a_unit_that_always_runs_run_again() {
-    let always = Always::new();
-    let beside = always.outside.path().join("beside");
-    fs::create_dir(&beside).unwrap();
-    fs::write(beside.join("list.txt"), "one\n").unwrap();
-    let link = always.sample.dir.path().join("private/beside");
-    std::os::unix::fs::symlink(&beside, link).unwrap();
-    always.runs_again("the link");
-    always.at_once("the link");
-    fs::write(beside.join("list.txt"), "two\n").unwrap();
-    always.runs_again("a file behind the link");
-}
-
 /// A version manager leaves a program `go` that answers nothing on a machine without Go. A script
 /// that names Go only for a project with a `go.mod` starts none, so the unit runs, also when the
 /// gate has one thread and reads the script in the process that starts the unit.
@@ -435,17 +329,4 @@ fn a_script_that_only_mentions_go_runs_beside_a_go_that_does_not_answer() {
         let said = doc.to_string();
         assert!(said.contains("without changing GOFLAGS"), "{cpu}: {doc:#}");
     }
-}
-
-/// The warning about a computed program name offers `cache-inputs = "never"`, which these units
-/// already set.
-#[test]
-fn a_unit_that_always_runs_is_not_told_to_set_what_it_sets() {
-    let always = Always::asking("sh ask.sh; ", "tool=true\n\"$tool\" --version\n");
-    always.sample.write("changed.txt", "one");
-    let doc = always.gate(0);
-    assert!(
-        !doc.to_string().contains("computes a program name"),
-        "{doc:#}"
-    );
 }

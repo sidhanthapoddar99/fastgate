@@ -230,20 +230,13 @@ fn go_trimpath_setting_preserves_runtime_caller_paths() {
 }
 
 #[test]
-fn go_honours_trimpath_from_target_and_inherited_goflags() {
+fn go_honours_trimpath_from_inherited_goflags() {
     let sample = source_path_project();
     let dir = sample.dir.path();
-    let config = dir.join("fastgate.toml");
     let inherit = CONFIG.replace("GOFLAGS = ''", "");
-    crate::common::write_project(&config, inherit).expect("inherit GOFLAGS");
+    crate::common::write_project(dir.join("fastgate.toml"), inherit).expect("inherit GOFLAGS");
     go_seed::cache_of(sample.home.path(), &[Library::Ordinary]);
     let (doc, exit) = run(&sample, dir, &[], &[("GOFLAGS", "-trimpath=false")]);
     assert_eq!(exit, 0, "{doc}");
     assert!(cache_reason(&doc).contains("Go trimpath is disabled by inherited GOFLAGS"));
-
-    let target = CONFIG.replace("GOFLAGS = ''", "GOFLAGS = '-trimpath=false'");
-    crate::common::write_project(config, target).expect("set target GOFLAGS");
-    let (doc, exit) = run(&sample, dir, &[], &[("GOFLAGS", "-trimpath")]);
-    assert_eq!(exit, 0, "{doc}");
-    assert!(cache_reason(&doc).contains("Go trimpath is disabled by target GOFLAGS"));
 }

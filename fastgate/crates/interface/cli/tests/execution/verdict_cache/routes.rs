@@ -231,8 +231,9 @@ fn wrong(
         .then(|| format!("selects {selected:?}, and {ran:?} ran, not {expected:?}"))
 }
 
-#[test]
-fn every_kind_on_every_route_selects_what_it_starts_again() {
+/// Edits one file of each kind in the unit at place `at` of every chain. Each place is a test of its own, so
+/// they run side by side, and `least` says how many edits there must be, so none is left out unseen.
+fn every_kind_on_every_route_selects_what_it_starts_again(at: usize, least: usize) {
     let chains: Vec<_> = chains().iter().map(|chain| units(chain)).collect();
     let sample = Sample::new();
     let dir = sample.dir.path();
@@ -254,10 +255,7 @@ fn every_kind_on_every_route_selects_what_it_starts_again() {
     stop(&sample, true);
     let (mut tried, mut found) = (0, Vec::new());
     // The chains share nothing, so one run tells of an edit in each.
-    let edits = [0, 1, 2]
-        .into_iter()
-        .flat_map(|at| KINDS.map(|kind| (at, kind)));
-    for (at, kind) in edits {
+    for kind in KINDS {
         let edited = |units: &&Vec<Unit>| {
             let unit = units.get(at);
             unit.is_some_and(|unit| !(unit.check && ["boundary", "rule"].contains(&kind)))
@@ -281,6 +279,21 @@ fn every_kind_on_every_route_selects_what_it_starts_again() {
         }
         tried += edited.len();
     }
-    assert!(tried > 150, "{tried}");
+    assert!(tried >= least, "{tried}");
     assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+#[test]
+fn every_kind_in_the_first_unit_of_every_route_selects_what_it_starts_again() {
+    every_kind_on_every_route_selects_what_it_starts_again(0, 74);
+}
+
+#[test]
+fn every_kind_in_the_second_unit_of_every_route_selects_what_it_starts_again() {
+    every_kind_on_every_route_selects_what_it_starts_again(1, 77);
+}
+
+#[test]
+fn every_kind_in_the_third_unit_of_every_route_selects_what_it_starts_again() {
+    every_kind_on_every_route_selects_what_it_starts_again(2, 65);
 }

@@ -1,77 +1,17 @@
-//! A writer creates or replaces the input only after lookup. Two FIFOs
-//! keep the temporary bytes in place until the test has read them.
+//! A writer creates the input only after lookup, and may remove it before the end. Two FIFOs
+//! keep the temporary bytes in place until the test has read them. The crate that looks at the
+//! files holds every other way to declare and to change one.
 
 use super::{COMMAND, Project, commit, document, fs};
 use crate::execution::verdict_cache::whole::why;
 use std::os::unix::fs::symlink;
 
-mod swaps;
-
-enum Before {
-    Missing,
-    Existing,
-    Matched,
-    Mixed,
-    Empty,
-    LinkedFolder,
-    LinkedFile,
-    ReplacedFolder,
-    SwappedAncestor,
-}
-
-use Before::*;
-
-fn prepare(p: &Project, before: &Before) {
-    p.write(".fastignore", "/out/\n");
-    match before {
-        Empty => fs::create_dir_all(p.root().join("out/sub")).unwrap(),
-        Mixed => {
-            p.write(".gitignore", "*.in\n");
-            p.write("out/sub/keep", "stable");
-        }
-        _ => {
-            p.write(".gitignore", "/out/\n");
-            p.write("out/sub/keep", "stable");
-        }
-    }
-    match before {
-        SwappedAncestor => {
-            p.write("out/live/sub/optional.in", "old\n");
-            p.write("out/next/sub/optional.in", "present\n");
-        }
-        Matched => p.write("out/sub/another.in", "stable"),
-        LinkedFolder => symlink("sub", p.root().join("out/current")).unwrap(),
-        Existing | LinkedFile | ReplacedFolder => {
-            p.write("out/sub/optional.in", "old\n");
-            if matches!(before, LinkedFile) {
-                symlink("sub/optional.in", p.root().join("out/current.in")).unwrap();
-            }
-        }
-        _ => {}
-    }
-}
-
-fn script(before: &Before, remove: bool) -> String {
-    let read = match before {
-        SwappedAncestor => "out/live/sub/optional.in",
-        LinkedFolder => "out/current/optional.in",
-        LinkedFile => "out/current.in",
-        _ => "out/sub/optional.in",
-    };
-    // Moving the parent away and back preserves the original file revision.
-    let setup = match before {
-        SwappedAncestor => "mv out/live out/old && mv out/next out/live",
-        ReplacedFolder => {
-            "mv out/sub out/saved && mkdir out/sub && echo present > out/sub/optional.in"
-        }
-        _ => "echo present > out/sub/optional.in",
-    };
-    let cleanup = match before {
-        SwappedAncestor => "mv out/live out/next && mv out/old out/live",
-        ReplacedFolder => "mv out/sub 'GIT/temporary' && mv out/saved out/sub",
-        Existing | LinkedFile => "echo old > out/sub/optional.in",
-        _ if remove => "rm out/sub/optional.in",
-        _ => ":",
+fn script(read: &str, remove: bool) -> String {
+    let setup = "echo present > out/sub/optional.in";
+    let cleanup = if remove {
+        "rm out/sub/optional.in"
+    } else {
+        ":"
     };
     fifo(read, setup, cleanup)
 }
@@ -104,16 +44,14 @@ fi
     )
 }
 
-fn late_read(pattern: &str, before: Before, remove: bool) {
+fn late_read(pattern: &str, read: &str, remove: bool) {
     let p = Project::command(&format!("{COMMAND}reads=['{pattern}']\ntimeout='15s'\n"));
-    prepare(&p, &before);
-    p.write("note", &script(&before, remove));
-    let stable = if matches!(before, SwappedAncestor) {
-        "out/live/sub/optional.in"
-    } else {
-        "out/sub/optional.in"
-    };
-    verify(&p, pattern, stable, remove);
+    p.write(".fastignore", "/out/\n");
+    p.write(".gitignore", "/out/\n");
+    p.write("out/sub/keep", "stable");
+    symlink("sub", p.root().join("out/current")).unwrap();
+    p.write("note", &script(read, remove));
+    verify(&p, pattern, "out/sub/optional.in", remove);
 }
 
 fn verify(p: &Project, pattern: &str, stable: &str, remove: bool) {
@@ -139,35 +77,43 @@ fn verify(p: &Project, pattern: &str, stable: &str, remove: bool) {
     p.fresh_once("the stable input can store and reuse");
 }
 
-// Keep each row independently runnable so a stale hit cannot mask another.
-macro_rules! cases {
-    ($($name:ident: $pattern:literal, $before:ident, $remove:literal;)*) => {
-        $(
-            #[test]
-            fn $name() {
-                late_read($pattern, $before, $remove);
-            }
-        )*
-    };
+#[test]
+fn a_file_that_a_pattern_finds_only_after_the_lookup_stores_no_pass() {
+    late_read("out/sub/*.in", "out/sub/optional.in", false);
 }
 
-cases! {
-    new_literal: "out/sub/optional.in", Missing, false;
-    missing_literal: "out/sub/optional.in", Missing, true;
-    existing_literal: "out/sub/optional.in", Existing, true;
-    replaced_parent: "out/sub/optional.in", ReplacedFolder, true;
-    swapped_ancestor: "out/live/sub/optional.in", SwappedAncestor, true;
-    direct_folder: "out/sub", Missing, true;
-    ancestor_folder: "out", Missing, true;
-    new_match: "out/sub/*.in", Missing, false;
-    empty_glob: "out/sub/*.in", Missing, true;
-    populated_glob: "out/sub/*.in", Matched, true;
-    wildcard_folder: "out/*/*.in", Missing, true;
-    recursive_glob: "out/**/*.in", Missing, true;
-    tracked_sibling: "out/*/*.in", Mixed, true;
-    empty_folder: "out/*/*.in", Empty, true;
-    folder_link: "out/current", LinkedFolder, true;
-    literal_through_link: "out/current/optional.in", LinkedFolder, true;
-    glob_through_link: "out/current/*.in", LinkedFolder, true;
-    file_link: "out/current.in", LinkedFile, true;
+#[test]
+fn a_file_that_is_there_only_while_the_test_runs_stores_no_pass() {
+    late_read("out/sub/optional.in", "out/sub/optional.in", true);
+}
+
+#[test]
+fn a_file_that_a_pattern_finds_through_a_link_only_during_the_run_stores_no_pass() {
+    late_read("out/current/*.in", "out/current/optional.in", true);
+}
+
+/// The link that the read follows lies in the folder that is swapped, so no file and no folder of
+/// the read itself changes.
+#[test]
+fn a_folder_above_a_link_that_is_swapped_during_the_run_stores_no_pass() {
+    let read = "out/current/optional.in";
+    let p = Project::command(&format!("{COMMAND}reads=['{read}']\ntimeout='15s'\n"));
+    p.write(".fastignore", "/out/\n");
+    p.write(".gitignore", "/out/\n");
+    for (tree, value) in [("live", "old\n"), ("next", "present\n")] {
+        let hop = p.root().join(format!("out/hops/{tree}/a/b/sub"));
+        p.write(&format!("out/values/{tree}/optional.in"), value);
+        fs::create_dir_all(&hop).unwrap();
+        let values = p.root().join("out/values").join(tree);
+        symlink(values, hop.join("current")).unwrap();
+    }
+    let link = p.root().join("out/current");
+    symlink("hops/live/a/b/sub/current", link).unwrap();
+    let script = fifo(
+        read,
+        "mv out/hops/live out/hops/saved && mv out/hops/next out/hops/live",
+        "mv out/hops/live out/hops/next && mv out/hops/saved out/hops/live",
+    );
+    p.write("note", &script);
+    verify(&p, read, read, true);
 }

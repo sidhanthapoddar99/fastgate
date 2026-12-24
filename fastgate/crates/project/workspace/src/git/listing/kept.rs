@@ -5,6 +5,7 @@
 use super::LsFiles;
 use crate::git::Repo;
 use fastgate_base::fs::inspect::Identity;
+use fastgate_base::started::Mark;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
@@ -16,6 +17,8 @@ struct Kept {
     identity: Identity,
     /// When the listing began. `None` for one read in another process, which counts as the oldest.
     began: Option<Instant>,
+    /// Taken before the listing began.
+    mark: Mark,
     listed: Arc<LsFiles>,
     /// A look at the checkout made or took it, so the next look does not take it.
     looked: bool,
@@ -88,6 +91,7 @@ impl Store {
             index,
             identity,
             began: reading.began,
+            mark: reading.mark,
             listed: Arc::clone(&listed),
             looked,
         });
@@ -126,6 +130,7 @@ type Guard = MutexGuard<'static, Store>;
 pub struct Reading {
     pub(crate) identity: Option<Identity>,
     pub(crate) began: Option<Instant>,
+    pub(crate) mark: Mark,
 }
 
 /// This thread's turn to list a checkout. A reader that comes meanwhile waits until the turn ends,
@@ -189,10 +194,11 @@ impl Repo {
 
     /// What a listing that begins now reads from.
     pub fn reading(&self) -> Reading {
-        let began = Some(Instant::now());
+        let (mark, began) = (Mark::now(), Some(Instant::now()));
         Reading {
             identity: self.index_identity(),
             began,
+            mark,
         }
     }
 
@@ -203,6 +209,7 @@ impl Repo {
         let reading = Reading {
             identity: read_from,
             began: None,
+            mark: Mark::BEGINNING,
         };
         store().keep(self, reading, listed, false)
     }
@@ -226,11 +233,21 @@ impl Repo {
         Ok(self.keep_read(reading, LsFiles::read(read)?))
     }
 
-    /// Lets the next look start from the kept listing though a look took it before. Only for a
-    /// caller that knows that no process ran since that listing which may have made or removed a
-    /// file: the look that confirms the next one lists again and names what anyone else changed.
+    /// Lists the checkout now, unless this process kept a listing and started nothing since that
+    /// may have made or removed a file. For a reader that comes right after a look.
+    pub fn list_again(&self) -> fastgate_diag::Result<()> {
+        let kept = store().of(self).is_some_and(|kept| kept.mark.quiet());
+        if !kept {
+            self.list_now()?;
+        }
+        Ok(())
+    }
+
+    /// Lets the next look start from the kept listing though a look took it before, while this
+    /// process started nothing since that listing which may have made or removed a file: the look
+    /// that confirms the next one lists again and names what anyone else changed.
     pub fn offer_listing(&self) {
-        if let Some(kept) = store().of(self) {
+        if let Some(kept) = store().of(self).filter(|kept| kept.mark.quiet()) {
             kept.looked = false;
         }
     }

@@ -137,6 +137,20 @@ fn a_shadow_run_records_would_reuse_and_each_change_turns_it_off() {
         "{rebuilt}"
     );
 
+    // A failing run never becomes the last passing build. Built again from the passing source, the
+    // executable matches the last pass, not the failure.
+    let failing = SOURCE.replace(
+        "assert!(!fixture.is_empty());",
+        "assert!(fixture.is_empty());",
+    );
+    for (source, exit, last) in [(&*failing, 1, "different"), (SOURCE, 0, "identical")] {
+        fs::write(fixture.path("src/lib.rs"), source).unwrap();
+        let (ended, built) = fixture.run_as("one");
+        assert_eq!(ended, exit, "{built}");
+        let all = last_passes(&built);
+        assert!(all.iter().all(|one| one == last), "{built}");
+    }
+
     fs::write(fixture.path("fixtures/data.txt"), "two\n").unwrap();
     would_not_reuse(&fixture.run(), None);
     assert_eq!(fixture.run()["shadow"]["would_reuse"], true);
@@ -163,31 +177,6 @@ fn a_would_reuse_whose_fresh_run_fails_disagrees_and_loses_its_pass() {
     fs::remove_file(fixture.path(".git/shadow-fail")).unwrap();
     would_not_reuse(&fixture.run(), None);
     assert_eq!(fixture.run()["shadow"]["would_reuse"], true);
-}
-
-#[test]
-fn a_failing_run_never_becomes_the_last_passing_build() {
-    let fixture = Shadowed::new();
-    fixture.run();
-    let failing = SOURCE.replace(
-        "assert!(!fixture.is_empty());",
-        "assert!(fixture.is_empty());",
-    );
-    fs::write(fixture.path("src/lib.rs"), failing).unwrap();
-    let (exit, failed) = fixture.run_as("one");
-    assert_eq!(exit, 1, "{failed}");
-    assert!(
-        last_passes(&failed).iter().all(|last| last == "different"),
-        "{failed}"
-    );
-
-    // Built again from the passing source, the executable matches the last pass, not the failure.
-    fs::write(fixture.path("src/lib.rs"), SOURCE).unwrap();
-    let back = fixture.run();
-    assert!(
-        last_passes(&back).iter().all(|last| last == "identical"),
-        "{back}"
-    );
 }
 
 #[test]

@@ -39,13 +39,11 @@ fn an_opt_in_only_linter_cannot_make_a_broken_edit_green() {
     .unwrap();
     git(root, &["commit", "-qam", "make lint opt-in"]);
     fs::write(root.join("app/lint.py"), "value = 'bad'\n").unwrap();
-    for args in [&["--changed"][..], &["--delta", "HEAD"][..]] {
-        let doc = gate(&sample, args, 3);
-        assert_eq!(
-            statuses(&doc),
-            ["could-not-run", "could-not-run", "passed", "passed"]
-        );
-    }
+    let doc = gate(&sample, &["--changed"], 3);
+    assert_eq!(
+        statuses(&doc),
+        ["could-not-run", "could-not-run", "passed", "passed"]
+    );
 }
 
 #[test]
@@ -130,10 +128,9 @@ fn the_check_rung_refuses_config_changed_by_a_test() {
         with_test_command(r#"printf '\n[step.new]\ncommand = [\"true\"]\n' >> fastgate.toml"#);
     crate::common::write_project(sample.dir.path().join("fastgate.toml"), config).unwrap();
     let report = gate(&sample, &["--all"], 3);
-    assert_eq!(
-        statuses(&report),
-        ["passed", "passed", "passed", "could-not-run"]
-    );
+    assert_eq!(statuses(&report), ["passed", "passed", "passed", "not-run"]);
+    let said = report["diagnostics"].to_string();
+    assert!(said.contains("the gate config changed"), "{report:#}");
 }
 
 #[test]

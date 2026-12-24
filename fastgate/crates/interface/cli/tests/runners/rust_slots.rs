@@ -399,7 +399,7 @@ fn apart(name: &str, more: &str) -> String {
     )
 }
 
-/// The four cases of `first` hold every slot until 12 s after `waiter` began to build, which is longer
+/// The four cases of `first` hold every slot until 8 s after `waiter` began to build, which is longer
 /// than `waiter` may take in all. So `waiter` has built and no slot is free, and that wait is not a
 /// part of its own time. The step holds a slot, so it waits for three of the cases, and the build
 /// for the fourth.
@@ -409,14 +409,14 @@ fn a_target_that_waits_for_a_slot_keeps_its_time_limit() {
         "[share]\ncpu = '4'\n{}{}{}",
         step_until("busy", &["c0", "c1", "c2"]),
         apart("first", ""),
-        apart("waiter", "needs = ['busy']\ntimeout = '10s'\n"),
+        apart("waiter", "needs = ['busy']\ntimeout = '6s'\n"),
     );
     let long = (0..SHARE).map(|n| {
         format!(
             "#[test] fn c{n}() {{\n    std::fs::write(\"../c{n}\", \"\").unwrap();\n    \
              while !std::path::Path::new(\"../waiter-builds\").exists() {{\n        \
              std::thread::sleep(std::time::Duration::from_millis(20));\n    }}\n    \
-             std::thread::sleep(std::time::Duration::from_secs(12));\n}}\n"
+             std::thread::sleep(std::time::Duration::from_secs(8));\n}}\n"
         )
     });
     let long: String = long.collect();
@@ -430,7 +430,7 @@ fn a_target_that_waits_for_a_slot_keeps_its_time_limit() {
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(doc["cases"]["passed"], 5, "{doc}");
     let wall = target(&doc, "waiter")["wall_ms"].as_f64();
-    assert!(wall > Some(12_000.0), "it waited past its limit: {doc}");
+    assert!(wall > Some(8_000.0), "it waited past its limit: {doc}");
 }
 
 /// `wide` needs all six threads and waits for three commands that each hold one. Each ends only once

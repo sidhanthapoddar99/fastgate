@@ -97,12 +97,7 @@ fn look(loaded: &Loaded, candidates: &Candidates<'_>, changes: &Changes, save: b
         if seen.finds(target) {
             continue;
         }
-        let listed = |counted: &Counted| {
-            let linked = counted.behind_link(&from_top);
-            linked
-                .map(|path| (path, Unseen::Linked))
-                .or_else(|| in_reach(loaded, target, counted, &changes.paths))
-        };
+        let by_list = |counted| by_list(loaded, target, counted, (&from_top, changes));
         let reason = match &record.counted {
             // With no list, any file may have changed.
             None => Some((None, Unseen::Moved)),
@@ -113,7 +108,7 @@ fn look(loaded: &Loaded, candidates: &Candidates<'_>, changes: &Changes, save: b
                     store.refresh_counted((&loaded.root, target), record, found);
                 }
                 let moved = moved.map(|path| (path, Unseen::Moved));
-                moved.or_else(|| listed(counted).map(|(path, by)| (Some(path), by)))
+                moved.or_else(|| by_list(counted).map(|(path, by)| (Some(path), by)))
             }
         };
         if let Some((path, by)) = reason {
@@ -133,6 +128,52 @@ fn look(loaded: &Loaded, candidates: &Candidates<'_>, changes: &Changes, save: b
         }
     }
     seen
+}
+
+/// The targets that count one of the listed files `changes`, by the records of their passes or
+/// because the config leads there in no other way. It looks at no file, so what Git ignores and
+/// what the config leaves unsure finds nothing here.
+pub(super) fn listed(loaded: &Loaded, candidates: &Candidates<'_>, changes: &Changes) -> Seen {
+    let repo = candidates.repo;
+    let from_top = from_top(repo, changes);
+    let store = crate::runview::kept_results(loaded, Some(repo));
+    let built = store.as_ref();
+    let built = built.map(|store| compiled(store, &from_top, &Seen::default()));
+    let mut seen = Seen {
+        found: built.unwrap_or_default(),
+        ..Seen::default()
+    };
+    seen = seen.and(unowned(loaded, candidates, changes));
+    for (target, record) in records(loaded, store.as_ref()) {
+        let found = match &record.counted {
+            _ if seen.finds(target) => None,
+            // With no list, any file may count.
+            None => Some((None, Unseen::Moved)),
+            Some(counted) => by_list(loaded, target, counted, (&from_top, changes))
+                .map(|(path, by)| (Some(path.to_owned()), by)),
+        };
+        seen.found.extend(found.map(|(path, by)| Found {
+            target: target.to_owned(),
+            path,
+            by,
+            kept_by: None,
+        }));
+    }
+    seen
+}
+
+/// The first of the changed paths, which `from_top` names from the checkout's top, that the pass
+/// of `target` counts by a link that it follows or by its reach.
+fn by_list<'c>(
+    loaded: &Loaded,
+    target: &str,
+    counted: &'c Counted,
+    (from_top, changes): (&'c [String], &'c Changes),
+) -> Option<(&'c str, Unseen)> {
+    let linked = counted.behind_link(from_top);
+    linked
+        .map(|path| (path, Unseen::Linked))
+        .or_else(|| in_reach(loaded, target, counted, &changes.paths))
 }
 
 /// The targets that count a changed path by a link that Git tracks, or because every target does.

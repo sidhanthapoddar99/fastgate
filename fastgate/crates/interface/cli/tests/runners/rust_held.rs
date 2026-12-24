@@ -111,6 +111,18 @@ fn edit(root: &Path, extra: bool, note: &str) {
 fn a_narrowed_run_takes_its_tests_from_the_whole_build_its_folder_holds() {
     let sample = workspace(ALL);
     let root = sample.dir.path();
+    // The first runs of this folder find no whole build, and make none.
+    edit(root, false, "nothing held");
+    for _ in 0..2 {
+        let narrowed = go(&sample, &["--changed", "HEAD"], "all");
+        assert_eq!(narrowed.exit, 0, "{}", narrowed.doc);
+        assert_eq!(narrowed.calls.len(), 1, "{:?}", narrowed.calls);
+        let built = packages(&narrowed.calls[0]);
+        assert_eq!(built, ["alpha"], "{:?}", narrowed.calls);
+        assert_eq!(narrowed.built("all"), "alone", "{}", narrowed.doc);
+    }
+
+    edit(root, true, "the whole build");
     let full = go(&sample, &["all"], "all");
     assert_eq!((full.exit, full.cases()), (0, 2), "{}", full.doc);
 
@@ -136,24 +148,6 @@ fn a_narrowed_run_takes_its_tests_from_the_whole_build_its_folder_holds() {
         go(&sample, &["--changed", "HEAD"], "all").built("all"),
         "whole"
     );
-}
-
-#[test]
-fn a_narrowed_run_builds_alone_where_no_whole_build_is_held() {
-    let sample = workspace(ALL);
-    edit(sample.dir.path(), false, "the first run of this folder");
-    for _ in 0..2 {
-        let narrowed = go(&sample, &["--changed", "HEAD"], "all");
-        assert_eq!(narrowed.exit, 0, "{}", narrowed.doc);
-        assert_eq!(narrowed.calls.len(), 1, "{:?}", narrowed.calls);
-        assert_eq!(
-            packages(&narrowed.calls[0]),
-            ["alpha"],
-            "{:?}",
-            narrowed.calls
-        );
-        assert_eq!(narrowed.built("all"), "alone", "{}", narrowed.doc);
-    }
 }
 
 #[test]
@@ -261,12 +255,16 @@ fn a_pass_of_the_group_answers_one_target_only_in_the_checkout_that_made_it() {
     };
     let passes = |targets: &[&str]| ends(root, targets, 0);
     // A source written too recently has a time that cannot be trusted yet.
-    let settle = || std::thread::sleep(std::time::Duration::from_secs(3));
+    let settle = || std::thread::sleep(std::time::Duration::from_millis(2_200));
     edit(root, false, "nothing held");
     settle();
     let doc = passes(&["alpha"]);
     assert_eq!(target(&doc, "alpha")["rust_build"], "alone", "{doc}");
     assert_reused(&passes(&["alpha"]), &["alpha"]);
+    // A failure in the group's build takes back the pass that `alpha` made alone.
+    ends(root, &["alpha", "beta"], 1);
+    let doc = ends(root, &["alpha"], 1);
+    assert_eq!(target(&doc, "alpha")["rust_build"], "group", "{doc}");
     edit(root, true, "the group runs");
     settle();
     passes(&["alpha", "beta"]);
@@ -281,27 +279,6 @@ fn a_pass_of_the_group_answers_one_target_only_in_the_checkout_that_made_it() {
     git(root, &add);
     let doc = ends(&other, &["alpha"], 1);
     assert_eq!(target(&doc, "alpha")["rust_build"], "alone", "{doc}");
-}
-
-/// Every run of `alpha` by itself used to find the pass that it made before its group failed.
-#[test]
-fn a_failure_in_the_groups_build_takes_the_pass_that_one_target_made_alone() {
-    let sample = workspace(APART);
-    let root = sample.dir.path();
-    let ends = |targets: &[&str], ended: i32| {
-        let mut run = sample.kept_command();
-        let out = run.arg("run").args(targets).arg("--json").output();
-        let (doc, exit) = document(&out.expect("run"));
-        assert_eq!(exit, ended, "{doc}");
-        doc
-    };
-    edit(root, false, "only alone");
-    std::thread::sleep(std::time::Duration::from_secs(3));
-    ends(&["alpha"], 0);
-    assert_reused(&ends(&["alpha"], 0), &["alpha"]);
-    ends(&["alpha", "beta"], 1);
-    let doc = ends(&["alpha"], 1);
-    assert_eq!(target(&doc, "alpha")["rust_build"], "group", "{doc}");
 }
 
 #[test]

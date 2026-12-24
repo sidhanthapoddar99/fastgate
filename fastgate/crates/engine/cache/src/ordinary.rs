@@ -15,6 +15,7 @@ use std::{
     time::Duration,
 };
 
+mod agreed;
 mod binaries;
 mod case_names;
 mod hints;
@@ -25,6 +26,7 @@ mod steady_names;
 mod verdict;
 mod verdict_notes;
 
+pub use agreed::Agreed;
 pub use binaries::BinaryStamp;
 pub use case_names::CaseNames;
 #[cfg(target_os = "linux")]
@@ -34,7 +36,7 @@ pub use recipe::text_digest;
 pub use verdict::{
     Cases, KeyedInputs, KeyedRun, SharedParts, VerdictKey, VerdictPass, VerdictScope, of_the_system,
 };
-pub use verdict_notes::{ChangedEnvironment, VerdictDiff, VerdictNote, VerdictState};
+pub use verdict_notes::{ChangedEnvironment, Told, VerdictDiff, VerdictNote, VerdictState};
 pub use verdict_notes::{
     PreparationChange, PreparationOutcome, Unverified, compiled, counted, ignored,
 };

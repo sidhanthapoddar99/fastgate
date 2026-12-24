@@ -158,6 +158,13 @@ pub(crate) fn submission<'a>(name: &'a str, properties: Properties<'a>) -> Submi
     (name, "fail", properties, Vec::new())
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The units that this thread asked for, each with the moment until which it waits.
+    pub(super) static ASKED: std::cell::RefCell<Vec<(String, Instant)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// Starts the transient unit `name` with `properties`, in one call.
 pub(crate) fn start_unit(
     name: &str,
@@ -169,6 +176,8 @@ pub(crate) fn start_unit(
         interface: MANAGER,
         name: "StartTransientUnit",
     };
+    #[cfg(test)]
+    ASKED.with_borrow_mut(|asked| asked.push((name.to_owned(), end)));
     call(method, &submission(name, properties), end).map(drop)
 }
 

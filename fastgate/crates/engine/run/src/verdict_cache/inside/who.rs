@@ -53,7 +53,8 @@ fn asked() -> (String, String) {
     let mut shell = Command::new("/bin/sh");
     shell.args(["-c", "umask && PATH=/usr/bin:/bin id"]);
     shell.stdin(Stdio::null()).stderr(Stdio::null());
-    let said = fastgate_base::launch::bounded(&mut shell, 64 << 10, Duration::from_secs(5));
+    let ask = || fastgate_base::launch::bounded(&mut shell, 64 << 10, Duration::from_secs(5));
+    let said = fastgate_base::started::asking(ask);
     let said = said.map_or_else(|_| Vec::new(), |(_, said)| said);
     let said = String::from_utf8_lossy(&said);
     let (umask, id) = said.split_once('\n').unwrap_or_default();

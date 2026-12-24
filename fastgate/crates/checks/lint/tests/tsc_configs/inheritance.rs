@@ -91,6 +91,41 @@ fn tsc_resolution_uses_package_exports_for_js_membership_and_self_references() {
     assert!(checked());
 }
 
+/// The project file of a unit counts for the folder it stands in, however the unit's root and the
+/// file are written, and only for the scripts it includes. Another folder's file says nothing.
+#[test]
+fn the_nearest_project_says_whether_a_script_is_checked() {
+    use fastgate_lint::tools::js::configs::javascript_typecheck;
+    let checks = r#"{"compilerOptions":{"checkJs":true}}"#;
+    let scripts = r#"{"compilerOptions":{"checkJs":true},"include":["scripts/**/*.js"]}"#;
+    let app = "app/unchecked.js";
+    let web = "apps/web/vite.config.js";
+    for (root, file, script, checked) in [
+        ("", "./app/tsconfig.scripts.json", app, true),
+        ("./app", "./tsconfig.scripts.json", app, true),
+        ("app/", "./tsconfig.scripts.json", app, true),
+        ("", "scripts/tsconfig.json", web, false),
+        ("", "tsconfig.scripts.json", web, false),
+        ("", "tsconfig.scripts.json", "scripts/build.js", true),
+        ("apps/web", "tsconfig.opt-in.json", web, true),
+    ] {
+        let (p, mut unit) = project();
+        for (at, text) in [
+            ("app/tsconfig.scripts.json", checks),
+            ("scripts/tsconfig.json", checks),
+            ("tsconfig.scripts.json", scripts),
+            ("apps/web/tsconfig.opt-in.json", checks),
+        ] {
+            let at = p.root().join(at);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(at, text).unwrap();
+        }
+        (unit.root, unit.project_file) = (root.into(), Some(file.into()));
+        let said = javascript_typecheck(p.root(), script, [&unit]).unwrap();
+        assert_eq!(said, checked, "{file} in `{root}` for {script}");
+    }
+}
+
 #[test]
 fn tsc_resolution_does_not_certify_an_ambiguous_redirect_or_a_link() {
     for manifest in [
