@@ -1,6 +1,7 @@
 //! One call of CTest: what it is asked, and how it ended.
 
 use super::lanes::{self, LANES};
+use super::reds::Reds;
 use super::{CmakeRunner, failed, fault};
 use crate::build::Built;
 use crate::listing::Tests;
@@ -24,6 +25,7 @@ pub(super) struct Place<'a> {
     pub ctx: &'a RunCtx<'a>,
     pub built: &'a Built,
     pub tests: &'a Tests,
+    pub reds: Reds<'a>,
     /// How many tests may run at once.
     pub width: u32,
 }
@@ -99,7 +101,7 @@ impl CmakeRunner<'_> {
         let ended = ctx
             .launcher
             .run(&ready.argv, &quiet(), ctx.target_cap(), &mut |line| {
-                live(line, place.tests, taken, each);
+                live(line, place, taken, each);
                 true
             })?;
         ctx.launcher.freeze()?;
@@ -135,7 +137,7 @@ impl CmakeRunner<'_> {
         let ended = ctx
             .launcher
             .run(&argv, &quiet(), ctx.target_cap(), &mut |line| {
-                live(line, place.tests, &taken, each);
+                live(line, place, &taken, each);
                 true
             })?;
         ctx.launcher.freeze()?;
@@ -214,6 +216,7 @@ impl CmakeRunner<'_> {
         }
         let others_failed = others.iter().any(failed);
         for row in report.rows().unwrap_or_default() {
+            place.reds.hear(row);
             if failed(row) {
                 ctx.launcher.note(&row.log_block());
             }
@@ -230,9 +233,15 @@ impl CmakeRunner<'_> {
 }
 
 /// Gives `each` the result that `line` reports, when it is one of the tests `taken`.
-fn live(line: &str, tests: &Tests, taken: &BTreeSet<&CaseId>, each: &mut dyn FnMut(CaseResult)) {
-    let row = report::line(line, tests);
+fn live(
+    line: &str,
+    place: &Place<'_>,
+    taken: &BTreeSet<&CaseId>,
+    each: &mut dyn FnMut(CaseResult),
+) {
+    let row = report::line(line, place.tests);
     if let Some(row) = row.filter(|row| taken.contains(&row.id)) {
+        place.reds.hear(&row);
         each(row);
     }
 }

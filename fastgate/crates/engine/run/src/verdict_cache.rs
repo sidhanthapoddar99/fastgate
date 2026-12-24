@@ -310,9 +310,6 @@ struct Choice {
     missed: bool,
     /// Whether the store held a pass that matches, which a start of the target then ends.
     matched: bool,
-    /// The keys whose pass rests on a file beside the key that was another one at the look, so a
-    /// failure of this run leaves that pass.
-    moved: Vec<VerdictKey>,
     /// The key of what the run makes, under which a green end stores its pass.
     key: VerdictKey,
     /// The key of the same target built with its group, when the build folder decides which of the
@@ -321,8 +318,6 @@ struct Choice {
     grouped: Option<VerdictKey>,
     /// The key that a failure is remembered under.
     failed: VerdictKey,
-    /// When the store held no pass.
-    looked: SystemTime,
     #[serde(deserialize_with = "Option::deserialize")]
     sampled: Option<VerdictPass>,
 }

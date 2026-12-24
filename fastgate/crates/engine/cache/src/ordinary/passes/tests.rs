@@ -123,6 +123,13 @@ impl Verdict {
         record::publish(&path, receipt.unwrap()).unwrap();
     }
 
+    /// The mark of the red end of `run`, as the file has it, for a test that holds the store itself.
+    fn red_by_hand(&self, failed: &VerdictKey, run: &str) {
+        let mark = format!("{} failed", failed.selector);
+        let mark = self.fixture.store.entry(&mark);
+        fs::write(mark, sealed::seal(format!("\"{run}-1-1-red\"").as_bytes())).unwrap();
+    }
+
     fn pass(&self, origin: &str) -> VerdictPass {
         let cases = self.fixture.store.verdict_cases(["case"]);
         VerdictPass::new(origin, counts(), cases)
@@ -234,29 +241,10 @@ fn a_look_within_the_checkout_finds_and_takes_no_pass_of_another_one() {
         let stamps = Stamps::default();
         let look = passes.look_up(&key, made, &stamps, SampleRate(0));
         assert_eq!(look.saved().is_some(), found, "{root:?} {made:?}");
-        assert!(!look.moved(), "{root:?} {made:?}");
         assert_eq!(matches!(look.decision(), Lookup::Hit(_)), found);
         let taken = passes.accept(&attempt, keys(&key, &key), made, &stamps);
         assert_eq!(taken.is_ok(), found, "{root:?} {made:?}");
     }
-}
-
-/// Only a pass that is there, with a file beside its key that is another one, rests on other files.
-#[test]
-fn a_lookup_says_when_a_file_beside_the_key_moved() {
-    let v = Verdict::new();
-    let key = v.key(&v.inputs(&["input"], "same"));
-    let moved = || {
-        let found = v.look_up(&key, 0);
-        let moved = found.moved();
-        (moved, matches!(found.decision(), Lookup::Miss(_)))
-    };
-    assert_eq!(moved(), (false, true), "no pass");
-    v.remember(&v.attempt(&key), &key, "a").unwrap();
-    assert_eq!(moved(), (false, false), "a match");
-    let file = v.root.join(v.report.key().0);
-    fs::write(&file, "another text").unwrap();
-    assert_eq!(moved(), (true, true), "another text");
 }
 
 /// A start, a red end and the clean-up hold the store for a moment. Whoever reads or notes a pass

@@ -12,7 +12,8 @@
 //!
 //! The marks of a target stand in the key of each of its passes, as [`Passes::since_failure`] put
 //! them there. Whether one came since then is asked in `accept` and in `store`, so no caller can
-//! forget it.
+//! forget it. Both ask it in one step with the lock of the store, which whoever ends a pass has
+//! alone. So an end comes before that step and counts, or after it and finds the pass.
 
 mod lookup;
 mod marks;
@@ -171,25 +172,27 @@ impl Passes<'_> {
         made: Within,
         stamps: &Stamps,
     ) -> Result<Vec<InputStamp>, String> {
-        let receipt = self
-            .store
-            .enabled(attempt)
-            .then(|| self.store.receipt(&keys.pass.selector))
-            .flatten()
-            .ok_or(
-                "the pass was deleted during the lookup, or the target's reuse was turned off",
-            )?;
+        const GONE: &str =
+            "the pass was deleted during the lookup, or the target's reuse was turned off";
+        let receipt = self.store.receipt(&keys.pass.selector).ok_or(GONE)?;
         if !self.is_of(made, &receipt) {
             return Err("the pass belongs to a different checkout".into());
         }
         let mut artifacts = receipt.artifacts;
         artifacts.retain(|stamp| stamp.key().1.is_compiled());
-        lookup::verify_artifacts(self.root, stamps, artifacts.clone())
-            .map_err(|refusal| refusal.why)?;
-        if !self.stands(keys) {
-            return Err("a failure ended the pass during lookup".into());
-        }
-        Ok(artifacts)
+        // The files are read before the lock, because that can take long.
+        lookup::verify_artifacts(self.root, stamps, artifacts.clone())?;
+        self.locked(attempt, keys, |path| {
+            if !path.is_file() {
+                return Err(GONE);
+            }
+            let stands = self.stands(keys);
+            stands
+                .then_some(artifacts)
+                .ok_or("a failure ended the pass during lookup")
+        })
+        .unwrap_or(Err(GONE))
+        .map_err(str::to_owned)
     }
 
     /// Whether [`Self::store`] would keep a pass under `keys` now. A run asks before the work that a
@@ -212,17 +215,27 @@ impl Passes<'_> {
         pass: VerdictPass,
         artifacts: Vec<InputStamp>,
     ) -> Result<(), NotStored> {
-        attempt.check_store(self.store)?;
         let receipt = self.receipt_of(attempt, keys.pass, pass, artifacts)?;
-        self.not_ended(keys)?;
+        self.locked(attempt, keys, |path| {
+            self.not_ended(keys)?;
+            Ok(record::publish(path, receipt)?)
+        })?
+    }
+
+    /// Runs `step` with the path of the pass under `keys`, unless the target of `attempt` reuses no
+    /// passes. Nobody ends a pass before `step` is done.
+    fn locked<T>(
+        &self,
+        attempt: &Attempt,
+        keys: PassKeys<'_>,
+        step: impl FnOnce(&Path) -> T,
+    ) -> Result<T, NotStored> {
+        attempt.check_store(self.store)?;
         let entry = self.store.entry(&keys.pass.selector);
         with_ordinary(&entry, LockMode::Shared, |path| {
-            let marker =
-                path.with_file_name(attempt.marker.file_name().expect("target marker name"));
-            if lookup::disabled(&marker) {
-                return Err(reuse_off());
-            }
-            Ok(record::publish(path, receipt)?)
+            let marker = attempt.marker.file_name().expect("target marker name");
+            let off = lookup::disabled(&path.with_file_name(marker));
+            (!off).then(|| step(path)).ok_or_else(reuse_off)
         })
         .map_err(unavailable)?
     }

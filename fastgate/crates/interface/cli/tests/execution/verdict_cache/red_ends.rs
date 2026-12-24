@@ -308,31 +308,30 @@ fn a_part_of_two_selected_targets_ends_its_pass_when_it_is_red() {
     }
 }
 
-/// The key leaves out an ignored file that a test opens, so the pass holds it beside the key. The run
-/// that failed over another text found that pass and could not use it. Its failure says nothing of
-/// the first text, and still ends the pass of its own.
+/// The key leaves out an ignored file that a test opens, so the pass holds it beside the key. The file
+/// is another one at the look and at the end, but was the pass's own while the test read it and
+/// failed. No look at either end can tell, so every failure ends the pass.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_failure_over_another_ignored_file_leaves_the_pass_of_the_first_one() {
+fn a_failure_ends_the_pass_over_an_ignored_file_that_came_back_only_while_the_test_ran() {
     let project = project(
         "[boundary.code]\npaths = ['note', 'data/**']\n\
          [target.t]\nboundary = 'code'\nrunner = 'command'\ncommand = ['sh', 'note']\n",
     );
     let log = "data/fixture.log";
     project.write(".gitignore", &format!("/{log}\n"));
-    let reads = format!("read -r line < {log}\nif [ \"$line\" = bad ]; then exit 1; fi\n");
+    let reads = format!(
+        "if [ -e 'GIT/flips' ]; then echo good > {log}; fi\nread -r line < {log}\n\
+         if [ -e 'GIT/flips' ]; then echo bad > {log}; exit 1; fi\n"
+    );
     project.write("note", &format!("{NOTE}{reads}{ENDS}"));
     commit(project.root(), "a test that opens an ignored file");
     project.write(log, "good\n");
     project.fresh_once("the first text");
-    for round in ["once", "twice"] {
-        project.write(log, "bad\n");
-        run(&project, &["t"], &[], 1);
-        project.write(log, "good\n");
-        project.reused(&format!("only the other text was red, {round}"));
-    }
-    run(&project, &["--cache-shadow", "t"], &["fail"], 1);
-    project.fresh_once("the first text itself was red");
+    project.write(log, "bad\n");
+    run(&project, &["t"], &["flips"], 1);
+    project.write(log, "good\n");
+    project.fresh_once("the test was red over the first text");
 }
 
 /// A step that the run needs after its look puts the ignored file back, so the test is red over the

@@ -4,15 +4,11 @@
 //! makes any more.
 
 use super::super::{Results, Stored, VerdictKey, checkout_id, read, sealed};
-use super::lookup::verify_artifacts;
-use super::record::{Receipt, publish};
 use super::{PassKeys, Passes, Within};
-use crate::declared::Stamps;
 use crate::maintenance::{LockMode, automatic, with_ordinary};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::SystemTime;
 
 /// What stands in a key's selector before the mark of the last end of all passes, before that of a
 /// failure, and before that of a start, in this order.
@@ -77,44 +73,6 @@ impl Passes<'_> {
         self.store.mark(&self.store.failure(failed), &red(self.run));
     }
 
-    /// Marks a red end of a run that looked its passes up at the time `looked`. The pass of each of
-    /// `moved` rests on a file beside its key that was another one by then, such as a system's
-    /// header, and while it still is, the failure says nothing of that pass and it stays: it is
-    /// right again when that file is put back. One whose file is back already is over the files of
-    /// this failure. One that another failure or start has ended since stays ended, and so does one
-    /// that a run stored since the look.
-    pub fn fail_beside(&self, failed: &VerdictKey, moved: &[VerdictKey], looked: SystemTime) {
-        // A file can be long to read, so nobody waits for the lock meanwhile.
-        let apart: Vec<_> = moved
-            .iter()
-            .filter_map(|key| Some((key, self.store.receipt(&key.selector)?)))
-            .filter(|(_, pass)| pass.saved < looked && rests_on_others(self.root, pass))
-            .collect();
-        if apart.is_empty() {
-            return self.fail(failed);
-        }
-        let id = red(self.run);
-        // No other mark comes between the look at the last one and this one.
-        let failure = self.store.failure(failed);
-        let _ = with_ordinary(&failure, LockMode::Exclusive, |path| {
-            let standing = apart.into_iter();
-            let kept: Vec<_> = standing
-                .filter(|(pass, _)| self.stands(PassKeys { pass, failed }))
-                .collect();
-            if write(path, &id).is_err() {
-                return;
-            }
-            for (key, mut pass) in kept {
-                pass.selector = renewed(&key.selector, SINCE, &id);
-                let entry = self.store.entry(&pass.selector);
-                // A pass that cannot be written again is lost, as after any other failure.
-                if let Some(name) = entry.file_name() {
-                    let _ = publish(&path.with_file_name(name), pass);
-                }
-            }
-        });
-    }
-
     /// Whether no failure, no other start and no end of all passes came since the key of the pass
     /// was made. A mark that cannot be read says no.
     pub(super) fn stands(&self, keys: PassKeys<'_>) -> bool {
@@ -158,8 +116,9 @@ impl Results {
         self.mark(&self.ended(target), &unique(run));
     }
 
+    /// Has the store alone, so it waits for a run that stores or accepts a pass at this moment.
     fn mark(&self, path: &Path, id: &str) {
-        let _ = with_ordinary(path, LockMode::Shared, |path| write(path, id));
+        let _ = with_ordinary(path, LockMode::Exclusive, |path| write(path, id));
     }
 
     fn ended(&self, target: &str) -> PathBuf {
@@ -178,12 +137,6 @@ impl VerdictKey {
         let known = marked(known);
         marked(self).iter().all(|mark| known.contains(mark))
     }
-}
-
-/// Whether a file beside the key of `pass` was read just now and is another one than it had.
-fn rests_on_others(root: &Path, pass: &Receipt) -> bool {
-    verify_artifacts(root, &Stamps::default(), pass.artifacts.clone())
-        .is_err_and(|refusal| refusal.differs)
 }
 
 /// Writes the mark `id` at `path`, whose folder the caller has locked.

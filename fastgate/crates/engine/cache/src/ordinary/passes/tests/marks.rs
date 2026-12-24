@@ -97,54 +97,59 @@ fn a_start_keeps_the_failure_of_its_own_run() {
     assert!(next.stands(keys(&second, &failed)));
 }
 
-/// The pass that was there at the look rests on a file beside the key that moved. One whose file is
-/// back when the failure ends, or that came after the look, is over the files that the failure was
-/// over, and one that another failure or start ended meanwhile does not come back.
+/// Another run is red while the writer waits for the store, so its red end comes after the look and
+/// before the pass would lie there. The same for a run that takes a pass it found.
 #[test]
-fn a_failure_keeps_the_pass_of_a_moved_file_and_brings_no_ended_one_back() {
+fn a_red_end_while_a_run_waits_for_the_store_reaches_it() {
     let v = Verdict::new();
-    let store = &v.fixture.store;
     let failed = v.key(&v.inputs(&["input"], "same"));
-    let pass = || {
+    let ended = |red: &str, ask: &(dyn Fn(&Attempt, PassKeys<'_>) -> bool + Sync)| {
         let key = v.look(&failed);
-        v.store(&v.attempt(&key), keys(&key, &failed), "a").unwrap();
-        (v.look_up(&key, 0).saved().expect("a pass"), key)
+        let attempt = v.attempt(&key);
+        v.store(&attempt, keys(&key, &failed), "before").unwrap();
+        std::thread::scope(|scope| {
+            let held = with_ordinary(&v.fixture.store.disabled("t"), LockMode::Exclusive, |_| {
+                let asks = scope.spawn(|| ask(&attempt, keys(&key, &failed)));
+                std::thread::sleep(Duration::from_millis(300));
+                assert!(!asks.is_finished(), "it waits for nobody");
+                v.red_by_hand(&failed, red);
+                asks
+            });
+            held.unwrap().join().unwrap()
+        })
     };
-    let fail = |key: &VerdictKey, looked| {
-        let red = v.passes("red");
-        red.fail_beside(&failed, std::slice::from_ref(key), looked);
-        assert!(!red.stands(keys(key, &failed)));
+    let stores = |attempt: &Attempt, keys: PassKeys<'_>| {
+        let stored = v.store(attempt, keys, "late");
+        stored == Err(NotStored::Ended)
     };
-    let beside = v.root.join(v.report.key().0);
-    let text = fs::read(&beside).unwrap();
-    let away = || fs::write(&beside, "another text").unwrap();
-    let back = || fs::write(&beside, &text).unwrap();
-    let tick = Duration::from_nanos(1);
-    let hits = || matches!(v.lookup(&v.look(&failed), 0), Lookup::Hit(_));
-    let (saved, _) = pass();
-    for round in ["once", "twice"] {
-        away();
-        fail(&v.look(&failed), saved + tick);
-        back();
-        assert!(hits(), "{round}");
-    }
-    fail(&v.look(&failed), saved + tick);
-    assert!(!hits(), "the file was back");
-    let (saved, key) = pass();
-    away();
-    fail(&key, saved);
-    back();
-    assert!(!hits(), "stored later");
-    let another = v.passes("another");
-    let again = || another.fail(&failed);
-    let start = || another.start([], &failed, Within::Checkout);
-    let all = || assert!(store.take_back("t", Why::Red("another")).is_ok());
-    for meanwhile in [&again as &dyn Fn(), &start, &all] {
-        let (saved, key) = pass();
-        meanwhile();
-        away();
-        fail(&key, saved + tick);
-        back();
-        assert!(!hits(), "ended");
+    assert!(ended("one", &stores), "stored");
+    let accepts = |attempt: &Attempt, keys: PassKeys<'_>| {
+        let passes = v.passes("a look");
+        let taken = passes.accept(attempt, keys, Within::Project, &Stamps::default());
+        taken == Err("a failure ended the pass during lookup".into())
+    };
+    assert!(ended("another", &accepts), "accepted");
+}
+
+/// A mark that ends a pass and the storing of one cannot happen at once, so the store has either
+/// the pass and then its end, or the end and no pass.
+#[test]
+fn a_mark_waits_for_a_run_that_stores_a_pass() {
+    let v = Verdict::new();
+    let failed = v.key(&v.inputs(&["input"], "same"));
+    let fail = || v.passes("red").fail(&failed);
+    let start = || v.passes("a start").start([], &failed, Within::Checkout);
+    let all = || v.fixture.store.end_all("t", "red");
+    let ends: [&(dyn Fn() + Sync); 3] = [&fail, &start, &all];
+    for end in ends {
+        std::thread::scope(|scope| {
+            let held = with_ordinary(&v.fixture.store.disabled("t"), LockMode::Shared, |_| {
+                let ends = scope.spawn(end);
+                std::thread::sleep(Duration::from_millis(100));
+                assert!(!ends.is_finished(), "it waits for nobody");
+                ends
+            });
+            held.unwrap().join().unwrap();
+        });
     }
 }

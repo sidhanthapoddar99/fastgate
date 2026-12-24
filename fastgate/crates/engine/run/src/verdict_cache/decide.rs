@@ -28,7 +28,6 @@ use fastgate_workspace::config::{Run as TargetRun, Step};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::sync::Arc;
-use std::time::SystemTime;
 
 /// Maximum scoped worker threads used for parallel target snapshots.
 const MAX_SNAPSHOT_THREADS: usize = 8;
@@ -628,7 +627,6 @@ impl<'a> Run<'a> {
         let Some(keys) = self.keys(&target, &environment, &before) else {
             return Err((target, "each part keeps its own pass".into()));
         };
-        let looked = SystemTime::now();
         self.note_start(&target, &before, snapshots);
         let sample = match self.always_runs(&target) {
             true => SampleRate::NEVER,
@@ -638,7 +636,6 @@ impl<'a> Run<'a> {
             attempt,
             decision,
             place,
-            moved,
         } = match self.find(&target, &keys, listing.stamps(), sample) {
             Ok(found) => found,
             Err(why) => return Err((target, why)),
@@ -668,11 +665,9 @@ impl<'a> Run<'a> {
                 choice: Choice {
                     missed: matches!(decision, Lookup::Miss(_)),
                     matched: matches!(decision, Lookup::Hit(_) | Lookup::Sample(_)),
-                    moved,
                     key: keys.own.alone,
                     grouped: keys.own.grouped,
                     failed: keys.failed,
-                    looked,
                     sampled: None,
                 },
                 watch: boundary::Watch::Idle,

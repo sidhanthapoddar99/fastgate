@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.3
+
+Fixed
+
+- **A CTest test that failed no longer keeps the pass of its program.** After a failure under `--no-cache`, `--filter` or `--case`, or in the check of the target's own pass, the next run could answer the test from its older pass. Now every failure ends every pass of the test, whichever way the run was asked for, and so does a pass at a second try or over the budget.
+- A failure now ends the target's pass also when a file that is checked beside the pass was edited since, such as an ignored file that a test opened or a header outside the checkout. The file can have been the old one while the test ran. So after a failure and an undo of such an edit, the target runs once more.
+- A pass can no longer be stored or reused at the very moment in which another run of the target ends red.
+
 ## 0.7.2
 
 Changed

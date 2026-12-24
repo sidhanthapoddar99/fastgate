@@ -5,9 +5,9 @@
 //! pass, whatever becomes of the run then, any end but a green one ends it once more, and a green
 //! end stores a new one, unless another run was red or started it meanwhile. A step, a build or
 //! another program can write an input after the look and before the test reads it, so an end that
-//! is not green ends the passes over the files as they are then too. A pass that the run found but
-//! could not use, because a file beside the key had moved, is over other files. It stays while that
-//! file still is another one at the end, so it answers again when the file is put back.
+//! is not green ends the passes over the files as they are then too. A pass can also rest on a file
+//! beside the key, such as an ignored file that a test opens. It goes whatever that file is at both
+//! looks, because the file can have been the pass's own while the test read it.
 //!
 //! A unit that several targets of a run have as a part ends once for each of them, also in workers
 //! of their own. Red once in a run is red: the mark of a red end names the run, and no green end of
@@ -40,9 +40,9 @@
 //!   copy that keeps times, such as Python's `shutil.copy2`, does that. A folder that is put in
 //!   the place of another one does it too.
 //!
-//! The fifth is of a run that looked. A file that is another one at the look and at the end, and was
-//! put back only while the test read it, leaves the pass over that text. Every edit during a red run
-//! would cost the target all its passes otherwise.
+//! The fifth is of a run that looked. A file of the key that is another one at the look and at the
+//! end, and was put back only while the test read it, leaves the pass over that text. Every edit
+//! during a red run would cost the target all its passes otherwise.
 //!
 //! The sixth is of any run. The store deletes its oldest entries when it is over its size limit,
 //! the marks among them. A mark that is written and deleted while another run of the target is
@@ -95,9 +95,7 @@ impl Run<'_> {
         let Some(pending) = self.pending.get(target) else {
             return false;
         };
-        let choice = &pending.choice;
-        self.passes()
-            .fail_beside(&choice.failed, &choice.moved, choice.looked);
+        self.passes().fail(&pending.choice.failed);
         true
     }
 

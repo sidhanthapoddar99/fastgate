@@ -113,8 +113,6 @@ pub(super) struct Found {
     pub(super) decision: Lookup<VerdictPass>,
     /// Where the pass of `decision` is, or else where the run looked for one of its own.
     pub(super) place: Place,
-    /// The keys whose pass rests on a file beside the key that is another one now.
-    pub(super) moved: Vec<VerdictKey>,
 }
 
 impl Run<'_> {
@@ -133,7 +131,7 @@ impl Run<'_> {
         let passes = self.passes();
         let filtered = self.filters.on(target).is_some();
         let narrowed = filtered || self.scoped.contains_key(target);
-        let (mut moved, mut refused, mut own) = (Vec::new(), None, None);
+        let (mut refused, mut own) = (None, None);
         let whole = keys.whole.iter().map(|builds| (builds, true));
         for (builds, whole) in whole.chain([(&keys.own, false)]) {
             if !whole && narrowed && self.loaded.config.reuse == Reuse::Whole {
@@ -153,9 +151,6 @@ impl Run<'_> {
                     Stands::Same | Stands::Other(_) => Within::Project,
                 };
                 let found = passes.look_up(key, made, stamps, sample);
-                if found.moved() {
-                    moved.push(key.clone());
-                }
                 let saved = found.saved();
                 let (attempt, decision) = found.into_attempt()?;
                 let decision = match decision {
@@ -180,7 +175,6 @@ impl Run<'_> {
                             attempt,
                             decision,
                             place,
-                            moved,
                         });
                     }
                     decision => {
@@ -205,7 +199,6 @@ impl Run<'_> {
             attempt,
             decision,
             place,
-            moved,
         })
     }
 
