@@ -35,7 +35,7 @@ fastgate decides by itself how much memory a run gets:
 
 1. The first run asks for 4 GiB. With many threads it gets more, 2 GiB for each thread, as far as the machine's budget and the project's `[share] memory` allow. Above what it asks for it gets at most half of what is free, so another run can still start beside it.
 2. Later runs ask for what earlier runs used.
-3. After a run was stopped at its limit, the next one asks for that much and gets twice as much when that is free.
+3. After a run was stopped at its limit, the next one asks for that much and gets twice as much when that is free. From 0.8.0 a gate does not wait for the next one: it asks once more in the same command, for at least twice as much, and says so (FG8038).
 4. A run with containers waits until they fit beside one compiler job (2 GiB) in a Rust run, or one process (1 GiB) in a pytest run. Beside a kept service it waits for all it asks for.
 5. A new `threads` on a target or a new `[share] cpu` starts a history of its own, so such a run asks as a first run does.
 

@@ -140,6 +140,9 @@ fn only_a_stop_at_its_own_cap_says_the_run_needs_more() {
     };
     assert!(stopped("an allocation hit the run's hard memory cap", true).stopped_at_cap());
     assert!(stopped(&crate::launch::budget_kill((2, 1)), false).stopped_at_cap());
+    let stalled = format!("{} memory pressure", crate::launch::STALLED_AT_LIMIT);
+    assert!(stopped(&stalled, false).stopped_at_cap());
+    assert!(!stopped("run memory pressure stayed above 40%", false).stopped_at_cap());
     assert!(!stopped("machine memory low", false).stopped_at_cap());
     let mut passed = exited(0, GIB, GIB);
     passed.hard_memory_limit = true;

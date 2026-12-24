@@ -146,6 +146,14 @@ pub(crate) fn memory_pressure(dir: &Path) -> fastgate_diag::Result<Option<f64>> 
     super::pressure(&dir.join("memory.pressure"), "full")
 }
 
+/// How often the cgroup at `dir` met a memory limit of its own: the line above which the kernel
+/// slows its programs, or its cap. The limits of the cgroups above and below it are not counted.
+pub(crate) fn own_limit_met(dir: &Path) -> Option<u64> {
+    let events = fastgate_base::bounded_io::text(&dir.join("memory.events.local")).ok()?;
+    let of = |event| kernel_files::keyed(&events, event);
+    Some(of("high")?.saturating_add(of("max")?))
+}
+
 /// The cgroup folder this process runs in.
 pub fn own() -> fastgate_diag::Result<PathBuf> {
     crate::machine::units::systemd::cgroup::own().map_err(unread)

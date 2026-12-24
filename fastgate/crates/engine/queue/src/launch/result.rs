@@ -1,4 +1,4 @@
-use super::{HandoffWait, MEMORY_BUDGET_KILLED, TempUsage, write_cap};
+use super::{HandoffWait, MEMORY_BUDGET_KILLED, STALLED_AT_LIMIT, TempUsage, write_cap};
 use crate::history::Measured;
 use fastgate_diag::{Code, Diagnostic, codes::queue as code};
 use std::process::ExitStatus;
@@ -61,11 +61,13 @@ impl Finished {
         self.hard_memory_limit || self.memory_max_events > 0
     }
 
-    /// Whether the run was stopped because it used all of its own grant. A stop for the machine's
-    /// floor says that the machine ran short, not that the run needs more.
+    /// Whether the run was stopped because it used all of its own grant, or stalled for want of
+    /// more. A stop for the machine's floor says that the machine ran short, not that the run needs
+    /// more.
     pub fn stopped_at_cap(&self) -> bool {
+        let own = [MEMORY_BUDGET_KILLED, STALLED_AT_LIMIT];
         matches!(&self.ended, Ended::Retired(why)
-            if self.hard_memory_limit || why.starts_with(MEMORY_BUDGET_KILLED))
+            if self.hard_memory_limit || own.iter().any(|said| why.starts_with(said)))
     }
 
     /// The warnings a run earns: a disk fell below its floor, or the run reached its memory limit

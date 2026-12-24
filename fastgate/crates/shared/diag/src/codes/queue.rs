@@ -332,6 +332,19 @@ and what is free. Nothing is known about what did not start: free some space and
     next: Some("fastgate doctor"),
 };
 
+pub const ASKED_ONCE_MORE: Code = Code {
+    id: "FG8038",
+    exit: ExitClass::CouldNotRun,
+    title: "the gate was stopped for memory and asked for more",
+    explain: "A gate that is stopped at its own memory limit asks the queue once more, for at least \
+twice what it had and at most what its limits allow, and runs again. The message holds both \
+amounts. Targets and checks that had passed by then are answered from their stored passes, and all \
+others run again, also a test that had failed, because want of memory can fail a test. So the \
+result is that of a whole gate. The next gate of the same tests asks for more from the start. A \
+gate that is stopped a second time ends with exit 3.",
+    next: Some("fastgate queue"),
+};
+
 pub const ALL: &[&Code] = &[
     &MACHINE_UNREADABLE,
     &QUEUE_IO,
@@ -363,4 +376,5 @@ pub const ALL: &[&Code] = &[
     &MEMORY_LIMIT_REACHED,
     &DISK_LOW,
     &DISK_FULL,
+    &ASKED_ONCE_MORE,
 ];

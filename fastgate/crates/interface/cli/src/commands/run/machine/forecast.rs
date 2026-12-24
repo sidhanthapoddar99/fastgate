@@ -41,20 +41,59 @@ fn asks_because(history: &WorkloadHistory, first: u64, request: &Request) -> Opt
     (!shown.is_empty()).then(|| shown.join(", and "))
 }
 
-/// The history of a gate's tests, for a gate that may borrow threads. It sizes no memory: a gate
-/// gets what it got before anything was measured.
+/// The history of a gate, kept under the tests it runs.
 pub(in crate::commands::run) fn gate(
     queue: &Queue,
     work: &Work<'_>,
     request: &mut Request,
 ) -> Result<Option<WorkloadHistory>, Failure> {
-    if !queue.limits.lends || work.picked.targets.is_empty() {
-        return Ok(None);
-    }
     let Some(key) = key(work, request) else {
         return Ok(None);
     };
-    Ok(Some(queue.borrow_from_history(request, &key)?))
+    Ok(Some(queue.size_gate_from_history(request, &key)?))
+}
+
+/// What a gate asks for that runs in the place of one that was stopped at its own memory limit. All
+/// of it is the runner's own, without the services beside it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::commands) struct Raise {
+    /// The memory that the stopped gate had.
+    pub had: u64,
+    pub least: u64,
+}
+
+impl Raise {
+    /// At least twice what the gate had that `lease` granted, and at most what its limits allow.
+    /// `None` when it had about that much already.
+    pub(in crate::commands) fn after(
+        queue: &Queue,
+        asked: &Request,
+        lease: &fastgate_queue::Lease,
+    ) -> Option<Self> {
+        let most = queue.most_memory(asked).ok()?;
+        let (had, services) = (lease.most_memory(), lease.external_memory());
+        fastgate_queue::worth_waiting(had.saturating_add(services), most).then(|| Self {
+            had,
+            least: had.saturating_mul(2).min(most.saturating_sub(services)),
+        })
+    }
+
+    pub(in crate::commands::run) fn apply(
+        self,
+        queue: &Queue,
+        request: &mut Request,
+    ) -> Result<(), Failure> {
+        let most = queue.most_memory(request)?;
+        let least = self.least.min(most);
+        request.ask.memory = request.ask.memory.max(least);
+        // The queue may start an ask it sized itself on less, but not at once on less than this.
+        if let Some(growth) = &mut request.ask.grow {
+            let waits = fastgate_queue::worth_waiting(least, most);
+            let known = if waits { least } else { self.had.min(most) };
+            growth.known = growth.known.max(known);
+        }
+        Ok(())
+    }
 }
 
 /// A run whose report judged every selected case, so its peak is the peak of the whole work.
@@ -158,7 +197,7 @@ pub(super) fn record(
 /// After a run was stopped at its own cap: records the stop, and says what the next run asks for.
 /// `None` when the run was not stopped there, or nothing would make the next run ask for more.
 /// `limit` is how long a run of these targets may wait in all.
-pub(super) fn after_stop(
+pub(in crate::commands) fn after_stop(
     queue: &Queue,
     (asked, limit): (&Request, Duration),
     history: Option<&WorkloadHistory>,

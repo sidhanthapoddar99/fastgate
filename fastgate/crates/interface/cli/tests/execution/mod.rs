@@ -3,6 +3,7 @@ mod elsewhere;
 mod ending;
 mod events;
 mod frame;
+mod gate_memory;
 mod grant_pressure;
 mod graph_queue;
 mod kept_costs;

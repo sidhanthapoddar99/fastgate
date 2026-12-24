@@ -27,6 +27,8 @@ pub(super) const TARGET: &str = "gate";
 pub(super) struct Admission {
     pub(super) cap: Cap,
     pub(super) test_only: bool,
+    /// What it asks for because it runs in the place of a gate that was stopped with less.
+    pub(super) raise: Option<super::run::Raise>,
 }
 
 pub(crate) const SPEC: Spec = Spec {

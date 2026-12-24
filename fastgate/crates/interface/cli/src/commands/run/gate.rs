@@ -18,6 +18,7 @@ use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::time::SystemTime;
 
+/// The queue request of a gate, and the history of the gates before it, for what this one teaches.
 pub(in crate::commands) fn gate_request(
     queue: &Queue,
     loaded: &Loaded,
@@ -26,14 +27,22 @@ pub(in crate::commands) fn gate_request(
     run: &RunId,
     admission: Admission,
     warnings: &mut Vec<fastgate_diag::Diagnostic>,
-) -> Result<Request, Failure> {
+) -> Result<(Request, Option<WorkloadHistory>), Failure> {
     let opened = Checkout::new(&loaded.root);
     let work = work(loaded, project, picked, run, &opened);
     let mut request = machine::request(queue, &work, warnings)?;
-    let Admission { cap, test_only } = admission;
+    let Admission {
+        cap,
+        test_only,
+        raise,
+    } = admission;
     request.target = TARGET.into();
     request.checkout_cap = request.checkout_cap.strictest(cap);
     size_suite(queue, &work, &mut request, test_only)?;
+    let history = machine::forecast::gate(queue, &work, &mut request)?;
+    if let Some(raise) = raise {
+        raise.apply(queue, &mut request)?;
+    }
     crate::commands::db::workers::require_room(
         loaded,
         &picked.targets,
@@ -47,21 +56,7 @@ pub(in crate::commands) fn gate_request(
         request.ask.memory = request.ask.memory.min(memory);
     }
     warnings.extend(queue.fit_shared_default_memory(&mut request)?);
-    Ok(request)
-}
-
-/// What gates of the same tests used before, told to `request` when this one may borrow threads.
-pub(in crate::commands) fn gate_history(
-    queue: &Queue,
-    loaded: &Loaded,
-    project: &ProjectId,
-    picked: &Picked,
-    request: &mut Request,
-) -> Result<Option<WorkloadHistory>, Failure> {
-    let opened = Checkout::new(&loaded.root);
-    let run = request.run.clone();
-    let work = work(loaded, project, picked, &run, &opened);
-    machine::forecast::gate(queue, &work, request)
+    Ok((request, history))
 }
 
 fn size_suite(
@@ -330,7 +325,7 @@ mod tests {
     ) -> (Request, Vec<fastgate_diag::Diagnostic>) {
         let picked = crate::runview::named(loaded, &[]).unwrap();
         let mut warnings = Vec::new();
-        let request = gate_request(
+        let (request, _) = gate_request(
             queue,
             loaded,
             &ProjectId::explicit("fixture").unwrap(),
@@ -339,6 +334,7 @@ mod tests {
             Admission {
                 cap,
                 test_only: false,
+                raise: None,
             },
             &mut warnings,
         )

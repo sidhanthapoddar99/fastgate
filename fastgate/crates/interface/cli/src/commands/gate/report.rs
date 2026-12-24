@@ -132,6 +132,18 @@ impl Report {
         }
     }
 
+    /// Drops what a round of the gate told that ended without a verdict, before the next one.
+    pub(super) fn begin_again(&mut self) {
+        self.rungs = Rungs::none_ran();
+        self.lease = None;
+        self.lost_stages = None;
+    }
+
+    /// Whether a rung is known to have failed. No later round of the gate may hide it.
+    pub(super) fn is_red(&self) -> bool {
+        self.rungs.iter().any(|row| row.status == Status::Failed)
+    }
+
     pub(super) fn refused(mut self, error: Failure) -> Self {
         self.failure = Some(3);
         // The packages of a tree that is not the one asked for answer nothing.
@@ -170,11 +182,7 @@ impl Report {
     fn ladder_exit(&self) -> u8 {
         if let Some(exit) = self.failure {
             // A later refusal cannot erase a verified red rung and allow a replay.
-            return if exit == 3 && self.rungs.iter().any(|row| row.status == Status::Failed) {
-                1
-            } else {
-                exit
-            };
+            return if exit == 3 && self.is_red() { 1 } else { exit };
         }
         let mut exit = 0;
         for step in self.asked() {

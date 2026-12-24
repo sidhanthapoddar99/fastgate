@@ -2,7 +2,9 @@
 //! stopped at their cap and from the peaks of complete ones.
 
 use super::with_headroom;
-use super::{MeasuredRun, Peaks, Sample, WorkloadHistory, push_sample, round_mib, update_peaks};
+use super::{
+    MeasuredRun, Peaks, Sample, WorkloadHistory, push_sample, read, round_mib, update_peaks,
+};
 
 impl WorkloadHistory {
     /// What the next run waits for, or `None` while nothing says: the cap a stopped run hit, which
@@ -57,6 +59,11 @@ impl WorkloadHistory {
         self.peaks.runs.iter().filter_map(each).max()
     }
 
+    /// Whether a run was ever stopped at its cap.
+    pub fn was_stopped(&self) -> bool {
+        self.peaks.was_stopped || self.peaks.stopped_at.is_some()
+    }
+
     /// Whether a run was ever stopped at its cap after it had borrowed threads.
     pub fn stopped_on_loan(&self) -> bool {
         self.peaks.stopped_on_loan
@@ -95,6 +102,7 @@ impl WorkloadHistory {
     fn stopped(&self, cap: u64, borrowed: bool) -> fastgate_diag::Result<()> {
         update_peaks(&self.path, |peaks| {
             peaks.stopped_at = peaks.stopped_at.max(Some(cap));
+            peaks.was_stopped = true;
             peaks.stopped_on_loan |= borrowed;
             peaks.runs.iter_mut().for_each(|run| run.threads = None);
         })
@@ -113,6 +121,17 @@ impl WorkloadHistory {
             peaks.settle_stop(&measured.0);
             push_sample(peaks, measured.0);
         })
+    }
+
+    /// Records a run that got through after one like it was stopped at its cap, and leaves the stop.
+    /// A run that used less than that cap had less to do, so it says nothing of what a whole one
+    /// needs. Without a stop there is nothing to record.
+    pub fn record_past_stop(&self, measured: MeasuredRun) -> fastgate_diag::Result<()> {
+        let stopped = read(&self.path)?.and_then(|peaks| peaks.stopped_at);
+        match stopped.zip(measured.0.used) {
+            Some((cap, used)) if used >= cap => self.record_pass(measured),
+            _ => Ok(()),
+        }
     }
 }
 
