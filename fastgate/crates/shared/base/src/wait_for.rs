@@ -15,7 +15,7 @@ pub enum WaitFor {
     Disk,
     /// One of the build folders that the project's checkouts share.
     Lane,
-    /// The build of another run in the same folder.
+    /// The build of another run, or of another target of its run, in the same folder.
     Build,
     /// Its own run, which prepares its first targets.
     Setup,
