@@ -10,7 +10,7 @@ use crate::session::ReusedPass;
 use fastgate_base::time::unix;
 use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::RunInputs;
-use fastgate_cache::ordinary::{VerdictNote, Why};
+use fastgate_cache::ordinary::{Told, VerdictNote, Why};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, SystemTime};
@@ -59,6 +59,18 @@ pub struct Answer {
     pub pass: ReusedPass,
     pub skipped: usize,
     pub note: VerdictNote,
+    /// What the note tells beside what it writes out.
+    pub told: Told,
+}
+
+impl Answer {
+    /// The note as the look that settled the target made it.
+    pub fn noted(&self) -> VerdictNote {
+        VerdictNote {
+            told: self.told.clone(),
+            ..self.note.clone()
+        }
+    }
 }
 
 /// How far a file's time can lie behind the clock: the system stamps a file with the time of its last
@@ -127,6 +139,7 @@ impl Run<'_> {
                 Answer {
                     pass,
                     skipped,
+                    told: note.told.clone(),
                     note,
                 },
             ))
@@ -361,6 +374,12 @@ mod tests {
                 origin: Some("run-1".into()),
                 unwatched: Vec::new(),
                 protected_unwatched: 0,
+                told: Told::default(),
+            },
+            told: Told {
+                work: Some(7),
+                evidence: Some(9),
+                kept: None,
             },
         };
         Answered {
@@ -381,6 +400,7 @@ mod tests {
         let mut read: Answered = serde_json::from_str(&written).unwrap();
         read.keep_within(written.len());
         assert_eq!(read.passes["b"].pass.passed, 3);
+        assert_eq!(read.passes["b"].noted().told, whole.passes["b"].told);
         assert_eq!(read.left(&names), [""; 0]);
         read.keep_within(written.len() * 2 / 3);
         assert_eq!(read.left(&names), ["c"]);

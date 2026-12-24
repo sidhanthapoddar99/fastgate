@@ -6,8 +6,10 @@ pub mod compiled;
 pub mod counted;
 pub mod ignored;
 mod preparation;
+mod told;
 
 pub use preparation::{PreparationChange, PreparationOutcome, Unverified};
+pub use told::Told;
 
 use super::verdict::CHOSEN;
 use super::{Results, VerdictKey, feed, read, write_ordinary};
@@ -52,6 +54,10 @@ pub struct VerdictNote {
     /// Protected entries omitted from the bounded list above.
     #[serde(default, skip_serializing_if = "ignored::zero")]
     pub protected_unwatched: usize,
+    /// For a later look at the runs. A report shows it as the target's `proof`, and no note keeps
+    /// it.
+    #[serde(skip)]
+    pub told: Told,
 }
 
 /// Which environment variables differed when `changed` includes `"environment"`.
@@ -321,6 +327,7 @@ mod tests {
                     origin: None,
                     unwatched: Vec::new(),
                     protected_unwatched: 0,
+                    told: Told::default(),
                 },
             )
             .expect("keep note");
@@ -394,6 +401,7 @@ mod tests {
             origin: Some("r1".into()),
             unwatched: Vec::new(),
             protected_unwatched: 0,
+            told: Told::default(),
         };
         let doc = serde_json::to_value(&unchanged).unwrap();
         assert!(doc.get("changed_environment").is_none(), "{doc}");
@@ -413,6 +421,7 @@ mod tests {
             origin: None,
             unwatched: Vec::new(),
             protected_unwatched: 0,
+            told: Told::default(),
         };
         let doc = serde_json::to_value(&unknown).unwrap();
         assert_eq!(
@@ -435,6 +444,7 @@ mod tests {
             origin: None,
             unwatched: Vec::new(),
             protected_unwatched: 0,
+            told: Told::default(),
         };
         let doc = serde_json::to_value(&named).unwrap();
         assert_eq!(doc["changed_environment"], serde_json::json!(["FOO"]));

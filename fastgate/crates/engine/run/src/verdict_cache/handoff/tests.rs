@@ -159,6 +159,9 @@ fn handoff_round_trips_skips_worker_before_snapshot_and_stores_pass() {
         "expected stored pass: {:?}",
         finished.notes["alpha"]
     );
+    let work = coord.decisions["alpha"].1.told.work;
+    assert!(work.is_some());
+    assert_eq!(finished.notes["alpha"].told.work, work);
 
     // A follow-up run must reuse the pass stored by the worker.
     let next_lang = CountingLang::default();

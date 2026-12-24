@@ -333,3 +333,43 @@ fn a_text_given_twice_ends_as_it_does_once() {
         assert_eq!(ends(&fresh), (true, 0), "{words:?}");
     }
 }
+
+/// By these numbers a later look at the runs finds those that did the same work. A run of some cases
+/// and one of all did, also when one was red and when a pass answered.
+#[test]
+fn every_run_over_the_same_files_tells_the_same_work_whatever_it_was_asked() {
+    let cases = Cases::rust(RUST);
+    cases.mark("fail-beta", true);
+    let all = |words: &[&'static str]| [&["--no-fail-fast"], words].concat();
+    let red = cases.ends(&all(&WHOLE), (1, &CASES));
+    let red_beta = cases.ends(&all(&BETA), (1, &["beta"]));
+    let alpha = cases.run(&ALPHA, &["alpha_one", "alpha_two"]);
+    cases.mark("fail-beta", false);
+    let whole = cases.run(&WHOLE, &CASES);
+    let again = cases.reused(&WHOLE, 3);
+    let some = cases.reused(&ALPHA, 2);
+    let proof = |report: &Value| target(report, "t")["proof"].clone();
+    let first = proof(&red);
+    assert!(
+        first["work"].is_string() && first["evidence"].is_string(),
+        "{red}"
+    );
+    for (report, checked) in [
+        (&red, "red"),
+        (&red_beta, "red"),
+        (&alpha, "stored"),
+        (&whole, "stored"),
+        (&again, "reused"),
+        (&some, "reused"),
+    ] {
+        let now = proof(report);
+        assert_eq!(now["checked"], checked, "{report}");
+        assert_eq!(
+            [&now["work"], &now["evidence"]],
+            [&first["work"], &first["evidence"]]
+        );
+    }
+    cases.0.write("data/input.txt", "two");
+    let edited = proof(&cases.run(&WHOLE, &CASES));
+    assert!(edited["work"].is_string() && edited["work"] != first["work"]);
+}

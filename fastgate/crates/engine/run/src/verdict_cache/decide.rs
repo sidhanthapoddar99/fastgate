@@ -638,7 +638,10 @@ impl<'a> Run<'a> {
             place,
         } = match self.find(&target, &keys, listing.stamps(), sample) {
             Ok(found) => found,
-            Err(why) => return Err((target, why)),
+            Err(why) => {
+                self.refuse_known(target, why, &keys.failed);
+                return Ok(None);
+            }
         };
         let of = self.part(&target).map(|part| format!(" of {part}"));
         let of = of.unwrap_or_default();
@@ -673,6 +676,7 @@ impl<'a> Run<'a> {
                 watch: boundary::Watch::Idle,
                 observed: Vec::new(),
                 learned: boundary::Recorded::default(),
+                unread: false,
                 attempt,
                 before,
                 start: Start::Looked,
@@ -790,6 +794,7 @@ impl<'a> Run<'a> {
         if !self.audit {
             self.look_learned(&target, &mut pending);
         }
+        note.told.work = self.work(&target, &pending.choice.failed);
         self.decisions
             .insert(target.clone(), (Some(pending.choice.key.clone()), note));
         self.pending.insert(target, pending);
@@ -852,6 +857,8 @@ impl<'a> Run<'a> {
                 let _ = self.store.keep_counted(place, &record, || Some(()));
             }
         }
+        note.told.work = self.work(&target, &pending.choice.failed);
+        note.told.evidence = Some(self.store.evidence(&self.loaded.root, artifacts));
         self.decisions.insert(target, (Some(key), note));
         let reused = ReusedPass {
             origin: pass.origin,

@@ -34,7 +34,7 @@ pub use recipe::text_digest;
 pub use verdict::{
     Cases, KeyedInputs, KeyedRun, SharedParts, VerdictKey, VerdictPass, VerdictScope, of_the_system,
 };
-pub use verdict_notes::{ChangedEnvironment, VerdictDiff, VerdictNote, VerdictState};
+pub use verdict_notes::{ChangedEnvironment, Told, VerdictDiff, VerdictNote, VerdictState};
 pub use verdict_notes::{
     PreparationChange, PreparationOutcome, Unverified, compiled, counted, ignored,
 };
