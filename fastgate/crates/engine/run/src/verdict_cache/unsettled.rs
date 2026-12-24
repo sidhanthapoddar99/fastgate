@@ -25,6 +25,10 @@ impl Look {
         &self.inputs
     }
 
+    pub(super) fn shared_inputs(&self) -> Arc<RunInputs> {
+        Arc::clone(&self.inputs)
+    }
+
     pub(super) fn facts(&self) -> &str {
         &self.facts
     }

@@ -1,22 +1,29 @@
-//! What the build tools of a run's other targets write while a target behind a shared step waits.
+//! What moves in the files that Git ignores while a target behind a shared step waits, such as what
+//! another target of the run makes there.
 //!
 //! A worker compares what it finds with what the coordinator found after the steps, because a file
 //! that somebody edits between the two leaves the target with what the steps made of the old one.
-//! A build tool that writes into its own output folder edits nothing. The first build of a checkout
-//! makes that folder, and each later one replaces the programs in it. So such a move stops no
-//! target. It costs the pass where a step may have read there: a step that names no `inputs` may
-//! have read anything that was there when it ran. A file that a step names still stops the target.
+//! A file that no step reads left the steps nothing. Where every step names its `inputs`, that is each
+//! ignored file that none of them names, and each one that a build tool writes in its own folder: such
+//! a move costs nothing. A step that names no `inputs` may have read anything that was there when it
+//! ran, or may have looked for what was not. One that names no `outputs` may have made what was there
+//! when it ended and holds something else now, but not what a build tool wrote. So the target starts
+//! and keeps no pass, and the run warns when the file was there. A file that a step names in its
+//! `inputs` or its command still stops the target, and so do the files that Git does not ignore, a
+//! tool and an installed package.
+
+mod rests;
 
 use super::preparation::{Revision, Revisions, Seal};
 use super::{Run, around};
-use fastgate_cache::declared::{Preparation, maker};
+use fastgate_cache::declared::{RunInputs, maker};
 use fastgate_cache::outputs::{Outputs, Proof};
-use fastgate_diag::{Diagnostic, codes::run::MAY_NOT_FIT};
 use fastgate_workspace::config::RunKind;
 use fastgate_workspace::select::Pattern;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// Where the build tools of some targets write in the checkout.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -43,19 +50,21 @@ impl Builds {
     }
 }
 
-/// The inputs of a target, to compare where a folder's name or a build moved.
+/// The inputs of a target, to compare where a folder's name or an ignored file moved.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Beside {
     builds: Builds,
-    /// Of the inputs without what the tools write in `builds`.
+    /// Of the inputs without the files that no step names, of those that Git ignores or that the
+    /// tools write in `builds`.
     digest: [u8; 32],
-    /// Of all of them, where a step names no `inputs`.
-    whole: Option<[u8; 32]>,
+    /// Of what must stay as it was for a pass, as [`rests::Rests`] takes it, or `None` where that is what
+    /// `digest` holds.
+    rests: Option<[u8; 32]>,
 }
 
-/// Whether a path, relative to the checkout's top, is one that a tool writes and no step names.
-type Written = Box<dyn Fn(&Path) -> bool>;
+/// Whether a path, relative to the checkout's top, is one to leave out.
+pub(super) type Paths = Box<dyn Fn(&Path) -> bool>;
 
 impl Run<'_> {
     /// Where the build tools of the targets that `run` write, as the last look at each found.
@@ -76,37 +85,39 @@ impl Run<'_> {
         above: &BTreeMap<String, Vec<String>>,
         builds: &Builds,
     ) {
-        if builds.is_empty() {
-            return;
-        }
         for (target, row) in rows {
-            let above = above.get(target).map_or(&[][..], Vec::as_slice);
-            let config = &self.loaded.config;
-            let unsaid = around::unsaid(config, above, &config.runs[target]);
+            let of = (&**target, above.get(target).map_or(&[][..], Vec::as_slice));
             if let Ok(row) = row
-                && let Some(written) = self.written_beside((target, above), builds)
+                && let Some(unread) = self.unread_beside(of, builds, row)
             {
-                row.beside = digest(row, &written).map(|without| Beside {
+                let rests = self.stays(of, builds);
+                row.beside = digest(row, &unread).map(|without| Beside {
                     builds: builds.clone(),
                     digest: without,
-                    whole: unsaid.then(|| digest(row, &nothing())).flatten(),
+                    rests: rests.and_then(|rests| rests.digest(row)),
                 });
             }
         }
     }
 
-    /// Whether everything that `target` counts is what the coordinator found after the steps of
-    /// `seal`, but for what the tools of the run's other targets write.
-    pub(super) fn moved_by_builds_alone(&self, target: &str, seal: &Seal) -> bool {
-        let Some(beside) = seal.beside.as_ref().filter(|_| !seal.blocked()) else {
-            return false;
-        };
+    /// What the coordinator found after the steps of `seal`, when everything that `target` counts is
+    /// still that, but for the ignored files that no step names.
+    pub(super) fn moved_unread_alone<'s>(
+        &self,
+        target: &str,
+        seal: &'s Seal,
+    ) -> Option<&'s Beside> {
+        let beside = seal.beside.as_ref().filter(|_| !seal.blocked())?;
+        let row = self.worker_revision(target)?;
+        let unread = self.unread_since(target, row, seal)?;
+        (digest(row, &unread)? == beside.digest).then_some(beside)
+    }
+
+    /// Which paths of `row`, the worker's look at `target`, stop it not when they moved after the
+    /// steps of `seal`.
+    pub(super) fn unread_since(&self, target: &str, row: &Revision, seal: &Seal) -> Option<Paths> {
         let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
-        let written = self.written_beside((target, above), &beside.builds);
-        self.worker_revision(target)
-            .zip(written)
-            .and_then(|(row, written)| digest(row, &written))
-            .is_some_and(|now| now == beside.digest)
+        self.unread_beside((target, above), &seal.beside.as_ref()?.builds, row)
     }
 
     /// Whether the steps before a target read nothing that moved between its look `was` and its
@@ -135,102 +146,56 @@ impl Run<'_> {
         same && now.paths.moved_only_in(&was.paths, &written)
     }
 
-    /// Lets `target` start over what [`Self::moved_by_builds_alone`] accepted. Whether its pass can
-    /// rest on the steps: not when one of them may have read there.
-    pub(super) fn rests_beside_builds(&mut self, target: &str, seal: &Seal) -> bool {
-        let config = &self.loaded.config;
-        let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
-        let whole = || {
-            let was = seal.beside.as_ref().and_then(|it| it.whole);
-            let now = self.worker_revision(target);
-            was.is_some() && now.and_then(|row| digest(row, &nothing())) == was
-        };
-        // A tool's folder that holds nothing that counts gave the steps nothing to read either.
-        if !around::unsaid(config, above, &config.runs[target]) || whole() {
-            return true;
-        }
-        let (path, was_there) = self.written_since(target, seal);
-        let moved = match was_there {
-            true => "changed",
-            false => "appeared",
-        };
-        self.forget(target);
-        self.settled.remove(target);
-        if was_there {
-            self.wrong.push(built_since(&path));
-        }
-        let why = format!(
-            "{path} {moved} after the steps it needs had run, so no pass can say what they read"
-        );
-        self.refuse(target, why);
-        false
-    }
-
-    /// What of the tools' files moved since the steps of `target` ended, as shown, and whether
-    /// something was there then. A file that was there wins over a new one.
-    fn written_since(&self, target: &str, seal: &Seal) -> (String, bool) {
-        let bytes = seal.details.as_ref();
-        let bytes = bytes.and_then(|file| file.read_checked(Preparation::MAX_DETAILS).ok());
-        let moved = self.worker_revision(target).zip(bytes.as_ref());
-        let (paths, removed) = moved.map_or_else(
-            || (Vec::new(), 1),
-            |(row, bytes)| row.paths.worker_changes(bytes),
-        );
-        let old = |path: &&PathBuf| {
-            bytes
-                .as_ref()
-                .is_some_and(|b| Preparation::indexed(b, path))
-        };
-        let known = paths.iter().find(old);
-        let shown = known.or(paths.first().filter(|_| removed == 0));
-        let shown = shown.and_then(|path| self.visible_ignored(path));
-        let shown = shown.map_or_else(|| "a build folder".to_owned(), |path| format!("`{path}`"));
-        (shown, known.is_some() || removed > 0)
-    }
-
-    fn written_beside(
+    /// Whether a path of the look `row` at a target is one that no step names, and that Git ignores or
+    /// a tool writes in `builds`. A tool of the project and an installed package are no such path.
+    fn unread_beside(
         &self,
-        (target, above): (&str, &[String]),
+        of: (&str, &[String]),
         builds: &Builds,
-    ) -> Option<Written> {
+        row: &Revision,
+    ) -> Option<Paths> {
+        let written = match builds.is_empty() {
+            true => nothing(),
+            false => self.written_beside(of, builds)?,
+        };
+        let named = self.named_by_a_step(of)?;
+        let inputs: Arc<RunInputs> = row.look.as_ref()?.shared_inputs();
+        Some(Box::new(move |path| {
+            written(path) || inputs.loosely_ignored(path) && !named(path)
+        }))
+    }
+
+    /// Whether a path, relative to the checkout's top, is one that a step of the target names.
+    fn named_by_a_step(&self, (target, above): (&str, &[String])) -> Option<Paths> {
+        let config = &self.loaded.config;
+        let steps = around::steps(config, above, &config.runs[target]);
+        let named = steps.iter().flat_map(|(_, step)| &step.inputs);
+        let named: Vec<Pattern> = named.map(around::placed).collect();
+        let named = maker(&self.loaded.root, &named).ok()?;
+        let top = self.place.repo.top.clone();
+        Some(Box::new(move |path| named(&top.join(path))))
+    }
+
+    fn written_beside(&self, of: (&str, &[String]), builds: &Builds) -> Option<Paths> {
         let top = &self.place.repo.top;
         let roots: Vec<_> = builds.folders.iter().map(|it| top.join(it)).collect();
         let globs: Vec<_> = builds.globs.iter().map(|it| around::written(it)).collect();
         let place = &self.place;
         let prefix = Path::new(&place.repo.prefix);
         let outputs = Outputs::new(top, prefix, &roots, &place.exclude, &globs).ok()?;
-        let config = &self.loaded.config;
-        let steps = around::steps(config, above, &config.runs[target]);
-        let named = steps.iter().flat_map(|(_, step)| &step.inputs);
-        let named: Vec<Pattern> = named.map(around::placed).collect();
-        let named = maker(&self.loaded.root, &named).ok()?;
-        let top = top.to_owned();
+        let named = self.named_by_a_step(of)?;
         Some(Box::new(move |path| {
-            matches!(outputs.ignored(path), Some(Proof::Tool | Proof::Made))
-                && !named(&top.join(path))
+            matches!(outputs.ignored(path), Some(Proof::Tool | Proof::Made)) && !named(path)
         }))
     }
 }
 
-/// What a run says once when the file shown as `path` was built again between its steps and its
-/// targets.
-fn built_since(path: &str) -> Diagnostic {
-    Diagnostic::warning(
-        &MAY_NOT_FIT,
-        format!(
-            "the build of another target changed {path} after a step may have read it, so the \
-             results of the targets that need the step may not fit the files as they are now. \
-             Name what each step reads in its `inputs`: then only a file among them counts"
-        ),
-    )
-}
-
-fn nothing() -> Written {
+fn nothing() -> Paths {
     Box::new(|_| false)
 }
 
 /// The digest of the inputs of `row` without what `left_out` accepts.
-fn digest(row: &Revision, left_out: &Written) -> Option<[u8; 32]> {
+fn digest(row: &Revision, left_out: &Paths) -> Option<[u8; 32]> {
     let look = row.look.as_ref()?;
     let mut hash = Sha256::new_with_prefix(b"fastgate-beside-builds-v1\0");
     hash.update(look.facts());

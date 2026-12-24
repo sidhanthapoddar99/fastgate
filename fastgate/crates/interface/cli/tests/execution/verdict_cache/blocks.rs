@@ -2,6 +2,8 @@
 //! be written. The older pass over the same files must not answer then, and must answer again once
 //! nothing speaks against it.
 
+mod steps;
+
 use super::whole::Project;
 use crate::common::interrupt::{kill_every_fastgate, kills_fastgate};
 use crate::common::{commit, document, target};
@@ -95,16 +97,22 @@ fn until(mut ready: impl FnMut() -> bool) {
     }
 }
 
+/// The folder of the project's passes.
+fn store(project: &Project) -> PathBuf {
+    let cache = project.sample.home.path().join("fastgate/cache");
+    let first = fs::read_dir(cache).expect("a cache").next();
+    let passes = first.expect("a project").expect("an entry").path();
+    let store = passes.join("results/ordinary-v2");
+    assert!(store.is_dir(), "{store:?}");
+    store
+}
+
 /// The folder of the passes, and what is in it, that takes no new file until this is dropped.
 struct Shut(Vec<PathBuf>);
 
 impl Shut {
     fn new(project: &Project, names: &[&str]) -> Self {
-        let mut passes = project.sample.home.path().join("fastgate/cache");
-        let first = fs::read_dir(&passes).expect("a cache").next();
-        passes = first.expect("a project").expect("an entry").path();
-        let store = passes.join("results/ordinary-v2");
-        assert!(store.is_dir(), "{store:?}");
+        let store = store(project);
         let shut = Self(names.iter().map(|name| store.join(name)).collect());
         shut.set(0o500);
         shut

@@ -12,7 +12,7 @@ use super::super::{Results, Stored, VerdictKey, checkout_id, read, sealed};
 use super::{Block, Outlives, PassKeys, Passes, Within};
 use crate::key::feed;
 use crate::maintenance::automatic::{self, PASS};
-use crate::maintenance::{LockMode, with_ordinary};
+use crate::maintenance::{LockMode, step, with_ordinary};
 use fastgate_base::fs::atomic::{self, Landed};
 use sha2::{Digest, Sha256};
 use std::io;
@@ -262,7 +262,8 @@ pub(super) fn write(path: &Path, id: &str) -> io::Result<(Landed, bool)> {
     crate::maintenance::full::refuse()?;
     let bytes = text(id)?;
     let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
-    let own = atomic::land(&path.with_file_name(MARKS).join(name), &bytes);
+    let own = path.with_file_name(MARKS).join(name);
+    let own = step("mark", || atomic::land(&own, &bytes));
     let beside = automatic::write(path, &bytes).is_ok();
     Ok((own.map_err(io::Error::other)?, beside))
 }

@@ -6,6 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# A test can hold a run between two steps of the store, to kill it there.
+test-steps = []
+
 [dependencies]
 fastgate-base.workspace = true
 fastgate-graph.workspace = true

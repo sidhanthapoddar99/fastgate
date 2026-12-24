@@ -46,6 +46,9 @@ pub struct VerdictNote {
     /// Private bookkeeping for the next lookup. Never part of a report or receipt.
     #[serde(skip)]
     pub ignored_pass: Option<ignored::Baseline>,
+    /// The reason that the last run in this checkout gave. Private bookkeeping too.
+    #[serde(skip)]
+    pub last_why: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
     /// The first ignored folders and files that are not in the key, for a target keyed by the
@@ -117,6 +120,8 @@ pub struct VerdictDiff {
     pub parts: Vec<String>,
     pub environment: ChangedEnvironment,
     pub ignored_pass: Option<ignored::Baseline>,
+    /// The reason that the earlier decision gave.
+    pub why: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -149,6 +154,7 @@ impl Retained {
         let Some((parts, key)) = nearest else {
             return VerdictDiff {
                 ignored_pass: self.ignored_pass,
+                why: self.note.why,
                 ..Default::default()
             };
         };
@@ -165,6 +171,7 @@ impl Retained {
             parts,
             environment,
             ignored_pass: self.ignored_pass,
+            why: self.note.why,
         }
     }
 }
@@ -326,6 +333,7 @@ mod tests {
                     changed_ignored: None,
                     preparation: None,
                     ignored_pass: None,
+                    last_why: String::new(),
                     changed_environment: ChangedEnvironment::Unchanged,
                     compared_with: None,
                     origin: None,
@@ -401,6 +409,7 @@ mod tests {
             changed_ignored: None,
             preparation: None,
             ignored_pass: None,
+            last_why: String::new(),
             changed_environment: ChangedEnvironment::Unchanged,
             compared_with: None,
             origin: Some("r1".into()),
@@ -422,6 +431,7 @@ mod tests {
             changed_ignored: None,
             preparation: None,
             ignored_pass: None,
+            last_why: String::new(),
             changed_environment: ChangedEnvironment::Unknown,
             compared_with: None,
             origin: None,
@@ -446,6 +456,7 @@ mod tests {
             changed_ignored: None,
             preparation: None,
             ignored_pass: None,
+            last_why: String::new(),
             changed_environment: ChangedEnvironment::Names(vec!["FOO".into()]),
             compared_with: None,
             origin: None,

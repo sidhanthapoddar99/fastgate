@@ -15,7 +15,7 @@ use super::marks::unique;
 use super::record::{Owned, owned, purge};
 use super::take_back::remembered;
 use crate::maintenance::{
-    LockMode, NOT_WRITTEN, disabled_reason, record_disable_locked, with_ordinary,
+    LockMode, NOT_WRITTEN, disabled_reason, record_disable_locked, step, with_ordinary,
 };
 use fastgate_base::fs::era;
 use std::path::Path;
@@ -76,7 +76,7 @@ impl Results {
             let deleted = folder.is_some_and(|folder| purge(folder, target, &known).is_ok());
             // That makes the room of one file too.
             let ended = era::end(&marker.with_file_name(ERA)).is_ok();
-            switch_off(marker, target).is_ok() || (deleted && ended)
+            step("marker", || switch_off(marker, target)).is_ok() || (deleted && ended)
         })
         .unwrap_or(false)
     }
@@ -105,7 +105,7 @@ impl Results {
         let ended = self.mark(&self.ended(target), &unique(run));
         if ended.is_ok_and(|ended| ended.beside && ended.on_disk().is_ok()) {
             let _ = self.delete_passes(target, |marker| match of_ours(marker) {
-                true => fs::remove_file(marker),
+                true => step("lift marker", || fs::remove_file(marker)),
                 false => Ok(()),
             });
         }

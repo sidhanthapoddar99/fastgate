@@ -4,7 +4,7 @@ use super::super::{MAX_ENTRY, PassCounts, Results, may_answer, read, sealed, una
 use crate::Unkeyable;
 use crate::input::InputStamp;
 use crate::maintenance::automatic::{self, PASS};
-use crate::maintenance::target_marker;
+use crate::maintenance::{step, target_marker};
 use fastgate_base::hex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -113,6 +113,10 @@ pub(super) fn owned(folder: &Path, target: &str, known: &Owned) -> io::Result<Ow
 /// Deletes every stored pass of `target`. The caller holds the folder's lock, and read what
 /// `known` holds before it took it, because thousands of passes take long to read.
 pub(super) fn purge(folder: &Path, target: &str, known: &Owned) -> io::Result<()> {
+    step("passes", || remove(folder, target, known))
+}
+
+fn remove(folder: &Path, target: &str, known: &Owned) -> io::Result<()> {
     let since = owned(folder, target, known)?;
     for (name, _) in known.iter().chain(&since).filter(|(_, own)| **own) {
         let path = folder.join(name);

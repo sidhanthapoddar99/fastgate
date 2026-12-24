@@ -126,6 +126,8 @@ pub struct Ignored {
     pub(super) read_parents: Digests,
     /// Only the final look classifies new entries. Handed-off starts never publish outputs.
     reads: Option<(PathBuf, crate::globs::GlobScope)>,
+    /// The files that a command names. A handed-off start does not know them.
+    scripts: Option<BTreeSet<PathBuf>>,
     /// The ignored folders that were looked into.
     folders: Vec<String>,
     /// Those that count by what was installed there.
@@ -189,6 +191,7 @@ impl Ignored {
             revisions: handoff.revisions,
             read_parents: handoff.read_parents,
             reads: None,
+            scripts: None,
             folders: handoff.folders,
             packages: handoff.packages,
             homes: handoff.homes,
@@ -361,6 +364,13 @@ impl Ignored {
         }
     }
 
+    /// The digest of what the ignored files hold, whoever wrote them again, but not of the paths that
+    /// `leaves_out` accepts.
+    pub(crate) fn content_beside(&self, leaves_out: &dyn Fn(&Path) -> bool) -> [u8; 32] {
+        let rows = self.installed.iter().chain(&self.files);
+        digest(rows.filter(|(path, _)| !leaves_out(Path::new(path.trim_end_matches('/')))))
+    }
+
     /// The digest of the stamp of every folder of a declared read, or `None` with no such folder.
     /// A folder's stamp moves when a name in it is made, even one made and removed again, so a
     /// check that must see what happened between two looks compares it beside the files.
@@ -499,6 +509,7 @@ fn collect(
     Ok(Ignored {
         read_parents,
         reads: Some(globs.into_reads()),
+        scripts: Some(wanted.scripts.iter().cloned().collect()),
         installed: packages.content,
         visited: cover.listed,
         files: read.files,

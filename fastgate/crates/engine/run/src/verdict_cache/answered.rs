@@ -393,6 +393,7 @@ mod tests {
                 changed_ignored: None,
                 preparation: None,
                 ignored_pass: None,
+                last_why: String::new(),
                 changed_environment: Default::default(),
                 compared_with: None,
                 origin: Some("run-1".into()),

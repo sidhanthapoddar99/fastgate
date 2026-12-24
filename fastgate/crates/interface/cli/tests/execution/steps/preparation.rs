@@ -400,52 +400,6 @@ test "$(cat "$FASTGATE_RUN_DIR/copy")" = good
     s
 }
 
-/// A consumer that makes a new folder Git ignores, such as a build folder, after the steps stops
-/// the next consumer with FG6025. The refusal stays, and its message names the folder, the target
-/// that may have made it, and the `.fastignore` line that stops counting it.
-#[test]
-fn a_new_ignored_folder_a_consumer_makes_gives_the_fastignore_hint() {
-    let s = logging_stage();
-    s.write(
-        "check",
-        r#"mkdir -p made && echo "$1" > "made/$1.out"
-test "$(cat "$FASTGATE_RUN_DIR/copy")" = good
-"#,
-    );
-    s.write(".gitignore", "/made/\n");
-    common::commit(s.dir.path(), "consumers write a build folder");
-    let (doc, out) = s.json_env(
-        &["run", "--cache", "--no-fail-fast"],
-        &[common::FIXED_QUEUE],
-    );
-    assert_eq!(code(&out), 3, "{doc}");
-    assert_eq!(doc["cases"]["passed"], 1, "{}", doc["diagnostics"]);
-    let blocked = ["a", "b"]
-        .into_iter()
-        .find(|name| common::target(&doc, name)["cache"]["preparation"]["outcome"] == "blocked")
-        .expect("one consumer is blocked");
-    let first = if blocked == "a" { "b" } else { "a" };
-    let note = &common::target(&doc, blocked)["cache"]["preparation"];
-    let made = format!("made/{first}.out");
-    assert_eq!(note["paths"], serde_json::json!([made]), "{note}");
-    let remedy = note["remedy"].as_str().unwrap();
-    for part in [
-        format!(
-            "`made` is a new folder Git ignores, which `{first}`, active since preparation, may have made."
-        ),
-        "add `/made` to `.fastignore`".to_owned(),
-        "add `!/made` to keep it counted".to_owned(),
-    ] {
-        assert!(remedy.contains(&part), "{part}: {remedy}");
-    }
-    assert!(!remedy.contains("concurrent writes"), "{remedy}");
-    let errors = doc["diagnostics"].to_string();
-    assert!(
-        errors.contains("FG6025") && errors.contains("/made"),
-        "{errors}"
-    );
-}
-
 /// The step ran `attempts` times and both consumers ran after it.
 fn both_ran(s: &Sample, doc: &Value, attempts: usize) {
     let root = s.dir.path();

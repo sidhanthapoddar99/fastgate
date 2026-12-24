@@ -350,12 +350,13 @@ pub const MAY_NOT_FIT: Code = Code {
     id: "FG6046",
     exit: ExitClass::Failed,
     title: "a file changed between a run's steps and its targets",
-    explain: "A step read a file, or may have read it, and then somebody changed the file before the \
+    explain: "A step read or made a file, or may have, and then somebody changed the file before the \
 targets that need the step started. The targets ran with what the step made from the old file, so \
 their results may not fit the files as they are now. No pass was stored for them. Run again to test \
-the current files. If a step itself writes the file, name it in the step's `outputs`. If the build \
-of another target writes it, such as a program in Cargo's target folder, name what each step reads in \
-its `inputs`: a step without them may have read every file. The warning never changes the exit code.",
+the current files. If a step itself writes the file, name it in the step's `outputs`. If another \
+target writes it, such as a program in Cargo's target folder, name what each step reads in its \
+`inputs`: a step without them may have read every file, or looked for one that is new. If no test \
+reads the file, add it to `.fastignore`. The warning never changes the exit code.",
     next: Some("fastgate run"),
 };
 

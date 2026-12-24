@@ -60,7 +60,7 @@ pub(crate) const NO_ANSWER: &str = "did not succeed";
 const LATE: &str = "did not finish in time";
 
 /// [`LIMIT`]. In a test build, `FG_TEST_ASK_LIMIT_MS` says how long one question may take.
-fn limit() -> Duration {
+pub fn limit() -> Duration {
     #[cfg(feature = "test-sample")]
     if let Ok(ms) = std::env::var("FG_TEST_ASK_LIMIT_MS") {
         return Duration::from_millis(ms.parse().expect("a number of milliseconds"));

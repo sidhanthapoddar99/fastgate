@@ -17,7 +17,7 @@
 use super::super::Results;
 use super::marks::{self, MARKS, red};
 use super::{Passes, VerdictKey};
-use crate::maintenance::{LockMode, with_ordinary};
+use crate::maintenance::{LockMode, step, with_ordinary};
 use fastgate_base::fs::alive::{self, Owner, Sign};
 use fastgate_store::entry_dir;
 use std::path::{Path, PathBuf};
@@ -54,7 +54,7 @@ impl Block {
     /// Takes the block away. The attempt says nothing against an older pass, or its mark does.
     pub fn lift(self) {
         // One that cannot be removed counts, which costs a run.
-        let _ = fs::remove_file(&self.path);
+        let _ = step("lift", || fs::remove_file(&self.path));
     }
 }
 
@@ -90,8 +90,10 @@ impl Results {
         crate::maintenance::full::refuse()?;
         let mark = self.failure(failed);
         let name = format!("{}.{id}", marks::hash_of(&mark));
-        let sign = with_ordinary(&mark, LockMode::Exclusive, |mark| {
-            Sign::of_life(&mark.with_file_name(BLOCKS).join(&name))
+        let sign = step("block", || {
+            with_ordinary(&mark, LockMode::Exclusive, |mark| {
+                Sign::of_life(&mark.with_file_name(BLOCKS).join(&name))
+            })
         })??;
         Ok(Block {
             sign: Some(sign),
@@ -162,7 +164,7 @@ fn settle_all(folder: &Path) {
             None => true,
         };
         if marked {
-            let _ = fs::remove_file(folder.join(name));
+            let _ = step("lift", || fs::remove_file(folder.join(name)));
         }
     }
 }

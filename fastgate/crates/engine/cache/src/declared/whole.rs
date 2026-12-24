@@ -420,6 +420,14 @@ impl Whole {
         hash.update(self.listed_revisions());
     }
 
+    pub(super) fn ignored_beside(&self, leaves_out: &dyn Fn(&Path) -> bool) -> [u8; 32] {
+        self.ignored.content_beside(leaves_out)
+    }
+
+    pub(super) fn loosely_ignored(&self, path: &Path) -> bool {
+        self.ignored.loose(path)
+    }
+
     fn listed_revisions(&self) -> [u8; 32] {
         if self.made.nothing() && self.opens.is_none() {
             return self.kept.revisions();
