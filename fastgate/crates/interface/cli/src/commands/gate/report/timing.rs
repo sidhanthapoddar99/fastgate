@@ -3,11 +3,12 @@
 use super::Row;
 use std::{fmt::Write, time::Duration};
 
-pub(super) fn rung(out: &mut String, name: &str, row: &Row) {
+pub(super) fn rung(out: &mut String, row: &Row) {
     let status = serde_json::json!(row.status);
     let _ = write!(
         out,
-        "{name}: {}",
+        "{}: {}",
+        row.step.name(),
         status.as_str().expect("rung status is text")
     );
     if let Some(elapsed) = row.elapsed_ms {

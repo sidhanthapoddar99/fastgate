@@ -19,7 +19,7 @@ use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command};
 use fastgate_schedule::Cap;
 use report::Report;
-pub(super) use report::{RUNGS, passing_status};
+pub(super) use report::{Step, passing_status};
 
 pub(super) const TARGET: &str = "gate";
 

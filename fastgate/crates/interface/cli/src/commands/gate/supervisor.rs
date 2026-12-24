@@ -15,22 +15,24 @@ use clap::ArgMatches;
 use fastgate_base::RunId;
 use fastgate_diag::Diagnostic;
 use fastgate_exec::process::guard::Guard;
-use fastgate_queue::history::{MeasuredRun, WorkloadHistory};
+use fastgate_queue::history::MeasuredRun;
 use fastgate_queue::{
     Finished, Lease, Queue,
     launch::{Interrupt, Role, StartWait},
 };
-use fastgate_schedule::{Cap, Class, Request, Wait};
+use fastgate_schedule::{Cap, Class};
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::git::Repo;
 use std::collections::BTreeSet;
 use std::io::Write;
 use std::time::Duration;
 
+mod admission;
 mod look;
 mod settle;
 mod work;
 pub(super) use crate::commands::run::fault;
+use admission::{Learns, covers};
 use work::Work;
 
 pub(super) fn run(
@@ -353,8 +355,8 @@ impl Coordinator<'_, '_> {
                     return Ok(None);
                 }
                 Ok(rows) => {
-                    for (index, row) in rows {
-                        report.rungs[index] = row;
+                    for row in rows {
+                        report.rungs.tell(row);
                     }
                     return Ok(None);
                 }
@@ -415,65 +417,6 @@ impl Coordinator<'_, '_> {
             open_ends::end_lost(place, id.as_str(), interrupt.requested());
         }
         ran.map(|()| None)
-    }
-
-    /// The grant of the queue, and whether the gate had to wait for its turn. `None` when it was
-    /// stopped meanwhile.
-    fn admit(
-        &self,
-        request: Request,
-        timeout: Duration,
-        interrupt: &Interrupt,
-    ) -> Result<Option<(Lease, bool)>, Failure> {
-        let _admitting = fastgate_base::trace::span("queue_admission");
-        let (id, mut waited) = (request.run.clone(), false);
-        let admitted = self.queue.admit_observed(
-            request,
-            Wait::Until(StartWait::deadline_after(timeout)?),
-            interrupt,
-            &mut |verdict| {
-                waited = true;
-                self.ctx
-                    .admission
-                    .observe_in(&self.queue, &id, TARGET, verdict);
-            },
-        );
-        if interrupt.requested() {
-            return Ok(None);
-        }
-        Ok(Some((admitted?, waited)))
-    }
-}
-
-/// Whether the grant that a gate holds is enough for what it asks for now.
-fn covers(held: &Lease, request: &Request) -> bool {
-    let (ticket, ask) = (&held.record().ticket, &request.ask);
-    ask.memory <= held.memory()
-        && ask.threads_min <= held.threads()
-        && (&ask.slots, &ask.shared_memory) == (&ticket.ask.slots, &ticket.ask.shared_memory)
-        && (request.cap, request.checkout_cap) == (ticket.cap, ticket.checkout_cap)
-}
-
-/// What a gate that may borrow threads teaches the next one with the same tests.
-struct Learns {
-    history: WorkloadHistory,
-    /// The targets that no stored pass answered before the gate asked the queue.
-    targets: Vec<String>,
-}
-
-impl Learns {
-    /// Records a stop at the gate's own cap, or a green gate that settled, cleaned up and ran all of these targets fresh.
-    /// A history that cannot be written leaves the next gate at its usual width.
-    fn record(self, lease: &Lease, stopped: bool, green: Option<MeasuredRun>, report: &Report) {
-        if stopped {
-            // Only a gate that may borrow learns.
-            let _ = self.history.record_runner_stop(lease, true);
-        } else if let Some(sample) = green
-            && report.ran_fresh(&self.targets)
-        {
-            let sample = sample.without_loan(lease);
-            let _ = self.history.record_whole(sample, lease.held_threads());
-        }
     }
 }
 

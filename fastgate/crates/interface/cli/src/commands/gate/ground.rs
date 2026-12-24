@@ -19,6 +19,7 @@
 mod judge;
 
 use super::plan::{Inputs, Mode};
+use super::report::Step;
 use super::supervisor::fault;
 use crate::frame::spec::Failure;
 use crate::runview::{self, Picked};
@@ -51,7 +52,7 @@ pub(super) enum Stage {
     /// The native units of the lint and the typecheck rung ran, or were answered.
     Native,
     /// The command units of one of these two did.
-    Commands(&'static str),
+    Commands(Step),
     Tests,
     /// The check rung did, whose commands were selected after the tests.
     Check,
@@ -67,7 +68,7 @@ impl Stage {
         match self {
             Self::Passes => "the gate read its stored passes".to_owned(),
             Self::Native => "the lint and typecheck tools ran".to_owned(),
-            Self::Commands(rung) => format!("the commands of the {rung} rung ran"),
+            Self::Commands(rung) => format!("the commands of the {} rung ran", rung.name()),
             Self::Tests => "the tests ran".to_owned(),
             Self::Check => "the check rung ran".to_owned(),
         }

@@ -1,6 +1,6 @@
 //! Collect advisory evidence only from fresh, verified ladder work.
 
-use super::{Report, Row};
+use super::{Report, Row, Step};
 use crate::commands::gate::TARGET;
 use crate::runview::rows;
 use fastgate_analytics::insights::{self, GateSample, NativeUnit, Observation, UnitKind};
@@ -16,13 +16,10 @@ impl Report {
         grant: u64,
         finished: &fastgate_queue::Finished,
     ) {
-        let measured = self.rungs[..2]
-            .iter()
-            .any(|row| measured(row, "units", "millis").next().is_some())
-            || measured(&self.rungs[2], "targets", "wall_ms")
-                .next()
-                .is_some();
-        if !measured {
+        let native = |step: &Step| measured(&self.rungs[*step], "units", "millis").next();
+        let mut tests = measured(&self.rungs[Step::Test], "targets", "wall_ms");
+        let steps = [Step::Lint, Step::Typecheck];
+        if steps.iter().find_map(native).is_none() && tests.next().is_none() {
             return;
         }
         self.measured_insight_work = true;
@@ -42,7 +39,7 @@ impl Report {
         if !self.measured_insight_work || self.exit() == 130 {
             return;
         }
-        let [lint, types, _, _] = &self.rungs;
+        let [lint, types] = [Step::Lint, Step::Typecheck].map(|step| &self.rungs[step]);
         use std::io::IsTerminal;
         self.show_insights = loaded.show_insights() && std::io::stdout().is_terminal();
         self.insights = insights::refresh(
@@ -63,11 +60,12 @@ impl Report {
         if self.exit() != 0 {
             return None;
         }
-        let details = self.rungs[2].details.as_ref()?;
+        let tests = &self.rungs[Step::Test];
+        let details = tests.details.as_ref()?;
         if !details["stopped"].is_null() {
             return None;
         }
-        let targets = measured(&self.rungs[2], "targets", "wall_ms")
+        let targets = measured(tests, "targets", "wall_ms")
             .filter_map(|item| {
                 let wall = item["wall_ms"].as_f64()?;
                 (wall >= 1.0).then_some((item["name"].as_str()?.to_owned(), wall as u64))
@@ -129,6 +127,7 @@ fn a_unit_that_waited_for_a_build_folder_says_nothing_of_its_own_time() {
     let units = [unit("quiet", None), unit("waited", Some("/code/target"))];
     let details = serde_json::json!({"units": units});
     let row = Row::new(
+        Step::Lint,
         super::Status::Passed,
         std::time::Duration::from_secs(9),
         Some(details),
