@@ -12,13 +12,15 @@ mod moves;
 mod projects;
 mod repair;
 mod setting;
+mod study;
 mod updates;
 
 use super::mode::{Mode, SettingPage, Step};
 use super::trail::{Choice, Pick, Picker};
 use super::{App, Ask, Effect, Need, Notice, Work};
 use crate::copy;
-use crate::model::look::Days;
+use crate::model::look::{Days, Tab, turned};
+use crate::model::study::View;
 use crate::pages::{Copied, Page};
 use crate::shell::bars::filter;
 
@@ -84,6 +86,9 @@ pub(crate) enum Act {
     Tab(i8),
     Measure,
     Colour,
+    /// Analytics: whose runs it reads, and what Compare holds them against.
+    Source,
+    Against,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,6 +144,7 @@ impl App {
                 self.say("Reading everything again.");
                 let mut effects = vec![Effect::Ask(Ask::Refresh)];
                 effects.extend(self.read_projects());
+                self.analyses.refresh();
                 return effects;
             }
             Act::Restart => return self.restart(),
@@ -176,7 +182,9 @@ impl App {
                 }
             }
             Act::Match(by) => self.show_match(by),
-            Act::Tab(by) => self.look(|look| look.tab = look.tab.turned(by)),
+            Act::Tab(by) => self.turn_tab(by),
+            Act::Source => self.pick_source(),
+            Act::Against => self.pick_against(),
             Act::Measure => self.look(|look| look.measure = look.measure.next()),
             Act::Colour => self.look(|look| look.colour = look.colour.next()),
         }
@@ -217,13 +225,15 @@ impl App {
                 return Vec::new();
             }
         };
-        let Some(pick) = picker.marked().map(|row| row.pick.clone()) else {
-            self.say("No project has this name. Esc keeps what was on.");
+        let Some(pick) = picker.picked() else {
+            self.say(&format!("{} Esc keeps what was on.", picker.of.none()));
             return Vec::new();
         };
         match pick {
-            Pick::One(project) => self.scope.project = Some(project),
-            Pick::All => self.scope.project = None,
+            Pick::Source(export) => self.read_from(export),
+            Pick::Versions(versions) => self.compare_with(versions),
+            Pick::One(project) => *self.scope.project_on_mut(self.page) = Some(project),
+            Pick::All => *self.scope.project_on_mut(self.page) = None,
             Pick::Temporary => {
                 // The list opens again with them, or without.
                 self.temporary();
@@ -238,6 +248,10 @@ impl App {
     }
 
     fn pick(&mut self) {
+        if let Some(picker) = self.exported() {
+            self.step(Step::Pick(picker));
+            return;
+        }
         let Some(cx) = self.cx() else {
             return;
         };
@@ -245,7 +259,7 @@ impl App {
             self.say("No project is known yet. `fastgate run` in one makes it known.");
             return;
         }
-        let picker = Picker::new(&cx);
+        let picker = Picker::projects(&cx);
         self.step(Step::Pick(picker));
     }
 
@@ -269,11 +283,25 @@ impl App {
     /// A change of how Activity is looked at. The keys mean nothing on the other pages.
     fn look(&mut self, change: impl FnOnce(&mut crate::model::look::Look)) {
         if self.page != Page::Activity {
-            self.say("Only Activity has tabs and graphs to switch.");
+            self.say("Only Activity has graphs to switch.");
             return;
         }
         change(&mut self.scope.look);
-        // A new tab starts at its own first row.
+        self.lead();
+    }
+
+    fn turn_tab(&mut self, by: i8) {
+        let (look, study) = (&mut self.scope.look, &mut self.scope.study);
+        match self.page {
+            Page::Activity => look.tab = turned(&Tab::ALL, look.tab, by),
+            Page::Analytics => study.view = turned(&View::ALL, study.view, by),
+            _ => return self.say("Only Activity and Analytics have tabs."),
+        }
+        self.lead();
+    }
+
+    /// Another list starts at its own first row.
+    fn lead(&mut self) {
         let state = self.state_mut();
         (state.choice, state.top) = (Choice::Lead, 0);
         self.need = Need::Person;
@@ -281,10 +309,13 @@ impl App {
 
     /// The next of the days the page can count, round to the first.
     fn range(&mut self) {
-        let days = filter::days_of(self.page);
+        let days = filter::days_of(self);
         let Some(at) = days.iter().position(|d| *d == filter::days_now(self)) else {
             let why = match self.page {
                 Page::Now => "Now shows this moment.",
+                Page::Analytics => {
+                    "Two versions are compared over every kept run. w compares days again."
+                }
                 Page::Improve => {
                     "Improve always looks at 7 days, because one day holds too few runs."
                 }
@@ -303,7 +334,12 @@ impl App {
     /// Shows or hides narrowed runs on every page with the filter line.
     fn narrowed(&mut self) {
         if !filter::counts_runs(self.page) {
-            self.say("This page has no runs to hide.");
+            self.say(match self.page {
+                Page::Analytics | Page::Improve => {
+                    "This page counts every run, as its command does."
+                }
+                _ => "This page has no runs to hide.",
+            });
             return;
         }
         self.scope.narrowed = !self.scope.narrowed;

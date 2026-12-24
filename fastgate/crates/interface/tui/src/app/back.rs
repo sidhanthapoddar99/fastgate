@@ -8,6 +8,7 @@ use super::opened::{Opened, Pane, What};
 use super::trail::Choice;
 use super::{App, Effect, Need};
 use crate::model::look::{Colour, Days, Measure, Tab};
+use crate::model::study::Study;
 use crate::model::totals::Range;
 use crate::pages::{Page, RowKey};
 use crate::updates::Upgrade;
@@ -77,6 +78,7 @@ impl App {
             said.push(("before", found.have.clone()));
         }
         said.extend(scope.project.clone().map(|id| ("project", id)));
+        said.extend(scope.study.handed());
         if scope.narrowed {
             said.push(("narrowed", "shown".to_owned()));
         }
@@ -150,6 +152,7 @@ impl App {
         scope.narrowed = said("narrowed") == Some("shown");
         scope.temporary = said("temporary") == Some("shown");
         scope.range = known(&RANGES, range, said("days")).unwrap_or(scope.range);
+        scope.study = Study::of_handed(said);
         let look = &mut scope.look;
         look.days = known(&DAYS, Days::short, said("graph-days")).unwrap_or(look.days);
         look.tab = known(&Tab::ALL, Tab::handed_name, said("tab")).unwrap_or(look.tab);

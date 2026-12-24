@@ -34,9 +34,10 @@ impl<'a> Ends<'a> {
         ends
     }
 
-    pub(super) fn time(&self, about: About<'_>) -> Option<Duration> {
+    /// `most`: no more than this counts of one run.
+    pub(super) fn time(&self, about: About<'_>, most: Duration) -> Option<Duration> {
         let set = self.of.get(&about)?;
-        Some(set.iter().map(|(_, _, alone)| *alone).sum())
+        Some(set.iter().map(|(_, _, alone)| (*alone).min(most)).sum())
     }
 }
 
@@ -67,7 +68,10 @@ pub(super) fn found<'a>(runs: &[&'a Command]) -> Vec<Found<'a>> {
                 count(all, "run")
             )
         }),
-        evidence: format!("it was the only target of {by_itself} of these runs. {phases}"),
+        evidence: match by_itself {
+            0 => phases,
+            _ => format!("it was the only target of {by_itself} of these runs. {phases}"),
+        },
         sure: Sure::AtMost,
         why: format!(
             "so much earlier the runs had ended without {about}. A faster or a split one wins a part of it"

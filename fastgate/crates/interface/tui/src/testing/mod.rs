@@ -1,5 +1,6 @@
 //! What the tests share: documents, and a stage that plays the whole view without a terminal.
 
+pub(crate) mod analyses;
 pub(crate) mod catalogue;
 pub(crate) mod choices;
 mod documents;

@@ -1,256 +1,312 @@
-//! Improve: what to change first, what it would save, and how to find out that it is right.
+//! Improve: what to change first, and what each change wins. The time comes from `fastgate analyze`
+//! and `fastgate improve`; the page adds nothing up by itself.
 
-mod cells;
-mod detail;
 mod explain;
-pub(crate) mod rules;
+mod reuse;
+mod rows;
+mod state;
 #[cfg(test)]
 mod tests;
-mod tiles;
+mod unused;
 
-use crate::cx::{Cx, Gap, Width};
+pub use reuse::suggested_config;
+pub(in crate::pages) use rows::{facts, keys, more};
+
+use crate::analysis::{Answer, Ask, Improved};
+use crate::cx::{Cx, Gap};
+use crate::fmt;
+use crate::pages::analytics::three_numbers;
+use crate::pages::lists::{Cell, Head, List, Lists, Number, Row};
 use crate::pages::{
-    Column, Copied, Detail, Drawn, Enter, Fixed, Item, Mark, Page, PageModel, Room, RowKey,
-    Section, Sort, Tile, Val, fitted,
+    Copied, Detail, Drawn, Enter, Fixed, Mark, PageModel, Room, Section, Sort, Tile, Val,
 };
-use crate::say;
 use crate::theme::Role;
-use crate::widgets::{dash, wrapped};
-use cells::evidence;
+use crate::widgets::wrapped;
+use fastgate_analyze::Sure;
 use ratatui::text::Line;
-use rules::{Suggestion, Week, reuse};
+use rows::{Followed, Suggestion, Wins};
+use state::State;
 
 struct Improve {
-    rows: Vec<Suggestion>,
-    tiles: Vec<Tile>,
-    /// The projects without stored suggestions, or why none could be read.
-    missing: Result<Vec<String>, Gap>,
-    /// What stands in place of the table.
-    empty: Vec<Line<'static>>,
+    lists: Lists,
+    /// The history of each row that has one.
+    followed: Vec<Option<Followed>>,
+    numbers: Vec<Number>,
+    /// What stands in place of the list.
+    nothing: String,
+    /// Why the runs say nothing.
+    gap: Option<Gap>,
 }
 
-const SORTS: &[Sort] = &[
-    Sort::up(PROJECT),
-    Sort::down(TIME),
-    Sort::down(DISK),
-    Sort::up(STATUS),
-];
+const SORTS: &[Sort] = &[Sort::up(PROJECT), Sort::up(STATUS)];
 const PROJECT: &str = "Project";
 const STATUS: &str = "Status";
-const TIME: &str = "Time a day";
-const TEST: &str = "Test";
-const SUGGESTION: &str = "Suggestion";
-const SEEN: &str = "Seen";
-const EVIDENCE: &str = "Evidence";
-/// From this many cells inside the list, what each saves a day has its bar.
-const SAVES_ROOM: u16 = 170;
-const DISK: &str = "Disk a day";
+
+/// What the page asks of the program for the project in view.
+pub(super) fn asks(cx: &Cx<'_>) -> Ask {
+    Ask::Improve {
+        project: cx.scope.project.clone(),
+    }
+}
 
 pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
-    let week = Week::of(cx);
-    let rows = week.as_ref().map(rules::suggestions).unwrap_or_default();
+    let answer = cx.analyses.answer(&asks(cx));
+    let improved = answer.as_ref().map(|answer| match &**answer {
+        Answer::Improved(improved) => Some(&**improved),
+        Answer::Analyzed(_) => None,
+    });
+    let found = improved.as_ref().ok().copied().flatten();
+    let rows = rows::all(cx, found);
+    let numbers = numbers(cx, &rows, improved);
+    let nothing = nothing(cx, found, answer.as_ref().err());
+    let several = cx.scope.project.is_none();
+    let lists = Lists::new(vec![list(several, &rows)]);
+    let mut items = lists.items(cx);
+    for (item, s) in items.iter_mut().zip(&rows) {
+        let project = s.project.as_deref().map(|id| cx.facts.names.project(id));
+        item.vals = vec![
+            project.map_or(Val::Missing, Val::Text),
+            s.state()
+                .map_or(Val::Missing, |state| Val::Num(state.rank())),
+        ];
+    }
     let fixed = Fixed {
-        items: rows.iter().map(item).collect(),
+        items,
         sorts: SORTS,
         words: explain::WORDS,
         about: explain::ABOUT,
     };
     let improve = Improve {
-        tiles: fitted(cx, &rows, &week, tiles::parts()),
-        empty: match &week {
-            Ok(week) => nothing(cx, week),
-            Err(gap) => say::unread(cx, gap),
-        },
-        missing: week.map_or(Ok(Vec::new()), |week| week.missing),
-        rows,
+        lists,
+        numbers,
+        nothing,
+        gap: answer.err(),
+        followed: rows.into_iter().map(|s| s.followed).collect(),
     };
     (fixed, Box::new(improve))
 }
 
-/// The columns for the room the list has: what to change and its status first, then the place,
-/// how often it was seen and how sure it is, then what it saves a day.
-fn columns(cx: &Cx<'_>) -> Vec<Column> {
-    let mut columns = vec![Column::right("#", 2)];
-    if cx.narrow() {
-        // Beside the detail, which says the rest.
-        columns.extend([Column::rest(SUGGESTION), Column::left(STATUS, 13)]);
-        return columns;
-    }
-    let (project, test) = match cx.width {
-        Width::Compact | Width::Full => (10, 12),
-        Width::Wide => (16, 18),
+fn list(several: bool, rows: &[Suggestion]) -> List {
+    let row = |s: &Suggestion| {
+        let state = s.state();
+        let mut cells = vec![
+            Cell::new(&s.change),
+            state.map_or_else(Cell::none, |state| {
+                Cell::new(state.words()).colour(state.role())
+            }),
+            s.sure
+                .map_or_else(Cell::none, |sure| Cell::dim(sure.word())),
+            wins(s),
+        ];
+        if several {
+            let project = s.project.clone();
+            cells.insert(1, project.map_or_else(Cell::none, Cell::Project));
+        }
+        Row {
+            key: s.key.clone(),
+            cells,
+            name: s.change.clone(),
+            facts: s.facts.clone(),
+            more: s.more.clone(),
+            goes: s.goes.clone(),
+        }
     };
-    columns.extend([
-        Column::left(PROJECT, project),
-        Column::left(TEST, test),
-        Column::rest(SUGGESTION),
-    ]);
-    if cx.width != Width::Compact {
-        columns.extend([Column::left(SEEN, 18), Column::left(EVIDENCE, 8)]);
+    let mut columns = vec![
+        Head::rest("Suggestion"),
+        Head::words(STATUS, 13, 2),
+        Head::words("Sure", 8, 3),
+        Head::number("Wins", 9, 0),
+    ];
+    if several {
+        columns.insert(1, Head::words(PROJECT, 14, 1));
     }
-    columns.push(Column::left(STATUS, 13));
-    if cx.width == Width::Wide {
-        // With room, each number has its bar beside it.
-        columns.extend(match cx.list >= SAVES_ROOM {
-            true => [Column::left(TIME, 20), Column::left(DISK, 17)],
-            false => [Column::right(TIME, 10), Column::right(DISK, 10)],
-        });
+    let open = rows.iter().filter(|s| !s.closed()).count();
+    let title = match rows.len() - open {
+        0 => "What to change first".to_owned(),
+        closed => format!("What to change first, {open} open and {closed} closed"),
+    };
+    List {
+        title,
+        columns,
+        rows: rows.iter().map(row).collect(),
     }
-    columns
+}
+
+fn wins(s: &Suggestion) -> Cell {
+    match s.wins {
+        Wins::Time(0) => Cell::dim("nothing"),
+        Wins::Time(ms) => Cell::new(fmt::took(ms)),
+        Wins::Bytes(bytes) => Cell::new(fmt::disk(bytes)),
+        Wins::Reading => Cell::dim("reading…"),
+        Wins::Unknown(_) if s.closed() => Cell::none(),
+        Wins::Unknown(_) => Cell::dim(fmt::UNKNOWN),
+    }
+}
+
+/// The best change, how many there are, what the runs took, and what the disk can win.
+fn numbers(
+    cx: &Cx<'_>,
+    rows: &[Suggestion],
+    improved: Result<Option<&Improved>, &Gap>,
+) -> Vec<Number> {
+    let open = || rows.iter().filter(|s| !s.closed());
+    let timed = open().filter(|s| matches!(s.wins, Wins::Time(1..)));
+    let folders: Vec<u64> = open()
+        .filter_map(|s| match s.wins {
+            Wins::Bytes(bytes) => Some(bytes),
+            _ => None,
+        })
+        .collect();
+    let count = |n: usize| fmt::number(n as u64);
+    let best = match (timed.clone().next(), improved) {
+        (_, Err(gap)) => Number::missing("Best single change", gap),
+        (None, _) => Number::new(
+            "Best single change",
+            &["—".into()],
+            &["no time found".into()],
+        ),
+        (Some(best), _) => {
+            let took = match best.wins {
+                Wins::Time(ms) => fmt::took(ms),
+                _ => fmt::UNKNOWN.to_owned(),
+            };
+            let project = best.project.as_deref().map(|id| cx.facts.names.project(id));
+            let project = project.unwrap_or_default();
+            let place = match best.about.is_empty() {
+                true => project.clone(),
+                false => format!("{project} · {}", best.about),
+            };
+            Number::new(
+                "Best single change",
+                &match best.sure {
+                    Some(Sure::AtMost) => [format!("at most {took}"), took],
+                    _ => [format!("{took} in 7 days"), took],
+                },
+                &[place, best.about.clone(), project],
+            )
+        }
+    };
+    let with_time = timed.count();
+    let owned = str::to_owned;
+    let many = Number::new(
+        "Suggestions",
+        &[
+            format!("{} open", count(open().count())),
+            count(open().count()),
+        ],
+        &match improved {
+            Err(Gap::Reading) => ["more are being read", "still reading", "reading…"].map(owned),
+            Err(_) => ["the runs could not be read", "more unread", "unread"].map(owned),
+            Ok(_) => [
+                format!("{} can win time", count(with_time)),
+                format!("{} win time", count(with_time)),
+                format!("{} timed", count(with_time)),
+            ],
+        },
+    );
+    let time = match improved {
+        Err(gap) => Number::missing("Command to verdict", gap),
+        Ok(None) => Number::missing("Command to verdict", &Gap::Unknown(String::new())),
+        Ok(Some(improved)) => {
+            let [verdict, ..] = three_numbers(&improved.read, &improved.cost);
+            verdict
+        }
+    };
+    let unused = match (cx.builds().err(), folders.len()) {
+        (Some(gap), _) => Number::missing("Unused builds", &gap),
+        (None, 0) => Number::new("Unused builds", &["none".into()], &[]),
+        (None, n) => Number::new(
+            "Unused builds",
+            &[fmt::disk(folders.iter().sum())],
+            &[
+                format!("in {}", fmt::count(n as u64, "worktree", "worktrees")),
+                count(n),
+            ],
+        ),
+    };
+    vec![best, many, time, unused]
 }
 
 /// Nothing was found, and what was not read and may hide something.
-fn nothing(cx: &Cx<'_>, week: &Week<'_>) -> Vec<Line<'static>> {
+fn nothing(cx: &Cx<'_>, improved: Option<&Improved>, gap: Option<&Gap>) -> String {
     let parts = [
-        ("each project's own analysis", cx.insights().err()),
+        ("the runs of the last 7 days", gap.cloned()),
+        ("the stored suggestions", cx.insights().err()),
         ("the build folders", cx.builds().err()),
         ("what runs now", cx.queue().err()),
-        ("the settings", cx.config().err()),
     ];
     let unread = parts.into_iter().filter_map(|(what, gap)| match gap? {
         Gap::Nothing(_) => None,
         gap => Some(format!("{what} ({})", gap.why())),
     });
     let unread: Vec<String> = unread.collect();
-    let text = match () {
-        () if week.ran() == 0 => {
+    match improved {
+        _ if !unread.is_empty() => format!(
+            "Nothing to change was found so far. Not read: {}.",
+            crate::say::list(&unread)
+        ),
+        Some(improved) if improved.read.runs == 0 => {
             "Nothing ran in the last 7 days. Start a run in a project with fastgate run.".into()
         }
-        () if unread.is_empty() => "Nothing to change was found in the last 7 days.".into(),
-        () => format!(
-            "Nothing to change was found so far. Not read: {}.",
-            say::list(&unread)
-        ),
-    };
-    wrapped(cx.theme, Role::Text, &text, cx.wide.clamp(20, 76))
-}
-
-fn item(s: &Suggestion) -> Item {
-    let num = |n: Option<u64>| n.map_or(Val::Missing, Val::Num);
-    let status = s.state().words().unwrap_or_default();
-    let find = [&s.change, &s.place, s.evidence.word(), status].map(|w| w.to_lowercase());
-    Item {
-        key: s.key.clone(),
-        group: 0,
-        find: find.join(" "),
-        vals: vec![
-            Val::Text(s.project.clone().unwrap_or_else(|| s.place.clone())),
-            num(s.saves.time),
-            num(s.saves.bytes.or(s.saves.once)),
-            num(cells::rank(s.state())),
-        ],
+        _ => "Nothing to change was found in the last 7 days: no rule found time that a change \
+              could win back, and no build folder is unused."
+            .into(),
     }
 }
 
 impl PageModel for Improve {
-    fn tiles(&self, _: &Cx<'_>) -> Vec<Tile> {
-        self.tiles.clone()
+    fn tiles(&self, cx: &Cx<'_>) -> Vec<Tile> {
+        Number::tiles(cx, &self.numbers, self.numbers.len())
     }
 
     fn sections(&self, cx: &Cx<'_>) -> Vec<Section> {
-        let title = Some("Suggestions".to_owned());
-        vec![Section::new(title, true, columns(cx))]
+        self.lists.sections(cx)
     }
 
     fn row(&self, cx: &Cx<'_>, at: usize, drawn: Drawn<'_>) -> Vec<Line<'static>> {
-        let s = &self.rows[at];
-        drawn.row(|name, width| match name {
-            "#" => Line::from(cx.theme.span(Role::Dim, (at + 1).to_string())),
-            PROJECT => self.project(cx, s, width),
-            TEST => Line::raw(s.test.clone()),
-            SUGGESTION => Line::raw(s.change.clone()),
-            SEEN => s
-                .seen
-                .clone()
-                .map_or_else(|| Line::from(dash(cx.theme)), Line::raw),
-            EVIDENCE => evidence(cx, s.evidence),
-            STATUS => cells::status(cx, s.state()),
-            TIME => self.time(cx, s, width),
-            _ => self.written(cx, s, width),
-        })
+        self.lists.row(cx, at, drawn)
     }
 
-    fn empty(&self, _: &Cx<'_>) -> Vec<Line<'static>> {
-        self.empty.clone()
+    fn empty(&self, cx: &Cx<'_>) -> Vec<Line<'static>> {
+        wrapped(cx.theme, Role::Text, &self.nothing, cx.wide.clamp(20, 76))
     }
 
-    /// The line that said what the numbers are stands at the top, then what a narrow list
-    /// leaves out.
+    fn tells_all(&self) -> bool {
+        true
+    }
+
     fn detail(&self, cx: &Cx<'_>, at: usize, room: Room) -> Detail {
-        let s = &self.rows[at];
-        let mut first = Vec::new();
-        if let Some(intro) = explain::intro(&self.missing, true) {
-            first.extend(wrapped(cx.theme, Role::Dim, &intro, room.width));
-        }
-        detail::of(cx, (at + 1, s), first, room)
+        self.lists.detail(cx, at, room)
     }
 
     /// Speed's row of the same target, when the days chosen there hold a run of it.
     fn enter(&self, cx: &Cx<'_>, at: Option<usize>) -> Enter {
-        let unit = at.and_then(|at| self.rows[at].unit.as_ref());
-        let (Some(unit), Ok(c)) = (unit, cx.commands()) else {
-            return Enter::Nothing;
-        };
-        let w = cx.scope.range.window();
-        let ran = c.targets.iter().any(|d| {
-            let same = d.project == unit.project && d.kind == unit.kind && d.target == unit.target;
-            same && w.holds(d.age) && d.runs + d.reused > 0
-        });
-        if !ran {
-            return Enter::Nothing;
-        }
-        Enter::Go {
-            page: Page::Speed,
-            project: cx.scope.project.clone(),
-            find: String::new(),
-            row: Some(RowKey::target(&unit.project, &unit.kind, &unit.target)),
-        }
+        self.lists.enter(cx, at)
     }
 
     fn run_id(&self, _: &Cx<'_>, at: usize) -> Option<String> {
-        let last = self.rows[at].followed.as_ref()?.tracked.last.as_ref();
-        last.and_then(|by| by.short_id.clone())
+        self.lists.run_id(at)
     }
 
     fn copy(&self, _: &Cx<'_>, at: usize) -> Copied {
-        let s = &self.rows[at];
-        match (&s.first, &s.folder) {
-            (Some(first), _) => Copied::Text {
-                text: first.command.clone(),
-                folder: first.folder.clone(),
-                note: s
-                    .add
-                    .as_ref()
-                    .map(|under| format!("First add {} {under}.", reuse::LINE)),
-            },
-            (None, Some(folder)) => Copied::Text {
-                text: folder.clone(),
-                folder: None,
-                note: s.careful.map(|(danger, _)| danger.to_owned()),
-            },
-            (None, None) => {
-                Copied::Nothing("No command looks into this. Speed shows how it changed.".into())
-            }
-        }
+        let own = self.lists.copy(at);
+        own.unwrap_or_else(|| Copied::whole("fastgate improve".into()))
     }
 
     fn mark(&self, _: &Cx<'_>, at: usize) -> Result<Mark, String> {
-        let s = &self.rows[at];
-        match (&s.followed, s.state().next()) {
-            (Some(followed), Some(status)) => Ok(Mark {
-                project: followed.project.clone(),
-                key: followed.tracked.key.clone(),
-                status,
-            }),
-            _ => Err(
-                "This one is worked out from the week's runs each time, so it has no status. It \
-                 goes when the runs no longer show it."
-                    .into(),
-            ),
-        }
+        let followed = self.followed.get(at).and_then(Option::as_ref);
+        let followed = followed.ok_or(
+            "This one is worked out from the last 7 days each time, so it has no status. It goes \
+             when the runs no longer show it.",
+        )?;
+        Ok(Mark {
+            project: followed.project.clone(),
+            key: followed.tracked.key.clone(),
+            status: State::of(&followed.tracked.status).next(),
+        })
     }
 
-    fn explain(&self, cx: &Cx<'_>, at: Option<usize>) -> Vec<(String, String)> {
-        explain::of(cx, at.map(|at| &self.rows[at]), &self.missing)
+    fn explain(&self, cx: &Cx<'_>, _: Option<usize>) -> Vec<(String, String)> {
+        explain::of(cx, self.gap.as_ref())
     }
 }

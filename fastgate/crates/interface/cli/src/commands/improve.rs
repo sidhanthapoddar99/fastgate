@@ -1,6 +1,7 @@
 //! `fastgate improve`: the project's suggestions followed over time, each with how often it was
 //! seen and where it stands, and `fastgate improve set`, which saves where one stands.
 
+pub(super) mod live;
 mod text;
 
 use super::load_args::{CONFIG_DIR_VAR, CONFIG_VAR, HOME_VAR, config_file_arg};
@@ -8,9 +9,9 @@ use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use crate::{runview, selection, version};
 use clap::builder::PossibleValuesParser;
 use clap::{Arg, ArgMatches, Command};
-use fastgate_analytics::insights::{self, Wins, track};
+use fastgate_analytics::insights::{self, Insight, track};
 use fastgate_analytics::{commands, local_time};
-use fastgate_analyze::TargetCosts;
+use fastgate_analyze::{NoTime, TargetCosts};
 use fastgate_diag::{Diagnostic, codes::cli::USAGE, codes::home::HOME_IO};
 use fastgate_status::Tracked;
 use text::text;
@@ -89,10 +90,12 @@ fn command() -> Command {
              The suggestions stand in the order of the time they can win: how much earlier the \
              runs of the last 7 days would have ended at most without the target, or what it cost \
              that a target got slower, by the same rules as the findings of `fastgate analyze`. \
-             Suggestions about one target share one time, so do not add them up. It reads unknown \
+             One about a single long test counts at most what splitting it wins. \
+             Suggestions about one target share their time, so do not add them up. It reads unknown \
              where the kept runs do not say, as for a single case, and older for a target that \
              got slower before those days. A closed one has no time. \
-             The live view's Improve page shows the same list.",
+             The live view's Improve page shows the same list, with the findings of \
+             `fastgate analyze` and the unused build folders.",
         )
         .arg(config_file_arg())
         .subcommand(
@@ -153,17 +156,6 @@ struct Row {
     no_time: Option<NoTime>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-enum NoTime {
-    /// Nobody has to follow it any more.
-    Closed,
-    /// Its target got slower before the period, whose runs so do not know the old time.
-    Older,
-    /// The kept runs do not say.
-    Unknown,
-}
-
 /// The runs whose time the suggestions are measured on.
 #[derive(Clone, Copy, serde::Serialize)]
 struct Period {
@@ -201,19 +193,12 @@ fn rows(
     let current = snapshot.map(|s| s.suggestions).unwrap_or_default();
     let within = (period.since_ms, period.until_ms);
     let runs = commands::started_in(&reader, Some(project.as_str()), within)?;
-    let days = match (runs.first(), runs.last()) {
-        (Some(first), Some(last)) => local_time::days(first.started_ms, last.started_ms)?,
-        _ => Vec::new(),
-    };
-    let costs = TargetCosts::of(runs.iter().collect(), &days);
-    let mut rows: Vec<Row> = (followed.into_iter())
-        .map(|entry| {
-            let found = current.iter().find(|s| track::key(s) == entry.key);
-            let tracked = Tracked::from(entry);
-            let time = match text::closed(&tracked.status) {
-                true => Err(NoTime::Closed),
-                false => time(&tracked, &costs, period),
-            };
+    let followed: Vec<Tracked> = followed.into_iter().map(Tracked::from).collect();
+    let runs = runs.iter().collect();
+    let times = times((&followed, &current), runs, period.since_ms)?;
+    let mut rows: Vec<Row> = (followed.into_iter().zip(times))
+        .map(|(tracked, time)| {
+            let found = current.iter().find(|s| track::key(s) == tracked.key);
             Row {
                 time_ms: time.ok(),
                 no_time: time.err(),
@@ -229,17 +214,30 @@ fn rows(
     Ok(rows)
 }
 
-/// What the suggestion can win, by the rules of the findings of `fastgate analyze`.
-fn time(entry: &Tracked, costs: &TargetCosts<'_>, period: Period) -> Result<u64, NoTime> {
-    let first_ms = i64::try_from(entry.first_ms).unwrap_or(i64::MAX);
-    let key = track::parts(&entry.key).ok_or(NoTime::Unknown)?;
-    let time = match insights::wins(key.code, key.subject).ok_or(NoTime::Unknown)? {
-        Wins::EarlierEnd => costs.at_the_end(key.kind, key.target),
-        Wins::OldTime if first_ms < period.since_ms => return Err(NoTime::Older),
-        Wins::OldTime => costs.got_slower(key.kind, key.target, first_ms),
+/// What each of a project's suggestions can win in milliseconds, by the rules of the findings of
+/// `fastgate analyze`, in its `runs`, oldest first: those that started from `since_ms` on.
+/// `current`: what the last gate found in the project.
+fn times(
+    (followed, current): (&[Tracked], &[Insight]),
+    runs: Vec<&commands::Command>,
+    since_ms: i64,
+) -> Result<Vec<Result<u64, NoTime>>, Failure> {
+    let days = match (runs.first(), runs.last()) {
+        (Some(first), Some(last)) => local_time::days(first.started_ms, last.started_ms)?,
+        _ => Vec::new(),
     };
-    let time = time.ok_or(NoTime::Unknown)?;
-    u64::try_from(time.as_millis()).map_err(|_| NoTime::Unknown)
+    let costs = TargetCosts::of(runs, &days);
+    let time = |entry: &Tracked| {
+        if text::closed(&entry.status) {
+            return Err(NoTime::Closed);
+        }
+        let first_ms = i64::try_from(entry.first_ms).unwrap_or(i64::MAX);
+        let found = current.iter().find(|found| track::key(found) == entry.key);
+        let split = found.and_then(insights::split_wins);
+        let time = costs.can_win((&entry.key, first_ms), since_ms, split)?;
+        u64::try_from(time.as_millis()).map_err(|_| NoTime::Unknown)
+    };
+    Ok(followed.iter().map(time).collect())
 }
 
 /// Saves the status the command line names, or says why it cannot.

@@ -3,21 +3,16 @@
 use super::super::page::{Column, Page, count, maybe, moment};
 use super::super::source::Told as Origin;
 use super::super::summary::{place, projects_and_gaps};
-use super::compare::Told;
-use super::{Unit, WAITS, rule, runs, said, short};
-use fastgate_analyze::{
-    Alone, Change, Comparison, Counts, Filter, Pair, RunKey, Table, Taken, TargetKey,
-};
+use super::compare::{Held, Told};
+use super::{Unit, WAITS, rule, runs, short};
+use fastgate_analyze::{Alone, Change, Counts, Filter, Pair, RunKey, Table, Taken, TargetKey};
 
 /// What one row of a table is of: its name, and what else tells it from others.
 type Named<K> = fn(&K, bool) -> (String, String);
 
-pub(super) fn text(
-    origin: &Origin,
-    asked: (&Filter, usize),
-    (before, after): (&Told, &Told),
-    found: &Comparison,
-) -> String {
+pub(super) fn text(origin: &Origin, held: &Held) -> String {
+    let (before, after, found) = (&held.before, &held.after, &held.found);
+    let asked = (&held.filter, held.top);
     let mut page = Page::default();
     page.line(format!("Runs of {} against earlier ones", place(origin)));
     side(&mut page, "before", origin, asked, before);
@@ -176,7 +171,7 @@ fn row(what: String, number: &str, unit: Unit, change: &Change) -> Vec<String> {
         runs(after),
         unit.middle(after),
         unit.spread(after),
-        said(change.verdict, change.by, change.can_be_waiting),
+        change.said(),
     ]
 }
 

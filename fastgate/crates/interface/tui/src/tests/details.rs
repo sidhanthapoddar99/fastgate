@@ -3,6 +3,7 @@
 
 use crate::app::Effect;
 use crate::model::look::Tab;
+use crate::model::study::View;
 use crate::pages::{Copied, Page};
 use crate::shell::layout::Body;
 use crate::testing::{Stage, story};
@@ -14,10 +15,12 @@ use ratatui::text::Line;
 
 const ALL: u16 = crate::pages::Room::ALL;
 
-/// Every page with a list beside or under its detail, and each tab of Activity, as the keys that
-/// open it.
+/// Every page with a list beside or under its detail, and each tab of Activity and Analytics, as
+/// the keys that open it.
 fn every_page() -> Vec<String> {
-    let mut keys = Vec::new();
+    // Analytics has no digit: it stands over Improve in the menu.
+    let analytics = |tabs: usize| format!("7 esc up enter{}", " tab".repeat(tabs));
+    let mut keys: Vec<String> = (0..View::ALL.len()).map(analytics).collect();
     for page in Page::ALL.into_iter().filter(|p| !p.is_setup()) {
         let Some(digit) = page.key() else { continue };
         if page == Page::Activity {
@@ -263,7 +266,13 @@ fn the_detail_of_every_run_that_ended_shows_the_id_that_i_copies() {
             }
         }
     }
-    let all = [Page::Now, Page::Runs, Page::Errors, Page::Improve];
+    let all = [
+        Page::Analytics,
+        Page::Now,
+        Page::Runs,
+        Page::Errors,
+        Page::Improve,
+    ];
     assert_eq!(pages, all);
 }
 

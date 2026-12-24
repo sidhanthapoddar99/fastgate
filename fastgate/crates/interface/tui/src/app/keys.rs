@@ -256,7 +256,7 @@ pub(crate) const TABLE: &[Key] = &[
     key(
         PAGE,
         "t",
-        "today, 7 days, 30 days, and on Activity 92 days",
+        "today, 7 days, 30 days, and on Activity and Analytics 92 days",
         &[(Char('t'), Act::Range)],
     ),
     key(
@@ -274,7 +274,7 @@ pub(crate) const TABLE: &[Key] = &[
     key(
         PAGE,
         "Tab",
-        "Activity: the next tab, and Shift+Tab the one before, also v and V",
+        "Activity and Analytics: the next tab, and Shift+Tab the one before, also v and V",
         &[
             (Tab, Act::Tab(1)),
             (BackTab, Act::Tab(-1)),
@@ -341,6 +341,18 @@ pub(crate) const TABLE: &[Key] = &[
         "b",
         "Activity: colour the bars by who started them, by project or by result",
         &[(Char('b'), Act::Colour)],
+    ),
+    key(
+        PAGE,
+        "e",
+        "Analytics: read an export from another machine, or this machine's runs",
+        &[(Char('e'), Act::Source)],
+    ),
+    key(
+        PAGE,
+        "w",
+        "Analytics: what Compare holds the runs against, the days before or another version",
+        &[(Char('w'), Act::Against)],
     ),
     key(BOTH, "c", "copy the command", &[(Char('c'), Act::Copy)]),
     key(

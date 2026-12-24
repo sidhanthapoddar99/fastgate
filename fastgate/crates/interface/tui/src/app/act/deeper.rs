@@ -220,7 +220,7 @@ impl App {
             self.page = place.page;
             self.scope = place.scope;
             self.need = Need::Document;
-        } else if self.scope.project.take().is_some() {
+        } else if self.scope.project_on_mut(self.page).take().is_some() {
             self.need = Need::Person;
         } else {
             self.step(Step::Out);

@@ -237,6 +237,13 @@ fn of_page(app: &App, at: impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
             hints.push(at(Act::Tab(1), "tab", 2));
             hints.extend(activity_keys(app, &at));
         }
+        if app.page == Page::Analytics {
+            hints.push(at(Act::Tab(1), "tab", 2));
+            if app.scope.study.view == crate::model::study::View::Compare {
+                hints.push(at(Act::Against, "versions", 4));
+            }
+            hints.push(at(Act::Source, "export", 6));
+        }
         hints.push(at(Act::Explain, "explain", 3));
     }
     if let Some(word) = undoes(app) {
@@ -290,7 +297,7 @@ fn undoes(app: &App) -> Option<&'static str> {
     } else if !app.trail.is_empty() {
         Some("back")
     } else {
-        app.scope.project.as_ref().map(|_| "all projects")
+        app.scope.project_on(app.page).map(|_| "all projects")
     }
 }
 

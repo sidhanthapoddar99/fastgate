@@ -3,6 +3,7 @@
 use super::message::RunsOf;
 use super::trail::Choice;
 use super::{App, Ask, Effect, Need, Work, listing};
+use crate::cx::Gap;
 use crate::pages::runs::window::{self as runs_window, NEAR};
 use crate::pages::{Enter, Fixed, Item, Page, PageModel, Paged, RowKey, Section};
 use fastgate_status::{RunsAnchor, RunsAsk};
@@ -89,6 +90,7 @@ impl App {
         self.ask_settings(before, effects);
         self.ask_updates(effects);
         self.ask_projects(before, effects);
+        self.ask_analysis(effects);
         self.leave_out();
         if self.page == Page::Integrations && self.agents == crate::cx::Agents::NotAsked {
             self.agents = crate::cx::Agents::Reading;
@@ -120,6 +122,25 @@ impl App {
         self.runs_asked = self.runs_window();
         if self.runs_asked != asked {
             effects.push(Effect::Ask(Ask::RunsWindow(self.runs_asked.clone())));
+        }
+    }
+
+    /// Asks for what the open page says of many runs, when there is no answer to that yet or runs
+    /// came since.
+    fn ask_analysis(&mut self, effects: &mut Vec<Effect>) {
+        let Some(cx) = self.cx() else {
+            return;
+        };
+        let runs = match cx.commands() {
+            // The next document says how many runs are kept.
+            Err(Gap::Reading) => return,
+            read => read.map_or(0, |commands| commands.kept),
+        };
+        let Some(ask) = crate::pages::asks(self.page, &cx) else {
+            return;
+        };
+        if self.analyses.asks(&ask, runs, self.clock.steady_ms) {
+            effects.push(Effect::Analyse(ask));
         }
     }
 

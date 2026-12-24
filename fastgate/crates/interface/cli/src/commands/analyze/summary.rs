@@ -2,20 +2,17 @@
 
 use super::args::Asked;
 use super::findings;
+use super::many::Many;
 use super::page::{Column, Page, count, known, maybe, moment, mostly, percent, time};
 use super::source::{Kind, Told};
 use fastgate_analyze::{Cost, Filter, OfTarget, Read, RunRow, Stage, Summary};
 use fastgate_base::format::{bytes, duration};
 use fastgate_status::wait::for_what;
 
-pub(super) fn text(
-    told: &Told,
-    asked: &Asked,
-    read: &Read,
-    (summary, findings): (&Summary, &findings::Told),
-) -> String {
+pub(super) fn text(many: &Many<Summary>, findings: &findings::Told) -> String {
+    let (read, summary) = (&many.read, &many.found);
     let mut page = Page::default();
-    what_was_read(&mut page, told, asked, read);
+    what_was_read(&mut page, &many.source.told, &many.asked, read);
     if read.runs == 0 {
         page.line("Nothing to add up. --since reads further back, and --all-projects reads more.");
         return page.into_text();

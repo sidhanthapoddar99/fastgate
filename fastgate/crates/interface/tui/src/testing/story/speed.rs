@@ -101,7 +101,7 @@ fn cases() -> CaseLists {
 }
 
 /// What the projects' own analysis found when their last runs ended.
-pub(super) fn insights() -> ProjectInsights {
+pub(crate) fn insights() -> ProjectInsights {
     let slower = |target: &str, before: u64, now: u64| Insight {
         code: "FG6914".into(),
         target: target.into(),

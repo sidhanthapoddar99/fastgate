@@ -111,12 +111,20 @@ pub(crate) fn run_id(t: &Theme, id: &str) -> Vec<Span<'static>> {
     spans
 }
 
-/// The line of a run's ID with its name in `names` cells. In a narrow box the name gives way first,
-/// and then the end of the ID, so the button is always there to click.
-pub(crate) fn run_id_line(t: &Theme, id: &str, (width, names): (u16, u16)) -> Line<'static> {
-    const NAME: &str = "Run ID";
-    let beside = |names| super::label(t, NAME, names, run_id(t, id));
-    let close = u16::try_from(NAME.len() + 1).unwrap_or(names);
+/// The line of a run's ID with its name in `names` cells.
+pub(crate) fn run_id_line(t: &Theme, id: &str, room: (u16, u16)) -> Line<'static> {
+    named_id_line(t, ("Run ID", id), room)
+}
+
+/// The same under another name. In a narrow box the name gives way first, and then the end of the
+/// ID, so the button is always there to click.
+pub(crate) fn named_id_line(
+    t: &Theme,
+    (name, id): (&str, &str),
+    (width, names): (u16, u16),
+) -> Line<'static> {
+    let beside = |names| super::label(t, name, names, run_id(t, id));
+    let close = u16::try_from(name.len() + 1).unwrap_or(names);
     [beside(names), beside(close), Line::from(run_id(t, id))]
         .into_iter()
         .find(|line| line.width() <= usize::from(width))

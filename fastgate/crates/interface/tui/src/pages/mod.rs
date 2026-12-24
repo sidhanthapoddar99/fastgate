@@ -3,11 +3,13 @@
 
 mod act;
 mod activity;
+mod analytics;
 mod disk;
 mod errors;
 mod export;
 pub(crate) mod improve;
 mod integrations;
+mod lists;
 mod now;
 pub(crate) mod opened;
 pub(crate) mod ran;
@@ -20,6 +22,7 @@ mod vulnerabilities;
 mod which;
 pub(crate) use act::{Copied, Enter};
 
+use crate::analysis::Ask;
 use crate::cx::{Cx, Gap};
 use crate::theme::Role;
 use crate::widgets::gap;
@@ -191,11 +194,11 @@ impl Page {
         soon::plan(self).is_some()
     }
 
-    /// Whether `t` means something: Runs, Errors, Speed, Disk and Activity.
+    /// Whether `t` means something: Runs, Errors, Speed, Disk, Activity and Analytics.
     pub(crate) fn has_range(self) -> bool {
         matches!(
             self,
-            Self::Runs | Self::Errors | Self::Speed | Self::Disk | Self::Activity
+            Self::Runs | Self::Errors | Self::Speed | Self::Disk | Self::Activity | Self::Analytics
         )
     }
 
@@ -732,6 +735,16 @@ pub(crate) fn model(page: Page, cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
         Page::Activity => activity::model(cx),
         Page::Integrations => integrations::model(cx),
         Page::Export => export::model(cx),
-        Page::RemoteCi | Page::Analytics | Page::SlopGuard | Page::CodeQuality => soon::model(page),
+        Page::Analytics => analytics::model(cx),
+        Page::RemoteCi | Page::SlopGuard | Page::CodeQuality => soon::model(page),
+    }
+}
+
+/// What the page needs of `fastgate analyze` or `fastgate improve`, if anything.
+pub(crate) fn asks(page: Page, cx: &Cx<'_>) -> Option<Ask> {
+    match page {
+        Page::Analytics => Some(analytics::asks(cx)),
+        Page::Improve => Some(improve::asks(cx)),
+        _ => None,
     }
 }

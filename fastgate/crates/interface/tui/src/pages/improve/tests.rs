@@ -1,17 +1,17 @@
 //! Improve as a person sees it.
 
-mod honest;
-mod more;
-mod rules;
+mod gaps;
+mod reuse;
+mod rows;
 mod status;
 
 use crate::testing::{Stage, blank, committed, fresh, story};
-use fastgate_status::{
-    Commands, ConfigRow, ConfigView, Insight, Part, ProjectInsights, Spread, Status,
-};
+use fastgate_status::{Commands, ConfigRow, ConfigView, Part, ProjectInsights, Status};
 
 const FASTGATE: &str = "fastgate-77ab01cd23ef";
 const HARBOR: &str = "harbor-3c1d2e4f5a6b";
+/// Wide enough that every column stands beside the detail.
+const ROOMY: (u16, u16) = (240, 48);
 
 fn commands(doc: &mut Status) -> &mut Commands {
     match &mut doc.commands {
@@ -34,11 +34,6 @@ fn stored(doc: &mut Status) -> &mut ProjectInsights {
     }
 }
 
-fn all_stored(doc: &mut Status) -> impl Iterator<Item = &mut Insight> {
-    let projects = stored(doc).projects.iter_mut();
-    projects.flat_map(|project| &mut project.suggestions)
-}
-
 fn set(key: &str, value: &str) -> ConfigRow {
     ConfigRow {
         key: key.into(),
@@ -48,39 +43,29 @@ fn set(key: &str, value: &str) -> ConfigRow {
     }
 }
 
-/// The story, where `fastgate` never reused a pass and another Rust target did so for 38 of 100.
-fn reusing() -> Status {
-    let mut doc = story();
-    let c = commands(&mut doc);
-    let own = |d: &&mut fastgate_status::TargetDay| d.project == FASTGATE && d.kind == "test";
-    for day in c.targets.iter_mut().filter(own) {
-        (day.reused, day.saved_ms) = (0, 0);
+fn on(doc: &Status, keys: &str) -> Stage {
+    let mut stage = Stage::new(doc.clone());
+    stage.styled(ROOMY.0, ROOMY.1);
+    stage.press("7");
+    stage.press(keys);
+    stage
+}
+
+fn at(doc: &Status, keys: &str) -> String {
+    on(doc, keys).screen(ROOMY.0, ROOMY.1)
+}
+
+/// The page with the row marked whose text holds `what`.
+fn marked(doc: &Status, what: &str) -> Stage {
+    let mut stage = on(doc, "");
+    let screen = stage.screen(ROOMY.0, ROOMY.1);
+    let rows = rows(&screen);
+    let row = rows.iter().position(|row| row.contains(what));
+    for _ in 0..row.unwrap_or_else(|| panic!("no row says {what}: {screen}")) {
+        stage.press("down");
     }
-    let first = c.targets.iter().find(|d| d.project == FASTGATE);
-    let mut other = first.expect("a day of fastgate").clone();
-    other.kind = "test".into();
-    other.target = "cli".into();
-    (other.runs, other.reused, other.wall_ms) = (62, 38, 62_000);
-    (other.write_bytes, other.write_unknown) = (0, 0);
-    other.full = Spread::of(vec![1_000; 62]);
-    c.targets.push(other);
-    let rows = &mut config(&mut doc).rows;
-    rows.push(set("target.cli.runner", "rust"));
-    rows.push(set("target.cli.cache-inputs", "declared"));
-    doc
+    stage
 }
-
-fn at(doc: &Status, keys: &str, (width, height): (u16, u16)) -> String {
-    let mut s = Stage::new(doc.clone());
-    s.styled(width, height);
-    s.press(keys);
-    s.screen(width, height)
-}
-
-/// Wide enough that the list beside the detail has its Seen and Evidence columns.
-const ROOMY: (u16, u16) = (240, 48);
-/// Wide enough that it also has what each saves a day, each with its bar.
-const WIDEST: (u16, u16) = (320, 48);
 
 /// The rows of the list, as their cells: the text of its box under the column heads.
 fn rows(screen: &str) -> Vec<String> {
@@ -114,30 +99,28 @@ fn said(screen: &str) -> String {
 #[test]
 fn the_screens_are_as_committed() {
     let one = |doc: &Status, name: &str, size: (u16, u16)| {
-        let name = format!("{name} {}x{}", size.0, size.1);
-        (name, at(doc, "7", size))
+        let mut stage = Stage::new(doc.clone());
+        stage.styled(size.0, size.1);
+        stage.press("7");
+        let screen = stage.screen(size.0, size.1);
+        (format!("{name} {}x{}", size.0, size.1), screen)
     };
     let full = story();
+    let reading = {
+        let mut stage = Stage::new(full.clone());
+        stage.slow_analysis = true;
+        stage.press("7");
+        stage.screen(120, 40)
+    };
     committed(
         "improve",
         &[
             one(&full, "story", (80, 24)),
             one(&full, "story", (120, 40)),
-            one(&full, "story", (160, 48)),
-            one(&full, "story", (220, 48)),
-            (
-                "story at the split 220x48".into(),
-                at(&full, "7 end", (220, 48)),
-            ),
-            one(&reusing(), "a pass to reuse", (80, 24)),
-            one(&reusing(), "a pass to reuse", (120, 40)),
-            (
-                "an unused folder 80x24".into(),
-                at(&full, "7 down down", (80, 24)),
-            ),
+            one(&full, "story", (190, 60)),
+            ("while the runs are read 120x40".into(), reading),
             one(&blank(), "blank", (80, 24)),
             one(&fresh(), "fresh", (80, 24)),
-            one(&honest::quiet(), "nothing to suggest", (80, 24)),
         ],
     );
 }

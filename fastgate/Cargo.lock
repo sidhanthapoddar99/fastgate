@@ -1290,6 +1290,7 @@ dependencies = [
 name = "fastgate-tui"
 version = "0.0.0"
 dependencies = [
+ "fastgate-analyze",
  "fastgate-base",
  "fastgate-diag",
  "fastgate-status",

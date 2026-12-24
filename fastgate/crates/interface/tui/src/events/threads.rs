@@ -1,12 +1,14 @@
 //! The threads beside the screen's own: keys, documents, and small jobs.
 
 use super::{Ask, Links, Mail, Msg, Slot, Work, to_second};
+use crate::analysis;
 use crate::export::ExportMove;
 use crate::projects::{Answer, Errand};
 use crate::updates::{self, UpgradeMove};
 use crate::{Actions, Source};
 use fastgate_base::sync::lock;
 use fastgate_status::Status;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
@@ -147,6 +149,20 @@ pub(super) fn keep_places(actions: &dyn Actions, left: &Receiver<String>, mail: 
         }
         actions.keep_place(&newest);
         if mail.send(Mail::Kept(dealt)).is_err() {
+            return;
+        }
+    }
+}
+
+/// Answers what the pages ask of many runs. Of the asks that came during a read only the last is
+/// answered, because the page that asked the others shows no more.
+pub(super) fn analyse(actions: &dyn Actions, asked: &Receiver<analysis::Ask>, mail: &Sender<Mail>) {
+    while let Ok(first) = asked.recv() {
+        let ask = asked.try_iter().last().unwrap_or(first);
+        let read = catch_unwind(AssertUnwindSafe(|| actions.analyze(&ask)));
+        // Without an answer the page would say for ever that it is reading.
+        let read = read.unwrap_or_else(|_| Err("fastgate stopped while it read the runs".into()));
+        if mail.send(Mail::Said(Msg::Analysed { ask, read })).is_err() {
             return;
         }
     }

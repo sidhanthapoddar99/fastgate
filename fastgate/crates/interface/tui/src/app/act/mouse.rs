@@ -10,7 +10,6 @@ use crate::app::mode::{Mode, Step};
 use crate::app::opened::Spot;
 use crate::app::trail::Picker;
 use crate::app::{App, Effect, Notice};
-use crate::model::look::Tab;
 use crate::pages::opened::TimeBox;
 use crate::shell::bars::filter::{self, Chip};
 use crate::shell::detail::Laid;
@@ -28,7 +27,7 @@ enum Asks {
     Entry(Entry),
     /// The switch that shows only the project the view was opened in.
     ThisProject,
-    /// A chip of the filter line, or of Activity's tabs.
+    /// A chip of the filter line, or a tab.
     Chip(Chip),
     /// A place among the listed rows.
     Row(usize),
@@ -313,8 +312,11 @@ impl App {
             Chip::Project => return self.act(Act::Project),
             Chip::Narrowed => return self.act(Act::Narrowed),
             Chip::Temporary => return self.act(Act::Temporary),
+            Chip::Source => return self.act(Act::Source),
+            Chip::Against => return self.act(Act::Against),
             Chip::Tab(tab) => {
-                let by = tab_steps(self.scope.look.tab, tab);
+                let open = filter::tabs_of(self).map_or(0, |(_, open)| open);
+                let by = tab as i8 - open as i8;
                 return self.act(Act::Tab(by));
             }
         }
@@ -389,10 +391,4 @@ impl App {
         };
         self.act(Act::Move(By::Rows(lines)))
     }
-}
-
-/// How many steps turn the tabs from `from` to `to`.
-fn tab_steps(from: Tab, to: Tab) -> i8 {
-    let at = |t: Tab| Tab::ALL.iter().position(|x| *x == t).unwrap_or(0) as i8;
-    at(to) - at(from)
 }

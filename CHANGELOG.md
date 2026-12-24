@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.8.0
+
+Added
+
+- **The live view's page Analytics shows where the time of your runs went.** Its tabs are Summary, Compare, Waits, Reuse and Failures, and each says what its command says: `fastgate analyze`, and `compare`, `machine`, `reuse` and `failures` after it. `t` changes the days and `p` the project, and `c` copies the command. The page opens at once and reads the runs in the background.
+- **Compare holds the runs against the days before, or against another version of fastgate** (`w`). A row says less, more, no clear difference or too few runs, as the command does.
+- **`e` on Analytics reads an export from another machine:** one of the zips that `fastgate export` wrote, with every tab.
+
+Changed
+
+- **The live view's page Improve is one list of what to change first.** It holds the suggestions of your gates, the findings of `fastgate analyze` and the build folders that no run used for a week, with the time or the disk room that each can win. The most time comes first. Before, it worked out some numbers of its own that no command showed.
+- `fastgate improve` counts for a single long test at most what splitting it wins. Before, it gave the test the whole time of its target.
+
 ## 0.7.2
 
 Changed

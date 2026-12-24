@@ -8,7 +8,7 @@ use super::{rule, rule_of_two, table, two};
 use crate::frame::spec::{Doc, Example, Failure, Outcome};
 use clap::{Arg, ArgMatches, Command};
 use fastgate_analytics::commands::{self, first_of_version};
-use fastgate_analyze::{Filter, Read};
+use fastgate_analyze::{Comparison, Filter, Read};
 use fastgate_diag::{Diagnostic, codes::cli::USAGE};
 use serde::Serialize;
 
@@ -118,11 +118,11 @@ fn two_runs(source: &Source, ids: &[&String]) -> Result<Outcome, Failure> {
 
 /// Which runs one side has.
 #[derive(Serialize)]
-pub(super) struct Told {
-    pub(super) period: Period,
+pub(in super::super) struct Told {
+    pub(in super::super) period: Period,
     /// `None` when the period alone parts the sides.
-    pub(super) fastgate: Option<String>,
-    pub(super) read: Read,
+    pub(in super::super) fastgate: Option<String>,
+    pub(in super::super) read: Read,
 }
 
 /// What was asked for one side.
@@ -139,6 +139,26 @@ impl Asked {
 }
 
 fn many(source: &Source, m: &ArgMatches) -> Result<Outcome, Failure> {
+    let held = held(source, m)?;
+    Ok(Outcome::new()
+        .text(table::text(&source.told, &held))
+        .field("source", &source.told)
+        .field("filter", &held.filter)
+        .field("before", &held.before)
+        .field("after", &held.after)
+        .field("comparison", &held.found))
+}
+
+/// Runs against earlier ones.
+pub(in super::super) struct Held {
+    pub(super) filter: Filter,
+    pub(super) top: usize,
+    pub(in super::super) before: Told,
+    pub(in super::super) after: Told,
+    pub(in super::super) found: Comparison,
+}
+
+pub(in super::super) fn held(source: &Source, m: &ArgMatches) -> Result<Held, Failure> {
     let asked = asked(source, m)?;
     let filter = Filter {
         // Each side has its own.
@@ -162,14 +182,13 @@ fn many(source: &Source, m: &ArgMatches) -> Result<Outcome, Failure> {
         read: Read::of(runs),
     };
     let (before, after) = (told(before, &sides[0]), told(after, &sides[1]));
-    let page = table::text(&source.told, (&filter, top), (&before, &after), &found);
-    Ok(Outcome::new()
-        .text(page)
-        .field("source", &source.told)
-        .field("filter", &filter)
-        .field("before", &before)
-        .field("after", &after)
-        .field("comparison", &found))
+    Ok(Held {
+        filter,
+        top,
+        before,
+        after,
+        found,
+    })
 }
 
 /// The two sides: two versions, or two periods of which one ends where the other starts.

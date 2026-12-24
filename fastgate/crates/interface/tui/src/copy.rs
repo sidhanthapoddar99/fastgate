@@ -5,11 +5,10 @@ use crate::fmt;
 use crate::pages::Copied;
 use std::path::Path;
 
-/// The command that lists a target's slowest tests, and what it does.
+/// The command that lists a target's slowest tests.
 pub(crate) fn slowest(target: &str) -> String {
     format!("fastgate times --slowest 20 -- {}", quote(target))
 }
-pub(crate) const SLOWEST: &str = "Lists its slowest tests, with how each one's time changed.";
 
 /// Longer texts are not sent: no command is this long, and some terminals stop reading.
 const LONGEST: usize = 8 * 1024;

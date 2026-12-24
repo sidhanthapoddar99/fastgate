@@ -52,6 +52,15 @@ pub struct Tracked {
     pub set: Option<StatusSet>,
 }
 
+impl Tracked {
+    /// The unit it is about, by its kind and its name, and the part of it, such as one test, when it
+    /// is not about the whole. `None` when its key names none.
+    pub fn about(&self) -> Option<(&str, &str, Option<&str>)> {
+        let key = fastgate_analytics::insights::track::parts(&self.key)?;
+        Some((key.kind, key.target, key.subject))
+    }
+}
+
 /// How a suggestion got its status.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct StatusSet {
@@ -195,6 +204,28 @@ impl From<fastgate_analytics::insights::UnitKind> for UnitKind {
 mod tests {
     use super::*;
     use fastgate_analytics::insights::{Insight as Found, UnitKind as FoundKind};
+
+    #[test]
+    fn a_followed_suggestion_says_what_it_is_about() {
+        let of = |key: &str| Tracked {
+            key: key.into(),
+            id: String::new(),
+            status: String::new(),
+            seen: 0,
+            missing: 0,
+            first_ms: 0,
+            first: None,
+            last_seen_ms: None,
+            last: None,
+            set: None,
+        };
+        let one = of("FG6910:test:api:shop::a_cart: empties");
+        let part = Some("shop::a_cart: empties");
+        assert_eq!(one.about(), Some(("test", "api", part)));
+        let whole = of("FG6914:lint:clippy:");
+        assert_eq!(whole.about(), Some(("lint", "clippy", None)));
+        assert_eq!(of("no key").about(), None);
+    }
 
     #[test]
     fn a_copied_insight_serializes_exactly_as_the_analytics_one() {

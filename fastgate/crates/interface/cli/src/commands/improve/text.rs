@@ -1,7 +1,8 @@
 //! The table `fastgate improve` prints.
 
-use super::{NoTime, Row};
+use super::Row;
 use fastgate_analytics::insights::track;
+use fastgate_analyze::NoTime;
 use fastgate_base::format::duration;
 use fastgate_status::{ShownBy, Tracked};
 use std::fmt::Write as _;

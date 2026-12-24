@@ -1,88 +1,41 @@
 //! Each stored suggestion's history and status, and the key that moves it.
 
-use super::{ROOMY, at, rows, said, stored};
+use super::{ROOMY, at, marked, on, rows, said, stored};
 use crate::app::{Effect, Msg, Work};
-use crate::testing::{Stage, story};
+use crate::testing::story;
 
-/// The status of each row, the last words of its line.
-fn statuses(screen: &str) -> Vec<String> {
+const SPLIT: &str = "Split queue admission";
+
+fn row(screen: &str, what: &str) -> String {
     let rows = rows(screen);
-    let last = |row: &String| {
-        let words = [
-            "not started",
-            "in progress",
-            "not addressed",
-            "fixed",
-            "dropped",
-            "gone",
-            "—",
-        ];
-        let found = words.into_iter().find(|w| row.ends_with(w));
-        found
-            .unwrap_or_else(|| panic!("no status: {row}"))
-            .to_owned()
-    };
-    rows.iter().map(last).collect()
+    let found = rows.into_iter().find(|row| row.contains(what));
+    found.unwrap_or_else(|| panic!("no row says {what}: {screen}"))
 }
 
 #[test]
-fn the_table_has_project_test_suggestion_seen_evidence_and_status() {
-    let screen = at(&story(), "7", ROOMY);
-    let head = screen
-        .lines()
-        .find(|l| l.contains(" SUGGESTION "))
-        .expect("the heads");
-    let heads = [
-        "PROJECT",
-        "TEST",
-        "SUGGESTION",
-        "SEEN",
-        "EVIDENCE",
-        "STATUS",
-    ];
-    let at_ = heads.map(|h| head.find(h).unwrap_or_else(|| panic!("{h}: {head}")));
-    assert!(at_.is_sorted(), "{head}");
-    let rows = rows(&screen);
-    let split = rows
-        .iter()
-        .find(|r| r.contains("Split"))
-        .expect("the split");
-    assert!(
-        split.contains("fastgate") && split.contains("6× since"),
-        "{split}"
-    );
-    // Speed's slowdown of api keeps the stored history of the analysis' own.
-    let api = rows.iter().find(|r| r.contains(" api ")).expect("api");
-    assert!(
-        api.contains("38 full runs") && api.ends_with("not addressed"),
-        "{api}"
-    );
-    // A folder is worked out by the page each time, so it has no status.
-    let folder = rows
-        .iter()
-        .find(|r| r.contains("Delete builds"))
-        .expect("a folder");
-    assert!(folder.ends_with('—'), "{folder}");
+fn a_stored_one_has_a_status_and_one_of_the_last_days_has_none() {
+    let screen = at(&story(), "");
+    assert!(row(&screen, SPLIT).contains("in progress"), "{screen}");
+    let slower = row(&screen, "slowdown in api");
+    assert!(slower.contains("not addressed"), "{screen}");
+    for what in ["fastgate set the end", "Delete the builds"] {
+        assert!(row(&screen, what).contains('—'), "{screen}");
+    }
 }
 
 #[test]
 fn x_moves_a_stored_status_on_and_the_row_shows_it() {
-    let mut s = Stage::new(story());
-    s.styled(ROOMY.0, ROOMY.1);
-    s.press("7 end");
-    let before = statuses(&s.screen(ROOMY.0, ROOMY.1));
-    assert_eq!(before.last().map(String::as_str), Some("in progress"));
+    let mut stage = marked(&story(), SPLIT);
     for (want, words) in [
         ("fixed", "fixed"),
         ("dropped", "dropped"),
         ("not-started", "not started"),
+        ("in-progress", "in progress"),
     ] {
-        s.did.clear();
-        s.press("x");
-        let marks: Vec<&Effect> = s
-            .did
-            .iter()
-            .filter(|e| matches!(e, Effect::Work(Work::Mark { .. })))
+        stage.did.clear();
+        stage.press("x");
+        let marks: Vec<&Effect> = (stage.did.iter())
+            .filter(|effect| matches!(effect, Effect::Work(Work::Mark { .. })))
             .collect();
         let [
             Effect::Work(Work::Mark {
@@ -92,108 +45,109 @@ fn x_moves_a_stored_status_on_and_the_row_shows_it() {
             }),
         ] = marks[..]
         else {
-            panic!("one mark: {:?}", s.did);
+            panic!("one mark: {:?}", stage.did);
         };
-        assert_eq!(status, want);
-        assert_eq!(project, super::FASTGATE);
+        assert_eq!((status.as_str(), project.as_str()), (want, super::FASTGATE));
         assert!(key.starts_with("FG6910:test:fastgate:"), "{key}");
-        let screen = s.screen(ROOMY.0, ROOMY.1);
-        assert!(statuses(&screen).contains(&words.to_owned()), "{screen}");
+        let screen = stage.screen(ROOMY.0, ROOMY.1);
+        assert!(row(&screen, SPLIT).contains(words), "{screen}");
+        let notice = format!("5a1c09e2 is {words}.");
+        assert!(screen.contains(&notice), "{screen}");
+    }
+}
+
+#[test]
+fn a_closed_one_goes_after_the_open_ones_and_wins_nothing() {
+    for closed in ["fixed", "dropped", "gone"] {
+        let mut doc = story();
+        for tracked in stored(&mut doc)
+            .projects
+            .iter_mut()
+            .flat_map(|p| &mut p.tracked)
+        {
+            if tracked.key.contains("admission") {
+                tracked.status = closed.into();
+            }
+        }
+        let screen = at(&doc, "");
+        let rows = rows(&screen);
+        let last = rows.last().expect("rows");
+        assert!(last.contains(SPLIT) && last.ends_with('—'), "{screen}");
+        assert!(screen.contains("open and 1 closed"), "{screen}");
+        // Nobody's analysis finds it any more, so it is only counted.
+        for project in &mut stored(&mut doc).projects {
+            project
+                .suggestions
+                .retain(|s| !s.message.starts_with(SPLIT));
+        }
+        let screen = at(&doc, "");
+        assert!(!screen.contains("admission"), "{screen}");
+        let help = said(&at(&doc, "?"));
         assert!(
-            screen.contains(&format!("5a1c09e2 is {words}.")),
-            "{screen}"
+            help.contains("1 closed one that no analysis finds"),
+            "{help}"
         );
     }
 }
 
 #[test]
-fn a_closed_suggestion_goes_after_the_open_ones() {
-    for closed in ["dropped", "gone"] {
-        let mut doc = story();
-        for project in &mut stored(&mut doc).projects {
-            for t in &mut project.tracked {
-                if t.status == "not-started" {
-                    t.status = closed.into();
-                }
-            }
-        }
-        let shown = statuses(&at(&doc, "7", ROOMY));
-        assert_eq!(shown.last().map(String::as_str), Some(closed), "{shown:?}");
-        assert_eq!(shown.iter().filter(|s| *s == closed).count(), 1);
+fn an_open_one_that_the_last_analysis_missed_stands_by_its_key() {
+    let mut doc = story();
+    for project in &mut stored(&mut doc).projects {
+        project.suggestions.clear();
     }
+    let screen = at(&doc, "");
+    let shown = row(&screen, "FG6910:test:fastgate:");
+    assert!(shown.contains("in progress"), "{screen}");
 }
 
 #[test]
-fn x_on_one_the_page_works_out_says_why_it_has_no_status() {
-    let mut s = Stage::new(story());
-    s.press("7");
-    let folder = rows(&s.screen(ROOMY.0, ROOMY.1))
-        .iter()
-        .position(|r| r.contains("Delete"));
-    for _ in 0..folder.expect("a folder") {
-        s.press("down");
-    }
-    s.did.clear();
-    s.press("x");
-    assert!(
-        !s.did
-            .iter()
-            .any(|e| matches!(e, Effect::Work(Work::Mark { .. }))),
-        "{:?}",
-        s.did
-    );
-    let screen = s.screen(ROOMY.0, ROOMY.1);
+fn x_on_one_that_the_runs_show_says_why_it_has_no_status() {
+    let mut stage = marked(&story(), "Delete the builds");
+    stage.did.clear();
+    stage.press("x");
+    let marks = |effect: &Effect| matches!(effect, Effect::Work(Work::Mark { .. }));
+    assert!(!stage.did.iter().any(marks), "{:?}", stage.did);
+    let screen = stage.screen(ROOMY.0, ROOMY.1);
     assert!(said(&screen).contains("so it has no status"), "{screen}");
 }
 
 #[test]
 fn a_status_that_is_not_saved_says_why() {
-    let mut s = Stage::new(story());
-    s.press("7");
-    s.send(Msg::Marked {
+    let mut stage = on(&story(), "");
+    stage.send(Msg::Marked {
         status: "fixed".into(),
         saved: Err("the store is locked".into()),
     });
-    let screen = s.screen(ROOMY.0, ROOMY.1);
-    assert!(
-        screen.contains("The status is not saved: the store is locked"),
-        "{screen}"
-    );
+    let screen = stage.screen(ROOMY.0, ROOMY.1);
+    let says = "The status is not saved: the store is locked";
+    assert!(screen.contains(says), "{screen}");
 }
 
 #[test]
 fn a_status_word_this_view_does_not_know_reads_unknown() {
     let mut doc = story();
-    for project in &mut stored(&mut doc).projects {
-        for t in &mut project.tracked {
-            t.status = "snoozed".into();
-        }
+    for tracked in stored(&mut doc)
+        .projects
+        .iter_mut()
+        .flat_map(|p| &mut p.tracked)
+    {
+        tracked.status = "snoozed".into();
     }
-    let shown = statuses_or_unknown(&at(&doc, "7", ROOMY));
-    assert!(shown.iter().any(|s| s == "unknown"), "{shown:?}");
-    assert!(!shown.iter().any(|s| s == "not started"), "{shown:?}");
-}
-
-fn statuses_or_unknown(screen: &str) -> Vec<String> {
-    let rows = rows(screen);
-    let words = rows
-        .iter()
-        .map(|row| row.split_whitespace().last().unwrap_or("").to_owned());
-    words.collect()
+    let screen = at(&doc, "");
+    let row = row(&screen, SPLIT);
+    assert!(row.contains("unknown") && !row.contains("not started"));
 }
 
 #[test]
-fn the_detail_says_what_it_saves_or_why_nothing_says() {
-    let mut s = Stage::new(story());
-    s.press("7 end");
-    let screen = said(&s.screen(ROOMY.0, ROOMY.1));
-    assert!(
-        screen.contains("Saves unknown. Nothing measured says what the other tests"),
-        "{screen}"
-    );
-    assert!(screen.contains("Status in progress x sets it"), "{screen}");
-    assert!(screen.contains("Seen 6× since"), "{screen}");
-    s.press("home");
-    let screen = said(&s.screen(ROOMY.0, ROOMY.1));
-    assert!(screen.contains("Saves ~5m 16s a day"), "{screen}");
+fn the_detail_has_a_line_for_each_fact_of_its_history() {
+    let screen = marked(&story(), SPLIT).screen(ROOMY.0, ROOMY.1);
+    for says in [
+        "│ Status     in progress. x sets it",
+        "│ Its ID     5a1c09e2",
+        "│ Seen       6 times since Tue",
+        "│ How sure   at most",
+    ] {
+        assert!(screen.contains(says), "{says}\n{screen}");
+    }
 }

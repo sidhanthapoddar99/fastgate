@@ -1,13 +1,14 @@
 //! `fastgate analyze trend <TARGET>`: one target over the days and the versions of fastgate.
 
 use super::super::args::{Asked, filters_but};
+use super::super::many::days;
 use super::super::page::{Column, Page, count};
 use super::super::source::{self, Source, Told};
 use super::super::summary::what_was_read;
-use super::{Unit, WAITS, rule, runs, said};
+use super::{Unit, WAITS, rule, runs};
 use crate::frame::spec::{Doc, Example, Failure, Outcome};
 use clap::{Arg, ArgMatches, Command};
-use fastgate_analytics::{commands, local_time};
+use fastgate_analytics::commands;
 use fastgate_analyze::{Read, Sides, Trend, Turn};
 
 pub(in super::super) const DOC: Doc = Doc {
@@ -83,10 +84,7 @@ pub(in super::super) fn run(m: &ArgMatches) -> Result<Outcome, Failure> {
     asked.runs.retain(|run| asked.filter.keeps(run));
     let runs: Vec<&commands::Command> = asked.runs.iter().collect();
     let read = Read::of(&runs);
-    let days = match read.first_ms.zip(read.last_ms) {
-        Some((first, last)) => local_time::days(first, last)?,
-        None => Vec::new(),
-    };
+    let days = days(&read)?;
     let trends = fastgate_analyze::trend(&runs, target, &days);
     Ok(Outcome::new()
         .text(page(&source.told, &asked, &read, &trends))
@@ -189,7 +187,7 @@ fn turned(unit: Unit, turn: &Turn) -> String {
     format!(
         "from {} on {}: {} before, {} since{version}",
         turn.day,
-        said(change.verdict, change.by, change.can_be_waiting),
+        change.said(),
         side(&change.before),
         side(&change.after)
     )

@@ -130,10 +130,20 @@ const SHOTS: &[(&str, &str, (u16, u16), Scheme)] = &[
         Scheme::Violet,
     ),
     ("remote-ci", "6 esc tab", (120, 40), Scheme::Violet),
-    ("analytics", "7 esc up", (120, 40), Scheme::Violet),
     ("slop-guard", "7 esc tab tab", (120, 40), Scheme::Violet),
     ("code-quality", "8 esc up", (120, 40), Scheme::Violet),
 ];
+
+/// What the runs say together, each tab at both of [`STUDY_SIZES`].
+const STUDY: &[(&str, &str)] = &[
+    ("analytics-summary", "7 esc up enter"),
+    ("analytics-compare", "7 esc up enter v"),
+    ("analytics-waits", "7 esc up enter v v"),
+    ("analytics-reuse", "7 esc up enter v v v"),
+    ("analytics-failures", "7 esc up enter v v v v"),
+    ("improve-list", "7"),
+];
+const STUDY_SIZES: [(u16, u16); 2] = [(120, 40), (190, 60)];
 
 #[test]
 #[ignore = "draws pictures for a person to look at"]
@@ -167,6 +177,13 @@ fn pictures() {
             light,
             Some(&LIGHT),
         );
+    }
+    for (name, keys) in STUDY.iter().filter(|s| wanted(s.0)) {
+        for size in STUDY_SIZES {
+            let file = format!("{name}-{}x{}.svg", size.0, size.1);
+            let dark = Theme::exact(Scheme::Violet);
+            draw(folder, &file, keys, size, dark, None);
+        }
     }
     if !only.split(',').any(|o| o == "readme") {
         return;

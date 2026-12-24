@@ -1,0 +1,185 @@
+//! What Analytics and Improve are made of: key numbers, and lists whose rows each have facts, a
+//! command that shows more and a place that Enter opens. Each page fills these in, and here they
+//! are drawn, found, opened and copied in one way.
+
+pub(crate) mod facts;
+mod table;
+pub(crate) use table::{Cell, Goes, Head, List, More, Row};
+
+use crate::cx::{Cx, Gap};
+use crate::pages::{Copied, Detail, Drawn, Enter, Item, Page, Room, RowKey, Section, Tile};
+use crate::say::fitting;
+use crate::theme::Role;
+use crate::widgets::details::{Shown, command, lead};
+use ratatui::text::Line;
+
+/// A key number and what stands under it, each from its longest form to its shortest.
+#[derive(Clone)]
+pub(crate) struct Number {
+    name: &'static str,
+    says: Vec<String>,
+    under: Vec<String>,
+}
+
+impl Number {
+    pub(crate) fn new(name: &'static str, says: &[String], under: &[String]) -> Self {
+        Self {
+            name,
+            says: says.to_vec(),
+            under: under.to_vec(),
+        }
+    }
+
+    /// One that is not there, and in a word why.
+    pub(crate) fn missing(name: &'static str, gap: &Gap) -> Self {
+        Self::new(name, &[crate::widgets::gap_word(gap).to_owned()], &[])
+    }
+
+    /// The first `most` of them side by side.
+    pub(crate) fn tiles(cx: &Cx<'_>, numbers: &[Self], most: usize) -> Vec<Tile> {
+        let most = most.min(numbers.len());
+        let room = cx.tile_room(u16::try_from(most).unwrap_or(1));
+        let tile = |number: &Self| Tile {
+            label: number.name.to_owned(),
+            value: Line::raw(fitting(&number.says, room)),
+            context: Line::from(cx.theme.span(Role::Dim, fitting(&number.under, room))),
+        };
+        numbers.iter().take(most).map(tile).collect()
+    }
+}
+
+/// The lists of a page, one under the other.
+#[derive(Default)]
+pub(crate) struct Lists {
+    lists: Vec<List>,
+    /// Each row of the page as its list and its place there.
+    places: Vec<(usize, usize)>,
+}
+
+impl Lists {
+    pub(crate) fn new(lists: Vec<List>) -> Self {
+        let of_list = |(at, list): (usize, &List)| {
+            let rows = 0..list.rows.len();
+            rows.map(move |row| (at, row)).collect::<Vec<_>>()
+        };
+        let places = lists.iter().enumerate().flat_map(of_list).collect();
+        Self { lists, places }
+    }
+
+    pub(crate) fn at(&self, at: usize) -> Option<(&List, &Row)> {
+        let (list, row) = self.places.get(at)?;
+        let list = self.lists.get(*list)?;
+        Some((list, list.rows.get(*row)?))
+    }
+
+    fn row_at(&self, at: usize) -> Option<&Row> {
+        self.at(at).map(|(_, row)| row)
+    }
+
+    /// In the order of the lists. A page that sorts adds what it sorts by.
+    pub(crate) fn items(&self, cx: &Cx<'_>) -> Vec<Item> {
+        let item = |(at, (group, _)): (usize, &(usize, usize))| {
+            let row = self.row_at(at)?;
+            Some(Item {
+                key: RowKey(row.key.clone()),
+                group: *group,
+                find: row.find(cx),
+                vals: Vec::new(),
+            })
+        };
+        self.places.iter().enumerate().filter_map(item).collect()
+    }
+
+    pub(crate) fn sections(&self, cx: &Cx<'_>) -> Vec<Section> {
+        let section = |list: &List| {
+            let title = Some(list.title.clone());
+            Section::new(title, true, list.columns(cx.list))
+        };
+        self.lists.iter().map(section).collect()
+    }
+
+    pub(crate) fn row(&self, cx: &Cx<'_>, at: usize, drawn: Drawn<'_>) -> Vec<Line<'static>> {
+        let row = self.at(at);
+        row.map_or_else(Vec::new, |(list, row)| row.draw(cx, list, drawn))
+    }
+
+    /// What the row is, its facts, and the command that shows more.
+    pub(crate) fn detail(&self, cx: &Cx<'_>, at: usize, room: Room) -> Detail {
+        let Some(row) = self.row_at(at) else {
+            return Detail::default();
+        };
+        let t = cx.theme;
+        let mut lines = lead(t, &crate::clean::text(&row.name), room.width);
+        lines.push(Line::default());
+        lines.extend(facts::lines(t, &row.facts, room.width));
+        lines.push(Line::default());
+        let shown = Shown::Command {
+            text: &row.more.text,
+            note: row.more.note.as_deref(),
+        };
+        lines.extend(command(t, row.more.name, shown, room.width));
+        lines.truncate(usize::from(room.rows));
+        Detail::details(Line::default(), lines)
+    }
+
+    pub(crate) fn enter(&self, cx: &Cx<'_>, at: Option<usize>) -> Enter {
+        let Some(row) = at.and_then(|at| self.row_at(at)) else {
+            return Enter::Nothing;
+        };
+        let go = |page, row| Enter::Go {
+            page,
+            project: cx.scope.project.clone(),
+            find: String::new(),
+            row: Some(row),
+        };
+        match &row.goes {
+            Goes::Run(id) if is_listed(cx, id) => Enter::Run(id.clone()),
+            Goes::Target {
+                project,
+                kind,
+                target,
+            } if on_speed(cx, (project, kind, target)) => {
+                go(Page::Speed, RowKey::target(project, kind, target))
+            }
+            Goes::Finding(key) => go(Page::Improve, RowKey(key.clone())),
+            // The lists of the other pages hold less than what was read here. The command tells of
+            // every kept run.
+            _ => Enter::Copy,
+        }
+    }
+
+    pub(crate) fn copy(&self, at: usize) -> Option<Copied> {
+        let more = &self.row_at(at)?.more;
+        Some(Copied::Text {
+            text: more.text.clone(),
+            folder: more.folder.clone(),
+            note: more.note.clone(),
+        })
+    }
+
+    pub(crate) fn run_id(&self, at: usize) -> Option<String> {
+        let mut facts = self.row_at(at)?.facts.iter().flatten();
+        facts.find(|fact| fact.is_id).map(|fact| fact.says.clone())
+    }
+
+    pub(crate) fn linked_run(&self, cx: &Cx<'_>, at: usize) -> Option<String> {
+        match &self.row_at(at)?.goes {
+            Goes::Run(id) => Some(id.clone()).filter(|id| is_listed(cx, id)),
+            _ => None,
+        }
+    }
+}
+
+fn is_listed(cx: &Cx<'_>, id: &str) -> bool {
+    cx.runs().iter().any(|run| run.id == id)
+}
+
+/// Whether Speed has a row for this unit: a run of it in the days that are chosen there.
+fn on_speed(cx: &Cx<'_>, (project, kind, target): (&str, &str, &str)) -> bool {
+    let window = cx.scope.range.window();
+    let targets = cx.commands().map_or(&[][..], |c| &c.targets);
+    targets.iter().any(|day| {
+        let same = day.project == project && day.kind == kind && day.target == target;
+        same && window.holds(day.age) && day.runs + day.reused > 0
+    })
+}

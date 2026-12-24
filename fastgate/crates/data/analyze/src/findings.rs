@@ -24,14 +24,14 @@ use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::time::Duration;
 
-/// How many findings an answer has at most.
+/// How many findings the answer about many runs has at most.
 pub const MOST: usize = 5;
 /// One part in so many of the time of all the runs is the least that is worth a line.
 const WORTH: u32 = 100;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Findings {
-    /// The one with the most hours first, at most [`MOST`].
+    /// The one with the most hours first.
     pub first: Vec<Finding>,
     /// How many more there are, each with fewer hours. One below a hundredth of the time of the
     /// runs is none.
@@ -84,6 +84,16 @@ pub enum Sure {
     AtMost,
     /// Worked out from records that do not say it themselves.
     Likely,
+}
+
+impl Sure {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Measured => "measured",
+            Self::AtMost => "at most",
+            Self::Likely => "likely",
+        }
+    }
 }
 
 /// What shows more of a finding.
@@ -158,8 +168,9 @@ impl Found<'_> {
     }
 }
 
-/// What the rules find in these runs, oldest first. `days` are the local days of the runs.
-pub fn findings(runs: &[&Command], days: &[Day]) -> Findings {
+/// What the rules find in these runs, oldest first, with at most `most` findings told. `days` are
+/// the local days of the runs.
+pub fn findings(runs: &[&Command], days: &[Day], most: usize) -> Findings {
     let mut all: Vec<(String, Found<'_>)> = Vec::new();
     for (project, runs) in groups(runs, |run| run.project.clone()) {
         let found = [
@@ -181,8 +192,8 @@ pub fn findings(runs: &[&Command], days: &[Day]) -> Findings {
         let what = (project.clone(), found.rule, about);
         (Reverse(found.time()), what)
     });
-    let more = all.len().saturating_sub(MOST);
-    all.truncate(MOST);
+    let more = all.len().saturating_sub(most);
+    all.truncate(most);
     let mut counted = HashMap::new();
     let first = all.into_iter();
     Findings {
@@ -254,7 +265,17 @@ impl<'a> TargetCosts<'a> {
     /// How much earlier the runs would have ended at most without the target of this kind. `None`
     /// when it did not run in them, or none of them says when.
     pub fn at_the_end(&self, kind: &str, target: &str) -> Option<Duration> {
-        self.ends.time(About { kind, target })
+        self.at_the_end_by(kind, target, Duration::MAX)
+    }
+
+    /// The same when a change wins no more than `most` of one run.
+    pub(crate) fn at_the_end_by(
+        &self,
+        kind: &str,
+        target: &str,
+        most: Duration,
+    ) -> Option<Duration> {
+        self.ends.time(About { kind, target }, most)
     }
 
     /// What it cost that the target of this kind is slower than it was, from a day that began by

@@ -161,6 +161,12 @@ impl Time {
         ))
     }
 
+    /// `2026-12-12` for a day this many days ago.
+    pub(crate) fn day_of(&self, age: u32) -> Option<String> {
+        let (year, month, of_month) = date(self.day(self.at_ms)? - i64::from(age));
+        Some(format!("{year:04}-{:02}-{of_month:02}", month + 1))
+    }
+
     /// The local hour now, 0 to 23.
     pub(crate) fn hour(&self) -> Option<u8> {
         let of_day = self.local(self.at_ms)?.rem_euclid(DAY_MS);
@@ -168,17 +174,27 @@ impl Time {
     }
 }
 
-/// The month from 0 and the day of the month, from the days since 1 January 1970. The years
-/// begin in March here, so a leap day is the last day of its year.
+/// The month from 0 and the day of the month, from the days since 1 January 1970.
 fn month_and_day(days: i64) -> (usize, i64) {
+    let (_, month, day) = date(days);
+    (month, day)
+}
+
+/// The year, the month from 0 and the day of the month, from the days since 1 January 1970. The
+/// years begin in March here, so a leap day is the last day of its year.
+fn date(days: i64) -> (i64, usize, i64) {
     const ERA: i64 = 146_097;
-    let of_era = (days + 719_468).rem_euclid(ERA);
+    let (era, of_era) = (
+        (days + 719_468).div_euclid(ERA),
+        (days + 719_468).rem_euclid(ERA),
+    );
     let year = (of_era - of_era / 1_460 + of_era / 36_524 - of_era / 146_096) / 365;
     let of_year = of_era - (365 * year + year / 4 - year / 100);
     let from_march = (5 * of_year + 2) / 153;
     let day = of_year - (153 * from_march + 2) / 5 + 1;
     let month = usize::try_from((from_march + 2) % 12).unwrap_or(0);
-    (month, day)
+    // January and February belong to the year that began in the March before.
+    (era * 400 + year + i64::from(month < 2), month, day)
 }
 
 #[cfg(test)]
@@ -216,6 +232,17 @@ mod tests {
         assert_eq!(t.weekday(0), Some("Sat"));
         assert_eq!(t.age(at(0, 0, 0)), Some(0));
         assert_eq!(t.age(at(0, 0, 0) - 1), Some(1));
+    }
+
+    #[test]
+    fn a_day_so_many_days_ago_has_its_date_across_months_years_and_leap_days() {
+        let of = |age| india().day_of(age);
+        assert_eq!(of(0).as_deref(), Some("2026-12-12"));
+        assert_eq!(of(6).as_deref(), Some("2026-12-06"));
+        assert_eq!(of(12).as_deref(), Some("2026-11-30"));
+        assert_eq!(of(346).as_deref(), Some("2025-12-31"));
+        // 2024 had 366 days.
+        assert_eq!(of(346 + 365 + 306).as_deref(), Some("2024-02-29"));
     }
 
     #[test]

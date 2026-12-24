@@ -13,6 +13,7 @@ pub(crate) mod opened;
 mod shown;
 pub(crate) mod trail;
 
+use crate::analysis::Analyses;
 use crate::clean;
 use crate::copy::Takes;
 use crate::cx::{Cx, Facts};
@@ -95,6 +96,8 @@ pub(crate) struct App {
     pub(crate) upgrade: crate::updates::Upgrade,
     pub(crate) export: crate::export::Export,
     pub(crate) projects: crate::projects::Projects,
+    /// What `fastgate analyze` and `fastgate improve` said to the pages about many runs.
+    pub(crate) analyses: Analyses,
     /// How many choices of the person are being saved.
     pub(crate) saving: usize,
     /// When the last key, click or move of the mouse came, by the steady clock.
@@ -120,6 +123,7 @@ impl App {
                 project: None,
                 range: Range::Week,
                 look: Default::default(),
+                study: Default::default(),
                 narrowed: false,
                 temporary: false,
             },
@@ -142,6 +146,7 @@ impl App {
             upgrade: crate::updates::Upgrade::NotAsked,
             export: crate::export::Export::NotStarted,
             projects: crate::projects::Projects::default(),
+            analyses: Analyses::default(),
             saving: 0,
             touched_ms: 0,
             back: None,
@@ -209,6 +214,10 @@ impl App {
             Msg::CameBack(said) => self.come_back(&said),
             Msg::Export(step) => self.export_came(step),
             Msg::Projects(answer) => effects = self.projects_came(answer),
+            Msg::Analysed { ask, read } => {
+                self.analyses.came(ask, read);
+                self.need = Need::Document;
+            }
             Msg::Integrations(read) => {
                 self.agents = crate::cx::Agents::Read(read);
                 self.need = Need::Document;
@@ -355,6 +364,7 @@ impl App {
             catalogue: &self.catalogue,
             agents: &self.agents,
             projects: &self.projects,
+            analyses: &self.analyses,
             export: &self.export,
             upgrade: &self.upgrade,
             width,

@@ -172,12 +172,15 @@ pub(crate) fn filled(line: Line<'static>, width: u16, side: Side) -> Line<'stati
 /// `reading…` for what the next document has, `none yet` where there is nothing to read, else
 /// `unknown`. Why is one key away.
 pub(crate) fn gap(t: &Theme, gap: &Gap) -> Span<'static> {
-    let word = match gap {
+    t.span(Role::Dim, gap_word(gap))
+}
+
+pub(crate) fn gap_word(gap: &Gap) -> &'static str {
+    match gap {
         Gap::Reading => "reading…",
         Gap::Nothing(_) => "none yet",
         Gap::Unknown(_) => UNKNOWN,
-    };
-    t.span(Role::Dim, word)
+    }
 }
 
 /// For a thing that does not exist here.

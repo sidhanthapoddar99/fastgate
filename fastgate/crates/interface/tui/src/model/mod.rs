@@ -8,6 +8,7 @@ pub(crate) mod names;
 pub(crate) mod runs;
 pub(crate) mod speed;
 pub(crate) mod spent;
+pub(crate) mod study;
 pub(crate) mod sum;
 pub(crate) mod time;
 pub(crate) mod totals;

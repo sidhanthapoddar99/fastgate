@@ -28,6 +28,8 @@ const SPLIT: &str = "FG6918";
 pub enum Wins {
     /// Its target ends earlier.
     EarlierEnd,
+    /// The same, by no more than [`split_wins`] in one run.
+    SplitTest,
     /// Its target is as fast as it was.
     OldTime,
 }
@@ -36,10 +38,20 @@ pub enum Wins {
 /// targets and not cases, and output or memory near its limit costs no time that they know.
 pub fn wins(code: &str, subject: Option<&str>) -> Option<Wins> {
     match code {
+        LONG_POLE if subject.is_some() => Some(Wins::SplitTest),
         LONG_POLE | LONG_TAIL | CONCENTRATION | IMBALANCE | SPLIT => Some(Wins::EarlierEnd),
         TREND if subject.is_none() => Some(Wins::OldTime),
         _ => None,
     }
+}
+
+/// What one run wins at most when the long test that this suggestion names is split: how much longer
+/// it took than its target needs for the other tests. `None` for a suggestion about more than one.
+pub fn split_wins(found: &Insight) -> Option<Duration> {
+    let of = |name| found.evidence.get(name).copied();
+    let (took, others) = of(shape::MEDIAN).zip(of(shape::PEER_FLOOR))?;
+    let is_split = found.code == LONG_POLE;
+    is_split.then(|| Duration::from_millis(took.saturating_sub(others)))
 }
 
 /// Identifies the kind of measured unit, even when two rungs use the same name.

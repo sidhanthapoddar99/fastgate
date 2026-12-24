@@ -1,0 +1,617 @@
+=== summary 80x24 ===
+  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭───────╮    [Summary]  Compare   Waits   Reuse   Failures
+ │ 1 ●3  │
+ │ 2     │  t  Today  [7 days]  30 days   92 days     p  all projects ▾
+ │ 3 ✗2  │ ╭ Command to verd… ╮ ╭ Core time ──╮ ╭ Threads u… ╮ ╭ Waited in l… ╮
+ │ 4     │ │ 2h 27m           │ │ 21h 53m     │ │ 87%        │ │ 21m 35s      │
+ │ 5     │ │ over 56 runs     │ │ all threads │ │ of granted │ │ 15%          │
+ │ 6     │ ╰──────────────────╯ ╰─────────────╯ ╰────────────╯ ╰──────────────╯
+ │ ·     │ ╭ What to change first, and 4 more on Improve ─────────────────────╮
+ │▌·     │ │ FINDING                                      SURE           TIME │
+ │ 7     │ │▌fastgate set the end of 21 of 21 runs: 1h0…  at most      1h 03m │
+ │ · !2  │ │ api set the end of 21 of 21 runs: 33m55s i…  at most     33m 55s │
+ │ ·     │ │ 7 commands ran again after the same comman…  likely      24m 09s │
+ │ ·     │ │ fastgate reused no pass, and set the end o…  likely      21m 00s │
+ │ 8     │ │ 21 runs waited 19m01s for memory             measured    19m 01s │
+ │ 9 !1  │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╭ Details ─────────────────────────────────────────────────────────╮
+ │ ·     │ │ fastgate set the end of 21 of 21 runs: 1h03m in which nothing    │
+ │ ·     │ │ else still ran                                                   │
+ │ ?     │ │                                                                  │
+ │ ·     │ │ Project   fastgate                                               │
+ ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
+
+ ↑↓ select  Enter its runs  / find  c copy  t range  Tab tab  ? explain  q quit
+=== summary 120x40 ===
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮    [Summary]  Compare   Waits   Reuse   Failures
+ │ Now           ●3 1 │
+ │ Runs             2 │  t  Today  [7 days]  30 days   92 days     p  all projects ▾   e  this machine ▾
+ │ Errors        ✗2 3 │ ╭ Command to verdict ──╮ ╭ Core time ───╮ ╭ Threads used ──╮ ╭ Waited in line ──╮ ╭ Failed ───╮
+ │                    │ │ 2h 27m               │ │ 21h 53m      │ │ 87%            │ │ 21m 35s          │ │ 4 runs    │
+ │ Resources          │ │ over 56 runs         │ │ all threads  │ │ of granted     │ │ 15%              │ │ 9m 38s    │
+ │ Speed            4 │ ╰──────────────────────╯ ╰──────────────╯ ╰────────────────╯ ╰──────────────────╯ ╰───────────╯
+ │ Disk             5 │ ╭ Where the time went ────────────────────────────────────────────────────────────────────────╮
+ │ Activity         6 │ │ waited in line  ━━━━━━━━━───────────────────────────────────────────────────  21m 35s  15%  │
+ │ Remote CI        · │ │ got ready       ╸───────────────────────────────────────────────────────────      56s  <1%  │
+ │                    │ │ built           ━━━━━━━━━━━━━━━━━━━━━───────────────────────────────────────  51m 20s  35%  │
+ │ Analytics          │ │ tested          ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╸──────────────────────────────   1h 12m  49%  │
+ │▌Analytics        · │ │ finished up     ╸───────────────────────────────────────────────────────────      56s  <1%  │
+ │ Improve          7 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Vulnerable    !2 · │ ╭ What to change first, and 4 more on Improve ─────╮ ╭ Details ───────────────────────────────╮
+ │ AI slop guard    · │ │ FINDING                       SURE          TIME │ │ fastgate set the end of 21 of 21 runs: ▐
+ │ Code quality     · │ │▌fastgate set the end of 21 o… at most     1h 03m │ │ 1h03m in which nothing else still ran  ▐
+ │                    │ │ api set the end of 21 of 21 … at most    33m 55s │ │                                        ▐
+ │ Settings           │ │ 7 commands ran again after t… likely     24m 09s │ │ Project   fastgate                     ▐
+ │ In force         8 │ │ fastgate reused no pass, and… likely     21m 00s │ │ Target    fastgate                     ▐
+ │ Global        !1 9 │ │ 21 runs waited 19m01s for me… measured   19m 01s │ │ Kind      test                         ▐
+ │ Project          · │ ╰──────────────────────────────────────────────────╯ │                                        ▐
+ │ Project local    · │ ╭ Targets that ran the longest, 6 of 6 ────────────╮ │ Time      1h 03m                       ▐
+ │ Export           · │ │ TARGET                                      TIME │ │ How sure  at most                      ▐
+ │                    │ │ fastgate                                  1h 03m │ │ Runs      21                           ▐
+ │ Help             ? │ │ api                                      47m 55s │ │                                        ▐
+ │ Integrations     · │ │ web                                      14m 00s │ │ Evidence  In all of them it took       ▐
+ │                    │ │ typecheck                                 8m 45s │ │           28m00s to build and 35m28s   ▐
+ │                    │ │ lint                                      6m 39s │ │           to test                      ▐
+ │ Machine            │ │ rust                                      3m 44s │ │ Meaning   So much earlier the runs had ▐
+ │ Processor      72% │ ╰──────────────────────────────────────────────────╯ │           ended without fastgate. A    ▐
+ │ Memory         65% │ ╭ Runs that took the longest ──────────── 3 of 10 ─╮ │           faster or a split one wins a ▐
+ │ Writes    212 MB/s │ │ COMMAND                                     TOOK │ │           part of it                   ▐
+ │                    │ │ gate --all                                4m 44s │ │                                        ▐
+ │ fastgate slot-3    │ │ gate --all                                4m 44s │ │ ── See more ────────────────────────── │
+ │ ○ this project     │ │ gate --all                                4m 43s │ │ fastgate analyze --project             │
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰──────────── ↓ 2 below, J or the wheel ─╯
+
+ ↑↓ select  Enter its runs  / find  c copy  p project  t range  Tab tab  e export                     ? explain  q quit
+=== summary 190x60 ===
+  ◆ fastgate  0.1.230                                                                                                                 read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮    [Summary]  Compare   Waits   Reuse   Failures
+ │ Now           ●3 1 │
+ │ Runs             2 │  t  Today  [7 days]  30 days   92 days     p  all projects ▾   e  this machine ▾
+ │ Errors        ✗2 3 │ ╭ Command to verdict ───────────╮ ╭ Core time ────────────────────────╮ ╭ Threads used ──────────────╮ ╭ Waited in line ───────────╮ ╭ Failed ──────────────────────╮
+ │                    │ │ 2h 27m                        │ │ 21h 53m                           │ │ 87%                        │ │ 21m 35s                   │ │ 4 runs                       │
+ │ Resources          │ │ over 56 runs                  │ │ the work of all threads           │ │ of those granted           │ │ 15% of the time           │ │ 7%, took 9m 38s              │
+ │ Speed            4 │ ╰───────────────────────────────╯ ╰───────────────────────────────────╯ ╰────────────────────────────╯ ╰───────────────────────────╯ ╰──────────────────────────────╯
+ │ Disk             5 │ ╭ Where the time went ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ Activity         6 │ │ waited in line  ━━━━━━━━━───────────────────────────────────────────────────  21m 35s  15%        Runs       56                                                   │
+ │ Remote CI        · │ │ got ready       ╸───────────────────────────────────────────────────────────      56s  <1%        Projects   3                                                    │
+ │                    │ │ built           ━━━━━━━━━━━━━━━━━━━━━───────────────────────────────────────  51m 20s  35%        First run  5 Dec 16:32                                          │
+ │ Analytics          │ │ tested          ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╸──────────────────────────────   1h 12m  49%        Last run   Fri 21:42                                            │
+ │▌Analytics        · │ │ finished up     ╸───────────────────────────────────────────────────────────      56s  <1%                                                                        │
+ │ Improve          7 │ ╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Vulnerable    !2 · │ ╭ What to change first, and 4 more on Improve ───────────────────────────────────────────╮ ╭ Details ───────────────────────────────────────────────────────────────╮
+ │ AI slop guard    · │ │ FINDING                                                            SURE           TIME │ │ fastgate set the end of 21 of 21 runs: 1h03m in which nothing else     │
+ │ Code quality     · │ │▌fastgate set the end of 21 of 21 runs: 1h03m in which nothing el…  at most      1h 03m │ │ still ran                                                              │
+ │                    │ │ api set the end of 21 of 21 runs: 33m55s in which nothing else s…  at most     33m 55s │ │                                                                        │
+ │ Settings           │ │ 7 commands ran again after the same command was green at the sam…  likely      24m 09s │ │ Project   fastgate                                                     │
+ │ In force         8 │ │ fastgate reused no pass, and set the end of 7 runs in which it r…  likely      21m 00s │ │ Target    fastgate                                                     │
+ │ Global        !1 9 │ │ 21 runs waited 19m01s for memory                                   measured    19m 01s │ │ Kind      test                                                         │
+ │ Project          · │ ╰────────────────────────────────────────────────────────────────────────────────────────╯ │                                                                        │
+ │ Project local    · │ ╭ Targets that ran the longest, 6 of 6 ──────────────────────────────────────────────────╮ │ Time      1h 03m                                                       │
+ │ Export           · │ │ TARGET                    PROJECT            RAN  REUSED  FAILED  CORE TIME       TIME │ │ How sure  at most                                                      │
+ │                    │ │ fastgate                  ● fastgate          21       0       0    11h 06m     1h 03m │ │ Runs      21                                                           │
+ │ Help             ? │ │ api                       ● harbor            21       0       4     7h 11m    47m 55s │ │                                                                        │
+ │ Integrations     · │ │ web                       ● harbor            21       0       0     1h 24m    14m 00s │ │ Evidence  In all of them it took 28m00s to build and 35m28s to test    │
+ │                    │ │ typecheck                 ● fastgate          21       0       0     1h 10m     8m 45s │ │ Meaning   So much earlier the runs had ended without fastgate. A       │
+ │                    │ │ lint                      ● fastgate          21       0       0    46m 33s     6m 39s │ │           faster or a split one wins a part of it                      │
+ │                    │ │ rust                      ● notebook           7       7       0    14m 56s     3m 44s │ │                                                                        │
+ │                    │ ╰────────────────────────────────────────────────────────────────────────────────────────╯ │ ── See more ────────────────────────────────────────────────────────── │
+ │                    │ ╭ Runs that took the longest ────────────────────────────────────────────────────────────╮ │ fastgate analyze --project fastgate-77ab01cd23ef --target fastgate     │
+ │                    │ │ COMMAND                  PROJECT         STARTED       RESULT        WAITED       TOOK │ │ ⧉ c                                                                    │
+ │                    │ │ gate --all               ● fastgate      Sun 19:02     ✓ passed      1m 15s     4m 44s │ │                                                                        │
+ │                    │ │ gate --all               ● fastgate      Wed 19:02     ✓ passed      1m 15s     4m 44s │ │                                                                        │
+ │                    │ │ gate --all               ● fastgate      5 Dec 19:02   ✓ passed      1m 15s     4m 43s │ │                                                                        │
+ │                    │ │ gate --all               ● fastgate      Tue 19:02     ✓ passed      1m 15s     4m 43s │ │                                                                        │
+ │                    │ │ gate --all               ● fastgate      Fri 19:02     ✓ passed      1m 15s     4m 43s │ │                                                                        │
+ │                    │ │ gate --all               ● fastgate      Mon 19:02     ✓ passed      1m 15s     4m 42s │ │                                                                        │
+ │                    │ │ gate --all               ● fastgate      Thu 19:02     ✓ passed      1m 15s     4m 42s │ │                                                                        │
+ │                    │ │ gate --all               ● fastgate      Sun 17:32     ✓ passed         48s     4m 21s │ │                                                                        │
+ │                    │ │ gate --all               ● fastgate      Wed 17:32     ✓ passed         48s     4m 21s │ │                                                                        │
+ │                    │ │ gate --all               ● fastgate      5 Dec 17:32   ✓ passed         48s     4m 18s │ │                                                                        │
+ │ Machine            │ │                                                                                        │ │                                                                        │
+ │ Processor      72% │ │                                                                                        │ │                                                                        │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                                                        │ │                                                                        │
+ │ 18.8/23.1/32       │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │ Memory         65% │ │                                                                                        │ │                                                                        │
+ │ ━━━━━━━━━━━╸────── │ │                                                                                        │ │                                                                        │
+ │ 18.6/41.3/64.0 GiB │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │ Writes    212 MB/s │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │ fastgate slot-3    │ │                                                                                        │ │                                                                        │
+ │ ○ this project     │ │                                                                                        │ │                                                                        │
+ ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯
+
+ ↑↓ select  Enter its runs  / find  c copy  p project  t range  Tab tab  e export                                                                                           ? explain  q quit
+=== compare 120x40 ===
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮     Summary  [Compare]  Waits   Reuse   Failures
+ │ Now           ●3 1 │
+ │ Runs             2 │  t  Today  [7 days]  30 days   92 days     p  all projects ▾   w  the days before ▾
+ │ Errors        ✗2 3 │ ╭ Before ────╮ ╭ After ─────╮ ╭ Time ─────────────╮ ╭ Core time ────────╮ ╭ Threads used ─────╮
+ │                    │ │ 56 runs    │ │ 56 runs    │ │ 1 less, 0 more    │ │ 1 less, 0 more    │ │ 0 less, 0 more    │
+ │ Resources          │ │            │ │            │ │ of 6 targets      │ │ of 6 targets      │ │ of 6 targets      │
+ │ Speed            4 │ ╰────────────╯ ╰────────────╯ ╰───────────────────╯ ╰───────────────────╯ ╰───────────────────╯
+ │ Disk             5 │ ╭ What got clearly faster or slower ──────────────────────────────────────────────────────────╮
+ │ Activity         6 │ │ Targets, time           ━━━━━━╸───────────────────────────────  1 less  0 more  5 not clear │
+ │ Remote CI        · │ │ Targets, core time      ━━━━━━╸───────────────────────────────  1 less  0 more  5 not clear │
+ │                    │ │ Targets, threads used   ──────────────────────────────────────  0 less  0 more  6 not clear │
+ │ Analytics          │ │ Commands, time          ──────────────────────────────────────  0 less  0 more  4 not clear │
+ │▌Analytics        · │ │ Commands, core time     ──────────────────────────────────────  0 less  0 more  4 not clear │
+ │ Improve          7 │ │ Commands, threads used  ━━━━━━━━━╸────────────────────────────  1 less  0 more  3 not clear │
+ │ Vulnerable    !2 · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ AI slop guard    · │ ╭ Targets on both sides, 6 of 6 ───────────────────╮ ╭ Details ───────────────────────────────╮
+ │ Code quality     · │ │ TARGET                    TIME                   │ │ web                                    ▐
+ │                    │ │▌web                       30% less               │ │                                        ▐
+ │ Settings           │ │ fastgate                  no clear difference    │ │ Project       harbor                   ▐
+ │ In force         8 │ │ lint                      no clear difference    │ │ Kind          test                     ▐
+ │ Global        !1 9 │ │ typecheck                 no clear difference    │ │ Ran in        fastgate run             ▐
+ │ Project          · │ │ api                       no clear difference    │ │                                        ▐
+ │ Project local    · │ │ rust                      no clear difference    │ │ Before        21 runs, 40 cases        ▐
+ │ Export           · │ ╰──────────────────────────────────────────────────╯ │ After         21 runs, 40 cases        ▐
+ │                    │ ╭ Commands on both sides, 4 of 4 ──────────────────╮ │                                        ▐
+ │ Help             ? │ │ COMMAND                   TIME                   │ │ Time          30% less                 ▐
+ │ Integrations     · │ │ run api web               no clear difference    │ │ Before        57s                      ▐
+ │                    │ │ gate --all                no clear difference    │ │ After         40s                      ▐
+ │                    │ │ run rust                  no clear difference    │ │                                        ▐
+ │ Machine            │ │ run rust                  no clear difference    │ │ Core time     30% less                 ▐
+ │ Processor      72% │ │                                                  │ │ Before        5m 42s                   ▐
+ │ Memory         65% │ │                                                  │ │ After         4m 00s                   ▐
+ │ Writes    212 MB/s │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │ Threads used  no clear difference      │
+ │ fastgate slot-3    │ │                                                  │ │ Before        6.0                      │
+ │ ○ this project     │ │                                                  │ │ After         6.0                      │
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰──────────── ↓ 5 below, J or the wheel ─╯
+
+ ↑↓ select  Enter its times  / find  c copy  p project  t range  Tab tab  w versions  e export        ? explain  q quit
+=== compare 190x60 ===
+  ◆ fastgate  0.1.230                                                                                                                 read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮     Summary  [Compare]  Waits   Reuse   Failures
+ │ Now           ●3 1 │
+ │ Runs             2 │  t  Today  [7 days]  30 days   92 days     p  all projects ▾   w  against the week before ▾   e  this machine ▾
+ │ Errors        ✗2 3 │ ╭ Before ──────────────────╮ ╭ After ───────────────────╮ ╭ Time ───────────────────────────╮ ╭ Core time ──────────────────────╮ ╭ Threads used ───────────────────╮
+ │                    │ │ 56 runs                  │ │ 56 runs                  │ │ 1 less, 0 more                  │ │ 1 less, 0 more                  │ │ 0 less, 0 more                  │
+ │ Resources          │ │                          │ │                          │ │ of 6 targets                    │ │ of 6 targets                    │ │ of 6 targets                    │
+ │ Speed            4 │ ╰──────────────────────────╯ ╰──────────────────────────╯ ╰─────────────────────────────────╯ ╰─────────────────────────────────╯ ╰─────────────────────────────────╯
+ │ Disk             5 │ ╭ What got clearly faster or slower ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ Activity         6 │ │ Targets, time           ━━━━━━━────────────────────────────────────  1 less  0 more  5 not clear  Before     56 runs                                              │
+ │ Remote CI        · │ │ Targets, core time      ━━━━━━━────────────────────────────────────  1 less  0 more  5 not clear  First run  28 Nov 16:32                                         │
+ │                    │ │ Targets, threads used   ───────────────────────────────────────────  0 less  0 more  6 not clear  Last run   4 Dec 21:42                                          │
+ │ Analytics          │ │ Commands, time          ───────────────────────────────────────────  0 less  0 more  4 not clear                                                                  │
+ │▌Analytics        · │ │ Commands, core time     ───────────────────────────────────────────  0 less  0 more  4 not clear  After      56 runs                                              │
+ │ Improve          7 │ │ Commands, threads used  ━━━━━━━━━━━────────────────────────────────  1 less  0 more  3 not clear  First run  5 Dec 16:32                                          │
+ │ Vulnerable    !2 · │ │                                                                                                   Last run   Fri 21:42                                            │
+ │ AI slop guard    · │ │                                                                                                                                                                   │
+ │ Code quality     · │ │                                                                                                   Not green  left out: 2 before, 4 after                          │
+ │                    │ ╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Settings           │ ╭ Targets on both sides, 6 of 6 ─────────────────────────────────────────────────────────╮ ╭ Details ───────────────────────────────────────────────────────────────╮
+ │ In force         8 │ │ TARGET                    PROJECT            BEFORE      AFTER  TIME                   │ │ web                                                                    │
+ │ Global        !1 9 │ │▌web                       ● harbor              57s        40s  30% less               │ │                                                                        │
+ │ Project          · │ │ fastgate                  ● fastgate         3m 00s     3m 00s  no clear difference    │ │ Project       harbor                                                   │
+ │ Project local    · │ │ lint                      ● fastgate            19s        19s  no clear difference    │ │ Kind          test                                                     │
+ │ Export           · │ │ typecheck                 ● fastgate            25s        25s  no clear difference    │ │ Ran in        fastgate run                                             │
+ │                    │ │ api                       ● harbor           1m 56s     2m 31s  no clear difference    │ │                                                                        │
+ │ Help             ? │ │ rust                      ● notebook            32s        32s  no clear difference    │ │ Before        21 runs, 40 cases                                        │
+ │ Integrations     · │ ╰────────────────────────────────────────────────────────────────────────────────────────╯ │ After         21 runs, 40 cases                                        │
+ │                    │ ╭ Commands on both sides, 4 of 4 ────────────────────────────────────────────────────────╮ │                                                                        │
+ │                    │ │ COMMAND                   PROJECT            BEFORE      AFTER  TIME                   │ │ Time          30% less                                                 │
+ │                    │ │ run api web               ● harbor           1m 58s     2m 33s  no clear difference    │ │ Before        57s                                                      │
+ │                    │ │ gate --all                ● fastgate         3m 27s     3m 27s  no clear difference    │ │ After         40s                                                      │
+ │                    │ │ run rust                  ● notebook             2s         2s  no clear difference    │ │                                                                        │
+ │                    │ │ run rust                  ● notebook            34s        34s  no clear difference    │ │ Core time     30% less                                                 │
+ │                    │ │                                                                                        │ │ Before        5m 42s                                                   │
+ │                    │ │                                                                                        │ │ After         4m 00s                                                   │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │ Threads used  no clear difference                                      │
+ │                    │ │                                                                                        │ │ Before        6.0                                                      │
+ │                    │ │                                                                                        │ │ After         6.0                                                      │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │ ── See more ────────────────────────────────────────────────────────── │
+ │                    │ │                                                                                        │ │ fastgate analyze compare --since 7d --project harbor-3c1d2e4f5a6b      │
+ │                    │ │                                                                                        │ │ --target web  ⧉ c                                                      │
+ │ Machine            │ │                                                                                        │ │                                                                        │
+ │ Processor      72% │ │                                                                                        │ │                                                                        │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                                                        │ │                                                                        │
+ │ 18.8/23.1/32       │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │ Memory         65% │ │                                                                                        │ │                                                                        │
+ │ ━━━━━━━━━━━╸────── │ │                                                                                        │ │                                                                        │
+ │ 18.6/41.3/64.0 GiB │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │ Writes    212 MB/s │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │ fastgate slot-3    │ │                                                                                        │ │                                                                        │
+ │ ○ this project     │ │                                                                                        │ │                                                                        │
+ ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯
+
+ ↑↓ select  Enter its times  / find  c copy  p project  t range  Tab tab  w versions  e export                                                                              ? explain  q quit
+=== waits 120x40 ===
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮     Summary   Compare  [Waits]  Reuse   Failures
+ │ Now           ●3 1 │
+ │ Runs             2 │  t  Today  [7 days]  30 days   92 days     p  all projects ▾   e  this machine ▾
+ │ Errors        ✗2 3 │ ╭ Waited in line ╮ ╭ Runs that waited ╮ ╭ Command to verdict ╮ ╭ Core time ──╮ ╭ Threads used ╮
+ │                    │ │ 21m 35s        │ │ 42 runs          │ │ 2h 27m             │ │ 21h 53m     │ │ 87%          │
+ │ Resources          │ │ 15%            │ │ 75%, 1m 15s      │ │ over 56 runs       │ │ all threads │ │ of granted   │
+ │ Speed            4 │ ╰────────────────╯ ╰──────────────────╯ ╰────────────────────╯ ╰─────────────╯ ╰──────────────╯
+ │ Disk             5 │ ╭ Runs at work at once ───────────────────────────────────────────────────────────────────────╮
+ │ Activity         6 │ │ none     ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╸  147h 10m  99%                       │
+ │ Remote CI        · │ │ one run  ╸────────────────────────────────────────────    2h 03m   1%  12.0 threads granted │
+ │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Analytics          │ ╭ What the runs waited for ────────────────────────╮ ╭ Details ───────────────────────────────╮
+ │▌Analytics        · │ │ WAITED                            RUNS      TIME │ │ Waited for memory                      │
+ │ Improve          7 │ │▌for memory                          21   19m 01s │ │                                        │
+ │ Vulnerable    !2 · │ │ for threads                         21    2m 34s │ │ Runs          21                       │
+ │ AI slop guard    · │ ╰──────────────────────────────────────────────────╯ │ Its word      memory                   │
+ │ Code quality     · │ ╭ Runs that waited the longest ────────────────────╮ │                                        │
+ │                    │ │ COMMAND                                   WAITED │ │ All together  19m 01s                  │
+ │ Settings           │ │ gate --all                                1m 15s │ │ One run       48s, usually 40s to 1m   │
+ │ In force         8 │ │ gate --all                                1m 15s │ │               15s                      │
+ │ Global        !1 9 │ │ gate --all                                1m 15s │ │ Longest       1m 15s                   │
+ │ Project          · │ │ gate --all                                1m 15s │ │                                        │
+ │ Project local    · │ │ gate --all                                1m 15s │ │ ── See more ────────────────────────── │
+ │ Export           · │ │ gate --all                                1m 15s │ │ fastgate analyze machine --since 7d    │
+ │                    │ │ gate --all                                1m 15s │ │ --all-projects  ⧉ c                    │
+ │ Help             ? │ │ gate --all                                   48s │ │                                        │
+ │ Integrations     · │ │ gate --all                                   48s │ │                                        │
+ │                    │ │ gate --all                                   48s │ │                                        │
+ │                    │ ╰──────────────────────────────────────────────────╯ │                                        │
+ │ Machine            │ ╭ Memory of one run, 3 of 3 ───────────────────────╮ │                                        │
+ │ Processor      72% │ │ RUNS OF                               HELD OF IT │ │                                        │
+ │ Memory         65% │ │ fastgate, lint, typecheck                   112% │ │                                        │
+ │ Writes    212 MB/s │ │ api, web                                     75% │ │                                        │
+ │                    │ │ rust                                         38% │ │                                        │
+ │ fastgate slot-3    │ │                                                  │ │                                        │
+ │ ○ this project     │ │                                                  │ │                                        │
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
+
+ ↑↓ select  Enter copy  / find  c copy  p project  t range  Tab tab  e export                         ? explain  q quit
+=== waits 190x60 ===
+  ◆ fastgate  0.1.230                                                                                                                 read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮     Summary   Compare  [Waits]  Reuse   Failures
+ │ Now           ●3 1 │
+ │ Runs             2 │  t  Today  [7 days]  30 days   92 days     p  all projects ▾   e  this machine ▾
+ │ Errors        ✗2 3 │ ╭ Waited in line ──────────╮ ╭ Runs that waited ────────────╮ ╭ Command to verdict ──────────╮ ╭ Core time ───────────────────────╮ ╭ Threads used ─────────────────╮
+ │                    │ │ 21m 35s                  │ │ 42 runs                      │ │ 2h 27m                       │ │ 21h 53m                          │ │ 87%                           │
+ │ Resources          │ │ 15% of the time          │ │ 75%, longest 1m 15s          │ │ over 56 runs                 │ │ the work of all threads          │ │ of those granted              │
+ │ Speed            4 │ ╰──────────────────────────╯ ╰──────────────────────────────╯ ╰──────────────────────────────╯ ╰──────────────────────────────────╯ ╰───────────────────────────────╯
+ │ Disk             5 │ ╭ Runs at work at once ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ Activity         6 │ │ none     ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╸  147h 10m  99%                        Runs       56                                                   │
+ │ Remote CI        · │ │ one run  ╸─────────────────────────────────────────────────    2h 03m   1%  12.0 threads granted  Projects   3                                                    │
+ │                    │ │                                                                                                   First run  5 Dec 16:32                                          │
+ │ Analytics          │ │                                                                                                   Last run   Fri 21:42                                            │
+ │▌Analytics        · │ ╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Improve          7 │ ╭ What the runs waited for ──────────────────────────────────────────────────────────────╮ ╭ Details ───────────────────────────────────────────────────────────────╮
+ │ Vulnerable    !2 · │ │ WAITED                                           RUNS    ONE RUN    LONGEST       TIME │ │ Waited for memory                                                      │
+ │ AI slop guard    · │ │▌for memory                                         21        48s     1m 15s    19m 01s │ │                                                                        │
+ │ Code quality     · │ │ for threads                                        21         6s        12s     2m 34s │ │ Runs          21                                                       │
+ │                    │ ╰────────────────────────────────────────────────────────────────────────────────────────╯ │ Its word      memory                                                   │
+ │ Settings           │ ╭ Runs that waited the longest ──────────────────────────────────────────────────────────╮ │                                                                        │
+ │ In force         8 │ │ COMMAND              PROJECT         STARTED       WHY                          WAITED │ │ All together  19m 01s                                                  │
+ │ Global        !1 9 │ │ gate --all           ● fastgate      5 Dec 19:02   a run of harbor holds 2…     1m 15s │ │ One run       48s, usually 40s to 1m 15s                               │
+ │ Project          · │ │ gate --all           ● fastgate      Sun 19:02     a run of harbor holds 2…     1m 15s │ │ Longest       1m 15s                                                   │
+ │ Project local    · │ │ gate --all           ● fastgate      Mon 19:02     a run of harbor holds 2…     1m 15s │ │                                                                        │
+ │ Export           · │ │ gate --all           ● fastgate      Tue 19:02     a run of harbor holds 2…     1m 15s │ │ ── See more ────────────────────────────────────────────────────────── │
+ │                    │ │ gate --all           ● fastgate      Wed 19:02     a run of harbor holds 2…     1m 15s │ │ fastgate analyze machine --since 7d --all-projects  ⧉ c                │
+ │ Help             ? │ │ gate --all           ● fastgate      Thu 19:02     a run of harbor holds 2…     1m 15s │ │                                                                        │
+ │ Integrations     · │ │ gate --all           ● fastgate      Fri 19:02     a run of harbor holds 2…     1m 15s │ │                                                                        │
+ │                    │ │ gate --all           ● fastgate      5 Dec 17:32   a run of harbor holds 2…        48s │ │                                                                        │
+ │                    │ │ gate --all           ● fastgate      Sun 17:32     a run of harbor holds 2…        48s │ │                                                                        │
+ │                    │ │ gate --all           ● fastgate      Mon 17:32     a run of harbor holds 2…        48s │ │                                                                        │
+ │                    │ ╰────────────────────────────────────────────────────────────────────────────────────────╯ │                                                                        │
+ │                    │ ╭ Memory of one run, 3 of 3 ─────────────────────────────────────────────────────────────╮ │                                                                        │
+ │                    │ │ RUNS OF                       PROJECT           RUNS    GRANTED       HELD  HELD OF IT │ │                                                                        │
+ │                    │ │ fastgate, lint, typecheck     ● fastgate          21    8.0 GiB    9.0 GiB        112% │ │                                                                        │
+ │                    │ │ api, web                      ● harbor            21    8.0 GiB    6.0 GiB         75% │ │                                                                        │
+ │                    │ │ rust                          ● notebook           7    8.0 GiB    3.0 GiB         38% │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │ Machine            │ │                                                                                        │ │                                                                        │
+ │ Processor      72% │ │                                                                                        │ │                                                                        │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                                                        │ │                                                                        │
+ │ 18.8/23.1/32       │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │ Memory         65% │ │                                                                                        │ │                                                                        │
+ │ ━━━━━━━━━━━╸────── │ │                                                                                        │ │                                                                        │
+ │ 18.6/41.3/64.0 GiB │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │ Writes    212 MB/s │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │ fastgate slot-3    │ │                                                                                        │ │                                                                        │
+ │ ○ this project     │ │                                                                                        │ │                                                                        │
+ ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯
+
+ ↑↓ select  Enter copy  / find  c copy  p project  t range  Tab tab  e export                                                                                               ? explain  q quit
+=== reuse 120x40 ===
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮     Summary   Compare   Waits  [Reuse]  Failures
+ │ Now           ●3 1 │
+ │ Runs             2 │  t  Today  [7 days]  30 days   92 days     p  all projects ▾   e  this machine ▾
+ │ Errors        ✗2 3 │ ╭ Reused ─────────╮ ╭ Time saved ──╮ ╭ Ran ──────╮ ╭ Time they ran ──╮ ╭ Their core time ─────╮
+ │                    │ │ 7 times         │ │ 3m 44s       │ │ 70 times  │ │ 2h 09m          │ │ 19h 56m              │
+ │ Resources          │ │ 9% of 77 times  │ │ by reuse     │ │ 91%       │ │ added up        │ │ of tests             │
+ │ Speed            4 │ ╰─────────────────╯ ╰──────────────╯ ╰───────────╯ ╰─────────────────╯ ╰──────────────────────╯
+ │ Disk             5 │ ╭ Reused and run ─────────────────────────────────────────────────────────────────────────────╮
+ │ Activity         6 │ │ an earlier pass  ━╸─────────────────────────────────────────────────   7 times  3m 44s   3% │
+ │ Remote CI        · │ │ ran              ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╸─  70 times  2h 09m  97% │
+ │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Analytics          │ ╭ Why they ran ────────────────────────────────────╮ ╭ Details ───────────────────────────────╮
+ │▌Analytics        · │ │ WHY                       TIMES  SHARE      TIME │ │ Not recorded, as before fastgate 0.7.1 │
+ │ Improve          7 │ │▌not recorded, as before…     56    67%    1h 27m │ │                                        │
+ │ Vulnerable    !2 · │ │ changed: ignored-files        7    16%   21m 07s │ │ Ran        56 times                    │
+ │ AI slop guard    · │ │ no pass was there, and …      7    16%   21m 00s │ │ Time       1h 27m                      │
+ │ Code quality     · │ ╰──────────────────────────────────────────────────╯ │ Core time  12h 34m                     │
+ │                    │ ╭ Targets that ran the longest, 4 of 4 ────────────╮ │ Share      67% of the time they ran    │
+ │ Settings           │ │ TARGET                   REUSED    RAN      TIME │ │                                        │
+ │ In force         8 │ │ fastgate                      0     21    1h 03m │ │ ── See more ────────────────────────── │
+ │ Global        !1 9 │ │ api                           0     21   47m 55s │ │ fastgate analyze reuse --since 7d      │
+ │ Project          · │ │ web                           0     21   14m 00s │ │ --all-projects  ⧉ c                    │
+ │ Project local    · │ │ rust                          7      7    3m 44s │ │                                        │
+ │ Export           · │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │ Help             ? │ │                                                  │ │                                        │
+ │ Integrations     · │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │ Machine            │ │                                                  │ │                                        │
+ │ Processor      72% │ │                                                  │ │                                        │
+ │ Memory         65% │ │                                                  │ │                                        │
+ │ Writes    212 MB/s │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │ fastgate slot-3    │ │                                                  │ │                                        │
+ │ ○ this project     │ │                                                  │ │                                        │
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
+
+ ↑↓ select  Enter copy  / find  c copy  p project  t range  Tab tab  e export                         ? explain  q quit
+=== reuse 190x60 ===
+  ◆ fastgate  0.1.230                                                                                                                 read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮     Summary   Compare   Waits  [Reuse]  Failures
+ │ Now           ●3 1 │
+ │ Runs             2 │  t  Today  [7 days]  30 days   92 days     p  all projects ▾   e  this machine ▾
+ │ Errors        ✗2 3 │ ╭ Reused ───────────────────╮ ╭ Time saved ──────────────────────╮ ╭ Ran ───────────────────────╮ ╭ Time they ran ─────────────╮ ╭ Their core time ─────────────────╮
+ │                    │ │ 7 times                   │ │ 3m 44s                           │ │ 70 times                   │ │ 2h 09m                     │ │ 19h 56m                          │
+ │ Resources          │ │ 9% of 77 times            │ │ what they took before            │ │ 91% of 77 times            │ │ of every target            │ │ test targets alone               │
+ │ Speed            4 │ ╰───────────────────────────╯ ╰──────────────────────────────────╯ ╰────────────────────────────╯ ╰────────────────────────────╯ ╰──────────────────────────────────╯
+ │ Disk             5 │ ╭ Reused and run ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ Activity         6 │ │ an earlier pass  ━╸──────────────────────────────────────────────────────   7 times  3m 44s   3%  Runs       56                                                   │
+ │ Remote CI        · │ │ ran              ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╸─  70 times  2h 09m  97%  Projects   3                                                    │
+ │                    │ │                                                                                                   First run  5 Dec 16:32                                          │
+ │ Analytics          │ │                                                                                                   Last run   Fri 21:42                                            │
+ │▌Analytics        · │ │                                                                                                                                                                   │
+ │ Improve          7 │ │                                                                                                   Not in it  the lint and types of 21 gates                       │
+ │ Vulnerable    !2 · │ ╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ AI slop guard    · │ ╭ Why they ran ──────────────────────────────────────────────────────────────────────────╮ ╭ Details ───────────────────────────────────────────────────────────────╮
+ │ Code quality     · │ │ WHY                                                TIMES  CORE TIME   SHARE       TIME │ │ Not recorded, as before fastgate 0.7.1                                 │
+ │                    │ │▌not recorded, as before fastgate 0.7.1                56    12h 34m     67%     1h 27m │ │                                                                        │
+ │ Settings           │ │ changed: ignored-files                                 7     3h 41m     16%    21m 07s │ │ Ran        56 times                                                    │
+ │ In force         8 │ │ no pass was there, and no change is named              7     3h 40m     16%    21m 00s │ │ Time       1h 27m                                                      │
+ │ Global        !1 9 │ ╰────────────────────────────────────────────────────────────────────────────────────────╯ │ Core time  12h 34m                                                     │
+ │ Project          · │ ╭ Targets that ran the longest, 4 of 4 ──────────────────────────────────────────────────╮ │ Share      67% of the time they ran                                    │
+ │ Project local    · │ │ TARGET                                       PROJECT         REUSED     RAN       TIME │ │                                                                        │
+ │ Export           · │ │ fastgate                                     ● fastgate           0      21     1h 03m │ │ ── See more ────────────────────────────────────────────────────────── │
+ │                    │ │ api                                          ● harbor             0      21    47m 55s │ │ fastgate analyze reuse --since 7d --all-projects  ⧉ c                  │
+ │ Help             ? │ │ web                                          ● harbor             0      21    14m 00s │ │                                                                        │
+ │ Integrations     · │ │ rust                                         ● notebook           7       7     3m 44s │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │ Machine            │ │                                                                                        │ │                                                                        │
+ │ Processor      72% │ │                                                                                        │ │                                                                        │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                                                        │ │                                                                        │
+ │ 18.8/23.1/32       │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │ Memory         65% │ │                                                                                        │ │                                                                        │
+ │ ━━━━━━━━━━━╸────── │ │                                                                                        │ │                                                                        │
+ │ 18.6/41.3/64.0 GiB │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │ Writes    212 MB/s │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │ fastgate slot-3    │ │                                                                                        │ │                                                                        │
+ │ ○ this project     │ │                                                                                        │ │                                                                        │
+ ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯
+
+ ↑↓ select  Enter copy  / find  c copy  p project  t range  Tab tab  e export                                                                                               ? explain  q quit
+=== failures 120x40 ===
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮     Summary   Compare   Waits   Reuse  [Failures]
+ │ Now           ●3 1 │
+ │ Runs             2 │  t  Today  [7 days]  30 days   92 days     p  all projects ▾   e  this machine ▾
+ │ Errors        ✗2 3 │ ╭ Failed ───────╮ ╭ Could not run ─╮ ╭ Time they took ─╮ ╭ Causes ────╮ ╭ Without a cause ────╮
+ │                    │ │ 4 runs        │ │ 0 runs         │ │ 9m 02s          │ │ 2          │ │ 0 runs              │
+ │ Resources          │ │ 7% of 56 runs │ │ 0% of 56 runs  │ │ after the wait  │ │ 0 met once │ │ they kept none      │
+ │ Speed            4 │ ╰───────────────╯ ╰────────────────╯ ╰─────────────────╯ ╰────────────╯ ╰─────────────────────╯
+ │ Disk             5 │ ╭ Red and green in the same state, 1 of 1 ─────────╮ ╭ Details ───────────────────────────────╮
+ │ Activity         6 │ │ TARGET                      RED  GREEN  RED TIME │ │ api                                    │
+ │ Remote CI        · │ │▌api                           2      2    4m 28s │ │                                        │
+ │                    │ ╰──────────────────────────────────────────────────╯ │ Project   harbor                       │
+ │ Analytics          │ ╭ Causes, 2 of 2 ──────────────────────────────────╮ │ Kind      test                         │
+ │▌Analytics        · │ │ CAUSE                                       TIME │ │                                        │
+ │ Improve          7 │ │ timed out after 5s waiting for the lo…    4m 32s │ │ States    2                            │
+ │ Vulnerable    !2 · │ │ expected status 201, found 500            4m 30s │ │ Red       2 times                      │
+ │ AI slop guard    · │ │                                                  │ │ Green     2 times                      │
+ │ Code quality     · │ │                                                  │ │ Red time  4m 28s                       │
+ │                    │ │                                                  │ │                                        │
+ │ Settings           │ │                                                  │ │ Case      orders::two_at_once, red in  │
+ │ In force         8 │ │                                                  │ │           2 runs                       │
+ │ Global        !1 9 │ │                                                  │ │                                        │
+ │ Project          · │ │                                                  │ │ Last red  Fri 17:27                    │
+ │ Project local    · │ │                                                  │ │ Last run  6394cf546242  ⧉ i            │
+ │ Export           · │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │ ── See more ────────────────────────── │
+ │ Help             ? │ │                                                  │ │ fastgate analyze run 6394cf546242  ⧉ c │
+ │ Integrations     · │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │ Machine            │ │                                                  │ │                                        │
+ │ Processor      72% │ │                                                  │ │                                        │
+ │ Memory         65% │ │                                                  │ │                                        │
+ │ Writes    212 MB/s │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │ fastgate slot-3    │ │                                                  │ │                                        │
+ │ ○ this project     │ │                                                  │ │                                        │
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
+
+ ↑↓ select  Enter copy  / find  c copy  i copy ID  p project  t range  Tab tab  e export              ? explain  q quit
+=== failures 190x60 ===
+  ◆ fastgate  0.1.230                                                                                                                 read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮     Summary   Compare   Waits   Reuse  [Failures]
+ │ Now           ●3 1 │
+ │ Runs             2 │  t  Today  [7 days]  30 days   92 days     p  all projects ▾   e  this machine ▾
+ │ Errors        ✗2 3 │ ╭ Failed ───────────────────╮ ╭ Could not run ─────────────╮ ╭ Time they took ──────────────────────╮ ╭ Causes ────────────────╮ ╭ Without a cause ─────────────────╮
+ │                    │ │ 4 runs                    │ │ 0 runs                     │ │ 9m 02s                               │ │ 2                      │ │ 0 runs                           │
+ │ Resources          │ │ 7% of 56 runs             │ │ 0% of 56 runs              │ │ after their wait in line             │ │ 0 met once             │ │ they kept none                   │
+ │ Speed            4 │ ╰───────────────────────────╯ ╰────────────────────────────╯ ╰──────────────────────────────────────╯ ╰────────────────────────╯ ╰──────────────────────────────────╯
+ │ Disk             5 │ ╭ Red and green in the same state, 1 of 1 ───────────────────────────────────────────────╮ ╭ Details ───────────────────────────────────────────────────────────────╮
+ │ Activity         6 │ │ TARGET              PROJECT         KIND          RED   GREEN  LAST RED       RED TIME │ │ api                                                                    │
+ │ Remote CI        · │ │▌api                 ● harbor        test            2       2  Fri 17:27        4m 28s │ │                                                                        │
+ │                    │ ╰────────────────────────────────────────────────────────────────────────────────────────╯ │ Project   harbor                                                       │
+ │ Analytics          │ ╭ Causes, 2 of 2 ────────────────────────────────────────────────────────────────────────╮ │ Kind      test                                                         │
+ │▌Analytics        · │ │ CAUSE                PROJECT         TARGET            LAST            RUNS       TIME │ │                                                                        │
+ │ Improve          7 │ │ timed out after 5s…  ● harbor        api               Fri 17:27          2     4m 32s │ │ States    2                                                            │
+ │ Vulnerable    !2 · │ │ expected status 20…  ● harbor        api               Thu 20:02          2     4m 30s │ │ Red       2 times                                                      │
+ │ AI slop guard    · │ │                                                                                        │ │ Green     2 times                                                      │
+ │ Code quality     · │ │                                                                                        │ │ Red time  4m 28s                                                       │
+ │                    │ │                                                                                        │ │                                                                        │
+ │ Settings           │ │                                                                                        │ │ Case      orders::two_at_once, red in 2 runs                           │
+ │ In force         8 │ │                                                                                        │ │                                                                        │
+ │ Global        !1 9 │ │                                                                                        │ │ Last red  Fri 17:27                                                    │
+ │ Project          · │ │                                                                                        │ │ Last run  6394cf546242  ⧉ i                                            │
+ │ Project local    · │ │                                                                                        │ │                                                                        │
+ │ Export           · │ │                                                                                        │ │ ── See more ────────────────────────────────────────────────────────── │
+ │                    │ │                                                                                        │ │ fastgate analyze run 6394cf546242  ⧉ c                                 │
+ │ Help             ? │ │                                                                                        │ │                                                                        │
+ │ Integrations     · │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │ Machine            │ │                                                                                        │ │                                                                        │
+ │ Processor      72% │ │                                                                                        │ │                                                                        │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                                                        │ │                                                                        │
+ │ 18.8/23.1/32       │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │ Memory         65% │ │                                                                                        │ │                                                                        │
+ │ ━━━━━━━━━━━╸────── │ │                                                                                        │ │                                                                        │
+ │ 18.6/41.3/64.0 GiB │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │ Writes    212 MB/s │ │                                                                                        │ │                                                                        │
+ │                    │ │                                                                                        │ │                                                                        │
+ │ fastgate slot-3    │ │                                                                                        │ │                                                                        │
+ │ ○ this project     │ │                                                                                        │ │                                                                        │
+ ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯
+
+ ↑↓ select  Enter copy  / find  c copy  i copy ID  p project  t range  Tab tab  e export                                                                                    ? explain  q quit
+=== two versions 120x40 ===
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮     Summary  [Compare]  Waits   Reuse   Failures
+ │ Now           ●3 1 │
+ │ Runs             2 │  Every kept run    p  all projects ▾   w [0.1.229 against 0.1.230 ▾]  e  this machine ▾
+ │ Errors        ✗2 3 │ ╭ Before ────╮ ╭ After ─────╮ ╭ Time ─────────────╮ ╭ Core time ────────╮ ╭ Threads used ─────╮
+ │                    │ │ 80 runs    │ │ 32 runs    │ │ 0 less, 1 more    │ │ 0 less, 1 more    │ │ 0 less, 0 more    │
+ │ Resources          │ │ 0.1.229    │ │ 0.1.230    │ │ of 6 targets      │ │ of 6 targets      │ │ of 6 targets      │
+ │ Speed            4 │ ╰────────────╯ ╰────────────╯ ╰───────────────────╯ ╰───────────────────╯ ╰───────────────────╯
+ │ Disk             5 │ ╭ What got clearly faster or slower ──────────────────────────────────────────────────────────╮
+ │ Activity         6 │ │ Targets, time           ━━━━━━╸───────────────────────────────  0 less  1 more  5 not clear │
+ │ Remote CI        · │ │ Targets, core time      ━━━━━━╸───────────────────────────────  0 less  1 more  5 not clear │
+ │                    │ │ Targets, threads used   ──────────────────────────────────────  0 less  0 more  6 not clear │
+ │ Analytics          │ │ Commands, time          ━━━━━━━━━╸────────────────────────────  0 less  1 more  3 not clear │
+ │▌Analytics        · │ │ Commands, core time     ━━━━━━━━━╸────────────────────────────  0 less  1 more  3 not clear │
+ │ Improve          7 │ │ Commands, threads used  ━━━━━━━━━╸────────────────────────────  1 less  0 more  3 not clear │
+ │ Vulnerable    !2 · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ AI slop guard    · │ ╭ Targets on both sides, 6 of 6 ───────────────────╮ ╭ Details ───────────────────────────────╮
+ │ Code quality     · │ │ TARGET                    TIME                   │ │ api                                    ▐
+ │                    │ │▌api                       31% more               │ │                                        ▐
+ │ Settings           │ │ fastgate                  no clear difference    │ │ Project       harbor                   ▐
+ │ In force         8 │ │ lint                      no clear difference    │ │ Kind          test                     ▐
+ │ Global        !1 9 │ │ typecheck                 no clear difference    │ │ Ran in        fastgate run             ▐
+ │ Project          · │ │ web                       no clear difference    │ │                                        ▐
+ │ Project local    · │ │ rust                      no clear difference (… │ │ Before        26 runs, 40 cases        ▐
+ │ Export           · │ ╰──────────────────────────────────────────────────╯ │ After         10 runs, 40 cases        ▐
+ │                    │ ╭ Commands on both sides, 4 of 4 ──────────────────╮ │                                        ▐
+ │ Help             ? │ │ COMMAND                   TIME                   │ │ Time          31% more                 ▐
+ │ Integrations     · │ │ run api web               31% more               │ │ Before        1m 56s, usually 1m 55s   ▐
+ │                    │ │ gate --all                no clear difference    │ │               to 1m 57s                ▐
+ │                    │ │ run rust                  no clear difference (… │ │ After         2m 32s, usually 2m 31s   ▐
+ │ Machine            │ │ run rust                  no clear difference (… │ │               to 2m 33s                │
+ │ Processor      72% │ │                                                  │ │                                        │
+ │ Memory         65% │ │                                                  │ │ Core time     31% more                 │
+ │ Writes    212 MB/s │ │                                                  │ │ Before        17m 24s, usually 17m 15s │
+ │                    │ │                                                  │ │               to 17m 33s               │
+ │ fastgate slot-3    │ │                                                  │ │ After         22m 48s, usually 22m 39s │
+ │ ○ this project     │ │                                                  │ │               to 22m 57s               │
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰──────────── ↓ 9 below, J or the wheel ─╯
+
+ ↑↓ select  Enter its times  / find  c copy  p project  t range  Tab tab  w versions  e export        ? explain  q quit
+=== while the runs are read 120x40 ===
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮    [Summary]  Compare   Waits   Reuse   Failures
+ │ Now           ●3 1 │
+ │ Runs             2 │  t  Today  [7 days]  30 days   92 days     p  all projects ▾   e  this machine ▾
+ │ Errors        ✗2 3 │ ╭ Command to verdict ──╮ ╭ Core time ──╮ ╭ Threads used ──╮ ╭ Waited in line ──╮ ╭ Failed ────╮
+ │                    │ │ reading…             │ │ reading…    │ │ reading…       │ │ reading…         │ │ reading…   │
+ │ Resources          │ │                      │ │             │ │                │ │                  │ │            │
+ │ Speed            4 │ ╰──────────────────────╯ ╰─────────────╯ ╰────────────────╯ ╰──────────────────╯ ╰────────────╯
+ │ Disk             5 │ ╭ Summary ────────────────────────────────────────────────────────────────────────────────────╮
+ │ Activity         6 │ │ The runs are being read and added up. The page shows them as soon as that is                │
+ │ Remote CI        · │ │ done, and every other page works meanwhile.                                                 │
+ │                    │ │                                                                                             │
+ │ Analytics          │ │                                                                                             │
+ │▌Analytics        · │ │                                                                                             │
+ │ Improve          7 │ │                                                                                             │
+ │ Vulnerable    !2 · │ │                                                                                             │
+ │ AI slop guard    · │ │                                                                                             │
+ │ Code quality     · │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │ Settings           │ │                                                                                             │
+ │ In force         8 │ │                                                                                             │
+ │ Global        !1 9 │ │                                                                                             │
+ │ Project          · │ │                                                                                             │
+ │ Project local    · │ │                                                                                             │
+ │ Export           · │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │ Help             ? │ │                                                                                             │
+ │ Integrations     · │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │ Machine            │ │                                                                                             │
+ │ Processor      72% │ │                                                                                             │
+ │ Memory         65% │ │                                                                                             │
+ │ Writes    212 MB/s │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │ fastgate slot-3    │ │                                                                                             │
+ │ ○ this project     │ │                                                                                             │
+ ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ p project  t range  Tab tab  e export                                                                ? explain  q quit

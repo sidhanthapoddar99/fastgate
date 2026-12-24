@@ -2,6 +2,7 @@
 
 use crate::model::sum::{Ratio, Sum, ratio};
 use crate::model::time::Time;
+use crate::pages::Page;
 use fastgate_status::{CommandDay, CommandParts, Commands, Spread, TargetDay};
 use std::collections::BTreeMap;
 
@@ -60,12 +61,31 @@ pub(crate) struct Scope {
     pub(crate) range: Range,
     /// How Activity is looked at.
     pub(crate) look: super::look::Look,
+    /// How Analytics is.
+    pub(crate) study: super::study::Study,
     /// Runs given `--filter` or `--case` are shown. They are hidden at first, because an agent
     /// makes many and each tells little of how the project goes.
     pub(crate) narrowed: bool,
     /// Projects in temporary folders are shown. They are hidden at first, because trials and tests
     /// make many of them and nobody works in one.
     pub(crate) temporary: bool,
+}
+
+impl Scope {
+    /// The project that `page` shows, or every project.
+    pub(crate) fn project_on(&self, page: Page) -> Option<&String> {
+        match (page, &self.study.export) {
+            (Page::Analytics, Some(export)) => export.project.as_ref(),
+            _ => self.project.as_ref(),
+        }
+    }
+
+    pub(crate) fn project_on_mut(&mut self, page: Page) -> &mut Option<String> {
+        match (page, &mut self.study.export) {
+            (Page::Analytics, Some(export)) => &mut export.project,
+            _ => &mut self.project,
+        }
+    }
 }
 
 /// How commands went.
