@@ -233,6 +233,16 @@ impl Repo {
         Ok(self.keep_read(reading, LsFiles::read(read)?))
     }
 
+    /// Lists the checkout now, unless this process kept a listing and started nothing since that
+    /// may have made or removed a file. For a reader that comes right after a look.
+    pub fn list_again(&self) -> fastgate_diag::Result<()> {
+        let kept = store().of(self).is_some_and(|kept| kept.mark.quiet());
+        if !kept {
+            self.list_now()?;
+        }
+        Ok(())
+    }
+
     /// Lets the next look start from the kept listing though a look took it before, while this
     /// process started nothing since that listing which may have made or removed a file: the look
     /// that confirms the next one lists again and names what anyone else changed.

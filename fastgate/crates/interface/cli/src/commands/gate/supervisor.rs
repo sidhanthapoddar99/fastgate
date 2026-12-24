@@ -13,7 +13,6 @@ use crate::frame::spec::{Ctx, Failure};
 use crate::runview::{self, Picked};
 use clap::ArgMatches;
 use fastgate_base::RunId;
-use fastgate_base::fs::flock::FileLock;
 use fastgate_diag::Diagnostic;
 use fastgate_exec::process::guard::Guard;
 use fastgate_queue::history::{MeasuredRun, WorkloadHistory};
@@ -21,7 +20,7 @@ use fastgate_queue::{
     Finished, Lease, Queue,
     launch::{Interrupt, Role, StartWait},
 };
-use fastgate_schedule::{Cap, Class, Wait};
+use fastgate_schedule::{Cap, Class, Request, Wait};
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::git::Repo;
 use std::collections::BTreeSet;
@@ -56,30 +55,52 @@ pub(super) fn run(
     report.root = Some(loaded.root.clone());
     // Lock before any Git selection: a second gate in this checkout is refused before it selects,
     // and the worker runs the selection made under this lock.
-    let checkout = fastgate_store::checkout_lock::exclusive(&repo.git_dir)
+    let _checkout = fastgate_store::checkout_lock::exclusive(&repo.git_dir)
         .map_err(|error| fault(format!("the gate could not lock the checkout ({error})")))?;
+    let mut round = selected(ctx, (args, mode), (loaded, repo), None, report)?;
+    loop {
+        let lease = match round {
+            Round::Ended(warnings) => return Ok(warnings),
+            Round::Again(lease) => lease,
+        };
+        let loaded = run::session_environment::load(args)?;
+        let repo = Repo::open_kept(&loaded.root)?;
+        round = selected(ctx, (args, mode), (loaded, repo), Some(*lease), report)?;
+    }
+}
+
+/// How a gate ended that selected its work once.
+enum Round {
+    Ended(Vec<Diagnostic>),
+    /// A file moved while it waited in the queue. No part of it stands on anything yet, so it can
+    /// begin again, with the grant that it waited for.
+    Again(Box<Lease>),
+}
+
+/// Selects the gate's work from the files as they are now, and supervises it. `held` is the grant of
+/// a round before this one.
+fn selected(
+    ctx: &Ctx<'_>,
+    (args, mode): (&ArgMatches, &Mode<'_>),
+    (loaded, repo): (fastgate_workspace::config::Loaded, Repo),
+    held: Option<Lease>,
+    report: &mut Report,
+) -> Result<Round, Failure> {
     let ground = Ground::take(&loaded, &repo)?;
     super::exact::check(args, &repo, &loaded)?;
     let local = super::exact::local_changes(args, &loaded);
+    let sight = crate::frame::WorkerPlan::sight(None);
     let selection = Selection::make(loaded, repo, mode, sight)?;
-    let locked = Locked {
-        selection,
-        _checkout: checkout,
-    };
     let blind = ground.blind();
-    let mut warnings = supervise(ctx, args, mode, (&locked, ground), report)?;
+    let round = supervise(ctx, (args, mode), (&selection, ground), held, report)?;
+    let Round::Ended(mut warnings) = round else {
+        return Ok(round);
+    };
     warnings.extend(blind.into_iter().chain(local));
     // Under the lock and before the last look at the commit, so it is the tree the rungs saw.
     report.judge_packages();
-    report.exact = super::exact::confirm(args, &locked.selection.inputs.repo)?;
-    Ok(warnings)
-}
-
-/// The supervisor's selection, made while it holds the checkout lock. The lock lives as long as
-/// this value, so the worker runs against the selection made under it.
-struct Locked {
-    selection: Selection,
-    _checkout: FileLock,
+    report.exact = super::exact::confirm(args, &selection.inputs.repo)?;
+    Ok(Round::Ended(warnings))
 }
 
 /// What both roles open after their selection: the home, the project, and the machine queue,
@@ -187,12 +208,12 @@ fn verify_worker(
 
 fn supervise(
     ctx: &Ctx<'_>,
-    args: &ArgMatches,
-    mode: &Mode<'_>,
-    (locked, ground): (&Locked, Ground),
+    (args, mode): (&ArgMatches, &Mode<'_>),
+    (selection, ground): (&Selection, Ground),
+    held: Option<Lease>,
     report: &mut Report,
-) -> Result<Vec<Diagnostic>, Failure> {
-    let inputs = &locked.selection.inputs;
+) -> Result<Round, Failure> {
+    let inputs = &selection.inputs;
     report.base = inputs.base().map(str::to_owned);
     let Machine {
         home,
@@ -213,7 +234,7 @@ fn supervise(
         grant_bytes: None,
         grant_threads: None,
         picked: Vec::new(),
-        leaves: (locked.selection.tests.as_ref().ok())
+        leaves: (selection.tests.as_ref().ok())
             .map(|picked| runview::costs::leaves(&inputs.loaded.config, picked, None))
             .unwrap_or_default(),
         ended: Default::default(),
@@ -252,9 +273,9 @@ fn supervise(
     let interrupt = Interrupt::catch().map_err(io_fault)?;
     if interrupt.requested() {
         report.interrupt_worker();
-        return Ok(warnings);
+        return Ok(Round::Ended(warnings));
     }
-    let tests = locked.selection.tests.as_ref().ok();
+    let tests = selection.tests.as_ref().ok();
     let binding = limits::bind(&inputs.binding(tests)?, mode, coordinator.admission.cap);
     let empty = runview::named(&inputs.loaded, &[])?;
     let targets = tests.map_or(&[][..], |picked| &picked.targets);
@@ -265,15 +286,18 @@ fn supervise(
     )?);
     warnings.extend(inputs.passed_over(mode)?);
     AfterAnswer::leave(ctx, &inputs.loaded, targets, (&home, &project));
-    coordinator.run(
+    let again = coordinator.run(
         (tests.unwrap_or(&empty), tests.is_some()),
         (binding, ground),
-        &interrupt,
+        (held, &interrupt),
         report,
         &mut warnings,
     )?;
+    if let Some(lease) = again {
+        return Ok(Round::Again(Box::new(lease)));
+    }
     report.refresh_insights(&home, &project, &inputs.loaded);
-    Ok(warnings)
+    Ok(Round::Ended(warnings))
 }
 
 struct Coordinator<'a, 'b> {
@@ -288,18 +312,21 @@ struct Coordinator<'a, 'b> {
 }
 
 impl Coordinator<'_, '_> {
+    /// Runs the gate, or gives its grant back when a file moved while it waited for it.
     fn run(
         &self,
         // The tests, and whether their selection could be made. Without one there are none here.
         (picked, selected): (&Picked, bool),
         (binding, mut ground): (String, Ground),
-        interrupt: &Interrupt,
+        (held, interrupt): (Option<Lease>, &Interrupt),
         report: &mut Report,
         warnings: &mut Vec<Diagnostic>,
-    ) -> Result<(), Failure> {
+    ) -> Result<Option<Lease>, Failure> {
         let loaded = &self.inputs.loaded;
         let queue = &self.queue;
-        let id = RunId::generate();
+        let id = held
+            .as_ref()
+            .map_or_else(RunId::generate, |held| held.run().clone());
         report.kept = Kept::of(loaded, self.home, self.project, &id);
         let tests = run::Tests {
             args: self.args,
@@ -312,6 +339,7 @@ impl Coordinator<'_, '_> {
             borrows: true,
         };
         let answered = tests.look(queue, &BTreeSet::new());
+        report.other_rust.clear();
         for said in run::other_rust::find(loaded, &picked.targets, &answered) {
             warnings.push(said.warning);
             report.other_rust.push(said.words);
@@ -322,13 +350,13 @@ impl Coordinator<'_, '_> {
             match self.look(&tests, &answered, (&id, &mut ground), interrupt, report)? {
                 Ok(_) if interrupt.requested() => {
                     report.interrupt_worker();
-                    return Ok(());
+                    return Ok(None);
                 }
                 Ok(rows) => {
                     for (index, row) in rows {
                         report.rungs[index] = row;
                     }
-                    return Ok(());
+                    return Ok(None);
                 }
                 Err(sampled) => drawn = sampled,
             }
@@ -340,23 +368,21 @@ impl Coordinator<'_, '_> {
         let history = run::gate_history(queue, loaded, project, &left, &mut request)?;
         if interrupt.requested() {
             report.interrupt_worker();
-            return Ok(());
+            return Ok(None);
         }
         make_room(self.ctx, (queue, &request.worktree), warnings)?;
         let timeout = fastgate_run::session::start_budget(&loaded.config, &left.targets);
-        let admitting = fastgate_base::trace::span("queue_admission");
-        let admitted = queue.admit_observed(
-            request,
-            Wait::Until(StartWait::deadline_after(timeout)?),
-            interrupt,
-            &mut |verdict| self.ctx.admission.observe_in(queue, &id, TARGET, verdict),
-        );
-        drop(admitting);
-        if interrupt.requested() {
+        let granted = match held.filter(|held| covers(held, &request)) {
+            Some(held) => Some((held, false)),
+            None => self.admit(request, timeout, interrupt)?,
+        };
+        let Some((mut lease, waited)) = granted else {
             report.interrupt_worker();
-            return Ok(());
+            return Ok(None);
+        };
+        if waited && ground.moved(self.args, self.inputs)? {
+            return Ok(Some(lease));
         }
-        let mut lease = admitted?;
         let databases = crate::commands::db::workers::reserve(
             loaded,
             &left.targets,
@@ -388,8 +414,44 @@ impl Coordinator<'_, '_> {
             let place = (self.home, self.project);
             open_ends::end_lost(place, id.as_str(), interrupt.requested());
         }
-        ran
+        ran.map(|()| None)
     }
+
+    /// The grant of the queue, and whether the gate had to wait for its turn. `None` when it was
+    /// stopped meanwhile.
+    fn admit(
+        &self,
+        request: Request,
+        timeout: Duration,
+        interrupt: &Interrupt,
+    ) -> Result<Option<(Lease, bool)>, Failure> {
+        let _admitting = fastgate_base::trace::span("queue_admission");
+        let (id, mut waited) = (request.run.clone(), false);
+        let admitted = self.queue.admit_observed(
+            request,
+            Wait::Until(StartWait::deadline_after(timeout)?),
+            interrupt,
+            &mut |verdict| {
+                waited = true;
+                self.ctx
+                    .admission
+                    .observe_in(&self.queue, &id, TARGET, verdict);
+            },
+        );
+        if interrupt.requested() {
+            return Ok(None);
+        }
+        Ok(Some((admitted?, waited)))
+    }
+}
+
+/// Whether the grant that a gate holds is enough for what it asks for now.
+fn covers(held: &Lease, request: &Request) -> bool {
+    let (ticket, ask) = (&held.record().ticket, &request.ask);
+    ask.memory <= held.memory()
+        && ask.threads_min <= held.threads()
+        && (&ask.slots, &ask.shared_memory) == (&ticket.ask.slots, &ticket.ask.shared_memory)
+        && (request.cap, request.checkout_cap) == (ticket.cap, ticket.checkout_cap)
 }
 
 /// What a gate that may borrow threads teaches the next one with the same tests.

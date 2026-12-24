@@ -165,7 +165,7 @@ impl Inputs {
     /// the files it holds. A base that is no longer HEAD's ancestor is a fault.
     pub(super) fn current(&self, args: &ArgMatches, mode: &Mode<'_>) -> Result<Self, Failure> {
         let loaded = self.config_again(args)?;
-        self.repo.list_now()?;
+        self.repo.list_again()?;
         let repo = Repo::open(&loaded.root)?;
         let mut current = Self::select_at(loaded, repo, self.base().or(mode.reference()))?;
         current.seen.clone_from(&self.seen);

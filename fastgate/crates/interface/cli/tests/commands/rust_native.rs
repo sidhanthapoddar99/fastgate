@@ -274,6 +274,18 @@ fn a_gate_refuses_a_check_whose_ignore_rules_moved_while_it_ran() {
     assert_eq!(doc["rungs"][2]["status"], "not-run", "{doc:#}");
 }
 
+/// The scan of the tool that ran beside it refuses the lint rung. The tests, which read the very
+/// bytes that were there before, still say what they find.
+#[test]
+fn a_source_that_the_build_generates_again_leaves_the_tests_running() {
+    let sample = project();
+    sample.write("src/lib.rs", &format!("{LIB}// generated-during-check\n"));
+    let doc = report(&sample, &["gate", "--changed"], 3);
+    let lint = &doc["rungs"][0];
+    assert!(lint.to_string().contains("scan refused"), "{doc:#}");
+    assert_eq!(doc["rungs"][2]["status"], "passed", "{doc:#}");
+}
+
 /// A lint command unit, the rung's only work, adds a Rust file. The typecheck rung chose no work
 /// before it ran, so the gate stops on the move rather than pass over the file.
 #[test]
