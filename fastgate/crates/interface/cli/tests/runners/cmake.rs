@@ -109,6 +109,8 @@ fn a_time_out_is_the_budgets_cap_for_a_test_without_its_own() {
     assert!(doc.to_string().contains("Timeout"), "{doc:#}");
 }
 
+/// The test has a later limit of its own. With none, it gets the target's, and on a slow machine
+/// CTest ends it before fastgate ends the target.
 #[test]
 fn a_target_at_its_time_limit_names_the_test_that_ran() {
     let lists = "
@@ -117,6 +119,7 @@ project(fixture NONE)
 enable_testing()
 add_test(NAME quick COMMAND ${CMAKE_COMMAND} -E true)
 add_test(NAME hangs COMMAND ${CMAKE_COMMAND} -E sleep 300)
+set_tests_properties(hangs PROPERTIES TIMEOUT 300)
 ";
     let Some(project) = Project::new(&[("CMakeLists.txt", lists)]) else {
         return;

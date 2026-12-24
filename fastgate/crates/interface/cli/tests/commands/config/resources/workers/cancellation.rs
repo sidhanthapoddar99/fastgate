@@ -15,9 +15,10 @@ fn fixture(p: &Project, during_ready: bool, freeze_worker: bool) -> TcpListener 
     let service=SERVER.replace("touch \"$FASTGATE_DIR/data\" && echo", r#"touch "$FASTGATE_DIR/data"; python3 -c "import signal; signal.pause()" & echo "$!" > "$FASTGATE_DIR/descendant"; echo"#)
         .replace(" && printf", &format!(" && {step} && printf"));
     fs::write(root.join(".fastgate/resources/team/web.yaml"), service).unwrap();
+    // It holds until the test answers or ends, for a cancelled run beside it can take a minute.
     fs::write(root.join("barrier.sh"),format!(r#"set -eu
 echo "$pid" > "$FASTGATE_DIR/server"
-python3 -c "import os,socket; s=socket.create_connection(('127.0.0.1',{port}),30); s.sendall(os.fsencode(os.environ['FASTGATE_DIR'])+b'\n'); assert s.recv(1)"
+python3 -c "import os,socket; s=socket.create_connection(('127.0.0.1',{port}),30); s.settimeout(None); s.sendall(os.fsencode(os.environ['FASTGATE_DIR'])+b'\n'); assert s.recv(1)"
 "#)).unwrap();
     let body = if during_ready {
         "true"
@@ -108,6 +109,11 @@ fn beside_a_live_peer(during: impl FnOnce()) {
             let running = scope.spawn(|| launch(peer, &notice, env, false));
             let (mut stream, dir, pids) = live(&notice);
             during();
+            // A run that ended by itself took its own server along.
+            if running.is_finished() {
+                let ended = running.join().unwrap();
+                panic!("the peer's run ended by itself: {ended:?}");
+            }
             assert!(dir.exists() && pids.iter().all(|p| p.exists()));
             stream.write_all(b"x").unwrap();
             assert!(running.join().unwrap().status.success());
