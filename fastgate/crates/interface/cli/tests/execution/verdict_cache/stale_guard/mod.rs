@@ -290,19 +290,22 @@ fn edit_made_after_the_clock_was_set_back_is_never_hidden_by_the_older_build() {
     assert!(target(&r3, "leaf").get("stale_build_guard").is_none());
 }
 
-/// The record `text` with the times of the build it describes one hour later.
+/// The record `text` with the times of the build it describes one hour later. It has the form of the
+/// version before the seal at its end, which would no longer fit.
 fn one_hour_later(text: &str) -> String {
     let later = |line: &str| {
         let mut fields: Vec<String> = line.split('\t').map(str::to_owned).collect();
         let seconds = match fields[0].as_str() {
-            "inv" | "fg-guard-v2" if fields.len() == 3 => 1,
+            "fg-guard-v4" => return Some("fg-guard-v3\n".to_owned()),
+            "end" => return None,
+            "inv" | "fg-guard-v3" if fields.len() == 3 => 1,
             "dep" => 4,
-            _ => return line.to_owned(),
+            _ => return Some(format!("{line}\n")),
         };
         fields[seconds] = (fields[seconds].parse::<i64>().unwrap() + 3600).to_string();
-        fields.join("\t")
+        Some(fields.join("\t") + "\n")
     };
-    text.lines().map(|line| later(line) + "\n").collect()
+    text.lines().filter_map(later).collect()
 }
 
 #[test]

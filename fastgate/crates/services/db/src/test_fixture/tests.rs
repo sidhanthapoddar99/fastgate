@@ -92,6 +92,7 @@ fn start(fixture: &Fixture) -> String {
         image: "postgres:19.0-alpine".into(),
         initdb_args: vec!["--no-data-checksums".into()],
         settings: vec![],
+        container_named: false,
         shards: 1,
         max_connections: 32,
         memory: "256m".into(),

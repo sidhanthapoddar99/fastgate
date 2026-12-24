@@ -7,7 +7,7 @@ use crate::doc::{
 };
 use crate::outcome;
 use fastgate_analytics::Reader;
-use fastgate_analytics::commands::{self as kept, KEEP_DAYS, Measured};
+use fastgate_analytics::commands::{self as kept, Measured};
 use fastgate_base::time::millis;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -45,7 +45,11 @@ pub(crate) fn every_project(runs: crate::gather::Runs) -> Listed {
 }
 
 /// Reads the kept commands, with the newest of those `listed` names.
-pub(crate) fn read(reader: &Reader, now_ms: u64, listed: &Listed) -> fastgate_diag::Result<Read> {
+pub(crate) fn read(
+    reader: &Reader,
+    now_ms: u64,
+    (listed, keep_days): (&Listed, u32),
+) -> fastgate_diag::Result<Read> {
     let listing = kept::Listing {
         project: listed.project.as_deref(),
         without: &listed.without,
@@ -73,7 +77,7 @@ pub(crate) fn read(reader: &Reader, now_ms: u64, listed: &Listed) -> fastgate_di
             kept: read.kept,
             ahead: read.ahead,
             oldest_ms: read.oldest_ms,
-            keep_days: KEEP_DAYS,
+            keep_days,
             causes: read.causes.iter().map(cause).collect(),
             days: days(&read.command_days),
             targets: read.days.iter().map(target_day).collect(),

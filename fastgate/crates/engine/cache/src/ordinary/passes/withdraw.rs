@@ -26,21 +26,30 @@ const ERA: &str = "era";
 
 impl Results {
     /// The era of the store now.
-    pub(super) fn era(&self) -> Option<String> {
+    pub fn era(&self) -> Option<String> {
         era::now(&self.folder.join(ERA))
     }
 
-    /// Begins the next era of the store after one was ended, or the first one.
-    pub(in crate::ordinary) fn begin_era(&self) {
-        if self.writable && self.era().is_none() {
-            let era = self.folder.join(ERA);
-            // Without one no pass is stored.
-            let _ = with_ordinary(&era, LockMode::Exclusive, |era| {
-                #[cfg(test)]
-                crate::maintenance::full::refuse()?;
-                era::begin(era)
-            });
+    /// The era that lasted when the store was opened, which is before the run looked at anything.
+    pub fn era_at_first(&self) -> Option<&str> {
+        self.opened.as_deref()
+    }
+
+    /// Begins the next era of the store after one was ended, or the first one, and gives the one that
+    /// lasts.
+    pub(in crate::ordinary) fn begin_era(&self) -> Option<String> {
+        let now = self.era();
+        if now.is_some() || !self.writable {
+            return now;
         }
+        let era = self.folder.join(ERA);
+        // Without one no pass is stored.
+        let _ = with_ordinary(&era, LockMode::Exclusive, |era| {
+            #[cfg(test)]
+            crate::maintenance::full::refuse()?;
+            era::begin(era)
+        });
+        self.era()
     }
 
     /// Ends every pass of `target` after a failure of the run `run` over files that nobody knows any

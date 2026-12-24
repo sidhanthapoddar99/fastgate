@@ -417,7 +417,7 @@ fn a_reader_asks_the_store_its_schema_once_when_it_opens() {
             crate::commands::read(reader, 1, (crate::commands::Listing::all(10), 10)).is_ok()
         }),
         ("commands::activity", &mut || {
-            crate::commands::activity(reader, 1).is_ok()
+            crate::commands::activity(reader, 1, 90).is_ok()
         }),
         ("target_stats", &mut || {
             target_stats(reader, "p", "t").is_ok()

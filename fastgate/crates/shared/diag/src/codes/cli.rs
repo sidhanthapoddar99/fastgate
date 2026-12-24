@@ -336,7 +336,8 @@ pub const RUN_NOT_NAMED: Code = Code {
 `fastgate last --json` holds as `short_id`: all 12 characters, or at least the first 6 when only \
 one run fits. The run's internal ID and the name of its log folder work too. No kept run fits the \
 ID that was given, a run of another project does, or more than one does, and then the notes list \
-them, so give more of its characters. A run is kept for 92 days.\n\n\
+them, so give more of its characters. A run is kept for as many days as \
+`[retention] history-days` in the global config says, by default 90.\n\n\
 Example: `fastgate analyze run 4f2a9c` when two runs have an ID that starts with 4f2a9c.",
     next: Some("fastgate last --json"),
 };

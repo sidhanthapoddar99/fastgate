@@ -297,7 +297,7 @@ impl State {
             Self::Gone(why) => return (Self::Gone(why.clone()), Some(Err(why))),
             Self::Closed(mut opens) => match opens(folder) {
                 Ok(None) => return (Self::Closed(opens), None),
-                Ok(Some((folder, run))) => match Keeper::open(folder, run) {
+                Ok(Some(found)) => match Keeper::open(found) {
                     Ok(keeper) => Box::new(keeper),
                     Err(trouble) => return gone(trouble.to_string()),
                 },

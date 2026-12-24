@@ -1,7 +1,6 @@
 //! The local clock over the kept days, asked again now and then, because a person can change it.
 
 use crate::doc::{LocalTime, Part, UtcOffset};
-use fastgate_analytics::commands::KEEP_DAYS;
 use std::time::{Duration, Instant};
 
 const EVERY: Duration = Duration::from_secs(10);
@@ -14,7 +13,8 @@ const LONGEST_MS: i64 = 3 * 366 * DAY_MS;
 pub(super) struct Reader(Option<(Instant, Part<LocalTime>)>);
 
 impl Reader {
-    /// The offsets from the oldest kept command, or from as many days as are kept, to tomorrow.
+    /// The offsets from the oldest kept command, or from the start of the longest range that a view
+    /// shows, to tomorrow.
     pub(super) fn get(
         &mut self,
         oldest_ms: Option<i64>,
@@ -27,9 +27,9 @@ impl Reader {
             return part.clone();
         }
         let at_ms = i64::try_from(at_ms).unwrap_or(i64::MAX - DAY_MS);
-        let kept = at_ms - i64::from(KEEP_DAYS) * DAY_MS;
+        let shown = at_ms - 366 * DAY_MS;
         let from = oldest_ms
-            .map_or(kept, |oldest| kept.min(oldest - DAY_MS))
+            .map_or(shown, |oldest| shown.min(oldest - DAY_MS))
             .max(at_ms - LONGEST_MS);
         let part = match fastgate_analytics::local_time::offsets(from, at_ms + DAY_MS) {
             Ok(offsets) => Part::Read(LocalTime {

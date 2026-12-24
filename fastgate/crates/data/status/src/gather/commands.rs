@@ -6,6 +6,7 @@ use crate::doc::{Commands, Listed, Part};
 use crate::read::commands::{Read, read};
 use crate::stored::Stored;
 use fastgate_analytics::store::StoreStamp;
+use fastgate_workspace::config::keys::global::RetentionSection;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -29,6 +30,12 @@ pub(super) fn listed_runs(global: Option<&fastgate_workspace::config::load::Load
     })
 }
 
+/// `[retention] history-days`, or its default when the global config could not be read.
+pub(super) fn keep_days(global: Option<&fastgate_workspace::config::load::LoadedGlobal>) -> u32 {
+    let set = global.map(|global| global.global.retention.history_days);
+    set.unwrap_or_else(|| RetentionSection::default().history_days)
+}
+
 /// The last read, and whose commands it lists.
 #[derive(Default)]
 pub(super) struct Reader(Option<(Stored<Read>, Listed)>);
@@ -40,7 +47,7 @@ impl Reader {
         home: &Path,
         stamp: Option<StoreStamp>,
         (now, at_ms): (Instant, u64),
-        (every, listed): (Duration, &Listed),
+        (every, listed, keep_days): (Duration, &Listed, u32),
     ) {
         // Every age counts from today, so another day, a later one or the one a corrected clock
         // gives, is read again although no file changed.
@@ -52,7 +59,7 @@ impl Reader {
         let other = self.0.as_ref().is_some_and(|(_, read)| read != listed);
         let stored = self.0.as_ref().map(|(stored, _)| stored);
         if new_day || other || !Stored::stands(stored, stamp, now, every) {
-            let read = Stored::read(home, stamp, now, |r| read(r, at_ms, listed));
+            let read = Stored::read(home, stamp, now, |r| read(r, at_ms, (listed, keep_days)));
             self.0 = Some((read, listed.clone()));
         }
     }

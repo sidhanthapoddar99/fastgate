@@ -85,6 +85,9 @@ impl RunGraph for Both {
     fn worktrees(&mut self) -> Answer<Vec<Worktree>> {
         both!(self.worktrees())
     }
+    fn worktree(&mut self, path: Print) -> Answer<Option<Worktree>> {
+        both!(self.worktree(path))
+    }
     fn contents(&mut self, at: Snapshot) -> Answer<Vec<(Name, Print)>> {
         both!(self.contents(at))
     }

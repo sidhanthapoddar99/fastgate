@@ -15,7 +15,7 @@ mod timeline;
 use tabs::{agents, calendar, counts, machine, summary};
 
 use crate::cx::{Cx, Gap};
-use crate::model::look::{Look, Tab};
+use crate::model::look::{Days, Look, Tab};
 use crate::pages::{Copied, Detail, Drawn, Enter, Fixed, Item, PageModel, Room, Section, Tile};
 use crate::theme::Role;
 use crate::widgets::wrapped;
@@ -116,7 +116,7 @@ impl PageModel for Activity {
                 "No run is kept yet. Every `fastgate run` adds to these numbers.".to_owned()
             }
             Ok(_) => match self.look.days {
-                crate::model::look::Days::Today => "No run today.".to_owned(),
+                Days::Today => "No run today.".to_owned(),
                 days => format!("No run in the {}.", days.name().to_lowercase()),
             },
         };
@@ -194,7 +194,10 @@ impl PageModel for Activity {
         Copied::Text {
             text: format!(
                 "fastgate status --machine --json --activity {}",
-                self.look.days.count()
+                match self.look.days {
+                    Days::Kept => "all".to_owned(),
+                    days => days.count().to_string(),
+                }
             ),
             folder: None,
             note: None,

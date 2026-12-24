@@ -55,6 +55,7 @@ fn an_open_graph_answers_while_a_fold_passes() {
         assert_eq!(&graph.find(&works)?, judged);
         graph.walk(&[Name(0)], Way::Up)?;
         graph.worktrees()?;
+        graph.worktree(Print::ABSENT)?;
         Ok(())
     });
 }

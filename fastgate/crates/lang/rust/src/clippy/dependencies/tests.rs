@@ -11,7 +11,7 @@ fn artifact(output: &Path, test: bool) -> ClippyArtifact {
 }
 
 #[test]
-fn a_library_and_its_test_build_parse_their_shared_modules_once() {
+fn a_library_and_its_test_build_read_their_shared_modules_once() {
     let dir = tempfile::tempdir().unwrap();
     let root = fastgate_base::path::canonical(dir.path()).unwrap();
     let build = root.join("target");
@@ -25,18 +25,42 @@ fn a_library_and_its_test_build_parse_their_shared_modules_once() {
         fs::write(output, "").unwrap();
         fs::write(build.join(sidecar), "out: src/lib.rs src/child.rs\n").unwrap();
     }
-    let before = modules::parses();
     let inputs = read(
         &root,
         &root,
         &build,
         &[artifact(&library, false), artifact(&tests, true)],
-        Path::new("rustc"),
+        (Path::new("rustc"), 2),
     )
     .unwrap();
-    assert_eq!(modules::parses() - before, 2);
+    assert_eq!(modules::outline::tests::reads(&root), 2);
     assert_eq!(inputs.checked, ["src/child.rs", "src/lib.rs"]);
     assert_eq!(inputs.read, ["src/child.rs", "src/lib.rs"]);
+}
+
+/// Every source is read ahead of the walk, so the rule against credential files holds there too.
+#[test]
+fn a_credential_name_in_dep_info_is_never_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fastgate_base::path::canonical(dir.path()).unwrap();
+    let build = root.join("target");
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::create_dir_all(&build).unwrap();
+    let lib = "#[path = \".env.rs\"]\nmod named;\n";
+    fs::write(root.join("src/lib.rs"), lib).unwrap();
+    fs::write(root.join("src/.env.rs"), "").unwrap();
+    let library = build.join("libfixture-0123.rmeta");
+    fs::write(&library, "").unwrap();
+    let sidecar = "out: src/lib.rs src/.env.rs\n";
+    fs::write(build.join("fixture-0123.d"), sidecar).unwrap();
+    let artifacts = [artifact(&library, false)];
+    let inputs = read(&root, &root, &build, &artifacts, (Path::new("rustc"), 2)).unwrap();
+    assert_eq!(
+        modules::outline::tests::reads(&root),
+        1,
+        "only the crate root"
+    );
+    assert_eq!(inputs.checked, ["src/lib.rs"]);
 }
 
 /// A module behind `cfg(target_os = ...)` is credited by the build whose target sets it, which
@@ -66,7 +90,7 @@ fn a_module_gated_by_its_target_is_credited_by_that_target_only() {
         )
         .unwrap();
         let artifacts = [artifact(&output, false)];
-        read(&root, &root, &build, &artifacts, Path::new("rustc"))
+        read(&root, &root, &build, &artifacts, (Path::new("rustc"), 2))
             .unwrap()
             .checked
     };
@@ -120,7 +144,7 @@ fn a_module_behind_an_absent_target_name_needs_a_build_that_sets_no_such_name() 
             &root,
             &build,
             &[artifact(&output, false)],
-            Path::new("rustc"),
+            (Path::new("rustc"), 2),
         )
         .unwrap()
         .checked

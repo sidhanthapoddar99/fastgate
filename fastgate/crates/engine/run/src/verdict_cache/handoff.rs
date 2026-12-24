@@ -220,6 +220,7 @@ impl Run<'_> {
                 launched: _,
                 // The coordinator runs no step itself.
                 start: _,
+                started: _,
                 // The worker plans its own watch and looks at the learned files itself.
                 watch: _,
                 observed: _,
@@ -474,6 +475,7 @@ impl Run<'_> {
                         self.loaded,
                     )?,
                     start: Start::Looked,
+                    started: None,
                     environment,
                     launched,
                 },

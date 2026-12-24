@@ -278,6 +278,11 @@ impl RunGraph for Graph {
         self.all_worktrees()
     }
 
+    fn worktree(&mut self, path: Print) -> Answer<Option<Worktree>> {
+        self.refresh()?;
+        self.worktree_at(path.key())
+    }
+
     fn contents(&mut self, at: Snapshot) -> Answer<Vec<(Name, Print)>> {
         self.contents_of(at)
     }

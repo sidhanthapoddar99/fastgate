@@ -161,7 +161,7 @@ fn left(home: &Home, project: &ProjectId) -> Option<u64> {
 }
 
 /// What all these trees take, and `None` when they are not known or one can not be read.
-fn all_taken(trees: Option<Vec<PathBuf>>) -> Option<u64> {
+pub(crate) fn all_taken(trees: Option<Vec<PathBuf>>) -> Option<u64> {
     let mut trees = trees?.into_iter();
     trees.try_fold(0u64, |sum, path| Some(sum.saturating_add(taken(&path)?)))
 }

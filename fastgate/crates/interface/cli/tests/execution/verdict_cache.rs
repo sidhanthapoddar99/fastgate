@@ -56,10 +56,12 @@ mod stale_guard;
 mod step_context;
 mod step_reads;
 mod unseen;
+mod untold;
 mod waited;
 mod whole;
 #[cfg(unix)]
 mod whose;
+mod writer;
 
 use crate::common::{Sample, assert_moved, assert_reused, code, stdout, write_script};
 use serde_json::Value;

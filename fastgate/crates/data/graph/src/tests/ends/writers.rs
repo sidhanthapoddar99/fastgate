@@ -248,6 +248,8 @@ impl Heard {
 const TEST: &str =
     "tests::ends::writers::eight_writers_and_kills_leave_one_order_that_the_judge_accepts";
 const WRITERS: usize = 8;
+/// More of them than this belong to a test that says something.
+const FOLDS: u32 = 3;
 
 fn told(folder: &Path, notes: &Path, id: u64, counts: [u32; 4]) -> Kept {
     let paths = [folder, notes].map(|p| p.to_str().expect("a path"));
@@ -288,7 +290,13 @@ fn eight_writers_and_kills_leave_one_order_that_the_judge_accepts() {
     let mut ids = 0..;
     let mut writers: Vec<Kept> = ids.by_ref().take(WRITERS).map(next).collect();
     let end = Instant::now() + Duration::from_millis(400 * seeds(3).end);
-    while Instant::now() < end {
+    // A slow disk on a busy machine takes longer until enough has happened.
+    let latest = end + Duration::from_secs(30);
+    let mut folds = || {
+        graph.numbers(&[]).expect("an answer");
+        graph.log.head.number - 1
+    };
+    while Instant::now() < end || (folds() <= FOLDS && Instant::now() < latest) {
         std::thread::sleep(Duration::from_millis(20 + dice.below(60)));
         let writer = &mut writers[dice.below(WRITERS as u64) as usize];
         assert!(
@@ -321,7 +329,7 @@ fn eight_writers_and_kills_leave_one_order_that_the_judge_accepts() {
     fresh.fold(&|| false).expect("a fold");
     assert_eq!(fresh.find(&works).expect("an answer"), judged);
     assert!(
-        folds > 3 && cut_off > 0 && pieces > 100,
+        folds > FOLDS && cut_off > 0 && pieces > 100,
         "too little happened"
     );
 }

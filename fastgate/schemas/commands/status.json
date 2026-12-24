@@ -627,7 +627,7 @@
       "type": "object",
       "required": ["days", "starter", "narrowed", "runs", "failed", "sessions", "runs_in_sessions", "gap_ms", "to_green", "everything", "no_cache", "args_unknown", "same_again"],
       "properties": {
-        "days": {"enum": [1, 7, 30, 92]},
+        "days": {"type": "integer", "minimum": 1, "maximum": 365, "description": "The newest 1, 7 or 30 days, or all `keep_days` when those are more."},
         "starter": {"type": "string"},
         "narrowed": {"type": "boolean"},
         "runs": {"type": "integer", "minimum": 0},

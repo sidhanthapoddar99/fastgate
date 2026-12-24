@@ -221,6 +221,7 @@ fn a_list_goes_with_the_last_command_that_had_it() {
         let listed = if day == 0 { &listed[..] } else { &listed[..1] };
         write(&mut store, &command(&id, at), &Records::default(), listed);
     }
+    cleared(&mut store, days);
     let left: i64 = one(dir.path(), "SELECT count(*) FROM command_run");
     assert_eq!(left, days, "the first day is gone");
     let rows: i64 = one(dir.path(), "SELECT count(*) FROM command_cases");

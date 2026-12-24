@@ -26,6 +26,7 @@ pub(crate) fn spec() -> Spec {
         image: IMAGE.into(),
         initdb_args: vec!["--no-data-checksums".into()],
         settings: vec![],
+        container_named: false,
         shards: 1,
         max_connections: 50,
         memory: "512m".into(),

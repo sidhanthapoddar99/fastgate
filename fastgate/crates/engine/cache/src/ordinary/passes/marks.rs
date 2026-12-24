@@ -10,9 +10,11 @@
 
 use super::super::{Results, Stored, VerdictKey, checkout_id, read, sealed};
 use super::{Block, Outlives, PassKeys, Passes, Within};
+use crate::key::feed;
 use crate::maintenance::automatic::{self, PASS};
 use crate::maintenance::{LockMode, with_ordinary};
 use fastgate_base::fs::atomic::{self, Landed};
+use sha2::{Digest, Sha256};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -136,8 +138,8 @@ impl Passes<'_> {
     /// was made. A mark that cannot be read says no.
     pub(super) fn stands(&self, keys: PassKeys<'_>) -> bool {
         let marks = self.marks(keys.failed);
-        let unread = marks.iter().any(|mark| WORDS.contains(&mark.as_str()));
-        !unread && marked(keys.pass).concat() == marks.concat()
+        let texts: Vec<&str> = marks.iter().map(String::as_str).collect();
+        all_read(&texts) && marked(keys.pass).concat() == marks.concat()
     }
 
     /// Whether the last failure or start over the files of `failed` is a failure of this run.
@@ -223,6 +225,22 @@ impl Results {
 }
 
 impl VerdictKey {
+    /// One number for all that had ended passes when this key was made: the marks in it, and `era`,
+    /// which lasted in the store then. It is for a result that lies somewhere else than the passes.
+    /// While the number is the same, nothing has ended a pass from its time. `None` when nobody can
+    /// tell, and then the result must not answer.
+    pub fn marks_in(&self, era: Option<&str>) -> Option<u64> {
+        let marks = marked(self);
+        let era = era.filter(|_| all_read(&marks))?;
+        let mut hash = Sha256::new();
+        feed(&mut hash, b"era", era.as_bytes());
+        for mark in marks {
+            feed(&mut hash, b"mark", mark.as_bytes());
+        }
+        let digest: [u8; 32] = hash.finalize().into();
+        Some(u64::from_be_bytes(*digest.first_chunk()?))
+    }
+
     /// Whether every mark in this key stands in `known` too. A run that keys other files than those
     /// it began with cannot tell a failure from before its start from one that came while it ran.
     pub fn marks_stand_in(&self, known: &VerdictKey) -> bool {
@@ -298,6 +316,11 @@ fn marked(key: &VerdictKey) -> Vec<&str> {
     at.windows(2)
         .map(|ends| &key.selector[ends[0]..ends[1]])
         .collect()
+}
+
+/// Whether each of `marks`, as a key holds them, could be read.
+fn all_read(marks: &[&str]) -> bool {
+    !marks.iter().any(|mark| WORDS.contains(mark))
 }
 
 /// A mark of the run `id` that no other mark equals, not even another one of the same run. An

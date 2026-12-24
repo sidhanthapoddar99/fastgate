@@ -127,7 +127,7 @@ fn the_activity_is_read_only_while_a_view_wants_it_and_then_stays() {
     let read = read.read().expect("read while wanted");
     assert_eq!(
         (read.keep_days, read.days.len(), read.days[0].runs),
-        (92, 1, 1)
+        (90, 1, 1)
     );
     assert_eq!(read.oldest_ms, Some(started));
     g.want_activity(false);

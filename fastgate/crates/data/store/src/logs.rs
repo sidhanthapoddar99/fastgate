@@ -9,14 +9,14 @@ use crate::PROJECT_ID_FILE;
 use fastgate_base::fs::{file, flock, regular};
 use std::{
     collections::VecDeque,
-    fs::{self, File, OpenOptions},
+    fs::{self, File, OpenOptions, TryLockError},
     io::{self, Write},
     path::{Component, Path, PathBuf},
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 const LOCK: &str = ".retention-lock";
-/// How long fastgate keeps what no run touched, such as a log or a build lane.
+/// How long a log stays at most. [`clear`] takes one earlier when a person set so.
 pub const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const MAX_RETAINED: u64 = 256 * 1024 * 1024;
 /// How much of a long text is kept from its start, and from its end, where the summary and the
@@ -140,7 +140,7 @@ impl Drop for Activity {
         if self.lock.unlock().is_ok() && self.lock.try_lock().is_ok() {
             let now = SystemTime::now();
             if (!counted || stamp::due(&self.root, now))
-                && prune(&self.root, now, MAX_AGE, MAX_RETAINED).is_ok()
+                && prune(&self.root, now, (MAX_AGE, MAX_RETAINED), None).is_ok()
             {
                 let _ = stamp::restart(&self.root, now);
             }
@@ -157,7 +157,49 @@ pub fn new_file(path: &Path) -> io::Result<File> {
     options.open(path)
 }
 
-fn prune(root: &Path, now: SystemTime, keep: Duration, max: u64) -> io::Result<()> {
+/// What a clean-up of the logs did.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Cleared {
+    pub bytes: u64,
+    /// Whether the time was over before all went that has to go.
+    pub unfinished: bool,
+}
+
+/// Removes the logs and reports in the log area `root` that are older than `keep`, the oldest first,
+/// until the time is up. While a run writes there, nothing goes and all of it waits for another day.
+pub fn clear(root: &Path, keep: Duration, until: Instant) -> io::Result<Cleared> {
+    if !root.is_dir() {
+        return Ok(Cleared::default());
+    }
+    private_dir(root)?;
+    let lock =
+        flock::open_private_lock(&root.join(LOCK), "log retention lock is not a plain file")?;
+    match lock.try_lock() {
+        Ok(()) => prune(root, SystemTime::now(), (keep, u64::MAX), Some(until)),
+        Err(TryLockError::WouldBlock) => Ok(Cleared::default()),
+        Err(TryLockError::Error(why)) => Err(why),
+    }
+}
+
+/// The bytes of the logs and reports below `folder` that are older than `keep`.
+pub fn older(folder: &Path, keep: Duration) -> io::Result<u64> {
+    let (files, now) = (listed(folder)?.files, SystemTime::now());
+    let old = files.iter().filter(|(at, ..)| is_older(*at, now, keep));
+    Ok(old.map(|(.., len)| len).sum())
+}
+
+fn is_older(at: SystemTime, now: SystemTime, keep: Duration) -> bool {
+    now.duration_since(at).is_ok_and(|age| age >= keep)
+}
+
+/// What lies in a log area: its folders, the outer ones first, and each file with its last change and
+/// its size.
+struct Listed {
+    folders: Vec<PathBuf>,
+    files: Vec<(SystemTime, PathBuf, u64)>,
+}
+
+fn listed(root: &Path) -> io::Result<Listed> {
     let mut folders = vec![root.to_path_buf()];
     let mut visited = Vec::new();
     let mut files = Vec::new();
@@ -185,21 +227,43 @@ fn prune(root: &Path, now: SystemTime, keep: Duration, max: u64) -> io::Result<(
             visited.push(folder);
         }
     }
+    Ok(Listed {
+        folders: visited,
+        files,
+    })
+}
+
+/// Removes the files that are older than `keep`, and the oldest of the others while they take more
+/// than `max` bytes, until the time is up.
+fn prune(
+    root: &Path,
+    now: SystemTime,
+    (keep, max): (Duration, u64),
+    until: Option<Instant>,
+) -> io::Result<Cleared> {
+    let Listed { folders, mut files } = listed(root)?;
     files.sort_unstable();
     let mut total = files
         .iter()
         .fold(0u64, |size, (_, _, len)| size.saturating_add(*len));
+    let mut cleared = Cleared::default();
     for (changed, path, len) in files {
-        if (now.duration_since(changed).is_ok_and(|age| age >= keep) || total > max)
-            && fs::remove_file(path).is_ok()
-        {
+        if !is_older(changed, now, keep) && total <= max {
+            break;
+        }
+        if until.is_some_and(|until| Instant::now() >= until) {
+            cleared.unfinished = true;
+            return Ok(cleared);
+        }
+        if fs::remove_file(path).is_ok() {
             total -= len;
+            cleared.bytes += len;
         }
     }
-    for folder in visited.into_iter().rev() {
+    for folder in folders.into_iter().rev() {
         let _ = fs::remove_dir(folder);
     }
-    Ok(())
+    Ok(cleared)
 }
 
 /// Bound retained text while continuing to drain the producer. The end of a text that is too long
@@ -376,8 +440,42 @@ mod tests {
         assert!(old.exists());
         drop(last);
         assert!(!old.exists() && earlier.exists() && current.exists());
-        prune(root, now, keep, 4).unwrap();
+        prune(root, now, (keep, 4), None).unwrap();
         assert!(!earlier.exists() && current.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_person_can_have_logs_go_earlier_and_the_time_can_stop_that() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = &dir.path().join("logs");
+        let day = Duration::from_secs(24 * 60 * 60);
+        let soon = || Instant::now() + Duration::from_secs(60);
+        let went = |bytes, unfinished| Cleared { bytes, unfinished };
+        assert_eq!(clear(root, day, soon()).unwrap(), went(0, false));
+        let run = root.join("project/run");
+        fs::create_dir_all(&run).unwrap();
+        for folder in [root, &root.join("project"), &run] {
+            let mode = std::os::unix::fs::PermissionsExt::from_mode(0o700);
+            fs::set_permissions(folder, mode).unwrap();
+        }
+        for (name, days) in [("8.log", 8), ("7.log", 7), ("6.log", 6)] {
+            let mut file = new_file(&run.join(name)).unwrap();
+            file.write_all(b"text").unwrap();
+            file.set_modified(SystemTime::now() - days * day).unwrap();
+        }
+        let left = || fs::read_dir(&run).map_or(0, Iterator::count);
+        assert_eq!(older(&root.join("project"), 7 * day).unwrap(), 8);
+        let no_time = clear(root, 7 * day, Instant::now()).unwrap();
+        assert_eq!((no_time, left()), (went(0, true), 3));
+        let writer = Activity::start(root).unwrap();
+        clear(root, 7 * day, soon()).unwrap();
+        assert_eq!(left(), 3, "a run writes there");
+        drop(writer);
+        assert_eq!(clear(root, 7 * day, soon()).unwrap(), went(8, false));
+        assert!(left() == 1 && run.join("6.log").exists());
+        assert_eq!(clear(root, day, soon()).unwrap(), went(4, false));
+        assert!(!run.exists() && root.exists(), "an empty folder goes too");
     }
 
     /// Starts and ends one writer on `root`, after `wrote` bytes were added to the stamp.
@@ -429,7 +527,7 @@ mod tests {
         fs::create_dir(root).unwrap();
         one_writer(root, 1);
         assert!(root.join(stamp::NAME).exists());
-        prune(root, SystemTime::now(), Duration::ZERO, 0).unwrap();
+        prune(root, SystemTime::now(), (Duration::ZERO, 0), None).unwrap();
         assert!(root.join(stamp::NAME).exists());
         assert!(destination(root, &root.join(stamp::NAME), false).is_err());
     }
@@ -447,7 +545,7 @@ mod tests {
         fs::write(&outer_file, "outside").unwrap();
         assert!(destination(&inside, &inside.join("elsewhere/keep"), false).is_err());
         assert!(destination(&inside, &inside.join("../outside/keep"), false).is_err());
-        prune(&inside, SystemTime::now(), Duration::ZERO, 0).unwrap();
+        prune(&inside, SystemTime::now(), (Duration::ZERO, 0), None).unwrap();
         assert!(outer_file.exists());
         let alias = dir.path().join("home-alias");
         std::os::unix::fs::symlink(dir.path(), &alias).unwrap();

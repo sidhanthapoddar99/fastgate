@@ -49,6 +49,7 @@ mod tools;
 pub mod unsettled;
 mod waiting;
 mod wrappers;
+mod writer;
 
 pub use after_steps::Content;
 use after_steps::{IgnoredLook, Start};
@@ -108,6 +109,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant, SystemTime},
 };
+use writer::Writer;
 
 /// The load options the process gives now, so a decision can confirm the config did not change
 /// under the run.
@@ -356,6 +358,8 @@ struct Pending {
     before: Snapshot,
     /// Where the target itself starts, when its steps ran after `before`.
     start: Start,
+    /// When the target's own command started.
+    started: writer::Started,
     environment: Vec<(OsString, OsString)>,
     /// The environment the target runs with, which a language's own tools run in too.
     launched: BTreeMap<String, String>,
@@ -873,7 +877,8 @@ impl<'a> Run<'a> {
                 .inputs()
                 .verify_outputs_kept(after.inputs(), &mut outputs, &visible)
         });
-        let unchanged = unchanged.map_err(|why| self.offer_rewrites(why, &target.name, &outputs));
+        let unchanged = unchanged
+            .map_err(|why| self.offer_rewrites(why, (&target.name, pending.started), &outputs));
         if target.status == TargetStatus::Passed && target.rested() > 0 {
             return Ok("so no pass of the whole target is stored or checked");
         }
@@ -894,7 +899,8 @@ impl<'a> Run<'a> {
             && pass.is_some()
             && let Some(change) = outputs.warning.take()
         {
-            self.tell_what_it_writes(&target.name, change, &outputs.changed_in);
+            let run = (target.name.as_str(), pending.started);
+            self.tell_what_it_writes(run, change, &outputs.changed_in);
         }
         unchanged?;
         if let Some(path) = self.read_beside(&target.name, &pending.before) {
@@ -1061,11 +1067,18 @@ impl<'a> Run<'a> {
     fn offer_rewrites(
         &self,
         why: Unkeyable,
-        target: &str,
+        (target, started): (&str, writer::Started),
         outputs: &fastgate_cache::declared::Outputs,
     ) -> Unkeyable {
         let back = &outputs.put_back;
         let files = back.files.iter().map(PathBuf::as_path);
+        let writer = self.writer((target, started), files.clone());
+        let why_ends = why.0.trim_end_matches('.');
+        if let Writer::Steps(advice) = &writer
+            && !back.files.is_empty()
+        {
+            return Unkeyable::new(format!("{why_ends}. {advice}"));
+        }
         let Some(offer) = self.rewrites_line(files, back.more) else {
             return why;
         };
@@ -1075,21 +1088,23 @@ impl<'a> Run<'a> {
             "them"
         };
         let mut text = format!(
-            "{}. If `{target}` writes {it}, commit these lines in {}:\n[target.{target}]\n\
+            "{why_ends}. If `{target}` writes {it}, commit these lines in {}:\n[target.{target}]\n\
              {}\nOnly add this if this target is the only writer of the file during its run",
-            why.0.trim_end_matches('.'),
             self.config_of(target),
             offer.line
         );
         if let Some(note) = offer.note {
             text.push_str(&format!(". {note}"));
         }
+        if let Writer::Unknown(advice) = writer {
+            text.push_str(&format!(". {advice}"));
+        }
         Unkeyable::new(text)
     }
 
     fn tell_what_it_writes(
         &mut self,
-        target: &str,
+        (target, started): (&str, writer::Started),
         change: fastgate_cache::declared::IgnoredChange,
         changed_in: &BTreeSet<PathBuf>,
     ) {
@@ -1107,6 +1122,10 @@ impl<'a> Run<'a> {
                 let others = left::other_folders(&path, changed_in, self.redactor());
                 if !others.is_empty() {
                     text.push_str(&format!(" The same holds for what changed in {others}."));
+                }
+                let writer = self.writer((target, started), [Path::new(&path)]);
+                if let Writer::Steps(advice) = writer {
+                    text.push_str(&format!(" {advice}."));
                 }
                 text
             }

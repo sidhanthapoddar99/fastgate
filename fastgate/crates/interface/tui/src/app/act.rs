@@ -431,8 +431,8 @@ impl App {
         vec![Effect::Work(Work::ReadLists)]
     }
 
-    /// The days every page counts. Activity alone has 92 days; the other pages keep the days
-    /// they had, so each shows what it can of the same choice.
+    /// The days every page counts. Only Activity and Analytics have all days; the other pages keep
+    /// the days they had, so each shows what it can of the same choice.
     pub(super) fn set_days(&mut self, days: Days) {
         self.scope.look.days = days;
         if let Some(range) = days.range() {

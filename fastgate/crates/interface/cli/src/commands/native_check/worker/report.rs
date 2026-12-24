@@ -136,6 +136,21 @@ impl Capture {
     }
 }
 
+/// `failure` with the first lines that the worker wrote to stderr, which can say why.
+pub(super) fn with_stderr(mut failure: Failure, stderr: &str) -> Failure {
+    let lines: Vec<&str> = stderr.lines().filter(|l| !l.trim().is_empty()).collect();
+    let (lines, cut) = crate::runview::failures::bounded(&lines);
+    if let Some(first) = failure.0.first_mut() {
+        let shown = lines.iter().map(|l| format!("the worker's stderr: {l}"));
+        first.notes.extend(shown);
+        if cut {
+            let more = "the worker's stderr was longer than this";
+            first.notes.push(more.to_owned());
+        }
+    }
+    failure
+}
+
 pub(super) fn too_large() -> Diagnostic {
     Diagnostic::error(
         &code::REPORT_LIMIT,

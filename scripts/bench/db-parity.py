@@ -36,12 +36,15 @@ INSERT INTO orders SELECT i, 'order ' || i FROM generate_series(1, 200) i;
 CREATE FUNCTION total() RETURNS bigint LANGUAGE sql SET search_path FROM CURRENT AS 'SELECT count(*) FROM orders';
 """
 
-# The client runs in the server's container, because a benchmark server has no psql.
+# The client runs in the server's container, because a benchmark server has no psql. The broker's
+# server can be on the machine's own network, where only its label names it. An address with no port
+# is the server's own inside its container.
 MIGRATE = """set -eu
 url=${FASTGATE_DB_URL:-$DATABASE_URL}
 port=${url##*127.0.0.1:}; port=${port%%/*}
-docker exec -i "$(docker ps -q --filter "publish=$port")" \\
-  psql -Xq -v ON_ERROR_STOP=1 "$(echo "$url" | sed 's/@127.0.0.1:[0-9]*/@127.0.0.1:5432/')" < schema.sql
+server=$(docker ps -q --filter "publish=$port")
+docker exec -i "${server:-$(docker ps -q --filter "label=fastgate.db.port=$port")}" \\
+  psql -Xq -v ON_ERROR_STOP=1 "$(echo "$url" | sed 's/@127.0.0.1:[0-9]*/@127.0.0.1/')" < schema.sql
 """
 
 PROJECT = """[database.d]
@@ -76,12 +79,14 @@ def psql(container, sql, url=None):
     client = 'exec psql -XAtq -v ON_ERROR_STOP=1 -c "$1" "${2:-postgresql:///postgres?user=${POSTGRES_USER:-postgres}}"'
     if url is not None:
         head, tail = url.split("@127.0.0.1:")
-        url = f"{head}@127.0.0.1:5432/{tail.split('/', 1)[1]}"
+        url = f"{head}@127.0.0.1/{tail.split('/', 1)[1]}"
     return run(["docker", "exec", container, "sh", "-c", client, "sh", sql, url or ""]).strip()
 
 
 def container_of(port):
-    return run(["docker", "ps", "-q", "--filter", f"publish={port}"]).strip()
+    """The container whose server answers on `port`: by the port it publishes, or by the broker's label."""
+    found = (run(["docker", "ps", "-q", "--filter", f"{by}={port}"]).strip() for by in ("publish", "label=fastgate.db.port"))
+    return next(filter(None, found), "")
 
 
 class Side:
@@ -431,7 +436,7 @@ def make_project(work, args, name, files=True):
         step = "[sqlx, migrate, run, --source, migrations]"
         script = "[sh, .fastgate/resources/scripts/postgres.sh, "
         for old, new in ((step, script + "each, sh, migrate.sh]"), ('"migrations/*.sql"', "schema.sql, migrate.sh"),
-                         ("postgres:19.0-alpine", args.image)):
+                         ('"postgres:19.0"', f'"{args.image}"')):
             if old not in text:
                 raise Failed(f"the recipe no longer holds {old}")
             text = text.replace(old, new)

@@ -295,11 +295,12 @@ fn target(shard: &crate::server::Shard, password: &str) -> Target {
 
 /// What the watcher runs in the container: it asks the server when it may stop, sleeps until then,
 /// and stops PostgreSQL when the answer is now. A question that fails is asked again a minute
-/// later; the watcher ends with the container.
+/// later; the watcher ends with the container. `psql` finds the port as the server does: in
+/// `PGPORT`, or PostgreSQL's own.
 fn script() -> String {
     format!(
         "while :; do \
-           s=$(psql -XAtqw -h 127.0.0.1 -p 5432 -U {USER} -d {db} -c 'SELECT fastgate_retire()' 2>/dev/null); \
+           s=$(psql -XAtqw -h 127.0.0.1 -U {USER} -d {db} -c 'SELECT fastgate_retire()' 2>/dev/null); \
            case $s in 0) kill -INT 1; exit 0 ;; ''|*[!0-9]*) s=60 ;; esac; \
            sleep \"$s\"; \
          done",

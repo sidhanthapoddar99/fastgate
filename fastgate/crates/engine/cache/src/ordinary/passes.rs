@@ -17,6 +17,7 @@
 //! forget it. Both ask it in one step with the lock of the store, which whoever ends a pass has
 //! alone. So an end comes before that step and counts, or after it and finds the pass.
 
+mod aged;
 mod blocks;
 mod lookup;
 mod marks;
@@ -25,6 +26,7 @@ mod take_back;
 mod upkeep;
 mod withdraw;
 
+pub use aged::Aged;
 pub use blocks::Block;
 pub use lookup::{BoundLookup, Lookup};
 pub(super) use record::Made;
@@ -32,7 +34,7 @@ pub use take_back::{Distrust, Why};
 
 #[cfg(target_os = "linux")]
 pub(crate) use take_back::remembered;
-pub(crate) use upkeep::clean as clean_marks;
+pub(crate) use upkeep::{clean as clean_marks, only_copy};
 
 use super::{
     Attempt, Cases, Results, SampleRate, VerdictKey, VerdictPass, checkout_id, of_the_system,

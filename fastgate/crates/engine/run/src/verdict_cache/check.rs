@@ -66,7 +66,10 @@ impl Run<'_> {
         }
         // Files that moved during the run leave it open whether the pass was wrong.
         let why = match unchanged {
-            true => Why::Disagreed(DISAGREED),
+            true => Why::Disagreed {
+                text: DISAGREED,
+                run: self.invocation,
+            },
             false => Why::Moved,
         };
         let done = self.take_back(&target.name, why);

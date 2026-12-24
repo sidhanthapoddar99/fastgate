@@ -4,9 +4,9 @@
 //! reading before it. Writes nobody can place, such as those between the last reading and a
 //! restart, are left out and the day is marked partial, so its bytes are a floor.
 
-use super::{DiskDay, KEEP_DAYS, Today};
+use super::{DiskDay, Today};
 use crate::timings::clamp;
-use rusqlite::{OptionalExtension, Row, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
 /// One reading of a disk's counter.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,15 +120,6 @@ pub(super) fn add(tx: &Transaction<'_>, reading: &DiskReading) -> rusqlite::Resu
     }
     put(tx, &reading.disk, &today, &added)?;
     put_last(tx, reading, &today)?;
-    // Counted apart up to today and after it, as the days of the commands are.
-    tx.prepare_cached(
-        "DELETE FROM disk_day WHERE disk = ?1 AND (
-           day < (SELECT day FROM disk_day WHERE disk = ?1 AND day <= ?2
-             ORDER BY day DESC LIMIT 1 OFFSET ?3)
-           OR (day > ?2 AND day < (SELECT day FROM disk_day WHERE disk = ?1 AND day > ?2
-             ORDER BY day DESC LIMIT 1 OFFSET ?3)))",
-    )?
-    .execute(params![reading.disk, today, KEEP_DAYS - 1])?;
     Ok(())
 }
 
@@ -202,7 +193,7 @@ fn added(reading: &DiskReading, last: Option<&Last>, today: &str, booted_today: 
 }
 
 /// The day on this computer's calendar, as `YYYY-MM-DD`.
-pub(super) fn day_of(tx: &Transaction<'_>, at_ms: i64) -> rusqlite::Result<String> {
-    tx.prepare_cached("SELECT date(?1 / 1000, 'unixepoch', 'localtime')")?
+pub(super) fn day_of(conn: &Connection, at_ms: i64) -> rusqlite::Result<String> {
+    conn.prepare_cached("SELECT date(?1 / 1000, 'unixepoch', 'localtime')")?
         .query_row([at_ms], |row| row.get(0))
 }

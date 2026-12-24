@@ -156,7 +156,7 @@ fn a_sum_not_read_says_why_and_an_empty_store_says_how_to_fill_it() {
     s.press("6");
     assert!(s.screen(120, 36).contains("The sums are being read."));
     let empty = Activity {
-        keep_days: 92,
+        keep_days: 90,
         ..Activity::default()
     };
     let mut s = Stage::new(with(Part::Read(empty)));

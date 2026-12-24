@@ -261,7 +261,7 @@ pub(crate) const TABLE: &[Key] = &[
     key(
         PAGE,
         "t",
-        "today, 7 days, 30 days, and on Activity and Analytics 92 days",
+        "today, 7 days, 30 days, and on Activity and Analytics all days",
         &[(Char('t'), Act::Range)],
     ),
     key(

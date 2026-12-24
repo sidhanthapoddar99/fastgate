@@ -134,7 +134,7 @@ A key in the wrong file stops the load and names the file it belongs in, because
 | `[vulnerabilities]` `enabled`, `refresh-days`, `npm-malware` | no (FG2018) | no | no | no | yes |
 | boundaries and targets | no (FG2057) | no (FG2057) | changes to them, and one person's opt-in targets | yes | no |
 | `[step]`, `[database]`, `[[rule]]`, `[group]`, `[external]`, `[merge]`, `[gate]`, `[selection]`, `[warnings]`, `[cache]`, `[beta]` | yes | yes | yes | no (FG2053) | no, except the `[cache]` keys below |
-| `[ram]`, `[db]`, `[resources]`, `[reserve]`, `[general] check-updates`, `[cache] run-graph`, `[retention] max-trace-bytes`, `old-builds-after-days`, `old-builds-keep`, `listed-runs` | no (FG2018; FG2038 for `[reserve]`) | no | no | no | yes |
+| `[ram]`, `[db]`, `[resources]`, `[reserve]`, `[general] check-updates`, `[cache] run-graph`, `[retention] max-trace-bytes`, `history-days`, `cache-days`, `old-builds-after-days`, `old-builds-keep`, `listed-runs` | no (FG2018; FG2038 for `[reserve]`) | no | no | no | yes |
 | `[cache] reuse`, `env-mode`, `pass-env`, `strip-session-env`, `[log]`, `[retention] max-pass-bytes`, `[test]`, `[lint]`, `[format]`, `[typecheck]` and the language tables such as `[rust.test]` | yes | yes | yes | no | yes, as the machine's default, which a project's own value beats |
 
 - Put project exclusions in `.fastignore` files. A root `ignore` key is an error (FG2057).
@@ -465,7 +465,7 @@ env = { NODE_ENV = "production" }   # `{root}` is filled as in a target's `env`;
 |---|---|
 | `command` | the program and its arguments, run from the project root. Write `cd` into a shell command when the tool needs another folder |
 | `inputs` | files and folders the step reads. They count in the pass key of every target that needs the step, even outside its boundary or Git-ignored, and a change to one selects those targets. Without `inputs`, every Git-ignored file of the checkout counts as it is right after the step, because the step may read any, while a file that Git lists counts only when the boundary or `inputs` names it. `fastgate check` hints at such a step before a target whose boundary leaves out a file that Git lists. What the step itself writes does not end the reuse. An ignored file that anything else writes later, such as a report of another target's tests, makes the step's targets run once more: name the step's `inputs`, or leave the file out in `.fastignore` |
-| `outputs` | files and folders the step writes that tests read. One that Git ignores counts in no key. On Linux, the pass also checks the content of such a file where it lies inside the boundary and a test opened it, as the steps left it when the target started. One that Git tracks counts by its content, so a step that writes the same again keeps the pass. fastgate trusts that only the steps write such a file: it does not see another edit that is undone while a step runs. After the steps, a write to a tracked one during a target costs that target its pass, unless the `rewrites` of the target name the file |
+| `outputs` | files and folders the step writes that tests read. One that Git ignores counts in no key. On Linux, the pass also checks the content of such a file where it lies inside the boundary and a test opened it, as the steps left it when the target started. A step may clear a folder that it names here and make it again, as `rm -rf dist` does. One that Git tracks counts by its content, so a step that writes the same again keeps the pass. fastgate trusts that only the steps write such a file: it does not see another edit that is undone while a step runs. After the steps, a write to a tracked one during a target costs that target its pass, unless the `rewrites` of the target name the file |
 | `timeout` | the step's limit, default `60m` |
 | `env`, `wrap` | the step's own variables and wrapper, as a target's. What the wrapper sets counts in the target's pass key |
 
@@ -675,7 +675,7 @@ fastgate chooses how to build. Change these keys only for the reason in the last
 | `target-dir` on a target | what Cargo picks | a test or a tool needs the build at a fixed path. It turns off the shared build folders and builds in memory for that target, it never joins another target's build, and a folder outside the checkout makes every run over a change look the target up. Checkouts that build into one such folder replace each other's programs, so `fastgate check` names it, also when `CARGO_TARGET_DIR` or Cargo's config sets it |
 | `[rust.test.profile] debug` | `0`: no debug info | `"line-tables-only"` gives backtraces line numbers. `"project"` uses the value in `Cargo.toml`. Use it when your tests call `cargo build` or `cargo run` on this workspace |
 | `[rust.test.profile] opt-level`, `codegen-units`, `incremental`, `split-debuginfo` | the project's own | you tune build time. `.dependencies` and `.package.<name>` tables do the same for other crates |
-| `[retention] old-builds-after-days`, in the global config only | `2`: once a day a run removes old incremental builds that no build wrote for this many days from `target/`, the shared build folders and those of lints (Linux) | `0` turns that off, and also the daily removal of build folders whose checkout is gone or that nobody used for 30 days; up to `30` |
+| `[retention] old-builds-after-days`, in the global config only | `2`: once a day a run removes old incremental builds that no build wrote for this many days from `target/`, the shared build folders and those of lints (Linux) | `0` turns that off, and also the daily removal of build folders whose checkout is gone or that nobody used for `cache-days`; up to `30` |
 | `[retention] old-builds-keep`, in the global config only | `8`: the newest copies of each crate always stay, whatever their age | `1` to `32` |
 | `[ram] budget`, in the global config only | off | the machine's owner wants Rust builds in memory. Ask first, because it takes memory from every project |
 
@@ -777,7 +777,7 @@ The keys of `[database.<name>]`, which goes in `fastgate.toml` or a file it incl
 
 `env` and `build-env` values take these placeholders: `{url}`, the same as `{url:0}`; `{url:N}` and `{schema:N}`, counted from 0 over `schemas`; `{urls}`, every schema's URL; `{schema}`; `{base-url}`; `{database}`; `{root}`, the checkout's path; and `{container}`, the Docker id of the server container that holds the database. Any other word in braces stops the load, so write `{{` for a literal brace. A target's own `env` fills only `{root}` and leaves other braces as written.
 
-A build that migrates in a container of its own joins the server's network with `{container}`, rather than finding the server from the published port in `{url}`:
+A build that migrates in a container of its own runs it on the machine's network, where `{url}` works as it is:
 
 ```toml
 # fastgate.toml
@@ -786,19 +786,33 @@ image = "postgres:18"
 schemas = ["app"]
 inputs = ["migrations/*.sql", "scripts/migrate.sh"]
 build-template = ["sh", "scripts/migrate.sh"]
-build-env = { DATABASE_URL = "{url}", SERVER = "{container}" }
+build-env = { DATABASE_URL = "{url}" }
 ```
 
 ```sh
-# scripts/migrate.sh: the same URL, with the port the server listens on inside its container
+# scripts/migrate.sh
+exec docker run --rm --network host -e DATABASE_URL app-migrations
+```
+
+With Docker Desktop, rootless Docker or Podman, that network is not the machine's own. There the build joins the server's network with `{container}`:
+
+```sh
+# scripts/migrate.sh, with SERVER = "{container}" in build-env as well
 inside=$(printf '%s' "$DATABASE_URL" | sed 's|@127.0.0.1:[0-9]*/|@127.0.0.1:5432/|')
 exec docker run --rm --network "container:$SERVER" -e DATABASE_URL="$inside" app-migrations
 ```
 
-- Inside the server's network the server listens on its own port, 5432, not the published port in `{url}`. Keep the rest of the URL as it is: its user, password, database and search path are the build's.
+- A table that names `{container}` in any value has a server with a network of its own. Inside it the server listens on PostgreSQL's own port, 5432, not the published port in `{url}`. Keep the rest of the URL as it is: its user, password, database and search path are the build's.
 - The build's environment is cleared, so a project whose Docker needs `DOCKER_HOST` or `DOCKER_CONTEXT` sets it in `build-env`.
 - `{container}` changes when the server restarts, so it never counts toward the template's key. Write nothing derived from it into the template.
 - Where no container is recorded, `{container}` stops the build or the case with an error, never an empty word.
+
+On Linux with Docker's own engine, any other server runs on the machine's own network, so Docker carries no byte between a test and its database:
+
+- The server listens on `127.0.0.1` alone and asks for its password there. fastgate tries both from outside before a test uses the server: the password has to get in, and a sign-in without one has to be refused. If either goes wrong, fastgate says so in a warning and starts the server again with a published port.
+- `docker ps --filter publish=<port>` finds nothing for such a server. Find the container with `docker ps --filter label=fastgate.db.port=<port>`, which works on either network.
+- A script that runs `psql` in the container with `docker exec` leaves the port out of the address, as in `psql -h 127.0.0.1`. `psql` then takes the server's port on either network.
+- The port stays published for a table that names `{container}`, whose `initdb-args` hold `--auth`, `--auth-host`, `--auth-local` or `-A`, or whose `settings` set `listen_addresses`, `port`, `unix_socket_directories`, `hba_file` or `config_file`. It also does with Docker Desktop, rootless Docker, Podman, WSL and a Docker on another machine. So a table that names `{container}` only to find its server pays for Docker's forwarding in every test: use `--network host` or the label in its place.
 
 - Put a variable that only these cases need in the `env` of `[database.<name>]`, not of the target. Name no `lib` or `test` either, unless you select modules with `case-prefixes` (§ Rust targets). The package's plain target then shares the same build.
 - Each case may hold `connections-per-case` connections at once, 16 unless the table sets it, whatever the machine or the run's width, so a case passes or fails alike everywhere. When the server has no room for one more case of that size, the next case waits for one to end, outside its time budget. A server too small for a single case stops the target before any case starts (FG7022): lower the key or ask the user to raise `[db] max-connections` (below). A server that refuses a sign-in because every connection it allows is taken stops the case instead (FG7017), because other runs hold them: wait and run again, and ask the user to raise `[db] max-connections` if it keeps happening.
@@ -977,7 +991,7 @@ reads = ["api/input"]
 | `config-dir` | the folder of the machine settings instead of fastgate's home, for one checkout. It warns on every load (FG2028), the folder must hold a readable `fastgate.toml` (FG2027), and a `[reserve]` there has no effect (FG2029). Prefer `--config-dir` or `FASTGATE_CONFIG_DIR` in CI |
 | `[beta]` | `intelligence.enabled` is reserved and changes nothing yet |
 | `[vulnerabilities]` | what a known vulnerability does to a gate, and in the global config how the lists are kept (§ Known vulnerabilities) |
-| `[retention]` | `max-pass-bytes` sets the space for stored passes across this project's worktrees. Only the global config can set `max-trace-bytes`, `old-builds-after-days`, `old-builds-keep` and `listed-runs`, the newest runs each live view document carries for its other pages; the Runs page lists every kept run in windows (default 1,000, 100 to 10,000; `06_queue-and-status.md`). `clean-old-builds = false` loads as `old-builds-after-days = 0`, with a warning that names the new key: `fastgate config migrate --global` rewrites it |
+| `[retention]` | `max-pass-bytes` sets the space for stored passes across this project's worktrees. Only the global config can set `max-trace-bytes`, `history-days`, `cache-days` (`04_reuse.md` § Cleaning up), `old-builds-after-days`, `old-builds-keep` and `listed-runs`, the newest runs each live view document carries for its other pages; the Runs page lists every kept run in windows (default 1,000, 100 to 10,000; `06_queue-and-status.md`). `clean-old-builds = false` loads as `old-builds-after-days = 0`, with a warning that names the new key: `fastgate config migrate --global` rewrites it |
 | `[merge]` | for `fastgate merge`: `into`, the branch that receives a merge; `version`, a command that sets the versions, with `{base}` for the receiving branch's commit; `after`, a command run once the merge landed, with `{commit}`, whose standard output the merge shows last. Each command is a list of words, not a shell line (`03_commands.md` § `fastgate merge`), as in the example below |
 | `[gate]` | `without`: the rungs, `"lint"` or `"typecheck"`, that the project checks nothing in on purpose; `[gate.without-paths]`: per rung, the paths it leaves unchecked on purpose (§ Lint, format and typecheck units) |
 | `[ram]`, `[reserve]` (global config only) | memory for Rust builds and the part of the machine fastgate never takes: `cpu`, `memory`, `memory-floor`, `disk-floor` (default `5%`, the free space that each output filesystem must have before a run starts. From 0.7.1 a run that has started goes on below it, but it starts no command on a disk with less free than the smallest of 1%, 512 MiB and `disk-floor` (FG8037). `0` turns both limits off), `starve-after` (default `10m`, how long a run waits before nothing new may pass it), `idle-cores` (`keep`, or `lend` for a run that is alone) and `priority` (`normal` or `low`, for all that a run starts). A project file that sets `[reserve]` stops with FG2038. One command can change `reserve.cpu`, `reserve.memory` and `reserve.memory-floor` with `--set` (`06_queue-and-status.md`) |

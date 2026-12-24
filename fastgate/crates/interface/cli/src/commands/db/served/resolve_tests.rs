@@ -1,7 +1,8 @@
-use super::build_program;
+use super::{build_program, names_container};
 use fastgate_db::ident::Identity;
 use fastgate_db::server::Spec;
 use fastgate_db::{Database, template};
+use fastgate_workspace::config::{Find, LoadOptions, migrate::write_test_project};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -22,6 +23,7 @@ fn database(root: &Path, search: String) -> Database {
             image: "postgres:19".into(),
             initdb_args: Vec::new(),
             settings: Vec::new(),
+            container_named: false,
             shards: 1,
             max_connections: 100,
             memory: "1g".into(),
@@ -85,4 +87,38 @@ fn a_private_folder_without_the_build_program_does_not_hide_it() {
     };
     assert_eq!(found(&[tools.path()]), Some(own.clone()));
     assert_eq!(found(&[&private, tools.path()]), Some(own));
+}
+
+/// Wherever a table names its server's container, something joins the server there, so the broker
+/// keeps PostgreSQL on its own port inside it.
+#[test]
+fn a_table_names_its_servers_container_in_any_value() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("fastgate.toml");
+    let names = |build: &str, line: &str| {
+        let table = format!(
+            "[boundary.all]\npaths = ['**']\n[database.d]\nimage = 'postgres:19'\nschemas = ['s']\ninputs = ['*.sql']\nbuild-template = ['{build}']\n{line}\n"
+        );
+        write_test_project(&file, &table).unwrap();
+        let project = LoadOptions::files_only(Find::File(file.clone()));
+        let loaded = fastgate_workspace::config::load(&project).unwrap();
+        names_container(&loaded.project.database["d"].value)
+    };
+    for quiet in [
+        "description = 'Its container is {container}.'",
+        "env = { APP_URL = '{url}' }",
+        "after-copy = { command = ['sh', 'seed.sh'] }",
+    ] {
+        assert!(!names("migrate", quiet), "{quiet}");
+    }
+    assert!(names("{container}", ""));
+    for named in [
+        "env = { APP_URL = '{url}', SERVER = '{container}' }",
+        "build-env = { SERVER = 'container:{container}' }",
+        "before-rename = { command = ['sh', '{container}'] }",
+        "after-copy = { command = ['sh', '{container}'] }",
+        "before-drop = { command = ['sh', '{container}'] }",
+    ] {
+        assert!(names("migrate", named), "{named}");
+    }
 }

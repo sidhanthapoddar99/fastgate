@@ -55,6 +55,8 @@ fn every_choice_recommends_fastgates_default_and_the_theme_offers_every_scheme()
             "reserve.priority",
             "general.show-insights",
             "retention.max-pass-bytes",
+            "retention.history-days",
+            "retention.cache-days",
             "retention.old-builds-after-days",
             "retention.old-builds-keep",
             "ram.budget"
@@ -76,6 +78,13 @@ fn every_choice_recommends_fastgates_default_and_the_theme_offers_every_scheme()
             defaults.general.show_insights.is_none_or(|s| s.value)
         ))
     );
+    let kept = &defaults.retention;
+    for (key, days) in [
+        ("retention.history-days", kept.history_days),
+        ("retention.cache-days", kept.cache_days),
+    ] {
+        assert_eq!(recommended(key), Some(Setting::Number(days.into())));
+    }
     assert_eq!(
         recommended("retention.old-builds-after-days"),
         Some(Setting::Number(

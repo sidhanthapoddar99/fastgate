@@ -1,4 +1,4 @@
-use super::beside::{Folder, Opens};
+use super::beside::{Folder, Found, Opens};
 use super::*;
 use crate::input::{InputKind, InputStamp, declared_input};
 use crate::ordinary::tests::Fixture;
@@ -11,14 +11,29 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 mod asked;
+mod ended;
 mod holds;
 mod lost;
+mod masked;
 
 struct Case {
     fixture: Fixture,
     _temp: tempfile::TempDir,
     graph: PathBuf,
     said: Arc<Mutex<Vec<String>>>,
+}
+
+/// The graph in `folder`, for a run that has the secret `s3cret`.
+fn found(folder: &Path, numbers: RunNumbers) -> Found {
+    let masks = |name: &str| {
+        let masked = name.replace("s3cret", "[redacted]");
+        (masked != name).then_some(masked)
+    };
+    Found {
+        folder: folder.to_owned(),
+        numbers,
+        masks: Box::new(masks),
+    }
 }
 
 impl Case {
@@ -44,14 +59,14 @@ impl Case {
             run: number,
             holder: number,
         };
-        let opens = move |_| Ok(Some((folder.clone(), numbers)));
+        let opens = move |_| Ok(Some(found(&folder, numbers)));
         self.beside(Duration::from_secs(60), opens)
     }
 
     fn beside(
         &self,
         patience: Duration,
-        opens: impl FnMut(Folder) -> Result<Option<(PathBuf, RunNumbers)>, String> + Send + 'static,
+        opens: impl FnMut(Folder) -> Result<Option<Found>, String> + Send + 'static,
     ) -> Beside {
         let said = Arc::clone(&self.said);
         let says = Box::new(move |line: &str| said.lock().unwrap().push(line.to_owned()));
@@ -95,6 +110,7 @@ impl Case {
             run: "run-1".into(),
             work: Some(1),
             evidence: None,
+            marks: Some(1),
         };
         let held = Things::held(self.root(), &key, (&[], &[]), &Facts::default());
         let found = (held, Things::cases(&names), true);
@@ -448,7 +464,7 @@ fn what_a_result_says_can_be_read_again() {
     let parts: std::collections::BTreeMap<String, String> = serde_json::from_slice(&parts).unwrap();
     assert_eq!((says, parts), (1, key.parts));
     let more: Vec<_> = said.map(|(says, bytes)| (says, bytes.len())).collect();
-    assert_eq!(more, [(5, 40), (2, 5), (3, 11), (4, 49)]);
+    assert_eq!(more, [(5, 50), (2, 5), (3, 11), (4, 49)]);
 }
 
 #[test]
@@ -489,7 +505,7 @@ fn a_run_waits_once_for_a_graph_that_does_not_answer() {
     let folder = case.graph.clone();
     let run = case.beside(Duration::from_millis(50), move |_| {
         waits.recv().expect("the test lets it go on");
-        Ok(Some((folder.clone(), RunNumbers::new("one", "one"))))
+        Ok(Some(found(&folder, RunNumbers::new("one", "one"))))
     });
     run.start(&row.work);
     let since = std::time::Instant::now();

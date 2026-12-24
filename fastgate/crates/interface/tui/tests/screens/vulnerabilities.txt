@@ -419,7 +419,7 @@
  │ Project local    · │ │ Gate              warns: no finding makes it red. A project sets a     │ │ s          sort by the next column, S the other way      │
  │ Export           · │ │                   severity with fail-on, and then a finding from it on │ │ p          one project, or all                           │
  │                    │ │                   makes the gate red, and anything unknown stops it.   │ │ t          today, 7 days, 30 days, and on Activity and   │
- │▌Help             ? │ │ accepted          The project accepts the finding until a day, with a  │ │            Analytics 92 days                             │
+ │▌Help             ? │ │ accepted          The project accepts the finding until a day, with a  │ │            Analytics all days                            │
  │ Integrations     · │ │                   reason. Then it counts again.                        │ │ n          show or hide narrowed runs, those given       │
  │                    │ │ Lists             u reads them again from the internet, beside the     │ │            --filter or --case                            │
  │                    │ │                   view. fastgate does so by itself after a run when    │ │ P          show or hide the projects in temporary        │

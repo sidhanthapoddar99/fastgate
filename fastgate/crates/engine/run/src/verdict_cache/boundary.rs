@@ -237,6 +237,9 @@ impl Run<'_> {
 
     /// The target starts: its planned watch begins.
     pub(crate) fn target_starts(&mut self, target: &str) {
+        if let Some(pending) = self.pending.get_mut(target) {
+            pending.started = Some(super::writer::Began::now());
+        }
         if let Some(watch @ Watch::Planned(_)) = self.watch_for(target) {
             let _watch = fastgate_base::trace::target_span("cache_input_watch", target);
             watch.advance(watch::Moment::Start);

@@ -3,10 +3,11 @@
 
 pub(super) mod worktree;
 
+use super::beside::{self, Masks};
 use super::numbers::{Kind, Role, Says};
 use super::question::Written;
 use super::row::{Asked, Row, Things};
-use super::work::{RunNumbers, Scope, Work, new_name, print_of};
+use super::work::{Scope, Work, new_name, print_of};
 use crate::key::feed;
 use fastgate_graph::{
     Added, Answer, Attempt, End, Entry, Found, Graph, How, Name, NewDetail, NewName, NewSet,
@@ -27,6 +28,7 @@ pub(super) struct Keeper {
     pub(super) run: u64,
     /// The number that its attempts bear.
     holder: u64,
+    masks: Masks,
     /// How often this process has begun the graph anew. A number of a thing in it says nothing in
     /// the next one.
     pub(super) life: u32,
@@ -38,7 +40,8 @@ pub(super) struct Keeper {
 }
 
 impl Keeper {
-    pub(super) fn open(folder: PathBuf, RunNumbers { run, holder }: RunNumbers) -> Answer<Self> {
+    pub(super) fn open(found: beside::Found) -> Answer<Self> {
+        let (folder, numbers) = (found.folder, found.numbers);
         let graph = match Graph::open(&folder) {
             Err(Trouble::Spoiled { .. }) => Graph::start_over(&folder, None)?,
             graph => graph?,
@@ -46,8 +49,9 @@ impl Keeper {
         Ok(Self {
             folder,
             graph,
-            run,
-            holder,
+            run: numbers.run,
+            holder: numbers.holder,
+            masks: found.masks,
             life: 0,
             open: HashMap::new(),
             failed: HashSet::new(),
@@ -246,12 +250,8 @@ impl Keeper {
             list(named(&row.holds).chain(rests).collect());
             list(named(&row.found).collect());
         }
-        let piece = Piece {
-            names,
-            ..Piece::default()
-        };
-        let prints: Vec<Print> = piece.names.iter().map(|name| name.print).collect();
-        let numbers = self.graph.add(&piece)?.names;
+        let prints: Vec<Print> = names.iter().map(|name| name.print).collect();
+        let numbers = self.numbers(names)?;
         let set = |list: &Vec<(u8, usize)>| {
             let mut hash = Sha256::new();
             for (role, place) in list {
@@ -308,12 +308,23 @@ impl Keeper {
 
     /// The number of one name, which the graph gets when it does not know it.
     fn number(&mut self, name: NewName) -> Answer<Name> {
-        let added = self.graph.add(&Piece {
-            names: vec![name],
-            ..Piece::default()
-        })?;
-        let number = added.names.first().copied();
+        let number = self.numbers(vec![name])?.first().copied();
         number.ok_or(Trouble::Unknown("name"))
+    }
+
+    /// The number of each of `names`, which the graph gets where it does not know them. One that can
+    /// hold a secret goes there masked. What stands for its whole text tells it from the others.
+    fn numbers(&mut self, mut names: Vec<NewName>) -> Answer<Vec<Name>> {
+        for name in &mut names {
+            if let Some(shown) = (self.masks)(&String::from_utf8_lossy(&name.text)) {
+                name.text = shown.into_bytes();
+            }
+        }
+        let piece = Piece {
+            names,
+            ..Piece::default()
+        };
+        Ok(self.graph.add(&piece)?.names)
     }
 }
 

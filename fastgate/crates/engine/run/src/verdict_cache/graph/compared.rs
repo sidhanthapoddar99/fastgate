@@ -49,7 +49,8 @@ pub(super) struct Ends {
 
 impl Run<'_> {
     /// Opens the graph meanwhile, for a run that is about to decide.
-    pub(in crate::verdict_cache) fn graph_prepare(&self) {
+    pub(in crate::verdict_cache) fn graph_prepare(&mut self) {
+        self.graph.era.take();
         if !self.confirms
             && let Some(beside) = self.beside()
         {
@@ -73,6 +74,8 @@ impl Run<'_> {
             return;
         };
         let work = self.graph_work(target, choice);
+        let era = self.graph.era.get_or_init(|| self.store.era());
+        let marks = choice.key.marks_in(era.as_deref());
         let evidence = match passes {
             Passes::Match(evidence) => evidence,
             Passes::Run => None,
@@ -89,6 +92,7 @@ impl Run<'_> {
                 asked,
                 builds: choice.builds.clone(),
                 evidence,
+                marks,
                 files: Files::new(self.graph_root(), Arc::clone(stamps)),
             });
             match passes {

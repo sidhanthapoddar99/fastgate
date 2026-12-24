@@ -49,7 +49,10 @@ fn compare_all(both: &mut Both, world: &World, dice: &mut Dice) {
         let from: Vec<Name> = (0..3).map(|_| dice.of(&world.names)).collect();
         both.walk(&from, way).expect("a walk");
     }
-    both.worktrees().expect("worktrees");
+    let paths = both.worktrees().expect("worktrees").into_iter();
+    for path in paths.map(|worktree| worktree.path).chain([Print::ABSENT]) {
+        both.worktree(path).expect("a worktree");
+    }
     for &snapshot in &world.snapshots {
         both.contents(snapshot).expect("a snapshot");
     }

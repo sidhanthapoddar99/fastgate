@@ -1,5 +1,6 @@
 //! Inspect results, build lanes, CMake builds and run artifacts, and retain all but the last.
 
+use super::by_days;
 use super::daily::{self, Turn};
 use super::old_builds::{self, Builds, Gone};
 use super::{fault, policy};
@@ -159,7 +160,12 @@ pub(super) fn prune(
         Some(turn) => turn.notes(),
         None => home.map(daily::notes).unwrap_or_default(),
     };
-    let mut look = Look::new(&all, how, notes, now_ms());
+    let mut look = Look::new(
+        &all,
+        how,
+        notes,
+        (now_ms(), by_days::kept(&global.global.retention)),
+    );
     for (id, old) in &projects {
         let traces = match old.traces {
             0 => String::new(),

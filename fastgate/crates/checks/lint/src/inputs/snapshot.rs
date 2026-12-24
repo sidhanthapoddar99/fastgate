@@ -117,19 +117,21 @@ pub(crate) fn check_configs<'a>(
     reader.verify()
 }
 
-struct MetadataReader<'a> {
+/// Looks at files of a project in one lookup each, which refuses a link in a folder above the file
+/// and names the file's own link.
+pub(super) struct MetadataReader<'a> {
     root: &'a Path,
     directory: Beneath,
 }
 
 impl<'a> MetadataReader<'a> {
-    fn open(root: &'a Path) -> Result<Self, String> {
+    pub(super) fn open(root: &'a Path) -> Result<Self, String> {
         let directory = Beneath::open(root)
             .map_err(|e| format!("the project directory could not be opened: {e}"))?;
         Ok(Self { root, directory })
     }
 
-    fn read(&self, path: &Path) -> io::Result<Option<Metadata>> {
+    pub(super) fn read(&self, path: &Path) -> io::Result<Option<Metadata>> {
         let full = self.root.join(path);
         if let Ok(relative) = full.strip_prefix(self.root) {
             return self.read_relative(relative);
@@ -177,7 +179,7 @@ impl<'a> MetadataReader<'a> {
         inspect::metadata(self.root, path)
     }
 
-    fn verify(&self) -> Result<(), String> {
+    pub(super) fn verify(&self) -> Result<(), String> {
         let pinned = file::id_from_file(self.directory.folder());
         let current = file::id_following(self.root);
         if pinned.into_iter().zip(current).any(|(old, new)| old == new) {

@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+/// How long the results of a graph are good here.
+const KEPT: Duration = DAY.saturating_mul(30);
 
 struct Fixture {
     dir: tempfile::TempDir,
@@ -47,7 +49,7 @@ impl Fixture {
     fn sweep(&self, until: Instant) -> Swept {
         let mut swept = Swept::default();
         let _turn = Removal::start(&self.home).expect("the turn");
-        graphs::sweep(&self.home, SystemTime::now(), until, &mut swept);
+        graphs::sweep(&self.home, (SystemTime::now(), KEPT), until, &mut swept);
         assert_eq!(swept.failed, [""; 0]);
         swept
     }
@@ -66,14 +68,18 @@ fn later() -> Instant {
 #[test]
 fn a_graph_goes_when_nothing_used_it_for_long_or_its_repository_is_gone() {
     let f = Fixture::new();
-    let used = f.graph("used", true, 89);
-    let unused = f.graph("unused", true, 91);
+    let used = f.graph("used", true, 30);
+    let unused = f.graph("unused", true, 32);
     let just_gone = f.graph("just-gone", false, 6);
     let gone = f.graph("gone", false, 8);
     let unnamed = f.graph("unnamed", true, 0);
     let note = unnamed.join("place.json");
     fs::write(&note, "").expect("cut off");
     aged(&note, 8);
+
+    let of = |name| graphs::unused(&f.home, &id(name), KEPT);
+    assert_eq!((of("used"), of("just-gone")), (Some(0), Some(0)));
+    assert!(of("unused") > Some(0) && of("gone") > Some(0));
 
     assert_eq!(f.sweep(later()).graphs, 3);
 
@@ -105,7 +111,7 @@ fn a_sweep_whose_time_is_up_leaves_no_half_and_the_next_one_ends_it() {
 #[test]
 fn a_graph_that_a_run_takes_up_during_the_sweep_stays() {
     let f = Fixture::new();
-    let folder = f.graph("old", true, 91);
+    let folder = f.graph("old", true, 32);
     let note = folder.join("place.json");
     let hold = |millis, used: bool| {
         let (folder, note) = (folder.clone(), note.clone());
@@ -228,11 +234,9 @@ fn with_results(f: &Fixture, name: &str, count: u8) -> PathBuf {
 fn a_long_log_is_folded_after_an_answer_and_nothing_goes_that_the_graph_holds() {
     let f = Fixture::new();
     let (own, other) = (with_results(&f, "own", 160), with_results(&f, "other", 80));
-    graphs::fold(&f.home, &id("own"), later());
+    graphs::fold(&f.home, &id("own"));
     assert!(!Graph::is_long(&own) && Graph::is_long(&other));
     assert!(size(&own) > 2 << 20, "{}", size(&own));
-    graphs::fold(&f.home, &id("other"), Instant::now());
-    assert!(Graph::is_long(&other), "no time was left");
 }
 
 /// It may have a long log or a folded one.
@@ -241,7 +245,7 @@ fn the_look_of_the_day_begins_a_graph_anew_that_outgrew_its_results() {
     let f = Fixture::new();
     let (own, large) = (with_results(&f, "own", 80), with_results(&f, "large", 160));
     let folded = with_results(&f, "folded", 160);
-    graphs::fold(&f.home, &id("folded"), later());
+    graphs::fold(&f.home, &id("folded"));
     // Each byte of this one is more than its results need, and it is too small to matter.
     with_results(&f, "empty", 0);
     let late = f.sweep(Instant::now());

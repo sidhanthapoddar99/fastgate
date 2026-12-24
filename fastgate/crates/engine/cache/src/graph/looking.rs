@@ -7,13 +7,19 @@ use super::numbers::{Role, Says};
 use super::question::{List, PassSide, Proved, Question, Reply};
 use super::row::{Built, Origin, checkout};
 use super::work::Work;
+use crate::ordinary::may_answer;
+use fastgate_base::secret::MASK;
 use fastgate_graph::{Answer, Name, NameSet, Outcome, Print, RunGraph, Seq, State, Work as Known};
 use serde::de::DeserializeOwned;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::time::{Duration, UNIX_EPOCH};
 
 /// The most names that a comparison of two lists tells.
 const TOLD: usize = 8;
+
+const ENDED_SINCE: &str =
+    "a failure or a start since its result, or an end of all results of its target, is marked";
 
 /// How far a look at the graph alone gets.
 pub(super) enum Looked {
@@ -103,12 +109,19 @@ impl Keeper {
         let Some(found) = outcome.found else {
             return Ok(Err("another version wrote its result"));
         };
+        // The clean-up of the passes forgets a mark once no pass from before it is this young.
+        if !may_answer(UNIX_EPOCH + Duration::from_millis(outcome.at)) {
+            return Ok(Err("its result is over 30 days old"));
+        }
         if outcome.tied != Print::ABSENT && outcome.tied != checkout(root) {
             return Ok(Err("its result holds in another checkout alone"));
         }
         let Some(origin) = self.said::<Origin>(outcome, Says::Origin)? else {
             return Ok(Err("another version wrote its result"));
         };
+        if question.marks.is_none() || origin.marks != question.marks {
+            return Ok(Err(ENDED_SINCE));
+        }
         let built = match detail(outcome, Says::Built) {
             None => Built::OneWay,
             Some(_) => {
@@ -171,6 +184,8 @@ impl Keeper {
                 Some(name) => String::from_utf8(self.graph.text(name)?.1).ok(),
                 None => None,
             };
+            // A masked name leads to no file.
+            let path = path.filter(|path| !path.contains(MASK));
             seen.push(Seen {
                 place: Role::beside_of(role).zip(path.map(PathBuf::from)),
                 digest,

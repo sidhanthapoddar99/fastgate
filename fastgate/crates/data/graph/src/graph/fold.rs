@@ -239,7 +239,7 @@ impl Graph {
             Keyed::Worktree => {
                 for &path in self.news.worktrees.keys() {
                     let packed = self.packed(table, path)?.unwrap_or_default();
-                    let worktree = self.worktree(path, packed)?;
+                    let worktree = self.worktree_of(path, packed)?;
                     changes.put(path, |out| {
                         crate::format::bytes::put(out, u64::from(worktree.snapshot.0));
                         crate::format::coding::put_prints(out, &worktree.used);

@@ -3,7 +3,7 @@
 //! attempt from before it lives. A record is of no use once its pass is too old to answer. The next
 //! pass writes it again, so only the records of checkouts that are gone stay away.
 
-use super::super::MAX_AGE;
+use super::super::{MAX_AGE, Stored, read};
 use super::blocks;
 use super::marks::MARKS;
 use crate::ordinary::counted;
@@ -43,6 +43,20 @@ pub(crate) fn clean(folder: &Path) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Whether the file at `path`, beside the passes, is the only one that tells of a mark which still
+/// ends results. An older version of fastgate writes a mark nowhere else. No clean-up for room takes
+/// such a one away, because a result that it ended could answer again, such as one in the run graph.
+///
+/// A torn mark goes like a torn pass, which nobody can tell from it.
+pub(crate) fn only_copy(path: &Path) -> bool {
+    let Stored::Kept(id) = read::<String>(path) else {
+        return false;
+    };
+    let name = path.file_name().unwrap_or_default();
+    let own = path.with_file_name(MARKS).join(name);
+    !matches!(read::<String>(&own), Stored::Kept(own) if own == id) && !older(path, NO_PASS)
 }
 
 /// Whether the file at `path` was last written longer ago than `age`, or is not there. One from the

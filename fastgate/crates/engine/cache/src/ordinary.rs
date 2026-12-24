@@ -13,7 +13,7 @@ use std::{
     io,
     path::{Path, PathBuf},
     sync::OnceLock,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 mod agreed;
@@ -30,12 +30,12 @@ mod verdict_notes;
 pub use agreed::Agreed;
 pub use binaries::BinaryStamp;
 pub use case_names::CaseNames;
-pub(crate) use passes::clean_marks;
 #[cfg(target_os = "linux")]
 pub(crate) use passes::remembered;
 pub use passes::{
-    Block, BoundLookup, Distrust, Lookup, NotStored, Outlives, PassKeys, Passes, Why, Within,
+    Aged, Block, BoundLookup, Distrust, Lookup, NotStored, Outlives, PassKeys, Passes, Why, Within,
 };
+pub(crate) use passes::{clean_marks, only_copy};
 pub use recipe::text_digest;
 pub(crate) use verdict::input_role;
 pub use verdict::{
@@ -49,11 +49,19 @@ pub use verdict_notes::{
 const MAX_ENTRY: usize = 16 << 20;
 const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
+/// Whether a result from `saved` may still answer. One from the future is from a clock that moved.
+pub(crate) fn may_answer(saved: SystemTime) -> bool {
+    let age = SystemTime::now().duration_since(saved);
+    age.is_ok_and(|age| age <= MAX_AGE)
+}
+
 pub struct Results {
     folder: PathBuf,
     pub(crate) keys: fastgate_store::CaseKeys,
     /// Whether it was opened to be written. A plan only looks.
     writable: bool,
+    /// The era that lasted when it was opened.
+    opened: Option<String>,
     /// Whether a new file can be made in it, and whether the blocks that killed runs left are marks
     /// by now, each asked once.
     takes_blocks: OnceLock<bool>,
@@ -203,8 +211,8 @@ impl Results {
         let folder = directory.join(ORDINARY);
         let _ = entry_dir(&folder).map_err(unavailable)?;
         Self::make_folders(&folder);
-        let store = Self::at(folder, home.case_keys().map_err(unavailable)?, true);
-        store.begin_era();
+        let mut store = Self::at(folder, home.case_keys().map_err(unavailable)?, true);
+        store.opened = store.begin_era();
         Ok(store)
     }
 
@@ -213,6 +221,7 @@ impl Results {
             folder,
             keys,
             writable,
+            opened: None,
             takes_blocks: OnceLock::new(),
             settled: OnceLock::new(),
         }

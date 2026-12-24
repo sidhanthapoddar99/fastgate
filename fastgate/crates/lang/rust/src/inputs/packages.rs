@@ -1,9 +1,10 @@
 //! Find Clippy's package roots and local path dependencies before starting Cargo.
 
-use super::{document, regular, relative};
+use super::{Documents, regular, relative};
 use fastgate_workspace::check::Unit;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 const DEPENDENCIES: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
 
@@ -16,10 +17,19 @@ pub(super) fn watch(
     let cwd = unit.cwd(root);
     let start = cwd.join("Cargo.toml");
     let mut manifests = BTreeSet::new();
-    let workspace = workspace(&start, &mut manifests)?.unwrap_or_else(|| start.clone());
+    let mut documents = Documents::default();
+    let workspace = workspace(&start, &mut documents, &mut manifests)?;
+    let workspace = workspace.unwrap_or_else(|| start.clone());
     let workspace_dir = workspace.parent().expect("manifest belongs to a folder");
-    let doc = document(&workspace)?.ok_or("missing Cargo workspace manifest")?;
-    let mut pending = selected(unit, root, &start, &workspace, &doc, files)?;
+    let doc = documents.get(&workspace)?;
+    let doc = doc.ok_or("missing Cargo workspace manifest")?;
+    let mut pending = selected(
+        (unit, root),
+        (&start, &workspace),
+        &doc,
+        files,
+        &mut documents,
+    )?;
     let additions = super::cargo::additions(&cwd, workspace_dir, watched)?;
     watched.extend(manifests);
     watched.extend([workspace.clone(), workspace.with_file_name("Cargo.lock")]);
@@ -35,9 +45,9 @@ pub(super) fn watch(
             continue;
         }
         let folder = path.parent().expect("manifest belongs to a folder");
-        let doc =
-            document(&path)?.ok_or_else(|| format!("missing Cargo manifest {}", path.display()))?;
-        let workspace = workspace_document(&path, watched)?;
+        let doc = documents.get(&path)?;
+        let doc = doc.ok_or_else(|| format!("missing Cargo manifest {}", path.display()))?;
+        let workspace = workspace_document(&path, &mut documents, watched)?;
         let inherited = workspace.as_ref().and_then(|(dir, doc)| {
             Some((dir.as_path(), doc.get("workspace")?.get("dependencies")?))
         });
@@ -51,12 +61,11 @@ pub(super) fn watch(
 }
 
 fn selected(
-    unit: &Unit,
-    root: &Path,
-    start: &Path,
-    workspace: &Path,
+    (unit, root): (&Unit, &Path),
+    (start, workspace): (&Path, &Path),
     doc: &toml::Value,
     files: &[String],
+    documents: &mut Documents,
 ) -> Result<Vec<PathBuf>, String> {
     let mut names = unit
         .args
@@ -83,7 +92,7 @@ fn selected(
         if !seen.insert(path.clone()) || excluded(workspace_dir, exclusions, &path)? {
             continue;
         }
-        let Some(doc) = document(&path)? else {
+        let Some(doc) = documents.get(&path)? else {
             continue;
         };
         if let Some(name) = doc
@@ -176,12 +185,14 @@ fn excluded(
 
 fn workspace_document(
     path: &Path,
+    documents: &mut Documents,
     watched: &mut BTreeSet<PathBuf>,
-) -> Result<Option<(PathBuf, toml::Value)>, String> {
-    let Some(workspace) = workspace(path, watched)? else {
+) -> Result<Option<(PathBuf, Rc<toml::Value>)>, String> {
+    let Some(workspace) = workspace(path, documents, watched)? else {
         return Ok(None);
     };
-    let doc = document(&workspace)?.ok_or("missing Cargo workspace manifest")?;
+    let doc = documents.get(&workspace)?;
+    let doc = doc.ok_or("missing Cargo workspace manifest")?;
     let directory = workspace.with_file_name("");
     watched.insert(workspace);
     Ok(Some((directory, doc)))
@@ -191,10 +202,11 @@ fn workspace_document(
 /// above it, also outside the checkout.
 pub(super) fn workspace(
     path: &Path,
+    documents: &mut Documents,
     watched: &mut BTreeSet<PathBuf>,
 ) -> Result<Option<PathBuf>, String> {
     watched.insert(path.to_owned());
-    let Some(manifest) = document(path)? else {
+    let Some(manifest) = documents.get(path)? else {
         return Ok(None);
     };
     if manifest.get("workspace").is_some() {
@@ -211,7 +223,7 @@ pub(super) fn workspace(
     for parent in path.ancestors().skip(2) {
         let candidate = parent.join("Cargo.toml");
         watched.insert(candidate.clone());
-        if let Some(doc) = document(&candidate)?
+        if let Some(doc) = documents.get(&candidate)?
             && let Some(workspace) = doc.get("workspace")
         {
             return Ok((!excluded(parent, workspace.get("exclude"), path)?).then_some(candidate));

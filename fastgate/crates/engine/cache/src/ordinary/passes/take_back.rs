@@ -3,6 +3,7 @@
 //! run can be a flaky test and two say that something decides the result that no key holds.
 
 use super::super::{Results, unavailable};
+use super::marks::unique;
 use crate::Unkeyable;
 use crate::maintenance::record_disable_locked;
 use fastgate_base::fs::atomic;
@@ -21,8 +22,9 @@ pub enum Why<'a> {
     /// that they move.
     Moved,
     /// A fresh run of one of them, over the same files throughout, gave another result. The text
-    /// tells a person of it when the target reuses nothing from then on.
-    Disagreed(&'a str),
+    /// tells a person of it when the target reuses nothing from then on. No result of it from before
+    /// may answer, wherever it lies, so the run `run` marks the end of them all.
+    Disagreed { text: &'a str, run: &'a str },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,12 +38,17 @@ pub enum Distrust {
 impl Results {
     /// Deletes every stored pass of `target`.
     pub fn take_back(&self, target: &str, why: Why<'_>) -> Result<Distrust, Unkeyable> {
+        if let Why::Disagreed { run, .. } = why
+            && self.mark(&self.ended(target), &unique(run)).is_err()
+        {
+            self.withdraw(target);
+        }
         self.delete_passes(target, |marker| match why {
             Why::Moved => {
                 remember(&beside(marker, "moved-")?, b"")?;
                 Ok(Distrust::Dropped)
             }
-            Why::Disagreed(reason) => distrust(marker, target, reason),
+            Why::Disagreed { text, .. } => distrust(marker, target, text),
         })
         .map_err(unavailable)
     }
