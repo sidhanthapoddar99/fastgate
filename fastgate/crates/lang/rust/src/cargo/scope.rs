@@ -33,15 +33,17 @@ pub fn scope_changed(
     let all = all_paths(&loaded.root, changes, Some(outside));
     let placed = all.len() == changes.paths.len() + changes.outside.len();
     // What a rule ignores and no target reads reached none, so nobody is asked for its readers.
+    // What reached a `parts` target and none of its parts counts for each part.
+    let asked = |path: &ChangedPath<'_>| {
+        let names = plan.run.iter().map(|target| &target.name);
+        names.chain(selected.iter().copied()).any(|name| {
+            let reached = plan.reached.get(name);
+            reached.is_some_and(|paths| paths.contains(path.name))
+        })
+    };
     let (paths, data): (Vec<_>, Vec<_>) = all
         .into_iter()
-        .filter(|path| {
-            selected.iter().any(|n| {
-                plan.reached
-                    .get(*n)
-                    .is_some_and(|paths| paths.contains(path.name))
-            })
-        })
+        .filter(asked)
         .partition(|change| cargo_input(&change.absolute));
     let candidates: Vec<_> = loaded
         .config

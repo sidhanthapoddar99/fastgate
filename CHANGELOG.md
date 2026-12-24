@@ -101,6 +101,12 @@ Fixed
 - `FG6025` no longer names files beside the one that stopped the target.
 - **A narrowed Rust run no longer ends with exit 3 when Cargo answers slowly.** `run --changed` and `gate` ask Cargo which packages an edit reaches. Each process of the run asked again and gave Cargo 5 seconds. On a busy machine one of them got the answer and the next one did not, and the run ended with "could not verify the coordinator's execution recipe" (`FG6024`). Now Cargo has 60 seconds, as every other tool that fastgate asks. When it gives no answer in that time, no later process of the run asks again, and the target runs with all its packages.
 
+## 0.7.4
+
+Fixed
+
+- **`fastgate gate` and `run --changed` no longer pass over a test whose data file only a `parts` target names.** It took three things at once: a target with `runner = "parts"` names a file in its `reads`, none of its parts names it, and one change held both that file and a Rust file of another package. The run then built and tested only the packages that the Rust file reaches, so a test that reads the data file did not run, and the gate could end green where a plain run was red. This is so since 0.3.0. Now such a file counts for each Rust part, as it already did for the stored passes, and the part runs whole. On an older version, name the file in the `reads` of the Rust part too, or run `fastgate gate --all`. A plain `fastgate run` always found it.
+
 ## 0.7.3
 
 Added
