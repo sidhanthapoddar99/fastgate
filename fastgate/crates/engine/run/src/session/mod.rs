@@ -910,6 +910,9 @@ fn start(
         Ok(workers) => workers,
         Err(why) => return resources::blocked(req, t, why),
     };
+    if let (Some(cache), Some(_)) = (cache.as_deref_mut(), &workers) {
+        cache.resources_ready(t.name);
+    }
     let replay = verdict_cache::tool_replay(
         req.config,
         t.name,

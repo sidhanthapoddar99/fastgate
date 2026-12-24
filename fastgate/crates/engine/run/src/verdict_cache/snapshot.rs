@@ -58,6 +58,8 @@ pub(super) fn hooks(loaded: &Loaded, run: &fastgate_workspace::config::Run) -> V
 
 /// The inputs of a target at one moment, and the facts its language named that no file holds.
 pub(super) struct Snapshot {
+    /// When the look began, on the clock that a change time is told by.
+    pub(super) looked: (i64, i64),
     pub(super) warning: Option<String>,
     pub(super) computed: BTreeSet<String>,
     /// What a run tells of the wrappers of mise that may stand before a program of the target.
@@ -101,6 +103,7 @@ impl Snapshot {
         outputs: Outputs,
     ) -> Self {
         Self {
+            looked: Default::default(),
             warning,
             computed: BTreeSet::new(),
             wrapped: None,
@@ -631,6 +634,7 @@ impl Reader<'_> {
             let after = after.get(target);
             snapshot.unsaid = unsaid::Unsaid::of(&steps, (&request, known), listing, after);
         }
+        snapshot.looked = listing.began();
         snapshot.data_note = data_note;
         snapshot.draft = draft;
         snapshot.computed = reach.computed;
