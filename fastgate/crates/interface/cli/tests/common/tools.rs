@@ -14,8 +14,9 @@ const SYSTEM: &str = "/usr/bin:/bin";
 pub(crate) const TOOL: &str = "perl";
 
 /// `perl` is mise's stand-in, and mise lists the folders in `folders`, or in `later` once it was
-/// asked for them `switch` times. For a program with a file `says-<name>`, mise names and starts what
-/// that file says, whatever its folders hold.
+/// asked for them `switch` times. The tools that it uses are in `tools`, and its config files in
+/// `configs`. For a program with a file `says-<name>`, mise names and starts what that file says,
+/// whatever its folders hold.
 pub(crate) struct Tools {
     dir: tempfile::TempDir,
     pub(crate) path: String,
@@ -39,6 +40,8 @@ impl Tools {
              which() {{ cat \"says-$1\" 2>/dev/null || find \"$1\"; }}\n\
              case \"${{0##*/}} $1\" in\n\
              'mise bin-paths') echo \"$*\" >> mise; list;;\n\
+             'mise ls') echo \"$*\" >> mise; cat tools;;\n\
+             'mise config') echo \"$*\" >> mise; cat configs;;\n\
              'mise which') echo \"$*\" >> mise; which \"$2\";;\n\
              *) p=$(which \"${{0##*/}}\") || exit 1; exec \"$p\" \"$@\";;\nesac\n"
         );
@@ -49,6 +52,7 @@ impl Tools {
         write_script(&tools.dir().join("two").join(TOOL), "#!/bin/sh\nexit 1\n");
         tools.write("folders", &format!("{root}/one\n"));
         tools.write("later", &format!("{root}/two\n"));
+        tools.write("tools", "{}\n");
         tools
     }
 
@@ -57,6 +61,20 @@ impl Tools {
         let shim = self.dir().join("shims").join(name);
         std::os::unix::fs::symlink(self.dir().join("bin/mise"), shim).unwrap();
         write_script(&self.dir().join("one").join(name), "#!/bin/sh\nexit 0\n");
+    }
+
+    /// Mise starts `command` in place of `name`, by a config file in the folder above every project.
+    pub(crate) fn wraps(&self, name: &str, command: &str) {
+        let stand_ins = self.dir().join("command-wrappers/bin");
+        if !stand_ins.exists() {
+            fs::create_dir_all(&stand_ins).unwrap();
+            std::os::unix::fs::symlink(self.dir().join("bin/mise"), stand_ins.join(TOOL)).unwrap();
+        }
+        self.write("mise.toml", &format!("[wrappers]\n{name} = '{command}'\n"));
+        self.write(".tool-versions", "node 99\n");
+        let path = |name| format!("{{\"path\": \"{}\"}}", self.dir().join(name).display());
+        let configs = [".tool-versions", "mise.toml"].map(path);
+        self.write("configs", &format!("[{}]", configs.join(", ")));
     }
 
     /// Rustup's stand-ins for `cargo` and `rustc` come first on the search path.

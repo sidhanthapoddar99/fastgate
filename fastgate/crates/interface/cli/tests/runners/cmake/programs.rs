@@ -1,6 +1,7 @@
 //! A test whose program and reads did not change keeps its pass when another program rebuilt.
 
 mod lane;
+mod red;
 mod review;
 
 use super::project::{CONFIG, Project, passes};

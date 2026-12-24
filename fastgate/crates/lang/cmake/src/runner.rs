@@ -28,6 +28,7 @@ pub(crate) mod lanes;
 mod leftovers;
 #[cfg(target_os = "linux")]
 mod programs;
+mod reds;
 
 pub(crate) struct CmakeRunner<'a> {
     pub suite: &'a Suite,
@@ -197,6 +198,7 @@ impl CmakeRunner<'_> {
             ctx,
             built,
             tests: &tests,
+            reds: reds::Reds::new(ctx.target, built),
             width,
         };
         #[cfg(target_os = "linux")]
@@ -211,6 +213,8 @@ impl CmakeRunner<'_> {
             true => (Ended::of_nothing().end, Vec::new(), apart::Again(false)),
             false => self.run(&place, &chosen, sink)?,
         };
+        let rows = end.report.rows().unwrap_or_default();
+        place.reds.hear_last(rows, ctx.run.budget);
         #[cfg(target_os = "linux")]
         if let (Some(decided), Some(rows)) = (decided, end.report.rows()) {
             let _settle = fastgate_base::trace::target_span("cmake_programs_settle", ctx.target);

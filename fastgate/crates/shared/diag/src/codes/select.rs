@@ -211,6 +211,18 @@ it can read. It does not change the exit code.",
     next: Some("fastgate check"),
 };
 
+pub const WRAPPER_UNSEEN: Code = Code {
+    id: "FG4027",
+    exit: ExitClass::Usage,
+    title: "mise starts a program through a wrapper",
+    explain: "A `[wrappers]` table in one of mise's config files makes mise start another program in \
+place of a command. A pass counts every config file that mise reads there, so a change to one of \
+them runs the target again. What the wrapper's own program does and reads does not count, so a pass \
+can outlive a change to it. After such a change, run once with `--no-cache`. The warning does not \
+change the exit code.",
+    next: Some("fastgate run --no-cache"),
+};
+
 pub const ALL: &[&Code] = &[
     &BAD_GLOB,
     &UNKNOWN_NAME,
@@ -231,4 +243,5 @@ pub const ALL: &[&Code] = &[
     &COMPUTED_PROGRAM,
     &STALE_DATA_NAME,
     &TOOL_UNANSWERED,
+    &WRAPPER_UNSEEN,
 ];

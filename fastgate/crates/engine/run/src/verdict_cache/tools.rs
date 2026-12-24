@@ -8,10 +8,12 @@
 //! `(query, effective_env)` gets one `OnceLock` cell so two threads asking the same question wait
 //! for a single tool invocation.
 
+mod agreed;
 mod databases;
 mod kept;
 mod missing;
 mod shared;
+mod toolchain;
 pub(super) mod toolset;
 mod under;
 pub(super) use under::start_wrap;
@@ -24,6 +26,7 @@ pub(super) use shared::{ManagerCheck, env_digest, is_manager_which, manager_answ
 use crate::language::{SettledAnswer, Settles, ToolQuery};
 use fastgate_cache::declared::Listing;
 use fastgate_cache::files::{Files, ignored::Entries};
+use fastgate_cache::ordinary::Agreed;
 use fastgate_store::CaseKeys;
 use kept::{Earlier, Moment};
 use std::cell::OnceCell;
@@ -48,6 +51,9 @@ const MAX_BYTES: u64 = 32 << 20;
 /// How the reason ends when a tool ran to its end and gave no answer, such as a version manager that
 /// starts nothing here. Every other reason says the question itself failed.
 pub(crate) const NO_ANSWER: &str = "did not succeed";
+
+/// How the reason ends when a tool still ran when its time was over.
+const LATE: &str = "did not finish in time";
 
 /// Asks a version manager through `ask` which file it starts for `name` in `cwd`: `None` when it
 /// ran to its end and starts none there, an error when the question itself failed.
@@ -117,6 +123,10 @@ pub(super) struct Answers {
     unanswered: missing::Unanswered,
     /// What each `wrap` changes for the programs under it.
     wraps: under::Wraps,
+    /// How long a `wrap` may take to answer.
+    pub(super) wrap_limit: Duration,
+    /// For which facts mise said what its folders gave.
+    agreed: agreed::Marks,
     /// Whether every command ended and a pass rests on what the tools say now.
     after_run: bool,
     #[cfg(test)]
@@ -189,6 +199,8 @@ impl Answers {
             manager_checks: Mutex::default(),
             unanswered: missing::Unanswered::default(),
             wraps: under::Wraps::default(),
+            wrap_limit: under::limit(),
+            agreed: agreed::Marks::default(),
             after_run: false,
             #[cfg(test)]
             calls: AtomicUsize::new(0),
@@ -225,9 +237,20 @@ impl Answers {
     pub(super) fn install_shared(&mut self, mut metadata: SharedMetadata) {
         self.unanswered.started_before(&mut metadata.started);
         self.wraps.moved_before(std::mem::take(&mut metadata.moved));
+        self.wait_no_more(std::mem::take(&mut metadata.waited));
         if !metadata.is_empty() {
             self.shared = Some(metadata);
         }
+    }
+
+    /// The questions that a look waited for in vain.
+    pub(super) fn waited(&self) -> BTreeSet<String> {
+        self.wraps.waited()
+    }
+
+    /// Asks none of the questions `waited` that an earlier look of this run waited for in vain.
+    pub(super) fn wait_no_more(&mut self, waited: BTreeSet<String>) {
+        self.wraps.waited_before(waited);
     }
 
     pub(super) fn has_shared(&self) -> bool {
@@ -302,7 +325,7 @@ impl Answers {
     /// answers of the one before, which each use checks again.
     pub(super) fn next_phase(&mut self) {
         self.databases.forget();
-        self.wraps.forget();
+        self.wraps.reopen();
         let moment = self
             .moment
             .get_mut()
@@ -327,10 +350,17 @@ impl Answers {
     }
 
     /// Begins the last phase, once every command ended: the passes of the run rest on what the
-    /// tools say now, so mise is asked for each program itself.
-    pub(super) fn run_ended(&mut self) {
+    /// tools say now, so mise is asked for each program itself, unless one of the marks `agreed`
+    /// says that it was, for the same facts.
+    pub(super) fn run_ended(&mut self, agreed: Agreed) {
         self.next_phase();
+        self.agreed = agreed::Marks::new(agreed);
         self.after_run = true;
+    }
+
+    /// The marks that the look after the run rests on, when one of them is new.
+    pub(super) fn agreed(&self) -> Option<Agreed> {
+        self.agreed.seen()
     }
 
     /// The state of the test database `name` at the look `files`, which `by` tells, asked once for
@@ -357,6 +387,7 @@ impl Answers {
         let mut shared = (recorded.lock().unwrap_or_else(PoisonError::into_inner)).clone();
         shared.started = self.unanswered.started();
         shared.moved = self.wraps.moved();
+        shared.waited = self.waited();
         shared
     }
 
@@ -589,17 +620,30 @@ impl Answers {
 
     /// What the tool says now. Before a run, the folders that mise lists say which programs it
     /// starts. After it, mise says so itself, and an answer that its folders do not give is an
-    /// error, so no pass rests on them.
+    /// error, so no pass rests on them. One question for the same facts is enough. Rustup names every
+    /// program of a toolchain with one.
     fn told(
         &self,
         query: &ToolQuery,
         (effective, env): (&[(OsString, OsString)], &BTreeMap<String, String>),
         limit: Duration,
     ) -> Result<String, String> {
+        let compiler = toolchain::compiler_of(query)
+            .and_then(|asked| self.ask_within(&asked, effective, env, limit).ok());
+        if let Some(program) = compiler.and_then(|said| toolchain::beside(query, &said)) {
+            return Ok(program);
+        }
         let folders = toolset::folders_of(query)
             .and_then(|asked| self.ask_within(&asked, effective, env, limit).ok());
-        let given = folders.and_then(|folders| toolset::given(query, &folders));
-        if let Some(given) = given.as_ref().filter(|_| !self.after_run) {
+        let given = folders.and_then(|folders| Some((toolset::given(query, &folders)?, folders)));
+        let mark = match &given {
+            Some((given, _)) if !self.after_run => return given.clone(),
+            Some((given, folders)) => self.mark(query, (given, folders), (effective, env), limit),
+            None => None,
+        };
+        if let (Some(mark), Some((given, _))) = (&mark, &given)
+            && self.agreed.holds(mark)
+        {
             return given.clone();
         }
         #[cfg(test)]
@@ -611,9 +655,14 @@ impl Answers {
         }
         let answer = run_with(query, env, &fastgate_base::env::ASK_ONLY, limit)
             .map_err(|failed| self.unanswered.told(failed, env));
-        match given.and_then(|given| toolset::differs(query, &given, &answer)) {
+        match given.and_then(|(given, _)| toolset::differs(query, &given, &answer)) {
             Some(why) => Err(why),
-            None => answer,
+            None => {
+                if let Some(mark) = mark.filter(|_| !toolset::failed(&answer)) {
+                    self.agreed.add(mark);
+                }
+                answer
+            }
         }
     }
 }
@@ -674,7 +723,7 @@ fn run_with(
             failed(match why {
                 Unanswered::NotStarted => "could not start",
                 Unanswered::NoOutput => "gave no output",
-                Unanswered::Late => "did not finish in time",
+                Unanswered::Late => LATE,
                 Unanswered::NotWaited => "could not be waited for",
                 Unanswered::Unreadable => "output could not be read",
                 Unanswered::TooLong => "printed more than the key reads",

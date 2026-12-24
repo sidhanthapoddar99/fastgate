@@ -10,7 +10,7 @@ use crate::session::ReusedPass;
 use fastgate_base::time::unix;
 use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::RunInputs;
-use fastgate_cache::ordinary::VerdictNote;
+use fastgate_cache::ordinary::{Told, VerdictNote, Why};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, SystemTime};
@@ -34,6 +34,10 @@ pub struct Answered {
     /// The targets drawn for a verification sample: each runs fresh, however often it is decided.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub sampled: BTreeSet<String>,
+    /// The digest of each question under a `wrap` that the look waited for in vain, so that no later
+    /// look of the run waits for it again.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub waited: BTreeSet<String>,
     /// When the look began, as Unix `(secs, nanos)`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<(i64, i64)>,
@@ -59,6 +63,18 @@ pub struct Answer {
     pub pass: ReusedPass,
     pub skipped: usize,
     pub note: VerdictNote,
+    /// What the note tells beside what it writes out.
+    pub told: Told,
+}
+
+impl Answer {
+    /// The note as the look that settled the target made it.
+    pub fn noted(&self) -> VerdictNote {
+        VerdictNote {
+            told: self.told.clone(),
+            ..self.note.clone()
+        }
+    }
 }
 
 /// How far a file's time can lie behind the clock: the system stamps a file with the time of its last
@@ -67,7 +83,7 @@ const TICK: Duration = Duration::from_millis(20);
 
 impl Answered {
     pub fn is_empty(&self) -> bool {
-        self.passes.is_empty() && self.sampled.is_empty()
+        self.passes.is_empty() && self.sampled.is_empty() && self.waited.is_empty()
     }
 
     /// Those of `targets` that no stored pass answered, in their order.
@@ -118,6 +134,7 @@ impl Run<'_> {
             Some((name.clone(), pending.before.compiler()?.to_owned()))
         });
         let compilers = compilers.collect();
+        let waited = self.answers.waited();
         let mut notes = self.keep_reused();
         let passes = decided.reused.into_iter().filter_map(|(name, found)| {
             let (pass, skipped) = found;
@@ -127,6 +144,7 @@ impl Run<'_> {
                 Answer {
                     pass,
                     skipped,
+                    told: note.told.clone(),
                     note,
                 },
             ))
@@ -136,6 +154,7 @@ impl Run<'_> {
             compilers,
             passes: passes.collect(),
             sampled: decided.sampled,
+            waited,
             at,
         }
     }
@@ -167,7 +186,7 @@ impl Run<'_> {
                 .zip(since)
                 .and_then(|(inputs, since)| self.change(inputs, since))
                 .unwrap_or_default();
-            change.forgotten = self.store.forget_verdicts(&name).is_ok();
+            change.forgotten = self.store.take_back(&name, Why::Moved).is_ok();
             (name, change)
         });
         told.collect()
@@ -186,9 +205,8 @@ impl Run<'_> {
         unkeyed: &BTreeSet<String>,
         since: Option<SystemTime>,
     ) {
-        // A store that cannot be written keeps its passes, as after any other failure.
         for name in unkeyed {
-            let _ = self.store.end_verdicts(name, self.run_id);
+            self.mark_red_unknown(name);
         }
         let since = since.and_then(|since| unix(since.checked_sub(TICK)?));
         while !asked.is_empty() {
@@ -201,7 +219,7 @@ impl Run<'_> {
             let known = self.remember_failed(&jobs, since);
             if since.is_some() {
                 for name in names.difference(&known) {
-                    let _ = self.store.end_verdicts(name, self.run_id);
+                    self.mark_red_unknown(name);
                 }
             }
         }
@@ -225,7 +243,7 @@ impl Run<'_> {
             let Some(keys) = self.keys(&job.target, &job.effective, &before) else {
                 continue;
             };
-            self.store.remember_failure(&keys.failed, self.invocation);
+            self.passes().fail(&keys.failed);
             if since.is_none_or(|since| !before.inputs().written_since(since)) {
                 known.insert(job.target);
             }
@@ -333,6 +351,12 @@ impl Run<'_> {
         self.drawn.clone_from(targets);
         self.checks = Checks::Drawn;
     }
+
+    /// Goes on from `answered`, the look that this run took before it asked the queue.
+    pub fn goes_on_from(&mut self, answered: &Answered) {
+        self.sample(&answered.sampled);
+        self.answers.wait_no_more(answered.waited.clone());
+    }
 }
 
 #[cfg(test)]
@@ -362,6 +386,12 @@ mod tests {
                 origin: Some("run-1".into()),
                 unwatched: Vec::new(),
                 protected_unwatched: 0,
+                told: Told::default(),
+            },
+            told: Told {
+                work: Some(7),
+                evidence: Some(9),
+                kept: None,
             },
         };
         Answered {
@@ -369,6 +399,7 @@ mod tests {
             compilers: BTreeMap::new(),
             passes: names.iter().map(|n| (n.clone(), answer.clone())).collect(),
             sampled: BTreeSet::new(),
+            waited: BTreeSet::new(),
             at: None,
         }
     }
@@ -382,10 +413,21 @@ mod tests {
         let mut read: Answered = serde_json::from_str(&written).unwrap();
         read.keep_within(written.len());
         assert_eq!(read.passes["b"].pass.passed, 3);
+        assert_eq!(read.passes["b"].noted().told, whole.passes["b"].told);
         assert_eq!(read.left(&names), [""; 0]);
         read.keep_within(written.len() * 2 / 3);
         assert_eq!(read.left(&names), ["c"]);
         read.keep_within(0);
         assert_eq!(read.left(&names), names);
+    }
+
+    /// A look that found no pass still tells the worker what it need not wait for.
+    #[test]
+    fn a_wait_in_vain_alone_is_sent_to_the_worker() {
+        let told = Answered {
+            waited: ["one".to_owned()].into(),
+            ..Answered::default()
+        };
+        assert!(Answered::default().is_empty() && !told.is_empty());
     }
 }

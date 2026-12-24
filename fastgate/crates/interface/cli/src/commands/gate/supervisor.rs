@@ -208,6 +208,10 @@ fn supervise(
         grant_bytes: None,
         grant_threads: None,
         picked: Vec::new(),
+        leaves: (locked.selection.tests.as_ref().ok())
+            .map(|picked| runview::costs::leaves(&inputs.loaded.config, picked, None))
+            .unwrap_or_default(),
+        ended: Default::default(),
         saved: runview::costs::LastSave::look(Some(&inputs.repo)),
     });
     report.packages = Some(crate::commands::vulnerabilities::Project::of(

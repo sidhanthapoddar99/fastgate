@@ -33,9 +33,10 @@ fn runs_all(project: &Project, tools: &Tools, targets: &[&str], state: &str) -> 
     report
 }
 
-/// Three questions tell a run that reuses its pass what it needs: one for mise's folders, and one
-/// each for rustup's `cargo` and `rustc`. A run that stores a pass asks mise for each program once,
-/// after its command.
+/// Two questions tell a run that reuses its pass what it needs: one for mise's folders, and one for
+/// rustup's `rustc`, which has `cargo` beside it. The first run that stores a pass asks mise for each
+/// program once, after its command, and a later one takes that for its answer while mise has the same
+/// folders and tools.
 #[test]
 fn an_unchanged_run_asks_each_question_once_and_mise_only_for_its_folders() {
     if guard_off() {
@@ -47,28 +48,27 @@ fn an_unchanged_run_asks_each_question_once_and_mise_only_for_its_folders() {
     }
     let asked = |tool: &str, words: &str| tools.count(tool, words);
 
+    let whiches = |each: usize| {
+        let mise = tools.read("mise");
+        for name in ["node", "npm", TOOL] {
+            assert_eq!(asked("mise", &format!("which {name}")), each, "{mise}");
+        }
+        assert_eq!(asked("mise", "ls --current --json"), 1, "{mise}");
+    };
     runs(&project, &tools, "fresh");
+    whiches(1);
     project.write("data/input.txt", "two");
     runs(&project, &tools, "fresh");
+    whiches(0);
     let mise = tools.read("mise");
-    for name in ["node", "npm", TOOL] {
-        assert_eq!(asked("mise", &format!("which {name}")), 1, "{mise}");
-    }
     // Once for the look before the run, once for the worker's own before it starts, and once beside
     // mise's own answers after the command.
     assert_eq!(asked("mise", "bin-paths"), 3, "{mise}");
-    let rustup = tools.read("rustup");
-    for name in ["cargo", "rustc"] {
-        assert_eq!(asked("rustup", &format!("which {name}")), 3, "{rustup}");
-    }
+    assert_eq!(tools.read("rustup"), "rustup which rustc\n".repeat(3));
 
     runs(&project, &tools, "reused");
     assert_eq!(tools.read("mise"), "bin-paths\n");
-    let rustup = tools.read("rustup");
-    assert_eq!(rustup.lines().count(), 2, "{rustup}");
-    for name in ["cargo", "rustc"] {
-        assert_eq!(asked("rustup", &format!("which {name}")), 1, "{rustup}");
-    }
+    assert_eq!(tools.read("rustup"), "rustup which rustc\n");
 }
 
 /// A mise that finds one program in another way than through its folders gets no pass, because the
@@ -93,6 +93,28 @@ fn a_mise_that_disagrees_with_its_folders_for_one_program_stores_no_pass() {
     std::fs::remove_file(tools.dir().join(says)).unwrap();
     runs(&project, &tools, "fresh");
     runs(&project, &tools, "reused");
+}
+
+/// A tool can have a program in a folder that mise's list leaves out, and mise names it all the same.
+/// The list of tools shows that the tool came, so mise is asked again.
+#[test]
+fn a_new_tool_that_adds_no_folder_has_mise_asked_again() {
+    if guard_off() {
+        return;
+    }
+    let (project, tools) = (project(), Tools::new());
+    runs(&project, &tools, "fresh");
+    project.write("data/input.txt", "two");
+    runs(&project, &tools, "fresh");
+    assert_eq!(tools.count("mise", "which"), 0);
+
+    let other = tools.dir().join("two").join(TOOL).display().to_string();
+    tools.write("tools", "{\"other\": []}\n");
+    tools.write(&format!("says-{TOOL}"), &format!("{other}\n"));
+    project.write("data/input.txt", "three");
+    let report = runs(&project, &tools, "fresh");
+    let why = why(&report);
+    assert!(why.contains(&other), "{why}");
 }
 
 /// The program that mise names lies behind its stand-in on the search path too, so the look before
@@ -154,5 +176,86 @@ fn another_mise_program_makes_a_stored_pass_miss() {
         write_script(&mise, &newer);
         runs(&project, &tools, "fresh");
         runs(&project, &tools, "reused");
+    }
+}
+
+/// The mark of the first run says that mise was asked for the same facts, and it still holds after the
+/// edit. It speaks for the program that mise names, and never for the wrapper before it.
+#[test]
+fn another_wrapper_above_the_checkout_misses_while_the_mark_of_mise_holds() {
+    if guard_off() {
+        return;
+    }
+    let (project, tools) = (project(), Tools::new());
+    tools.wraps(TOOL, "/opt/one");
+    runs(&project, &tools, "fresh");
+    assert_eq!(tools.count("mise", &format!("which {TOOL}")), 1);
+    runs(&project, &tools, "reused");
+
+    tools.wraps(TOOL, "/opt/two");
+    let report = runs(&project, &tools, "fresh");
+    assert_eq!(tools.count("mise", "which"), 0, "the mark holds");
+    let changed = &target(&report, "t")["cache"]["changed"];
+    assert_eq!(*changed, serde_json::json!(["tools"]));
+    runs(&project, &tools, "reused");
+
+    // A wrapper that comes later has its stand-in already where another project wraps the command.
+    tools.wraps("another", "/opt/two");
+    runs(&project, &tools, "fresh");
+    runs(&project, &tools, "reused");
+    tools.wraps(TOOL, "/opt/two");
+    project.write("data/input.txt", "two");
+    runs(&project, &tools, "fresh");
+
+    // Another setting of a file that mise reads can change what the wrapper starts.
+    tools.write(".tool-versions", "node 100\n");
+    runs(&project, &tools, "fresh");
+}
+
+/// Each run says once what it does not see, a run that starts nothing too, because its answer is what
+/// can be too old. A project that wraps no command of its own hears nothing of another one's wrapper.
+#[test]
+fn a_run_names_the_wrapper_that_it_does_not_follow_once_in_its_text() {
+    if guard_off() {
+        return;
+    }
+    let target = |name: &str| format!("[target.{name}]\nrunner = 'command'\ncommand = ['true']\n");
+    let project = Project::command(&["t", "u"].map(target).concat());
+    let tools = Tools::new();
+    tools.wraps(TOOL, "/opt/one");
+    let said = |names: &[&str]| {
+        let mut command = project.sample.kept_command();
+        let out = command
+            .env("PATH", &tools.path)
+            .arg("run")
+            .args(names)
+            .output();
+        let out = out.unwrap();
+        assert_eq!(code(&out), 0, "{}", stdout(&out));
+        stdout(&out)
+    };
+    // Nothing is reused, then one of two targets, then both.
+    for (names, reused) in [
+        (&["t"][..], false),
+        (&["t", "u"], false),
+        (&["t", "u"], true),
+    ] {
+        let text = said(names);
+        assert_eq!(text.contains("nothing ran"), reused, "{text}");
+        assert_eq!(text.matches("warning[FG4027]: ").count(), 1, "{text}");
+        let file = tools.dir().join("mise.toml");
+        let says = format!(
+            "mise starts `{TOOL}` through a wrapper, by the `[wrappers]` in `{}`.",
+            file.display()
+        );
+        assert!(
+            text.contains(&says) && text.contains("`--no-cache`"),
+            "{text}"
+        );
+    }
+    tools.wraps("another", "/opt/one");
+    for _ in 0..2 {
+        let text = said(&["t", "u"]);
+        assert!(!text.contains("warning["), "{text}");
     }
 }

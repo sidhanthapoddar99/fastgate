@@ -1,5 +1,6 @@
 use super::super::Answers;
 use super::*;
+use fastgate_cache::ordinary::Agreed;
 use fastgate_store::Home;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -38,11 +39,13 @@ impl Installs {
         path
     }
 
-    /// A mise that lists the folders in the file `folders` and names what the file `says` holds.
+    /// A mise that lists the folders in the file `folders` and the tools in `tools`, and names what
+    /// the file `says` holds. The file `asked` has each question's first word.
     fn mise(&self) -> String {
         let at = self.dir.path().display();
         let text = format!(
-            "#!/bin/sh\ntest \"$1\" = bin-paths && exec cat '{at}/folders'\ncat '{at}/says'\n"
+            "#!/bin/sh\necho $1 >> '{at}/asked'\ncase $1 in bin-paths) exec cat '{at}/folders';; ls) exec cat '{at}/tools';; esac\n\
+             cat '{at}/says'\n"
         );
         let mise = self.file(self.dir.path().join("mise"), &text, 0o755);
         mise.display().to_string()
@@ -152,13 +155,137 @@ fn what_the_folders_gave_before_a_command_judges_no_later_look() {
 
     // After the run each answer counts beside what the folders say then, whoever asked before.
     installs.write("folders", &installs.folders);
-    answers.run_ended();
+    answers.run_ended(Agreed::new());
     let why = ask(&answers).unwrap_err();
     assert!(
         why.contains(&program) && why.contains(other.trim()),
         "{why}"
     );
     installs.write("says", &format!("{program}\n"));
-    answers.run_ended();
+    answers.run_ended(Agreed::new());
     assert_eq!(ask(&answers), Ok(format!("{program}\n")));
+}
+
+/// What mise is asked after a run, with what earlier runs know of its answers.
+struct AfterRuns {
+    installs: Installs,
+    home: Home,
+    known: Agreed,
+    env: BTreeMap<String, String>,
+    cwd: PathBuf,
+    mise: String,
+}
+
+impl AfterRuns {
+    fn new() -> Self {
+        let installs = Installs::new();
+        let program = installs.program("one", 0o755).display().to_string();
+        installs.write("folders", &installs.folders);
+        installs.write("tools", "{\"node\": [{\"version\": \"1\"}]}\n");
+        installs.write("says", &format!("{program}\n"));
+        let path = crate::verdict_cache::test_path::host();
+        let env = [
+            ("PATH", path.as_str()),
+            ("MISE_ENV", "a"),
+            ("COLOUR", "red"),
+        ];
+        Self {
+            home: Home::fixture(installs.dir.path().join("home")),
+            known: Agreed::new(),
+            env: env.map(|(name, value)| (name.into(), value.into())).into(),
+            cwd: installs.dir.path().to_owned(),
+            mise: installs.mise(),
+            installs,
+        }
+    }
+
+    /// The answer of one look after a run, and how often it asked mise for the program itself.
+    fn look(&mut self) -> (Result<String, String>, usize) {
+        let mut answers = Answers::new(self.home.case_keys().unwrap());
+        answers.run_ended(self.known.clone());
+        let query = ToolQuery::new(&self.mise, ["which", NAME], &self.cwd);
+        let effective = self
+            .env
+            .iter()
+            .map(|(name, value)| (name.into(), value.into()));
+        let effective: Vec<_> = effective.collect();
+        let answer = answers.ask(&query, &effective, &self.env);
+        self.known.extend(answers.agreed().into_iter().flatten());
+        let asked = self.installs.dir.path().join("asked");
+        let whiches = fs::read_to_string(&asked).unwrap();
+        fs::remove_file(asked).unwrap();
+        let whiches = whiches.lines().filter(|word| *word == "which").count();
+        (answer, whiches)
+    }
+
+    fn asks(&mut self) -> usize {
+        let (answer, asks) = self.look();
+        assert!(answer.is_ok(), "{answer:?}");
+        asks
+    }
+}
+
+/// Each edit changes one thing that mise's answer rests on.
+#[test]
+fn mise_names_a_program_again_only_when_something_it_rests_on_changed() {
+    type Edit = fn(&mut AfterRuns);
+    let edits: [(&str, Edit); 7] = [
+        ("mise's program", |runs| {
+            let newer = fs::read_to_string(&runs.mise).unwrap() + "# a newer release\n";
+            runs.installs.file(runs.mise.clone().into(), &newer, 0o755);
+        }),
+        ("the folder it is asked from", |runs| {
+            runs.cwd = runs.cwd.join("one");
+        }),
+        ("a variable of its own", |runs| {
+            runs.env.insert("MISE_ENV".into(), "b".into());
+        }),
+        ("its folders", |runs| {
+            let folders = runs.installs.folders.clone() + "/another/bin\n";
+            runs.installs.write("folders", &folders);
+        }),
+        ("its tools", |runs| runs.installs.write("tools", "{}\n")),
+        ("what its folders hold", |runs| {
+            fs::remove_file(runs.installs.dir.path().join("one").join(NAME)).unwrap();
+            let program = runs.installs.program("two", 0o755).display().to_string();
+            runs.installs.write("says", &program);
+        }),
+        ("nothing that is known", |runs| runs.known.clear()),
+    ];
+    for (what, edit) in edits {
+        let mut runs = AfterRuns::new();
+        assert_eq!((runs.asks(), runs.asks()), (1, 0), "{what}");
+        runs.env.insert("COLOUR".into(), "blue".into());
+        assert_eq!(runs.asks(), 0, "a variable that mise does not read");
+        edit(&mut runs);
+        assert_eq!((runs.asks(), runs.asks()), (1, 0), "{what}");
+    }
+}
+
+/// An answer that could still be another one next time is asked for each time.
+#[test]
+fn an_answer_that_settles_nothing_is_asked_for_each_time() {
+    // Without the list of tools, nothing says whether they stayed the same.
+    let mut runs = AfterRuns::new();
+    fs::remove_file(runs.installs.dir.path().join("tools")).unwrap();
+    assert_eq!((runs.asks(), runs.asks()), (1, 1));
+
+    // Mise names another program than its folders give.
+    let mut runs = AfterRuns::new();
+    let other = runs.installs.program("two", 0o755).display().to_string();
+    runs.installs.write("says", &other);
+    for _ in 0..2 {
+        let (answer, asks) = runs.look();
+        assert!(answer.unwrap_err().contains(&other));
+        assert_eq!(asks, 1);
+    }
+
+    // The question itself fails.
+    let mut runs = AfterRuns::new();
+    fs::write(runs.installs.dir.path().join("says"), [0xff]).unwrap();
+    for _ in 0..2 {
+        let (answer, asks) = runs.look();
+        assert!(answer.unwrap_err().contains("not UTF-8"));
+        assert_eq!(asks, 1);
+    }
 }

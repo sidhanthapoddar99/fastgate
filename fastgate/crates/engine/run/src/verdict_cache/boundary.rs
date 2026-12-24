@@ -22,6 +22,7 @@ use crate::verdict::TargetStatus;
 use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::Whole;
 use fastgate_diag::Diagnostic;
+use fastgate_reuse::observe::Observed;
 use fastgate_workspace::{config::Loaded, git::Repo};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -301,11 +302,25 @@ impl Run<'_> {
         }
     }
 
+    /// Whether `target` opened a file that neither its key nor what its build read holds.
+    fn opened_beside(&self, target: &TargetReport, pending: &Pending, observed: &Observed) -> bool {
+        let whole = pending.before.inputs().whole();
+        let built = target.compiled_inputs.as_ref();
+        let mut opened = observed.stable.iter().chain(&observed.changed);
+        opened.any(|path| {
+            !(whole.answers_for(path)
+                || self.excluded_read(path)
+                || fastgate_base::ignored::build_state(path)
+                || built.is_some_and(|built| built.files.contains_key(path)))
+        })
+    }
+
     /// What the watch on `target` adds to its pass, and why the run stores none, if so. Only a
     /// passing target can store a pass, so only its watch costs a stamp or a warning.
     fn conclude_watch(&mut self, target: &TargetReport, pending: &mut Pending) -> Option<Withheld> {
         let observed = std::mem::take(&mut pending.watch).observed()?;
         if target.status != TargetStatus::Passed {
+            pending.unread |= self.opened_beside(target, pending, &observed);
             return None;
         }
         self.warn_gaps(&observed.gaps);

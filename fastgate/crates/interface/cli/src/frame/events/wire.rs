@@ -77,11 +77,11 @@ impl Ticker {
         super::observe::tick(&mut state, self.mode, self.started, now)
     }
 
-    /// Writes what the targets do now. A write that fails only leaves the file as it was.
+    /// Writes what the run does now. A write that fails only leaves the file as it was.
     fn show(&self, board: Option<&Board>) {
         let Some(board) = board else { return };
-        let targets = lock(&self.state).progress.shown();
-        let _ = targets.map(|targets| board.write(&targets));
+        let doing = lock(&self.state).progress.shown();
+        let _ = doing.map(|doing| board.write(&doing));
     }
 }
 

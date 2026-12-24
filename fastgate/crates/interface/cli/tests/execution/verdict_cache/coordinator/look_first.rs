@@ -30,6 +30,16 @@ fn at_once(run: Child) -> Value {
 
 use crate::common::passes;
 
+/// What `ticket` asks for, without the most memory it may grow to. That is what the machine had free
+/// at that moment, and other work moves it between two tickets.
+fn asked(ticket: &Value) -> Value {
+    let mut ask = ticket["ask"].clone();
+    if let Some(grow) = ask["grow"].as_object_mut() {
+        grow.remove("most");
+    }
+    ask
+}
+
 fn source(root: &Path, name: &str) -> PathBuf {
     root.join(name).join("src/lib.rs")
 }
@@ -98,7 +108,7 @@ fn a_run_asks_only_for_the_targets_that_no_pass_answers() {
         let (asked, expected) = (&ticket["who"][part], &only_alpha["who"][part]);
         assert_eq!(asked, expected, "{ticket}\n{only_alpha}");
     }
-    assert_eq!(ticket["ask"], only_alpha["ask"], "{ticket}\n{only_alpha}");
+    assert_eq!(asked(&ticket), asked(&only_alpha), "{ticket}\n{only_alpha}");
     busy.free();
     let before = 3;
     let report = assert_json_exit(&run.wait_with_output().unwrap(), 0);
@@ -119,7 +129,7 @@ fn a_run_asks_only_for_the_targets_that_no_pass_answers() {
     let fresh = [&RUN[..], &["--no-cache"]].concat();
     let (other, expected) = busy.waiting(&fresh, &[]);
     assert_eq!(ticket["who"]["target"], "run:targets", "{ticket}");
-    assert_eq!(ticket["ask"], expected["ask"], "{ticket}\n{expected}");
+    assert_eq!(asked(&ticket), asked(&expected), "{ticket}\n{expected}");
     busy.free();
     for run in [run, other] {
         assert_json_exit(&run.wait_with_output().unwrap(), 0);

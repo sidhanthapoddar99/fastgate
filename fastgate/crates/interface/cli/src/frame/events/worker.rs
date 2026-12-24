@@ -135,7 +135,8 @@ impl<'a> Channel<'a> {
                         f.target == case.target && f.status == fastgate_run::CaseStatus::Failed
                     })
             }
-            Seen::Tool { .. } => true,
+            // The steps are the whole run's, and the model knows only those it planned.
+            Seen::Tool { .. } | Seen::Step { .. } => true,
             Seen::Start { target, part }
             | Seen::Around { target, part }
             | Seen::Waits { target, part, .. }

@@ -1,6 +1,7 @@
 //! The targets a run's report lists: what each one that ran cost, and which passes it reused.
 
 use super::{Stages, rows, why_ran};
+use crate::runview::facts::Facts;
 use fastgate_analytics::commands::{
     Busy, Cases, Measured, Parts, Phases, Reused, TargetCost, Waits,
 };
@@ -67,6 +68,7 @@ fn cost(target: &Value, stages: &Stages) -> Option<TargetCost> {
         .filter(|ms| *ms > 0.0)
         .map_or(Duration::ZERO, |ms| Duration::from_secs_f64(ms / 1000.0));
     let started = !wall.is_zero();
+    let facts = Facts::read(target);
     // What it had done by then went with its worker.
     let cut = started && cut_short(target);
     let status = match cut {
@@ -81,11 +83,11 @@ fn cost(target: &Value, stages: &Stages) -> Option<TargetCost> {
         wall,
         cases: cases(&target["cases"]),
         writes: ran(started, cut, || writes(target)),
-        cpu: ran(started, cut, || busy(target)),
-        phases: ran(started, cut, || phases(&target["phases"])),
+        cpu: ran(started, cut, || busy(&facts)),
+        phases: ran(started, cut, || phases(&facts)),
         waits: match cut {
             true => Waits::default(),
-            false => waits(target),
+            false => waits(&facts),
         },
         why_ran: started.then(|| why_ran::of(target)).flatten(),
         placement: target["build_placement"].as_str().map(|name| {
@@ -125,34 +127,34 @@ fn writes(target: &Value) -> Measured<(u64, String)> {
     }
 }
 
-fn busy(target: &Value) -> Measured<Busy> {
-    target["cpu_ms"]
-        .as_u64()
-        .map(|cpu| Busy {
-            cpu: Duration::from_millis(cpu),
-            waiting: millis(&target["waiting_ms"]),
-        })
-        .ok_or_else(|| "this system did not count its processor time".into())
-}
-
-fn phases(phases: &Value) -> Measured<Phases> {
-    if !phases.is_object() {
-        return Err("a part of it did not report its building and testing".into());
-    }
-    Ok(Phases {
-        build: millis(&phases["build_ms"]),
-        test: millis(&phases["test_ms"]),
-        lock_wait: millis(&phases["lock_wait_ms"]),
+fn busy(facts: &Facts) -> Measured<Busy> {
+    let cpu = facts
+        .cpu_ms
+        .ok_or("this system did not count its processor time")?;
+    Ok(Busy {
+        cpu: Duration::from_millis(cpu),
+        waiting: facts.waiting_ms.map(Duration::from_millis),
     })
 }
 
-fn waits(target: &Value) -> Waits {
-    let others = millis(&target["others_wait_ms"]);
+fn phases(facts: &Facts) -> Measured<Phases> {
+    let phases = facts
+        .phases
+        .ok_or("a part of it did not report its building and testing")?;
+    Ok(Phases {
+        build: phases.build_ms.map(Duration::from_millis),
+        test: phases.test_ms.map(Duration::from_millis),
+        lock_wait: phases.lock_wait_ms.map(Duration::from_millis),
+    })
+}
+
+fn waits(facts: &Facts) -> Waits {
+    let others = facts.others_wait_ms.map(Duration::from_millis);
     // The report leaves the broker out for a target without a database, which waits for none.
     let none = others.map(|_| Duration::ZERO);
     Waits {
         others,
-        broker: millis(&target["broker_wait_ms"]).or(none),
+        broker: facts.broker_wait_ms.map(Duration::from_millis).or(none),
     }
 }
 
@@ -171,10 +173,6 @@ fn cases(counts: &Value) -> Option<Cases> {
             None => Some(0),
         },
     })
-}
-
-fn millis(value: &Value) -> Option<Duration> {
-    value.as_u64().map(Duration::from_millis)
 }
 
 fn text(value: &Value) -> Option<String> {

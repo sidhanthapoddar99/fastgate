@@ -1,4 +1,4 @@
-//! What each target of a running run does now, in one small file per run. It lies with the run
+//! What a running run does now, in one small file per run. It lies with the run
 //! folders in RAM, so a run that writes it often writes nothing to disk, and a reader of the queue
 //! finds it by the run's ID. A run that cannot have one only shows less.
 
@@ -6,14 +6,14 @@ use super::Store;
 use crate::machine::temp;
 use fastgate_base::RunId;
 use fastgate_base::fs::regular;
-use fastgate_base::progress::Target;
+use fastgate_base::progress::Doing;
 use std::io;
 use std::path::{Path, PathBuf};
 
 const PREFIX: &str = ".targets-";
 /// The name of the file while it is written, before it takes its place.
 const FRESH: &str = ".new";
-/// The most bytes a reader takes: some thousands of targets.
+/// The most bytes a reader takes: some thousands of targets and steps.
 const MOST: usize = 1 << 20;
 
 /// The file of one run, removed when the run lets it go.
@@ -26,9 +26,9 @@ pub struct Board {
 
 impl Board {
     /// Replaces the whole file at once, so a reader never sees half of it.
-    pub fn write(&self, targets: &[Target]) -> io::Result<()> {
+    pub fn write(&self, doing: &Doing) -> io::Result<()> {
         let fresh = fresh(&self.path);
-        let text = serde_json::to_vec(targets)?;
+        let text = serde_json::to_vec(doing)?;
         match std::fs::write(&fresh, &text) {
             Err(why) if why.kind() == io::ErrorKind::NotFound => {
                 self.folder.again()?;
@@ -83,19 +83,16 @@ impl Store {
         Ok(())
     }
 
-    /// What the targets of `runs` do now, in their order. `None` for a run that says nothing: one
-    /// of an earlier fastgate, or one whose file cannot be read.
-    pub(crate) fn boards<'a>(
-        &self,
-        runs: impl Iterator<Item = &'a RunId>,
-    ) -> Vec<Option<Vec<Target>>> {
+    /// What each of `runs` does now, in their order. `None` for a run that says nothing: one of a
+    /// fastgate whose file had another shape, or one whose file cannot be read.
+    pub(crate) fn boards<'a>(&self, runs: impl Iterator<Item = &'a RunId>) -> Vec<Option<Doing>> {
         let root = temp::existing_root(self.root_id()).ok();
         runs.map(|run| read(&root.as_ref()?.join(format!("{PREFIX}{run}"))))
             .collect()
     }
 }
 
-fn read(path: &Path) -> Option<Vec<Target>> {
+fn read(path: &Path) -> Option<Doing> {
     let bytes = regular::read(path, MOST).ok()??;
     serde_json::from_slice(&bytes).ok()
 }

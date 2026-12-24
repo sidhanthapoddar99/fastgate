@@ -7,14 +7,17 @@
 //!
 //! This is mise's rule and not its answer, so no pass rests on the rule alone. The look after a run
 //! asks mise for each program itself and for its folders, and stores no pass where the two differ.
+//! While all that the two rest on stays the same, their first agreement stands for the later ones.
 //! The key holds mise's own program, so a pass answers only for the very mise that kept to the rule.
 
 use super::NO_ANSWER;
 use super::shared::is_manager_which;
 use crate::language::ToolQuery;
 use fastgate_base::fs::inspect::Identity;
-use fastgate_cache::declared::{in_folders, lists_folders};
+use fastgate_cache::declared::{in_folders, lists_folders, manager_reads};
+use fastgate_store::CaseKeys;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 /// The question whose answer settles `query`, when `query` asks mise for a program.
@@ -45,12 +48,44 @@ pub(super) fn differs(
         Ok(_) => "something else".to_owned(),
         Err(_) => "no program".to_owned(),
     };
-    let failed = matches!(said, Err(why) if !why.ends_with(NO_ANSWER));
+    let failed = failed(said);
     let (given, said) = (named(given), named(said));
     (!failed && given != said).then(|| {
         let asked = format!("{} {}", query.program, query.args.join(" "));
         format!("after the run `{asked}` names {said}, and mise's folders give {given}")
     })
+}
+
+/// Whether the question itself failed, so what it `said` names neither a program nor none.
+pub(super) fn failed(said: &Result<String, String>) -> bool {
+    matches!(said, Err(why) if !why.ends_with(NO_ANSWER))
+}
+
+/// The question that names each tool mise uses here, with its version and its folder. A tool can
+/// have a program in a folder that `bin-paths` leaves out, such as one whose name cannot stand on a
+/// search path, and `which` still finds it there.
+pub(super) fn tools_of(query: &ToolQuery) -> ToolQuery {
+    ToolQuery::new(&query.program, ["ls", "--current", "--json"], &query.cwd)
+}
+
+/// The mark of all that mise's answer to `query` and the one `given` by its `folders` rest on: its own
+/// program, the folder it is asked from, the variables it reads in `env`, its folders, its `tools` and
+/// what the folders hold now. `None` when one of them cannot be told, so nothing is known of it.
+pub(super) fn mark(
+    keys: &CaseKeys,
+    query: &ToolQuery,
+    env: &BTreeMap<String, String>,
+    (folders, tools): (&str, &str),
+    given: &Result<String, String>,
+) -> Option<String> {
+    let variables: BTreeMap<_, _> = env.iter().filter(|(name, _)| manager_reads(name)).collect();
+    let facts = (
+        (identity(Path::new(&query.program))?, &query.cwd, variables),
+        (folders, tools),
+        (query.args.get(1)?, given.as_ref().ok()),
+    );
+    let digest = Sha256::digest(serde_json::to_vec(&facts).ok()?).into();
+    Some(fastgate_base::hex::encode(keys.for_result(&digest)))
 }
 
 /// The state of mise's own program, for a key that has no other place for it.

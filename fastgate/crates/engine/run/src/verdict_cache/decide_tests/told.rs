@@ -1,0 +1,245 @@
+//! What a run tells of a target's work, of the files beside it and of its pass.
+
+use super::*;
+use crate::contract::Filter;
+use crate::session::{Report, TargetReport};
+use crate::verdict_cache::Filters;
+use fastgate_cache::ordinary::Told;
+use fastgate_diag::{Diagnostic, codes::run::TARGET_FAILED};
+use fastgate_reuse::compiled::{CompiledDigest, CompiledInputs};
+use fastgate_workspace::config::{Reuse, keys::target::CacheInputs};
+use sha2::{Digest, Sha256};
+
+/// What a run asks of the target `t`.
+#[derive(Clone, Copy)]
+enum Asks {
+    All,
+    Package,
+    Filter,
+}
+
+/// Two targets, and a file outside the checkout that the build of `t` reads.
+struct Case {
+    checkout: Checkout,
+    read: std::path::PathBuf,
+    runs: Cell<u32>,
+}
+
+impl Case {
+    fn new() -> Self {
+        let checkout = Checkout::new(["t", "u"].map(str::to_owned).to_vec(), |_| "read.txt");
+        let read = checkout.dir.path().join("read-by-the-build");
+        fs::write(&read, "before").unwrap();
+        Self {
+            checkout,
+            read,
+            runs: Cell::new(0),
+        }
+    }
+
+    /// The report of `t`, green, with what its build read.
+    fn green(&self) -> TargetReport {
+        let mut report = passing_report(&["t"]).targets.remove(0);
+        let bytes = fs::read(&self.read).unwrap();
+        let read = CompiledDigest::File(Sha256::digest(bytes).into());
+        report.compiled_inputs = Some(CompiledInputs {
+            files: BTreeMap::from([(self.read.clone(), read)]),
+            ..Default::default()
+        });
+        report
+    }
+
+    fn red(&self) -> TargetReport {
+        let mut report = self.green();
+        report.status = TargetStatus::Failed;
+        report.cases[0].status = CaseStatus::Failed;
+        report
+    }
+
+    /// What a run of `t` that `asks` tells, which ends as `report` says unless a pass answers it.
+    /// `meanwhile` happens while it runs.
+    fn told(
+        &self,
+        asks: Asks,
+        report: impl FnOnce() -> TargetReport,
+        meanwhile: impl FnOnce(&mut Run<'_>),
+    ) -> (VerdictState, Told) {
+        let c = &self.checkout;
+        self.runs.set(self.runs.get() + 1);
+        let dir = c.claim(&format!("run-{}", self.runs.get()));
+        let lang = StubRust::default();
+        let languages = Languages::new().with(&lang);
+        let part = narrowed(c);
+        let mut asked = scope(&c.loaded, (&c.home, &c.project), &dir, &languages);
+        match asks {
+            Asks::All => {}
+            Asks::Package => asked.scoped = &part,
+            Asks::Filter => {
+                let texts = Filter::holds(vec!["ok".into()]).unwrap();
+                asked.filters = Filters::of(&c.loaded, &c.names, Some(&texts));
+            }
+        }
+        // Another run than the last, or its red end would count for this one too.
+        let id = format!("run-{}", self.runs.get());
+        let mut run = drawn_run(asked);
+        run.part_of(&id);
+        let names = &c.names[..1];
+        let reused = run.decide_all(&c.asked(names)).reused.remove("t");
+        meanwhile(&mut run);
+        let mut target = report();
+        target.reused = reused.map(|(pass, _)| pass);
+        let report = Report {
+            targets: vec![target],
+            ..passing_report(&["t"])
+        };
+        let note = run.finish(&report, Ok(())).notes.remove("t").unwrap();
+        (note.state, note.told)
+    }
+
+    fn ended(&self, asks: Asks, report: TargetReport) -> (VerdictState, Told) {
+        self.told(asks, || report, |_| {})
+    }
+}
+
+#[test]
+fn the_work_is_the_same_whatever_was_asked_and_whatever_ended_before() {
+    let case = Case::new();
+    let (_, first) = case.ended(Asks::All, case.red());
+    let work = first.work.expect("a key");
+    for (asks, report) in [
+        (Asks::Filter, case.red()),
+        (Asks::Package, case.red()),
+        (Asks::Filter, case.green()),
+        (Asks::Package, case.green()),
+        (Asks::All, case.green()),
+    ] {
+        let (state, told) = case.ended(asks, report);
+        assert_eq!((state, told.work), (VerdictState::Fresh, Some(work)));
+    }
+    let (state, told) = case.ended(Asks::All, case.green());
+    assert_eq!((state, told.work), (VerdictState::Reused, Some(work)));
+    case.checkout.write("read.txt", "after\n");
+    let (_, edited) = case.ended(Asks::All, case.green());
+    assert!(edited.work.is_some_and(|edited| edited != work));
+}
+
+#[test]
+fn a_target_that_always_runs_tells_nothing_of_its_work() {
+    let mut case = Case::new();
+    let project = &mut case.checkout.loaded.project;
+    let target = project.target.get_mut("t").unwrap();
+    target.value.cache_inputs = CacheInputs::Never;
+    let (_, told) = case.ended(Asks::All, case.green());
+    assert_eq!(told.work, None);
+    assert_eq!(told.kept, Some(Ok(())));
+}
+
+#[test]
+fn a_run_that_may_look_for_no_pass_of_a_part_still_tells_its_work() {
+    let mut case = Case::new();
+    case.checkout.loaded.config.reuse = Reuse::Whole;
+    let (_, whole) = case.ended(Asks::All, case.red());
+    let (_, part) = case.ended(Asks::Filter, case.green());
+    assert!(whole.work.is_some());
+    assert_eq!((part.work, part.evidence), (whole.work, None));
+    let why = part.kept.expect("a green end").unwrap_err();
+    assert!(why.contains("no part keeps a pass"), "{why}");
+}
+
+/// Two runs of the same work rest on the same files when their numbers are the same, whether they
+/// made the pass, found it or were red.
+#[test]
+fn a_red_run_and_the_pass_after_it_rest_on_the_same_files() {
+    let case = Case::new();
+    let (_, red) = case.ended(Asks::All, case.red());
+    let (_, green) = case.ended(Asks::All, case.green());
+    let (state, reused) = case.ended(Asks::All, case.green());
+    assert_eq!(state, VerdictState::Reused);
+    assert!(green.evidence.is_some());
+    assert_eq!([red.evidence, reused.evidence], [green.evidence; 2]);
+    fs::write(&case.read, "after").unwrap();
+    let (state, other) = case.ended(Asks::All, case.green());
+    assert_eq!(state, VerdictState::Fresh);
+    assert_eq!(other.work, green.work, "the key does not hold that file");
+    assert!(other.evidence.is_some() && other.evidence != green.evidence);
+}
+
+#[test]
+fn what_nobody_can_name_is_not_known() {
+    let case = Case::new();
+    let unbuilt = || {
+        let mut report = case.red();
+        let why = Diagnostic::error(&TARGET_FAILED, "the doctests do not build");
+        report.diagnostics.push(why);
+        report
+    };
+    let (_, told) = case.ended(Asks::All, unbuilt());
+    assert_eq!(told.evidence, None, "a build that failed read more");
+    let no_case = || {
+        let mut report = case.red();
+        report.cases.clear();
+        report
+    };
+    let (_, told) = case.ended(Asks::All, no_case());
+    assert_eq!(told.evidence, None, "nothing says that it was built");
+    let opened = |run: &mut Run<'_>| run.pending.get_mut("t").unwrap().unread = true;
+    let (_, told) = case.told(Asks::All, || case.red(), opened);
+    assert_eq!(told.evidence, None, "a red run reads no opened file");
+    let edit = |_: &mut Run<'_>| case.checkout.write("read.txt", "moved\n");
+    for report in [case.red(), case.green()] {
+        let (_, told) = case.told(Asks::All, || report, edit);
+        assert_eq!(told.evidence, None, "nobody knows which files it ran on");
+        case.checkout.write("read.txt", "before\n");
+    }
+}
+
+#[test]
+fn a_green_run_tells_what_became_of_its_pass_and_why() {
+    let case = Case::new();
+    let kept = |told: Told| told.kept.expect("a green end");
+    let edit = |_: &mut Run<'_>| case.checkout.write("read.txt", "moved\n");
+    let (_, told) = case.told(Asks::All, || case.green(), edit);
+    let why = kept(told).unwrap_err();
+    assert!(
+        why.contains("read.txt") && !why.contains("no matching"),
+        "{why}"
+    );
+    let refuse = |run: &mut Run<'_>| {
+        run.forget("t");
+        run.refuse("t", "it has no key");
+    };
+    let (_, told) = case.told(Asks::All, || case.green(), refuse);
+    assert_eq!((told.work, told.evidence), (None, None));
+    assert_eq!(kept(told), Err("it has no key".to_owned()));
+    let flaky = || {
+        let mut report = case.green();
+        report.cases[0].result.retries = Some(1);
+        report
+    };
+    let (_, told) = case.ended(Asks::All, flaky());
+    assert!(told.evidence.is_some());
+    assert!(kept(told).unwrap_err().contains("zero-retry"));
+    let (_, told) = case.ended(Asks::All, case.green());
+    assert_eq!(kept(told), Ok(()));
+    let (state, told) = case.ended(Asks::All, case.green());
+    assert_eq!((state, told.kept), (VerdictState::Reused, None));
+    let mut stopped = case.green();
+    stopped.status = TargetStatus::NotRun;
+    let (_, told) = case.ended(Asks::Package, stopped);
+    assert_eq!(told.kept, None);
+}
+
+/// A unit that ends as a part and as a target of its own in one run has one look and one note.
+#[test]
+fn a_green_end_beside_a_red_one_of_the_same_run_says_why_it_kept_no_pass() {
+    let case = Case::new();
+    let part = case.red();
+    let beside = |run: &mut Run<'_>| run.part_ended(&part);
+    let (_, told) = case.told(Asks::All, || case.green(), beside);
+    let why = told.kept.unwrap().unwrap_err();
+    assert!(why.contains("red once in this run"), "{why}");
+    let part = case.green();
+    let beside = |run: &mut Run<'_>| run.part_ended(&part);
+    let (_, told) = case.told(Asks::All, || case.green(), beside);
+    assert_eq!(told.kept, Some(Ok(())));
+}

@@ -1,3 +1,4 @@
+use super::super::tools::LIMIT;
 use super::*;
 use fastgate_store::Home;
 use std::sync::Arc;
@@ -230,6 +231,41 @@ fn a_value_that_moves_at_each_start_counts_by_its_name() {
     // Nobody has to tell for a name whose value is known to stay.
     place.sh("echo >> starts; KNOWN=1 \"$@\"").unwrap();
     assert_eq!(place.starts(), 6);
+}
+
+/// The coordinator tells its workers that a `wrap` did not answer in time, and none of them waits for
+/// it again before its commands. One that failed may do better the next time, so it is asked again.
+#[test]
+fn a_wrap_that_never_answers_is_waited_for_once_in_a_run() {
+    let mut place = Place::new();
+    place.answers.wrap_limit = Duration::from_millis(300);
+    place.answers.record_shared();
+    let hangs = "echo >> starts; sleep 30";
+    let told = place.refused(hangs);
+    assert!(told.contains("did not answer"), "{told}");
+    place.refused("echo >> starts; exit 1");
+    assert_eq!(place.starts(), 2);
+    let shared = serde_json::to_vec(&place.answers.export_shared()).unwrap();
+
+    let home = Home::fixture(place.dir.path().join("home"));
+    let mut worker = Answers::new(home.case_keys().unwrap());
+    worker.wrap_limit = Duration::from_millis(300);
+    worker.install_shared(serde_json::from_slice(&shared).unwrap());
+    place.answers = worker;
+    assert_eq!(place.refused(hangs), told, "the same reason");
+    let wrap = ["sh", "-c", hangs, "sh"].map(str::to_owned);
+    assert!(place.answers.refused_wrap(&wrap, place.dir.path()));
+    assert_eq!(place.starts(), 2);
+    place.refused("echo >> starts; exit 1");
+    assert_eq!(place.starts(), 3);
+    place.answers.begin_confirmation();
+    assert_eq!(place.refused(hangs), told);
+    assert_eq!(place.starts(), 3);
+
+    // A command may have made what it waited for.
+    place.answers.next_phase();
+    place.refused(hangs);
+    assert_eq!(place.starts(), 4);
 }
 
 #[test]

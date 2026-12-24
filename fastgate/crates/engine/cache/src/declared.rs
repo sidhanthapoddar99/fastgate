@@ -12,6 +12,7 @@ mod stamps;
 mod unowned;
 mod verdict_tools;
 mod whole;
+mod wrappers;
 
 /// Does Git's collapsed inventory contain a possible input for these reads?
 pub fn may_read_ignored(reads: &[fastgate_workspace::select::Pattern], entries: &[String]) -> bool {
@@ -77,6 +78,7 @@ pub use verdict_tools::{interpreter, interpreter_chain};
 pub use whole::{
     Created, FoundFiles, IgnoredChange, LeftOut, Outputs, Unlike, Whole, makes, only_ignored,
 };
+pub use wrappers::{may_be_wrapped, wrapped_in};
 
 use crate::Unkeyable;
 use crate::input::{InputKind, InputStamp};

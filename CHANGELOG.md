@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.7.3
+
+Added
+
+- **Each run records what its results rest on,** for the comparisons of runs that later versions make: which targets, parts, linters and type checks did the same work on the same files, how each was built, what the filter asked for, and when the first red result was sure. The JSON report shows it as `proof`. What fastgate does not know is `null` there, and never left out.
+- **A run that you stopped keeps which tests it had and which of them did not pass.** Before, only its times and its reason were kept. Its tests still count for no average.
+- Each run records the scripts that ran for it with their start and time, which target needed which, how long it waited for a free build folder, and which files that Git tracks were saved since the last run in the checkout.
+- The JSON report says when each step started (`steps[].started_ms`).
+
+An older fastgate can still open the store, and the runs that it writes have none of this.
+
+Changed
+
+- **mise is asked far less.** After a fresh run, fastgate asked `mise which` for each program that a target can start, and every target of a run asked again. Now one answer counts for later runs too, as long as mise's own program, its folders, its tools with their versions, its variables and the folder it is asked from stay the same, and for at most a month. When any of them changes, mise is asked again.
+- **rustup is asked once for all programs of a toolchain,** and no longer for `cargo` and `rustc` apart: they lie in one folder.
+- **A `wrap` that never answers is waited for once in a run.** fastgate asks a target's `wrap` what it changes and gives it 60 seconds. Before, the start of the run, its coordinator and the target's worker each waited that long, and the first two waits held back every other target. A `wrap` that fails at once is still asked again, and so is every `wrap` after a target's steps and in the next run.
+- **A green run says in its normal output which tool or `wrap` gave no answer** (`FG4026`), once for all targets, with what to do, and whether each run waits for it. Before, only the JSON report and the run's log had it.
+
+Fixed
+
+- **A changed `[wrappers]` entry of mise no longer keeps an old pass** when it stands in a `mise.toml` above the project or in the user's config. Where such an entry puts another program in place of a command, every config file that mise reads now counts. What the wrapper's own program does is not followed, so each run names the wrapper once (`FG4027`).
+- **A CTest test that failed no longer keeps the pass of its program.** After a failure under `--no-cache`, `--filter` or `--case`, or in the check of the target's own pass, the next run could answer the test from its older pass. Now every failure ends every pass of the test, whichever way the run was asked for, and so does a pass at a second try or over the budget.
+- A failure now ends the target's pass also when a file that is checked beside the pass was edited since, such as an ignored file that a test opened or a header outside the checkout. The file can have been the old one while the test ran. So after a failure and an undo of such an edit, the target runs once more.
+- A pass can no longer be stored or reused at the very moment in which another run of the target ends red.
+
 ## 0.7.2
 
 Changed

@@ -102,10 +102,9 @@ impl Packet {
     /// The IDs of the cases its runner judged in this run. `None` when its rows do not name all of
     /// those that the report counts, as when they were too many to keep.
     fn judged(&self) -> Option<Vec<&str>> {
-        let timed = self.timing.as_ref().map(|(row, _)| row.cases.as_slice());
+        let timed = self.timing.iter().flat_map(|(row, _)| &row.cases);
         let ids: Vec<_> = timed
-            .unwrap_or(&self.untimed)
-            .iter()
+            .chain(&self.untimed)
             .filter(|row| row.attempt == 1 && matches!(row.status.as_str(), "passed" | "failed"))
             .map(|row| row.case_id.as_str())
             .collect();

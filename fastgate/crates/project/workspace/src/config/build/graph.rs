@@ -58,6 +58,18 @@ impl RunGraph {
         self.leaves.get(target).map(Vec::as_slice)
     }
 
+    /// The steps that `target` needs, for itself or for one of its parts, each once.
+    pub fn steps(&self, target: &str) -> Vec<String> {
+        let leaves = self.leaves.get(target).into_iter().flatten();
+        let mut steps: Vec<String> = Vec::new();
+        for step in leaves.flat_map(|leaf| &leaf.prepares) {
+            if !steps.contains(step) {
+                steps.push(step.clone());
+            }
+        }
+        steps
+    }
+
     /// Whether a step runs before the run `name` in some job, however the run is selected: one it
     /// needs, or one the `parts` target running it needs.
     pub fn a_step_runs_before(&self, name: &str) -> bool {
