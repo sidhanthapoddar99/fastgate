@@ -138,6 +138,8 @@ When one target fails and fail-fast stops its sibling targets, fastgate sends `S
 
 When systemd gives no answer for a run, the run keeps its share until fastgate has proved that nothing started. You need do nothing, because the next waiting run proves it. `fastgate queue` names such a run and the command that settles it now. When that cancel fails with FG8015, try it again later.
 
+The queue keeps one small file for each run that ended, in `~/.fastgate/queue/v5/retired/`. With it `fastgate db gc` proves that a run which crashed is gone. From 0.8.0 fastgate keeps them for a week and no more than the newest 10,000, and removes the others in the background while runs start. A folder that grew large before the update shrinks with each start, so you need remove nothing by hand.
+
 ## `fastgate status`
 
 `fastgate status` shows each target's last result in this worktree, with its start time, its filter, and how many paths changed since. Use it to see what is already proved before you run again.

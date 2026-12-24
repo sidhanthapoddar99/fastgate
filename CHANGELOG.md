@@ -71,6 +71,7 @@ Fixed
 - **A run that waited 10 minutes for room below a memory limit now goes before newer runs below the same limit.** Before, smaller ones could pass it without end. Runs outside that limit still start.
 - **A target keeps its pass after an edit when a step makes a file that its tests read.** This is about a file that Git ignores inside the boundary of the target, such as a bundle in `web/dist`. Before, the first edit made the step write the file again, fastgate took that for a change during the test (`FG6038`), and from then on every run started the target anew. fastgate now looks at the file when the steps are done.
 - What a pass counts is kept in a file for each target and checkout. The files of checkouts that are gone stayed for ever. They now go after a month.
+- **The queue's folder of ended runs no longer grows without end.** fastgate removed at most 512 of its files in an hour, so on a machine that ends more runs than that, `~/.fastgate/queue/v5/retired/` held tens of thousands. Now each start of a run removes more than it adds, until only a week and at most the newest 10,000 are left. A folder of 75,000 files is down to that after about 130 starts, and no start waits for it. A run also leaves one file there and no longer two.
 
 ## 0.7.3
 
