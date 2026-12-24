@@ -39,9 +39,13 @@ pub(in crate::commands) fn gate_request(
     request.target = TARGET.into();
     request.checkout_cap = request.checkout_cap.strictest(cap);
     size_suite(queue, &work, &mut request, test_only)?;
-    let history = machine::forecast::gate(queue, &work, &mut request)?;
-    if let Some(raise) = raise {
-        raise.apply(queue, &mut request)?;
+    let width = width(loaded, picked, test_only);
+    let taught = machine::forecast::gate(queue, &work, width, &mut request)?;
+    let (history, narrower) = taught.unzip();
+    // A gate in the place of a stopped one says so itself.
+    match raise {
+        Some(raise) => raise.apply(queue, &mut request)?,
+        None => warnings.extend(narrower.flatten()),
     }
     crate::commands::db::workers::require_room(
         loaded,
@@ -57,6 +61,14 @@ pub(in crate::commands) fn gate_request(
     }
     warnings.extend(queue.fit_shared_default_memory(&mut request)?);
     Ok((request, history))
+}
+
+/// The most threads that a gate of the tests `picked` can use. Its native checks use any number.
+pub(in crate::commands) fn width(loaded: &Loaded, picked: &Picked, test_only: bool) -> u32 {
+    if !test_only && !loaded.config.checks.is_empty() {
+        return u32::MAX;
+    }
+    machine::width(loaded, &picked.targets)
 }
 
 fn size_suite(

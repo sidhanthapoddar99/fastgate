@@ -27,7 +27,7 @@ mod settle;
 mod work;
 mod worker;
 pub(super) use crate::commands::run::fault;
-use admission::{Learns, Stopped, covers};
+use admission::{Before, Learns, covers};
 use work::Work;
 
 pub(super) fn run(
@@ -82,7 +82,7 @@ struct Earlier {
     /// answered a test ended. No part of it stands on anything yet.
     held: Option<Lease>,
     /// The round that was stopped at its own memory limit.
-    stopped: Option<Stopped>,
+    stopped: Option<Before>,
 }
 
 /// Selects the gate's work from the files as they are now, and supervises it.
@@ -418,6 +418,7 @@ impl Coordinator<'_, '_> {
             queue,
             asked,
             history,
+            width: run::gate_width(loaded, &left, admission.test_only),
             targets: left.targets,
             before: stopped,
         };

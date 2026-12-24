@@ -2,7 +2,7 @@
 
 use super::Coordinator;
 use crate::commands::gate::{TARGET, report::Report};
-use crate::commands::run::{Raise, after_stop};
+use crate::commands::run::{self, Raise};
 use crate::frame::spec::Failure;
 use fastgate_base::format::bytes;
 use fastgate_diag::Diagnostic;
@@ -60,12 +60,14 @@ pub(super) struct Learns<'a> {
     pub(super) history: Option<WorkloadHistory>,
     /// The targets that no stored pass answered before the gate asked the queue.
     pub(super) targets: Vec<String>,
+    /// The most threads that it can use.
+    pub(super) width: u32,
     /// The gate in whose place this one runs.
-    pub(super) before: Option<Stopped>,
+    pub(super) before: Option<Before>,
 }
 
 /// A gate that was stopped at its own memory limit, for the one that runs in its place.
-pub(super) struct Stopped {
+pub(super) struct Before {
     pub(super) raise: Raise,
     history: Option<WorkloadHistory>,
 }
@@ -76,15 +78,15 @@ pub(super) struct Stop {
     had: u64,
     /// What this stop means for the next gate, or what else there is to do.
     next: Option<String>,
-    /// Whether the limits of the gate leave room for more, so another try is worth it.
+    /// Whether another try gets more memory or fewer threads, so it is worth it.
     more: bool,
     /// `None` when no other gate runs in its place.
-    pub(super) again: Option<Stopped>,
+    pub(super) again: Option<Before>,
 }
 
 impl Learns<'_> {
     /// Records a stop at the gate's own limit, and settles whether it asks once more. It does so
-    /// once, and not when it had about the most that its limits allow.
+    /// once, and only when it can have more memory or do less at once.
     pub(super) fn stop(&mut self, lease: &Lease, finished: &Finished) -> Option<Stop> {
         let Ended::Retired(why) = &finished.ended else {
             return None;
@@ -93,20 +95,23 @@ impl Learns<'_> {
             return None;
         }
         let (asked, timeout) = &self.asked;
-        let raise = Raise::after(self.queue, asked, lease);
-        let asked = (asked, *timeout);
-        let next = after_stop(self.queue, asked, self.history.as_ref(), finished, lease);
+        let stopped = run::Stopped {
+            queue: self.queue,
+            asked,
+            lease,
+            history: self.history.as_ref(),
+            width: self.width,
+        };
+        let (raise, next) = (stopped.again(), stopped.teach(finished, *timeout));
         Some(Stop {
             why: why.clone(),
             had: lease.most_memory(),
             next,
             more: raise.is_some(),
-            again: raise
-                .filter(|_| self.before.is_none())
-                .map(|raise| Stopped {
-                    raise,
-                    history: self.history.take(),
-                }),
+            again: raise.filter(|_| self.before.is_none()).map(|raise| Before {
+                raise,
+                history: self.history.take(),
+            }),
         })
     }
 
@@ -117,7 +122,8 @@ impl Learns<'_> {
         if let Some(history) = self.history
             && report.ran_fresh(&self.targets)
         {
-            let _ = history.record_whole(sample.clone(), lease.held_threads());
+            let threads = lease.held_threads().map(|held| held.min(self.width));
+            let _ = history.record_whole(sample.clone(), threads);
         }
         // The stopped gate had passed some of its targets, so its tests were others than these.
         if let Some(history) = self.before.and_then(|before| before.history) {
@@ -126,17 +132,22 @@ impl Learns<'_> {
     }
 }
 
-impl Stopped {
+impl Before {
     /// The line that says so in the report of the gate that runs in its place.
     pub(super) fn said(&self) -> Diagnostic {
-        let Raise { had, least } = self.raise;
+        let Raise { had, least, fewer } = self.raise;
+        let once_more = match fewer {
+            Some((had, most)) => format!(
+                "about the most its limits allow, so it ran once more on at most {most} of its {had} \
+                 threads"
+            ),
+            None => format!("so it asked once more, for at least {}", bytes(least)),
+        };
         Diagnostic::warning(
             &fastgate_diag::codes::queue::ASKED_ONCE_MORE,
             format!(
-                "the gate was stopped at its memory limit of {}, so it asked once more, for at \
-                 least {}",
-                bytes(had),
-                bytes(least)
+                "the gate was stopped at its memory limit of {}, {once_more}",
+                bytes(had)
             ),
         )
     }

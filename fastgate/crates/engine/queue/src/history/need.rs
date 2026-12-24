@@ -3,7 +3,8 @@
 
 use super::with_headroom;
 use super::{
-    MeasuredRun, Peaks, Sample, WorkloadHistory, push_sample, read, round_mib, update_peaks,
+    MeasuredRun, Peaks, Sample, TooWide, WorkloadHistory, push_sample, read, round_mib,
+    update_peaks,
 };
 
 impl WorkloadHistory {
@@ -52,11 +53,8 @@ impl WorkloadHistory {
         if self.peaks.stopped_at.is_some() {
             return None;
         }
-        let each = |sample: &Sample| {
-            let threads = u64::from(sample.threads.filter(|threads| *threads > 0)?);
-            Some(with_headroom(sample.used?).div_ceil(threads))
-        };
-        self.peaks.runs.iter().filter_map(each).max()
+        let each = self.peaks.runs.iter().filter_map(Sample::each_thread);
+        each.map(|(_, each)| each).max()
     }
 
     /// Whether a run was ever stopped at its cap.
@@ -81,26 +79,37 @@ impl WorkloadHistory {
     /// The cap that stopped the processes excludes any independently
     /// funded servers. The next request will charge those servers again. `lends` says whether the
     /// machine lends its reserve. On one that does not, the run borrowed nothing, also when its
-    /// record cannot tell.
+    /// record cannot tell. `all` holds the threads that the run had and the most memory that its
+    /// limits allow, when it had about that much.
     pub fn record_runner_stop(
         &self,
         lease: &crate::Lease,
         lends: bool,
+        all: Option<(u32, u64)>,
     ) -> fastgate_diag::Result<()> {
-        self.stopped(lease.most_memory(), lends && lease.borrowed())
+        self.stopped(lease.most_memory(), lends && lease.borrowed(), all)
     }
 
     /// Records a run that was stopped at its own hard cap of `cap` bytes. It is no measured run,
     /// so it changes neither the usual time nor the pace.
     pub fn record_stop(&self, cap: u64) -> fastgate_diag::Result<()> {
-        self.stopped(cap, false)
+        self.stopped(cap, false, None)
     }
 
     /// `borrowed` says that the run had more threads than its grant. A later run that fits did so
     /// on fewer, which says nothing about that width, so the workload borrows no more. What the
     /// threads of earlier runs used was too little in any case, so only a new run can say it.
-    fn stopped(&self, cap: u64, borrowed: bool) -> fastgate_diag::Result<()> {
+    pub(crate) fn stopped(
+        &self,
+        cap: u64,
+        borrowed: bool,
+        all: Option<(u32, u64)>,
+    ) -> fastgate_diag::Result<()> {
         update_peaks(&self.path, |peaks| {
+            if let Some((threads, most)) = all {
+                let before = peaks.too_wide;
+                peaks.too_wide = Some(TooWide::after(before, (threads, cap), most));
+            }
             peaks.stopped_at = peaks.stopped_at.max(Some(cap));
             peaks.was_stopped = true;
             peaks.stopped_on_loan |= borrowed;
@@ -132,6 +141,15 @@ impl WorkloadHistory {
             Some((cap, used)) if used >= cap => self.record_pass(measured),
             _ => Ok(()),
         }
+    }
+}
+
+impl Sample {
+    /// The threads that the run had, and what each of them used, with headroom.
+    pub(super) fn each_thread(&self) -> Option<(u32, u64)> {
+        let threads = self.threads.filter(|threads| *threads > 0)?;
+        let each = with_headroom(self.used?).div_ceil(threads.into());
+        Some((threads, each))
     }
 }
 

@@ -1,6 +1,6 @@
 //! The gate's worker, from its start until its report is settled.
 
-use super::admission::{Learns, Stopped};
+use super::admission::{Before, Learns};
 use super::{Coordinator, io_fault, settle};
 use crate::commands::gate::report::{Report, Step};
 use crate::commands::open_ends::failed::{self, Failed};
@@ -22,7 +22,7 @@ impl Coordinator<'_, '_> {
         (timeout, interrupt): (Duration, &Interrupt),
         (report, warnings): (&mut Report, &mut Vec<Diagnostic>),
         mut learns: Learns<'_>,
-    ) -> Result<Option<Stopped>, Failure> {
+    ) -> Result<Option<Before>, Failure> {
         // Only the inherited stdout handle reaches the worker. It first holds what the tools told this
         // gate so far, and the worker's report goes on after it.
         let mut capture = tempfile::tempfile().map_err(io_fault)?;

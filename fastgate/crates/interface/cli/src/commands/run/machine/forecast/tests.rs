@@ -1,12 +1,12 @@
 //! Which reports prove that a run did its whole work, which runs share a history, and what a run
 //! says of it.
 
-use super::{Judged, Raise, after_stop, asks_because, key};
+use super::{Judged, asks_because, key};
 use crate::commands::queue::project::Checkout;
 use fastgate_base::RunId;
 use fastgate_queue::history::{Measured, MeasuredRun};
 use fastgate_queue::{Ended, Finished, Probe, Queue, Store};
-use fastgate_schedule::{Ask, Limits, Machine, Request, Wait};
+use fastgate_schedule::{Ask, Limits, Machine, Request};
 use fastgate_store::ProjectId;
 use fastgate_workspace::config::{Find, LoadOptions, load};
 use serde_json::{Value, json};
@@ -82,7 +82,7 @@ fn a_run_is_fresh_when_it_did_all_the_work_it_asked_the_queue_for() {
 
 const GIB: u64 = 1 << 30;
 
-fn queue(dir: &std::path::Path) -> Queue {
+pub(super) fn queue(dir: &std::path::Path) -> Queue {
     let store = Store::at(&dir.join("queue")).unwrap();
     let mut queue = Queue::new(store, Limits::test_defaults());
     queue.scopes = false;
@@ -110,8 +110,7 @@ fn key_of(targets: &[&str], share: &str, one: &str) -> String {
     key(&work, &request).unwrap()
 }
 
-/// A run stopped with all it may get is told to use fewer threads. That helps only when the next
-/// run no longer asks for what the stopped one had.
+/// What a run on another limit of threads needed says nothing of what this one does.
 #[test]
 fn a_new_thread_limit_starts_a_history_of_its_own() {
     const RUST: &str = "runner = 'rust'\nlib = true";
@@ -210,104 +209,7 @@ fn a_run_says_which_earlier_run_set_the_memory_it_waits_for() {
     }
 }
 
-/// Stops a run that starts on 9.5 GiB of a machine with 16, after a stop at `kept` bytes. Returns
-/// what it is told, and what the next run then waits for a while.
-fn stopped_again(kept: Option<u64>) -> (String, u64) {
-    let dir = tempfile::tempdir().unwrap();
-    let mut queue = queue(dir.path());
-    let floor = 3 * GIB / 2;
-    queue.limits.memory_floor = fastgate_base::amount::Amount::Count(floor);
-    queue.probe = Probe::Fixed(Machine::fixed(16, 16 * GIB, 19 * GIB / 2 + floor));
-    let sized = || {
-        let mut request = Request::fixture("next", 1, GIB);
-        request.ask = Ask::resources(1, 1);
-        queue.size_first(&mut request, u64::MAX).unwrap();
-        let history = queue.size_from_history(&mut request, "work").unwrap();
-        (request, history)
-    };
-    if let Some(cap) = kept {
-        sized().1.record_stop(cap).unwrap();
-    }
-    let (mut asked, history) = sized();
-    // Without a stop the run asks for what it is to start on.
-    asked.ask.memory = asked.ask.memory.max(19 * GIB / 2);
-    let lease = queue.admit(asked.clone(), Wait::No, &mut |_| {}).unwrap();
-    assert_eq!(lease.runner_memory(), 19 * GIB / 2);
-    let finished = Finished {
-        ended: Ended::Retired("its limit".into()),
-        wall_ms: 1,
-        left: 0,
-        measured: None,
-        cap_at_peak: None,
-        hard_memory_limit: true,
-        memory_max_events: 1,
-        kernel_memory_peak: None,
-        write_cap: None,
-        handoff_wait: None,
-        temp: None,
-        unmeasured: None,
-        disk_low: None,
-    };
-    let limit = std::time::Duration::from_secs(3600);
-    let told = after_stop(&queue, (&asked, limit), Some(&history), &finished, &lease);
-    lease.release().unwrap();
-    (told.unwrap(), sized().0.ask.grow.unwrap().known)
-}
-
-/// The next run goes by the largest stop, not by the last one.
-#[test]
-fn a_run_stopped_again_hears_what_the_next_one_really_does() {
-    let quarters = |n: u64| n * GIB / 4;
-    for (kept, waits) in [(None, 38), (Some(20), 38), (Some(41), 41)] {
-        let (told, known) = stopped_again(kept.map(quarters));
-        assert_eq!(known, quarters(waits), "{kept:?}");
-        let says = format!(
-            "waits up to 10m00s for {},",
-            fastgate_base::format::bytes(known)
-        );
-        assert!(told.contains(&says), "{kept:?}: {told}");
-    }
-    // Nearly all of the 12.8 GiB a run may get here, so the next one does not wait for that.
-    let (told, known) = stopped_again(Some(12 * GIB));
-    assert_eq!(known, 0);
-    let says = "an earlier run already had 12.0 GiB, about the most its limits allow";
-    assert!(told.contains(says), "{told}");
-    assert!(told.contains("fewer threads"), "{told}");
-}
-
 /// A split target's own row names a pass only when every part reused one.
-/// A gate that had about all that its limits allow has nothing more to ask for.
-#[test]
-fn a_stopped_gate_asks_for_twice_what_it_had_or_not_at_all() {
-    for (had, least) in [(2, Some(4)), (4, Some(8)), (9, None)] {
-        let dir = tempfile::tempdir().unwrap();
-        let mut queue = queue(dir.path());
-        queue.probe = Probe::Fixed(Machine::fixed(16, 12 * GIB, 12 * GIB));
-        let mut asked = Request::fixture("gate", 1, had * GIB);
-        asked.ask = Ask::resources(1, had * GIB);
-        let most = queue.most_memory(&asked).unwrap();
-        assert!((9 * GIB..12 * GIB).contains(&most), "{most}");
-        let lease = queue.admit(asked.clone(), Wait::No, &mut |_| {}).unwrap();
-        let raise = Raise::after(&queue, &asked, &lease);
-        assert_eq!(raise.map(|raise| raise.least), least.map(|gib| gib * GIB));
-        lease.release().unwrap();
-        let Some(raise) = raise else { continue };
-        assert_eq!(raise.had, had * GIB);
-        // It never starts on less, also where the queue may give an ask it sized itself less.
-        asked.ask.grow = Some(fastgate_schedule::model::Growth {
-            most,
-            ..Default::default()
-        });
-        raise.apply(&queue, &mut asked).unwrap();
-        let known = asked.ask.grow.as_ref().unwrap().known;
-        assert_eq!((asked.ask.memory, known), (raise.least, raise.least));
-        // An ask that is higher already stays.
-        asked.ask.memory = most;
-        raise.apply(&queue, &mut asked).unwrap();
-        assert_eq!(asked.ask.memory, most);
-    }
-}
-
 #[test]
 fn a_target_with_one_reused_part_did_not_do_all_of_its_work() {
     let mut split = target("passed", 0, 0);

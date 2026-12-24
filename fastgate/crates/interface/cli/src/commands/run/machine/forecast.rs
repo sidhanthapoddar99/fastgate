@@ -3,23 +3,29 @@
 use super::{Failure, Queue, Request, RunKind, Work, selected_leaves};
 use fastgate_base::env::TOOL_WIDTH_ENV_NAMES;
 use fastgate_base::format::bytes;
+use fastgate_diag::Diagnostic;
 use fastgate_queue::Finished;
 use fastgate_queue::history::{MeasuredRun, WorkloadHistory};
 use fastgate_run::contract::Filter;
 use sha2::{Digest, Sha256};
-use std::time::Duration;
+
+mod stopped;
+
+pub(in crate::commands) use stopped::{Raise, Stopped};
 
 pub(super) fn load(
     queue: &Queue,
     work: &Work<'_>,
     request: &mut Request,
+    warnings: &mut Vec<Diagnostic>,
 ) -> Result<(Option<WorkloadHistory>, Option<String>), Failure> {
     let Some(key) = key(work, request) else {
         return Ok((None, None));
     };
-    let first = request.ask.memory;
+    let first = (request.ask.memory, stopped::width(queue, request)?);
     let history = queue.size_from_history(request, &key)?;
-    let why = asks_because(&history, first, request);
+    warnings.extend(stopped::narrower(&history, first.1, request));
+    let why = asks_because(&history, first.0, request);
     Ok((Some(history), why))
 }
 
@@ -41,59 +47,21 @@ fn asks_because(history: &WorkloadHistory, first: u64, request: &Request) -> Opt
     (!shown.is_empty()).then(|| shown.join(", and "))
 }
 
-/// The history of a gate, kept under the tests it runs.
+/// The history of a gate, kept under the tests it runs, and the warning when it gets fewer threads
+/// for what that history says. It can use `width` of them.
 pub(in crate::commands::run) fn gate(
     queue: &Queue,
     work: &Work<'_>,
+    width: u32,
     request: &mut Request,
-) -> Result<Option<WorkloadHistory>, Failure> {
+) -> Result<Option<(WorkloadHistory, Option<Diagnostic>)>, Failure> {
     let Some(key) = key(work, request) else {
         return Ok(None);
     };
-    Ok(Some(queue.size_gate_from_history(request, &key)?))
-}
-
-/// What a gate asks for that runs in the place of one that was stopped at its own memory limit. All
-/// of it is the runner's own, without the services beside it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::commands) struct Raise {
-    /// The memory that the stopped gate had.
-    pub had: u64,
-    pub least: u64,
-}
-
-impl Raise {
-    /// At least twice what the gate had that `lease` granted, and at most what its limits allow.
-    /// `None` when it had about that much already.
-    pub(in crate::commands) fn after(
-        queue: &Queue,
-        asked: &Request,
-        lease: &fastgate_queue::Lease,
-    ) -> Option<Self> {
-        let most = queue.most_memory(asked).ok()?;
-        let (had, services) = (lease.most_memory(), lease.external_memory());
-        fastgate_queue::worth_waiting(had.saturating_add(services), most).then(|| Self {
-            had,
-            least: had.saturating_mul(2).min(most.saturating_sub(services)),
-        })
-    }
-
-    pub(in crate::commands::run) fn apply(
-        self,
-        queue: &Queue,
-        request: &mut Request,
-    ) -> Result<(), Failure> {
-        let most = queue.most_memory(request)?;
-        let least = self.least.min(most);
-        request.ask.memory = request.ask.memory.max(least);
-        // The queue may start an ask it sized itself on less, but not at once on less than this.
-        if let Some(growth) = &mut request.ask.grow {
-            let waits = fastgate_queue::worth_waiting(least, most);
-            let known = if waits { least } else { self.had.min(most) };
-            growth.known = growth.known.max(known);
-        }
-        Ok(())
-    }
+    let width = stopped::width(queue, request)?.min(width);
+    let history = queue.size_gate_from_history(request, &key)?;
+    let narrower = stopped::narrower(&history, width, request);
+    Ok(Some((history, narrower)))
 }
 
 /// A run whose report judged every selected case, so its peak is the peak of the whole work.
@@ -192,54 +160,6 @@ pub(super) fn record(
             history.record_pass(sample)
         };
     }
-}
-
-/// After a run was stopped at its own cap: records the stop, and says what the next run asks for.
-/// `None` when the run was not stopped there, or nothing would make the next run ask for more.
-/// `limit` is how long a run of these targets may wait in all.
-pub(in crate::commands) fn after_stop(
-    queue: &Queue,
-    (asked, limit): (&Request, Duration),
-    history: Option<&WorkloadHistory>,
-    finished: &Finished,
-    lease: &fastgate_queue::Lease,
-) -> Option<String> {
-    if !finished.stopped_at_cap() || queue.child_memory_budget().is_some() {
-        return None;
-    }
-    let most = queue.most_memory(asked).ok()?;
-    let cap = lease.most_memory();
-    let lends = queue.limits.lends;
-    let recorded = history.and_then(|history| history.record_runner_stop(lease, lends).ok());
-    // The next run goes by all that earlier ones showed, not by this stop alone.
-    let least = cap.max(history.map_or(0, |history| history.least(u64::MAX)));
-    let wants = history.and_then(WorkloadHistory::wants).unwrap_or(0);
-    // Services beside the runner take their part of what the run may get.
-    let services = lease.external_memory();
-    if !fastgate_queue::worth_waiting(least.saturating_add(services), most) {
-        let who = if least > cap {
-            "an earlier run"
-        } else {
-            "the run"
-        };
-        return Some(format!(
-            "{who} already had {}, about the most its limits allow. Allow it more with a larger \
-             `[share] memory`, or run it on fewer threads (`[share] cpu`, or `parallel = false` on \
-             the target)",
-            bytes(least)
-        ));
-    }
-    recorded.map(|()| {
-        let most = most.saturating_sub(services);
-        let waits = fastgate_queue::known_for(queue.limits.starve_after, limit);
-        let waits = u64::try_from(waits.as_millis()).unwrap_or(u64::MAX);
-        format!(
-            "the next run waits up to {} for {}, and gets {} when that much is free",
-            fastgate_base::format::duration(waits),
-            bytes(least),
-            bytes(cap.saturating_mul(2).max(wants).min(most))
-        )
-    })
 }
 
 /// What the history of this run is kept under: its work, which of its targets keep to one thread or

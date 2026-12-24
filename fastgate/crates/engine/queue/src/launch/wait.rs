@@ -842,7 +842,7 @@ fn judge_memory(
 
 fn hard_cap_oom(oom: u64) -> Ended {
     Ended::Retired(format!(
-        "an allocation hit the run's hard memory cap (OOM count {oom}). Check the configured memory share or `fastgate queue exec --memory`"
+        "an allocation hit the run's hard memory cap (OOM count {oom}). For a command of `fastgate queue exec`, `--memory` sets that cap"
     ))
 }
 

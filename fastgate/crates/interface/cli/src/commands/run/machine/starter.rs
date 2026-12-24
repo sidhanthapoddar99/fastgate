@@ -104,7 +104,7 @@ impl Starter<'_> {
             (request.ask).fund_leaves(graph.nodes().count(), threads, memory);
         }
         let role = launch_role(work, graph);
-        let (history, why) = forecast::load(queue, work, &mut request)?;
+        let (history, why) = forecast::load(queue, work, &mut request, warnings)?;
         if let Some(why) = why {
             self.ctx.admission.asks_memory_because(&request.run, why);
         }
@@ -323,13 +323,14 @@ impl Starter<'_> {
         super::sweep_after_worker(&finished.0, &mut warnings);
         let config = &self.work.loaded.config;
         let limit = fastgate_run::session::start_budget(config, &self.work.picked.targets);
-        let next_ask = forecast::after_stop(
-            self.queue,
-            (&grant.asked, limit),
-            history.as_ref(),
-            &finished.0,
-            &grant.lease,
-        );
+        let stopped = forecast::Stopped {
+            queue: self.queue,
+            asked: &grant.asked,
+            lease: &grant.lease,
+            history: history.as_ref(),
+            width: super::width(self.work.loaded, &self.work.picked.targets),
+        };
+        let next_ask = stopped.teach(&finished.0, limit);
         let settled = finish(
             self.ctx,
             output,
@@ -355,9 +356,7 @@ impl Starter<'_> {
         let (ctx, home, work) = (self.ctx, self.home, self.work);
         let _report = fastgate_base::trace::span("report");
         if !work.audit {
-            // Only a loan needs to know what each thread used.
-            let threads = self.queue.limits.lends.then(|| lease.held_threads());
-            let ran = (work.picked.targets.as_slice(), threads.flatten());
+            let ran = (work.picked.targets.as_slice(), lease.held_threads());
             forecast::record(history, &finished, judged, ran, lease);
         }
         if let Some(timing) = &mut timings

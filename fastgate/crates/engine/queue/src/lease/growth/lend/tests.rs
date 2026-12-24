@@ -476,7 +476,7 @@ fn a_stop_counts_as_one_on_a_loan_only_where_the_machine_lends() {
             let history = lone.store.workload_history("p", "t", model::Class::Suite);
             history.expect("a history")
         };
-        let recorded = history().record_runner_stop(&lone.lease, lends);
+        let recorded = history().record_runner_stop(&lone.lease, lends, None);
         recorded.expect("recorded");
         assert_eq!(history().stopped_on_loan(), lends);
     }

@@ -37,7 +37,7 @@ fastgate decides by itself how much memory a run gets:
 
 1. The first run asks for 4 GiB. With many threads it gets more, 2 GiB for each thread, as far as the machine's budget and the project's `[share] memory` allow. Above what it asks for it gets at most half of what is free, so another run can still start beside it.
 2. Later runs ask for what earlier runs used.
-3. After a run was stopped at its limit, the next one asks for that much and gets twice as much when that is free. From 0.8.0 a gate does not wait for the next one: it asks once more in the same command, for at least twice as much, and says so (FG8038). When a test had failed before the stop, the gate does not ask again. It ends with exit 1 and names the test.
+3. After a run was stopped at its limit, the next one asks for that much and gets twice as much when that is free. From 0.8.0 a gate does not wait for the next one: it asks once more in the same command, for at least twice as much, and says so (FG8038). When a stopped run had about all it may have, there is no more to ask for. From 0.8.0 the next run then gets half the threads (FG8039), and a gate runs again so at once. What each thread of that run used says how many threads fit, so the number grows again by itself. When a test had failed before the stop, the gate does not ask again. It ends with exit 1 and names the test.
 4. A run with containers waits until they fit beside one compiler job (2 GiB) in a Rust run, or one process (1 GiB) in a pytest run. Beside a kept service it waits for all it asks for.
 5. A new `parallel` on a target or a new `[share] cpu` starts a history of its own, so such a run asks as a first run does.
 
@@ -48,7 +48,8 @@ So when a run stops for memory (FG8024, FG8027), read the message and do what it
 | The message says | Do this |
 |---|---|
 | the next run waits up to `<time>` for `<size>`, and gets `<more>` when that much is free | run the same command again. If it waits long, `fastgate queue` shows what holds the memory |
-| the run, or an earlier run, already had about the most its limits allow | raise `[share] memory` in `fastgate.toml`, or set `parallel = false` on the target, so its tests run one at a time |
+| the run, or an earlier run, already had about the most its limits allow, so the next run gets at most `<n>` of its threads | run the same command again. If it is stopped on one thread too, tell the user: only a smaller `[reserve] memory` in the global config lets a run have more |
+| the same, without a number of threads | the target ran on one thread. Let its tests use less memory, or tell the user about `[reserve] memory` |
 | the machine was short of memory | wait until `fastgate queue` shows free memory, then run again |
 
 ## Check the machine: `fastgate doctor`

@@ -1,4 +1,5 @@
-//! A gate that is stopped at its own memory limit asks once more, for at least twice as much.
+//! A gate that is stopped at its own memory limit runs once more: with at least twice as much, or on
+//! half of its threads when it had all that it may have.
 
 use crate::common::busy::{piped, until};
 use crate::common::{Sample, guard_off};
@@ -10,7 +11,7 @@ const MIB: u64 = 1 << 20;
 /// The first ask of a test alone is this and 256 MiB.
 const COLD: (&str, &str) = ("FG_TEST_COLD_MEMORY_MIB", "256");
 
-/// Holds `asked` MiB in all. The kernel slows a program that comes near the limit of a gate, so
+/// Holds `asked` MiB in all, or that much for each of its threads. The kernel slows a program that comes near the limit of a gate, so
 /// many of them take the memory at once and reach it within seconds. It then keeps the memory for a
 /// while, because fastgate samples what a gate uses ten times a second.
 const TAKES: &str = r#"
@@ -18,11 +19,14 @@ import mmap, os, sys, time
 from pathlib import Path
 
 with open("tried", "a") as tried:
-    tried.write(os.environ["FASTGATE_LEASE_MEMORY"] + "\n")
+    threads = os.environ["FASTGATE_LEASE_THREADS"]
+    tried.write(os.environ["FASTGATE_LEASE_MEMORY"] + " " + threads + "\n")
+asked, *each = Path("asked").read_text().split()
+asked = int(asked) * (int(threads) if each else 1)
 while Path("held").exists():
     time.sleep(0.02)
 PARTS = 32
-size = (int(Path("asked").read_text()) << 20) // PARTS
+size = (asked << 20) // PARTS
 flags = mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS | mmap.MAP_POPULATE
 ready, took = os.pipe()
 over, done = os.pipe()
@@ -98,15 +102,25 @@ fn said(doc: &Value, code: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+fn read(sample: &Sample, name: &str) -> String {
+    fs::read_to_string(sample.dir.path().join(name)).expect("it ran")
+}
+
+/// The memory and the threads of the grant each time the test started.
+fn grants(sample: &Sample) -> Vec<(u64, u64)> {
+    let tried = read(sample, "tried");
+    let number = |text: &str| text.parse::<u64>().expect("a number");
+    let grant = |line: &str| line.split_once(' ').map(|(a, b)| (number(a), number(b)));
+    tried
+        .lines()
+        .map(|line| grant(line).expect("both"))
+        .collect()
+}
+
 /// How often the lint ran, and the memory of the grant each time the test started, in MiB.
 fn ran(sample: &Sample) -> (usize, Vec<u64>) {
-    let read = |name| fs::read_to_string(sample.dir.path().join(name)).expect("it ran");
-    let tried = read("tried");
-    let mib = |line: &str| line.parse::<u64>().expect("bytes") / MIB;
-    (
-        read("linted").lines().count(),
-        tried.lines().map(mib).collect(),
-    )
+    let tried = grants(sample).into_iter().map(|(memory, _)| memory / MIB);
+    (read(sample, "linted").lines().count(), tried.collect())
 }
 
 const ONCE_MORE: &str = "the gate was stopped at its memory limit of 512.0 MiB, so it asked once \
@@ -170,10 +184,37 @@ fn a_gate_stopped_with_all_it_may_have_names_the_ways_out() {
         cause,
         "the gate was stopped at its memory limit of 512.0 MiB"
     );
-    for part in ["already had 512.0 MiB", "fewer threads", "`[share] memory`"] {
+    for part in ["already had 512.0 MiB", "smaller `[reserve] memory`"] {
         assert!(whole.contains(part), "{part}: {whole}");
     }
     assert_eq!(ran(&sample), (1, vec![512]), "{doc}");
+}
+
+/// There is no more memory for it, so it does less at once. The next gate goes by what each of its
+/// threads used then.
+#[test]
+fn a_gate_stopped_with_all_it_may_have_runs_once_more_on_half_its_threads() {
+    if guard_off() || fastgate_exec::outside::reran() {
+        return;
+    }
+    let share = "512MiB\"\ncpu = \"4";
+    let sample = project_with("parallel = true", share, "200 each");
+    let (doc, exit) = gate(&sample, &[]);
+    assert_eq!(exit, 0, "{doc}");
+    let [(cause, _)] = said(&doc, "FG8038").try_into().expect("one line");
+    let once_more = "the gate was stopped at its memory limit of 512.0 MiB, about the most its \
+                     limits allow, so it ran once more on at most 2 of its 4 threads";
+    assert_eq!(cause, once_more);
+    assert!(said(&doc, "FG8039").is_empty(), "{doc}");
+    let all = 512 * MIB;
+    assert_eq!(grants(&sample), [(all, 4), (all, 2)], "{doc}");
+    let (doc, exit) = gate(&sample, &["--no-cache"]);
+    assert_eq!(exit, 0, "{doc}");
+    let [(cause, _)] = said(&doc, "FG8039").try_into().expect("one line");
+    let fewer = "this run gets at most 2 of 4 threads, because an earlier one on 4 was stopped at \
+                 its memory limit of 512.0 MiB, about the most its limits allow";
+    assert_eq!(cause, fewer);
+    assert_eq!(grants(&sample)[2..], [(all, 2)], "{doc}");
 }
 
 #[test]

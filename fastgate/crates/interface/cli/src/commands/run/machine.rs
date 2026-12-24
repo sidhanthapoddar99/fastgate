@@ -732,6 +732,16 @@ pub(in crate::commands) fn selected_leaves<'a>(
         .map(|name| (name.as_str(), &runs[name].kind))
 }
 
+/// The most threads that `targets` can use beside each other. A command that names none uses one.
+pub(super) fn width(loaded: &Loaded, targets: &[String]) -> u32 {
+    let used = |name| {
+        let run = &loaded.config.runs[name];
+        fastgate_run::width::width_beside(&run.kind, loaded.copy_width(run))
+    };
+    let leaves = selected_leaves(&loaded.config, targets);
+    leaves.fold(0, |all, (name, _)| all.saturating_add(used(name)))
+}
+
 /// The most threads that `name` can use when it has a run to itself, or `None` when that is all the
 /// run gets.
 pub(super) fn lone_width(loaded: &Loaded, name: &str) -> Option<u32> {

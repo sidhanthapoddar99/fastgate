@@ -114,16 +114,18 @@ impl crate::Queue {
         Ok(history)
     }
 
-    /// Lets `request` ask for what the runs in `history` show that it needs.
+    /// Lets `request` ask for what the runs in `history` show that it needs, and for no more threads
+    /// than all of its memory holds.
     fn ask_by(
         &self,
         request: &mut Request,
         history: &WorkloadHistory,
     ) -> fastgate_diag::Result<()> {
-        if let Some(need) = history.needs()
-            && self.child_memory_budget().is_none()
-        {
-            let most = self.most_memory(request)?;
+        if self.child_memory_budget().is_some() {
+            return Ok(());
+        }
+        let (threads, most) = self.stable_capacity(request)?;
+        if let Some(need) = history.needs() {
             request.ask.memory = request.ask.memory.max(need.min(most));
             let growth = request.ask.grow.get_or_insert(Growth {
                 most,
@@ -131,6 +133,14 @@ impl crate::Queue {
             });
             growth.wanted = history.wants().unwrap_or(0).min(most);
             growth.known = history.least(most);
+        }
+        if let Some(fits) = history.fits(most) {
+            let ask = &mut request.ask;
+            ask.at_most(fits.threads);
+            // Its threads each need this much, and it was stopped for less of it once.
+            let threads = u64::from(ask.threads_max.min(threads));
+            let all = fits.each.map_or(0, |each| each.saturating_mul(threads));
+            ask.memory = ask.memory.max(all.min(most));
         }
         Ok(())
     }

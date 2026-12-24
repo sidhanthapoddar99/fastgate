@@ -44,6 +44,8 @@ Changed
 - **A certain pytest failure shows at once,** while the other pytest processes still end their present tests. Before, it showed after the last of them had ended. With `--no-fail-fast`, a target in several pytest processes still tells its failures at its end.
 - **A gate that is stopped at its own memory limit asks once more,** for at least twice as much and at most what its limits allow. It then runs again by itself, and what had passed by then is not run twice. The report says so in one line (FG8038). Before, such a gate ended with exit 3 and FG8011. A gate that is stopped a second time, or that had about all it may have, still ends so and says what to do. A gate in which a test had already failed does not ask again: it ends red with exit 1 and names the test, and the stop stands beside it. Before, such a failure was lost when the stop came before the test step had ended.
 - After a gate was stopped for memory, the next gate of the same tests asks for more from the start, as `fastgate run` does.
+- **A run that was stopped with all the memory it may have gets fewer threads next.** Nobody has to change a number. The next run gets half the threads, and a gate runs again so at once. What each thread of that run used says how many threads the memory holds, so the number grows again by itself. More memory still comes first: a run gets fewer threads only when there is no more to have. The report says so (FG8039). Before, the message told you to set a smaller number of threads yourself.
+- What fastgate says when memory runs out names what helps: `[reserve]`, `[db] memory` and `container-memory` in the global config, or a lower `min` in a resource file.
 
 Fixed
 

@@ -231,10 +231,10 @@ fn a_workload_stopped_while_it_borrowed_never_borrows_again() {
         fixture.history().each_thread()
     };
     assert_eq!(narrow(), Some(with_headroom(8 * GIB).div_ceil(6)));
-    fixture.history().stopped(14 * GIB, false).unwrap();
+    fixture.history().stopped(14 * GIB, false, None).unwrap();
     narrow();
     assert!(!fixture.history().stopped_on_loan(), "a stop on its grant");
-    fixture.history().stopped(14 * GIB, true).unwrap();
+    fixture.history().stopped(14 * GIB, true, None).unwrap();
     for _ in 0..=KEEP {
         narrow();
         assert!(fixture.history().stopped_on_loan());

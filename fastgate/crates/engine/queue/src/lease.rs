@@ -91,6 +91,13 @@ impl Lease {
         (!record.gave_way).then_some(self.threads())
     }
 
+    /// The most threads that the run had at once: its grant, and what it got beside that.
+    pub fn most_threads(&self) -> u32 {
+        let widths = self.widths().into_iter().flat_map(|widths| widths.entries);
+        let had = widths.map(|width| width.threads).max();
+        had.unwrap_or(0).max(self.threads())
+    }
+
     /// What the run that owns this lease held since it began to wait, on the boot clock. `None` when
     /// its record cannot tell.
     pub fn widths(&self) -> Option<Widths> {
