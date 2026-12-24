@@ -204,6 +204,7 @@ impl Walk<'_> {
             )
         {
             self.room.hold_slots(t);
+            self.room.hold_share(t);
         }
     }
 

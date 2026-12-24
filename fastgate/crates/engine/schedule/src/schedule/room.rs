@@ -471,6 +471,16 @@ impl Room {
         local.cap = local.cap.strictest(t.checkout_cap);
     }
 
+    /// Keeps what a starved run asks for from the runs after it that count below the same limit of a
+    /// gate or a project. Without such a limit it keeps nobody back.
+    pub(super) fn hold_share(&mut self, t: &Ticket) {
+        let project = self.projects.entry(t.who.project.clone()).or_default();
+        let checkout = project.checkouts.entry(t.who.worktree.clone());
+        for share in [&mut project.total, checkout.or_default()] {
+            share.charge(t, i64::from(t.ask.threads_min), t.ask.memory);
+        }
+    }
+
     /// Keeps the slots a starved run asks for, at its least threads, from the runs after it.
     pub(super) fn hold_slots(&mut self, t: &Ticket) {
         for (name, slot) in &t.ask.slots {
