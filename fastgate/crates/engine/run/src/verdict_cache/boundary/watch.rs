@@ -195,9 +195,12 @@ impl Watch {
         }
     }
 
-    /// Whether the watch is planned or running.
-    pub(in crate::verdict_cache) fn watching(&self) -> bool {
-        matches!(self, Self::Planned(_) | Self::Armed(_))
+    /// What a watch saw whose target ended.
+    pub(in crate::verdict_cache) fn ended(&self) -> Option<&Observed> {
+        match self {
+            Self::Ended(observed) => Some(observed),
+            _ => None,
+        }
     }
 
     /// What the watch saw, ending it if it still runs. `None` when it never started.

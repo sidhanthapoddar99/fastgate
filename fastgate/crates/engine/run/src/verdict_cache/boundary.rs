@@ -15,6 +15,7 @@ pub(super) use audit::Steps;
 pub use audit::{Audit, Unclaimed};
 pub use compiled::warning as compiled_warning;
 pub(super) use learned::Recorded;
+pub(super) use notice::gap_text;
 pub(super) use watch::Watch;
 
 use super::{Pending, Run, always_runs, around, reach::starts};
@@ -23,7 +24,6 @@ use crate::verdict::TargetStatus;
 use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::Whole;
 use fastgate_diag::{Diagnostic, codes::config::CTEST_READS};
-use fastgate_reuse::observe::Observed;
 use fastgate_workspace::config::{Loaded, Reuse, RunKind};
 use fastgate_workspace::git::Repo;
 use std::collections::{BTreeMap, BTreeSet};
@@ -346,17 +346,28 @@ impl Run<'_> {
         }
     }
 
-    /// Whether `target` opened a file that neither its key nor what its build read holds.
-    fn opened_beside(&self, target: &TargetReport, pending: &Pending, observed: &Observed) -> bool {
-        let whole = pending.before.inputs().whole();
+    /// The first of `paths`, which the watch on `target` saw, that neither its key nor what its
+    /// build read holds.
+    pub(super) fn beside<'o>(
+        &self,
+        target: &TargetReport,
+        pending: &Pending,
+        mut paths: impl Iterator<Item = &'o PathBuf>,
+    ) -> Option<&'o Path> {
+        let inputs = pending.before.inputs();
         let built = target.compiled_inputs.as_ref();
-        let mut opened = observed.stable.iter().chain(&observed.changed);
-        opened.any(|path| {
-            !(whole.answers_for(path)
+        let stamped = |path: &Path| {
+            let mut stamps = inputs.stamps().iter();
+            stamps.any(|stamp| stamp.path_from(&self.loaded.root) == path)
+        };
+        let beside = paths.find(|path| {
+            !(inputs.whole().answers_for(path)
                 || self.excluded_read(path)
                 || fastgate_base::ignored::build_state(path)
-                || built.is_some_and(|built| built.files.contains_key(path)))
-        })
+                || built.is_some_and(|built| built.files.contains_key(*path))
+                || stamped(path))
+        });
+        beside.map(PathBuf::as_path)
     }
 
     /// What the watch on `target` adds to its pass, and why the run stores none, if so. Only a
@@ -364,7 +375,8 @@ impl Run<'_> {
     fn conclude_watch(&mut self, target: &TargetReport, pending: &mut Pending) -> Option<Withheld> {
         let observed = std::mem::take(&mut pending.watch).observed()?;
         if target.status != TargetStatus::Passed {
-            pending.unread |= self.opened_beside(target, pending, &observed);
+            let opened = observed.stable.iter().chain(&observed.changed);
+            pending.unread |= self.beside(target, pending, opened).is_some();
             return None;
         }
         self.warn_gaps(&observed.gaps);

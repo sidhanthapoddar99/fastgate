@@ -917,24 +917,18 @@ fn start(
         t.part.map(|part| part.parent),
         cache.as_deref(),
     );
+    // Before the watch begins, which then no longer says what it watches.
+    let programs = cache
+        .as_deref()
+        .filter(|_| replay != ToolReplay::Off)
+        .and_then(|cache| cache.programs(t.name));
     if let Some(cache) = cache.as_deref_mut() {
-        let language = req
-            .languages
-            .of(t.run)
-            .filter(|_| replay != ToolReplay::Off);
-        if language.is_some_and(|language| language.keeps_programs(req.root)) {
-            cache.tell_programs_run(t.name);
-        }
         cache.target_starts(t.name);
     }
     let compiler = cache
         .as_deref()
         .and_then(|cache| cache.compiler_answer(t.name))
         .map_or(t.compiler, BuilderCompiler::Known);
-    let programs = cache
-        .as_deref()
-        .filter(|_| replay != ToolReplay::Off)
-        .and_then(|cache| cache.programs(t.name));
     let watch = (stage.watch, programs.as_ref(), replay);
     // Parts may follow their parent's steps or another part. Even the target's own steps
     // run between lookup and launch, and can change a tool's answer.
@@ -972,6 +966,9 @@ fn start(
     }
     if let Some(cache) = cache {
         cache.target_ends(t.name);
+        if let Some(programs) = programs {
+            cache.keep_programs(&leaf.report, programs);
+        }
     }
     leaf
 }

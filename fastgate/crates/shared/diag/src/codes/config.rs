@@ -471,7 +471,7 @@ pub const PROGRAMS_RUN: Code = Code {
     id: "FG2065",
     exit: ExitClass::Usage,
     title: "ignored files keep the tests of a CMake target from keeping passes of their own",
-    explain: "A warning. A `[cmake]` entry in `.fastgate/reads.toml` lets a test keep its own pass, so an edit starts only the tests whose programs changed. While files that Git ignores lie in the target's reach and nothing names them, fastgate watches which of them the tests open. A test that does not run opens nothing, so its pass would miss such a file. So every test runs after every edit. Add a folder or a file that no test reads to `.fastignore`. Name one that a test reads in the test's `[cmake]` entry and in the target's reads.",
+    explain: "A warning. A `[cmake]` entry in `.fastgate/reads.toml` lets a test keep its own pass, so an edit starts only the tests whose programs changed. While the tests run, fastgate watches the files in the target's reach that Git ignores and nothing names. One of them was opened or is new, or not all could be watched. Nobody can tell whether a test read it and which, so no test that ran keeps a pass of its own, and each runs again after the next edit. The target's own pass is not touched. If another program did it, such as an editor that indexes the checkout or a build of your own, the next run can keep them. Add a folder or a file that no test reads to `.fastignore`. Name one that a test reads in the test's `[cmake]` entry and in the target's reads.",
     next: Some("fastgate config show"),
 };
 

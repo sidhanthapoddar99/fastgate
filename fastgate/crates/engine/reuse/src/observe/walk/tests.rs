@@ -5,6 +5,7 @@ use std::{fs, io, path::Path};
 
 fn folder(path: &Path) -> Folder {
     Folder {
+        came: None,
         path: path.to_owned(),
         files: Default::default(),
     }

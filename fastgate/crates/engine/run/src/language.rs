@@ -312,11 +312,6 @@ pub trait Language: Sync {
         Ok(())
     }
 
-    /// Whether the project at `_root` lets the test programs of the target keep passes of their own.
-    fn keeps_programs(&self, _root: &Path) -> bool {
-        false
-    }
-
     /// Whether a case runs only inside its package's documentation pass, so it has no
     /// neighbours a failure investigation could rerun beside it.
     fn is_doc(&self, _id: &CaseId) -> bool {

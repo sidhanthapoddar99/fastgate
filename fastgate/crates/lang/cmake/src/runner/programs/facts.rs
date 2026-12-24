@@ -49,10 +49,15 @@ pub(super) fn gather(place: &Place<'_>, dir: &Path, ids: &[CaseId]) -> Option<Ga
     };
     let checkout = Checkout::of(root)?;
     let places = Places::new(&place.built.dir, root).ok()?;
+    let watched = place.ctx.programs.into_iter();
+    let watched = watched.flat_map(|programs| &programs.watched);
+    let watched = watched.filter_map(|entry| slashed(entry.strip_prefix(root).ok()?));
+    let watched = watched.collect();
     let gathered = Gathering {
         place,
         places,
-        reads: program::Reads::new(section, root, (&checkout.files, &checkout.links), &hash),
+        reads: program::Reads::new(section, root, (&checkout.files, &checkout.links), &hash)
+            .beside(watched),
         hash: &hash,
         folders: RefCell::new(BTreeMap::new()),
         listed: RefCell::new(BTreeMap::new()),

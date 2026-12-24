@@ -85,8 +85,8 @@ pub(super) fn decide(
     (Some(decided), rows)
 }
 
-/// After CTest ran: stores the pass of each test that passed on its first attempt while its key
-/// held, and drops the kept pass of each test that ran to check it and did not pass. A run in which
+/// After CTest ran: leaves with the run the pass of each test that passed on its first attempt while
+/// its key held, and drops the kept pass of each test that ran to check it and did not pass. A run in which
 /// any test ran a second time stores nothing: before that attempt the files the first call left in
 /// the working folders are removed, so the folders after the run no longer show what the tests
 /// that passed beside it may have read.
@@ -124,21 +124,21 @@ pub(super) fn settle(place: &Place<'_>, decided: Decided, rows: &[CaseResult], a
         return;
     }
     if let Some(after) = facts::gather(place, &dir(place.built), &passed) {
-        store(place, &passes, &keys, &old, &folders, after);
+        store(place, passes, &keys, &old, &folders, after);
     }
 }
 
-/// Store the pass of each test whose key is the same after the run as before it, and say why the
-/// others kept none.
+/// Leaves the pass of each test whose key is the same after the run as before it, and says why the
+/// others keep none.
 fn store(
     place: &Place<'_>,
-    passes: &Passes,
+    passes: Passes,
     keys: &BTreeMap<CaseId, (Under, bool)>,
     old: &BTreeMap<CaseId, Facts>,
     folders: &BTreeMap<String, Files>,
     after: facts::Gathered,
 ) {
-    let mut stored = 0;
+    let mut held = Vec::new();
     let mut unread = BTreeMap::<String, usize>::new();
     for (id, facts) in &after.found {
         let Some((under, _)) = keys.get(id) else {
@@ -151,8 +151,8 @@ fn store(
                 None
             }
         };
-        if storable(true, &under.key, now.as_ref()) && passes.store(under).is_ok() {
-            stored += 1;
+        if storable(true, &under.key, now.as_ref()) {
+            held.push(under.clone());
         }
     }
     let pairs = after
@@ -162,20 +162,26 @@ fn store(
     for line in changed::lines(pairs, folders, &after.folders) {
         place.ctx.launcher.note(&line);
     }
-    told_after(place, stored, unread);
+    told_after(place, held.len(), unread);
+    if let Some(programs) = place.ctx.programs {
+        programs.leave(passes, held);
+    }
 }
 
-/// The lines after a run: the tests whose key could not be read again, and how many stored.
-fn told_after(place: &Place<'_>, stored: usize, unread: BTreeMap<String, usize>) {
+/// The lines after a run: the tests whose key could not be read again, and how many keep a pass.
+fn told_after(place: &Place<'_>, held: usize, unread: BTreeMap<String, usize>) {
     for (why, count) in unread {
         let line = format!(
             "kept no pass of {count} test(s) whose key could not be read after the run: {why}"
         );
         place.ctx.launcher.note(&line);
     }
-    if stored > 0 {
-        let plural = if stored == 1 { "" } else { "s" };
-        let line = format!("kept the pass of {stored} test program{plural} under its own key");
+    if held > 0 {
+        let plural = if held == 1 { "" } else { "s" };
+        let line = format!(
+            "the pass of {held} test program{plural} is kept under its own key, unless the run \
+             says otherwise (FG2065)"
+        );
         place.ctx.launcher.note(&line);
     }
 }

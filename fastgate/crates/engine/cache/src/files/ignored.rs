@@ -553,7 +553,7 @@ fn name(path: &str) -> &str {
 
 /// Whether the file at `path` is one that tools and editors leave. A link never is, because it can
 /// lead to a folder whose files count, whatever its name.
-fn noise(path: &str, link: bool) -> bool {
+pub fn noise(path: &str, link: bool) -> bool {
     let name = name(path);
     let left = name == ".DS_Store"
         || name.starts_with(".coverage")

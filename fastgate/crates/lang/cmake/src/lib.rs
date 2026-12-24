@@ -72,15 +72,6 @@ impl Language for Cmake<'_> {
         self.runner_of(run)?.folder(root, run, &env()?).ok()
     }
 
-    fn keeps_programs(&self, root: &Path) -> bool {
-        use fastgate_reuse::table;
-        let table = table::Table::load(root).ok().flatten();
-        let section = table
-            .as_ref()
-            .and_then(|it| it.section(table::Language::Cmake));
-        section.is_some_and(table::Section::programs)
-    }
-
     fn pass_inputs(
         &self,
         root: &Path,

@@ -2,12 +2,16 @@
 //! its own pass has this in the pass's key beside its files, so its pass answers only where the
 //! target's own pass could.
 
+use super::boundary::gap_text;
 use super::decide::Decided;
 use super::key::{Built, action, effective_environment, settings, written_environment};
-use super::{Run, around, decide};
+use super::{Pending, Run, around, decide};
 use crate::contract::Programs;
+use crate::session::TargetReport;
+use fastgate_cache::files::ignored::noise;
 use fastgate_cache::ordinary::KeyedRun;
 use fastgate_diag::codes::config::PROGRAMS_RUN;
+use fastgate_reuse::observe::Observed;
 use fastgate_reuse::program::Mode;
 use std::collections::BTreeMap;
 
@@ -15,14 +19,19 @@ impl Run<'_> {
     /// What a runner may do with the test programs of `target`, which the run looked up: `None`
     /// for one it did not, because then no key holds its settings.
     pub(crate) fn programs(&self, target: &str) -> Option<Programs> {
-        // A program that does not run is not watched, so the ignored files it reads would be
-        // missing from the new pass while a watch is planned or running.
-        let pending = self.pending.get(target);
-        let watching = pending.is_some_and(|pending| pending.watch.watching());
-        if self.audit || watching || self.filters.on(target).is_some() {
+        if self.audit || self.filters.on(target).is_some() {
             return None;
         }
-        let settled = self.settled.get(target)?.clone();
+        let pending = self.pending.get(target);
+        let mut settled = self.settled.get(target)?.clone();
+        let watched = pending.map_or_else(Vec::new, |pending| pending.watch.planned().to_vec());
+        for entry in &watched {
+            let own = entry.strip_prefix(&self.place.repo.top).unwrap_or(entry);
+            // An editor's swap file comes and goes with each file that a person opens.
+            if !own.to_str().is_some_and(|name| noise(name, false)) {
+                settled.push_str(&format!("\n{own:?}"));
+            }
+        }
         // A run that checks the target's own kept pass runs every test, so no kept test answers.
         let checking = pending.is_some_and(|pending| pending.choice.sampled.is_some());
         let mode = if checking {
@@ -32,42 +41,68 @@ impl Run<'_> {
         } else {
             Mode::On
         };
-        Some(Programs::new(mode, settled, decide::first_rate()))
+        Some(Programs::new(
+            mode,
+            (settled, watched),
+            decide::first_rate(),
+        ))
     }
 
-    /// Says once in a run that every test program of `target` runs because ignored files are watched
-    /// while it does, before that watch begins.
-    pub(crate) fn tell_programs_run(&mut self, target: &str) {
-        let told = self
-            .wrong
-            .iter()
-            .any(|said| said.code.id == PROGRAMS_RUN.id);
-        let settled = self.settled.contains_key(target) && self.filters.on(target).is_none();
-        let Some(pending) = self.pending.get(target).filter(|_| settled && !told) else {
-            return;
-        };
-        let top = pending.before.files.root();
-        let entries = pending.watch.planned();
-        if entries.is_empty() || self.audit {
+    /// Keeps the passes that the runner of `target` left, whose watch has ended. A test that rests
+    /// on its pass opens nothing for the watch to see, so the pass must come from a run in which no
+    /// test opened a file that no key holds. The watch names no reader, so one such file keeps every
+    /// pass out. So does a new file, which one test may have made for another, and a gap.
+    pub(crate) fn keep_programs(&mut self, target: &TargetReport, programs: Programs) {
+        let left = programs.left();
+        if left.iter().all(|(_, under)| under.is_empty()) {
             return;
         }
-        let shown = entries.iter().find_map(|entry| {
-            let own = entry.strip_prefix(top).ok()?;
-            let name = self.visible_ignored(own)?;
-            let rules = &self.place.exclude;
-            Some(match entry.is_dir() {
-                true => (format!(" such as `{name}/`"), rules.unused_folder_hint(own)),
-                false => (format!(" such as `{name}`"), rules.hint(own)),
-            })
-        });
-        let (such, hint) = shown.unwrap_or_default();
+        let pending = self.pending.get(&target.name);
+        let seen = pending.and_then(|pending| Some((pending, pending.watch.ended()?)));
+        if let Some(why) = seen.and_then(|seen| self.why_none(target, seen)) {
+            let cause = format!(
+                "The tests that ran in `{}` keep no passes of their own, so they run again after \
+                 the next edit, because {why}",
+                target.name
+            );
+            return self.warn_once(&PROGRAMS_RUN, &cause);
+        }
+        for (passes, under) in left {
+            for under in under {
+                // A pass that is not stored costs a run, never an answer.
+                let _ = passes.store(&under);
+            }
+        }
+    }
+
+    /// Why no test that ran in `target` keeps its pass, by what its watch saw.
+    fn why_none(
+        &self,
+        target: &TargetReport,
+        (pending, observed): (&Pending, &Observed),
+    ) -> Option<String> {
+        let top = &self.place.repo.top;
+        let opened = observed.stable.iter().chain(&observed.changed);
+        let opened = self.beside(target, pending, opened);
+        let came = || self.beside(target, pending, observed.came.iter());
+        let Some(path) = opened.or_else(came) else {
+            let gap = gap_text(observed.gaps.first()?, top, self.redactor());
+            return Some(format!(
+                "not every ignored file could be watched: {gap}. Add a folder that no test reads \
+                 to `.fastignore`."
+            ));
+        };
+        let own = path.strip_prefix(top).unwrap_or(path);
+        let file = self.redactor().ignored_description(own);
+        let did = opened.map_or("came", |_| "was opened");
+        let shown = self.visible_ignored(own);
+        let hint = shown.and_then(|_| self.place.exclude.hint(own));
         let hint = hint.map_or_else(String::new, |hint| format!(" {hint}"));
-        let cause = format!(
-            "The tests of `{target}` keep no passes of their own, so each one runs after every edit, \
-             because ignored files{such} are watched while they run.{hint} Name a file that a test \
-             reads in the test's `[cmake]` entry too."
-        );
-        self.warn_once(&PROGRAMS_RUN, &cause);
+        Some(format!(
+            "{file} {did} while they ran. Nothing says by which program: often it is another one, \
+             such as an editor that indexes the checkout, and then the next run can keep them.{hint} \
+             Name a file that a test reads in the test's `[cmake]` entry too."
+        ))
     }
 
     /// Keeps for each of `asked` that `decided` leaves to run what its test programs meet, from the

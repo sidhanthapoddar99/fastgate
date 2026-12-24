@@ -31,6 +31,7 @@ pub struct Reads<'a> {
     root: &'a Path,
     files: (&'a [String], &'a [String]),
     hash: Hasher<'a>,
+    beside: Vec<String>,
     known: RefCell<BTreeMap<Vec<usize>, Result<Hash, String>>>,
 }
 
@@ -46,8 +47,16 @@ impl<'a> Reads<'a> {
             root,
             files,
             hash,
+            beside: Vec::new(),
             known: RefCell::new(BTreeMap::new()),
         }
+    }
+
+    /// These reads without the name of any file at or below the paths `beside`, where something
+    /// else tells what a program opens. A file there that an entry's globs match still counts.
+    pub fn beside(mut self, beside: Vec<String>) -> Self {
+        self.beside = beside;
+        self
     }
 
     /// The digest of what `program` reads, as [`checkout`] gives it.
@@ -66,7 +75,7 @@ impl<'a> Reads<'a> {
             return Some(known.clone());
         }
         let entries: Vec<&Entry> = speak.iter().map(|at| &all[*at]).collect();
-        let found = digest(&entries, self.root, self.files, self.hash);
+        let found = digest(&entries, self.root, self.files, (&self.beside, self.hash));
         self.known.borrow_mut().insert(speak, found.clone());
         Some(found)
     }
@@ -76,7 +85,7 @@ fn digest(
     entries: &[&Entry],
     root: &Path,
     (files, links): (&[String], &[String]),
-    hash: Hasher<'_>,
+    (beside, hash): (&[String], Hasher<'_>),
 ) -> Result<Hash, String> {
     let globs: Vec<&String> = entries.iter().flat_map(|entry| &entry.reads).collect();
     let globs = Globs::new(&globs)?;
@@ -106,7 +115,13 @@ fn digest(
         entry.looks.iter().for_each(|path| word(path.as_bytes()));
     }
     word(looked.as_bytes());
-    let mut sorted: Vec<&String> = files.iter().chain(links).collect();
+    let below = |path: &str, entry: &String| {
+        let rest = path.strip_prefix(entry.as_str());
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    };
+    let counts =
+        |path: &&String| globs.matches(path) || !beside.iter().any(|entry| below(path, entry));
+    let mut sorted: Vec<&String> = files.iter().filter(counts).chain(links).collect();
     sorted.sort_unstable();
     for path in sorted {
         word(path.as_bytes());
