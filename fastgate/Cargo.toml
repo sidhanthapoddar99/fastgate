@@ -14,6 +14,7 @@ members = [
   "crates/data/store",
   "crates/data/analytics",
   "crates/data/analyze",
+  "crates/data/graph",
   "crates/engine/exec",
   "crates/engine/link",
   "crates/services/db",
@@ -67,6 +68,7 @@ oxc_ast_visit = { version = "=0.163.0", default-features = false }
 oxc_parser = { version = "=0.163.0", default-features = false }
 oxc_span = { version = "=0.163.0", default-features = false }
 clap = "4.6.10"
+crc32fast = "1.5.6"
 ctrlc = "=3.5.4"
 futures-core = "0.3.34"
 cvss = { version = "3.0.0", default-features = false, features = ["std", "v2", "v3", "v4"] }

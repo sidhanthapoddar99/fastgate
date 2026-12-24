@@ -1,0 +1,61 @@
+# fastgate-graph
+
+Owns the run graph of one project: what each piece of work read, found and made, and which of its outcomes still count. It is a file format of its own with one small set of calls. Nothing outside this crate knows the bytes. No other crate uses it yet.
+
+## Public API
+
+| Type or call | What it gives |
+|---|---|
+| `RunGraph` | the calls, as a trait, so another store can stand behind them. In the tests SQLite does, as the judge |
+| `Graph` | the graph in one folder: `open` makes it when there is none, `start_over` puts a spoiled one aside and begins a new one, and `wants_fold` says when a fold is worth it |
+| `add` | writes one `Piece`: names, sets, details, snapshots, starts, ends, reds, withdrawals and worktrees, as one frame that is there as a whole or not at all |
+| `find`, `Work::answers` | what is known of each work, and the proofs that may answer. There are none while another attempt is open in the scope |
+| `accept` | whether each chosen proof still answers, all from one moment in which nobody writes |
+| `entries`, `detail`, `numbers`, `text` | what a number stands for, and the number of a name |
+| `walk`, `worktrees`, `contents`, `difference` | advice: what hangs on what, and what two snapshots have in common. A wrong answer here costs time and never gives a green |
+| `fold` | moves the log into the packed files while others read and write |
+| `Trouble` | why there is no answer. None of its kinds is a reason to stop a run: without an answer, the work runs |
+
+## What counts
+
+A green counts when its attempt started after the last red of its scope and after the last withdrawal of its name, and when its list of found files is complete. `check.rs` holds that rule once, and `find`, `add`, `accept` and the fold ask it. An attempt of a process that died is ended as `How::Lost` by whoever finds it, and that counts as a red from then on.
+
+`add` returns when the piece is on the disk if it holds a red, a withdrawal or an outcome (`Piece::must_last`), and everything that was written before it is there too. A start alone needs no sync: after a power cut its process is gone, and it had told nobody anything.
+
+## Files
+
+| File | What it is |
+|---|---|
+| `1-<n>.log` | what came since the last fold, one frame for each piece, with check sums that go over the frame before too |
+| `1-<n>.pack` | a packed file: tables in blocks of a few kilobytes, each with its own check sum. There is a large one and at times a smaller one on top of it |
+| `1-write`, `1-sync`, `1-fold` | the locks. The system frees one when its holder dies |
+| `1-spoiled/` | the last graph that was put aside |
+
+The number in front is the format's. A change of the bytes takes the next number, so an older and a newer fastgate never read each other's files.
+
+## Modules
+
+| Module | Its job |
+|---|---|
+| `model`, `calls`, `check` | the records, the calls, and the rule for what counts |
+| `graph` | one process's view: opening, looking, writing, folding, starting over |
+| `log` | the log, its marks, its frames and what they say |
+| `pack` | the packed files |
+| `format` | how numbers, sets and outcomes are written, and the one place that touches the disk |
+
+## Depends on
+
+- `fastgate-base`, for the file lock, the private folder and the flush of a folder.
+- `crc32fast`, for the check sum of every frame and block.
+- `rustix` (Linux), to ask for many blocks at once when they must come from the disk.
+- `rusqlite` and `tempfile`, for the tests only. The default feature `bundled-sqlite` builds SQLite with them, so a crate that uses this one turns the default features off.
+
+## Tests
+
+`src/tests/play` holds the graph against SQLite, by hand and by chance. `src/tests/ends` cuts the power, kills writers, spoils bytes and fills the disk. The disk that loses its power is simulated: a test gets every write and sync, and builds what a disk may hold after any of them. The ignored test `a_story_on_a_disk_that_loses_its_power` does the same on a real file system, for a program that runs it in a virtual machine and cuts the power there.
+
+```sh
+cargo test -p fastgate-graph                            # under the repository's memory guard, which AGENTS.md names
+FG_GRAPH_SEEDS=1000 cargo test -p fastgate-graph        # more of the random plays
+FG_GRAPH_SEEDS=40..41 cargo test -p fastgate-graph      # one of them again
+```
