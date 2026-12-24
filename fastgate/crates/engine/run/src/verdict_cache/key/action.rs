@@ -84,7 +84,15 @@ struct StepAction<'a> {
     inherits: Option<&'a BTreeMap<String, Option<String>>>,
     inputs: Vec<&'a str>,
     outputs: Vec<&'a str>,
+    /// [`WATCHED`] for a step that names its `inputs`. For any other one the key holds all that Git
+    /// ignores, as it was after the step.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    watched: Option<u8>,
 }
+
+/// What the watch on a target behind a step sees. Since 2 it sees a test read what the step made in
+/// a new folder. A pass from before may lack such a file, so it answers nothing.
+const WATCHED: u8 = 2;
 
 impl<'a> AroundAction<'a> {
     fn of(
@@ -139,6 +147,7 @@ impl<'a> StepAction<'a> {
             inherits,
             inputs: inputs.iter().map(|path| path.glob.as_str()).collect(),
             outputs: outputs.iter().map(|path| path.glob.as_str()).collect(),
+            watched: (!inputs.is_empty()).then_some(WATCHED),
         }
     }
 }

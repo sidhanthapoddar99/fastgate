@@ -24,6 +24,8 @@ pub(in crate::verdict_cache) struct Recorded {
     record: Option<Record>,
     /// Each file the record says a test opened, as the last look before the target found it.
     before: Vec<Known>,
+    /// When the target was looked up: after the look that keys it, and before its steps.
+    pub(in crate::verdict_cache) decided: (i64, i64),
     /// The files a test opened that the new pass checks.
     pub(in crate::verdict_cache) opened: BTreeSet<String>,
 }
@@ -93,6 +95,7 @@ impl Run<'_> {
                 .map(|path| Known::at(top, path.clone(), looked))
                 .collect(),
             record,
+            decided: looked,
             opened: BTreeSet::new(),
         };
     }

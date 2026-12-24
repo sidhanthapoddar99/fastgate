@@ -204,16 +204,16 @@ impl Withheld {
 
 impl Run<'_> {
     /// Plans the watch of a target that runs fresh: the ignored entries its key leaves out, in
-    /// its reach.
+    /// its reach, as they were at the last look before it starts.
     pub(super) fn plan_watch(&self, target: &str, pending: &mut Pending) {
         if self.audit {
             return self.plan_audit(pending);
         }
-        let before = &pending.before;
-        let whole = before.inputs().whole();
+        let start = pending.start.of(&pending.before);
+        let whole = start.inputs().whole();
         let reach = self.watch_reach(target, pending);
-        let root = before.files.root();
-        pending.watch = Watch::plan(root, whole.uncovered(), &before.outputs, &reach);
+        let root = start.files.root();
+        pending.watch = Watch::plan(root, whole.uncovered(), &start.outputs, &reach);
     }
 
     fn watch_reach(&self, target: &str, pending: &Pending) -> watch::Reach {
