@@ -59,6 +59,16 @@ mod stat_tests {
         assert_eq!(descendants(1, &procs), BTreeSet::from([2, 3, 4]));
     }
 
+    #[test]
+    fn a_look_names_a_parent_before_a_child_with_a_lower_id() {
+        let scan = Scan {
+            own: 1,
+            procs: BTreeMap::from([(2, proc(9)), (3, proc(2)), (4, proc(1)), (9, proc(1))]),
+            errors: Vec::new(),
+        };
+        assert_eq!(Look::at(&scan, || false).live, [4, 9, 2, 3]);
+    }
+
     /// A chain of 2,000 below process 1. The table is read and indexed, and then time runs out
     /// ten steps into the walk.
     #[test]
