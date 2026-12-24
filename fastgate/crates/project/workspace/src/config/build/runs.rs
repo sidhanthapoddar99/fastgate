@@ -84,7 +84,7 @@ pub enum RunKind {
         argv: Vec<String>,
         junit: bool,
         /// Whether it reads its number of threads from `FASTGATE_LEASE_THREADS`. One that does not
-        /// counts as one thread. `None` when the config does not say.
+        /// counts as one thread. `None` when nothing in the config says so.
         parallel: Option<bool>,
     },
     /// A command target with one case for each matching tracked file.
@@ -527,7 +527,10 @@ fn command_kind(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) -> Op
     Some(RunKind::Command {
         argv: argv.value.clone(),
         junit: def.junit.as_ref().is_some_and(|j| j.value),
-        parallel: def.parallel.as_ref().map(|parallel| parallel.value),
+        parallel: match &def.parallel {
+            Some(parallel) => Some(parallel.value),
+            None => def.names_its_threads().then_some(true),
+        },
     })
 }
 

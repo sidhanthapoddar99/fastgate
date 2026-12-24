@@ -214,6 +214,11 @@ pub struct TargetSettingsReport {
     pub sources: BTreeMap<String, Place>,
 }
 
+/// Whether a target can use several threads when its config has no word on it.
+fn usual_parallel(def: &TargetDef) -> bool {
+    def.runner != Runner::Command || def.per_file.is_some() || def.names_its_threads()
+}
+
 /// Builds a target's [`EffectiveSettings`] and the winning [`Place`] of each applicable setting.
 pub(super) fn resolve_target(
     resolver: &Resolver,
@@ -225,8 +230,7 @@ pub(super) fn resolve_target(
         RunKind::Rust(rust) => rust.build.settings.clone(),
         _ => BuildSettings::default(),
     };
-    let usual = !matches!(run.kind, RunKind::Command { .. });
-    let parallel = Some(run.kind.parallel()).filter(|parallel| *parallel != usual);
+    let parallel = Some(run.kind.parallel()).filter(|parallel| *parallel != usual_parallel(def));
     let settings = EffectiveSettings {
         schema: SETTINGS_SCHEMA,
         build,
@@ -341,9 +345,8 @@ pub(in crate::config) fn trail(
     let debug_off = (field == "debug").then(|| json!(0));
     let (named, wide_paths, built_in): (_, &[&[&str]], _) = match setting {
         S::Parallel => {
-            let usual = def.runner != Runner::Command || def.per_file.is_some();
             let wide = wide_parallel_paths(def.runner, def.rung);
-            (Some(&own[..]), wide, Some(json!(usual)))
+            (Some(&own[..]), wide, Some(json!(usual_parallel(def))))
         }
         S::Budget if reports_cases(def) => {
             let fast = def.tier.unwrap_or_else(|| resolver.tier()) == Tier::Fast;

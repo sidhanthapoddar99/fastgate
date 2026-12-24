@@ -1,5 +1,6 @@
 //! The old thread numbers. What is left of one is a word, and only where it says something: a test
-//! tool runs its tests side by side anyway, and a command uses one thread anyway.
+//! tool runs its tests side by side anyway, and a command uses one thread anyway, unless it names the
+//! variable that holds their number.
 
 use super::super::scan::strip_bom;
 use super::super::verify::verify_comments;
@@ -12,6 +13,7 @@ use crate::config::tree::toml_doc;
 use fastgate_base::env::THREADS_ENV;
 use fastgate_diag::Diagnostic;
 use serde_json::Value as Json;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// One file that may hold numbers.
@@ -208,10 +210,15 @@ struct Target {
     /// It is a command that runs once, and not a test tool or a command for each file.
     command: bool,
     /// It names the variable that holds its number of threads.
-    reads_number: bool,
+    names_threads: bool,
 }
 
 impl Target {
+    /// Whether it uses one thread as long as no word says otherwise.
+    fn one_thread(&self) -> bool {
+        self.command && !self.names_threads
+    }
+
     /// Whether it takes the word of a wider place when it has none of its own.
     fn takes(&self, of: &Of) -> bool {
         match of {
@@ -259,15 +266,22 @@ fn targets(files: &[File]) -> Vec<Target> {
         let mut settings: Vec<&Json> = parts.iter().map(|(held, _)| *held).collect();
         settings.extend(boundary.as_deref().map(settings_of).into_iter().flatten());
         let first = |key: &str| settings.iter().find_map(|held| held.get(key));
-        let reads_number = ["command", "env", "wrap"]
+        // A target takes each variable that it does not set itself from its boundary.
+        let env = settings
+            .iter()
+            .filter_map(|held| held.get("env")?.as_object());
+        let mut known = BTreeSet::new();
+        let env = env.flatten().filter(|(name, _)| known.insert(*name));
+        let names_threads = ["command", "wrap"]
             .into_iter()
             .filter_map(first)
+            .chain(env.map(|(_, value)| value))
             .any(|value| value.to_string().contains(THREADS_ENV));
         let runner = first("runner").and_then(Json::as_str).unwrap_or_default();
         Target {
             command: runner == "command" && first("per-file").is_none(),
             runner: runner.to_owned(),
-            reads_number,
+            names_threads,
             boundary,
             name,
         }
@@ -296,24 +310,18 @@ fn left(word: &Word, words: &[Word], targets: &[Target]) -> Option<bool> {
                 target.boundary.as_ref() == Some(name) && !words.iter().any(of)
             };
             let takes: Vec<_> = targets.iter().filter(own).collect();
-            let commands = takes.iter().filter(|target| target.command).count();
+            let single = takes.iter().filter(|target| target.one_thread()).count();
             let wider = |of: &Of| *of == word.of || takes.iter().any(|target| target.takes(of));
             match says {
-                true => commands > 0 || others(false, &wider),
-                false => takes.len() > commands || takes.is_empty() || others(true, &wider),
+                true => single > 0 || others(false, &wider),
+                false => takes.len() > single || takes.is_empty() || others(true, &wider),
             }
         }
         Of::Target(name) => {
             let target = targets.iter().find(|target| target.name == *name);
-            let command = target.is_some_and(|target| target.command);
+            let single = target.is_some_and(Target::one_thread);
             let wider = |of: &Of| *of == word.of || target.is_some_and(|target| target.takes(of));
-            match (command, says) {
-                (true, true) | (false, false) => true,
-                (true, false) => {
-                    target.is_some_and(|target| target.reads_number) || others(true, &wider)
-                }
-                (false, true) => others(false, &wider),
-            }
+            says == single || others(!says, &wider)
         }
     };
     said.then_some(says)

@@ -719,7 +719,7 @@ mod tests {
         let (mut batch, config) = with_runner("runner = 'rust'\nlib = true\nparallel = false");
         batch.width = 8;
         assert!(batch.active.is_empty());
-        assert!(super::super::charge::demand(&config, &batch) >= 8);
+        assert!(super::super::charge::demand(&config, &batch, |_| 1) >= 8);
     }
 
     fn seen(wall: u64, cases: u32) -> BTreeMap<String, Dispatch> {
@@ -738,7 +738,7 @@ mod tests {
             let (mut batch, config) = with_runner(runner);
             batch.width = 8;
             batch.times = seen(5, cases);
-            super::super::charge::demand(&config, &batch)
+            super::super::charge::demand(&config, &batch, |_| 1)
         };
         assert_eq!(demand("runner = 'jest'", 3), 3);
         assert_eq!(demand("runner = 'jest'", 0), u32::MAX, "never counted");

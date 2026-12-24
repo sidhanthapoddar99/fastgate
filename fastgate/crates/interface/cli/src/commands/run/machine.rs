@@ -737,8 +737,7 @@ pub(super) fn lone_width(loaded: &Loaded, name: &str) -> Option<u32> {
     let copies = loaded.copy_width(run);
     match run.kind {
         _ if run.kind.one_thread() => Some(1),
-        // It starts one process for each copy, and no more.
-        RunKind::Command { .. } if copies > 1 => Some(copies),
+        _ if copies > 1 => Some(fastgate_run::width::width_beside(&run.kind, copies)),
         _ => None,
     }
 }

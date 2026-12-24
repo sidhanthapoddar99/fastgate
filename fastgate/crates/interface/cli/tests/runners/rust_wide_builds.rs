@@ -201,10 +201,14 @@ const FANS_OUT: &str = r#"fn main() {
 
 /// `alpha` and `beta` write folders of their own, so no lock of Cargo's keeps them apart. The run
 /// still builds them one after the other, each on all of its threads, so the compilers never pass
-/// what one build was given.
+/// what one build was given. Only the compile call is wide: `beta` runs its cases one by one.
 #[test]
 fn builds_of_one_run_take_turns_and_each_gets_the_full_width() {
-    let config = format!("[share]\ncpu = '4'\n{}{}", rust("alpha"), rust("beta"));
+    let config = format!(
+        "[share]\ncpu = '4'\n{}{}parallel = false\n",
+        rust("alpha"),
+        rust("beta")
+    );
     let sample = workspace(&config, &[("alpha", 8, 2), ("beta", 8, 12)]);
     let root = sample.dir.path();
     #[cfg(target_os = "linux")]
@@ -217,7 +221,7 @@ fn builds_of_one_run_take_turns_and_each_gets_the_full_width() {
     assert_eq!(widths, (SHARE, SHARE), "{jobs:?}");
     assert_eq!(most(&jobs, 0.0), SHARE, "one build at a time: {jobs:?}");
     let capped = of(&cases, "beta");
-    assert_eq!((capped.len(), most(&capped, 0.0)), (12, 2), "{cases:?}");
+    assert_eq!((capped.len(), most(&capped, 0.0)), (12, 1), "{cases:?}");
     #[cfg(target_os = "linux")]
     only_what_builds_steps_back(root, &jobs, &cases);
 }

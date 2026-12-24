@@ -44,18 +44,22 @@ pub(super) struct In<'a> {
 }
 
 impl In<'_> {
-    pub(super) fn case_width(&self, req: &Request<'_>) -> u32 {
-        let width = self.share.width();
+    fn case_width(&self, req: &Request<'_>) -> u32 {
+        self.funded(req, self.share.width())
+    }
+
+    /// How many of `processes` processes the run's memory holds at once.
+    fn funded(&self, req: &Request<'_>, processes: u32) -> u32 {
         let memory = req.languages.case_memory(self.run);
         memory
             .zip(self.share.allowance())
-            .map_or(width, |(each, all)| all.width(width, each.bytes))
+            .map_or(processes, |(each, all)| all.width(processes, each.bytes))
     }
 
     /// Why `needed` of the target's processes cannot run at once in the run's memory, when they
-    /// cannot. The caller has checked the threads.
+    /// cannot.
     pub(super) fn unfunded(&self, req: &Request<'_>, needed: u32) -> Option<String> {
-        let funded = self.case_width(req);
+        let funded = self.funded(req, needed);
         (funded < needed).then(|| unfunded(needed, funded, req.languages.unfunded_case(self.run)))
     }
 

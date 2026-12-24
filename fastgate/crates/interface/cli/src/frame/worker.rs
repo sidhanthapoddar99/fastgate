@@ -59,6 +59,10 @@ pub(super) fn read_plan(path: &std::path::Path) -> io::Result<(WorkerPlan, Vec<F
     Ok((handed.plan, handed.own_output))
 }
 
+fn one() -> std::num::NonZeroU32 {
+    std::num::NonZeroU32::MIN
+}
+
 /// What the queue charged for database workers. The report and reuse keys retain the full
 /// selection, while the shared service budget covers only targets that still need to run.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -74,6 +78,10 @@ pub(crate) struct DatabaseWork {
     /// The complete private batches funded by the root grant, by test leaf.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub copies: std::collections::BTreeMap<String, u32>,
+    /// How many cases of one target may each hold services of their own at once. `resources`
+    /// covers them.
+    #[serde(default = "one")]
+    pub case_copies: std::num::NonZeroU32,
     /// The most workers that the memory funds in a pool whose databases the run serves.
     #[serde(default)]
     pub served: u32,

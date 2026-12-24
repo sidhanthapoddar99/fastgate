@@ -249,8 +249,9 @@ definitions! {
     #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
     pub profile: Option<Sourced<String>>,
     /// Whether the target can use more than one thread at once. A test runner's target can, unless
-    /// this is `false`: its tests then run one after another. A command cannot, unless this is
-    /// `true`: it then reads its number of threads from `FASTGATE_LEASE_THREADS`.
+    /// this is `false`: its tests then run one after another. A command can when it reads its number
+    /// of threads from `FASTGATE_LEASE_THREADS`. fastgate sees that where `command`, `env` or `wrap`
+    /// names the variable, and `true` says it of a script that reads it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parallel: Option<Sourced<bool>>,
     /// For pytest: split the test files into groups that run side by side. Defaults to true.
@@ -440,6 +441,16 @@ pub enum Runner {
     BunCheck,
     Clippy,
     Rustfmt,
+}
+
+impl TargetDef {
+    /// Whether the config itself shows that the command reads its number of threads.
+    pub fn names_its_threads(&self) -> bool {
+        let words = [&self.command, &self.wrap].into_iter().flatten();
+        let words = words.flat_map(|words| &words.value);
+        let mut all = words.chain(self.env.values().map(|value| &value.value));
+        all.any(|word| word.contains(fastgate_base::env::THREADS_ENV))
+    }
 }
 
 impl Runner {

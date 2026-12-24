@@ -126,17 +126,17 @@ fn partial_copy_failure_unwinds_all_attempts_and_never_starts_a_test() {
     });
 }
 
+/// The three copies are for processes, which run on one thread too.
 #[test]
-fn insufficient_copy_width_starts_nothing() {
-    fixture(1, |p, root, log, env| {
+fn copies_ask_for_no_thread_each() {
+    fixture(3, |p, root, log, env| {
+        common::write(p.dir.path(), "fastgate.toml", "[share]\ncpu='1'\n");
         let (doc, out) = p.json(RUN, env);
-        assert!(
-            out.status.code() == Some(3)
-                && !root.join("events").exists()
-                && !log.exists()
-                && doc.to_string().contains("copies"),
-            "{doc}"
-        );
+        assert!(out.status.success(), "{doc}");
+        assert_eq!(doc["admission"]["threads"], 1, "{doc}");
+        let events = fs::read_to_string(root.join("events")).unwrap();
+        assert_eq!(events.matches("start").count(), 3, "{events}");
+        assert_eq!(fs::read_to_string(log).unwrap(), "used\n");
     });
 }
 

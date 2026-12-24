@@ -83,9 +83,9 @@ fn a_migration_takes_the_numbers_out_and_the_warning_goes() {
 
     let read = |file| std::fs::read_to_string(project.dir.path().join(file)).expect("read");
     let area = read(".fastgate/boundaries/area.toml");
-    // The second command names the variable, so the word that keeps it at one thread stays.
+    // Both commands name the variable, so only the word that keeps one of them at one thread stays.
     let words = AREA
-        .replace("threads = 8", "parallel = true")
+        .replace("threads = 8\n", "")
         .replace("threads = 1", "parallel = false");
     assert_eq!(area, words);
     let main = read("fastgate.toml");

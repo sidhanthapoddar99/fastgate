@@ -80,7 +80,7 @@ fn warm_copy_capacity_is_whole_batches_within_one_run() {
     let (_dir, loaded, queue) = fixture("per-worker", 2, 5);
     let jobs = ["a", "b", "c"].map(job);
     let mut session =
-        RunServices::new(&loaded, jobs.clone().into_iter(), 6 << 30, false, None).unwrap();
+        RunServices::new(&loaded, jobs.clone().into_iter(), 6 << 30, false, None, 1).unwrap();
     assert_eq!(session.ready().len(), 2);
     session.claim(&loaded, &jobs[0]).unwrap();
     session.claim(&loaded, &jobs[1]).unwrap();
@@ -117,6 +117,7 @@ fn warm_copy_places_require_confirmed_worker_retirement() {
             4 << 30,
             false,
             None,
+            1,
         )
         .unwrap();
         session.claim(&loaded, &a).unwrap();
@@ -147,6 +148,7 @@ fn warm_copy_waves_need_one_generation_allowance_even_on_a_tight_host() {
             1 << 30,
             false,
             None,
+            1,
         )
         .unwrap();
         session.claim(&loaded, &job("a")).unwrap();

@@ -60,7 +60,9 @@ impl Charge {
             return Ok(());
         }
         self.settled = Some(settled);
-        let needed = demand(&driver.work.loaded.config, batch);
+        let loaded = driver.work.loaded;
+        let copies = |name: &str| loaded.copy_width(&loaded.config.runs[name]);
+        let needed = demand(&loaded.config, batch, copies);
         if needed == 0 {
             return Ok(());
         }
@@ -187,8 +189,13 @@ fn follows_queue(driver: &Driver<'_, '_>) -> bool {
 }
 
 /// A queued job can use its ceiling. An already running command keeps
-/// exactly its initial width. A Rust target's cases can use every slot of the run.
-pub(super) fn demand(config: &fastgate_workspace::config::Config, batch: &Batch) -> u32 {
+/// exactly its initial width. A Rust target's cases can use every slot of the run. `copies` gives the
+/// fixed copies that a target's resources have.
+pub(super) fn demand(
+    config: &fastgate_workspace::config::Config,
+    batch: &Batch,
+    copies: impl Fn(&str) -> u32,
+) -> u32 {
     let mut pending = 0u32;
     let mut pool = false;
     let mut demand = 0u32;
@@ -199,7 +206,8 @@ pub(super) fn demand(config: &fastgate_workspace::config::Config, batch: &Batch)
             // Each case of a Rust target takes its own slot, so the run keeps them all.
             pool |= super::super::super::is_rust(kind);
             let cases = super::order::cases(&batch.times, id);
-            let ceiling = fastgate_run::width::useful_width(kind, cases);
+            let copies = copies(id.run_name());
+            let ceiling = fastgate_run::width::useful_width(kind, copies, cases);
             demand = demand.saturating_add(ceiling);
             if state == Some(State::Ready) {
                 pending = pending.saturating_add(ceiling);

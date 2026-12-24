@@ -1,4 +1,5 @@
 //! The least memory a run with containers starts on.
+use super::Budget;
 use crate::commands::db::workers::require_room;
 use fastgate_base::RunId;
 use fastgate_queue::history::{Measured, MeasuredRun, WorkloadHistory};
@@ -21,6 +22,8 @@ const KEPT: &str = "share: run\nprepare: [{run: ['true']}]\nrelease: [{run: ['tr
 struct Fixture {
     loaded: Loaded,
     queue: Queue,
+    /// The most threads the run can use.
+    threads: u32,
     _dir: tempfile::TempDir,
 }
 
@@ -52,6 +55,7 @@ impl Fixture {
         Self {
             loaded,
             queue,
+            threads: 1,
             _dir: dir,
         }
     }
@@ -64,7 +68,7 @@ impl Fixture {
             project: "p".into(),
             target: "t".into(),
             class: Class::Suite,
-            ask: Ask::resources(1, 1),
+            ask: Ask::resources(self.threads, 1),
             cap: Default::default(),
             expected_ms: None,
             pace: None,
@@ -203,5 +207,67 @@ fn what_earlier_runs_show_is_kept_beside_the_container() {
             let answer = (waits, starts.then_some(free));
             assert_eq!(offered, answer, "{share:?} {stops} {free}");
         }
+    }
+}
+
+/// Each case starts its own container. The run waits for the first alone, and gets as many as its
+/// threads and its memory hold, each with room for the case itself.
+#[test]
+fn a_run_starts_with_one_case_and_funds_more_from_what_it_gets() {
+    let cases = |runner, share, gib, (total, free)| {
+        let mut run = Fixture::new(runner, share, gib);
+        run.threads = 16;
+        run.queue.probe = Probe::Fixed(Machine::fixed(16, total, free + FLOOR));
+        let lease = run.queue.admit(run.sized().0, Wait::No, &mut |_| {});
+        let lease = lease.unwrap();
+        let budget = Budget::selected(&run.loaded, &["t".to_owned()], None).unwrap();
+        let split = budget.share(&lease, 0).unwrap();
+        let (runner, copies) = (lease.memory() - split.bytes, split.case_copies.get());
+        lease.release().unwrap();
+        assert_eq!(
+            split.bytes,
+            u64::from(copies) * gib * GIB,
+            "all are paid for"
+        );
+        (copies, runner / GIB)
+    };
+    let all = (256 * GIB, 256 * GIB);
+    let files = "runner='command'\nper-file={files=['*'],command=['true','{file}']}";
+    // The machine keeps a quarter of its 16 threads free.
+    assert_eq!(cases(RUST, OWN, 1, all), (12, 23), "one for each thread");
+    assert_eq!(cases(files, OWN, 1, all), (12, 23));
+    assert_eq!(cases(files, OWN, 8, all), (7, 56), "half of the grant");
+    let busy = |free| (64 * GIB, free * GIB);
+    assert_eq!(
+        cases(RUST, OWN, 1, busy(16)),
+        (5, 8),
+        "each with its process"
+    );
+    assert_eq!(
+        cases(RUST, OWN, 8, busy(10)),
+        (1, 2),
+        "the least it starts on"
+    );
+    for (runner, share) in [
+        (&*format!("{RUST}\nparallel=false"), OWN),
+        (RUST, SHARED),
+        (COMMAND, OWN),
+    ] {
+        assert_eq!(cases(runner, share, 1, all).0, 1, "{runner} {share}");
+    }
+}
+
+/// A pool waits for a thread for each worker of its smallest size, where the run can ever get them.
+/// Its workers are processes, so a smaller machine runs them on the threads it has.
+#[test]
+fn a_pool_waits_for_no_more_threads_than_the_run_can_get() {
+    let mut run = Fixture::new(
+        "runner='pytest'\nsplit=false",
+        "copies: {min: 4, max: 9}\n",
+        1,
+    );
+    for (threads, least) in [(1, 1), (2, 2), (16, 3)] {
+        run.threads = threads;
+        assert_eq!(run.sized().0.ask.threads_min, least, "{threads}");
     }
 }
