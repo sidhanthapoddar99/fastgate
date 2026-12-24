@@ -1,10 +1,11 @@
 //! Operations on a target's cgroup, resolved only beneath the verified parent slice.
 
-use super::claim::events::ended_meanwhile;
-use super::{RunSlice, Slice, SliceClaim, StartFailure};
+use super::claim::events::emptied;
+use super::retire_unit::stop_runner;
+use super::{RunSlice, Slice, SliceClaim, StartFailure, invocation_path};
 use crate::isolation::systemd::cgroup::{self, unlink::answer_by};
 use crate::isolation::systemd::scope_kills;
-use crate::process::placing::placing;
+use crate::process::placing::{PLACEMENT, placing};
 use fastgate_base::deadline::MonotonicDeadline;
 use fastgate_base::kernel_files;
 use rustix::fd::OwnedFd;
@@ -93,8 +94,7 @@ impl Slice {
 
     /// Kills every process in the slice, with a finite wait when no retirement deadline applies.
     pub fn kill(&self) -> bool {
-        self.kill_until(Instant::now() + PROBE_LIMIT)
-            .unwrap_or(false)
+        self.kill_until(Instant::now() + PLACEMENT).unwrap_or(false)
     }
 
     /// Explicitly create the target slice while its first producer is still gated. A wrapper
@@ -167,11 +167,15 @@ impl Slice {
             return Ok(());
         }
         let invocation = target.claim.invocation().expect("bound target invocation");
-        let Err(failed) = super::retire_invocation(invocation, answer_by(deadline)) else {
+        let object = invocation_path::for_invocation(invocation)?;
+        let pin = target.pin.as_ref().expect("bound target slice");
+        // The kernel kills the processes and tells when they are gone. systemd only clears the unit,
+        // which it can do later too, so a silent one is not waited for.
+        let asked = deadline.min(Instant::now() + PROBE_LIMIT);
+        let Err(failed) = stop_runner(&object, pin, answer_by(asked)) else {
             return Ok(());
         };
-        let pin = target.pin.as_ref().expect("bound target slice");
-        ended_meanwhile(pin, failed, deadline).map_err(|error| error.to_string())
+        emptied(pin, failed, deadline).map_err(|error| error.to_string())
     }
 
     /// The CPU time the slice's processes have used, `usage_usec` in its `cpu.stat`, in

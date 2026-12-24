@@ -68,14 +68,15 @@ fn a_stop_without_an_answer_whose_slice_ended_is_no_fault() {
     assert_eq!(bus.calls_to("Stop").len(), 2, "{:?}", bus.calls());
 }
 
-/// The same refusal proves nothing while the cgroup is there.
+/// The same refusal proves nothing for a run's slice while the cgroup is there. A target has ended
+/// when no process is left in its slice.
 #[test]
 fn an_unknown_unit_whose_cgroup_is_still_there_is_not_stopped() {
     if let Some(folder) = std::env::var_os(CHILD) {
-        for stopped in stops(Path::new(&folder), Duration::from_secs(30)) {
-            let why = stopped.expect_err("the slice is still there");
-            assert!(why.contains(UNKNOWN), "{why}");
-        }
+        let [target, run] = stops(Path::new(&folder), Duration::from_secs(30));
+        assert_eq!(target, Ok(()));
+        let why = run.expect_err("the slice is still there");
+        assert!(why.contains(UNKNOWN), "{why}");
         return;
     }
     let refused = Answer::error("org.freedesktop.systemd1.NoUnitForInvocationID", UNKNOWN);
