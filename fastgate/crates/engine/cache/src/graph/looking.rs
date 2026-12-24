@@ -46,7 +46,11 @@ pub(super) enum Before {
 
 impl Keeper {
     pub(super) fn before(&mut self, work: &Work) -> Answer<Before> {
-        let known = self.graph.find(&[work.print()])?.pop().flatten();
+        let mut known = self.graph.find(&[work.print()])?.pop().flatten();
+        if known.as_ref().is_some_and(|known| !known.open.is_empty()) {
+            self.end_lost()?;
+            known = self.graph.find(&[work.print()])?.pop().flatten();
+        }
         Ok(Before::Known(known.map(Box::new), self.life))
     }
 
@@ -65,9 +69,9 @@ impl Keeper {
         let Some(known) = known else {
             return Ok(unproved("it holds no result of this work"));
         };
-        // Whether its run still lives is asked in one place, and that one is not here yet.
+        // Those of lost runs were ended before.
         if !known.open.is_empty() {
-            let why = "an attempt of this work has no end yet".to_owned();
+            let why = "another run of this work has not ended yet".to_owned();
             return Ok(Looked::Said(Reply::Unknown(why)));
         }
         let mut why = None;
@@ -247,12 +251,12 @@ fn detail(outcome: &Outcome, says: Says) -> Option<fastgate_graph::Detail> {
 fn ended(known: &Known) -> &'static str {
     let Some(last) = &known.last else {
         return match known.last_red > Seq::default() {
-            true => "this work failed, and its run could not say all that it rested on",
+            true => "this work failed or its run was lost, and it has no result since",
             false => "no attempt of this work ended with a result",
         };
     };
     if last.outcome.state != State::Green || known.last_red > last.started {
-        return "this work failed since its last green";
+        return "this work failed, or its run was lost, since its last green";
     }
     if known.withdrawn > last.started {
         return "every result of its name was taken back";

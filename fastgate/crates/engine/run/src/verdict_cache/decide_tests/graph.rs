@@ -6,7 +6,7 @@ use crate::session::TargetReport;
 use crate::verdict_cache::Mark;
 use fastgate_cache::ordinary::Results;
 use fastgate_diag::Diagnostic;
-use fastgate_diag::codes::run::TARGET_FAILED;
+use fastgate_diag::codes::run::{TARGET_FAILED, UNJUDGED};
 use fastgate_graph::{Entry, Graph, NameSet, Print, Proof, RunGraph, State};
 use fastgate_store::run_graphs;
 use fastgate_workspace::config::keys::target::CacheInputs;
@@ -285,6 +285,19 @@ fn a_graph_that_can_not_be_made_costs_one_line() {
         panic!("one log: {logs:?} beside {}", home.display());
     };
     assert_eq!(fs::read_to_string(log).unwrap(), format!("{why}\n"));
+}
+
+/// A process that is left can still change what a test rests on, so nobody knows what this green is of.
+#[test]
+fn a_run_that_left_a_process_behind_writes_no_row() {
+    let case = Case::new();
+    let left = Diagnostic::error(&UNJUDGED, "a process is left");
+    case.says.set(vec![left]);
+    let why = ran(&case, Asks::All, || case.green()).unwrap_err();
+    assert_eq!(why, "the run did not retire cleanly");
+    assert!(answers(&case).is_empty());
+    assert_eq!(ran(&case, Asks::All, || case.green()), Ok(()));
+    assert_eq!(answers(&case).len(), 1);
 }
 
 /// Every log of trouble below `folder`.

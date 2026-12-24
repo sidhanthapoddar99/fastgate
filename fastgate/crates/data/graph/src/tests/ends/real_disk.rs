@@ -13,7 +13,8 @@ const LEN: usize = 300;
 ///
 /// - `tell <folder> <seed> <from>`: tells the pieces from there on to the graph in the folder, and
 ///   says when each one begins and when it was told;
-/// - `fold <folder>`: folds that graph again and again;
+/// - `fold <folder>`: folds that graph again and again, and says how many packed files stand on
+///   another one then;
 /// - `check <folder> <seed> <least> <most>`: says after which piece the graph stands. It panics when
 ///   that is none of these.
 #[test]
@@ -64,6 +65,8 @@ fn fold(folder: &Path) {
     loop {
         if graph.fold(&|| false).expect("a fold") == Folded::Done {
             println!("folded");
+            let on_top = graph.packs.iter().filter(|pack| pack.below() != 0);
+            println!("on top {}", on_top.count());
         }
         std::thread::sleep(Duration::from_millis(20));
     }

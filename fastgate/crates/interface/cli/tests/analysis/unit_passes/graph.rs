@@ -25,7 +25,7 @@ fn a_red_check_is_a_result_of_its_own_and_no_green_answers_after_it() {
         };
         let none = "there is no run graph yet";
         assert_eq!(graph(&red()), ("both_run", none), "{unit}");
-        let failed = "this work failed since its last green";
+        let failed = "this work failed, or its run was lost, since its last green";
         assert_eq!(graph(&red()), ("both_run", failed), "{unit}");
 
         fs::remove_file(project.root().join(".git/fail")).unwrap();

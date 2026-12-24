@@ -103,7 +103,7 @@ impl Keeper {
             parent,
             files: moved,
         };
-        let added = self.graph.add(&Piece {
+        let added = self.things(&Piece {
             snapshots: vec![list],
             ..Piece::default()
         })?;

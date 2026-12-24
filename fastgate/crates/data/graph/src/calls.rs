@@ -31,7 +31,7 @@ pub enum Trouble {
 
 impl Trouble {
     /// Whether the disk had no room.
-    pub(crate) fn is_full(&self) -> bool {
+    pub fn is_full(&self) -> bool {
         use io::ErrorKind::{FileTooLarge, QuotaExceeded, StorageFull};
         match self {
             Self::Disk { why, .. } => {

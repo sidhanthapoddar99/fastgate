@@ -99,9 +99,12 @@ fn a_finding_is_a_result_for_the_run_graph_and_a_build_that_broke_off_is_none() 
     };
     let finding =
         why_after(&MATHLIB.replace("b: i32) -> i32 { a + b }", "b: i32) -> i32 { a + b + 0 }"));
-    assert_eq!(finding, "this work failed since its last green");
+    assert_eq!(
+        finding,
+        "this work failed, or its run was lost, since its last green"
+    );
     let broke = why_after(&MATHLIB.replace("{ 3 }", "{ \"three\" }"));
-    let unsaid = "this work failed, and its run could not say all that it rested on";
+    let unsaid = "this work failed or its run was lost, and it has no result since";
     assert_eq!(broke, unsaid);
 }
 

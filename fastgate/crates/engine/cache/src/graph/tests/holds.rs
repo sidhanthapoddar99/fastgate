@@ -55,8 +55,11 @@ impl Case {
     /// The bytes that the graph takes in memory of what was written so far.
     fn written(&self) -> Vec<u8> {
         let files = fs::read_dir(&self.graph).expect("a folder");
-        let files = files.map(|file| fs::read(file.expect("a file").path()).expect("bytes"));
-        files.flatten().collect()
+        let files = files.map(|file| file.expect("a file").path());
+        let files = files.filter(|path| path.is_file());
+        files
+            .flat_map(|path| fs::read(path).expect("bytes"))
+            .collect()
     }
 }
 

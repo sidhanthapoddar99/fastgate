@@ -48,14 +48,16 @@ fn alarms(case: &Case) -> Vec<String> {
     texts.filter(|text| text.contains("WRONG GREEN")).collect()
 }
 
-/// Each file of the only graph, with its bytes.
+/// Each file of the only graph with its bytes, and each folder with the time of its last change.
 fn bytes(case: &Case) -> Vec<(std::path::PathBuf, Vec<u8>)> {
     let kept = run_graphs::all(&case.checkout.home).unwrap().remove(0);
     let files = fs::read_dir(kept.folder).unwrap();
     let paths = files.map(|file| file.unwrap().path());
-    let mut files: Vec<_> = paths
-        .map(|path| (path.clone(), fs::read(path).unwrap()))
-        .collect();
+    let bytes = |path: &std::path::Path| match path.is_dir() {
+        true => format!("{:?}", path.metadata().unwrap().modified()).into_bytes(),
+        false => fs::read(path).unwrap(),
+    };
+    let mut files: Vec<_> = paths.map(|path| (path.clone(), bytes(&path))).collect();
     files.sort();
     files
 }
@@ -96,7 +98,7 @@ fn both_run_what_nobody_proved() {
     let none = "it holds no result of this work";
     assert_eq!(why(&edited), (Together::BothRun, none));
     let again = compared(&case, Asks::All, || case.green());
-    let failed = "this work failed since its last green";
+    let failed = "this work failed, or its run was lost, since its last green";
     assert_eq!(why(&again), (Together::BothRun, failed));
     let without = [first, edited, again].map(|it| (it.afterwards, it.saw, it.keys));
     assert!(without.iter().all(|it| *it == (None, Vec::new(), None)));
@@ -124,7 +126,7 @@ fn a_failure_without_a_result_is_told_from_an_attempt_that_was_stopped() {
     case.checkout.write("read.txt", "after\n");
     let mut broke = case.red();
     broke.cases.clear();
-    let unsaid = "this work failed, and its run could not say all that it rested on";
+    let unsaid = "this work failed or its run was lost, and it has no result since";
     assert_eq!(after(broke), unsaid);
 }
 

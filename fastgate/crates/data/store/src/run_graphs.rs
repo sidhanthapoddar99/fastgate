@@ -79,7 +79,11 @@ impl Place<'_> {
             let text = serde_json::to_vec(&note)
                 .map_err(|e| io_fault(&path, "written", &io::Error::other(e)))?;
             // Lost in a power cut, it is written again by the next run.
-            atomic::write_unflushed(&path, &text)?;
+            let written = atomic::write_unflushed(&path, &text);
+            // A full disk may take no new time of the last use, and the graph is used all the same.
+            if kept.as_ref() != Some(&note) {
+                written?;
+            }
         }
         Ok(folder)
     }

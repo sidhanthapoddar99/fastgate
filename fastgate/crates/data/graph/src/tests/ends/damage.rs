@@ -8,7 +8,7 @@ use crate::tests::play::both::Both;
 use crate::tests::play::dice::Dice;
 use crate::tests::play::make::{self, end, name, outcome, print, starts};
 use crate::tests::play::world::{World, work};
-use crate::{Answer, Graph, RunGraph, Trouble};
+use crate::{Answer, Folded, Graph, RunGraph, Trouble};
 use std::path::Path;
 
 pub(super) fn read(folder: &Path) -> Files {
@@ -203,6 +203,42 @@ fn a_spoiled_graph_is_put_aside_once_and_its_old_users_hear_of_it() {
     assert_eq!(known, [Some(Name(0))]);
     let third = Graph::start_over(&folder, None).expect("the new graph");
     assert_eq!(third.news.counts()[0], 1);
+}
+
+/// Two versions of the program work side by side, each with files of its own.
+#[test]
+fn files_of_another_format_are_not_looked_at_and_stay_as_they_are() {
+    let folder = crate::tests::folder();
+    let others = [
+        "0-00000009.log",
+        "2-00000001.log",
+        "2-00000001.pack",
+        "10-00000001.log",
+    ];
+    for name in others {
+        std::fs::write(folder.path().join(name), "of another version").expect("a file");
+    }
+    let is_other = |name: &str| others.contains(&name);
+    let stay = |when: &str| {
+        let mut all = read(folder.path());
+        all.retain(|name, content| is_other(name) && content == b"of another version");
+        assert_eq!(all.len(), others.len(), "{when}");
+    };
+    let mut graph = Graph::open(folder.path()).expect("a graph");
+    super::anew::result(&mut graph, 1);
+    assert_eq!(graph.fold(&|| false).expect("a fold"), Folded::Done);
+    stay("folded");
+    let own = read(folder.path())
+        .into_iter()
+        .filter(|(name, _)| !is_other(name));
+    let own: usize = own.map(|(_, content)| content.len()).sum();
+    assert_eq!(Graph::size(folder.path()), own as u64);
+    let new = graph
+        .begin_anew(std::time::Duration::ZERO)
+        .expect("a new graph");
+    stay("begun anew");
+    Graph::start_over(folder.path(), new).expect("a new graph");
+    stay("put aside");
 }
 
 #[test]

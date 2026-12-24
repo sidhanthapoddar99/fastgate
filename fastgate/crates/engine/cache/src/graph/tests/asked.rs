@@ -156,7 +156,7 @@ fn a_result_that_does_not_fit_says_why() {
             all,
         ),
         (
-            "this work failed since its last green",
+            "this work failed, or its run was lost, since its last green",
             |case, row| {
                 case.ran(1, "one", End::Red).unwrap();
                 Row {
@@ -190,7 +190,7 @@ fn an_attempt_without_an_end_leaves_the_question_open() {
     case.ran(1, "one", End::Green).unwrap();
     let lives = case.run(2);
     lives.start(&case.work("one").0);
-    let why = "an attempt of this work has no end yet";
+    let why = "another run of this work has not ended yet";
     let reply = case.reply(case.question("one"));
     assert_eq!(reply, Reply::Unknown(why.into()));
     lives.finish(Vec::new());
@@ -246,8 +246,8 @@ fn what_a_graph_said_counts_for_nothing_once_it_was_begun_anew() {
     let case = Case::new();
     case.ran(1, "one", End::Green).unwrap();
     let question = case.question("one");
-    let mut keeper =
-        Keeper::open(found(&case.graph, RunNumbers::new("two", "two"))).expect("the graph");
+    let mut keeper = Keeper::open(found(&case.graph, RunNumbers::new("two", "two")), &|_| {})
+        .expect("the graph");
     let said = keeper.before(&question.work).expect("an answer");
     let Before::Known(known, life) = said else {
         panic!("the graph is there");

@@ -5,7 +5,7 @@ use super::whole::{COMMAND, NOTE, Project};
 use crate::common::{document, target};
 use serde_json::Value;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const ENDED: &str = "a failure or a start since its result, or an end of all results of its \
                      target, is marked";
@@ -27,8 +27,15 @@ fn suite() -> Project {
 }
 
 #[track_caller]
-fn run(project: &Project, args: &[&str], exit: i32) -> Value {
+pub(super) fn run(project: &Project, args: &[&str], exit: i32) -> Value {
+    run_at(&home(project), project, args, exit)
+}
+
+/// The same with another home.
+#[track_caller]
+pub(super) fn run_at(home: &Path, project: &Project, args: &[&str], exit: i32) -> Value {
     let mut command = project.sample.kept_command();
+    command.envs(project.capacity).env("FASTGATE_HOME", home);
     command.args(["run", "--json", "t"]).args(args);
     command.env("FG_TEST_DRAW_SAMPLES", project.git.join("draw"));
     let (report, ended) = document(&command.output().expect("the binary runs"));
@@ -37,13 +44,13 @@ fn run(project: &Project, args: &[&str], exit: i32) -> Value {
 }
 
 /// What the graph would have done, and why.
-fn compared(report: &Value) -> (String, String) {
+pub(super) fn compared(report: &Value) -> (String, String) {
     let graph = &target(report, "t")["cache"]["graph"];
     let text = |field: &str| graph[field].as_str().unwrap_or_default().to_owned();
     (text("result"), text("why"))
 }
 
-fn home(project: &Project) -> PathBuf {
+pub(super) fn home(project: &Project) -> PathBuf {
     project.sample.home.path().join("fastgate")
 }
 

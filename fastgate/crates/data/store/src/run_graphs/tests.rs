@@ -113,6 +113,25 @@ fn the_last_use_is_noted_once_a_day() {
     assert!(used() > before);
 }
 
+/// A disk without room takes no new time of the last use. The graph has room of its own for what
+/// speaks against a result.
+#[cfg(unix)]
+#[test]
+fn a_note_that_is_only_old_need_not_be_written() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture();
+    let (shop, store) = (id("shop"), id("store"));
+    let make = |project| place(project, "/work/shop/.git", "").make(&f.home);
+    let folder = make(&shop).expect("made");
+    age(&folder, 2 * DAY);
+    let mode = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode));
+    mode(0o500).expect("shut");
+    let (same, other) = (make(&shop), make(&store));
+    mode(0o700).expect("open");
+    assert_eq!(same.expect("the same graph"), folder);
+    assert!(other.is_err(), "nobody would know whose the graph is");
+}
+
 #[test]
 fn a_folder_that_does_not_say_whose_it_is_is_listed_without_a_project() {
     let f = fixture();
