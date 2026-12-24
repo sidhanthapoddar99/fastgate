@@ -22,7 +22,7 @@ fn nested(subject: Subject) {
     let grandchild = dir.path().join("grandchild");
     let mut running = made.run(
         dir.path(),
-        "sleep 30 & echo $! > \"$1\"; wait",
+        "sleep 150 & echo $! > \"$1\"; wait",
         &[&grandchild],
     );
     let pid = pid_in(&grandchild);
@@ -78,7 +78,7 @@ fn nested_target_belongs(made: &harness::Made, inner: &crate::isolation::Unit) {
     let started = dir.path().join("started");
     let mut command = std::process::Command::new("/bin/sh");
     command
-        .args(["-c", "echo $$ > \"$1\"; exec sleep 30", "contract"])
+        .args(["-c", "echo $$ > \"$1\"; exec sleep 150", "contract"])
         .arg(&started);
     let mut running = made
         .backend

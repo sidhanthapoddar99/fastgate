@@ -277,11 +277,16 @@ pub fn release() {
 /// Stops the recorded children and slice, then proves all direct and adopted children retired.
 /// A native case shares the enclosing queue allocation and can sit outside this run's slice.
 pub(super) fn stop_everything() -> Result<(), String> {
+    stop_within([0, 1].map(crate::process::stop_grace))
+}
+
+/// As [`stop_everything`], with the two graces of [`super::polite::stop_tree`].
+pub(super) fn stop_within(graces: [std::time::Duration; 2]) -> Result<(), String> {
     let (slice, unguarded) = {
         let o = lock(&OWNED);
         (o.slice.clone(), o.unguarded)
     };
-    if !super::polite::stop_tree(slice.as_ref(), [0, 1].map(crate::process::stop_grace)) {
+    if !super::polite::stop_tree(slice.as_ref(), graces) {
         kill_children();
     }
     // A coordinator's workers each have a slice of their own, which proves its end itself.

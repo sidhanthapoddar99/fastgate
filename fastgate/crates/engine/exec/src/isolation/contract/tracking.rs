@@ -4,15 +4,14 @@
 use super::harness::{self, FAKES, ROLE_ENV, SUBJECTS, Subject, alive, ends, folder, made, pid_in};
 use crate::isolation::handle::{Census, Handle, Membership};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 /// A workload whose child clears its environment, starts a grandchild, then waits for `$2` before
 /// it exits, so the grandchild outlives every process that carried the unit's variable.
-const CLEARED_THEN_ORPHANED: &str = r#"env -i /bin/sh -c 'sleep 30 & echo $! > "$1"; while [ ! -e "$2" ]; do sleep 0.02; done' cleared "$1" "$2"; exit 0"#;
+const CLEARED_THEN_ORPHANED: &str = r#"env -i /bin/sh -c 'sleep 150 & echo $! > "$1"; while [ ! -e "$2" ]; do sleep 0.02; done' cleared "$1" "$2"; exit 0"#;
 
 /// A workload whose child clears its environment, starts a grandchild and exits at once.
 const ORPHANED_UNSEEN: &str =
-    r#"env -i /bin/sh -c 'sleep 30 & echo $! > "$1"' cleared "$1"; exit 0"#;
+    r#"env -i /bin/sh -c 'sleep 150 & echo $! > "$1"' cleared "$1"; exit 0"#;
 
 #[test]
 fn a_unit_keeps_a_process_that_cleared_its_environment_after_its_parent_exits() {
@@ -46,9 +45,7 @@ fn seen_then_orphaned(made: &harness::Made, dir: &Path) {
     std::fs::write(&go, "").expect("let its parent exit");
     assert!(running.child.wait().expect("the leader exits").success());
     assert!(
-        crate::isolation::poll::wait(Duration::from_secs(5), || parent_of(pid)
-            != Some(running.identity.pid)
-            && !cleared_parent_runs(pid)),
+        harness::comes(|| parent_of(pid) != Some(running.identity.pid) && !cleared_parent_runs(pid)),
         "the grandchild's parent exited"
     );
     assert!(alive(pid));
@@ -73,7 +70,7 @@ fn orphaned_unseen(made: &harness::Made, dir: &Path) {
     assert!(running.child.wait().expect("the leader exits").success());
     let pid = pid_in(&unseen);
     assert!(
-        crate::isolation::poll::wait(Duration::from_secs(5), || !cleared_parent_runs(pid)),
+        harness::comes(|| !cleared_parent_runs(pid)),
         "the grandchild's parent exited"
     );
     assert_eq!(made.membership(&made.target, pid), Membership::Member);
@@ -169,7 +166,7 @@ fn nest_inside(subject: Subject) {
     let started = dir.path().join("started");
     let mut running = inner.run(
         dir.path(),
-        r#"printf %s "$FG_TEST_ISOLATION_UNIT" > "$1.chain"; echo $$ > "$1"; exec sleep 30"#,
+        r#"printf %s "$FG_TEST_ISOLATION_UNIT" > "$1.chain"; echo $$ > "$1"; exec sleep 150"#,
         &[&started],
     );
     let pid = pid_in(&started);
@@ -177,7 +174,7 @@ fn nest_inside(subject: Subject) {
     publish(&shared, "chain", &chain);
     publish(&shared, "pid", &pid.to_string());
     assert!(
-        crate::isolation::poll::wait(Duration::from_secs(30), || shared.join("done").exists()),
+        harness::comes(|| shared.join("done").exists()),
         "told to end"
     );
     inner.retire_target();

@@ -1,4 +1,5 @@
-//! The recipes against the machine's Docker. The Redis image is pulled when it is missing.
+//! The recipes against the machine's Docker. The Redis image is pulled when it is missing. Every limit
+//! here only ends a test that hangs, because a full machine makes each call to Docker slow.
 use super::*;
 use std::net::{TcpListener, TcpStream};
 
@@ -24,13 +25,13 @@ const CLIENT: &str = r#"import os, socket
 address = os.environ["REDIS_URL"].removeprefix("redis://").removesuffix("/0")
 host, port = address.split(":")
 assert host == "127.0.0.1"
-server = socket.create_connection((host, int(port)), 5)
+server = socket.create_connection((host, int(port)), 60)
 server.sendall(b"INCR n\r\n")
 assert server.recv(64) == b":1\r\n"
 with open(os.environ["LOG"], "a") as log:
     print(os.environ["RECIPE"], file=log)
 if "NOTICE" in os.environ:
-    socket.create_connection(("127.0.0.1", int(os.environ["NOTICE"])), 30).recv(1)
+    socket.create_connection(("127.0.0.1", int(os.environ["NOTICE"])), 150).recv(1)
 "#;
 
 struct Live {
@@ -48,7 +49,7 @@ impl Live {
         let p = project(names, |name| {
             format!(
                 "command = ['/usr/bin/python3', 'client.py']\n\
-                 cache-inputs = 'declared'\nreads = ['client.py']\ntimeout = '90s'\n\
+                 cache-inputs = 'declared'\nreads = ['client.py']\ntimeout = '150s'\n\
                  env = {{ RECIPE = '{name}', LOG = '{}'{extra} }}",
                 log.display()
             )

@@ -632,14 +632,12 @@ fn guarded(
     fastgate_exec::isolation::Backend::run_unit(&run_ask(req, share), diagnostics)
 }
 
-/// The first selected target bounds admission and the runner's own guard startup.
+/// How long a run may wait before it starts, in the queue and for its own guard: the longest limit of
+/// its targets. One with a shorter limit cannot end the wait of the others, whose results still count.
 pub fn start_budget(config: &Config, targets: &[String]) -> Duration {
-    targets
-        .first()
-        .and_then(|name| config.runs.get(name))
-        .map_or(fastgate_workspace::config::DEFAULT_TIMEOUT, |run| {
-            run.timeout
-        })
+    let runs = targets.iter().filter_map(|name| config.runs.get(name));
+    let longest = runs.map(|run| run.timeout).max();
+    longest.unwrap_or(fastgate_workspace::config::DEFAULT_TIMEOUT)
 }
 
 /// The run's own unit, stopped when the run ends on any path.
@@ -1054,3 +1052,5 @@ mod fake_tests;
 mod peak_scope_tests;
 #[cfg(test)]
 mod spare_tests;
+#[cfg(test)]
+mod start_budget_tests;

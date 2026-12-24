@@ -27,7 +27,7 @@ From 0.8.0, the same places name a test that has gone on far over its usual time
 | `fastgate status --machine` | the queue, the load on CPU, memory and disks, recent runs, and what fastgate can use on this machine |
 | `fastgate tui` | the same as a live view; its Vulnerabilities page shows every project's findings |
 
-- The wait counts against the target's `timeout`. A run that is still waiting then ends with FG8011 and exit 3, because nothing started.
+- The wait counts against the target's `timeout`. A run that is still waiting then ends with FG8011 and exit 3, because nothing started. For a run of several targets the longest of their limits counts (from 0.8.0; before, the first target's).
 - fastgate starts no new run while a disk it writes to is almost full (`[reserve] disk-floor`). Free some space then. From 0.7.1 a run that has its share goes on, because its wait would free nothing, and its end says once what the disk had left (FG8036). It starts no further command on a disk with less than 1% or 512 MiB free, whichever is less, and what did not start ends with FG8037 and exit 3. Between the cases of a Rust target it looks every five seconds, so a few more can still start on a disk that just filled up. A command that stops a service of the run still starts.
 - Once a run has waited for 10 minutes, no newer run may pass it (`[reserve] starve-after` in the global config). A run that waits for room below a memory limit of its own, such as a systemd slice or a container's limit, holds back only the newer runs below the same limit (from 0.8.0).
 

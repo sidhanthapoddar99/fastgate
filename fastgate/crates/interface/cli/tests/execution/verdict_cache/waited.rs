@@ -4,7 +4,7 @@
 use super::whole::Project;
 use crate::common::busy::{Busy, asking, piped, until};
 use crate::common::tools::Tools;
-use crate::common::{ADMISSION_TIMEOUT, commit, document, git, target};
+use crate::common::{commit, document, git, target};
 use serde_json::Value;
 use std::fs;
 use std::process::Command;
@@ -24,8 +24,6 @@ const NOTE: &str = "echo $1 >> 'GIT/ran'\ncd 'GIT'\n[ $1 = t ] && [ -e red ] || 
 fn fastgate(project: &Project, words: &[&str]) -> Command {
     let mut command = project.sample.kept_command();
     command.envs(project.capacity).args(words).arg("--json");
-    // Each run here waits for the ones before it.
-    command.env(ADMISSION_TIMEOUT, "60000");
     command
 }
 

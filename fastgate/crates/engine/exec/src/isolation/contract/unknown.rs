@@ -74,7 +74,7 @@ fn group_read_again(subject: Subject) {
     twice(&nobody).into_iter().for_each(assert_unknown);
 
     let mut command = std::process::Command::new("/bin/sleep");
-    command.arg("30");
+    command.arg("150");
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     let mut child = fastgate_base::reaper::spawn(&mut command).expect("a group of its own");
     let live = Handle::Group {
@@ -111,7 +111,7 @@ fn group_read_again(subject: Subject) {
 fn fake_read_again(subject: Subject) {
     let made = made(subject, &[]);
     let dir = folder();
-    let mut running = made.run(dir.path(), "exec sleep 30", &[]);
+    let mut running = made.run(dir.path(), "exec sleep 150", &[]);
     let blind = subject.backend(&[Fault::RetireUnknown]);
     assert_unknown(blind.presence(made.target.handle(), None));
     for _ in 0..2 {
