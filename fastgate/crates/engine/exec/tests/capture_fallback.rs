@@ -1,5 +1,6 @@
 //! Run each fallback fixture in a separate test process because the subreaper owns all children.
 
+use fastgate_base::test_wait::until;
 use fastgate_exec::isolation::group::tree;
 use fastgate_exec::process::capture::{Failed, Output, Session};
 use nix::sys::signal::{Signal, kill};
@@ -188,6 +189,54 @@ fn fallback_refuses_to_sweep_an_uncoordinated_child() {
             assert!(
                 matches!(result, Err(Failed::Start(why)) if why.contains("exclusive child ownership"))
             );
+        },
+    );
+}
+
+/// Asks a shell `script` beside what comes next, as a look asks Git, and gives its answer later.
+fn asked_beside(script: String) -> mpsc::Receiver<String> {
+    let (send, answer) = mpsc::channel();
+    fastgate_base::questions::beside(move || {
+        let ran = fastgate_base::launch::output(Command::new("sh").args(["-c", &script]));
+        let _ = send.send(String::from_utf8(ran.expect("a shell").stdout).expect("text"));
+    });
+    answer
+}
+
+#[test]
+fn a_fallback_capture_waits_for_a_question_of_this_process() {
+    in_fallback(
+        "capture_fallback::a_fallback_capture_waits_for_a_question_of_this_process",
+        |folder| {
+            let session = Session::new().expect("fallback");
+            let began = folder.join("began");
+            let answer = asked_beside(format!(": > '{}'; sleep 1; echo answer", began.display()));
+            until("the question", || began.exists());
+            let ran = capture(&session, "echo selected", &[]).expect("the capture ran");
+            assert_eq!(ran.stdout, "selected\n");
+            assert_eq!(answer.recv().as_deref(), Ok("answer\n"));
+        },
+    );
+}
+
+/// It begins while the capture runs, and ends later than what the tool leaves behind may.
+#[test]
+fn a_fallback_capture_does_not_kill_a_question_that_began_beside_it() {
+    in_fallback(
+        "capture_fallback::a_fallback_capture_does_not_kill_a_question_that_began_beside_it",
+        |folder| {
+            let session = Session::new().expect("fallback");
+            let (ready, asks) = (folder.join("ready"), folder.join("asks"));
+            std::thread::scope(|threads| {
+                let script = r#": > "$1"; until [ -e "$2" ]; do sleep 0.01; done; echo selected"#;
+                let ran = threads.spawn(|| capture(&session, script, &[&ready, &asks]));
+                until("the capture's tool", || ready.exists());
+                let began = format!(": > '{}'; sleep 4; echo answer", asks.display());
+                let answer = asked_beside(began);
+                let ran = ran.join().expect("its thread").expect("the capture ran");
+                assert_eq!(ran.stdout, "selected\n");
+                assert_eq!(answer.recv().as_deref(), Ok("answer\n"));
+            });
         },
     );
 }

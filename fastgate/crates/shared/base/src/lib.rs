@@ -37,6 +37,7 @@ pub mod plain;
 pub mod proc;
 pub mod process;
 pub mod progress;
+pub mod questions;
 pub mod random;
 #[cfg(target_os = "linux")]
 pub mod reaper;

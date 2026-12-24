@@ -275,7 +275,7 @@ impl Repo {
     /// first waits for the rest of it, or lists the checkout itself when the thread did not begin.
     pub fn list_ahead(&self) {
         let repo = self.clone();
-        let _ = std::thread::Builder::new().spawn(move || repo.listing());
+        fastgate_base::questions::beside(move || drop(repo.listing()));
     }
 
     /// What a look that a later look confirms starts from: the listing that a reader before it

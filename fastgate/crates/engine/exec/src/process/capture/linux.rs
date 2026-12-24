@@ -23,6 +23,10 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+/// How long a capture without a slice waits at its end for a question to another program that runs
+/// beside it. Who asks waits no longer than this for the answer either.
+const QUESTION_LIMIT: Duration = Duration::from_secs(10);
+
 /// A scratch claim and, when available, a systemd slice shared by this set of captures.
 pub struct Session {
     scratch: Scratch,
@@ -277,7 +281,7 @@ impl Session {
         let ran = if self.slice.is_some() {
             tree::with_parallel_children(run)
         } else {
-            tree::with_exclusive_children(run)
+            tree::with_exclusive_children(limit, run)
         };
         ran.unwrap_or_else(|why| Ran::unproved(Failed::Start(why)))
     }
@@ -529,6 +533,9 @@ impl Session {
             }
             None if !force_kill => {
                 self.reap(child)?;
+                // One that another thread began meanwhile is none of the tool's processes, and a
+                // kill would take the answer from who asked.
+                fastgate_base::questions::ended(QUESTION_LIMIT);
                 // A kernel ECHILD proves that the subreaper holds no adopted tree.
                 match tree::no_children() {
                     Ok(true) => (Retire::Clean, None),

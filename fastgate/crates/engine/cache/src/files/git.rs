@@ -7,10 +7,10 @@ use fastgate_base::forbidden;
 use fastgate_workspace::git::{ForLook, Inherited, LsFiles, Repo};
 use sha2::Sha256;
 use std::collections::BTreeSet;
+use std::fs;
 use std::path::Path;
 use std::sync::{Arc, mpsc};
 use std::time::Instant;
-use std::{fs, thread};
 
 /// The most text of paths in one command. Windows takes 32 KiB for the whole command line.
 const WORDS: usize = 24 << 10;
@@ -86,7 +86,7 @@ impl Answer {
         let words: Vec<String> = words.iter().map(|&word| word.into()).collect();
         let (send, receive) = mpsc::channel();
         // Without a thread there is no sender, which reads as no answer.
-        let _ = thread::Builder::new().spawn(move || {
+        fastgate_base::questions::beside(move || {
             let words: Vec<&str> = words.iter().map(String::as_str).collect();
             let _ = send.send(repo.read(&words).ok());
         });
