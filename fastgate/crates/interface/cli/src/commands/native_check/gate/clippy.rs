@@ -8,11 +8,11 @@ use super::super::{
     probe::Observation,
     worker::{self, Borrowed, Scoped, SharedCheck},
 };
-use crate::frame::spec::Failure;
 use fastgate_base::started::Mark;
 use fastgate_diag::findings::{Status, UnitResult};
 use fastgate_lint::Scope;
 use fastgate_lint::inputs::{receipt::FileReceipt, snapshot::Snapshot};
+use fastgate_lint::run::CommandBaseline;
 use fastgate_workspace::check::Tool;
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::config::keys::target::CacheInputs;
@@ -27,36 +27,17 @@ pub(in crate::commands) struct SharedClippy<'a> {
     providers: BTreeSet<&'a str>,
     evidence: Option<Evidence>,
     /// Whether a rung kept a pass that this evidence proved part of, by credit or by a shared
-    /// twin run, so the gate confirms the evidence again after the rung's later work.
+    /// twin run, so the gate confirms the evidence at the end of that rung.
     pub(in crate::commands::native_check) lent: bool,
 }
 
-/// The lint selection and every input it saw: one digest of all of it, and the files' identities,
-/// which name the file that changed when the digest no longer matches.
-pub(super) struct Bound {
-    digest: String,
-    files: Snapshot,
-}
-
-impl Bound {
-    pub(super) fn of(
-        observed: &Observation,
-        loaded: &Loaded,
-        pick: &Pick,
-        reference: &str,
-    ) -> Result<Self, Failure> {
-        Ok(Self {
-            digest: observed.binding(loaded, pick, reference)?,
-            files: observed.baseline().identities.clone(),
-        })
-    }
-}
-
-/// What the lint rung proved, bound to the inputs it saw.
+/// What the lint rung proved. The gate's own look says whether a file that Git lists moved since,
+/// so the evidence is asked only for what lies beyond that list.
 struct Evidence {
-    bound: Bound,
-    /// Taken before the rung last observed these inputs. A look proves the checkout as it was, so a
-    /// second look proves more only after something ran.
+    /// The configs of the lint units, ignored ones and those outside the checkout too.
+    configs: Snapshot,
+    /// Taken when the lint rung ended, which the gate's look followed: while it is quiet, nothing
+    /// that fastgate started can have moved what lies beyond Git's list since.
     looked: Mark,
     /// The receipt of the files the fresh units read. `None` when only stored passes answered.
     live: Option<FileReceipt>,
@@ -93,7 +74,7 @@ impl<'a> SharedClippy<'a> {
     /// receipt, and stored ones, which each [`Self::confirm`] asks the store for again.
     pub(super) fn remember(
         &mut self,
-        (bound, looked): (Bound, Mark),
+        (rests_on, looked): (&CommandBaseline, Mark),
         live: FileReceipt,
         (fresh, answered, mut stored): (Vec<UnitResult>, Vec<UnitResult>, BTreeSet<String>),
     ) {
@@ -113,8 +94,9 @@ impl<'a> SharedClippy<'a> {
             .collect();
         if !units.is_empty() {
             stored.retain(|name| units.iter().any(|unit| unit.name() == name));
+            let config = |path: &str| rests_on.configs.values().any(|own| own.contains(path));
             self.evidence = Some(Evidence {
-                bound,
+                configs: rests_on.identities.only(config),
                 looked,
                 live: windowed.then_some(live),
                 units,
@@ -129,21 +111,15 @@ impl<'a> SharedClippy<'a> {
     }
 
     /// Fails with what moved unless the evidence still stands: the fresh units' receipt still
-    /// verifies and, once a process ran since the evidence was last observed, the lint selection
-    /// and every input it bound are as they were and the store still answers each pass it holds.
-    /// Such a call observes the files again.
-    pub(in crate::commands) fn confirm(
-        &self,
-        reference: &str,
-        loaded: &Loaded,
-        repo: &Repo,
-    ) -> Result<(), String> {
-        let stands = self.stands(reference, loaded, repo);
+    /// verifies and, once a process ran since the lint rung ended, the configs are the files that
+    /// they were and the store still answers each pass it holds.
+    pub(in crate::commands) fn confirm(&self, loaded: &Loaded, repo: &Repo) -> Result<(), String> {
+        let stands = self.stands(loaded, repo);
         let redactor = fastgate_run::session::run_redactor(&loaded.config, None);
         stands.map_err(|why| redactor.apply(&why))
     }
 
-    fn stands(&self, reference: &str, loaded: &Loaded, repo: &Repo) -> Result<(), String> {
+    fn stands(&self, loaded: &Loaded, repo: &Repo) -> Result<(), String> {
         let evidence = self.evidence.as_ref().ok_or("the lint rung kept none")?;
         if let Some(live) = &evidence.live {
             live.verify().map_err(|why| why.to_string())?;
@@ -154,29 +130,24 @@ impl<'a> SharedClippy<'a> {
         if evidence.looked.quiet() {
             return Ok(());
         }
-        let unread = |_| "they could not be read again".to_owned();
-        let observed = Observation::take(loaded, repo, self.lint, true).map_err(unread)?;
-        let bound = Bound::of(&observed, loaded, self.lint, reference).map_err(unread)?;
-        if bound.digest != evidence.bound.digest {
-            return Err(moved(&bound.files, &evidence.bound.files));
+        let configs = evidence.configs.again(&loaded.root)?;
+        if let Some(path) = configs.changed_since(&evidence.configs).first() {
+            return Err(format!("`{path}`"));
         }
-        // The evidence keeps the mark of the lint rung's own look, because a caller may hold a plan
-        // older than the process that ran.
+        if evidence.stored.is_empty() {
+            return Ok(());
+        }
+        let observed = Observation::take(loaded, repo, self.lint, true)
+            .map_err(|_| "they could not be read again".to_owned())?;
         let jobs = self.lint.jobs(loaded);
         worker::stand(loaded, &jobs, &observed, self.scope, repo, &evidence.stored)
     }
 
     /// What the typecheck rung takes from the lint rung: each exact twin's result, once its
     /// evidence is confirmed, and each lint pass that checked a changed source of the rung or, for a
-    /// whole run with no typecheck unit, every lint pass. The caller confirms the credit again
-    /// after the rung's own work, before it keeps a pass that used it.
-    pub(super) fn typecheck(
-        &self,
-        reference: &str,
-        loaded: &Loaded,
-        repo: &Repo,
-        pick: &Pick,
-    ) -> Borrowed<'_> {
+    /// whole run with no typecheck unit, every lint pass. The caller confirms the evidence again
+    /// at the end of the rung, before it keeps a pass that used it.
+    pub(super) fn typecheck(&self, loaded: &Loaded, repo: &Repo, pick: &Pick) -> Borrowed<'_> {
         let Some(evidence) = &self.evidence else {
             return Borrowed::default();
         };
@@ -193,7 +164,7 @@ impl<'a> SharedClippy<'a> {
             })
             .collect();
         let aliases = self.aliased(loaded, pick, evidence);
-        let aliases = if !aliases.is_empty() && self.confirm(reference, loaded, repo).is_ok() {
+        let aliases = if !aliases.is_empty() && self.confirm(loaded, repo).is_ok() {
             aliases
         } else {
             Vec::new()
@@ -236,16 +207,6 @@ impl<'a> SharedClippy<'a> {
             });
         }
         shared
-    }
-}
-
-/// The first file that `now` and `before` tell apart, or that the selection itself changed.
-fn moved(now: &Snapshot, before: &Snapshot) -> String {
-    let changed = now.changed_since(before);
-    let gone = before.changed_since(now);
-    match changed.first().or(gone.first()) {
-        Some(path) => format!("`{path}`"),
-        None => "the units, the config or the files they choose from".to_owned(),
     }
 }
 

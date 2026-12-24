@@ -54,6 +54,27 @@ impl Snapshot {
         reader.verify()
     }
 
+    /// This look at the paths that `keep` keeps.
+    pub fn only(&self, keep: impl Fn(&str) -> bool) -> Self {
+        let kept = self.0.iter().filter(|(path, _)| keep(path));
+        Self(
+            kept.map(|(path, seen)| (path.clone(), seen.clone()))
+                .collect(),
+        )
+    }
+
+    /// Adds what `later` saw of the paths that this look does not hold.
+    pub fn join(&mut self, later: Self) {
+        for (path, seen) in later.0 {
+            self.0.entry(path).or_insert(seen);
+        }
+    }
+
+    /// The same paths as they are now, below the same `root`.
+    pub fn again(&self, root: &Path) -> Result<Self, String> {
+        Self::take(root, self.paths())
+    }
+
     pub(crate) fn paths(&self) -> impl Iterator<Item = &String> {
         self.0.keys()
     }

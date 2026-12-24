@@ -72,18 +72,19 @@ fn a_check_that_leaves_a_tracked_file_changed_is_no_exact_pass() {
     }
     let sample = fixture();
     let root = sample.dir.path();
+    crate::common::write(root, "notes.log", "no part of the gate reads it\n");
     let touched = super::CONFIG.replace(
         r#"test \"$(cat verdict.txt)\" = pass""#,
-        r#"test \"$(cat verdict.txt)\" = pass && echo again >> verdict.txt""#,
+        r#"test \"$(cat verdict.txt)\" = pass && echo again >> notes.log""#,
     );
     assert_ne!(super::CONFIG, touched, "the test command is in the fixture");
     crate::common::write(root, "fastgate.toml", &touched);
-    commit(root, "a test that writes its own input");
+    commit(root, "a test that writes a tracked file");
     let doc = gate(&sample, &["--all", "--exact", &head(root)], 3);
     assert!(refused(&doc).contains("after the gate ran"), "{doc:#}");
     assert!(doc.get("exact").is_none(), "{doc:#}");
     // A test that only reads passes, and the report names the commit it checked.
-    git_command(root, &["checkout", "--", "verdict.txt"])
+    git_command(root, &["checkout", "--", "notes.log"])
         .status()
         .unwrap();
     crate::common::write(root, "fastgate.toml", super::CONFIG);

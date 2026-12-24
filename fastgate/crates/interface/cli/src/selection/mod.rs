@@ -8,6 +8,7 @@ pub(crate) mod json;
 pub(crate) mod missing;
 pub(crate) mod opt_in;
 mod private;
+pub(crate) mod readers;
 pub(crate) mod resources;
 pub(crate) mod text;
 pub(crate) mod unseen;

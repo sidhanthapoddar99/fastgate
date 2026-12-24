@@ -1,7 +1,9 @@
 //! Hold the checkout while the gate worker runs and retires.
 
 use super::{
-    Admission, TARGET, limits,
+    Admission, TARGET,
+    ground::Ground,
+    limits,
     plan::{Inputs, Mode, Selection},
     report::{Kept, Report},
 };
@@ -45,16 +47,18 @@ pub(super) fn run(
     let repo = Repo::open_kept(&loaded.root)?;
     let sight = crate::frame::WorkerPlan::sight(ctx.run_worker.as_ref());
     if let Some(worker) = &ctx.run_worker {
-        // The supervisor holds the checkout lock for its worker, so this check is under it.
+        // The supervisor holds the checkout lock for its worker, so these looks are under it.
+        let ground = Ground::take_again(&loaded, &repo, worker.files())?;
         super::exact::check(args, &repo, &loaded)?;
         let selection = Selection::make(loaded, repo, mode, sight)?;
-        return work(ctx, args, mode, worker, selection, report);
+        return work(ctx, (args, mode), worker, (selection, ground), report);
     }
     report.root = Some(loaded.root.clone());
     // Lock before any Git selection: a second gate in this checkout is refused before it selects,
     // and the worker runs the selection made under this lock.
     let checkout = fastgate_store::checkout_lock::exclusive(&repo.git_dir)
         .map_err(|error| fault(format!("the gate could not lock the checkout ({error})")))?;
+    let ground = Ground::take(&loaded, &repo)?;
     super::exact::check(args, &repo, &loaded)?;
     let local = super::exact::local_changes(args, &loaded);
     let selection = Selection::make(loaded, repo, mode, sight)?;
@@ -62,8 +66,9 @@ pub(super) fn run(
         selection,
         _checkout: checkout,
     };
-    let mut warnings = supervise(ctx, args, mode, &locked, report)?;
-    warnings.extend(local);
+    let blind = ground.blind();
+    let mut warnings = supervise(ctx, args, mode, (&locked, ground), report)?;
+    warnings.extend(blind.into_iter().chain(local));
     // Under the lock and before the last look at the commit, so it is the tree the rungs saw.
     report.judge_packages();
     report.exact = super::exact::confirm(args, &locked.selection.inputs.repo)?;
@@ -110,10 +115,9 @@ impl Machine {
 
 fn work(
     ctx: &Ctx<'_>,
-    args: &ArgMatches,
-    mode: &Mode<'_>,
+    (args, mode): (&ArgMatches, &Mode<'_>),
     worker: &crate::frame::WorkerPlan,
-    selection: Selection,
+    (selection, ground): (Selection, Ground),
     report: &mut Report,
 ) -> Result<Vec<Diagnostic>, Failure> {
     let Selection { inputs, tests } = selection;
@@ -146,11 +150,13 @@ fn work(
         queue: &machine.queue,
         run: lease.run(),
         lease: Some(&lease),
-        // The binding holds, so what the supervisor settled is for this very content.
         answered: &answered,
+        // The binding holds the selection, and only the look at the files says whether one that
+        // the supervisor read a pass for is another since.
+        answers_hold: worker.files() == ground.began(),
         drawn: &worker.drawn(),
     };
-    work.run(&lease, tests, &binding, report)?;
+    work.run(&lease, tests, ground, report)?;
     Ok(machine.warnings)
 }
 
@@ -183,7 +189,7 @@ fn supervise(
     ctx: &Ctx<'_>,
     args: &ArgMatches,
     mode: &Mode<'_>,
-    locked: &Locked,
+    (locked, ground): (&Locked, Ground),
     report: &mut Report,
 ) -> Result<Vec<Diagnostic>, Failure> {
     let inputs = &locked.selection.inputs;
@@ -261,7 +267,7 @@ fn supervise(
     AfterAnswer::leave(ctx, &inputs.loaded, targets, (&home, &project));
     coordinator.run(
         (tests.unwrap_or(&empty), tests.is_some()),
-        binding,
+        (binding, ground),
         &interrupt,
         report,
         &mut warnings,
@@ -286,7 +292,7 @@ impl Coordinator<'_, '_> {
         &self,
         // The tests, and whether their selection could be made. Without one there are none here.
         (picked, selected): (&Picked, bool),
-        binding: String,
+        (binding, mut ground): (String, Ground),
         interrupt: &Interrupt,
         report: &mut Report,
         warnings: &mut Vec<Diagnostic>,
@@ -313,7 +319,7 @@ impl Coordinator<'_, '_> {
         let left = tests.left(&answered);
         let mut drawn = BTreeSet::new();
         if selected && look::may_be_whole(&tests, &answered) {
-            match self.look(&tests, &answered, (&id, &binding), interrupt, report)? {
+            match self.look(&tests, &answered, (&id, &mut ground), interrupt, report)? {
                 Ok(_) if interrupt.requested() => {
                     report.interrupt_worker();
                     return Ok(());
@@ -369,6 +375,7 @@ impl Coordinator<'_, '_> {
             drawn,
             databases,
             seen: self.inputs.seen.clone(),
+            files: ground.began().map(str::to_owned),
         };
         let learns = history.map(|history| Learns {
             history,

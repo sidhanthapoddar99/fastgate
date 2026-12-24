@@ -70,10 +70,10 @@ fn a_gate_that_waited_refuses_a_checkout_edited_since_its_look() {
     assert_eq!(executions(&project).len(), 3);
 }
 
-/// The new file is no input of any target, so every stored pass still matches, but the gate chose
-/// its targets without it.
+/// The new file is no input of any target, so every stored pass still stands on the files as they
+/// are, and the gate that the passes answered stays green.
 #[test]
-fn a_gate_refuses_a_checkout_edited_while_it_looks() {
+fn a_file_that_no_target_reads_may_come_while_the_gate_looks() {
     let project = workspace_with(beta_edits);
     let tools = tempfile::tempdir().unwrap();
     let new = project.dir.path().join("notes.txt");
@@ -93,8 +93,8 @@ fn a_gate_refuses_a_checkout_edited_while_it_looks() {
     let whole = assert_json_exit(&run(), 0);
     assert_reused(&whole["rungs"][2]["details"], &NAMES);
     fs::write(tools.path().join("arm"), "").unwrap();
-    let report = assert_json_exit(&run(), 3);
+    let report = assert_json_exit(&run(), 0);
     assert!(new.exists(), "the edit never ran: {report}");
-    assert!(report.to_string().contains("plan changed"), "{report}");
+    assert_reused(&report["rungs"][2]["details"], &NAMES);
     assert_eq!(tickets(&project), before, "{report}");
 }
