@@ -267,7 +267,7 @@ When agents run the tests on their own, you still need to see what the whole mac
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/tui-runs-dark.svg">
-    <img src="assets/tui-runs-light.svg" width="880" alt="fastgate's live view, page Runs: the runs of the last week with their result, project, what ran and how long it took. The detail of the selected run shows who started it and where, the command that runs it again, and where its time went.">
+    <img src="assets/tui-runs-light.svg" width="880" alt="fastgate's live view, page Runs: the runs of the last week with their result, project, what ran and how long it took. The detail of the selected run ends with its time line: a bar for the whole run and for each target, split into waiting, building and testing, which targets were reused, and a table with each one's threads, memory and disk writes.">
   </picture>
 </p>
 
