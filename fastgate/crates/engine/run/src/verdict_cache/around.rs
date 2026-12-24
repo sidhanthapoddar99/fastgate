@@ -295,9 +295,5 @@ pub(super) fn which<'a>(
     cwd: &'a Path,
     (effective, launched): (&'a [(OsString, OsString)], &'a BTreeMap<String, String>),
 ) -> Box<Which<'a>> {
-    Box::new(move |manager, name| {
-        super::tools::manager_choice((manager, name), cwd, |query| {
-            answers.ask(query, effective, launched)
-        })
-    })
+    Box::new(move |manager, name| answers.choice((manager, name), cwd, (effective, launched)))
 }

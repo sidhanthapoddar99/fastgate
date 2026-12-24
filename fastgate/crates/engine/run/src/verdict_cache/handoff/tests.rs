@@ -652,6 +652,7 @@ mod manager_handoff {
         fixture.mise(&format!(
             "use std::io::Write;\n\
              fn main() {{\n\
+                 if std::env::args().nth(1).as_deref() == Some(\"config\") {{ return print!(\"[]\"); }}\n\
                  let mut f = std::fs::OpenOptions::new().create(true).append(true).open({:?}).unwrap();\n\
                  if std::env::args().nth(1).as_deref() == Some(\"which\") {{ writeln!(f, \"call\").unwrap(); }}\n\
                  print!(\"{{}}\", std::fs::read_to_string({:?}).unwrap());\n\
@@ -808,6 +809,7 @@ mod manager_handoff {
         fixture.mise(&format!(
             "use std::io::Write;\n\
              fn main() {{\n\
+                 if std::env::args().nth(1).as_deref() == Some(\"config\") {{ return print!(\"[]\"); }}\n\
                  let cwd = std::env::current_dir().unwrap();\n\
                  let name = cwd.file_name().unwrap().to_string_lossy().into_owned();\n\
                  let mut f = std::fs::OpenOptions::new().create(true).append(true).open({:?}).unwrap();\n\

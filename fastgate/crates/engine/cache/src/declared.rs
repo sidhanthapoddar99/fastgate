@@ -6,6 +6,7 @@ mod explicit;
 mod handoff;
 mod listing;
 mod managers;
+mod mise_config;
 mod owned;
 mod programs;
 mod stamps;
@@ -70,6 +71,7 @@ pub use handoff::RunInputsHandoff;
 pub(crate) use listing::{HintKey, Scopes};
 pub use listing::{Hints, Listing, Place};
 pub use managers::{Which, in_folders, lists_folders, manager_reads, noting};
+pub use mise_config::MiseConfig;
 pub(crate) use owned::{Owned, deciding};
 pub use programs::{program, search};
 pub use stamps::Stamps;
@@ -78,7 +80,7 @@ pub use verdict_tools::{interpreter, interpreter_chain};
 pub use whole::{
     Created, FoundFiles, IgnoredChange, LeftOut, Outputs, Unlike, Whole, maker, makes, only_ignored,
 };
-pub use wrappers::{may_be_wrapped, wrapped_in};
+pub use wrappers::may_be_wrapped;
 
 use crate::Unkeyable;
 use crate::input::{InputKind, InputStamp};

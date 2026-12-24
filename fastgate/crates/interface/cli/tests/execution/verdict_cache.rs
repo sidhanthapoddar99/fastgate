@@ -26,6 +26,7 @@ mod left_behind;
 mod lost_ends;
 mod managers;
 mod memory_cap;
+mod mise_variables;
 mod moved;
 mod moving_names;
 mod narrowed;

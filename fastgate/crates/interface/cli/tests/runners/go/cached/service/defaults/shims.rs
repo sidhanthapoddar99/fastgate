@@ -13,7 +13,8 @@ command = ["sh", "-c", "echo go test"]
         .into()
     });
     let bin = guard.dir.path().join("bin");
-    common::write_script(&bin.join("mise"), "#!/bin/sh\nexit 1\n");
+    let mise = "#!/bin/sh\ntest \"$1\" = config && echo '[]'\n";
+    common::write_script(&bin.join("mise"), mise);
     fs::remove_file(bin.join("go")).unwrap();
     std::os::unix::fs::symlink(bin.join("mise"), bin.join("go")).unwrap();
     for state in ["fresh", "reused"] {

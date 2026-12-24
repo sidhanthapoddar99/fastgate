@@ -21,15 +21,6 @@ pub fn may_be_wrapped(path: &Path) -> Option<PathBuf> {
     lists_folders(&mise).then_some(mise)
 }
 
-/// The commands that a config file of mise with this `text` wraps. A file such as `.tool-versions`,
-/// which is no TOML, wraps none.
-pub fn wrapped_in(text: &str) -> Vec<String> {
-    let table = toml::from_str::<toml::Table>(text).ok();
-    let wrappers = table.as_ref().and_then(|table| table.get("wrappers"));
-    let names = wrappers.and_then(toml::Value::as_table).into_iter();
-    names.flat_map(|names| names.keys().cloned()).collect()
-}
-
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -53,16 +44,6 @@ mod tests {
         }
         for plain in ["data/shims/npm", "data/node", "bin/node", "node"] {
             assert_eq!(found(plain), None, "{plain}");
-        }
-    }
-
-    #[test]
-    fn a_config_file_wraps_the_commands_of_its_table() {
-        let both =
-            "[tools]\nnode = '22'\n[wrappers]\nnode = 'one'\n[wrappers.cargo]\ncommand = 'two'\n";
-        assert_eq!(wrapped_in(both), ["cargo", "node"]);
-        for none in ["", "[tools]\nnode = '22'\n", "node 22\n", "wrappers = 1\n"] {
-            assert!(wrapped_in(none).is_empty(), "{none}");
         }
     }
 }

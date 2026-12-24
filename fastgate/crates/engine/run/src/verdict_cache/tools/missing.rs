@@ -136,6 +136,12 @@ impl Said {
         Self(bytes)
     }
 
+    /// Whether a line of it starts with `words`.
+    pub(super) fn has(&self, words: &str) -> bool {
+        let mut lines = self.0.split(|&byte| byte == b'\n');
+        lines.any(|line| line.starts_with(words.as_bytes()))
+    }
+
     /// The first words, with every credential masked before anything is cut: each secret of `env` and
     /// of this process, and what stands before the host of a URL.
     pub(super) fn words(&self, env: &BTreeMap<String, String>) -> String {

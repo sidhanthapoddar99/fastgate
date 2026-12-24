@@ -1,112 +1,86 @@
 //! The programs that mise starts in place of a command, by a `[wrappers]` table of one of its config
 //! files. Such a file can lie above the checkout or in the user's settings, where nothing else counts
-//! it. So where a wrapper may stand before a command of a target, mise is asked for its config files,
-//! and each of them counts. What the wrapper's own program does is not followed, and each run says so.
+//! it. So where a wrapper may stand before a command of a target, each config file that mise reads
+//! counts. What the wrapper's own program does is not followed, and each run says so.
 
 use super::Unkeyable;
-use super::apart::{Apart, Before};
+use super::mise::unread;
 use super::snapshot::Reader;
-use crate::language::ToolQuery;
-use fastgate_cache::declared::{RunInputs, may_be_wrapped, wrapped_in};
+use fastgate_cache::declared::{MiseConfig, RunInputs, may_be_wrapped};
 use fastgate_cache::input::{InputKind, declared_input};
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-/// Where programs of a target start: the folder, and the environment that counts and the whole one.
-pub(super) type Place<'a> = (
-    &'a Path,
-    &'a [(OsString, OsString)],
-    &'a BTreeMap<String, String>,
-);
+/// By each mise, the commands that some project wraps.
+type Found = BTreeMap<PathBuf, BTreeSet<String>>;
 
-/// Where the programs of a target start, as `own`, those of its steps that start `apart` in the
-/// project's folder, and those before a `wrap`.
-pub(super) fn places<'a>(
-    own: Place<'a>,
-    (root, apart): (&'a Path, &'a [Apart]),
-    before: &'a [Before<'_>],
-) -> Vec<Place<'a>> {
-    let apart = (apart.iter()).map(|it| (root, &it.effective[..], &*it.env));
-    let before = (before.iter()).map(|it| (it.asked, &it.launch.effective[..], &it.launch.env));
-    std::iter::once(own).chain(apart).chain(before).collect()
+/// The wrappers that stand before the commands of one target.
+pub(super) struct Wrappers {
+    found: Found,
+    wrapped: BTreeSet<String>,
+    by: BTreeSet<PathBuf>,
 }
 
 /// How many commands, and how many files, a message names.
 const NAMED: usize = 5;
 
-impl Reader<'_> {
-    /// Adds to `inputs` the config files that mise reads in each of `places`, when one of them wraps a
-    /// command that `inputs` found. Gives what a run tells of them.
-    pub(super) fn wrappers(
-        &self,
-        inputs: &mut RunInputs,
-        places: &[Place<'_>],
-    ) -> Result<Option<String>, Unkeyable> {
-        let mut found: BTreeMap<PathBuf, BTreeSet<String>> = BTreeMap::new();
+impl Wrappers {
+    /// Those that may stand before a command that `inputs` found.
+    pub(super) fn of(inputs: &RunInputs) -> Self {
+        let mut found = Found::new();
         for path in inputs.stamps().iter().map(|stamp| stamp.key().0) {
             if let Some(mise) = may_be_wrapped(path) {
                 let name = path.file_name().map(|name| name.to_string_lossy().into());
                 found.entry(mise).or_default().extend(name);
             }
         }
-        let (mut wrapped, mut by) = (BTreeSet::new(), BTreeSet::new());
-        for (mise, names) in &found {
-            let query =
-                |cwd| ToolQuery::new(mise.to_string_lossy(), ["config", "ls", "--json"], cwd);
-            for &(cwd, effective, env) in places {
-                let files = self.answers.ask(&query(cwd), effective, env);
-                let files = config_files(&files.map_err(Unkeyable::new)?)?;
-                let before = by.len();
-                for (path, text) in &files {
-                    let all = wrapped_in(text);
-                    if all.iter().any(|name| names.contains(name)) {
-                        wrapped.extend(all);
-                        by.insert(path.clone());
-                    }
-                }
-                if by.len() > before {
-                    self.count_files(inputs, files.into_keys())?;
-                }
-            }
+        Self {
+            found,
+            wrapped: BTreeSet::new(),
+            by: BTreeSet::new(),
         }
-        Ok((!by.is_empty()).then(|| tells(&wrapped, &by)))
     }
 
-    fn count_files(
+    /// Whether one of the config `files` of `mise` puts a program before such a command.
+    pub(super) fn stand_in(&mut self, mise: &str, files: &BTreeMap<PathBuf, MiseConfig>) -> bool {
+        let mise = fastgate_base::path::canonical(Path::new(mise)).ok();
+        let Some(names) = mise.and_then(|mise| self.found.get(&mise)) else {
+            return false;
+        };
+        let mut any = false;
+        for (path, config) in files {
+            if config.wraps.iter().any(|name| names.contains(name)) {
+                self.wrapped.extend(config.wraps.iter().cloned());
+                self.by.insert(path.clone());
+                any = true;
+            }
+        }
+        any
+    }
+
+    /// What a run tells of them.
+    pub(super) fn told(self) -> Option<String> {
+        (!self.by.is_empty()).then(|| tells(&self.wrapped, &self.by))
+    }
+}
+
+impl Reader<'_> {
+    /// Counts each of the config `files` whole, because a wrapper can use a setting of another one.
+    pub(super) fn count_files<'f>(
         &self,
         inputs: &mut RunInputs,
-        files: impl Iterator<Item = PathBuf>,
+        files: impl Iterator<Item = &'f PathBuf>,
     ) -> Result<(), Unkeyable> {
         let root = &self.loaded.root;
         let mut stamps = Vec::new();
         for path in files.filter(|path| !inputs.lists(path)) {
-            let stamp = declared_input(root, path, InputKind::NativeContent);
+            let stamp = declared_input(root, path.clone(), InputKind::NativeContent);
             let stamp = stamp.map_err(|_| unread())?;
             stamps.push(stamp.relative_to(root));
         }
         inputs.include(stamps);
         Ok(())
     }
-}
-
-/// The config files that `mise config ls --json` lists in `answer`, each with its text.
-fn config_files(answer: &str) -> Result<BTreeMap<PathBuf, String>, Unkeyable> {
-    #[derive(serde::Deserialize)]
-    struct Listed {
-        path: PathBuf,
-    }
-    let listed: Vec<Listed> = serde_json::from_str(answer).map_err(|_| unread())?;
-    let read = |Listed { path }| {
-        let resolved = fastgate_base::path::resolve_guarded(&path);
-        let text = resolved.and_then(|file| std::fs::read_to_string(file).ok());
-        Ok((path, text.ok_or_else(unread)?))
-    };
-    listed.into_iter().map(read).collect()
-}
-
-fn unread() -> Unkeyable {
-    Unkeyable::new("the config files of mise, which wrap a command, could not be read".into())
 }
 
 /// What a run tells of the wrappers of the commands `names` in the config files `by`.

@@ -49,6 +49,7 @@ impl Place {
         let wrap = ["sh", "-c", script, "sh"].map(str::to_owned);
         let under = Under {
             wrap: &wrap,
+            says: Says::Itself,
             cwd: self.dir.path(),
             launch: &self.launch,
             steady: &|name| name == "KNOWN",
@@ -238,7 +239,9 @@ fn a_value_that_moves_at_each_start_counts_by_its_name() {
 #[test]
 fn a_wrap_that_never_answers_is_waited_for_once_in_a_run() {
     let mut place = Place::new();
-    place.answers.wrap_limit = Duration::from_millis(300);
+    // Long enough for a busy machine to start a shell in it.
+    let limit = Duration::from_secs(1);
+    place.answers.wrap_limit = limit;
     place.answers.record_shared();
     let hangs = "echo >> starts; sleep 30";
     let told = place.refused(hangs);
@@ -249,7 +252,7 @@ fn a_wrap_that_never_answers_is_waited_for_once_in_a_run() {
 
     let home = Home::fixture(place.dir.path().join("home"));
     let mut worker = Answers::new(home.case_keys().unwrap());
-    worker.wrap_limit = Duration::from_millis(300);
+    worker.wrap_limit = limit;
     worker.install_shared(serde_json::from_slice(&shared).unwrap());
     place.answers = worker;
     assert_eq!(place.refused(hangs), told, "the same reason");

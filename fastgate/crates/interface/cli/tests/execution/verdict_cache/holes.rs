@@ -566,7 +566,8 @@ fn managed_environment(program: &str) {
         let run = format!("exec '{}' \"$@\"\n", tool.display());
         let body = format!(
             "#!/bin/sh\nif [ \"$1 $2\" = 'which {program}' ]; then echo '{}'; exit; fi\n\
-             if [ \"$1\" = bin-paths ]; then exit 1; fi\n{run}",
+             if [ \"$1\" = bin-paths ]; then exit 1; fi\n\
+             if [ \"$1\" = config ]; then echo '[]'; exit; fi\n{run}",
             tool.display()
         );
         crate::common::write_script(&manager, &body);
