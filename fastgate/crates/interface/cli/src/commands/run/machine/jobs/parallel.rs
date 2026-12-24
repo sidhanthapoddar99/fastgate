@@ -135,7 +135,7 @@ struct Batch {
     waits: BTreeMap<JobId, WaitFor>,
     /// The slots and the memory of the run's suites, beside its Rust builds and cases.
     suites: super::suites::Suites,
-    /// The commands that take turns, because they build in one folder.
+    /// The targets that take turns, because they build in one folder.
     turns: turns::Turns,
     /// Each leaf's place in the run's order, from 1. The shared steps go before them all.
     places: BTreeMap<JobId, u32>,
@@ -306,7 +306,7 @@ impl Driver<'_, '_> {
                 .longest_first(|id| batch.times.get(id.names().0).map(|hint| hint.wall));
         }
         batch.places = batch.graph.nodes().cloned().zip(1..).collect();
-        batch.turns = turns::Turns::of(self.work.loaded, batch.graph.nodes());
+        batch.turns = self.turns(&batch.graph);
         let (folder, claimed) = self.place_builds(&mut batch);
         batch.builds = folder;
         let (plan, selection) = (self.ctx.run_worker.as_ref(), self.work.selection);
@@ -794,6 +794,17 @@ impl Driver<'_, '_> {
             }
         }
         Ok(runs)
+    }
+
+    /// The turns of the leaves that no stored pass has answered.
+    fn turns(&self, graph: &Graph<RunId>) -> turns::Turns {
+        let project = (self.work.loaded, self.home, self.work.project);
+        let left = graph
+            .nodes()
+            .filter(|id| graph.state(id) == Some(State::Ready));
+        crate::languages::of_project(project, None, |languages| {
+            turns::Turns::of(self.work.loaded, languages, &self.lease.env(), left)
+        })
     }
 
     /// What each leaf that could start and is not in `started` waits for: a build in its folder, the
