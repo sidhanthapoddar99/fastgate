@@ -2,6 +2,10 @@
 
 ## 0.8.1
 
+Less waiting: in the first gate of a new checkout, in the first run of a pytest suite, with a database on Linux, and when several worktrees test at once. fastgate also begins to keep a run graph of each project, which decides nothing yet.
+
+**Before you update:** your config stays as it is. On Linux with Docker's own engine, fastgate's PostgreSQL server has no published port any more, so a script of yours that finds the server by its port needs the label named below.
+
 Added
 
 - **fastgate keeps a run graph of each project:** what each check read, found and gave. It decides nothing yet, and your kept passes answer as before. All worktrees of a repository share one graph, and a second clone has its own. `[cache] run-graph = "off"` in the global config turns it off for every project; the default is `"beside"`.
