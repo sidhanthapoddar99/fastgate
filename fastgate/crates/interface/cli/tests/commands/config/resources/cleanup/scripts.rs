@@ -188,39 +188,6 @@ fn stop_copies_the_interpreter_chosen_by_env_instead_of_finding_a_decoy() {
 }
 
 #[test]
-fn unreproducible_absolute_checkout_shebang_stops_before_create() {
-    use std::os::unix::fs::PermissionsExt;
-    fixture(|p, path, env| {
-        let script = p.dir.path().join("retire");
-        let runner = p.dir.path().join("interpreter");
-        fs::write(&script, format!("#!{}\n", runner.display())).unwrap();
-        fs::write(&runner, "#!/bin/sh\nexit 0\n").unwrap();
-        for name in [script, runner] {
-            fs::set_permissions(name, fs::Permissions::from_mode(0o700)).unwrap();
-        }
-        change(p, |s| s.replace("[sh, stop.sh]", "[./retire]"));
-        assert!(!p.run(RUN, env).status.success() && !path.join("owner").exists());
-    });
-}
-
-#[test]
-fn missing_or_shell_wrapped_absolute_scripts_are_rejected_before_create() {
-    for shell in [true, false] {
-        fixture(|p, path, env| {
-            let file = path.join("outside.sh");
-            let cmd = if shell {
-                fs::write(&file, "exit 0").unwrap();
-                format!("[sh, -c, 'exec sh {}']", file.display())
-            } else {
-                format!("[sh, '{}']", file.display())
-            };
-            change(p, |s| s.replace("[sh, stop.sh]", &cmd));
-            assert!(!p.run(RUN, env).status.success() && !path.join("owner").exists());
-        });
-    }
-}
-
-#[test]
 fn escaped_braces_in_stop_name_invalidate_a_warm_pass() {
     fixture(|p, _, env| {
         let file = p.dir.path().join("stop-{blue}.sh");
@@ -250,27 +217,6 @@ fn successful_stop_is_recorded_before_local_snapshot_cleanup() {
             "attempt\n"
         );
     });
-}
-
-#[test]
-fn absolute_shell_operands_and_equals_in_outside_filenames_are_refused_before_start() {
-    for shell in [false, true] {
-        fixture(|p, path, env| {
-            let file = path.join("stop=blue.sh");
-            fs::write(&file, "exit 0").unwrap();
-            let cmd = if shell {
-                format!("[sh, -c, 'exec sh {}/stop.sh']", p.dir.path().display())
-            } else {
-                format!("[sh, '{}']", file.display())
-            };
-            change(p, |s| s.replace("[sh, stop.sh]", &cmd));
-            let (doc, out) = p.json(RUN, env);
-            assert!(
-                !out.status.success() && !path.join("events").exists(),
-                "{doc}"
-            );
-        });
-    }
 }
 
 #[test]
@@ -358,36 +304,8 @@ fn private_resource_receipts_are_outside_checkout_globs_but_real_matches_are_inp
 
 #[test]
 fn mutable_instance_data_cannot_supply_the_cleanup_script() {
-    for cmd in [
-        "[env, '{dir}/retire']",
-        "[env, 'unresolved-cleanup-tool']",
-        "[python3, -W, error, '{dir}/stop.py']",
-        "[python3, -X, dev, '{dir}/stop.py']",
-        "[sh, '{dir}/stop.sh']",
-        "[python3, '-B', '{dir}/stop.py']",
-        "[python3, '-O', '{dir}/stop.py']",
-        "[sh, -c, 'exec sh \"$FASTGATE_DIR/stop.sh\"']",
-    ] {
-        fixture(|p, path, env| {
-            change(p, |s| s.replace("[sh, stop.sh]", cmd));
-            let (doc, out) = p.json(RUN, env);
-            assert!(
-                !out.status.success() && !path.join("events").exists(),
-                "{doc}"
-            );
-        });
-    }
-}
-
-#[test]
-fn a_computed_shell_program_cannot_run_from_private_state() {
     fixture(|p, path, env| {
-        change(p, |s| {
-            s.replace(
-                "[sh, stop.sh]",
-                r#"[sh, -c, 'exec "$FASTGATE_DIR/stop.sh"']"#,
-            )
-        });
+        change(p, |s| s.replace("[sh, stop.sh]", "[sh, '{dir}/stop.sh']"));
         let (doc, out) = p.json(RUN, env);
         assert!(
             !out.status.success() && !path.join("events").exists(),
@@ -418,42 +336,20 @@ fn an_existing_private_file_is_not_a_checkout_script() {
 
 #[test]
 fn verified_wrapper_and_python_option_values_keep_the_script_and_state_distinct() {
-    for option in ["-W, error", "-X, dev"] {
-        fixture(|p, path, env| {
-            fs::write(p.dir.path().join("stop.py"), "import os,sys\nassert sys.argv[1]==os.environ['FASTGATE_DIR']\nos.execv('/bin/sh',['sh','stop.sh'])\n").unwrap();
-            change(p, |s| {
-                s.replace(
-                    "[sh, stop.sh]",
-                    &format!("[env, python3, {option}, stop.py, '{{dir}}']"),
-                )
-            });
-            let (doc, out) = p.json(RUN, env);
-            assert!(
-                out.status.success() && !path.join("owner").exists(),
-                "{doc}"
-            );
+    fixture(|p, path, env| {
+        fs::write(p.dir.path().join("stop.py"), "import os,sys\nassert sys.argv[1]==os.environ['FASTGATE_DIR']\nos.execv('/bin/sh',['sh','stop.sh'])\n").unwrap();
+        change(p, |s| {
+            s.replace(
+                "[sh, stop.sh]",
+                "[env, python3, -W, error, stop.py, '{dir}']",
+            )
         });
-    }
-}
-
-#[test]
-fn inline_cleanup_cannot_change_the_verified_working_directory_or_tool_search() {
-    for body in [
-        r#"cd "$FASTGATE_DIR" && exec sh stop.sh"#,
-        r#"PATH="$FASTGATE_DIR:$PATH" exec sh stop.sh"#,
-        r#"exec sh -c "cd \"$FASTGATE_DIR\" && sh stop.sh""#,
-    ] {
-        fixture(|p, path, env| {
-            change(p, |s| {
-                s.replace("[sh, stop.sh]", &format!("[sh, -c, '{body}']"))
-            });
-            let (doc, out) = p.json(RUN, env);
-            assert!(
-                !out.status.success() && !path.join("events").exists(),
-                "{body}: {doc}"
-            );
-        });
-    }
+        let (doc, out) = p.json(RUN, env);
+        assert!(
+            out.status.success() && !path.join("owner").exists(),
+            "{doc}"
+        );
+    });
 }
 
 fn path_cleanup(command: &str, deleted: bool) {

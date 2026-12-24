@@ -24,6 +24,7 @@ fn project(front: &str) -> Sample {
     sample
 }
 
+#[track_caller]
 fn run(sample: &Sample, expected: &str) -> Value {
     let out = sample
         .kept_command()
@@ -62,8 +63,19 @@ fn the_global_block_decides_for_a_boundary_that_sets_nothing() {
     run(&sample, "fresh");
 }
 
+/// Runs twice, and no pass answers, because `file` is not committed.
+#[track_caller]
+fn draft(sample: &Sample, file: &str) {
+    for _ in 0..2 {
+        let doc = run(sample, "fresh");
+        let why = doc["targets"][0]["cache"]["why"].as_str().unwrap();
+        assert!(why.contains(&format!("commit `{file}`")), "{doc}");
+    }
+}
+
 /// `file` holding `first` does not count the generated file `made`, and holding `second` does.
 /// Uncommitted, it never authorizes a scoped pass; once committed, its lines decide what counts.
+#[track_caller]
 fn decides_once_committed(sample: &Sample, file: &str, made: &str, [first, second]: [&str; 2]) {
     sample.write(file, first);
     commit(sample.dir.path(), "leave the generated files out");
@@ -73,11 +85,7 @@ fn decides_once_committed(sample: &Sample, file: &str, made: &str, [first, secon
 
     sample.write(file, second);
     crate::common::git(sample.dir.path(), &["add", "--", file]);
-    for _ in 0..2 {
-        let doc = run(sample, "fresh");
-        let why = doc["targets"][0]["cache"]["why"].as_str().unwrap();
-        assert!(why.contains("commit") && why.contains(file), "{doc}");
-    }
+    draft(sample, file);
     commit(sample.dir.path(), "count the generated file");
     run(sample, "reused");
     sample.write(made, "third");
@@ -98,8 +106,15 @@ fn a_boundarys_file_must_be_committed_before_its_lines_decide_a_pass() {
 
 #[test]
 fn the_ignore_list_must_be_committed_before_its_lines_decide_a_pass() {
+    let sample = project("");
+    commit(sample.dir.path(), "no ignore list");
+    // Git does not know this one yet.
+    sample.write(IGNORED, "/web/README.md\n");
+    draft(&sample, IGNORED);
+    commit(sample.dir.path(), "a reviewed ignore list");
+    run(&sample, "reused");
     let texts = ["web/gen/*\n", "web/gen/*\n!/web/gen/out.txt\n"];
-    decides_once_committed(&project(""), IGNORED, MADE, texts);
+    decides_once_committed(&sample, IGNORED, MADE, texts);
 }
 
 /// A folder may have the name of a secret. Its ignore list counts like any other, and the project

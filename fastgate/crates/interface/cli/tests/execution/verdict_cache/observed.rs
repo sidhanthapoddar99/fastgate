@@ -211,9 +211,10 @@ fn an_ignored_file_read_through_a_mapping_gets_a_stamp() {
 
 /// Another program reads a listed file of another lane, a doc of this lane and an ignored file of
 /// this lane while the test runs. Only the ignored file joins the pass; nothing is refused and no
-/// earlier pass goes.
+/// earlier pass goes. It also edits the file of the other lane and saves the doc through a temporary
+/// file and a rename. Neither is an input, so no warning says so.
 #[test]
-fn reads_by_another_program_during_the_run_keep_the_pass() {
+fn reads_and_edits_by_another_program_beside_the_run_keep_the_pass() {
     let project = lane("hold ready release\n");
     project.fresh_once("the first run");
     project.write("data/input.txt", "two");
@@ -221,8 +222,15 @@ fn reads_by_another_program_during_the_run_keep_the_pass() {
         for path in ["other/code.txt", "data/README.md", "data/dist/fixture.json"] {
             fs::read(project.root().join(path)).expect("read");
         }
+        project.write("other/code.txt", "edited");
+        project.write("data/README.md.tmp", "saved");
+        let root = project.root();
+        fs::rename(root.join("data/README.md.tmp"), root.join("data/README.md")).expect("saved");
     });
     assert!(why(&report).contains("was stored"), "{report}");
+    for code in ["FG2051", "FG6038"] {
+        assert!(said(&report, code).is_empty(), "{code}: {report}");
+    }
     let noted = said(&report, "FG2048");
     assert_eq!(noted.len(), 1, "{report}");
     assert!(
@@ -241,24 +249,6 @@ fn reads_by_another_program_during_the_run_keep_the_pass() {
     project.reused("the pass of the held run");
     project.write("data/dist/fixture.json", "changed");
     project.fresh_once("the stamped ignored file changed");
-}
-
-/// Another program edits a file of another lane and saves a doc of this lane through a temporary
-/// file and a rename while the test runs. Neither is an input, so the pass is stored, unwarned.
-#[test]
-fn edits_beside_the_lane_during_the_run_keep_the_pass_unwarned() {
-    let project = lane("hold ready release\n");
-    let report = project.run_held(|project| {
-        project.write("other/code.txt", "edited");
-        project.write("data/README.md.tmp", "saved");
-        let root = project.root();
-        fs::rename(root.join("data/README.md.tmp"), root.join("data/README.md")).expect("saved");
-    });
-    assert!(why(&report).contains("was stored"), "{report}");
-    for code in ["FG2048", "FG2051", "FG6038"] {
-        assert!(said(&report, code).is_empty(), "{code}: {report}");
-    }
-    project.reused("the edits were outside the lane");
 }
 
 /// Scratch the test makes and removes, and a report it writes again without reading it, are

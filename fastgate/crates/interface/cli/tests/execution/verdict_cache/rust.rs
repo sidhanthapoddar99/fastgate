@@ -194,27 +194,6 @@ fn an_unchanged_rust_target_reuses_its_pass_unless_told_not_to() {
     assert!(edited["targets"][0]["reused"].is_null(), "{edited}");
 }
 
-/// `true` and `"whole"` keep the pass of a target, whatever it declares. `false` for the whole
-/// project, or `never` for the one target, runs it every time.
-#[test]
-fn a_target_that_says_never_and_a_project_without_reuse_run_every_time() {
-    let with = |reuse: &str| format!("[cache]\nreuse = {reuse}\n{TARGET}");
-    for (config, runs) in [
-        (with("true"), 1),
-        (with("'whole'"), 1),
-        (with("false"), 2),
-        (TARGET.replace("'declared'", "'auto'"), 1),
-        (TARGET.replace("'declared'", "'never'"), 2),
-    ] {
-        let fixture = project(&config);
-        run(&fixture, &[]);
-        let report = run(&fixture, &[]);
-        assert_eq!(count(&fixture), runs, "{config}: {report}");
-        let reused = &report["targets"][0]["reused"];
-        assert_eq!(reused.is_null(), runs == 2, "{config}: {report}");
-    }
-}
-
 /// Cargo names its target and build folders before it builds, so they are outputs even where Git
 /// does not ignore them: their files, hard-linked programs and markers are untracked, and none of
 /// them counts, appears or is named.
@@ -248,14 +227,6 @@ fn cargo_s_own_folders_are_outputs_where_git_does_not_ignore_them() {
             }
         }
     }
-}
-
-#[test]
-fn a_rust_target_bound_to_its_checkout_reuses_its_pass_there() {
-    let fixture = project(&format!("{TARGET}path-independent = false\n"));
-    run(&fixture, &[]);
-    reused(&fixture);
-    assert_eq!(count(&fixture), 1);
 }
 
 /// A compiler whose version report the test can change, as a toolchain update would.

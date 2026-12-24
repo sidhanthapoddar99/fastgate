@@ -291,29 +291,26 @@ fn a_run_says_that_its_compiler_is_not_known() {
 }
 
 /// Only the words of a `wrap` can say which Rust it starts, and the variables that fastgate sets do
-/// not reach past it. So no result may say that the pinned one ran.
+/// not reach past it. So no result may say that the pinned one ran. `mise exec --` mostly gives the
+/// pinned release, so a wrap that names none says something only in a shell that chose another one.
 #[test]
-fn a_wrap_that_names_another_compiler_is_told() {
-    let rust = format!("{RUST}wrap = [\"env\", \"RUSTUP_TOOLCHAIN=other\"]\n");
+fn a_wrap_is_told_by_the_compiler_it_names_or_else_by_the_shells_choice() {
+    let target = |name: &str| RUST.replace("target.unit", &format!("target.{name}"));
+    let rust = format!(
+        "{RUST}wrap = [\"env\", \"OF_A_TEST=1\"]\n{}wrap = [\"env\", \"RUSTUP_TOOLCHAIN=other\"]\n{}",
+        target("named"),
+        target("plain")
+    );
     let (sample, rustup) = (workspace(true, &rust, &[""]), two_toolchains());
     for chosen in ["", "other"] {
-        let doc = run(&sample, &["run", "unit"], &shell(rustup.path(), chosen));
+        let doc = run(&sample, &["run", "named"], &shell(rustup.path(), chosen));
         let told = told(&doc);
         assert_eq!(told.len(), 1, "{doc}");
-        for part in ["the `wrap` of `unit` names Rust other", "pins 1.100.1"] {
+        for part in ["the `wrap` of `named` names Rust other", "pins 1.100.1"] {
             assert!(told[0].contains(part), "{part}: {told:?}");
         }
     }
-}
 
-/// `mise exec --` mostly gives the pinned release, so it says something only in a shell that chose
-/// another one.
-#[test]
-fn a_wrap_that_names_no_compiler_is_told_only_when_the_shell_chose_another() {
-    let wrap = "wrap = [\"env\", \"OF_A_TEST=1\"]\n";
-    let plain = RUST.replace("target.unit", "target.plain");
-    let rust = format!("{RUST}{wrap}{plain}");
-    let (sample, rustup) = (workspace(true, &rust, &[""]), two_toolchains());
     let unit = ["run", "unit"];
     let doc = run(&sample, &unit, &shell(rustup.path(), ""));
     assert!(told(&doc).is_empty(), "{doc}");

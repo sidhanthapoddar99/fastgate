@@ -172,6 +172,16 @@ fn a_damaged_or_missing_seed_is_rebuilt_before_handout() {
             fs::read_to_string(state.join("results")).unwrap(),
             "one\n".repeat(6)
         );
+
+        // Without the record of what was published, nobody knows whose files they are, so they stay
+        // and the next ones are made beside them.
+        let orphan = published(&key);
+        fs::remove_file(key.join("generation.json")).unwrap();
+        run(p, env);
+        assert_eq!(fs::read_to_string(orphan.join("data")).unwrap(), "one\n");
+        assert_eq!(builds(state), 4);
+        run(p, env);
+        assert_eq!(builds(state), 4);
     });
 }
 
@@ -322,21 +332,6 @@ fn simultaneous_worktrees_share_one_build_and_get_private_files() {
             fs::read_to_string(state.join("results")).unwrap(),
             "one\none\n"
         );
-    });
-}
-
-#[test]
-fn lost_publication_record_cannot_break_or_authorize_reuse() {
-    fixture(PREPARE, |p, state, env| {
-        run(p, env);
-        let key = key_dir(p);
-        let orphan = published(&key);
-        fs::remove_file(key.join("generation.json")).unwrap();
-        run(p, env);
-        assert_eq!(fs::read_to_string(orphan.join("data")).unwrap(), "one\n");
-        assert_eq!(builds(state), 2);
-        run(p, env);
-        assert_eq!(builds(state), 2);
     });
 }
 

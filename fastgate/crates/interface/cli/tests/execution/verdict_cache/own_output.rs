@@ -82,6 +82,14 @@ fn a_run_that_writes_its_output_into_the_project_is_answered_the_next_time() {
                 0,
                 "{args:?} {sent:?}"
             );
+            if *args == ["run"] {
+                // It shares its pass with a run whose output goes elsewhere, whichever came first.
+                fs::remove_file(project.root().join("out.txt")).expect("removed");
+                project.reused("the same files without the output");
+                project.write("data/input.txt", "two");
+                project.fresh("no pass yet");
+                assert_eq!(project.sending(args, sent, "out.txt"), 0, "{sent:?}");
+            }
         }
     }
 }
@@ -98,19 +106,6 @@ fn a_rust_target_and_a_folder_that_holds_only_the_output_are_answered_too() {
         assert_eq!(project.sending(&["run"], Sent::Both, to), 0, "{to}");
         fs::remove_file(project.root().join(to)).expect("removed");
         project.reused(to);
-    }
-}
-
-#[test]
-fn a_run_with_its_output_in_a_file_and_one_without_share_a_pass() {
-    for sent in [Sent::Out, Sent::Err, Sent::Both] {
-        let project = Project::command(COMMAND);
-        assert_eq!(project.sending(&["run"], sent, "out.txt"), 1, "{sent:?}");
-        fs::remove_file(project.root().join("out.txt")).expect("removed");
-        project.reused("the same files without the output");
-        let project = Project::command(COMMAND);
-        project.fresh("no pass yet");
-        assert_eq!(project.sending(&["run"], sent, "out.txt"), 0, "{sent:?}");
     }
 }
 

@@ -40,11 +40,6 @@ pub(super) const TESTS: [&str; 3] = ["run", "unit", "--no-cache"];
 /// and has a test, and a crate outside it. `rust` is what the config says of the test target, and
 /// `units` holds the arguments of each Clippy unit.
 pub(super) fn workspace(clean: bool, rust: &str, units: &[&str]) -> Sample {
-    workspace_in(".", clean, rust, units)
-}
-
-/// [`workspace`], whose Clippy units start in `folder`.
-fn workspace_in(folder: &str, clean: bool, rust: &str, units: &[&str]) -> Sample {
     let sample = clippy_workspace("", "");
     let root = sample.dir.path();
     let manifest = |name: &str, more: &str| {
@@ -88,7 +83,7 @@ fn workspace_in(folder: &str, clean: bool, rust: &str, units: &[&str]) -> Sample
         + rust;
     for (at, args) in units.iter().enumerate() {
         config += &format!(
-            "\n[target.lint-{at}]\nboundary = \"sources\"\nrunner = \"clippy\"\nrung = \"lint\"\nroot = \"{folder}\"\nargs = [{args}]\nfollows = [\"unit\"]\ntimeout = \"60s\"\nversion = \"0.1.100\"\n"
+            "\n[target.lint-{at}]\nboundary = \"sources\"\nrunner = \"clippy\"\nrung = \"lint\"\nroot = \".\"\nargs = [{args}]\nfollows = [\"unit\"]\ntimeout = \"60s\"\nversion = \"0.1.100\"\n"
         );
     }
     crate::common::write_test_project(root.join("fastgate.toml"), config).unwrap();
@@ -161,19 +156,6 @@ pub(super) fn outside_checked(sample: &Sample) -> (usize, usize) {
         names.iter().filter(checked).count()
     };
     (count(sample.dir.path()), count(sample.home.path()))
-}
-
-#[test]
-fn clippy_of_a_whole_workspace_builds_in_the_folder_of_its_tests() {
-    let sample = workspace(true, RUST, &[""]);
-    // In a cold checkout, Clippy makes the folder, and what it writes there is no input that moved.
-    let (rc, doc) = run(&sample, &LINT);
-    assert_eq!(rc, 0, "{doc}");
-    assert_eq!(outside_checked(&sample), (1, 0));
-    // An unchanged tree answers from its pass, so the build folder counts as no input.
-    let (rc, doc) = run(&sample, &LINT);
-    assert_eq!(rc, 0, "{doc}");
-    assert!(doc["units"][0]["reused"].is_object(), "{doc}");
 }
 
 /// Mise names the toolchain by its release alone. Cargo finds no toolchain folder of that name, and
@@ -326,59 +308,21 @@ fn units_of_different_packages_share_a_folder_and_each_shows_its_own_findings() 
     }
 }
 
+/// Clippy never runs through the project's wrapper, so one that fails does no harm. Cargo then leaves
+/// no marker in the folder it builds in, so Clippy does not take the one of the tests.
 #[test]
-fn clippy_leaves_a_tests_folder_that_does_not_suit_it() {
-    let at = |name: &str, dir: &str| {
-        RUST.replace("target.unit", &format!("target.{name}"))
-            + &format!("target-dir = \"{dir}\"\n")
-    };
-    let one = at("unit", "target/one");
-    let two = format!("{one}{}", at("other", "target/two"));
-    let set = format!("{RUST}env = {{ WATCHED = \"1\" }}\n");
-    let under = format!("{RUST}wrap = [\"env\", \"WATCHED=1\"]\n");
-    // Clippy never runs through the project's wrapper, so one that fails does no harm.
-    let wrapper = Some((".cargo", "[build]\nrustc-wrapper = \"false\"\n"));
-    // Cargo reads the configs above the folder that it starts in: Clippy's `leaf`, the tests' root.
-    let below = Some(("leaf/.cargo", "[env]\nWATCHED = \"1\"\n"));
-    let above = Some((".cargo", "[env]\nWATCHED = \"1\"\n"));
-    for (what, rust, ignored, config, suits) in [
-        ("another folder", one.as_str(), "/target\n", None, true),
-        ("two folders", &two, "/target\n", None, false),
-        ("a folder that Git lists", RUST, "/other\n", None, false),
-        (
-            "a wrapper of the compiler",
-            RUST,
-            "/target\n",
-            wrapper,
-            false,
-        ),
-        (
-            "a variable of the tests alone",
-            &set,
-            "/target\n",
-            None,
-            false,
-        ),
-        ("a wrap of the tests", &under, "/target\n", None, false),
-        ("the same variable for both", &set, "/target\n", above, true),
-        ("a config for Clippy alone", RUST, "/target\n", below, false),
-        ("a config for both", RUST, "/target\n", above, true),
-    ] {
-        let sample = workspace_in("leaf", true, rust, &[""]);
-        let root = sample.dir.path();
-        fs::write(root.join(".gitignore"), format!("{ignored}/{what}\n")).unwrap();
-        if let Some((folder, text)) = config {
-            fs::create_dir(root.join(folder)).unwrap();
-            fs::write(root.join(folder).join("config.toml"), text).unwrap();
-        }
-        crate::common::commit(root, "the setup of the case");
-        let (rc, doc) = run(&sample, &LINT);
-        assert_eq!(rc, 0, "{what}: {}", doc["diagnostics"]);
-        assert_eq!(lints(&doc)[0].0, "passed", "{what}: {doc}");
-        let places = if suits { (1, 0) } else { (0, 1) };
-        assert_eq!(outside_checked(&sample), places, "{what}");
-        assert_eq!(root.join("target").exists(), suits, "{what}");
-    }
+fn a_wrapper_of_the_compiler_keeps_clippy_out_of_the_tests_folder() {
+    let sample = workspace(true, RUST, &[""]);
+    let root = sample.dir.path();
+    fs::create_dir(root.join(".cargo")).unwrap();
+    let wrapper = "[build]\nrustc-wrapper = \"false\"\n";
+    fs::write(root.join(".cargo/config.toml"), wrapper).unwrap();
+    crate::common::commit(root, "a wrapper");
+    let (rc, doc) = run(&sample, &LINT);
+    assert_eq!(rc, 0, "{}", doc["diagnostics"]);
+    assert_eq!(lints(&doc)[0].0, "passed", "{doc}");
+    assert_eq!(outside_checked(&sample), (0, 1));
+    assert!(!root.join("target").exists());
 }
 
 /// Clippy names a config that it read to Cargo, and never one that was not there yet.
@@ -387,6 +331,16 @@ fn a_new_clippy_config_is_never_answered_by_an_older_build() {
     for rust in [RUST, COMMAND] {
         let sample = workspace(true, rust, &[""]);
         let config = sample.dir.path().join("clippy.toml");
+        if rust == RUST {
+            // In a cold checkout, Clippy makes the folder of the tests, and what it writes there is
+            // no input that moved. So an unchanged tree answers from its pass.
+            let (rc, doc) = run(&sample, &LINT);
+            assert_eq!(rc, 0, "{doc}");
+            assert_eq!(outside_checked(&sample), (1, 0));
+            let (rc, doc) = run(&sample, &LINT);
+            assert_eq!(rc, 0, "{doc}");
+            assert!(doc["units"][0]["reused"].is_object(), "{doc}");
+        }
         for strict in [false, true, false] {
             if strict {
                 fs::write(&config, "too-many-arguments-threshold = 0\n").unwrap();

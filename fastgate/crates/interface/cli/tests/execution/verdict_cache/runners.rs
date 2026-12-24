@@ -74,19 +74,34 @@ fn a_command_without_a_report_is_proved_by_its_exit_alone() {
 }
 
 #[test]
-fn every_runner_reuses_unless_the_project_says_no() {
+fn every_runner_reuses_unless_the_project_or_the_target_says_no() {
+    let cache = |reuse: &str| format!("{COMMAND}[cache]\nreuse = {reuse}\n");
+    let inputs = |word: &str| {
+        COMMAND.replace(
+            "DECLARED",
+            &format!("cache-inputs = '{word}'\nreads = ['note']"),
+        )
+    };
+    let mut wrong = Vec::new();
     for (written, runs) in [
-        ("", 1),
-        ("[cache]\nreuse = true\n", 1),
-        ("[cache]\nreuse = false\n", 2),
+        (COMMAND.to_owned(), 1),
+        (cache("true"), 1),
+        (cache("'whole'"), 1),
+        (cache("false"), 2),
+        (inputs("auto"), 1),
+        (inputs("never"), 2),
     ] {
-        let project = Project::new(&format!("{COMMAND}{written}"));
+        let project = Project::new(&written);
         for _ in 0..2 {
             let out = project.0.invoke(&["run", "--json", "t"], "one");
             assert_json_exit(&out, 0);
         }
-        assert_eq!(project.ran("t"), runs, "{written:?}");
+        let ran = project.ran("t");
+        if ran != runs {
+            wrong.push(format!("ran {ran} times: {written:?}"));
+        }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("; "));
 }
 
 #[test]

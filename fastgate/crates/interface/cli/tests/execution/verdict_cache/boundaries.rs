@@ -177,34 +177,6 @@ fn a_file_named_like_fastgates_own_counts_like_any_other() {
     }
 }
 
-#[test]
-fn boundary_veto_requires_the_exact_declaration_in_head() {
-    let sample = project("web/README.md");
-    run(&sample, "fresh");
-    let config = sample.dir.path().join("fastgate.toml");
-    let original = crate::common::project_text(&config).unwrap();
-    let with_input = original.replace(
-        "[boundary.front]",
-        "[boundary.front]\ninclude = ['web/README.md']",
-    );
-    sample.write("fastgate.toml", &with_input);
-    // Even a staged draft cannot authorize a scoped pass.
-    crate::common::git(sample.dir.path(), &["add", "fastgate.toml", ".fastgate"]);
-    for _ in 0..2 {
-        let result = run(&sample, "fresh");
-        let reason = result["targets"][0]["cache"]["why"].as_str().unwrap();
-        assert!(
-            reason.contains("commit") && reason.contains("boundaries/front.toml"),
-            "{result}"
-        );
-    }
-    commit(sample.dir.path(), "reviewed include");
-    // The commit moved no counted byte, so the pass of the run before it answers.
-    run(&sample, "reused");
-    sample.write("web/README.md", "new input");
-    run(&sample, "fresh");
-}
-
 /// A pass from before the commit rests on the same promise as one from after it, and on no other:
 /// taking the edit back finds only the pass of the declaration that is committed.
 #[test]
@@ -228,19 +200,6 @@ fn a_draft_boundary_stores_a_pass_that_only_its_own_commit_reuses() {
     sample.write("fastgate.toml", &narrowed);
     run(&sample, "fresh");
     commit(sample.dir.path(), "a reviewed narrower boundary");
-    run(&sample, "reused");
-}
-
-#[test]
-fn a_draft_ignore_file_stores_a_pass_that_its_commit_reuses() {
-    let sample = project("web/input");
-    sample.write(".fastignore", "/web/README.md\n");
-    for _ in 0..2 {
-        let doc = run(&sample, "fresh");
-        let why = doc["targets"][0]["cache"]["why"].as_str().unwrap();
-        assert!(why.contains("commit `.fastignore`"), "{doc}");
-    }
-    commit(sample.dir.path(), "a reviewed ignore file");
     run(&sample, "reused");
 }
 

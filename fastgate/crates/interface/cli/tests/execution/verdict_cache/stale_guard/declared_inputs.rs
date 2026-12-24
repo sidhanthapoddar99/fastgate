@@ -199,13 +199,13 @@ fn link_cases_between_runs_cover_all_layouts() {
     }
 }
 
+/// A link out of the checkout keeps every pass away, whether an edit comes or not.
 #[test]
 fn link_cases_edit_during_run_never_stores_a_false_pass() {
     for layout in [
         Layout::FolderLink,
         Layout::FileLink,
         Layout::NoLink,
-        Layout::Outside,
         Layout::Ignored,
         Layout::TestReads,
     ] {

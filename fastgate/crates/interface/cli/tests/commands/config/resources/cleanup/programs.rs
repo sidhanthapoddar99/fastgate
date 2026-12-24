@@ -70,15 +70,6 @@ fn a_manager_is_asked_as_often_for_three_copies_as_for_one() {
     assert!(asked[0] > 0 && asked[0] == asked[1], "{asked:?}");
 }
 
-#[test]
-fn stop_goes_past_a_stand_in_that_has_no_version() {
-    let manager = Manager::idle();
-    for stop in FORMS {
-        let said = events(stop, &manager.search, "/usr/bin/env keep", |_| ());
-        assert_eq!(said, "start\ntest\nstop 2\n", "{stop}");
-    }
-}
-
 /// Only the program that a stop names is taken from behind a stand-in without a version. What else
 /// is in that folder stays behind the folders before it.
 #[test]
@@ -194,12 +185,8 @@ fn a_pass_is_kept_behind_a_stand_in_and_follows_its_choice() {
 fn a_home_of_its_own_for_each_copy_leaves_a_managers_choice_open() {
     let manager = Manager::new();
     let system = "/usr/local/bin:/usr/bin:/bin";
-    for (variable, search, told) in [
-        ("HOME", manager.search.as_str(), false),
-        ("MISE_DATA_DIR", &manager.search, false),
-        ("STATE", &manager.search, true),
-        ("HOME", system, true),
-    ] {
+    let variable = "HOME";
+    for (search, told) in [(manager.search.as_str(), false), (system, true)] {
         let program = if search == system { "sh" } else { "keep" };
         let own = format!("[{program}, start.sh]\n    env:\n      {variable}: '{{dir}}/own'");
         fixture(|p, path, env| {

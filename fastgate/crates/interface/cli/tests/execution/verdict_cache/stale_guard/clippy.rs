@@ -306,7 +306,7 @@ const DENIED: (&str, &str) = ("clippy::eq_op", "bool { x == x }");
 
 /// A workspace with a profile override for one of its crates, and one lint unit at its root for
 /// each of `selections`, each a list of Clippy arguments.
-fn units_at_one_root(all_targets: bool, body: &str, selections: [&str; 2]) -> Sample {
+fn units_at_one_root(all_targets: bool, body: &str, selections: &[&str]) -> Sample {
     let sample = clippy_workspace("", "pub fn check() -> i32 { mathlib::value() }\n");
     let root = sample.dir.path();
     let library = format!(
@@ -318,12 +318,12 @@ fn units_at_one_root(all_targets: bool, body: &str, selections: [&str; 2]) -> Sa
     let profile = "\n[profile.dev.package.mathlib]\nopt-level = 1\n";
     fs::write(root.join("Cargo.toml"), manifest + profile).unwrap();
     let (before, _) = CLIPPY_CONFIG.split_once("[target.clippy]").unwrap();
-    let unit = |(at, args): (usize, &str)| {
+    let unit = |(at, args): (usize, &&str)| {
         format!(
             "[target.lint-{at}]\nboundary = \"sources\"\nrunner = \"clippy\"\nrung = \"lint\"\nargs = [{args}]\nfollows = [\"test\"]\ntimeout = \"30s\"\nversion = \"0.1.100\"\n"
         )
     };
-    let units: String = selections.into_iter().enumerate().map(unit).collect();
+    let units: String = selections.iter().enumerate().map(unit).collect();
     let config = format!("[rust]\nall-targets = {all_targets}\n{before}{units}");
     crate::common::write_test_project(root.join("fastgate.toml"), config).unwrap();
     commit_workspace(root);
@@ -343,15 +343,17 @@ fn lints(doc: &Value) -> Vec<(&str, BTreeSet<&str>)> {
 }
 
 /// Clippy with `--no-deps` skips the lints of a crate that it builds only for another one, and
-/// Cargo then calls that build fresh for the crate's own unit.
-fn a_finding_shows_in_its_own_unit_alone(
+/// Cargo then calls that build fresh for the crate's own unit and for the one of the workspace.
+fn a_finding_shows_in_its_own_units_alone(
     all_targets: bool,
     (rule, body): (&str, &str),
-    selections: [&str; 2],
-    math_at: usize,
+    selections: &[&str],
 ) {
-    let mut expected = [("passed", BTreeSet::new()), ("passed", BTreeSet::new())];
-    expected[math_at] = ("failed", BTreeSet::from([rule, "clippy::identity_op"]));
+    let expected = selections.iter().map(|args| match *args {
+        OF_LEAF => ("passed", BTreeSet::new()),
+        _ => ("failed", BTreeSet::from([rule, "clippy::identity_op"])),
+    });
+    let expected: Vec<_> = expected.collect();
     let sample = units_at_one_root(all_targets, body, selections);
     // The second run finds every crate built.
     for _ in 0..2 {
@@ -367,31 +369,21 @@ const OF_LEAF: &str = "\"--package=leaf\"";
 const OF_MATH: &str = "\"--package=mathlib\"";
 
 #[test]
-fn a_warning_shows_in_its_own_unit_alone_with_all_targets() {
-    a_finding_shows_in_its_own_unit_alone(true, WARNED, [OF_LEAF, OF_MATH], 1);
+fn a_warning_shows_in_its_own_units_alone_with_all_targets() {
+    a_finding_shows_in_its_own_units_alone(true, WARNED, &[OF_LEAF, OF_MATH, ""]);
 }
 
 #[test]
-fn a_warning_shows_in_its_own_unit_alone_without_all_targets() {
-    a_finding_shows_in_its_own_unit_alone(false, WARNED, [OF_LEAF, OF_MATH], 1);
-}
-
-#[test]
-fn a_warning_shows_in_the_unit_of_the_workspace_alone_with_all_targets() {
-    a_finding_shows_in_its_own_unit_alone(true, WARNED, [OF_LEAF, ""], 1);
-}
-
-#[test]
-fn a_warning_shows_in_the_unit_of_the_workspace_alone_without_all_targets() {
-    a_finding_shows_in_its_own_unit_alone(false, WARNED, [OF_LEAF, ""], 1);
+fn a_warning_shows_in_its_own_units_alone_without_all_targets() {
+    a_finding_shows_in_its_own_units_alone(false, WARNED, &[OF_LEAF, OF_MATH, ""]);
 }
 
 #[test]
 fn a_denied_finding_shows_in_its_own_unit_alone_when_the_other_builds_the_crate_first() {
-    a_finding_shows_in_its_own_unit_alone(false, DENIED, [OF_LEAF, OF_MATH], 1);
+    a_finding_shows_in_its_own_units_alone(false, DENIED, &[OF_LEAF, OF_MATH]);
 }
 
 #[test]
 fn a_denied_finding_shows_in_its_own_unit_alone_when_that_unit_builds_the_crate_first() {
-    a_finding_shows_in_its_own_unit_alone(true, DENIED, [OF_MATH, OF_LEAF], 0);
+    a_finding_shows_in_its_own_units_alone(true, DENIED, &[OF_MATH, OF_LEAF]);
 }
