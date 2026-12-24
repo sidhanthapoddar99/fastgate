@@ -147,6 +147,7 @@ fn commands() -> Commands {
     }
 }
 
+pub(crate) use runs::graphs;
 pub(super) use runs::logs;
 
 /// The zip an export of the story writes.

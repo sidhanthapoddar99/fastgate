@@ -77,9 +77,10 @@ fn last(cx: &Cx<'_>, _: &[()], sums: &Sums<'_>, room: usize) -> Told {
         ],
         room.saturating_sub(2),
     );
-    let ago = cx.facts.time.ago(run_ended(run));
+    let time = &cx.facts.time;
+    let (ago, short) = (time.ago(run_ended(run)), time.ago_short(run_ended(run)));
     let place = cx.facts.names.worktree(&run.worktree);
-    let when = fitting(&[format!("in {place}, {ago}"), ago], room);
+    let when = fitting(&[format!("in {place}, {ago}"), ago, short], room);
     let value = vec![cx.theme.span(role, format!("{sign} ")), Span::raw(name)];
     (Line::from(value), Line::raw(when))
 }

@@ -65,6 +65,8 @@ pub(crate) struct Scope {
     pub(crate) study: super::study::Study,
     /// What Improve shows beside its list.
     pub(crate) worth: super::worth::Worth,
+    /// Which picture of a run is drawn, and which of its folds are open.
+    pub(crate) shape: super::shape::Shape,
     /// Runs given `--filter` or `--case` are shown. They are hidden at first, because an agent
     /// makes many and each tells little of how the project goes.
     pub(crate) narrowed: bool,

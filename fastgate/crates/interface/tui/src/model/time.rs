@@ -99,7 +99,7 @@ impl Time {
             // Dated after today, because a clock was ahead: the day and the time.
             None => Some(format!("{} {}", self.date(ms)?, self.clock(ms)?)),
         };
-        named().unwrap_or_else(|| format!("{} ago", self.gone_short(ms)))
+        named().unwrap_or_else(|| self.ago_short(ms))
     }
 
     /// At most 6 cells: `14:27`, `Thu`, `2 Dec`. Without local time, `3h`.
@@ -127,6 +127,14 @@ impl Time {
     fn gone_short(&self, ms: i64) -> String {
         let (n, unit) = self.gone(ms);
         format!("{n}{}", &unit[..1])
+    }
+
+    /// `33s ago`, where [`Self::ago`] has no room.
+    pub(crate) fn ago_short(&self, ms: i64) -> String {
+        match self.gone(ms) {
+            (0, _) => "just now".into(),
+            _ => format!("{} ago", self.gone_short(ms)),
+        }
     }
 
     /// `2 minutes ago`, against the document's own time. Not before it: `just now`.
@@ -282,6 +290,9 @@ mod tests {
         assert_eq!(ago(MINUTE), "1 minute ago");
         assert_eq!(ago(2 * MINUTE + 30 * SECOND), "2 minutes ago");
         assert_eq!(ago(50 * HOUR), "2 days ago");
+        let short = |ms: i64| t.ago_short(NOW - ms);
+        assert_eq!(short(33 * SECOND), "33s ago");
+        assert_eq!(short(400), "just now");
     }
 
     #[test]

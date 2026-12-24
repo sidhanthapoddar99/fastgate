@@ -7,10 +7,11 @@
 use super::{Act, By};
 use crate::app::keys::Where;
 use crate::app::mode::{Mode, Step};
-use crate::app::opened::Spot;
 use crate::app::trail::Picker;
 use crate::app::{App, Effect, Notice};
-use crate::pages::opened::TimeBox;
+use crate::model::shape::Shows;
+use crate::pages::opened::{Click, RunBox};
+use crate::pages::said::Does;
 use crate::shell::bars::filter::{self, Chip};
 use crate::shell::detail::Laid;
 use crate::shell::layout::{Body, Frame};
@@ -22,7 +23,7 @@ use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Position;
 
 /// What the mouse asks for, once its place on the screen is known.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Asks {
     Entry(Entry),
     /// The switch that shows only the project the view was opened in.
@@ -31,8 +32,13 @@ enum Asks {
     Chip(Chip),
     /// A place among the listed rows.
     Row(usize),
-    /// A target of an opened run, by its bar or its row in the table.
-    Target(usize),
+    /// A target of an opened run, by its bar, its row in the table or its node in the graph, or a
+    /// fold of the graph.
+    Picture(Click),
+    /// One of the two pictures, by its name in the title of an opened run's box.
+    Shows(Shows),
+    /// A place in the details of a run that does something.
+    Does(Does),
     /// A button in the detail: copy, as `c` and `i` do, or open, as `o` does.
     Button(Button),
     Wheel {
@@ -72,7 +78,10 @@ impl App {
             Some(Asks::Row(row)) if self.on_mark(at) && self.choose_at(row) => Vec::new(),
             Some(Asks::Row(row)) if self.turned_on_at(at) == Some(row) => self.turn_on_at(row),
             Some(Asks::Row(row)) => self.click_row(row),
-            Some(Asks::Target(target)) => self.click_target(at, target),
+            Some(Asks::Picture(Click::Target(target))) => self.click_target(at, target),
+            Some(Asks::Picture(Click::Unfold(key))) => self.unfold(None, &key),
+            Some(Asks::Shows(shows)) => self.show_as(shows),
+            Some(Asks::Does(does)) => self.do_in_details(does),
             Some(Asks::Button(Button::Copy)) => self.act(Act::Copy),
             Some(Asks::Button(Button::CopyId)) => self.act(Act::CopyId),
             Some(Asks::Button(Button::Open)) => self.act(Act::OpenRun),
@@ -113,28 +122,33 @@ impl App {
         }
     }
 
-    /// The time line's box of an opened run and the line of it under `at`, while that run has the
-    /// keys.
-    pub(crate) fn time_at(&self, at: Position) -> Option<(TimeBox<'_>, usize)> {
+    /// The run that has the keys, while the window shows it.
+    fn opened_in_view(&self) -> Option<(crate::cx::Cx<'_>, &crate::app::opened::Opened)> {
         let opened = self.mode.opened()?;
         let shows = matches!(self.mode, Mode::Opened(_)) && crate::shell::layout::fits(self.size);
-        let cx = self.cx().filter(|_| shows)?;
-        crate::shell::opened::time_at(&cx, opened, self.size, at)
+        Some((self.cx().filter(|_| shows)?, opened))
+    }
+
+    /// The box of an opened run's time line or graph, and the line and cell of it under `at`,
+    /// while that run has the keys.
+    pub(crate) fn picture_at(&self, at: Position) -> Option<(RunBox<'_>, (usize, u16))> {
+        let (cx, opened) = self.opened_in_view()?;
+        crate::shell::opened::picture_at(&cx, opened, self.size, at)
     }
 
     /// Over a bar of an opened run or a row of the table under the bars, both are marked, as
-    /// `Tab` would mark a target. A row out of view comes into it. Outside the box, the chosen
+    /// `Tab` would mark a target, and so is a node of its graph. A row out of view comes into it. Outside the box, the chosen
     /// target is marked again and the table follows it.
     fn hover_timeline(&mut self, at: Position) {
-        let found = self.time_at(at).map(|(time, line)| {
-            let spot = time.spot(line);
-            (spot, spot.and_then(|spot| time.reaching(spot)))
+        let found = self.picture_at(at).map(|(picture, (line, cell))| {
+            let over = picture.over(line, cell).map(|(over, _)| over);
+            (over, over.and_then(|over| picture.reaching(over)))
         });
         let Some(opened) = self.mode.opened_mut() else {
             return;
         };
         let (hovered, top) = match found {
-            Some((spot, top)) => (spot, top.or(opened.table_top)),
+            Some((over, top)) => (over, top.or(opened.table_top)),
             None => (None, None),
         };
         if (opened.hovered, opened.table_top) != (hovered, top) {
@@ -145,8 +159,8 @@ impl App {
 
     /// Scrolls the table under the mouse. `false` where none is, or all of it is in view.
     fn turn_table(&mut self, at: Position, by: i8) -> bool {
-        let turned = self.time_at(at);
-        let Some(top) = turned.and_then(|(time, line)| time.turned(line, by)) else {
+        let turned = self.picture_at(at);
+        let Some(top) = turned.and_then(|(picture, (line, _))| picture.turned(line, by)) else {
             return false;
         };
         if let Some(opened) = self.mode.opened_mut() {
@@ -159,7 +173,7 @@ impl App {
     /// Chooses the target as `Tab` does, and the rows of the table stay where they are under the
     /// mouse.
     fn click_target(&mut self, at: Position, target: usize) -> Vec<Effect> {
-        let top = self.time_at(at).and_then(|(time, _)| time.top());
+        let top = self.picture_at(at).and_then(|(picture, _)| picture.top());
         match self.mode.opened_mut() {
             Some(opened) if opened.target != target => {
                 opened.choose(target);
@@ -199,8 +213,8 @@ impl App {
             MouseEventKind::Down(MouseButton::Left) => match self.button_at(at) {
                 Some(button) => Some(Asks::Button(button)),
                 None => self
-                    .target_at(at)
-                    .map(Asks::Target)
+                    .picture_click(at)
+                    .or_else(|| self.does_at(at).map(Asks::Does))
                     .or_else(|| self.row_at(at).map(Asks::Row)),
             },
             _ => None,
@@ -232,13 +246,20 @@ impl App {
         self.button_at(self.mouse_at.filter(|_| fits)?)
     }
 
-    /// The target whose bar or row in the table is drawn at `at`.
-    fn target_at(&self, at: Position) -> Option<usize> {
-        let (time, line) = self.time_at(at)?;
-        match time.spot(line)? {
-            Spot::Target(target) => Some(target),
-            Spot::Whole => None,
+    /// What a click in the box of an opened run's picture asks for, its title included.
+    fn picture_click(&self, at: Position) -> Option<Asks> {
+        if let Some((picture, (line, cell))) = self.picture_at(at) {
+            let (_, click) = picture.over(line, cell)?;
+            return click.map(Asks::Picture);
         }
+        let (cx, opened) = self.opened_in_view()?;
+        crate::shell::opened::shows_at(&cx, opened, self.size, at).map(Asks::Shows)
+    }
+
+    /// What the place under the mouse in the details does.
+    fn does_at(&self, at: Position) -> Option<Does> {
+        self.pointed()?;
+        Laid::under(self, at)?.does(at).cloned()
     }
 
     /// Where the mouse is, on a page that shows its rows.

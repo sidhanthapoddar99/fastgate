@@ -76,7 +76,7 @@ fn moved(stage: &mut Stage, size: (u16, u16), to: (u16, u16)) -> String {
 fn marked(screen: &str) -> Vec<String> {
     let rows = screen
         .lines()
-        .skip_while(|line| !line.contains("╭ Time line"));
+        .skip_while(|line| !line.contains("╭ [Time line] "));
     let rows = rows.filter_map(inside);
     let rows = rows.filter(|line| line.trim_start().starts_with('▌'));
     rows.map(|line| words(line)[0].to_owned()).collect()

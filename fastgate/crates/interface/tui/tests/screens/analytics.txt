@@ -58,8 +58,8 @@
  │ Processor      72% │ ╰──────────────────────────────────────────────────╯ │           ended without fastgate. A    ▐
  │ Memory         65% │ ╭ Runs that took the longest ──────────── 3 of 10 ─╮ │           faster or a split one wins a ▐
  │ Writes    212 MB/s │ │ COMMAND                                     TOOK │ │           part of it                   ▐
- │                    │ │ gate --all                                4m 44s │ │                                        ▐
- │ fastgate slot-3    │ │ gate --all                                4m 44s │ │ ── See more ────────────────────────── │
+ │                    │ │ gate --all                                4m 44s │ │ ────────────────────────────────────── ▐
+ │ fastgate slot-3    │ │ gate --all                                4m 44s │ │ See more                               │
  │ ○ this project     │ │ gate --all                                4m 43s │ │ fastgate analyze --project             │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰──────────── ↓ 2 below, J or the wheel ─╯
 
@@ -95,8 +95,8 @@
  │ Integrations     · │ │ web                       ● harbor            21       0       0     1h 24m    14m 00s │ │ Evidence  In all of them it took 28m00s to build and 35m28s to test    │
  │                    │ │ typecheck                 ● fastgate          21       0       0     1h 10m     8m 45s │ │ Meaning   So much earlier the runs had ended without fastgate. A       │
  │                    │ │ lint                      ● fastgate          21       0       0    46m 33s     6m 39s │ │           faster or a split one wins a part of it                      │
- │                    │ │ rust                      ● notebook           7       7       0    14m 56s     3m 44s │ │                                                                        │
- │                    │ ╰────────────────────────────────────────────────────────────────────────────────────────╯ │ ── See more ────────────────────────────────────────────────────────── │
+ │                    │ │ rust                      ● notebook           7       7       0    14m 56s     3m 44s │ │ ────────────────────────────────────────────────────────────────────── │
+ │                    │ ╰────────────────────────────────────────────────────────────────────────────────────────╯ │ See more                                                               │
  │                    │ ╭ Runs that took the longest ────────────────────────────────────────────────────────────╮ │ fastgate analyze --project fastgate-77ab01cd23ef --target fastgate     │
  │                    │ │ COMMAND                  PROJECT         STARTED       RESULT        WAITED       TOOK │ │ ⧉ c                                                                    │
  │                    │ │ gate --all               ● fastgate      Sun 19:02     ✓ passed      1m 15s     4m 44s │ │                                                                        │
@@ -207,8 +207,8 @@
  │                    │ │                                                                                        │ │ Threads used  no clear difference                                      │
  │                    │ │                                                                                        │ │ Before        6.0                                                      │
  │                    │ │                                                                                        │ │ After         6.0                                                      │
- │                    │ │                                                                                        │ │                                                                        │
- │                    │ │                                                                                        │ │ ── See more ────────────────────────────────────────────────────────── │
+ │                    │ │                                                                                        │ │ ────────────────────────────────────────────────────────────────────── │
+ │                    │ │                                                                                        │ │ See more                                                               │
  │                    │ │                                                                                        │ │ fastgate analyze compare --since 7d --project harbor-3c1d2e4f5a6b      │
  │                    │ │                                                                                        │ │ --target web  ⧉ c                                                      │
  │ Machine            │ │                                                                                        │ │                                                                        │
@@ -250,8 +250,8 @@
  │ Settings           │ │ gate --all                                1m 15s │ │ One run       48s, usually 40s to 1m   │
  │ In force         8 │ │ gate --all                                1m 15s │ │               15s                      │
  │ Global        !1 9 │ │ gate --all                                1m 15s │ │ Longest       1m 15s                   │
- │ Project          · │ │ gate --all                                1m 15s │ │                                        │
- │ Project local    · │ │ gate --all                                1m 15s │ │ ── See more ────────────────────────── │
+ │ Project          · │ │ gate --all                                1m 15s │ │ ────────────────────────────────────── │
+ │ Project local    · │ │ gate --all                                1m 15s │ │ See more                               │
  │ Export           · │ │ gate --all                                1m 15s │ │ fastgate analyze machine --since 7d    │
  │                    │ │ gate --all                                1m 15s │ │ --all-projects  ⧉ c                    │
  │ Help             ? │ │ gate --all                                   48s │ │                                        │
@@ -292,8 +292,8 @@
  │ In force         8 │ │ COMMAND              PROJECT         STARTED       WHY                          WAITED │ │ All together  19m 01s                                                  │
  │ Global        !1 9 │ │ gate --all           ● fastgate      5 Dec 19:02   a run of harbor holds 2…     1m 15s │ │ One run       48s, usually 40s to 1m 15s                               │
  │ Project          · │ │ gate --all           ● fastgate      Sun 19:02     a run of harbor holds 2…     1m 15s │ │ Longest       1m 15s                                                   │
- │ Project local    · │ │ gate --all           ● fastgate      Mon 19:02     a run of harbor holds 2…     1m 15s │ │                                                                        │
- │ Export           · │ │ gate --all           ● fastgate      Tue 19:02     a run of harbor holds 2…     1m 15s │ │ ── See more ────────────────────────────────────────────────────────── │
+ │ Project local    · │ │ gate --all           ● fastgate      Mon 19:02     a run of harbor holds 2…     1m 15s │ │ ────────────────────────────────────────────────────────────────────── │
+ │ Export           · │ │ gate --all           ● fastgate      Tue 19:02     a run of harbor holds 2…     1m 15s │ │ See more                                                               │
  │                    │ │ gate --all           ● fastgate      Wed 19:02     a run of harbor holds 2…     1m 15s │ │ fastgate analyze machine --since 7d --all-projects  ⧉ c                │
  │ Help             ? │ │ gate --all           ● fastgate      Thu 19:02     a run of harbor holds 2…     1m 15s │ │                                                                        │
  │ Integrations     · │ │ gate --all           ● fastgate      Fri 19:02     a run of harbor holds 2…     1m 15s │ │                                                                        │
@@ -349,8 +349,8 @@
  │ AI slop guard    · │ │ no pass was there, and …      7    16%   21m 00s │ │ Time       1h 27m                      │
  │ Code quality     · │ ╰──────────────────────────────────────────────────╯ │ Core time  12h 34m                     │
  │                    │ ╭ Targets that ran the longest, 4 of 4 ────────────╮ │ Share      67% of the time they ran    │
- │ Settings           │ │ TARGET                   REUSED    RAN      TIME │ │                                        │
- │ In force         8 │ │ fastgate                      0     21    1h 03m │ │ ── See more ────────────────────────── │
+ │ Settings           │ │ TARGET                   REUSED    RAN      TIME │ │ ────────────────────────────────────── │
+ │ In force         8 │ │ fastgate                      0     21    1h 03m │ │ See more                               │
  │ Global        !1 9 │ │ api                           0     21   47m 55s │ │ fastgate analyze reuse --since 7d      │
  │ Project          · │ │ web                           0     21   14m 00s │ │ --all-projects  ⧉ c                    │
  │ Project local    · │ │ rust                          7      7    3m 44s │ │                                        │
@@ -394,8 +394,8 @@
  │ In force         8 │ │ no pass was there, and no change is named              7     3h 40m     16%    21m 00s │ │ Time       1h 27m                                                      │
  │ Global        !1 9 │ ╰────────────────────────────────────────────────────────────────────────────────────────╯ │ Core time  12h 34m                                                     │
  │ Project          · │ ╭ Targets that ran the longest, 4 of 4 ──────────────────────────────────────────────────╮ │ Share      67% of the time they ran                                    │
- │ Project local    · │ │ TARGET                                       PROJECT         REUSED     RAN       TIME │ │                                                                        │
- │ Export           · │ │ fastgate                                     ● fastgate           0      21     1h 03m │ │ ── See more ────────────────────────────────────────────────────────── │
+ │ Project local    · │ │ TARGET                                       PROJECT         REUSED     RAN       TIME │ │ ────────────────────────────────────────────────────────────────────── │
+ │ Export           · │ │ fastgate                                     ● fastgate           0      21     1h 03m │ │ See more                                                               │
  │                    │ │ api                                          ● harbor             0      21    47m 55s │ │ fastgate analyze reuse --since 7d --all-projects  ⧉ c                  │
  │ Help             ? │ │ web                                          ● harbor             0      21    14m 00s │ │                                                                        │
  │ Integrations     · │ │ rust                                         ● notebook           7       7     3m 44s │ │                                                                        │
@@ -456,8 +456,8 @@
  │ Global        !1 9 │ │                                                  │ │                                        │
  │ Project          · │ │                                                  │ │ Last red  Fri 17:27                    │
  │ Project local    · │ │                                                  │ │ Last run  6394cf546242  ⧉ i            │
- │ Export           · │ │                                                  │ │                                        │
- │                    │ │                                                  │ │ ── See more ────────────────────────── │
+ │ Export           · │ │                                                  │ │ ────────────────────────────────────── │
+ │                    │ │                                                  │ │ See more                               │
  │ Help             ? │ │                                                  │ │ fastgate analyze run 6394cf546242  ⧉ c │
  │ Integrations     · │ │                                                  │ │                                        │
  │                    │ │                                                  │ │                                        │
@@ -496,8 +496,8 @@
  │ In force         8 │ │                                                                                        │ │                                                                        │
  │ Global        !1 9 │ │                                                                                        │ │ Last red  Fri 17:27                                                    │
  │ Project          · │ │                                                                                        │ │ Last run  6394cf546242  ⧉ i                                            │
- │ Project local    · │ │                                                                                        │ │                                                                        │
- │ Export           · │ │                                                                                        │ │ ── See more ────────────────────────────────────────────────────────── │
+ │ Project local    · │ │                                                                                        │ │ ────────────────────────────────────────────────────────────────────── │
+ │ Export           · │ │                                                                                        │ │ See more                                                               │
  │                    │ │                                                                                        │ │ fastgate analyze run 6394cf546242  ⧉ c                                 │
  │ Help             ? │ │                                                                                        │ │                                                                        │
  │ Integrations     · │ │                                                                                        │ │                                                                        │

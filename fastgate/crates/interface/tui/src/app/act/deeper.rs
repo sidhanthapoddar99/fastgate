@@ -222,7 +222,10 @@ impl App {
         } else if let Some(place) = self.trail.pop() {
             *self.state_mut() = place.onto;
             self.page = place.page;
+            // How a run is drawn is no part of the place.
+            let shape = std::mem::take(&mut self.scope.shape);
             self.scope = place.scope;
+            self.scope.shape = shape;
             self.need = Need::Document;
         } else if self.scope.project_on_mut(self.page).take().is_some() {
             self.need = Need::Person;

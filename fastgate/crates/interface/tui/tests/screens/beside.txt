@@ -32,13 +32,13 @@
  │       │ │                                                                                      │
  │       │ │ Time         2m 41s  no usual time yet                                               │
  │       │ │ Reused       4 of 5                                                                  │
- │       │ │                                                                                      │
- │       │ │ ── Run it again ──────────────────────────────────────────────────────────────────── │
+ │       │ │ ──────────────────────────────────────────────────────────────────────────────────── │
+ │       │ │ Run it again                                                                         │
  │       │ │ fastgate gate --all  ⧉ c                                                             │
- │       │ │                                                                                      │
+ │       │ │ ──────────────────────────────────────────────────────────────────────────────────── │
  ╰───────╯ ╰───────────────────────────────────────────────────────── ↓ 21 below, J or the wheel ─╯
 
- ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  p project  t range     ? explain  q quit
+ ↑↓ select  Enter open  / find  s sort  c copy  Tab graph  p project  t range     ? explain  q quit
 === Runs at 150 by 45 ===
   ◆ fastgate  0.1.230                                                                         read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Runs   How did each run go, and where did its time go?
@@ -78,13 +78,13 @@
  │ ━━━━━━━━━━━╸────── │ │                                                                                                                           │
  │ 18.6/41.3/64.0 GiB │ │ Time         2m 41s  no usual time yet                                                                                    │
  │                    │ │ Reused       4 of 5                                                                                                       │
- │ Writes    212 MB/s │ │                                                                                                                           │
- │                    │ │ ── Run it again ───────────────────────────────────────────────────────────────────────────────────────────────────────── │
+ │ Writes    212 MB/s │ │ ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+ │                    │ │ Run it again                                                                                                              │
  │ fastgate slot-3    │ │ fastgate gate --all  ⧉ c                                                                                                  │
- │ ○ this project     │ │                                                                                                                           │
+ │ ○ this project     │ │ ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
  ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────────────────────────── ↓ 21 below, J or the wheel ─╯
 
- ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  p project  t range                                                       ? explain  q quit
+ ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  Tab graph  p project  t range                                            ? explain  q quit
 === Runs at 220 by 60 ===
   ◆ fastgate  0.1.230                                                                                                                                               read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Runs   How did each run go, and where did its time go?
@@ -107,17 +107,17 @@
  │                    │ │ 13:31      ✓ passed    harbor     gate        slot-3        14s   ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒▒▒ │ │                                                                                     │
  │ Settings           │ │ 13:12      ✗ failed    harbor     api         slot-2     2m 31s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓█████████▒ ✗ 3 of 1,212 │ │ Time         2m 41s  no usual time yet                                              │
  │ In force         8 │ │ Fri 18:20  ✓ passed    harbor     vector      slot-1     1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████▒ │ │ Reused       4 of 5                                                                 │
- │ Global        !1 9 │ │ Fri 16:48  ✗ failed !  harbor     gate        slot-3     3m 26s   ··░▓▓▓▓▓▓▓▓▓▓▓▓▓███████▒ ✗ 3 of 1,395 │ │                                                                                     │
- │ Project          · │ │ Fri 15:21  ✗ failed    fastgate   lint        slot-1        21s   ░██████████████████████▒ ✗ plan.rs:88 │ │ ── Run it again ─────────────────────────────────────────────────────────────────── │
+ │ Global        !1 9 │ │ Fri 16:48  ✗ failed !  harbor     gate        slot-3     3m 26s   ··░▓▓▓▓▓▓▓▓▓▓▓▓▓███████▒ ✗ 3 of 1,395 │ │ ─────────────────────────────────────────────────────────────────────────────────── │
+ │ Project          · │ │ Fri 15:21  ✗ failed    fastgate   lint        slot-1        21s   ░██████████████████████▒ ✗ plan.rs:88 │ │ Run it again                                                                        │
  │ Project local    · │ │ Thu 17:05  ✓ passed    harbor     gate        slot-3     2m 50s   ·░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████▒ │ │ fastgate gate --all  ⧉ c                                                            │
- │ Export           · │ │ Thu 16:40  ✓ passed    harbor     gate        slot-3     2m 44s   ░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████▒ │ │                                                                                     │
- │                    │ │ Thu 15:20  ✓ passed    harbor     gate        slot-3     2m 40s   ░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████▒ │ │ ── What it used ─────────────────────────────────────────────────────────────────── │
+ │ Export           · │ │ Thu 16:40  ✓ passed    harbor     gate        slot-3     2m 44s   ░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████▒ │ │ ─────────────────────────────────────────────────────────────────────────────────── │
+ │                    │ │ Thu 15:20  ✓ passed    harbor     gate        slot-3     2m 40s   ░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████▒ │ │ What it used                                                                        │
  │ Help             ? │ │                                                                                                         │ │ Threads      ━━━━━━━━━╸──────────────  9.6 of 24 busy on average                    │
  │ Integrations     · │ │                                                                                                         │ │ Idle         60% of the thread time it held, 32m 23s in all                         │
  │                    │ │                                                                                                         │ │ Memory       ━━━━━━━━━━──────────  6.9 GiB on average, 11.6 GiB at most of 24.0 GiB │
  │                    │ │                                                                                                         │ │ Written      8.4 GB to disk                                                         │
- │                    │ │                                                                                                         │ │                                                                                     │
- │                    │ │                                                                                                         │ │ ── Time line ────────────────────────────────────────────────────────────────────── │
+ │                    │ │                                                                                                         │ │ ─────────────────────────────────────────────────────────────────────────────────── │
+ │                    │ │                                                                                                         │ │ [Time line]  Graph  v                                                               │
  │                    │ │                                                                                                         │ │   2 targets      0s             1m 00s             2m 41s      Took  Result         │
  │                    │ │                                                                                                         │ │   whole run      ···░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████▒    2m 41s  ✓ passed       │
  │                    │ │                                                                                                         │ │   api                 ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████     2m 15s  ✓ 1,208 passed │
@@ -145,7 +145,7 @@
  │ ○ this project     │ │                                                                                                         │ │                                                                                     │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────╯
 
- ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  p project  t range                                                                                                                             ? explain  q quit
+ ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  Tab graph  p project  t range                                                                                                                  ? explain  q quit
 === Errors at 100 by 40 ===
   ◆ fastgate  0.1.230                       read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Errors   What fails, how often, and since when?
@@ -173,8 +173,8 @@
  │ ·     │ ╭ Details ───────────────────────────────────────────────────────────────── ✗ failing ─╮
  │ ·     │ │ Test      sidebar: keeps its width                                                   ▐
  │       │ │ Kind      failed                                                                     ▐
- │ ?     │ │                                                                                      ▐
- │ ·     │ │ ── Why ───────────────────────────────────────────────────────────────────────────── ▐
+ │ ?     │ │ ──────────────────────────────────────────────────────────────────────────────────── ▐
+ │ ·     │ │ Why                                                                                  ▐
  │       │ │ │ timed out after 30s waiting for .sidebar                                           ▐
  │       │ │                                                                                      ▐
  │       │ │ Where     tests/sidebar.spec.ts:31:5 · web                                           ▐
@@ -199,8 +199,8 @@
  │ Disk             5 │ ╭ Causes ──────────────────────────────────────────────────────────╮ ╭ Details ───────────────────────────────── ✗ failing ─╮
  │ Activity         6 │ │    SINCE      KIND       TEST                WHERE          LAST │ │ Test      sidebar: keeps its width                   │
  │ Remote CI        · │ │▌✗  new 14:24  failed     sidebar: keeps it…  ● web         14:24 │ │ Kind      failed                                     │
- │                    │ │ ✗  new 13:12  assertion  create_returns_201  ● api         14:02 │ │                                                      │
- │ Analytics          │ │ !  new 13:48  not run    uv was not found …  ● gate        13:48 │ │ ── Why ───────────────────────────────────────────── │
+ │                    │ │ ✗  new 13:12  assertion  create_returns_201  ● api         14:02 │ │ ──────────────────────────────────────────────────── │
+ │ Analytics          │ │ !  new 13:48  not run    uv was not found …  ● gate        13:48 │ │ Why                                                  │
  │ Analytics        · │ │ ~  2 Dec      failed     a_full_machine_wa…  ● fastgate    11:08 │ │ │ timed out after 30s waiting for .sidebar           │
  │ Improve          7 │ │ ~  9 Dec      failed     binds_once          ● unit          Thu │ │                                                      │
  │ Vulnerable    !2 · │ │ ✓  11 Dec     assertion  rename_returns_200  ● api           Fri │ │ Where     tests/sidebar.spec.ts:31:5 · web           │
@@ -212,12 +212,12 @@
  │ Global        !1 9 │ │ ✓  9 Dec      failed     case                ● web           Wed │ │ Last run  df3b3ede94d5  ⧉ i  by 0.1.230              │
  │ Project          · │ │ ✓  8 Dec      failed     case                ● lint          Tue │ │                                                      │
  │ Project local    · │ │ ✓  8 Dec      failed     names_no_change     ● vector        Tue │ │ Log       …or-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log │
- │ Export           · │ │ ✓  7 Dec      failed     case                ● rust          Mon │ │                                                      │
- │                    │ │                                                                  │ │ ── Run it again ──────────────────────────────────── │
+ │ Export           · │ │ ✓  7 Dec      failed     case                ● rust          Mon │ │ ──────────────────────────────────────────────────── │
+ │                    │ │                                                                  │ │ Run it again                                         │
  │ Help             ? │ │                                                                  │ │ fastgate run --no-fail-fast web --case 'sidebar:     │
  │ Integrations     · │ │                                                                  │ │ keeps its width'  ⧉ c                                │
- │                    │ │                                                                  │ │                                                      │
- │ Machine            │ │                                                                  │ │ ── Open the run ──────────────────────────────────── │
+ │                    │ │                                                                  │ │ ──────────────────────────────────────────────────── │
+ │ Machine            │ │                                                                  │ │ Open the run                                         │
  │ Processor      72% │ │                                                                  │ │ 14:24: harbor · web in slot-3  [open] o opens        │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                                  │ │                                                      │
  │ 18.8/23.1/32       │ │                                                                  │ │                                                      │
@@ -245,8 +245,8 @@
  │ Disk             5 │ ╭ Causes ─────────────────────────────────────────────────────────────────────────────────────────────────╮ ╭ Details ──────────────────────────────────────────────────────────────── ✗ failing ─╮
  │ Activity         6 │ │    SINCE      KIND       TEST                WHERE                  FILE              RUNS EVER    LAST │ │ Test      sidebar: keeps its width                                                  │
  │ Remote CI        · │ │▌✗  new 14:24  failed     sidebar: keeps it…  ● harbor · web         sidebar.spec.ts           1   14:24 │ │ Kind      failed                                                                    │
- │                    │ │ ✗  new 13:12  assertion  create_returns_201  ● harbor · api         projects.rs:118           4   14:02 │ │                                                                                     │
- │ Analytics          │ │ !  new 13:48  not run    uv was not found …  ● lumen · gate         —                         1   13:48 │ │ ── Why ──────────────────────────────────────────────────────────────────────────── │
+ │                    │ │ ✗  new 13:12  assertion  create_returns_201  ● harbor · api         projects.rs:118           4   14:02 │ │ ─────────────────────────────────────────────────────────────────────────────────── │
+ │ Analytics          │ │ !  new 13:48  not run    uv was not found …  ● lumen · gate         —                         1   13:48 │ │ Why                                                                                 │
  │ Analytics        · │ │ ~  2 Dec      failed     a_full_machine_wa…  ● fastgate · fastgate  src/lock.rs:204           5   11:08 │ │ │ timed out after 30s waiting for .sidebar                                          │
  │ Improve          7 │ │ ~  9 Dec      failed     binds_once          ● lumen · unit         —                         2     Thu │ │                                                                                     │
  │ Vulnerable    !2 · │ │ ✓  11 Dec     assertion  rename_returns_200  ● harbor · api         projects.rs:161           1     Fri │ │ Where     tests/sidebar.spec.ts:31:5 · web                                          │
@@ -258,11 +258,11 @@
  │ Global        !1 9 │ │ ✓  9 Dec      failed     case                ● harbor · web         —                         3     Wed │ │ Last run  df3b3ede94d5  ⧉ i  by 0.1.230                                             │
  │ Project          · │ │ ✓  8 Dec      failed     case                ● fastgate · lint      —                         1     Tue │ │                                                                                     │
  │ Project local    · │ │ ✓  8 Dec      failed     names_no_change     ● harbor · vector      contract.rs:99            1     Tue │ │ Log       ~/.fastgate/runs/harbor-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log            │
- │ Export           · │ │ ✓  7 Dec      failed     case                ● notebook · rust      —                         1     Mon │ │                                                                                     │
- │                    │ │                                                                                                         │ │ ── Run it again ─────────────────────────────────────────────────────────────────── │
+ │ Export           · │ │ ✓  7 Dec      failed     case                ● notebook · rust      —                         1     Mon │ │ ─────────────────────────────────────────────────────────────────────────────────── │
+ │                    │ │                                                                                                         │ │ Run it again                                                                        │
  │ Help             ? │ │                                                                                                         │ │ fastgate run --no-fail-fast web --case 'sidebar: keeps its width'  ⧉ c              │
- │ Integrations     · │ │                                                                                                         │ │                                                                                     │
- │                    │ │                                                                                                         │ │ ── Open the run ─────────────────────────────────────────────────────────────────── │
+ │ Integrations     · │ │                                                                                                         │ │ ─────────────────────────────────────────────────────────────────────────────────── │
+ │                    │ │                                                                                                         │ │ Open the run                                                                        │
  │                    │ │                                                                                                         │ │ 14:24: harbor · web in slot-3  [open] o opens                                       │
  │                    │ │                                                                                                         │ │                                                                                     │
  │                    │ │                                                                                                         │ │                                                                                     │
@@ -329,8 +329,8 @@
  │       │ │ Slow runs 4m 10s                                                                     │
  │       │ │ Runs      63                                                                         │
  │       │ │                                                                                      │
- │       │ │                                                                                      │
- │       │ │ ── See all ───────────────────────────────────────────────────────────────────────── │
+ │       │ │ ──────────────────────────────────────────────────────────────────────────────────── │
+ │       │ │ See all                                                                              │
  │       │ │ fastgate times --slowest 20 -- fastgate  ⧉ c                                         │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────────────────────────╯
 
@@ -374,8 +374,8 @@
  │ ━━━━━━━━━━━╸────── │ │                                                                  │ │   usual 9.9s  newest 9.9s                            │
  │ 18.6/41.3/64.0 GiB │ │                                                                  │ │ run::reuse::a_changed_input_runs_fresh               │
  │                    │ │                                                                  │ │   usual 7.4s  newest 7.4s                            │
- │ Writes    212 MB/s │ │                                                                  │ │                                                      │
- │                    │ │                                                                  │ │ ── See all ───────────────────────────────────────── │
+ │ Writes    212 MB/s │ │                                                                  │ │ ──────────────────────────────────────────────────── │
+ │                    │ │                                                                  │ │ See all                                              │
  │ fastgate slot-3    │ │                                                                  │ │ fastgate times --slowest 20 -- fastgate  ⧉ c         │
  │ ○ this project     │ │                                                                  │ │                                                      │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────╯
@@ -421,8 +421,8 @@
  │                    │ │                                                                                                         │ │ queue::lease::a_dead_holder_is_retired                      4.8s     4.8s           │
  │                    │ │                                                                                                         │ │ cache::sampling::finds_a_wrong_pass                         3.1s     3.1s           │
  │                    │ │                                                                                                         │ │ lint::changed_files_only                                    1.9s     1.9s           │
- │                    │ │                                                                                                         │ │                                                                                     │
- │                    │ │                                                                                                         │ │ ── See all ──────────────────────────────────────────────────────────────────────── │
+ │                    │ │                                                                                                         │ │ ─────────────────────────────────────────────────────────────────────────────────── │
+ │                    │ │                                                                                                         │ │ See all                                                                             │
  │                    │ │                                                                                                         │ │ fastgate times --slowest 20 -- fastgate  ⧉ c                                        │
  │                    │ │                                                                                                         │ │                                                                                     │
  │                    │ │                                                                                                         │ │                                                                                     │

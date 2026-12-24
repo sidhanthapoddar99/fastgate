@@ -35,7 +35,6 @@ struct Step {
     state: State,
     /// How many workers run it now.
     running: usize,
-    failed: bool,
     started: Option<Instant>,
     ended: Option<Instant>,
 }
@@ -83,7 +82,6 @@ impl Model {
                     name: name.clone(),
                     state: State::Queued,
                     running: 0,
-                    failed: false,
                     started: None,
                     ended: None,
                 });
@@ -149,7 +147,7 @@ impl Model {
     }
 
     /// The step starts, or it ended and `passed` or not. Targets that prepare apart run it once
-    /// each, and then it runs until the last of them told its end.
+    /// each. Then it runs until the last of them told its end, and is red from the first failure on.
     pub(crate) fn step(&mut self, name: &str, passed: Option<bool>, now: Instant) -> bool {
         let Some(step) = self.steps.iter_mut().find(|step| step.name == name) else {
             return false;
@@ -159,13 +157,14 @@ impl Model {
             None => step.running + 1,
             Some(_) => step.running.saturating_sub(1),
         };
-        step.failed |= passed == Some(false);
-        step.ended = (step.running == 0).then_some(now);
-        let state = match (step.running, step.failed) {
-            (0, true) => State::Failed,
-            (0, false) => State::Passed,
+        let state = match (step.state, passed) {
+            (State::Failed, _) | (_, Some(false)) => State::Failed,
+            _ if step.running == 0 => State::Passed,
             _ => State::Running,
         };
+        if step.state != State::Failed {
+            step.ended = (state != State::Running).then_some(now);
+        }
         std::mem::replace(&mut step.state, state) != state
     }
 

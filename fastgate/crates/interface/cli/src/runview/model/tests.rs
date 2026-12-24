@@ -247,6 +247,31 @@ fn a_step_is_shown_with_its_targets_and_ends_with_the_last_that_needs_it() {
     assert_eq!(doing.targets[1].needs, ["gen", "assets"]);
 }
 
+#[test]
+fn a_step_is_red_from_its_first_failure_on_though_other_targets_still_run_it() {
+    let origin = Instant::now();
+    let at = |n| origin + secs(n);
+    let needing = |name: &str| Planned {
+        needs: vec!["gen".into()],
+        ..planned(name, None, None)
+    };
+    let mut model = Model::new(origin, vec![needing("api"), needing("web")]);
+    let shown = |model: &Model, n| {
+        let step = model.shown((at(n), n * 1_000)).steps.remove(0);
+        (step.state.name(), step.ended_ms)
+    };
+    assert!(model.step("gen", None, at(1)));
+    assert!(!model.step("gen", None, at(1)));
+    assert!(
+        model.step("gen", Some(false), at(2)),
+        "the first one failed"
+    );
+    model.end("api", State::NotRun, at(2));
+    assert_eq!(shown(&model, 3), ("failed", Some(2_000)));
+    assert!(!model.step("gen", Some(true), at(4)), "it stays red");
+    assert_eq!(shown(&model, 5), ("failed", Some(2_000)));
+}
+
 /// Tells `model` of the tests of `target` that run at `now`: their names, how many seconds they
 /// have run, and what is usual for them in milliseconds.
 fn runs(

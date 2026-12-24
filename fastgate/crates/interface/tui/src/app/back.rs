@@ -8,6 +8,7 @@ use super::opened::{Opened, Pane, What};
 use super::trail::Choice;
 use super::{App, Effect, Need};
 use crate::model::look::{Colour, Days, Measure, Tab};
+use crate::model::shape::Shows;
 use crate::model::study::Study;
 use crate::model::totals::Range;
 use crate::pages::{Page, RowKey};
@@ -72,6 +73,7 @@ impl App {
             ("tab", look.tab.handed_name().to_owned()),
             ("measure", look.measure.name().to_owned()),
             ("colour", look.colour.name().to_owned()),
+            ("run-shown-as", scope.shape.shows.handed_name().to_owned()),
             ("find", self.state().find.clone()),
         ];
         if let Upgrade::Installed { found, .. } = &self.upgrade {
@@ -153,6 +155,9 @@ impl App {
         scope.temporary = said("temporary") == Some("shown");
         scope.range = known(&RANGES, range, said("days")).unwrap_or(scope.range);
         scope.study = Study::of_handed(said);
+        let shape = &mut scope.shape;
+        shape.shows =
+            known(&Shows::ALL, Shows::handed_name, said("run-shown-as")).unwrap_or(shape.shows);
         let look = &mut scope.look;
         look.days = known(&DAYS, Days::short, said("graph-days")).unwrap_or(look.days);
         look.tab = known(&Tab::ALL, Tab::handed_name, said("tab")).unwrap_or(look.tab);

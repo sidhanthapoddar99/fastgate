@@ -143,6 +143,7 @@ fn run(project: &str) -> Command {
         reused: Vec::new(),
         units: Vec::new(),
         failures: Vec::new(),
+        graph: None,
     }
 }
 

@@ -1,0 +1,309 @@
+=== 13 targets, 110 cells, 24 lines ===
+ Scripts                 Tests
+ ✓ gen-types   3s  ───┬─ ✓ parser         480 passed    28s
+                      ├─ ✓ api            1,208 passed  47s
+                      ├─ ✓ clients        66 passed     13s
+ ✓ ui-bundle  14s  ━┱─┴─ ✓ contract       19 passed     11s
+                    ┡━━━ ✓ browser        74 passed     39s ◂
+                    └─── ✓ visual         31 passed     17s
+                         ✓ vector         212 passed    31s
+                         ✓ db-migrations  49 passed     20s
+                         ✓ docs           12 passed      6s
+ = 4 reused: queue, status, store, web  z shows each
+◂ browser ended last, and it started once ui-bundle was done
+Builds are not recorded one by one: each is in the time of its target
+=== 13 targets, 56 cells, 16 lines ===
+ ✓ gen-types                                        3s
+ ├ ✓ parser         480 passed                     28s
+ ├ ✓ api            1,208 passed                   47s
+ └ ✓ clients        66 passed                      13s
+ ✓ ui-bundle                                       14s
+ ┠ ✓ contract       19 passed, also needs gen-ty…  11s
+ ┡ ✓ browser        74 passed                      39s ◂
+ └ ✓ visual         31 passed                      17s
+ ✓ vector           212 passed                     31s
+ ✓ db-migrations    49 passed                      20s
+ ✓ docs             12 passed                       6s
+ = 4 reused: queue, status, store, web  z shows each
+◂ browser ended last, and it started once ui-bundle was
+done
+Builds are not recorded one by one: each is in the time
+of its target
+=== 13 targets, a red script, 110 cells, 24 lines ===
+ Scripts                           Tests
+ ✓ gen-types             3s  ━━━┱─ ✓ parser         480 passed       28s
+                                ┡━ ✓ api            1,208 passed     47s ◂
+                                ├─ ✓ clients        66 passed        13s
+ ✗ ui-bundle  blocks 3  14s  ─┬─┴─ ! contract       blocked by ui-bundle
+                              ├─── ! browser        blocked by ui-bundle
+                              └─── ! visual         blocked by ui-bundle
+                                   ✓ vector         212 passed       31s
+                                   ✓ db-migrations  49 passed        20s
+                                   ✓ docs           12 passed         6s
+ = 4 reused: queue, status, store, web  z shows each
+◂ api ended last, and it started once gen-types was done
+Builds are not recorded one by one: each is in the time of its target
+=== 13 targets, a red script, 56 cells, 16 lines ===
+ ✓ gen-types                                        3s
+ ┠ ✓ parser         480 passed                     28s
+ ┡ ✓ api            1,208 passed                   47s ◂
+ └ ✓ clients        66 passed                      13s
+ ✗ ui-bundle        blocks 3                       14s
+ ├ ! contract       blocked by ui-bundle, also needs …
+ ├ ! browser        blocked by ui-bundle
+ └ ! visual         blocked by ui-bundle
+ ✓ vector           212 passed                     31s
+ ✓ db-migrations    49 passed                      20s
+ ✓ docs             12 passed                       6s
+ = 4 reused: queue, status, store, web  z shows each
+◂ api ended last, and it started once gen-types was done
+Builds are not recorded one by one: each is in the time
+of its target
+=== 13 targets at work, 110 cells, 24 lines ===
+ Scripts                        Tests
+ ✓ gen-types          3s  ───┬─ ▶ parser                  16s of ~28s
+                             ├─ ▶ api                     16s of ~28s
+                             ├─ ▷ clients                 16s of ~28s
+                             ├─ = queue          reused
+                             ├─ = status         reused
+                             ├─ = store          reused
+                             ├─ = web            reused
+ ▶ ui-bundle         16s  ─┬─┴─ … contract       waiting         ~28s
+                           ├─── … browser        waiting         ~28s
+                           └─── … visual         waiting         ~28s
+                                ▶ vector                  16s of ~28s
+                                · db-migrations  ready           ~28s
+                                ✓ docs                             6s
+=== 13 targets at work, 56 cells, 16 lines ===
+ ✓ gen-types                                        3s
+ ├ ▶ parser                                16s of ~28s
+ ├ ▶ api                                   16s of ~28s
+ ├ ▷ clients                               16s of ~28s
+ ├ = queue          reused
+ ├ = status         reused
+ ├ = store          reused
+ └ = web            reused
+ ▶ ui-bundle                                       16s
+ ├ … contract       waiting, also needs …         ~28s
+ ├ … browser        waiting                       ~28s
+ └ … visual         waiting                       ~28s
+ ▶ vector                                  16s of ~28s
+ · db-migrations    ready                         ~28s
+ ✓ docs                                             6s
+=== 13 targets at work, one red, 110 cells, 24 lines ===
+ Scripts                        Tests
+ ✓ gen-types          3s  ───┬─ ✗ parser                           6s
+                             ├─ ▶ api                     16s of ~28s
+                             ├─ ▷ clients                 16s of ~28s
+                             ├─ = queue          reused
+                             ├─ = status         reused
+                             ├─ = store          reused
+                             ├─ = web            reused
+ ▶ ui-bundle         16s  ─┬─┴─ … contract       waiting         ~28s
+                           ├─── … browser        waiting         ~28s
+                           └─── … visual         waiting         ~28s
+                                ▶ vector                  16s of ~28s
+                                · db-migrations  ready           ~28s
+                                ✓ docs                             6s
+=== 13 targets at work, one red, 56 cells, 16 lines ===
+ ✓ gen-types                                        3s
+ ├ ✗ parser                                         6s
+ ├ ▶ api                                   16s of ~28s
+ ├ ▷ clients                               16s of ~28s
+ ├ = queue          reused
+ ├ = status         reused
+ ├ = store          reused
+ └ = web            reused
+ ▶ ui-bundle                                       16s
+ ├ … contract       waiting, also needs …         ~28s
+ ├ … browser        waiting                       ~28s
+ └ … visual         waiting                       ~28s
+ ▶ vector                                  16s of ~28s
+ · db-migrations    ready                         ~28s
+ ✓ docs                                             6s
+=== a gate, 110 cells, 24 lines ===
+ Scripts                  Checks                  Tests
+ ✓ fetch-rules  2s  ───── ✓ lint  3 checks  10s
+ ✓ gen-types    3s  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ✓ api  1,208 passed  37s ◂
+ = 2 reused: web, typecheck  z shows each
+◂ api ended last, and it started once gen-types was done
+It waited 4s for a free build folder before it queued
+Builds are not recorded one by one: each is in the time of its target
+=== a gate, 56 cells, 16 lines ===
+ ✓ fetch-rules                   2s
+ └ ✓ lint         3 checks      10s
+ ✓ gen-types                     3s
+ ┗ ✓ api          1,208 passed  37s ◂
+ = 2 reused: web, typecheck  z shows each
+◂ api ended last, and it started once gen-types was done
+It waited 4s for a free build folder before it queued
+Builds are not recorded one by one: each is in the time
+of its target
+=== 100 targets, 110 cells, 24 lines ===
+ Scripts              Tests
+ ✓ gen-types  3s  ─┬─ ✓ crate-14  40 passed    13s
+                   ├─ ✓ crate-17  40 passed    12s
+                   ├─ ✓ crate-25  40 passed    13s
+                   ├─ ✓ crate-28  40 passed    12s
+                   ├─ ✓ crate-47  40 passed    13s
+                   ├─ ✓ crate-50  40 passed    12s
+                   ├─ ✓ crate-58  40 passed    13s
+                   ├─ ✓ crate-61  40 passed    12s
+                   ├─ ✓ crate-80  40 passed    13s
+                   ├─ ✓ crate-83  40 passed    12s
+                   ├─ ✓ crate-91  40 passed    13s
+                   ├─ ✓ crate-94  40 passed    12s
+                   ├─ ✓ crate-97  40 passed    11s ◂
+                   └─ ✓ 53 more   passed     ≤ 11s
+                      ✓ crate-03  40 passed    13s
+                      ✓ crate-06  40 passed    12s
+                      ✓ crate-36  40 passed    13s
+                      ✓ crate-39  40 passed    12s
+                      ✓ crate-69  40 passed    13s
+                      ✓ crate-72  40 passed    12s
+                      ✓ 28 more   passed     ≤ 11s
+◂ crate-97 ended last
+Builds are not recorded one by one: each is in the time of its target
+=== 100 targets, 56 cells, 16 lines ===
+ ✓ gen-types                  3s
+ ├ ✓ crate-14   40 passed    13s
+ ├ ✓ crate-25   40 passed    13s
+ ├ ✓ crate-47   40 passed    13s
+ ├ ✓ crate-58   40 passed    13s
+ ├ ✓ crate-80   40 passed    13s
+ ├ ✓ crate-91   40 passed    13s
+ ├ ✓ crate-97   40 passed    11s ◂
+ └ ✓ 59 more    passed     ≤ 12s
+ ✓ crate-03     40 passed    13s
+ ✓ crate-36     40 passed    13s
+ ✓ crate-69     40 passed    13s
+ ✓ 31 more      passed     ≤ 12s
+◂ crate-97 ended last
+Builds are not recorded one by one: each is in the time
+of its target
+=== 100 targets, one red, 110 cells, 24 lines ===
+ Scripts              Tests
+ ✓ gen-types  3s  ─┬─ ✓ crate-14  40 passed                    13s
+                   ├─ ✓ crate-17  40 passed                    12s
+                   ├─ ✓ crate-20  40 passed                    11s
+                   ├─ ✓ crate-25  40 passed                    13s
+                   ├─ ✓ crate-28  40 passed                    12s
+                   ├─ ✗ crate-40  2 of 40 failed, blocks 12     8s
+                   ├─ ✓ crate-47  40 passed                    13s
+                   ├─ ✓ crate-50  40 passed                    12s
+                   ├─ ✓ crate-58  40 passed                    13s
+                   ├─ ✓ crate-61  40 passed                    12s
+                   ├─ ✓ crate-80  40 passed                    13s ◂
+                   ├─ ✓ crate-83  40 passed                    12s
+                   └─ ! 54 more   8 not run, 46 passed       ≤ 11s
+                      ✓ crate-03  40 passed                    13s
+                      ✓ crate-06  40 passed                    12s
+                      ✓ crate-09  40 passed                    11s
+                      ✓ crate-36  40 passed                    13s
+                      ✓ crate-39  40 passed                    12s
+                      ✓ crate-69  40 passed                    13s
+                      ✓ crate-72  40 passed                    12s
+                      ! 27 more   4 not run, 23 passed       ≤ 11s
+◂ crate-80 ended last
+Builds are not recorded one by one: each is in the time of its target
+=== 100 targets, one red, 56 cells, 16 lines ===
+ ✓ gen-types                                  3s
+ ├ ✓ crate-14   40 passed                    13s
+ ├ ✓ crate-25   40 passed                    13s
+ ├ ✗ crate-40   2 of 40 failed, blocks 12     8s
+ ├ ✓ crate-47   40 passed                    13s
+ ├ ✓ crate-58   40 passed                    13s
+ ├ ✓ crate-80   40 passed                    13s ◂
+ └ ! 60 more    8 not run, 52 passed       ≤ 12s
+ ✓ crate-03     40 passed                    13s
+ ✓ crate-06     40 passed                    12s
+ ✓ crate-36     40 passed                    13s
+ ✓ crate-69     40 passed                    13s
+ ! 30 more      4 not run, 26 passed       ≤ 12s
+◂ crate-80 ended last
+Builds are not recorded one by one: each is in the time
+of its target
+=== 100 targets at work, 110 cells, 24 lines ===
+ Scripts                      Tests
+ ✓ gen-types          2s  ─┬─ ▶ crate-31          11s of ~28s
+                           ├─ ▶ crate-32          11s of ~28s
+                           ├─ ▶ crate-34          11s of ~28s
+                           ├─ ▶ crate-35          11s of ~28s
+                           ├─ ▷ crate-37          10s of ~28s
+                           ├─ ▷ crate-38          10s of ~28s
+                           ├─ · crate-40  ready          ~28s
+                           ├─ · crate-41  ready          ~28s
+                           ├─ · crate-43  ready          ~28s
+                           ├─ · crate-44  ready          ~28s
+                           ├─ · crate-46  ready          ~28s
+                           ├─ · crate-47  ready          ~28s
+                           ├─ · crate-49  ready          ~28s
+                           ├─ · crate-50  ready          ~28s
+                           └─ · 52 more   32 ready, 20 passed
+                              ▶ crate-30          11s of ~28s
+                              ▶ crate-33          11s of ~28s
+                              ▷ crate-36          10s of ~28s
+                              ▷ crate-39          10s of ~28s
+                              · crate-42  ready          ~28s
+                              · crate-45  ready          ~28s
+                              · crate-48  ready          ~28s
+                              · 27 more   17 ready, 10 passed
+=== 100 targets at work, 56 cells, 16 lines ===
+ ✓ gen-types                     2s
+ ├ ▶ crate-31           11s of ~28s
+ ├ ▶ crate-32           11s of ~28s
+ ├ ▶ crate-34           11s of ~28s
+ ├ ▶ crate-35           11s of ~28s
+ ├ ▷ crate-37           10s of ~28s
+ ├ ▷ crate-38           10s of ~28s
+ ├ · crate-40   ready          ~28s
+ ├ · crate-41   ready          ~28s
+ └ · 58 more    38 ready, 20 passed
+ ▶ crate-30             11s of ~28s
+ ▶ crate-33             11s of ~28s
+ ▷ crate-36             10s of ~28s
+ ▷ crate-39             10s of ~28s
+ · crate-42     ready          ~28s
+ · 29 more      19 ready, 10 passed
+=== 100 targets at work, one red, 110 cells, 24 lines ===
+ Scripts                      Tests
+ ✓ gen-types          2s  ─┬─ ✓ crate-01                    5.1s
+                           ├─ ✓ crate-02                    5.2s
+                           ├─ ✓ crate-04                    5.4s
+                           ├─ ✓ crate-05                    5.5s
+                           ├─ ✗ crate-07  blocks 60           5s
+                           ├─ ✓ crate-08                    5.8s
+                           ├─ ✓ crate-10                      6s
+                           ├─ ▶ crate-31             11s of ~28s
+                           ├─ ▶ crate-32             11s of ~28s
+                           ├─ ▶ crate-34             11s of ~28s
+                           ├─ ▶ crate-35             11s of ~28s
+                           ├─ ▷ crate-37             10s of ~28s
+                           ├─ ▷ crate-38             10s of ~28s
+                           └─ ! 53 more   40 not run, 13 passed
+                              ✓ crate-00                      5s
+                              ✓ crate-03                    5.3s
+                              ✓ crate-06                    5.6s
+                              ✓ crate-09                    5.9s
+                              ▶ crate-30             11s of ~28s
+                              ▶ crate-33             11s of ~28s
+                              ▷ crate-36             10s of ~28s
+                              ▷ crate-39             10s of ~28s
+                              ! 26 more   20 not run, 6 passed
+=== 100 targets at work, one red, 56 cells, 16 lines ===
+ ✓ gen-types                        2s
+ ├ ✓ crate-01                     5.1s
+ ├ ✗ crate-07   blocks 60           5s
+ ├ ▶ crate-31              11s of ~28s
+ ├ ▶ crate-32              11s of ~28s
+ ├ ▶ crate-34              11s of ~28s
+ ├ ▶ crate-35              11s of ~28s
+ ├ ▷ crate-37              10s of ~28s
+ ├ ▷ crate-38              10s of ~28s
+ └ ! 58 more    40 not run, 18 passed
+ ✓ crate-00                         5s
+ ▶ crate-30                11s of ~28s
+ ▶ crate-33                11s of ~28s
+ ▷ crate-36                10s of ~28s
+ ▷ crate-39                10s of ~28s
+ ! 29 more      20 not run, 9 passed

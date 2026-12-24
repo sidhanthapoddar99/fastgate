@@ -7,7 +7,7 @@ use crate::model::study::View;
 use crate::pages::{Copied, Page};
 use crate::shell::layout::Body;
 use crate::testing::{Stage, story};
-use crate::widgets::details::{Button, TITLE, button, copied};
+use crate::widgets::details::{self, Button, TITLE, button, copied};
 use crate::widgets::panel;
 use crate::widgets::plain;
 use ratatui::crossterm::event::{MouseButton, MouseEventKind};
@@ -59,10 +59,36 @@ fn every_row_of_every_page_is_told_under_the_title_details() {
     }
 }
 
-/// A divider has its name and its line and nothing else, so no word of a run stands where a
-/// person looks for the start of a part.
+/// The names of the parts in these lines. A rule has no word in it, and one stands over each name
+/// that has a line before it. Only a box that does not scroll saves that line.
+fn parts(
+    cx: &crate::cx::Cx<'_>,
+    mut lines: Vec<Line<'static>>,
+    (width, rows): (u16, u16),
+) -> Vec<String> {
+    details::ruled(cx.theme, &mut lines, width);
+    let rule = "─".repeat(width.into());
+    let texts: Vec<String> = lines.iter().map(|l| plain(&l.spans)).collect();
+    for text in texts.iter().filter(|text| text.starts_with('─')) {
+        assert_eq!(*text, rule);
+    }
+    let named = (0..lines.len()).filter(|at| details::is_name(&lines[*at]));
+    let named = named.map(|at| {
+        let is_ruled = at == 0 || rows < ALL || texts[at - 1] == rule;
+        assert!(is_ruled, "{width}: {} in {texts:#?}", texts[at]);
+        texts[at].clone()
+    });
+    named.collect()
+}
+
+/// The names of the two pictures of a run, the open one marked, and the key that switches.
+const TIME_LINE: &str = "[Time line]  Graph  v";
+const NOW: &str = "[What runs now]  Graph  v";
+
+/// A rule has no name in it, and a name has nothing beside it, so no word of a run stands where a
+/// person looks for the start of a part. Only the picture of a run names both of its forms.
 #[test]
-fn a_divider_of_the_details_holds_its_name_and_a_line_to_the_edge() {
+fn a_part_of_the_details_has_its_name_alone_under_a_rule() {
     use crate::pages::opened::tests::{refused::missing_program, stopped};
     use fastgate_status::{CommandRun, Part};
     let changes: [fn(&mut CommandRun); 4] =
@@ -91,15 +117,7 @@ fn a_divider_of_the_details_holds_its_name_and_a_line_to_the_edge() {
                 for (width, rows) in [(40, 8), (60, 20), (41, ALL), (100, ALL)] {
                     let room = crate::pages::Room { width, rows };
                     let lines = shown.model.detail(&cx, at, room).lines;
-                    for line in lines.iter().map(|l| plain(&l.spans)) {
-                        let Some(rest) = line.strip_prefix("── ") else {
-                            continue;
-                        };
-                        let name = rest.trim_end_matches('─');
-                        assert!(name.ends_with(' ') && !name.contains('─'), "{keys}: {line}");
-                        assert_eq!(crate::fmt::cells(&line), usize::from(width), "{line}");
-                        seen.insert(name.trim_end().to_owned());
-                    }
+                    seen.extend(parts(&cx, lines, (width, rows)));
                 }
             }
         }
@@ -110,11 +128,11 @@ fn a_divider_of_the_details_holds_its_name_and_a_line_to_the_edge() {
         "Why it failed",
         "Why it could not run",
         "How far it got",
-        "Time line",
-        "What runs now",
+        TIME_LINE,
+        NOW,
         "Open the run",
     ] {
-        assert!(seen.contains(name), "{name} is not in {seen:?}");
+        assert!(seen.remove(name), "{name} is not in {seen:?}");
     }
     let odd = seen
         .iter()

@@ -3,6 +3,7 @@
 use super::Listing;
 use super::window::list;
 use super::{duration, lines, measured, parts, unsigned};
+use crate::commands::records::fill_graphs;
 use crate::commands::{Busy, Cases, Cause, Command, Failed, Phases, Reused, TargetCost, Waits};
 use crate::commands::{columns, units};
 use fastgate_base::starter::Starter;
@@ -29,7 +30,18 @@ pub(super) fn recent(
             command,
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    whole(conn, written, out)
+    listed(conn, written, out)
+}
+
+/// `commands` whole, each with what its targets needed, as a list shows them.
+pub(super) fn listed(
+    conn: &Connection,
+    written: u32,
+    commands: Vec<Command>,
+) -> rusqlite::Result<Vec<Command>> {
+    let mut commands = whole(conn, written, commands)?;
+    fill_graphs(conn, written, &mut commands)?;
+    Ok(commands)
 }
 
 /// How many columns of its own [`columns`] reads before the newer ones.
@@ -120,6 +132,7 @@ pub(in crate::commands) fn command(row: &Row<'_>) -> rusqlite::Result<Command> {
         reused: Vec::new(),
         units: Vec::new(),
         failures: Vec::new(),
+        graph: None,
     };
     columns::read(columns::OF_RUN, (row, OF_RUN), &mut command)?;
     Ok(command)

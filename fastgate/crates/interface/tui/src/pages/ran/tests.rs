@@ -100,7 +100,7 @@ fn a_running_run_lists_what_each_of_its_targets_does() {
     has(
         &screen,
         &[
-            "── What runs now ─",
+            "│ [What runs now]  Graph  v ",
             "Targets      5: 1 running, 1 building, 1 queued, 2 passed",
             "▌⠦  ● harbor     5 targets",
         ],
@@ -192,7 +192,7 @@ fn a_running_run_of_one_target_has_its_line_too() {
     in_order(
         &screen,
         &[
-            "── What runs now ─",
+            "│ [What runs now]  Graph  v ",
             "Targets      1: 1 running",
             "▶ api ",
             "running 1m 10s of ~2m 20s",
@@ -260,12 +260,12 @@ fn a_finished_run_tells_its_use_and_then_its_time_with_its_targets() {
     in_order(
         &screen,
         &[
-            "── What it used",
+            "│ What it used ",
             "9.6 of 24 busy on average",
             "60% of the thread time it held",
             "6.9 GiB on average, 11.6 GiB at most",
             "8.4 GB to disk",
-            "── Time line ──",
+            "│ [Time line]  Graph  v ",
             "2 targets",
             "whole run",
             "2m 41s  ✓ passed",
@@ -288,7 +288,7 @@ fn the_last_runs_come_before_the_time_line_on_now() {
         now.press("J");
         all.push_str(&now.screen(SIZE.0, SIZE.1));
     }
-    in_order(&all, &["── What it used", "Last runs", "── Time line ─"]);
+    in_order(&all, &["│ What it used ", "Last runs", "│ [Time line] "]);
 }
 
 /// How many threads a run kept busy is one number, wherever it stands: over the time in which it
@@ -403,7 +403,7 @@ fn friday(change: impl FnOnce(&mut fastgate_status::CommandRun), size: (u16, u16
     stage
 }
 
-/// The part "Time line" of the details of Friday's gate, changed like this, in so many cells.
+/// The time line in the details of Friday's gate, changed like this, in so many cells.
 fn time_line(change: impl FnOnce(&mut fastgate_status::CommandRun), width: u16) -> Vec<String> {
     let mut stage = friday(change, SIZE);
     let cx = stage.app().cx().expect("a document");
@@ -468,10 +468,10 @@ fn a_run_of_one_target_has_the_time_line_and_its_table_as_one_of_many() {
         in_order(
             &screen,
             &[
-                "── Run it again",
-                "── What it used",
-                "── Why it failed",
-                "── Time line ─",
+                "│ Run it again ",
+                "│ What it used ",
+                "│ Why it failed ",
+                "│ [Time line] ",
                 "1 target ",
             ],
         );
@@ -525,7 +525,7 @@ fn a_run_without_a_table_says_what_each_part_of_its_bar_is() {
         assert!(lines[3].contains("saved 1m 44s"), "{lines:#?}");
     }
     let screen = friday(reused, TALL).screen(TALL.0, TALL.1);
-    has(&screen, &["── Time line ─", "reused, saved 49s"]);
+    has(&screen, &["│ [Time line] ", "reused, saved 49s"]);
 }
 
 #[test]

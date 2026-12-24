@@ -1,11 +1,12 @@
 //! The rows at the foot: the keys that do something now, and above them a notice or the text
 //! that is looked for.
 
+mod run;
+
 use crate::app::act::{Act, By};
 use crate::app::keys::{self, Where};
 use crate::app::log::LogState;
 use crate::app::mode::{Mode, SettingPage};
-use crate::app::opened::{Opened, Pane};
 use crate::app::{App, Notice, Shown};
 use crate::copy::Takes;
 use crate::fmt;
@@ -103,7 +104,7 @@ fn hints(app: &App) -> Vec<Hint> {
             at(select, "scroll", 1),
             at(Act::Quit, "quit", 2),
         ],
-        Mode::Opened(run) => of_run(run, at),
+        Mode::Opened(opened) => run::keys((app, opened), at),
         Mode::Setting(SettingPage::Choice(_)) => vec![
             at(select, "pick", 1),
             at(Act::Enter, "save", 0),
@@ -260,11 +261,17 @@ fn of_page(app: &App, at: impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
 
 /// What the selected row alone offers beside Enter.
 fn row_keys(app: &App, at: &impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
+    // The key of the tabs, which a page with runs does not have.
+    let picture = Hint {
+        word: run::name_of(app.scope.shape.shows.other()).to_owned(),
+        ..at(Act::Tab(1), "", 8)
+    };
     let keys = [
         (app.repair().is_some(), at(Act::TurnOn, TURN_ON, 1)),
         (copies(app), at(Act::Copy, "copy", 4)),
         (has_id(app), at(Act::CopyId, "copy ID", 9)),
         (linked(app), at(Act::OpenRun, "its run", 6)),
+        (app.run_in_view().is_some(), picture),
     ];
     let offered = keys.into_iter().filter(|(offers, _)| *offers);
     offered.map(|(_, hint)| hint).collect()
@@ -349,43 +356,6 @@ fn has_id(app: &App) -> bool {
         return false;
     };
     shown.model.run_id(&cx, at).is_some()
-}
-
-fn of_run(run: &Opened, at: impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
-    let read = run.log.read().is_some();
-    let whole = run.pane == Pane::Whole;
-    let mut hints = Vec::new();
-    if read {
-        hints.push(at(Act::Move(By::Rows(1)), "log", 4));
-    }
-    if run.targets().len() > 1 {
-        hints.push(at(Act::Target(1), "target", 3));
-    }
-    if read && !run.failures().is_empty() {
-        hints.push(at(Act::Failure(1), "failure", 1));
-    }
-    if read && !run.find.is_empty() {
-        hints.push(at(Act::Match(1), "next match", 2));
-    }
-    if read {
-        hints.push(at(Act::Find, "search", 5));
-    }
-    if whole && read {
-        hints.push(at(Act::Enter, "log only", 8));
-    }
-    hints.push(at(Act::Copy, "copy", 7));
-    if run.run_id().is_some() {
-        hints.push(at(Act::CopyId, "copy ID", 9));
-    }
-    let back = match (run.find.is_empty(), whole) {
-        (false, _) => "clear search",
-        (true, true) => "back",
-        (true, false) => "time line",
-    };
-    hints.push(at(Act::Back, back, 0));
-    hints.push(at(Act::Explain, "explain", 6));
-    hints.push(at(Act::Quit, "quit", 2));
-    hints
 }
 
 /// A notice, which may cover the last rows of the page, or the text that is looked for.

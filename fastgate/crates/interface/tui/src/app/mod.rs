@@ -125,6 +125,7 @@ impl App {
                 look: Default::default(),
                 study: Default::default(),
                 worth: Default::default(),
+                shape: Default::default(),
                 narrowed: false,
                 temporary: false,
             },

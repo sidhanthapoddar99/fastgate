@@ -11,6 +11,7 @@ use crate::model::study::View;
 use crate::model::totals::Window;
 use crate::pages::Page;
 use crate::theme::{Role, Theme};
+use crate::widgets::tabs;
 use fastgate_status::Part;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
@@ -72,13 +73,8 @@ fn chip(t: &Theme, text: &str, on: bool, (chip, look): (Chip, Look)) -> Piece {
         Look::Tab => t.tab(on),
         Look::Choice => t.chip(on),
     };
-    // Without colour, brackets in place of the padding mark the one in use.
-    let text = match on && t.is_plain() {
-        true => format!("[{text}]"),
-        false => format!(" {text} "),
-    };
     Piece {
-        text,
+        text: tabs::worded(t, text, on),
         style,
         chip: Some(chip),
     }

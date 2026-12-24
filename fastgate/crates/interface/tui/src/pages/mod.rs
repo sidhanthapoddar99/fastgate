@@ -7,6 +7,7 @@ mod analytics;
 mod disk;
 mod errors;
 mod export;
+pub(crate) mod graph;
 pub(crate) mod improve;
 mod integrations;
 mod lists;

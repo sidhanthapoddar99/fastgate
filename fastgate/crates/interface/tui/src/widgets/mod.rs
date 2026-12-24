@@ -12,6 +12,7 @@ pub(crate) mod panel;
 pub(crate) mod popup;
 pub(crate) mod stacks;
 pub(crate) mod strip;
+pub(crate) mod tabs;
 
 use crate::cx::Gap;
 use crate::fmt::{self, UNKNOWN};

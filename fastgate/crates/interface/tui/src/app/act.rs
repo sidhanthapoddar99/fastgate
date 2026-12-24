@@ -12,6 +12,7 @@ mod moves;
 mod projects;
 mod repair;
 mod setting;
+mod shape;
 mod study;
 mod updates;
 
@@ -82,6 +83,10 @@ pub(crate) enum Act {
     Item(i8),
     Failure(i8),
     Match(i8),
+    /// The other picture of a run: its time line, or its graph.
+    Shape,
+    /// Each node of the graph alone, or the many of them folded.
+    Folds,
     /// Activity: the next tab, what its graphs count, what colours their bars.
     Tab(i8),
     Measure,
@@ -137,7 +142,10 @@ impl App {
             Act::Page(page) => self.go(page),
             Act::Turn(by) => self.go(self.page.turned(by)),
             Act::Into => self.step(Step::Into),
-            Act::Move(by) => self.shift(by),
+            Act::Move(by) => match self.shift_picture(by) {
+                Some(effects) => return effects,
+                None => self.shift(by),
+            },
             Act::Read(by) => self.read_detail(by),
             Act::Enter => return self.deeper(),
             Act::Back => self.back(),
@@ -150,7 +158,10 @@ impl App {
                 return effects;
             }
             Act::Restart => return self.restart(),
-            Act::Find => self.step(Step::StartFind),
+            Act::Find => {
+                self.show_log();
+                self.step(Step::StartFind);
+            }
             Act::Type(edit) => self.typed(edit),
             Act::Keep => return self.keep(),
             Act::Sort(by) => self.sort(by),
@@ -178,12 +189,18 @@ impl App {
             Act::Save => return self.save_shown(),
             Act::Item(by) => self.editor(|e| e.item(by)),
             Act::Failure(by) => {
+                self.show_log();
                 let shown = self.mode.opened_mut().map(|o| o.show_failure(by));
                 if let Some(Err(why)) = shown {
                     self.say(why);
                 }
             }
-            Act::Match(by) => self.show_match(by),
+            Act::Match(by) => {
+                self.show_log();
+                self.show_match(by);
+            }
+            Act::Shape => self.turn_shape(),
+            Act::Folds => self.turn_folds(),
             Act::Tab(by) => self.turn_tab(by),
             Act::Source => self.pick_source(),
             Act::Against => self.pick_against(),
@@ -301,6 +318,7 @@ impl App {
         match self.page {
             Page::Activity => look.tab = turned(&Tab::ALL, look.tab, by),
             Page::Analytics => study.view = turned(&View::ALL, study.view, by),
+            Page::Now | Page::Runs => return self.turn_shape(),
             _ => return self.say("Only Activity and Analytics have tabs, and Improve has ways."),
         }
         self.lead();

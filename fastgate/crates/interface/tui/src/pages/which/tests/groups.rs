@@ -53,8 +53,11 @@ fn facts(doc: &Status, keys: &str, (width, rows): (u16, u16)) -> Vec<(bool, Vec<
     let of = |at: usize, rows: u16| -> Vec<String> {
         let room = Room { width, rows };
         let lines = shown.model.detail(&cx, at, room).lines;
-        let lines = lines.iter().map(|l| crate::widgets::plain(&l.spans));
-        let facts = lines.take_while(|l| !l.starts_with("── ") && !l.starts_with("fastgate "));
+        let facts = lines
+            .iter()
+            .take_while(|l| !crate::widgets::details::is_name(l));
+        let facts = facts.map(|l| crate::widgets::plain(&l.spans));
+        let facts = facts.take_while(|l| !l.starts_with("fastgate "));
         let name = |l: String| {
             let name = l.chars().take(13).collect::<String>().trim().to_owned();
             // The second line of a value has no name, and is not empty.

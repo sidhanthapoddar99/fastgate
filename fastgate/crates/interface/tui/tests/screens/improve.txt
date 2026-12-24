@@ -91,8 +91,8 @@
  │ Project local    · │ │                                                                                        │ │                                                                        ▐
  │ Export           · │ │                                                                                        │ │ See more  fastgate analyze --project fastgate-77ab01cd23ef --target    ▐
  │                    │ │                                                                                        │ │           fastgate                                                     ▐
- │ Help             ? │ │                                                                                        │ │                                                                        ▐
- │ Integrations     · │ │                                                                                        │ │ ── Way 1 of 2 ──────────────────────────────────────────────────────── ▐
+ │ Help             ? │ │                                                                                        │ │ ────────────────────────────────────────────────────────────────────── ▐
+ │ Integrations     · │ │                                                                                        │ │ Way 1 of 2                                                             ▐
  │                    │ │                                                                                        │ │ Split queue admission::a_full_machine_waits                            ▐
  │                    │ │                                                                                        │ │                                                                        ▐
  │                    │ │                                                                                        │ │ Time       2m 03s                                                      ▐
@@ -109,8 +109,8 @@
  │                    │ │                                                                                        │ │ Found by   fastgate 0.1.230                                            ▐
  │                    │ │                                                                                        │ │                                                                        ▐
  │                    │ │                                                                                        │ │ Command    fastgate times --slowest 20 -- fastgate  ⧉ c                ▐
- │ Machine            │ │                                                                                        │ │                                                                        ▐
- │ Processor      72% │ │                                                                                        │ │ ── Way 2 of 2 ──────────────────────────────────────────────────────── ▐
+ │ Machine            │ │                                                                                        │ │ ────────────────────────────────────────────────────────────────────── ▐
+ │ Processor      72% │ │                                                                                        │ │ Way 2 of 2                                                             ▐
  │ ━━━━━━━━━━╸━━╸──── │ │                                                                                        │ │ Review the 20 slowest cases in fastgate                                ▐
  │ 18.8/23.1/32       │ │                                                                                        │ │                                                                        ▐
  │                    │ │                                                                                        │ │ Time       1h 03m                                                      ▐
@@ -159,8 +159,8 @@
  │ Machine            │ │ Careful    Delete only the folders named target in it, not the worktree.                    │
  │ Processor      72% │ │ Then       The next run there builds from the start.                                        │
  │ Memory         65% │ │ Not known  Builds that somebody made there by hand.                                         │
- │ Writes    212 MB/s │ │                                                                                             │
- │                    │ │ ── Folder ───────────────────────────────────────────────────────────────────────────────── │
+ │ Writes    212 MB/s │ │ ─────────────────────────────────────────────────────────────────────────────────────────── │
+ │                    │ │ Folder                                                                                      │
  │ fastgate slot-3    │ │ /home/dev/projects/harbor/.worktrees/slot-4  ⧉ c                                            │
  │ ○ this project     │ │ Delete only the folders named target in it, not the worktree.                               │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯

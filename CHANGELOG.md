@@ -9,6 +9,10 @@ Added
 - **`e` on Analytics reads an export from another machine:** one of the zips that `fastgate export` wrote, with every tab.
 - **A run names a test that hangs.** When a test goes on far over its usual time, the live view, the plain output, the run's log, `fastgate queue` and `fastgate status --machine` say which target, which test, how long it has run and its usual time. "Far over" is one rule for every project: more than twice the usual time and at least 10 seconds over it, or for a new test more than a tenth of its time limit. It is only said: nothing is stopped or failed for it. Rust, pytest, Vitest, Jest, Go, CTest and `per-file` commands name the test or the file. For Bun, .NET, Unity and other commands, the line names the target and how many of its tests are not back. `fastgate gate` does not say it while it runs, because it shows no progress of its targets.
 - **The report of a run that was stopped, or of a target that met its time limit, names the tests that were still running,** with how long each ran.
+- **A run has a second picture beside its time line: the graph of what needed what.** Scripts, checks and tests stand from left to right, with lines from each script to what needed it. It marks what ended last and the script that it started after, and a red script or target says what it blocked. `v`, or a click on the name, switches between the two, on Now, on Runs and on the page of a run, and the view remembers the choice. While a run goes on, the graph shows what is at work, what is ready and what waits for which script.
+- In a large run, the targets of the graph that need the same scripts stand in one line with a count. What ended last, the target that you chose and the first red one always stand alone, and a line that holds a red target has the red sign and says how many failed. A click on a line shows each of its targets, and `z` shows all.
+- In a window too short for the log of a run and its picture, `v` now shows the picture in the place of the log, and `Enter` the log. Before, no key showed the time line there.
+- `fastgate status --machine --json` has the same for each run: `graph` for one that ended, and `steps` and the `needs` of each target for one that goes on. `why_ran` says why a target ran again.
 
 Changed
 
@@ -16,10 +20,16 @@ Changed
 - **On Improve, one target and one cause are one row.** Its details say what it costs and every way to change it, such as splitting the target or looking at its slowest cases, each with its status and its command. `Tab` goes to the next way, and `x` sets the status of the one in view. A row says the target first and then what to do, and never a key such as `FG6914:test:api:`.
 - **Improve leaves out what nobody can act on:** suggestions that the last gate no longer found, and those with no measured gain. The last line says how many there are, and `l` shows them. One that a person marked stays in the list while a gate finds it.
 - **`fastgate improve` prints the same list,** joined in the same way with the findings of `fastgate analyze`. `--all` lists what is left out too. `--json` always holds everything, with the new list `changes`.
+- In every details panel, a dividing line has no words in it. The name of the part stands in bold on the line below.
 - `fastgate analyze compare` says "faster" and "slower" for time. For core time and threads used it still says "less" and "more".
 - `fastgate analyze` says in one number how much of its core time is unknown: the targets for which nobody measured it. Before, one line counted targets and another line counted runs. In the JSON, `lacking.core_targets` is that number.
 - At its end, the live view of a run that could not go on shows the notes of the error, as the plain output does.
 - `fastgate improve` counts for a single long test at most what splitting it wins. Before, it gave the test the whole time of its target.
+
+Fixed
+
+- In a small window, the tile of the last run no longer cuts its words, as in `33 seconds a…`.
+- The tile `Tests` of an opened run no longer says `all of them` when a target failed or could not run before it had a test to count. It now counts those targets.
 
 ## 0.7.3
 

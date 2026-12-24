@@ -119,7 +119,12 @@ pub(crate) const TABLE: &[Key] = &[
         ],
     ),
     key(PAGE, "↑↓", "select a row, also j and k", ROWS),
-    key(OPENED, "↑↓", "move through the log, also j and k", ROWS),
+    key(
+        OPENED,
+        "↑↓",
+        "move through the log, or through the graph that hides it, also j and k",
+        ROWS,
+    ),
     key(&[Where::Help, Where::Typing], "↑↓", "", ROWS),
     key(
         &[
@@ -274,13 +279,25 @@ pub(crate) const TABLE: &[Key] = &[
     key(
         PAGE,
         "Tab",
-        "the next tab, on Improve the next way to change the row, and Shift+Tab the one before, also v and V",
+        "the next tab, on Improve the next way to change the row, on Now and Runs the other picture of a run, and Shift+Tab the one before, also v and V",
         &[
             (Tab, Act::Tab(1)),
             (BackTab, Act::Tab(-1)),
             (Char('v'), Act::Tab(1)),
             (Char('V'), Act::Tab(-1)),
         ],
+    ),
+    key(
+        OPENED,
+        "v",
+        "the graph of what led to what, or the time line again; in a short window they hide the log",
+        &[(Char('v'), Act::Shape)],
+    ),
+    key(
+        BOTH,
+        "z",
+        "the graph of a run: each node alone, or the many in one line again",
+        &[(Char('z'), Act::Folds)],
     ),
     key(
         PAGE,

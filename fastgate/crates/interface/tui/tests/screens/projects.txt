@@ -200,13 +200,13 @@
  │ Machine            │ │                                                                                             │
  │ Processor      72% │ │ Time         2m 41s  no usual time yet                                                      │
  │ Memory         65% │ │ Reused       4 of 5                                                                         │
- │ Writes    212 MB/s │ │                                                                                             │
- │                    │ │ ── Run it again ─────────────────────────────────────────────────────────────────────────── │
+ │ Writes    212 MB/s │ │ ─────────────────────────────────────────────────────────────────────────────────────────── │
+ │                    │ │ Run it again                                                                                │
  │ fastgate slot-3    │ │ fastgate gate --all  ⧉ c                                                                    │
- │ ○ this project     │ │                                                                                             │
+ │ ○ this project     │ │ ─────────────────────────────────────────────────────────────────────────────────────────── │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────── ↓ 21 below, J or the wheel ─╯
 
- ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  p project  t range                         ? explain  q quit
+ ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  Tab graph  p project  t range              ? explain  q quit
 === shown, 120 x 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Runs   How did each run go, and where did its time go?
@@ -241,13 +241,13 @@
  │ Machine            │ │                                                                                             │
  │ Processor      72% │ │ Time         2m 41s  no usual time yet                                                      │
  │ Memory         65% │ │ Reused       4 of 5                                                                         │
- │ Writes    212 MB/s │ │                                                                                             │
- │                    │ │ ── Run it again ─────────────────────────────────────────────────────────────────────────── │
+ │ Writes    212 MB/s │ │ ─────────────────────────────────────────────────────────────────────────────────────────── │
+ │                    │ │ Run it again                                                                                │
  │ fastgate slot-3    │ │ fastgate gate --all  ⧉ c                                                                    │
- │ ○ this project     │ │                                                                                             │
+ │ ○ this project     │ │ ─────────────────────────────────────────────────────────────────────────────────────────── │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────── ↓ 21 below, J or the wheel ─╯
  Every page shows 12 temporary projects. P hides them.
- ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  p project  t range                         ? explain  q quit
+ ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  Tab graph  p project  t range              ? explain  q quit
 === the list of projects, 120 x 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Runs   How did each run go, and where did its time go?
@@ -536,13 +536,13 @@
  │ ━━━━━━━━━━━╸────── │ │                                                                                                                                     │
  │ 18.6/41.3/64.0 GiB │ │ Time         2m 41s  no usual time yet                                                                                              │
  │                    │ │ Reused       4 of 5                                                                                                                 │
- │ Writes    212 MB/s │ │                                                                                                                                     │
- │                    │ │ ── Run it again ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+ │ Writes    212 MB/s │ │ ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+ │                    │ │ Run it again                                                                                                                        │
  │ fastgate slot-3    │ │ fastgate gate --all  ⧉ c                                                                                                            │
- │ ○ this project     │ │                                                                                                                                     │
+ │ ○ this project     │ │ ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────── ↓ 21 below, J or the wheel ─╯
 
- ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  p project  t range                                                                 ? explain  q quit
+ ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  Tab graph  p project  t range                                                      ? explain  q quit
 === shown, 160 x 48 ===
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Runs   How did each run go, and where did its time go?
@@ -585,13 +585,13 @@
  │ ━━━━━━━━━━━╸────── │ │                                                                                                                                     │
  │ 18.6/41.3/64.0 GiB │ │ Time         2m 41s  no usual time yet                                                                                              │
  │                    │ │ Reused       4 of 5                                                                                                                 │
- │ Writes    212 MB/s │ │                                                                                                                                     │
- │                    │ │ ── Run it again ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+ │ Writes    212 MB/s │ │ ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+ │                    │ │ Run it again                                                                                                                        │
  │ fastgate slot-3    │ │ fastgate gate --all  ⧉ c                                                                                                            │
- │ ○ this project     │ │                                                                                                                                     │
+ │ ○ this project     │ │ ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────── ↓ 21 below, J or the wheel ─╯
  Every page shows 12 temporary projects. P hides them.
- ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  p project  t range                                                                 ? explain  q quit
+ ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  Tab graph  p project  t range                                                      ? explain  q quit
 === the list of projects, 160 x 48 ===
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Runs   How did each run go, and where did its time go?

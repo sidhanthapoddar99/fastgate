@@ -122,7 +122,7 @@ pub(crate) fn run(c: &kept::Command) -> CommandRun {
         edited: c.edited.clone(),
         grant_bytes: c.grant_bytes,
         grant_threads: c.grant_threads,
-        targets: c.targets.iter().map(target).collect(),
+        targets: c.targets.iter().map(|t| target(c, t)).collect(),
         reused: c
             .reused
             .iter()
@@ -133,6 +133,10 @@ pub(crate) fn run(c: &kept::Command) -> CommandRun {
             })
             .collect(),
         failures: c.failures.iter().map(failure).collect(),
+        graph: c
+            .graph
+            .as_ref()
+            .map(|graph| super::graph::of(graph, &c.units)),
     }
 }
 
@@ -154,7 +158,7 @@ fn whole_parts(p: &kept::Parts, whole: Duration) -> CommandParts {
     }
 }
 
-fn target(t: &kept::TargetCost) -> TargetCost {
+fn target(c: &kept::Command, t: &kept::TargetCost) -> TargetCost {
     TargetCost {
         kind: t.kind.clone(),
         target: t.target.clone(),
@@ -187,6 +191,7 @@ fn target(t: &kept::TargetCost) -> TargetCost {
         peak_bytes: t.peak_bytes,
         average_bytes: t.average_bytes,
         log: t.log.clone(),
+        why_ran: c.why_ran(t).map(|why| why.in_full()),
     }
 }
 

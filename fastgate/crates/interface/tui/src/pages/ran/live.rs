@@ -1,7 +1,7 @@
 //! What each target of a running run does now: its state, the time so far and, where its last
 //! runs say it, the time it usually takes.
 
-use super::{head, names_width, padded};
+use super::{names_width, padded};
 use crate::cx::Cx;
 use crate::fmt;
 use crate::model::runs::outcome;
@@ -22,16 +22,15 @@ const ORDER: [State; 6] = [
     State::Passed,
 ];
 
-/// Under their heading, how many targets do what, and a line for each at `now_ms`. `column`: the
-/// cells of the names of the facts.
-pub(crate) fn doing(
+/// How many targets do what, and a line for each at `now_ms`. `column`: the cells of the names of
+/// the facts.
+pub(super) fn listed(
     cx: &Cx<'_>,
     targets: &[Target],
     now_ms: u64,
     (width, column): (u16, u16),
 ) -> Said {
     let mut said = Said::default();
-    said.add(head(cx, "What runs now", width));
     let all = format!("{}: {}", targets.len(), counts(targets));
     said.add(told(cx.theme, "Targets", &all, width, column));
     let names = names_width(targets.iter().map(|t| t.name.as_str()), width);
@@ -165,7 +164,8 @@ fn whole_seconds(ms: u64) -> u64 {
     if ms < 1000 { ms } else { ms / 1000 * 1000 }
 }
 
-fn tip(target: &Target, now_ms: u64) -> Tip {
+/// All that is known of a target at this moment.
+pub(crate) fn tip(target: &Target, now_ms: u64) -> Tip {
     let means = match target.state {
         _ if reused(target) => "Nothing it reads has changed since it last passed.",
         State::Queued => "It starts when the run has room for it.",

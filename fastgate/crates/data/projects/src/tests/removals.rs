@@ -85,6 +85,7 @@ impl Fixture {
             reused: Vec::new(),
             units: Vec::new(),
             failures: Vec::new(),
+            graph: None,
         };
         let ended = Ended {
             command: Some(&command),

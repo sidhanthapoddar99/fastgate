@@ -9,8 +9,9 @@
 //! `tui-now-onyx.svg`, a pure black theme, dark only. `FASTGATE_PICTURE=gif` and `data` write the
 //! frames and the documents of the tour over the moving story instead.
 
-use super::{Stage, story};
+use super::{Stage, graphs, story, with_run, with_running};
 use crate::theme::{Scheme, Theme};
+use fastgate_status::Status;
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier};
 use std::fmt::Write as _;
@@ -145,6 +146,56 @@ const STUDY: &[(&str, &str)] = &[
 ];
 const STUDY_SIZES: [(u16, u16); 2] = [(120, 40), (190, 60)];
 
+/// The sizes that a run is drawn at: the smallest window, where its graph is a tree, and two more.
+const RUN_SIZES: [(u16, u16); 3] = [(80, 20), (120, 40), (190, 60)];
+
+/// The name of a picture, its document and the keys to it.
+type Sample = (&'static str, fn() -> Status, &'static str);
+
+/// A run of each shape in both of its pictures, with the keys to it, at each of [`RUN_SIZES`].
+const RUNS: &[Sample] = &[
+    (
+        "run-time-line",
+        || with_run(graphs::thirteen(false)),
+        "2 enter",
+    ),
+    (
+        "run-graph",
+        || with_run(graphs::thirteen(false)),
+        "2 enter v",
+    ),
+    (
+        "run-graph-red",
+        || with_run(graphs::thirteen(true)),
+        "2 enter v",
+    ),
+    (
+        "run-graph-100-red",
+        || with_run(graphs::hundred(true)),
+        "2 enter v",
+    ),
+    (
+        "run-graph-details",
+        || with_run(graphs::thirteen(false)),
+        "2 v",
+    ),
+    (
+        "run-now-list",
+        || with_running(graphs::thirteen_now(false)),
+        "1",
+    ),
+    (
+        "run-now-graph",
+        || with_running(graphs::thirteen_now(false)),
+        "1 v",
+    ),
+    (
+        "run-now-100",
+        || with_running(graphs::hundred_now(true)),
+        "1 v",
+    ),
+];
+
 #[test]
 #[ignore = "draws pictures for a person to look at"]
 fn pictures() {
@@ -185,6 +236,13 @@ fn pictures() {
             draw(folder, &file, keys, size, dark, None);
         }
     }
+    for (name, doc, keys) in RUNS.iter().filter(|s| wanted(s.0)) {
+        for size in RUN_SIZES {
+            let file = format!("{name}-{}x{}.svg", size.0, size.1);
+            let dark = Theme::exact(Scheme::Violet);
+            draw_of(doc(), &folder.join(file), keys, (size, dark, None));
+        }
+    }
     if !only.split(',').any(|o| o == "readme") {
         return;
     }
@@ -216,14 +274,21 @@ fn draw(
     theme: Theme,
     ansi: Option<&[&str; 16]>,
 ) {
-    let mut doc = story();
+    draw_of(story(), &folder.join(file), keys, ((w, h), theme, ansi));
+}
+
+/// How a picture looks: its size, its theme and a terminal's own colours, as for [`draw`].
+type Look<'a> = ((u16, u16), Theme, Option<&'a [&'a str; 16]>);
+
+/// The same for any document.
+fn draw_of(mut doc: Status, file: &Path, keys: &str, ((w, h), theme, ansi): Look<'_>) {
     // A picture shows the version this checkout builds, not the story's own.
     doc.fastgate = version();
     let mut stage = Stage::new(doc).theme(theme);
     stage.styled(w, h);
     stage.press(keys);
     let buffer = stage.styled(w, h);
-    std::fs::write(folder.join(file), svg(&buffer, ansi)).expect("writing the picture");
+    std::fs::write(file, svg(&buffer, ansi)).expect("writing the picture");
 }
 
 pub(super) fn version() -> String {

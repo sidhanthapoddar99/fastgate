@@ -91,6 +91,7 @@ fn kept_command(started_ms: i64) -> fastgate_analytics::commands::Command {
         reused: Vec::new(),
         units: Vec::new(),
         failures: Vec::new(),
+        graph: None,
     }
 }
 

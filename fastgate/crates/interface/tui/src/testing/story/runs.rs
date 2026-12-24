@@ -1,5 +1,6 @@
 //! The sixteen newest commands, newest first, and the logs of two that failed.
 
+pub(crate) mod graphs;
 mod logs;
 mod made;
 

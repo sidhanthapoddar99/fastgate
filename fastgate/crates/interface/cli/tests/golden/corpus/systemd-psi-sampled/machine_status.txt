@@ -233,11 +233,22 @@ exit: Some(0)
               "placement": "disk",
               "placement_reason": "this runner has no managed native Cargo entry",
               "peak_bytes": <live>,
-              "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/pass.log"
+              "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/pass.log",
+              "why_ran": "the first run in this checkout"
             }
           ],
           "reused": [],
-          "failures": []
+          "failures": [],
+          "graph": {
+            "scripts": [],
+            "targets": [
+              {
+                "kind": "test",
+                "target": "pass",
+                "needs": []
+              }
+            ]
+          }
         }
       ],
       "listed": {
