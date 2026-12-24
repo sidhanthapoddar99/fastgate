@@ -306,7 +306,10 @@ fn a_program_that_runs_from_a_folder_or_works_in_it_is_seen() {
     case.build("one");
     let dir = case.at("all/one");
     let cat = dir.join("a/cat");
-    fs::copy("/bin/cat", &cat).expect("a program");
+    // Copied by a program of its own. A child that another test starts during a copy made here would
+    // hold the new file open for writing, and Linux starts no program that is open for writing.
+    let copied = Command::new("cp").arg("/bin/cat").arg(&cat).status();
+    assert!(copied.expect("cp").success());
     let started = |command: &mut Command| {
         let command = command.stdin(Stdio::piped()).stdout(Stdio::null());
         command.spawn().expect("a program that waits")

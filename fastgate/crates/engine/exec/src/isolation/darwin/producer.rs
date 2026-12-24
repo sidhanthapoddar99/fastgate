@@ -191,7 +191,7 @@ impl Groups {
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub(crate) fn end(&self, grace: Duration) -> Result<(), String> {
         let held = lock(&self.held).clone();
-        end_groups(&held, grace)
+        end_groups(&held, [grace; 2])
     }
 
     /// Waits out the grace for each group to show empty, kills what is left, and reaps each
@@ -243,10 +243,11 @@ impl Groups {
 }
 
 /// Asks every group any home of this process holds to end, then ends hard what is not shown empty
-/// within `grace`: the stop a signal asks of the whole process.
+/// within its grace, the second one when another fastgate leads a group and passes the stop on: the
+/// stop a signal asks of the whole process.
 #[cfg(target_os = "macos")]
-pub(crate) fn end_all(grace: Duration) -> Result<(), String> {
-    end_groups(&live(), grace)
+pub(crate) fn end_all(graces: [Duration; 2]) -> Result<(), String> {
+    end_groups(&live(), graces)
 }
 
 /// The groups the homes of this process still hold.
@@ -254,12 +255,20 @@ fn live() -> Vec<Arc<Mutex<Group>>> {
     lock(&LIVE).iter().filter_map(Weak::upgrade).collect()
 }
 
-/// Asks each group to end, waits up to `grace` for each to show empty, stops the rest hard and
+/// Asks each group to end, waits up to the grace for each to show empty, stops the rest hard and
 /// waits for those too. Ok only once every group was shown empty.
-fn end_groups(groups: &[Arc<Mutex<Group>>], grace: Duration) -> Result<(), String> {
+fn end_groups(
+    groups: &[Arc<Mutex<Group>>],
+    [grace, passed_on]: [Duration; 2],
+) -> Result<(), String> {
     let mut faults = Vec::new();
+    let mut grace = grace;
     for group in groups {
-        if let Err(why) = lock(group).stop(StopStep::Polite) {
+        let mut group = lock(group);
+        if group.passes_a_stop_on {
+            grace = passed_on;
+        }
+        if let Err(why) = group.ask() {
             faults.push(why);
         }
     }
@@ -326,6 +335,8 @@ fn retain_non_empty(left: &mut Vec<Arc<Mutex<Group>>>) {
     left.retain(|group| {
         let mut group = lock(group);
         let _ = group.try_wait();
+        // What it cannot ask is ended hard once the grace is over.
+        let _ = group.ask_rest();
         !matches!(group.census(), crate::isolation::handle::Census::Empty(_))
     });
 }

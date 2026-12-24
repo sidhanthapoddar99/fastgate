@@ -13,7 +13,10 @@ pub(crate) use fastgate_exec::isolation::{group, systemd};
 pub(crate) mod signal {
     use crate::machine::handoff::Payload;
     use crate::machine::procs::Signal;
+    use fastgate_exec::isolation::group::asking::Asked;
     pub(crate) use fastgate_exec::isolation::signal::Tree;
+    use fastgate_exec::process::stop_grace;
+    use std::time::Duration;
 
     /// The process group the launcher leads, below its direct child, the payload.
     pub(crate) fn group_tree(payload: &Payload) -> Option<Tree<'_>> {
@@ -28,6 +31,50 @@ pub(crate) mod signal {
         // could now name a different member that must still count.
         let me = std::process::id();
         Ok(tree.members()?.into_iter().filter(|p| *p != me).count())
+    }
+
+    /// The launcher's polite stop of its run.
+    #[derive(Default)]
+    pub(crate) struct Polite {
+        asked: Asked,
+        pub(crate) cut: bool,
+    }
+
+    impl Polite {
+        /// Asks each process to end that nobody asked yet and that no other fastgate below this one
+        /// asks. A payload without a `tree` is asked alone.
+        pub(crate) fn ask(
+            &mut self,
+            tree: Option<Tree<'_>>,
+            payload: &Payload,
+        ) -> Result<(), String> {
+            let direct = payload.id();
+            tree.unwrap_or(Tree::Alone { direct }).ask(&mut self.asked)
+        }
+
+        /// Kills all but another fastgate that was asked, which then reports at once.
+        pub(crate) fn cut(
+            &mut self,
+            tree: Option<Tree<'_>>,
+            payload: &Payload,
+        ) -> Result<(), String> {
+            self.cut = true;
+            let direct = payload.id();
+            tree.unwrap_or(Tree::Alone { direct }).cut(&self.asked)
+        }
+
+        /// Whether a process may be there that is still to be asked.
+        pub(crate) fn due(&self, _: &Payload) -> bool {
+            self.asked.due()
+        }
+
+        /// How long the run may take to end once it was asked, or once it was cut.
+        pub(crate) fn grace(&self) -> Duration {
+            match self.cut {
+                true => crate::launch::GRACE,
+                false => stop_grace(if self.asked.passed_on() { 2 } else { 0 }),
+            }
+        }
     }
 
     /// Signals every process of the tree.

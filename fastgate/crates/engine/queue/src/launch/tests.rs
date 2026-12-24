@@ -481,10 +481,7 @@ fn check_held_create(replied: bool) {
     let (store, mut lease, slice) = planned(root.path());
     let id = lease.run().clone();
     let held = HeldStart::new(root.path(), &slice);
-    let interrupt = Interrupt {
-        asked: Default::default(),
-        signals: Vec::new(),
-    };
+    let interrupt = Interrupt::manual();
     let marker = root.path().join("unexpected-payload");
     let mut pending = None;
     let fault = lease
@@ -673,4 +670,21 @@ fn a_dead_starters_unsubmitted_claim_settles_once_systemd_has_no_such_unit() {
             .threads(),
         2
     );
+}
+
+/// One press can arrive twice, and a script runner's copy of it counts for no second one.
+#[test]
+fn ctrl_c_counts_again_only_once_the_first_press_is_over() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let interrupt = Interrupt::manual();
+    let now = Instant::now();
+    let before = now
+        .checked_sub(super::ONE_PRESS)
+        .expect("a machine that is up");
+    interrupt.pressed.store(true, Relaxed);
+    assert!(!interrupt.pressed_again(now), "the same press");
+    assert!(!interrupt.pressed_again(before), "nobody pressed since");
+    interrupt.pressed.store(true, Relaxed);
+    assert!(interrupt.pressed_again(before));
+    assert!(!interrupt.pressed_again(before), "it counts once");
 }

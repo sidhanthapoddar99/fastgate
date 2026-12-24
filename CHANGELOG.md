@@ -41,6 +41,8 @@ Changed
 - **A certain pytest failure shows at once,** while the other pytest processes still end their present tests. Before, it showed after the last of them had ended. With `--no-fail-fast`, a target in several pytest processes still tells its failures at its end.
 - **A gate that is stopped at its own memory limit asks once more,** for at least twice as much and at most what its limits allow. It then runs again by itself, and what had passed by then is not run twice. The report says so in one line (FG8038). Before, such a gate ended with exit 3 and FG8011. A gate that is stopped a second time, or that had about all it may have, still ends so and says what to do. A gate in which a test had already failed does not ask again: it ends red with exit 1 and names the test, and the stop stands beside it. Before, such a failure was lost when the stop came before the test step had ended.
 - After a gate was stopped for memory, the next gate of the same tests asks for more from the start, as `fastgate run` does.
+- **Ctrl-C and `fastgate queue cancel` let a run clean up for 10 seconds,** as a run that stops at its first failure already did. Before, the run was killed after 3 seconds, or at once when more than one target ran and it was cancelled, so a suite could leave its container or its test database behind. A process that ignores the request now holds the run for 10 seconds. Windows has no such request, so nothing changes there.
+- **A second Ctrl-C ends the run at once.** The targets are killed, and on Linux the report still has what had ended before. Only a press half a second or more after the first counts, because script runners such as `npm run` pass the first one on to fastgate a second time.
 
 Fixed
 
@@ -53,6 +55,8 @@ Fixed
 - **fastgate no longer dies without a word when a btrfs disk is full.** The system ended it when a write to its history found no room. Now a run gives its result with a warning that the history could not be opened (`FG5010`), and `fastgate analyze` ends with that message.
 - **Below a memory limit, a run no longer waits for memory that is free.** In a container or a systemd slice with a limit, fastgate took what its running runs held off the limit twice: as used, and as promised to them. With a limit of 16 GiB and one run that held its 7, a run that asked for 6 was told that 2 were free, and not 9. A running run that wants more memory was held back in the same way. This needs a user systemd manager, which gives each run a cgroup of its own. With `FASTGATE_GUARD=off` nobody can tell what a run holds, so there it still counts twice.
 - A run that stalls for want of memory under its own limit now counts as stopped at that limit. The next run asks for more. Before, only a run in which the kernel ended a program did.
+- **Each process of a stopped run gets one `SIGTERM`.** Up to three parts of fastgate each asked every process, so the second request could end a clean-up that the first one had started. Now each part asks only the one below it, and the last one asks the target. When one of them has died, the one above it asks what that one left.
+- A parent is always asked before its children, whichever part of fastgate asks.
 
 ## 0.7.3
 

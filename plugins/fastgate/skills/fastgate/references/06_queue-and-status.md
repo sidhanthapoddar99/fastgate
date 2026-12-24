@@ -128,6 +128,8 @@ fastgate queue exec --threads 1-4 --memory 8GiB -- make docs
 
 `fastgate queue cancel <run>` ends a waiting or running run. `fastgate queue cancel --project <id>` ends every run of one project. Cancel only runs you started.
 
+On Linux and macOS, Ctrl-C and `queue cancel` let the run clean up. Each process of a target, or of the command of `queue exec`, gets one `SIGTERM` and then up to 10 s, and what is left is killed. So a stopped run can take a few seconds to end. Do not kill it meanwhile. A second Ctrl-C, half a second or more after the first, kills the targets at once. On Linux the run still reports what had ended by then. On Windows nothing can ask a process to end, so a stopped run is killed.
+
 When the fastgate command that started a run dies, such as when a tool's time limit kills it, the run's tests and builds are killed at once. You need not cancel it before you start again.
 
 When one target fails and fail-fast stops its sibling targets, fastgate sends `SIGTERM` on Linux and macOS to suites launched as a command (scripts, pytest, Vitest, Bun, `go test` and the like) and waits up to 10 s for each sibling's process tree to clean up and exit (ending the moment the tree exits), then kills what is left. Siblings stop in parallel, so a suite that ignores `SIGTERM` adds at most one 10 s wait across the run. fastgate's own native Rust case runners keep the immediate stop on every platform, because a Rust test binary's default action on `SIGTERM` is to exit. On Windows, Job Objects have no polite stop signal, so stopped siblings are ended at once.

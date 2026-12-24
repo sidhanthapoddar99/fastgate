@@ -2,7 +2,6 @@
 
 use super::Task;
 use fastgate_base::proc::{self, Climbed, Seen};
-use std::collections::BTreeSet;
 
 /// As [`proc::climb`], over this crate's reading of a process. A hidden process answers no.
 pub(super) fn climb(
@@ -48,10 +47,10 @@ pub(super) fn led_by(leader: u32, started: u64) -> impl Fn(u32, &Task) -> Option
 }
 
 /// Whether the process climbed from is one of `these`, or runs below one of them, short of `root`.
-pub(super) fn among(these: &BTreeSet<u32>, root: u32) -> impl Fn(u32, &Task) -> Option<bool> {
+pub(super) fn among(these: impl Fn(u32) -> bool, root: u32) -> impl Fn(u32, &Task) -> Option<bool> {
     move |pid, task| {
         let end = (task.parent == root).then_some(false);
-        these.contains(&pid).then_some(true).or(end)
+        these(pid).then_some(true).or(end)
     }
 }
 

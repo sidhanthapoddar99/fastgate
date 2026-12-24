@@ -41,6 +41,20 @@ pub fn startable() -> io::Result<PathBuf> {
     })
 }
 
+/// Whether a command whose program is `program` starts this very program, by the path it was given.
+pub fn runs_as(program: &std::ffi::OsStr) -> bool {
+    own().is_ok_and(|own| own.path == program)
+}
+
+/// Whether process `pid` runs this very program, and no other that has it as its guest. Reading the
+/// file of a program that lies on a disk that hangs can hang too.
+#[cfg(target_os = "linux")]
+pub fn runs_in(pid: u32) -> bool {
+    let file = |link: String| crate::fs::file::id_following(link.as_ref()).ok();
+    let runs = file(format!("/proc/{pid}/exe"));
+    runs.is_some() && runs == file("/proc/self/exe".into())
+}
+
 /// `read` as the system gave it. `marks`: the system names a gone file `<path> (deleted)`, as Linux
 /// does. A file whose real name ends in those words keeps them, so they are dropped only when no
 /// file has the name as read.
@@ -151,6 +165,24 @@ mod tests {
         assert_eq!(own.path, dir.path().join("fastgate"));
         assert!(own.replaced);
         assert_eq!(placed(read.clone(), false).path, read, "only where marked");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_a_process_of_this_program_runs_it() {
+        assert!(runs_in(std::process::id()));
+        // It says that it runs, so its own program is in place.
+        let mut shell = Command::new("sh");
+        let piped = std::process::Stdio::piped;
+        let shell = shell.args(["-c", "echo up; read _"]).stdin(piped());
+        let mut other = crate::launch::spawn(shell.stdout(piped())).expect("a shell");
+        let mut said = [0; 1];
+        std::io::Read::read_exact(other.stdout.as_mut().expect("its output"), &mut said)
+            .expect("it runs");
+        assert!(!runs_in(other.id()));
+        drop(other.stdin.take());
+        other.wait().expect("the shell's end");
+        assert!(!runs_in(other.id()), "nothing is there any more");
     }
 
     #[test]

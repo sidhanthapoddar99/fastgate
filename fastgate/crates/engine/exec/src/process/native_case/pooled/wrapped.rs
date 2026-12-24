@@ -8,16 +8,15 @@ use super::super::{Request, WORKER, WRAP, stopped, transport};
 use super::Supervisor;
 use crate::isolation::group::{retire, tree};
 use crate::process::owned;
-use fastgate_base::reaper;
 use fastgate_base::sync::lock;
+use fastgate_base::{own_program, reaper};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::MemfdFlags;
 use rustix::process::{Pid, PidfdFlags, Signal, kill_process_group, pidfd_open};
 use std::collections::BTreeSet;
 use std::ffi::OsString;
-use std::fs::{self, File};
+use std::fs::File;
 use std::io;
-use std::os::linux::fs::MetadataExt;
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
@@ -202,7 +201,8 @@ fn answer(
         if asks {
             let (control, _) = listener.accept()?;
             let peer = rustix::net::sockopt::socket_peercred(&control)?;
-            return Ok(match peer.pid == pid && is_own(pid) {
+            let ours = own_program::runs_in(pid.as_raw_nonzero().get().unsigned_abs());
+            return Ok(match peer.pid == pid && ours {
                 true => Answer::Supervisor(control),
                 false => Answer::Other,
             });
@@ -211,16 +211,6 @@ fn answer(
             return Ok(Answer::Other);
         }
     }
-}
-
-/// Whether the process runs this very program, and no other that has it as its guest.
-fn is_own(pid: Pid) -> bool {
-    let file = |path: String| {
-        let found = fs::metadata(path).ok()?;
-        Some((found.st_dev(), found.st_ino()))
-    };
-    let runs = file(format!("/proc/{}/exe", pid.as_raw_nonzero()));
-    runs.is_some() && runs == file("/proc/self/exe".into())
 }
 
 /// Ends a wrap that holds no case, with all that is still in its process group. One that cannot be

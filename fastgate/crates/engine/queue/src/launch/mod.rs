@@ -88,6 +88,8 @@ pub(crate) fn cpu_class(
 /// A caller that needs to wait for its command to retire after interruption.
 pub struct Interrupt {
     asked: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Whether Ctrl-C was pressed since this was last read.
+    pressed: std::sync::Arc<std::sync::atomic::AtomicBool>,
     signals: Vec<crate::machine::interrupt::Caught>,
 }
 
@@ -95,6 +97,7 @@ impl Interrupt {
     pub fn catch() -> std::io::Result<Self> {
         let mut flag = Self::manual();
         crate::machine::interrupt::on_stop(&flag.asked, &mut flag.signals)?;
+        crate::machine::interrupt::on_press(&flag.pressed, &mut flag.signals)?;
         Ok(flag)
     }
 
@@ -102,7 +105,7 @@ impl Interrupt {
     /// remain connected to the process tree's emergency retirement watcher.
     pub fn catch_coordinator() -> std::io::Result<Self> {
         let mut flag = Self::catch()?;
-        crate::machine::interrupt::on_settle(&flag.asked, &mut flag.signals)?;
+        crate::machine::interrupt::on_user_signal(&flag.asked, &mut flag.signals)?;
         Ok(flag)
     }
 
@@ -110,6 +113,7 @@ impl Interrupt {
     pub fn manual() -> Self {
         Self {
             asked: Default::default(),
+            pressed: Default::default(),
             signals: Vec::new(),
         }
     }
@@ -122,7 +126,19 @@ impl Interrupt {
     pub fn flag(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
         self.asked.clone()
     }
+
+    /// Whether Ctrl-C was pressed again. `since` is when the caller first saw the request to stop.
+    /// No other signal counts, because a terminal that closes sends more than one.
+    fn pressed_again(&self, since: Instant) -> bool {
+        self.pressed
+            .swap(false, std::sync::atomic::Ordering::Relaxed)
+            && since.elapsed() >= ONE_PRESS
+    }
 }
+
+/// How long one Ctrl-C may go on arriving. A script runner passes it on to a command that got it from
+/// the terminal too.
+const ONE_PRESS: Duration = Duration::from_millis(500);
 
 impl Drop for Interrupt {
     fn drop(&mut self) {
@@ -139,7 +155,8 @@ pub const LAUNCHER: &str = "__launch";
 const POLL: Duration = Duration::from_millis(100);
 
 /// How long the run's slice may keep processes after its command exits, for a program that
-/// finishes writing in the background, before they are stopped.
+/// finishes writing in the background, before they are asked to end; and half of how long they may
+/// still show after a kill.
 pub const GRACE: Duration = Duration::from_secs(3);
 
 /// What a command that runs to its end is to its run.
@@ -150,7 +167,8 @@ pub enum Role {
     /// limit, so the lease needs a scope of its own.
     Gate,
     /// A verified coordinator, which an interrupt lets stop its workers and write a partial
-    /// receipt. The queue still stops the entire tree if that does not complete within its grace.
+    /// receipt. The queue still stops the entire tree if that does not complete within the time that
+    /// a coordinator has for it.
     Coordinator,
     /// A command that is stopped once it wrote more than this many bytes. It needs a new lease.
     WriteCapped(u64),
@@ -249,9 +267,7 @@ impl Lease {
             Launch::Started(mut started) => {
                 let observe = begun(&mut started);
                 let coordinated = matches!(role, Role::Coordinator);
-                started
-                    .wait_with(|| interrupt.requested(), observe, coordinated)
-                    .map(Some)
+                started.wait_with(interrupt, observe, coordinated).map(Some)
             }
         }
     }

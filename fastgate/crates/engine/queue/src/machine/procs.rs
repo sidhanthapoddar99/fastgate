@@ -293,19 +293,22 @@ pub fn exited_within(pinned: &Pinned, wait: std::time::Duration) -> Result<bool,
         .map_err(|e| format!("a pinned process could not be waited for: {e}"))
 }
 
-/// Sends `sig` to the pinned process. A process that is gone is not an error.
-#[cfg(target_os = "linux")]
-pub(crate) fn send(pidfd: &Pinned, sig: Signal) -> Result<(), String> {
-    match rustix::process::pidfd_send_signal(pidfd, sig) {
+/// Sends `sig` to a child that was not waited for yet, so its ID is still its own. One that is gone
+/// is not an error.
+#[cfg(unix)]
+pub(crate) fn send(child: &std::process::Child, sig: Signal) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let sig = sig.unix().ok_or_else(|| no_signal(sig))?;
+    match rustix::process::kill_process(rustix::process::Pid::from_child(child), sig) {
         Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
         Err(e) => Err(e.to_string()),
     }
 }
 
-/// No signal can be sent through a pin on this platform.
-#[cfg(not(target_os = "linux"))]
-pub(crate) fn send(pinned: &Pinned, sig: Signal) -> Result<(), String> {
-    let _ = pinned;
+/// No signal can be sent on this platform.
+#[cfg(not(unix))]
+pub(crate) fn send(child: &std::process::Child, sig: Signal) -> Result<(), String> {
+    let _ = child;
     Err(no_signal(sig))
 }
 

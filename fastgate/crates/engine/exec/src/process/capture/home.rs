@@ -171,8 +171,7 @@ impl Session {
             cap: Some(startup_limit),
             grace: GRACE,
         };
-        let stop_grace =
-            crate::process::retirement_grace() + crate::process::COORDINATOR_STOP_MARGIN;
+        let stop_grace = crate::process::stop_grace(1);
         if let Err(why) = limits.check_with_stop(stop_grace) {
             return failed(Failed::Start(why));
         }
