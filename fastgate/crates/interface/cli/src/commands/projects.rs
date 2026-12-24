@@ -4,6 +4,7 @@
 mod text;
 
 use super::analyze::period;
+use super::cache::by_days::{Next, Preview};
 use super::load_args::HOME_VAR;
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command};
@@ -25,7 +26,7 @@ pub(crate) const SPEC: Spec = Spec {
             examples: &[
                 Example {
                     run: "fastgate projects",
-                    does: "Each project that fastgate keeps something of: its runs, its last run, what it takes on the disk and where it lies",
+                    does: "Each project that fastgate keeps something of: its runs, its last run, what it takes on the disk, what of it goes next and where it lies",
                 },
                 Example {
                     run: "fastgate projects --json",
@@ -93,7 +94,8 @@ fn command() -> Command {
         .long_about(
             "Show every project that fastgate keeps something of on this machine, the one that ran \
              last first: its kept runs, its last run, what its logs, passes, builds and run graph \
-             take in fastgate's home, and the checkout of its last run. A project is marked active while a \
+             take in fastgate's home, what the next clean-up removes of that by itself, and the \
+             checkout of its last run. A project is marked active while a \
              run or a kept service of it is alive, temporary when every checkout lies in a folder \
              for temporary files, and gone when no folder of it is there any more.",
         )
@@ -110,8 +112,9 @@ fn command() -> Command {
                      the projects that fit all of them.",
                 )
                 .after_help(
-                    "A temporary project goes by itself seven days after its last run, any other \
-                     run after 92 days. The sums of a day by who started the runs name no project, \
+                    "A temporary project goes by itself seven days after its last run. Of any other \
+                     one the runs, passes, logs and builds go by the days in the global config's \
+                     `[retention]`. The sums of a day by who started the runs name no project, \
                      so a removed one keeps its share there. Test databases stay until `fastgate \
                      db gc`.",
                 )
@@ -152,13 +155,18 @@ fn run(_: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     match (m.subcommand(), &home) {
         (Some((_, m)), home) => remove(home.as_ref(), all.unwrap_or_default(), m),
         (None, home) => {
-            let mut all = all.unwrap_or_default();
-            for project in &mut all {
+            let mut preview = home.as_ref().and_then(Preview::of);
+            let listed = |mut project: Project| {
                 home.iter().for_each(|home| project.measure(home));
-            }
+                Listed {
+                    next_cleanup: preview.as_mut().map(|it| it.next(&project)),
+                    project,
+                }
+            };
+            let all: Vec<Listed> = all.unwrap_or_default().into_iter().map(listed).collect();
             Ok(Outcome::new()
                 .text(text::list(&all))
-                .field("total_bytes", total(&all))
+                .field("total_bytes", total(all.iter().map(|one| &one.project)))
                 .field("projects", &all))
         }
     }
@@ -218,6 +226,15 @@ fn moment(text: &str) -> fastgate_diag::Result<i64> {
 fn total<'a>(all: impl IntoIterator<Item = &'a Project>) -> Option<u64> {
     let mut bytes = all.into_iter().map(|one| one.bytes.as_ref()?.total());
     bytes.try_fold(0u64, |sum, bytes| Some(sum.saturating_add(bytes?)))
+}
+
+/// A project of the list.
+#[derive(Debug, Serialize)]
+struct Listed {
+    #[serde(flatten)]
+    project: Project,
+    /// What goes of it by itself, `None` when the global settings cannot be read.
+    next_cleanup: Option<Next>,
 }
 
 /// A project of the preview or of the removal.

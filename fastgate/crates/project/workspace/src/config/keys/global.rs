@@ -188,11 +188,24 @@ pub struct RetentionSection {
     pub max_pass_bytes: u64,
     /// Bytes of old history and check memos to keep per project. Zero drops all history.
     pub max_trace_bytes: u64,
+    /// How many days with commands the history keeps, for Analytics and the live view: every
+    /// command, what failed, the sums of each day and the comparisons of the run graph. A longer
+    /// history makes the store larger. The newest 50 runs of each target always stay, because the
+    /// queue plans with them.
+    #[cfg_attr(feature = "schema", schemars(range(min = 7, max = 365)))]
+    pub history_days: u32,
+    /// For how many days without use fastgate keeps what a later run would only make again: stored
+    /// passes, the logs and reports of runs, and the build folders in fastgate's home. A day more
+    /// for a project's run graph. The newest pass of each target stays until it is 30 days old. A
+    /// project's own `target/` or `node_modules` is never touched. It cannot be more than 30,
+    /// because no pass answers for longer.
+    #[cfg_attr(feature = "schema", schemars(range(min = 1, max = 30)))]
+    pub cache_days: u32,
     /// After a run, a gate or a lint, at most once a day, remove the old versions that the compiler
     /// keeps for incremental builds in the checkout's target folder, in the project's build lanes
     /// and in its lint builds: those that no build wrote for this many days. Linux only. Zero turns
     /// off every cleanup of builds, also of the build folders in fastgate's home whose checkout is
-    /// gone or that nobody used for 30 days. Then `fastgate cache prune` shows and removes them.
+    /// gone or that nobody used for `cache-days`. Then `fastgate cache prune` shows and removes them.
     #[cfg_attr(feature = "schema", schemars(range(max = 30)))]
     pub old_builds_after_days: u32,
     /// How many versions of each crate the cleanup always keeps, whatever their age.
@@ -202,11 +215,16 @@ pub struct RetentionSection {
     /// shows: the runs its other pages look through, and the Runs page's rows until its first
     /// window comes. The Runs page lists every kept command, read in windows about the rows on
     /// the screen. `fastgate status --machine` lists 100 unless `--runs` says. The store keeps
-    /// every command of its newest 92 days that have commands, however many this is.
+    /// every command of `history-days`, however many this is.
     #[cfg_attr(feature = "schema", schemars(range(min = 100, max = 10_000)))]
     pub listed_runs: u32,
 }
 
+/// The days `history-days` takes.
+pub const HISTORY_DAYS: std::ops::RangeInclusive<u32> = 7..=365;
+/// The days `cache-days` takes. The end is how long a stored pass answers: the failure that ended
+/// one is forgotten a day later, so a pass that is kept for longer could answer again.
+pub const CACHE_DAYS: std::ops::RangeInclusive<u32> = 1..=30;
 /// The days `old-builds-after-days` takes; 0 is off.
 pub const OLD_BUILDS_AFTER_DAYS: std::ops::RangeInclusive<u32> = 0..=30;
 /// The versions of a crate `old-builds-keep` takes.
@@ -219,6 +237,8 @@ impl Default for RetentionSection {
         Self {
             max_pass_bytes: 512 << 20,
             max_trace_bytes: 64 << 20,
+            history_days: 90,
+            cache_days: 30,
             old_builds_after_days: 2,
             old_builds_keep: 8,
             listed_runs: 1_000,

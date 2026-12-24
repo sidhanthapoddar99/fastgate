@@ -80,7 +80,7 @@
  │                    │ │                   the computer was.              │ │ p          one project, or all         │
  │                    │ │ Built, tested     Targets run side by side. Each │ │ t          today, 7 days, 30 days, and │
  │ Machine            │ │                   moment counts once: as         │ │            on Activity and Analytics   │
- │ Processor      72% │ │                   building while anything        │ │            92 days                     │
+ │ Processor      72% │ │                   building while anything        │ │            all days                    │
  │ Memory         65% │ │                   builds, as testing when only   │ │ n          show or hide narrowed runs, │
  │ Writes    212 MB/s │ │                   tests or checks run.           │ │            those given --filter or     │
  │                    │ │ Usual time        The middle one: half of the    │ │            --case                      │

@@ -1,6 +1,6 @@
 use super::*;
 use fastgate_base::fs::flock::open_lock_file;
-use fastgate_base::fs::upkeep::{DAY_MS, How, Notes};
+use fastgate_base::fs::upkeep::{DAY_MS, How, KEPT, Notes};
 use fastgate_base::time::now_ms;
 use std::time::Duration;
 
@@ -39,9 +39,14 @@ fn cache(names: &[&str]) -> tempfile::TempDir {
 
 /// What goes when a look on the day before saw the same.
 fn cleaned(cache: &Path, how: How) -> Pruned {
-    let mut first = Look::new(cache, How::Preview, Notes::default(), now_ms() - DAY_MS);
+    let mut first = Look::new(
+        cache,
+        How::Preview,
+        Notes::default(),
+        (now_ms() - DAY_MS, KEPT),
+    );
     clean(cache, &mut first);
-    let mut second = Look::new(cache, how, first.into_notes(), now_ms());
+    let mut second = Look::new(cache, how, first.into_notes(), (now_ms(), KEPT));
     clean(cache, &mut second)
 }
 

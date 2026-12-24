@@ -1,14 +1,94 @@
-//! The old Rust builds cleanup: how many days unused make a copy old, 0 for off, and how many
-//! copies of each crate always stay.
+//! The clean-up: how many days the history stays, how many days what a run can make again stays
+//! unused, how many make an old copy of a Rust build old, 0 for off, and how many copies of each crate
+//! always stay.
 
 use super::{global, no_sketch, offer};
 use crate::commands::setup::choices::{Def, Offer, plain};
 use fastgate_tui::setup::{Meter, Row, Sketch};
 use fastgate_workspace::config::edit::Setting;
+use fastgate_workspace::config::keys::global::{CACHE_DAYS, HISTORY_DAYS};
 
 /// The days the manual row offers, and the copies.
 const MOST_DAYS: u32 = 30;
 const MOST_KEPT: u32 = 32;
+
+pub(in crate::commands::setup) fn history_days() -> Def {
+    let most = *HISTORY_DAYS.end();
+    let option = |days: u32, says: &str| {
+        let shows = stays(days, most, "removed");
+        offer(&days_label(days), number(days), says, Some(shows))
+    };
+    let by_hand = std::iter::once(*HISTORY_DAYS.start()).chain((10..=most).step_by(5));
+    let manual = by_hand.map(|days| Offer {
+        row: row(days == 90),
+        ..option(days, "Set by hand, 7 to 365 days.")
+    });
+    Def {
+        spot: global("retention", "history-days"),
+        title: "Days the history of runs stays",
+        short: "History",
+        helps: "The history holds what each command ran, what failed and how long each part took. \
+                The Activity page and `fastgate analyze` read it. After an answer, at most once a \
+                day, fastgate removes the older days. The newest runs of each target stay, so it \
+                always knows how long one takes."
+            .to_owned(),
+        shows: "How long a day stays, out of the 365 you can set".to_owned(),
+        options: [
+            option(
+                30,
+                "The least disk. A month is enough to see what got slower.",
+            ),
+            option(90, "A quarter of a year to look back on."),
+            option(180, "Half a year, for a project with a long release cycle."),
+            option(365, "A whole year; takes the most disk."),
+        ]
+        .into_iter()
+        .chain(manual)
+        .collect(),
+        recommended: 1,
+        also: None,
+        names: plain,
+        own: no_sketch,
+    }
+}
+
+pub(in crate::commands::setup) fn cache_days() -> Def {
+    let most = *CACHE_DAYS.end();
+    let option = |days: u32, says: &str| {
+        let shows = stays(days, most, "removed, and made again when needed");
+        offer(&days_label(days), number(days), says, Some(shows))
+    };
+    let manual = CACHE_DAYS.map(|days| Offer {
+        row: row(days == most),
+        ..option(days, "Set by hand, 1 to 30 days.")
+    });
+    Def {
+        spot: global("retention", "cache-days"),
+        title: "Days unused passes, logs and builds stay",
+        short: "Unused",
+        helps: "Stored passes, logs, and the builds in fastgate's own folders go once nobody used \
+                them for this many days. A run makes again what it misses, so this only costs it \
+                time. The newest pass of each target stays for 30 days, and no pass answers for \
+                longer. Your project's own `target/` and `node_modules` are never touched."
+            .to_owned(),
+        shows: "How long it stays unused, out of the 30 days you can set".to_owned(),
+        options: [
+            option(
+                7,
+                "The least disk. A branch you left for a week starts anew.",
+            ),
+            option(14, "Two weeks away cost nothing."),
+            option(30, "The most a pass can answer; takes the most disk."),
+        ]
+        .into_iter()
+        .chain(manual)
+        .collect(),
+        recommended: 2,
+        also: None,
+        names: plain,
+        own: no_sketch,
+    }
+}
 
 pub(in crate::commands::setup) fn old_builds_after() -> Def {
     let option =
@@ -126,19 +206,28 @@ fn days_label(days: u32) -> String {
 
 /// The days an old copy stays, out of the most that can be set; 0 is off, and it stays for good.
 fn timeline(days: u32) -> Sketch {
-    let (stays, filled_is, rest_is) = match days {
-        0 => (MOST_DAYS, "stays until you remove it".to_owned(), ""),
-        MOST_DAYS => (days, format!("stays {}", days_label(days)), ""),
-        _ => (
-            days,
-            format!("stays {}", days_label(days)),
-            "removed, but for the newest copies",
-        ),
-    };
+    if days > 0 {
+        return stays(days, MOST_DAYS, "removed, but for the newest copies");
+    }
+    meter(
+        MOST_DAYS,
+        MOST_DAYS,
+        "stays until you remove it".to_owned(),
+        "",
+    )
+}
+
+/// So many days out of the `most` that can be set, and what comes after them.
+fn stays(days: u32, most: u32, then: &str) -> Sketch {
+    let then = if days < most { then } else { "" };
+    meter(days, most, format!("stays {}", days_label(days)), then)
+}
+
+fn meter(filled: u32, whole: u32, filled_is: String, rest_is: &str) -> Sketch {
     Sketch::Meter(Meter {
-        filled: u64::from(stays),
+        filled: u64::from(filled),
         taken: 0,
-        whole: u64::from(MOST_DAYS),
+        whole: u64::from(whole),
         filled_is,
         taken_is: String::new(),
         rest_is: rest_is.to_owned(),
@@ -148,12 +237,6 @@ fn timeline(days: u32) -> Sketch {
 /// The copies of one crate: those that always stay, out of the most that can, and the older
 /// ones that go once they are old.
 fn copies(kept: u32) -> Sketch {
-    Sketch::Meter(Meter {
-        filled: u64::from(kept),
-        taken: 0,
-        whole: u64::from(MOST_KEPT),
-        filled_is: format!("{kept} newest always kept"),
-        taken_is: String::new(),
-        rest_is: "older ones removed once old".to_owned(),
-    })
+    let filled_is = format!("{kept} newest always kept");
+    meter(kept, MOST_KEPT, filled_is, "older ones removed once old")
 }

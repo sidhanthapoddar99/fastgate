@@ -296,7 +296,7 @@ fn told(cx: &Cx<'_>, data: &Data, width: u16) -> Vec<Line<'static>> {
     lines
 }
 
-/// `Numbers since 3 Dec; the store keeps the newest 92 days that have runs.`
+/// `Numbers since 3 Dec; the store keeps the newest 90 days that have runs.`
 pub(in crate::pages::activity) fn since(cx: &Cx<'_>, data: &Data) -> String {
     let mut words = match (data.kept, data.oldest) {
         (true, None) => format!(

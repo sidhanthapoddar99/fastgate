@@ -137,7 +137,9 @@ fn command() -> Command {
              run graph would have answered as the kept passes did. It reads the records \
              only, never a log, and changes nothing. A number that \
              nobody measured reads unknown, never 0, and a sum says how many of its parts are \
-             unknown; with less than half of them recorded it reads unknown too. The store keeps the last 92 days with runs.",
+             unknown; with less than half of them recorded it reads unknown too. The store keeps \
+             the newest days with runs, 90 unless `[retention] history-days` in the global config \
+             says another number.",
         )
         .args_conflicts_with_subcommands(true)
         .arg(source::from_arg())

@@ -254,6 +254,7 @@ fn the_rows_go_with_their_command_and_an_export_carries_them() {
     for day in 1..=i64::from(KEEP_DAYS) {
         keep(&mut store, &command(&day.to_string(), NOON + day * DAY));
     }
+    cleared(&mut store, i64::from(KEEP_DAYS));
     let left = "SELECT (SELECT count(*) FROM command_graph)
                     || ' ' || (SELECT count(*) FROM command_graph_alike)";
     assert_eq!(one::<String>(dir.path(), left), "0 0");

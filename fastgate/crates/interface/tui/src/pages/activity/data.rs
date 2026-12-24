@@ -53,9 +53,12 @@ impl Data {
         let project = cx.scope.project.as_deref();
         let time = &cx.facts.time;
         let oldest = a.oldest_ms.and_then(|ms| time.age(ms));
-        let count = look.days.count();
+        let count = match look.days {
+            Days::Kept => a.keep_days.max(Days::Month.count()),
+            days => days.count(),
+        };
         let cells = timeline::chart_cells(cx);
-        let spans = sums::spans(look.days, cells, time.hour().unwrap_or(23));
+        let spans = sums::spans((look.days, count), cells, time.hour().unwrap_or(23));
         let slots = sums::slots(&spans, (&a.hours, &a.days), project, oldest);
         let (now, by_starter) = sums::range(&a.days, (0, count - 1), project);
         let before = (look.days != Days::Kept && oldest.is_some_and(|o| o >= 2 * count - 1))

@@ -230,7 +230,7 @@ without an available counter gives exit 3.
 New execution logs and reports live under `FASTGATE_HOME/logs`, which
 defaults to `~/.fastgate/logs`. `fastgate run --log` and `[log].dir` must
 point into that directory. Each text log is capped at 4 MiB. When all log
-writers are idle, fastgate removes logs older than 30 days and removes
+writers are idle, fastgate removes logs older than 30 days, or than `cache-days` says, and removes
 the oldest files until the directory has at most 256 MiB of logs and
 reports. It does this at most once an hour, unless 16 MiB of logs and
 reports were written since the last time, so the directory stays under
@@ -243,19 +243,36 @@ nobody needs. Add `--apply` to remove them. It keeps refusal records.
 fastgate keeps builds in its home: the build lanes, CMake's folders, and the folders that
 lints and typechecks build in. Once a day, after a run, a gate or a lint printed its answer,
 it removes such a folder of any project when its checkout is gone, or when nobody used it for
-30 days, and says so in one line. It never removes a folder that a run holds. When a disk is below
-its floor, the run that the floor would stop does this first.
+30 days, and says so in one line. It never removes a folder that a run holds, and never a project's
+own `target/`, `node_modules` or output. When a disk is below its floor, the run that the floor would
+stop does this first. If that is not enough, it removes one build folder after the other until it is:
+the one unused longest first, and of those last used on the same day the largest. So a build of the
+last 24 hours goes only when no other is left.
 
 A folder that goes too early costs a cold build, and one that stays costs only space, so a folder
 stays when fastgate is not sure. A checkout on a drive that is not mounted, or on a network share,
 is not gone. The folder also says which machine or container saw the checkout, and another one that
-shares the home never calls it gone. A clock can be wrong, so the 30 days count only when two looks,
+shares the home never calls it gone. A clock can be wrong, so these days count only when two looks,
 at least a day apart, find the folder unused. A lint folder that fastgate 0.7.0 or older made does
-not name its checkout. It goes after the 30 days, and never while a program has a file in it open
+not name its checkout. It goes after those days, and never while a program has a file in it open
 (only Linux and Windows tell that).
 
-That look, the one for old temporary projects and run graphs and the one below are one: the file
-`cache/.last-look` says when it was, and a run that finds it done today does nothing more.
+That look, the one for old temporary projects and run graphs, the two below and the one for old
+Rust builds are one: the file `cleanup/last-look.json` says when it was, and a run that finds it done
+today does nothing more. It takes two seconds at most, after the answer, and what it did not reach is
+for the next answer.
+
+Two settings in the global config say how many days fastgate keeps what it wrote:
+
+- `[retention] history-days` (default 90, 7 to 365): what each command ran, what failed and why, the
+  sums per day and the comparisons of the run graph. Only days with commands count, so a machine that
+  was off keeps what it had. The newest 50 runs of each target stay.
+- `[retention] cache-days` (default 30, 1 to 30): passes, logs, reports and the build folders above
+  that nobody used, and a day more for a run graph. The newest pass of each target stays until it is
+  30 days old. It cannot be more than 30, because no pass answers for longer. The memory of a failure
+  stays for 31 days whatever the settings say, because an older pass could answer again without it.
+
+`fastgate projects` shows beforehand what the next look takes of each project.
 
 Set `max-pass-bytes` under `[retention]` in the project's `fastgate.toml` to override
 the machine default of 512 MiB per project. A value in `fastgate.local.toml` wins
@@ -288,7 +305,7 @@ project's path in the repository, never of the configured ID, so every worktree 
 and a second clone has its own. A small file in the folder, `place.json`, names the project ID of the
 last run, the Git folder and the path. `fastgate projects` finds a project's graphs by it.
 The folder is made when the first run starts something. The look of the day removes a graph that no
-run used for 90 days, and after seven days one whose repository is gone. It moves the folder away
+run used for 31 days, a day more than `cache-days`, and after seven days one whose repository is gone. It moves the folder away
 while it holds the graph's own locks, so no run writes into a graph that goes.
 
 A run writes one row for each target and check that ran: the files, tools and settings that the

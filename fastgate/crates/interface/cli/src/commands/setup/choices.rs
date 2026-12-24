@@ -91,6 +91,8 @@ pub(super) fn defs(machine: &Machine) -> Vec<Def> {
         each::priority(),
         each::insights(),
         each::passes(),
+        each::history_days(),
+        each::cache_days(),
     ];
     if machine.cleans_builds {
         defs.push(each::old_builds_after());

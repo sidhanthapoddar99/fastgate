@@ -4,7 +4,7 @@
 use super::{Ages, CommandDayRow, DiskDay, duration, unsigned};
 use crate::commands::disk::{Last, last_row};
 use crate::commands::sums::{Added, DayCommand};
-use crate::commands::{KEEP_DAYS, Parts};
+use crate::commands::{Parts, READ_DAYS};
 use rusqlite::{Connection, params};
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
@@ -103,18 +103,18 @@ pub(super) fn commands(
         .collect())
 }
 
-/// `-92 days`: how far back a range reaches.
+/// `-365 days`: how far back a range reaches.
 pub(super) fn back() -> String {
-    format!("-{KEEP_DAYS} days")
+    format!("-{READ_DAYS} days")
 }
 
-/// The age of `day` when it is one of the days read: today or up to [`KEEP_DAYS`] before it.
+/// The age of `day` when it is one of the days read: today or up to [`READ_DAYS`] before it.
 pub(super) fn kept_age(
     conn: &Connection,
     ages: &mut Ages,
     day: &str,
 ) -> rusqlite::Result<Option<u32>> {
-    Ok(ages.of(conn, day)?.filter(|age| *age <= KEEP_DAYS))
+    Ok(ages.of(conn, day)?.filter(|age| *age <= READ_DAYS))
 }
 
 pub(super) fn disks(conn: &Connection, today: &str) -> rusqlite::Result<Vec<DiskDay>> {
@@ -123,7 +123,7 @@ pub(super) fn disks(conn: &Connection, today: &str) -> rusqlite::Result<Vec<Disk
          WHERE day BETWEEN date(?1, ?2) AND ?1 ORDER BY disk, day",
         age("day")
     ))?;
-    let rows = statement.query_map(params![today, format!("-{KEEP_DAYS} days")], |row| {
+    let rows = statement.query_map(params![today, back()], |row| {
         Ok(DiskDay {
             age: row.get(0)?,
             day: row.get(1)?,

@@ -263,7 +263,7 @@ exit: Some(0)
       "ahead": 0,
       "kept": 1,
       "oldest_ms": <ms>,
-      "keep_days": 92,
+      "keep_days": 90,
       "causes": [],
       "days": [
         {
@@ -617,6 +617,18 @@ exit: Some(0)
         {
           "key": "reserve.starve-after",
           "value": "10m",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "retention.cache-days",
+          "value": "30",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "retention.history-days",
+          "value": "90",
           "source": "built-in default",
           "overrides": 0
         },

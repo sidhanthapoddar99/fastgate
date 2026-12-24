@@ -16,10 +16,7 @@ use fastgate_store::{Area, Home, PROJECT_ID_FILE, ProjectId, entry_dir};
 use std::fs::{self, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
-
-/// How long after its last run a temporary project is removed by itself.
-const TEMPORARY_FOR_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const LOCK: &str = ".lock";
 
@@ -278,12 +275,13 @@ pub struct Swept {
 }
 
 /// Removes the temporary projects whose last run is more than seven days old, and the run graphs that
-/// nobody needs, and begins those anew that hold far too much. It stops at `until`.
-pub fn sweep(home: &Home, now_ms: i64, until: Instant) -> Swept {
+/// nobody needs, and begins those anew that hold far too much. A graph's results are good for as long
+/// as `kept`. It stops at `until`.
+pub fn sweep(home: &Home, kept: Duration, until: Instant) -> Swept {
     let mut swept = Swept::default();
     // A store that can not be read is for the run itself to say.
     if matches!(timings::open_reader(home), Ok(Some(_)))
-        && let Err(fault) = swept.work(home, now_ms, until)
+        && let Err(fault) = swept.work(home, kept, until)
     {
         swept.failed.push(fault.cause);
     }
@@ -291,16 +289,12 @@ pub fn sweep(home: &Home, now_ms: i64, until: Instant) -> Swept {
 }
 
 impl Swept {
-    fn work(&mut self, home: &Home, now_ms: i64, until: Instant) -> Result<()> {
+    fn work(&mut self, home: &Home, kept: Duration, until: Instant) -> Result<()> {
         let removal = Removal::start(home)?;
         let stopped = removal.finish_stopped(Some(until))?;
         self.more = stopped.more;
-        let is_old = |one: &Project| {
-            let last = one.last_use_ms;
-            one.temporary && last.is_some_and(|last| last < now_ms - TEMPORARY_FOR_MS)
-        };
         let mut all = list::read(home)?;
-        all.retain(|one| is_old(one) && one.active.is_none());
+        all.retain(Project::goes);
         for (project, fault) in stopped.failed {
             all.retain(|one| one.project != project);
             self.failed.push(format!("{project}: {}", fault.cause));
@@ -324,7 +318,7 @@ impl Swept {
             }
         }
         if !self.more {
-            graphs::sweep(home, SystemTime::now(), until, self);
+            graphs::sweep(home, (SystemTime::now(), kept), until, self);
         }
         Ok(())
     }

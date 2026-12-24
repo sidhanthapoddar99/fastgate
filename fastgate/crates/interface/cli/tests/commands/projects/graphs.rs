@@ -52,8 +52,8 @@ fn every_graph_of_a_project_is_shown_with_it_and_goes_with_it() {
 fn the_look_of_the_day_removes_a_graph_that_nobody_needs_and_says_so_once() {
     let m = Machine::new();
     let repo = tempfile::tempdir().expect("temp");
-    let used = graph(&m, "shop", repo.path(), 80);
-    let unused = graph(&m, "shop", &repo.path().join(".."), 100);
+    let used = graph(&m, "shop", repo.path(), 30);
+    let unused = graph(&m, "shop", &repo.path().join(".."), 40);
     let gone = graph(&m, "shop", &repo.path().join("gone"), 10);
     let out = m.ask(&["run", "t"]);
     assert_eq!(code(&out), 0, "{}", stderr(&out));

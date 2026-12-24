@@ -93,7 +93,7 @@ pub(crate) fn fresh() -> Status {
         ahead: 0,
         kept: 0,
         oldest_ms: None,
-        keep_days: 92,
+        keep_days: 90,
         causes: Vec::new(),
         days: Vec::new(),
         targets: Vec::new(),
@@ -101,7 +101,7 @@ pub(crate) fn fresh() -> Status {
     }));
     doc.activity = Part::Read(fastgate_status::Activity {
         read_at_ms,
-        keep_days: 92,
+        keep_days: 90,
         ..fastgate_status::Activity::default()
     });
     doc.timings = Part::Read(Timings {

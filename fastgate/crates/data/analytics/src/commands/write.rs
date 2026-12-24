@@ -5,8 +5,8 @@
 use super::cause::cause_key;
 use super::records::{self, Beside, Listed, Records};
 use super::{
-    Command, DiskReading, KEEP_DAYS, Measured, NEWEST_FOR_A_PASS, Reused, TargetCost, columns,
-    disk, short_id, units,
+    Command, DiskReading, Measured, NEWEST_FOR_A_PASS, Reused, TargetCost, columns, disk, short_id,
+    units,
 };
 use crate::Store;
 use crate::insights::{Snapshot, track};
@@ -119,7 +119,10 @@ pub(crate) fn insert_command(
     if known >= SUMMARIES_SCHEMA {
         super::sums::add_queued(tx)?;
     }
-    prune(tx, &day, known)
+    // The days that the clean-up counts.
+    tx.prepare_cached("INSERT OR IGNORE INTO command_day (day) VALUES (?1)")?
+        .execute([day])?;
+    Ok(())
 }
 
 fn insert_row(tx: &Transaction<'_>, c: &Command, known: u32) -> rusqlite::Result<()> {
@@ -366,55 +369,4 @@ fn insert_failures(tx: &Transaction<'_>, c: &Command, ended_ms: i64) -> rusqlite
         ])?;
     }
     Ok(())
-}
-
-/// Keeps the newest [`KEEP_DAYS`] days up to `today` that have commands, and as many after it.
-///
-/// The days are counted, never measured from a date, because a computer's clock can be wrong. A
-/// day after today was written while the clock was ahead, or the clock is behind now and the day
-/// is a true one. The two sides are counted apart, so neither takes room from the other, and a
-/// computer that was off for months still has what it had.
-fn prune(tx: &Transaction<'_>, today: &str, known: u32) -> rusqlite::Result<()> {
-    let new = tx
-        .prepare_cached("INSERT OR IGNORE INTO command_day (day) VALUES (?1)")?
-        .execute([today])?;
-    if new == 0 {
-        return Ok(());
-    }
-    let dropped: Vec<String> = tx
-        .prepare_cached(
-            "DELETE FROM command_day WHERE day NOT IN (
-               SELECT day FROM (SELECT day FROM command_day WHERE day <= ?1
-                 ORDER BY day DESC LIMIT ?2)
-               UNION ALL
-               SELECT day FROM (SELECT day FROM command_day WHERE day > ?1
-                 ORDER BY day DESC LIMIT ?2))
-             RETURNING day",
-        )?
-        .query_map(params![today, KEEP_DAYS], |row| row.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    if dropped.is_empty() {
-        return Ok(());
-    }
-    for day in &dropped {
-        tx.execute("DELETE FROM day_total WHERE day = ?1", [day])?;
-        tx.execute(
-            "DELETE FROM command_run WHERE started_ms >= 1000 * unixepoch(?1, 'utc')
-               AND started_ms < 1000 * unixepoch(?1, '+1 day', 'utc')",
-            [day],
-        )?;
-    }
-    // A command kept under another time zone can lie just before the day it was counted in.
-    tx.execute(
-        "DELETE FROM command_run WHERE started_ms <
-           (SELECT 1000 * unixepoch(min(day), '-1 day', 'utc') FROM command_day)",
-        [],
-    )?;
-    tx.execute(
-        "DELETE FROM failure_cause WHERE NOT EXISTS (
-           SELECT 1 FROM command_failure f
-           WHERE f.cause_key = failure_cause.cause_key AND f.project = failure_cause.project)",
-        [],
-    )?;
-    records::prune_cases(tx, known)
 }

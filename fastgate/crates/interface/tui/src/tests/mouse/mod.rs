@@ -167,7 +167,7 @@ fn a_click_on_a_days_chip_sets_the_days_on_every_page() {
         Days::Month,
         "Activity shows the same days"
     );
-    let kept = chip(&mut s, filter, "92 days");
+    let kept = chip(&mut s, filter, "All days");
     s.mouse(CLICK, kept);
     assert_eq!(s.app().scope.look.days, Days::Kept);
     assert_eq!(

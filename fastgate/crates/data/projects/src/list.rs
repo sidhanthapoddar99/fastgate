@@ -6,10 +6,14 @@ use crate::place::{Places, Temporary};
 use fastgate_analytics::projects::Stored;
 use fastgate_analytics::timings;
 use fastgate_base::fs::io_fault;
+use fastgate_base::time::now_ms;
 use fastgate_diag::{Diagnostic, codes::home as code};
 use fastgate_store::{Area, Home, Kind, ProjectId, run_graphs};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
+
+/// How long after its last run a temporary project is removed by itself.
+const TEMPORARY_FOR_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 /// What fastgate keeps of one project.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -42,6 +46,13 @@ impl Project {
     /// Measures what it takes on the disk, which walks its folders in the home.
     pub fn measure(&mut self, home: &Home) {
         self.bytes = self.id().map(|id| Bytes::of(home, &id));
+    }
+
+    /// Whether all of it goes by itself: it is temporary, and nothing used it for a week.
+    pub fn goes(&self) -> bool {
+        let long_ago = i64::try_from(now_ms()).unwrap_or(0) - TEMPORARY_FOR_MS;
+        let is_unused = self.last_use_ms.is_some_and(|last| last < long_ago);
+        self.temporary && is_unused && self.active.is_none()
     }
 
     pub(crate) fn id(&self) -> Option<ProjectId> {

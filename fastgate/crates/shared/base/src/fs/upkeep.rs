@@ -29,7 +29,7 @@ use std::time::{Duration, SystemTime};
 const LOCK: &str = "lock";
 const CHECKOUT: &str = "checkout";
 const REMOVED: &str = ".removed-";
-/// How long a folder stays after its last use.
+/// How long a folder stays after its last use, unless a [`Look`] says otherwise.
 pub const KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// How often a cleanup may take a folder from the one who makes it.
 const TRIES: u32 = 100;

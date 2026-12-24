@@ -62,12 +62,13 @@ pub(crate) fn turned<T: Copy + PartialEq>(all: &[T], now: T, by: i8) -> T {
     usize::try_from(on.rem_euclid(count)).map_or(now, |on| all[on])
 }
 
-/// The days the page adds up, today included. The store keeps 92 days that have commands.
+/// The days the page adds up, today included.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Days {
     Today,
     Week,
     Month,
+    /// All that the store keeps, which a person can set.
     Kept,
 }
 
@@ -82,7 +83,7 @@ impl Days {
         }
     }
 
-    /// The range of the other pages, where they have these days. They keep no 92 days.
+    /// The range of the other pages, where they have these days. They do not show all that are kept.
     pub(crate) fn range(self) -> Option<super::totals::Range> {
         use super::totals::Range;
         match self {
@@ -93,12 +94,13 @@ impl Days {
         }
     }
 
+    /// How many they are at most.
     pub(crate) fn count(self) -> u32 {
         match self {
             Self::Today => 1,
             Self::Week => 7,
             Self::Month => 30,
-            Self::Kept => 92,
+            Self::Kept => 365,
         }
     }
 
@@ -107,7 +109,7 @@ impl Days {
             Self::Today => "Today",
             Self::Week => "Last 7 days",
             Self::Month => "Last 30 days",
-            Self::Kept => "Last 92 days",
+            Self::Kept => "All kept days",
         }
     }
 
@@ -117,7 +119,7 @@ impl Days {
             Self::Today => "Today",
             Self::Week => "7 days",
             Self::Month => "30 days",
-            Self::Kept => "92 days",
+            Self::Kept => "All days",
         }
     }
 

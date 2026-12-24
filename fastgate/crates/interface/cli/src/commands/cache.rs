@@ -1,5 +1,6 @@
 //! Inspect and maintain this fastgate home's reusable results, builds and run artifacts.
 
+pub(crate) mod by_days;
 pub(crate) mod daily;
 mod inspect;
 pub(crate) mod old_builds;

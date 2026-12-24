@@ -1,6 +1,6 @@
 //! The table of projects, and what a removal says around it.
 
-use super::{Done, total};
+use super::{Done, Listed, total};
 use crate::commands::status::age;
 use fastgate_base::format;
 use fastgate_projects::Project;
@@ -11,13 +11,19 @@ const HEAD: [&str; 8] = [
 ];
 
 /// `fastgate projects`: a line for each project, and the sum below them.
-pub(super) fn list(all: &[Project]) -> String {
-    if all.is_empty() {
+pub(super) fn list(listed: &[Listed]) -> String {
+    if listed.is_empty() {
         return "fastgate keeps nothing of any project yet\n".into();
     }
-    let mut out = table(all.iter());
-    let _ = writeln!(out, "{}", sum(all));
-    let stopped = all.iter().filter(|one| one.removal_began_ms.is_some());
+    let rows = listed.iter().map(|one| {
+        let mut cells = cells(&one.project);
+        cells.push(next(one));
+        (cells, folder(&one.project))
+    });
+    let mut out = table(&[&HEAD[..], &["next clean-up"]].concat(), rows);
+    let all = || listed.iter().map(|one| &one.project);
+    let _ = writeln!(out, "{}", sum(all()));
+    let stopped = all().filter(|one| one.removal_began_ms.is_some());
     if stopped.count() > 0 {
         out.push_str(
             "A removal that was stopped is finished by the next `fastgate projects remove` with \
@@ -28,13 +34,27 @@ pub(super) fn list(all: &[Project]) -> String {
 }
 
 /// `74 projects, 11415 runs, 253.0 GiB in fastgate's home`.
-fn sum(all: &[Project]) -> String {
-    let runs: u64 = all.iter().map(|one| one.runs).sum();
-    let bytes = size(total(all));
+fn sum<'a>(all: impl Iterator<Item = &'a Project> + Clone) -> String {
+    let runs: u64 = all.clone().map(|one| one.runs).sum();
+    let bytes = size(total(all.clone()));
     format!(
         "{}, {runs} runs, {bytes} in fastgate's home",
-        count(all.len())
+        count(all.count())
     )
+}
+
+/// What goes by itself, such as `3.1 GiB, 12 runs`.
+fn next(one: &Listed) -> String {
+    let Some(next) = &one.next_cleanup else {
+        return size(None);
+    };
+    match (next.bytes(), next.runs) {
+        (Some(0), Some(0)) => "nothing".to_owned(),
+        (bytes, Some(0)) => size(bytes),
+        (bytes, Some(1)) => format!("{}, 1 run", size(bytes)),
+        (bytes, Some(runs)) => format!("{}, {runs} runs", size(bytes)),
+        (_, None) => size(None),
+    }
 }
 
 fn count(projects: usize) -> String {
@@ -48,10 +68,12 @@ fn size(bytes: Option<u64>) -> String {
     bytes.map_or_else(|| "unknown".to_owned(), format::bytes)
 }
 
-fn table<'a>(all: impl Iterator<Item = &'a Project>) -> String {
-    let mut lines = vec![(HEAD.map(str::to_owned), "folder of the last run".to_owned())];
-    lines.extend(all.map(|one| (cells(one), folder(one))));
-    let mut wide = [0; HEAD.len()];
+/// A line of `rows` for each project, whose last cell is its folder.
+fn table(head: &[&str], rows: impl Iterator<Item = (Vec<String>, String)>) -> String {
+    let head = head.iter().map(|&name| name.to_owned()).collect();
+    let mut lines = vec![(head, "folder of the last run".to_owned())];
+    lines.extend(rows);
+    let mut wide = vec![0; lines[0].0.len()];
     for (cells, _) in &lines {
         for (wide, cell) in wide.iter_mut().zip(cells) {
             *wide = (*wide).max(cell.chars().count());
@@ -59,7 +81,7 @@ fn table<'a>(all: impl Iterator<Item = &'a Project>) -> String {
     }
     let mut out = String::new();
     for (cells, folder) in &lines {
-        for (at, (cell, wide)) in cells.iter().zip(wide).enumerate() {
+        for (at, (cell, &wide)) in cells.iter().zip(&wide).enumerate() {
             // The numbers stand to the right, so their digits meet.
             let _ = match at {
                 1 | 3..=6 => write!(out, "{cell:>wide$}  "),
@@ -71,9 +93,9 @@ fn table<'a>(all: impl Iterator<Item = &'a Project>) -> String {
     out
 }
 
-fn cells(one: &Project) -> [String; HEAD.len()] {
+fn cells(one: &Project) -> Vec<String> {
     let bytes = one.bytes.unwrap_or_default();
-    [
+    vec![
         one.project.clone(),
         one.runs.to_string(),
         one.last_run_ms.map_or_else(|| "none kept".to_owned(), age),
@@ -131,8 +153,13 @@ pub(super) fn removal(done: &Done) -> String {
         } else {
             "Would remove"
         };
-        let _ = writeln!(out, "{did} {} ({rows} rows of the history):", sum(&went));
-        out.push_str(&table(went.iter()));
+        let _ = writeln!(
+            out,
+            "{did} {} ({rows} rows of the history):",
+            sum(went.iter())
+        );
+        let rows = went.iter().map(|one| (cells(one), folder(one)));
+        out.push_str(&table(&HEAD, rows));
         if !done.applied {
             out.push_str(
                 "Nothing was removed. --apply removes them, and that can not be undone. The sums of \

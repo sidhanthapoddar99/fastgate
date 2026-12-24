@@ -91,9 +91,9 @@ fn one_more_lane_comes_only_when_the_disk_has_room_for_it() {
     release(a, holder);
 }
 
-/// A run that the disk would stop is worth more than a wait that a second lane spares.
+/// A run that the disk would stop is worth more than a warm build, when nothing else is left to go.
 #[test]
-fn a_nearly_full_disk_takes_every_lane_but_the_one_used_last() {
+fn a_nearly_full_disk_takes_the_lanes_too_and_the_run_begins_a_new_one() {
     let Some(lab) = Lab::new() else { return };
     let (a, b) = (lab.first(), lab.checkout("b", 2));
     lab.run(a).built_in(1, 0);
@@ -109,13 +109,14 @@ fn a_nearly_full_disk_takes_every_lane_but_the_one_used_last() {
     let (left, log) = (lab.more.path().join("left"), lab.more.path().join("stderr"));
     fs::write(&left, "1073741824").expect("left");
     let run = on_a_disk(lab.text(&b, &RUN), &left, &log);
-    until("the lane is gone", || lab.numbers() == [2]);
+    until("the lanes are gone", || lab.numbers().is_empty());
     fs::write(&left, (50_u64 << 30).to_string()).expect("left");
     let out = run.wait_with_output().expect("fastgate");
     let said = fs::read_to_string(&log).expect("stderr");
     assert!(out.status.success(), "{out:?} {said}");
-    assert!(said.contains("removed 1 build lane ("), "{said}");
-    lab.run(&b).built_in(2, 0);
+    let line = "removed the 2 build folders that were unused longest (";
+    assert!(said.contains(line), "{said}");
+    lab.run(&b).built_in(1, 0);
 }
 
 /// In a lane that a checkout does not know, its own crates are all built again.

@@ -33,7 +33,7 @@ pub use case_names::CaseNames;
 #[cfg(target_os = "linux")]
 pub(crate) use passes::remembered;
 pub use passes::{
-    Block, BoundLookup, Distrust, Lookup, NotStored, Outlives, PassKeys, Passes, Why, Within,
+    Aged, Block, BoundLookup, Distrust, Lookup, NotStored, Outlives, PassKeys, Passes, Why, Within,
 };
 pub(crate) use passes::{clean_marks, only_copy};
 pub use recipe::text_digest;

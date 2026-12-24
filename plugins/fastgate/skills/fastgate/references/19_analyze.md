@@ -374,5 +374,5 @@ From 0.8.1 each run asks the project's run graph what it would have answered, be
 - An export's period counts back from its last run, not from today. It hides paths outside the exported checkout, so a run's worktree can be unknown. Two causes that differ only in a hidden path look the same in it, so "failed so before" can count more runs than on the machine itself. One made before 0.7.1 holds no run IDs, so name a run by the internal ID the answer shows, and it does not say what caused a failure.
 - "Against its usual" compares with the last 20 green runs of the same command, word for word. It is missing below three of them, which is not a sign that all is well.
 - Exit 0 means that the runs were read, whatever their results were. Exit 2 means a wrong filter, an ID that no kept run has (FG1033), or a zip that is no export.
-- A run that is still going is not in it (`fastgate queue`). Runs are kept for 92 days, their reports and logs for a shorter time.
+- A run that is still going is not in it (`fastgate queue`). Runs are kept for 90 days, or `[retention] history-days`, their reports and logs for a shorter time.
 - The output names projects, paths and commands of this machine. Do not paste it into a public issue; `11_report.md` has the way for that.

@@ -2,12 +2,11 @@
 //! no single reading of it makes a folder old: the look that finds one unused for long only notes
 //! that, and one on a later day, which finds it unused still, lets it go.
 
-use super::KEPT;
 use crate::time::{millis, unix_ms};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 pub const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 
@@ -44,7 +43,7 @@ pub struct Notes(BTreeMap<PathBuf, Note>);
 struct Note {
     /// The last use of the folder.
     used: u64,
-    /// The first look that found it unused for [`KEPT`], when the last one did too.
+    /// The first look that found it unused for too long, when the last one did too.
     old_since: Option<u64>,
 }
 
@@ -54,17 +53,31 @@ pub struct Look {
     all: PathBuf,
     now: u64,
     notes: Notes,
+    /// How long a folder stays after its last use.
+    kept: Duration,
+    /// Whether a folder goes at the first look that finds it old.
+    at_once: bool,
 }
 
 impl Look {
-    /// A look at folders below `all` at the time `now`, after those that left `notes`.
-    pub fn new(all: &Path, how: How, notes: Notes, now: u64) -> Self {
+    /// A look at folders below `all` at the time `now`, after those that left `notes`. What nobody
+    /// used for `kept` is old.
+    pub fn new(all: &Path, how: How, notes: Notes, (now, kept): (u64, Duration)) -> Self {
         Self {
             how,
             all: all.to_owned(),
             now,
             notes,
+            kept,
+            at_once: false,
         }
+    }
+
+    /// The same look, which waits for no second one on another day: it only says what will go.
+    #[must_use]
+    pub fn at_once(mut self) -> Self {
+        self.at_once = true;
+        self
     }
 
     /// The notes for the next look, without those of folders that are gone. A name that is no text
@@ -76,14 +89,14 @@ impl Look {
         self.notes
     }
 
-    /// Whether nobody used the folder at `dir` for [`KEPT`], and a look on an earlier day saw the
+    /// Whether nobody used the folder at `dir` for too long, and a look on an earlier day saw the
     /// same. `used` is asked only when the last use that is known is that long ago.
     pub(super) fn is_old(
         &mut self,
         dir: &Path,
         used: impl FnOnce(&Path) -> Option<SystemTime>,
     ) -> bool {
-        let is_old = |used: u64| used.saturating_add(millis(KEPT)) < self.now;
+        let is_old = |used: u64| used.saturating_add(millis(self.kept)) < self.now;
         let name = dir.strip_prefix(&self.all).unwrap_or(dir);
         let known = self.notes.0.get(name).copied();
         let used = match known {
@@ -100,6 +113,6 @@ impl Look {
         let is_old = is_old(used);
         let old_since = is_old.then_some(since);
         (self.notes.0).insert(name.to_owned(), Note { used, old_since });
-        is_old && self.now - since >= DAY_MS
+        is_old && (self.at_once || self.now - since >= DAY_MS)
     }
 }

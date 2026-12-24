@@ -31,12 +31,13 @@ impl Reader {
     }
 
     /// Reads the store again when it is wanted and due. Every age counts from today, so another
-    /// day is read again although no file changed.
+    /// day is read again although no file changed, and so is another number of days to keep.
     pub(super) fn refresh(
         &mut self,
         home: &Path,
         stamp: Option<StoreStamp>,
         (now, at_ms): (Instant, u64),
+        keep_days: u32,
     ) {
         if !self.wanted {
             return;
@@ -46,8 +47,10 @@ impl Reader {
             i64::try_from(at_ms)
                 .is_ok_and(|at_ms| !(today.starts_ms..today.ends_ms).contains(&at_ms))
         });
-        if new_day || !Stored::stands(self.stored.as_ref(), stamp, now, ACTIVITY_EVERY) {
-            self.stored = Some(Stored::read(home, stamp, now, |r| read(r, at_ms)));
+        let other = (self.kept()).is_some_and(|read| read.activity.keep_days != keep_days);
+        if new_day || other || !Stored::stands(self.stored.as_ref(), stamp, now, ACTIVITY_EVERY) {
+            let read = Stored::read(home, stamp, now, |r| read(r, at_ms, keep_days));
+            self.stored = Some(read);
         }
     }
 

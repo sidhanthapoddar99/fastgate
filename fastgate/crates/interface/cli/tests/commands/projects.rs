@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::process::Stdio;
 
 mod careful;
+mod days;
 mod graphs;
 
 const DAY: i64 = 24 * 60;

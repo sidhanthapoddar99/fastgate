@@ -29,7 +29,12 @@ fn reader(dir: &Path) -> Reader {
 
 fn read(dir: &Path, most: usize) -> Activity {
     let reader = reader(dir);
-    read_all(reader.connection(), (reader.schema().written, NOW), most).expect("activity")
+    read_all(
+        reader.connection(),
+        (reader.schema().written, NOW, 90),
+        most,
+    )
+    .expect("activity")
 }
 
 /// One query on SQLite's own local clock, with `?1` the seconds since 1970.
@@ -258,7 +263,7 @@ fn a_starter_counts_its_sessions_gaps_streaks_and_repeats() {
         );
     }
     let ranges: Vec<(u32, &str)> = every.iter().map(|s| (s.days, s.starter.as_str())).collect();
-    let want: Vec<(u32, &str)> = [1, 7, 30, 92]
+    let want: Vec<(u32, &str)> = [1, 7, 30, 90]
         .into_iter()
         .flat_map(|days| [(days, "Claude Code"), (days, "person")])
         .collect();
@@ -383,7 +388,7 @@ fn the_days_agree_with_the_local_clock_across_every_kept_day() {
 fn an_empty_store_has_no_buckets_and_no_oldest_command() {
     let dir = tempfile::tempdir().expect("temp");
     drop(store(dir.path()));
-    let activity = activity(&reader(dir.path()), NOW)
+    let activity = activity(&reader(dir.path()), NOW, 90)
         .expect("read")
         .expect("a store");
     assert!(activity.hours.is_empty() && activity.days.is_empty());
@@ -434,7 +439,7 @@ fn a_store_from_before_the_summaries_is_read_before_and_after_this_build_opens_i
     })
     .expect("a command");
     drop(old);
-    let unread = || activity(&reader(dir.path()), NOW).expect("read");
+    let unread = || activity(&reader(dir.path()), NOW, 90).expect("read");
     let before = unread().expect("read from every kept command");
     assert_eq!(before.days[0].sums.runs, 1);
     let mut store = store(dir.path());
@@ -454,5 +459,5 @@ fn a_store_from_before_the_summaries_is_read_before_and_after_this_build_opens_i
     let path = dir.path().join("store.sqlite");
     drop(Store::open_at(&path, steps).expect("a store with no commands"));
     let reader = Reader::open(&path, MIGRATIONS).expect("reader");
-    assert_eq!(activity(&reader, NOW).expect("read"), None);
+    assert_eq!(activity(&reader, NOW, 90).expect("read"), None);
 }

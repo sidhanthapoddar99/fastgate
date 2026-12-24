@@ -50,6 +50,16 @@ impl Builds {
         }
     }
 
+    /// The folders of builds that each have a lock of their own.
+    pub(super) fn owned(&self) -> Vec<PathBuf> {
+        [
+            self.lanes.dirs(),
+            cmake::folders(&self.cmake),
+            lint::owned(&self.lint),
+        ]
+        .concat()
+    }
+
     /// Cargo's folders among them.
     pub(super) fn cargo(&self) -> Vec<Folder> {
         [old::of_lanes(&self.lanes), old::of_lints(&self.lint)].concat()

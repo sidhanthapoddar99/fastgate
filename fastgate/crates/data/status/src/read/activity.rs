@@ -2,7 +2,7 @@
 
 use crate::doc::{Activity, Bucket, StarterSums};
 use fastgate_analytics::Reader;
-use fastgate_analytics::commands::{self as kept, KEEP_DAYS};
+use fastgate_analytics::commands as kept;
 use fastgate_base::time::millis;
 
 /// One read of the store, with the day its ages count from. `None` for a store that holds no
@@ -12,16 +12,20 @@ pub(crate) struct Read {
     pub today: kept::Today,
 }
 
-pub(crate) fn read(reader: &Reader, now_ms: u64) -> fastgate_diag::Result<Option<Read>> {
+pub(crate) fn read(
+    reader: &Reader,
+    now_ms: u64,
+    keep_days: u32,
+) -> fastgate_diag::Result<Option<Read>> {
     let at_ms = i64::try_from(now_ms).unwrap_or(i64::MAX);
-    let Some(read) = kept::activity(reader, at_ms)? else {
+    let Some(read) = kept::activity(reader, at_ms, keep_days)? else {
         return Ok(None);
     };
     Ok(Some(Read {
         activity: Activity {
             read_at_ms: now_ms,
             oldest_ms: read.oldest_ms,
-            keep_days: KEEP_DAYS,
+            keep_days,
             hours: read.hours.iter().map(bucket).collect(),
             days: read.days.iter().map(bucket).collect(),
             starters: read.starters.iter().map(starter).collect(),

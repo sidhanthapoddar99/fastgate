@@ -6,12 +6,12 @@ use super::{
     unmeasured,
 };
 use crate::commands::read::activity::{Activity, activity};
-use crate::commands::{Command, KEEP_DAYS, Parts};
+use crate::commands::{Command, Parts, clear};
 use crate::store::{MIGRATIONS, OVERLAP_SCHEMA};
 use crate::{Reader, Store};
 use fastgate_base::starter::Starter;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Commands of two agents' sessions, a person and a script over ten days, two projects, every way
 /// to end, with measured, unmeasured and reused targets, and arguments that repeat and differ.
@@ -71,7 +71,7 @@ fn varied() -> Vec<Command> {
 }
 
 fn read(dir: &Path) -> Activity {
-    activity(&reader(dir), NOW)
+    activity(&reader(dir), NOW, 90)
         .expect("read")
         .expect("summaries up to date")
 }
@@ -141,7 +141,7 @@ fn a_dropped_day_takes_its_summaries_whichever_build_drops_it() {
     for drop_with_older in [false, true] {
         let dir = tempfile::tempdir().expect("temp");
         let mut ours = store(dir.path());
-        let days = i64::from(KEEP_DAYS);
+        let days = 90;
         for day in 0..days {
             let mut c = command(&format!("d{day}"), NOW - (days - day) * DAY);
             c.started_by = agent(&format!("s{day}"));
@@ -157,10 +157,15 @@ fn a_dropped_day_takes_its_summaries_whichever_build_drops_it() {
         };
         assert_eq!(count("hour_sum"), days);
         let next = command("next", NOW);
-        match drop_with_older {
-            true => keep(&mut older(dir.path()), &next),
-            false => keep(&mut ours, &next),
-        }
+        let mut theirs = older(dir.path());
+        let store = if drop_with_older {
+            &mut theirs
+        } else {
+            &mut ours
+        };
+        keep(store, &next);
+        let cleared = clear(store, 90, NOW, Instant::now() + Duration::from_secs(600));
+        assert!(!cleared.expect("cleared").unfinished);
         for table in ["hour_sum", "session_day", "session_state"] {
             // This build's command adds today; the older build's waits to be added.
             let today = !drop_with_older && table != "session_state";
@@ -363,7 +368,7 @@ fn a_store_the_build_before_wrote_reads_its_analytics_before_this_builds_first_c
         keep(&mut old, &c);
     }
     drop(old);
-    let theirs = activity(&reader(dir.path()), NOW)
+    let theirs = activity(&reader(dir.path()), NOW, 90)
         .expect("read")
         .expect("read from every kept command");
     let ours = tempfile::tempdir().expect("temp");

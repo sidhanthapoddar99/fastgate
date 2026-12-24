@@ -2,6 +2,7 @@
 //! one that is missed costs a run and never an answer. That is why it goes by itself, and a project
 //! does not.
 
+use crate::holds;
 use crate::removal::{self, Swept};
 use fastgate_graph::{Answer, Graph, RunGraph};
 use fastgate_store::run_graphs::{self, Kept};
@@ -11,8 +12,6 @@ use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
-/// How long a graph stays that no run has used.
-const UNUSED: Duration = DAY.saturating_mul(90);
 /// How long it stays when its repository is gone, or when it does not say whose it is. A disk that
 /// is not mounted looks as if everything on it were gone.
 const GONE: Duration = DAY.saturating_mul(7);
@@ -22,8 +21,14 @@ const PATIENCE: Duration = Duration::from_millis(500);
 const SMALL: u64 = 1 << 20;
 
 /// Removes those that nobody needs, as far as it comes until then, and begins those anew that hold
-/// far too much. The caller holds the turn of removals.
-pub(crate) fn sweep(home: &Home, now: SystemTime, until: Instant, swept: &mut Swept) {
+/// far too much. A graph that no run used stays for a day more than `kept`, how long its results are
+/// good. The caller holds the turn of removals.
+pub(crate) fn sweep(
+    home: &Home,
+    (now, kept): (SystemTime, Duration),
+    until: Instant,
+    swept: &mut Swept,
+) {
     let listed = run_graphs::aside(home).and_then(|left| Ok((left, run_graphs::all(home)?)));
     let (left, all) = match listed {
         Ok(listed) => listed,
@@ -32,14 +37,14 @@ pub(crate) fn sweep(home: &Home, now: SystemTime, until: Instant, swept: &mut Sw
     for folder in left {
         swept.delete(&folder, until);
     }
-    for graph in all.iter().filter(|graph| is_old(graph, now)) {
+    for graph in all.iter().filter(|graph| is_old(graph, now, kept)) {
         if swept.more {
             return;
         }
         // In one step, so that nobody opens a half of it.
         let move_it = || {
             // A run may have come since the graphs were listed.
-            let still = is_old(&graph.again(), now);
+            let still = is_old(&graph.again(), now, kept);
             still.then(|| removal::move_aside(&graph.folder))
         };
         match while_still(&graph.folder, move_it) {
@@ -81,16 +86,25 @@ fn begin_if_outgrown(folder: &Path) -> Answer<bool> {
     graph.begin_anew(PATIENCE).map(|new| new.is_some())
 }
 
-/// Folds the long logs of the graphs of `project`, for a command that gave its answer, until the time
-/// is up.
-pub fn fold(home: &Home, project: &ProjectId, until: Instant) {
+/// Folds the long logs of the graphs of `project`, for a command that gave its answer. A fold always
+/// comes to its end, because one that is broken off begins anew after the next answer, and on a disk
+/// that is too slow for it the log would only grow.
+pub fn fold(home: &Home, project: &ProjectId) {
     let all = run_graphs::all(home).unwrap_or_default().into_iter();
     let own = all.filter(|graph| graph.project.as_ref() == Some(project));
     for graph in own.filter(|graph| Graph::is_long(&graph.folder)) {
         let graph = Graph::open(&graph.folder);
         // Trouble with a graph is for the next run that writes into it, which says it.
-        let _ = graph.and_then(|mut graph| graph.fold(&|| Instant::now() >= until));
+        let _ = graph.and_then(|mut graph| graph.fold(&|| false));
     }
+}
+
+/// What the graphs of `project` take that a [`sweep`] removes, `None` when that is not known.
+pub fn unused(home: &Home, project: &ProjectId, kept: Duration) -> Option<u64> {
+    let now = SystemTime::now();
+    let mut all = run_graphs::all(home).ok()?;
+    all.retain(|graph| graph.project.as_ref() == Some(project) && is_old(graph, now, kept));
+    holds::all_taken(Some(all.into_iter().map(|graph| graph.folder).collect()))
 }
 
 /// Runs `step` while no run writes into the graph in `folder`, or gives `None` when somebody goes on
@@ -100,11 +114,11 @@ pub(crate) fn while_still<T>(folder: &Path, step: impl FnOnce() -> T) -> io::Res
 }
 
 /// Whether nobody needs it. A time that is not known, or lies ahead, is no reason.
-fn is_old(graph: &Kept, now: SystemTime) -> bool {
+fn is_old(graph: &Kept, now: SystemTime, kept: Duration) -> bool {
     let age = graph.used.and_then(|used| now.duration_since(used).ok());
     let stays = match graph.project.is_none() || graph.is_gone() {
         true => GONE,
-        false => UNUSED,
+        false => kept + DAY,
     };
     age.is_some_and(|age| age > stays)
 }

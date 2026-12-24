@@ -1,10 +1,12 @@
 //! One row per command a person or an agent ran, with what it cost: where its whole time went, what
 //! each target wrote and used, what it reused, and why it failed.
 //!
-//! The run history keeps a target's last runs. This keeps every command for [`KEEP_DAYS`] and adds
-//! each one to its day's totals, so a total over a month does not shrink on a busy day.
+//! The run history keeps a target's last runs. This keeps every command of the days that
+//! [`clear`] leaves and adds each one to its day's totals, so a total over a month does not shrink on
+//! a busy day.
 
 mod cause;
+mod clear;
 mod columns;
 mod disk;
 mod parts;
@@ -20,6 +22,7 @@ mod why_ran;
 mod write;
 
 pub use cause::{Cause, cause_key};
+pub use clear::{Cleared, clear, would_clear};
 pub use disk::{DiskReading, Last, so_far};
 pub use parts::{LANE_WAIT, Parts, Span, extent, spent_in, split};
 pub(crate) use read::duration;
@@ -47,9 +50,9 @@ use fastgate_base::starter::Starter;
 use fastgate_base::widths::Widths;
 use std::time::Duration;
 
-/// How many days with commands the store keeps of commands, causes, day totals and disk days: a
-/// month and the month before it to compare with, and one more to spare.
-pub const KEEP_DAYS: u32 = 92;
+/// How many days back from today the views read. [`clear`] says how many the store keeps, which a
+/// person can set up to this many.
+const READ_DAYS: u32 = 365;
 
 /// How many of a project's newest commands are looked through for the last whole pass of a target
 /// or a unit.
