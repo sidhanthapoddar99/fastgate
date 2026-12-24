@@ -198,8 +198,11 @@ pub struct Run<'a> {
     preparation: BTreeMap<String, fastgate_cache::ordinary::PreparationChange>,
     /// The accepted starting snapshot for each target, before its build.
     starting_snapshots: BTreeMap<String, String>,
-    /// The stamp of each folder of a declared read at the starting snapshot, by target, so a
-    /// target whose folders alone moved names them.
+    /// The same right after the last step that ran for another target and that this one needs too.
+    /// A build that they share starts there.
+    past_steps: BTreeMap<String, String>,
+    /// The stamp of each folder of a declared read at the later of the two, by target, so a target
+    /// whose folders alone moved names them.
     start_folders: BTreeMap<String, BTreeMap<String, String>>,
     /// What the run found of the ignored files right after the steps of each target.
     after_steps: BTreeMap<String, IgnoredLook>,
@@ -441,6 +444,7 @@ impl<'a> Run<'a> {
             keyless: unsettled::Unsettled::new(),
             preparation: BTreeMap::new(),
             starting_snapshots: BTreeMap::new(),
+            past_steps: BTreeMap::new(),
             start_folders: BTreeMap::new(),
             after_steps: BTreeMap::new(),
             seen: BTreeMap::new(),
@@ -893,13 +897,8 @@ impl<'a> Run<'a> {
             return Err(why);
         }
         if let Some(shared) = &target.shared_build
-            && let Some((why, change)) = proof::shared_build_check(
-                shared,
-                &pending.before,
-                self.starting_snapshots
-                    .get(&target.name)
-                    .map(String::as_str),
-            )
+            && let Some((why, change)) =
+                proof::shared_build_check(shared, &pending.before, self.build_start(&target.name))
         {
             if let Some(change) = change {
                 let (files, unnamed) = match change {

@@ -122,20 +122,26 @@ pub(super) fn behind(
     cache: &verdict_cache::Run<'_>,
 ) -> Vec<verdict_cache::Asked> {
     let passed = |name: &String| done.reports.iter().any(|s| s.passed && s.name == *name);
-    needing(req, step, place, cache, |name, steps, above| {
-        steps.iter().all(passed) && verdict_cache::unsaid(req.config, above, &req.config.runs[name])
+    needing(req, step, place, cache, |leaf, steps, above| {
+        let run = &req.config.runs[leaf.run_name()];
+        steps.iter().all(passed) && verdict_cache::unsaid(req.config, above, run)
     })
 }
 
 /// Each target or part of the run that needs `step` and may reuse a pass, but whose own turn has
-/// not come.
+/// not come. The parts of one target are looked at together before the step, and one of them builds
+/// for the others, so a Rust part counts though this process looked at it.
 pub(super) fn waiting(
     req: &Request<'_>,
     step: &str,
     place: (&dyn crate::machine::Share, Option<&super::RunUnit>),
     cache: &verdict_cache::Run<'_>,
 ) -> Vec<verdict_cache::Asked> {
-    needing(req, step, place, cache, |name, _, _| cache.waits(name))
+    needing(req, step, place, cache, |leaf, _, _| {
+        let name = leaf.run_name();
+        let part = matches!(leaf, JobId::Part { .. });
+        cache.waits(name) || part && matches!(req.config.runs[name].kind, RunKind::Rust(_))
+    })
 }
 
 /// Each target or part of the run that needs `step`, may reuse a pass and that `keep` keeps. It
@@ -145,7 +151,7 @@ fn needing(
     step: &str,
     place: (&dyn crate::machine::Share, Option<&super::RunUnit>),
     cache: &verdict_cache::Run<'_>,
-    keep: impl Fn(&str, &[String], &[String]) -> bool,
+    keep: impl Fn(&JobId, &[String], &[String]) -> bool,
 ) -> Vec<verdict_cache::Asked> {
     let mut asked = Vec::new();
     for (index, name) in req.targets.iter().enumerate() {
@@ -157,7 +163,7 @@ fn needing(
             };
             if req.part.is_none_or(|part| part == name)
                 && leaf.prepares.iter().any(|needed| needed == step)
-                && keep(name, &leaf.prepares, above)
+                && keep(&leaf.id, &leaf.prepares, above)
                 && let Some((name, env)) = keyed(req, (index, name), place, cache)
             {
                 asked.push((name, env, above.to_vec()));

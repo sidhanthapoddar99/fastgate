@@ -2,6 +2,7 @@
 //! target behind a step that does not say what it reads.
 
 use super::snapshot::Snapshot;
+use super::unsettled::{Look, Unrested};
 use super::{Asked, Pending, Reused, Run, around};
 use fastgate_cache::files::ignored::Ignored;
 use std::sync::Arc;
@@ -187,7 +188,25 @@ impl Run<'_> {
     pub(crate) fn look_up_after_steps(&mut self, target: &str) -> Option<Reused> {
         let reused = self.look_up_left(target);
         self.look_at_start(target);
-        reused
+        reused.or_else(|| self.look_up_made(target))
+    }
+
+    /// The pass of `target` that matches the files as its steps made them. When none does, the
+    /// target stores its own under that later look, because the files it reads are those. That holds
+    /// only where nothing but the `outputs` of the steps moved since the first look: a step may have
+    /// read anything else as it was before.
+    fn look_up_made(&mut self, target: &str) -> Option<Reused> {
+        let pending = self.pending.get(target)?;
+        let Start::Found(start) = &pending.start else {
+            return None;
+        };
+        let moved = pending.before.key() != start.key();
+        if self.audit || !pending.choice.missed || !moved {
+            return None;
+        }
+        let looks = (&pending.before.look(), &start.look());
+        self.left_by_steps(target, looks).ok()?;
+        self.look_up_again(target, Self::left_by_steps)
     }
 
     fn look_up_left(&mut self, target: &str) -> Option<Reused> {
@@ -197,16 +216,27 @@ impl Run<'_> {
         if before.unsaid.as_ref()?.found.content == after.content {
             return None;
         }
+        self.look_up_again(target, |run, target, looks| {
+            let above = run.above.get(target).map_or(&[][..], Vec::as_slice);
+            run.rests((target, above), looks, true)
+        })
+    }
+
+    /// Decides `target` again as it is after its steps. It stores no pass when `rests` finds that
+    /// none can rest on them, from the look before the steps and this one.
+    fn look_up_again(
+        &mut self,
+        target: &str,
+        rests: impl Fn(&Self, &str, (&Look, &Look)) -> Result<(), Unrested>,
+    ) -> Option<Reused> {
         let first = self.pending.remove(target)?;
         let asked = [(target.to_owned(), first.launched)];
         let reused = self.decide_all(&asked).reused.remove(target);
-        if let Some(now) = self.pending.get(target).map(|now| now.before.look()) {
-            let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
-            let first = first.before.look();
-            if let Err(unrested) = self.rests((target, above), (&first, &now), true) {
-                self.pending.remove(target);
-                self.refuse(target, unrested.why);
-            }
+        if let Some(now) = self.pending.get(target).map(|now| now.before.look())
+            && let Err(unrested) = rests(self, target, (&first.before.look(), &now))
+        {
+            self.pending.remove(target);
+            self.refuse(target, unrested.why);
         }
         reused
     }
