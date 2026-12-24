@@ -1,6 +1,8 @@
-use super::{leaf_width, split};
+use super::{Ready, leaf_width, split, useful_width};
 use fastgate_workspace::config::keys::target::RunIgnored;
-use fastgate_workspace::config::{GoTest, RunKind, RustBuild, RustTargets, RustTest};
+use fastgate_workspace::config::{
+    GoTest, RunKind, RustBuild, RustTargets, RustTest, Suite, SuiteTool,
+};
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
@@ -53,9 +55,31 @@ fn widths(
         width,
         active,
         parallel,
-        ready.iter().map(|(name, kind)| (*name, kind, None, 1)),
-        |_, _| false,
+        ready.iter().map(|(name, kind)| known(name, kind)),
+        |_, _, _| false,
     )
+}
+
+/// A ready leaf of which nothing is known.
+fn known<'a>(id: &'static str, kind: &'a RunKind) -> Ready<'a, &'static str> {
+    Ready {
+        id,
+        kind,
+        share: None,
+        cases: None,
+        copies: 1,
+    }
+}
+
+/// As [`known`], with a measured share and the copies it needs.
+fn sharing<'a>(
+    (id, kind, share, copies): (&'static str, &'a RunKind, Option<NonZeroU32>, u32),
+) -> Ready<'a, &'static str> {
+    Ready {
+        share,
+        copies,
+        ..known(id, kind)
+    }
 }
 
 #[test]
@@ -97,11 +121,15 @@ fn rust_targets_capped_at_the_whole_lease_start_side_by_side() {
     );
 }
 
+/// A tool that reads its width once is never started on the one thread that others leave, with a
+/// number in the config or without one.
 #[test]
-fn the_first_ready_leaf_takes_the_spare_threads() {
+fn leaves_that_cannot_grow_start_on_half_the_lease_each_and_the_rest_wait() {
     let ready = [("a", go(None)), ("b", go(None)), ("c", go(None))];
     let split = widths(8, &[], true, &ready);
-    assert_eq!(split, BTreeMap::from([("a", 6), ("b", 1), ("c", 1)]));
+    assert_eq!(split, BTreeMap::from([("a", 4), ("b", 4)]));
+    let split = widths(8, &[2], true, &ready);
+    assert_eq!(split, BTreeMap::from([("a", 6)]));
 }
 
 #[test]
@@ -132,10 +160,14 @@ fn a_capped_leaf_that_cannot_grow_starts_on_half_its_cap() {
         assert_eq!(widths(8, &[4], true, &ready), BTreeMap::from([("a", 4)]));
         assert_eq!(widths(8, &[1], true, &ready), BTreeMap::from([("a", 7)]));
     }
+    assert!(
+        widths(8, &[5], true, &[("a", go(None))]).is_empty(),
+        "without a cap it could use all eight, so it waits for four"
+    );
     assert_eq!(
-        widths(8, &[7], true, &[("a", go(None))]),
+        widths(8, &[7], true, &[("a", command(None))]),
         BTreeMap::from([("a", 1)]),
-        "a leaf with no cap still starts on one thread"
+        "a command that asks for no more uses one"
     );
     assert_eq!(
         widths(8, &[6], true, &[("a", go(Some(3)))]),
@@ -195,8 +227,8 @@ fn backfill_only_the_jobs_expected_to_finish_before_the_next_release() {
         8,
         &[6],
         true,
-        ready.iter().map(|(name, kind)| (*name, kind, None, 1)),
-        |name, lead| {
+        ready.iter().map(|(name, kind)| known(name, kind)),
+        |name, lead, _| {
             assert!(lead.is_none() || lead.copied() == Some("quick"));
             matches!(*name, "quick" | "extra")
         },
@@ -215,8 +247,8 @@ fn the_first_job_chosen_in_the_walk_can_close_the_backfill_window() {
         8,
         &[2],
         true,
-        ready.iter().map(|(name, kind)| (*name, kind, None, 1)),
-        |_, lead| lead.copied() != Some("unknown"),
+        ready.iter().map(|(name, kind)| known(name, kind)),
+        |_, lead, _| lead.copied() != Some("unknown"),
     );
     assert_eq!(chosen, BTreeMap::from([("unknown", 6)]));
 }
@@ -229,7 +261,15 @@ fn a_service_uses_measured_cores_beside_a_compiler_and_can_use_the_lease_alone()
         ("db", &service, NonZeroU32::new(2), 1),
         ("build", &compiler, None, 1),
     ];
-    let assign = |count| split(8, &[], true, jobs.into_iter().take(count), |_, _| false);
+    let assign = |count| {
+        split(
+            8,
+            &[],
+            true,
+            jobs.into_iter().take(count).map(sharing),
+            |_, _, _| false,
+        )
+    };
     assert_eq!(assign(2), BTreeMap::from([("db", 2), ("build", 6)]));
     assert_eq!(assign(1), BTreeMap::from([("db", 8)]));
 }
@@ -238,7 +278,7 @@ fn a_service_uses_measured_cores_beside_a_compiler_and_can_use_the_lease_alone()
 fn spare_cores_return_to_service_clients_within_their_caps_and_the_live_grant() {
     let db = command(Some(3));
     let ready = [("db", &db, NonZeroU32::new(1), 1), ("tool", &db, None, 1)];
-    let assign = |used| split(8, &[used], true, ready, |_, _| false);
+    let assign = |used| split(8, &[used], true, ready.map(sharing), |_, _, _| false);
     assert_eq!(
         assign(4),
         BTreeMap::from([("db", 2), ("tool", 2)]),
@@ -258,7 +298,7 @@ fn a_share_recorded_on_one_thread_does_not_hold_a_fixed_suite_there() {
         ("build", &build, None, 1),
         ("api", &api, NonZeroU32::new(1), 1),
     ];
-    let assign = |used| split(8, &[used], true, ready, |_, _| false);
+    let assign = |used| split(8, &[used], true, ready.map(sharing), |_, _, _| false);
     assert_eq!(assign(0), BTreeMap::from([("build", 4), ("api", 4)]));
     assert_eq!(
         assign(7),
@@ -274,7 +314,7 @@ fn copy_batches_wait_for_the_full_width_even_with_a_small_measured_share() {
         ("a", &command, NonZeroU32::new(1), 3),
         ("b", &command, None, 3),
     ];
-    let assign = |used| split(4, &[used], true, jobs, |_, _| false);
+    let assign = |used| split(4, &[used], true, jobs.map(sharing), |_, _, _| false);
     assert_eq!(assign(0), BTreeMap::from([("a", 3)]));
     assert!(assign(2).is_empty());
 }
@@ -286,7 +326,129 @@ fn a_capped_rust_leaf_without_a_share_starts_on_the_one_free_thread() {
     let ready = [("gateway", rust(Some(8)), None, 1)];
     let ready = ready
         .iter()
-        .map(|(name, kind, share, copies)| (*name, kind, *share, *copies));
-    let widths = split(7, &[4, 2], true, ready, |_, _| false);
+        .map(|(name, kind, share, copies)| sharing((*name, kind, *share, *copies)));
+    let widths = split(7, &[4, 2], true, ready, |_, _, _| false);
     assert_eq!(widths, BTreeMap::from([("gateway", 1)]));
+}
+
+fn suite(tool: SuiteTool, threads: Option<u32>) -> RunKind {
+    RunKind::Suite(Suite {
+        tool,
+        launcher: Vec::new(),
+        args: Vec::new(),
+        paths: Vec::new(),
+        executable: None,
+        threads: threads.and_then(NonZeroU32::new),
+    })
+}
+
+fn pytest(split: bool) -> SuiteTool {
+    SuiteTool::Pytest {
+        split,
+        database: None,
+        batch: None,
+    }
+}
+
+fn with_tests<'a>(id: &'static str, kind: &'a RunKind, cases: u32) -> Ready<'a, &'static str> {
+    Ready {
+        cases: NonZeroU32::new(cases),
+        ..known(id, kind)
+    }
+}
+
+/// A suite starts a process for each thread, so one with three tests takes three of them and leaves
+/// the others to its peers. A build in front of the tests can use every thread for one test.
+#[test]
+fn a_suite_takes_no_more_threads_than_it_has_tests() {
+    let jest = suite(SuiteTool::Jest, None);
+    let cases = NonZeroU32::new(3);
+    assert_eq!(useful_width(&jest, cases), 3);
+    assert_eq!(useful_width(&jest, None), u32::MAX);
+    assert_eq!(useful_width(&suite(SuiteTool::Jest, Some(2)), cases), 2);
+    assert_eq!(useful_width(&go(None), cases), u32::MAX, "Go builds first");
+    assert_eq!(useful_width(&command(Some(8)), cases), 8);
+
+    let ready = || {
+        let few = with_tests("few", &jest, 3);
+        let many = with_tests("many", &jest, 900);
+        [few, many, with_tests("one", &jest, 1)]
+    };
+    let split = |active: &[u32]| split(8, active, true, ready(), |_, _, _| false);
+    assert_eq!(
+        split(&[]),
+        BTreeMap::from([("few", 3), ("many", 4), ("one", 1)])
+    );
+    assert_eq!(split(&[6]), BTreeMap::from([("few", 2)]), "half of three");
+    assert!(split(&[7]).is_empty(), "nobody passes the one that waits");
+}
+
+/// Waiting wins nothing when the leaf ends on the free threads before any other comes free.
+#[test]
+fn a_leaf_starts_on_fewer_threads_only_when_it_ends_before_more_come_free() {
+    let (jest, sized) = (suite(SuiteTool::Jest, None), command(Some(8)));
+    let asked = std::cell::RefCell::new(Vec::new());
+    let start = |ready: Ready<'_, &'static str>, active: u32, ends: bool| {
+        split(8, &[active], true, [ready], |_, _, times| {
+            asked.borrow_mut().push(times);
+            ends
+        })
+    };
+    assert!(start(known("a", &jest), 5, false).is_empty());
+    let narrow = BTreeMap::from([("a", 3)]);
+    assert_eq!(start(known("a", &jest), 5, true), narrow);
+    assert_eq!(start(known("a", &sized), 5, true), narrow);
+    // On three threads, what eight did at once takes three rounds.
+    assert_eq!(asked.take(), [3, 3, 3]);
+    let tested = with_tests("a", &jest, 5);
+    assert_eq!(start(tested, 6, true), BTreeMap::from([("a", 2)]));
+    assert_eq!(asked.take(), [3], "five tests on two threads");
+    assert_eq!(start(known("a", &jest), 4, true).len(), 1);
+    assert!(asked.take().is_empty(), "half of the lease needs no reason");
+    // The copies of a resource start together or not at all.
+    let copies = sharing(("a", &sized, None, 3));
+    assert!(start(copies, 6, true).is_empty());
+}
+
+/// Of the leaves chosen beside it, the shortest frees its threads first. Leaves come longest first,
+/// so that is the last one.
+#[test]
+fn a_narrow_start_must_end_before_the_shortest_leaf_beside_it() {
+    let jest = suite(SuiteTool::Jest, None);
+    let ready = [("long", 6), ("short", 4), ("late", 8)];
+    let ready = ready.map(|(name, cases)| with_tests(name, &jest, cases));
+    let beside = std::cell::Cell::new(None);
+    let split = split(6, &[], true, ready, |id, other, _| {
+        assert_eq!(*id, "late");
+        beside.set(other.copied());
+        false
+    });
+    assert_eq!(split, BTreeMap::from([("long", 4), ("short", 2)]));
+    assert_eq!(beside.get(), Some("short"));
+}
+
+/// Nobody tells these tools a number, so there is no width that could stay narrow.
+#[test]
+fn a_tool_that_takes_no_width_starts_on_any_free_thread() {
+    let mode = fastgate_workspace::config::keys::target::UnityMode::Edit;
+    for tool in [pytest(false), SuiteTool::Unity { mode }] {
+        let one = suite(tool, None);
+        assert_eq!(
+            widths(8, &[7], true, &[("a", one)]),
+            BTreeMap::from([("a", 1)])
+        );
+    }
+    assert!(widths(8, &[7], true, &[("a", suite(pytest(true), None))]).is_empty());
+}
+
+/// The copies that a run planned stand above a count of tests that an older run left.
+#[test]
+fn a_count_of_tests_never_takes_a_thread_that_a_copy_needs() {
+    let served = suite(pytest(true), None);
+    let ready = Ready {
+        copies: 4,
+        ..with_tests("a", &served, 2)
+    };
+    let split = split(8, &[], true, [ready], |_, _, _| false);
+    assert_eq!(split, BTreeMap::from([("a", 4)]));
 }

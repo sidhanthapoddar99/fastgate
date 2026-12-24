@@ -625,6 +625,7 @@ impl Merge {
 mod tests {
     use super::*;
     use crate::frame::emit::JOB_REPORT_LIMIT;
+    use fastgate_analytics::timings::Dispatch;
     use std::collections::BTreeMap;
 
     fn part(exit: u8, missed: bool, passed: u64) -> reports::Packet {
@@ -718,6 +719,48 @@ mod tests {
         batch.width = 8;
         assert!(batch.active.is_empty());
         assert_eq!(super::super::charge::demand(&config, &batch), 8);
+    }
+
+    fn seen(wall: u64, cases: u32) -> BTreeMap<String, Dispatch> {
+        let hint = Dispatch {
+            wall: std::time::Duration::from_secs(wall),
+            cpu_share: None,
+            cases: std::num::NonZeroU32::new(cases),
+        };
+        [("t".to_owned(), hint)].into()
+    }
+
+    /// What a suite cannot use goes to the other runs of the machine, also before it starts.
+    #[test]
+    fn a_run_asks_for_no_more_threads_than_its_last_suite_has_tests() {
+        let demand = |runner: &str, cases: u32| {
+            let (mut batch, config) = with_runner(runner);
+            batch.width = 8;
+            batch.times = seen(5, cases);
+            super::super::charge::demand(&config, &batch)
+        };
+        assert_eq!(demand("runner = 'jest'", 3), 3);
+        assert_eq!(demand("runner = 'jest'", 0), u32::MAX, "never counted");
+        assert_eq!(demand("runner = 'jest'\nthreads = 2", 3), 2);
+        assert_eq!(demand("runner = 'go'", 3), u32::MAX, "it builds first");
+    }
+
+    #[test]
+    fn a_wait_wins_nothing_where_no_thread_will_come_free() {
+        let (mut batch, _) = with_runner("runner = 'jest'");
+        let id = JobId::Target("t".into());
+        let ends = |batch: &Batch, first, times| {
+            super::super::order::ends_first(batch, (&id, first), times, &Default::default())
+        };
+        assert!(ends(&batch, None, 8), "nothing runs, so it starts now");
+        assert!(!ends(&batch, Some(&id), 8), "one starts beside it");
+        batch.times = seen(5, 3);
+        assert!(ends(&batch, Some(&id), 1), "both end together");
+        assert!(!ends(&batch, Some(&id), 2), "it would end after the other");
+        // Shared steps hold threads, and nobody knows until when.
+        batch.preparing = Some((4, fastgate_base::RunId::generate()));
+        assert!(!ends(&batch, None, 2));
+        assert!(ends(&batch, None, 1));
     }
 
     #[test]

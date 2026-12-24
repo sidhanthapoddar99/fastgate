@@ -13,6 +13,7 @@ mod managed;
 mod near;
 mod real;
 mod said;
+mod width;
 
 /// Says its version, or writes what it was called with, and the report and the exit that the test prepared.
 const TOOL: &str = r#"#!/bin/sh

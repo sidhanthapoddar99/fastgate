@@ -18,7 +18,10 @@ impl Driver<'_, '_> {
             .nodes()
             .filter(|id| graph.state(id) == Some(State::Ready));
         let targets: std::collections::BTreeSet<_> = waiting.map(|id| id.names().0).collect();
-        if targets.len() < 2 {
+        // A target alone has nobody to stand before. Its tests still say how much it can use.
+        let runs = &self.work.loaded.config.runs;
+        let counts = |name: &&str| runs[*name].kind.bounded_by_cases();
+        if targets.len() < 2 && !targets.iter().any(counts) {
             return BTreeMap::new();
         }
         let Ok(Some(reader)) = timings::open_reader(self.home) else {
@@ -51,18 +54,34 @@ pub(super) fn service_share(
     (services || containers()).then_some(share)
 }
 
-/// A job passing a blocked job must fit beside both an active job and
-/// the first job chosen in this wave, when present.
-pub(super) fn backfill(
+/// The most tests that a full run of the job had. The count of a parent is no part's own.
+pub(super) fn cases(times: &BTreeMap<String, Dispatch>, id: &JobId) -> Option<NonZeroU32> {
+    let JobId::Target(name) = id else { return None };
+    times.get(name)?.cases
+}
+
+/// Whether the job ends before any thread in use comes free, when it takes `times` as long as it
+/// usually does: beside both the jobs that run and `beside`, one that was chosen in this wave.
+/// Where nothing runs, no thread will come free, so a wait would never end. Nobody knows how long
+/// the shared steps go on, so beside them no job starts on fewer threads than it waits for, which is
+/// when it takes more than its usual time.
+pub(super) fn ends_first(
     batch: &Batch,
-    id: &JobId,
-    first: Option<&JobId>,
+    (id, beside): (&JobId, Option<&JobId>),
+    times: u32,
     active: &std::cell::OnceCell<Duration>,
 ) -> bool {
+    let active = *active.get_or_init(|| window(batch));
+    if times > 1 && batch.preparing.is_some() {
+        return false;
+    }
+    if beside.is_none() && active == Duration::MAX {
+        return true;
+    }
     let wall = |job: &JobId| batch.times.get(job.names().0).map(|hint| &hint.wall);
     wall(id).is_some_and(|time| {
-        let lead = first.map_or(Some(&Duration::MAX), wall);
-        fits(*time, lead, *active.get_or_init(|| window(batch)))
+        let lead = beside.map_or(Some(&Duration::MAX), wall);
+        fits(time.saturating_mul(times), lead, active)
     })
 }
 
@@ -71,7 +90,7 @@ pub(super) fn backfill(
 /// them alone lets none pass.
 pub(super) fn passes(batch: &Batch, id: &JobId, active: &std::cell::OnceCell<Duration>) -> bool {
     batch.shares.iter().any(|(_, share)| share.held() > Some(0))
-        && backfill(batch, id, None, active)
+        && ends_first(batch, (id, None), 1, active)
 }
 
 /// The earliest expected release among the suites already running. Jobs chosen
@@ -128,6 +147,7 @@ fn service_share_needs_a_service_and_a_measurement_of_that_leaf() {
     let hint = || Dispatch {
         wall: Duration::from_secs(5),
         cpu_share,
+        cases: None,
     };
     let mut times = BTreeMap::new();
     for name in ["db", "external", "py", "served", "plain"] {

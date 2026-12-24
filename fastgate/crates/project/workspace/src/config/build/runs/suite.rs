@@ -74,6 +74,20 @@ impl Suite {
         }
     }
 
+    /// Whether the tool is told how many threads it may use. Unity takes no such number, and a
+    /// pytest suite that is not split runs in one process, or in as many as its own arguments say.
+    pub fn reads_width(&self) -> bool {
+        match self.tool {
+            SuiteTool::Pytest {
+                split,
+                ref database,
+                batch,
+            } => split || database.is_some() || batch.is_some(),
+            SuiteTool::Unity { .. } => false,
+            _ => true,
+        }
+    }
+
     /// Whether the suite's workers report to a controller process of their own: pytest-xdist
     /// starts one beside the workers that a database broker serves, even when it serves one.
     pub fn runs_controller(&self) -> bool {

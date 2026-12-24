@@ -168,12 +168,25 @@ impl RunKind {
         }
     }
 
-    /// Whether a declared thread cap keeps a leaf's width for its whole run: every capped leaf but
-    /// a Rust target, whose tests each take a thread of the run as one comes free. Such a leaf starts
-    /// on no less than half its cap.
-    pub fn fixed_by_cap(&self) -> bool {
-        !matches!(self, Self::Rust(_) | Self::Parts(_))
-            && (self.thread_cap().is_some() || self.command_width().is_some())
+    /// Whether a leaf keeps the width it starts with to its end, because its tool reads the number
+    /// once. Only the tests of a Rust target each take a thread of the run as one comes free. A tool
+    /// that never asks for the number has nothing to keep, unless the config caps it.
+    pub fn keeps_width(&self) -> bool {
+        match self {
+            Self::Rust(_) | Self::Parts(_) => false,
+            Self::Suite(suite) => suite.threads.is_some() || suite.reads_width(),
+            _ => true,
+        }
+    }
+
+    /// Whether a leaf can use no more threads than it has tests: it starts one process for each
+    /// thread and builds nothing before them. A build can use every thread for a single test.
+    pub fn bounded_by_cases(&self) -> bool {
+        match self {
+            Self::PerFile(_) => true,
+            Self::Suite(suite) => !suite.tool.builds(),
+            _ => false,
+        }
     }
 
     /// The words the config gives the runner, which can hold credentials: a command's argv, the

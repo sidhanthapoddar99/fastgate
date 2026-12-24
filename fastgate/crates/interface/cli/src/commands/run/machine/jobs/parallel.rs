@@ -31,6 +31,7 @@ use fastgate_run::session::{
     resource_order::Stop,
 };
 use fastgate_run::verdict_cache::unsettled::{Unsettled, may_not_fit};
+use fastgate_run::width::{Ready, split};
 use fastgate_workspace::config::JobId;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -884,21 +885,22 @@ impl Driver<'_, '_> {
         let (rust, suites): (Vec<_>, Vec<_>) = ready.partition(is_rust);
         let rust = rust.into_iter().filter(|_| parallel);
         let window = std::cell::OnceCell::new();
-        let backfill =
-            |id: &JobId, first: Option<&JobId>| order::backfill(batch, id, first, &window);
+        let ends_first = |id: &JobId, beside: Option<&JobId>, times| {
+            order::ends_first(batch, (id, beside), times, &window)
+        };
         let suites = suites.into_iter().map(|id| {
-            let name = id.run_name();
-            let kind = &self.work.loaded.config.runs[name].kind;
-            (
-                id.clone(),
-                kind,
-                order::service_share(self.work.loaded, &batch.times, id),
-                self.range_start(name)
-                    .unwrap_or_else(|| self.work.loaded.copy_width(&config.runs[name])),
-            )
+            let run = &config.runs[id.run_name()];
+            Ready {
+                id: id.clone(),
+                kind: &run.kind,
+                share: order::service_share(self.work.loaded, &batch.times, id),
+                cases: order::cases(&batch.times, id),
+                copies: self
+                    .range_start(id.run_name())
+                    .unwrap_or_else(|| self.work.loaded.copy_width(run)),
+            }
         });
-        let mut widths =
-            fastgate_run::width::split(batch.width, &active, parallel, suites, backfill);
+        let mut widths = split(batch.width, &active, parallel, suites, ends_first);
         let kept = self.kept(batch);
         for (id, threads) in &mut widths {
             *threads = told(*threads, self.slots(id, *threads), kept);
