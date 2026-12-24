@@ -1,4 +1,4 @@
-use super::super::super::{Gate, Spec};
+use super::super::super::{Gate, Home, Producer, Spec, reap};
 use super::{LinuxHome, confirm_reaped};
 use crate::isolation::systemd::scope::{RunSlice, Slice};
 use crate::process::owned::WorkPhase;
@@ -193,4 +193,29 @@ fn a_producer_waits_for_its_scope_on_no_time_of_its_own() {
         .output()
         .expect("run the child");
     crate::rerun::passed(&output, NAME);
+}
+
+/// A busy machine can wake fastgate long after a limit, when the command has already ended.
+#[test]
+fn a_command_that_ended_before_its_late_stop_had_started() {
+    let home = Home::own(None, Duration::from_secs(1));
+    let ended = std::process::Command::new("true").spawn().expect("starts");
+    let ended = Producer::from_child(ended);
+    ended.leader.wait_ended().expect("it ended");
+    let pid = ended.id();
+    let limits = drain::Limits {
+        cap: Some(Duration::ZERO),
+        grace: Duration::ZERO,
+    };
+    let drained = drain::wait(
+        ended,
+        &limits,
+        Instant::now() - Duration::from_secs(1),
+        &mut |_| {},
+        &mut |_| {},
+        &mut || home.workload_observed(pid, Path::new("/fixture/marker")),
+    );
+    let mut drained = drained.expect("watched");
+    reap(drained.child.take().expect("the leader")).expect("reaped");
+    assert_eq!(drained.termination, drain::Termination::WorkloadCap);
 }

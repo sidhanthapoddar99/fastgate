@@ -133,7 +133,7 @@ pub struct Finished {
 /// How one child ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ended {
-    /// The exit status; `None` when a signal ended it.
+    /// The exit status; `None` when a signal ended it, or when it ran past its cap.
     pub exit: Option<i32>,
     /// The signal that ended it, by number.
     pub signal: Option<i32>,
@@ -701,13 +701,15 @@ impl Launcher {
         for why in [&drained.unseen, &drained.unread].into_iter().flatten() {
             self.fault(Diagnostic::error(&code::INTERRUPTED, why.clone()));
         }
+        let killed = drained.termination == drain::Termination::WorkloadCap;
         let ended = Ended {
-            exit: drained.exit,
+            // A command can still end by itself between its cap and the kill. That is no result.
+            exit: drained.exit.filter(|_| !killed),
             signal: drained.signal,
-            killed: drained.termination == drain::Termination::WorkloadCap,
+            killed,
             wall: drained.wall.unwrap_or_else(|| started.elapsed()),
         };
-        self.note(&texts::exit_line(ended.exit, ended.wall));
+        self.note(&texts::exit_line(drained.exit, ended.wall));
         ended
     }
 
@@ -919,6 +921,19 @@ mod log_tests {
     #[test]
     fn the_production_retirement_grace_is_ten_seconds() {
         assert_eq!(launcher_grace(), Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_command_that_ended_by_itself_past_its_cap_has_no_exit_code_to_trust() {
+        let log = TextLog::new(std::fs::File::open("/dev/null").expect("/dev/null"));
+        let root = Path::new("/");
+        let launcher = Launcher::with_log(root, &[], &BTreeMap::new(), root.into(), log, None);
+        let mut drained = drain::Drained::default();
+        drained.exit = Some(0);
+        assert_eq!(launcher.ended(&drained, Instant::now(), None).exit, Some(0));
+        drained.termination = drain::Termination::WorkloadCap;
+        let ended = launcher.ended(&drained, Instant::now(), None);
+        assert_eq!((ended.exit, ended.killed), (None, true));
     }
 
     #[test]
