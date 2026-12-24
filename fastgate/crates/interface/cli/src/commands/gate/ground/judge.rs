@@ -28,12 +28,20 @@ struct Named<'m> {
     name: String,
     outside: bool,
     file: &'m Move,
+    /// Whether Git lists it. Only the units whose `reads` spell it out read one that it does not.
+    listed: bool,
 }
 
 impl Judge<'_> {
-    pub(super) fn mixture(&self, moves: &Moves) -> Result<Option<Mixture>, Failure> {
+    /// The first mixture that `moves` make, or the files in `unlisted` that Git does not list.
+    pub(super) fn mixture(
+        &self,
+        moves: Option<&Moves>,
+        unlisted: &[Move],
+    ) -> Result<Option<Mixture>, Failure> {
         // A commit after the tests began changes no file that a part read.
-        if !self.stage.late() && (moves.head || moves.staged) {
+        let staged = moves.filter(|moves| moves.head || moves.staged);
+        if let Some(moves) = staged.filter(|_| !self.stage.late()) {
             let what = if moves.head { "HEAD" } else { "Git's index" };
             let loaded = &self.whose.inputs.loaded;
             return Ok(Some(Mixture {
@@ -41,11 +49,13 @@ impl Judge<'_> {
                 rewritten: false,
             }));
         }
-        let counts = |file: &&Move| file.other || !self.own;
-        let mut files: Vec<_> = moves.files.iter().filter(counts).collect();
+        let listed = moves.into_iter().flat_map(|moves| &moves.files);
+        let listed = listed.map(|file| self.named(file, true));
+        let files = listed.chain(unlisted.iter().map(|file| self.named(file, false)));
+        let counts = |named: &Named<'_>| named.file.other || !self.own;
+        let mut files: Vec<_> = files.filter(counts).collect();
         // Other bytes say more than another revision, so they are told first.
-        files.sort_by_key(|file| !file.other);
-        let files: Vec<_> = files.into_iter().map(|file| self.named(file)).collect();
+        files.sort_by_key(|named| !named.file.other);
         if files.is_empty() {
             return Ok(None);
         }
@@ -93,18 +103,25 @@ impl Judge<'_> {
         }
     }
 
-    fn named<'m>(&self, file: &'m Move) -> Named<'m> {
+    fn named<'m>(&self, file: &'m Move, listed: bool) -> Named<'m> {
         let own = file.path.strip_prefix(&self.whose.inputs.repo.prefix);
         Named {
             name: own.unwrap_or(&file.path).to_owned(),
             outside: own.is_none(),
             file,
+            listed,
         }
     }
 
     /// What the move of a file that `unit` reads means for the gate.
     fn meets(&self, unit: &str, named: &Named<'_>) -> Result<Meets, Failure> {
         let parts = self.parts_for(unit);
+        // What the config spells out for the unit is an input, unless the gate makes the file.
+        let spelled = self.ground.spelled.by(unit, &named.name);
+        let input = spelled && !(self.own && self.made(named)?);
+        if !named.listed && !input {
+            return Ok(Meets::Nothing);
+        }
         if !self.stage.late() && !self.whose.mode.test_only() {
             // Another unit joins the gate by such an edit, so what it planned is no more.
             return Ok(Meets::Another);
@@ -114,7 +131,7 @@ impl Judge<'_> {
             return Ok(Meets::Nothing);
         }
         // A test may leave a report or a log where another part reads, and seldom leaves code there.
-        if self.own && named.file.untracked && !is_code(&named.name) {
+        if self.own && named.file.untracked && !is_code(&named.name) && !input {
             return Ok(Meets::Nothing);
         }
         if config.checks.contains_key(unit) {
@@ -124,7 +141,7 @@ impl Judge<'_> {
                 false => Meets::Nothing,
             });
         }
-        if self.own && self.writes(unit, &parts, named)? {
+        if self.own && self.writes([unit], &parts, named)? {
             return Ok(Meets::Nothing);
         }
         Ok(Meets::Unless(parts))
@@ -154,17 +171,27 @@ impl Judge<'_> {
         known
     }
 
-    /// Whether the config says that `unit`, or a step before one of its `parts`, writes the file.
-    fn writes(
+    /// Whether the config says that a command unit or a test of the gate, or a step before one,
+    /// writes the file.
+    fn made(&self, named: &Named<'_>) -> Result<bool, Failure> {
+        let picked = self.ground.commands.iter();
+        let parts: BTreeSet<_> = picked.flat_map(|picked| &picked.targets).cloned().collect();
+        self.writes(parts.iter().map(String::as_str), &parts, named)
+    }
+
+    /// Whether the config says that one of `units`, or a step before one of `parts`, writes the
+    /// file.
+    fn writes<'u>(
         &self,
-        unit: &str,
+        units: impl IntoIterator<Item = &'u str>,
         parts: &BTreeSet<String>,
         named: &Named<'_>,
     ) -> Result<bool, Failure> {
         let loaded = &self.whose.inputs.loaded;
-        let leads = loaded.compiled.leads().to(unit);
-        let mut globs: Vec<_> = leads
+        let leads = loaded.compiled.leads();
+        let mut globs: Vec<_> = units
             .into_iter()
+            .filter_map(|unit| leads.to(unit))
             .flat_map(|led| led.rewrites.clone())
             .collect();
         for step in parts
@@ -210,6 +237,27 @@ impl Judge<'_> {
     }
 
     fn readers(&self, files: &[Named<'_>]) -> Result<Readers, Failure> {
+        let listed: Vec<_> = files.iter().filter(|named| named.listed).collect();
+        let mut readers = self.readers_of_listed(&listed)?;
+        for named in files.iter().filter(|named| named.file.untracked) {
+            let spelled = self.ground.spelled.readers(&named.name);
+            for unit in spelled.filter(|unit| self.may_join(unit)) {
+                readers.add(unit, named.name.clone());
+            }
+        }
+        Ok(readers)
+    }
+
+    /// Whether `unit` is a part of the gate, or would be with another change.
+    fn may_join(&self, unit: &str) -> bool {
+        let target = &self.whose.inputs.loaded.config.model.targets[unit];
+        target.selection != SelectionKind::OptIn || !self.parts_for(unit).is_empty()
+    }
+
+    fn readers_of_listed(&self, files: &[&Named<'_>]) -> Result<Readers, Failure> {
+        if files.is_empty() {
+            return Ok(Readers::default());
+        }
         let (loaded, repo) = (&self.whose.inputs.loaded, &self.whose.inputs.repo);
         let names = |outside: bool| {
             let files = files.iter().filter(move |named| named.outside == outside);
@@ -239,7 +287,7 @@ impl Judge<'_> {
     }
 
     /// Adds the native units whose verdict rests on one of `files`, or whose config says so.
-    fn native_readers(&self, files: &[Named<'_>], readers: &mut Readers) -> Result<(), Failure> {
+    fn native_readers(&self, files: &[&Named<'_>], readers: &mut Readers) -> Result<(), Failure> {
         let loaded = &self.whose.inputs.loaded;
         let names: Vec<_> = files.iter().map(|named| self.word(named)).collect();
         let asked: Vec<_> = names.iter().map(String::as_str).collect();
