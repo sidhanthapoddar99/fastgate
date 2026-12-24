@@ -153,8 +153,17 @@ impl Graph {
         Ok(())
     }
 
+    /// One worktree. However many others there are, only the blocks with its print are read.
+    pub(crate) fn worktree_at(&self, path: u128) -> Answer<Option<Worktree>> {
+        let packed = self.packed(Keyed::Worktree, path)?;
+        if packed.is_none() && !self.news.worktrees.contains_key(&path) {
+            return Ok(None);
+        }
+        self.worktree_of(path, packed.unwrap_or_default()).map(Some)
+    }
+
     /// A worktree, with the news on top of what the packed files say.
-    pub(crate) fn worktree(&self, path: u128, packed: &[u8]) -> Answer<Worktree> {
+    pub(crate) fn worktree_of(&self, path: u128, packed: &[u8]) -> Answer<Worktree> {
         let mut used = BTreeMap::new();
         let mut b = Bytes(packed);
         let read = (|| {
@@ -188,7 +197,7 @@ impl Graph {
         }
         let all = packed
             .iter()
-            .map(|(path, value)| self.worktree(*path, value));
+            .map(|(path, value)| self.worktree_of(*path, value));
         all.collect()
     }
 

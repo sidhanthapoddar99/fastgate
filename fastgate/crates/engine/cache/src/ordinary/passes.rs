@@ -32,7 +32,7 @@ pub use take_back::{Distrust, Why};
 
 #[cfg(target_os = "linux")]
 pub(crate) use take_back::remembered;
-pub(crate) use upkeep::clean as clean_marks;
+pub(crate) use upkeep::{clean as clean_marks, only_copy};
 
 use super::{
     Attempt, Cases, Results, SampleRate, VerdictKey, VerdictPass, checkout_id, of_the_system,

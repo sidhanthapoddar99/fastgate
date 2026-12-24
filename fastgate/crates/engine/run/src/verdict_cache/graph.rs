@@ -15,13 +15,14 @@ use crate::session::TargetReport;
 use crate::verdict::{CaseStatus, TargetStatus};
 use fastgate_base::env::LEASE_ENV;
 use fastgate_cache::graph::{
-    Asked, Beside, Built, End, Facts, Folder, Origin, Over, PassSide, Reply, Row, RunFact,
+    Asked, Beside, Built, End, Facts, Folder, Found, Origin, Over, PassSide, Reply, Row, RunFact,
     RunNumbers, Scope, Things, Work,
 };
 use fastgate_cache::ordinary::{CaseNames, VerdictKey, VerdictState};
 use fastgate_store::run_graphs::Place;
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::{RunKind, keys::global::RunGraph, run_graph};
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -45,6 +46,8 @@ pub(super) struct Graph<'a> {
     ends: compared::Ends,
     /// The work of each target that a pass matches.
     matched: BTreeMap<String, Work>,
+    /// The era of the store when this run last began to decide, once a question needs it.
+    era: OnceCell<Option<String>>,
     /// Whether another process decides again what this one does not reuse, and asks for it.
     leaves_misses: bool,
 }
@@ -60,6 +63,7 @@ impl<'a> Graph<'a> {
             asked: BTreeMap::new(),
             ends: compared::Ends::default(),
             matched: BTreeMap::new(),
+            era: OnceCell::new(),
             leaves_misses: false,
         }
     }
@@ -96,6 +100,7 @@ impl Run<'_> {
             self.invocation,
             holder.as_deref().unwrap_or(self.invocation),
         );
+        let redactor = self.redactor().clone();
         let opens = move |of| {
             let place = Place {
                 project: &project,
@@ -107,7 +112,13 @@ impl Run<'_> {
                 return Ok(None);
             }
             let folder = place.make(&home).map_err(|why| why.to_string())?;
-            Ok(Some((folder, numbers)))
+            let redactor = redactor.clone();
+            let masks = move |name: &str| redactor.protects(name).then(|| redactor.apply(name));
+            Ok(Some(Found {
+                folder,
+                numbers,
+                masks: Box::new(masks),
+            }))
         };
         let log = self.dir.path().join(LOG);
         Beside::new(Box::new(opens), Box::new(move |line| say(&log, line)))
@@ -233,6 +244,7 @@ impl Run<'_> {
             run: self.run_id.to_owned(),
             work,
             evidence,
+            marks: choice.key.marks_in(self.store.era_at_first()),
         };
         let built = built(target, choice);
         let pass = compared::key_of(&built, (&choice.key, choice.grouped.as_ref()));

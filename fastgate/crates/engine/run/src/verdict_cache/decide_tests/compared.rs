@@ -4,8 +4,9 @@ use super::told::{Asks, Case};
 use super::*;
 use crate::session::TargetReport;
 use crate::verdict_cache::check::Checks;
+use fastgate_cache::maintenance::trim_passes;
+use fastgate_cache::ordinary::VerdictNote;
 use fastgate_cache::ordinary::compared::{Afterwards, Compared, Together};
-use fastgate_cache::ordinary::{Results, VerdictNote};
 use fastgate_store::run_graphs;
 
 /// Switches the graphs of the machine of `case` off, or on again.
@@ -17,10 +18,9 @@ fn keeps_graphs(case: &Case, does: bool) {
     }
 }
 
-/// Ends every pass of `t` and leaves the graph as it is.
+/// Removes every pass as a clean-up for room does. Nothing ended them, so the graph still answers.
 fn lose_the_passes(case: &Case) {
-    let store = Results::open_verdict(&case.checkout.home, &case.checkout.project).unwrap();
-    store.end_all("t", "the test").unwrap();
+    trim_passes(&case.checkout.home, &case.checkout.project, 0).unwrap();
 }
 
 /// The note of a run of `t` that starts it, unless a pass answers it.

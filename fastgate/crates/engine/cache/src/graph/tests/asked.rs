@@ -8,7 +8,7 @@ use fastgate_graph::Trouble;
 
 impl Case {
     /// Asks for the whole work over `text`, which is built in one way only.
-    fn question(&self, text: &str) -> Question {
+    pub(super) fn question(&self, text: &str) -> Question {
         Question {
             work: self.work(text).0,
             asked: vec![Asked::All],
@@ -17,12 +17,13 @@ impl Case {
                 if_held: Vec::new(),
             },
             evidence: None,
+            marks: Some(1),
             files: files(self.root(), Arc::default()),
         }
     }
 
     /// What `question` gets in a run of its own.
-    fn reply(&self, question: Question) -> Reply {
+    pub(super) fn reply(&self, question: Question) -> Reply {
         let run = self.run(99);
         run.look(question);
         replied(&run)
@@ -35,7 +36,7 @@ impl Case {
         assert_eq!(run.finish(vec![row]).remove(0).kept, Ok(()));
     }
 
-    fn compiled(&self, name: &str, text: &str) -> InputStamp {
+    pub(super) fn compiled(&self, name: &str, text: &str) -> InputStamp {
         let path = self.root().join(name);
         fs::write(&path, text).unwrap();
         InputStamp::compiled_file(path).unwrap().0
@@ -50,14 +51,14 @@ fn replied(run: &Beside) -> Reply {
     run.replies().remove("t").expect("a reply")
 }
 
-fn proved(reply: Reply) -> Proved {
+pub(super) fn proved(reply: Reply) -> Proved {
     match reply {
         Reply::Proved(proved) => *proved,
         other => panic!("{other:?}"),
     }
 }
 
-fn unproved(why: &str) -> Reply {
+pub(super) fn unproved(why: &str) -> Reply {
     Reply::Unproved(why.to_owned())
 }
 
@@ -226,7 +227,7 @@ fn a_reply_is_from_before_the_run_wrote_anything_of_that_work() {
         let folder = case.graph.clone();
         let run = case.beside(Duration::from_secs(60), move |_| {
             waits.recv().expect("the test lets it go on");
-            Ok(Some((folder.clone(), RunNumbers::new("2", "2"))))
+            Ok(Some(found(&folder, RunNumbers::new("2", "2"))))
         });
         run.prepare();
         run.look(case.question("one"));
@@ -246,7 +247,7 @@ fn what_a_graph_said_counts_for_nothing_once_it_was_begun_anew() {
     case.ran(1, "one", End::Green).unwrap();
     let question = case.question("one");
     let mut keeper =
-        Keeper::open(case.graph.clone(), RunNumbers::new("two", "two")).expect("the graph");
+        Keeper::open(found(&case.graph, RunNumbers::new("two", "two"))).expect("the graph");
     let said = keeper.before(&question.work).expect("an answer");
     let Before::Known(known, life) = said else {
         panic!("the graph is there");

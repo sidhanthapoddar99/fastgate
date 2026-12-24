@@ -91,7 +91,9 @@ impl Looks<'_> {
         let mut doubt = None;
         for seen in rests {
             let Some((role, path)) = &seen.place else {
-                doubt = doubt.or(Some("a file with a name that is no text".to_owned()));
+                doubt = doubt.or(Some(
+                    "a file with a name that is masked or no text".to_owned(),
+                ));
                 continue;
             };
             let named = || format!("`{}`", path.display());

@@ -23,6 +23,8 @@ pub struct Question {
     /// The number of what the answering pass rests on beside its key, whose files were just looked
     /// at. `None` when no pass answers.
     pub evidence: Option<i64>,
+    /// The number of [`Origin::marks`](super::Origin::marks) as it is now.
+    pub marks: Option<u64>,
     pub files: Files,
 }
 

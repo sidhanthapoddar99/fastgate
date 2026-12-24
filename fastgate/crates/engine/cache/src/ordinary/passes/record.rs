@@ -1,6 +1,6 @@
 //! The record of one pass, as its file holds it.
 
-use super::super::{MAX_AGE, MAX_ENTRY, PassCounts, Results, read, sealed, unavailable};
+use super::super::{MAX_ENTRY, PassCounts, Results, may_answer, read, sealed, unavailable};
 use crate::Unkeyable;
 use crate::input::InputStamp;
 use crate::maintenance::automatic::{self, PASS};
@@ -55,10 +55,7 @@ impl Receipt {
     }
 
     fn fresh_for(&self, selector: &str) -> bool {
-        self.selector == selector
-            && SystemTime::now()
-                .duration_since(self.saved)
-                .is_ok_and(|age| age <= MAX_AGE)
+        self.selector == selector && may_answer(self.saved)
     }
 }
 

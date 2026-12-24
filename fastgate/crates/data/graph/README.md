@@ -14,7 +14,7 @@ Owns the run graph of one project: what each piece of work read, found and made,
 | `find`, `Work::answers` | what is known of each work, and the proofs that may answer. There are none while another attempt is open in the scope |
 | `accept` | whether each chosen proof still answers, all from one moment in which nobody writes |
 | `entries`, `detail`, `numbers`, `text` | what a number stands for, and the number of a name |
-| `walk`, `worktrees`, `contents`, `difference` | advice: what hangs on what, and what two snapshots have in common. A wrong answer here costs time and never gives a green |
+| `walk`, `worktrees`, `worktree`, `contents`, `difference` | advice: what hangs on what, and what two snapshots have in common. A wrong answer here costs time and never gives a green |
 | `fold` | moves the log into the packed files while others read and write |
 | `Trouble` | why there is no answer. None of its kinds is a reason to stop a run: without an answer, the work runs |
 

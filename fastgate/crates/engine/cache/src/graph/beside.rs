@@ -17,10 +17,19 @@ use std::time::{Duration, Instant};
 /// this long once goes on without its graph.
 const PATIENCE: Duration = Duration::from_secs(1);
 
-/// Finds the graph when the first step needs it, so a run in which nothing is asked opens none. It
-/// gives the graph's folder and the number of the run. A step that only asks makes no folder, and
-/// gets `None` where there is none.
-pub type Opens = Box<dyn FnMut(Folder) -> Result<Option<(PathBuf, RunNumbers)>, String> + Send>;
+/// Finds the graph when the first step needs it, so a run in which nothing is asked opens none. A
+/// step that only asks makes no folder, and gets `None` where there is none.
+pub type Opens = Box<dyn FnMut(Folder) -> Result<Option<Found>, String> + Send>;
+
+/// The graph that a run found for itself.
+pub struct Found {
+    pub folder: PathBuf,
+    pub numbers: RunNumbers,
+    pub masks: Masks,
+}
+
+/// Gives a name as anybody may read it, when a part of it can be a secret.
+pub type Masks = Box<dyn Fn(&str) -> Option<String> + Send>;
 
 /// What a step needs of the graph's folder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -198,7 +207,13 @@ fn in_each_graph((home, project): (&Home, &ProjectId), holder: &str, tell: impl 
     let graphs = run_graphs::all(home).unwrap_or_default().into_iter();
     for graph in graphs.filter(|graph| graph.project.as_ref().is_none_or(|it| it == project)) {
         let numbers = RunNumbers::new(holder, holder);
-        let opens = move |_| Ok(Some((graph.folder.clone(), numbers)));
+        // It writes no name but those of targets, which the config holds.
+        let found = move || Found {
+            folder: graph.folder.clone(),
+            numbers,
+            masks: Box::new(|_| None),
+        };
+        let opens = move |_| Ok(Some(found()));
         if let Some(beside) = Beside::new(Box::new(opens), Box::new(|_| {})) {
             tell(&beside);
         }

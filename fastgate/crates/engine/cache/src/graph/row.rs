@@ -155,6 +155,10 @@ pub struct Origin {
     /// The numbers under which the history knows the work and what the result rests on.
     pub work: Option<i64>,
     pub evidence: Option<i64>,
+    /// Stands for all that had ended passes of its target when it began, as
+    /// [`VerdictKey::marks_in`] says. A failure that nobody told the graph moves it, such as one of
+    /// an older version or of a run that kept no graph.
+    pub marks: Option<u64>,
 }
 
 /// A file that a result rests on and that the work does not hold.

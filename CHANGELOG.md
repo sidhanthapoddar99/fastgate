@@ -8,12 +8,14 @@ Added
 - `fastgate projects` shows the size of a project's run graph, and `fastgate projects remove` takes it along. A graph that no run used for 90 days goes by itself, and one whose repository is gone goes after a week. Once a day, one that takes over 100 times the room of its newest results, with some room for its lists of files, is begun anew, and a line says so.
 - **Each run compares what its run graph would have done with what your kept passes did.** `--json` holds the counts as `run_graph` and each target's comparison as `cache.graph`, and `fastgate why <target>` shows it in one line. The normal output says nothing of it.
 - **`fastgate analyze graph` says whether the run graph could be trusted:** how often it would have given the same answer as your kept passes, with the time that each answer is worth, how much of the work was compared at all, and why the two differ. It names every target and check that the graph had a green result for and that ended red. Each run keeps its comparisons in the history for as long as the run is kept, and `fastgate export` carries them. An older fastgate can still open the store.
-- **The run graph also keeps what a result ran with:** each tool version, container image and resource by its name, the test programs that ran, and which files the checkout had. Images stand there by their ID, and every other value, also the text of a filter, only as a keyed digest. Targets that share a service have their rows too, once the service has ended well.
+- **The run graph also keeps what a result ran with:** each tool version, container image and resource by its name, the test programs that ran, and which files the checkout had. Images stand there by their ID, and every other value, also the text of a filter, only as a keyed digest. A file name that holds the value of a secret variable is masked. Targets that share a service have their rows too, once the service has ended well.
+- Whatever ends a kept pass ends the graph's result too, also a failure that the graph was not told of, such as one of an older fastgate. A result over 30 days old does not count.
 - Trouble with a run graph never fails, stops or reddens a run. The run goes on without it, and one line in `run-graph.log`, beside the logs of its targets, says why.
 
 Fixed
 
 - **A very busy machine no longer ends a run with a write limit as "could not run"** (`FG8011`, "the owned cgroup counter could not be read"). fastgate gave the read of the counter only 50 ms. It now waits for it as long as for any other file of the system.
+- When a fresh run contradicts a kept pass (`FG6037`), a run that was already going on can no longer keep its own result from before that.
 
 ## 0.8.0
 

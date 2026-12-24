@@ -4,6 +4,7 @@ mod blocks;
 mod disabled;
 mod files_of_an_older_version;
 mod marks;
+mod numbers;
 #[cfg(unix)]
 mod withdrawn;
 
@@ -89,7 +90,7 @@ impl Verdict {
     /// Two wrong passes turn the target's reuse off.
     fn disable(&self) {
         for _ in 0..2 {
-            let why = Why::Disagreed("the sampled run disagreed");
+            let why = disagreed("the sampled run disagreed");
             self.fixture.store.take_back("t", why).unwrap();
         }
     }
@@ -179,6 +180,11 @@ impl Verdict {
             .bind_lookup("t", candidate, |row| Lookup::Hit(row.run_id))
             .decision()
     }
+}
+
+/// What a run says that found a pass wrong.
+fn disagreed(text: &str) -> Why<'_> {
+    Why::Disagreed { text, run: "check" }
 }
 
 /// A pass lies under a key that holds the marks of its moment, and they are asked of `failed`.

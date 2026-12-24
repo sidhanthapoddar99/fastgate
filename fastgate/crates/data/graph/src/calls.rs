@@ -116,6 +116,12 @@ pub trait RunGraph {
     /// Every worktree that was written, by the print of its path.
     fn worktrees(&mut self) -> Answer<Vec<Worktree>>;
 
+    /// The worktree with the print `path`, when it was written.
+    fn worktree(&mut self, path: Print) -> Answer<Option<Worktree>> {
+        let mut all = self.worktrees()?.into_iter();
+        Ok(all.find(|worktree| worktree.path == path))
+    }
+
     /// Every file that a snapshot knows with its content, by name. A file that is gone is left out.
     fn contents(&mut self, at: Snapshot) -> Answer<Vec<(Name, Print)>>;
 

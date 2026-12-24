@@ -303,7 +303,8 @@ the graph only that a target ended red.
 
 A row names each fact that no file holds: the version of a tool, the ID of a container's image, what
 stands for a service. An image's ID stands there as it is, and of every other value only a keyed
-digest, because it may hold a secret. Of a resource it keeps apart what its command said that it is
+digest, because it may hold a secret. A name that holds the value of a secret variable is masked, and
+a result that rests on such a file answers nothing, because its name leads nowhere. Of a resource it keeps apart what its command said that it is
 and what its settings are. It also points at a list of all files of the checkout, as the look before
 the run found them. A worktree's first list holds all of them, and each later one only what moved. The
 list is there to be read by a person and decides nothing.
@@ -320,6 +321,13 @@ nothing, because nobody can say here whether its run still lives. When the graph
 target that then ends red over the same files, `run-graph.log` and the target's record say `WRONG GREEN`.
 The counts are `run_graph` in the JSON report, and `fastgate why <target>` shows one target. The history
 keeps the comparisons with each run, and `fastgate analyze graph` adds them up.
+
+Not every failure reaches the graph: an older version of fastgate writes none there, and a full disk or
+a damaged graph can keep one out. So each row bears a number for all that had ended passes of its
+target when it started: the marks in its key, and the era of the pass store. A question bears the same
+number as it is now, and a row with another one does not answer. The marks go after 31 days, so a
+result over 30 days old does not answer either, and the clean-up for room leaves a mark that an older
+version wrote until then. After `fastgate projects remove` the era is another one.
 
 The graph has a thread of its own, and a run waits at most a second for it, once. Whatever goes wrong
 there, the run goes on without it, and one line in `run-graph.log` in the run's folder says why. After

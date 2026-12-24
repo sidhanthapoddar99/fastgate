@@ -140,6 +140,24 @@ fn selected_secret_case() {
     assert!(names_in(sample.home.path(), secret).is_empty());
 }
 
+/// A file can be named after the account or the key that it is for.
+#[test]
+fn a_file_name_with_a_secret_is_in_no_run_graph() {
+    let sample = project("#[test] fn reads_nothing() {}\n", TARGET);
+    let secret = "fixture-account-4711";
+    let name = format!("{secret}.txt");
+    fs::write(sample.dir.path().join(name), "of the account\n").unwrap();
+    let out = run(
+        &sample,
+        &["run", "rust", "--json"],
+        &[("FIXTURE_TOKEN", secret)],
+    );
+    json(&out, 0);
+    let graphs = sample.home.path().join("fastgate/run-graphs");
+    assert_ne!(names_in(&graphs, "src/lib.rs"), [""; 0]);
+    assert_eq!(names_in(&graphs, secret), [""; 0]);
+}
+
 #[test]
 fn a_failed_inventory_remains_incomplete_and_its_output_is_masked() {
     let sample = project("", &format!("{TARGET}test = ['odd']\n"));

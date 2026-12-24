@@ -26,7 +26,7 @@ impl Keeper {
     /// them are known and the run judged none, nothing is written. A work that the graph does not
     /// know is left out.
     pub(in crate::graph) fn here(&mut self, over: &Over, works: &[Work]) -> Answer<()> {
-        let last = self.worktree(over.checkout)?;
+        let last = self.graph.worktree(over.checkout)?;
         let used: HashSet<Print> = last.iter().flat_map(|it| &it.used).map(|u| u.1).collect();
         let new = works.iter().filter(|work| !used.contains(&work.print));
         let mut new: Vec<&Work> = new.collect();
@@ -46,12 +46,9 @@ impl Keeper {
             new_name(scope.kind, scope.name.as_bytes())
         });
         let look = new_name(Kind::Look, LOOK);
-        let names = self.graph.add(&Piece {
-            names: names.chain([look]).collect(),
-            ..Piece::default()
-        })?;
+        let names = self.numbers(names.chain([look]).collect())?;
         let prints = new.iter().map(|work| work.print);
-        let used = names.names.into_iter();
+        let used = names.into_iter();
         let used = used.zip(prints.chain([over.look()]));
         self.graph.add(&Piece {
             worktrees: vec![Worktree {
@@ -62,11 +59,6 @@ impl Keeper {
             ..Piece::default()
         })?;
         Ok(())
-    }
-
-    fn worktree(&mut self, path: Print) -> Answer<Option<Worktree>> {
-        let mut all = self.graph.worktrees()?.into_iter();
-        Ok(all.find(|worktree| worktree.path == path))
     }
 
     /// The list of the files as the look of `over` found them. A file that it did not read stays as
@@ -91,7 +83,7 @@ impl Keeper {
 
     /// The last list of a worktree, and whether `look` made it.
     fn last_list(&mut self, path: Print, look: Print) -> Answer<Option<(Snapshot, bool)>> {
-        let Some(last) = self.worktree(path)? else {
+        let Some(last) = self.graph.worktree(path)? else {
             return Ok(None);
         };
         let name = self.graph.numbers(&[new_name(Kind::Look, LOOK).print])?;
@@ -141,11 +133,7 @@ impl Keeper {
         }
         if !new.is_empty() {
             let (new, contents): (Vec<NewName>, Vec<_>) = new.into_iter().unzip();
-            let added = self.graph.add(&Piece {
-                names: new,
-                ..Piece::default()
-            })?;
-            names.extend(added.names.into_iter().zip(contents));
+            names.extend(self.numbers(new)?.into_iter().zip(contents));
         }
         Ok(names)
     }
