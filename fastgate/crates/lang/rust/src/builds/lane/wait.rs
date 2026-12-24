@@ -305,9 +305,9 @@ pub(crate) fn built(lane: &Lane, took: Duration, passed: bool) {
 mod tests {
     use super::*;
     use crate::builds::lane::reasons::Crates;
+    use fastgate_base::fs::link::symlink;
     use std::cell::Cell;
     use std::collections::BTreeSet;
-    use std::os::unix::fs::symlink;
     use std::time::UNIX_EPOCH;
 
     const MINUTE: u64 = 60 * 1000;
@@ -419,7 +419,7 @@ mod tests {
         let own = |number| own_dir(&lanes.dir(number), "one");
         let comes_to = |number| {
             fs::create_dir_all(own(number)).expect("its folder");
-            symlink("/usr/bin/env", own(number).join(WRAPPER)).expect("its link");
+            symlink(Path::new("/usr/bin/env"), &own(number).join(WRAPPER)).expect("its link");
         };
         let left = |minutes: u64| {
             let left = lanes.moves_in("one", &[1, 2], now_ms() - minutes * MINUTE);
@@ -455,7 +455,8 @@ mod tests {
         let dir = lanes.dir(1);
         fs::remove_file(dir.join(COLD)).expect("not filled");
         fs::create_dir_all(own_dir(&dir, "one")).expect("its folder");
-        symlink("/usr/bin/env", own_dir(&dir, "one").join(WRAPPER)).expect("its link");
+        let link = own_dir(&dir, "one").join(WRAPPER);
+        symlink(Path::new("/usr/bin/env"), &link).expect("its link");
         let (name, id, lock) = (String::new(), "one".into(), (0, 0));
         let lane = Lane {
             dir,
