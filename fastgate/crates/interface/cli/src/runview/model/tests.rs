@@ -383,3 +383,45 @@ fn a_stopped_run_names_the_tests_that_ran_and_else_the_target() {
         ]
     );
 }
+
+/// The queue's readers get a unit with its rung, and a stop names it by both.
+#[test]
+fn a_unit_of_a_gate_is_shown_with_its_rung_and_named_when_it_is_stopped() {
+    let origin = Instant::now();
+    let at = |n| origin + secs(n);
+    let mut model = Model::new(origin, vec![planned("web", Some(60), Some(10))]);
+    model.unit("typecheck", "web");
+    model.start("web", at(1));
+    let shown = model.shown((at(5), 5_000)).targets;
+    let of = |t: &progress::Target| (t.label(), t.state, t.started_ms);
+    let shown: Vec<_> = shown.iter().map(of).collect();
+    let unit = ("typecheck web".to_owned(), State::Running, Some(1_000));
+    assert_eq!(shown, [("web".to_owned(), State::Queued, None), unit]);
+    assert_eq!(model.left(at(5)), None, "nobody knows how long it takes");
+    let ran = model.still_running(at(5));
+    assert!(
+        ran[0].starts_with("ran until the stop: typecheck web, for 4"),
+        "{ran:?}"
+    );
+    assert_eq!(ran.len(), 1);
+    model.end("web", State::Passed, at(6));
+    assert_eq!(model.left(at(6)), Some(secs(60)));
+}
+
+/// The last round of a gate starts a target again whose first result was taken back.
+#[test]
+fn a_target_that_starts_again_counts_from_there() {
+    let origin = Instant::now();
+    let at = |n| origin + secs(n);
+    let mut model = Model::new(origin, vec![planned("a", Some(60), Some(10))]);
+    model.start("a", at(0));
+    model.case("a", true, at(3));
+    model.end("a", State::NotRun, at(5));
+    model.start("a", at(20));
+    let again = &model.snapshot(at(30)).targets[0];
+    assert_eq!(
+        (again.state, again.done, again.failed),
+        (State::Building, 0, 0)
+    );
+    assert_eq!((again.spent_ms, again.left_ms), (10_000, Some(50_000)));
+}

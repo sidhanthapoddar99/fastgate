@@ -115,6 +115,35 @@ fn the_board_draws_the_models_numbers_and_says_unknown_without_history() {
 }
 
 #[test]
+fn a_unit_of_a_gate_has_a_line_with_its_time_and_leaves_the_tests_their_numbers() {
+    let t0 = Instant::now();
+    let at = |s: u64| t0 + Duration::from_secs(s);
+    let drawn = |tests: Vec<Planned>| {
+        let mut model = Model::new(t0, tests);
+        model.unit("lint", "clippy");
+        model.unit("lint", "ruff");
+        model.start("clippy", at(8));
+        text(&run::board(
+            &board(&model.snapshot(at(20)), None),
+            0,
+            120,
+            24,
+            &theme(),
+        ))
+    };
+    assert_eq!(
+        drawn(vec![planned("api", Some(60), Some(10))]),
+        "⠋ Running 0/1 target · 0/10 cases · 20s · time left unknown\n\
+         \x20 lint clippy ────────────────────────────── 12s\n"
+    );
+    assert_eq!(
+        drawn(Vec::new()),
+        "⠋ Running the checks · 20s · time left unknown\n\
+         \x20 lint clippy ────────────────────────────── 12s\n"
+    );
+}
+
+#[test]
 fn a_queued_run_shows_its_place_its_needs_and_who_holds_the_machine() {
     let t0 = Instant::now();
     let mut model = Model::new(t0, vec![planned("api", Some(60), Some(10))]);

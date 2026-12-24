@@ -327,6 +327,7 @@ impl Inputs {
             Ok(runview::from_changed(loaded, made))
         } else {
             let mut picked = runview::named(loaded, &names)?;
+            picked.header = "every default and affected target".into();
             runview::covered::leave_out(loaded, &mut picked, &[]);
             Ok(picked)
         }

@@ -14,6 +14,7 @@ fn oversized_event_retains_the_refused_verdict() {
     let log = dir.path().join("run.log");
     let stream = Stream::start(Mode::Events, 30);
     stream.live.plan(Plan {
+        command: "run",
         targets: Vec::new(),
         header: "nothing".into(),
         log: Some(Ok(LogPlace::named(&log))),
@@ -60,6 +61,7 @@ fn the_settled_report_never_says_green_for_a_run_that_was_not() {
         let log = dir.path().join("run.log");
         let stream = Stream::start(mode, 30);
         stream.live.plan(Plan {
+            command: "run",
             targets: Vec::new(),
             header: "nothing".into(),
             log: Some(Ok(LogPlace::named(&log))),

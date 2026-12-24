@@ -15,6 +15,7 @@ mod ground;
 pub(crate) mod merge;
 pub(crate) mod packages;
 mod review;
+mod shown;
 mod suite_budget;
 mod test_start;
 mod tmpfs_fit;

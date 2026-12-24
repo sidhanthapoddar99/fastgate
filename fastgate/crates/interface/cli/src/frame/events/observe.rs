@@ -19,6 +19,8 @@ use std::time::{Duration, Instant};
 /// What a run plans before it starts: its targets with what the store expects of them, and where
 /// its log goes.
 pub(crate) struct Plan {
+    /// The command that shows itself by it: `run`, or a gate, which runs the targets as one rung.
+    pub command: &'static str,
     pub targets: Vec<Planned>,
     /// What was selected and why, in one line.
     pub header: String,
@@ -32,6 +34,8 @@ pub(crate) struct Plan {
 #[derive(Debug, Default)]
 pub(super) struct Progress {
     model: Option<Model>,
+    /// What the lines call the command.
+    command: &'static str,
     /// The estimate the run started with, once it was shown.
     start: Option<Snapshot>,
     log_open: bool,
@@ -166,12 +170,13 @@ fn estimate(start: &Snapshot) -> Value {
 }
 
 impl Live {
-    /// Whether a queue worker should send what its runner sees: a mode draws it, or the log
-    /// keeps it.
+    /// Whether a queue worker should send what its runner sees: a mode draws it, the log keeps it,
+    /// or the queue's readers see it.
     pub(crate) fn observes(&self) -> bool {
         let state = self.lock();
-        state.progress.model.is_some()
-            && (!matches!(self.mode, Mode::Usage | Mode::Json) || state.progress.log_open)
+        let p = &state.progress;
+        let drawn = !matches!(self.mode, Mode::Usage | Mode::Json);
+        p.model.is_some() && (drawn || p.log_open || p.shares)
     }
 
     /// The run's plan: the model starts, and the log opens and takes its first lines.
@@ -189,6 +194,7 @@ impl Live {
             ));
             p.theme = plan.theme;
         }
+        p.command = plan.command;
         p.model = Some(Model::new(self.started, plan.targets));
         match plan.log {
             None => {}
@@ -198,7 +204,10 @@ impl Live {
                     p.log_open = true;
                     self.logging.store(true, Ordering::Relaxed);
                     self.enqueue(Line::OpenLog(Box::new(file)));
-                    self.log(now, format!("fastgate run {run_id}: {}", plan.header));
+                    self.log(
+                        now,
+                        format!("fastgate {} {run_id}: {}", plan.command, plan.header),
+                    );
                 }
                 Err(why) => p.log_fault = Some(why),
             },
@@ -259,7 +268,8 @@ impl Live {
         self.announce(state, now);
         match self.mode {
             Mode::Agent => {
-                let line = format!("fastgate run: waiting for {what}: {why}");
+                let command = state.progress.command;
+                let line = format!("fastgate {command}: waiting for {what}: {why}");
                 self.enqueue(Line::Out(line));
             }
             Mode::Live => state.progress.phases.push(super::live::waiting(what, why)),
@@ -295,6 +305,7 @@ impl Live {
                 self.announce(&mut state, now);
                 self.log(now, format!("start {}", named(&target, part.as_deref())));
             }
+            Seen::Unit { rung, name } => self.update(&mut state, |m| m.unit(&rung, &name)),
             Seen::Tool { why } => self.waiting(&mut state, now, ("a tool", &why)),
             Seen::Around { target, part } => {
                 let text = format!(
@@ -379,7 +390,7 @@ impl Live {
             return;
         }
         let snap = self.snapshot(state, now);
-        let line = agent::start_line(&snap);
+        let line = agent::start_line(state.progress.command, &snap);
         if self.mode == Mode::Agent {
             state.progress.printed = Some(now);
             self.enqueue(Line::Out(line.clone()));

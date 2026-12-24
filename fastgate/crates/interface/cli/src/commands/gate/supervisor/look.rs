@@ -249,6 +249,7 @@ impl Coordinator<'_, '_> {
         let answered = &*answered;
         let work = Work {
             ctx: self.ctx,
+            relay: None,
             args: self.args,
             mode: self.mode,
             inputs: self.inputs,

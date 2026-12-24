@@ -378,17 +378,10 @@ fn show_run(ctx: &Ctx<'_>, s: Stream<'_>) {
             s.log,
             live.headless(),
         );
-        // The live view draws in the theme `fastgate tui` saved; one it cannot read draws violet,
-        // because a run's look never stops a run.
-        let theme = live.draws().then(|| {
-            super::tui::settings::saved_theme(s.home.root())
-                .ok()
-                .flatten()
-                .and_then(|name| fastgate_tui::Scheme::named(&name))
-        });
         let filter = s.filter.map(|f| session::kept_filter(&s.loaded.config, f));
         let filter = filter.map(|f| f.shown(str::to_owned));
         live.plan(crate::frame::events::Plan {
+            command: "run",
             targets: runview::expected(
                 (s.home, s.project),
                 (&s.loaded.config.graph, &s.picked.targets),
@@ -396,7 +389,7 @@ fn show_run(ctx: &Ctx<'_>, s: Stream<'_>) {
             ),
             header: s.picked.header.clone(),
             log,
-            theme: theme.flatten(),
+            theme: super::tui::settings::theme_of(live, s.home),
         });
     }
 }

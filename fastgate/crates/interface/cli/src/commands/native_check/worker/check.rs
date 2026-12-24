@@ -5,6 +5,10 @@ use super::retained::Retained;
 use super::reuse::{Ground, Scoped, Settled};
 use super::{fault, schedule};
 use crate::commands::native_check::{check_context, outcome, pick::Pick, probe::Observation};
+use crate::frame::events::{
+    seen::{Ended, Seen},
+    worker::Tells,
+};
 use crate::frame::spec::{Failure, Outcome};
 use crate::runview::proof;
 use fastgate_cache::ordinary::Results;
@@ -231,6 +235,9 @@ pub(in crate::commands::native_check) fn check(
         beside.then(|| clippy::builds_in(&loaded.root, job.unit, &build_folders))?
     };
     let places: Vec<_> = jobs.iter().map(place).collect();
+    if let Some(tells) = scope.tells {
+        tells.left(jobs.iter().map(|job| job.unit.name.as_str()));
+    }
     let scheduled = schedule::run(
         &jobs,
         (home, project),
@@ -257,7 +264,8 @@ pub(in crate::commands::native_check) fn check(
                     WorkPhase::Handoff | WorkPhase::Case => starts(phase, until, allow),
                 };
             job_ctx.control.before_child = Some(&check);
-            let mut ended = run_jobs(std::slice::from_ref(job), job_ctx, threads).remove(0);
+            let run = || run_jobs(std::slice::from_ref(job), job_ctx, threads).remove(0);
+            let mut ended = told(scope.tells, &job.unit.name, run);
             if let Some(unit) = &mut ended {
                 unit.start_wait = waits.whole();
                 let waited = unit.start_wait.as_ref().map_or(0, |room| room.waited_ms);
@@ -334,6 +342,26 @@ pub(in crate::commands::native_check) fn check(
         answered: carried,
         stored,
     })))
+}
+
+/// Runs the unit `name`, and tells its start and its end where a gate shows them.
+fn told(
+    tells: Option<Tells<'_>>,
+    name: &str,
+    run: impl FnOnce() -> Option<UnitResult>,
+) -> Option<UnitResult> {
+    let Some(tells) = tells else { return run() };
+    let target = name.to_owned();
+    tells.send(Seen::Start { target, part: None });
+    let ended = run();
+    let status = match ended.as_ref().map(UnitResult::status) {
+        Some(Status::Passed) => Ended::Passed,
+        Some(Status::Failed) => Ended::Failed,
+        Some(Status::NotRun) | None => Ended::NotRun,
+    };
+    let target = name.to_owned();
+    tells.send(Seen::End { target, status });
+    ended
 }
 
 /// What the units of `jobs` read. `None` when nobody looked at the inputs of one.

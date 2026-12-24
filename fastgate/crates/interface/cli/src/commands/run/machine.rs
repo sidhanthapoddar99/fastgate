@@ -3,6 +3,7 @@
 
 use super::super::queue::project;
 use crate::frame::emit::{self, Printed};
+use crate::frame::events::worker::{Channel, Tells};
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::frame::{TargetJob, WorkerPlan, worker::BuildFolder};
 use crate::runview::Picked;
@@ -617,7 +618,7 @@ pub(super) fn gate_launch(
     home: &Home,
     queue: &Queue,
     lease: &Lease,
-    (work, borrows): (&Work<'_>, bool),
+    (work, borrows, tells): (&Work<'_>, bool, Option<Tells<'_>>),
     databases: Option<crate::frame::worker::DatabaseWork>,
 ) -> Result<Outcome, Failure> {
     use fastgate_exec::process::capture::{ObservedExit, Session, Sink};
@@ -645,25 +646,44 @@ pub(super) fn gate_launch(
             .and_then(|recipe| recipe.report(c"fastgate-gate-tests"))
             .map_err(output_fault)?
             .into_file();
-    let worker = work.worker_args(lease, &plan, None).map_err(output_fault)?;
+    // The gate goes on without it.
+    let mut channel = tells.and_then(|tells| {
+        let (link, targets) = (fastgate_link::Link::host(), work.picked.targets.clone());
+        let seen = move |seen| tells.send(seen);
+        Channel::local(link, work.run_id, targets, None, seen, || {}).ok()
+    });
+    let worker = work
+        .worker_args(lease, &plan, channel.as_ref().map(Channel::address))
+        .map_err(output_fault)?;
     let mut command = Command::new(&worker.words[0]);
     command.args(&worker.words[1..]);
     let check = lease.work_check();
     let out = report.try_clone().map_err(output_fault)?;
     let timeout = fastgate_run::session::start_budget(&work.loaded.config, &work.picked.targets);
     let interrupt = fastgate_queue::launch::Interrupt::catch().map_err(output_fault)?;
-    let result = capture
-        .run_redirected_observed(
-            &command,
-            timeout,
-            Sink::Report {
-                file: out,
-                seal: fastgate_link::report::SEAL,
-            },
-            &check,
-            &mut |_| interrupt.requested(),
-        )
-        .exit;
+    let sink = Sink::Report {
+        file: out,
+        seal: fastgate_link::report::SEAL,
+    };
+    let run = |read: &mut dyn FnMut(u32, u64)| {
+        let mut birth = None;
+        let mut look = |pid: Option<u32>| {
+            let known = pid.and_then(|pid| {
+                birth = birth.or_else(|| fastgate_link::birth_of(pid));
+                Some((pid, birth?))
+            });
+            if let Some((pid, birth)) = known {
+                read(pid, birth);
+            }
+            interrupt.requested()
+        };
+        capture.run_redirected_observed(&command, timeout, sink, &check, &mut look)
+    };
+    let result = match &mut channel {
+        Some(channel) => channel.follow(run),
+        None => run(&mut |_, _| {}),
+    };
+    let result = result.exit;
     // However the worker ended. A queue that cannot be told now starts no later rung either.
     let _ = lease.end_loans();
     let mut warnings = Vec::new();
@@ -839,20 +859,14 @@ fn supervised(
     interrupt: &fastgate_queue::launch::Interrupt,
     peaks: &mut [Option<u64>],
 ) -> Result<Supervised, Failure> {
-    let channel = crate::frame::events::worker::Channel::new(
+    let channel = Channel::new(
         ctx.live,
         lease.run().as_str(),
         work.picked.targets.clone(),
         None,
     );
     let worker = work
-        .worker_args(
-            lease,
-            plan,
-            channel
-                .as_ref()
-                .map(crate::frame::events::worker::Channel::address),
-        )
+        .worker_args(lease, plan, channel.as_ref().map(Channel::address))
         .map_err(output_fault)?;
     let out = output.try_clone().map_err(output_fault)?;
     let timeout = fastgate_run::session::start_budget(&work.loaded.config, &work.picked.targets);

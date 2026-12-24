@@ -72,6 +72,9 @@ pub(super) struct Report {
     short_id: Option<String>,
     /// What its grant held until it ended, once its costs are known.
     widths: Option<Widths>,
+    /// What it shows until it prints this, once it asked the queue.
+    #[serde(skip)]
+    pub(super) shown: Option<super::shown::Shown>,
     /// What a check of the project's packages needs, once the gate knows its project.
     #[serde(skip)]
     pub(super) packages: Option<crate::commands::vulnerabilities::Project>,
@@ -126,6 +129,7 @@ impl Report {
             kept: None,
             short_id: None,
             widths: None,
+            shown: None,
             packages: None,
             day_old: None,
             again: None,
@@ -154,6 +158,18 @@ impl Report {
 
     fn was_interrupted(&self) -> bool {
         self.ladder_exit() == 130
+    }
+
+    /// Notes in a stopped gate what of it had not ended then, `ran`, at the first error, as a run
+    /// does.
+    pub(super) fn name_running(&mut self, ran: &[String]) {
+        if !self.was_interrupted() {
+            return;
+        }
+        let mut errors = (self.diagnostics.iter_mut()).filter(|said| said["severity"] == "error");
+        if let Some(stopped) = errors.next() {
+            render::note_first(stopped, ran);
+        }
     }
 
     pub(super) fn interrupt_worker(&mut self) {

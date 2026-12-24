@@ -5,6 +5,7 @@
 use crate::commands::native_check::probe::Observation;
 use crate::commands::open_ends::OpenEnds;
 use crate::commands::run::{Stands, cap_clear, refusal};
+use crate::frame::events::worker::Tells;
 use fastgate_base::RunId;
 use fastgate_base::env::{LAUNCHER_STRIPPED_NAMES, fold_name};
 use fastgate_base::fs::claimed::Claimed as Folder;
@@ -42,6 +43,8 @@ pub(in crate::commands) struct Scoped<'a> {
     pub project: &'a ProjectId,
     /// The units that an earlier look drew for a verification sample: each runs fresh.
     pub drawn: &'a BTreeSet<String>,
+    /// The way to the view of a gate that shows the units, when somebody reads it.
+    pub tells: Option<Tells<'a>>,
 }
 
 impl<'a> Scoped<'a> {

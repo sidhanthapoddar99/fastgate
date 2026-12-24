@@ -51,6 +51,23 @@ fn record(run: &mut CommandRun) -> &mut RunGraph {
     run.graph.as_mut().expect("its record")
 }
 
+/// The units of a gate's lint, typecheck and check rungs are no tests.
+#[test]
+fn a_running_gate_has_its_units_among_the_checks() {
+    let mut run = graphs::thirteen_now(false);
+    let targets = run.targets.as_mut().expect("its targets");
+    let test = targets[0].name.clone();
+    let unit = progress::Target {
+        rung: Some("lint".into()),
+        ..targets[0].clone()
+    };
+    targets.push(unit);
+    let graph = live(&run);
+    let unit = format!("lint {test}");
+    let columns = [&test, &unit].map(|name| node(&graph, name).column);
+    assert_eq!(columns, [Column::Tests, Column::Checks]);
+}
+
 #[test]
 fn a_run_that_recorded_nothing_has_no_graph() {
     let old = changed(graphs::thirteen(false), |run| run.graph = None);

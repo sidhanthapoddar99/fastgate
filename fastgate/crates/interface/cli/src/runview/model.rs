@@ -6,6 +6,7 @@
 
 pub(crate) mod human;
 mod late;
+mod rungs;
 
 use fastgate_base::progress::{self, Doing, Late, State, time_left};
 use fastgate_base::time::millis;
@@ -42,6 +43,8 @@ struct Step {
 #[derive(Debug, Clone)]
 struct Target {
     plan: Planned,
+    /// The rung of a gate that it is a unit of; `None` for a target.
+    rung: Option<String>,
     state: State,
     done: usize,
     failed: usize,
@@ -54,8 +57,26 @@ struct Target {
 }
 
 impl Target {
+    fn queued(plan: Planned, rung: Option<String>) -> Self {
+        Self {
+            plan,
+            rung,
+            state: State::Queued,
+            done: 0,
+            failed: 0,
+            started: None,
+            ended: None,
+            waits: Vec::new(),
+            long: Vec::new(),
+        }
+    }
+
     fn becomes(&mut self, state: State) -> bool {
         std::mem::replace(&mut self.state, state) != state
+    }
+
+    fn label(&self) -> String {
+        progress::label(self.rung.as_deref(), &self.plan.name)
     }
 }
 
@@ -90,18 +111,8 @@ impl Model {
         Self {
             origin,
             steps,
-            targets: planned
-                .into_iter()
-                .map(|plan| Target {
-                    plan,
-                    state: State::Queued,
-                    done: 0,
-                    failed: 0,
-                    started: None,
-                    ended: None,
-                    waits: Vec::new(),
-                    long: Vec::new(),
-                })
+            targets: (planned.into_iter())
+                .map(|plan| Target::queued(plan, None))
                 .collect(),
             serial: false,
             queue: None,
@@ -122,8 +133,16 @@ impl Model {
     pub(crate) fn start(&mut self, name: &str, now: Instant) -> bool {
         self.queue = None;
         self.target(name).is_some_and(|t| {
+            if t.state.ended() {
+                // The last round of a gate starts it once more.
+                *t = Target::queued(t.plan.clone(), t.rung.take());
+            }
             t.started.get_or_insert(now);
-            t.becomes(State::Building)
+            // A unit has no tests that say when it is built.
+            t.becomes(match t.rung {
+                Some(_) => State::Running,
+                None => State::Building,
+            })
         })
     }
 
@@ -182,10 +201,6 @@ impl Model {
         self.target(name).is_some_and(|t| t.waits.pop().is_some())
     }
 
-    fn target(&mut self, name: &str) -> Option<&mut Target> {
-        self.targets.iter_mut().find(|t| t.plan.name == name)
-    }
-
     /// Whether any target has started, so the run no longer waits for the queue.
     pub(crate) fn started(&self) -> bool {
         self.targets.iter().any(|t| t.started.is_some())
@@ -210,7 +225,7 @@ impl Model {
     }
 
     /// The run's time left: its slowest lane, not the sum of every target. Unknown when any
-    /// unfinished target's is.
+    /// unfinished target's is, or that of a unit of a gate, whose usual time no plan knows.
     pub(crate) fn left(&self, now: Instant) -> Option<Duration> {
         let mut lefts = self.targets.iter().map(|t| Self::target_left(t, now));
         if self.serial {
@@ -253,6 +268,7 @@ impl Model {
         let at = |t: Instant| origin + millis(t.saturating_duration_since(self.origin));
         let targets = self.targets.iter().map(|t| progress::Target {
             name: t.plan.name.clone(),
+            rung: t.rung.clone(),
             state: t.state,
             started_ms: t.started.map(at),
             ended_ms: t.ended.map(at),
@@ -288,7 +304,8 @@ impl Model {
             .targets
             .iter()
             .map(|t| TargetSnapshot {
-                name: t.plan.name.clone(),
+                name: t.label(),
+                unit: t.rung.is_some(),
                 state: t.state,
                 done: t.done,
                 failed: t.failed,
@@ -301,16 +318,18 @@ impl Model {
                 late: Self::target_late(t, clock),
             })
             .collect();
+        // The numbers of a gate are those of its tests, as a run counts them.
+        let counted = || targets.iter().filter(|t| !t.unit);
         Snapshot {
             spent_ms: clock.1,
             left_ms: self.left(now).map(millis),
             finish_ms: self.finish_in(now).map(millis),
-            targets_total: targets.len(),
-            targets_ended: targets.iter().filter(|t| t.state.ended()).count(),
+            targets_total: counted().count(),
+            targets_ended: counted().filter(|t| t.state.ended()).count(),
             cases: Cases {
-                done: targets.iter().map(|t| t.done).sum(),
-                failed: targets.iter().map(|t| t.failed).sum(),
-                expected: targets.iter().map(|t| t.expected).sum(),
+                done: counted().map(|t| t.done).sum(),
+                failed: counted().map(|t| t.failed).sum(),
+                expected: counted().map(|t| t.expected).sum(),
             },
             queue: self.queue.as_ref().map(|(wait, _)| QueueSnapshot {
                 wait: wait.clone(),
@@ -355,7 +374,10 @@ pub(crate) struct QueueSnapshot {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub(crate) struct TargetSnapshot {
+    /// As every view shows it: `web`, or `lint clippy` for a unit.
     pub name: String,
+    /// A unit of a gate's lint, typecheck or check rung, which is no target of the tests.
+    pub unit: bool,
     pub state: State,
     pub done: usize,
     pub failed: usize,

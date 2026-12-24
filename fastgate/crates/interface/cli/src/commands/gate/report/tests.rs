@@ -112,3 +112,43 @@ fn a_report_holds_together_only_when_each_row_can_stand_beside_the_others() {
     misplaced.rungs[Step::Lint].step = Step::Check;
     assert!(!misplaced.holds_together(), "two rows of one name");
 }
+
+/// A note often holds the cause itself, and the gate prints the errors of its tests nowhere else.
+#[test]
+fn the_text_of_a_test_step_that_could_not_run_holds_the_notes_of_its_errors() {
+    use fastgate_diag::codes::run as code;
+    let fault = |cause: &str, note: &str| Diagnostic::error(&code::CANNOT_START, cause).note(note);
+    let outcome = Outcome::new()
+        .field("targets", json!([{"name": "api", "status": "not_run"}]))
+        .exit(crate::frame::spec::Exit::CouldNotRun)
+        .diagnostic(fault("the server did not start", "port 5432 is taken"))
+        .diagnostic(fault("the image is gone", "docker pull postgres"));
+    let row = Row::outcome(Step::Test, Ok(outcome), Duration::ZERO);
+    let mut text = String::new();
+    timing::rung(&mut text, &row);
+    text.push_str(&row.text);
+    for (cause, note) in [
+        ("the server did not start", "  = note: port 5432 is taken\n"),
+        ("the image is gone", "  = note: docker pull postgres\n"),
+    ] {
+        assert!(text.contains(cause) && text.contains(note), "{text}");
+    }
+}
+
+/// What ran until a stop stands at the error that says it, and a gate that ended by itself says
+/// nothing of it.
+#[test]
+fn only_a_stopped_gate_names_what_had_not_ended() {
+    let ran = ["ran until the stop: web: a::hangs, for 14s".to_owned()];
+    let mut stopped = rows(&[(Step::Lint, Status::Passed)]);
+    stopped.interrupt_worker();
+    let mut failed = rows(&[(Step::Lint, Status::Failed)]);
+    failed.add([Diagnostic::error(
+        &fastgate_diag::codes::queue::CANCELLED,
+        "no",
+    )]);
+    for (report, notes) in [(&mut stopped, json!(ran)), (&mut failed, json!([]))] {
+        report.name_running(&ran);
+        assert_eq!(report.diagnostics[0]["notes"], notes);
+    }
+}

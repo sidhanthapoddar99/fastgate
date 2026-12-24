@@ -42,13 +42,13 @@ A preparation step has its own `timeout`. FG6025 names the exceeded limit and th
 
 ## A test that hangs
 
-From 0.8.0, a run names a test that goes on far over its usual time: more than twice that time, and at least 10 seconds over it. The usual time is the one that 19 of 20 of its passes stayed within. A test with no history is named after a tenth of its time limit, and after 10 seconds at the earliest. It is only a message: fastgate stops and fails nothing for it, and the time limit stays as it is.
+From 0.8.0, a run and a gate name a test that goes on far over its usual time: more than twice that time, and at least 10 seconds over it. The usual time is the one that 19 of 20 of its passes stayed within. A test with no history is named after a tenth of its time limit, and after 10 seconds at the earliest. It is only a message: fastgate stops and fails nothing for it, and the time limit stays as it is.
 
 ```text
 fastgate run: web: orders::waits_for_a_reply has run 2m03s, usually within 400ms
 ```
 
-The run says it once per target when it begins, and again in the progress line that comes each minute. The run's log, `fastgate queue` and `fastgate status --machine` say it too, and in their JSON it is `running[].targets[].late`. When the run is stopped, or the target meets its `timeout`, the report has a note for each test that had not ended: `ran until the stop: web: orders::waits_for_a_reply, for 14m02s, usually within 400ms`. `fastgate gate` shows no progress of its targets, so it names such a test only in its JSON report, when the target met its `timeout`.
+The run says it once per target when it begins, and again in the progress line that comes each minute. A gate's line begins with `fastgate gate:`. The run's log, `fastgate queue` and `fastgate status --machine` say it too, and in their JSON it is `running[].targets[].late`. When the run is stopped, or the target meets its `timeout`, the report has a note for each test that had not ended: `ran until the stop: web: orders::waits_for_a_reply, for 14m02s, usually within 400ms`. A gate that is stopped names the unit of its lint, typecheck or check rung that had not ended in the same way: `ran until the stop: lint clippy, for 1m12s`.
 
 | Runner | What it can name |
 |---|---|

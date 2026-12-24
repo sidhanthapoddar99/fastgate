@@ -299,6 +299,7 @@ fn now(
         tests: Some(tests),
         waits: None,
         needs: needs.iter().map(|name| (*name).to_owned()).collect(),
+        rung: None,
         late: Vec::new(),
     }
 }

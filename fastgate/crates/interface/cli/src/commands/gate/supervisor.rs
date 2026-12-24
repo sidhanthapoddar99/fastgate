@@ -6,9 +6,11 @@ use super::{
     limits,
     plan::{Inputs, Mode, Selection},
     report::{Kept, Report},
+    shown::Shown,
 };
 use crate::commands::cache::daily::{AfterAnswer, make_room};
 use crate::commands::{open_ends, queue, run};
+use crate::frame::events::worker::{Channel, Relay};
 use crate::frame::spec::{Ctx, Failure};
 use crate::runview::{self, Picked};
 use clap::ArgMatches;
@@ -163,8 +165,10 @@ fn work(
         limits::bind(&binding, mode, cap),
         cap,
     )?;
+    let relay = (ctx.event_address).and_then(|to| Relay::open(to, lease.run().as_str()));
     let work = Work {
         ctx,
+        relay: relay.as_ref(),
         args,
         mode,
         inputs: &inputs,
@@ -340,6 +344,7 @@ impl Coordinator<'_, '_> {
             whole: !self.admission.test_only,
             commit: self.inputs.head().ok().flatten(),
             borrows: true,
+            tells: None,
         };
         let answered = tests.look(queue, &BTreeSet::new());
         report.other_rust.clear();
@@ -374,6 +379,8 @@ impl Coordinator<'_, '_> {
             return Ok(None);
         }
         make_room(self.ctx, (queue, &request.worktree), warnings)?;
+        let shown = report.shown.get_or_insert_with(|| Shown::start(self.ctx));
+        shown.plan((loaded, self.home, project), picked, &answered);
         let timeout = fastgate_run::session::start_budget(&loaded.config, &left.targets);
         let granted = match held.filter(|held| covers(held, &request)) {
             Some(held) => Some((held, false)),
@@ -395,6 +402,9 @@ impl Coordinator<'_, '_> {
             &mut lease,
         )?;
         report.lease = Some(id.to_string());
+        if let Some(shown) = &report.shown {
+            shown.granted(queue, &lease, interrupt);
+        }
         if let Some(origin) = &mut report.origin {
             origin.granted(lease.memory(), lease.threads());
         }
@@ -436,7 +446,9 @@ fn launch_worker(
     let known = crate::languages::answers();
     capture.write_all(&known).map_err(io_fault)?;
     let writer = capture.try_clone().map_err(io_fault)?;
-    let mut worker = crate::frame::worker_args(lease, plan).map_err(io_fault)?;
+    let channel = (report.shown.as_ref()).and_then(|shown| shown.channel(lease));
+    let address = channel.as_ref().map(Channel::address);
+    let mut worker = crate::frame::worker_args(lease, plan, address).map_err(io_fault)?;
     worker.words.splice(1..1, super::git_target::handoff_args());
     let launched = lease.run_to_end(
         &worker.words,
@@ -445,7 +457,12 @@ fn launch_worker(
         |command| {
             command.stdout(writer).stderr(std::process::Stdio::null());
         },
-        |_| |_: &std::path::Path| {},
+        |started| {
+            if let Some(channel) = channel {
+                channel.observe(started);
+            }
+            |_: &std::path::Path| {}
+        },
     );
     if let Some(origin) = &mut report.origin {
         origin.widths = lease.widths();

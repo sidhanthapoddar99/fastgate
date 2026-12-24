@@ -407,6 +407,7 @@ mod tests {
                 tests: None,
                 waits: None,
                 needs: Vec::new(),
+                rung: None,
                 late: Vec::new(),
             }]
         };

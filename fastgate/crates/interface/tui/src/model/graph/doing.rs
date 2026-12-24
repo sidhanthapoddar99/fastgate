@@ -48,6 +48,10 @@ pub(crate) fn of_doing(targets: &[Target], steps: &[Step], now_ms: u64) -> Graph
             (_, Some(lacks)) => Some(format!("it waits for room to start a command: {lacks}")),
             _ => None,
         };
+        let column = match target.rung {
+            Some(_) => Column::Checks,
+            None => Column::Tests,
+        };
         nodes.push(Node {
             ms: spent(target.started_ms, target.ended_ms),
             usual_ms: target.usual_ms,
@@ -57,7 +61,7 @@ pub(crate) fn of_doing(targets: &[Target], steps: &[Step], now_ms: u64) -> Graph
             from,
             why,
             source: Source::Target(at),
-            ..Node::new(Column::Tests, &target.name, state)
+            ..Node::new(column, target.label(), state)
         });
     }
     let scripts = steps.iter().enumerate();
