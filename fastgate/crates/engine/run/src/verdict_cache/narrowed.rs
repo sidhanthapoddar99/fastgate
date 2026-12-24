@@ -13,7 +13,7 @@ use super::Run;
 use super::filtered::CHOSEN;
 use crate::language::TestsFrom;
 use fastgate_cache::declared::Stamps;
-use fastgate_cache::ordinary::{Attempt, Lookup, SampleRate, VerdictKey, VerdictPass};
+use fastgate_cache::ordinary::{Attempt, Lookup, SampleRate, VerdictKey, VerdictPass, Within};
 use fastgate_workspace::config::{Reuse, RunKind};
 
 /// The most packages that a note names.
@@ -130,7 +130,7 @@ impl Run<'_> {
         stamps: &Stamps,
         sample: SampleRate,
     ) -> Result<Found, String> {
-        let root = &self.loaded.root;
+        let passes = self.passes();
         let filtered = self.filters.on(target).is_some();
         let narrowed = filtered || self.scoped.contains_key(target);
         let (mut moved, mut refused, mut own) = (Vec::new(), None, None);
@@ -145,21 +145,24 @@ impl Run<'_> {
                 // The run needs one look of its own, also where no pass can answer it.
                 let own_look = !whole && !grouped;
                 // Shadow mode runs the target to compare it with the pass.
-                if !checkable && !own_look && self.shadow.is_some()
-                    || stands == Stands::Held && !self.store.made_in(root, key)
-                {
+                if !checkable && !own_look && self.shadow.is_some() {
                     continue;
                 }
-                let found = self.store.lookup_verdict(root, target, key, stamps, sample);
+                let made = match stands {
+                    Stands::Held => Within::Checkout,
+                    Stands::Same | Stands::Other(_) => Within::Project,
+                };
+                let found = passes.look_up(key, made, stamps, sample);
                 if found.moved() {
                     moved.push(key.clone());
                 }
+                let saved = found.saved();
                 let (attempt, decision) = found.into_attempt()?;
                 let decision = match decision {
                     Lookup::Hit(_) | Lookup::Sample(_) if let Stands::Other(why) = stands => {
                         Lookup::Miss(why.to_owned())
                     }
-                    Lookup::Hit(_) if let Some(old) = self.too_old(target, key) => {
+                    Lookup::Hit(_) if let Some(old) = self.too_old(target, saved) => {
                         Lookup::Miss(old)
                     }
                     Lookup::Sample(_) if !checkable => continue,

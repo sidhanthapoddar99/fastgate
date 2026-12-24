@@ -443,22 +443,18 @@ impl Run<'_> {
             return;
         }
         let snapshots = self.part_snapshots(jobs.iter().map(|(ask, _)| ask.clone()).collect());
+        let passes = self.passes();
         for ((target, ..), proof) in jobs {
+            let keys = super::PassKeys {
+                pass: &proof.key,
+                failed: &proof.failed,
+            };
             if snapshots.get(&target) == Some(&proof.snapshot)
-                && self
-                    .store
-                    .same_failure(&proof.key, &proof.failed, &self.loaded.root)
                 && let Some(attempt) = super::Attempt::from_handoff(proof.attempt, &self.store)
-                && self.store.confirm_verdict(&attempt)
+                && passes.may_store(&attempt, keys).is_ok()
             {
-                let root = &self.loaded.root;
-                let (key, pass, artifacts) = (&proof.key, proof.pass, proof.artifacts);
-                let store = &self.store;
-                let stored = || {
-                    store
-                        .remember_verdict(root, &attempt, key, pass, artifacts)
-                        .ok()
-                };
+                let (pass, artifacts) = (proof.pass, proof.artifacts);
+                let stored = || passes.store(&attempt, keys, pass, artifacts).ok();
                 let _ = self.keep_counted(&target, proof.record.as_deref(), stored);
             }
         }

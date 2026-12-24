@@ -9,7 +9,8 @@ The results cache: it fingerprints the inputs of a check, which are the whole ch
 | `input` | `InputStamp` and `InputKind`: one declared path, its kind and its SHA-256 digest. `declared_input` and `recheck_input` take a stamp. `verify_inputs_at` checks saved stamps |
 | `files` | `Files`: the list that Git gives of a checkout's files, with a digest of each one, kept in an index so an unchanged file is not read again. `look` takes it, `again` names what moved since, and `ignored` reads the folders and files that Git ignores, with the installed packages by their manager's own record. |
 | `declared` | `Place`, `Listing`, `Request`, `RunInputs`, `Whole`, `collect_shared_verdict`, `covered_units` and `search`: the checkout's files and the tools that a target's key counts, looked at before and after the command, so an input edited during the run refuses reuse. `ignored_hints` names the ignored files that a target's globs match |
-| `ordinary` | `Results`, the pass records of one project: `open_verdict`, `lookup_verdict`, `remember_verdict`, `confirm_verdict`, `distrust_verdict`, `verdict_key`, `verdict_cases`, `keep_names` and `case_names` for the `CaseNames` of a pass, the hints for files beside the index and the verdict notes. `Lookup` and `BoundLookup` (`Miss`, `Hit`, `Sample`, `Disabled`) are a reuse decision bound to its `Attempt`. `VerdictKey`, `VerdictPass`, `VerdictScope`, `VerdictNote`, `VerdictState`, `PassCounts` `SampleRate`, which draws the one hit that a run checks, and `Distrust`, what a wrong pass costs its target |
+| `ordinary` | `Results`, the store of one project's passes and what lies beside them: `open_verdict`, `passes`, `take_back`, `verdict_key`, `verdict_cases`, `keep_names` and `case_names` for the `CaseNames` of a pass, the hints for files beside the index and the verdict notes. `VerdictKey`, `VerdictPass`, `VerdictScope`, `VerdictNote`, `VerdictState` and `PassCounts` |
+| `ordinary::Passes` | The one place that reads and writes a pass, for one run in one checkout: `look_up` and `accept` for a stored one, `may_store` and `store` for a new one, `since_failure`, `start`, `fail` and `fail_beside` for the marks that end older ones. `Lookup` and `BoundLookup` (`Miss`, `Hit`, `Sample`, `Disabled`) are a reuse decision bound to its `Attempt`. `SampleRate` draws the one hit that a run checks, `NotStored` says why a pass is not kept, and `Distrust` what a wrong pass costs its target |
 | `maintenance` | `status` and `prune`: inspect and retire only the cache files whose owner fastgate can verify. `Policy`, `Status`, `Pruned` and `Disable` |
 | `Unkeyable` | why a pass could not be keyed or reused, at the crate root. Its message never holds an input's value |
 
@@ -28,7 +29,7 @@ A verdict key holds the target triple the crate was built for, which `build.rs` 
 
 ## Tests
 
-Unit tests sit beside the code. The larger suites are in `src/declared/tests/` and `src/ordinary/tests/` (the disable marker in `src/ordinary/tests/disabled.rs`), and `input/fingerprint.rs`, `probe.rs`, `ordinary/lookup.rs` and the `maintenance` files hold their own. Run them with `fastgate run engine` from the repo root, or from `fastgate`:
+Unit tests sit beside the code. The larger suites are in `src/declared/tests/` and `src/ordinary/tests/` (the passes and their marks in `src/ordinary/passes/tests/`), and `input/fingerprint.rs`, `probe.rs`, `ordinary/passes/lookup.rs` and the `maintenance` files hold their own. Run them with `fastgate run engine` from the repo root, or from `fastgate`:
 
 ```sh
 cargo test -p fastgate-cache   # under the repository's memory guard, which AGENTS.md names

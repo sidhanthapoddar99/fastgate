@@ -52,6 +52,7 @@
 use super::{Pending, Run, Snapshot};
 use crate::session::{TargetReport, ended_red};
 use fastgate_cache::Unkeyable;
+use fastgate_cache::ordinary::{Why, Within};
 use std::time::SystemTime;
 
 /// What a run remembers about a target.
@@ -88,17 +89,15 @@ impl Run<'_> {
             return true;
         }
         if self.always_runs(target) {
-            self.store
-                .remember_failure(&self.always_failed(target), self.invocation);
+            self.passes().fail(&self.always_failed(target));
             return true;
         }
         let Some(pending) = self.pending.get(target) else {
             return false;
         };
         let choice = &pending.choice;
-        let at = (self.loaded.root.as_path(), choice.looked);
-        self.store
-            .remember_failure_beside(&choice.moved, &choice.failed, at, self.invocation);
+        self.passes()
+            .fail_beside(&choice.failed, &choice.moved, choice.looked);
         true
     }
 
@@ -126,10 +125,15 @@ impl Run<'_> {
         let now = now.and_then(|after| self.keys(target, &pending.environment, after));
         match now {
             Some(now) if now.failed.selector == pending.choice.failed.selector => {}
-            Some(now) => self.store.remember_failure(&now.failed, self.invocation),
-            // A store that cannot be written keeps its passes, as after any other failure.
-            None => drop(self.store.end_verdicts(target, self.invocation)),
+            Some(now) => self.passes().fail(&now.failed),
+            None => self.mark_red_unknown(target),
         }
+    }
+
+    /// Remembers a red end of `target` over files that nobody knows any more, which ends every pass
+    /// of it. A store that cannot be written keeps them, as after any other failure.
+    pub(super) fn mark_red_unknown(&self, target: &str) {
+        let _ = self.store.take_back(target, Why::Red(self.invocation));
     }
 
     /// The start of a target ends the pass that this run found and does not reuse. One that found
@@ -139,22 +143,19 @@ impl Run<'_> {
             return true;
         }
         let always = self.always_runs(target).then(|| self.always_failed(target));
-        let root = self.loaded.root.as_path();
+        let passes = self.store.passes(&self.loaded.root, self.invocation);
         let Some(pending) = self.pending.get_mut(target) else {
             if let Some(failed) = &always {
-                self.store
-                    .remember_start([], (failed, root), self.invocation);
+                passes.start([], failed, Within::Checkout);
             }
             return always.is_some();
         };
         let choice = &mut pending.choice;
         let keys = std::iter::once(&mut choice.key).chain(&mut choice.grouped);
         if let Some(failed) = &always {
-            self.store
-                .remember_start(keys, (failed, root), self.invocation);
+            passes.start(keys, failed, Within::Checkout);
         } else if choice.matched {
-            self.store
-                .remember_shared_start(keys, &choice.failed, self.invocation);
+            passes.start(keys, &choice.failed, Within::Project);
         }
         true
     }

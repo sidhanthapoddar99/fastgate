@@ -1,6 +1,7 @@
 //! Decide reuse and check the target's disable marker under the same cache lock.
 
-use super::{Attempt, Receipt, Results, checkout_id};
+use super::super::{Attempt, Results, checkout_id};
+use super::record::Receipt;
 use crate::declared::Stamps;
 use crate::input::{InputStamp, Refusal, label, verify_input, verify_shared};
 use crate::maintenance::{LockMode, with_ordinary};
@@ -50,9 +51,15 @@ pub struct BoundLookup<T = String> {
     decision: Lookup<T>,
     attempt: Option<Attempt>,
     moved: bool,
+    saved: Option<SystemTime>,
 }
 
 impl<T> BoundLookup<T> {
+    /// When the pass of the decision was stored.
+    pub fn saved(&self) -> Option<SystemTime> {
+        self.saved
+    }
+
     /// Whether the key has a pass that rests on a file beside it which was read and is another one
     /// now. A pass that could not be checked says nothing of the kind.
     pub fn moved(&self) -> bool {
@@ -83,10 +90,12 @@ impl Results {
     ) -> BoundLookup<T> {
         let marker = self.disabled(target);
         let moved = candidate.as_ref().is_err_and(|refusal| refusal.differs);
+        let saved = candidate.as_ref().ok().map(|receipt| receipt.saved);
         let refused = |decision| BoundLookup {
             decision,
             attempt: None,
             moved: false,
+            saved: None,
         };
         let unread = |error: std::io::Error| {
             let why = format!("the store of passes could not be read: {error}");
@@ -112,6 +121,7 @@ impl Results {
                 decision,
                 attempt: Some(attempt),
                 moved,
+                saved,
             }
         });
         state.unwrap_or_else(unread)
@@ -218,7 +228,7 @@ fn verify_within(
 
 /// A marker that still counts, or one that could not be read, keeps the target out of reuse.
 pub(super) fn disabled(marker: &Path) -> bool {
-    !matches!(regular::open(marker), Ok(None)) && super::doubt::remembered(marker)
+    !matches!(regular::open(marker), Ok(None)) && super::take_back::remembered(marker)
 }
 
 #[cfg(test)]
