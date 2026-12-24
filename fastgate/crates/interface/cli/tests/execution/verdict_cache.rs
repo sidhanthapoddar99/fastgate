@@ -61,6 +61,7 @@ mod waited;
 mod whole;
 #[cfg(unix)]
 mod whose;
+mod writer;
 
 use crate::common::{Sample, assert_moved, assert_reused, code, stdout, write_script};
 use serde_json::Value;

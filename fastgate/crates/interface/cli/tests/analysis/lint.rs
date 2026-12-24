@@ -1,6 +1,8 @@
 //! The public changed-only check through Git, the queue and the native report parser.
 
 mod fifo;
+#[cfg(target_os = "linux")]
+mod leftover;
 mod passes;
 mod room;
 mod scan_window;

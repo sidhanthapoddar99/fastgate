@@ -341,15 +341,15 @@ fn start(
         failure
     })?;
     warnings.extend(finished.warnings(report::PROVISIONAL_PASS));
-    let (printed, receipt) = report::open_provisional(exit, stdout.read()?, stderr.read()?)?;
-    let printed = relay(
-        pick.kind,
-        ctx.json,
-        reference,
-        &pick.base,
-        printed,
-        warnings.as_slice(),
-    )?;
+    let said = stderr.read()?;
+    let (printed, receipt) = stdout
+        .read()
+        .and_then(|report| report::open_provisional(exit, report, said.clone()))
+        .and_then(|(printed, receipt)| {
+            let printed = relay(kind, ctx.json, reference, &pick.base, printed, &warnings)?;
+            Ok((printed, receipt))
+        })
+        .map_err(|failure| report::with_stderr(failure, &said))?;
     let measured = forecast.and_then(|forecast| {
         forecast.observe(&lease, &finished, &receipt, report::PROVISIONAL_PASS)
     });
@@ -400,16 +400,24 @@ fn relay(
         return Ok(printed);
     }
     let mut doc: serde_json::Value = serde_json::from_str(&printed.stdout).map_err(report_fault)?;
-    if doc["command"] != kind.name()
-        || doc["base_ref"] != reference
-        || doc["base"] != base
-        || doc["exit_code"] != printed.exit
-        || doc["ok"] != (printed.exit == 0)
-        || !printed.stderr.is_empty()
-    {
+    let wrong: Vec<String> = [
+        ("command", kind.name().into()),
+        ("base_ref", reference.into()),
+        ("base", base.into()),
+        ("exit_code", printed.exit.into()),
+        ("ok", (printed.exit == 0).into()),
+    ]
+    .iter()
+    .filter(|(field, admitted): &&(&str, serde_json::Value)| doc[*field] != *admitted)
+    .map(|(field, admitted)| format!("`{field}` is {}, not {admitted}", doc[*field]))
+    .collect();
+    // What the worker wrote to stderr is no part of the report, so it goes on to this stderr: it can
+    // be about another run, such as a leftover that could not be swept.
+    if !wrong.is_empty() {
         return Err(fault(format!(
-            "the {} worker's report contradicts the admitted base or the exit",
-            kind.name()
+            "the {} worker's report does not fit the admitted check: {}",
+            kind.name(),
+            wrong.join("; ")
         )));
     }
     append_json_warnings(&mut doc, &mut printed, warnings)?;
@@ -472,6 +480,9 @@ fn report_fault(error: impl std::fmt::Display) -> Failure {
         "could not relay the native check worker's report: {error}"
     ))
 }
+
+#[cfg(test)]
+mod relay_tests;
 
 #[cfg(test)]
 mod width_tests {

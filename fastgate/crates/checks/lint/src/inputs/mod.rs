@@ -23,6 +23,7 @@ use fastgate_workspace::check::paths::{Entry, entries, is_glob, word};
 pub use listed::listed;
 pub(crate) use listed::{diagnostic_paths, listed_matching, listed_records};
 pub(crate) use recent::{Roots, nearest_package};
+use snapshot::MetadataReader;
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::Mutex;
@@ -111,44 +112,34 @@ pub fn working_dir(unit: &Unit, root: &Path) -> Result<(), String> {
     }
 }
 
-fn present(root: &Path, path: &str) -> Result<bool, String> {
-    if path.contains(['\n', '\r']) {
-        return Err("a newline in a selected filename cannot be passed to this tool safely".into());
-    }
-    inspect::regular(root, Path::new(path)).map_err(|e| format!("`{path}`: {e}"))
-}
-
-fn leaf_link(root: &Path, path: &str) -> bool {
-    let entry = inspect::metadata(root, Path::new(path));
-    entry.is_ok_and(|entry| entry.is_some_and(|entry| entry.is_symlink()))
+/// What stands at a project file's name.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Found {
+    Nothing,
+    File,
+    Link,
+    Other,
 }
 
 /// What one look saw of each project file it asked about, so the units of that look, which share
 /// most of their files, ask the file system once per file and agree on what they saw, also when
 /// they look on several threads: the first answer kept is the one every unit takes.
 #[derive(Default)]
-pub struct Seen {
-    links: Mutex<HashMap<String, bool>>,
-    present: Mutex<HashMap<String, bool>>,
-}
+pub struct Seen(Mutex<HashMap<String, Found>>);
 
 impl Seen {
-    fn leaf_link(&self, root: &Path, path: &str) -> bool {
-        if let Some(&link) = fastgate_base::sync::lock(&self.links).get(path) {
-            return link;
+    fn at(&self, reader: &MetadataReader<'_>, path: &str) -> Result<Found, String> {
+        if let Some(&found) = fastgate_base::sync::lock(&self.0).get(path) {
+            return Ok(found);
         }
-        let link = leaf_link(root, path);
-        *fastgate_base::sync::lock(&self.links)
-            .entry(path.to_owned())
-            .or_insert(link)
-    }
-
-    fn present(&self, root: &Path, path: &str) -> Result<bool, String> {
-        if let Some(&present) = fastgate_base::sync::lock(&self.present).get(path) {
-            return Ok(present);
-        }
-        let found = present(root, path)?;
-        Ok(*fastgate_base::sync::lock(&self.present)
+        let entry = reader.read(Path::new(path));
+        let found = match entry.map_err(|e| format!("`{path}`: {e}"))? {
+            None => Found::Nothing,
+            Some(entry) if entry.is_file() => Found::File,
+            Some(entry) if entry.is_symlink() => Found::Link,
+            Some(_) => Found::Other,
+        };
+        Ok(*fastgate_base::sync::lock(&self.0)
             .entry(path.to_owned())
             .or_insert(found))
     }
@@ -168,16 +159,28 @@ pub fn paths_seen(
 ) -> Result<Paths, String> {
     let discovery = unit.tool.discovery();
     let entries = entries(unit)?;
+    let reader = MetadataReader::open(root)?;
     let mut out = Paths::default();
     for entry in &entries {
         let mut matched = Vec::new();
         for path in project_files.iter().filter(|p| entry.matches(unit, p)) {
-            // The tool lists each file that it reads through a link, so a link alone stops nothing.
-            if discovery == Discovery::ProjectFile && seen.leaf_link(root, path) {
-                continue;
-            }
-            if seen.present(root, path)? {
-                matched.push(path.clone());
+            match seen.at(&reader, path)? {
+                // The tool lists each file that it reads through a link, so a link alone stops
+                // nothing.
+                Found::Link if discovery == Discovery::ProjectFile => {}
+                _ if path.contains(['\n', '\r']) => {
+                    return Err(
+                        "a newline in a selected filename cannot be passed to this tool safely"
+                            .into(),
+                    );
+                }
+                Found::Nothing => {}
+                Found::File => matched.push(path.clone()),
+                Found::Link | Found::Other => {
+                    return Err(format!(
+                        "`{path}`: expected a regular file without symbolic links"
+                    ));
+                }
             }
         }
         let explicit = entry.is_glob() || discovery == Discovery::GivenFiles;
@@ -196,6 +199,7 @@ pub fn paths_seen(
         )?;
         out.tree.extend(matched);
     }
+    reader.verify()?;
     out.entries = if discovery == Discovery::ProjectFile {
         Vec::new()
     } else {
@@ -313,6 +317,40 @@ mod tests {
         assert_eq!(p.tree, ["w/src/a.ts", "w/src/c.json", "w/tests/t.ts"]);
         let f = paths(&unit(Tool::Oxfmt, "w", &["src"]), dir.path(), &files).expect("formatter");
         assert_eq!(f.given, ["src/a.ts", "src/c.json"]);
+    }
+
+    /// A tool that lists its own files may read one through a link. A tool that is given files may
+    /// not, and no file may stand below a linked folder.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_stops_only_a_tool_that_is_given_it() {
+        use std::os::unix::fs::symlink;
+        let (dir, mut files) = project(&["w/src/a.ts", "w/tsconfig.json"]);
+        symlink("a.ts", dir.path().join("w/src/b.ts")).expect("link");
+        symlink("src", dir.path().join("w/more")).expect("linked folder");
+        files.push("w/src/b.ts".to_owned());
+        let lists = unit(Tool::Tsc, "w", &[]);
+        let listed = paths(&lists, dir.path(), &files).expect("a linked file");
+        assert_eq!(listed.tree, ["w/src/a.ts", "w/tsconfig.json"]);
+        let given = unit(Tool::Oxfmt, "w", &["src"]);
+        let why = paths(&given, dir.path(), &files).expect_err("a linked file");
+        assert!(
+            why.contains("`w/src/b.ts`: expected a regular file"),
+            "{why}"
+        );
+
+        files.pop();
+        files.push("w/more/a.ts".to_owned());
+        let why = paths(&lists, dir.path(), &files).expect_err("a linked folder");
+        assert!(why.contains("an ancestor is a link"), "{why}");
+        files.pop();
+        // Git lists a repo inside this one as one name, and that name is a folder.
+        files.push("w/src".to_owned());
+        assert!(paths(&lists, dir.path(), &files).is_err(), "a folder");
+        files.pop();
+        files.extend(["w/src/gone.ts", "w/src/two\nlines.ts"].map(str::to_owned));
+        let why = paths(&lists, dir.path(), &files).expect_err("a newline");
+        assert!(why.contains("a newline"), "{why}");
     }
 
     #[test]

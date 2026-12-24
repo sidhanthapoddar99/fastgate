@@ -28,8 +28,18 @@ impl Ignored {
         paths.find(changed).map(PathBuf::from)
     }
 
-    pub(crate) fn same_read_parents(&self, now: &Self) -> bool {
-        self.read_parents == now.read_parents
+    /// The folders of declared reads whose stamp is another one in the later look `now`, or that
+    /// only one of the two looks has.
+    pub(crate) fn moved_read_parents<'a>(
+        &'a self,
+        now: &'a Self,
+    ) -> impl Iterator<Item = &'a Path> {
+        let (was, is) = (&self.read_parents, &now.read_parents);
+        let moved = was
+            .iter()
+            .filter(|(name, stamp)| is.get(*name) != Some(*stamp));
+        let new = is.iter().filter(|(name, _)| !was.contains_key(*name));
+        moved.chain(new).map(|(name, _)| Path::new(name))
     }
 
     pub(crate) fn declared_read(&self, path: &Path) -> bool {

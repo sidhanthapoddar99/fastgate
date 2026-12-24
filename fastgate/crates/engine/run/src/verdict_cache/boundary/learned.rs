@@ -136,7 +136,7 @@ impl Run<'_> {
             // using that name in the warning, its remedy or the stored reason.
             if now.is_none() && was.is_some() {
                 self.tell_what_it_writes(
-                    &target.name,
+                    (&target.name, pending.started),
                     fastgate_cache::declared::IgnoredChange::Removed,
                     &BTreeSet::new(),
                 );

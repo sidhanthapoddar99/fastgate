@@ -324,9 +324,11 @@ impl Supervisor<'_> {
             match temp.finish() {
                 Ok(Some(usage)) => self.note(&usage.line()),
                 Ok(None) => {}
-                Err(e) => self.trouble(&format!(
-                    "private RAM temporary space could not be cleaned: {e}"
-                )),
+                // Every process of the run has ended, so its result stands. The claim stays too, and
+                // the next launch of this queue sweeps what is left.
+                Err(e) => {
+                    eprintln!("fastgate: private RAM temporary space could not be cleaned: {e}")
+                }
             }
         }
         self.resources.folder = None;

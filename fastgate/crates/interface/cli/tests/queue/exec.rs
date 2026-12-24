@@ -1128,6 +1128,23 @@ fn an_unreadable_tmpdir_subtree_preserves_the_command_verdict() {
 }
 
 #[test]
+fn a_tmpdir_that_cannot_be_cleaned_preserves_the_command_verdict() {
+    let s = super::sample();
+    // Another folder in the place of the claimed one is not this run's to remove.
+    let replace = r#"run=${TMPDIR%/data}; mv "$run" "$run.moved"; mkdir -m 700 "$run""#;
+    for exit in [0, 1] {
+        let script = format!("{replace}; exit {exit}");
+        let (doc, log) = exec(&s, "64MiB", &["sh", "-ec", &script], exit);
+        assert_eq!(doc["exec"]["exit_code"], exit, "{doc:#}\n{log}");
+        assert!(doc["exec"].get("tmpfs").is_none(), "{doc:#}");
+        assert!(
+            log.contains("fastgate: private RAM temporary space could not be cleaned"),
+            "{log}"
+        );
+    }
+}
+
+#[test]
 fn a_tmpdir_over_its_cap_cannot_pass_even_if_the_command_exits_zero() {
     let s = super::sample();
     // The TMPDIR cap is one quarter of the 32 MiB run grant.

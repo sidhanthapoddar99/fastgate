@@ -2,8 +2,10 @@
 //!
 //! Dep-info names every file rustc read, including text and data pulled in by `include_str!` or
 //! `include_bytes!`. Only a file this walk reaches through `mod` declarations earns credit. A file
-//! the walk cannot place, behind a macro, a block, an unknown attribute or a parse error, earns
-//! none, and neither do the modules below it.
+//! the walk cannot place, behind a macro, a block or an unknown attribute, earns none, and neither do
+//! the modules below it. The same goes for a file that does not split into Rust's tokens.
+
+pub(super) mod outline;
 
 use super::attributes::{self, Facts};
 use fastgate_diag::findings::finding::lexical;
@@ -12,7 +14,6 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use syn::{Item, ItemMod, ext::IdentExt};
 
-const MAX_SOURCE: usize = 8 * 1024 * 1024;
 const MAX_FILES: usize = 100_000;
 
 /// Where `mod name;` looks inside one module, as rustc's module directory and its pending name.
@@ -36,41 +37,35 @@ impl Scope {
     }
 }
 
-/// The parsed module files of one dep-info read, by the path the walk opened, so artifacts that
-/// share sources, such as a library and its test build, read and parse each file once. A file
-/// that could not be read or parsed is kept as `None`. Each artifact still applies its own
-/// dep-info, attributes and links to the parsed file.
+/// The outlines of the module files of one dep-info read, by the path the walk opened, so artifacts
+/// that share sources, such as a library and its test build, read each file once. A file that could
+/// not be read is kept as `None`. Each artifact still applies its own dep-info, attributes and links
+/// to the outline.
 #[derive(Default)]
 pub(super) struct Sources {
-    parsed: BTreeMap<PathBuf, Option<Rc<syn::File>>>,
+    outlines: BTreeMap<PathBuf, Option<Rc<syn::File>>>,
 }
 
 impl Sources {
-    fn parse(&mut self, file: &Path) -> Option<Rc<syn::File>> {
-        self.parsed
+    /// Reads `files` ahead of the walks on up to `threads` threads. A walk reads one that is missing
+    /// here by itself.
+    pub(super) fn ahead(files: &[&Path], threads: usize) -> Self {
+        let read = fastgate_base::parallel::ordered(files, threads, |file| outline::read(file));
+        let outlines = files.iter().zip(read).map(|(file, text)| {
+            let outline = text.flatten().and_then(|text| outline::parse(&text));
+            (file.to_path_buf(), outline.map(Rc::new))
+        });
+        Self {
+            outlines: outlines.collect(),
+        }
+    }
+
+    fn outline(&mut self, file: &Path) -> Option<Rc<syn::File>> {
+        self.outlines
             .entry(file.to_owned())
-            .or_insert_with(|| parse(file).map(Rc::new))
+            .or_insert_with(|| outline::parse(&outline::read(file)?).map(Rc::new))
             .clone()
     }
-}
-
-fn parse(file: &Path) -> Option<syn::File> {
-    let text = fastgate_base::fs::regular::read(file, MAX_SOURCE).ok()??;
-    let text = std::str::from_utf8(&text).ok()?;
-    #[cfg(test)]
-    PARSES.with(|parses| parses.set(parses.get() + 1));
-    syn::parse_file(text).ok()
-}
-
-#[cfg(test)]
-thread_local! {
-    /// How many files this thread has parsed, so a test can prove a file is parsed once.
-    static PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-pub(super) fn parses() -> usize {
-    PARSES.with(std::cell::Cell::get)
 }
 
 /// The checkout-relative `.rs` files that `crate_root` compiles as modules. `loaded` holds the
@@ -124,7 +119,7 @@ impl Walk<'_> {
         if !self.loaded.contains(&lexical(file)) || fastgate_base::forbidden(file) {
             return;
         }
-        let Some(body) = self.sources.parse(file) else {
+        let Some(body) = self.sources.outline(file) else {
             return;
         };
         if !attributes::compiles(&body.attrs, self.facts) {

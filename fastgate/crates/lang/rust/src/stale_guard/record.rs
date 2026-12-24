@@ -143,7 +143,8 @@ impl Session {
             }
         }
         if let Some(invoked) = newest {
-            state::update_max_invoked(&self.build_dir, &self.workspace_root, invoked);
+            state::raise_max_invoked(&self.build_dir, &self.workspace_root, invoked);
+            self.raised = true;
         }
     }
 
@@ -278,6 +279,9 @@ impl Session {
         self.record_units(self.all_compiled.values().cloned().collect());
         if self.clock_rolled_back {
             return;
+        }
+        if std::mem::take(&mut self.raised) {
+            state::keep_max_invoked(&self.build_dir, &self.workspace_root);
         }
         for (key, rec) in &self.memo_updates {
             if self.all_compiled.contains_key(key) {
