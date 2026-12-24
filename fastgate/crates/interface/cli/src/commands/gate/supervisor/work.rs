@@ -4,7 +4,7 @@ use super::super::{
     capture,
     ground::{Ground, Mixture, Stage, Whose},
     plan::{Inputs, Mode},
-    report::{RUNGS, Report, Row, Status, TESTS},
+    report::{Report, Row, Status, Step},
     run_selected_tests,
 };
 use super::{fault, io_fault};
@@ -22,12 +22,8 @@ use fastgate_base::{RunId, started::Mark};
 use fastgate_queue::{Lease, Queue, launch::Interrupt};
 use fastgate_run::verdict_cache::Answered;
 use fastgate_store::{Home, ProjectId};
-use fastgate_workspace::select::Rung;
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
-
-/// The rungs that native checks run on, in the gate's order.
-pub(super) const NATIVE: [(&str, Kind); 2] = [("lint", Kind::Lint), ("typecheck", Kind::Typecheck)];
 
 pub(super) struct Work<'a, 'b> {
     pub(super) ctx: &'a Ctx<'a>,
@@ -107,27 +103,28 @@ impl Work<'_, '_> {
         // Only a gate that is green so far has to stand on one state of the files. Before the tests,
         // which cost the most, any gate stops on a move.
         let mut green = true;
-        for index in report.requested_rungs() {
+        for step in report.asked().iter().copied() {
             let written = fastgate_exec::process::writes::by_ended_children();
             let mut row = if interrupt.requested() {
-                Row::new(Status::Interrupted, Duration::ZERO, None, String::new())
+                let (status, none) = (Status::Interrupted, Duration::ZERO);
+                Row::new(step, status, none, None, String::new())
             } else {
-                if index == TESTS {
+                if step == Step::Test {
                     self.stands(&mut ladder)?;
                 }
-                self.rung(&mut ladder, index, &mut report.leaf_insight_memory)?
+                self.rung(&mut ladder, step, &mut report.leaf_insight_memory)?
             };
             row.write_bytes = fastgate_exec::process::writes::by_ended_children()
                 .zip(written)
                 .and_then(|(after, before)| after.checked_sub(before));
             let stop = row.status.stops();
             green &= row.status.passes();
-            report.rungs[index] = row;
-            capture::checkpoint(report, index)?;
+            report.rungs.tell(row);
+            capture::checkpoint(report, step)?;
             if stop {
                 return Ok(());
             }
-            // A native tool writes nothing, so the look after it can wait for what comes next.
+            // One look covers both native rungs, so it waits for what comes next.
             if green && ladder.stage != Some(Stage::Native) {
                 self.stands(&mut ladder)?;
             }
@@ -177,23 +174,25 @@ impl Work<'_, '_> {
     fn rung(
         &self,
         ladder: &mut Ladder<'_, '_>,
-        index: usize,
+        step: Step,
         memory: &mut Vec<fastgate_analytics::insights::MemorySample>,
     ) -> Result<Row, Failure> {
         let start = Instant::now();
         // The tests time their own stages.
-        let _check =
-            (index != TESTS).then(|| fastgate_base::trace::target_span("check_run", RUNGS[index]));
-        match index {
-            0 | 1 => self.native_row(ladder, index, start),
-            TESTS => {
+        let _check = (step != Step::Test)
+            .then(|| fastgate_base::trace::target_span("check_run", step.name()));
+        if let Some(kind) = step.native() {
+            return self.native_row(ladder, (step, kind), start);
+        }
+        match step {
+            Step::Test => {
                 let picked = ladder.tests.take().expect("one test rung");
                 if let Ok(picked) = &picked {
                     ladder.ground.runs(picked);
                     ladder.stage = Some(Stage::Tests);
                 }
                 let outcome = self.test(ladder.lease, picked, memory);
-                Ok(Row::outcome("run", outcome, start.elapsed()))
+                Ok(Row::outcome(step, outcome, start.elapsed()))
             }
             _ => Ok(self.check_rung(ladder, start)),
         }
@@ -208,29 +207,30 @@ impl Work<'_, '_> {
         }
         match self.inputs.current(self.args, self.mode) {
             Ok(current) => self.check_row(ladder, &current, start),
-            Err(failure) => Row::outcome("check", Err(failure), start.elapsed()),
+            Err(failure) => Row::outcome(Step::Check, Err(failure), start.elapsed()),
         }
     }
 
     /// The row of the check rung, with its command units, selected from `inputs`.
     fn check_row(&self, ladder: &mut Ladder<'_, '_>, inputs: &Inputs, start: Instant) -> Row {
-        let row = Row::outcome("check", inputs.check(), start.elapsed());
-        let commands = inputs.commands(self.mode, &[Rung::Check], None);
+        let row = Row::outcome(Step::Check, inputs.check(), start.elapsed());
+        let commands = inputs.commands(self.mode, Step::Check.units(), None);
         match commands.transpose() {
-            Some(picked) => row.with_commands(self.commands_row(ladder, (inputs, picked), start)),
+            Some(picked) => {
+                row.with_commands(self.commands_row(ladder, Step::Check, (inputs, picked), start))
+            }
             None => row,
         }
     }
 
-    /// The row of native rung `index`, lint or typecheck, joined to its command units.
+    /// The row of `step`, the native rung of `kind`, joined to its command units.
     fn native_row(
         &self,
         ladder: &mut Ladder<'_, '_>,
-        index: usize,
+        (step, kind): (Step, Kind),
         start: Instant,
     ) -> Result<Row, Failure> {
-        let (name, kind) = NATIVE[index];
-        let prepared = ladder.picks.map(|picks| &picks[index]);
+        let prepared = ladder.picks.map(|picks| kind.of(picks));
         let given = (ladder.clippy.as_mut(), &mut ladder.ground);
         let (outcome, configs) = self
             .native(kind, prepared, given)
@@ -238,22 +238,22 @@ impl Work<'_, '_> {
         ladder.stage = Some(Stage::Native);
         let commands = self
             .inputs
-            .commands(self.mode, kind.rungs(), configs.as_ref());
-        let native = Row::outcome(name, outcome, start.elapsed());
+            .commands(self.mode, step.units(), configs.as_ref());
+        let native = Row::outcome(step, outcome, start.elapsed());
         let commands = match commands.transpose() {
             Some(picked) => {
                 // From here on the project's own programs write files too.
                 if native.status.passes() {
                     self.stands(ladder)?;
                 }
-                ladder.stage = Some(Stage::Commands(name));
-                Some(self.commands_row(ladder, (self.inputs, picked), start))
+                ladder.stage = Some(Stage::Commands(step));
+                Some(self.commands_row(ladder, step, (self.inputs, picked), start))
             }
             None => None,
         };
         let native = match (&ladder.clippy, ladder.picks) {
             (Some(clippy), Some([lint, _])) if clippy.lent() && native.status.passes() => {
-                self.still_lent(name, native, clippy, lint, start)
+                self.still_lent(native, clippy, lint, start)
             }
             _ => native,
         };
@@ -263,10 +263,11 @@ impl Work<'_, '_> {
         })
     }
 
-    /// The row of a rung's command units, run by the test runner inside the gate's lease.
+    /// The row of the command units of `step`, run by the test runner inside the gate's lease.
     fn commands_row(
         &self,
         ladder: &mut Ladder<'_, '_>,
+        step: Step,
         (inputs, picked): (&Inputs, Result<Picked, Failure>),
         start: Instant,
     ) -> Row {
@@ -281,7 +282,7 @@ impl Work<'_, '_> {
             let answered = tests.look(self.queue, self.drawn);
             tests.run(self.ctx, (self.queue, ladder.lease), (&answered, looked))
         });
-        Row::outcome("run", outcome, start.elapsed())
+        Row::commands(step, outcome, start.elapsed())
     }
 
     /// The run of `picked`, test targets or the command units of a rung, selected from `inputs`.
@@ -301,14 +302,7 @@ impl Work<'_, '_> {
     /// `row`, a native rung that kept a pass with the lint rung's Clippy evidence: the evidence is
     /// looked at again at the end of the rung, for the files that Git does not list. Moved or
     /// unverifiable evidence withdraws the pass.
-    fn still_lent(
-        &self,
-        name: &str,
-        row: Row,
-        clippy: &SharedClippy<'_>,
-        lint: &Pick,
-        start: Instant,
-    ) -> Row {
+    fn still_lent(&self, row: Row, clippy: &SharedClippy<'_>, lint: &Pick, start: Instant) -> Row {
         let stands = || {
             let unread = |_| "they could not be read again".to_owned();
             let (checked, _) = self.inputs.chosen(lint).map_err(unread)?;
@@ -318,9 +312,10 @@ impl Work<'_, '_> {
             return row;
         };
         let why = format!(
-            "the lint Clippy inputs that typecheck used changed before the {name} rung ended: {what}"
+            "the lint Clippy inputs that typecheck used changed before the {} rung ended: {what}",
+            row.step.name()
         );
-        Row::outcome(name, Err(native_check::drift(why)), start.elapsed())
+        Row::outcome(row.step, Err(native_check::drift(why)), start.elapsed())
     }
 
     /// The rung's native outcome, and the native units whose config files its pick found changed,

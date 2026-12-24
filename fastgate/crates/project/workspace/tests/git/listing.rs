@@ -290,6 +290,16 @@ child_tests! {
         assert_eq!([look(), look()], [listed, 0]);
         r.offer_listing();
         assert_eq!(look(), listed, "nothing started since the new listing");
+        write(tmp.path(), "by-hand.txt", "x\n");
+        let sees = || {
+            r.list_again().unwrap();
+            let files = r.first_candidates().unwrap();
+            files.iter().any(|name| name == "by-hand.txt")
+        };
+        assert!(!sees(), "nothing started, so Git is not asked again");
+        let mut touch = std::process::Command::new("touch");
+        fastgate_base::launch::status(touch.arg(tmp.path().join("new.txt"))).unwrap();
+        assert!(sees());
     }
 
     fn the_index_entries_are_those_git_prints() {

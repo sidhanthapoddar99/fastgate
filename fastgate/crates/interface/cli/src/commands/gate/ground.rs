@@ -19,6 +19,7 @@
 mod judge;
 
 use super::plan::{Inputs, Mode};
+use super::report::Step;
 use super::supervisor::fault;
 use crate::frame::spec::Failure;
 use crate::runview::{self, Picked};
@@ -51,7 +52,7 @@ pub(super) enum Stage {
     /// The native units of the lint and the typecheck rung ran, or were answered.
     Native,
     /// The command units of one of these two did.
-    Commands(&'static str),
+    Commands(Step),
     Tests,
     /// The check rung did, whose commands were selected after the tests.
     Check,
@@ -67,7 +68,7 @@ impl Stage {
         match self {
             Self::Passes => "the gate read its stored passes".to_owned(),
             Self::Native => "the lint and typecheck tools ran".to_owned(),
-            Self::Commands(rung) => format!("the commands of the {rung} rung ran"),
+            Self::Commands(rung) => format!("the commands of the {} rung ran", rung.name()),
             Self::Tests => "the tests ran".to_owned(),
             Self::Check => "the check rung ran".to_owned(),
         }
@@ -178,6 +179,15 @@ impl Ground {
         !self.moved
     }
 
+    /// Whether a file or the config moved since the last look, whoever reads it.
+    pub(super) fn moved(&self, args: &ArgMatches, inputs: &Inputs) -> Result<bool, Failure> {
+        let Ok(files) = &self.files else {
+            return Ok(false);
+        };
+        let next = files.next(until()).map_err(|why| unseen(&why.0))?;
+        Ok(next.is_some() || inputs.same_config(args).is_err())
+    }
+
     /// Counts the units of a native rung among the parts, which rest on `baseline`.
     pub(super) fn stands_on(
         &mut self,
@@ -208,7 +218,7 @@ impl Ground {
         whose: Whose<'_>,
     ) -> Result<Option<Mixture>, Failure> {
         let _span = fastgate_base::trace::span("gate_files");
-        let own = !self.looked.quiet() && stage != Stage::Native;
+        let own = !self.looked.quiet();
         self.looked = Mark::now();
         whose.inputs.same_config(whose.args)?;
         if let Some(why) = self.moved_beside(stage, own, whose.inputs)? {
@@ -242,7 +252,7 @@ impl Ground {
         let was = std::mem::take(&mut self.beside);
         self.beside = was.again(&inputs.loaded.root).map_err(fault)?;
         let moved = self.beside.changed_since(&was);
-        if own || moved.is_empty() {
+        if (own && stage != Stage::Native) || moved.is_empty() {
             return Ok(None);
         }
         // Git's own rules say for every tool which files there are.

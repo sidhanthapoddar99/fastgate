@@ -16,7 +16,8 @@ use std::path::{Path, PathBuf};
 pub(super) struct Judge<'g> {
     pub(super) ground: &'g Ground,
     pub(super) stage: Stage,
-    /// Whether commands of the project ran since the look before.
+    /// Whether programs that fastgate started, and what they started, may have written files since
+    /// the look before.
     pub(super) own: bool,
     pub(super) whose: Whose<'g>,
 }
@@ -48,8 +49,6 @@ impl Judge<'_> {
         if files.is_empty() {
             return Ok(None);
         }
-        // Whoever asks from here on asks for the files as they are now.
-        self.whose.inputs.repo.list_now()?;
         let readers = self.readers(&files)?;
         self.judged(&files, &readers)
     }
