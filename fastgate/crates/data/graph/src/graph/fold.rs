@@ -1,9 +1,13 @@
 //! Moving the log into the packed files, while others go on reading and writing.
 //!
 //! The news go into a small packed file in the middle, and the large one below it is only written
-//! anew when that one has grown to a good part of it. The write lock is held only while the last few
-//! frames are copied, and no sync is waited for in that time. Until the new log is in use, nothing
-//! has changed for anyone, and a fold that dies at any step leaves files that the next one removes.
+//! anew when that one has grown to a good part of it. Once the large one is large enough it stays as
+//! it is, and the middle one becomes a new large one on top of it. So a fold writes no more in a
+//! graph of gigabytes than in a small one.
+//!
+//! The write lock is held only while the last few frames are copied, and no sync is waited for in
+//! that time. Until the new log is in use, nothing has changed for anyone, and a fold that dies at
+//! any step leaves files that the next one removes.
 
 use crate::Answer;
 use crate::check::Line;
@@ -24,6 +28,21 @@ use std::path::Path;
 const SMALL: u64 = if cfg!(test) { 16 << 10 } else { 4 << 20 };
 /// The middle file goes into the large one when it has grown to this part of it.
 const PART: u64 = if cfg!(test) { 1 } else { 8 };
+/// A large file of this size is not written anew any more. No fold then writes or holds in memory
+/// much more than this, which a slow disk takes in the seconds that a fold has. With a smaller size
+/// there would be more files, and each costs every lookup a read.
+const LARGE: u64 = if cfg!(test) { 64 << 10 } else { 256 << 20 };
+
+/// The packed file that a fold writes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Goal {
+    /// The middle one.
+    Middle,
+    /// The large one, with the middle one in it.
+    Large,
+    /// A new large one from the middle one, on top of the large one that stays.
+    OnTop,
+}
 
 /// Removes a file. A log is marked before that, in case that it cannot go: it must not be taken for
 /// the graph again.
@@ -47,8 +66,8 @@ impl Graph {
             return Ok(Folded::Done);
         }
         let number = self.packs.iter().map(Pack::number).max().unwrap_or(0) + 1;
-        let whole = self.goes_whole();
-        match self.write_pack(number, whole, stop) {
+        let goal = self.goal();
+        match self.write_pack(number, goal, stop) {
             Ok(()) => {}
             Err(Halt::Asked) => {
                 remove(&pack_path(&self.folder, number))?;
@@ -60,12 +79,15 @@ impl Graph {
                 return Err(trouble);
             }
         }
-        let below = self.log.head.base;
+        let (base, middle) = match goal {
+            Goal::Middle => (self.log.head.base, number),
+            Goal::Large | Goal::OnTop => (number, 0),
+        };
         let head = Head {
             life: self.log.head.life,
             number: self.log.head.number + 1,
-            base: if whole { number } else { below },
-            middle: if whole { 0 } else { number },
+            base,
+            middle,
             next: self.news.counts(),
             seq: self.news.seq.0,
         };
@@ -75,12 +97,21 @@ impl Graph {
         Ok(Folded::Done)
     }
 
-    /// Whether the large file is written anew too.
-    fn goes_whole(&self) -> bool {
-        let of = |number| self.packs.iter().find(|p| p.number() == number);
-        let len = |number| of(number).map_or(0, Pack::len);
+    fn pack(&self, number: u32) -> Option<&Pack> {
+        self.packs.iter().find(|pack| pack.number() == number)
+    }
+
+    fn goal(&self) -> Goal {
+        let len = |number| self.pack(number).map_or(0, Pack::len);
         let base = len(self.log.head.base);
-        base < SMALL || (len(self.log.head.middle) + self.log.len()) * PART > base
+        let news = len(self.log.head.middle) + self.log.len();
+        if base >= SMALL && news * PART <= base {
+            Goal::Middle
+        } else if base < LARGE {
+            Goal::Large
+        } else {
+            Goal::OnTop
+        }
     }
 
     /// Puts a new log in the place of this one: `head` says what its frames stand on, and the
@@ -117,7 +148,7 @@ impl Graph {
         for (member, path) in members(&self.folder)? {
             let needed = match member {
                 Member::Log(number) => number == head.number,
-                Member::Pack(number) => number == head.base || number == head.middle,
+                Member::Pack(number) => self.pack(number).is_some(),
             };
             // The logs go in their order. Whoever still has an old one open then sees that it is
             // old: the next one is there, or its own is gone.
@@ -128,26 +159,24 @@ impl Graph {
         Ok(())
     }
 
-    fn write_pack(&self, number: u32, whole: bool, stop: &dyn Fn() -> bool) -> Result<(), Halt> {
-        // The file that is copied where nothing changed, and one on top whose entries are news too.
-        let of = |number| self.packs.iter().find(|p| p.number() == number);
-        let (base, middle) = (of(self.log.head.base), of(self.log.head.middle));
-        let (older, extra) = if whole {
-            (base, middle)
-        } else {
-            (middle, None)
+    fn write_pack(&self, number: u32, goal: Goal, stop: &dyn Fn() -> bool) -> Result<(), Halt> {
+        let base = self.pack(self.log.head.base);
+        let middle = self.pack(self.log.head.middle);
+        // The file that is copied where nothing changed, one on top whose entries are news too, and
+        // the number of the file that the new one stands on.
+        let (older, extra, below) = match goal {
+            Goal::Middle => (middle, None, 0),
+            Goal::Large => (base, middle, base.map_or(0, Pack::below)),
+            Goal::OnTop => (middle, None, self.log.head.base),
         };
+        let lowest = goal == Goal::Large && below == 0;
         let mut out = Writer::create(&pack_path(&self.folder, number), stop)?;
         for thing in THINGS {
             let mut more = Vec::new();
             if let Some(pack) = extra {
                 pack.each_thing(thing, 0, |value| more.push(value.to_vec()))?;
             }
-            let first = if whole {
-                0
-            } else {
-                self.news.first[thing.place()]
-            };
+            let first = self.news.first[thing.place()];
             let more = more.iter().map(|v| &**v).chain(self.news.things(thing));
             out.things(thing, older, first, more)?;
         }
@@ -160,10 +189,10 @@ impl Graph {
             }
             self.put_news(table, &mut changes)?;
             changes.sort();
-            out.keyed(table, older, &changes, whole)?;
+            out.keyed(table, older, &changes, lowest)?;
         }
         self.write_whole_lists(&mut out, older, extra)?;
-        out.finish(self.log.head.life, number)
+        out.finish(self.log.head.life, number, below)
     }
 
     fn write_whole_lists(

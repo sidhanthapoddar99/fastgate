@@ -4,7 +4,8 @@ use super::removals::id;
 use crate::removal::{Removal, Swept};
 use crate::{graphs, list};
 use fastgate_graph::{
-    End, Graph, How, NewDetail, NewName, NewSet, Outcome, Piece, Print, RunGraph, Start, State,
+    End, Graph, How, NewDetail, NewName, NewSet, NewSnapshot, Outcome, Piece, Print, RunGraph,
+    Start, State, Worktree,
 };
 use fastgate_store::run_graphs::{self, Place};
 use fastgate_store::{Area, Home};
@@ -131,7 +132,8 @@ fn a_graph_that_a_run_takes_up_during_the_sweep_stays() {
     assert!(folder.join("1-1.log").exists());
 }
 
-/// Writes results of one work name into the graph in `folder`, each with 16 KB of its own.
+/// Writes results of one name into the graph in `folder`, each with 16 KB of its own. A worktree
+/// used the last one.
 fn results(folder: &Path, count: u8) {
     let mut graph = Graph::open(folder).expect("a graph");
     let print = |kind: u8, n: u8| Print([kind; 16].map(|byte| byte.wrapping_mul(31) ^ n));
@@ -184,11 +186,26 @@ fn results(folder: &Path, count: u8) {
             attempt: added.attempts[0],
             how: How::Judged(outcome),
         };
+        let files = NewSnapshot {
+            parent: None,
+            files: Vec::new(),
+        };
         let end = Piece {
             ends: vec![end],
+            snapshots: vec![files],
             ..Piece::default()
         };
-        graph.add(&end).expect("an end");
+        let ended = graph.add(&end).expect("an end");
+        let worktree = Worktree {
+            path: print(6, 0),
+            snapshot: ended.snapshots[0],
+            used: vec![(name, start.work)],
+        };
+        let worktree = Piece {
+            worktrees: vec![worktree],
+            ..Piece::default()
+        };
+        graph.add(&worktree).expect("a worktree");
     }
 }
 

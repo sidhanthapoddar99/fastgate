@@ -65,6 +65,7 @@ fn compare_all(both: &mut Both, world: &World, dice: &mut Dice) {
 struct Seen {
     folds: u32,
     middles: u32,
+    on_top: u32,
     refused: usize,
     waited: usize,
     counting: usize,
@@ -102,7 +103,8 @@ fn play(seed: u64, steps: u32, seen: &mut Seen) {
                 stop.get() == left
             });
             seen.folds += u32::from(stopped.expect("a fold") == Folded::Done);
-            seen.middles += u32::from(both.graph.packs.len() == 2);
+            seen.middles += u32::from(both.graph.log.head.middle != 0);
+            seen.on_top += u32::from(both.graph.packs.iter().any(|pack| pack.below() != 0));
         }
         if dice.one_in(40) {
             both.reopen();
@@ -179,7 +181,8 @@ fn random_pieces_and_folds_give_what_the_judge_gives() {
     let mut seen = Seen::default();
     if each_seed(test, 24, |seed| play(seed, 400, &mut seen)) {
         let counts = [seen.refused, seen.waited, seen.counting];
-        let all = seen.folds > 0 && seen.middles > 0 && counts.iter().all(|count| *count > 0);
+        let layers = [seen.folds, seen.middles, seen.on_top];
+        let all = layers.iter().all(|count| *count > 0) && counts.iter().all(|count| *count > 0);
         assert!(all, "the plays left something out: {seen:?}");
     }
 }

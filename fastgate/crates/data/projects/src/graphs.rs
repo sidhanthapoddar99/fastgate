@@ -59,22 +59,23 @@ pub(crate) fn sweep(home: &Home, now: SystemTime, until: Instant, swept: &mut Sw
 }
 
 /// Begins each of `graphs` anew that has outgrown what its newest results need, and gives how many
-/// those were. The largest come first. One that the time does not reach waits for another day and
-/// is no work that is left, because a look at a graph that stays as it is brings nobody further.
+/// those were. The largest come first, so one that goes on growing gets its turn, and a look that
+/// began comes to its end. One that the time does not reach waits for another day and is no work that
+/// is left, because a look at a graph that stays as it is brings nobody further.
 fn begin_outgrown<'g>(graphs: impl Iterator<Item = &'g Kept>, until: Instant) -> usize {
     let sized = graphs.map(|graph| (Graph::size(&graph.folder), &graph.folder));
     let mut large: Vec<_> = sized.filter(|(size, _)| *size > SMALL).collect();
     large.sort_unstable_by(|one, other| other.cmp(one));
     let in_time = large.iter().take_while(|_| Instant::now() < until);
     // Trouble with a graph is for the next run that writes into it, which says it.
-    let anew = |folder: &Path| begin_if_outgrown(folder, until).unwrap_or(false);
+    let anew = |folder: &Path| begin_if_outgrown(folder).unwrap_or(false);
     in_time.filter(|(_, folder)| anew(folder)).count()
 }
 
-fn begin_if_outgrown(folder: &Path, until: Instant) -> Answer<bool> {
+fn begin_if_outgrown(folder: &Path) -> Answer<bool> {
     let mut graph = Graph::open(folder)?;
-    // This takes a while, and runs may write into it meanwhile. It only grows by that.
-    if !graph.has_outgrown(&|| Instant::now() >= until)? {
+    // Runs may write into it meanwhile. It only grows by that.
+    if !graph.has_outgrown()? {
         return Ok(false);
     }
     graph.begin_anew(PATIENCE).map(|new| new.is_some())

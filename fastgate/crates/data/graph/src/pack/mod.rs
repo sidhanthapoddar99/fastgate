@@ -2,7 +2,7 @@
 //! once, by a fold, and never changed.
 //!
 //! ```text
-//! 0      head        life, number, and for each table its first block, blocks and items
+//! 0      head        life, number, the file below, and for each table its first block, blocks and items
 //! 4096   blocks      each ends with its check sum
 //!        directory   where each block ends, in pieces of 4096 bytes
 //! ```
@@ -41,18 +41,22 @@ struct Table {
 struct Head {
     life: u64,
     number: u32,
+    /// The packed file that this one stands on, 0 for none.
+    below: u32,
     blocks: u32,
     directory: u64,
     tables: [Table; TABLES],
 }
 
-const HEAD_USED: usize = 8 + 8 + 4 + 4 + 8 + TABLES * 16;
+const TABLES_AT: usize = 8 + 8 + 4 + 4 + 4 + 8;
+const HEAD_USED: usize = TABLES_AT + TABLES * 16;
 
 impl Head {
     fn to_bytes(&self) -> Vec<u8> {
         let mut out = MAGIC.to_vec();
         out.extend(self.life.to_le_bytes());
         out.extend(self.number.to_le_bytes());
+        out.extend(self.below.to_le_bytes());
         out.extend(self.blocks.to_le_bytes());
         out.extend(self.directory.to_le_bytes());
         for t in &self.tables {
@@ -74,7 +78,7 @@ impl Head {
         let small = |at: usize| u32_at(used, at);
         let mut tables = [Table::default(); TABLES];
         for (i, table) in tables.iter_mut().enumerate() {
-            let at = 32 + i * 16;
+            let at = TABLES_AT + i * 16;
             *table = Table {
                 first_block: small(at)?,
                 blocks: small(at + 4)?,
@@ -85,8 +89,9 @@ impl Head {
         Some(Self {
             life: u64_at(used, 8)?,
             number: small(16)?,
-            blocks: small(20)?,
-            directory: u64_at(used, 24)?,
+            below: small(20)?,
+            blocks: small(24)?,
+            directory: u64_at(used, 28)?,
             tables,
         })
     }

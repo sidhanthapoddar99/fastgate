@@ -53,7 +53,8 @@ impl Pack {
             return Ok(None);
         };
         let head = Head::read(&disk.read(0, HEAD)?);
-        let ours = |head: &Head| head.life == life && head.number == number;
+        // One is older than what stands on it, so the way down has an end.
+        let ours = |head: &Head| head.life == life && head.number == number && head.below < number;
         let Some(head) = head.filter(ours) else {
             return Err(disk.spoiled("its head"));
         };
@@ -67,6 +68,11 @@ impl Pack {
 
     pub(crate) fn number(&self) -> u32 {
         self.head.number
+    }
+
+    /// The number of the packed file that this one stands on, 0 for none.
+    pub(crate) fn below(&self) -> u32 {
+        self.head.below
     }
 
     /// All its bytes.

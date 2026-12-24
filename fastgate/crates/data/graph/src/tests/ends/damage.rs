@@ -66,14 +66,16 @@ fn filled(seed: u64) -> (Files, [u32; 4]) {
     while left > 0 {
         let piece = world.piece(&mut dice);
         world.learn(both.add(&piece).expect("a piece"));
-        if both.graph.packs.len() == 2 {
+        if both.graph.packs.len() == 3 && both.graph.log.head.middle != 0 {
             left -= 1;
         } else if dice.one_in(10) {
             both.graph.fold(&|| false).expect("a fold");
         }
     }
+    // A frame that nobody was told of may go with a wrong bit in it, as after a power cut.
+    both.graph.make_last().expect("a sync");
     let files = read(both.folder.path());
-    assert_eq!(files.len(), 3, "a log and two packed files");
+    assert_eq!(files.len(), 4, "a log, a middle file and two large ones");
     (files, both.graph.news.counts())
 }
 
