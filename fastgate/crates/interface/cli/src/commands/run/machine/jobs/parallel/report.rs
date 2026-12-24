@@ -739,6 +739,7 @@ mod tests {
         let hint = Dispatch {
             wall: std::time::Duration::from_secs(wall),
             work: std::time::Duration::from_secs(wall),
+            parts: BTreeMap::new(),
             cases: std::num::NonZeroU32::new(cases),
         };
         [("t".to_owned(), hint)].into()

@@ -7,7 +7,7 @@ use fastgate_analytics::timings::{self, Dispatch};
 use fastgate_base::RunId;
 use fastgate_run::session::graph::{Graph, State};
 use fastgate_run::width::Held;
-use fastgate_workspace::config::JobId;
+use fastgate_workspace::config::{JobId, RunKind};
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::time::Duration;
@@ -19,10 +19,12 @@ impl Driver<'_, '_> {
         let waiting = graph
             .nodes()
             .filter(|id| graph.state(id) == Some(State::Ready));
-        let targets: std::collections::BTreeSet<_> = waiting.map(|id| id.names().0).collect();
-        // A target alone has nobody to stand before. Its tests still say how much it can use.
+        // Each one, and whether it has parts, which then start apart.
+        let named = waiting.map(|id| (id.names().0, id.names().1.is_some()));
+        let targets: BTreeMap<_, _> = named.collect();
+        // A job alone has nobody to stand before. Its tests still say how much it can use.
         let runs = &self.work.loaded.config.runs;
-        let counts = |name: &&str| runs[*name].kind.bounded_by_cases();
+        let counts = |(name, parts): (&&str, &bool)| *parts || runs[*name].kind.bounded_by_cases();
         if targets.len() < 2 && !targets.iter().any(counts) {
             return BTreeMap::new();
         }
@@ -35,8 +37,27 @@ impl Driver<'_, '_> {
 
 /// How long the job takes on one thread. The work of a parent is no part's own.
 pub(super) fn work(times: &BTreeMap<String, Dispatch>, id: &JobId) -> Option<Duration> {
-    let JobId::Target(name) = id else { return None };
-    times.get(name).map(|hint| hint.work)
+    let (name, part) = id.names();
+    let hint = times.get(name)?;
+    part.map_or(Some(hint.work), |part| hint.parts.get(part).copied())
+}
+
+/// Whether the [`work`] of the job is only the least that it takes. The times of a part's tests leave
+/// out how long its tool starts and loads their files, which can be most of it. A command is its own
+/// test, so its time has everything.
+pub(super) fn takes_more(id: &JobId, kind: &RunKind) -> bool {
+    let command = matches!(kind, RunKind::Command { junit: false, .. });
+    matches!(id, JobId::Part { .. }) && !command
+}
+
+/// How long the job usually takes. A part takes no longer than its tests one after another, and no
+/// longer than its target.
+fn wall(times: &BTreeMap<String, Dispatch>, id: &JobId) -> Option<Duration> {
+    let whole = times.get(id.names().0)?.wall;
+    match id {
+        JobId::Target(_) => Some(whole),
+        JobId::Part { .. } => work(times, id).map(|tests| tests.min(whole)),
+    }
 }
 
 /// The most tests that a full run of the job had. The count of a parent is no part's own.
@@ -63,10 +84,10 @@ pub(super) fn ends_first(
     if beside.is_none() && active == Duration::MAX {
         return true;
     }
-    let wall = |job: &JobId| batch.times.get(job.names().0).map(|hint| &hint.wall);
+    let wall = |job: &JobId| wall(&batch.times, job);
     wall(id).is_some_and(|time| {
-        let lead = beside.map_or(Some(&Duration::MAX), wall);
-        fits(time.saturating_mul(times), lead, active)
+        let lead = beside.map_or(Some(Duration::MAX), wall);
+        fits(time.saturating_mul(times), lead.as_ref(), active)
     })
 }
 
@@ -85,14 +106,11 @@ pub(super) fn held(batch: &Batch) -> Vec<Held> {
         let threads = share.held()?;
         let works = threads > 0 && batch.active.contains_key(id);
         let left = if works {
-            left(batch, id)
+            rest(&batch.times, id, (threads, batch.spans[id].start.elapsed()))
         } else {
             Some(Duration::ZERO)
         };
-        Some(Held {
-            threads,
-            left: left.map(|time| time.saturating_mul(threads)),
-        })
+        Some(Held { threads, left })
     });
     let steps = batch.preparing.iter().map(|(threads, _)| Held {
         threads: *threads,
@@ -104,8 +122,22 @@ pub(super) fn held(batch: &Batch) -> Vec<Held> {
 /// How long a running job still takes when it takes its usual time, and `None` when nobody knows
 /// that.
 fn left(batch: &Batch, id: &JobId) -> Option<Duration> {
-    let hint = batch.times.get(id.names().0)?;
-    Some(hint.wall.saturating_sub(batch.spans[id].start.elapsed()))
+    Some(wall(&batch.times, id)?.saturating_sub(batch.spans[id].start.elapsed()))
+}
+
+/// The work that a job still has which `ran` for so long on so many threads. One that takes longer
+/// than usual still counts with a tenth of that, because nobody saw its end.
+fn rest(
+    times: &BTreeMap<String, Dispatch>,
+    id: &JobId,
+    (threads, ran): (u32, Duration),
+) -> Option<Duration> {
+    let still = |usual: Duration| usual.saturating_sub(ran).max(usual / 10);
+    match id {
+        JobId::Target(_) => Some(still(wall(times, id)?).saturating_mul(threads)),
+        // The times of its tests added up are its work on all of its threads.
+        JobId::Part { .. } => work(times, id).map(still),
+    }
 }
 
 /// The earliest expected release among the suites already running. Jobs chosen
@@ -124,6 +156,61 @@ fn window(batch: &Batch) -> Duration {
 /// it could finish immediately, just like a running job with no history.
 fn fits(duration: Duration, lead: Option<&Duration>, active: Duration) -> bool {
     !duration.is_zero() && lead.is_some_and(|time| duration <= active.min(*time))
+}
+
+/// The numbers are those of a real run: a part of 153 s in a target that usually takes 289 s, and one
+/// whose tests take 358 s, but many at once.
+#[test]
+fn a_running_part_counts_with_what_is_left_of_its_own_time() {
+    let seconds = Duration::from_secs;
+    let parts = [("helpers", 153), ("wide", 358)];
+    let hint = Dispatch {
+        wall: seconds(289),
+        work: seconds(500),
+        parts: parts
+            .map(|(name, time)| (name.into(), seconds(time)))
+            .into(),
+        cases: None,
+    };
+    let times = [("tools".to_owned(), hint)].into();
+    let part = |name: &str| JobId::Part {
+        parent: "tools".into(),
+        name: name.into(),
+    };
+    let (whole, helpers, wide) = (JobId::Target("tools".into()), part("helpers"), part("wide"));
+    let of = |id: &JobId| (work(&times, id), wall(&times, id));
+    assert_eq!(of(&whole), (Some(seconds(500)), Some(seconds(289))));
+    assert_eq!(of(&helpers), (Some(seconds(153)), Some(seconds(153))));
+    assert_eq!(of(&wide), (Some(seconds(358)), Some(seconds(289))));
+    assert_eq!(of(&part("new")), (None, None), "it never ran");
+
+    let rest = |id: &JobId, ran| rest(&times, id, (3, ran));
+    assert_eq!(rest(&whole, seconds(115)), Some(seconds(3 * 174)));
+    assert_eq!(rest(&helpers, seconds(115)), Some(seconds(38)));
+    assert_eq!(rest(&wide, seconds(8)), Some(seconds(350)));
+    let overdue = rest(&helpers, seconds(200));
+    assert_eq!(
+        overdue,
+        Some(Duration::from_millis(15_300)),
+        "and never nothing"
+    );
+    assert_eq!(rest(&part("new"), seconds(1)), None);
+}
+
+#[test]
+fn only_a_part_whose_tool_reports_tests_takes_more_than_they_do() {
+    let command = |junit| RunKind::Command {
+        argv: vec!["true".into()],
+        junit,
+        parallel: None,
+    };
+    let part = JobId::Part {
+        parent: "tools".into(),
+        name: "helpers".into(),
+    };
+    assert!(takes_more(&part, &command(true)));
+    assert!(!takes_more(&part, &command(false)));
+    assert!(!takes_more(&JobId::Target("tools".into()), &command(true)));
 }
 
 #[test]
