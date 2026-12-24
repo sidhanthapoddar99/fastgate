@@ -1,6 +1,7 @@
 //! A program's working folder: every file below it, by content, links followed.
 
 use super::{Hash, Hasher};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -31,7 +32,7 @@ pub fn files(dir: &Path, skip: &dyn Fn(&str) -> bool, hash: Hasher<'_>) -> Resul
 }
 
 /// The files of a folder, sorted by path, each with its content.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Files(Vec<(String, Hash)>);
 
 impl Files {

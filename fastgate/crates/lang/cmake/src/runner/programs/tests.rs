@@ -201,13 +201,58 @@ fn a_changed_key_names_its_parts_and_the_files_of_its_folder() {
     let unchanged = before.clone();
     let folders = |files| BTreeMap::from([("<build>/tests".to_owned(), files)]);
     let pairs = [(&before, &after), (&unchanged, &unchanged)];
-    let lines = super::changed::lines(pairs.into_iter(), &folders(old), &folders(new));
+    let lines = super::changed::lines(
+        super::changed::MEANWHILE,
+        pairs.into_iter(),
+        &folders(old),
+        &folders(new),
+    );
     assert_eq!(
         lines,
         [
             "kept no pass of 1 test(s) whose key changed while they ran: its working folder (1)",
             "<build>/tests changed while the tests ran: key.psa_its",
         ]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_run_names_eight_changed_files_and_folders_and_counts_the_rest() {
+    use fastgate_reuse::program::{Facts, Files, files};
+    use sha2::{Digest, Sha256};
+    use std::collections::BTreeMap;
+    use std::path::Path;
+    let hash = |path: &Path| Some(Sha256::digest(path.to_string_lossy().as_bytes()).into());
+    let empty = tempfile::tempdir().expect("temp");
+    let full = tempfile::tempdir().expect("temp");
+    for name in 0..10 {
+        std::fs::write(full.path().join(name.to_string()), "").expect("write");
+    }
+    let old = files(empty.path(), &|_| false, &hash).expect("files");
+    let new = files(full.path(), &|_| false, &hash).expect("files");
+    let after = Facts {
+        folder: new.digest(),
+        ..Facts::default()
+    };
+    let folders = |files: Files| {
+        let named = (0..10).map(|n| (format!("<build>/{n}"), files.clone()));
+        named.collect::<BTreeMap<_, _>>()
+    };
+    let lines = super::changed::lines(
+        super::changed::SINCE,
+        [(&Facts::default(), &after)].into_iter(),
+        &folders(old),
+        &folders(new),
+    );
+    assert_eq!(lines.len(), 10, "{lines:#?}");
+    assert_eq!(
+        lines[1],
+        "<build>/0 changed since the last run: 0, 1, 2, 3, 4, 5, 6, 7 and 2 more"
+    );
+    assert_eq!(
+        lines[9],
+        "2 more working folders changed since the last run"
     );
 }
 

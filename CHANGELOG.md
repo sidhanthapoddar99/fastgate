@@ -24,6 +24,7 @@ Added
 - fastgate changes no config and no test by itself. All four count from the runs that this version records, but for the time limits and the red runs, which the history already holds.
 - `--json` says of each target which builds of other targets it used, who made them, what they cost and how long it waited (`targets[].shared_builds`). `fastgate status --machine --json` has the builds of a run that ended in `graph.builds`, and what each target waited for before its start in `held`.
 - **`fastgate check --reads` says when a test opened a program that nothing counts,** such as `target/debug/app`, which another package builds: which target, which program, and the `reads` line that counts it. It sees a program too that a `.fastignore` line such as `/target/` leaves out of every pass. Until you commit that line, the old pass still answers after a new build of the program. `--json` marks it with `program`.
+- **`fastgate why <target>` says why the tests of a CMake target ran again:** how many kept their own pass, which part of the others' keys changed since the last run, such as `its program (2)`, and which files of a working folder did. In a new worktree it compares with the last run in another build folder. The target's log has the same lines, and `--json` has them as `cache.programs`.
 
 Changed
 

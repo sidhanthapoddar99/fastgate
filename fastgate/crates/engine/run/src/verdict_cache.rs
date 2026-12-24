@@ -600,6 +600,9 @@ impl<'a> Run<'a> {
             .into_iter()
             .map(|(name, (key, mut note))| {
                 note.why = redactor.apply(&note.why);
+                for line in &mut note.programs {
+                    *line = redactor.apply(line);
+                }
                 for text in note.graph.iter_mut().flat_map(|graph| graph.texts()) {
                     *text = redactor.apply(text);
                 }

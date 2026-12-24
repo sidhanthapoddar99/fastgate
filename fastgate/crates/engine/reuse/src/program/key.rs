@@ -2,11 +2,12 @@
 //! facts write the same bytes.
 
 use super::Hash;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// What one program's pass rests on. Paths are relative to the build folder or the checkout, so
 /// another checkout with the same bytes gets the same key.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Facts {
     /// The digest of the program's bytes.
     pub program: Hash,

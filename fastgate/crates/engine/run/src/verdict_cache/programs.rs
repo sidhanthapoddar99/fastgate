@@ -48,14 +48,25 @@ impl Run<'_> {
         ))
     }
 
-    /// Keeps the passes that the runner of `target` left, whose watch has ended. A test that rests
+    /// Ends the look at the tests of `target` that keep passes of their own: stores the passes that
+    /// its runner left, and keeps for `fastgate why` what it told.
+    pub(crate) fn keep_programs(&mut self, target: &TargetReport, programs: Programs) {
+        let mut told = programs.told();
+        told.extend(self.store_programs(target, programs));
+        if let Some((_, note)) = self.decisions.get_mut(&target.name) {
+            note.programs = told;
+        }
+    }
+
+    /// Stores the passes that the runner of `target` left, whose watch has ended. A test that rests
     /// on its pass opens nothing for the watch to see, so the pass must come from a run in which no
     /// test opened a file that no key holds. The watch names no reader, so one such file keeps every
-    /// pass out. So does a new file, which one test may have made for another, and a gap.
-    pub(crate) fn keep_programs(&mut self, target: &TargetReport, programs: Programs) {
+    /// pass out. So does a new file, which one test may have made for another, and a gap. Returns why
+    /// it stores none.
+    fn store_programs(&mut self, target: &TargetReport, programs: Programs) -> Option<String> {
         let left = programs.left();
         if left.iter().all(|(_, under)| under.is_empty()) {
-            return;
+            return None;
         }
         let pending = self.pending.get(&target.name);
         let seen = pending.and_then(|pending| Some((pending, pending.watch.ended()?)));
@@ -65,7 +76,8 @@ impl Run<'_> {
                  the next edit, because {why}",
                 target.name
             );
-            return self.warn_once(&PROGRAMS_RUN, &cause);
+            self.warn_once(&PROGRAMS_RUN, &cause);
+            return Some(cause);
         }
         for (passes, under) in left {
             for under in under {
@@ -73,6 +85,7 @@ impl Run<'_> {
                 let _ = passes.store(&under);
             }
         }
+        None
     }
 
     /// Why no test that ran in `target` keeps its pass, by what its watch saw.

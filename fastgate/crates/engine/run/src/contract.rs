@@ -130,6 +130,7 @@ pub struct Programs {
     pub watched: Vec<PathBuf>,
     sample: fastgate_cache::ordinary::SampleRate,
     left: Mutex<Vec<(Passes, Vec<Under>)>>,
+    told: Mutex<Vec<String>>,
 }
 
 impl Programs {
@@ -144,6 +145,7 @@ impl Programs {
             watched,
             sample,
             left: Mutex::default(),
+            told: Mutex::default(),
         }
     }
 
@@ -152,6 +154,18 @@ impl Programs {
     pub fn leave(&self, passes: Passes, under: Vec<Under>) {
         let mut left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
         left.push((passes, under));
+    }
+
+    /// Says for `fastgate why` what the runner found of the tests' passes, one line at a time.
+    pub fn tell(&self, line: String) {
+        let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        told.push(line);
+    }
+
+    /// Every line that a runner told.
+    pub(crate) fn told(&self) -> Vec<String> {
+        let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut told)
     }
 
     /// Every pass that a runner left.

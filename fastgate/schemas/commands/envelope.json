@@ -553,6 +553,11 @@
             "unverified_count": { "type": "integer", "minimum": 1, "description": "How many consumers lack a revision on either side of the steps, the ones `unverified` names included." }
           }
         },
+        "programs": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "For a CMake target whose tests keep passes of their own: how many kept theirs, which parts of the keys of the others changed since the last run, and which files of their working folders. One line each."
+        },
         "changed_ignored": {
           "type": "object",
           "description": "Ignored entries differing from the verified pass at lookup. An entry can reflect a stamp change. Partial results omit some or all paths.",
