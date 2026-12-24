@@ -276,6 +276,7 @@ impl Store {
                 grown_ms,
                 memory_now: used.map(|u| u.memory),
                 held: 0,
+                in_limits: 0,
                 promised,
                 cpu_threads: None,
                 remaining_threads,

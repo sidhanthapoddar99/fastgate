@@ -323,6 +323,14 @@ fn the_queue_knows_what_a_run_holds_while_it_reads_the_machine() {
     assert!(held(scan.registered(&own).unwrap()) > OWN / 10 * 9);
     let peer = run.peer.as_ref().unwrap().registration();
     assert_eq!(held(scan.registered(&peer).unwrap()), 0, "it has no slice");
+    // The slice stands for a container around it.
+    let mut inside = run.lease.record().ticket.clone();
+    inside.bounds = vec![slice];
+    let limits = crate::admit::bounds_above(&inside, &mut scan.leases);
+    assert_eq!(limits[0].read.as_ref().unwrap().max, OWN);
+    let below = |run| scan.registered(run).unwrap().in_limits;
+    assert!(below(&own) > OWN / 10 * 9);
+    assert_eq!(below(&peer), 0);
     run.end();
 }
 

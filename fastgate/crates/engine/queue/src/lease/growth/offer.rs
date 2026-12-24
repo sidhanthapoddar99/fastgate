@@ -77,13 +77,15 @@ impl CapacityEvents {
         store.reclaim(admission, &scan.dead).ok()?;
         let machine = self.queue.measured(admission, &mut scan).ok()?;
         let next = self.goes_first(&machine, &mut scan)?;
+        let ticket = scan.registered(&self.registration)?.lease.ticket.clone();
+        let bounds = crate::admit::bounds_above(&ticket, &mut scan.leases);
         let own = scan.registered(&self.registration)?.clone();
         let aside = next
             .iter()
             .map(|ticket| schedule::expected(&machine, &scan.leases, ticket));
         Some(Seen {
             leases: scan.leases.iter().cloned().chain(aside).collect(),
-            bounds: crate::admit::bounds_above(&own.lease.ticket),
+            bounds,
             machine,
             own,
         })

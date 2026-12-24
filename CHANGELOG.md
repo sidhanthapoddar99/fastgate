@@ -6,6 +6,10 @@ Added
 
 - **Each run and each gate records what it held of the machine over time,** and the JSON report shows it as `widths`: when it began to wait, when it started, and each later change of its threads, with its memory from then on. Beside each stands what the queue counted at that moment: the threads that other runs held, the cores that they really used, and the cores that other programs used. So you can see afterwards whether a run waited, or stayed narrow, because the machine was busy or because other runs held threads they did not use. An older fastgate can still open the store, and the runs that it writes have none of this.
 
+Fixed
+
+- **Below a memory limit, a run no longer waits for memory that is free.** In a container or a systemd slice with a limit, fastgate took what its running runs held off the limit twice: as used, and as promised to them. With a limit of 16 GiB and one run that held its 7, a run that asked for 6 was told that 2 were free, and not 9. A running run that wants more memory was held back in the same way. This needs a user systemd manager, which gives each run a cgroup of its own. With `FASTGATE_GUARD=off` nobody can tell what a run holds, so there it still counts twice.
+
 ## 0.7.3
 
 Added

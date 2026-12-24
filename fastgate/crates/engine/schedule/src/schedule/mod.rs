@@ -36,7 +36,7 @@ pub use room::{
 };
 use serde::Serialize;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use walk::{Pass, Walk, spent_under};
 
 /// A lease that is alive, with what its cgroup measures now when it names one.
@@ -48,6 +48,10 @@ pub struct Live {
     /// cache. That reading leaves it out already, so it does not count against it again. 0 when it
     /// was not measured, or when the run ended or gave it back meanwhile.
     pub held: u64,
+    /// The memory in its slice all the while the limits above the waiters were read, file cache
+    /// included. The use of a limit that holds the slice has it in it already, so it does not count
+    /// against that limit again. 0 as for `held`, and where nothing is limited.
+    pub in_limits: u64,
     /// The memory it was promised while its limit is still the old one. It counts at once, and nobody
     /// may use it before the limit is up.
     pub promised: Option<u64>,
@@ -81,6 +85,20 @@ impl Live {
         self.remaining_threads
             .filter(|&n| n > 0 && n < grant)
             .unwrap_or(grant)
+    }
+
+    /// The part of the measured use of the cgroup at `dir` that is this run's own.
+    fn used_inside(&self, dir: &Path) -> u64 {
+        if self.is_inside(dir) {
+            self.in_limits
+        } else {
+            0
+        }
+    }
+
+    /// Whether the cgroup at `dir` holds its slice.
+    fn is_inside(&self, dir: &Path) -> bool {
+        self.slice.as_ref().is_some_and(|s| s.starts_with(dir))
     }
 
     /// What the lease counts for in fastgate's ledger: its grant, or more if it uses more.
