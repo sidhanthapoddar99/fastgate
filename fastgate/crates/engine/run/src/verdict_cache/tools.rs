@@ -120,6 +120,8 @@ pub(super) struct Answers {
     unanswered: missing::Unanswered,
     /// What each `wrap` changes for the programs under it.
     wraps: under::Wraps,
+    /// How long a `wrap` may take to answer.
+    pub(super) wrap_limit: Duration,
     /// For which facts mise said what its folders gave.
     agreed: agreed::Marks,
     /// Whether every command ended and a pass rests on what the tools say now.
@@ -194,6 +196,7 @@ impl Answers {
             manager_checks: Mutex::default(),
             unanswered: missing::Unanswered::default(),
             wraps: under::Wraps::default(),
+            wrap_limit: under::limit(),
             agreed: agreed::Marks::default(),
             after_run: false,
             #[cfg(test)]
@@ -231,9 +234,20 @@ impl Answers {
     pub(super) fn install_shared(&mut self, mut metadata: SharedMetadata) {
         self.unanswered.started_before(&mut metadata.started);
         self.wraps.moved_before(std::mem::take(&mut metadata.moved));
+        self.wait_no_more(std::mem::take(&mut metadata.waited));
         if !metadata.is_empty() {
             self.shared = Some(metadata);
         }
+    }
+
+    /// The questions that a look waited for in vain.
+    pub(super) fn waited(&self) -> BTreeSet<String> {
+        self.wraps.waited()
+    }
+
+    /// Asks none of the questions `waited` that an earlier look of this run waited for in vain.
+    pub(super) fn wait_no_more(&mut self, waited: BTreeSet<String>) {
+        self.wraps.waited_before(waited);
     }
 
     pub(super) fn has_shared(&self) -> bool {
@@ -308,7 +322,7 @@ impl Answers {
     /// answers of the one before, which each use checks again.
     pub(super) fn next_phase(&mut self) {
         self.databases.forget();
-        self.wraps.forget();
+        self.wraps.reopen();
         let moment = self
             .moment
             .get_mut()
@@ -370,6 +384,7 @@ impl Answers {
         let mut shared = (recorded.lock().unwrap_or_else(PoisonError::into_inner)).clone();
         shared.started = self.unanswered.started();
         shared.moved = self.wraps.moved();
+        shared.waited = self.waited();
         shared
     }
 

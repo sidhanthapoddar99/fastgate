@@ -15,6 +15,7 @@ Changed
 
 - **mise is asked far less.** After a fresh run, fastgate asked `mise which` for each program that a target can start, and every target of a run asked again. Now one answer counts for later runs too, as long as mise's own program, its folders, its tools with their versions, its variables and the folder it is asked from stay the same, and for at most a month. When any of them changes, mise is asked again.
 - **rustup is asked once for all programs of a toolchain,** and no longer for `cargo` and `rustc` apart: they lie in one folder.
+- **A `wrap` that never answers is waited for once in a run.** fastgate asks a target's `wrap` what it changes and gives it 60 seconds. Before, the start of the run, its coordinator and the target's worker each waited that long, and the first two waits held back every other target. A `wrap` that fails at once is still asked again, and so is every `wrap` after a target's steps and in the next run.
 
 Fixed
 

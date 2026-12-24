@@ -142,7 +142,7 @@ impl Driver<'_, '_> {
             return Ok(());
         }
         if let Some(answered) = self.work.answered {
-            verdicts.sample(&answered.sampled);
+            verdicts.goes_on_from(answered);
         }
         verdicts.draw_test_samples();
         let mut recipients = BTreeSet::new();

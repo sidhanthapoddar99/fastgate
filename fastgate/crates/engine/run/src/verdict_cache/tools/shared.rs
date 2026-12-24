@@ -46,6 +46,8 @@ pub struct SharedMetadata {
     pub(super) started: Vec<String>,
     /// The variables that a `wrap` gives another value at each start.
     pub(super) moved: super::under::Moved,
+    /// The questions under a `wrap` that the run waited for in vain, so that no worker waits again.
+    pub(super) waited: super::under::Waited,
 }
 
 /// Keyed verification record for a version-manager `which` probe captured by a coordinator.
@@ -109,7 +111,8 @@ impl SharedMetadata {
 
     /// Whether this bundle carries no shared answers.
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty() && self.started.is_empty() && self.moved.is_empty()
+        let nothing_of_a_wrap = self.moved.is_empty() && self.waited.is_empty();
+        self.entries.is_empty() && self.started.is_empty() && nothing_of_a_wrap
     }
 
     /// Returns a matching shared answer if the keyed query/environment digest, resolved executable

@@ -34,6 +34,10 @@ pub struct Answered {
     /// The targets drawn for a verification sample: each runs fresh, however often it is decided.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub sampled: BTreeSet<String>,
+    /// The digest of each question under a `wrap` that the look waited for in vain, so that no later
+    /// look of the run waits for it again.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub waited: BTreeSet<String>,
     /// When the look began, as Unix `(secs, nanos)`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<(i64, i64)>,
@@ -79,7 +83,7 @@ const TICK: Duration = Duration::from_millis(20);
 
 impl Answered {
     pub fn is_empty(&self) -> bool {
-        self.passes.is_empty() && self.sampled.is_empty()
+        self.passes.is_empty() && self.sampled.is_empty() && self.waited.is_empty()
     }
 
     /// Those of `targets` that no stored pass answered, in their order.
@@ -130,6 +134,7 @@ impl Run<'_> {
             Some((name.clone(), pending.before.compiler()?.to_owned()))
         });
         let compilers = compilers.collect();
+        let waited = self.answers.waited();
         let mut notes = self.keep_reused();
         let passes = decided.reused.into_iter().filter_map(|(name, found)| {
             let (pass, skipped) = found;
@@ -149,6 +154,7 @@ impl Run<'_> {
             compilers,
             passes: passes.collect(),
             sampled: decided.sampled,
+            waited,
             at,
         }
     }
@@ -345,6 +351,12 @@ impl Run<'_> {
         self.drawn.clone_from(targets);
         self.checks = Checks::Drawn;
     }
+
+    /// Goes on from `answered`, the look that this run took before it asked the queue.
+    pub fn goes_on_from(&mut self, answered: &Answered) {
+        self.sample(&answered.sampled);
+        self.answers.wait_no_more(answered.waited.clone());
+    }
 }
 
 #[cfg(test)]
@@ -387,6 +399,7 @@ mod tests {
             compilers: BTreeMap::new(),
             passes: names.iter().map(|n| (n.clone(), answer.clone())).collect(),
             sampled: BTreeSet::new(),
+            waited: BTreeSet::new(),
             at: None,
         }
     }
@@ -406,5 +419,15 @@ mod tests {
         assert_eq!(read.left(&names), ["c"]);
         read.keep_within(0);
         assert_eq!(read.left(&names), names);
+    }
+
+    /// A look that found no pass still tells the worker what it need not wait for.
+    #[test]
+    fn a_wait_in_vain_alone_is_sent_to_the_worker() {
+        let told = Answered {
+            waited: ["one".to_owned()].into(),
+            ..Answered::default()
+        };
+        assert!(Answered::default().is_empty() && !told.is_empty());
     }
 }

@@ -32,7 +32,8 @@ pub fn aside(
 }
 
 /// As [`aside`], for a program that gets `input` on stdin, which must fit into a pipe, and answers on
-/// stdout. Gives the answer, or `None` when the program failed or printed more than `most` bytes.
+/// stdout. Gives the answer, or `None` when the program failed or printed more than `most` bytes. An
+/// error of the kind `TimedOut` says that it still ran at `end`.
 pub fn answered_aside(
     command: &mut Command,
     input: &[u8],
@@ -58,6 +59,7 @@ pub fn answered_aside(
     let status = ended(child, end, || (), last)?;
     let whole = |bytes: &Vec<u8>| bytes.len() as u64 <= most;
     Ok(match (status, bytes) {
+        (None, _) => return Err(io::ErrorKind::TimedOut.into()),
         (Some(status), Some(bytes)) if status.success() => Some(bytes?).filter(whole),
         _ => None,
     })
@@ -194,21 +196,22 @@ mod tests {
     #[test]
     fn an_answer_comes_from_a_program_that_reads_its_input_or_none_in_time() {
         let ask = |script: &str, wait: Duration| {
-            answered_aside(&mut sh(script), b"in", 8, Instant::now() + wait).unwrap()
+            answered_aside(&mut sh(script), b"in", 8, Instant::now() + wait)
         };
-        let long = Duration::from_secs(30);
-        assert_eq!(ask("cat; echo", long), Some(b"in\n".to_vec()));
-        assert_eq!(ask("echo none", long), Some(b"none\n".to_vec()));
-        assert_eq!(ask("cat; exit 1", long), None);
-        assert_eq!(ask("echo more than eight", long), None);
+        let told = |script: &str| ask(script, Duration::from_secs(30)).unwrap();
+        assert_eq!(told("cat; echo"), Some(b"in\n".to_vec()));
+        assert_eq!(told("echo none"), Some(b"none\n".to_vec()));
+        assert_eq!(told("cat; exit 1"), None);
+        assert_eq!(told("echo more than eight"), None);
         // What it left in the background still passes the answer on.
         let late = "exec 3<&0; (sleep 0.3; cat <&3) & exit 0";
-        assert_eq!(ask(late, long), Some(b"in".to_vec()));
+        assert_eq!(told(late), Some(b"in".to_vec()));
         let dir = tempfile::tempdir().unwrap();
         let left = dir.path().join("left");
         let hangs = format!("(sleep 1; touch '{}') & sleep 30", left.display());
         let began = Instant::now();
-        assert_eq!(ask(&hangs, Duration::from_millis(300)), None);
+        let out = ask(&hangs, Duration::from_millis(300)).unwrap_err();
+        assert_eq!(out.kind(), io::ErrorKind::TimedOut);
         assert!(began.elapsed() < Duration::from_secs(10));
         std::thread::sleep(Duration::from_millis(1300));
         assert!(!left.exists(), "it went on");
