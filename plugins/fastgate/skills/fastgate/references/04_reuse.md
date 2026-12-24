@@ -615,8 +615,12 @@ From 0.8.1, fastgate keeps a run graph of each project: what each check read, fo
 
 - `[cache] run-graph` in the global `fastgate.toml` is `"beside"` by default. `"off"` writes nothing and asks nothing, for every project on the machine. A project cannot set it (FG2018).
 - The graph lies in fastgate's home at `run-graphs/<name>-<hash>`. It belongs to a repository and the project's folder in it. So all worktrees share one, and a second clone has its own, also when both have the same `[general] id`.
-- Its folder comes with the first result, so a project that nothing ran in has none. `fastgate projects` shows its size under `graph`, and `fastgate projects remove` takes it along.
+- Each target and check that ran gives one row: the files, tools and settings that its result rests on, what was asked of it, how it was built, which cases it found and how it ended. A failure is in the graph before the run tells you. A run that its passes answer writes nothing, and one with `--no-cache` writes only which targets ended red.
+- Where a run does not know one of these things, it writes no row. A target that always runs has none, because nothing says what it reads.
+- Trouble with the graph never fails, stops or reddens a run. The run goes on without it, and one line in `run-graph.log`, beside the logs of its targets, says why.
+- Its folder comes with the first run that starts something, so a project that nothing ran in has none. `fastgate projects` shows its size under `graph`, and `fastgate projects remove` takes it along.
 - A graph that no run used for 90 days goes by itself, and one whose repository is gone goes after a week.
+- Nothing inside a graph is removed. One that takes over 100 times the room of the newest result of each target and check is begun anew after a run's answer, and a line says so. That can only make checks run again.
 
 ## Cleaning up
 

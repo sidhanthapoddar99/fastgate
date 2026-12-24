@@ -287,8 +287,22 @@ It lies at `run-graphs/<name>-<hash>` in fastgate's home. The hash is of Git's c
 project's path in the repository, never of the configured ID, so every worktree meets in one graph
 and a second clone has its own. A small file in the folder, `place.json`, names the project ID of the
 last run, the Git folder and the path. `fastgate projects` finds a project's graphs by it.
-The folder is made with the first result. The look of the day removes a graph that no run used for 90
-days, and after seven days one whose repository is gone.
+The folder is made when the first run starts something. The look of the day removes a graph that no
+run used for 90 days, and after seven days one whose repository is gone. It moves the folder away
+while it holds the graph's own locks, so no run writes into a graph that goes.
+
+A run writes one row for each target and check that ran: the files, tools and settings that the
+result rests on, what was asked, how it was built, which cases it found and how it ended. It reads
+and hashes no file for that. Where it does not know one of these, there is no row. A start is written
+before the first process, a failure is on the disk before the run tells of it, and the rows follow at
+the end. A run that its passes answer does not open the graph. One with `--no-cache` looks nothing up,
+so it has no keys and writes no rows. It tells the graph only that a target ended red.
+
+The graph has a thread of its own, and a run waits at most a second for it, once. Whatever goes wrong
+there, the run goes on without it, and one line in `run-graph.log` in the run's folder says why. After
+the answer, a command folds a log of over 1 MiB into the graph's packed files. A graph that then takes
+over 100 times the room of the newest result of each target and check is begun anew, and a line says
+so.
 
 ### Retry-aware JUnit reports
 

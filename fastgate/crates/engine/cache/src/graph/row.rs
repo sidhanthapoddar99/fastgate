@@ -1,0 +1,266 @@
+//! One judged work, and the bytes that stand for all that its result rests on.
+
+use super::numbers::{Kind, Role};
+use super::work::{Work, print_of};
+use crate::input::InputStamp;
+use crate::key::feed;
+use crate::ordinary::{CaseNames, VerdictKey, ignored, input_role, of_the_system};
+use fastgate_graph::{Print, State};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+/// What a run asked of a work. Whoever looks for a result says it anew, and never takes it from what
+/// is stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Asked {
+    All,
+    /// Some packages, tests or cases, in the asker's own words.
+    Some(Vec<u8>),
+}
+
+/// How the tests were really built.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Built {
+    /// Nothing was built, or there is one way only.
+    OneWay,
+    /// The target's own packages.
+    Alone,
+    /// With a group, whose members and features these bytes stand for.
+    Group(Vec<u8>),
+}
+
+/// How a work ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum End {
+    Green,
+    Red,
+    /// Red, and green at a later try. The red counts.
+    Flaky,
+}
+
+/// Names in the roles that they have for a work.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Things(pub(super) BTreeSet<(Role, Kind, Vec<u8>)>);
+
+impl Things {
+    /// What the work under `key` holds, whose `inputs` stand in it with the config files `configs`.
+    pub fn held(root: &Path, key: &VerdictKey, inputs: &[InputStamp], configs: &[PathBuf]) -> Self {
+        let configs: Vec<&Path> = configs
+            .iter()
+            .map(|config| config.strip_prefix(root).unwrap_or(config))
+            .collect();
+        let files = inputs.iter().map(|input| {
+            let (path, kind) = input.key();
+            (input_role(path, kind, &configs), Kind::File, bytes(path))
+        });
+        let parts = key.parts.keys().filter_map(|part| {
+            let (role, kind) = match part.as_str() {
+                "files" | "installed packages" | "ignored files" => (Role::Counted, Kind::Group),
+                "toolchain" => (Role::Fact, Kind::Fact),
+                part if part.starts_with("resource ") || part == ignored::STEPS => {
+                    (Role::Fact, Kind::Fact)
+                }
+                _ => return None,
+            };
+            Some((role, kind, part.clone().into_bytes()))
+        });
+        Self(files.chain(parts).collect())
+    }
+
+    /// The cases of a test that passed, and those that it left out.
+    pub fn cases(names: &CaseNames) -> Self {
+        let mut found = Self::default();
+        found.add(Role::Passed, Kind::Case, &names.passed);
+        found.add(Role::Skipped, Kind::Case, &names.skipped);
+        found
+    }
+
+    /// These and the cases that `failed`.
+    #[must_use]
+    pub fn and_failed<'t>(mut self, failed: impl IntoIterator<Item = &'t String>) -> Self {
+        self.add(Role::Failed, Kind::Case, failed);
+        self
+    }
+
+    /// The files that a check covered.
+    pub fn covered(files: &BTreeSet<String>) -> Self {
+        let mut found = Self::default();
+        found.add(Role::Covered, Kind::File, files);
+        found
+    }
+
+    fn add<'t>(&mut self, role: Role, kind: Kind, texts: impl IntoIterator<Item = &'t String>) {
+        let texts = texts.into_iter().map(|text| text.clone().into_bytes());
+        self.0.extend(texts.map(|text| (role, kind, text)));
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+/// Where a result comes from.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Origin {
+    /// The run, as a person knows it.
+    pub run: String,
+    /// The numbers under which the history knows the work and what the result rests on.
+    pub work: Option<i64>,
+    pub evidence: Option<i64>,
+}
+
+/// A file that a result rests on and that the work does not hold.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Rest {
+    pub(super) role: Role,
+    /// From the checkout's root, or the full path outside.
+    pub(super) path: Vec<u8>,
+    pub(super) digest: [u8; 32],
+}
+
+/// One judged work with all that is known of it.
+#[derive(Debug, Clone)]
+pub struct Row {
+    pub(super) work: Work,
+    pub(super) end: End,
+    pub(super) asked: Asked,
+    pub(super) built: Built,
+    /// The names that the work holds, which its key has hashed.
+    pub(super) holds: Things,
+    pub(super) rests: BTreeSet<Rest>,
+    /// Everything that the run found, also what was left out.
+    pub(super) found: Things,
+    /// Whether that is known to be all.
+    pub(super) complete: bool,
+    /// The checkout, when the result holds only there.
+    pub(super) tied: Print,
+    /// The parts of the work's key.
+    pub(super) parts: BTreeMap<String, String>,
+    pub(super) origin: Origin,
+}
+
+impl Row {
+    /// The work `work`, whose key is `key` and which ended as `end`. It rests on nothing beside its
+    /// key until [`Row::rests_on`] says so.
+    pub fn new(
+        (work, key): (Work, &VerdictKey),
+        end: End,
+        (asked, built): (Asked, Built),
+        (holds, found, complete): (Things, Things, bool),
+        origin: Origin,
+    ) -> Self {
+        Self {
+            work,
+            end,
+            asked,
+            built,
+            holds,
+            rests: BTreeSet::new(),
+            found,
+            complete,
+            tied: Print::ABSENT,
+            parts: key.parts.clone(),
+            origin,
+        }
+    }
+
+    /// The result of a run in the checkout at `root` also rests on what `built` and `opened` stamp:
+    /// what its build read, and what its tests opened. Where its build read a file that another
+    /// checkout can find in another place, the result holds only here.
+    #[must_use]
+    pub fn rests_on<'s>(
+        mut self,
+        root: &Path,
+        built: impl IntoIterator<Item = &'s InputStamp>,
+        opened: impl IntoIterator<Item = &'s InputStamp>,
+    ) -> Self {
+        let real = fastgate_base::path::canonical(root).ok();
+        let physical = real.as_deref().unwrap_or(root);
+        let built = built.into_iter().map(|stamp| (stamp, true));
+        let opened = opened.into_iter().map(|stamp| (stamp, false));
+        for (stamp, is_built) in built.chain(opened) {
+            let (path, kind) = stamp.key();
+            let own = path.strip_prefix(root).or(path.strip_prefix(physical));
+            let path = own.unwrap_or(path);
+            if path.is_absolute() && !of_the_system(path, physical) {
+                self.tied = checkout(physical);
+            }
+            self.rests.insert(Rest {
+                role: Role::beside(kind, is_built),
+                path: bytes(path),
+                digest: *stamp.digest(),
+            });
+        }
+        self
+    }
+
+    /// Whether it is of the target or check `name`.
+    pub fn is_of(&self, name: &str) -> bool {
+        self.work.scope.name == name
+    }
+
+    pub(super) fn state(&self) -> State {
+        match self.end {
+            End::Green => State::Green,
+            End::Red => State::Red,
+            End::Flaky => State::Flaky,
+        }
+    }
+
+    /// Stands for what was asked for.
+    pub(super) fn question(&self) -> Print {
+        let mut hash = Sha256::new();
+        feed_question(&mut hash, &self.asked);
+        print_of(hash)
+    }
+
+    /// Stands for the work together with all that is known only after it ran.
+    pub(super) fn proof(&self) -> Print {
+        let mut hash = Sha256::new();
+        feed(&mut hash, b"work", &self.work.print.0);
+        feed_question(&mut hash, &self.asked);
+        match &self.built {
+            Built::OneWay => feed(&mut hash, b"built one way", b""),
+            Built::Alone => feed(&mut hash, b"built alone", b""),
+            Built::Group(group) => feed(&mut hash, b"built with a group", group),
+        }
+        feed(&mut hash, b"rests on", &self.rests.len().to_le_bytes());
+        for rest in &self.rests {
+            feed(&mut hash, b"role", &[rest.role as u8]);
+            feed(&mut hash, b"path", &rest.path);
+            feed(&mut hash, b"content", &rest.digest);
+        }
+        feed(&mut hash, b"found", &self.found.len().to_le_bytes());
+        for (role, kind, text) in &self.found.0 {
+            feed(&mut hash, &[*role as u8, *kind as u8], text);
+        }
+        feed(&mut hash, b"complete", &[u8::from(self.complete)]);
+        // No run tells what a test or a check makes yet, which is something else than nothing.
+        feed(&mut hash, b"made", b"not told");
+        feed(&mut hash, b"tied to", &self.tied.0);
+        print_of(hash)
+    }
+}
+
+fn feed_question(hash: &mut Sha256, asked: &Asked) {
+    match asked {
+        Asked::All => feed(hash, b"asked for all", b""),
+        Asked::Some(words) => feed(hash, b"asked for some", words),
+    }
+}
+
+/// Stands for the checkout at `root`.
+fn checkout(root: &Path) -> Print {
+    let mut hash = Sha256::new();
+    feed(&mut hash, b"checkout", &bytes(root));
+    print_of(hash)
+}
+
+fn bytes(path: &Path) -> Vec<u8> {
+    path.as_os_str().as_encoded_bytes().to_vec()
+}

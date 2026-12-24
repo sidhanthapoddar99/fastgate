@@ -1,0 +1,24 @@
+//! What a run writes into the run graph of its project, beside the passes. The passes alone decide
+//! what runs.
+//!
+//! [`Beside`] is the way there. It is a thread of its own, so trouble with the graph is never a
+//! reason for a run to fail or to turn red: the run goes on without it, and one line says why. A run
+//! says there when a work starts, when it sees a failure, and how the work ended.
+//!
+//! A work is what a pass is keyed by, whatever was asked of it and however it was built. Its scope
+//! is what a failure of it counts for. A [`Row`] is one judged work with all that its result rests
+//! on. Where a run does not know one of these fields, it writes no row and says which one.
+
+mod beside;
+mod keeper;
+mod numbers;
+mod row;
+mod work;
+
+pub use beside::{Beside, Opens, withdraw_everywhere};
+pub(crate) use numbers::Role;
+pub use row::{Asked, Built, End, Origin, Row, Things};
+pub use work::{Scope, Work, run_number};
+
+#[cfg(test)]
+mod tests;

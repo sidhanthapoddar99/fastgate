@@ -1,4 +1,5 @@
-//! Making a new graph, for a project that has none and in place of one that is spoiled.
+//! Making a new graph, for a project that has none and in place of one that is spoiled or has grown
+//! too large.
 
 use crate::format::disk::{flush_folder, rename, trouble};
 use crate::graph::files::{Lock, Member, log_path, members};
@@ -44,6 +45,26 @@ impl Graph {
     /// `spoiled` is the graph that gave the error, or `None` when it could not even be opened.
     pub fn start_over(folder: &Path, spoiled: Option<Self>) -> Answer<Self> {
         let life = spoiled.map(|graph| graph.log.head.life);
+        Self::anew(folder, life)
+    }
+
+    /// Makes a new and empty graph in place of this one, whose files are removed. Everybody who has
+    /// it open gets [`Trouble::Renewed`].
+    pub fn begin_anew(self) -> Answer<Self> {
+        let new = Self::anew(&self.folder, Some(self.log.head.life))?;
+        // It is no spoiled one, so nobody wants to look at it, and it is large.
+        let aside = self.folder.join(ASIDE);
+        match std::fs::remove_dir_all(&aside) {
+            Err(why) if why.kind() != std::io::ErrorKind::NotFound => {
+                Err(trouble(&aside, "removed")(why))
+            }
+            _ => Ok(new),
+        }
+    }
+
+    /// A new graph in place of the one that bears the number `life`, or of one that nobody could
+    /// open.
+    fn anew(folder: &Path, life: Option<u64>) -> Answer<Self> {
         {
             // A fold must not go on from what is put aside here.
             let _no_fold = Lock::Fold.wait(folder)?;

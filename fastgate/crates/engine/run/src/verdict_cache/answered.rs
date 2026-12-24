@@ -180,7 +180,7 @@ impl Run<'_> {
                 .zip(since)
                 .and_then(|(inputs, since)| self.change(inputs, since))
                 .unwrap_or_default();
-            change.forgotten = self.store.take_back(&name, Why::Moved).is_ok();
+            change.forgotten = self.take_back(&name, Why::Moved).is_ok();
             (name, change)
         });
         told.collect()
@@ -237,7 +237,7 @@ impl Run<'_> {
             let Some(keys) = self.keys(&job.target, &job.effective, &before) else {
                 continue;
             };
-            self.passes().fail(&keys.failed);
+            self.fail(&job.target, &keys.failed);
             if since.is_none_or(|since| !before.inputs().written_since(since)) {
                 known.insert(job.target);
             }
@@ -379,7 +379,7 @@ mod tests {
             told: Told {
                 work: Some(7),
                 evidence: Some(9),
-                kept: None,
+                ..Told::default()
             },
         };
         Answered {

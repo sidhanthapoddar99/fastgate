@@ -1,0 +1,146 @@
+//! The numbers that stand in a stored graph for the words of this crate.
+//!
+//! A graph lives longer than the program that wrote it. So a number never changes its meaning, a new
+//! word gets a new number, and the number of a word that is given up is not used again.
+
+use crate::input::InputKind;
+
+/// What a name is of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+pub(super) enum Kind {
+    /// A file, by its path from the checkout's root, or by its full path outside.
+    File = 1,
+    /// All files that one rule of a target takes.
+    Group = 2,
+    /// What a collector of the run found that no file holds, such as a tool's version.
+    Fact = 3,
+    /// A test target, a part of one, or a command.
+    Test = 4,
+    /// A lint, a type check or another check of a tool.
+    Check = 5,
+    Case = 6,
+}
+
+/// What a name is to the work whose list it stands in. Two files that change their roles make
+/// another work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+pub(crate) enum Role {
+    // What the work holds, so another content is another work.
+    Config = 1,
+    Tool = 2,
+    InstallMarker = 3,
+    ToolSettings = 4,
+    Declared = 5,
+    Counted = 6,
+    Fact = 7,
+    // What only the run told, so each reader compares it with its own files.
+    BuiltFrom = 16,
+    BuiltFromFolder = 17,
+    BuiltThroughLink = 18,
+    Opened = 19,
+    OpenedFolder = 20,
+    OpenedLink = 21,
+    // What the run found.
+    Passed = 32,
+    Skipped = 33,
+    Failed = 34,
+    Covered = 35,
+}
+
+impl Kind {
+    /// That of a check that a tool makes, or of a test.
+    pub(super) const fn of(check: bool) -> Self {
+        if check { Self::Check } else { Self::Test }
+    }
+}
+
+impl Role {
+    /// The part of a pass's key that the inputs of this role make.
+    pub(crate) const fn part(self) -> &'static str {
+        match self {
+            Self::Config => "configuration",
+            Self::Tool => "tools",
+            Self::InstallMarker => "install marker",
+            Self::ToolSettings => "lockfiles and tool settings",
+            _ => "declared inputs",
+        }
+    }
+
+    /// The role of a file that a build read, or that a test opened when nothing was `built` from it.
+    /// It says how the run looked at it too.
+    pub(super) const fn beside(kind: InputKind, built: bool) -> Self {
+        match (kind, built) {
+            (InputKind::CompiledDir, true) => Self::BuiltFromFolder,
+            (InputKind::CompiledLink, true) => Self::BuiltThroughLink,
+            (_, true) => Self::BuiltFrom,
+            (InputKind::CompiledDir, false) => Self::OpenedFolder,
+            (InputKind::CompiledLink, false) => Self::OpenedLink,
+            (_, false) => Self::Opened,
+        }
+    }
+}
+
+/// What a detail of a result says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub(super) enum Says {
+    /// The parts of the work's key, each with its hash.
+    Key = 1,
+    /// What was asked for.
+    Asked = 2,
+    /// How it was built.
+    Built = 3,
+    /// The content of each file of the roles from [`Role::BuiltFrom`] on.
+    Rests = 4,
+    /// The run it comes from, and the numbers that the history knows it by.
+    Origin = 5,
+}
+
+#[test]
+fn a_number_keeps_its_meaning() {
+    use Kind as K;
+    let kinds = [
+        (K::File, 1),
+        (K::Group, 2),
+        (K::Fact, 3),
+        (K::Test, 4),
+        (K::Check, 5),
+        (K::Case, 6),
+    ];
+    use Role as R;
+    let roles = [
+        (R::Config, 1),
+        (R::Tool, 2),
+        (R::InstallMarker, 3),
+        (R::ToolSettings, 4),
+        (R::Declared, 5),
+        (R::Counted, 6),
+        (R::Fact, 7),
+        (R::BuiltFrom, 16),
+        (R::BuiltFromFolder, 17),
+        (R::BuiltThroughLink, 18),
+        (R::Opened, 19),
+        (R::OpenedFolder, 20),
+        (R::OpenedLink, 21),
+        (R::Passed, 32),
+        (R::Skipped, 33),
+        (R::Failed, 34),
+        (R::Covered, 35),
+    ];
+    let says = [
+        (Says::Key, 1),
+        (Says::Asked, 2),
+        (Says::Built, 3),
+        (Says::Rests, 4),
+        (Says::Origin, 5),
+    ];
+    let same = kinds.iter().all(|(kind, number)| *kind as u8 == *number)
+        && roles.iter().all(|(role, number)| *role as u8 == *number)
+        && says.iter().all(|(says, number)| *says as u8 == *number);
+    assert!(
+        same,
+        "stored graphs hold these numbers, so add one and change none"
+    );
+}

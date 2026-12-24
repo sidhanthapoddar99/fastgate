@@ -83,6 +83,8 @@ fastgate-diag = { path = "crates/shared/diag" }
 fastgate-fake-systemd = { path = "crates/shared/fake-systemd" }
 fastgate-exec = { path = "crates/engine/exec" }
 fastgate-link = { path = "crates/engine/link" }
+# Its default feature builds SQLite for its own tests.
+fastgate-graph = { path = "crates/data/graph", default-features = false }
 fastgate-store = { path = "crates/data/store" }
 fastgate-update = { path = "crates/services/update" }
 fastgate-vulnerabilities = { path = "crates/checks/vulnerabilities", default-features = false }

@@ -6,6 +6,7 @@ use crate::common::interrupt::{interrupt_when, kills_fastgate};
 use crate::common::{commit, document, target};
 use serde_json::Value;
 use std::fs;
+use std::path::Path;
 
 const SHARE: &str = "[share]\ncpu = '4'\nmemory = '2GiB'\n";
 const PROGRAM: &str = env!("CARGO_BIN_EXE_fastgate");
@@ -155,6 +156,42 @@ fn a_run_stopped_while_a_case_is_red_ends_the_pass() {
         fs::remove_dir_all(project.git.join("red")).expect("removed");
         project.fresh_once(&format!("a case was red when {words} was stopped"));
     }
+}
+
+/// A person sees the red case at once, and by then nothing may answer for it any more.
+#[test]
+fn a_red_case_is_in_the_run_graph_while_its_target_still_runs() {
+    let project = two_cases();
+    let case = "if mkdir 'GIT/first'; then touch 'GIT/began'\n\
+                while [ ! -e 'GIT/go' ]; do sleep 0.05; done; exit 1; fi\n\
+                touch 'GIT/ready'\nsleep 60\n";
+    project.write("case", case);
+    let graph = || {
+        let list = |folder: &Path| fs::read_dir(folder).expect("listed");
+        let graphs = project.sample.home.path().join("fastgate/run-graphs");
+        let graph = list(&graphs).next().expect("a graph").expect("read");
+        let files = list(&graph.path()).map(|file| file.expect("read").path());
+        let logs = files.filter(|file| file.extension().is_some_and(|end| end == "log"));
+        logs.map(|log| fs::read(log).expect("a log"))
+            .collect::<Vec<_>>()
+    };
+    let is_there = |name: &str| project.git.join(name).is_file();
+    let (mut began, mut red) = (None, None);
+    let mut command = project.sample.kept_command();
+    command.envs(project.capacity);
+    command.args(["run", "--json", "--no-fail-fast", "t"]);
+    let out = interrupt_when(&mut command, || {
+        if began.is_none() && is_there("began") {
+            began = Some(graph());
+            project.write(".git/go", "");
+        }
+        if is_there("ready") {
+            red = Some(graph());
+        }
+        red.is_some()
+    });
+    assert_eq!(out.status.code(), Some(130), "{out:?}");
+    assert!(began.is_some() && began != red, "only the start is there");
 }
 
 /// A script under a lease can stop a run of its own, as `timeout` does, and start the next one.

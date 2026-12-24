@@ -155,6 +155,9 @@ impl<G: RunGraph> RunGraph for Recording<'_, G> {
 /// Whether somebody may act on what the piece says, so that it must be on the disk by then. The
 /// graph has the same rule, and this is not that one.
 pub(super) fn is_told(piece: &Piece) -> bool {
-    let told = |end: &crate::End| matches!(end.how, How::Judged(_) | How::Lost);
+    let told = |end: &crate::End| match &end.how {
+        How::Judged(outcome) => matches!(outcome.state, State::Red | State::Flaky),
+        how => *how == How::Lost,
+    };
     piece.ends.iter().any(told) || piece.reds.len() + piece.withdrawn.len() > 0
 }

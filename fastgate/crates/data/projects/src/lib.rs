@@ -13,6 +13,7 @@ mod removal;
 mod tests;
 
 pub use choice::{Choice, Chosen, Filter, Kept};
+pub use graphs::fold as fold_graphs;
 pub use holds::Bytes;
 pub use list::{Project, read, temporary};
 pub use removal::{Removal, Removed, Stopped, Swept, sweep};

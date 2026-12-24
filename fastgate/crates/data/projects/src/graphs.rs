@@ -2,8 +2,10 @@
 //! missed costs a run and never an answer. That is why it goes by itself, and a project does not.
 
 use crate::removal::{self, Swept};
-use fastgate_store::Home;
+use fastgate_graph::{Answer, Folded, Graph, RunGraph};
 use fastgate_store::run_graphs::{self, Kept};
+use fastgate_store::{Home, ProjectId};
+use std::io;
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -13,6 +15,8 @@ const UNUSED: Duration = DAY.saturating_mul(90);
 /// How long it stays when its repository is gone, or when it does not say whose it is. A disk that
 /// is not mounted looks as if everything on it were gone.
 const GONE: Duration = DAY.saturating_mul(7);
+/// How long a removal waits for whoever writes into a graph, which takes a moment.
+const PATIENCE: Duration = Duration::from_millis(500);
 
 /// Removes them as far as it comes until then. The caller holds the turn of removals.
 pub(crate) fn sweep(home: &Home, now: SystemTime, until: Instant, swept: &mut Swept) {
@@ -29,16 +33,49 @@ pub(crate) fn sweep(home: &Home, now: SystemTime, until: Instant, swept: &mut Sw
             return;
         }
         // In one step, so that nobody opens a half of it.
-        match removal::move_aside(&graph.folder) {
-            Ok(aside) => {
+        let move_it = || {
+            // A run may have come since the graphs were listed.
+            let still = is_old(&graph.again(), now);
+            still.then(|| removal::move_aside(&graph.folder))
+        };
+        match while_still(&graph.folder, move_it) {
+            Ok(Some(Some(Ok(aside)))) => {
                 swept.graphs += 1;
                 swept.delete(&aside, until);
             }
-            Err(e) => swept
+            // Somebody is at it, so it is needed after all.
+            Ok(None | Some(None)) => {}
+            Ok(Some(Some(Err(e)))) | Err(e) => swept
                 .failed
                 .push(format!("{}: {e}", graph.folder.display())),
         }
     }
+}
+
+/// Folds the long logs of the graphs of `project`, for a command that gave its answer, until the time
+/// is up. Gives how many of them had outgrown what their newest results need and were begun anew.
+pub fn fold(home: &Home, project: &ProjectId, until: Instant) -> usize {
+    let all = run_graphs::all(home).unwrap_or_default().into_iter();
+    let own = all.filter(|graph| graph.project.as_ref() == Some(project));
+    let long = own.filter(|graph| Graph::is_long(&graph.folder));
+    // Trouble with a graph is for the next run that writes into it, which says it.
+    let anew = |graph: &Kept| fold_one(&graph.folder, until).unwrap_or(false);
+    long.filter(anew).count()
+}
+
+fn fold_one(folder: &Path, until: Instant) -> Answer<bool> {
+    let mut graph = Graph::open(folder)?;
+    let folded = graph.fold(&|| Instant::now() >= until)?;
+    if folded != Folded::Done || !graph.has_outgrown()? {
+        return Ok(false);
+    }
+    graph.begin_anew().map(|_| true)
+}
+
+/// Runs `step` while no run writes into the graph in `folder`, or gives `None` when somebody goes on
+/// writing. What a run writes while the folder goes away would be lost, a failure too.
+pub(crate) fn while_still<T>(folder: &Path, step: impl FnOnce() -> T) -> io::Result<Option<T>> {
+    Graph::while_still(folder, PATIENCE, step).map_err(io::Error::other)
 }
 
 /// Whether nobody needs it. A time that is not known, or lies ahead, is no reason.

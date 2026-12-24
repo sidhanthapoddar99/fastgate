@@ -53,6 +53,11 @@ impl CaseKeys {
         self.digest(b"fast-gate result key\0", digest)
     }
 
+    /// An opaque key of a work in a run graph, for the same reason.
+    pub fn for_graph(&self, digest: &[u8; 32]) -> [u8; 32] {
+        self.digest(b"fast-gate graph key\0", digest)
+    }
+
     fn digest(&self, domain: &[u8], message: &[u8]) -> [u8; 32] {
         let mut inner_pad = [0x36; 64];
         let mut outer_pad = [0x5c; 64];

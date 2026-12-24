@@ -823,11 +823,15 @@ fn launch(
     if !looked {
         (req.mark)(&[t.name], Mark::Start);
     }
+    let tells_red = cache.as_deref().and_then(|cache| cache.tells_red(t.name));
     let mut first_red = None;
     let progress = &mut *stage.progress;
     let mut watched = |event: Event<'_>| {
         if first_red.is_none() && case_failed(&event) {
             first_red = Some(fastgate_base::time::now_ms());
+            if let Some(tells_red) = &tells_red {
+                tells_red.tell();
+            }
             if !looked {
                 (req.mark)(&[t.name], Mark::Failing);
             }

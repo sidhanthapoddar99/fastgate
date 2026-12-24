@@ -166,9 +166,8 @@ fn a_failed_sync_counts_only_after_all_was_written_again() {
     })));
     let first = room.start(0);
     failures.set(1);
-    room.judged(first, State::Green);
+    room.judged(first, State::Red);
     assert_eq!(writes.get() as u64, room.graph.log.end, "all of the log");
-    assert!(room.answers(0));
 
     let second = room.start(1);
     failures.set(2);
@@ -178,6 +177,13 @@ fn a_failed_sync_counts_only_after_all_was_written_again() {
     let known = |graph: &Graph| graph.log.mark(Mark::Synced).expect("a mark");
     assert!(known(&room.graph) < Some(room.graph.log.end));
     let third = room.start(2);
-    room.judged(third, State::Green);
+    room.judged(third, State::Red);
     assert_eq!(known(&room.graph), Some(room.graph.log.end));
+
+    let fourth = room.start(3);
+    room.judged(fourth, State::Green);
+    assert!(
+        known(&room.graph) < Some(room.graph.log.end),
+        "a green waits for no disk"
+    );
 }

@@ -36,6 +36,7 @@ tempfile.workspace = true
 
 [dev-dependencies]
 fastgate-base = { workspace = true, features = ["test-git"] }
+fastgate-graph.workspace = true
 fastgate-workspace = { workspace = true, features = ["test-project"] }
 # A test build takes its scratch from the fixture runtime, never the account's, and can run its
 # targets on a fake isolation backend.

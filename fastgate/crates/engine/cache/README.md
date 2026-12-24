@@ -11,6 +11,7 @@ The results cache: it fingerprints the inputs of a check, which are the whole ch
 | `declared` | `Place`, `Listing`, `Request`, `RunInputs`, `Whole`, `collect_shared_verdict`, `covered_units` and `search`: the checkout's files and the tools that a target's key counts, looked at before and after the command, so an input edited during the run refuses reuse. `ignored_hints` names the ignored files that a target's globs match |
 | `ordinary` | `Results`, the store of one project's passes and what lies beside them: `open_verdict`, `passes`, `take_back`, `verdict_key`, `verdict_cases`, `keep_names` and `case_names` for the `CaseNames` of a pass, the hints for files beside the index and the verdict notes. `VerdictKey`, `VerdictPass`, `VerdictScope`, `VerdictNote`, `VerdictState` and `PassCounts` |
 | `ordinary::Passes` | The one place that reads and writes a pass, for one run in one checkout: `look_up` and `accept` for a stored one, `may_store` and `store` for a new one, `since_failure`, `start` and `fail` for the marks that end older ones. `accept` and `store` ask for the marks in one step with the lock of the store, which each mark has alone. `Lookup` and `BoundLookup` (`Miss`, `Hit`, `Sample`, `Disabled`) are a reuse decision bound to its `Attempt`. `SampleRate` draws the one hit that a run checks, `NotStored` says why a pass is not kept, and `Distrust` what a wrong pass costs its target |
+| `graph` | What a run writes into the run graph beside its passes: `Beside`, the thread between a run and its graph, with `start`, `red`, `withdraw` and `finish`; `Work` and `Scope`, made from a `VerdictKey`; `Row`, one judged work with all that it rests on; and `withdraw_everywhere`, for a process that outlives a lost worker. The numbers that stand in a stored graph for roles and kinds are in `graph/numbers.rs`, and none of them ever changes its meaning |
 | `maintenance` | `status` and `prune`: inspect and retire only the cache files whose owner fastgate can verify. `Policy`, `Status`, `Pruned` and `Disable` |
 | `Unkeyable` | why a pass could not be keyed or reused, at the crate root. Its message never holds an input's value |
 
@@ -19,6 +20,7 @@ A verdict key holds the target triple the crate was built for, which `build.rs` 
 ## Depends on
 
 - `fastgate-base`, for the regular-file reads, atomic writes, file locks, hex, the credential-path check and the `PATH` lookup of a check's tools.
+- `fastgate-graph`, for the file format of a run graph.
 - `fastgate-workspace`, for the selection model that maps a unit to its paths, the Git file list and ignore rules, and the `[cache]` config section.
 - `fastgate-store`, for the cache home, the project ID and the folders each project's passes and runs live in.
 - `sha2` for the input and key digests, and `sha1` for the Git blob ID of a file's bytes.

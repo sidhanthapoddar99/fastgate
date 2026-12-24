@@ -52,7 +52,7 @@
 use super::{Pending, Run, Snapshot};
 use crate::session::{TargetReport, ended_red};
 use fastgate_cache::Unkeyable;
-use fastgate_cache::ordinary::{Why, Within};
+use fastgate_cache::ordinary::{Distrust, VerdictKey, Why, Within};
 use std::time::SystemTime;
 
 /// What a run remembers about a target.
@@ -75,6 +75,9 @@ impl Run<'_> {
     /// store as it is.
     pub fn mark(&mut self, target: &str, mark: Mark) -> bool {
         let some_cases = self.filters.on(target).is_some() && !self.always_runs(target);
+        if mark == Mark::Start {
+            self.graph_start(target);
+        }
         match mark {
             Mark::Start | Mark::Failing | Mark::Kept if some_cases => false,
             Mark::Start => self.mark_start(target),
@@ -90,12 +93,13 @@ impl Run<'_> {
         }
         if self.always_runs(target) {
             self.passes().fail(&self.always_failed(target));
+            self.graph_withdraw(target);
             return true;
         }
         let Some(pending) = self.pending.get(target) else {
             return false;
         };
-        self.passes().fail(&pending.choice.failed);
+        self.fail(target, &pending.choice.failed);
         true
     }
 
@@ -123,15 +127,27 @@ impl Run<'_> {
         let now = now.and_then(|after| self.keys(target, &pending.environment, after));
         match now {
             Some(now) if now.failed.selector == pending.choice.failed.selector => {}
-            Some(now) => self.passes().fail(&now.failed),
+            Some(now) => self.fail(target, &now.failed),
             None => self.mark_red_unknown(target),
         }
+    }
+
+    /// Remembers a failure of `target` under the key `failed`.
+    pub(super) fn fail(&self, target: &str, failed: &VerdictKey) {
+        self.passes().fail(failed);
+        self.graph_red(target, failed);
     }
 
     /// Remembers a red end of `target` over files that nobody knows any more, which ends every pass
     /// of it. A store that cannot be written keeps them, as after any other failure.
     pub(super) fn mark_red_unknown(&self, target: &str) {
-        let _ = self.store.take_back(target, Why::Red(self.invocation));
+        let _ = self.take_back(target, Why::Red(self.invocation));
+    }
+
+    /// Ends every pass of `target`.
+    pub(super) fn take_back(&self, target: &str, why: Why<'_>) -> Result<Distrust, Unkeyable> {
+        self.graph_withdraw(target);
+        self.store.take_back(target, why)
     }
 
     /// The start of a target ends the pass that this run found and does not reuse. One that found

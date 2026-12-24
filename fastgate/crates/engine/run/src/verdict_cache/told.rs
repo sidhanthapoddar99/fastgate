@@ -45,7 +45,7 @@ impl Run<'_> {
     /// Whether the report of `target`, which proved no pass, names all that a pass would have
     /// checked. A build that failed does not say what else it would have read, a check says what it
     /// read only when it found nothing, and no file that a test opened is read after a red run.
-    fn names_all(&self, target: &TargetReport, pending: &Pending) -> bool {
+    pub(super) fn names_all(&self, target: &TargetReport, pending: &Pending) -> bool {
         let red = || target.cases.iter().any(|c| c.status == CaseStatus::Failed);
         let mut said = target.diagnostics.iter();
         let mut unbuilt = || said.any(|said| said.code.id == TARGET_FAILED.id);

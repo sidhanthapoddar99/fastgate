@@ -1,4 +1,5 @@
 use super::*;
+use fastgate_graph::{Graph, NewName, Piece, Print, RunGraph};
 use fastgate_workspace::config::migrate::write_test_project;
 use fastgate_workspace::config::{Find, LoadOptions, load};
 use std::ffi::OsStr;
@@ -59,6 +60,33 @@ fn a_home_of_an_older_fastgate_gets_the_folder_of_the_note() {
     }
     let turn = Turn::take(&home, true).expect("a turn");
     assert!(turn.write());
+}
+
+/// It comes after every answer and waits for no look of the day.
+#[test]
+fn a_long_log_of_the_projects_run_graph_is_folded_after_the_answer() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let after = after(&dir.path().join("home"), dir.path(), Vec::new());
+    let place = fastgate_store::run_graphs::Place {
+        project: &after.project,
+        common_git_dir: dir.path(),
+        prefix: "",
+    };
+    let folder = place.make(&after.home).expect("a folder");
+    let mut graph = Graph::open(&folder).expect("a graph");
+    let long = NewName {
+        kind: 1,
+        print: Print([1; 16]),
+        text: vec![b'x'; 2 << 20],
+    };
+    let piece = Piece {
+        names: vec![long],
+        ..Piece::default()
+    };
+    graph.add(&piece).expect("a name");
+    assert!(Graph::is_long(&folder));
+    after.clean(true);
+    assert!(!Graph::is_long(&folder));
 }
 
 /// As on a full disk. Each run would look again after its answer.

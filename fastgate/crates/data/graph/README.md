@@ -1,13 +1,13 @@
 # fastgate-graph
 
-Owns the run graph of one project: what each piece of work read, found and made, and which of its outcomes still count. It is a file format of its own with one small set of calls. Nothing outside this crate knows the bytes. No other crate uses it yet.
+Owns the run graph of one project: what each piece of work read, found and made, and which of its outcomes still count. It is a file format of its own with one small set of calls. Nothing outside this crate knows the bytes. `fastgate-cache` writes into it what a run tells, and `fastgate-projects` folds and removes it.
 
 ## Public API
 
 | Type or call | What it gives |
 |---|---|
 | `RunGraph` | the calls, as a trait, so another store can stand behind them. In the tests SQLite does, as the judge |
-| `Graph` | the graph in one folder: `open` makes it when there is none, `start_over` puts a spoiled one aside and begins a new one, and `wants_fold` says when a fold is worth it |
+| `Graph` | the graph in one folder: `open` makes it when there is none, `start_over` puts a spoiled one aside and begins a new one, `wants_fold` and `is_long` say when a fold is worth it, `has_outgrown` says when it takes over 100 times the room of the newest result of each work, `begin_anew` then puts an empty one in its place, and `while_still` keeps every writer out while its folder is moved |
 | `add` | writes one `Piece`: names, sets, details, snapshots, starts, ends, reds, withdrawals and worktrees, as one frame that is there as a whole or not at all |
 | `find`, `Work::answers` | what is known of each work, and the proofs that may answer. There are none while another attempt is open in the scope |
 | `accept` | whether each chosen proof still answers, all from one moment in which nobody writes |
@@ -20,7 +20,7 @@ Owns the run graph of one project: what each piece of work read, found and made,
 
 A green counts when its attempt started after the last red of its scope and after the last withdrawal of its name, and when its list of found files is complete. `check.rs` holds that rule once, and `find`, `add`, `accept` and the fold ask it. An attempt of a process that died is ended as `How::Lost` by whoever finds it, and that counts as a red from then on.
 
-`add` returns when the piece is on the disk if it holds a red, a withdrawal or an outcome (`Piece::must_last`), and everything that was written before it is there too. A start alone needs no sync: after a power cut its process is gone, and it had told nobody anything.
+`add` returns when the piece is on the disk if it holds a failure or a withdrawal (`Piece::must_last`), and everything that was written before it is there too. A start and a green need no sync: a power cut that takes a green costs one more run, and the process of a lost start had told nobody anything.
 
 ## Files
 
@@ -38,7 +38,7 @@ The number in front is the format's. A change of the bytes takes the next number
 | Module | Its job |
 |---|---|
 | `model`, `calls`, `check` | the records, the calls, and the rule for what counts |
-| `graph` | one process's view: opening, looking, writing, folding, starting over |
+| `graph` | one process's view: opening, looking, writing, folding, starting over, and how large it may grow |
 | `log` | the log, its marks, its frames and what they say |
 | `pack` | the packed files |
 | `format` | how numbers, sets and outcomes are written, and the one place that touches the disk |

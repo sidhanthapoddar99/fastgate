@@ -12,21 +12,21 @@ use sha2::{Digest, Sha256};
 
 /// What a run asks of the target `t`.
 #[derive(Clone, Copy)]
-enum Asks {
+pub(super) enum Asks {
     All,
     Package,
     Filter,
 }
 
 /// Two targets, and a file outside the checkout that the build of `t` reads.
-struct Case {
-    checkout: Checkout,
-    read: std::path::PathBuf,
+pub(super) struct Case {
+    pub(super) checkout: Checkout,
+    pub(super) read: std::path::PathBuf,
     runs: Cell<u32>,
 }
 
 impl Case {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let checkout = Checkout::new(["t", "u"].map(str::to_owned).to_vec(), |_| "read.txt");
         let read = checkout.dir.path().join("read-by-the-build");
         fs::write(&read, "before").unwrap();
@@ -38,7 +38,7 @@ impl Case {
     }
 
     /// The report of `t`, green, with what its build read.
-    fn green(&self) -> TargetReport {
+    pub(super) fn green(&self) -> TargetReport {
         let mut report = passing_report(&["t"]).targets.remove(0);
         let bytes = fs::read(&self.read).unwrap();
         let read = CompiledDigest::File(Sha256::digest(bytes).into());
@@ -49,7 +49,7 @@ impl Case {
         report
     }
 
-    fn red(&self) -> TargetReport {
+    pub(super) fn red(&self) -> TargetReport {
         let mut report = self.green();
         report.status = TargetStatus::Failed;
         report.cases[0].status = CaseStatus::Failed;
@@ -58,7 +58,7 @@ impl Case {
 
     /// What a run of `t` that `asks` tells, which ends as `report` says unless a pass answers it.
     /// `meanwhile` happens while it runs.
-    fn told(
+    pub(super) fn told(
         &self,
         asks: Asks,
         report: impl FnOnce() -> TargetReport,
@@ -96,7 +96,7 @@ impl Case {
         (note.state, note.told)
     }
 
-    fn ended(&self, asks: Asks, report: TargetReport) -> (VerdictState, Told) {
+    pub(super) fn ended(&self, asks: Asks, report: TargetReport) -> (VerdictState, Told) {
         self.told(asks, || report, |_| {})
     }
 }

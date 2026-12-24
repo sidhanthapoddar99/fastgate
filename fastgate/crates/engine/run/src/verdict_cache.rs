@@ -15,6 +15,7 @@ mod containers;
 mod created;
 mod decide;
 mod filtered;
+mod graph;
 mod handoff;
 mod inside;
 mod key;
@@ -209,6 +210,7 @@ pub struct Run<'a> {
     /// Each looked-up target's digest of the key parts that no file holds, which its test
     /// programs' own keys hold.
     settled: BTreeMap<String, String>,
+    graph: graph::Graph<'a>,
     /// Whether the run is a read audit, which answers from no pass and stores or keeps nothing.
     audit: bool,
     always: Always,
@@ -431,6 +433,7 @@ impl<'a> Run<'a> {
             run_started: None,
             stale_shared_build: Vec::new(),
             settled: BTreeMap::new(),
+            graph: graph::Graph::new(run.home, run.project),
             audit: false,
             always: Always::Runs,
             unkeyed: BTreeMap::new(),
@@ -567,8 +570,10 @@ impl<'a> Run<'a> {
             .into_iter()
             .map(|(name, (key, mut note))| {
                 note.why = redactor.apply(&note.why);
-                if let Some(Err(why)) = &mut note.told.kept {
-                    *why = redactor.apply(why);
+                for told in [&mut note.told.kept, &mut note.told.graph] {
+                    if let Some(Err(why)) = told {
+                        *why = redactor.apply(why);
+                    }
                 }
                 note.compared_with = note.compared_with.map(|at| redactor.apply(&at));
                 note.preparation = self.preparation.get(&name).cloned();
@@ -729,8 +734,15 @@ impl<'a> Run<'a> {
             } else if note.state == VerdictState::Reused && target.reused.is_none() {
                 *note = fresh("the run could not retain the reuse evidence");
             }
+            if target.reused.is_none() {
+                let why = said
+                    .as_deref()
+                    .unwrap_or("the run had no look at it to end");
+                self.graph_lacks(&target.name, why);
+            }
             self.tell_kept(target, said);
         }
+        self.graph_finish();
         let redactor = self.redactor();
         let shadow = self.shadow.as_ref().map_or_else(BTreeMap::new, |ledger| {
             report
@@ -916,6 +928,7 @@ impl<'a> Run<'a> {
             self.list_compiled(&target.name, &extras.named);
         }
         self.tell_evidence(target, &pending, (extras.as_ref(), pass.is_some()));
+        self.graph_row(target, &pending, (extras.as_ref(), pass.as_ref()));
         let key = match (&pending.choice.grouped, target.build_mode) {
             (Some(grouped), Some("group")) => grouped,
             _ => &pending.choice.key,

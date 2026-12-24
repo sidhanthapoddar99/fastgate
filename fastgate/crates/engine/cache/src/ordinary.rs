@@ -31,6 +31,7 @@ pub use case_names::CaseNames;
 pub(crate) use passes::remembered;
 pub use passes::{BoundLookup, Distrust, Lookup, NotStored, PassKeys, Passes, Why, Within};
 pub use recipe::text_digest;
+pub(crate) use verdict::input_role;
 pub use verdict::{
     Cases, KeyedInputs, KeyedRun, SharedParts, VerdictKey, VerdictPass, VerdictScope, of_the_system,
 };
@@ -44,7 +45,7 @@ const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 pub struct Results {
     folder: PathBuf,
-    keys: fastgate_store::CaseKeys,
+    pub(crate) keys: fastgate_store::CaseKeys,
 }
 
 /// The target, and its disable marker, under which one attempt began.
@@ -270,4 +271,4 @@ fn unavailable(_: impl std::fmt::Debug) -> Unkeyable {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

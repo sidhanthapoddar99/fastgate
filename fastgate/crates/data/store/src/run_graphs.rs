@@ -105,6 +105,25 @@ pub struct Kept {
 }
 
 impl Kept {
+    /// What the graph in `folder` says now.
+    fn of(folder: PathBuf) -> Self {
+        let (note, written) = read(&folder.join(NOTE));
+        let made = || folder.symlink_metadata().and_then(|it| it.modified()).ok();
+        Self {
+            project: note
+                .as_ref()
+                .and_then(|it| ProjectId::explicit(&it.project).ok()),
+            used: written.or_else(made),
+            git_dir: note.and_then(|it| it.git_dir).map(PathBuf::from),
+            folder,
+        }
+    }
+
+    /// The same graph as it is now, because a run may have used it since it was listed.
+    pub fn again(&self) -> Self {
+        Self::of(self.folder.clone())
+    }
+
     /// Whether its repository is there no more. One that can not be looked at may be there.
     pub fn is_gone(&self) -> bool {
         let gone = |dir: &PathBuf| dir.try_exists().is_ok_and(|there| !there);
@@ -124,16 +143,7 @@ pub fn all(home: &Home) -> io::Result<Vec<Kept>> {
         if name.is_some_and(is_aside) || !folder.is_dir() {
             continue;
         }
-        let (note, written) = read(&folder.join(NOTE));
-        let made = || folder.symlink_metadata().and_then(|it| it.modified()).ok();
-        found.push(Kept {
-            project: note
-                .as_ref()
-                .and_then(|it| ProjectId::explicit(&it.project).ok()),
-            used: written.or_else(made),
-            git_dir: note.and_then(|it| it.git_dir).map(PathBuf::from),
-            folder,
-        });
+        found.push(Kept::of(folder));
     }
     Ok(found)
 }

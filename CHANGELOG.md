@@ -5,7 +5,8 @@
 Added
 
 - **fastgate keeps a run graph of each project:** what each check read, found and gave. It decides nothing yet, and your kept passes answer as before. All worktrees of a repository share one graph, and a second clone has its own. `[cache] run-graph = "off"` in the global config turns it off for every project; the default is `"beside"`.
-- `fastgate projects` shows the size of a project's run graph, and `fastgate projects remove` takes it along. A graph that no run used for 90 days goes by itself, and one whose repository is gone goes after a week.
+- `fastgate projects` shows the size of a project's run graph, and `fastgate projects remove` takes it along. A graph that no run used for 90 days goes by itself, and one whose repository is gone goes after a week. One that takes over 100 times the room of its newest results is begun anew after a run's answer, and a line says so.
+- Trouble with a run graph never fails, stops or reddens a run. The run goes on without it, and one line in `run-graph.log`, beside the logs of its targets, says why.
 
 ## 0.7.3
 

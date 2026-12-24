@@ -72,6 +72,7 @@ fastgate-fake-systemd.workspace = true
 
 [dev-dependencies]
 fastgate-base = { workspace = true, features = ["test-git"] }
+fastgate-graph.workspace = true
 fastgate-workspace = { workspace = true, features = ["test-project"] }
 fastgate-db = { workspace = true, features = ["test-fixtures"] }
 # A test build takes its scratch from the fixture runtime, never the account's, and has the fake

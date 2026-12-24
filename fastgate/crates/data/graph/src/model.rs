@@ -249,13 +249,17 @@ pub struct Piece {
 }
 
 impl Piece {
-    /// Whether it tells an outcome or takes proofs away. Then it is on the disk when the call
-    /// returns, together with all that was written before it. The rest reaches the disk later: a
-    /// start outlives its process, and after a power cut its attempt is over without having told
-    /// anything.
+    /// Whether it takes proofs away, as every failure does. Then it is on the disk when the call
+    /// returns, together with all that was written before it. The rest reaches the disk later. A
+    /// green that a power cut takes costs one more run, and the start of its attempt was written
+    /// before it. An attempt whose start is lost has told nobody anything.
     pub fn must_last(&self) -> bool {
-        let tells = |end: &End| end.how != How::Stopped;
-        !self.withdrawn.is_empty() || !self.reds.is_empty() || self.ends.iter().any(tells)
+        let takes = |end: &End| match &end.how {
+            How::Stopped => false,
+            How::Lost => true,
+            How::Judged(outcome) => outcome.state != State::Green,
+        };
+        !self.withdrawn.is_empty() || !self.reds.is_empty() || self.ends.iter().any(takes)
     }
 }
 

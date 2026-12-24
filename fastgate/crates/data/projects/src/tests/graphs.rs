@@ -3,6 +3,9 @@
 use super::removals::id;
 use crate::removal::{Removal, Swept};
 use crate::{graphs, list};
+use fastgate_graph::{
+    End, Graph, How, NewDetail, NewName, NewSet, Outcome, Piece, Print, RunGraph, Start, State,
+};
 use fastgate_store::run_graphs::{self, Place};
 use fastgate_store::{Area, Home};
 use std::fs;
@@ -94,6 +97,127 @@ fn a_sweep_whose_time_is_up_leaves_no_half_and_the_next_one_ends_it() {
     assert!(!swept.more && swept.graphs == 1);
     let left = fs::read_dir(f.home.path(Area::RunGraphs)).expect("listed");
     assert_eq!(left.count(), 0);
+}
+
+/// A run opens the graph after the sweep has found it unused. What it writes, a failure too, must not
+/// go away with the folder.
+#[test]
+fn a_graph_that_a_run_takes_up_during_the_sweep_stays() {
+    let f = Fixture::new();
+    let folder = f.graph("old", true, 91);
+    let note = folder.join("place.json");
+    let hold = |millis, used: bool| {
+        let (folder, note) = (folder.clone(), note.clone());
+        let (tell, held) = std::sync::mpsc::channel();
+        let run = std::thread::spawn(move || {
+            let write = || {
+                tell.send(()).expect("the test listens");
+                std::thread::sleep(Duration::from_millis(millis));
+                if used {
+                    aged(&note, 0);
+                }
+            };
+            Graph::while_still(&folder, Duration::ZERO, write).expect("the lock")
+        });
+        held.recv().expect("the lock is held");
+        run
+    };
+    let run = hold(1_000, false);
+    assert_eq!(f.sweep(later()).graphs, 0, "somebody goes on writing");
+    assert_eq!(run.join().expect("no panic"), Some(()));
+    let run = hold(100, true);
+    assert_eq!(f.sweep(later()).graphs, 0, "it was used just now");
+    assert_eq!(run.join().expect("no panic"), Some(()));
+    assert!(folder.join("1-1.log").exists());
+}
+
+/// Writes results of one work name into the graph in `folder`, each with 16 KB of its own.
+fn results(folder: &Path, count: u8) {
+    let mut graph = Graph::open(folder).expect("a graph");
+    let print = |kind: u8, n: u8| Print([kind; 16].map(|byte| byte.wrapping_mul(31) ^ n));
+    let name = NewName {
+        kind: 1,
+        print: print(1, 0),
+        text: b"t".to_vec(),
+    };
+    let names = Piece {
+        names: vec![name],
+        ..Piece::default()
+    };
+    let name = graph.add(&names).expect("a name").names[0];
+    for n in 0..count {
+        let detail = NewDetail {
+            print: print(2, n),
+            version: 1,
+            bytes: [n, 1, 2, 3].repeat(4 << 10),
+        };
+        let start = Start {
+            work: print(3, n),
+            name,
+            scope: print(3, n),
+            run: 1,
+        };
+        let piece = Piece {
+            sets: vec![NewSet {
+                print: print(4, 0),
+                entries: Vec::new(),
+            }],
+            details: vec![detail],
+            starts: vec![start],
+            ..Piece::default()
+        };
+        let added = graph.add(&piece).expect("a start");
+        let outcome = Outcome {
+            proof: print(5, n),
+            asked: Print::ABSENT,
+            reads: added.sets[0],
+            found: None,
+            state: State::Green,
+            run: 1,
+            at: 1,
+            tied: Print::ABSENT,
+            snapshot: None,
+            made: Vec::new(),
+            details: vec![(1, added.details[0])],
+        };
+        let end = End {
+            attempt: added.attempts[0],
+            how: How::Judged(outcome),
+        };
+        let end = Piece {
+            ends: vec![end],
+            ..Piece::default()
+        };
+        graph.add(&end).expect("an end");
+    }
+}
+
+#[test]
+fn a_long_log_is_folded_after_an_answer_and_a_graph_that_outgrew_its_results_begins_anew() {
+    let f = Fixture::new();
+    let made = |name, count| {
+        let folder = f.graph(name, true, 0);
+        fs::remove_file(folder.join("1-1.log")).expect("no graph yet");
+        results(&folder, count);
+        folder
+    };
+    let (own, large, other) = (made("own", 80), made("large", 160), made("other", 80));
+    let fold = |project| graphs::fold(&f.home, &id(project), later());
+    assert_eq!((fold("own"), fold("large")), (0, 1));
+    assert!(!Graph::is_long(&own) && !Graph::is_long(&large) && Graph::is_long(&other));
+    let size = |folder: &Path| -> u64 {
+        let files = fs::read_dir(folder).expect("listed");
+        files
+            .map(|file| file.unwrap().metadata().unwrap().len())
+            .sum()
+    };
+    assert!(
+        size(&own) > 1 << 20 && size(&large) < 1 << 19,
+        "{}",
+        size(&large)
+    );
+    assert_eq!(graphs::fold(&f.home, &id("other"), Instant::now()), 0);
+    assert!(Graph::is_long(&other), "no time was left");
 }
 
 #[test]

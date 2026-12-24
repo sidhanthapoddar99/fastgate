@@ -6,6 +6,7 @@ mod anew;
 mod files;
 mod fold;
 mod look;
+mod size;
 mod writing;
 
 use crate::calls::still;
@@ -19,6 +20,7 @@ use files::{Lock, Member, log_path, members, pack_path};
 use look::withdrawn_in;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 /// The run graph in one folder.
 pub struct Graph {
@@ -154,10 +156,27 @@ impl Graph {
         self.log.set(Mark::Synced)
     }
 
-    /// Whether the log has grown so long that reading it at every start costs more than a fold now
-    /// and then.
-    pub fn wants_fold(&self) -> bool {
-        self.log.len() > 1 << 20
+    /// Runs `step` while nobody writes into the graph in `folder` or folds it, such as one that
+    /// moves the folder away. Whoever waited for the lock then finds that its graph is gone.
+    /// `None` when somebody is at it for longer than `patience`.
+    pub fn while_still<T>(
+        folder: &Path,
+        patience: Duration,
+        step: impl FnOnce() -> T,
+    ) -> Answer<Option<T>> {
+        let until = Instant::now() + patience;
+        let take = |lock: Lock| loop {
+            let taken = lock.take_if_free(folder)?;
+            if taken.is_some() || Instant::now() >= until {
+                return Ok(taken);
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let Some(_no_fold) = take(Lock::Fold)? else {
+            return Ok(None);
+        };
+        let nobody_writes = take(Lock::Write)?;
+        Ok(nobody_writes.map(|_lock| step()))
     }
 }
 

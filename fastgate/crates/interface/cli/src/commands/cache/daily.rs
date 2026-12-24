@@ -27,6 +27,9 @@ use std::time::{Duration, Instant};
 
 /// How long a command that gave its answer goes on for the look. The next one does the rest.
 const AFTER_AN_ANSWER: Duration = Duration::from_secs(2);
+/// How long it may go on for a fold of the project's run graph. That comes once for each megabyte
+/// that the runs wrote, and one that is broken off begins from the start the next time.
+const FOLDING: Duration = Duration::from_secs(10);
 /// The file in [`Area::Cleanup`] that holds a [`Day`].
 const LAST_LOOK: &str = "last-look.json";
 /// The lock of who looks. A file of its own, because each write puts a new file at [`LAST_LOOK`].
@@ -152,12 +155,24 @@ impl AfterAnswer {
         let _ =
             fastgate_cache::maintenance::trim_passes(&self.home, &self.project, self.pass_limit);
         let mut said = self.made_room.take().unwrap_or_default();
+        said.extend(self.fold_graphs());
         said.extend(self.look());
         if !quiet {
             for line in said {
                 let _ = writeln!(io::stderr().lock(), "fastgate: {line}");
             }
         }
+    }
+
+    /// Folds what the project's runs told its run graph, when that has grown long.
+    fn fold_graphs(&self) -> Option<String> {
+        let until = Instant::now() + FOLDING;
+        let anew = fastgate_projects::fold_graphs(&self.home, &self.project, until);
+        (anew > 0).then(|| {
+            "began the run graph of this project anew, because it had grown to over 100 times what \
+             the newest results need"
+                .to_owned()
+        })
     }
 
     /// The look of the day, when it is due, with a line for each thing that went.

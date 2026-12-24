@@ -147,7 +147,14 @@ impl<'a> Removal<'a> {
         let folders = holds::folders(self.home, area, project);
         let folders = folders.map_err(|e| io_fault(&self.home.path(area), "listed", &e))?;
         for from in folders {
-            self.move_folder(area, project, &from)?;
+            if area != Area::RunGraphs {
+                self.move_folder(area, project, &from)?;
+                continue;
+            }
+            let moved = graphs::while_still(&from, || self.move_folder(area, project, &from));
+            let moved = moved.map_err(|e| io_fault(&from, "locked", &e))?;
+            let busy = || io::Error::from(io::ErrorKind::WouldBlock);
+            moved.unwrap_or_else(|| Err(io_fault(&from, "moved", &busy())))?;
         }
         Ok(())
     }

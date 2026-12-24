@@ -36,6 +36,32 @@ fn a_note_stays_until_the_passes_are_ended() {
     assert_eq!(ends.left(false).leaves, BTreeSet::new());
 }
 
+/// The run graph would answer with what was green before the worker was lost.
+#[test]
+fn a_lost_worker_ends_what_the_run_graph_knows_too() {
+    let (folder, home, project) = fixture();
+    let place = fastgate_store::run_graphs::Place {
+        project: &project,
+        common_git_dir: folder.path(),
+        prefix: "",
+    };
+    let graph = place.make(&home).expect("a folder");
+    let written = || {
+        let files = std::fs::read_dir(&graph).expect("listed");
+        let is_log = |path: &PathBuf| path.extension().is_some_and(|end| end == "log");
+        let log = files.map(|file| file.expect("a file").path()).find(is_log);
+        log.map(|log| std::fs::read(log).expect("a log"))
+    };
+    let ends = ends(&home, &project, "run");
+    end_lost((&home, &project), LEASE, false);
+    assert_eq!(written(), None, "nothing was lost");
+    ends.note("lost", &BTreeMap::from([("the-lost-target", false)]));
+    end_lost((&home, &project), LEASE, false);
+    let log = written().expect("a graph");
+    let name = b"the-lost-target";
+    assert!(log.windows(name.len()).any(|text| text == name));
+}
+
 /// A script can run two commands side by side under its lease, and stop one of them.
 #[test]
 fn a_command_that_is_stopped_leaves_the_notes_of_the_one_beside_it() {
