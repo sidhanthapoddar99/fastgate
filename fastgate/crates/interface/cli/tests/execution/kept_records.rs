@@ -146,7 +146,7 @@ command = ["sleep", "30"]
 [target.held]
 runner = "command"
 per-file = { files = ["held/*.txt"], command = ["sh", "{file}"] }
-threads = 1
+parallel = false
 [target.never]
 runner = "command"
 command = ["true"]

@@ -81,11 +81,12 @@ fn write_fixture(dir: &Path, lanes: u32) {
 }
 
 fn settings(threads: u32) -> String {
+    let parallel = threads > 1;
     NATIVE
         .replace("cpu = \"2\"", &format!("cpu = \"{threads}\""))
         .replace(
             "manifest = \"Cargo.toml\"",
-            &format!("manifest = \"Cargo.toml\"\nthreads = {threads}"),
+            &format!("manifest = \"Cargo.toml\"\nparallel = {parallel}"),
         )
 }
 

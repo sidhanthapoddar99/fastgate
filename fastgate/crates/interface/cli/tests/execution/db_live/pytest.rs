@@ -30,7 +30,7 @@ runner = "pytest"
 executable = "{python}"
 database = "d"
 worker-urls-env = "WORKER_URLS"
-threads = 2
+parallel = true
 split = false
 cache-inputs = "never"
 budget = "1m"
@@ -59,7 +59,7 @@ fn a_failed_case_is_told_beside_a_process_that_a_template_build_left() {
     let leaves = "\"sleep 304 </dev/null >/dev/null 2>&1 &\"";
     let config = format!(
         "[target.py]\nrunner = \"pytest\"\nexecutable = \"{python}\"\ndatabase = \"d\"\n\
-         worker-urls-env = \"WORKER_URLS\"\nthreads = 2\nsplit = false\ncache-inputs = \"never\"\n\
+         worker-urls-env = \"WORKER_URLS\"\nparallel = true\nsplit = false\ncache-inputs = \"never\"\n\
          budget = \"1m\"\n{}",
         database.replace("\"true\"", leaves)
     );
@@ -216,7 +216,7 @@ fn configure_kill(sample: &Sample, wait: bool) {
 runner = "pytest"
 database = "d"
 worker-urls-env = "WORKER_URLS"
-threads = 1
+parallel = false
 split = false
 cache-inputs = "never"
 budget = "30s"
@@ -376,7 +376,7 @@ without = ["lint", "typecheck"]
 runner = "pytest"
 database = "d"
 worker-urls-env = "WORKER_URLS"
-threads = 1
+parallel = false
 split = false
 cache-inputs = "never"
 budget = "30s"

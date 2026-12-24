@@ -39,7 +39,7 @@ fn plain(tool: SuiteTool) -> Suite {
         args: Vec::new(),
         executable: None,
         launcher: Vec::new(),
-        threads: None,
+        parallel: true,
     }
 }
 
@@ -97,17 +97,15 @@ fn the_shared_keys_reach_every_tool_that_reads_them() {
     for runner in ["vitest", "jest", "bun"] {
         let body = format!(
             "runner = '{runner}'\npaths = ['src']\nargs = ['--bail']\nexecutable = 'bin/tool'\n\
-             launcher = ['mise', 'exec', '--']\nthreads = 4"
+             launcher = ['mise', 'exec', '--']\nparallel = false"
         );
         let suite = suite(&root, &body);
         assert_eq!(suite.paths, ["src"]);
         assert_eq!(suite.args, ["--bail"]);
         assert_eq!(suite.executable, Some(root.join("bin/tool")));
         assert_eq!(suite.launcher, ["mise", "exec", "--"]);
-        assert_eq!(suite.threads, NonZeroU32::new(4));
-        let kind = RunKind::Suite(suite);
-        assert_eq!(kind.thread_cap(), NonZeroU32::new(4));
-        assert_eq!(kind.command_width(), None, "a ceiling is no exact width");
+        assert!(!suite.parallel);
+        assert!(RunKind::Suite(suite).one_thread());
     }
 }
 

@@ -8,7 +8,7 @@
 
 use super::join::{
     Place, Resolver, Spec, Trail, wide_budget_paths, wide_clippy_all_targets_paths,
-    wide_clippy_no_deps_paths, wide_threads_paths,
+    wide_clippy_no_deps_paths, wide_parallel_paths,
 };
 use super::runs::{DEFAULT_TIMEOUT, Run, RunKind};
 use crate::config::keys::project::{Runner, Tier};
@@ -17,7 +17,6 @@ use crate::config::keys::test_profile::{PACKAGE_PROFILE_FIELDS, TestProfile};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::num::NonZeroU32;
 
 /// Raised whenever a field changes meaning or the rule turning fields into tool arguments changes.
 pub const SETTINGS_SCHEMA: u32 = 2;
@@ -26,7 +25,7 @@ pub const SETTINGS_SCHEMA: u32 = 2;
 /// `config explain <target> <key>`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TargetSetting {
-    Threads,
+    Parallel,
     Budget,
     Timeout,
     Tier,
@@ -60,7 +59,7 @@ impl TargetSetting {
     /// Every target setting in a fixed order, for exhaustive tests.
     pub const fn all() -> &'static [Self] {
         &[
-            Self::Threads,
+            Self::Parallel,
             Self::Budget,
             Self::Timeout,
             Self::Tier,
@@ -89,7 +88,7 @@ impl TargetSetting {
     pub fn participation(self, def: &TargetDef) -> KeyParticipation {
         let stores_pass = stores_verdict_pass(def);
         match self {
-            Self::Budget | Self::Timeout | Self::Threads => KeyParticipation {
+            Self::Budget | Self::Timeout | Self::Parallel => KeyParticipation {
                 in_pass_key: stores_pass,
                 in_group_key: false,
             },
@@ -191,7 +190,7 @@ pub struct RunSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub budget_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub threads: Option<NonZeroU32>,
+    pub parallel: Option<bool>,
     pub timeout_ms: u64,
 }
 
@@ -199,7 +198,7 @@ impl Default for RunSettings {
     fn default() -> Self {
         Self {
             budget_ms: None,
-            threads: None,
+            parallel: None,
             timeout_ms: duration_ms(DEFAULT_TIMEOUT),
         }
     }
@@ -222,20 +221,18 @@ pub(super) fn resolve_target(
     def: &TargetDef,
     run: &Run,
 ) -> (EffectiveSettings, BTreeMap<String, Place>) {
-    let (build, threads) = match &run.kind {
-        RunKind::Rust(rust) => (rust.build.settings.clone(), rust.threads),
-        RunKind::Go(go) => (BuildSettings::default(), go.threads),
-        RunKind::Suite(suite) => (BuildSettings::default(), suite.threads),
-        RunKind::Command { threads, .. } => (BuildSettings::default(), *threads),
-        RunKind::PerFile(pf) => (BuildSettings::default(), pf.threads),
-        RunKind::Parts(_) => (BuildSettings::default(), None),
+    let build = match &run.kind {
+        RunKind::Rust(rust) => rust.build.settings.clone(),
+        _ => BuildSettings::default(),
     };
+    let usual = !matches!(run.kind, RunKind::Command { .. });
+    let parallel = Some(run.kind.parallel()).filter(|parallel| *parallel != usual);
     let settings = EffectiveSettings {
         schema: SETTINGS_SCHEMA,
         build,
         run: RunSettings {
             budget_ms: run.budget.map(duration_ms),
-            threads,
+            parallel,
             timeout_ms: duration_ms(run.timeout),
         },
     };
@@ -253,15 +250,17 @@ fn collect_sources(resolver: &Resolver, name: &str, def: &TargetDef) -> BTreeMap
         let Some(place) = trail(resolver, name, def, setting, key).winner else {
             return;
         };
-        // A report names no built-in level for dependencies, because the profile's own row has it.
+        // A report names no built-in level for dependencies, because the profile's own row has it,
+        // and no built-in `parallel`, because the settings hold only one that differs.
         let built_in = place.source.as_deref() == Some("built-in");
-        if !(built_in && setting == TargetSetting::RustProfileDepsDebug) {
+        let unsaid = [TargetSetting::RustProfileDepsDebug, TargetSetting::Parallel];
+        if !(built_in && unsaid.contains(&setting)) {
             sources.insert(key.to_owned(), place);
         }
     };
     add(TargetSetting::Timeout, "timeout");
     add(TargetSetting::Budget, "budget");
-    add(TargetSetting::Threads, "threads");
+    add(TargetSetting::Parallel, "parallel");
     if def.runner == Runner::Rust && def.profile.is_none() {
         for (setting, key) in PROFILE_SETTINGS {
             add(setting, key);
@@ -341,11 +340,11 @@ pub(in crate::config) fn trail(
     let inherited: [&[&str]; 2] = [&dependencies, &profile];
     let debug_off = (field == "debug").then(|| json!(0));
     let (named, wide_paths, built_in): (_, &[&[&str]], _) = match setting {
-        S::Threads => (
-            Some(&own[..]),
-            wide_threads_paths(def.runner, def.rung),
-            None,
-        ),
+        S::Parallel => {
+            let usual = def.runner != Runner::Command || def.per_file.is_some();
+            let wide = wide_parallel_paths(def.runner, def.rung);
+            (Some(&own[..]), wide, Some(json!(usual)))
+        }
         S::Budget if reports_cases(def) => {
             let fast = def.tier.unwrap_or_else(|| resolver.tier()) == Tier::Fast;
             let built_in = fast.then(|| json!("30s"));

@@ -4,13 +4,23 @@ use fastgate_workspace::config::RunKind;
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
-/// The most threads a ready leaf can use in a parallel run. A command with
-/// no width of its own keeps its one-thread default beside other targets.
+/// The most threads a ready leaf can use in a parallel run: all there are, unless it runs one test
+/// after another or is a command that does not read its number of threads.
 pub fn leaf_width(kind: &RunKind) -> u32 {
     match kind {
-        RunKind::Command { .. } => kind.command_width().unwrap_or(1),
         RunKind::Parts(_) => unreachable!("an assigned job is a leaf"),
-        _ => kind.thread_cap().map_or(u32::MAX, NonZeroU32::get),
+        _ if kind.parallel() => u32::MAX,
+        _ => 1,
+    }
+}
+
+/// The most threads a leaf can use beside `copies` copies of each of its resources. A command starts
+/// one process for each fixed copy, so more threads than copies have nothing to do.
+pub fn width_beside(kind: &RunKind, copies: u32) -> u32 {
+    let width = leaf_width(kind);
+    match kind {
+        RunKind::Command { .. } if copies > 1 => width.min(copies),
+        _ => width,
     }
 }
 
@@ -47,8 +57,9 @@ struct Leaf<Id> {
 impl<'a, Id> From<Ready<'a, Id>> for Leaf<Id> {
     fn from(ready: Ready<'a, Id>) -> Self {
         let kind = ready.kind;
-        let copies = ready.copies.min(leaf_width(kind));
-        let ceiling = useful_width(kind, ready.cases).max(copies);
+        let most = width_beside(kind, ready.copies);
+        let copies = ready.copies.min(most);
+        let ceiling = useful_width(kind, ready.cases).min(most).max(copies);
         Self {
             id: ready.id,
             max: ready
@@ -215,11 +226,10 @@ fn fill<Id: Ord + Clone>(
     widths
 }
 
-/// How many test processes a runner starts at once: its grant, within its declared cap, and at
-/// least one.
-pub fn test_width(cap: Option<std::num::NonZeroU32>, granted: u32) -> u32 {
-    cap.map_or(granted, |threads| granted.min(threads.get()))
-        .max(1)
+/// How many test processes a runner starts at once: all of its grant, or one when its tests may not
+/// run side by side.
+pub fn test_width(parallel: bool, granted: u32) -> u32 {
+    if parallel { granted.max(1) } else { 1 }
 }
 
 #[cfg(test)]

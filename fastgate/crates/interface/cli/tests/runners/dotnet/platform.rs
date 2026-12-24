@@ -22,7 +22,7 @@ fn modules_that_can_write_a_report_are_asked_for_one() {
         ("Microsoft.Testing.Extensions.TrxReport", "--report-trx"),
     ] {
         let project = project(
-            "threads = 2\nprofile = 'Release'\nargs = ['--coverage']",
+            "profile = 'Release'\nargs = ['--coverage']",
             &format!(r#","{package}/2.0.0":{{}}"#),
         );
         project.reports("one", A, &[("Adds", "Passed")]);

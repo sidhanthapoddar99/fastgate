@@ -282,13 +282,13 @@ show-insights = false
 [test]
 budget = \"20s\"
 fail-fast = false
-threads = 4
+parallel = true
 
 [rust]
-threads = 6
+parallel = false
 
 [rust.test]
-threads = 4
+parallel = true
 budget = \"25s\"
 build-once = true
 one-target = \"alone\"
@@ -299,10 +299,10 @@ debug = \"project\"
 incremental = true
 
 [go]
-threads = 2
+parallel = true
 
 [go.test]
-threads = 2
+parallel = true
 budget = \"15s\"
 
 [cache]

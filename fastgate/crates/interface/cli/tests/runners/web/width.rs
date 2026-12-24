@@ -9,7 +9,7 @@ use crate::common::{FIXED_QUEUE, code};
 #[test]
 fn a_suite_without_a_number_waits_for_half_and_then_takes_what_its_tests_can_use() {
     let project = Project::new(
-        "runner = 'jest'\n[target.peer]\nrunner = 'command'\nthreads = 3\n\
+        "runner = 'jest'\n[target.peer]\nrunner = 'command'\nparallel = true\n\
          command = ['sh', '-c', 'echo $FASTGATE_LEASE_THREADS > peer.width']\n[share]\ncpu = '4'",
     );
     project.sample.write(

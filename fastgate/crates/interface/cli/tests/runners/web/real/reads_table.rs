@@ -10,11 +10,11 @@ const TABLE: &str = ".fastgate/reads.toml";
 const PROBE: &str = "notes.dat";
 /// The fixture's config with the tracked doc `notes.md` named in its boundary's `include`.
 const NAMED_DOC: &str = "[boundary.fixture]\npaths = ['**']\ninclude = ['notes.md']\n\
-                         [target.web]\nboundary = 'fixture'\nrunner = 'bun'\nthreads = 2\n";
+                         [target.web]\nboundary = 'fixture'\nrunner = 'bun'\nparallel = true\n";
 /// A boundary that holds the TypeScript and the package manifest and nothing else, so `data/`,
 /// `shared.txt` and the probe lie outside it.
 const CODE_LANE: &str = "[boundary.fixture]\npaths = ['*.ts', 'package.json']\n\
-                         [target.web]\nboundary = 'fixture'\nrunner = 'bun'\nthreads = 2\n";
+                         [target.web]\nboundary = 'fixture'\nrunner = 'bun'\nparallel = true\n";
 const TEST: &str = "import { expect, test } from 'bun:test';\nimport { value } from './api';\ntest('value', () => expect(value).toBe(1));\n";
 
 fn bun(test: &str, table: &str) -> Sample {

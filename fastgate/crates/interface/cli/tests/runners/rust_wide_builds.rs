@@ -156,7 +156,7 @@ fn gate(sample: &Sample, memory: &str) {
 #[test]
 fn a_build_goes_on_at_the_runs_full_width_when_its_neighbours_end() {
     let config = format!(
-        "[share]\ncpu = '4'\n{}[target.peer]\nrunner = 'command'\nthreads = 2\n\
+        "[share]\ncpu = '4'\n{}[target.peer]\nrunner = 'command'\nparallel = true\n\
         command = ['sh', '-c', 'i=0; \
         while [ \"$(cat build-times 2>/dev/null | wc -l)\" -lt 6 ] && [ $i -lt 600 ]; do \
         sleep 0.1; i=$((i + 1)); done; date +%s.%N > peer-ended']\n",
@@ -336,16 +336,16 @@ fn a_target_that_waits_for_its_turn_to_build_keeps_its_time_limit() {
     run(&sample, &["long", "short"]);
 }
 
-/// Only the compile call is wide. `big` may use two threads for its cases, though it builds with
-/// all of the run's.
+/// Only the compile call is wide. The cases of `big` run one after another, though it builds with
+/// all of the run's threads.
 #[test]
-fn a_wide_build_leaves_the_targets_own_cap_to_its_cases() {
-    let config = format!("[share]\ncpu = '4'\n{}threads = 2\n", rust("big"));
+fn a_target_whose_cases_run_one_by_one_still_builds_wide() {
+    let config = format!("[share]\ncpu = '4'\n{}parallel = false\n", rust("big"));
     let sample = workspace(&config, &[("big", 16, 12)]);
     let root = sample.dir.path();
     run(&sample, &["big"]);
     let (jobs, cases) = (spans(root, "build-times"), spans(root, "case-times"));
-    assert_eq!(most(&cases, 0.0), 2, "{cases:?}");
+    assert_eq!(most(&cases, 0.0), 1, "{cases:?}");
     assert_eq!(most(&jobs, 0.0), SHARE, "{jobs:?}");
 }
 
@@ -541,7 +541,7 @@ fn a_build_that_is_stopped_gives_its_memory_to_the_cases_that_wait() {
         return;
     }
     let config = format!(
-        "{}timeout = '6s'\nthreads = 2\n{}",
+        "{}timeout = '6s'\nparallel = true\n{}",
         rust("stuck"),
         rust("many")
     );
@@ -613,7 +613,7 @@ fn what_a_build_leaves_behind_is_gone_before_the_next_one_starts() {
 fn beside_a_service(ends: &str) -> String {
     format!(
         "[share]\ncpu = '4'\n{}container-images = ['db:1']\n\
-        [target.peer]\nrunner = 'command'\nthreads = 4\n\
+        [target.peer]\nrunner = 'command'\nparallel = true\n\
         command = ['sh', '-c', 'i=0; until {ends} || [ $i -ge 300 ]; do sleep 0.1; i=$((i + 1)); done']\n",
         rust("service")
     )

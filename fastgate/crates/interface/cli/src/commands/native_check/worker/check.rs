@@ -246,13 +246,10 @@ pub(in crate::commands::native_check) fn check(
                 job_ctx.control.front = &front;
                 threads = spare;
             }
-            let capped = loaded
-                .config
-                .checks
-                .get(&job.unit.name)
-                .and_then(|check| check.threads)
-                .map_or(threads, |limit| threads.min(limit.get() as usize).max(1));
-            job_ctx.threads = capped;
+            let check = loaded.config.checks.get(&job.unit.name);
+            let alone = check.is_some_and(|check| !check.parallel);
+            let threads = if alone { 1 } else { threads };
+            job_ctx.threads = threads;
             let waits = Waits::default();
             let starts = lease.capture_check(serial, |told| waits.hear(told));
             let check =
@@ -263,7 +260,7 @@ pub(in crate::commands::native_check) fn check(
                     WorkPhase::Handoff | WorkPhase::Case => starts(phase, until, allow),
                 };
             job_ctx.control.before_child = Some(&check);
-            let mut ended = run_jobs(std::slice::from_ref(job), job_ctx, capped).remove(0);
+            let mut ended = run_jobs(std::slice::from_ref(job), job_ctx, threads).remove(0);
             if let Some(unit) = &mut ended {
                 unit.start_wait = waits.whole();
                 let waited = unit.start_wait.as_ref().map_or(0, |room| room.waited_ms);

@@ -112,7 +112,7 @@ fn native_checks_can_use_more_threads_than_the_explicit_test_leaf() {
     }
     let sample = fixture();
     let root = sample.dir.path();
-    let config = CONFIG.replace("[target.app-tests]", "[target.app-tests]\nthreads = 1");
+    let config = CONFIG.replace("[target.app-tests]", "[target.app-tests]\nparallel = false");
     crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
     let report = gate(&sample, &["--all"], 0);
     assert_eq!(report["rungs"][0]["details"]["threads"], 2, "{report}");
@@ -146,10 +146,10 @@ fn two_tests_can_share_gate_memory_while_they_wait_for_each_other() {
     fifo(&root.join(".git/together"));
     let config = with_test_command("cat .git/together").replace(
         "[target.app-tests]",
-        "[target.app-tests]\nthreads = 1\ntimeout = '60s'",
+        "[target.app-tests]\nparallel = false\ntimeout = '60s'",
     );
     let config = format!(
-        "{config}\n[target.peer-tests]\nthreads = 1\ntimeout = '60s'\nrunner = 'command'\ncommand = ['/bin/sh', '-c', 'printf x > .git/together']\n"
+        "{config}\n[target.peer-tests]\nparallel = false\ntimeout = '60s'\nrunner = 'command'\ncommand = ['/bin/sh', '-c', 'printf x > .git/together']\n"
     );
     crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
     let doc = gate(&sample, &["--all"], 0);

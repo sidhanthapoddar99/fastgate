@@ -22,7 +22,7 @@ fn a_case_gets_its_copy_after_its_target_waited_past_its_cap() {
 [target.a]
 runner = "rust"
 lib = true
-threads = 2
+parallel = true
 timeout = "{CAP}"
 resources = ["web"]
 env = {{ LOG = '{events}' }}
@@ -31,7 +31,7 @@ wrap = ["sh", "-c", 'while [ ! -e "{held}" ]; do sleep 0.05; done; exec "$0" "$@
 runner = "rust"
 manifest = "slow/Cargo.toml"
 lib = true
-threads = 2
+parallel = true
 "#
             ),
         );

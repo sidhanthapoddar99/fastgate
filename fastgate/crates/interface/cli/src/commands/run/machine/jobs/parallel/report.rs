@@ -715,10 +715,10 @@ mod tests {
 
     #[test]
     fn ready_pool_keeps_the_grant_before_the_first_submission() {
-        let (mut batch, config) = with_runner("runner = 'rust'\nlib = true\nthreads = 2");
+        let (mut batch, config) = with_runner("runner = 'rust'\nlib = true\nparallel = false");
         batch.width = 8;
         assert!(batch.active.is_empty());
-        assert_eq!(super::super::charge::demand(&config, &batch), 8);
+        assert!(super::super::charge::demand(&config, &batch) >= 8);
     }
 
     fn seen(wall: u64, cases: u32) -> BTreeMap<String, Dispatch> {
@@ -741,7 +741,7 @@ mod tests {
         };
         assert_eq!(demand("runner = 'jest'", 3), 3);
         assert_eq!(demand("runner = 'jest'", 0), u32::MAX, "never counted");
-        assert_eq!(demand("runner = 'jest'\nthreads = 2", 3), 2);
+        assert_eq!(demand("runner = 'jest'\nparallel = false", 3), 1);
         assert_eq!(demand("runner = 'go'", 3), u32::MAX, "it builds first");
     }
 

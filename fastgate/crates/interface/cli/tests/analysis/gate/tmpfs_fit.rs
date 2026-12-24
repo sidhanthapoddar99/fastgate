@@ -82,7 +82,7 @@ fn run(sample: &Sample, queue: &Path) -> Value {
 const CONFIG: &str = r#"
 [target.data-writer]
 runner = 'command'
-threads = 1
+parallel = false
 command = ['sh', '-ec', '''
     echo "$FASTGATE_LEASE_MEMORY" >> .git/grants
     if test -f .git/private; then mkdir -m 000 "$TMPDIR/private"; fi
@@ -91,6 +91,6 @@ command = ['sh', '-ec', '''
 
 [target.peer]
 runner = 'command'
-threads = 1
+parallel = false
 command = ['true']
 "#;

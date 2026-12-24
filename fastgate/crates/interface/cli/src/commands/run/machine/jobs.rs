@@ -76,7 +76,7 @@ pub(super) fn max_width(work: &Work<'_>, graph: &Graph<RunId>) -> u32 {
         .nodes()
         .map(|id| {
             let run = &work.loaded.config.runs[id.run_name()];
-            fastgate_run::width::leaf_width(&run.kind)
+            fastgate_run::width::width_beside(&run.kind, work.loaded.copy_width(run))
         })
         .fold(0, u32::saturating_add)
 }

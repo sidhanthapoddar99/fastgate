@@ -254,7 +254,7 @@ paths = ['**']
 boundary = 'all'
 runner = 'command'
 command = ['true']
-threads = 4
+parallel = true
 [target.own]
 boundary = 'all'
 runner = 'command'
@@ -264,7 +264,7 @@ env.CARGO_BUILD_JOBS = '3'
 boundary = 'all'
 runner = 'command'
 per-file = { command = ['true', '{file}'], files = ['src/*.rs'] }
-threads = 2
+parallel = true
 [target.crate]
 boundary = 'all'
 runner = 'rust'

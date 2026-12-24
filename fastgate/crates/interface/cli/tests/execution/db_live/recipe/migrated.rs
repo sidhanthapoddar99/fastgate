@@ -42,14 +42,14 @@ const TARGETS: &str = r#"paths = ["**"]
 [target.files]
 runner = "command"
 database = "d"
-threads = 2
+parallel = true
 per-file = { files = ["cases/*.txt"], command = ["sh", "note.sh", "test", "{file}"] }
 
 [target.native]
 runner = "rust"
 lib = true
 database = "d"
-threads = 2
+parallel = true
 
 [target.whole]
 runner = "command"

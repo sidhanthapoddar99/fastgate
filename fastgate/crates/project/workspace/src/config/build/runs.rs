@@ -23,7 +23,6 @@ use fastgate_base::env::RETIRED_SEED_ENV;
 use fastgate_diag::{Diagnostic, codes};
 pub use per_file::PerFile;
 use std::collections::{BTreeMap, BTreeSet};
-use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::time::Duration;
 pub(super) use suite::not_built;
@@ -84,7 +83,9 @@ pub enum RunKind {
     Command {
         argv: Vec<String>,
         junit: bool,
-        threads: Option<NonZeroU32>,
+        /// Whether it reads its number of threads from `FASTGATE_LEASE_THREADS`. One that does not
+        /// counts as one thread. `None` when the config does not say.
+        parallel: Option<bool>,
     },
     /// A command target with one case for each matching tracked file.
     PerFile(PerFile),
@@ -129,34 +130,27 @@ impl RunKind {
         )
     }
 
-    /// A command's CPU ceiling. Its assigned share can be smaller.
-    pub fn command_width(&self) -> Option<u32> {
+    /// Whether a leaf can use more than one thread at once: a test tool, unless its config says that
+    /// its tests may not run side by side, and a command that reads its number of threads.
+    pub fn parallel(&self) -> bool {
         match self {
-            Self::Command { threads, .. } | Self::PerFile(PerFile { threads, .. }) => {
-                threads.map(NonZeroU32::get)
-            }
-            _ => None,
+            Self::Command { parallel, .. } => *parallel == Some(true),
+            Self::PerFile(PerFile { parallel, .. })
+            | Self::Rust(RustTest { parallel, .. })
+            | Self::Go(GoTest { parallel, .. })
+            | Self::Suite(Suite { parallel, .. }) => *parallel,
+            Self::Parts(_) => true,
         }
     }
 
-    /// The most threads a leaf declares it may use. Command ceilings are in [`Self::command_width`].
-    pub fn thread_cap(&self) -> Option<NonZeroU32> {
+    /// Whether a leaf never uses more than one thread. A build uses more also when the tests run one
+    /// after another, and a command that says nothing gets all of a run that it has to itself.
+    pub fn one_thread(&self) -> bool {
         match self {
-            Self::PerFile(PerFile { threads, .. })
-            | Self::Rust(RustTest { threads, .. })
-            | Self::Go(GoTest { threads, .. })
-            | Self::Suite(Suite { threads, .. }) => *threads,
-            Self::Command { .. } | Self::Parts(_) => None,
-        }
-    }
-
-    /// The most threads a leaf can use at any moment. A build may use more than the declared cap,
-    /// which then bounds the tests alone, so only a leaf that builds nothing has such a limit.
-    pub fn most_threads(&self) -> Option<NonZeroU32> {
-        match self {
-            Self::Command { threads, .. } | Self::PerFile(PerFile { threads, .. }) => *threads,
-            Self::Suite(suite) if !suite.tool.builds() => suite.threads,
-            _ => None,
+            Self::Command { parallel, .. } => *parallel == Some(false),
+            Self::PerFile(command) => !command.parallel,
+            Self::Suite(suite) => !suite.parallel && !suite.tool.builds(),
+            _ => false,
         }
     }
 
@@ -170,11 +164,11 @@ impl RunKind {
 
     /// Whether a leaf keeps the width it starts with to its end, because its tool reads the number
     /// once. Only the tests of a Rust target each take a thread of the run as one comes free. A tool
-    /// that never asks for the number has nothing to keep, unless the config caps it.
+    /// that never asks for the number has nothing to keep.
     pub fn keeps_width(&self) -> bool {
         match self {
             Self::Rust(_) | Self::Parts(_) => false,
-            Self::Suite(suite) => suite.threads.is_some() || suite.reads_width(),
+            Self::Suite(suite) => suite.reads_width(),
             _ => true,
         }
     }
@@ -296,7 +290,8 @@ pub struct RustTest {
     /// Sorted, disjoint module paths with their trailing `::`. Empty selects all modules.
     pub case_prefixes: Vec<String>,
     pub run_ignored: target::RunIgnored,
-    pub threads: Option<NonZeroU32>,
+    /// Whether its tests may run side by side.
+    pub parallel: bool,
     /// Who reads the data files of the packages. `None` when the project does not say, so each such
     /// file can reach every package.
     pub data_readers: Option<DataReaders>,
@@ -337,7 +332,8 @@ impl RustScope {
 pub struct GoTest {
     pub packages: Vec<String>,
     pub trimpath: Option<bool>,
-    pub threads: Option<NonZeroU32>,
+    /// Whether its tests may run side by side.
+    pub parallel: bool,
 }
 
 /// A step several targets share.
@@ -531,7 +527,7 @@ fn command_kind(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) -> Op
     Some(RunKind::Command {
         argv: argv.value.clone(),
         junit: def.junit.as_ref().is_some_and(|j| j.value),
-        threads: def.threads.as_ref().map(|threads| threads.value),
+        parallel: def.parallel.as_ref().map(|parallel| parallel.value),
     })
 }
 
@@ -759,7 +755,7 @@ fn rust_kind(
         filter: def.filter.as_ref().map(|f| f.value.clone()),
         case_prefixes,
         run_ignored: def.run_ignored.unwrap_or_default(),
-        threads: def.threads.as_ref().map(|v| v.value),
+        parallel: side_by_side(def),
         data_readers: def
             .data_readers
             .as_ref()
@@ -787,6 +783,11 @@ fn cargo_paths(
         .as_ref()
         .and_then(|key| resolved(key, paths.runner_path(key, different_cwd), faults));
     Some((manifest, manifest_declared, target_dir))
+}
+
+/// Whether a target's tests may run side by side: they may, unless its own `parallel` says no.
+pub(super) fn side_by_side(def: &TargetDef) -> bool {
+    def.parallel.as_ref().is_none_or(|parallel| parallel.value)
 }
 
 /// A `timeout` key's value, or the default; a value that does not parse is a fault.
@@ -830,7 +831,7 @@ fn budget_of(
 
 /// The order a tool's unread keys are reported in. A test runner's go in the order of the list.
 const TOOL_KEYS: &str = "command per-file junit manifest packages trimpath features filter \
-    case-prefixes run-ignored data-readers target-dir wrap case-wrap resources database worker-urls-env env container-images budget needs parts threads lib bins tests test doc \
+    case-prefixes run-ignored data-readers target-dir wrap case-wrap resources database worker-urls-env env container-images budget needs parts parallel lib bins tests test doc \
     profile split isolate runtime test-files bunfig source preset configure share-compiles mode";
 
 /// An error for each key set on a target whose runner does not read it.
@@ -860,7 +861,7 @@ pub(super) fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnos
         ("container-images", !def.container_images.is_empty(), tests),
         ("budget", def.budget.is_some(), tests),
         ("timeout", def.timeout.is_some(), tests || tool),
-        ("threads", def.threads.is_some(), tests),
+        ("parallel", def.parallel.is_some(), tests),
         ("needs", !def.needs.is_empty(), tests || parts),
         ("root", def.root.is_some(), tool),
         ("paths", !def.paths.is_empty(), tool),

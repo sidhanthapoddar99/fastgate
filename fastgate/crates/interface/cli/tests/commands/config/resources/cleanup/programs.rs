@@ -54,7 +54,7 @@ fn a_manager_is_asked_as_often_for_three_copies_as_for_one() {
             }
             let api = root.join(".fastgate/boundaries/api.toml");
             let text = fs::read_to_string(&api).unwrap();
-            let text = text.replace("[target.leaf]", "[target.leaf]\nthreads=3");
+            let text = text.replace("[target.leaf]", "[target.leaf]\nparallel=true");
             fs::write(&api, text).unwrap();
             change(p, |_| {
                 format!(

@@ -25,7 +25,7 @@ fn every_setting_says_its_recommended_value_or_who_decides() {
         // machine has and fastgate works out while it is unset.
         ("log.keep", "50"),
         ("│ budget ", "✓ recommended"),
-        ("│ threads ", "up to project"),
+        ("parallel ", "up to project"),
         ("│ tags ", "up to project"),
         ("db.path", "✓ recommended"),
     ] {
@@ -60,7 +60,7 @@ fn d_on_a_choice_of_setup_takes_its_recommended_option() {
 
 #[test]
 fn a_row_that_the_project_decides_takes_nothing() {
-    let stage = at_row(story(), "setting:test.threads", "d", WIDE);
+    let stage = at_row(story(), "setting:test.parallel", "d", WIDE);
     assert!(taken(&stage).is_empty());
     let shown = stage.screen(WIDE.0, WIDE.1);
     let said = "Nothing is recommended here (up to project).";

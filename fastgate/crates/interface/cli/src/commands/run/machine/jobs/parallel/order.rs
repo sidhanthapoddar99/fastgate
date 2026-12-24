@@ -180,7 +180,7 @@ boundary = "fixture"
 runner = "pytest"
 database = "d"
 worker-urls-env = "URLS"
-threads = 2
+parallel = true
 split = false
 [target.external]
 boundary = "fixture"

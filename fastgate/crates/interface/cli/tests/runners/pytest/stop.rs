@@ -159,7 +159,7 @@ fn hidden(option: &str) -> Suite {
         crate::common::project_text(suite.0.dir.path().join("fastgate.toml")).expect("a config");
     suite.write(
         "fastgate.toml",
-        &crate::common::bounded(config.replace("threads = 3", "threads = 2")),
+        &crate::common::bounded(config.replace("cpu = '3'", "cpu = '2'")),
     );
     suite
 }

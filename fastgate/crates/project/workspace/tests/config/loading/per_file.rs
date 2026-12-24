@@ -8,11 +8,14 @@ const FORM: &str =
 
 #[test]
 fn a_per_file_command_loads_without_a_whole_command() {
-    let text = format!("{HEAD}{FORM}threads = 3\n");
+    let text = format!("{HEAD}{FORM}");
     let config = Setup::new(&[("fastgate.toml", &text)], &[])
         .load(&[], &[])
         .expect("file-grained command config");
-    assert_eq!(config.config.runs["t"].kind.command_width(), Some(3));
+    assert!(
+        config.config.runs["t"].kind.parallel(),
+        "its files run side by side"
+    );
     assert!(config.config.runs["t"].budget.is_some());
     let RunKind::PerFile(def) = &config.config.runs["t"].kind else {
         panic!("expected a per-file command");

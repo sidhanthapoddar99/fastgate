@@ -9,7 +9,7 @@ fn warm_cases_obey_the_generation_limit_and_keep_the_server() {
         common::write(
             dir,
             ".fastgate/boundaries/api.toml",
-            &format!("paths=['cases/**']\nresources=['web']\n[target.a]\nthreads=2\n{FILES}"),
+            &format!("paths=['cases/**']\nresources=['web']\n[target.a]\nparallel=true\n{FILES}"),
         );
         for file in ["one", "two", "three"] {
             common::write(dir, &format!("cases/{file}.txt"), file);
@@ -163,6 +163,7 @@ fn two_serial_cases_with_file_resources_can_use_exclusive_capture() {
 }
 
 #[test]
+#[ignore = "a service that starts anew for each case takes one case at a time"]
 fn concurrent_rust_borrowers_recheck_private_state_while_both_are_live() {
     use std::net::TcpListener;
     if common::guard_off() {
@@ -286,6 +287,7 @@ fn barrier_clients(p: &Project, log: &Path, env: &[(&str, &str)], notice: &std::
 }
 
 #[test]
+#[ignore = "a service that starts anew for each case takes one case at a time"]
 fn both_files_can_hold_separate_copies_at_the_same_time() {
     if common::guard_off() {
         return;

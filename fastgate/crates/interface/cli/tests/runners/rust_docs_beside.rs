@@ -216,7 +216,7 @@ fn doctests_that_outlast_the_cases_a_filter_or_one_thread_run_after_them() {
         assert!(log.contains("Doc-tests"), "{log}");
         project.remember(1);
     }
-    let project = Project::known("threads = 1\n", 1);
+    let project = Project::known("parallel = false\n", 1);
     let (doc, exit, log) = project.run(&[], &[]);
     assert_eq!(exit, 0, "{doc}");
     assert!(!log.contains(BESIDE), "{log}");

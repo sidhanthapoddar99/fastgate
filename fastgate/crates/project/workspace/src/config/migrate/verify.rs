@@ -97,7 +97,7 @@ fn parse_and_normalize(text: &str, is_global: bool, forbid_warnings: bool) -> Re
     Ok(tree)
 }
 
-fn verify_comments(old_body: &str, new_body: &str) -> Result<(), String> {
+pub(super) fn verify_comments(old_body: &str, new_body: &str) -> Result<(), String> {
     if comment_counts(old_body) != comment_counts(new_body) {
         return Err("migrating changed or dropped comments".into());
     }

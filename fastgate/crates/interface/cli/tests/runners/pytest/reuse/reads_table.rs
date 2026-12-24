@@ -159,7 +159,7 @@ fn plain(keys: &str, files: &[(&str, &str)]) -> Suite {
 
 fn fixture(keys: &str, files: &[(&str, &str)]) -> (Suite, PathBuf) {
     let suite = Suite::of(
-        &format!("threads = 1\nexecutable = '.venv/bin/python'\n{keys}\n"),
+        &format!("parallel = false\nexecutable = '.venv/bin/python'\n{keys}\n"),
         files,
     );
     suite.write(".gitignore", "__pycache__/\n.venv/\n");
@@ -225,7 +225,7 @@ fn pytest_above_the_checkout_can_collect_an_unexpected_file() {
         &tree,
         "fastgate.toml",
         &crate::common::bounded(format!(
-            "[target.py]\nrunner='pytest'\nthreads=1\nexecutable='{}'\n",
+            "[target.py]\nrunner='pytest'\nparallel=false\nexecutable='{}'\n",
             program.display()
         )),
     );

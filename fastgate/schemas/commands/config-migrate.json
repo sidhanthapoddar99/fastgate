@@ -46,6 +46,11 @@
             }
           }
         },
+        "unbounded_targets": {
+          "type": "array",
+          "description": "The test targets that lose a limit above one thread. A service that one of them starts needs room for all of its workers.",
+          "items": { "type": "string" }
+        },
         "global_note": {
           "type": "string",
           "description": "Coexistence note printed when migrating the global config file."
@@ -60,7 +65,7 @@
         "required": ["ok"]
       },
       "then": {
-        "required": ["changed", "dry_run", "files", "extra_json_old_keys"]
+        "required": ["changed", "dry_run", "files", "extra_json_old_keys", "unbounded_targets"]
       }
     }
   ],

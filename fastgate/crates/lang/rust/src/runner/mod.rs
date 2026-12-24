@@ -197,7 +197,7 @@ impl RustRunner<'_> {
         // once to those it has, and lets more cases run while its cores are idle.
         let funded = self.funding.as_ref().filter(|f| f.allowance.is_some());
         let within = |threads: u32| {
-            fastgate_run::width::test_width(self.settings.threads, threads)
+            fastgate_run::width::test_width(self.settings.parallel, threads)
                 .min(ctx.resource_case_limit())
         };
         let width = within(funded.map_or(ctx.width, |funding| funding.width));

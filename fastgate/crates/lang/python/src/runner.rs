@@ -160,7 +160,7 @@ impl PytestRunner<'_> {
         let broker = self
             .databases
             .ok_or_else(|| ctx.cannot_start("this run serves no database").boxed())?;
-        let width = test_width(self.suite.threads, ctx.width);
+        let width = test_width(self.suite.parallel, ctx.width);
         broker
             .workers(db, &ctx.run.env, width, Instant::now() + ctx.run.timeout)
             .map(Some)
@@ -223,7 +223,7 @@ impl PytestRunner<'_> {
         if !split {
             records.alone = done[0].1.alone.clone();
         } else if whole {
-            let width = test_width(self.suite.threads, ctx.width);
+            let width = test_width(self.suite.parallel, ctx.width);
             order::settle((&bench, width), &mut records, &done, watched.found, tally)?;
         }
         tally.stop = stopped.map(|remaining| NativeStop {

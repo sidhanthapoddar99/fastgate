@@ -12,7 +12,7 @@ fn suite(tool: SuiteTool, executable: Option<&str>, launcher: &[&str]) -> Suite 
         args: Vec::new(),
         executable: executable.map(PathBuf::from),
         launcher: launcher.iter().map(|word| (*word).to_owned()).collect(),
-        threads: None,
+        parallel: true,
     }
 }
 

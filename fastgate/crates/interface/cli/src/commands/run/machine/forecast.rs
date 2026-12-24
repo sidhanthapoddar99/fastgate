@@ -184,9 +184,9 @@ pub(super) fn after_stop(
             "the run"
         };
         return Some(format!(
-            "{who} already had {}, about the most its limits allow. Run it on fewer threads \
-             (`threads` on the target, or `[share] cpu`), or allow it more with a larger \
-             `[share] memory`",
+            "{who} already had {}, about the most its limits allow. Allow it more with a larger \
+             `[share] memory`, or run it on fewer threads (`[share] cpu`, or `parallel = false` on \
+             the target)",
             bytes(least)
         ));
     }
@@ -203,15 +203,17 @@ pub(super) fn after_stop(
     })
 }
 
-/// What the history of this run is kept under: its work, and the thread limits the user set. What a
-/// run on more threads took says little about the next one, so a new limit starts a new history.
+/// What the history of this run is kept under: its work, which of its targets keep to one thread or
+/// leave it, and the thread limits the user set. What a run on more threads took says little about
+/// the next one, so a new limit starts a new history.
 fn key(work: &Work<'_>, request: &Request) -> Option<String> {
     let targets = work.picked.targets.as_slice();
     let own: Vec<_> = selected_leaves(&work.loaded.config, targets)
         .filter_map(|(name, kind)| match kind {
             // The work of one command names its width already. That of a split target does not.
             RunKind::Command { .. } if targets == [name] => None,
-            kind => Some((name, kind.thread_cap().or(kind.most_threads())?)),
+            RunKind::Command { .. } => kind.parallel().then_some((name, true)),
+            kind => (!kind.parallel()).then_some((name, false)),
         })
         .collect();
     let shares = [request.cap, request.checkout_cap].map(|cap| (cap.threads, cap.threads_percent));
@@ -228,16 +230,13 @@ fn workload(work: &Work<'_>) -> Option<String> {
         return None;
     }
     if let [name] = work.picked.targets.as_slice() {
-        return match &work.loaded.config.runs[name].kind {
+        let kind = &work.loaded.config.runs[name].kind;
+        return match kind {
             RunKind::Command { .. } if work.filter.is_some() => None,
-            RunKind::Command {
-                threads: Some(width),
-                junit,
-                ..
-            } => {
+            RunKind::Command { junit, .. } if kind.parallel() => {
                 let run = &work.loaded.config.runs[name];
                 let overrides = TOOL_WIDTH_ENV_NAMES.map(|key| run.env.get(key));
-                digest(work, &("command-width-v1", name, width, junit, overrides))
+                digest(work, &("command-width-v2", name, junit, overrides))
             }
             RunKind::Command { junit: false, .. } => digest(work, &[name]),
             RunKind::Rust(_) | RunKind::Go(_) | RunKind::Suite(_) => match work.filter {

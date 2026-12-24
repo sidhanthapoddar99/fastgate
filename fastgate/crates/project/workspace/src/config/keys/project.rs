@@ -53,15 +53,15 @@ pub struct ProjectFile {
     /// Cross-language test defaults. Also accepted as `[testing]`.
     #[serde(default)]
     pub test: TestSection,
-    /// Cross-language lint defaults (`threads`).
+    /// Cross-language lint defaults (`parallel`).
     #[serde(default)]
-    pub lint: CategoryThreadsSection,
-    /// Cross-language format defaults (`threads`).
+    pub lint: CategorySection,
+    /// Cross-language format defaults (`parallel`).
     #[serde(default)]
-    pub format: CategoryThreadsSection,
-    /// Cross-language typecheck defaults (`threads`).
+    pub format: CategorySection,
+    /// Cross-language typecheck defaults (`parallel`).
     #[serde(default)]
-    pub typecheck: CategoryThreadsSection,
+    pub typecheck: CategorySection,
     /// The rungs `fastgate gate` leaves out on purpose.
     #[serde(default)]
     pub gate: super::gate::GateSection,
@@ -368,9 +368,9 @@ pub struct TestSection {
     /// Stop the selection after the first failing case, then run its neighbours.
     #[serde(default = "default_fail_fast")]
     pub fail_fast: Sourced<bool>,
-    /// Ceiling on concurrent test cases per target. Never applies to `command` targets.
+    /// Whether tests may run side by side. Defaults to true. Never applies to `command` targets.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub threads: Option<Sourced<std::num::NonZeroU32>>,
+    pub parallel: Option<Sourced<bool>>,
 }
 
 impl Default for TestSection {
@@ -378,7 +378,7 @@ impl Default for TestSection {
         Self {
             budget: default_budget(),
             fail_fast: default_fail_fast(),
-            threads: None,
+            parallel: None,
         }
     }
 }
@@ -448,9 +448,9 @@ pub struct ShareSection {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct RustSection {
-    /// Ceiling on threads across Rust categories.
+    /// Whether Rust tests and tools may use more than one thread at once. Defaults to true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub threads: Option<Sourced<std::num::NonZeroU32>>,
+    pub parallel: Option<Sourced<bool>>,
     /// Pass `--all-targets` to Clippy for both lint and typecheck (project file only). Defaults to
     /// true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -486,9 +486,9 @@ pub struct RustClippySection {
     /// (project file only). Defaults to true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub no_deps: Option<Sourced<bool>>,
-    /// Ceiling on Clippy's `-j` parallelism.
+    /// Whether Clippy may use more than one thread at once. Defaults to true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub threads: Option<Sourced<std::num::NonZeroU32>>,
+    pub parallel: Option<Sourced<bool>>,
 }
 
 /// `[rust.format]`: reserved table for rustfmt settings (takes no keys yet).
@@ -502,9 +502,9 @@ pub struct RustFormatSection {}
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct RustTestSection {
-    /// Ceiling on concurrent test cases per Rust target.
+    /// Whether the cases of a Rust target may run side by side. Defaults to true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub threads: Option<Sourced<std::num::NonZeroU32>>,
+    pub parallel: Option<Sourced<bool>>,
     /// Per-case time budget for fast-tier Rust targets, overriding `[test] budget`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1)))]
@@ -532,7 +532,7 @@ pub struct RustTestSection {
 impl Default for RustTestSection {
     fn default() -> Self {
         Self {
-            threads: None,
+            parallel: None,
             budget: None,
             build_once: default_build_once(),
             one_target: Sourced::default(),
@@ -542,16 +542,16 @@ impl Default for RustTestSection {
     }
 }
 
-/// A category or tool table that takes only a `threads` ceiling (`[lint]`, `[format]`,
+/// A category or tool table that takes only `parallel` (`[lint]`, `[format]`,
 /// `[typecheck]`, `[typescript.lint]`, `[typescript.format]`, `[typescript.typecheck]`,
 /// `[python.lint]`).
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
-pub struct CategoryThreadsSection {
-    /// Ceiling on the tool's thread parallelism, where the tool has a thread setting.
+pub struct CategorySection {
+    /// Whether the tool may use more than one thread at once. Defaults to true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub threads: Option<Sourced<std::num::NonZeroU32>>,
+    pub parallel: Option<Sourced<bool>>,
 }
 
 /// `[typescript.typecheck]`: the TypeScript type check.
@@ -559,9 +559,9 @@ pub struct CategoryThreadsSection {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct TypeScriptTypecheckSection {
-    /// Ceiling on the checker's thread parallelism.
+    /// Whether the checker may use more than one thread at once. Defaults to true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub threads: Option<Sourced<std::num::NonZeroU32>>,
+    pub parallel: Option<Sourced<bool>>,
     /// Which program checks a `tsc` target. Unset, `bun check` checks it when Bun 1.5 or later
     /// can be found for the project, and tsc otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -584,16 +584,17 @@ pub enum TypeScriptChecker {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct TypeScriptSection {
-    /// Ceiling on threads across TypeScript and JavaScript categories.
+    /// Whether TypeScript and JavaScript tests and tools may use more than one thread at once.
+    /// Defaults to true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub threads: Option<Sourced<std::num::NonZeroU32>>,
-    /// oxlint settings (`threads`).
+    pub parallel: Option<Sourced<bool>>,
+    /// oxlint settings (`parallel`).
     #[serde(default)]
-    pub lint: CategoryThreadsSection,
-    /// oxfmt settings (`threads`).
+    pub lint: CategorySection,
+    /// oxfmt settings (`parallel`).
     #[serde(default)]
-    pub format: CategoryThreadsSection,
-    /// The type check's settings (`threads`, `checker`).
+    pub format: CategorySection,
+    /// The type check's settings (`parallel`, `checker`).
     #[serde(default)]
     pub typecheck: TypeScriptTypecheckSection,
     /// Vitest, Jest and Bun test settings.
@@ -606,13 +607,13 @@ pub struct TypeScriptSection {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct PythonSection {
-    /// Ceiling on threads across Python categories.
+    /// Whether Python tests and tools may use more than one thread at once. Defaults to true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub threads: Option<Sourced<std::num::NonZeroU32>>,
-    /// Ruff settings (`threads`).
+    pub parallel: Option<Sourced<bool>>,
+    /// Ruff settings (`parallel`).
     #[serde(default)]
-    pub lint: CategoryThreadsSection,
-    /// Python typecheck settings (`threads` for ty, `[python.typecheck.mypy]` for mypy).
+    pub lint: CategorySection,
+    /// Python typecheck settings (`parallel` for ty, `[python.typecheck.mypy]` for mypy).
     #[serde(default)]
     pub typecheck: PythonTypecheckSection,
     /// pytest settings.
@@ -625,9 +626,9 @@ pub struct PythonSection {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct PythonTypecheckSection {
-    /// Ceiling on ty's parallelism (`TY_MAX_PARALLELISM`). mypy runs on one thread.
+    /// Whether ty may use more than one thread at once. Defaults to true. mypy runs on one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub threads: Option<Sourced<std::num::NonZeroU32>>,
+    pub parallel: Option<Sourced<bool>>,
     /// mypy incremental cache settings (`incremental`).
     #[serde(default)]
     pub mypy: PythonMypySection,
@@ -648,9 +649,9 @@ pub struct PythonMypySection {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct GoSection {
-    /// Ceiling on threads across Go categories.
+    /// Whether Go tests may use more than one thread at once. Defaults to true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub threads: Option<Sourced<std::num::NonZeroU32>>,
+    pub parallel: Option<Sourced<bool>>,
     /// Go test settings.
     #[serde(default)]
     pub test: LanguageTestSection,
@@ -661,9 +662,9 @@ pub struct GoSection {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct LanguageTestSection {
-    /// Ceiling on concurrent test cases per target of this language.
+    /// Whether the tests of a target of this language may run side by side. Defaults to true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub threads: Option<Sourced<std::num::NonZeroU32>>,
+    pub parallel: Option<Sourced<bool>>,
     /// Per-case time budget for this language's fast-tier targets, overriding `[test] budget`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1)))]

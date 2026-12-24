@@ -218,7 +218,7 @@ mod tests {
                 },
                 case_prefixes: Vec::new(),
                 run_ignored: Default::default(),
-                threads: None,
+                parallel: true,
                 data_readers: None,
                 doc_only: true,
                 filter: None,

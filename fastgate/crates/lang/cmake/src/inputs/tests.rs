@@ -14,7 +14,7 @@ fn suite(configure: &[&str], build_type: Option<&str>) -> Suite {
         args: Vec::new(),
         executable: None,
         launcher: Vec::new(),
-        threads: None,
+        parallel: true,
     }
 }
 

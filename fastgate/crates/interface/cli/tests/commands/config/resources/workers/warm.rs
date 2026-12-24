@@ -369,7 +369,7 @@ fn a_warm_case_hides_the_preparation_secret_on_new_and_reopened_generations() {
             dir,
             ".fastgate/boundaries/api.toml",
             &format!(
-                "paths=['cases/**']\nresources=['web']\n[target.a]\nthreads=1\n{}",
+                "paths=['cases/**']\nresources=['web']\n[target.a]\nparallel=false\n{}",
                 native::FILES
             ),
         );

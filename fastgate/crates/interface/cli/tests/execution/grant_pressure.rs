@@ -151,15 +151,15 @@ fn command_memory_limit_is_independent_of_matching_width_history() {
         return;
     }
     let sample = crate::queue::sample();
-    assert_eq!(command_grant(&sample, 1, "", 1024), 512 * MIB);
+    assert_eq!(command_grant(&sample, false, "", 1024), 512 * MIB);
     seed_peak(&sample);
-    assert_eq!(command_grant(&sample, 1, "", 1024), 512 * MIB);
-    assert_eq!(command_grant(&sample, 3, "", 1024), 512 * MIB);
+    assert_eq!(command_grant(&sample, false, "", 1024), 512 * MIB);
+    assert_eq!(command_grant(&sample, true, "", 1024), 512 * MIB);
     assert_eq!(
-        command_grant(&sample, 1, "env.CARGO_BUILD_JOBS = '2'", 1024),
+        command_grant(&sample, false, "env.CARGO_BUILD_JOBS = '2'", 1024),
         512 * MIB
     );
-    assert_eq!(command_grant(&sample, 1, "", 640), 512 * MIB);
+    assert_eq!(command_grant(&sample, false, "", 640), 512 * MIB);
 }
 
 #[test]
@@ -178,7 +178,7 @@ printf '%s\n' '<testsuite name="bun"><testcase name="first" time="0.001"/><testc
 memory = "1024MiB"
 [target.work]
 runner = "command"
-threads = 3
+parallel = true
 junit = true
 command = ["sh", "-ec", "exec sh junit-fixture"]
 "#;
@@ -201,7 +201,7 @@ fn an_independently_charged_child_keeps_its_parent_bounded_cap() {
         return;
     }
     let sample = crate::queue::sample();
-    assert_eq!(command_grant(&sample, 1, "", 1024), 512 * MIB);
+    assert_eq!(command_grant(&sample, false, "", 1024), 512 * MIB);
     seed_peak(&sample);
     let path = sample.dir.path().join("fastgate.toml");
     let config = crate::common::project_text(&path)
@@ -214,7 +214,7 @@ fn an_independently_charged_child_keeps_its_parent_bounded_cap() {
             r#"{config}
 [target.outer]
 runner = "command"
-threads = 2
+parallel = true
 command = ["sh", "-ec", 'exec "$1" run work --json > nested.json', "fixture", {bin:?}]
 "#
         ),
@@ -239,7 +239,7 @@ fn seed_peak(sample: &Sample) {
     fs::write(path, serde_json::to_vec(&history).unwrap()).unwrap();
 }
 
-fn command_grant(sample: &Sample, width: u32, tool_override: &str, cap_mib: u64) -> u64 {
+fn command_grant(sample: &Sample, parallel: bool, tool_override: &str, cap_mib: u64) -> u64 {
     let root = sample.dir.path();
     let config = format!(
         r#"
@@ -248,7 +248,7 @@ memory = "{cap_mib}MiB"
 
 [target.work]
 runner = "command"
-threads = {width}
+parallel = {parallel}
 command = ["sh", "-ec", 'echo "$FASTGATE_LEASE_MEMORY" > granted-memory']
 {tool_override}
 "#

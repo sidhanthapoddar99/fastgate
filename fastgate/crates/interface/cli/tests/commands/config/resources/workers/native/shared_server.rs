@@ -56,7 +56,7 @@ signal.pause()
 "#,
             );
         }
-        let target = format!("threads=2\nenv={{LOG='{}'}}\n{FILES}", log.display());
+        let target = format!("parallel=true\nenv={{LOG='{}'}}\n{FILES}", log.display());
         common::write(
             root,
             ".fastgate/boundaries/api.toml",

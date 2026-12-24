@@ -349,7 +349,7 @@ pub const BAD_SET: Code = Code {
     id: "FG2038",
     exit: ExitClass::Usage,
     title: "invalid --set override or disallowed key",
-    explain: "`--set <key>=<value>` sets a flag-settable option by its canonical name, or `budget`, `threads` or `timeout` on an existing target. Only `reserve.cpu`, `reserve.memory` and `reserve.memory-floor` can override machine settings for one command. A project file cannot set the reserve. Legacy names, scope keys and new targets, rules or groups are refused.",
+    explain: "`--set <key>=<value>` sets a flag-settable option by its canonical name, or `budget`, `parallel` or `timeout` on an existing target. Only `reserve.cpu`, `reserve.memory` and `reserve.memory-floor` can override machine settings for one command. A project file cannot set the reserve. Legacy names, scope keys and new targets, rules or groups are refused.",
     next: Some("fastgate config show"),
 };
 

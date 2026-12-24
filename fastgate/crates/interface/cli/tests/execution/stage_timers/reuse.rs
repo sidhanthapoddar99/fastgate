@@ -11,7 +11,7 @@ command = ["true"]
 [target.single]
 runner = "command"
 command = ["true"]
-threads = 1
+parallel = false
 [target.bundle]
 needs = ["setup"]
 runner = "parts"
@@ -20,12 +20,12 @@ parts = ["one", "two"]
 selection = "opt-in"
 runner = "command"
 command = ["true"]
-threads = 1
+parallel = false
 [target.two]
 selection = "opt-in"
 runner = "command"
 command = ["true"]
-threads = 2
+parallel = true
 [target.fresh]
 needs = ["setup"]
 runner = "command"

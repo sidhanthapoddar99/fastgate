@@ -94,7 +94,7 @@ impl PytestRunner<'_> {
         records: &Records,
         near: &Path,
     ) -> (Vec<Job>, Option<Near>) {
-        let width = test_width(self.suite.threads, ctx.width);
+        let width = test_width(self.suite.parallel, ctx.width);
         let whole = (vec![Job::default()], None);
         if !self.split || width < 2 || records.alone.is_some() || records.clash.is_some() {
             return whole;

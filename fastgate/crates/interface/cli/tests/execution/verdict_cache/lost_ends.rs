@@ -37,9 +37,9 @@ fn killed(project: &Project, words: &[&str], nth: &str) {
 #[test]
 fn a_target_whose_worker_was_killed_ends_its_pass() {
     let target = |name: &str| {
-        format!("[target.{name}]\nrunner = 'command'\ncommand = ['sh', 'note']\nthreads = 1\n")
+        format!("[target.{name}]\nrunner = 'command'\ncommand = ['sh', 'note']\nparallel = false\n")
     };
-    let beside = "[target.b]\nrunner = 'command'\ncommand = ['true']\nthreads = 1\n";
+    let beside = "[target.b]\nrunner = 'command'\ncommand = ['true']\nparallel = false\n";
     let project = project(SHARE, &format!("{}{beside}", target("t")));
     // Alone, the run's worker runs the target itself. Beside another one, a worker below it does.
     let ways = [(&["t"][..], "1"), (&["t", "b"], "1"), (&["t", "b"], "2")];
@@ -57,7 +57,7 @@ fn a_target_whose_worker_was_killed_ends_its_pass() {
 /// A script can go on after a run that was killed, and end well.
 #[test]
 fn a_target_whose_run_was_killed_under_a_lease_ends_its_pass() {
-    let target = "[target.t]\nrunner = 'command'\ncommand = ['sh', 'note']\nthreads = 1\n";
+    let target = "[target.t]\nrunner = 'command'\ncommand = ['sh', 'note']\nparallel = false\n";
     let project = project(SHARE, target);
     let leased = |after: &str| {
         let run = format!("'{PROGRAM}' run --no-cache t{after}");
@@ -86,7 +86,7 @@ fn a_target_whose_run_was_killed_under_a_lease_ends_its_pass() {
 fn a_target_whose_gate_lost_a_worker_ends_its_pass() {
     let unit = |name: &str, rung: &str, words: &str| {
         format!(
-            "[target.{name}]\nrunner = 'command'\nrung = '{rung}'\ncommand = [{words}]\nthreads = 1\n"
+            "[target.{name}]\nrunner = 'command'\nrung = '{rung}'\ncommand = [{words}]\nparallel = false\n"
         )
     };
     let targets = [
@@ -107,8 +107,8 @@ fn a_target_whose_gate_lost_a_worker_ends_its_pass() {
 
 #[test]
 fn a_target_that_a_killed_run_never_started_keeps_its_pass() {
-    let first = "[target.t]\nrunner = 'command'\ncommand = ['sh', 'note']\nthreads = 1\n\
-                 [target.first]\nrunner = 'command'\nthreads = 1\n\
+    let first = "[target.t]\nrunner = 'command'\ncommand = ['sh', 'note']\nparallel = false\n\
+                 [target.first]\nrunner = 'command'\nparallel = false\n\
                  command = ['sh', '-c', 'sh ./kills; sleep 1']\n";
     let project = project("[share]\ncpu = '1'\nmemory = '2GiB'\n", first);
     project.fresh_once("before the kill");
@@ -127,7 +127,7 @@ const FRESH: &str = "run --json --no-cache --no-fail-fast t";
 /// A target of two files. While the folder `GIT/red` is there, the file that comes first is red and
 /// the other one waits. With one thread, that one starts only once the first is known to be red.
 fn two_cases() -> Project {
-    let target = "[target.t]\nrunner = 'command'\nthreads = 1\n\
+    let target = "[target.t]\nrunner = 'command'\nparallel = false\n\
                   per-file = { files = ['cases/*.txt'], command = ['sh', 'case', '{file}'] }\n";
     let project = project(SHARE, target);
     let case = "case $1 in *1.txt) echo run >> 'GIT/ran';; esac\n[ -e 'GIT/red' ] || exit 0\n\

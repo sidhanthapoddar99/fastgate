@@ -371,10 +371,10 @@ fn apply_joined_run(
     strict_profile_packages: &BTreeMap<String, crate::config::Source>,
     (runner, run): (Runner, &mut Run),
 ) {
-    let threads = || resolver.target_threads(name, runner, Rung::Test);
+    let parallel = || resolver.target_parallel(name, runner, Rung::Test);
     match &mut run.kind {
         RunKind::Rust(test) => {
-            test.threads = threads();
+            test.parallel = parallel();
             if test.build.profile.is_none() {
                 test.build.settings = BuildSettings {
                     profile: Box::new(test_profile.clone()),
@@ -383,8 +383,8 @@ fn apply_joined_run(
                 run.explicit_profile_debug = resolver.rust_test_profile_debug_is_explicit();
             }
         }
-        RunKind::Go(go) => go.threads = threads(),
-        RunKind::Suite(suite) => suite.threads = threads(),
+        RunKind::Go(go) => go.parallel = parallel(),
+        RunKind::Suite(suite) => suite.parallel = parallel(),
         RunKind::Command { .. } | RunKind::PerFile(_) | RunKind::Parts(_) => {}
     }
 }

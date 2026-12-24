@@ -51,7 +51,7 @@ impl Runner for CmakeRunner<'_> {
         _phase: &mut Phase,
         sink: &mut dyn ResultSink,
     ) -> Executed {
-        let width = fastgate_run::width::test_width(self.suite.threads, ctx.width);
+        let width = fastgate_run::width::test_width(self.suite.parallel, ctx.width);
         let built = match self.build(ctx, width) {
             Ok(built) => built,
             Err(stop) => return Executed::from(stop),

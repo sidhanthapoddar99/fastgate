@@ -6,7 +6,7 @@ fn private_target(p: &Project, python: &str, args: &str, extra: &str) {
         p.dir.path(),
         ".fastgate/boundaries/api.toml",
         &format!(
-            "paths=['*.py']\nresources=['web']\n[target.a]\nrunner='pytest'\nsplit=false\nthreads=1\nexecutable='{python}'\nargs=[{args}]\npaths=['test_a.py']\n{extra}"
+            "paths=['*.py']\nresources=['web']\n[target.a]\nrunner='pytest'\nsplit=false\nparallel=false\nexecutable='{python}'\nargs=[{args}]\npaths=['test_a.py']\n{extra}"
         ),
     );
     common::commit(p.dir.path(), "one private copy");
@@ -50,7 +50,7 @@ fn a_matching_sibling_cannot_excuse_a_crash_before_collection() {
             &python,
             "",
             &format!(
-                "env={{FIRST='yes'}}\n[target.b]\nrunner='pytest'\nsplit=false\nthreads=1\nexecutable='{python}'\npaths=['test_b.py']"
+                "env={{FIRST='yes'}}\n[target.b]\nrunner='pytest'\nsplit=false\nparallel=false\nexecutable='{python}'\npaths=['test_b.py']"
             ),
         );
         let run = || {

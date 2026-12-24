@@ -673,7 +673,7 @@ fn bytecode_written_under_a_read_stops_no_later_consumer() {
         ("z1", "reads=['app/**']\n"),
     ] {
         text.push_str(&format!(
-            "[target.{name}]\nneeds=['stage']\nrunner='command'\ncommand=['sh','src/check','{name}']\nthreads=99\n{reads}"
+            "[target.{name}]\nneeds=['stage']\nrunner='command'\ncommand=['sh','src/check','{name}']\nparallel=true\n{reads}"
         ));
     }
     common::write_project(s.dir.path().join("fastgate.toml"), text).unwrap();

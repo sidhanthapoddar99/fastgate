@@ -350,7 +350,7 @@ fn a_drop_that_fails_once_strands_no_room() {
         "before-drop = { command = [\"sh\", \"drop.sh\"] }",
     );
     let target = "[target.files]\nboundary = 'fixture'\nrunner = \"command\"\ndatabase = \"d\"\n\
-        threads = 1\ntimeout = \"30s\"\n\
+        parallel = false\ntimeout = \"30s\"\n\
         per-file = { files = [\"cases/*.txt\"], command = [\"sh\", \"mark.sh\", \"{file}\"] }\n\n\
         [cache]";
     project.configure("[cache]", target);
@@ -488,15 +488,15 @@ fn room_for_one(project: &Project, hooks: &str) {
     std::fs::write(file, limits).unwrap();
 }
 
-/// A per-file target on the database whose files run `threads` at a time.
-fn files_at_once(project: &Project, threads: u32) {
+/// A per-file target on the database whose files run side by side when it is `parallel`.
+fn files_at_once(project: &Project, parallel: bool) {
     project.write("mark.sh", "touch \"$SEEN/ran-$(basename \"$1\")\"\n");
     for file in ["cases/one.txt", "cases/two.txt"] {
         project.write(file, "");
     }
     let target = format!(
         "[target.files]\nboundary = 'fixture'\nrunner = \"command\"\ndatabase = \"d\"\n\
-         threads = {threads}\ntimeout = \"30s\"\n\
+         parallel = {parallel}\ntimeout = \"30s\"\n\
          per-file = {{ files = [\"cases/*.txt\"], command = [\"sh\", \"mark.sh\", \"{{file}}\"] }}\n\n\
          [cache]"
     );
@@ -535,20 +535,20 @@ fn a_rust_case_whose_drop_fails_once_strands_no_room() {
 /// a launch already waiting for room stops at once, and a later one never waits.
 #[test]
 fn a_stranded_copy_stops_every_launch_that_waits_for_room() {
-    for (threads, hooks) in [
+    for (parallel, hooks) in [
         (
-            2,
+            true,
             "before-drop = { command = [\"sh\", \"-c\", \"exit 4\"] }",
         ),
         (
-            1,
+            false,
             "after-copy = { command = [\"sh\", \"-c\", \"exit 5\"] }\n\
              before-drop = { command = [\"sh\", \"-c\", \"exit 4\"] }",
         ),
     ] {
         let project = Project::new();
         room_for_one(&project, hooks);
-        files_at_once(&project, threads);
+        files_at_once(&project, parallel);
         commit(dir_of(&project), "a copy that is never dropped");
         let out = project
             .command(&["run", "files", "--json", "--no-fail-fast"])
@@ -557,7 +557,7 @@ fn a_stranded_copy_stops_every_launch_that_waits_for_room() {
         let report = assert_json_exit(&out, 3);
         assert!(
             report.to_string().contains("gives no more copies"),
-            "{threads}: {report}"
+            "{parallel}: {report}"
         );
     }
 }

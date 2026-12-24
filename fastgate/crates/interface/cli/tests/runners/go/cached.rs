@@ -24,7 +24,7 @@ fn an_unchanged_package_is_not_run_again_at_any_width() {
     let one = json!({"packages": 1, "cases": 1});
     assert_eq!(passes(&sample, &[]), Value::Null);
     assert_eq!(passes(&sample, &[]), one);
-    let narrow = CONFIG.replace("threads = 2", "threads = 1");
+    let narrow = CONFIG.replace("parallel = true", "parallel = false");
     crate::common::write_project(sample.dir.path().join("fastgate.toml"), narrow)
         .expect("another width");
     assert_eq!(passes(&sample, &[]), one);
@@ -101,7 +101,7 @@ fn a_saved_time_over_the_budget_is_measured_again() {
     let sample = named("Slow", "time.Sleep(60 * time.Millisecond)");
     assert_eq!(passes(&sample, &[]), Value::Null);
     assert_ne!(passes(&sample, &[]), Value::Null);
-    let tight = CONFIG.replace("threads = 2", "threads = 2\nbudget = '30ms'");
+    let tight = CONFIG.replace("parallel = true", "parallel = true\nbudget = '30ms'");
     crate::common::write_project(sample.dir.path().join("fastgate.toml"), tight)
         .expect("a lower budget");
     let (doc, exit) = run(&sample, sample.dir.path(), &[], &[]);

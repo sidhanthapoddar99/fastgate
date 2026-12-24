@@ -193,7 +193,7 @@ impl<'a, 'r> Group<'a, 'r> {
         log: &Path,
         progress: &mut dyn FnMut(Event<'_>),
     ) {
-        let width = crate::width::test_width(self.settings.threads, self.t.share.width())
+        let width = crate::width::test_width(self.settings.parallel, self.t.share.width())
             .min(self.cases.map_or(u32::MAX, |c| c.width()))
             .max(1) as usize;
         let stopped = AtomicBool::new(false);

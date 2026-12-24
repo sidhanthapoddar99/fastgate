@@ -61,8 +61,8 @@ pub struct Suite {
     pub executable: Option<PathBuf>,
     /// Words before the tool's.
     pub launcher: Vec<String>,
-    /// The most threads the tool may use. The run's grant decides below it.
-    pub threads: Option<NonZeroU32>,
+    /// Whether its tests may run side by side. The run decides on how many threads.
+    pub parallel: bool,
 }
 
 impl Suite {
@@ -268,7 +268,7 @@ const SHARED: &[&str] = &[
     "container-images",
     "budget",
     "timeout",
-    "threads",
+    "parallel",
     "needs",
 ];
 
@@ -335,7 +335,7 @@ pub(super) fn kind(
         args: strings(&def.args),
         executable,
         launcher: strings(&def.launcher),
-        threads: def.threads.as_ref().map(|threads| threads.value),
+        parallel: super::side_by_side(def),
     })
 }
 

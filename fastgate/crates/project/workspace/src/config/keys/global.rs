@@ -3,8 +3,8 @@
 
 use crate::config::de::Sourced;
 use crate::config::keys::project::{
-    CategoryThreadsSection, EnvMode, GoSection, LogSection, PythonSection, RustTestSection,
-    TestSection, Tier, TypeScriptSection,
+    CategorySection, EnvMode, GoSection, LogSection, PythonSection, RustTestSection, TestSection,
+    Tier, TypeScriptSection,
 };
 use crate::config::keys::reuse::Reuse;
 #[cfg(feature = "schema")]
@@ -25,15 +25,15 @@ pub struct GlobalFile {
     /// This machine's cross-language test defaults. Also accepted as `[testing]`.
     #[serde(default)]
     pub test: TestSection,
-    /// This machine's cross-language lint defaults (`threads`).
+    /// This machine's cross-language lint defaults (`parallel`).
     #[serde(default)]
-    pub lint: CategoryThreadsSection,
-    /// This machine's cross-language format defaults (`threads`).
+    pub lint: CategorySection,
+    /// This machine's cross-language format defaults (`parallel`).
     #[serde(default)]
-    pub format: CategoryThreadsSection,
-    /// This machine's cross-language typecheck defaults (`threads`).
+    pub format: CategorySection,
+    /// This machine's cross-language typecheck defaults (`parallel`).
     #[serde(default)]
-    pub typecheck: CategoryThreadsSection,
+    pub typecheck: CategorySection,
     /// Machine-wide Rust language and test defaults.
     #[serde(default)]
     pub rust: GlobalRustSection,
@@ -80,16 +80,16 @@ pub struct GlobalFile {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct GlobalRustSection {
-    /// Ceiling on threads across Rust categories.
+    /// Whether Rust tests and tools may use more than one thread at once. Defaults to true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub threads: Option<Sourced<std::num::NonZeroU32>>,
+    pub parallel: Option<Sourced<bool>>,
     /// How Rust test targets of one Cargo workspace build and run.
     #[serde(default)]
     pub test: RustTestSection,
-    /// Machine-wide Clippy lint defaults (`threads`).
+    /// Machine-wide Clippy lint defaults (`parallel`).
     #[serde(default)]
     pub lint: GlobalRustCheckSection,
-    /// Machine-wide Clippy typecheck defaults (`threads`).
+    /// Machine-wide Clippy typecheck defaults (`parallel`).
     #[serde(default)]
     pub typecheck: GlobalRustCheckSection,
 }
@@ -99,9 +99,9 @@ pub struct GlobalRustSection {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct GlobalRustCheckSection {
-    /// Ceiling on Clippy's `-j` parallelism.
+    /// Whether Clippy may use more than one thread at once. Defaults to true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub threads: Option<Sourced<std::num::NonZeroU32>>,
+    pub parallel: Option<Sourced<bool>>,
 }
 
 /// `[general]` keys allowed in the global config.

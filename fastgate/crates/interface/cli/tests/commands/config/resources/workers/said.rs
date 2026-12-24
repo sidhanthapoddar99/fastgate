@@ -242,7 +242,7 @@ fn a_failed_private_case_keeps_the_cause_and_hides_its_published_value() {
                 p.dir.path(),
                 ".fastgate/boundaries/api.toml",
                 &format!(
-                    "paths=['cases/**']\nresources=['web']\n[target.a]\nthreads=1\n{}",
+                    "paths=['cases/**']\nresources=['web']\n[target.a]\nparallel=false\n{}",
                     native::FILES
                 ),
             );
@@ -283,7 +283,7 @@ fn an_early_private_server_exit_is_logged_once_for_the_case() {
                 p.dir.path(),
                 ".fastgate/boundaries/api.toml",
                 &format!(
-                    "paths=['cases/**']\nresources=['web']\n[target.a]\nthreads=1\n{}",
+                    "paths=['cases/**']\nresources=['web']\n[target.a]\nparallel=false\n{}",
                     native::FILES
                 ),
             );

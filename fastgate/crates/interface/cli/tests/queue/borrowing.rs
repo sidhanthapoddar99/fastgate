@@ -64,7 +64,7 @@ impl Machine {
             let sign = self.sign(name);
             let sign = sign.display();
             format!(
-                "[target.{name}]\nrunner = \"command\"\nthreads = 1\ntimeout = \"60s\"\n{more}\
+                "[target.{name}]\nrunner = \"command\"\nparallel = false\ntimeout = \"60s\"\n{more}\
                  command = [\"sh\", \"-ec\", \"touch {sign}.on; \
                  until [ -e {sign}.end ]; do sleep 0.02; done\"]\n"
             )
@@ -274,7 +274,8 @@ fn the_cases_of_one_target_borrow_the_reserve_and_give_it_back() {
 }
 
 /// Cases that wait for something use no core. While the run and the machine both leave one of the
-/// usual twelve idle, more of them start than the run has threads, up to the target's own `threads`.
+/// usual twelve idle, more of them start than the run has threads, but not of a target whose cases
+/// may not run side by side.
 /// The run has no coordinator with one target and has one with two.
 #[test]
 fn cases_that_leave_a_core_idle_let_more_of_them_start() {
@@ -287,7 +288,7 @@ fn cases_that_leave_a_core_idle_let_more_of_them_start() {
     for (busy, targets, threads, width) in [
         (IDLE, &[("one", &tests[..])][..], "", 14),
         (IDLE, &[("one", one), ("two", two)], "", 14),
-        (IDLE, &[("one", &tests)], "threads = 13\n", 13),
+        (IDLE, &[("one", &tests)], "parallel = false\n", 1),
         (Some("0.5 11.1"), &[("one", &tests)], "", 12),
         (Some("11.1 0.5"), &[("one", one), ("two", two)], "", 12),
         (None, &[("one", &tests)], "", 12),
@@ -532,7 +533,7 @@ fn a_run_that_stops_early_gives_back_while_its_last_target_runs() {
         let sign = machine.sign(name);
         let script = script.replace("{}", &sign.display().to_string());
         format!(
-            "[target.{name}]\nrunner = \"command\"\nthreads = 1\ntimeout = \"60s\"\n\
+            "[target.{name}]\nrunner = \"command\"\nparallel = false\ntimeout = \"60s\"\n\
              command = [\"sh\", \"-c\", \"{script}\"]\n"
         )
     };

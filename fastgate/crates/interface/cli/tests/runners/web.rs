@@ -118,8 +118,9 @@ fn says(doc: &Value, code: &str, text: &str) {
 
 #[test]
 fn vitest_runs_once_on_the_granted_width_and_leaves_the_checkout_alone() {
-    let project =
-        Project::new("runner = 'vitest'\nthreads = 2\npaths = ['a']\nargs = ['--config=c.ts']");
+    let project = Project::new(
+        "runner = 'vitest'\npaths = ['a']\nargs = ['--config=c.ts']\n[share]\ncpu = '2'",
+    );
     git_command(project.sample.dir.path(), &["add", "-A"])
         .status()
         .expect("git add");
@@ -172,7 +173,7 @@ fn vitest_runs_once_on_the_granted_width_and_leaves_the_checkout_alone() {
 
 #[test]
 fn jest_keeps_its_cache_in_the_home_and_writes_no_snapshot() {
-    let project = Project::new("runner = 'jest'\nthreads = 1");
+    let project = Project::new("runner = 'jest'\nparallel = false");
     project.reports(&[&case("a", "passed", 1)]);
     let (doc, exit) = project.run(&[]);
     assert_eq!(exit, 0, "{doc:#}");
@@ -364,7 +365,7 @@ fn a_targets_own_program_starts_behind_its_launcher() {
 /// starts it, although the ID in the pass of the whole target holds the text.
 #[test]
 fn a_text_that_only_the_projects_name_holds_is_not_answered_from_the_whole_pass() {
-    let project = Project::narrow("runner = 'jest'\nthreads = 1");
+    let project = Project::narrow("runner = 'jest'\nparallel = false");
     let root = project.sample.dir.path();
     for args in [&["add", "-A"][..], &["commit", "-qm", "web"]] {
         git_command(root, args).status().expect("git");

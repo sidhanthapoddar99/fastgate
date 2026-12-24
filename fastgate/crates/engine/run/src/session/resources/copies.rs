@@ -20,17 +20,18 @@ pub(super) fn launch_count(
     req: &super::Request<'_>,
 ) -> Result<u32> {
     use fastgate_workspace::config::RunKind;
-    let threads = crate::width::leaf_width(&t.run.kind).min(t.share.width());
-    let (count, needed) = if let Some((min, max)) = loaded.copy_range(t.run) {
+    let threads = |copies| crate::width::width_beside(&t.run.kind, copies).min(t.share.width());
+    let (count, needed, threads) = if let Some((min, max)) = loaded.copy_range(t.run) {
         let n = grant
             .pool_copies(t.name)
             .filter(|n| (min..=max).contains(n))
             .ok_or("missing or inconsistent resource pool grant")?;
+        let threads = threads(1);
         let n = copies_on(n, threads).max(min);
-        (n, n - 1)
+        (n, n - 1, threads)
     } else {
         let count = loaded.copy_width(t.run);
-        (count, count)
+        (count, count, threads(count))
     };
     if count > 1
         && matches!(t.run.kind, RunKind::Suite(_))

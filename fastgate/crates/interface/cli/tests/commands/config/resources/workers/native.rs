@@ -61,6 +61,7 @@ const SOURCE: &str = r#"mod storage {
 "#;
 
 fn fixture(kind: &str, threads: u32, run: impl FnOnce(&Project, &Path, &[(&str, &str)])) {
+    let parallel = threads > 1;
     let state = tempfile::tempdir().unwrap();
     let events = state.path().join("events");
     let path = events.to_str().unwrap();
@@ -71,7 +72,7 @@ fn fixture(kind: &str, threads: u32, run: impl FnOnce(&Project, &Path, &[(&str, 
             root,
             ".fastgate/boundaries/api.toml",
             &format!(
-                "paths=['**']\nresources=['web']\n[target.a]\nthreads={threads}\nenv={{LOG='{path}'}}\n{kind}"
+                "paths=['**']\nresources=['web']\n[target.a]\nparallel={parallel}\nenv={{LOG='{path}'}}\n{kind}"
             ),
         );
         common::write(root, "client.sh", CLIENT);

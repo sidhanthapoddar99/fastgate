@@ -14,17 +14,17 @@ fn fixture() -> (tempfile::TempDir, Loaded) {
     )
     .unwrap();
     fs::write(root.join("fastgate.toml"), "").unwrap();
-    fs::write(
-        root.join(".fastgate/resources/web.yaml"),
-        "inputs: []\ncopies: {min: 2, max: 9}\n\
-        start: [{run: ['true']}]\nready: [{run: ['true']}]\nstop: []",
-    )
-    .unwrap();
+    for (name, most) in [("web", 9), ("small", 3)] {
+        let step = "[{run: ['true']}]";
+        let copies = format!("copies: {{min: 2, max: {most}}}");
+        let file = format!("inputs: []\n{copies}\nstart: {step}\nready: {step}\nstop: []");
+        fs::write(root.join(format!(".fastgate/resources/{name}.yaml")), file).unwrap();
+    }
     fs::write(
         root.join(".fastgate/boundaries/suite.toml"),
         "paths=['**']\nresources=['web']\n\
-        [target.api]\nrunner='pytest'\nsplit=false\nthreads=8\n\
-        [target.other]\nrunner='pytest'\nsplit=false\nthreads=2",
+        [target.api]\nrunner='pytest'\nsplit=false\n\
+        [target.other]\nrunner='pytest'\nsplit=false\nresources=['small']",
     )
     .unwrap();
     let mut options = LoadOptions::files_only(Find::File(root.join("fastgate.toml")));
@@ -496,7 +496,7 @@ fn planned(ask: fastgate_schedule::Ask, ceiling: u64, free: u64) -> Option<u64> 
 fn copies_beside_seven_kept_servers(memory: &str) -> u32 {
     let (tmp, _) = fixture();
     let root = tmp.path();
-    let mut boundary = "paths=['**']\n[target.api]\nrunner='pytest'\nsplit=false\nthreads=8\n\
+    let mut boundary = "paths=['**']\n[target.api]\nrunner='pytest'\nsplit=false\n\
         resources=['web']\n"
         .to_owned();
     let mut names = vec!["api".to_owned()];

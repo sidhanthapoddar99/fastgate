@@ -20,7 +20,7 @@ mod stale;
 const CONFIG: &str = "
 [target.go]
 runner = 'go'
-threads = 2
+parallel = true
 [target.go.env]
 GOENV = 'off'
 GOFLAGS = ''

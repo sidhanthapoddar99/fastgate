@@ -106,7 +106,7 @@ fn a_range_starts_on_the_threads_that_are_free_with_a_copy_for_each() {
         ranged(p, log, "/bin/false");
         let events = root.join("events");
         let until = format!("until [ -s {} ]; do sleep 0.05; done", events.display());
-        let holder = "paths=['beside.txt']\n[target.holder]\nrunner='command'\nthreads=1\n";
+        let holder = "paths=['beside.txt']\n[target.holder]\nrunner='command'\nparallel=false\n";
         let holder = format!("{holder}timeout='20s'\ncommand=['sh','-c','{until}']\n");
         common::write(p.dir.path(), ".fastgate/boundaries/beside.toml", &holder);
         common::write(p.dir.path(), "beside.txt", "");

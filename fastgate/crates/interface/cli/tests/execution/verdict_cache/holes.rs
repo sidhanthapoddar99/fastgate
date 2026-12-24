@@ -470,7 +470,7 @@ fn a_failure_in_a_run_that_reuses_nothing_deletes_that_pass_alone() {
 fn a_run_that_ends_red_after_another_one_stored_its_pass_ends_that_pass() {
     // The share holds both runs at once.
     let share = "[share]\ncpu = '4'\nmemory = '2GiB'\n";
-    let mut project = Project::command(&format!("{share}{COMMAND}threads = 2\n"));
+    let mut project = Project::command(&format!("{share}{COMMAND}parallel = false\n"));
     project.capacity = Some(crate::common::FIXED_QUEUE);
     project.write("note", &format!("{NOTE}[ ! -e 'GIT/fail' ]\n"));
     let (report, exit) = project.held(|project| {

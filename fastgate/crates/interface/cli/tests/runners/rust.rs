@@ -414,7 +414,7 @@ fn check_detached_lock(pipe_holder: &str) {
         .replace("// PIPE_HOLDER", pipe_holder),
     );
     let config = sample.dir.path().join("fastgate.toml");
-    crate::common::write_project(&config, format!("{TARGET}threads = 1\n")).unwrap();
+    crate::common::write_project(&config, format!("{TARGET}parallel = false\n")).unwrap();
 
     let result = run(&sample, 1);
     assert_tool(&result);

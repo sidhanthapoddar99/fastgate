@@ -234,7 +234,7 @@ fn a_go_target_at_its_time_limit_names_the_test_that_ran() {
          func TestHangs(t *testing.T) { select {} }\nfunc init() { go func() { select {} }() }\n",
     );
     let dir = sample.dir.path();
-    let config = CONFIG.replace("threads = 2", "threads = 2\ntimeout = '8s'");
+    let config = CONFIG.replace("parallel = true", "parallel = true\ntimeout = '8s'");
     crate::common::write_project(dir.join("fastgate.toml"), &config).expect("config");
     let (doc, exit) = run(&sample, dir, &["--no-fail-fast"], &[]);
     assert_eq!(exit, 3, "{doc}");

@@ -21,7 +21,7 @@ fn record_that_another_run_wrote_during_the_call_does_not_vouch_for_it() {
         .map(|(name, kind)| {
             format!(
                 "[target.{name}]\nrunner = 'rust'\npackages = ['{name}']\n{kind} = true\n\
-                 threads = 1\nbudget = '60s'\ncache-inputs = 'declared'\n"
+                 parallel = false\nbudget = '60s'\ncache-inputs = 'declared'\n"
             )
         })
         .concat();
