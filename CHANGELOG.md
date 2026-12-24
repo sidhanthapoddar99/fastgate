@@ -87,6 +87,7 @@ Fixed
 - A warning on what a pass counts, such as `FG4026`, no longer stands twice in the report of a run with several targets.
 - What a pass counts is kept in a file for each target and checkout. The files of checkouts that are gone stayed for ever. They now go after a month.
 - **The queue's folder of ended runs no longer grows without end.** fastgate removed at most 512 of its files in an hour, so on a machine that ends more runs than that, `~/.fastgate/queue/v5/retired/` held tens of thousands. Now each start of a run removes more than it adds, until only a week and at most the newest 10,000 are left. A folder of 75,000 files is down to that after about 130 starts, and no start waits for it. A run also leaves one file there and no longer two.
+- **What another run left in memory no longer takes a run's result away.** A run that was done could end with exit 3 and "private RAM temporary space could not be cleaned" (`FG8011`), because something else still wrote in its temporary folder. `lint --json` and `typecheck --json` could end with exit 3 and "contradicts the admitted base or the exit", because an older run's folder could not be removed. Now both are one line on stderr, the result stands, and the next run tries again to remove the folder. When the report of a lint or a type check really does not fit, the message names each field that is wrong, with both values, and the first lines that the check wrote to stderr.
 
 ## 0.7.3
 
