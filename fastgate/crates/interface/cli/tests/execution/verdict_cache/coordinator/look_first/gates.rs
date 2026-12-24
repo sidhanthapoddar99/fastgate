@@ -5,7 +5,7 @@ use super::super::refusals::{beta_edits, editing_cargo};
 use super::super::{NAMES, executions, run_all, workspace, workspace_with};
 use super::{at_once, edit};
 use crate::common::busy::{Busy, piped, tickets};
-use crate::common::{assert_json_exit, assert_reused, commit, conforms, target};
+use crate::common::{assert_json_exit, assert_reused, commit, conforms, stdout, target};
 use std::fs;
 
 #[test]
@@ -79,6 +79,29 @@ fn a_gate_that_waited_chooses_again_from_the_files_as_they_are() {
     }
     assert_eq!(report["lease"], ticket["run"], "{report}");
     assert_eq!(executions(&project).len(), 5);
+}
+
+/// It begins again without a word in its report, so its progress says why, once.
+#[test]
+fn a_gate_that_chooses_again_says_why_to_the_one_who_watches() {
+    let project = workspace();
+    let env = [("FG_TEST_COLD_MEMORY_MIB", "2048")];
+    run_all(&project, &env);
+    edit(&project, "alpha", "edited");
+    let busy = Busy::new(&project);
+    let (run, _) = busy.waiting(&["gate", "--test-all"], &env);
+    edit(&project, "beta", "edited while the gate waits");
+    busy.free();
+    let out = run.wait_with_output().unwrap();
+    let text = stdout(&out);
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    let said: Vec<_> = (text.lines())
+        .filter_map(|line| line.strip_prefix("fastgate gate: "))
+        .collect();
+    let again = "a file changed while the gate waited, so it chose its work again";
+    assert_eq!(said.len(), 2, "{text}");
+    assert!(said[0].starts_with("3 targets · "), "{text}");
+    assert_eq!(said[1], again, "{text}");
 }
 
 /// The config that the gate waited with is no more, and the new one leaves a target out.

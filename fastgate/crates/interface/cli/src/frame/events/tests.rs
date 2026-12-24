@@ -352,3 +352,90 @@ fn saved_report_drops_stages_above_512_kib_and_keeps_counts() {
     assert!(report2.get("stages_omitted").is_none());
     assert_eq!(report2["counts"], counts);
 }
+
+/// A gate that begins again is one command to the one who watches: its time goes on, what it had
+/// passed counts once the next plan says so, and only the new selection has a time of its own.
+#[test]
+fn a_command_that_begins_again_says_why_and_goes_on_with_its_time() {
+    use fastgate_base::progress::State;
+    let test = |name: &str| crate::runview::model::Planned {
+        name: name.into(),
+        filter: None,
+        median: None,
+        cases: None,
+        needs: Vec::new(),
+    };
+    let stream = Stream::since(
+        Instant::now() - std::time::Duration::from_secs(100),
+        Mode::Live,
+        30,
+    );
+    let live = &stream.live;
+    let plan = || {
+        live.plan(Plan {
+            command: "gate",
+            targets: vec![test("early"), test("work")],
+            header: "all".into(),
+            log: None,
+            theme: None,
+        });
+    };
+    let now = || {
+        let state = live.lock();
+        let snap = state.progress.snapshot(Instant::now()).expect("a plan");
+        let runs = |t: &&crate::runview::model::TargetSnapshot| t.state == State::Building;
+        let running = snap.targets.iter().filter(runs).count();
+        (snap.targets_ended, running, snap.spent_ms >= 100_000)
+    };
+    let start = |name: &str| {
+        let target = name.to_owned();
+        live.observe(None, seen::Seen::Start { target, part: None });
+    };
+    plan();
+    live.queue(fastgate_status::wait::QueueWait {
+        place: 1,
+        waiting: 1,
+        threads: 1,
+        memory: 1,
+        why: String::new(),
+        holders: Vec::new(),
+        start_ms: None,
+    });
+    live.again("a file changed");
+    plan();
+    start("early");
+    start("work");
+    live.observe(None, seen::Seen::reused("early"));
+    assert_eq!(now(), (1, 1, true));
+    live.again("it was stopped");
+    assert_eq!(now(), (1, 0, true), "nothing runs until the next plan");
+    let running = live.lock().progress.at_stop(Instant::now()).to_vec();
+    assert_eq!(running, [""; 0]);
+    plan();
+    assert_eq!(now(), (0, 0, true));
+    live.observe(None, seen::Seen::reused("early"));
+    assert_eq!(now(), (1, 0, true));
+
+    let state = live.lock();
+    let words = |fact: &fastgate_tui::run::Fact| fact.text.clone();
+    let phases = state.progress.phases.iter().map(|said| {
+        let words: Vec<_> = said.words.iter().chain(&said.details).map(words).collect();
+        let text = format!("{} {}", said.verb, words.join(" "));
+        text.split(" in ").next().unwrap_or_default().to_owned()
+            + if text.contains(" in 1m40s ") {
+                " in 1m40s"
+            } else {
+                ""
+            }
+    });
+    let phases: Vec<_> = phases.collect();
+    assert_eq!(phases[0], "Selected 2 targets in 1m40s");
+    assert_eq!(phases[1].split(' ').next(), Some("Waited"), "{phases:?}");
+    assert_eq!(phases[2], "Began again a file changed");
+    let rest = [
+        "Selected 2 targets",
+        "Began again it was stopped",
+        "Selected 2 targets",
+    ];
+    assert_eq!(phases[3..], rest);
+}

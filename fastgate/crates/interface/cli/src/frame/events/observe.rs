@@ -36,6 +36,8 @@ pub(super) struct Progress {
     model: Option<Model>,
     /// What the lines call the command.
     command: &'static str,
+    /// When a command that begins again did so: its next selection takes its time from there.
+    again: Option<Instant>,
     /// The estimate the run started with, once it was shown.
     start: Option<Snapshot>,
     log_open: bool,
@@ -186,7 +188,7 @@ impl Live {
         let run_id = state.run_id.clone().unwrap_or_default();
         let p = &mut state.progress;
         if self.mode == Mode::Live {
-            let took = now.saturating_duration_since(self.started);
+            let took = now.saturating_duration_since(p.again.unwrap_or(self.started));
             p.phases.push(super::live::selected(
                 plan.targets.len(),
                 took,
@@ -212,6 +214,29 @@ impl Live {
                 Err(why) => p.log_fault = Some(why),
             },
         }
+    }
+
+    /// The command is to select its work again, because of `why`, and plans once more then. Its
+    /// time goes on, and nothing of it runs until it has that plan.
+    pub(crate) fn again(&self, why: &str) {
+        let now = Instant::now();
+        let mut state = self.lock();
+        self.announce(&mut state, now);
+        let p = &mut state.progress;
+        admitted(p, now);
+        p.again = Some(now);
+        if let Some(model) = &mut p.model {
+            model.halted();
+        }
+        match self.mode {
+            Mode::Agent => {
+                self.enqueue(Line::Out(format!("fastgate {}: {why}", p.command)));
+                p.printed = Some(now);
+            }
+            Mode::Live => p.phases.push(super::live::again(why)),
+            _ => {}
+        }
+        self.log(now, why.to_owned());
     }
 
     /// The run is stopped once `asked` is set.
