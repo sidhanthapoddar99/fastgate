@@ -2,9 +2,12 @@
 
 use super::harness::{self, ROLE_ENV, SUBJECTS, Subject, alive, ends, folder, made, pid_in};
 use crate::capabilities::OwnerDeath;
+use crate::isolation::fake::Profile;
 use crate::isolation::handle::{Census, Handle, Presence, Swept};
+use crate::isolation::stop::StopReason;
 use crate::isolation::{group, signal};
 use fastgate_base::process::Identity;
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -46,6 +49,27 @@ fn charged_until_empty(subject: Subject) {
             Presence::Absent
         );
     }
+}
+
+#[test]
+fn i4_a_unit_without_a_polite_stop_is_killed_at_the_first_look() {
+    harness::each(
+        module_path!(),
+        "i4_a_unit_without_a_polite_stop_is_killed_at_the_first_look",
+        &[Subject::Fake(Profile::Windows)],
+        killed_at_the_first_look,
+    );
+}
+
+/// With no grace at all the stop looks once and gives up, so only a kill sent before that first
+/// look ends the workload.
+fn killed_at_the_first_look(subject: Subject) {
+    let made = made(subject, &[]);
+    let dir = folder();
+    let mut running = made.run(dir.path(), "exec sleep 30", &[]);
+    let _ = made.target.retire(StopReason::Cancel, Duration::ZERO);
+    let status = running.child.wait().expect("the workload ends");
+    assert_eq!(status.signal(), Some(9), "{status:?}");
 }
 
 #[test]
