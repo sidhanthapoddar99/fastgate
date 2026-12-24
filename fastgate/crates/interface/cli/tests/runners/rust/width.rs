@@ -67,6 +67,14 @@ fn a_held_cargo_lock_is_reported_as_lock_wait() {
     assert!(waited >= 700, "Cargo waited on the held lock: {report}");
     let build = phases["build_ms"].as_u64().expect("Cargo built");
     assert!(waited <= build, "the wait is part of the build: {report}");
+    let test = phases["test_ms"].as_u64().expect("cases ran");
+    let wall = report["targets"][0]["wall_ms"]
+        .as_f64()
+        .expect("the target's time");
+    assert!(
+        (build + test) as f64 <= wall,
+        "no build is testing: {report}"
+    );
     assert_eq!(report["phases"]["lock_wait_ms"], waited, "{report}");
 }
 

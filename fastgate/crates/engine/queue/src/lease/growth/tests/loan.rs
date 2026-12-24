@@ -3,9 +3,8 @@
 use super::nested::{granted_on, private_queue, scoped, written};
 use super::*;
 use crate::history::MeasuredRun;
-use crate::launch::tests::startup_ack::wait_for;
 use crate::launch::{Launch, Started};
-use crate::machine::cgroup;
+use crate::machine::{cgroup, procs};
 use crate::store::LaunchRecord;
 use fastgate_base::sync::lock;
 use fastgate_schedule::model::Class;
@@ -43,7 +42,13 @@ impl Runs {
         else {
             panic!("unexpected cancellation")
         };
-        wait_for(&root.path().join("runs"));
+        // On a busy machine a run's slice can get very little CPU, and to fill memory takes some. So
+        // the command has as long as it lives, and no fixed time.
+        let launcher = procs::pin(started.pid()).unwrap();
+        while !root.path().join("runs").is_file() {
+            let ended = procs::exited_within(&launcher, Duration::from_millis(5)).unwrap();
+            assert!(!ended, "the command ended before it held its memory");
+        }
         Self {
             root,
             lease,
