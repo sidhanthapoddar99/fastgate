@@ -56,7 +56,7 @@ impl Run<'_> {
         let held = pass.is_some_and(|now| {
             now.counts.passed == stored.counts.passed
                 && now.counts.skipped == stored.counts.skipped
-                && now.cases == stored.cases
+                && now.cases.same(&stored.cases)
         });
         if let Some(ledger) = self.shadow.as_mut() {
             ledger.compared(&target.name, held);

@@ -8,6 +8,8 @@ use crate::config::keys::boundaries::Docs;
 use crate::config::project::{BoundaryDef, ProjectFile};
 use crate::select::matcher::project_glob;
 use globset::{GlobSet, GlobSetBuilder};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// The characters that make a glob's name match more than itself.
 const WILD: [char; 5] = ['*', '?', '[', '{', '\\'];
@@ -26,13 +28,28 @@ struct Patterns {
     source: Vec<String>,
 }
 
+/// Every list this process compiled, by its entries. Each target that uses a boundary asks for the
+/// boundary's lists again, and compiling is most of that work. The entries are the whole input, so
+/// a config that changed is another list.
+static COMPILED: Mutex<Option<HashMap<Vec<String>, Arc<Patterns>>>> = Mutex::new(None);
+
 impl Patterns {
-    fn compile<'a>(globs: impl Iterator<Item = &'a String>) -> Result<Self, String> {
+    /// These entries compiled, once for the whole process.
+    fn compile<'a>(globs: impl Iterator<Item = &'a String>) -> Result<Arc<Self>, String> {
+        let globs: Vec<String> = globs.cloned().collect();
+        let kept = || COMPILED.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(found) = kept().as_ref().and_then(|all| all.get(&globs)) {
+            return Ok(found.clone());
+        }
+        let made = Arc::new(Self::new(&globs)?);
+        kept().get_or_insert_default().insert(globs, made.clone());
+        Ok(made)
+    }
+
+    fn new(globs: &[String]) -> Result<Self, String> {
         let (mut builder, mut all) = (GlobSetBuilder::new(), GlobSetBuilder::new());
         let (mut prefixes, mut kept, mut back) = (Vec::new(), Vec::new(), Vec::new());
-        let mut source = Vec::new();
         for glob in globs {
-            source.push(glob.clone());
             let taken = glob.strip_prefix('!');
             let compiled = project_glob(taken.unwrap_or(glob))?;
             all.add(compiled.clone());
@@ -55,7 +72,7 @@ impl Patterns {
             ordered,
             prefixes,
             globs: kept,
-            source,
+            source: globs.to_vec(),
         })
     }
 
@@ -130,9 +147,10 @@ fn reach(glob: &str, folder: &[&str]) -> Reach {
 #[derive(Clone, Debug)]
 pub struct Filter {
     pub(crate) fastignore: crate::config::FastIgnore,
-    ignore: Patterns,
-    subtrees: GlobSet,
-    include: Patterns,
+    ignore: Arc<Patterns>,
+    /// The folders that `ignore` leaves out whole.
+    subtrees: Arc<Patterns>,
+    include: Arc<Patterns>,
     /// Whether the built-in doc rule leaves documentation out.
     docs: Docs,
 }
@@ -189,19 +207,16 @@ impl Filter {
 
     /// Compile combined project and boundary patterns already stored on a selection rule.
     pub fn from_globs(ignore: &[String], include: &[String], docs: Docs) -> Result<Self, String> {
-        let mut subtrees = GlobSetBuilder::new();
         // A `!` entry can take back a path below an ignored folder, so no folder is skipped whole.
         let whole = !ignore.iter().any(|glob| glob.starts_with('!'));
-        for glob in ignore.iter().filter(|_| whole) {
-            if glob == "**" {
-                subtrees.add(project_glob(glob)?);
-            } else if let Some(folder) = glob.strip_suffix("/**") {
-                subtrees.add(project_glob(folder)?);
-            }
-        }
+        let folder = |glob: &String| match glob == "**" {
+            true => Some(glob.clone()),
+            false => glob.strip_suffix("/**").map(str::to_owned),
+        };
+        let subtrees: Vec<String> = ignore.iter().filter(|_| whole).filter_map(folder).collect();
         Ok(Self {
             fastignore: Default::default(),
-            subtrees: subtrees.build().map_err(|why| why.to_string())?,
+            subtrees: Patterns::compile(subtrees.iter())?,
             ignore: Patterns::compile(ignore.iter())?,
             include: Patterns::compile(include.iter())?,
             docs,
@@ -210,10 +225,10 @@ impl Filter {
 
     fn skips_tree(&self, path: &str) -> bool {
         ignored_tree(path, self.docs)
-            || (!self.subtrees.is_empty()
+            || (!self.subtrees.globs.is_empty()
                 && std::path::Path::new(path)
                     .ancestors()
-                    .any(|p| self.subtrees.is_match(p)))
+                    .any(|p| self.subtrees.set.is_match(p)))
     }
 
     /// Whether an include explicitly overrides ignores. This does not check ownership.
@@ -235,7 +250,7 @@ impl Filter {
 
 /// A target's transitive project paths, before its explicit reads and build facts are added.
 #[derive(Clone, Debug)]
-pub struct Scope(Vec<(Patterns, Filter)>);
+pub struct Scope(Vec<(Arc<Patterns>, Filter)>);
 
 /// Two scopes hash alike when every boundary in them has the same globs as written, the same
 /// documentation rule and the same `.fastignore` files, so they decide every path alike.
@@ -346,4 +361,31 @@ impl Scope {
 /// The names of a folder spelled with a trailing `/`, or none for the root.
 fn names(folder: &str) -> Vec<&str> {
     folder.split('/').filter(|name| !name.is_empty()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn list(globs: &[&str]) -> Arc<Patterns> {
+        let globs: Vec<String> = globs.iter().map(|glob| (*glob).to_owned()).collect();
+        Patterns::compile(globs.iter()).expect("globs")
+    }
+
+    #[test]
+    fn a_list_is_compiled_once_and_another_order_or_entry_is_another_list() {
+        let first = list(&["src/**", "!src/gen/**"]);
+        assert!(Arc::ptr_eq(&first, &list(&["src/**", "!src/gen/**"])));
+        assert!(!first.matches("src/gen/a.rs"));
+        assert!(list(&["src/**"]).matches("src/gen/a.rs"));
+        assert!(list(&["!src/gen/**", "src/**"]).matches("src/gen/a.rs"));
+    }
+
+    #[test]
+    fn a_list_that_does_not_compile_says_so_every_time() {
+        let bad = ["src/[".to_owned()];
+        for _ in 0..2 {
+            Patterns::compile(bad.iter()).expect_err("an open class");
+        }
+    }
 }

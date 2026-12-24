@@ -53,7 +53,8 @@ fn part(line: &str) -> Option<std::ops::Range<u16>> {
         let rest: String = signs[*x..].iter().collect();
         words().any(|word| rest.starts_with(word))
     })?;
-    let inside: String = signs[from..].iter().take_while(|c| **c != '│').collect();
+    let ends = |sign: &char| matches!(sign, '│' | '⧉');
+    let inside: String = signs[from..].iter().take_while(|c| !ends(c)).collect();
     let to = from + inside.trim_end().chars().count();
     Some(u16::try_from(from).ok()?..u16::try_from(to).ok()?)
 }
@@ -93,15 +94,19 @@ fn icon(screen: &str) -> (u16, u16) {
 #[test]
 fn every_line_of_a_command_lights_all_of_it_and_a_click_there_copies_it() {
     // A run's Details, and an opened run.
-    for (keys, size) in [("2 down", (160, 60)), ("2 down enter", (120, 50))] {
+    for (keys, size) in [("2 down", (200, 60)), ("2 down enter", (120, 50))] {
         let mut s = stage(keys);
         let screen = s.screen(size.0, size.1);
         s.press("c");
         let keyed = copied(&mut s);
         assert_eq!(keyed.len(), 1, "{keys}");
-        // The command stands under its button.
-        let head = usize::from(icon(&screen).1);
-        let below = screen.lines().zip(0u16..).skip(head + 1);
+        let head = screen
+            .lines()
+            .position(|line| line.contains("─ Run it again ") || line.contains("╭ Run it again "));
+        let below = screen
+            .lines()
+            .zip(0u16..)
+            .skip(head.expect("its heading") + 1);
         let text: Vec<_> = below
             .map_while(|(line, y)| Some((y, part(line)?)))
             .collect();

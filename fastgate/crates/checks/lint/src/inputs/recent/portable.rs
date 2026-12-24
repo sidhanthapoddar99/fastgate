@@ -1,7 +1,7 @@
 //! Filesystem change checks for native inputs on macOS and Windows. The scan leaves out what
 //! `LeftOut` names, as on Linux.
 
-use super::{Builds, LeftOut, Roots, at, changed, invalid, private, safe};
+use super::{Entry, LeftOut, PassedBy, Roots, at, changed, invalid, private, safe};
 use fastgate_base::fs::file::{self, FileId};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -49,7 +49,7 @@ impl Window {
             window: self,
             seen: HashSet::new(),
             fifo: false,
-            builds: Builds::default(),
+            passed: PassedBy::default(),
         };
         let mut trees = roots.trees.iter().cloned().collect::<Vec<_>>();
         for entry in &roots.entries {
@@ -58,7 +58,7 @@ impl Window {
         while let Some(path) = trees.pop() {
             scan.tree(&path, &mut trees)?;
         }
-        let named = self.left_out.named(inputs, &scan.builds)?;
+        let named = self.left_out.named(inputs, &scan.passed)?;
         for step in &named.steps {
             at(step, step.symlink_metadata().and_then(|it| self.check(&it)))?;
         }
@@ -80,7 +80,7 @@ struct Scan<'a> {
     window: &'a Window,
     seen: HashSet<FileId>,
     fifo: bool,
-    builds: Builds,
+    passed: PassedBy,
 }
 
 impl Scan<'_> {
@@ -93,17 +93,24 @@ impl Scan<'_> {
         let path = physical(path)?;
         let directory = match fastgate_base::fs::regular::open_input_dir(&path) {
             // No tool of this user reads what lies in it.
-            Err(why) if file::shut(&path, &why) => return Ok(()),
+            Err(why) if file::shut(&path, &why) => {
+                return self.window.check(&path.symlink_metadata()?);
+            }
             directory => directory?,
         };
         let id = file::id_from_file(&directory)?;
         if !self.seen.insert(id) {
             return Ok(());
         }
-        self.window.check(&directory.metadata()?)?;
+        let first = directory.metadata()?;
+        let moved = self.window.check(&first).err();
+        let mut names = HashSet::new();
         for entry in path.read_dir()? {
             let entry = entry?;
             let child = entry.path();
+            if moved.is_some() {
+                names.insert(child.clone());
+            }
             if entry.file_name() != ".git" {
                 self.visit(&child, trees, true)?;
             }
@@ -111,7 +118,17 @@ impl Scan<'_> {
         if file::id_at(&path)? != id {
             return Err(changed("a native input directory changed during the check"));
         }
-        self.window.check(&directory.metadata()?)
+        let last = directory.metadata()?;
+        let Some(why) = moved else {
+            return self.window.check(&last);
+        };
+        let still =
+            first.modified()? == last.modified()? && file::changed(&first) == file::changed(&last);
+        let left_out = &self.window.left_out;
+        match still && left_out.only_grew(&path, &names, &self.passed) {
+            true => Ok(()),
+            false => Err(why),
+        }
     }
 
     fn visit(&mut self, path: &Path, trees: &mut Vec<PathBuf>, listed: bool) -> io::Result<()> {
@@ -125,15 +142,18 @@ impl Scan<'_> {
             safe(path)?;
         }
         let meta = path.symlink_metadata()?;
-        if listed
-            && self
-                .window
-                .left_out
-                .leaves_out(path, meta.is_dir(), &self.builds)
-        {
+        let entry = Entry {
+            path,
+            is_dir: meta.is_dir(),
+            moved: self.window.check(&meta).is_err(),
+        };
+        if listed && self.window.left_out.leaves_out(entry, &self.passed) {
             return Ok(());
         }
-        self.window.check(&meta)?;
+        // A folder that is listed next is judged there, with what is in it.
+        if !(listed && entry.is_dir && !private) {
+            self.window.check(&meta)?;
+        }
         if private && (meta.is_dir() || meta.is_symlink()) {
             return Ok(());
         }

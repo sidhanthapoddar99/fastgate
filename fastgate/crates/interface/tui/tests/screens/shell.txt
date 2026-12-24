@@ -107,10 +107,10 @@
  │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
  │ 9 !1  │ ╭ Details ─────────────────────────────────────────────────────────╮
  │ ·     │ │ Run ID       df3b3ede94d5  ⧉ i                                   │
- │ ·     │ │ Run it again  fastgate run web  ⧉ c                              │
- │ ·     │ │ ── Why it failed ─────────────────────── ✗ 1 of 183 tests failed │
- │ ?     │ │ timed out after 30s waiting for .sidebar                         │
- │ ·     │ │ tests/sidebar.spec.ts:31                                         │
+ │ ·     │ │ Result       ✗ failed                                            │
+ │ ·     │ │ Failed       1 test                                              │
+ │ ?     │ │ Reason       timed out after 30s waiting for .sidebar            │
+ │ ·     │ │ Place        tests/sidebar.spec.ts:31                            │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
  find: failed   5 of 16 match
  ↑↓ select  Enter open  c copy  t range  Esc clear find       ? explain  q quit
@@ -132,9 +132,9 @@
  │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
  │ 9 !1  │ ╭ Details ─────────────────────────────────────────────────────────╮
  │ ·     │ │ Run ID       d993cdafc3d6  ⧉ i                                   │
- │ ·     │ │ Time         2m 41s  no usual time yet                           │
- │ ·     │ │ Project      harbor                                              │
- │ ?     │ │ Folder       ~/projects/harbor/.worktrees/slot-2                 │
+ │ ·     │ │ Time went    ····░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████▒ │
+ │ ·     │ │              · waited in line  ░ got ready  ▓ built  █ tested    │
+ │ ?     │ │ Time         2m 41s  no usual time yet                           │
  │ ·     │ │ Run it again  fastgate gate --all  ⧉ c                           │
  Sent to the clipboard. If paste gives nothing, hold Shift to select it here:
  cd /home/dev/projects/harbor/.worktrees/slot-2 && fastgate gate --all

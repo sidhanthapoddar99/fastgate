@@ -377,13 +377,15 @@ impl Stage {
         (0..height).map(row).collect()
     }
 
-    /// The screen, and under it the same one with the box of details scrolled to its end, where a
-    /// run says why it failed. The box is at its top again afterwards.
+    /// The screen, and under it the same one after each step of the box of details to its end, so
+    /// every part of a run is on one of them. The box is at its top again afterwards.
     pub(crate) fn screens(&mut self, width: u16, height: u16) -> String {
         const PAGES: usize = 12;
         let mut told = self.screen(width, height);
-        self.press(&"J ".repeat(PAGES));
-        told.push_str(&self.screen(width, height));
+        for _ in 0..PAGES {
+            self.press("J");
+            told.push_str(&self.screen(width, height));
+        }
         self.press(&"K ".repeat(PAGES));
         told
     }

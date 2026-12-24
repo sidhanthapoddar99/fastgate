@@ -4,7 +4,7 @@
 use crate::fmt::share_out;
 use crate::model::sum::{Ratio, Sum, ratio};
 use crate::theme::{Activity, Phase};
-use fastgate_status::{CommandParts, CommandRun, TargetCost, outcome};
+use fastgate_status::{CommandRun, TargetCost, outcome};
 
 /// Not so for what was still to come when its run ended.
 pub(crate) fn started(cost: &TargetCost) -> bool {
@@ -110,17 +110,6 @@ impl Spent {
             Some(p) => Self::split(whole, p.waited_ms, whole, [p.built_ms, p.tested_ms]),
         }
     }
-
-    /// Before the first target: the wait in line, and getting ready.
-    pub(crate) fn startup(parts: &CommandParts) -> Self {
-        let whole = parts.waited_ms.saturating_add(parts.ready_ms);
-        Self::split(whole, parts.waited_ms, 0, [0, 0])
-    }
-
-    /// After the last one.
-    pub(crate) fn finishing(parts: &CommandParts) -> Self {
-        Self::split(parts.finished_ms, 0, 0, [0, 0])
-    }
 }
 
 /// The threads a target kept busy on average. `None`: not measured.
@@ -129,13 +118,26 @@ pub(crate) fn busy(cost: &TargetCost) -> Option<f64> {
     Some(cpu.cpu_ms as f64 / cost.wall_ms as f64)
 }
 
-/// The threads a run's targets kept busy, on average over its whole time, its wait included.
-pub(crate) fn busy_whole(run: &CommandRun) -> Ratio {
+/// The processor time of each target of a run that started. The others used none.
+pub(crate) fn processor(run: &CommandRun) -> impl Iterator<Item = Option<u64>> {
+    let started = run.targets.iter().filter(|cost| started(cost));
+    started.map(|cost| cost.cpu.read().map(|cpu| cpu.cpu_ms))
+}
+
+/// The time in which a run held its threads and used them: it built or tested.
+pub(crate) fn worked(run: &CommandRun) -> Option<u64> {
+    run.parts.read().map(|p| p.built_ms + p.tested_ms)
+}
+
+/// The threads a run kept busy on average while it built and tested. Its wait and fastgate's own
+/// time before and after are left out, because no target had threads then.
+pub(crate) fn busy_run(run: &CommandRun) -> Ratio {
     let mut cpu = Sum::default();
-    for cost in run.targets.iter().filter(|cost| started(cost)) {
-        cpu.add_all(cost.cpu.read().map(|cpu| cpu.cpu_ms), 1);
+    processor(run).for_each(|ms| cpu.add_all(ms, 1));
+    match worked(run).filter(|_| !run.targets.is_empty()) {
+        Some(worked) => ratio(&cpu, &Sum::exactly(worked)),
+        None => Ratio::Unknown,
     }
-    ratio(&cpu, &Sum::exactly(run.whole_ms))
 }
 
 #[cfg(test)]

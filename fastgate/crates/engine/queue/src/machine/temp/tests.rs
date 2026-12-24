@@ -27,17 +27,6 @@ fn registration() -> Registration {
 }
 
 #[test]
-fn a_folder_on_disk_gives_way_to_the_next_one_in_ram() {
-    let shm = PathBuf::from("/dev/shm");
-    assert_eq!(base(None, &["/proc", "/dev/shm"]), shm);
-    assert_eq!(base(None, &["/dev/shm", "/proc"]), shm);
-    // What the user names stands, and with none in RAM the refusal names the first.
-    let named = base(Some("/proc".into()), &["/dev/shm"]);
-    assert_eq!(named, PathBuf::from("/proc"));
-    assert_eq!(base(None, &["/proc", "/sys"]), PathBuf::from("/proc"));
-}
-
-#[test]
 fn a_sweep_removes_only_claims_whose_tree_is_gone() {
     let fixture = fixture();
     let root = fixture.path();

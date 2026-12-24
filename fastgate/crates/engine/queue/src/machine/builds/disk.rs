@@ -1,5 +1,6 @@
 use super::{Entry, Identity, NAME, Store, journal, tree};
 use fastgate_base::fs::flock::FileLock;
+use fastgate_base::fs::memory::{self, is_tmpfs_stat};
 use rustix::fs::{self as rx, AtFlags, OFlags};
 use std::ffi::OsStr;
 use std::fs::{self, DirBuilder, File, OpenOptions};
@@ -11,28 +12,12 @@ use std::path::{Path, PathBuf};
 pub(super) const MARK: &str = "owner-v2.json";
 pub(super) const PAYLOAD: &str = "target";
 
-/// Where the account's cache may live. The choice never depends on the free room or on the
-/// caller's environment, because two runs that chose differently would each spend the budget.
-const MOUNTS: [&str; 2] = ["/tmp", "/dev/shm"];
-
-fn is_tmpfs(fs: &rx::StatFs) -> bool {
-    fs.f_type == 0x0102_1994
-}
-
-/// The first mount that is tmpfs, or the first of all when none is.
-fn mount<'a>(mounts: &[&'a Path]) -> &'a Path {
-    let ram = |path: &&&Path| rx::statfs(**path).is_ok_and(|fs| is_tmpfs(&fs));
-    mounts.iter().find(ram).unwrap_or(&mounts[0])
-}
-
-pub(super) fn shared_mount() -> &'static Path {
-    mount(&MOUNTS.map(Path::new))
-}
-
 pub(super) fn path(store: &Store) -> PathBuf {
     let uid = rustix::process::geteuid().as_raw();
     if store.is_account_queue() {
-        shared_mount().join(format!("fastgate-{NAME}-{uid}"))
+        // The choice never depends on the free room or on the caller's environment, because two
+        // runs that chose differently would each spend the budget.
+        memory::mount().join(format!("fastgate-{NAME}-{uid}"))
     } else {
         store.root().join(NAME)
     }
@@ -43,7 +28,7 @@ pub(super) fn root(store: &Store) -> io::Result<PathBuf> {
     let parent = root
         .parent()
         .ok_or_else(|| io::Error::other("RAM build root has no parent"))?;
-    if !is_tmpfs(&rx::statfs(parent)?) {
+    if !is_tmpfs_stat(&rx::statfs(parent)?) {
         return Err(io::Error::other(format!(
             "{} is not on tmpfs",
             parent.display()
@@ -60,7 +45,7 @@ pub(super) fn root(store: &Store) -> io::Result<PathBuf> {
 }
 
 fn check_root(fs: &rx::StatFs) -> io::Result<()> {
-    if !is_tmpfs(fs) {
+    if !is_tmpfs_stat(fs) {
         return Err(io::Error::other("the RAM build root is not on tmpfs"));
     }
     // tmpfs can run out of file slots while it still has bytes free. An unlimited mount
@@ -97,7 +82,7 @@ pub(super) fn exists(path: &Path) -> io::Result<bool> {
 }
 
 pub(super) fn free_tmpfs(path: &Path) -> io::Result<u64> {
-    if !is_tmpfs(&rx::statfs(path)?) {
+    if !is_tmpfs_stat(&rx::statfs(path)?) {
         return Err(io::Error::other(
             "the available cache filesystem is not tmpfs",
         ));
@@ -361,14 +346,6 @@ mod tests {
         fs.f_files = 0;
         fs.f_ffree = 0;
         check_root(&fs).expect("no inode limit");
-    }
-
-    #[test]
-    fn the_accounts_folder_goes_to_the_first_mount_that_is_tmpfs() {
-        let [disk, shm, proc] = ["/sys", "/dev/shm", "/proc"].map(Path::new);
-        assert_eq!(mount(&[disk, shm]), shm);
-        assert_eq!(mount(&[shm, disk]), shm);
-        assert_eq!(mount(&[disk, proc]), disk, "the refusal names the first");
     }
 
     #[test]

@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.7.2
+
+Changed
+
+- **A run's details end with its time line and the table under it,** for every run that ended, also one of a single target. The first bar is the whole run with its parts, and each target stands under it on the same scale. The table has each target's threads, wait, build and test times, memory and what it wrote. It replaces "Where the time went" and the list of targets, and the page of a run shows the same.
+- **"Why it failed" has a named row for each thing:** the result, how many tests failed, passed, were skipped or did not run, then the target, the test or the step, the reason and the place in the code. "Why it could not run" and "How far it got" have the same form. A run says only what it recorded, and the mouse over a count says what is in it.
+- The facts at the top of a run's details stand in groups: what names the run, where it ran, what only some runs have, and its time with how much it reused. They are the same on Now and on Runs.
+- In every details panel, a dividing line holds its title and nothing else. The copy and open buttons stand behind the command or the text they belong to.
+- On the page of a run, the waiting, the start and the end of a run no longer have lines of their own: they are parts of the bar of the whole run, however short they were. More targets fit in the same room.
+- A running run of one target shows the line of that target in its details, as a run of several does.
+- The busy threads of a run are one number everywhere, counted over the time in which it built and tested. The table on the page of a run counted its waiting too, so it showed fewer.
+- **The time left of a run is its usual time less the time so far, and "unknown" once that is over.** Before, `fastgate run` took the pace of the tests that had ended, so one hanging test at the end showed `229ms left`, then `857ms left`, for as long as it hung. The live view goes by the same rule and says how far the run is over its usual time.
+- When a target's writes were not counted, the mouse over its row says why, and what turns the counting on.
+- **rustfmt checks a large project on all its cores.** rustfmt itself uses one thread, so one call over 2,900 files kept the rest of the machine idle. A `rustfmt` unit now splits its files into batches of 50 or more and runs one for each thread it has. The report stays the same.
+- `threads` in `[format]` or `[rust]` now also limits a `rustfmt` unit. Before, it had no effect there.
+- **Choosing what to run is faster in projects with many targets.** The globs of a boundary are compiled once and no longer for each target that uses it.
+- **A run starts a target again itself when its pass no longer holds at the end.** A target can be answered by its last pass while another one builds the program that this pass rests on. The run then ended with `FG6036` and exit 3, and you had to run again. Now it starts that target once at the end, and that result counts. A run with a red target still ends as before, and starts nothing again.
+
+Fixed
+
+- The PostgreSQL and Docker recipes now say that a server was killed for memory right after the kill. They asked Docker, which can hear of it later than the test does. They now read the kernel's own count. A PostgreSQL server that is kept between runs says it too when it lives on, and only of the runs it served at that moment. Copy `postgres.sh` or `docker.sh` from the skill again to get it.
+- The check of a stored pass by a second run no longer takes a pass away because a case's name moved by itself, such as `test[{'b', 'a'}]` for a set or `<object at 0x7f…>`. Any other part of a name still counts, such as a plain number `0xdeadbeef`. A case that is missing, new or red still ends the pass.
+- A lint or type check no longer ends with `FG9013` when another command makes a folder that Git ignores, such as `logs/`, at the same moment. The folder still counts when it holds something for a tool of the check, such as a source file, a type stub, a config or a package, and so does every folder that was there before.
+- **A run works in a plain container, and for an account that never logged in.** Such an account has no runtime folder (`/run/user/<uid>`), so every run exited 3 with "private scratch could not be prepared". Its private files now go to the machine's memory disk, `/dev/shm` or a `/tmp` in RAM, in a folder that only the account can enter. A folder there that is a link or open to others is refused.
+- FG5008 for a linked folder in fastgate's home, such as `cache`, names the two ways to keep it on another disk.
+- When a test ends pytest itself, for example with `pytest.exit()`, the report says that the tool stopped early and names the test. Before, it said that the results could not be read. The target could not pass before either.
+- The skill no longer says that two clones with the same `[general] id` share passes: they share only the limits of `[share]`. It now names the checkout's own path among the things a reused pass does not see.
+
 ## 0.7.1
 
 Added

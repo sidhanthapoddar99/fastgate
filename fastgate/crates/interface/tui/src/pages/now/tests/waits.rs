@@ -112,13 +112,13 @@ fn the_words_beside_a_bar_are_whole_and_the_bar_takes_the_rest() {
     for (width, height) in [(80, 24), (120, 40), (160, 48), (200, 60)] {
         stage.styled(width, height);
         stage.press("up up up");
-        let screen = stage.screen(width, height);
+        let screen = stage.screens(width, height);
         assert!(
             super::told(&screen, "Cores  ").contains("1.0 busy now"),
             "{screen}"
         );
         assert!(
-            super::told(&screen, "Memory  ").contains("12 MiB of the 4.0 GiB it holds"),
+            super::told(&screen, "Memory       ").contains("12 MiB of the 4.0 GiB it holds"),
             "{screen}"
         );
     }
@@ -231,7 +231,7 @@ fn the_wait_in_line_is_no_part_of_how_a_run_compares() {
             .collect();
     }
     let screen = Stage::new(doc).screen(120, 40);
-    let said = super::told(&screen, "It took");
+    let said = super::told(&screen, "Time  ");
     assert!(said.contains("1m 30s  waited 1m 00s of that"), "{said}");
     assert!(said.contains("the rest is as long as usual"), "{said}");
 }

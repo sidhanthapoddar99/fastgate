@@ -24,7 +24,7 @@ fn the_first_document_is_being_read_and_not_unknown() {
         assert!(screen.contains("Reading the queue…"), "{screen}");
         assert!(!screen.contains("unknown"), "{screen}");
         assert!(
-            screen.contains("These finished last") && screen.contains("It took"),
+            screen.contains("These finished last") && screen.contains("Run ID "),
             "the store is read\n{screen}"
         );
     }

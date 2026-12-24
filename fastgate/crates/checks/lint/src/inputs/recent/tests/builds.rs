@@ -4,13 +4,13 @@ use super::*;
 
 /// A checkout with a Git-ignored build folder `target` that Cargo made. Every stamp in it is older
 /// than the window, so only what a test does later counts.
-struct Build {
+pub(super) struct Build {
     _dir: tempfile::TempDir,
-    root: PathBuf,
+    pub(super) root: PathBuf,
 }
 
 impl Build {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
         let build = Self { _dir: dir, root };
@@ -23,12 +23,12 @@ impl Build {
         build
     }
 
-    fn git(&self, args: &[&str]) {
+    pub(super) fn git(&self, args: &[&str]) {
         let ran = fastgate_workspace::git::run_git(&self.root, args, &[]);
         ran.unwrap();
     }
 
-    fn write(&self, name: &str, text: &str) {
+    pub(super) fn write(&self, name: &str, text: &str) {
         let path = self.root.join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
@@ -44,7 +44,7 @@ impl Build {
         self.holds_with(left_out, inputs, change)
     }
 
-    fn holds_with(
+    pub(super) fn holds_with(
         &self,
         left_out: LeftOut,
         inputs: &[&str],
@@ -82,7 +82,7 @@ impl Build {
 }
 
 /// The path that a refused change names, relative to the checkout.
-fn refused(build: &Build, held: io::Result<bool>) -> PathBuf {
+pub(super) fn refused(build: &Build, held: io::Result<bool>) -> PathBuf {
     let why = held.expect_err("the change stops the check");
     assert_eq!(why.kind(), io::ErrorKind::InvalidData, "{why}");
     let path = failed_at(&why).expect("a path").to_owned();

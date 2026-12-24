@@ -1,12 +1,15 @@
-//! What a scan passes by when it lists a folder: what the project's rules name, and Cargo's build
-//! folder. Direct inputs and the targets of links still have to be scanned.
+//! What a scan passes by when it lists a folder: what the project's rules name, Cargo's build
+//! folder, and an ignored folder that was made during the check and holds nothing for its tools. Direct
+//! inputs and the targets of links still have to be scanned.
 
+use super::reads::Reads;
+use super::stood::Stood;
 use super::{at, safe};
 use crate::inputs::follow::Follow;
 use fastgate_base::ignored::CARGO_MARKER;
 use fastgate_workspace::config::{FastIgnore, IgnoreDecision};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -19,21 +22,44 @@ pub struct LeftOut {
     /// path. Cargo's own file can be missing there: Cargo writes none when it keeps nothing of what
     /// it learned about the compiler.
     building: BTreeSet<PathBuf>,
+    /// `None` when nothing tells an entry that is new from one that stood there.
+    stood: Option<Stood>,
+    /// What the units of this check read.
+    reads: Reads,
 }
 
-/// Cargo's build folders that one scan passed by. A test run beside the check writes there, and no
-/// check reads there except a file that its tool names.
+/// What one scan passed by, though no rule of the project names it. No check reads there except a
+/// file that its tool names.
 #[derive(Debug, Default)]
-pub(super) struct Builds(Mutex<BTreeSet<PathBuf>>);
+pub(super) struct PassedBy(Mutex<Folders>);
 
-/// The named inputs whose way leads through a build folder that the scan passed by.
+#[derive(Debug, Default)]
+struct Folders {
+    /// Cargo's build folders. A test run beside the check writes there.
+    builds: BTreeSet<PathBuf>,
+    /// The folders that Git ignores and that were made during the check.
+    came: BTreeSet<PathBuf>,
+    /// How many of these, and of the entries that a rule names, are new in a folder.
+    grown: BTreeMap<PathBuf, usize>,
+}
+
+/// The named inputs whose way leads through a folder that the scan passed by.
 #[derive(Debug, Default)]
 pub(super) struct Named<'a> {
     pub(super) inputs: Vec<&'a Path>,
     /// Every file, folder and link on their ways that lies in such a folder. Each could be put
-    /// aside with the input behind it. The build folder itself is not among them, because the
-    /// build changes it.
+    /// aside with the input behind it. A build folder itself is not among them, because the build
+    /// changes it.
     pub(super) steps: BTreeSet<PathBuf>,
+}
+
+/// An entry of a folder that a scan lists.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Entry<'a> {
+    pub(super) path: &'a Path,
+    pub(super) is_dir: bool,
+    /// Whether its own times lie in the check.
+    pub(super) moved: bool,
 }
 
 impl LeftOut {
@@ -43,7 +69,17 @@ impl LeftOut {
             root,
             rules,
             building: BTreeSet::new(),
+            stood: None,
+            reads: Reads::default(),
         })
+    }
+
+    /// Looks at what stands beside the `tracked` files now, before a tool runs. An ignored folder
+    /// that comes later is passed by when it holds nothing that a unit `reads`.
+    pub fn standing(mut self, tracked: &[String], threads: usize, reads: Reads) -> Self {
+        self.stood = Stood::list(&self.root, tracked, threads);
+        self.reads = reads;
+        self
     }
 
     /// Passes by `folders` too, which a tool of this check builds in, while Git ignores them.
@@ -52,37 +88,68 @@ impl LeftOut {
         self
     }
 
-    /// Whether the scan passes by `path`. A build folder is added to `builds`.
-    pub(super) fn leaves_out(&self, path: &Path, is_dir: bool, builds: &Builds) -> bool {
+    /// Whether the scan passes by `entry`, which is then added to `passed`.
+    pub(super) fn leaves_out(&self, entry: Entry<'_>, passed: &PassedBy) -> bool {
         if self.root.as_os_str().is_empty() {
             return false;
         }
-        let Ok(relative) = path.strip_prefix(&self.root) else {
+        let Ok(relative) = entry.path.strip_prefix(&self.root) else {
             return false;
         };
-        match self.rules.decide(relative, is_dir) {
-            IgnoreDecision::Skipped => true,
-            IgnoreDecision::Kept => false,
-            IgnoreDecision::Unmatched => {
-                let build = is_dir && self.is_build(path);
-                if build {
-                    builds.lock().insert(path.to_owned());
-                }
-                build
+        let new = || entry.moved && self.stood.as_ref().is_some_and(|it| it.lacks(relative));
+        let build = match self.rules.decide(relative, entry.is_dir) {
+            IgnoreDecision::Kept => return false,
+            IgnoreDecision::Skipped => None,
+            IgnoreDecision::Unmatched if !entry.is_dir => return false,
+            IgnoreDecision::Unmatched if self.is_build(entry.path) => Some(true),
+            IgnoreDecision::Unmatched if new() && self.is_nothing(entry.path) => Some(false),
+            IgnoreDecision::Unmatched => return false,
+        };
+        if build.is_some() || entry.moved {
+            let mut passed = passed.lock();
+            match build {
+                Some(true) => passed.builds.insert(entry.path.to_owned()),
+                Some(false) => passed.came.insert(entry.path.to_owned()),
+                None => false,
+            };
+            if let Some(folder) = entry.path.parent().filter(|_| new()) {
+                *passed.grown.entry(folder.to_owned()).or_default() += 1;
             }
         }
+        true
     }
 
-    /// The part of `inputs` that the scan did not see, because it passed by `builds`.
-    pub(super) fn named<'a>(&self, inputs: &[&'a Path], builds: &Builds) -> io::Result<Named<'a>> {
-        let builds = builds.lock();
+    /// Whether `folder`, whose own times moved, holds `names` now and differs from its state before
+    /// the check by what came and was passed by. What came besides has times of its own.
+    pub(super) fn only_grew(
+        &self,
+        folder: &Path,
+        names: &HashSet<PathBuf>,
+        passed: &PassedBy,
+    ) -> bool {
+        let (Some(stood), Ok(relative)) = (&self.stood, folder.strip_prefix(&self.root)) else {
+            return false;
+        };
+        let new = passed.lock().grown.get(folder).copied();
+        let stands = |path: &Path| names.contains(&self.root.join(path));
+        new.is_some_and(|new| stood.grew_by(relative, (new, names.len()), stands))
+    }
+
+    /// The part of `inputs` that the scan did not see, because it `passed` by.
+    pub(super) fn named<'a>(
+        &self,
+        inputs: &[&'a Path],
+        passed: &PassedBy,
+    ) -> io::Result<Named<'a>> {
+        let passed = passed.lock();
         let mut named = Named::default();
-        if builds.is_empty() {
+        if passed.builds.is_empty() && passed.came.is_empty() {
             return Ok(named);
         }
         let inside = |path: &Path| {
             let mut above = path.ancestors().skip(1);
-            above.any(|folder| builds.contains(folder))
+            above.any(|folder| passed.builds.contains(folder))
+                || path.ancestors().any(|step| passed.came.contains(step))
         };
         for input in inputs {
             // The scan listed the checkout, with every link in it. A name from outside can still
@@ -107,13 +174,21 @@ impl LeftOut {
             let marker = folder.join(CARGO_MARKER).symlink_metadata();
             marker.is_ok_and(|meta| meta.is_file())
         };
-        (self.building.contains(folder) || marked())
-            && fastgate_workspace::git::ignored_whole(folder).unwrap_or(false)
+        (self.building.contains(folder) || marked()) && ignored(folder)
+    }
+
+    /// Whether Git ignores all of `folder` and no unit of this check can read anything there.
+    fn is_nothing(&self, folder: &Path) -> bool {
+        !self.reads.in_folder(folder) && ignored(folder)
     }
 }
 
-impl Builds {
-    fn lock(&self) -> MutexGuard<'_, BTreeSet<PathBuf>> {
+fn ignored(folder: &Path) -> bool {
+    fastgate_workspace::git::ignored_whole(folder).unwrap_or(false)
+}
+
+impl PassedBy {
+    fn lock(&self) -> MutexGuard<'_, Folders> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }

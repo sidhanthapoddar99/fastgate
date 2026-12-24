@@ -1,4 +1,4 @@
-//! Why a run did not pass, the last part of its details on Now and on Runs.
+//! Why a run did not pass, in its details on Now and on Runs, and the time line after it.
 
 use super::in_order;
 use crate::pages::opened::tests::refused::missing_program;
@@ -63,34 +63,362 @@ fn inside(screen: &str) -> Vec<String> {
         .collect()
 }
 
-/// The lines of the details scrolled to their end, after the heading of the last part.
-fn last_part(doc: &Status, page: &str, size: (u16, u16)) -> Vec<String> {
-    let mut stage = stage(doc, page, size);
-    stage.press(&"J ".repeat(12));
-    let lines = inside(&stage.screen(size.0, size.1));
-    let head = lines.iter().rposition(|l| l.starts_with("── "));
-    lines[head.expect("a heading")..].to_vec()
+/// The lines of the details of the first run, in a box of this width and so many rows.
+fn lines_in(doc: &Status, page: &str, (width, rows): (u16, u16)) -> Vec<String> {
+    let mut stage = stage(doc, page, (190, 60));
+    let app = stage.app();
+    let (cx, shown) = (app.cx().expect("a document"), app.shown.as_ref());
+    let at = app.selected().expect("a row");
+    let room = crate::pages::Room { width, rows };
+    let lines = shown.expect("a page").model.detail(&cx, at, room).lines;
+    let lines = lines.iter().map(|line| {
+        assert!(line.width() <= width.into(), "{width}: {line}");
+        crate::widgets::plain(&line.spans).trim_end().to_owned()
+    });
+    lines.collect()
+}
+
+/// The column of the names, on both pages.
+const NAMES: usize = 13;
+
+/// The heading of the part that says why, and its rows, each a name and its value. A value of
+/// several lines is one, and its lines stand under each other in the column of the values.
+fn why(doc: &Status, page: &str, width: u16) -> (String, Vec<(String, String)>) {
+    let lines = lines_in(doc, page, (width, crate::pages::Room::ALL));
+    let is_it = |l: &String| l.starts_with("── Why it ") || l.starts_with("── How far ");
+    let from = lines.iter().position(is_it);
+    let from = from.unwrap_or_else(|| panic!("no such part in {lines:#?}"));
+    let mut rows: Vec<(String, String)> = Vec::new();
+    for line in lines[from + 1..].iter().take_while(|l| !l.is_empty()) {
+        let name: String = line.chars().take(NAMES).collect();
+        let value: String = line.chars().skip(NAMES).collect();
+        assert!(!value.starts_with(' ') && !value.is_empty(), "{lines:#?}");
+        match (name.trim(), rows.last_mut()) {
+            ("", Some((_, all))) => *all = format!("{all} {value}"),
+            (name, _) => rows.push((name.to_owned(), value)),
+        }
+    }
+    let title = lines[from].trim_matches(['─', ' ']).to_owned();
+    (title, rows)
+}
+
+/// The part in both pages, wide and narrow: it says the same everywhere.
+fn says(doc: &Status, title: &str, rows: &[(&str, &str)]) {
+    for page in PAGES {
+        for width in [41, 70, 130] {
+            let (head, told) = why(doc, page, width);
+            assert_eq!(head, title, "{page} {width}");
+            let told: Vec<_> = told.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+            // A path is broken after a folder, and has no space there.
+            let whole = |rows: &[(&str, &str)]| -> Vec<(String, String)> {
+                let one = |v: &str| v.split_whitespace().collect::<String>();
+                rows.iter()
+                    .map(|(n, v)| ((*n).to_owned(), one(v)))
+                    .collect()
+            };
+            assert_eq!(whole(&told), whole(rows), "{page} {width}");
+        }
+    }
 }
 
 #[test]
-fn a_failed_run_ends_with_why_and_the_title_carries_nothing() {
-    let doc = only(|_| ());
-    for (page, size) in SCROLLING {
-        let told = told(&doc, page, size);
-        let title = told.lines().find(|l| l.contains("╭ Details")).expect("it");
-        assert!(title.ends_with("──╮"), "{title}");
-        for row in ["What broke", "Cause ", "Why  "] {
-            assert!(!told.contains(row), "{row} is no row\n{told}");
+fn a_run_whose_tests_failed_names_the_counts_the_test_the_reason_and_the_place() {
+    let rows = [
+        ("Result", "✗ failed"),
+        ("Failed", "3 tests"),
+        ("Passed", "1,388 tests"),
+        ("Skipped", "4 tests"),
+        ("Reused", "3 targets"),
+        ("Target", "api"),
+        ("Test", "projects::rename_returns_200  first of 3"),
+        ("Reason", "assertion: rename returns 200"),
+        ("Place", "crates/api/tests/projects.rs:161"),
+    ];
+    says(&only(|_| ()), "Why it failed", &rows);
+    let title = stage(&only(|_| ()), "2", (190, 60)).screen(190, 60);
+    let title = title.lines().find(|l| l.contains("╭ Details"));
+    assert!(title.expect("it").ends_with("──╮"), "{title:?}");
+}
+
+/// What the run counted, and what is not in it, stand under the mouse.
+#[test]
+fn the_counts_say_what_they_include() {
+    let doc = only(|run| {
+        let web = run.targets.iter_mut().find(|t| t.target == "web");
+        let cases = web.expect("web").cases.as_mut().expect("its counts");
+        cases.overlap = Some(12);
+        cases.not_run = 2;
+    });
+    let mut stage = stage(&doc, "2", (190, 60));
+    let screen = stage.screen(190, 60);
+    for name in ["Failed ", "Passed ", "Skipped ", "Not run "] {
+        let from = screen
+            .lines()
+            .position(|l| l.contains("── Why it failed ─"));
+        let mut rows = screen.lines().enumerate().skip(from.expect("the part"));
+        let row = rows.find(|(_, l)| l.contains(&format!("│ {name}")));
+        let (y, line) = row.unwrap_or_else(|| panic!("no {name}\n{screen}"));
+        let x = line[..line.find(&format!("│ {name}")).expect("it")]
+            .chars()
+            .count()
+            + 3;
+        stage.mouse(MouseEventKind::Moved, (x as u16, y as u16));
+        let on = stage.screen(190, 60);
+        let words: Vec<&str> = on.split_whitespace().collect();
+        let words = words.join(" ");
+        assert!(words.contains("1,397"), "3, 1,388, 4 and 2 make it\n{on}");
+        for part in ["3 reused targets", "12 tests", "twice"] {
+            assert!(words.contains(part), "no {part:?} in\n{on}");
         }
-        let part = last_part(&doc, page, size);
-        assert!(part[0].starts_with("── Why it failed ─"), "{part:?}");
-        // How it ended stands in the heading, or under it where that is too narrow.
-        let told = part[1..].join("\n").trim_end().to_owned();
-        let why = "assertion: rename returns 200\ncrates/api/tests/projects.rs:161";
-        let ended = "✗ 3 of 1,395 tests failed";
-        match part[0].ends_with(&format!(" {ended}")) {
-            true => assert_eq!(told, why, "{page} {size:?}"),
-            false => assert_eq!(told, format!("{ended}\n{why}"), "{page} {size:?}"),
+    }
+}
+
+/// A build that broke has no test that failed, so it has no such number.
+#[test]
+fn a_build_that_failed_names_its_step_and_no_test() {
+    let doc = only(|run| {
+        run.failures.truncate(1);
+        let failure = &mut run.failures[0];
+        (failure.case_id, failure.same_cause) = (None, 0);
+        failure.cause = vec!["error[E0308]: mismatched types".into()];
+        failure.location = Some("crates/api/src/lib.rs:42:9".into());
+        let api = run.targets.iter_mut().find(|t| t.target == "api");
+        api.expect("api").cases = None;
+    });
+    let rows = [
+        ("Result", "✗ failed"),
+        ("Passed", "183 tests"),
+        ("Not counted", "the tests of api"),
+        ("Reused", "3 targets"),
+        ("Target", "api"),
+        ("Step", "build"),
+        ("Reason", "error[E0308]: mismatched types"),
+        ("Place", "crates/api/src/lib.rs:42"),
+    ];
+    says(&doc, "Why it failed", &rows);
+}
+
+#[test]
+fn a_check_that_failed_names_its_kind_and_the_others_that_failed() {
+    let doc = only(|run| {
+        run.reused.clear();
+        run.targets.retain(|t| t.kind == "lint");
+        let mut types = run.targets[0].clone();
+        (types.target, types.kind) = ("types".into(), "typecheck".into());
+        run.targets.push(types);
+        run.failures.truncate(1);
+        let failure = &mut run.failures[0];
+        (failure.case_id, failure.same_cause, failure.location) = (None, 0, None);
+        failure.target = "lint".into();
+        failure.cause = vec!["unused variable: `x` (unused_variables)".into()];
+        let mut other = failure.clone();
+        other.target = "types".into();
+        run.failures.push(other);
+        run.targets
+            .iter_mut()
+            .for_each(|t| t.status = "failed".into());
+    });
+    let rows = [
+        ("Result", "✗ failed"),
+        ("Target", "lint"),
+        ("Step", "lint"),
+        ("Also failed", "types"),
+        ("Reason", "unused variable: `x` (unused_variables)"),
+        ("Place", "No file or line was kept."),
+    ];
+    says(&doc, "Why it failed", &rows);
+}
+
+#[test]
+fn a_run_that_could_not_run_has_no_counts_and_no_place() {
+    let rows = [
+        ("Result", "! not run"),
+        ("Target", "broken"),
+        ("Reason", "`no-such-tool` could not be executed"),
+    ];
+    says(&only(missing_program), "Why it could not run", &rows);
+}
+
+#[test]
+fn a_stopped_run_names_how_far_it_got() {
+    use crate::pages::opened::tests::stopped::{newer, older};
+    let lost = ("Not recorded", "its targets and their times");
+    let rows = [
+        ("Result", "– stopped"),
+        ("Stopped", "after 9m 26s"),
+        ("Worked", "9m 13s"),
+        lost,
+    ];
+    says(&only(older), "How far it got", &rows);
+    let rows = [
+        ("Result", "– stopped"),
+        ("Stopped", "after 9m 26s, during long"),
+        ("Worked", "9m 13s"),
+        ("Done", "0 of 1 target"),
+        ("Not recorded", "its tests and what it wrote"),
+    ];
+    says(&only(newer), "How far it got", &rows);
+    // One target ended before the stop, and one had not started.
+    let some = |run: &mut CommandRun| {
+        let web = run.targets.iter().find(|t| t.target == "web");
+        let web = web.expect("web").clone();
+        newer(run);
+        let mut late = run.targets[0].clone();
+        (late.target, late.status, late.wall_ms) = ("late".into(), "not_run".into(), 0);
+        run.targets.insert(0, web);
+        run.targets.push(late);
+    };
+    let rows = [
+        ("Result", "– stopped"),
+        ("Stopped", "after 9m 26s, during long"),
+        ("Done", "1 of 3 targets: web"),
+        ("Not run", "1 target: late"),
+        ("Passed", "183 tests"),
+        ("Not counted", "the tests of long"),
+    ];
+    says(&only(some), "How far it got", &rows);
+}
+
+#[test]
+fn a_run_that_passed_has_no_such_part() {
+    let passed = only(|run| {
+        run.result = outcome::PASSED.into();
+        run.failures.clear();
+    });
+    for page in PAGES {
+        let told = told(&passed, page, (120, 40));
+        assert!(!told.contains("── Why it"), "{told}");
+        assert!(!told.contains("How far it got"), "{told}");
+    }
+}
+
+#[test]
+fn how_it_ended_has_its_colour_in_the_row_of_the_result() {
+    let colour = |doc: &Status, sign: char| -> Color {
+        let stage = stage(doc, "2", (190, 60)).theme(Theme::exact(Scheme::Violet));
+        let (screen, cells) = (stage.screen(190, 60), stage.styled(190, 60));
+        let found = screen
+            .lines()
+            .zip(0u16..)
+            .find(|(l, _)| l.contains("│ Result "));
+        let (line, y) = found.expect("the row");
+        let signs: Vec<char> = line.chars().collect();
+        let x = signs.iter().rposition(|c| *c == sign);
+        cells[(x.expect("its sign") as u16, y)].fg
+    };
+    let role = |role| Theme::exact(Scheme::Violet).style(role).fg;
+    let stopped = only(crate::pages::opened::tests::stopped::older);
+    assert_eq!(Some(colour(&only(|_| ()), '✗')), role(Role::Bad));
+    assert_eq!(Some(colour(&only(missing_program), '!')), role(Role::Warn));
+    assert_eq!(Some(colour(&stopped, '–')), role(Role::Warn));
+}
+
+/// The smallest boxes do not scroll. What stays there is how it ended, how many failed, the
+/// reason, which is cut, and the place. With too few rows for one each, two of them share one.
+#[test]
+fn a_box_of_few_rows_keeps_the_result_the_count_the_reason_and_the_place() {
+    let names = ["Run ID", "Result", "Failed", "Reason", "Place"];
+    for change in [long as fn(&mut CommandRun), |_| ()] {
+        let doc = only(change);
+        for page in PAGES {
+            for size in [(80, 20), (80, 24)] {
+                let screen = stage(&doc, page, size).screen(size.0, size.1);
+                let all = inside(&screen).join("\n");
+                let said = [
+                    "Run ID",
+                    "Result ",
+                    "✗ failed",
+                    "3 tests",
+                    "Reason ",
+                    "projects.rs:161",
+                ];
+                in_order(&all, &said);
+                assert!(!all.contains("word-") || all.contains('…'), "{screen}");
+            }
+            // With fewer rows still, the last of them gives way first.
+            for (rows, left) in [
+                (2, &names[..2]),
+                (3, &["Run ID", "Result", "Reason"][..]),
+                (4, &["Run ID", "Result", "Reason", "Place"][..]),
+                (5, &names[..]),
+            ] {
+                let lines = lines_in(&doc, page, (60, rows));
+                let name = |l: &String| l.chars().take(NAMES).collect::<String>().trim().to_owned();
+                assert_eq!(
+                    lines.iter().map(name).collect::<Vec<_>>(),
+                    left,
+                    "{lines:#?}"
+                );
+                assert!(lines[1].contains("✗ failed"), "{lines:#?}");
+                assert!(
+                    lines[..3.min(lines.len())].join(" ").contains("3 tests"),
+                    "{lines:#?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_box_of_few_rows_says_when_a_run_was_stopped_and_keeps_its_command() {
+    let doc = only(crate::pages::opened::tests::stopped::older);
+    for page in PAGES {
+        let lines = lines_in(&doc, page, (60, 3));
+        let wanted = [
+            "Run it again  fastgate ",
+            "Result       – stopped after 9m 26s",
+        ];
+        in_order(&lines.join("\n"), &wanted);
+        assert_eq!(lines.len(), 3, "{lines:#?}");
+    }
+}
+
+/// The first target of the only run.
+fn doc_target(doc: &Status) -> &str {
+    let Some(Part::Read(commands)) = &doc.commands else {
+        panic!("the story has its commands");
+    };
+    &commands.runs[0].targets[0].target
+}
+
+/// The time line is the last part, also after a reason that fills many screens, and the mouse
+/// finds its rows there.
+#[test]
+fn the_time_line_ends_the_details_of_every_run() {
+    let passed = |run: &mut CommandRun| {
+        run.result = outcome::PASSED.into();
+        run.failures.clear();
+    };
+    let one = |run: &mut CommandRun| run.targets.truncate(1);
+    let changes: [fn(&mut CommandRun); 5] = [|_| (), long, missing_program, passed, one];
+    for change in changes {
+        let doc = only(change);
+        for (page, size) in SCROLLING {
+            let mut stage = stage(&doc, page, size);
+            stage.press(&"J ".repeat(60));
+            let screen = stage.screen(size.0, size.1);
+            let lines = inside(&screen);
+            let head = lines.iter().rfind(|l| l.starts_with("── "));
+            let head = head.expect("a heading");
+            assert!(
+                head.starts_with("── Time line ─"),
+                "{page} {size:?}\n{screen}"
+            );
+            let last = lines.iter().rfind(|l| !l.is_empty()).expect("a line");
+            assert!(last.starts_with("whole "), "{page} {size:?}\n{screen}");
+            let rows: Vec<&str> = screen.lines().collect();
+            let target = format!("│   {} ", doc_target(&doc));
+            let row = rows.iter().rposition(|l| l.contains(&target));
+            let row = row.unwrap_or_else(|| panic!("no row of a target\n{screen}"));
+            let left = rows[row].find(&target).expect("its place");
+            let at = rows[row][..left].chars().count() + 5;
+            let at = (at as u16, row as u16);
+            stage.mouse(MouseEventKind::Moved, at);
+            let on = stage.screen(size.0, size.1);
+            assert!(
+                on.contains("│ Processor ") || on.contains("│ Threads "),
+                "{on}"
+            );
         }
     }
 }
@@ -102,64 +430,11 @@ fn an_empty_line_stands_before_every_part() {
     let heads: Vec<_> = (0..lines.len())
         .filter(|at| lines[*at].starts_with("── "))
         .collect();
-    assert_eq!(heads.len(), 5, "{lines:#?}");
+    assert_eq!(heads.len(), 4, "{lines:#?}");
     assert!(
         heads.iter().all(|at| lines[at - 1].is_empty()),
         "{lines:#?}"
     );
-}
-
-#[test]
-fn a_run_that_could_not_run_says_so_in_yellow_and_one_that_failed_in_red() {
-    let colour = |doc: &Status, sign: char| -> Color {
-        let stage = stage(doc, "2", (190, 60)).theme(Theme::exact(Scheme::Violet));
-        let (screen, cells) = (stage.screen(190, 60), stage.styled(190, 60));
-        let found = screen
-            .lines()
-            .zip(0u16..)
-            .find(|(l, _)| l.contains("── Why it "));
-        let (line, y) = found.expect("the heading");
-        let x = line
-            .chars()
-            .collect::<Vec<_>>()
-            .iter()
-            .rposition(|c| *c == sign);
-        cells[(x.expect("its sign") as u16, y)].fg
-    };
-    let (red, yellow) = (only(|_| ()), only(missing_program));
-    let role = |role| Theme::exact(Scheme::Violet).style(role).fg;
-    assert_eq!(Some(colour(&red, '✗')), role(Role::Bad));
-    assert_eq!(Some(colour(&yellow, '!')), role(Role::Warn));
-    for page in PAGES {
-        let part = last_part(&yellow, page, (120, 40));
-        assert!(part[0].starts_with("── Why it could not run ─"), "{part:?}");
-        assert!(
-            part.join(" ").contains("! broken could not run"),
-            "{part:?}"
-        );
-        let all = part.join(" ");
-        assert!(all.contains("could not be executed"), "{part:?}");
-        assert!(!part.concat().contains("No file or line"), "{part:?}");
-    }
-}
-
-#[test]
-fn a_stopped_run_says_how_far_it_got_and_one_that_passed_has_no_such_part() {
-    let stopped = only(crate::pages::opened::tests::stopped::older);
-    let passed = only(|run| {
-        run.result = outcome::PASSED.into();
-        run.failures.clear();
-    });
-    for page in PAGES {
-        let part = last_part(&stopped, page, (120, 40));
-        assert!(part[0].starts_with("── How far it got ─"), "{part:?}");
-        let all = part.join(" ");
-        let said = all.contains("– stopped after 9m 26s It ran 9m 13s, then was stopped, so");
-        assert!(said, "{part:?}");
-        let told = told(&passed, page, (120, 40));
-        assert!(!told.contains("── Why it"), "{told}");
-        assert!(!told.contains("How far it got"), "{told}");
-    }
 }
 
 /// A reason of many lines, whose every word can be told from the others.
@@ -184,49 +459,9 @@ fn every_line_of_a_very_long_reason_can_be_read() {
             let word = format!("word-{n:03}");
             assert!(all.contains(&word), "{word} {page} {size:?}\n{all}");
         }
-        in_order(&all, &["word-000", "word-399", "tests/projects.rs:161"]);
+        let ends = ["word-000", "word-399", "projects.rs:161", "── Time line ─"];
+        in_order(&all, &ends);
     }
-}
-
-/// The smallest boxes do not scroll: the reason is cut there, and the place stays.
-#[test]
-fn a_box_of_few_rows_keeps_the_id_the_start_of_the_reason_and_the_place() {
-    for change in [long as fn(&mut CommandRun), |_| ()] {
-        for page in PAGES {
-            for size in [(80, 20), (80, 24)] {
-                let screen = stage(&only(change), page, size).screen(size.0, size.1);
-                let lines = inside(&screen);
-                assert!(lines[0].starts_with("Run ID "), "{screen}");
-                let all = lines.join("\n");
-                let reason = ["word-000", "rename returns"];
-                assert!(reason.iter().any(|w| all.contains(w)), "{screen}");
-                assert!(all.contains("tests/projects.rs:161"), "{screen}");
-                assert!(!all.contains("word-") || all.contains('…'), "{screen}");
-            }
-        }
-    }
-}
-
-#[test]
-fn words_too_long_for_the_heading_stand_whole_under_it() {
-    let doc = only(|run| run.failures[0].target = "a-target-with-quite-a-long-name".into());
-    let doc = {
-        let mut doc = doc;
-        if let Some(Part::Read(commands)) = &mut doc.commands {
-            let run = &mut commands.runs[0];
-            run.failures.truncate(1);
-            run.failures[0].case_id = None;
-            run.targets.clear();
-        }
-        doc
-    };
-    let part = last_part(&doc, "1 home", (120, 40));
-    assert!(part[0].starts_with("── Why it failed ─"), "{part:?}");
-    let all = part.join(" ");
-    assert!(
-        all.contains("✗ a-target-with-quite-a-long-name failed"),
-        "{part:?}"
-    );
 }
 
 #[test]

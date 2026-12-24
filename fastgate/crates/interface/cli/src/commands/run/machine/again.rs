@@ -1,8 +1,8 @@
 //! The second look at the targets that a run answered from stored passes, once its other targets
 //! have run. One of those may have written what an answered target reads, and then the stored pass
-//! says nothing about the files as they are now. The run does not start such a target again: it
-//! ends with an error, because a second round could move the next one, and it deletes the pass, so
-//! the next run starts the target.
+//! says nothing about the files as they are now. So the target has no result here, and its pass is
+//! deleted. When nothing else is missing, the run's last round starts it. That round ends here too,
+//! and it is the last one, because each round could move the next target.
 
 use super::Work;
 use crate::commands::run::Stands;
@@ -222,10 +222,15 @@ pub(in crate::commands) fn refusal(target: &str, moved: &Moved) -> Diagnostic {
     Diagnostic::error(
         &code::REUSED_PASS_MOVED,
         format!(
-            "`{target}` was answered from its last pass, and then {what} while the rest of the run \
-             went on. {next}{hint}"
+            "{}, and then {what} while the rest of the run went on. {next}{hint}",
+            answered(target)
         ),
     )
+}
+
+/// How the refusal of `target` begins, by which a report tells whose it is.
+pub(super) fn answered(target: &str) -> String {
+    format!("`{target}` was answered from its last pass")
 }
 
 #[cfg(all(test, unix))]

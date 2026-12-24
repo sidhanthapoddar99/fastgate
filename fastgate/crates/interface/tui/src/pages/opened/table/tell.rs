@@ -1,56 +1,28 @@
 //! All that is known of one row of the table, for the mouse over it.
 
-use crate::app::opened::{OpenTarget, Spot};
+use crate::app::opened::Spot;
+use crate::cx::Cx;
 use crate::fmt;
 use crate::model::spent;
 use crate::model::sum::Ratio;
-use crate::pages::opened::{facts, words};
+use crate::pages::opened::timebox::Drawn;
+use crate::pages::opened::words;
 use crate::pages::ran::{self, NOT_KEPT};
 use crate::pages::said::Tip;
-use crate::theme::Phase;
-use fastgate_status::{CommandParts, CommandRun};
+use fastgate_status::CommandRun;
 use ratatui::text::Line;
 
-pub(in crate::pages::opened) fn tip(
-    run: &CommandRun,
-    targets: &[OpenTarget<'_>],
-    spot: Spot,
-) -> Option<Tip> {
-    let parts = run.parts.read();
+pub(in crate::pages::opened) fn tip(cx: &Cx<'_>, drawn: &Drawn<'_>, spot: Spot) -> Tip {
     match spot {
-        Spot::Startup => Some(startup(run, parts?)),
-        Spot::Finishing => Some(finishing(parts?)),
-        Spot::Whole => Some(whole(run)),
+        Spot::Whole => whole(drawn.run),
         Spot::Target(at) => {
-            let target = targets.get(at)?;
-            Some(match target.cost {
-                Some(cost) => ran::target(cost),
+            let target = &drawn.targets[at];
+            match target.cost {
+                Some(cost) => ran::target(cx, cost),
                 None => ran::never_started(target.name),
-            })
+            }
         }
     }
-}
-
-/// How long a part took and what it is.
-fn told(ms: u64, phase: Phase) -> String {
-    format!("{}. {}", fmt::took(ms), ran::means(phase))
-}
-
-fn startup(run: &CommandRun, parts: &CommandParts) -> Tip {
-    let waited = (parts.waited_ms > 0).then(|| told(parts.waited_ms, Phase::Waited));
-    let ready = (parts.ready_ms > 0).then(|| told(parts.ready_ms, Phase::Ready));
-    let held = words::held_by(run).filter(|_| parts.waited_ms > 0);
-    Tip::new("fastgate's own start")
-        .maybe("Waited", waited)
-        .maybe("What for", held.map(str::to_owned))
-        .maybe("Got ready", ready)
-        .fact("Threads", NOT_KEPT)
-}
-
-fn finishing(parts: &CommandParts) -> Tip {
-    Tip::new("fastgate's own end")
-        .fact("Finished", told(parts.finished_ms, Phase::Finished))
-        .fact("Threads", NOT_KEPT)
 }
 
 fn whole(run: &CommandRun) -> Tip {
@@ -60,29 +32,29 @@ fn whole(run: &CommandRun) -> Tip {
             .fact("In all", fmt::took(run.whole_ms))
             .fact("Its parts", format!("{}: {why}", fmt::UNKNOWN))
     });
+    let waited = run.parts.read().is_some_and(|parts| parts.waited_ms > 0);
+    let held = words::held_by(run).filter(|_| waited);
     let tip = Tip {
         title: Line::raw("The whole run, on its own clock"),
         ..parts
     };
-    tip.fact("Threads", threads(run)).fact(
-        "Sums",
-        "Targets run side by side, so the rows above do not add up to this one. It counts each \
-         moment once.",
-    )
+    tip.maybe("What for", held.map(|what| format!("It waited {what}.")))
+        .fact("Threads", threads(run))
+        .fact(
+            "Sums",
+            "Targets run side by side, so their rows do not add up to this one. It counts each \
+             moment once: as building while anything builds, as testing while only tests run.",
+        )
 }
 
-/// The key number over the page leaves out the wait and fastgate's own time, so both are said.
+/// The same number as in the row and in the key number over the page, and what it is over.
 fn threads(run: &CommandRun) -> String {
-    let all = spent::busy_whole(run);
-    if all == Ratio::Unknown {
-        return NOT_KEPT.to_owned();
-    }
-    let all = format!("{} busy on average", all.show(fmt::threads));
-    match facts::threads(run) {
-        Ratio::Unknown => all,
-        worked => format!(
-            "{all}, {} while it built or tested",
-            worked.show(fmt::threads)
+    match (spent::busy_run(run), spent::worked(run)) {
+        (Ratio::Unknown, _) | (_, None) => NOT_KEPT.to_owned(),
+        (busy, Some(worked)) => format!(
+            "{} busy on average, over the {} that it built and tested",
+            busy.show(fmt::threads),
+            fmt::took(worked)
         ),
     }
 }

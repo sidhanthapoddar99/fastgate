@@ -6,25 +6,14 @@ use crate::model::runs::{
     FRESH, Silent, asked_fresh, cases_of, run_usual, run_written, runs_like, silent,
 };
 use crate::model::speed::middle;
-use crate::model::sum::{Ratio, Sum, ratio};
+use crate::model::spent;
+use crate::model::sum::{Ratio, Sum};
 use crate::pages::{Tile, Told};
 use crate::say::{self, fitting};
 use crate::theme::Role;
 use fastgate_status::outcome;
 use fastgate_status::{CaseCounts, CommandRun, TargetCost};
 use ratatui::text::{Line, Span};
-
-/// The threads that the run kept busy while anything built or tested.
-pub(crate) fn threads(run: &CommandRun) -> Ratio {
-    let mut busy = Sum::default();
-    for t in &run.targets {
-        busy.add_all(t.cpu.read().map(|cpu| cpu.cpu_ms), 1);
-    }
-    let Some(parts) = run.parts.read().filter(|_| !run.targets.is_empty()) else {
-        return Ratio::Unknown;
-    };
-    ratio(&busy, &Sum::exactly(parts.built_ms + parts.tested_ms))
-}
 
 /// The most memory that one target took, and which. A whole run's own peak is not measured.
 pub(crate) fn peak(run: &CommandRun) -> Option<(u64, &str)> {
@@ -130,12 +119,12 @@ fn written(cx: &Cx<'_>, run: &CommandRun, cells: usize) -> Told {
 }
 
 fn busy(cx: &Cx<'_>, run: &CommandRun, _: usize) -> Told {
-    let ratio = threads(run);
+    let ratio = spent::busy_run(run);
     let mut value = ratio.show(fmt::threads);
     if let (Ok(m), true) = (cx.machine(), ratio != Ratio::Unknown) {
         value.push_str(&format!(" of {}", m.threads));
     }
-    let missing = run.targets.iter().filter(|t| t.cpu.read().is_none());
+    let missing = spent::processor(run).filter(Option::is_none);
     match missing.count() {
         _ if run.targets.is_empty() => told("—", "no target ran"),
         0 => told(value, "on average"),

@@ -23,8 +23,8 @@ macro_rules! threads {
 /// What a runner reads whose language has no table of its own.
 const TEST_ONLY: &[Path] = &[&["test", "threads"]];
 
-/// A runner that is not here reads no wide `threads`: mypy and rustfmt have no thread setting, and
-/// a command's own `threads` is an exact reservation.
+/// A runner that is not here reads no wide `threads`: mypy has no thread setting, and a
+/// command's own `threads` is an exact reservation.
 const THREADS: &[(Runner, Rung, &[Path])] = &[
     threads!(Rust, Test, "rust", "test"),
     threads!(Go, Test, "go", "test"),
@@ -37,6 +37,12 @@ const THREADS: &[(Runner, Rung, &[Path])] = &[
     (Runner::Unity, Rung::Test, TEST_ONLY),
     threads!(Clippy, Lint, "rust", "lint"),
     threads!(Clippy, Typecheck, "rust", "typecheck"),
+    // `[rust.format]` has no keys.
+    (
+        Runner::Rustfmt,
+        Rung::Format,
+        &[&["rust", "threads"], &["format", "threads"]],
+    ),
     threads!(Ruff, Lint, "python", "lint"),
     threads!(Ty, Typecheck, "python", "typecheck"),
     threads!(Oxlint, Lint, "typescript", "lint"),

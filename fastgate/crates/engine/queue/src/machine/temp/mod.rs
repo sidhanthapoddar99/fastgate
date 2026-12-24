@@ -18,6 +18,7 @@ use crate::machine::units::systemd::lease::presence::populated;
 use crate::machine::{self, procs};
 use crate::store::Presence;
 use fastgate_base::env::{TEMP_CONTROL_ENV, TMPFS_DIR_ENV};
+use fastgate_base::fs::memory::{self, check_private, is_tmpfs};
 use fastgate_schedule::model::{FORMAT, Registration, TempLimits};
 use rustix::fd::OwnedFd;
 use rustix::fs::{self, Dir, FileType, Mode, OFlags};
@@ -33,9 +34,6 @@ const DATA: &str = "data";
 const SCRATCH: &str = "scratch";
 const LOGS: &str = "logs";
 const PREFIX: &str = "run-";
-/// Where a run's temporary folders go. Some systems keep `/tmp` on disk, and every Linux has
-/// `/dev/shm` in RAM.
-const USUAL: [&str; 2] = ["/tmp", "/dev/shm"];
 #[cfg(test)]
 const MIB: u64 = 1 << 20;
 
@@ -142,62 +140,16 @@ impl TempRun {
     }
 }
 
-/// The folder that holds every run's temporary folders: the one the user names, or the first of
-/// `usual` that lies in RAM.
-fn base(named: Option<OsString>, usual: &[&str]) -> PathBuf {
-    if let Some(named) = named {
-        return named.into();
-    }
-    let first = usual.iter().find(|folder| in_ram(Path::new(folder)));
-    PathBuf::from(first.unwrap_or(&usual[0]))
-}
-
-fn in_ram(folder: &Path) -> bool {
-    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
-    let folder = fs::open(folder, flags, Mode::empty());
-    folder.is_ok_and(|folder| is_tmpfs(&folder).unwrap_or(false))
-}
-
 /// The base the user names. A test build's private queue in RAM keeps it beside itself, so what
 /// the test's runs leave there goes with the queue.
 fn named_base() -> Option<OsString> {
-    let private = || crate::store::private_runtime().filter(|folder| in_ram(Path::new(folder)));
+    let private =
+        || crate::store::private_runtime().filter(|folder| memory::in_ram(Path::new(folder)));
     std::env::var_os(TMPFS_DIR_ENV).or_else(private)
 }
 
 fn open_root(create: bool) -> io::Result<(PathBuf, OwnedFd)> {
-    let base = base(named_base(), &USUAL);
-    let invalid = || {
-        io::Error::other(format!(
-            "{} must be a private or sticky tmpfs directory. Set {TMPFS_DIR_ENV} to one",
-            base.display()
-        ))
-    };
-    if !base.is_absolute() || base.canonicalize()? != base {
-        return Err(invalid());
-    }
-    let parent = fs::openat2(
-        fs::CWD,
-        &base,
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
-        Mode::empty(),
-        fs::ResolveFlags::NO_SYMLINKS,
-    )?;
-    let info = fs::fstat(&parent)?;
-    let private = info.st_uid == uid() && info.st_mode & 0o022 == 0;
-    if !is_tmpfs(&parent)? || !(private || info.st_mode & 0o1000 != 0) {
-        return Err(invalid());
-    }
-    let name = root_name();
-    if create {
-        match fs::mkdirat(&parent, name.as_str(), Mode::RWXU) {
-            Ok(()) | Err(rustix::io::Errno::EXIST) => {}
-            Err(error) => return Err(error.into()),
-        }
-    }
-    let root = tree::subdir(&parent, OsStr::new(&name))?;
-    check_private(&root)?;
-    Ok((base.join(name), root))
+    memory::account_folder(&memory::base(named_base()), create)
 }
 
 /// The folder that holds this account's run folders, there or not. A test build names one only
@@ -207,30 +159,11 @@ pub fn tmpfs_folder() -> Option<PathBuf> {
     if cfg!(feature = "test-queue") && named.is_none() {
         return None;
     }
-    Some(base(named, &USUAL).join(root_name()))
-}
-
-fn root_name() -> String {
-    format!(".fastgate-{}", uid())
+    Some(memory::base(named).join(memory::account_name()))
 }
 
 fn uid() -> u32 {
     rustix::process::geteuid().as_raw()
-}
-
-fn check_private(fd: &OwnedFd) -> io::Result<()> {
-    let meta = fs::fstat(fd)?;
-    if meta.st_uid == uid() && meta.st_mode & 0o777 == 0o700 {
-        Ok(())
-    } else {
-        Err(io::Error::other(
-            "the temporary directory is not private to this user",
-        ))
-    }
-}
-
-fn is_tmpfs(fd: &OwnedFd) -> io::Result<bool> {
-    Ok(fs::fstatfs(fd)?.f_type == 0x0102_1994)
 }
 
 /// Sweeps the folder `root` of the queue whose identity is `queue`, and the one that a fastgate up

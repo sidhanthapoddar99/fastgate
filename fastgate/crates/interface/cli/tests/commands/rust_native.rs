@@ -49,6 +49,8 @@ const RUSTFMT: &str = include_str!("rust_native/rustfmt.sh");
 #[cfg(unix)]
 mod beside;
 mod follow_ups;
+#[cfg(unix)]
+mod format_batches;
 mod format_pass;
 #[cfg(unix)]
 mod gate_always;

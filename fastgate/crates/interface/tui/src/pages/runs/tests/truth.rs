@@ -72,10 +72,11 @@ fn a_stopped_run_says_so_and_has_no_bar_of_finishing_up() {
             };
             assert!(bar.contains("╌╌╌") && !bar.contains('▒'), "{bar}");
             assert!(wrote.contains("unknown"), "what it wrote: {wrote}");
-            says(
-                &screens,
-                &["– stopped after 9m 26s", "It ran 9m 13s, then was stopped"],
-            );
+            says(&screens, &["after 9m 26s"]);
+            // The smallest boxes have the command in its place.
+            if size.1 > 30 {
+                says(&screens, &["Stopped after 9m 26s", "Worked 9m 13s"]);
+            }
             never(&screens, &["100%", "finished up 9m", "faster", "no usual"]);
         }
     }
@@ -88,7 +89,7 @@ fn a_stopped_run_is_told_its_usual_time_without_a_mark() {
         run.whole_ms = 900;
     });
     let screen = screens(doc, FULL, "");
-    says(&screen, &["– stopped after 900ms", "usual 2m 00s"]);
+    says(&screen, &["Stopped after 900ms", "usual 2m 00s"]);
     never(&screen, &["▼", "less", "more"]);
 }
 
@@ -104,9 +105,9 @@ fn a_failed_row_says_what_broke_at_every_size() {
             // details always.
             true => {
                 assert!(row.contains(" ✗"), "{row}");
-                says(&screen, &["3 of 1,395"]);
+                says(&screen, &["3 tests"]);
             }
-            false => says(&screen, &["3 of 1,395", "rename returns 200"]),
+            false => says(&screen, &["3 tests", "rename returns 200"]),
         }
     }
     let long = screens(story(), (158, 48), "down ".repeat(11).as_str());
@@ -118,7 +119,7 @@ fn a_run_whose_program_is_missing_has_no_place_and_no_path_of_a_log() {
     for size in SIZES {
         let doc = only(|r| r.result == "failed", missing_program);
         let screen = screens(doc, size, "t t");
-        says(&screen, &["! broken could not run"]);
+        says(&screen, &["Result ! not run", "Reason `no-such-tool`"]);
         never(&screen, &["no file or line", "; see", "✗ broken"]);
     }
 }
@@ -190,7 +191,7 @@ fn a_run_stopped_in_line_has_no_part_that_ran() {
         }
     };
     let screen = screens(only(|r| r.command == "gate", in_line), FULL, "t t");
-    says(&screen, &["It was stopped before any target ran"]);
+    says(&screen, &["Worked not yet: no target had started"]);
     never(&screen, &["ran until", "It ran", "╌"]);
 }
 

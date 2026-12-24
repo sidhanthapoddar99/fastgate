@@ -236,7 +236,8 @@ pub fn entry_dir(dir: &Path) -> fastgate_diag::Result<Written> {
     match std::fs::symlink_metadata(dir) {
         Ok(m) if fastgate_base::fs::file::is_link(&m) => Err(fault::wrong_kind(
             dir,
-            "a link; entries below the home's root may not be links",
+            "a link, and entries below the home's root may not be links. To keep it on another disk, \
+             set FASTGATE_HOME to a folder there, or mount that folder here with `mount --bind`",
         )),
         Ok(m) if m.is_dir() => Ok(Written::Durable),
         Ok(_) => Err(fault::wrong_kind(dir, "not a folder")),
@@ -497,6 +498,9 @@ mod tests {
         std::os::unix::fs::symlink(dir.path(), real.join("queue")).expect("link");
         let d = Home::open(&located(dir.path())).expect_err("a link below");
         assert_eq!(d.code.id, code::WRONG_KIND.id);
+        for way in ["set FASTGATE_HOME", "mount --bind"] {
+            assert!(d.cause.contains(way), "{}", d.cause);
+        }
     }
 
     #[cfg(unix)]

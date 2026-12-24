@@ -2,37 +2,39 @@
 
 use crate::app::opened::{OpenTarget, Spot};
 use crate::fmt;
-use crate::model::runs::{Silent, silent};
-use fastgate_status::outcome;
-use fastgate_status::{CommandRun, Part};
+use crate::model::runs::silent;
+use crate::pages::opened::timebox::Drawn;
+use fastgate_status::{CommandRun, Part, outcome};
 
 /// One row of the time line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::pages::opened) enum Row {
-    /// Waited and got ready, in one row when there is little room.
-    Early,
-    Waited,
-    Ready,
+    /// The run itself, with its parts.
+    Whole,
+    /// What the colours of that bar mean and how long each part was, for a run without a table to
+    /// say it.
+    Parts,
+    /// Why the parts are not known.
+    Unknown,
     /// A place among the run's targets.
     Target(usize),
     /// The targets that have no row of their own.
     Others(Vec<usize>),
-    Finished,
-    /// The time until a run was stopped that never told what it did.
-    Untold,
-    /// Why the parts before and after the targets are not known.
-    Unknown,
+    /// The targets that did not run, all in one row.
     Reused,
+    /// One of them, by its place.
+    ReusedOne(usize),
 }
 
 impl Row {
     /// What the row tells of, where that is one thing with a row in the table too.
     pub(in crate::pages::opened) fn spot(&self) -> Option<Spot> {
         match self {
-            Self::Early | Self::Waited | Self::Ready => Some(Spot::Startup),
+            Self::Whole => Some(Spot::Whole),
             Self::Target(at) => Some(Spot::Target(*at)),
-            Self::Finished => Some(Spot::Finishing),
-            Self::Others(_) | Self::Untold | Self::Unknown | Self::Reused => None,
+            Self::Parts | Self::Unknown | Self::Others(_) | Self::Reused | Self::ReusedOne(_) => {
+                None
+            }
         }
     }
 
@@ -45,57 +47,52 @@ impl Row {
     }
 }
 
-/// The rows that fit in `most`, in the order of time. The selected target always has one.
-pub(in crate::pages::opened) fn rows(
-    run: &CommandRun,
-    targets: &[OpenTarget<'_>],
-    selected: usize,
-    most: usize,
-) -> Vec<Row> {
-    let (mut early, mut late) = around(run, targets);
-    if early.len() == 2 && early.len() + late.len() + targets.len() > most {
-        early = vec![Row::Early];
-    }
-    // The selected target and a count of the others leave room for the rest of the run, because
-    // that time is part of the whole too.
+/// The rows that fit in `most`. The run itself gives way last, then the chosen target, or else
+/// the one that failed or took longest.
+pub(in crate::pages::opened) fn rows(drawn: &Drawn<'_>, most: usize) -> Vec<Row> {
+    let Some(room) = most.checked_sub(1) else {
+        return Vec::new();
+    };
+    let targets = &drawn.targets;
+    let mut parts = parts(drawn.run, targets.is_empty());
+    let mut reused = match (drawn.run.reused.len(), drawn.chosen) {
+        (0, _) => Vec::new(),
+        (all, None) => (0..all).map(Row::ReusedOne).collect(),
+        (_, Some(_)) => vec![Row::Reused],
+    };
+    // One target and a count of the others.
     let least = targets.len().min(2);
-    while early.len() + late.len() + least > most {
-        if late.first() == Some(&Row::Finished) {
-            late.remove(0);
-        } else if early.pop().is_none() && late.pop().is_none() {
-            break;
-        }
+    let taken = |parts: &Option<Row>, reused: &[Row]| usize::from(parts.is_some()) + reused.len();
+    if taken(&parts, &reused) + least > room {
+        reused.clear();
     }
-    let room = most.saturating_sub(early.len() + late.len());
-    let middle = folded(targets, selected, room);
-    early.into_iter().chain(middle).chain(late).collect()
+    if taken(&parts, &reused) + least > room {
+        parts = None;
+    }
+    let left = room - taken(&parts, &reused);
+    let middle = folded(targets, drawn.chosen, left);
+    std::iter::once(Row::Whole)
+        .chain(parts)
+        .chain(middle)
+        .chain(reused)
+        .collect()
 }
 
-/// What comes before the targets, and what comes after them.
-fn around(run: &CommandRun, targets: &[OpenTarget<'_>]) -> (Vec<Row>, Vec<Row>) {
-    let (mut early, mut late) = (Vec::new(), Vec::new());
-    let untold = silent(run).is_some_and(|s| s != Silent::BeforeWork);
+/// What stands under the bar of the run to explain it.
+fn parts(run: &CommandRun, no_target: bool) -> Option<Row> {
+    let silent = silent(run).is_some();
     match &run.parts {
-        // The lines above the time line say why it is not known.
-        Part::Unknown { .. } if untold && !targets.is_empty() => {}
-        Part::Unknown { .. } if untold => late.push(Row::Untold),
-        Part::Read(parts) => {
-            let took = |ms: u64, row: Row| (ms > 0).then_some(row);
-            early.extend(took(parts.waited_ms, Row::Waited));
-            early.extend(took(parts.ready_ms, Row::Ready));
-            let last = if untold { Row::Untold } else { Row::Finished };
-            late.extend(took(parts.finished_ms, last));
-        }
-        _ => early.push(Row::Unknown),
+        // Its table has the colours in its heading and each time.
+        Part::Read(_) if !silent && !no_target => None,
+        Part::Read(_) => Some(Row::Parts),
+        // What else is said of the run tells why.
+        _ if silent => None,
+        _ => Some(Row::Unknown),
     }
-    if !run.reused.is_empty() {
-        late.push(Row::Reused);
-    }
-    (early, late)
 }
 
 /// One row per target, or those that matter most and a row for the others.
-fn folded(targets: &[OpenTarget<'_>], selected: usize, room: usize) -> Vec<Row> {
+fn folded(targets: &[OpenTarget<'_>], chosen: Option<usize>, room: usize) -> Vec<Row> {
     if targets.len() <= room {
         return (0..targets.len()).map(Row::Target).collect();
     }
@@ -105,10 +102,15 @@ fn folded(targets: &[OpenTarget<'_>], selected: usize, room: usize) -> Vec<Row> 
             .is_some_and(|c| c.status == outcome::PASSED)
     };
     let wall = |at: usize| targets[at].cost.map_or(0, |c| c.wall_ms);
-    let mut order: Vec<usize> = (0..targets.len()).collect();
-    order.sort_by_key(|at| (*at != selected, passed(*at), std::cmp::Reverse(wall(*at))));
-    let mut kept = order;
-    let mut others = kept.split_off(room.saturating_sub(1).max(1).min(kept.len()));
+    let mut kept: Vec<usize> = (0..targets.len()).collect();
+    kept.sort_by_key(|at| {
+        (
+            Some(*at) != chosen,
+            passed(*at),
+            std::cmp::Reverse(wall(*at)),
+        )
+    });
+    let mut others = kept.split_off(room.saturating_sub(1).max(1).min(room));
     kept.sort_unstable();
     others.sort_unstable();
     let shown = kept.into_iter().map(Row::Target);
@@ -117,35 +119,60 @@ fn folded(targets: &[OpenTarget<'_>], selected: usize, room: usize) -> Vec<Row> 
         .collect()
 }
 
-/// The columns, from the width of the window.
+/// The columns, from the width of the box.
 pub(super) struct Columns {
     pub(super) name: u16,
     pub(super) bar: u16,
-    /// `None` in a narrow window, where the selected target's line says it.
-    pub(super) written: Option<u16>,
     pub(super) result: u16,
 }
 
 pub(super) const TOOK: u16 = 8;
+/// The mark before a row, and the space between two columns.
+pub(super) const GAP: u16 = 2;
+/// `whole run`, and the count of the targets over it.
+const NAME: u16 = 10;
+/// The bars keep this many cells: first the words of the result give way to its sign, then the
+/// names.
+const BAR: u16 = 15;
+pub(super) const SIGN: u16 = 1;
+/// With this many, a long name is cut before it takes more than a third of the room.
+const ROOMY: u16 = 24;
+
+/// The longest result of a box whose rows are all in view.
+fn longest_result(drawn: &Drawn<'_>) -> u16 {
+    let costs = drawn.targets.iter().filter_map(|t| t.cost);
+    let results = costs.map(|cost| super::result(cost).1);
+    let failed = drawn.run.failures.iter().map(|f| super::ended(&f.status).1);
+    let reused = drawn.run.reused.first().map(|_| super::REUSED.to_owned());
+    let all = results.chain(failed).chain(reused);
+    let all = all.chain([super::ended(&drawn.run.result).1]);
+    let longest = all.map(|text| fmt::cells(&text)).max().unwrap_or(0);
+    u16::try_from(longest).unwrap_or(u16::MAX)
+}
 
 impl Columns {
-    pub(super) fn of(width: u16, targets: &[OpenTarget<'_>]) -> Self {
-        let longest = targets.iter().map(|t| fmt::cells(t.name)).max();
-        let longest = longest.and_then(|n| u16::try_from(n).ok()).unwrap_or(0);
-        // The least holds the longest word of a part, "finished up"; a narrow window gives the
-        // cells it saves to the bars, so the usual end keeps its mark beside the run's end.
-        let (least, most, written, result) = match width {
-            150.. => (14, 30, Some(9), 18),
-            118.. => (14, 22, Some(9), 18),
-            _ => (12, 14, None, 16),
+    pub(super) fn of(width: u16, drawn: &Drawn<'_>) -> Self {
+        let reused = drawn.run.reused.iter().map(|r| r.target.as_str());
+        let reused = reused.filter(|_| drawn.chosen.is_none());
+        let names = drawn.targets.iter().map(|t| t.name).chain(reused);
+        let longest = names.map(fmt::cells).max().unwrap_or(0);
+        let longest = u16::try_from(longest).unwrap_or(u16::MAX);
+        let room = |result: u16| width.saturating_sub(4 * GAP + TOOK + result);
+        let wide = match drawn.chosen {
+            Some(_) if width >= 118 => 18,
+            Some(_) => 16,
+            None => longest_result(drawn),
         };
-        let name = longest.clamp(least, most);
-        let columns = 2 + name + TOOK + result + written.unwrap_or(0);
-        let between = if written.is_some() { 8 } else { 6 };
+        let result = match room(wide) >= NAME + BAR {
+            true => wide,
+            false => SIGN,
+        };
+        let room = room(result);
+        let most = (room / 3).max(room.saturating_sub(ROOMY)).clamp(NAME, 30);
+        let name = longest.clamp(NAME, most).min(room.saturating_sub(BAR));
         Self {
             name,
-            bar: width.saturating_sub(columns + between),
-            written,
+            bar: room - name,
             result,
         }
     }

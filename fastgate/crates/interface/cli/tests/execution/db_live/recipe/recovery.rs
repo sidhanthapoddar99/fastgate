@@ -76,7 +76,8 @@ fn an_unused_server_stops_itself_and_a_copy_keeps_it() {
     assert_eq!(server.containers(), "");
 }
 
-/// The kernel kills in the server's own container, and the release that removes it says so.
+/// The kernel kills in the server's own container, and the release that removes it says so, however
+/// soon it comes: Docker itself hears of the kill only a moment after the command has ended.
 #[test]
 fn a_server_over_its_limit_is_reported_when_it_is_released() {
     let server = Generation::started("", 1800);
@@ -86,22 +87,52 @@ fn a_server_over_its_limit_is_reported_when_it_is_released() {
         .output()
         .unwrap();
     assert!(!filled.status.success(), "512 MiB held 600 MB");
-    // Docker hears of the kill from the kernel a moment after the command has ended.
-    let deadline = Instant::now() + Duration::from_secs(30);
-    let knows = || {
-        let state = "{{.State.OOMKilled}}";
-        let asked = Command::new("docker")
-            .args(["inspect", "--format", state, &server.container()])
-            .output();
-        String::from_utf8_lossy(&asked.unwrap().stdout).contains("true")
-    };
-    while !knows() {
-        assert!(Instant::now() < deadline, "Docker never told of the kill");
-    }
     let out = run(&mut server.shared(&["release"]));
     let said = text(&out);
     assert!(said.contains("killed for memory"), "{said}");
     assert_eq!(server.containers(), "");
+}
+
+/// The kernel kills one process of a kept server, and the server goes on. So the drop works, and
+/// only the count since the copy was made shows it. No later copy, use or release has to do with it.
+#[test]
+fn a_kill_in_a_kept_server_is_told_of_the_copies_it_served() {
+    let server = Generation::sealed("", "CREATE TABLE orders (id int)");
+    let killed = |out: Output| {
+        assert!(out.status.success(), "{out:?}");
+        text(&out).contains("killed for memory")
+    };
+    let drop = |n| killed(run(&mut server.copy_command(n, &["drop"])));
+    server.copy(1, &[]);
+    server.copy(2, &[]);
+    assert!(!drop(1), "nothing was killed yet");
+    let filled = Command::new("docker")
+        .args(["exec", &server.container(), "tail", "/dev/zero"])
+        .output()
+        .unwrap();
+    assert_eq!(filled.status.code(), Some(137), "the kernel ended it");
+    server
+        .query(&server.copy(3, &[])["DATABASE_URL"], "SELECT 1")
+        .unwrap();
+    assert!(drop(2), "it was there while the kernel killed");
+    assert!(!drop(3), "it was made after that");
+    run(&mut server.shared(&["ready"]));
+    server.copy(4, &[]);
+    assert!(!drop(4));
+    assert!(!killed(run(&mut server.shared(&["release"]))));
+}
+
+/// A step of `prepare` can pass although the server lost a process.
+#[test]
+fn a_server_that_lost_a_process_makes_no_template() {
+    let server = Generation::started("", 1800);
+    let filled = Command::new("docker")
+        .args(["exec", &server.container(), "tail", "/dev/zero"])
+        .output()
+        .unwrap();
+    assert_eq!(filled.status.code(), Some(137), "the kernel ended it");
+    let said = refused(&mut server.shared(&["seal"]));
+    assert!(said.contains("killed for memory"), "{said}");
 }
 
 /// A killed copy's SQL runs on inside the server. The drop ends it first, and one that connects only

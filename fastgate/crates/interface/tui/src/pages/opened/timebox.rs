@@ -1,26 +1,85 @@
 //! The time line's box: the bars, and under them the table of what the time of each went into.
 //! Drawing it, the mouse over it and the wheel all ask this one place, so they agree on what
-//! stands on which line.
+//! stands on which line. The details of a run show the same in a box that scrolls.
 
 use super::TIMELINE;
 use super::table::{self, View};
 use super::timeline::{self, Row};
-use crate::app::opened::{OpenTarget, Opened, Spot, What};
+use crate::app::opened::{OpenTarget, Opened, Spot, What, targets_of};
 use crate::cx::Cx;
-use crate::pages::said::Tip;
+use crate::pages::ran;
+use crate::pages::said::{Said, Tip};
 use fastgate_status::CommandRun;
 use ratatui::text::Line;
 
+/// A run as the bars and the table draw it.
+pub(super) struct Drawn<'a> {
+    pub(super) run: &'a CommandRun,
+    pub(super) targets: Vec<OpenTarget<'a>>,
+    /// The target whose log is in view. `None` where all rows have room and none is chosen.
+    pub(super) chosen: Option<usize>,
+    /// What is marked.
+    pub(super) shown: Option<Spot>,
+}
+
 pub(crate) struct TimeBox<'a> {
-    opened: &'a Opened,
-    run: &'a CommandRun,
+    drawn: Drawn<'a>,
     bars: Vec<Row>,
     table: Option<View>,
 }
 
 /// Every line that the bars could take, the scale included.
-fn bars(opened: &Opened, run: &CommandRun, targets: &[OpenTarget<'_>], most: usize) -> Vec<Row> {
-    timeline::rows(run, targets, opened.target, most.saturating_sub(1))
+fn bars(drawn: &Drawn<'_>, most: usize) -> Vec<Row> {
+    timeline::rows(drawn, most.saturating_sub(1))
+}
+
+impl<'a> Drawn<'a> {
+    /// `None` for a cause whose run is gone.
+    fn of(opened: &'a Opened) -> Option<Self> {
+        let What::Run(run) = &opened.what else {
+            return None;
+        };
+        Some(Self {
+            run,
+            targets: opened.targets(),
+            chosen: Some(opened.target),
+            shown: Some(opened.shown()),
+        })
+    }
+}
+
+/// The same bars and the same table in a box that scrolls, so that every target has its row. The
+/// mouse over a row says all that is known of it, and over the bar of the run what each part is.
+pub(crate) fn scrolled(cx: &Cx<'_>, run: &CommandRun, width: u16) -> Said {
+    let drawn = Drawn {
+        run,
+        targets: targets_of(run),
+        chosen: None,
+        shown: None,
+    };
+    let mut said = Said::default();
+    let rows = bars(&drawn, usize::MAX);
+    let mut lines = timeline::lines(cx, &drawn, (width, &rows)).into_iter();
+    said.add(lines.next());
+    for (row, line) in rows.iter().zip(lines) {
+        match row {
+            Row::Whole => said.parts(line, timeline::parts(cx, &drawn, width)),
+            Row::Target(at) => said.told(line, table::tip(cx, &drawn, Spot::Target(*at))),
+            Row::ReusedOne(at) => said.told(line, ran::reused(&run.reused[*at])),
+            _ => said.add([line]),
+        }
+    }
+    let Some(view) = View::whole(&drawn) else {
+        return said;
+    };
+    let lines = table::lines(cx, &drawn, (&view, width));
+    for (at, line) in lines.into_iter().enumerate() {
+        match view.spot(at) {
+            Some(spot) => said.told(line, table::tip(cx, &drawn, spot)),
+            None => said.add([line]),
+        }
+    }
+    said
 }
 
 impl<'a> TimeBox<'a> {
@@ -28,33 +87,27 @@ impl<'a> TimeBox<'a> {
     /// least or gives way whole; what is left goes to the bars, then to the table. `None` for a
     /// cause whose run is gone.
     pub(crate) fn of(opened: &'a Opened, lines: usize) -> Option<Self> {
-        let What::Run(run) = &opened.what else {
-            return None;
-        };
-        let targets = opened.targets();
-        let (least, _) = table::needs(run, &targets);
-        let all = 1 + bars(opened, run, &targets, usize::MAX).len();
+        let drawn = Drawn::of(opened)?;
+        let (least, _) = table::needs(&drawn);
+        let all = 1 + bars(&drawn, usize::MAX).len();
         let room = match least > 0 && lines >= TIMELINE.min(all) + least {
             true => lines - least,
             false => lines,
         };
         let left = lines.saturating_sub(room.min(all));
         Some(Self {
-            bars: bars(opened, run, &targets, room),
-            table: View::of(opened, run, &targets, left),
-            opened,
-            run,
+            bars: bars(&drawn, room),
+            table: View::of(&drawn, opened.table_top, left),
+            drawn,
         })
     }
 
     /// The lines it takes when there is room for all of them.
     pub(crate) fn wanted(opened: &Opened) -> usize {
-        let What::Run(run) = &opened.what else {
-            return 0;
-        };
-        let targets = opened.targets();
-        let (_, table) = table::needs(run, &targets);
-        1 + bars(opened, run, &targets, usize::MAX).len() + table
+        Drawn::of(opened).map_or(0, |drawn| {
+            let (_, table) = table::needs(&drawn);
+            1 + bars(&drawn, usize::MAX).len() + table
+        })
     }
 
     /// The lines it fills, which can be fewer than it was given.
@@ -63,9 +116,9 @@ impl<'a> TimeBox<'a> {
     }
 
     pub(crate) fn lines(&self, cx: &Cx<'_>, width: u16) -> Vec<Line<'static>> {
-        let mut lines = timeline::lines(cx, self.opened, self.run, (width, &self.bars));
+        let mut lines = timeline::lines(cx, &self.drawn, (width, &self.bars));
         if let Some(view) = &self.table {
-            lines.extend(table::lines(cx, self.opened, self.run, (view, width)));
+            lines.extend(table::lines(cx, &self.drawn, (view, width)));
         }
         lines
     }
@@ -87,7 +140,9 @@ impl<'a> TimeBox<'a> {
     /// The lines that stand out: the bar and the row of what is under the mouse, else of the
     /// chosen target.
     pub(crate) fn marked(&self) -> Vec<usize> {
-        let shown = self.opened.shown();
+        let Some(shown) = self.drawn.shown else {
+            return Vec::new();
+        };
         let told = self.bars.iter().enumerate();
         let bars = told.filter(|(_, row)| row.tells_of(shown));
         let row = self.table.as_ref().and_then(|view| view.line(shown));
@@ -98,11 +153,11 @@ impl<'a> TimeBox<'a> {
 
     /// All that is known of the row of the table on this line. A bar has its row for that, so it
     /// tells it only where there is no room for the table.
-    pub(crate) fn tip(&self, line: usize) -> Option<Tip> {
+    pub(crate) fn tip(&self, cx: &Cx<'_>, line: usize) -> Option<Tip> {
         if self.table.is_some() && self.in_table(line).is_none() {
             return None;
         }
-        table::tip(self.run, &self.opened.targets(), self.spot(line)?)
+        Some(table::tip(cx, &self.drawn, self.spot(line)?))
     }
 
     /// The first row of the table that is in view.

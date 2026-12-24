@@ -20,12 +20,14 @@ mod git_calls;
 #[cfg(unix)]
 mod hidden;
 mod holes;
+mod last_round;
 mod left_behind;
 #[cfg(target_os = "linux")]
 mod lost_ends;
 mod managers;
 mod memory_cap;
 mod moved;
+mod moving_names;
 mod narrowed;
 mod observed;
 #[cfg(unix)]

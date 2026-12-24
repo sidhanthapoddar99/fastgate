@@ -52,12 +52,72 @@ umask 077
 
 fail() { echo "postgres.sh: $*" >&2; exit 1; }
 
+# How many processes of container $1 the kernel killed for memory so far, in $kills, and nothing when
+# that is unknown. The container's first process is $2 here. The kernel's count is there at once, and
+# Docker's own answer only a moment later. The count is read on this machine when Docker runs on it,
+# which the container's ID in the path proves, or in the container.
+kernel_kills() {
+  at=
+  { read -r at < "/proc/$2/cgroup"; } 2> /dev/null || :
+  events=
+  case $at in
+    0::*"$1"*)
+      below=${at##*"$1"}; at=${at#0::}; at=${at%"$below"}${below%%/*}
+      events=$(cat "/sys/fs/cgroup$at/memory.events" 2> /dev/null) || :
+      ;;
+  esac
+  [ -n "$events" ] || events=$(docker exec "$1" cat /sys/fs/cgroup/memory.events 2> /dev/null) || :
+  kills=
+  case $events in *"oom_kill "*) kills=${events##*"oom_kill "}; kills=${kills%%[!0-9]*} ;; esac
+}
+
+# The same count, asked of the server itself in a session that is open anyway.
+kills_sql() {
+  cat <<'SQL'
+SELECT substring(pg_read_file('/sys/fs/cgroup/memory.events', 0, 4096, true) FROM 'oom_kill (\d+)');
+SQL
+}
+
+# A kept server counts on for all its life, so each copy notes in its own folder what stood there when
+# it was made. Beside the server stands the count that a copy saw last. Only a later kill has to do
+# with a step. The count from which one is later comes into $seen.
+seen_before() {
+  seen=
+  for file in "${FASTGATE_DIR:-}/kills" "${state%/*}/kills"; do
+    [ -n "$seen" ] || { read -r seen < "$file"; } 2> /dev/null || :
+  done
+  seen=${seen:-0}
+}
+
+# note <file...>: keeps $kills there, when the server knew it
+note() {
+  case $kills in ''|*[!0-9]*) return 0 ;; esac
+  for file in "$@"; do printf '%s\n' "$kills" > "$file"; done
+}
+
+# Whether one of these containers had a process killed for memory since then. Docker keeps the answer
+# for one that no longer runs, and there the end by a kill tells a new one from an old one.
+any_killed() {
+  seen_before
+  states=$(docker inspect --format '{{.State.OOMKilled}} {{.State.Pid}} {{.Id}} {{.State.ExitCode}}' "$@" 2> /dev/null) || :
+  while read -r known pid id ended; do
+    kills=
+    [ "${pid:-0}" = 0 ] || kernel_kills "$id" "$pid"
+    if [ -n "$kills" ]; then
+      [ "$kills" -le "$seen" ] || return 0
+    elif [ "$known" = true ]; then
+      [ "$seen" != 0 ] && [ "$ended" != 137 ] || return 0
+    fi
+  done <<STATES
+$states
+STATES
+  return 1
+}
+
 # Says so when one of these containers was killed for memory. fastgate looks for these words, and
 # then names the resource and its `memory` key.
 say_killed() {
-  case $(docker inspect --format '{{.State.OOMKilled}}' "$@" 2> /dev/null) in
-    *true*) echo "postgres.sh: the server was killed for memory" ;;
-  esac
+  ! any_killed "$@" || echo "postgres.sh: the server was killed for memory"
 }
 
 # A name that goes into SQL and into a URL is checked, never escaped.
@@ -234,9 +294,8 @@ each() {
   [ -n "$SCHEMAS" ] || { fresh=; values; (run_filled "$@"); }
 }
 
-seal() {
-  load || fail "no server"
-  sql <<'SQL'
+seal_sql() {
+  cat <<'SQL'
 \connect build
 DO $owners$ DECLARE r record; BEGIN
   FOR r IN SELECT evtname FROM pg_event_trigger WHERE evtowner = 'builder'::regrole LOOP
@@ -253,6 +312,13 @@ ALTER DATABASE build ALLOW_CONNECTIONS false;
 SELECT count(pg_terminate_backend(pid, 5000)) FROM pg_stat_activity WHERE datname = 'build' \g /dev/null
 ALTER DATABASE build RENAME TO seed;
 SQL
+}
+
+seal() {
+  load || fail "no server"
+  kills=$({ seal_sql; kills_sql; } | sql)
+  # A step can pass although the server lost a process. No copy is made of what it left.
+  [ "${kills:-0}" = 0 ] || fail "a process of the server was killed for memory"
   [ -n "$SCHEMAS" ] || return 0
   # A clone's schemas have new names. Text that holds an old name, such as a function's body or a
   # row, would point at nothing there.
@@ -404,15 +470,17 @@ unless_own() {
 
 copy() {
   new_clone
-  { clone_sql; open_sql; } | session=$name sql
+  kills=$({ kills_sql; clone_sql; open_sql; } | session=$name sql)
   : > "$FASTGATE_DIR/made"
+  note "$FASTGATE_DIR/kills" "${state%/*}/kills"
   export_clone "$@"
 }
 
 clone() {
   new_clone
-  clone_sql | session=$name sql
+  kills=$({ kills_sql; clone_sql; } | session=$name sql)
   : > "$FASTGATE_DIR/made"
+  note "$FASTGATE_DIR/kills" "${state%/*}/kills"
 }
 
 open() {
@@ -490,9 +558,15 @@ SET client_min_messages = warning;
 SQL
 }
 
-# Runs SQL that cleans up. A server that is gone took its clones with it.
+# Runs SQL that cleans up. A server that is gone took its clones with it. One that lost a process
+# while this copy lived can be up again, and then only its count shows it.
 clean() {
-  sql -v "name=copy_$FASTGATE_ID" && return 0
+  if kills=$({ cat; kills_sql; } | sql -v "name=copy_$FASTGATE_ID"); then
+    seen_before
+    [ "${kills:-0}" -le "$seen" ] || echo "postgres.sh: a process of the server was killed for memory"
+    note "${state%/*}/kills"
+    return 0
+  fi
   gone || fail "could not clean up copy_$FASTGATE_ID"
   say_killed "$container"
 }

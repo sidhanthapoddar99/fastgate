@@ -129,6 +129,11 @@ case "$1" in
     if grep -q 'change-during-check' src/lib.rs; then
       printf '// modified by fixture compiler\n' >> src/lib.rs
     fi
+    made=$(sed -n 's|^// makes-during-check: ||p' src/lib.rs)
+    if [ -n "$made" ] && [ ! -e "$made" ]; then
+      mkdir -p "${made%/*}"
+      : > "$made"
+    fi
     if grep -q 'exclude-during-check' src/lib.rs; then
       printf '# added by fixture compiler\n' >> .git/info/exclude
     fi

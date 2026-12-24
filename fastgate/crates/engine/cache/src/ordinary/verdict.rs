@@ -1,5 +1,6 @@
 //! A portable verdict uses one immutable selector per input state.
 
+use super::steady_names::steady_name;
 use super::{
     Attempt, BoundLookup, Lookup, PassCounts, Receipt, Results, SampleRate, VerdictEvidence,
     checkout_id, feed, ignored, lookup, publish, recipe, unavailable,
@@ -13,6 +14,7 @@ use fastgate_store::{CaseKeys, Home, ProjectId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, HashMap},
     ffi::OsString,
     fs, io,
@@ -51,11 +53,36 @@ pub struct VerdictKey {
     pub environment: BTreeMap<String, String>,
 }
 
+/// Which cases a pass proved, as digests that a later run compares with its own.
+#[derive(Clone, Deserialize, Serialize)]
+pub struct Cases {
+    pub exact: String,
+    /// The same without what moves in a name by itself. `None` when no name can move, and in a pass
+    /// that an older version stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    steady: Option<String>,
+}
+
+impl Cases {
+    /// The cases of a pass that names them another way, such as a check that covers files.
+    pub fn named(exact: String) -> Self {
+        Self {
+            exact,
+            steady: None,
+        }
+    }
+
+    /// Whether both are the same cases, but for what moves in a name by itself.
+    pub fn same(&self, other: &Self) -> bool {
+        self.exact == other.exact || (self.steady.is_some() && self.steady == other.steady)
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 pub struct VerdictPass {
     pub origin: String,
     pub counts: PassCounts,
-    pub cases: String,
+    pub cases: Cases,
     /// What finds the names of the cases, for a pass of all of them. `None` when they cannot tell
     /// which cases a filter takes.
     #[serde(deserialize_with = "Option::deserialize")]
@@ -66,7 +93,7 @@ pub struct VerdictPass {
 }
 
 impl VerdictPass {
-    pub fn new(origin: impl Into<String>, counts: PassCounts, cases: String) -> Self {
+    pub fn new(origin: impl Into<String>, counts: PassCounts, cases: Cases) -> Self {
         Self {
             origin: origin.into(),
             counts,
@@ -145,7 +172,10 @@ impl Results {
             let evidence = VerdictPass {
                 origin: row.run_id,
                 counts: row.counts,
-                cases: row.verdict.cases,
+                cases: Cases {
+                    exact: row.verdict.cases,
+                    steady: row.verdict.steady,
+                },
                 names: row.verdict.names,
                 left_over: row.verdict.left_over,
             };
@@ -200,7 +230,8 @@ impl Results {
                     artifact_checkout,
                     verdict: VerdictEvidence {
                         target: attempt.target.clone(),
-                        cases: pass.cases,
+                        cases: pass.cases.exact,
+                        steady: pass.cases.steady,
                         names: pass.names,
                         left_over: pass.left_over,
                     },
@@ -237,8 +268,19 @@ impl Results {
         self.receipt(&key.selector).map(|row| row.saved)
     }
 
-    pub fn verdict_cases<'a>(&self, cases: impl IntoIterator<Item = &'a str>) -> String {
-        let mut cases: Vec<_> = cases.into_iter().collect();
+    /// What a pass keeps of `cases`, each with how it ended.
+    pub fn verdict_cases<'a>(&self, cases: impl IntoIterator<Item = &'a str>) -> Cases {
+        let cases: Vec<_> = cases.into_iter().collect();
+        let steady: Vec<_> = cases.iter().map(|case| steady_name(case)).collect();
+        let moves = steady.iter().any(|name| matches!(name, Cow::Owned(_)));
+        Cases {
+            steady: moves.then(|| self.digest_of(steady.iter().map(|name| &**name))),
+            exact: self.digest_of(cases.into_iter()),
+        }
+    }
+
+    fn digest_of<'a>(&self, cases: impl Iterator<Item = &'a str>) -> String {
+        let mut cases: Vec<_> = cases.collect();
         cases.sort_unstable();
         let mut hash = Sha256::new();
         for case in cases {

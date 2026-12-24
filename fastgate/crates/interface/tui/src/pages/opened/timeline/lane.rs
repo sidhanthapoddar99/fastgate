@@ -1,7 +1,7 @@
 //! One target on the time line of its run.
 
 use crate::model::spent::{Own, before, own};
-use crate::theme::{Activity, Phase, Role, Theme};
+use crate::theme::{Phase, Role, Theme};
 use crate::widgets::bar;
 use fastgate_status::{CommandParts, TargetCost};
 use ratatui::text::Span;
@@ -69,23 +69,6 @@ pub(crate) fn of(t: &Theme, cost: &TargetCost, whole: u64, cells: u16) -> Vec<Sp
         true => unsplit(t, drawn),
         false => drawn,
     }
-}
-
-/// The activities whose colours that bar has.
-pub(crate) fn shows(cost: &TargetCost, whole: u64, cells: u16) -> Vec<Activity> {
-    let lane = laid(cost, whole, cells).filter(|lane| !lane.unsplit);
-    let parts = lane.map_or_else(Vec::new, |lane| lane.parts);
-    let timed = parts.into_iter().filter(|(_, ms)| *ms > 0);
-    timed.map(|(phase, _)| phase.activity()).collect()
-}
-
-/// The last part of the run, of which only the length is known.
-pub(super) fn until_stopped(t: &Theme, took: u64, whole: u64, cells: u16) -> Vec<Span<'static>> {
-    let start = whole.saturating_sub(took);
-    unsplit(
-        t,
-        bar::lane(t, start, &[(Phase::Tested, took)], whole, cells),
-    )
 }
 
 /// The same place for time that nobody can split.

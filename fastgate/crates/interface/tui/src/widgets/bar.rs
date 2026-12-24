@@ -6,6 +6,7 @@ use crate::theme::{Phase, Role, Theme};
 use fastgate_status::CommandParts;
 use ratatui::style::Style;
 use ratatui::text::Span;
+use std::ops::Range;
 
 const LINE: &str = "━";
 /// Half a cell of a thin line, so a small share still shows.
@@ -157,6 +158,37 @@ pub(crate) fn phases(t: &Theme, parts: &CommandParts, cells: u16) -> Vec<Span<'s
             .map(|(p, n)| run(t.phase(p), t.fill(p), usize::from(n)))
             .collect(),
     )
+}
+
+/// The cells of each part that took any time, in their order on a scale of `whole`. Each has at
+/// least one, however short it was, and the ones beside it give it.
+pub(crate) fn places(parts: &CommandParts, whole: u64, cells: u16) -> Vec<(Phase, Range<u16>)> {
+    let sizes = Phase::ALL.map(|phase| (phase, phase.of(parts)));
+    let sum = sizes.iter().map(|(_, ms)| ms).sum::<u64>();
+    let scale = whole.max(sum).max(1) as f64;
+    let (mut from, mut until) = (0, 0);
+    let mut places = Vec::new();
+    for (phase, ms) in sizes.into_iter().filter(|(_, ms)| *ms > 0) {
+        until += ms;
+        let to = (until as f64 / scale * f64::from(cells)).round() as u16;
+        places.push((phase, from..to.max(from + 1)));
+        from = to.max(from + 1);
+    }
+    let mut limit = cells;
+    for (_, place) in places.iter_mut().rev() {
+        let end = place.end.min(limit);
+        *place = place.start.min(end.saturating_sub(1))..end;
+        limit = place.start;
+    }
+    places
+}
+
+/// The parts of a run in those places.
+pub(crate) fn placed(t: &Theme, places: &[(Phase, Range<u16>)]) -> Vec<Span<'static>> {
+    let drawn = places
+        .iter()
+        .map(|(p, at)| run(t.phase(*p), t.fill(*p), at.len()));
+    shown(drawn.collect())
 }
 
 /// Built and tested of `whole`, the rest as rail.

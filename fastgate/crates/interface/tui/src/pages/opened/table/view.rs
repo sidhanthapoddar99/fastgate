@@ -1,8 +1,8 @@
 //! Which rows of the table are in view, and on which line each stands.
 
-use crate::app::opened::{OpenTarget, Opened, Spot};
+use crate::app::opened::Spot;
 use crate::model::runs::silent;
-use fastgate_status::CommandRun;
+use crate::pages::opened::timebox::Drawn;
 
 /// The heading and the last row, the run itself. They are always in view.
 const ENDS: usize = 2;
@@ -16,23 +16,16 @@ const LEAST: usize = 4;
 
 /// The rows between the heading and the last one, in the order of the bars. None for a run that
 /// started no target, and for one stopped too early, whose first lines say all that is known.
-fn spots(run: &CommandRun, targets: &[OpenTarget<'_>]) -> Vec<Spot> {
-    if silent(run).is_some() || targets.is_empty() {
-        return Vec::new();
+fn spots(drawn: &Drawn<'_>) -> Vec<Spot> {
+    match silent(drawn.run) {
+        Some(_) => Vec::new(),
+        None => (0..drawn.targets.len()).map(Spot::Target).collect(),
     }
-    let parts = run.parts.read().copied().unwrap_or_default();
-    let before = (parts.waited_ms.saturating_add(parts.ready_ms) > 0).then_some(Spot::Startup);
-    let after = (parts.finished_ms > 0).then_some(Spot::Finishing);
-    let ran = (0..targets.len()).map(Spot::Target);
-    before.into_iter().chain(ran).chain(after).collect()
 }
 
 /// The lines the table takes at least and at most. 0 for a run without a table.
-pub(in crate::pages::opened) fn needs(
-    run: &CommandRun,
-    targets: &[OpenTarget<'_>],
-) -> (usize, usize) {
-    match spots(run, targets).len() {
+pub(in crate::pages::opened) fn needs(drawn: &Drawn<'_>) -> (usize, usize) {
+    match spots(drawn).len() {
         0 => (0, 0),
         rows => (
             rows.min(LEAST - ENDS) + ENDS + RULES,
@@ -54,23 +47,32 @@ pub(in crate::pages::opened) struct View {
 impl View {
     /// `None` without a table, or in fewer lines than it needs.
     pub(in crate::pages::opened) fn of(
-        opened: &Opened,
-        run: &CommandRun,
-        targets: &[OpenTarget<'_>],
+        drawn: &Drawn<'_>,
+        top: Option<usize>,
         lines: usize,
     ) -> Option<Self> {
-        let (least, most) = needs(run, targets);
+        let (least, most) = needs(drawn);
         if least == 0 || lines < least {
             return None;
         }
         let mut view = Self {
-            spots: spots(run, targets),
+            spots: spots(drawn),
             top: 0,
             rows: lines.min(most) - ENDS - RULES,
         };
-        let follows = || view.reaching(Spot::Target(opened.target)).unwrap_or(0);
-        view.top = opened.table_top.unwrap_or_else(follows).min(view.last());
+        let follows = || view.reaching(Spot::Target(drawn.chosen?));
+        view.top = top.or_else(follows).unwrap_or(0).min(view.last());
         Some(view)
+    }
+
+    /// With every row, for a box that scrolls. `None` without a table.
+    pub(in crate::pages::opened) fn whole(drawn: &Drawn<'_>) -> Option<Self> {
+        let spots = spots(drawn);
+        (!spots.is_empty()).then_some(Self {
+            top: 0,
+            rows: spots.len(),
+            spots,
+        })
     }
 
     /// The furthest it scrolls.

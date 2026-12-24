@@ -64,11 +64,11 @@ pub(crate) fn stopped(run: &CommandRun, silent: Silent) -> String {
     }
 }
 
-/// What its record lacks because of that. `None` when it had nothing to record yet.
+/// What was not recorded because of that. `None` when it had nothing to record yet.
 pub(crate) fn missing(run: &CommandRun, silent: Silent) -> Option<&'static str> {
     match (silent, run.targets.is_empty()) {
         (Silent::BeforeWork, _) => None,
-        (_, true) => Some("its targets and their times were not recorded"),
-        (_, false) => Some("its tests and what it wrote were not recorded"),
+        (_, true) => Some("its targets and their times"),
+        (_, false) => Some("its tests and what it wrote"),
     }
 }

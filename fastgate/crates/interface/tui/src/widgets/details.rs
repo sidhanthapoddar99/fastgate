@@ -1,7 +1,8 @@
 //! The pieces of the box every page gives for its selected row. It is always titled `Details`,
 //! with the row's state at the right of its top edge, so a person finds it in the same place on
-//! every page. A run that ended has it in its last part, beside why it did not pass. Inside it: headings with a rule, text in a block of code with a gutter, a command in
-//! its colours with its copy button, and a time held against the usual one in colour and sign.
+//! every page. A run that ended has its state in the part that says why it did not pass. Inside
+//! it: headings with a rule, text in a block of code with a gutter, a command in its colours with
+//! its copy button, and a time held against the usual one in colour and sign.
 
 use super::command::coloured;
 use super::{APART, plain};
@@ -175,30 +176,16 @@ pub(crate) fn text(t: &Theme, command: &str, width: u16) -> Vec<Line<'static>> {
     lines.map(marked).collect()
 }
 
-/// `── Run it again ──────`: a rule across the box with a section's name in it.
+/// `── Run it again ──────`: a rule across the box with a section's name in it, and nothing
+/// after the rule. What a section has to say stands in the lines under it.
 pub(crate) fn heading(t: &Theme, name: &str, width: u16) -> Line<'static> {
-    ruled(t, name, Vec::new(), width)
-}
-
-/// A heading with `right` at the end of its rule, such as a button or a short note.
-pub(crate) fn ruled(t: &Theme, name: &str, right: Vec<Span<'static>>, width: u16) -> Line<'static> {
-    let right_cells: usize = right.iter().map(Span::width).sum();
-    let end = match right_cells {
-        0 => 0,
-        cells => cells + 1,
-    };
-    let name = fmt::fit(name, usize::from(width).saturating_sub(4 + end));
-    let rest = usize::from(width).saturating_sub(fmt::cells(&name) + 4 + end);
-    let mut spans = vec![
+    let name = fmt::fit(name, usize::from(width).saturating_sub(5));
+    let rest = usize::from(width).saturating_sub(fmt::cells(&name) + 4);
+    Line::from(vec![
         t.span(Role::Dim, "── "),
         Span::styled(name, t.bold()),
         t.span(Role::Dim, format!(" {}", "─".repeat(rest))),
-    ];
-    if end > 0 {
-        spans.push(Span::raw(" "));
-        spans.extend(right);
-    }
-    Line::from(spans)
+    ])
 }
 
 /// What the row is, in bold over the box's first lines, where a page would otherwise name it in a
@@ -278,6 +265,11 @@ impl Shown<'_> {
     /// The command's own lines, wrapped at its words so no part of it is cut, and its note under
     /// them; or why there is none.
     pub(crate) fn lines(&self, t: &Theme, width: u16) -> Vec<Line<'static>> {
+        self.with(t, width, None)
+    }
+
+    /// The same, with a button behind the command and before its note.
+    fn with(&self, t: &Theme, width: u16, button: Option<Button>) -> Vec<Line<'static>> {
         let (mut lines, under) = match *self {
             Self::Nothing(why) => (Vec::new(), Some(why)),
             Self::Command {
@@ -285,53 +277,69 @@ impl Shown<'_> {
                 note,
             } => (text(t, command, width), note),
         };
+        if let Some(which) = button {
+            lines = pressed(t, lines, which, (width, 0));
+        }
         let under = under.map(|under| super::wrapped(t, Role::Dim, under, width));
         lines.extend(under.into_iter().flatten());
         lines
     }
 }
 
-/// A command under a heading with its copy button and the key that copies it. Where the box is
-/// too narrow for both, the button stays and the key gives way.
+/// A command under a heading, its copy button and the key that copies it behind its end.
 pub(crate) fn command(t: &Theme, name: &str, shown: Shown<'_>, width: u16) -> Vec<Line<'static>> {
-    let head = match shown {
-        Shown::Nothing(_) => heading(t, name, width),
-        Shown::Command { .. } => pressed(t, name, Button::Copy, width),
+    let mut lines = vec![heading(t, name, width)];
+    let button = match shown {
+        Shown::Nothing(_) => None,
+        Shown::Command { .. } => Some(Button::Copy),
     };
-    let mut lines = vec![head];
-    lines.extend(shown.lines(t, width));
+    lines.extend(shown.with(t, width, button));
     lines
 }
 
-/// The heading `name` with its button at the end of the rule, and the key that does the same
-/// where both fit.
-fn pressed(t: &Theme, name: &str, which: Button, width: u16) -> Line<'static> {
-    let least = fmt::cells(name) + 4 + 1;
-    let whole = which.spans(t, true).iter().map(Span::width).sum::<usize>();
-    let both = least + whole <= usize::from(width);
-    ruled(t, name, which.spans(t, both), width)
+/// The lines with this button and its key behind the last one, or on a line of their own where
+/// they do not fit there. Where even that is too narrow for both, the key gives way. A line of
+/// its own starts after `names` cells.
+pub(crate) fn pressed(
+    t: &Theme,
+    mut lines: Vec<Line<'static>>,
+    which: Button,
+    (width, names): (u16, u16),
+) -> Vec<Line<'static>> {
+    let wide = |spans: &[Span<'_>]| spans.iter().map(Span::width).sum::<usize>();
+    let width = usize::from(width);
+    let both = which.spans(t, true);
+    match lines.last_mut() {
+        Some(last) if last.width() + APART + wide(&both) <= width => {
+            last.push_span(Span::raw(" ".repeat(APART)));
+            last.spans.extend(both);
+        }
+        _ => {
+            let room = width.saturating_sub(names.into());
+            let button = which.spans(t, wide(&both) <= room);
+            lines.push(super::label(t, "", names, button));
+        }
+    }
+    lines
 }
 
-/// `── Open the run ──── [open] o opens`, then what the link leads to; or the heading and why
-/// there is nothing to open.
+/// The heading, then what the link leads to with its button and its key behind; or the heading
+/// and why there is nothing to open.
 pub(crate) fn link(
     t: &Theme,
     name: &str,
     to: Result<&str, &str>,
     width: u16,
 ) -> Vec<Line<'static>> {
-    match to {
+    let mut lines = vec![heading(t, name, width)];
+    lines.extend(match to {
         Ok(said) => {
-            let mut lines = vec![pressed(t, name, Button::Open, width)];
-            lines.extend(super::wrapped(t, Role::Text, said, width));
-            lines
+            let said = super::wrapped(t, Role::Text, said, width);
+            pressed(t, said, Button::Open, (width, 0))
         }
-        Err(why) => {
-            let mut lines = vec![heading(t, name, width)];
-            lines.extend(super::wrapped(t, Role::Dim, why, width));
-            lines
-        }
-    }
+        Err(why) => super::wrapped(t, Role::Dim, why, width),
+    });
+    lines
 }
 
 /// A box with fewer rows than this has a command on one line where it fits, so the lines above
@@ -556,7 +564,7 @@ mod tests {
     }
 
     #[test]
-    fn a_command_has_a_heading_with_its_button_and_key_then_its_text() {
+    fn a_command_has_a_heading_and_its_button_and_key_behind_its_text() {
         let t = t();
         let shown = Shown::Command {
             text: "fastgate run tui --filter theme::",
@@ -566,17 +574,14 @@ mod tests {
         assert_eq!(
             texts(&lines),
             [
-                "── Run it again ────────────────────────────── ⧉ c",
-                "fastgate run tui --filter theme::",
+                "── Run it again ──────────────────────────────────",
+                "fastgate run tui --filter theme::  ⧉ c",
             ]
         );
-        assert_eq!(button(&lines[0], Button::Copy), Some(47..50));
-        assert_eq!(
-            copied(&lines[0], Button::Copy),
-            None,
-            "a heading is no text of it"
-        );
+        assert_eq!(button(&lines[0], Button::Copy), None);
+        assert_eq!(copied(&lines[0], Button::Copy), None);
         assert_eq!(copied(&lines[1], Button::Copy), Some(0..33));
+        assert_eq!(button(&lines[1], Button::Copy), Some(35..38));
     }
 
     #[test]
@@ -586,8 +591,8 @@ mod tests {
             note: None,
         };
         let lines = command(&t().on_console(), "Run it again", shown, 40);
-        assert_eq!(texts(&lines)[0], "── Run it again ─────────────── [copy] c");
-        assert_eq!(button(&lines[0], Button::Copy), Some(32..40));
+        assert_eq!(texts(&lines)[1], "fastgate gate  [copy] c");
+        assert_eq!(button(&lines[1], Button::Copy), Some(15..23));
     }
 
     #[test]
@@ -616,17 +621,18 @@ mod tests {
         assert_eq!(
             texts(&lines),
             [
-                "── Run it again ──────── ⧉ c",
+                "── Run it again ────────────",
                 "fastgate run cli --filter",
                 "frame::events --no-cache",
+                "⧉ c",
                 "Its worktree is gone.",
             ]
         );
         for line in &lines {
             assert!(line.width() <= 28, "{line}");
         }
-        let narrow = command(&t, "Run it again", shown, 19);
-        assert_eq!(texts(&narrow)[0], "── Run it again ─ ⧉");
+        let narrow = command(&t, "Run it again", shown, 2);
+        assert!(texts(&narrow).contains(&"⧉".to_owned()), "{narrow:?}");
     }
 
     #[test]

@@ -7,7 +7,7 @@ use crate::session::TargetReport;
 use crate::{CaseResult, Reported};
 use fastgate_cache::{
     input::{InputKind, InputStamp, declared_input},
-    ordinary::{CaseNames, PassCounts, VerdictPass},
+    ordinary::{CaseNames, Cases, PassCounts, VerdictPass},
 };
 use fastgate_workspace::config::RunKind;
 use std::num::NonZeroUsize;
@@ -53,7 +53,7 @@ impl Run<'_> {
     }
 
     /// What a pass says of the cases `passed`, whose results are all that proves it.
-    pub(super) fn passed_cases(&self, passed: &[String]) -> String {
+    pub(super) fn passed_cases(&self, passed: &[String]) -> Cases {
         let rows: Vec<_> = passed.iter().map(|id| row(Reported::Passed, id)).collect();
         self.store.verdict_cases(rows.iter().map(String::as_str))
     }

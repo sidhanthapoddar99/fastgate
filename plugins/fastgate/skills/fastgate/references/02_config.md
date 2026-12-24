@@ -885,7 +885,7 @@ worker-urls-env = "TEST_WORKER_DATABASE_URLS"
 
 | Key | Default | What it does |
 |---|---|---|
-| `threads` in `[lint]`, `[format]` or `[typecheck]`, or in a language's table such as `[typescript.lint]` | none | the most threads for oxlint, oxfmt, tsc, Ruff, ty and Clippy. mypy and rustfmt have no such setting |
+| `threads` in `[lint]`, `[format]` or `[typecheck]`, or in a language's table such as `[typescript.lint]` | none | the most threads for oxlint, oxfmt, tsc, Ruff, ty and Clippy, and from 0.6.2 for rustfmt, which then checks its files in that many batches at once. rustfmt reads `[format]` and `[rust]` alone. mypy has no such setting |
 | `threads` in `[test]`, `[rust.test]`, `[go.test]`, `[typescript.test]` or `[python.test]` | none | the most threads for test targets. It never applies to a `command` target |
 | `[typescript.typecheck] checker` | `"bun-check"` | `"tsc"` keeps every `tsc` unit on tsc. § TypeScript: bun check or tsc |
 | `[python.typecheck.mypy] incremental` | `false` | mypy keeps its cache between runs, in fastgate's home. Leave it off where a tool writes files with old times, such as `cp -p` or `rsync -t`, because mypy then misses the change |

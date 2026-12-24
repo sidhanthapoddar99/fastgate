@@ -2,14 +2,22 @@
 
 use crate::app::opened::{OpenTarget, Spot};
 use crate::fmt::{self, UNKNOWN};
+use crate::model::runs::run_written;
 use crate::model::spent::{self, Own, Spent, before, own, started};
 use crate::model::sum::Ratio;
+use crate::pages::opened::timebox::Drawn;
+use crate::pages::opened::{facts, words};
+use crate::pages::ran;
 use crate::theme::{Activity, Phase, Role, Theme};
 use fastgate_status::{CommandRun, TargetCost, outcome};
 use ratatui::text::Span;
 
 /// Times under this are not worth a word.
 const WORTH_MS: u64 = 1_000;
+
+/// The numbers of a row: the busy threads, the four activities, the whole time, the memory and
+/// what was written.
+pub(super) const NUMBERS: usize = 8;
 
 /// One number of the table.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +36,10 @@ impl Told {
             Some(0) => Self::None,
             Some(ms) => Self::Is(fmt::took(ms)),
         }
+    }
+
+    fn bytes(bytes: Option<u64>, says: fn(u64) -> String) -> Self {
+        bytes.map_or(Self::Unknown, |n| Self::Is(says(n)))
     }
 
     fn threads(ratio: Ratio) -> Self {
@@ -55,37 +67,70 @@ fn threads(n: f64) -> String {
     }
 }
 
-/// The numbers of a row, from the busy threads to the whole time.
-pub(super) fn numbers(run: &CommandRun, targets: &[OpenTarget<'_>], spot: Spot) -> [Told; 6] {
-    let parts = run.parts.read().copied().unwrap_or_default();
-    // Nobody measures fastgate's own processor time.
-    let own = Ratio::Unknown;
+/// `average`: the memory is the average of each, not the most that it took.
+pub(super) fn numbers(drawn: &Drawn<'_>, spot: Spot, average: bool) -> [Told; NUMBERS] {
     match spot {
-        Spot::Startup => row(own, &Spent::startup(&parts)),
-        Spot::Finishing => row(own, &Spent::finishing(&parts)),
-        Spot::Whole => {
-            let ran = targets.iter().any(|t| t.cost.is_some_and(started));
-            let busy = if ran {
-                spent::busy_whole(run)
-            } else {
-                Ratio::Exact(0.0)
-            };
-            row(busy, &Spent::run(run))
-        }
-        Spot::Target(at) => match targets[at].cost.filter(|cost| started(cost)) {
-            Some(cost) => row(
-                spent::busy(cost).map_or(Ratio::Unknown, Ratio::Exact),
-                &Spent::target(cost),
-            ),
+        Spot::Whole => of_run(drawn, average),
+        Spot::Target(at) => match drawn.targets[at].cost.filter(|cost| started(cost)) {
+            Some(cost) => {
+                let busy = spent::busy(cost).map_or(Ratio::Unknown, Ratio::Exact);
+                let memory = match average {
+                    true => cost.average_bytes,
+                    false => cost.peak_bytes,
+                };
+                let written = cost.writes.read().map(|w| w.bytes);
+                row(
+                    busy,
+                    &Spent::target(cost),
+                    Told::bytes(memory, fmt::gib),
+                    Told::bytes(written, fmt::disk),
+                )
+            }
             None => std::array::from_fn(|_| Told::None),
         },
     }
 }
 
-fn row(busy: Ratio, spent: &Spent) -> [Told; 6] {
+fn of_run(drawn: &Drawn<'_>, average: bool) -> [Told; NUMBERS] {
+    let run = drawn.run;
+    let spent = Spent::run(run);
+    if !drawn.targets.iter().any(|t| t.cost.is_some_and(started)) {
+        return row(Ratio::Exact(0.0), &spent, Told::None, Told::None);
+    }
+    let memory = match average {
+        true => ran::average(run),
+        false => facts::peak(run).map(|(bytes, _)| bytes),
+    };
+    let written = run_written(run);
+    let written = match written.unknown() {
+        true => Told::Unknown,
+        false => Told::Is(written.show(fmt::disk)),
+    };
+    let memory = Told::bytes(memory, fmt::gib);
+    row(spent::busy_run(run), &spent, memory, written)
+}
+
+fn row(busy: Ratio, spent: &Spent, memory: Told, written: Told) -> [Told; NUMBERS] {
     let [wait, build, test, others] = Activity::ALL.map(|on| Told::time(spent.on(on)));
     let whole = Told::time(Some(spent.whole));
-    [Told::threads(busy), wait, build, test, others, whole]
+    let busy = Told::threads(busy);
+    [busy, wait, build, test, others, whole, memory, written]
+}
+
+/// What a person should know of the run beside its numbers, from the whole of it to the least:
+/// what it waited for, and what its other time was.
+pub(super) fn notes_of_run(run: &CommandRun) -> Vec<String> {
+    let parts = run.parts.read().copied().unwrap_or_default();
+    let waited = words::held_by(run).filter(|_| parts.waited_ms > 0);
+    let waited = waited.map(|what| format!("waited {what}"));
+    let took = |phase: Phase| {
+        let ms = phase.of(&parts);
+        (ms > 0).then(|| format!("{} {}", phase.words(), fmt::took(ms)))
+    };
+    let all = [waited.clone(), took(Phase::Ready), took(Phase::Finished)];
+    let all: Vec<String> = all.into_iter().flatten().collect();
+    let whole = (!all.is_empty()).then(|| all.join(", "));
+    whole.into_iter().chain(waited).collect()
 }
 
 /// What a person should know of a target beside its numbers, the most telling thing only. The
