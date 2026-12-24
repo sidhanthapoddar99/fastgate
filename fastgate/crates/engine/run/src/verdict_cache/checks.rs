@@ -9,7 +9,7 @@ use crate::language::PassInputs;
 use crate::session::{Report, TargetReport};
 use crate::verdict::TargetStatus;
 use fastgate_cache::declared::Opens;
-use fastgate_cache::ordinary::PassCounts;
+use fastgate_cache::ordinary::{Cases, PassCounts};
 use fastgate_reuse::compiled::CompiledInputs;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::num::NonZeroUsize;
@@ -79,7 +79,7 @@ impl<'a> Run<'a> {
             skipped: 0,
         };
         let cases = serde_json::to_string(covered).ok()?;
-        Some(VerdictPass::new(self.run_id, counts, cases))
+        Some(VerdictPass::new(self.run_id, counts, Cases::named(cases)))
     }
 
     /// A place that the check says it read or searched and that its key, taken at `before`, does not

@@ -1,8 +1,8 @@
 //! The second look at the targets that a run answered from stored passes, once its other targets
 //! have run. One of those may have written what an answered target reads, and then the stored pass
-//! says nothing about the files as they are now. The run does not start such a target again: it
-//! ends with an error, because a second round could move the next one, and it deletes the pass, so
-//! the next run starts the target.
+//! says nothing about the files as they are now. So the target has no result here, and its pass is
+//! deleted. When nothing else is missing, the run's last round starts it. That round ends here too,
+//! and it is the last one, because each round could move the next target.
 
 use super::Work;
 use crate::commands::run::Stands;

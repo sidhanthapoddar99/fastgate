@@ -159,8 +159,8 @@ fn the_docker_helper_fails_when_any_of_its_queries_fails() {
 }
 
 /// What the PostgreSQL helper answers for `verb` when Docker holds a server that `$KILLED` says was
-/// killed for memory. Every other question to Docker fails when `$GONE` is set, as it does once the
-/// server is dead. The calls are in `calls`.
+/// killed for memory. Everything asked of the server fails, as it does once the server is dead. The
+/// calls are in `calls`.
 struct Postgres {
     dir: tempfile::TempDir,
 }
@@ -169,7 +169,7 @@ impl Postgres {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let fake = "#!/bin/sh\necho \"$*\" >> \"$CALLS\"\ncase $1 in\n\
-            inspect) echo \"$KILLED\" ;;\n\
+            inspect) echo \"$KILLED 0 box\" ;;\n\
             create) echo box ;;\n\
             ps) case $2 in -aq) echo box ;; esac ;;\n\
             port) echo 127.0.0.1:5 ;;\n\
@@ -233,6 +233,49 @@ fn the_postgres_helper_says_when_its_server_was_killed_for_memory() {
                 assert!(calls.contains("rm -f -v box"), "{calls}");
                 assert!(killed || said.is_empty(), "{said}");
             }
+        }
+    }
+}
+
+/// Docker hears of a kill only a moment after it, so the container's own count is what a script goes
+/// by while the container runs. The process here is one that Docker says is the container's, and is
+/// not: its cgroup does not carry the container's ID, so nothing on this machine is read for it.
+#[test]
+fn both_helpers_see_a_kill_that_docker_has_not_heard_of() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = "#!/bin/sh\ncase $1 in\n\
+        inspect) echo \"false $PID box\" ;;\n\
+        ps) echo box ;;\n\
+        exec) printf 'max 9\\noom 1\\noom_kill %s\\noom_group_kill 0\\n' \"$COUNT\" ;;\nesac\n";
+    common::write_script(&dir.path().join("docker"), fake);
+    let search = format!("{}:/usr/bin:/bin", dir.path().display());
+    let running = std::process::id().to_string();
+    for (script, args) in [
+        ("docker.sh", &["killed", "a=b"][..]),
+        ("docker.sh", &["remove", "a=b"]),
+        ("postgres.sh", &["release"]),
+    ] {
+        for (pid, count, killed) in [
+            (running.as_str(), "2", true),
+            (&running, "0", false),
+            // A container that no longer runs has no count left to read.
+            ("0", "2", false),
+        ] {
+            let mut command = Command::new("/bin/sh");
+            command.arg(recipes().join(script)).args(args);
+            command
+                .env("PATH", &search)
+                .env("PID", pid)
+                .env("COUNT", count)
+                .env("FASTGATE_ID", "one")
+                .env("FASTGATE_DIR", dir.path());
+            let out = command.output().unwrap();
+            let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), stderr(&out));
+            assert_eq!(
+                said.contains("killed for memory"),
+                killed,
+                "{script} {args:?} for {count}: {said}"
+            );
         }
     }
 }

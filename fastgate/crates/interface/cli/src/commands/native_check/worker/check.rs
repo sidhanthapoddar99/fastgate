@@ -200,6 +200,7 @@ pub(in crate::commands::native_check) fn check(
     };
     let started = LeftOut::new(&loaded.root, loaded.project.fastignore.clone())
         .map(|left_out| left_out.building_in(build_folders.values().cloned()))
+        .map(|left_out| left_out.standing(&pick.tracked, threads))
         .and_then(start);
     started.map_err(|why| super::super::scan_failed(&why, loaded))?;
     let began = SystemTime::now();

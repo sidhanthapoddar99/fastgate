@@ -174,6 +174,20 @@ impl Kept {
 }
 
 impl History {
+    /// These rows and those of the command's last round, which speaks for each target it ran.
+    pub(crate) fn then(mut self, last: Self) -> Self {
+        let again = |name: &str| {
+            let mut targets = last.rows.iter().flat_map(|row| &row.targets);
+            targets.any(|target| target.target == name)
+        };
+        for row in &mut self.rows {
+            row.targets.retain(|target| !again(&target.target));
+            row.cases.retain(|case| !again(&case.target));
+        }
+        self.rows.extend(last.rows);
+        self
+    }
+
     /// The rows worth keeping after `exit`: none of an interrupted run, and no pass of a run that
     /// could not finish its work.
     fn kept(self, exit: u8) -> fastgate_diag::Result<Vec<Kept>> {

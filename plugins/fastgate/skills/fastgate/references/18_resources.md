@@ -329,8 +329,9 @@ A run waits until its containers fit beside a runner that can do something (`06_
 
 "container resources leave no room for the runner" means that the copies' reserve takes the run's whole memory. Lower `memory` in the largest file to what its service needs, or its `copies`. Services of `share: run` that do not all fit take turns: fastgate runs their targets one after another, so that a build job and a test case still fit.
 
-**A service killed for memory** fails the target it served, with "was killed for memory" and the key to raise, and no pass is stored, even when the tests passed. fastgate sees this by itself for a `background` server. It cannot see into Docker, so a script says it: when `docker inspect --format '{{.State.OOMKilled}}'` answers `true`, print a line with the words `killed for memory`, as `docker.sh` and `postgres.sh` do. Three rules for a script of your own:
+**A service killed for memory** fails the target it served, with "was killed for memory" and the key to raise, and no pass is stored, even when the tests passed. fastgate sees this by itself for a `background` server. It cannot see into Docker, so a script says it with a line that has the words `killed for memory`, as `docker.sh` and `postgres.sh` do. `docker.sh killed <label>` is that check on its own. Four rules for a script of your own:
 
+- Ask the kernel's count, the line `oom_kill` in `/sys/fs/cgroup/memory.events` inside the container, before you remove it. Docker's `{{.State.OOMKilled}}` turns `true` only a moment after the kill, so a quick `stop` misses it. Ask Docker only for a container that no longer runs.
 - Start the container without `--rm`, or nothing is left to ask.
 - A `prepare`, `start` or `ready` that failed because of it prints the line and exits with an error.
 - A `stop` or `release` prints the line, still removes the container, and exits 0. An error there means "not removed", and fastgate would keep the resource reserved.

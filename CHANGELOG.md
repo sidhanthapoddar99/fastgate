@@ -6,6 +6,13 @@ Changed
 
 - **rustfmt checks a large project on all its cores.** rustfmt itself uses one thread, so one call over 2,900 files kept the rest of the machine idle. A `rustfmt` unit now splits its files into batches of 50 or more and runs one for each thread it has. The report stays the same.
 - `threads` in `[format]` or `[rust]` now also limits a `rustfmt` unit. Before, it had no effect there.
+- **A run starts a target again itself when its pass no longer holds at the end.** A target can be answered by its last pass while another one builds the program that this pass rests on. The run then ended with `FG6036` and exit 3, and you had to run again. Now it starts that target once at the end, and that result counts. A run with a red target still ends as before, and starts nothing again.
+
+Fixed
+
+- The PostgreSQL and Docker recipes now say that a server was killed for memory right after the kill. They asked Docker, which can hear of it later than the test does. They now read the kernel's own count. Copy `postgres.sh` or `docker.sh` from the skill again to get it.
+- The check of a stored pass by a second run no longer takes a pass away because a case's name moved by itself, such as `test[{'b', 'a'}]` for a set or `<object at 0x7f…>`. A case that is missing, new or red still ends the pass.
+- A lint or type check no longer ends with `FG9013` when another command makes a folder that Git ignores, such as `logs/`, at the same moment. A file in it that a tool names still counts, and so does every folder that was there before.
 
 ## 0.7.1
 

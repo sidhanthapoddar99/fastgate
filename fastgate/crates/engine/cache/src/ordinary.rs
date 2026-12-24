@@ -23,6 +23,7 @@ mod hints;
 mod lookup;
 mod recipe;
 mod sealed;
+mod steady_names;
 mod verdict;
 mod verdict_notes;
 
@@ -34,7 +35,7 @@ pub(crate) use doubt::remembered;
 pub use lookup::{BoundLookup, Lookup};
 pub use recipe::text_digest;
 pub use verdict::{
-    KeyedInputs, KeyedRun, SharedParts, VerdictKey, VerdictPass, VerdictScope, of_the_system,
+    Cases, KeyedInputs, KeyedRun, SharedParts, VerdictKey, VerdictPass, VerdictScope, of_the_system,
 };
 pub use verdict_notes::{ChangedEnvironment, VerdictDiff, VerdictNote, VerdictState};
 pub use verdict_notes::{
@@ -114,6 +115,8 @@ struct Receipt {
 struct VerdictEvidence {
     target: String,
     cases: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    steady: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     names: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
