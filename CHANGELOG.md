@@ -33,6 +33,7 @@ Fixed
 - **A gate is green only when all its parts read the same files.** An edit from another program could slip in while a rung was answered from stored passes, between two rungs, or during the tests, so lint had passed one state of the checkout and the tests another. The gate now looks at the whole checkout before it starts, before the tests and at its end. When a file that a part read has changed, it ends with exit 3 and names the file, the part and the time (`FG9013`). A test that writes other bytes into a file that Git tracks and that the test reads also ends the gate so: name the file in the target's `rewrites`, or in the `outputs` of the step that writes it.
 - **An edit while a gate waits in the queue no longer ends it.** It chooses its work again from the files as they are then, and keeps its place. Before, it waited for its turn and then ended with exit 3.
 - An edit to a file that no part of a gate reads no longer stops a gate that stored passes answer.
+- A run no longer ends with exit 3 and "did not acknowledge startup in time" (`FG8011`) when its command started in time and only fastgate itself was held up, such as on a very full machine.
 - A gate over Rust code asks Cargo for its package graph once for lint and typecheck. Before, it asked up to three times.
 
 ## 0.7.2

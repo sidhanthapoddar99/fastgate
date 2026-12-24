@@ -503,7 +503,11 @@ impl Started {
         startup: Startup,
         memory: Option<Instant>,
     ) -> fastgate_diag::Result<(Startup, Option<(u32, u64)>)> {
+        // The limit is the launcher's. When this side was held up past it, the launcher can have
+        // started the command long ago, so its receipt is read before the start counts as late.
+        let look = MonotonicDeadline::after(bounded_io::READ_TIMEOUT);
         let watchdog = startup.deadline().and_then(MonotonicDeadline::from_instant);
+        let watchdog = watchdog.and_then(|end| look.max(Some(end)));
         let read =
             bounded_io::within_cutoff(watchdog, || read_ack(&self.ack, self.registration.seq));
         let ack = match read {
