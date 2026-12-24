@@ -87,7 +87,7 @@ impl TellsRed {
 
 impl Run<'_> {
     /// The way to the graph, for a run that may write into it.
-    fn beside(&self) -> Option<&Beside> {
+    fn graph_beside(&self) -> Option<&Beside> {
         if self.audit || self.selecting {
             return None;
         }
@@ -167,7 +167,7 @@ impl Run<'_> {
     pub(super) fn graph_start(&self, target: &str) {
         if let Some(pending) = self.pending.get(target)
             && !self.always_runs(target)
-            && let Some(beside) = self.beside()
+            && let Some(beside) = self.graph_beside()
         {
             beside.start(&self.graph_work(target, &pending.choice));
         }
@@ -182,19 +182,19 @@ impl Run<'_> {
         let scope = self
             .store
             .graph_scope(self.is_check(target), &pending.choice.failed);
-        Some(TellsRed(self.beside()?.clone(), scope))
+        Some(TellsRed(self.graph_beside()?.clone(), scope))
     }
 
     /// Says that `target` failed over the files that the key `failed` holds.
     pub(super) fn graph_red(&self, target: &str, failed: &VerdictKey) {
-        if let Some(beside) = self.beside() {
+        if let Some(beside) = self.graph_beside() {
             beside.red(&self.store.graph_scope(self.is_check(target), failed));
         }
     }
 
     /// Takes back every result of `target`.
     pub(super) fn graph_withdraw(&self, target: &str) {
-        if let Some(beside) = self.beside() {
+        if let Some(beside) = self.graph_beside() {
             beside.withdraw(self.is_check(target), target);
         }
     }
@@ -207,7 +207,7 @@ impl Run<'_> {
         pending: &Pending,
         (extras, proved): (Option<&Extras>, Option<&Proved>),
     ) {
-        if target.reused.is_some() || self.beside().is_none() {
+        if target.reused.is_some() || self.graph_beside().is_none() {
             return;
         }
         let row = self.row(target, pending, (extras, proved));
@@ -329,7 +329,8 @@ impl Run<'_> {
 
     /// Keeps `why` the graph gets no row of `target`, unless an earlier reason stands.
     pub(super) fn graph_lacks(&mut self, target: &str, why: &str) {
-        if self.beside().is_none() || self.graph.rows.iter().any(|row| row.target() == target) {
+        if self.graph_beside().is_none() || self.graph.rows.iter().any(|row| row.target() == target)
+        {
             return;
         }
         if let Some((_, note)) = self.decisions.get_mut(target) {
@@ -389,7 +390,7 @@ impl Run<'_> {
         works.extend(reused.map(|(_, work)| work));
         if let Some(files) = &self.files
             && !works.is_empty()
-            && let Some(beside) = self.beside()
+            && let Some(beside) = self.graph_beside()
         {
             beside.here(Over::new(self.graph_root(), files), works);
         }
@@ -398,7 +399,7 @@ impl Run<'_> {
     /// Tells the graph of a green that a worker left, once the services that it shared have ended.
     pub(super) fn graph_word(&self, waiting: Option<Vec<u8>>) {
         if let Some(waiting) = waiting
-            && let Some(beside) = self.beside()
+            && let Some(beside) = self.graph_beside()
         {
             beside.word(waiting);
         }

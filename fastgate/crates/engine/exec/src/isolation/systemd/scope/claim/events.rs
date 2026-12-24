@@ -3,10 +3,14 @@
 
 use crate::isolation::outcome::RetirementError;
 use crate::isolation::systemd::cgroup::{self, unlink::Removal};
+use crate::isolation::systemd::scope_kills;
 use crate::process::owned;
 use rustix::fd::OwnedFd;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// How often [`emptied`] looks.
+const LOOK: Duration = Duration::from_millis(20);
 
 pub(super) fn wait_for_unlink(
     pin: &Arc<OwnedFd>,
@@ -54,13 +58,44 @@ pub(in crate::isolation::systemd::scope) fn ended_meanwhile(
     if ended { Ok(()) } else { Err(failed) }
 }
 
+/// Whether the last process has left the slice at `pin` although a stop of it `failed`, as when systemd
+/// does not answer. The kernel tells that by itself. The empty slice may be removed later. Processes
+/// that were killed can take until `deadline` to go.
+pub(in crate::isolation::systemd::scope) fn emptied(
+    pin: &Arc<OwnedFd>,
+    failed: RetirementError,
+    deadline: Instant,
+) -> Result<(), RetirementError> {
+    loop {
+        let group = Arc::clone(pin);
+        match cgroup::within(deadline, move || scope_kills::populated_now(&group)) {
+            Ok(false) => return Ok(()),
+            Ok(true) if Instant::now() < deadline => std::thread::sleep(LOOK),
+            Ok(true) => return Err(failed),
+            Err(_) => return ended_meanwhile(pin, failed, deadline),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::isolation::outcome::RetirementStage;
     use std::fs::File;
-    use std::time::Duration;
 
-    const LOOK: Duration = Duration::from_millis(20);
+    #[test]
+    fn a_failed_stop_leaves_a_group_ended_only_when_no_process_is_in_it() {
+        for (populated, ended) in [("0", true), ("1", false)] {
+            let dir = tempfile::tempdir().expect("group");
+            let events = format!("populated {populated}\nfrozen 0\n");
+            std::fs::write(dir.path().join("cgroup.events"), events).unwrap();
+            let pin = Arc::new(File::open(dir.path()).unwrap().into());
+            let failed = RetirementError::new(RetirementStage::StopUnconfirmed, "no answer");
+            let deadline = Instant::now() + LOOK * 2;
+            assert_eq!(emptied(&pin, failed, deadline).is_ok(), ended);
+            assert_eq!(Instant::now() >= deadline, !ended);
+        }
+    }
 
     #[test]
     fn the_end_of_an_empty_group_wakes_the_wait() {

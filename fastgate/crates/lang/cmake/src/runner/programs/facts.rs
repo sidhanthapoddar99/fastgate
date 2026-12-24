@@ -33,7 +33,13 @@ const CMAKE_FOLDERS: [&str; 3] = ["CMakeFiles", "Testing", ".git"];
 /// The facts of each test of `ids`, or why it can keep no pass. `None` when the project's reads
 /// table has no `[cmake]` section or cannot be read, so no test can. `dir` is the folder of the
 /// kept passes, which holds the index of hashed files too.
-pub(super) fn gather(place: &Place<'_>, dir: &Path, ids: &[CaseId]) -> Option<Gathered> {
+/// `sources` are the files whose content the bytes of the programs already hold.
+pub(super) fn gather(
+    place: &Place<'_>,
+    dir: &Path,
+    ids: &[CaseId],
+    sources: &BTreeSet<PathBuf>,
+) -> Option<Gathered> {
     let root = place.ctx.root;
     let table = Table::load(root).ok()??;
     let section = table.section(Language::Cmake)?;
@@ -49,11 +55,17 @@ pub(super) fn gather(place: &Place<'_>, dir: &Path, ids: &[CaseId]) -> Option<Ga
     };
     let checkout = Checkout::of(root)?;
     let places = Places::new(&place.built.dir, root).ok()?;
+    let watched = place.ctx.programs.into_iter();
+    let watched = watched.flat_map(|programs| &programs.watched);
+    let watched = watched.filter_map(|entry| slashed(entry.strip_prefix(root).ok()?));
+    let watched = watched.collect();
     let gathered = Gathering {
         place,
         places,
-        reads: program::Reads::new(section, root, (&checkout.files, &checkout.links), &hash),
+        reads: program::Reads::new(section, root, (&checkout.files, &checkout.links), &hash)
+            .beside(watched),
         hash: &hash,
+        sources,
         folders: RefCell::new(BTreeMap::new()),
         listed: RefCell::new(BTreeMap::new()),
     };
@@ -159,6 +171,7 @@ struct Gathering<'a> {
     /// What each program reads in the checkout, as the reads table promises it.
     reads: program::Reads<'a>,
     hash: program::Hasher<'a>,
+    sources: &'a BTreeSet<PathBuf>,
     /// The digest of each working folder, which every test in it shares.
     folders: RefCell<BTreeMap<PathBuf, Result<Hash, String>>>,
     /// The files of each working folder that could be told, by its name.
@@ -216,7 +229,8 @@ impl Gathering<'_> {
     }
 
     /// The digest of a working folder inside the build or the checkout, without CMake's files and
-    /// the programs of the tests, which have keys of their own.
+    /// the programs of the tests, which have keys of their own. Of a compiled source only the name
+    /// counts.
     fn folder(&self, folder: &Path) -> Result<Hash, String> {
         if let Some(known) = self.folders.borrow().get(folder) {
             return known.clone();
@@ -233,7 +247,11 @@ impl Gathering<'_> {
                     .filter_map(|path| path.strip_prefix(folder).ok().and_then(slashed))
                     .collect();
                 let skip = |path: &str| cmake_own(path) || programs.iter().any(|it| it == path);
-                let files = program::files(folder, &skip, self.hash);
+                let hash = |path: &Path| match self.sources.contains(path) {
+                    true => Some(Hash::default()),
+                    false => (self.hash)(path),
+                };
+                let files = program::files(folder, &skip, &hash);
                 files.map(|files| {
                     let digest = files.digest();
                     self.listed.borrow_mut().insert(name, files);

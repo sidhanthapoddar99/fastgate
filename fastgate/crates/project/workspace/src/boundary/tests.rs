@@ -156,6 +156,24 @@ fn overlapping_paths_keep_every_boundary_and_each_uses_its_own_filters() {
     assert!(!other.matches("ui/docs/other.md", Tracked));
 }
 
+/// Only entries that leave nothing of a folder prove that it holds no file of the boundary.
+#[test]
+fn a_folder_that_paths_take_back_whole_holds_nothing() {
+    let text = "[boundary.one]\npaths=['a/**','!a/gen/**','!a/*','!a/names/*.js']\n\
+                [target.t]\nboundary='one'\nrunner='go'";
+    let one = super::Scope::new(&project(text).unwrap().project, "t").unwrap();
+    for (folder, file, holds) in [
+        ("a/gen", "a/gen/x", false),
+        ("a/gen/deep", "a/gen/deep/x", false),
+        ("a", "a/any/x", true),
+        ("a/any", "a/any/x", true),
+        ("a/names", "a/names/x.ts", true),
+    ] {
+        assert_eq!(one.may_contain(folder), holds, "{folder}");
+        assert_eq!(one.matches(file, Untracked), holds, "{file}");
+    }
+}
+
 #[test]
 fn overlapping_boundaries_visit_only_folders_that_can_supply_inputs() {
     let file = &overlapping().project;

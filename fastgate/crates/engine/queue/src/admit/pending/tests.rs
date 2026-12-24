@@ -126,23 +126,36 @@ fn only_the_first_of_the_long_suites_waits_for_others_to_register() {
     assert_eq!(held(paced(dir.path(), "second", 60_000), wait()).0, 0);
 }
 
-/// The planner may keep a suite of known pace waiting until it is starved, so a run that has to
-/// start or leave before that is planned without one.
+/// Another run holds seven of the eight threads and ends within eight seconds. On the one that is
+/// free, the suite takes 80 s instead of 10.
 #[test]
-fn a_run_that_cannot_wait_until_it_is_starved_is_planned_without_its_pace() {
+fn a_run_with_a_limit_of_minutes_waits_for_threads_and_one_of_seconds_starts_at_once() {
     let dir = tempfile::tempdir().expect("temp");
     let queue = eight_threads(dir.path());
-    let published = |wait| {
-        let request = paced(dir.path(), "a", 60_000);
-        let pending = queue
-            .publish(request, None, super::WaitFor(wait, None))
+    let id = RunId::new("holder").expect("id");
+    let mut holder = crate::ticket::fixture(id, dir.path(), "p", "t", 7, GIB);
+    holder.expected_ms = Some(8_000);
+    let _holder = queue.admit(holder, Wait::No, &mut |_| {}).expect("a lease");
+    // The threads it starts on now, or none when it waits for more.
+    let starts_on = |wait| {
+        let mut request = paced(dir.path(), "suite", 10_000);
+        request.pace = fastgate_schedule::model::Pace::new(10_000, 80_000_000);
+        request.expected_ms = Some(10_000);
+        let waiting_for = super::WaitFor(wait, None);
+        let mut pending = queue
+            .publish(request, None, waiting_for)
             .expect("registers");
-        pending.ticket.pace.is_some()
+        match queue.attempt(&mut pending, waiting_for).expect("a plan") {
+            super::Step::Granted(lease) => Some(lease.threads()),
+            _ => None,
+        }
     };
     let within = |secs| Wait::Until(Instant::now() + Duration::from_secs(secs));
-    assert!(published(within(3_600)));
-    assert!(!published(within(60)));
-    assert!(!published(Wait::No));
+    for minutes in [60, 10, 5, 1] {
+        assert_eq!(starts_on(within(minutes * 60)), None, "{minutes} minutes");
+    }
+    assert_eq!(starts_on(within(5)), Some(1));
+    assert_eq!(starts_on(Wait::No), Some(1));
 }
 
 /// The waiter's deadline also cuts a read of the queue's files short. The answer names the

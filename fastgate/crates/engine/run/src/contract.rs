@@ -5,9 +5,11 @@
 use crate::case::{CaseId, CaseResult};
 use crate::process::Launcher;
 use fastgate_reuse::compiled::CompiledInputs;
+use fastgate_reuse::program::{Mode, Passes, Under};
 use fastgate_workspace::config::Run;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 /// What a runner's list step names, because tools list at different grains: one lists every
@@ -118,25 +120,45 @@ pub enum ToolReplay {
 
 /// What a run lets a runner do with a test program's own pass.
 pub struct Programs {
-    pub mode: fastgate_reuse::program::Mode,
+    pub mode: Mode,
     /// The digest of the part of the target's key that no file holds: its action, settings and
     /// environment, written as the target's key writes them. A program's key holds it, so a pass
-    /// is kept only under the same.
+    /// is kept only under the same. It holds the names of the ignored entries that the run watches
+    /// too, because a test never ran beside a new one.
     pub settled: String,
+    /// Those entries. The watch tells what a test opens there, so no key counts what lies in them.
+    pub watched: Vec<PathBuf>,
     sample: fastgate_cache::ordinary::SampleRate,
+    left: Mutex<Vec<(Passes, Vec<Under>)>>,
 }
 
 impl Programs {
     pub(crate) fn new(
-        mode: fastgate_reuse::program::Mode,
-        settled: String,
+        mode: Mode,
+        (settled, watched): (String, Vec<PathBuf>),
         sample: fastgate_cache::ordinary::SampleRate,
     ) -> Self {
         Self {
             mode,
             settled,
+            watched,
             sample,
+            left: Mutex::default(),
         }
+    }
+
+    /// Leaves with the run the passes of tests that passed while their keys held. The run keeps them
+    /// once it knows that the tests read no ignored file that nothing names.
+    pub fn leave(&self, passes: Passes, under: Vec<Under>) {
+        let mut left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
+        left.push((passes, under));
+    }
+
+    /// Every pass that a runner left.
+    pub(crate) fn left(self) -> Vec<(Passes, Vec<Under>)> {
+        self.left
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Whether the run checks this kept pass by running its program, at the rate it checks a

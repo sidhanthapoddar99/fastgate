@@ -41,6 +41,7 @@ pub(crate) fn from_request(
         registered_tick: crate::clock::boot_ms(),
         expected_ms: request.expected_ms,
         pace: request.pace,
+        wider_ms: None,
         builds: request.builds,
         policy: WaitingPolicy {
             shared: None,

@@ -38,6 +38,28 @@ fn read_of_unchanged_file_is_stable() {
 }
 
 #[test]
+fn a_new_name_is_told_while_it_stays() {
+    let (_dir, root) = root();
+    let kept = root.join("kept");
+    put(&kept, "a");
+    settle(&[&kept]);
+    let observer = arm(&root);
+    put(&root.join("new"), "a");
+    put(&root.join("scratch"), "a");
+    fs::remove_file(root.join("scratch")).unwrap();
+    put(&root.join("part"), "a");
+    fs::rename(root.join("part"), &kept).unwrap();
+    fs::create_dir(root.join("folder")).unwrap();
+    let observed = observer.finish();
+    assert_eq!(
+        observed.came,
+        set(&[&root.join("new"), &root.join("folder")])
+    );
+    assert!(observed.stable.is_empty() && observed.changed.is_empty());
+    quiet(&observed);
+}
+
+#[test]
 fn open_without_read_is_stable() {
     let (_dir, root) = root();
     let a = root.join("a");

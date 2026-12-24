@@ -1,7 +1,7 @@
 //! A run whose systemd is slow: one manager serves every run of a user, so a busy one answers late.
 
 use crate::common::interrupt::interrupt_when;
-use crate::common::{Sample, code, guard_off, stdout};
+use crate::common::{SHORT_RETIREMENT, Sample, code, guard_off, stdout};
 use fastgate_fake_systemd::{Answer, Call, FakeSystemd, Gate, Rule};
 use std::io::{BufRead, BufReader};
 use std::process::Stdio;
@@ -92,4 +92,38 @@ fn a_stop_ends_the_wait_for_systemd_at_once() {
             });
         }
     });
+}
+
+/// systemd can be silent just when a run stops its other targets. The kernel kills their processes and
+/// tells that they are gone, so the report is about the red target alone.
+#[test]
+fn a_silent_systemd_does_not_hide_the_target_that_failed() {
+    if guard_off() {
+        return;
+    }
+    let s = Sample::new();
+    let target = |(name, script)| {
+        format!("[target.{name}]\nrunner = 'command'\ncommand = ['sh', '-c', '{script}']\n")
+    };
+    let red = "until [ -e on ]; do sleep 0.02; done; exit 1";
+    // What it leaves behind ignores the stop, so only a kill ends it.
+    let other = "(trap \"\" TERM; exec sleep 600) & touch on; wait";
+    let config = [("red", red), ("other", other)].map(target);
+    crate::common::write_project(s.dir.path().join("fastgate.toml"), config.concat())
+        .expect("config");
+    // Longer than fastgate asks for a target, and shorter than for the run's own slice.
+    let silent = ["Kill", "Stop"]
+        .map(|call| Rule::on(call).before(|_| std::thread::sleep(Duration::from_secs(6))));
+    let bus = FakeSystemd::start(silent.into()).expect("fake systemd bus");
+    let args = ["run", "red", "other", "--json"];
+    let run = &mut s.command();
+    let run = run.args(args).envs(bus.env()).envs([SHORT_RETIREMENT]);
+    let out = run.output().unwrap();
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("one report");
+    let said = doc["diagnostics"].as_array().expect("diagnostics").iter();
+    let codes: Vec<_> = said
+        .map(|said| said["code"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(codes, ["FG6010"], "{doc}");
+    assert_eq!(code(&out), 1, "{doc}");
 }

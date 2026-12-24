@@ -1074,7 +1074,7 @@
    "name": "pressure",
    "title": "Memory pressure stop",
    "state": "on",
-   "detail": "the queue starts nothing while memory pressure is high",
+   "detail": "the queue starts nothing while memory is short and its pressure is high",
    "enable": null
   },
   {

@@ -22,7 +22,9 @@ use crate::files::preparation::{Directories, Preparation};
 use crate::files::{HEAD_LOG, Kind};
 use crate::input::InputStamp;
 pub use created::Created;
+use fastgate_workspace::boundary::Scope;
 use fastgate_workspace::config::FastIgnore;
+use fastgate_workspace::select::Pattern;
 pub use found::FoundFiles;
 pub(crate) use handoff::WholeHandoff;
 pub(super) use kept::unread;
@@ -41,6 +43,10 @@ pub use unlike::Unlike;
 /// Links to folders of the checkout, each with the folder it leads to, relative to its top.
 type Links = Vec<(PathBuf, PathBuf)>;
 
+/// Whose ignored files count: the target's own boundary, those that lead to it, and what the units
+/// of the others make there.
+type Lanes = (String, Vec<String>, Vec<Pattern>);
+
 /// What the targets of one moment share, so that a hundred of them cost little more than one.
 #[derive(Default)]
 pub(super) struct Shared {
@@ -48,7 +54,7 @@ pub(super) struct Shared {
     directories: Arc<Directories>,
     /// Each listed link to a folder of the checkout, with that folder.
     linked: OnceLock<Arc<Links>>,
-    ignored: Once<(Wanted, Option<String>), Result<Arc<Ignored>, Unkeyable>>,
+    ignored: Once<(Wanted, Option<Lanes>), Result<Arc<Ignored>, Unkeyable>>,
     through: Once<linked::Reader, Result<Through, Unkeyable>>,
     projections: projected::Projections,
 }
@@ -631,11 +637,21 @@ fn ignored(
 ) -> Result<Arc<Ignored>, Unkeyable> {
     let files = listing.files();
     let entries = entries(listing, until)?;
-    // Scope::new uses the owning boundary and its transitive dependencies.
-    // A different leaf in that boundary needs the same walk if every other
+    // A different leaf of the same boundaries needs the same walk if every other
     // input (reads, outputs, folders and tool filters) also agrees.
-    let boundary = own.map(|(request, name)| boundary(request, name));
-    let boundary = boundary.transpose()?;
+    let lanes = own.map(|(request, name)| -> Result<Lanes, Unkeyable> {
+        let led = request
+            .compiled
+            .boundaries(name)
+            .into_iter()
+            .map(str::to_owned);
+        Ok((
+            boundary(request, name)?,
+            led.collect(),
+            request.around.made_beside.to_vec(),
+        ))
+    });
+    let lanes = lanes.transpose()?;
     // These patterns are already project-relative. Their source locations
     // are for config diagnostics, not part of what the walk can see.
     for rule in wanted
@@ -649,21 +665,23 @@ fn ignored(
             Path::new(""),
         );
     }
-    if let Some(((request, target), boundary)) = own.zip(boundary.clone()) {
+    if let Some(((request, target), (boundary, ..))) = own.zip(lanes.as_ref()) {
         let leads = request.compiled.leads();
-        let reader = linked::Reader::new(target, boundary, &wanted);
+        let reader = linked::Reader::new(target, boundary.clone(), &wanted);
         let same = |known: &linked::Reader, reader: &linked::Reader| known.same(reader, leads);
         let find = |_: &_| linked::through(listing, request, &linked(listing), &entries);
         wanted.through = listing.whole.through.get(reader, same, find)?;
     }
     let read = |(wanted, _): &(Wanted, _)| {
-        let scope = own
-            .map(|(request, name)| fastgate_workspace::boundary::Scope::new(request.project, name));
+        let scope = own.map(|(request, name)| {
+            let config = (request.project, request.compiled);
+            Scope::counted(config, name, request.around.made_beside)
+        });
         let scope = scope.transpose().map_err(Unkeyable::new)?;
         files
             .ignored_for(&entries, wanted, until, (scope, &listing.observed))
             .map(Arc::new)
     };
-    let question = (wanted, boundary);
+    let question = (wanted, lanes);
     listing.whole.ignored.get(question, PartialEq::eq, read)
 }

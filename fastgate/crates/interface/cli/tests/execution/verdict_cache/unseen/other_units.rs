@@ -169,3 +169,102 @@ fn an_unchanged_ignored_file_of_a_covered_unit_starts_no_lookup() {
     write(sample.dir.path(), "made/small/a.txt", "two\n");
     assert_eq!(started(&sample, &changed), (vec!["big".to_owned()], 0));
 }
+
+/// `big` runs the check of the boundary `b` too: as the target that covers `other` there, as the
+/// part that `other` runs, or because the changes there reach it.
+fn beside(way: &str) -> Sample {
+    let (big, other) = match way {
+        "covered" => (
+            "",
+            "runner = 'command'\ncommand = ['true']\ncovered-by = ['big']",
+        ),
+        "parts" => ("selection = 'opt-in'", "runner = 'parts'\nparts = ['big']"),
+        _ => (
+            "",
+            "runner = 'command'\ncommand = ['true']\nreaches = ['big']",
+        ),
+    };
+    let sample = Sample::new();
+    let dir = sample.dir.path();
+    let config = format!(
+        "[boundary.a]\npaths = ['a/**']\n\
+         [boundary.b]\npaths = ['b/**']\nignore = ['b/left/**']\ninclude = ['b/left/in.txt']\n\
+         [step.gen]\ncommand = ['sh', '-c', 'mkdir -p b/gen && echo good > b/gen/x.txt']\n\
+         inputs = ['a/check.sh']\noutputs = ['b/gen']\n\
+         [target.big]\nboundary = 'a'\nrunner = 'command'\ncommand = ['sh', 'a/check.sh']\n{big}\n\
+         [target.other]\nboundary = 'b'\nneeds = ['gen']\n{other}\n"
+    );
+    crate::common::write_test_project(dir.join("fastgate.toml"), &config).expect("written");
+    write(
+        dir,
+        "a/check.sh",
+        "! cat b/*.local b/made/* b/left/in* | grep -q bad\n",
+    );
+    write(dir, "b/b.txt", "good\n");
+    write(
+        dir,
+        ".gitignore",
+        "*.local\n/b/left/\n/b/made/\n/b/gen/\n/b/junk/\ncoverage/\n",
+    );
+    write(dir, ".fastignore", "/b/junk/\n");
+    commit(dir, "a check over two boundaries");
+    let ignored = [
+        "b/x.local",
+        "b/made/x.txt",
+        "b/left/in.txt",
+        "b/left/x.txt",
+        "b/junk/x.txt",
+    ];
+    for path in ignored
+        .into_iter()
+        .chain(["b/coverage/x.txt", "free.local"])
+    {
+        write(dir, path, "good\n");
+    }
+    sample
+}
+
+/// Else a plain run stays green where a fresh one is red, and nothing finds it later. What the
+/// units of that boundary leave out themselves starts nothing here either.
+#[test]
+fn an_ignored_file_counts_for_each_target_that_its_boundary_leads_to() {
+    for way in ["covered", "parts", "reaches"] {
+        let sample = beside(way);
+        let edit = |path: &str, text: &str| write(sample.dir.path(), path, text);
+        assert_eq!(started(&sample, &[]).1, 0, "{way}");
+        assert_eq!(started(&sample, &[]), (Vec::new(), 0), "{way}");
+        for (at, path) in ["b/x.local", "b/made/x.txt", "b/left/in.txt"]
+            .into_iter()
+            .enumerate()
+        {
+            edit(path, "bad\n");
+            let (ran, exit) = started(&sample, &[]);
+            assert_eq!(
+                (ran.contains(&"big".into()), exit),
+                (true, 1),
+                "{way}: {path}"
+            );
+            edit(path, &format!("good {at}\n"));
+            let (ran, exit) = started(&sample, &["--changed", "HEAD"]);
+            assert_eq!(
+                (ran.contains(&"big".into()), exit),
+                (true, 0),
+                "{way}: {path}"
+            );
+            started(&sample, &[]);
+        }
+        for path in [
+            "b/gen/x.txt",
+            "b/gen/new.txt",
+            "b/left/x.txt",
+            "b/junk/x.txt",
+        ] {
+            edit(path, "good again\n");
+            assert_eq!(started(&sample, &[]), (Vec::new(), 0), "{way}: {path}");
+        }
+        for path in ["b/coverage/x.txt", "free.local"] {
+            edit(path, "good again\n");
+            assert_eq!(started(&sample, &[]), (Vec::new(), 0), "{way}: {path}");
+        }
+    }
+}

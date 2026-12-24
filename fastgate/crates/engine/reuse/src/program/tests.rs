@@ -268,6 +268,38 @@ fn a_promised_read_counts_by_content_and_every_other_file_by_name() {
 }
 
 #[test]
+fn a_file_beside_counts_only_where_an_entry_names_it() {
+    let dir = checkout_folder();
+    let root = dir.path();
+    let of = |text: &str, beside: &[&str]| {
+        let table = Table::parse(text, Path::new("/p/r.toml")).expect("a table");
+        let section = table.section(Language::Cmake).expect("a section");
+        let files = files(root);
+        let reads = super::Reads::new(section, root, (&files, &[]), &hash);
+        let reads = reads.beside(beside.iter().map(|&path| path.to_owned()).collect());
+        reads.of("a").expect("a promise").expect("a digest")
+    };
+    let none = "[cmake]\n\"*\" = []\n";
+    let data = "[cmake]\n\"*\" = [\"data/**\"]\n";
+    let look = || {
+        let beside = &["data", "new.txt"][..];
+        (
+            of(none, beside),
+            of(data, beside),
+            of(none, &["dat", "new"]),
+        )
+    };
+    fs::remove_file(root.join("data/x.txt")).expect("removed");
+    let before = look();
+    fs::write(root.join("data/x.txt"), "1").expect("a new file");
+    fs::write(root.join("new.txt"), "1").expect("a new file");
+    let after = look();
+    assert_eq!(after.0, before.0, "below `data`, and `new.txt` itself");
+    assert_ne!(after.1, before.1, "the entry names it");
+    assert_ne!(after.2, before.2, "a name that only begins alike");
+}
+
+#[test]
 fn a_link_where_a_promised_glob_reaches_cannot_be_followed() {
     let dir = checkout_folder();
     let table = Table::parse("[cmake]\n\"*\" = [\"data/**\"]\n", Path::new("/p/r.toml"));

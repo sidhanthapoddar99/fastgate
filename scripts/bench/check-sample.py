@@ -7,7 +7,7 @@ Usage:
                                                         every sample under results/<repo>/<scenario>/<tool>/<NN>/
 
 A sample folder is the runner's results/<repo>/<scenario>/<tool>/<NN>/. For a fastgate tool it reads the
---json report in stdout.log (the four-worktree lanes: NN.lanes-<k>.log beside it) and the target logs
+--json report in stdout.log (worktrees that run at once: NN.lanes-<k>.log beside it) and the target logs
 the runner copied to fastgate-run/; for any other tool it reads stdout.log and stderr.log.
 
 Printed per sample: exit, wall seconds, width and effective_width, each target's cache.state and
@@ -45,6 +45,8 @@ COMPILING = re.compile(r"^\s*Compiling (\S+ v\S+)")
 # fastgate writes a shared build's whole output into each target's log, below this line in all but one.
 REPLAY = "fastgate: reused this run's Cargo build"
 FRESH = ("cold", "canary")
+# The cells whose worktrees all run at once, and how many there are.
+LANES = {"two-worktrees": 2, "four-worktrees": 4}
 FINISHED = re.compile(r"Finished `([^`]+)` profile \[([^\]]+)\]")
 
 
@@ -117,8 +119,8 @@ def check(sample, cores=None):
     repo, scenario, tool, index = parts[-4:]
     fastgate = tool.startswith("fastgate")
     metrics = json.loads(read(sample / "metrics.json") or "{}")
-    logs = ([sample.parent / f"{sample.name}.lanes-{i}.log" for i in range(1, 5)]
-            if scenario == "four-worktrees" else [sample / "stdout.log"])
+    logs = ([sample.parent / f"{sample.name}.lanes-{i}.log" for i in range(1, LANES[scenario] + 1)]
+            if scenario in LANES else [sample / "stdout.log"])
     lanes = [reports(read(path)) for path in logs] if fastgate else []
     found = [report for lane in lanes for report in lane]
     cargo, logs = cargo_text(sample, fastgate)
@@ -162,7 +164,7 @@ def check(sample, cores=None):
     fresh = scenario in FRESH or tool.endswith("-nocache")
     if fastgate and (set(row["cache_state"]) - {"None", "fresh"} if fresh else "None" in row["cache_state"]):
         flags.append("CACHE")
-    if fastgate and scenario != "four-worktrees" and not logs:
+    if fastgate and scenario not in LANES and not logs:
         flags.append("NO-LOGS")
     if profiles:
         debug = any("debuginfo" in p for p in profiles)

@@ -40,6 +40,8 @@ pub struct Ready<'a, Id> {
     pub kind: &'a RunKind,
     /// How long a full run of it takes on one thread, as far as its earlier runs tell.
     pub work: Option<Duration>,
+    /// Whether that is only the least that it takes.
+    pub at_least: bool,
     /// The most tests that a full run of it had.
     pub cases: Option<NonZeroU32>,
     /// The copies of each of its resources when their number is fixed, else one.
@@ -63,6 +65,8 @@ struct Leaf<Id> {
     /// Whether its width stays as it starts.
     fixed: bool,
     work: Option<Duration>,
+    /// Whether it can take much longer than `work`, or nobody knows that at all.
+    unsure: bool,
 }
 
 impl<'a, Id> From<Ready<'a, Id>> for Leaf<Id> {
@@ -74,6 +78,7 @@ impl<'a, Id> From<Ready<'a, Id>> for Leaf<Id> {
             least: ready.least,
             fixed: kind.keeps_width(),
             work: ready.work,
+            unsure: ready.at_least || ready.work.is_none(),
         }
     }
 }
@@ -108,10 +113,10 @@ impl Shares {
     }
 
     /// The threads on which the leaf ends together with all the others: its part of the work that is
-    /// ready or runs. A leaf of which nothing is known can be one long test or a thousand, so it gets
-    /// at least the square root of the lease. Of 64 threads that is 8: a large one takes at most 8
-    /// times as long as on all of them, and of many small ones at least 8 run at once. It is never
-    /// more than half, so that two start on an odd lease too.
+    /// ready or runs. A leaf of which nothing is known, or only the least, can be one long test or a
+    /// thousand, so it gets at least the square root of the lease. Of 64 threads that is 8: a large one
+    /// takes at most 8 times as long as on all of them, and of many small ones at least 8 run at once.
+    /// It is never more than half, so that two start on an odd lease too.
     ///
     /// One whose width can grow while it runs starts on any free thread.
     fn wanted<Id>(&self, leaf: &Leaf<Id>) -> u32 {
@@ -122,7 +127,7 @@ impl Shares {
         let part = u32::try_from(part).unwrap_or(u32::MAX);
         let root = self.width.isqrt();
         let root = root + u32::from(root * root < self.width);
-        let unknown = leaf.work.is_none().then_some(root.min(self.width / 2));
+        let unknown = leaf.unsure.then_some(root.min(self.width / 2));
         part.max(unknown.unwrap_or(1)).clamp(1, leaf.ceiling)
     }
 

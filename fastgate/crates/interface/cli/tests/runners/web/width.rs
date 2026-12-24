@@ -67,3 +67,31 @@ fn targets_get_their_part_of_the_threads_by_what_an_earlier_run_took() {
     assert!(short().contains(&2), "nobody knows which one is long");
     assert_eq!(short(), [1, 1]);
 }
+
+/// The parts of a target are short beside `long`, as the first run says, so they leave it all the
+/// threads that they do not need.
+#[test]
+fn a_part_counts_with_its_own_time_and_not_with_a_guess() {
+    let command =
+        |of: &str| format!("runner = 'command'\nparallel = true\ncommand = ['sh', '-c', '{of}']\n");
+    let part = |name| format!("[target.{name}]\nselection = 'opt-in'\n{}", command("true"));
+    let project = Project::new(&format!(
+        "runner = 'jest'\n[target.long]\n{}[target.split]\nrunner = 'parts'\nparts = ['a', 'b', 'c']\n\
+         {}[machine]\ncpu = '8'",
+        command("echo $FASTGATE_LEASE_THREADS > long.width; sleep 2"),
+        ["a", "b", "c"].map(part).concat()
+    ));
+    let ignored = "node_modules\n.git-fixture-home/\n/logs/\n*.width\n";
+    project.sample.write(".gitignore", ignored);
+    let told = || {
+        let args = ["run", "long", "split", "--no-cache"];
+        let (doc, out) = project.sample.json_env(&args, &[FIXED_QUEUE]);
+        assert_eq!(code(&out), 0, "{doc:#}");
+        let file = project.sample.dir.path().join("long.width");
+        let told = std::fs::read_to_string(file).expect("the command ran");
+        told.trim().parse::<u32>().expect("a number")
+    };
+    told();
+    let told = told();
+    assert!(told > 2, "an equal part for each of the four: {told}");
+}

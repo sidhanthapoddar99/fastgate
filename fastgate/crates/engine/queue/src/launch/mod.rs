@@ -33,7 +33,7 @@ mod watch;
 use ack::{Ack, AckFile, Start, read_ack, reserve_ack};
 pub use launcher::launcher;
 pub use result::{Ended, Finished, retirement_code};
-pub(crate) use watch::start_block;
+pub(crate) use watch::{Reading, start_block};
 use watch::{StartTimers, StartWindow};
 pub use watch::{StartWait, Watch};
 pub(crate) use watch::{check_start, check_start_until, check_time};

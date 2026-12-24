@@ -1,2 +1,6 @@
 # fastgate.toml for vite 1bec96efa: the unit suite. The end-to-end suite, which has a Vitest config of
 # its own, is not part of the comparison.
+# What differs from what `fastgate init` writes (its `docs = "exclude"` is the default, so it is left out):
+# - init writes `pnpm run test`, which also runs the end-to-end suite. The own command is the unit suite,
+#   so the target is the vitest runner.
+# - `rewrites` names the files that the suite writes.

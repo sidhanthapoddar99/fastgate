@@ -572,6 +572,7 @@ impl Reader<'_> {
                 programs: beside.programs,
                 reads: &beside.reads,
                 made: &beside.made,
+                made_beside: &around::made_beside(loaded, target),
                 scripts: &beside.scripts,
                 outputs: &build_outputs,
                 which: Some(&*asks.which),

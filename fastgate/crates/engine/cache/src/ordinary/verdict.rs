@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     borrow::Cow,
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     ffi::OsString,
     fs,
     path::{Path, PathBuf},
@@ -374,8 +374,9 @@ fn input_parts(
     configs: &[PathBuf],
     global: Option<&(PathBuf, [u8; 32])>,
 ) -> Vec<(String, String)> {
-    // Each config's path as an input names it, worked out once for every input.
-    let configs: Vec<&Path> = configs
+    // Each config's path as an input names it, worked out once for every input. A project can have
+    // a hundred of them, and each target counts them all.
+    let configs: HashSet<&Path> = configs
         .iter()
         .map(|config| config.strip_prefix(root).unwrap_or(config))
         .collect();
@@ -422,8 +423,8 @@ fn fact_parts(
 
 /// What an input of `kind` at `path` is to its target, where `configs` are the config files' paths as
 /// an input names them. It says which part of the key the input joins.
-pub(crate) fn input_role(path: &Path, kind: InputKind, configs: &[&Path]) -> Role {
-    if configs.contains(&path) {
+pub(crate) fn input_role(path: &Path, kind: InputKind, configs: &HashSet<&Path>) -> Role {
+    if configs.contains(path) {
         Role::Config
     } else if matches!(kind, InputKind::Executable | InputKind::NativeContent) {
         Role::Tool

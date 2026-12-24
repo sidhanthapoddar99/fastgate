@@ -1,7 +1,7 @@
 //! Arming: one listing per folder, no `stat` per file.
 
 use std::{
-    collections::{HashMap, HashSet, VecDeque, hash_map::Entry},
+    collections::{BTreeSet, HashMap, HashSet, VecDeque, hash_map::Entry},
     ffi::{OsStr, OsString},
     fs, io,
     path::{Path, PathBuf},
@@ -30,6 +30,11 @@ const EVENTS: WatchFlags = WatchFlags::OPEN
     .union(WatchFlags::CLOSE_NOWRITE)
     .union(WatchFlags::ONLYDIR)
     .union(WatchFlags::DONT_FOLLOW);
+
+/// What tells that a name came or went. A walk of a whole checkout has no use for it.
+const NAMES: WatchFlags = WatchFlags::CREATE
+    .union(WatchFlags::DELETE)
+    .union(WatchFlags::MOVE);
 
 /// Breadth first, so the bound leaves out the deepest folders. Each folder is listed once even
 /// when roots overlap. A folder reached by a second path that the kernel already watches keeps
@@ -100,14 +105,15 @@ fn visit(
         return None;
     }
     children.retain(|sub| !(watched.prune)(sub));
-    Some((Folder { path, files }, children))
+    let came = Some(BTreeSet::new());
+    Some((Folder { path, files, came }, children))
 }
 
 fn register(inotify: impl AsFd, folder: Folder, table: &mut Table, gaps: &mut Vec<Gap>) -> bool {
     let events = if table.wide {
         EVENTS | WatchFlags::MOVE_SELF | WatchFlags::DELETE_SELF
     } else {
-        EVENTS
+        EVENTS | NAMES
     };
     match inotify::add_watch(inotify.as_fd(), &folder.path, events) {
         Ok(wd) => {
@@ -162,6 +168,7 @@ pub(super) fn files(
                 let seen = table.folders.entry(wd).or_insert_with(|| Folder {
                     path: folder.to_path_buf(),
                     files: HashMap::new(),
+                    came: None,
                 });
                 seen.files.entry(name.to_owned()).or_default();
             }

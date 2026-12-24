@@ -14,7 +14,7 @@ use crate::ordinary::{CaseNames, VerdictKey, input_role, of_the_system};
 use fastgate_graph::{Print, State};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -82,7 +82,7 @@ impl Things {
         (inputs, configs): (&[InputStamp], &[PathBuf]),
         facts: &Facts,
     ) -> Self {
-        let configs: Vec<&Path> = configs
+        let configs: HashSet<&Path> = configs
             .iter()
             .map(|config| config.strip_prefix(root).unwrap_or(config))
             .collect();

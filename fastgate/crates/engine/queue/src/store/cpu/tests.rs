@@ -126,7 +126,21 @@ pub(super) fn schedule_with(
     load1: f64,
     now_ms: u64,
 ) -> fastgate_schedule::schedule::Verdict {
-    use fastgate_schedule::model::{Budget, Machine, Ticket};
+    let mut ticket = fastgate_schedule::model::Ticket::fixture("ask", budget_threads, 1);
+    ticket.ask.threads_min = 1;
+    let budget = (budget_threads, reserve_threads);
+    schedule_ticket(ticket, budget, leases, waits, (busy, window, load1), now_ms)
+}
+
+fn schedule_ticket(
+    ticket: fastgate_schedule::model::Ticket,
+    (budget_threads, reserve_threads): (u32, u32),
+    leases: &[Live],
+    waits: bool,
+    (busy, window, load1): (f64, Option<u64>, f64),
+    now_ms: u64,
+) -> fastgate_schedule::schedule::Verdict {
+    use fastgate_schedule::model::{Budget, Machine};
     use fastgate_schedule::schedule::{Patience, Waiter, plan};
 
     let budget = Budget {
@@ -146,8 +160,6 @@ pub(super) fn schedule_with(
         cpu_window_ms: window,
         memory_full10: None,
     };
-    let mut ticket = Ticket::fixture("ask", budget_threads, 1);
-    ticket.ask.threads_min = 1;
     let waiter = Waiter {
         ticket,
         bounds: Vec::new(),
@@ -661,6 +673,75 @@ fn threads_that_a_run_gave_back_are_free_although_it_used_them_in_the_window() {
         let offered = offered_beside_a_narrowed_run(narrowed, 0, 4);
         assert_eq!(offered, Some(3), "at {narrowed}");
     }
+}
+
+/// What a suite of 48 core seconds does on 8 cores, 2 of them the reserve, beside another run of that
+/// suite. The other one used 6 cores until its last program ended at `ended`, 200 ms after it went
+/// down to 2 threads, and nothing has recorded its end yet. Its counter went with its last program.
+/// `now` is 10.1 seconds, and the last look with a counter was 100 ms before the end.
+fn beside_a_run_whose_programs_ended(ended: u64) -> fastgate_schedule::schedule::Verdict {
+    let pace = fastgate_schedule::model::Pace::new(8_700, 48_000_000);
+    let mut peer = held(6, 9_000, false);
+    (peer.remaining_threads, peer.narrowed_at_ms) = (Some(2), Some(ended - 200));
+    peer.lease.ticket.pace = pace;
+    peer.lease.kept = Some(fastgate_schedule::model::Kept {
+        threads: 2,
+        memory: 0,
+        floor: 0,
+    });
+    let key = registration_key(&peer);
+    let look = |ms: u64| {
+        let mut reading = sample_at(ms, 6 * ms.min(ended), 8 * ms);
+        let counts = ms < ended;
+        reading.after = counts
+            .then(|| (key.clone(), 6_000 * ms))
+            .into_iter()
+            .collect();
+        reading
+    };
+    let looks = [7_000, 7_900, 9_000, ended - 100];
+    let mut ring = Ring {
+        readings: looks.into_iter().map(look).collect(),
+        ..Ring::default()
+    };
+    let mut leases = [peer];
+    let now = look(10_100);
+    let (busy, window) = measure_with(&mut ring, now, &mut leases, 0.0, Some(1), None, None);
+    let mut next = fastgate_schedule::model::Ticket::fixture("next", 8, 1);
+    (next.ask.threads_min, next.pace) = (1, pace);
+    schedule_ticket(next, (6, 2), &leases, true, (busy, window, 0.0), 10_100)
+}
+
+/// The load of the last second is the run's own, and it ends in a moment, so the next one waits for
+/// all of its threads. Counted as other programs' load, it left the next run 3 threads.
+#[test]
+fn a_run_whose_programs_have_just_ended_still_counts_with_what_it_used() {
+    use fastgate_schedule::schedule::{Reason, Verdict};
+
+    let waits = beside_a_run_whose_programs_ended(10_000);
+    let (need, free, outside) = (6, 4, None);
+    let all = Reason::Threads {
+        need,
+        free,
+        outside,
+    };
+    assert!(
+        matches!(&waits, Verdict::Waits { reason, .. } if *reason == all),
+        "{waits:?}"
+    );
+}
+
+/// Its command can hang or be killed before it records the end. Nothing waits for that run once a
+/// window shows none of its use.
+#[test]
+fn a_run_whose_programs_ended_long_ago_holds_nobody_back() {
+    use fastgate_schedule::schedule::Verdict;
+
+    let starts = beside_a_run_whose_programs_ended(8_000);
+    assert!(
+        matches!(starts, Verdict::Granted { threads: 6, .. }),
+        "{starts:?}"
+    );
 }
 
 /// The parent's counter has it all, so taking it off the machine's busy cores for the child too would

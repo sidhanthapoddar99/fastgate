@@ -129,6 +129,8 @@ pub struct Around<'a> {
     /// Globs the steps write before the target starts. A file of theirs that Git ignores is no
     /// input, because what the steps read decides it.
     pub made: &'a [Pattern],
+    /// What the units of the other boundaries that count for the target make there.
+    pub made_beside: &'a [Pattern],
     /// The files that a command names and Git does not list, relative to the checkout's top. Each
     /// counts by its content, and new names beside it say nothing.
     pub scripts: &'a [PathBuf],

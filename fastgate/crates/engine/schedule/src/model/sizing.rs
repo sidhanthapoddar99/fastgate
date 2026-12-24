@@ -2,6 +2,13 @@
 
 use super::Ask;
 
+/// The most a run that asked for `asked` may get of `free` bytes: above its ask at most half of them. A
+/// run keeps its grant until it ends, also when it has lent its threads, so a run that took all
+/// would leave the ones that borrow them nothing to start with.
+pub(crate) fn most_of(asked: u64, free: u64) -> u64 {
+    asked.saturating_add(free / 2).min(free)
+}
+
 impl Ask {
     /// Asks for no more than `threads`, and waits for no more either.
     pub fn at_most(&mut self, threads: u32) {
@@ -51,6 +58,18 @@ impl Ask {
         }
         if let Some(growth) = self.grow.as_mut().filter(|growth| growth.measured > 0) {
             growth.per_thread = growth.per_thread.min(growth.measured);
+        }
+    }
+
+    /// Lets the granted run grow to the threads that it would have started on, `threads` at most: a
+    /// thread may have as little memory as it has at a start on all of them. As in
+    /// [`Self::borrow_by_measure`] the plan's own number changes, and `each` keeps the plan.
+    pub fn grow_as_started(&mut self, threads: u32) {
+        let widest = u64::from(threads.min(self.threads_max).max(1));
+        if let Some(growth) = &mut self.grow {
+            let least = most_of(self.memory, growth.most) / widest;
+            growth.each = growth.per_thread;
+            growth.per_thread = growth.per_thread.min(least.max(1));
         }
     }
 

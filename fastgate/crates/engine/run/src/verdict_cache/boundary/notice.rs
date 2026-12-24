@@ -222,7 +222,7 @@ fn stamped_text(
     text
 }
 
-pub(super) fn gap_text(gap: &Gap, root: &Path, redactor: &Redactor) -> String {
+pub(in crate::verdict_cache) fn gap_text(gap: &Gap, root: &Path, redactor: &Redactor) -> String {
     if let Gap::Folder { folder, why } = gap {
         let local = folder.strip_prefix(root).unwrap_or(folder);
         if local.as_os_str().is_empty() {

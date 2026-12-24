@@ -9,9 +9,9 @@ mod shape;
 use crate::boundary::Tracking;
 use crate::select::leads::Leads;
 use crate::select::matcher::{PatternSet, RuleMatcher};
-use crate::select::model::{DEFAULT_SET, GroupEdges, Model, Name, RuleAction};
+use crate::select::model::{DEFAULT_SET, GroupEdges, Model, Name, RuleAction, RuleOrigin};
 use fastgate_diag::{Diagnostic, Location, codes};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
 /// A model whose globs compiled and whose names all refer to something.
@@ -119,6 +119,21 @@ impl Compiled {
     /// What leads from a change to each target.
     pub fn leads(&self) -> &Leads {
         self.data.leads.get_or_init(|| Leads::of(self.model()))
+    }
+
+    /// The boundaries whose files count for `target`, because a rule leads from there to it, or to
+    /// a `parts` target that runs it and to none of its parts.
+    pub fn boundaries(&self, target: &str) -> BTreeSet<&str> {
+        let suites = self.leads().suites().iter();
+        let suites = suites
+            .filter(|suite| suite.runs(target))
+            .map(|suite| &suite.rules);
+        let rules = suites.chain(self.leads().to(target).map(|led| &led.rules));
+        let origin = |rule: &usize| match &self.model().rules[*rule].origin {
+            RuleOrigin::Boundary { name, .. } => Some(name.as_str()),
+            _ => None,
+        };
+        rules.flatten().filter_map(origin).collect()
     }
 
     /// The targets whose `reads` or `rewrites`, or those of a part they run, match the path or name

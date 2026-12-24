@@ -52,7 +52,7 @@ impl Run<'_> {
     pub(in crate::verdict_cache) fn graph_prepare(&mut self) {
         self.graph.era.take();
         if !self.confirms
-            && let Some(beside) = self.beside()
+            && let Some(beside) = self.graph_beside()
         {
             beside.prepare();
         }
@@ -70,7 +70,7 @@ impl Run<'_> {
         if self.confirms || is_another_ones || self.always_runs(target) {
             return;
         }
-        let Some(beside) = self.beside() else {
+        let Some(beside) = self.graph_beside() else {
             return;
         };
         let work = self.graph_work(target, choice);
@@ -115,7 +115,7 @@ impl Run<'_> {
 
     /// The replies to what this run asked, by target.
     pub(in crate::verdict_cache) fn graph_replies(&self) -> BTreeMap<String, Reply> {
-        match self.beside() {
+        match self.graph_beside() {
             Some(beside) if !self.graph.asked.is_empty() => beside.replies(),
             _ => BTreeMap::new(),
         }

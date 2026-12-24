@@ -1,2 +1,6 @@
 # fastgate.toml for metro v0.88.2: the Jest suite. The project's test script builds first, which Jest does
 # not need here.
+# What differs from what `fastgate init` writes (its `docs = "exclude"` is the default, so it is left out):
+# - init writes `yarn run test`, which also checks types, lints and builds. The own command is Jest alone,
+#   so the target is the jest runner.
+# - .fastignore names what one test builds again on each run.

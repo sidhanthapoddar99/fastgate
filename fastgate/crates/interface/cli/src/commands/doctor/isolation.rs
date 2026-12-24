@@ -128,7 +128,7 @@ fn host(signals: &HostSignals) -> [Row; 2] {
         signal(
             "pressure",
             &signals.pressure,
-            "the queue starts nothing while memory pressure is high",
+            "the queue starts nothing while memory is short and its pressure is high",
             "the status view shows it, but the queue cannot pause on memory pressure",
             "the queue cannot pause on memory pressure",
         ),

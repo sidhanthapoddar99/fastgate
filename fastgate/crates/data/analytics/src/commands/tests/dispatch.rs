@@ -30,7 +30,7 @@ fn dispatch_stats_join_only_measured_full_passes_of_this_target() {
         insert(&mut store, (id, tests(id)), wall, cpu);
     }
     let reader = Reader::open(&dir.path().join("store.sqlite"), MIGRATIONS).unwrap();
-    let targets = ["t", "busy", "idle", "untimed", "sleeps", "missing"];
+    let targets = ["t", "busy", "idle", "untimed", "sleeps", "missing"].map(|name| (name, false));
     let hints = dispatch_stats(&reader, "p", targets).unwrap();
     assert_eq!(hints.len(), 5);
     assert_eq!(hints["t"].wall, Duration::from_secs(5));
@@ -46,7 +46,7 @@ fn dispatch_stats_join_only_measured_full_passes_of_this_target() {
     assert_eq!(hints["t"].cases.unwrap().get(), 3, "the most of a full run");
     assert_eq!(hints["busy"].cases, None);
     assert!(
-        dispatch_stats(&reader, "unrelated", ["t"])
+        dispatch_stats(&reader, "unrelated", [("t", false)])
             .unwrap()
             .is_empty()
     );
@@ -106,7 +106,49 @@ fn dispatch_stats_before_command_costs_still_have_wall_time() {
         })
         .unwrap();
     let reader = Reader::open(&path, MIGRATIONS).unwrap();
-    let hints = dispatch_stats(&reader, "p", ["t"]).unwrap();
+    let hints = dispatch_stats(&reader, "p", [("t", false)]).unwrap();
     assert_eq!(hints["t"].wall, Duration::from_nanos(123));
     assert_eq!((hints["t"].work, hints["t"].cases), (hints["t"].wall, None));
+}
+
+/// The numbers are those of a real run, whose one target took 153 s.
+#[test]
+fn a_part_takes_as_long_as_its_tests() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(dir.path());
+    let test = |name: &str, ms| CaseRow {
+        target: "t".into(),
+        ..case(name, ms)
+    };
+    let cases = [
+        test("helpers::helpers", 153_000),
+        test("controllers::one", 50_000),
+        test("controllers::a::two", 6_000),
+        test("origin::origin", 100),
+    ];
+    let rows = [target(153)];
+    let runs = [(run("r", NOON), rows.as_slice(), cases.as_slice())];
+    let ended = Ended {
+        runs: &runs,
+        ..Ended::default()
+    };
+    record_ended(&mut store, ended).unwrap();
+    let reader = Reader::open(&dir.path().join("store.sqlite"), MIGRATIONS).unwrap();
+    let hint = |has_parts| {
+        let mut hints = dispatch_stats(&reader, "p", [("t", has_parts)]).unwrap();
+        hints.remove("t").unwrap()
+    };
+    assert_eq!(hint(true).work.as_millis(), 209_100);
+    let parts = hint(true).parts.into_iter();
+    let parts: Vec<_> = parts.map(|(name, time)| (name, time.as_millis())).collect();
+    let expected = [
+        ("controllers", 56_000),
+        ("helpers", 153_000),
+        ("origin", 100),
+    ];
+    assert_eq!(parts, expected.map(|(name, ms)| (name.to_owned(), ms)));
+    assert!(
+        hint(false).parts.is_empty(),
+        "a test may have `::` in its name"
+    );
 }

@@ -16,16 +16,19 @@ pub struct Dispatch {
     /// what its tests wait for, such as a service or a timer, and is about the same on any number of
     /// threads, so a run on few threads never makes the next one ask for few.
     pub work: Duration,
+    /// The times of the tests of each of its parts added up. A part that is one command is one test.
+    pub parts: BTreeMap<String, Duration>,
     /// The most tests that one of these runs had. `None` when none of them kept a count.
     pub cases: Option<NonZeroU32>,
 }
 
-/// Read only the chosen targets, once apiece, with a single prepared query and snapshot.
-/// A missing command record still leaves a useful elapsed time in the timing history.
+/// Read only the chosen targets, once apiece, with a single prepared query and snapshot. A
+/// missing command record still leaves a useful elapsed time in the timing history. Beside each
+/// target stands whether to add up its parts too, because that also reads the names of its tests.
 pub fn dispatch_stats<'a>(
     reader: &Reader,
     project: &str,
-    targets: impl IntoIterator<Item = &'a str>,
+    targets: impl IntoIterator<Item = (&'a str, bool)>,
 ) -> fastgate_diag::Result<BTreeMap<String, Dispatch>> {
     let version = reader.schema().written;
     let complete = if version >= COMPLETION_SCHEMA {
@@ -61,15 +64,17 @@ pub fn dispatch_stats<'a>(
     reader.in_one_snapshot(|reader| {
         let mut stmt = reader.connection().prepare(&sql).map_err(read_error)?;
         let mut hints = BTreeMap::new();
-        for target in targets {
+        for (target, has_parts) in targets {
             let rows = stmt.query([project, target]).map_err(read_error)?;
             let Some((mut hint, counted)) = summarize(rows).map_err(read_error)? else {
                 continue;
             };
             if let Some(run) = counted {
                 // A damaged record costs its target this one number, and no other target its hint.
-                let tests = added_up(reader, &run, target).unwrap_or_default();
+                let read = added_up(reader, (&run, target), has_parts);
+                let (tests, parts) = read.unwrap_or_default();
                 hint.work = hint.work.max(tests);
+                hint.parts = parts;
             }
             hints.insert(target.to_owned(), hint);
         }
@@ -100,6 +105,7 @@ fn summarize(mut rows: rusqlite::Rows<'_>) -> rusqlite::Result<Option<(Dispatch,
     let hint = Dispatch {
         wall: percentile(&times, 50),
         work: percentile(&works, 50),
+        parts: BTreeMap::new(),
         cases,
     };
     Ok(Some((hint, counted)))

@@ -271,7 +271,7 @@ fn build_new(
         .and_then(|()| build::migrate(server, shard, db, (&build, name), until))
         .and_then(|()| scan::scan(server, shard, mgmt, db, &build, name))
         .and_then(|()| unchanged_inputs(db, server, name))
-        .and_then(|()| inputs.unchanged());
+        .and_then(|()| inputs.unchanged(db));
     if let Err(e) = outcome {
         let _ = drop_database(mgmt, &build, &server.password);
         return Err(e);

@@ -99,7 +99,7 @@ fn pressure_accounting(kept: Result<bool, String>) -> Capability {
     let (state, detail) = match kept {
         Ok(true) => (
             Switch::On,
-            "the queue starts nothing while memory pressure is high".to_owned(),
+            "the queue starts nothing while memory is short and its pressure is high".to_owned(),
         ),
         Ok(false) => (
             Switch::Off,
@@ -269,7 +269,7 @@ mod tests {
                 "io-accounting | Bytes written, from the cgroup | Off | the user manager does not expose `io`: measured with the per-tree counter | waits: restart the computer, or log out of every session and in again",
                 "io-accounting | Bytes written, from the cgroup | Off | the user manager does not expose `io`: measured with the per-tree counter, although fastgate's change of its settings is in place | -",
                 "io-accounting | Bytes written, from the cgroup | Unknown | cgroup.controllers could not be read | -",
-                "pressure | Memory pressure stop | On | the queue starts nothing while memory pressure is high | -",
+                "pressure | Memory pressure stop | On | the queue starts nothing while memory is short and its pressure is high | -",
                 "pressure | Memory pressure stop | Off | the kernel keeps no pressure accounting, so the queue cannot stop on it | -",
                 "pressure | Memory pressure stop | Unknown | /proc/pressure/memory could not be read | -",
                 "write-cap | write cap: sampled (may miss short-lived reaped children) | On | A run reports enforced after verifying delegated I/O accounting in its own cgroup. | -",

@@ -154,7 +154,7 @@ mod plans {
         .map(PathBuf::from)
         .collect();
         let plan = |target: &str| {
-            let reach = Reach::of(&loaded.project, "proj/", target);
+            let reach = Reach::of(&loaded, "proj/", target);
             let none = outputs(Path::new("/top"), &[], &[]);
             let none = (&none, Arc::new(|_: &Path| false) as _);
             match Watch::plan(Path::new("/top"), &uncovered, none, &reach) {

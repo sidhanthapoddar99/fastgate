@@ -7,7 +7,7 @@
 use fastgate_cache::files::ignored::{Counted, Recheck};
 use fastgate_cache::ordinary::Results;
 use fastgate_cache::ordinary::counted::Record;
-use fastgate_workspace::boundary::Scope;
+use fastgate_workspace::boundary::{Scope, includes};
 use fastgate_workspace::config::{Loaded, Reopens};
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::{Changes, Pattern, Unseen};
@@ -230,10 +230,10 @@ fn declared(loaded: &Loaded, candidates: &Candidates<'_>, records: &Records<'_>)
     let kept = Kept::new(loaded, candidates);
     let spells = |name: &str| {
         let mut globs: Vec<_> = own(loaded, name).cloned().collect();
-        if let Some(scope) = scope(loaded, name) {
+        if scope(loaded, name).is_some() {
             let file = Path::new(fastgate_workspace::config::PROJECT_FILE);
-            let includes = scope.include_globs();
-            globs.extend(includes.map(|glob| Pattern::in_file(glob.to_owned(), file)));
+            let includes = includes(&loaded.project, &loaded.compiled, name).into_iter();
+            globs.extend(includes.map(|glob| Pattern::in_file(glob, file)));
         }
         spells(candidates, records.get(name), globs)
     };

@@ -76,6 +76,7 @@ fn new<'a>(id: &'static str, kind: &'a RunKind) -> Ready<'a, &'static str> {
         id,
         kind,
         work: None,
+        at_least: false,
         cases: None,
         copies: 1,
         least: 1,
@@ -182,6 +183,43 @@ fn leaves_of_which_nothing_is_known_start_on_the_root_of_the_lease() {
 
 /// Half of an odd lease, rounded up, twice is more than the lease. So a second target waited until
 /// the first had ended, and the first got every thread.
+/// The tests of `ui` take 90 s, and its tool loads their files for much longer, so `ui` is the last to
+/// end. The second numbers are those of a real run: a suite of 506 s beside such a part and two
+/// commands that run.
+#[test]
+fn a_leaf_of_which_only_the_least_is_known_starts_on_the_root_too() {
+    let (suite, one) = (go(true), command(false));
+    let at_least = |id, seconds| Ready {
+        at_least: true,
+        ..sized(id, &suite, seconds)
+    };
+    let of = |held: &[Held], ready: Vec<Ready<'_, &'static str>>| {
+        split(8, held, true, ready, |_, _, _| false)
+    };
+    let known = vec![
+        at_least("ui", 90),
+        at_least("api", 10),
+        sized("server", &suite, 200),
+        sized("types", &one, 30),
+        sized("lint", &one, 20),
+    ];
+    let ui = of(&[], known)["ui"];
+    assert!(ui >= 3, "as when nobody knows its time: {ui}");
+    let runs = [185, 14].map(|left| Held {
+        threads: 1,
+        left: Some(Duration::from_secs(left)),
+    });
+    let ready = vec![
+        sized("large", &suite, 506),
+        at_least("part", 24),
+        sized("web", &suite, 58),
+        sized("types", &one, 14),
+        sized("scripts", &one, 12),
+        sized("lint", &one, 9),
+    ];
+    assert!(of(&runs, ready)["large"] >= 3);
+}
+
 #[test]
 fn wide_targets_start_beside_each_other_on_an_odd_lease_too() {
     for width in 2..=64 {

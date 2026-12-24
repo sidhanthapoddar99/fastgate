@@ -1,1 +1,4 @@
 # fastgate.toml for mbedtls v3.6.8, with the build type of the own command.
+# What differs from what `fastgate init` writes (its `docs = "exclude"` is the default, so it is left out):
+# - `configure` is the build type of the own command, and `rewrites` names the files that the suites write.
+# - .fastgate/reads.toml names what configure and the tests read, so each test program keeps its own pass.

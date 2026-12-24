@@ -942,6 +942,7 @@ impl Driver<'_, '_> {
                 id: id.clone(),
                 kind: &run.kind,
                 work: order::work(&batch.times, id),
+                at_least: order::takes_more(id, &run.kind),
                 cases: order::cases(&batch.times, id),
                 copies: self.work.loaded.copy_width(run),
                 least: self.range_start(id.run_name()).unwrap_or(1),

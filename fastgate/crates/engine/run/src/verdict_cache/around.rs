@@ -4,6 +4,7 @@
 use fastgate_cache::Unkeyable;
 use fastgate_diag::Location;
 use fastgate_workspace::{
+    boundary::{beside, includes},
     config::{Config, Loaded, Run, RunKind, Step, StepPath, SuiteTool},
     select::Pattern,
 };
@@ -61,6 +62,25 @@ pub(super) fn steps<'a>(
 pub(super) fn made(steps: &[(&str, &Step)]) -> Vec<Pattern> {
     let outputs = steps.iter().flat_map(|(_, step)| &step.outputs);
     outputs.map(placed).collect()
+}
+
+/// What the units of the boundaries [`beside`] those of `target` make in their steps and builds.
+pub(super) fn made_beside(loaded: &Loaded, target: &str) -> Vec<Pattern> {
+    let others = beside(&loaded.project, &loaded.compiled, target);
+    let there = |name: &String| {
+        let target = loaded.project.target.get(name);
+        let boundary = target.and_then(|target| target.value.boundary.as_ref());
+        boundary.is_some_and(|boundary| others.contains_key(boundary.value.as_str()))
+    };
+    let runs = loaded.config.runs.iter();
+    let runs = runs.filter(|(name, _)| !others.is_empty() && there(name));
+    let made = |run: &Run| {
+        [
+            Beside::runner(&run.kind).made,
+            made(&steps(&loaded.config, &[], run)),
+        ]
+    };
+    runs.flat_map(|(_, run)| made(run)).flatten().collect()
 }
 
 /// Whether a step that runs before `run` does not say what it reads.
@@ -221,21 +241,10 @@ impl Beside {
     // filter. Keep the positive include routes through excluded trees
     // as reads, including those of boundaries the target depends on.
     pub(super) fn include_routes(&mut self, loaded: &Loaded, target: &str, computed: bool) {
-        let project = &loaded.project;
-        if !computed || project.fastignore.is_empty() {
-            return;
+        if computed && !loaded.project.fastignore.is_empty() {
+            let routes = includes(&loaded.project, &loaded.compiled, target);
+            self.reads.extend(routes.into_iter().map(unplaced));
         }
-        let lanes = fastgate_workspace::boundary::lanes(project, target);
-        let local = lanes
-            .iter()
-            .flat_map(|name| &project.boundary[name].value.include);
-        let routes = project
-            .include
-            .iter()
-            .chain(local)
-            .filter(|route| !route.value.starts_with('!'))
-            .map(|route| unplaced(route.value.clone()));
-        self.reads.extend(routes);
     }
 
     /// What the runner of `kind` starts and reads by itself.

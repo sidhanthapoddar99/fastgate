@@ -1,7 +1,7 @@
 //! The names that existed at arming, what was seen on each, and the verdict at the end.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     ffi::{CStr, OsStr, OsString},
     fs,
     os::unix::{ffi::OsStrExt, fs::MetadataExt},
@@ -24,6 +24,8 @@ pub(super) struct Seen {
 pub(super) struct Folder {
     pub(super) path: PathBuf,
     pub(super) files: HashMap<OsString, Seen>,
+    /// The names that came and did not go again, `None` where only single files are watched.
+    pub(super) came: Option<BTreeSet<OsString>>,
 }
 
 /// Watched folders by watch descriptor.
@@ -42,8 +44,8 @@ impl Table {
         self.lost.get_or_insert(why);
     }
 
-    /// Takes one event. A name that did not exist at arming is dropped at once, so a run's
-    /// scratch files cannot grow this table.
+    /// Takes one event. A name that did not exist at arming is kept only while it is there, so a
+    /// run's scratch files cannot grow this table.
     pub(super) fn record(&mut self, wd: i32, mask: ReadFlags, name: Option<&CStr>) {
         if mask.contains(ReadFlags::QUEUE_OVERFLOW) {
             return self.lose("the kernel's event queue overflowed".to_owned());
@@ -59,17 +61,23 @@ impl Table {
             self.broken.get_or_insert(wd);
             return;
         }
-        let Some(name) = name.filter(|_| !mask.contains(ReadFlags::ISDIR)) else {
+        let (Some(name), Some(folder)) = (name, self.folders.get_mut(&wd)) else {
             return;
         };
         let name = OsStr::from_bytes(name.to_bytes());
-        let Some(seen) = self
-            .folders
-            .get_mut(&wd)
-            .and_then(|folder| folder.files.get_mut(name))
-        else {
+        let Some(seen) = folder.files.get_mut(name) else {
+            let came = folder.came.as_mut();
+            if mask.intersects(ReadFlags::CREATE | ReadFlags::MOVED_TO) {
+                came.map(|came| came.insert(name.to_owned()));
+            } else if mask.intersects(ReadFlags::DELETE | ReadFlags::MOVED_FROM) {
+                came.map(|came| came.remove(name));
+            }
             return;
         };
+        // A write alone tells nothing that a later `stat` does not.
+        if !mask.intersects(ReadFlags::OPEN | ReadFlags::ACCESS | ReadFlags::CLOSE_NOWRITE) {
+            return;
+        }
         seen.opened = true;
         seen.read |= mask.intersects(ReadFlags::ACCESS | ReadFlags::CLOSE_NOWRITE);
     }
@@ -93,6 +101,10 @@ impl Table {
             });
         }
         for folder in self.folders.into_values() {
+            let came = folder.came.into_iter().flatten();
+            observed
+                .came
+                .extend(came.map(|name| folder.path.join(name)));
             for (name, seen) in folder.files.into_iter().filter(|(_, seen)| seen.opened) {
                 let path = folder.path.join(name);
                 let unchanged = fs::symlink_metadata(&path).is_ok_and(|meta| {

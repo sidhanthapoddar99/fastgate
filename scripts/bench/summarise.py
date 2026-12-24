@@ -65,7 +65,7 @@ def why_failed(row, found, expected):
         why.append(f"exit {row['exit']}")
     if row["wall_s"] is None:
         why.append("no wall time")
-    if row["tool"].startswith("fastgate") and row["scenario"] != "four-worktrees":
+    if row["tool"].startswith("fastgate") and row["scenario"] not in CHECK.LANES:
         counts = (row["cases"]["passed"], row["cases"]["skipped"])
         if len(found) != 1:
             why.append(f"{len(found)} reports")
@@ -88,7 +88,7 @@ def reused(found):
 
 
 def phase_sums(found, own):
-    """Build and test ms: summed over a sample's reports (four worktrees give four), or the own command's."""
+    """Build and test ms: summed over a sample's reports (each worktree of a sample gives one), or the own command's."""
     if not found:
         return {key: (own or {}).get(key) for key in ("build_ms", "test_ms")}
     parts = [report.get("phases") or {} for report in found]

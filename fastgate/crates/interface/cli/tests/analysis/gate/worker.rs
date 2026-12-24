@@ -186,7 +186,7 @@ pub(crate) fn git_calls(calls: &Path) -> Vec<String> {
 
 /// Only config discovery may list paths before admission. Pin the exact
 /// pathspec so a scan for selection cannot hide among the config calls.
-const IGNORE_CONFIG: &str = "ls-files -t -z --cached --with-tree=HEAD -- :(glob)**/.fastignore";
+const IGNORE_CONFIG: &str = "ls-files -t -z --cached -- :(glob)**/.fastignore";
 const SELECTING: [&str; 5] = ["merge-base", "diff", "ls-files", "status", "cat-file"];
 
 /// The Git command a recorded call runs, past options such as `-c <name>=<value>`.

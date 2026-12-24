@@ -76,9 +76,11 @@ pub fn reason_text(r: &Reason) -> String {
             let threads = threads(*need);
             format!("it needs {threads} and the limit it was given leaves {free}")
         }
-        Reason::Pressure { full10 } => format!(
-            "memory pressure is {full10:.1}%, and nothing starts at {:.0}% or more",
-            crate::schedule::PRESSURE_STOP
+        Reason::Pressure { full10, available } => format!(
+            "memory pressure is {full10:.1}% and {} is free, and nothing starts at {:.0}% or more \
+             while less than a quarter of the memory is free",
+            bytes(*available),
+            crate::model::PRESSURE_STOP
         ),
         Reason::Threads {
             need,
@@ -221,7 +223,10 @@ mod tests {
         let (name, why) = (|| "db".to_owned(), || "x".to_owned());
         let (path, need, free) = (|| "/d".into(), 2, 1);
         let all = [
-            Reason::Pressure { full10: 9.0 },
+            Reason::Pressure {
+                full10: 9.0,
+                available: 1,
+            },
             Reason::Threads {
                 need,
                 free,

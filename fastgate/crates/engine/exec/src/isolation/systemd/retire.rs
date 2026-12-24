@@ -4,10 +4,12 @@ use super::scope::Slice;
 use crate::isolation::group::retire::observe;
 use crate::isolation::poll;
 use crate::process::Retire;
+use crate::process::placing::PLACEMENT;
 use std::io;
 use std::time::{Duration, Instant};
 
-const KILL_WAIT: Duration = Duration::from_secs(5);
+/// How long killed processes may take to go. Only those that are still there use it.
+const KILL_WAIT: Duration = PLACEMENT;
 const LOOK: Duration = Duration::from_secs(1);
 const POLL: Duration = Duration::from_millis(20);
 

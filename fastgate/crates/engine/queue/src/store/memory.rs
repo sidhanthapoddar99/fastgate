@@ -8,7 +8,7 @@
 
 use super::open::read_small;
 use super::{LaunchRecord, Liveness, Presence, Store};
-use crate::launch::Watch;
+use crate::launch::{Reading, Watch};
 use crate::machine::procs::Signal;
 use crate::machine::units::group::members as group;
 use crate::machine::{procs, witness};
@@ -515,18 +515,19 @@ impl Store {
     fn start_floors(&self, watch: &Watch, scan: &super::Scan) -> Result<()> {
         let kept = scan.leases.iter().filter_map(|l| l.lease.kept);
         let floor = kept.map(|k| k.floor).max().unwrap_or(0).max(watch.floor);
-        let (available, pressure) = match watch.fixed_reading() {
-            Some(reading) => {
-                let reading = reading.map_err(memory_wait)?;
-                (reading.available, reading.full10)
+        let reading = match watch.fixed_reading() {
+            Some(reading) => reading.map_err(memory_wait)?,
+            None => {
+                let (available, total) = watch.memory().map_err(memory_wait)?;
+                Reading {
+                    available,
+                    total,
+                    full10: self
+                        .start_pressure(std::path::Path::new(crate::machine::MEMORY_PSI))?,
+                }
             }
-            None => (
-                watch.available().map_err(memory_wait)?,
-                self.start_pressure(std::path::Path::new(crate::machine::MEMORY_PSI))?,
-            ),
         };
-        crate::launch::start_block(available, floor, pressure)
-            .map_or(Ok(()), |why| Err(memory_wait(why)))
+        crate::launch::start_block(&reading, floor).map_or(Ok(()), |why| Err(memory_wait(why)))
     }
 
     fn start_pressure(&self, file: &std::path::Path) -> Result<Option<f64>> {

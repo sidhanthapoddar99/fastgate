@@ -24,7 +24,7 @@ Isolation: systemd
   cpu-time: exact · the CPU time: measured
   writes: exact (the cgroup's io.stat) · the bytes written: measured
   cap-evidence: kernel-events · the kernel counts the processes it killed at the cap
-  pressure: read (/proc/pressure/memory) · the queue starts nothing while memory pressure is high
+  pressure: read (/proc/pressure/memory) · the queue starts nothing while memory is short and its pressure is high
   load: read (/proc/loadavg) · a report says when the machine was over-full
 --- stderr
 
@@ -174,7 +174,7 @@ exit: Some(0)
         "name": "pressure",
         "level": "read",
         "basis": "/proc/pressure/memory",
-        "effect": "the queue starts nothing while memory pressure is high"
+        "effect": "the queue starts nothing while memory is short and its pressure is high"
       },
       {
         "name": "load",
