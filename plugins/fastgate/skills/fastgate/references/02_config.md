@@ -81,6 +81,7 @@ Set `min-version` to the newest release whose keys the config uses and that you 
 
 | Version | What it adds |
 |---|---|
+| 0.8.1 | `[cache] run-graph` in the global config |
 | 0.6.2 | `[reserve] idle-cores` and `priority` in the global config |
 | 0.5.2 | `[vulnerabilities]` and `[[vulnerabilities.accept]]`; `memory` in a resource file |
 | 0.5.1 | `copies: { min, max }` in a resource file |
@@ -133,7 +134,7 @@ A key in the wrong file stops the load and names the file it belongs in, because
 | `[vulnerabilities]` `enabled`, `refresh-days`, `npm-malware` | no (FG2018) | no | no | no | yes |
 | boundaries and targets | no (FG2057) | no (FG2057) | changes to them, and one person's opt-in targets | yes | no |
 | `[step]`, `[database]`, `[[rule]]`, `[group]`, `[external]`, `[merge]`, `[gate]`, `[selection]`, `[warnings]`, `[cache]`, `[beta]` | yes | yes | yes | no (FG2053) | no, except the `[cache]` keys below |
-| `[ram]`, `[db]`, `[resources]`, `[reserve]`, `[general] check-updates`, `[retention] max-trace-bytes`, `old-builds-after-days`, `old-builds-keep`, `listed-runs` | no (FG2018; FG2038 for `[reserve]`) | no | no | no | yes |
+| `[ram]`, `[db]`, `[resources]`, `[reserve]`, `[general] check-updates`, `[cache] run-graph`, `[retention] max-trace-bytes`, `old-builds-after-days`, `old-builds-keep`, `listed-runs` | no (FG2018; FG2038 for `[reserve]`) | no | no | no | yes |
 | `[cache] reuse`, `env-mode`, `pass-env`, `strip-session-env`, `[log]`, `[retention] max-pass-bytes`, `[test]`, `[lint]`, `[format]`, `[typecheck]` and the language tables such as `[rust.test]` | yes | yes | yes | no | yes, as the machine's default, which a project's own value beats |
 
 - Put project exclusions in `.fastignore` files. A root `ignore` key is an error (FG2057).
@@ -966,7 +967,7 @@ reads = ["api/input"]
 | `[step.<name>]` | a preparation command that several targets `needs`, run once per run (§ Preparation steps) |
 | `[share]` | the most of the machine this project may hold at once (`06_queue-and-status.md`) |
 | `[selection]` | `ignore-untracked`: untracked paths that never count as changed |
-| `[cache]` | `reuse` accepts `true`, `"whole"` or `false`. See § Targets for `git-ignore` and `default-excludes`, and § The variables a test sees for `env-mode`, `pass-env` and `strip-session-env` |
+| `[cache]` | `reuse` accepts `true`, `"whole"` or `false`. Only the global config can set `run-graph`: `"beside"` (default) or `"off"` (`04_reuse.md` § The run graph). See § Targets for `git-ignore` and `default-excludes`, and § The variables a test sees for `env-mode`, `pass-env` and `strip-session-env` |
 | `[log]` | `enabled` (default `true`) writes `run.log` and `report.json` for every run; `false` stops that, but `--headless` writes them anyway. `dir` must lie below the `logs/` folder of fastgate's home, else the run does not start, so it cannot put logs in the project |
 | `[external.<name>]` | a folder outside Git that targets read, as `root = "~/models"` with `targets = ["inference"]`. Each listed target never reuses a pass and is selected by every run over a change. `root` must exist as a folder when the config loads, else every command stops (FG2013), so a machine without it cannot load the project |
 | `config-dir` | the folder of the machine settings instead of fastgate's home, for one checkout. It warns on every load (FG2028), the folder must hold a readable `fastgate.toml` (FG2027), and a `[reserve]` there has no effect (FG2029). Prefer `--config-dir` or `FASTGATE_CONFIG_DIR` in CI |

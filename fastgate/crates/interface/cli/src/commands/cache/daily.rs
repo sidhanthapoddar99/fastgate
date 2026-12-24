@@ -1,5 +1,6 @@
 //! The one look a day, after an answer, at what fastgate keeps and nobody needs: old temporary
-//! projects, the build folders of every project, and the old versions of crates that Cargo keeps.
+//! projects, run graphs, the build folders of every project, and the old versions of crates that Cargo
+//! keeps.
 //! One small file says when that was, and a command that finds a look done today does nothing more.
 //! A look that could not say so would come again after every answer, so without that file is none.
 
@@ -176,7 +177,7 @@ impl AfterAnswer {
         let until = Instant::now() + AFTER_AN_ANSWER;
         let (mut said, mut ended) = (Vec::new(), true);
         if every {
-            ended = !temporary_projects(&self.home, until, &mut said);
+            ended = !old_projects(&self.home, until, &mut said);
         }
         let (rule, how) = (self.rule(), How::Until(until));
         if let Some(rule) = rule.filter(|_| every) {
@@ -327,8 +328,9 @@ fn old_versions(
     ended
 }
 
-/// Removes old temporary projects, and says whether the time was up before all of them were gone.
-fn temporary_projects(home: &Home, until: Instant, said: &mut Vec<String>) -> bool {
+/// Removes old temporary projects and run graphs that nobody needs, and says whether the time was up
+/// before all of them were gone.
+fn old_projects(home: &Home, until: Instant, said: &mut Vec<String>) -> bool {
     let now = i64::try_from(now_ms()).unwrap_or(0);
     let swept = fastgate_projects::sweep(home, now, until);
     if !swept.removed.is_empty() {
@@ -338,10 +340,21 @@ fn temporary_projects(home: &Home, until: Instant, said: &mut Vec<String>) -> bo
             rest(swept.more)
         ));
     }
+    if swept.graphs > 0 {
+        let graphs = match swept.graphs {
+            1 => "1 run graph".to_owned(),
+            count => format!("{count} run graphs"),
+        };
+        said.push(format!(
+            "removed {graphs} that nothing used for 90 days, or for a week where the repository is \
+             gone{}",
+            rest(swept.more)
+        ));
+    }
     if !swept.failed.is_empty() {
         said.push(format!(
-            "could not remove what was kept of old temporary projects, and the first run of another \
-             day tries again: {}",
+            "could not remove what was kept of old temporary projects or a run graph that nobody \
+             needs, and the first run of another day tries again: {}",
             swept.failed.join("; ")
         ));
     }

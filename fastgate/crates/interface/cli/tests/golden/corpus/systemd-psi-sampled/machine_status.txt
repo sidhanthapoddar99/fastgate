@@ -491,6 +491,12 @@ exit: Some(0)
           "overrides": 0
         },
         {
+          "key": "cache.run-graph",
+          "value": "beside",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
           "key": "cache.strip-session-env",
           "value": "[]",
           "source": "built-in default",

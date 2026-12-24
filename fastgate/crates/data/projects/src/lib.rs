@@ -4,6 +4,7 @@
 
 mod busy;
 mod choice;
+mod graphs;
 mod holds;
 mod list;
 mod place;

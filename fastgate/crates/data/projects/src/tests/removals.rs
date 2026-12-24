@@ -6,6 +6,7 @@ use fastgate_analytics::{Store, projects, timings};
 use fastgate_base::starter::Starter;
 use fastgate_diag::codes::cli as code;
 use fastgate_store::logs::started::Started;
+use fastgate_store::run_graphs::Place;
 use fastgate_store::{Area, CacheShare, Home, PROJECT_ID_FILE, ProjectId};
 use fastgate_vulnerabilities::{Checked, Every, Policy};
 use std::collections::BTreeMap;
@@ -22,7 +23,7 @@ struct Fixture {
     home: Home,
 }
 
-fn id(project: &str) -> ProjectId {
+pub(super) fn id(project: &str) -> ProjectId {
     ProjectId::explicit(project).expect("id")
 }
 
@@ -49,12 +50,29 @@ impl Fixture {
             if area.kind() == fastgate_store::Kind::PerProject {
                 let _ = self.home.project_dir(area, &id(project)).expect("claimed");
             }
-            text(&holds::folder(&self.home, area, &id(project)).join("deep/file"));
+            if area == Area::RunGraphs {
+                self.graph(project, "one/.git");
+                self.graph(project, "two/.git");
+            }
+            for folder in holds::folders(&self.home, area, &id(project)).expect("folders") {
+                text(&folder.join("deep/file"));
+            }
         }
         for share in CacheShare::ALL {
             let (dir, _) = self.home.cache_dir(share, &id(project)).expect("share");
             text(&dir.join("deep/file"));
         }
+    }
+
+    /// The folder of a run graph of `project`, whose repository lies at `git` in its checkout.
+    fn graph(&self, project: &str, git: &str) -> PathBuf {
+        let git = Path::new(&self.checkout(project)).join(git);
+        let place = Place {
+            project: &id(project),
+            common_git_dir: &git,
+            prefix: "",
+        };
+        place.make(&self.home).expect("made")
     }
 
     fn ran(&self, project: &str, started_ms: i64) {
@@ -213,7 +231,7 @@ fn every_folder_of_the_home_that_a_project_has_is_known() {
             .naming(HERE)
             .into_keys()
             .filter(|path| path.starts_with(f.home.path(area)));
-        let is_folder = holds::holds(area) == Holds::Folders && area != Area::Removed;
+        let is_folder = holds::areas().any(|own| own == area);
         assert_eq!(named.count() > 0, is_folder, "{}", area.name());
         if area.kind() == fastgate_store::Kind::PerProject {
             assert_eq!(holds::holds(area), Holds::Folders, "{}", area.name());
@@ -232,7 +250,7 @@ fn a_removal_that_is_stopped_at_any_folder_is_finished_as_far_as_it_came() {
         let f = Fixture::new();
         let other = f.all(THERE);
         // Nothing can be moved out of a folder that may not be written.
-        let folder = holds::folder(&f.home, area, &id(HERE));
+        let folder = holds::folders(&f.home, area, &id(HERE)).expect("folders")[0].clone();
         let parent = folder.parent().expect("parent").to_owned();
         mode(&parent, 0o500);
         if fs::write(parent.join("probe"), "").is_ok() {
@@ -331,7 +349,8 @@ fn the_size_is_what_its_folders_take() {
     assert_eq!((more.logs, more.passes), (all.logs, all.passes));
     assert!(more.builds >= all.builds.map(|bytes| bytes + (1 << 20)));
     assert!(all.logs > Some(0) && all.passes > Some(0));
-    let parts = [all.logs, all.passes, all.builds, all.removed];
+    let parts = [all.logs, all.passes, all.builds, all.graph, all.removed];
+    assert!(all.graph > Some(0));
     assert_eq!(all.total(), Some(parts.into_iter().flatten().sum()));
     assert_eq!(Bytes::of(&f.home, &id("nobody")).total(), Some(0));
 }

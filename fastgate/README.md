@@ -254,7 +254,7 @@ at least a day apart, find the folder unused. A lint folder that fastgate 0.7.0 
 not name its checkout. It goes after the 30 days, and never while a program has a file in it open
 (only Linux and Windows tell that).
 
-That look, the one for old temporary projects and the one below are one: the file
+That look, the one for old temporary projects and run graphs and the one below are one: the file
 `cache/.last-look` says when it was, and a run that finds it done today does nothing more.
 
 Set `max-pass-bytes` under `[retention]` in the project's `fastgate.toml` to override
@@ -276,6 +276,19 @@ days, the profile was built in on two later days, and eight newer versions of th
 It starts after the answer is printed, takes Cargo's own locks without waiting, and stops
 after about two seconds. `fastgate cache prune --apply` does the checkout's at once, and
 `[retention] old-builds-after-days` sets how many days unused make a build old (default 2, up to 30; 0 turns off this cleanup and that of the build folders above, and then only `fastgate cache prune --apply` removes them), and `old-builds-keep` how many of each crate always stay (default 8, 1 to 32).
+
+### The run graph
+
+A run graph holds what each check of a project read, found and gave. fastgate writes it beside
+the kept passes, which still decide alone what a run answers and what it runs. `[cache] run-graph = "off"`
+in the global config turns it off for every project; the default is `"beside"`.
+
+It lies at `run-graphs/<name>-<hash>` in fastgate's home. The hash is of Git's common folder and the
+project's path in the repository, never of the configured ID, so every worktree meets in one graph
+and a second clone has its own. A small file in the folder, `place.json`, names the project ID of the
+last run, the Git folder and the path. `fastgate projects` finds a project's graphs by it.
+The folder is made with the first result. The look of the day removes a graph that no run used for 90
+days, and after seven days one whose repository is gone.
 
 ### Retry-aware JUnit reports
 

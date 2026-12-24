@@ -5,8 +5,9 @@ use crate::holds::{self, Bytes};
 use crate::place::{Places, Temporary};
 use fastgate_analytics::projects::Stored;
 use fastgate_analytics::timings;
+use fastgate_base::fs::io_fault;
 use fastgate_diag::{Diagnostic, codes::home as code};
-use fastgate_store::{Area, Home, ProjectId};
+use fastgate_store::{Area, Home, Kind, ProjectId, run_graphs};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -102,12 +103,18 @@ pub(crate) fn known(home: &Home) -> fastgate_diag::Result<BTreeMap<String, Store
         Some(reader) => fastgate_analytics::projects::stored(&reader)?,
         None => BTreeMap::new(),
     };
-    // The queue's folders do not record their project, and one that has a folder there ran.
-    let recorded = holds::areas().filter(|area| *area != Area::Queue);
+    // The queue's folders do not record their project, and one that has a folder there ran. The
+    // graphs have a note of their own.
+    let recorded = holds::areas().filter(|area| area.kind() == Kind::PerProject);
     for area in recorded.chain([Area::Removed]) {
         for project in home.projects_in(area)? {
             found.entry(project.to_string()).or_default();
         }
+    }
+    let graphs = home.path(Area::RunGraphs);
+    let graphs = run_graphs::all(home).map_err(|e| io_fault(&graphs, "listed", &e))?;
+    for project in graphs.into_iter().filter_map(|graph| graph.project) {
+        found.entry(project.to_string()).or_default();
     }
     let checked = fastgate_vulnerabilities::checkouts(home);
     for (project, checkout, at_ms) in checked.map_err(|why| unread(&why))? {

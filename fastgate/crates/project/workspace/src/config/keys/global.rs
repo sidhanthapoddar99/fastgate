@@ -143,6 +143,10 @@ pub struct GlobalCacheSection {
     /// value wins over it.
     #[serde(default)]
     pub reuse: Sourced<Reuse>,
+    /// Whether each run writes down what its checks read, found and gave, and compares what that says
+    /// with the passes it keeps. No project sets it.
+    #[serde(default)]
+    pub run_graph: Sourced<RunGraph>,
     /// Additional exact inherited environment names to remove before launching workloads.
     #[serde(default)]
     #[cfg_attr(
@@ -160,6 +164,19 @@ pub struct GlobalCacheSection {
         schemars(schema_with = "crate::config::session_environment::pass_env_schema")
     )]
     pub pass_env: Vec<Sourced<String>>,
+}
+
+/// What the run graph of a project is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum RunGraph {
+    /// Nothing is written and nothing is asked.
+    Off,
+    /// It is written and asked beside the kept passes, and decides nothing. `fastgate analyze` shows
+    /// where the two do not agree.
+    #[default]
+    Beside,
 }
 
 /// `[retention]`: retention in the fastgate home. Sizes are in bytes.
@@ -376,7 +393,7 @@ pub const SHARED_SECTIONS: &[&str] = &[
 /// The keys of [`SHARED_SECTIONS`] that only the global config sets, because they hold for the
 /// whole machine. A project or local file that sets one is refused, and no project's merged config
 /// holds one, so none can change what a project resolves to.
-pub const MACHINE_KEYS: &[&str] = &["general.check-updates"];
+pub const MACHINE_KEYS: &[&str] = &["general.check-updates", "cache.run-graph"];
 
 /// The file's name inside fastgate's home.
 pub const GLOBAL_FILE: &str = "fastgate.toml";

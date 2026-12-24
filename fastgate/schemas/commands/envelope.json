@@ -1598,6 +1598,7 @@
             "logs",
             "passes",
             "builds",
+            "graph",
             "removed"
           ],
           "additionalProperties": false,
@@ -1613,6 +1614,10 @@
             "builds": {
               "$ref": "#/$defs/kept_bytes",
               "description": "Builds, findings and what else its tools keep in the home."
+            },
+            "graph": {
+              "$ref": "#/$defs/kept_bytes",
+              "description": "What each check read, found and gave: the run graph of each place that the project lies in."
             },
             "removed": {
               "$ref": "#/$defs/kept_bytes",

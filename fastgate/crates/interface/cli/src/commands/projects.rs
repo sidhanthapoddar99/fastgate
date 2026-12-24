@@ -92,8 +92,8 @@ fn command() -> Command {
         .about("Show the projects fastgate keeps something of, and remove one")
         .long_about(
             "Show every project that fastgate keeps something of on this machine, the one that ran \
-             last first: its kept runs, its last run, what its logs, passes and builds take in \
-             fastgate's home, and the checkout of its last run. A project is marked active while a \
+             last first: its kept runs, its last run, what its logs, passes, builds and run graph \
+             take in fastgate's home, and the checkout of its last run. A project is marked active while a \
              run or a kept service of it is alive, temporary when every checkout lies in a folder \
              for temporary files, and gone when no folder of it is there any more.",
         )
@@ -103,7 +103,7 @@ fn command() -> Command {
                 .about("Preview or remove what fastgate keeps of projects")
                 .long_about(
                     "Remove everything that fastgate keeps of a project: its runs, times, failures \
-                     and suggestions, its logs, passes and builds. Without --apply it only shows \
+                     and suggestions, its logs, passes, builds and run graph. Without --apply it only shows \
                      what would go. The project's own folder is never touched, and a project that \
                      runs again starts as a new one. A removal can not be undone. An active \
                      project is refused by name, and stays with a filter. Several filters choose \

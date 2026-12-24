@@ -183,15 +183,15 @@ Both exit 0 when no change needed a check. When a change selects a command unit,
 
 ## `fastgate projects`
 
-From 0.7.1, `fastgate projects` lists what fastgate keeps of every project on this machine: its kept runs, its last run, the bytes of its logs, passes and builds in fastgate's home, and a mark. `active` has a run or a kept service that is alive, `temporary` has every checkout in the system's folders for temporary files, such as `/tmp` and `/var/tmp`, whatever `TMPDIR` says, and `gone` has no folder any more.
+From 0.7.1, `fastgate projects` lists what fastgate keeps of every project on this machine: its kept runs, its last run, the bytes of its logs, passes, builds and run graph in fastgate's home, and a mark. `active` has a run or a kept service that is alive, `temporary` has every checkout in the system's folders for temporary files, such as `/tmp` and `/var/tmp`, whatever `TMPDIR` says, and `gone` has no folder any more.
 
 Use `fastgate projects remove` after you made a project to try something, and when the user asks to clean up:
 
 ```text
 $ fastgate projects remove trial
 Would remove 1 project, 3 runs, 152.0 KiB in fastgate's home (41 rows of the history):
-project             runs  last run       logs    passes   builds  mark       folder of the last run
-trial-4f2a9c01d7be     3  1h ago    124.0 KiB  20.0 KiB  8.0 KiB  temporary  /tmp/trial
+project             runs  last run      logs    passes   builds     graph  mark       folder of the last run
+trial-4f2a9c01d7be     3  1h ago    96.0 KiB  20.0 KiB  8.0 KiB  28.0 KiB  temporary  /tmp/trial
 Nothing was removed. --apply removes them, and that can not be undone. The sums of a day by who started the runs name no project, so they stay as they are.
 $ fastgate projects remove trial --apply
 Removed 1 project, 3 runs, 152.0 KiB in fastgate's home (41 rows of the history):
@@ -199,7 +199,7 @@ Removed 1 project, 3 runs, 152.0 KiB in fastgate's home (41 rows of the history)
 
 - Name one or more projects, or choose them with `--temporary`, `--gone` and `--unused 30d`. Several filters choose the projects that fit all of them.
 - Without `--apply` it only shows what would go. A removal can not be undone, so remove without asking only a project that you made yourself in this session. For any other, show the user the preview and ask.
-- It removes the runs, times, failures, suggestions, logs, passes and builds in fastgate's home. It never touches the project's own folder, and a removed project that runs again starts as a new one.
+- It removes the runs, times, failures, suggestions, logs, passes, builds and run graphs in fastgate's home. It never touches the project's own folder, and a removed project that runs again starts as a new one.
 - `gone` also fits a project on a disk that is not mounted. Check the folder's path before you apply `--gone`.
 - An active project is refused by name (FG1035). With a filter it stays, and the others go.
 - A temporary project goes by itself seven days after its last run, so leave the ones that are not yours.

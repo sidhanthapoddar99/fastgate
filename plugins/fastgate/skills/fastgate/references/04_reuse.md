@@ -609,6 +609,15 @@ Two separate clones are two projects and share nothing. The same `[general] id` 
 | `fastgate status` and `fastgate last` | They show this worktree's runs only |
 | `fastgate.local.toml` | It holds one person's settings for one checkout, and Git ignores it |
 
+## The run graph
+
+From 0.8.1, fastgate keeps a run graph of each project: what each check read, found and gave. For now it decides nothing. The kept passes still say what a run answers and what it runs, and the graph is asked beside them.
+
+- `[cache] run-graph` in the global `fastgate.toml` is `"beside"` by default. `"off"` writes nothing and asks nothing, for every project on the machine. A project cannot set it (FG2018).
+- The graph lies in fastgate's home at `run-graphs/<name>-<hash>`. It belongs to a repository and the project's folder in it. So all worktrees share one, and a second clone has its own, also when both have the same `[general] id`.
+- Its folder comes with the first result, so a project that nothing ran in has none. `fastgate projects` shows its size under `graph`, and `fastgate projects remove` takes it along.
+- A graph that no run used for 90 days goes by itself, and one whose repository is gone goes after a week.
+
 ## Cleaning up
 
 - `fastgate cache status` lists what each project stores, with its build folders.
@@ -616,7 +625,7 @@ Two separate clones are two projects and share nothing. The same `[general] id` 
 - A run removes the oldest passes by itself when the project holds too many (`02_config.md` § Room for stored passes).
 - `fastgate cache prune` shows what manual cleanup would remove, and `fastgate cache prune --apply` removes it. `--project <id>` limits either one, and `fastgate cache status --project <id>`, to one project.
 - A manual prune also removes every shared Rust build folder that no run holds, so the next run fills a new one.
-- Once a day, after an answer, fastgate removes the build folders in its home that nobody needs, of every project: the folder of a lint, a typecheck or a CMake build whose checkout is gone, and each of these, a shared Rust build folder and a project's shared C and C++ objects after 30 days without use. One line on stderr says how many went and their size. The same look removes old temporary projects, and takes about two seconds at most.
+- Once a day, after an answer, fastgate removes the build folders in its home that nobody needs, of every project: the folder of a lint, a typecheck or a CMake build whose checkout is gone, and each of these, a shared Rust build folder and a project's shared C and C++ objects after 30 days without use. One line on stderr says how many went and their size. The same look removes old temporary projects and run graphs that nobody needs (§ The run graph), and takes about two seconds at most.
 - When it is not sure, a folder stays. A checkout on a drive that is not mounted, or on a network share, does not count as gone. When a container and its host share a home, neither calls the other's checkout gone. A clock can be wrong, so a folder that nobody used goes only when two looks, at least a day apart, find it unused. That holds for `fastgate cache prune` too.
 - When a disk is below its floor, the run that would be refused does that cleanup first. If the disk is still below, the refusal names `fastgate cache prune`, which lists each folder with its checkout. "Checkout not known" marks a folder of fastgate 0.7.0 or older. It goes after 30 days without use, and never while a program has a file in it open.
 - Cargo never removes the old builds in a `target/incremental` folder, and they can reach tens of GB. After a run or a lint has given its answer, at most once a day, fastgate removes there what no build wrote for two days, or the days `[retention] old-builds-after-days` sets. It keeps the newest eight builds of each crate, or `old-builds-keep`, and waits for no running build. It does so in the checkout's own `target/`, in the shared build folders and in those of lints, on Linux only.
