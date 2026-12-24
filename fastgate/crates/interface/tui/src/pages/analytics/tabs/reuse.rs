@@ -166,6 +166,7 @@ fn reasons(here: &Here<'_>, reuse: &Reuse) -> List {
                     .into_iter()
                     .collect(),
             ],
+            parts: Vec::new(),
             more: here.command(),
             goes: Goes::Nowhere,
         }
@@ -220,6 +221,7 @@ fn targets(here: &Here<'_>, several: bool, reuse: &Reuse) -> List {
             cells,
             name: of.target.clone(),
             facts,
+            parts: Vec::new(),
             more: here.of_target(&of.project, &of.kind, &of.target),
             goes: here.target(&of.project, &of.kind, &of.target),
         }

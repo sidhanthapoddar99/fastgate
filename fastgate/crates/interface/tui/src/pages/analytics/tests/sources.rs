@@ -73,11 +73,11 @@ fn marked(keys: &str, what: &str) -> Stage {
 
 #[test]
 fn a_finding_opens_its_row_on_improve_and_a_target_its_row_on_speed() {
-    let mut stage = marked("", "│▌21 runs waited");
+    let mut stage = marked("", "│▌memory: 21 runs");
     stage.press("enter");
     assert_eq!(stage.app().page, Page::Improve);
     let screen = shown(&mut stage);
-    line(&screen, &["▌21 runs waited"]);
+    line(&screen, &["▌", "memory: 21 runs waited"]);
     let mut stage = marked("", "│▌web ");
     stage.press("enter");
     assert_eq!(stage.app().page, Page::Speed);

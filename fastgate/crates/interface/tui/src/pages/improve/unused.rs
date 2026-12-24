@@ -41,7 +41,12 @@ fn one(cx: &Cx<'_>, f: &Folder, idle: Idle, bytes: u64) -> Suggestion {
     let place = place.chain([Fact::new("Worktree", names.worktree(&f.path))]);
     Suggestion {
         key: format!("improve:unused:{}", f.path),
-        change: format!(
+        title: format!(
+            "{}: delete its builds, unused for {}",
+            names.worktree(&f.path),
+            idle.short()
+        ),
+        name: format!(
             "Delete the builds in {}, unused for {}",
             names.worktree(&f.path),
             idle.short()
@@ -50,7 +55,12 @@ fn one(cx: &Cx<'_>, f: &Folder, idle: Idle, bytes: u64) -> Suggestion {
         about: names.worktree(&f.path),
         wins: Wins::Bytes(bytes),
         sure: None,
+        open: true,
+        state: None,
+        aside: false,
         followed: None,
+        ways: Default::default(),
+        parts: Vec::new(),
         facts: vec![
             place.collect(),
             vec![

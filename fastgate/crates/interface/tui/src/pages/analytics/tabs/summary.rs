@@ -2,7 +2,7 @@
 //! targets and runs that took the longest.
 
 use super::super::here::{Here, result_cell};
-use super::super::say::{self, count, runs, share, short, time};
+use super::super::say::{self, count, known, runs, share, short, time};
 use super::super::table::{Bar, Bars, Tab};
 use crate::analysis::Worth;
 use crate::fmt;
@@ -115,7 +115,8 @@ fn bar(here: &Here<'_>, stage: &Stage) -> Bar {
             .map(|share| (share, style))
             .into_iter()
             .collect(),
-        says: vec![time(&stage.time), share(stage.share)],
+        // The runs that do not say it are a stage of their own.
+        says: vec![known(&stage.time), share(stage.share)],
     }
 }
 
@@ -125,12 +126,13 @@ fn findings(here: &Here<'_>, worth: &Worth) -> List {
         let took = fmt::took(finding.time_ms);
         Row {
             cells: vec![
-                Cell::new(&finding.message),
+                Cell::new(&finding.title),
                 Cell::dim(finding.sure.word()),
                 Cell::new(&took),
             ],
             name: finding.message.clone(),
             facts: improve::facts(here.cx, finding),
+            parts: Vec::new(),
             more: improve::more(here.cx, finding, next),
             // Improve has the findings of the last 7 days here, whatever days this page shows.
             goes: match here.is_here() {
@@ -147,7 +149,7 @@ fn findings(here: &Here<'_>, worth: &Worth) -> List {
     List {
         title: format!("What to change first{more}"),
         columns: vec![
-            Head::rest("Finding"),
+            Head::sentence("Finding"),
             Head::words("Sure", 8, 1),
             Head::number("Time", 9, 0),
         ],
@@ -175,6 +177,7 @@ fn targets(here: &Here<'_>, several: bool, summary: &Summary) -> List {
             cells,
             name: of.target.clone(),
             facts: target_facts(here, of),
+            parts: Vec::new(),
             more: here.of_target(&of.project, kind, &of.target),
             goes: here.target(&of.project, kind, &of.target),
         }

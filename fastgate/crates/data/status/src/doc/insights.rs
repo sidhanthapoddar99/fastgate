@@ -59,6 +59,21 @@ impl Tracked {
         let key = fastgate_analytics::insights::track::parts(&self.key)?;
         Some((key.kind, key.target, key.subject))
     }
+
+    /// Nobody has to follow it any more.
+    pub fn closed(&self) -> bool {
+        use fastgate_analytics::insights::track::{GONE, Status};
+        let closed = [Status::Fixed.word(), Status::Dropped.word(), GONE];
+        closed.contains(&self.status.as_str())
+    }
+
+    /// A person set where it stands, and did not set it back to the start.
+    pub fn marked(&self) -> bool {
+        use fastgate_analytics::insights::track::{SetBy, Status};
+        let person = SetBy::Person.word();
+        let by_person = self.set.as_ref().is_some_and(|set| set.by == person);
+        by_person && self.status != Status::NotStarted.word()
+    }
 }
 
 /// How a suggestion got its status.
@@ -204,6 +219,36 @@ impl From<fastgate_analytics::insights::UnitKind> for UnitKind {
 mod tests {
     use super::*;
     use fastgate_analytics::insights::{Insight as Found, UnitKind as FoundKind};
+
+    #[test]
+    fn a_person_marks_one_and_fastgate_closes_one() {
+        let of = |status: &str, by: Option<&str>| {
+            let tracked = Tracked {
+                key: "FG6914:lint:clippy:".into(),
+                id: String::new(),
+                status: status.into(),
+                seen: 0,
+                missing: 0,
+                first_ms: 0,
+                first: None,
+                last_seen_ms: None,
+                last: None,
+                set: by.map(|by| StatusSet {
+                    by: by.into(),
+                    at_ms: 1,
+                    fastgate: None,
+                }),
+            };
+            (tracked.closed(), tracked.marked())
+        };
+        assert_eq!(of("not-started", None), (false, false));
+        assert_eq!(of("not-started", Some("person")), (false, false));
+        assert_eq!(of("in-progress", Some("person")), (false, true));
+        assert_eq!(of("not-addressed", Some("person")), (false, true));
+        assert_eq!(of("dropped", Some("person")), (true, true));
+        assert_eq!(of("fixed", Some("fastgate")), (true, false));
+        assert_eq!(of("gone", Some("fastgate")), (true, false));
+    }
 
     #[test]
     fn a_followed_suggestion_says_what_it_is_about() {

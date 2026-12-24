@@ -4,7 +4,7 @@
 
 pub(crate) mod bar;
 pub(crate) mod chart;
-mod command;
+pub(crate) mod command;
 pub(crate) mod details;
 pub(crate) mod highlight;
 pub(crate) mod legend;

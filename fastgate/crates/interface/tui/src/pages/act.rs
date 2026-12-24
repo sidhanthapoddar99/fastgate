@@ -40,6 +40,8 @@ pub(crate) enum Enter {
     Choose(String),
     /// "copy": the row's command, as `c` copies it.
     Copy,
+    /// "show them": what Improve leaves out of its list, or "hide them".
+    LeftOut,
     /// "look now": for a newer fastgate.
     CheckUpdates,
     /// "install" the newer fastgate, or "why not" where there is none to install.

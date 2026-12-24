@@ -86,7 +86,7 @@
  │                    │ │ Usual time        The middle one: half of the    │ │            --case                      │
  │ fastgate slot-3    │ │                   runs are faster. A row takes   │ │ P          show or hide the projects   │
  │ ○ this project     │ │                   passed runs of the same        │ │            in temporary folders        │
- ╰────────────────────╯ │                   targets, without their wait in │ │ Tab        Activity and Analytics: the │
+ ╰────────────────────╯ │                   targets, without their wait in │ │ Tab        the next tab, on Improve    │
 
  Esc close  ↑↓ scroll                                                                                            q quit
 === a find, 80 by 24 ===

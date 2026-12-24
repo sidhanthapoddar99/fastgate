@@ -89,6 +89,8 @@ pub(crate) enum Act {
     /// Analytics: whose runs it reads, and what Compare holds them against.
     Source,
     Against,
+    /// What Improve leaves out of its list.
+    LeftOut,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -185,6 +187,7 @@ impl App {
             Act::Tab(by) => self.turn_tab(by),
             Act::Source => self.pick_source(),
             Act::Against => self.pick_against(),
+            Act::LeftOut => self.left_out(),
             Act::Measure => self.look(|look| look.measure = look.measure.next()),
             Act::Colour => self.look(|look| look.colour = look.colour.next()),
         }
@@ -291,13 +294,46 @@ impl App {
     }
 
     fn turn_tab(&mut self, by: i8) {
+        if self.page == Page::Improve {
+            return self.turn_way(by);
+        }
         let (look, study) = (&mut self.scope.look, &mut self.scope.study);
         match self.page {
             Page::Activity => look.tab = turned(&Tab::ALL, look.tab, by),
             Page::Analytics => study.view = turned(&View::ALL, study.view, by),
-            _ => return self.say("Only Activity and Analytics have tabs."),
+            _ => return self.say("Only Activity and Analytics have tabs, and Improve has ways."),
         }
         self.lead();
+    }
+
+    /// The next way to change what the selected row of Improve names.
+    fn turn_way(&mut self, by: i8) {
+        let shown = self.selected().zip(self.shown.as_ref());
+        let row = shown.and_then(|(at, shown)| {
+            let key = &shown.fixed.items.get(at)?.key.0;
+            Some((key.clone(), shown.model.ways(at)))
+        });
+        let row = row.filter(|(_, ways)| ways.keys.len() > 1);
+        let next = row.and_then(|(key, ways)| Some((key, ways.turned(by)?.clone())));
+        if next.is_none() {
+            return self.say("This row has no other way to choose.");
+        }
+        self.scope.worth.way = next;
+        self.need = Need::Person;
+    }
+
+    /// Shows or hides what Improve leaves out at first.
+    pub(super) fn left_out(&mut self) {
+        if self.page != Page::Improve {
+            self.say("Only Improve leaves something out of its list.");
+            return;
+        }
+        self.scope.worth.all = !self.scope.worth.all;
+        self.say(match self.scope.worth.all {
+            true => "What the last gates did not find any more, or what has no measured gain, is shown too. l hides it.",
+            false => "Only what can win something now is shown. l shows the rest.",
+        });
+        self.need = Need::Person;
     }
 
     /// Another list starts at its own first row.

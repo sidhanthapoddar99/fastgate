@@ -57,13 +57,8 @@ fn side(page: &mut Page, name: &str, origin: &Origin, asked: (&Filter, usize), s
 fn table<K>(page: &mut Page, title: &str, several: bool, table: &Table<K>, named: Named<K>) {
     page.part(format!("{title}: {}", table.pairs_in_all));
     if table.pairs_in_all > 0 {
-        let numbers = [
-            ("time", &table.time),
-            ("core time", &table.core),
-            ("threads used", &table.threads_used),
-        ];
-        for (name, counts) in numbers {
-            page.line(format!("  {name:<12}  {}", verdicts(counts)));
+        for (name, counts, words) in table.numbers() {
+            page.line(format!("  {name:<12}  {}", verdicts(counts, words)));
         }
         clear(page, table);
         let rows: Vec<_> = (table.pairs.iter())
@@ -87,7 +82,7 @@ fn table<K>(page: &mut Page, title: &str, several: bool, table: &Table<K>, named
     }
 }
 
-fn verdicts(counts: &Counts) -> String {
+fn verdicts(counts: &Counts, [less, more]: [&str; 2]) -> String {
     let none = counts.no_clear_difference + counts.too_few_runs;
     let few = match counts.too_few_runs {
         0 => String::new(),
@@ -98,7 +93,7 @@ fn verdicts(counts: &Counts) -> String {
         waits => format!("; {waits} of the clear ones can be a wait"),
     };
     format!(
-        "{} less, {} more, {none} no clear difference{few}{waits}",
+        "{} {less}, {} {more}, {none} no clear difference{few}{waits}",
         counts.less, counts.more
     )
 }

@@ -7,6 +7,7 @@
 //! A number that nobody measured is unknown and never zero, and a sum says how many of its parts
 //! are unknown.
 
+mod advice;
 mod compare;
 #[cfg(any(test, feature = "test-example"))]
 pub mod example;
@@ -24,6 +25,7 @@ mod summary;
 mod tests;
 mod trend;
 
+pub use advice::{Advice, Aside, Suggested, advice, left_out, to_do};
 pub use compare::{
     Alone, Change, Changes, Comparison, Counts, Did, FEW, Group, Judged, Numbers, One, OnlyIn,
     Pair, RunKey, Side, Sides, StagePair, Table, Taken, TargetKey, TargetPair, TwoRuns, Unlike,

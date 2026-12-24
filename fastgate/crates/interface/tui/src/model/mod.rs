@@ -12,6 +12,7 @@ pub(crate) mod study;
 pub(crate) mod sum;
 pub(crate) mod time;
 pub(crate) mod totals;
+pub(crate) mod worth;
 
 /// The projects the document says are in temporary folders, by ID; none when that is not known.
 pub(crate) fn temporary(doc: &fastgate_status::Status) -> &[String] {

@@ -7,14 +7,18 @@ mod rows;
 mod state;
 #[cfg(test)]
 mod tests;
+mod told;
 mod unused;
 
 pub use reuse::suggested_config;
-pub(in crate::pages) use rows::{facts, keys, more};
+pub(crate) use rows::LEFT_OUT;
+pub(in crate::pages) use rows::keys;
+pub(in crate::pages) use told::{facts, more};
 
 use crate::analysis::{Answer, Ask, Improved};
 use crate::cx::{Cx, Gap};
 use crate::fmt;
+use crate::model::worth::Ways;
 use crate::pages::analytics::three_numbers;
 use crate::pages::lists::{Cell, Head, List, Lists, Number, Row};
 use crate::pages::{
@@ -22,20 +26,20 @@ use crate::pages::{
 };
 use crate::theme::Role;
 use crate::widgets::wrapped;
-use fastgate_analyze::Sure;
+use fastgate_analyze::{NoTime, Sure};
 use ratatui::text::Line;
 use rows::{Followed, Suggestion, Wins};
-use state::State;
 
 struct Improve {
     lists: Lists,
-    /// The history of each row that has one.
-    followed: Vec<Option<Followed>>,
+    /// What `x` moves on in each row that has it, and the ways of the row.
+    followed: Vec<(Option<Followed>, Ways)>,
     numbers: Vec<Number>,
     /// What stands in place of the list.
     nothing: String,
     /// Why the runs say nothing.
     gap: Option<Gap>,
+    left_out: Option<(usize, String)>,
 }
 
 const SORTS: &[Sort] = &[Sort::up(PROJECT), Sort::up(STATUS)];
@@ -56,18 +60,25 @@ pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
         Answer::Analyzed(_) => None,
     });
     let found = improved.as_ref().ok().copied().flatten();
-    let rows = rows::all(cx, found);
+    // Another kind of answer never comes for this question.
+    let known = match (found, &answer) {
+        (Some(found), _) => Ok(found),
+        (None, Err(gap)) => Err(gap),
+        (None, Ok(_)) => Err(&Gap::Reading),
+    };
+    let rows::Rows {
+        all: rows,
+        left_out,
+    } = rows::rows(cx, known);
     let numbers = numbers(cx, &rows, improved);
     let nothing = nothing(cx, found, answer.as_ref().err());
-    let several = cx.scope.project.is_none();
-    let lists = Lists::new(vec![list(several, &rows)]);
+    let lists = Lists::new(vec![list(cx, &rows)]);
     let mut items = lists.items(cx);
     for (item, s) in items.iter_mut().zip(&rows) {
         let project = s.project.as_deref().map(|id| cx.facts.names.project(id));
         item.vals = vec![
             project.map_or(Val::Missing, Val::Text),
-            s.state()
-                .map_or(Val::Missing, |state| Val::Num(state.rank())),
+            s.state.map_or(Val::Missing, |state| Val::Num(state.rank())),
         ];
     }
     let fixed = Fixed {
@@ -81,47 +92,75 @@ pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
         numbers,
         nothing,
         gap: answer.err(),
-        followed: rows.into_iter().map(|s| s.followed).collect(),
+        left_out,
+        followed: rows.into_iter().map(|s| (s.followed, s.ways)).collect(),
     };
     (fixed, Box::new(improve))
 }
 
-fn list(several: bool, rows: &[Suggestion]) -> List {
+/// The list keeps this many cells, or the detail goes under it: room for a sentence, a project
+/// and a time.
+pub(super) fn least_list() -> u16 {
+    72
+}
+
+/// A project's name takes no more cells than this, its dot with them.
+const NAMES: usize = 24;
+
+fn list(cx: &Cx<'_>, rows: &[Suggestion]) -> List {
+    let several = cx.scope.project.is_none();
+    let marks = rows.iter().any(|s| s.state.is_some());
     let row = |s: &Suggestion| {
-        let state = s.state();
-        let mut cells = vec![
-            Cell::new(&s.change),
-            state.map_or_else(Cell::none, |state| {
-                Cell::new(state.words()).colour(state.role())
-            }),
-            s.sure
-                .map_or_else(Cell::none, |sure| Cell::dim(sure.word())),
-            wins(s),
-        ];
+        let is_line = s.key == LEFT_OUT;
+        let none = || match is_line {
+            true => Cell::new(""),
+            false => Cell::none(),
+        };
+        let title = Cell::new(&s.title);
+        let title = match is_line || s.aside || !s.open {
+            true => title.colour(Role::Dim),
+            false => title,
+        };
+        let mut cells = vec![title];
+        if marks {
+            let sign = s.state.map_or_else(
+                || Cell::new(""),
+                |state| Cell::new(state.sign()).colour(state.role()),
+            );
+            cells.insert(0, sign);
+        }
         if several {
             let project = s.project.clone();
-            cells.insert(1, project.map_or_else(Cell::none, Cell::Project));
+            cells.push(project.map_or_else(none, Cell::Project));
         }
+        cells.push(s.sure.map_or_else(none, |sure| Cell::dim(sure.word())));
+        cells.push(if is_line { none() } else { wins(s) });
         Row {
             key: s.key.clone(),
             cells,
-            name: s.change.clone(),
+            name: s.name.clone(),
             facts: s.facts.clone(),
+            parts: s.parts.clone(),
             more: s.more.clone(),
             goes: s.goes.clone(),
         }
     };
-    let mut columns = vec![
-        Head::rest("Suggestion"),
-        Head::words(STATUS, 13, 2),
-        Head::words("Sure", 8, 3),
-        Head::number("Wins", 9, 0),
-    ];
-    if several {
-        columns.insert(1, Head::words(PROJECT, 14, 1));
+    let mut columns = vec![Head::sentence("Suggestion")];
+    if marks {
+        columns.insert(0, Head::words(SIGN, 1, 0));
     }
-    let open = rows.iter().filter(|s| !s.closed()).count();
-    let title = match rows.len() - open {
+    if several {
+        let ids = rows.iter().filter_map(|s| s.project.as_deref());
+        let names = ids.map(|id| fmt::cells(&cx.facts.names.project(id)) + 2);
+        let names = names.max().unwrap_or(0).clamp(PROJECT.len(), NAMES);
+        let names = u16::try_from(names).unwrap_or(u16::MAX);
+        columns.push(Head::words(PROJECT, names, 1));
+    }
+    columns.push(Head::words("Sure", 8, 2));
+    columns.push(Head::number("Wins", 9, 0));
+    let listed = || rows.iter().filter(|s| !s.aside && s.key != LEFT_OUT);
+    let open = listed().filter(|s| s.open).count();
+    let title = match listed().count() - open {
         0 => "What to change first".to_owned(),
         closed => format!("What to change first, {open} open and {closed} closed"),
     };
@@ -132,13 +171,17 @@ fn list(several: bool, rows: &[Suggestion]) -> List {
     }
 }
 
+/// The head of the column with the signs of the statuses that somebody set. It has no name.
+const SIGN: &str = "";
+
 fn wins(s: &Suggestion) -> Cell {
     match s.wins {
         Wins::Time(0) => Cell::dim("nothing"),
         Wins::Time(ms) => Cell::new(fmt::took(ms)),
         Wins::Bytes(bytes) => Cell::new(fmt::disk(bytes)),
         Wins::Reading => Cell::dim("reading…"),
-        Wins::Unknown(_) if s.closed() => Cell::none(),
+        Wins::Unread => Cell::dim("not read"),
+        Wins::Unknown(NoTime::Closed) => Cell::none(),
         Wins::Unknown(_) => Cell::dim(fmt::UNKNOWN),
     }
 }
@@ -149,7 +192,7 @@ fn numbers(
     rows: &[Suggestion],
     improved: Result<Option<&Improved>, &Gap>,
 ) -> Vec<Number> {
-    let open = || rows.iter().filter(|s| !s.closed());
+    let open = || rows.iter().filter(|s| s.open && !s.aside);
     let timed = open().filter(|s| matches!(s.wins, Wins::Time(1..)));
     let folders: Vec<u64> = open()
         .filter_map(|s| match s.wins {
@@ -294,19 +337,25 @@ impl PageModel for Improve {
     }
 
     fn mark(&self, _: &Cx<'_>, at: usize) -> Result<Mark, String> {
-        let followed = self.followed.get(at).and_then(Option::as_ref);
+        let followed = self.followed.get(at);
+        let followed = followed.and_then(|(followed, _)| followed.as_ref());
         let followed = followed.ok_or(
-            "This one is worked out from the last 7 days each time, so it has no status. It goes \
-             when the runs no longer show it.",
+            "No suggestion stands in this row, so it has no status. The row goes when the last 7 \
+             days no longer show it.",
         )?;
         Ok(Mark {
             project: followed.project.clone(),
-            key: followed.tracked.key.clone(),
-            status: State::of(&followed.tracked.status).next(),
+            key: followed.key.clone(),
+            status: followed.state.next(),
         })
     }
 
+    fn ways(&self, at: usize) -> Ways {
+        let ways = self.followed.get(at).map(|(_, ways)| ways.clone());
+        ways.unwrap_or_default()
+    }
+
     fn explain(&self, cx: &Cx<'_>, _: Option<usize>) -> Vec<(String, String)> {
-        explain::of(cx, self.gap.as_ref())
+        explain::of(cx, self.gap.as_ref(), self.left_out.as_ref())
     }
 }

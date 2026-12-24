@@ -66,10 +66,7 @@ fn the_summary_shows_the_numbers_of_its_answer() {
         line(&screen, &[&took(&stage.time), "───"]);
     }
     for (finding, _) in &worth.first {
-        line(
-            &screen,
-            &[&finding.message[..20], &fmt::took(finding.time_ms)],
-        );
+        line(&screen, &[&finding.title, &fmt::took(finding.time_ms)]);
     }
     for of in &summary.targets {
         let project = of.project.rsplit_once('-').expect("an ID").0;
@@ -92,6 +89,16 @@ fn the_other_tabs_show_the_numbers_of_theirs() {
         let (before, after) = (middle(&time.before), middle(&time.after));
         line(&screen, &[&pair.what.target, &before, &after, &time.said()]);
     }
+    // Less time is faster, and the other two numbers have no such word.
+    let (time, core) = (&found.targets.time, &found.targets.core);
+    let faster = format!("{} faster, {} slower", time.less, time.more);
+    let less = format!("{} less, {} more", core.less, core.more);
+    line(&screen, &[&faster, &less]);
+    let faster = format!("{} faster  {} slower", time.less, time.more);
+    line(&screen, &["Targets, time ", &faster]);
+    // The words stand there on a small screen too, and give way only to a longer row.
+    let small = on("tab").screen(120, 40);
+    line(&small, &["56 runs", "1 faster, 0 slower", "1 less, 0 more"]);
     // The red runs of each side are in no pair, and the page says how many.
     let red = [
         found.targets.before.not_green,
@@ -169,6 +176,25 @@ fn an_answer_that_is_made_again_leaves_the_old_one_in_view() {
     assert!(screen.contains("reading newer runs"), "{screen}");
     stage.answer_analysis();
     assert!(!shown(&mut stage).contains("reading newer runs"));
+}
+
+#[test]
+fn what_no_run_says_of_its_time_stands_there_once() {
+    for (wide, high) in [(190, 60), (120, 40)] {
+        let mut stage = Stage::new(story());
+        stage.analyses.untold = true;
+        stage.styled(wide, high);
+        stage.press(OPEN);
+        let screen = stage.screen(wide, high);
+        let inside = |l: &&str| !l.contains("What to change first");
+        let bars = screen
+            .lines()
+            .skip_while(|l| !l.contains("Where the time went"));
+        let bars: Vec<&str> = bars.take_while(inside).collect();
+        let says = |word: &str| bars.iter().filter(|l| l.contains(word)).count();
+        assert_eq!((says("unknown"), says("not recorded")), (0, 1), "{screen}");
+        assert!(line(&screen, &["tested ", "%"]).contains("m "), "{screen}");
+    }
 }
 
 #[test]

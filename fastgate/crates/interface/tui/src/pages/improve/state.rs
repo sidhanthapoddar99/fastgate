@@ -41,6 +41,18 @@ impl State {
         }
     }
 
+    /// Its sign in the list, for one that is not at the start.
+    pub(super) fn sign(self) -> &'static str {
+        match self {
+            Self::NotStarted => "",
+            Self::InProgress => "▸",
+            Self::Fixed => "✓",
+            Self::Dropped | Self::Gone => "–",
+            Self::NotAddressed => "!",
+            Self::Unknown => "?",
+        }
+    }
+
     /// Open ones in the colour of what is left to do, closed ones dim.
     pub(super) fn role(self) -> Role {
         match self {

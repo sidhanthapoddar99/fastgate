@@ -69,8 +69,8 @@ fn numbers(before: &Of, after: &Of, found: &Comparison) -> Vec<Number> {
             &[under, short],
         )
     };
-    let verdict = |name, counts: &Counts| {
-        let says = format!("{} less, {} more", counts.less, counts.more);
+    let verdict = |(name, (_, counts, [less, more])): (_, (_, &Counts, [&str; 2]))| {
+        let says = format!("{} {less}, {} {more}", counts.less, counts.more);
         let of = found.targets.pairs_in_all;
         let under = [
             format!("of {} targets", count(of)),
@@ -82,13 +82,10 @@ fn numbers(before: &Of, after: &Of, found: &Comparison) -> Vec<Number> {
             &under,
         )
     };
-    vec![
-        side("Before", before),
-        side("After", after),
-        verdict("Time", &found.targets.time),
-        verdict("Core time", &found.targets.core),
-        verdict("Threads used", &found.targets.threads_used),
-    ]
+    let [first, second, three @ ..] = NAMES;
+    let three = three.into_iter().zip(found.targets.numbers());
+    let sides = [side(first, before), side(second, after)];
+    sides.into_iter().chain(three.map(verdict)).collect()
 }
 
 fn side(here: &Here<'_>, name: &str, of: &Of) -> Group {
@@ -125,26 +122,17 @@ fn bars(here: &Here<'_>, found: &Comparison) -> Vec<Bar> {
         (
             "Targets",
             found.targets.pairs_in_all,
-            [
-                &found.targets.time,
-                &found.targets.core,
-                &found.targets.threads_used,
-            ],
+            found.targets.numbers(),
         ),
         (
             "Commands",
             found.commands.pairs_in_all,
-            [
-                &found.commands.time,
-                &found.commands.core,
-                &found.commands.threads_used,
-            ],
+            found.commands.numbers(),
         ),
     ];
-    let names = ["time", "core time", "threads used"];
     let rows = of.into_iter().filter(|(_, all, _)| *all > 0);
     rows.flat_map(|(what, all, counts)| {
-        names.into_iter().zip(counts).map(move |(name, counts)| {
+        (counts.into_iter()).map(move |(name, counts, [less, more])| {
             let good = if name == "threads used" {
                 Role::Warn
             } else {
@@ -164,8 +152,8 @@ fn bars(here: &Here<'_>, found: &Comparison) -> Vec<Bar> {
                     (part(counts.more), t.style(bad)),
                 ],
                 says: vec![
-                    format!("{} less", count(counts.less)),
-                    format!("{} more", count(counts.more)),
+                    format!("{} {less}", count(counts.less)),
+                    format!("{} {more}", count(counts.more)),
                     format!(
                         "{} not clear",
                         count(counts.no_clear_difference + counts.too_few_runs)
@@ -290,6 +278,7 @@ fn target(here: &Here<'_>, several: bool, pair: &Pair<TargetKey>) -> Row {
         cells: cells(pair, key.target.clone(), several.then_some(&key.project)),
         name: key.target.clone(),
         facts: facts(pair, first),
+        parts: Vec::new(),
         more: here.of_target(&key.project, &key.kind, &key.target),
         goes: here.target(&key.project, &key.kind, &key.target),
     }
@@ -318,6 +307,7 @@ fn command(here: &Here<'_>, several: bool, pair: &Pair<RunKey>) -> Row {
         cells: cells(pair, words.clone(), several.then_some(&key.project)),
         name: words,
         facts: facts(pair, first),
+        parts: Vec::new(),
         more: here.command(),
         goes: Goes::Nowhere,
     }

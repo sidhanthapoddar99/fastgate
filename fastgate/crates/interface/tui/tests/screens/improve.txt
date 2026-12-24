@@ -3,17 +3,17 @@
  ╭───────╮  Improve   What should I change first?
  │ 1 ●3  │
  │ 2     │  The last 7 days, always    p  all projects ▾
- │ 3 ✗2  │ ╭ Best single c… ╮ ╭ Suggestions ╮ ╭ Command to ve… ╮ ╭ Unused bu… ╮
- │ 4     │ │ 1h 03m         │ │ 13 open     │ │ 2h 27m         │ │ 31 GB      │
- │ 5     │ │ fastgate       │ │ 10 win time │ │ over 56 runs   │ │ 1          │
- │ 6     │ ╰────────────────╯ ╰─────────────╯ ╰────────────────╯ ╰────────────╯
- │ ·     │ ╭ What to change first ────────────────────────────────── 5 of 13 ─╮
- │ ·     │ │ SUGGESTION              PROJECT         STATUS              WINS │
- │▌7     │ │▌fastgate set the end …  ● fastgate      —                 1h 03m │
- │ · !2  │ │ api set the end of 21…  ● harbor        —                33m 55s │
- │ ·     │ │ 7 commands ran again …  ● fastgate      —                24m 09s │
- │ ·     │ │ fastgate reused no pa…  ● fastgate      —                21m 00s │
- │ 8     │ │ 21 runs waited 19m01s…  ● fastgate      —                19m 01s │
+ │ 3 ✗2  │ ╭ Best single c… ╮ ╭ Suggestio… ╮ ╭ Command to ver… ╮ ╭ Unused bu… ╮
+ │ 4     │ │ 1h 03m         │ │ 10 open    │ │ 2h 27m          │ │ 31 GB      │
+ │ 5     │ │ fastgate       │ │ 9 win time │ │ over 56 runs    │ │ 1          │
+ │ 6     │ ╰────────────────╯ ╰────────────╯ ╰─────────────────╯ ╰────────────╯
+ │ ·     │ ╭ What to change first ────────────────────────────────── 5 of 11 ─╮
+ │ ·     │ │    SUGGESTION                                               WINS │
+ │▌7     │ │▌▸  fastgate: set the end of 21 of 21 runs                 1h 03m │
+ │ · !2  │ │    api: set the end of 21 of 21 runs                     33m 55s │
+ │ ·     │ │    7 commands ran though already green                   24m 09s │
+ │ ·     │ │    fastgate: 7 runs though already green                 21m 00s │
+ │ 8     │ │    memory: 21 runs waited in line                        19m 01s │
  │ 9 !1  │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Details ─────────────────────────────────────────────────────────╮
  │ ·     │ │ fastgate set the end of 21 of 21 runs: 1h03m in which nothing    │
@@ -22,109 +22,109 @@
  │ ·     │ │ Project   fastgate                                               │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
- ↑↓ select  Enter its times  / find  c copy  p project        ? explain  q quit
+ ↑↓ select  Enter its times  c copy  x status  Tab other way  ? explain  q quit
 === story 120x40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Improve   What should I change first?
  │ Now           ●3 1 │
  │ Runs             2 │  The last 7 days, always    p  all projects ▾
- │ Errors        ✗2 3 │ ╭ Best single change ───╮ ╭ Suggestions ──────╮ ╭ Command to verdict ───╮ ╭ Unused builds ────╮
- │                    │ │ at most 1h 03m        │ │ 13 open           │ │ 2h 27m                │ │ 31 GB             │
- │ Resources          │ │ fastgate · fastgate   │ │ 10 can win time   │ │ over 56 runs          │ │ in 1 worktree     │
- │ Speed            4 │ ╰───────────────────────╯ ╰───────────────────╯ ╰───────────────────────╯ ╰───────────────────╯
- │ Disk             5 │ ╭ What to change first ────────────────────────────╮ ╭ Details ───────────────────────────────╮
- │ Activity         6 │ │ SUGGESTION              PROJECT             WINS │ │ fastgate set the end of 21 of 21 runs: │
- │ Remote CI        · │ │▌fastgate set the end o… ● fastgate        1h 03m │ │ 1h03m in which nothing else still ran  │
- │                    │ │ api set the end of 21 … ● harbor         33m 55s │ │                                        │
- │ Analytics          │ │ 7 commands ran again a… ● fastgate       24m 09s │ │ Project   fastgate                     │
- │ Analytics        · │ │ fastgate reused no pas… ● fastgate       21m 00s │ │ Target    fastgate                     │
- │▌Improve          7 │ │ 21 runs waited 19m01s … ● fastgate       19m 01s │ │ Kind      test                         │
- │ Vulnerable    !2 · │ │ api takes longer for e… ● harbor          5m 50s │ │                                        │
- │ AI slop guard    · │ │ rust set the end of 7 … ● notebook        3m 44s │ │ Time      1h 03m                       │
- │ Code quality     · │ │ api was red and green … ● harbor          3m 08s │ │ How sure  at most                      │
- │                    │ │ 21 runs waited 2m34s f… ● harbor          2m 34s │ │ Runs      21                           │
- │ Settings           │ │ Split queue admission:… ● fastgate        2m 03s │ │                                        │
- │ In force         8 │ │ Delete the builds in s… ● harbor           31 GB │ │ Evidence  In all of them it took       │
- │ Global        !1 9 │ │ Investigate the slowdo… ● fastgate       unknown │ │           28m00s to build and 35m28s   │
- │ Project          · │ │ Investigate the slowdo… ● harbor         unknown │ │           to test                      │
- │ Project local    · │ │                                                  │ │ Meaning   So much earlier the runs had │
- │ Export           · │ │                                                  │ │           ended without fastgate. A    │
- │                    │ │                                                  │ │           faster or a split one wins a │
- │ Help             ? │ │                                                  │ │           part of it                   │
- │ Integrations     · │ │                                                  │ │                                        │
- │                    │ │                                                  │ │ ── See more ────────────────────────── │
- │                    │ │                                                  │ │ fastgate analyze --project             │
- │ Machine            │ │                                                  │ │ fastgate-77ab01cd23ef --target         │
- │ Processor      72% │ │                                                  │ │ fastgate  ⧉ c                          │
- │ Memory         65% │ │                                                  │ │                                        │
- │ Writes    212 MB/s │ │                                                  │ │                                        │
- │                    │ │                                                  │ │                                        │
- │ fastgate slot-3    │ │                                                  │ │                                        │
- │ ○ this project     │ │                                                  │ │                                        │
- ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
+ │ Errors        ✗2 3 │ ╭ Best single change ───╮ ╭ Suggestions ─────╮ ╭ Command to verdict ───╮ ╭ Unused builds ─────╮
+ │                    │ │ at most 1h 03m        │ │ 10 open          │ │ 2h 27m                │ │ 31 GB              │
+ │ Resources          │ │ fastgate · fastgate   │ │ 9 can win time   │ │ over 56 runs          │ │ in 1 worktree      │
+ │ Speed            4 │ ╰───────────────────────╯ ╰──────────────────╯ ╰───────────────────────╯ ╰────────────────────╯
+ │ Disk             5 │ ╭ What to change first ──────────────────────────────────────────────────────────── 10 of 11 ─╮
+ │ Activity         6 │ │    SUGGESTION                                               PROJECT     SURE           WINS │
+ │ Remote CI        · │ │▌▸  fastgate: set the end of 21 of 21 runs                   ● fastgate  at most      1h 03m │
+ │                    │ │    api: set the end of 21 of 21 runs                        ● harbor    at most     33m 55s │
+ │ Analytics          │ │    7 commands ran though already green                      ● fastgate  likely      24m 09s │
+ │ Analytics        · │ │    fastgate: 7 runs though already green                    ● fastgate  likely      21m 00s │
+ │▌Improve          7 │ │    memory: 21 runs waited in line                           ● fastgate  measured    19m 01s │
+ │ Vulnerable    !2 · │ │ !  api: slower since day 10 in fastgate run                 ● harbor    likely       5m 50s │
+ │ AI slop guard    · │ │    rust: set the end of 7 of 7 runs                         ● notebook  at most      3m 44s │
+ │ Code quality     · │ │    api: red and green in the same state                     ● harbor    likely       3m 08s │
+ │                    │ │    threads: 21 runs waited in line                          ● harbor    measured     2m 34s │
+ │ Settings           │ │    slot-4: delete its builds, unused for 9 days             ● harbor    —             31 GB │
+ │ In force         8 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Global        !1 9 │ ╭ Details ────────────────────────────────────────────────────────────────────────────────────╮
+ │ Project          · │ │ fastgate set the end of 21 of 21 runs: 1h03m in which nothing else still ran                ▐
+ │ Project local    · │ │                                                                                             ▐
+ │ Export           · │ │ Project   fastgate                                                                          ▐
+ │                    │ │ Target    fastgate                                                                          ▐
+ │ Help             ? │ │ Kind      test                                                                              │
+ │ Integrations     · │ │                                                                                             │
+ │                    │ │ Time      1h 03m                                                                            │
+ │                    │ │ How sure  at most                                                                           │
+ │ Machine            │ │ Runs      21                                                                                │
+ │ Processor      72% │ │                                                                                             │
+ │ Memory         65% │ │ Evidence  In all of them it took 28m00s to build and 35m28s to test                         │
+ │ Writes    212 MB/s │ │ Meaning   So much earlier the runs had ended without fastgate. A faster or a split one wins │
+ │                    │ │           a part of it                                                                      │
+ │ fastgate slot-3    │ │                                                                                             │
+ │ ○ this project     │ │ See more  fastgate analyze --project fastgate-77ab01cd23ef --target fastgate                │
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────── ↓ 36 below, J or the wheel ─╯
 
- ↑↓ select  Enter its times  / find  s sort  c copy  p project                                        ? explain  q quit
+ ↑↓ select  Enter its times  / find  s sort  c copy  p project  x status  Tab other way  l left out   ? explain  q quit
 === story 190x60 ===
   ◆ fastgate  0.1.230                                                                                                                 read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Improve   What should I change first?
  │ Now           ●3 1 │
  │ Runs             2 │  The last 7 days, always    p  all projects ▾
- │ Errors        ✗2 3 │ ╭ Best single change ────────────────────╮ ╭ Suggestions ───────────────────────╮ ╭ Command to verdict ────────────────────╮ ╭ Unused builds ───────────────────────╮
- │                    │ │ at most 1h 03m                         │ │ 13 open                            │ │ 2h 27m                                 │ │ 31 GB                                │
- │ Resources          │ │ fastgate · fastgate                    │ │ 10 can win time                    │ │ over 56 runs                           │ │ in 1 worktree                        │
- │ Speed            4 │ ╰────────────────────────────────────────╯ ╰────────────────────────────────────╯ ╰────────────────────────────────────────╯ ╰──────────────────────────────────────╯
+ │ Errors        ✗2 3 │ ╭ Best single change ─────────────────────╮ ╭ Suggestions ───────────────────────╮ ╭ Command to verdict ─────────────────────╮ ╭ Unused builds ─────────────────────╮
+ │                    │ │ at most 1h 03m                          │ │ 10 open                            │ │ 2h 27m                                  │ │ 31 GB                              │
+ │ Resources          │ │ fastgate · fastgate                     │ │ 9 can win time                     │ │ over 56 runs                            │ │ in 1 worktree                      │
+ │ Speed            4 │ ╰─────────────────────────────────────────╯ ╰────────────────────────────────────╯ ╰─────────────────────────────────────────╯ ╰────────────────────────────────────╯
  │ Disk             5 │ ╭ What to change first ──────────────────────────────────────────────────────────────────╮ ╭ Details ───────────────────────────────────────────────────────────────╮
- │ Activity         6 │ │ SUGGESTION                          PROJECT         STATUS         SURE           WINS │ │ fastgate set the end of 21 of 21 runs: 1h03m in which nothing else     │
- │ Remote CI        · │ │▌fastgate set the end of 21 of 21 …  ● fastgate      —              at most      1h 03m │ │ still ran                                                              │
- │                    │ │ api set the end of 21 of 21 runs:…  ● harbor        —              at most     33m 55s │ │                                                                        │
- │ Analytics          │ │ 7 commands ran again after the sa…  ● fastgate      —              likely      24m 09s │ │ Project   fastgate                                                     │
- │ Analytics        · │ │ fastgate reused no pass, and set …  ● fastgate      —              likely      21m 00s │ │ Target    fastgate                                                     │
- │▌Improve          7 │ │ 21 runs waited 19m01s for memory    ● fastgate      —              measured    19m 01s │ │ Kind      test                                                         │
- │ Vulnerable    !2 · │ │ api takes longer for each case si…  ● harbor        —              likely       5m 50s │ │                                                                        │
- │ AI slop guard    · │ │ rust set the end of 7 of 7 runs: …  ● notebook      —              at most      3m 44s │ │ Time      1h 03m                                                       │
- │ Code quality     · │ │ api was red and green for the sam…  ● harbor        —              likely       3m 08s │ │ How sure  at most                                                      │
- │                    │ │ 21 runs waited 2m34s for threads    ● harbor        —              measured     2m 34s │ │ Runs      21                                                           │
- │ Settings           │ │ Split queue admission::a_full_mac…  ● fastgate      in progress    at most      2m 03s │ │                                                                        │
- │ In force         8 │ │ Delete the builds in slot-4, unus…  ● harbor        —              —             31 GB │ │ Evidence  In all of them it took 28m00s to build and 35m28s to test    │
- │ Global        !1 9 │ │ Investigate the slowdown in fastg…  ● fastgate      not started    —           unknown │ │ Meaning   So much earlier the runs had ended without fastgate. A       │
- │ Project          · │ │ Investigate the slowdown in api     ● harbor        not addressed  —           unknown │ │           faster or a split one wins a part of it                      │
- │ Project local    · │ │                                                                                        │ │                                                                        │
- │ Export           · │ │                                                                                        │ │ ── See more ────────────────────────────────────────────────────────── │
- │                    │ │                                                                                        │ │ fastgate analyze --project fastgate-77ab01cd23ef --target fastgate     │
- │ Help             ? │ │                                                                                        │ │ ⧉ c                                                                    │
- │ Integrations     · │ │                                                                                        │ │                                                                        │
- │                    │ │                                                                                        │ │                                                                        │
- │                    │ │                                                                                        │ │                                                                        │
- │                    │ │                                                                                        │ │                                                                        │
- │                    │ │                                                                                        │ │                                                                        │
- │                    │ │                                                                                        │ │                                                                        │
- │                    │ │                                                                                        │ │                                                                        │
- │                    │ │                                                                                        │ │                                                                        │
- │                    │ │                                                                                        │ │                                                                        │
- │                    │ │                                                                                        │ │                                                                        │
- │                    │ │                                                                                        │ │                                                                        │
- │                    │ │                                                                                        │ │                                                                        │
- │                    │ │                                                                                        │ │                                                                        │
- │                    │ │                                                                                        │ │                                                                        │
- │                    │ │                                                                                        │ │                                                                        │
- │                    │ │                                                                                        │ │                                                                        │
- │                    │ │                                                                                        │ │                                                                        │
- │ Machine            │ │                                                                                        │ │                                                                        │
- │ Processor      72% │ │                                                                                        │ │                                                                        │
- │ ━━━━━━━━━━╸━━╸──── │ │                                                                                        │ │                                                                        │
- │ 18.8/23.1/32       │ │                                                                                        │ │                                                                        │
- │                    │ │                                                                                        │ │                                                                        │
- │ Memory         65% │ │                                                                                        │ │                                                                        │
- │ ━━━━━━━━━━━╸────── │ │                                                                                        │ │                                                                        │
- │ 18.6/41.3/64.0 GiB │ │                                                                                        │ │                                                                        │
- │                    │ │                                                                                        │ │                                                                        │
+ │ Activity         6 │ │    SUGGESTION                                          PROJECT     SURE           WINS │ │ fastgate set the end of 21 of 21 runs: 1h03m in which nothing else     ▐
+ │ Remote CI        · │ │▌▸  fastgate: set the end of 21 of 21 runs              ● fastgate  at most      1h 03m │ │ still ran                                                              ▐
+ │                    │ │    api: set the end of 21 of 21 runs                   ● harbor    at most     33m 55s │ │                                                                        ▐
+ │ Analytics          │ │    7 commands ran though already green                 ● fastgate  likely      24m 09s │ │ Project   fastgate                                                     ▐
+ │ Analytics        · │ │    fastgate: 7 runs though already green               ● fastgate  likely      21m 00s │ │ Target    fastgate                                                     ▐
+ │▌Improve          7 │ │    memory: 21 runs waited in line                      ● fastgate  measured    19m 01s │ │ Kind      test                                                         ▐
+ │ Vulnerable    !2 · │ │ !  api: slower since day 10 in fastgate run            ● harbor    likely       5m 50s │ │                                                                        ▐
+ │ AI slop guard    · │ │    rust: set the end of 7 of 7 runs                    ● notebook  at most      3m 44s │ │ Time      1h 03m                                                       ▐
+ │ Code quality     · │ │    api: red and green in the same state                ● harbor    likely       3m 08s │ │ How sure  at most                                                      ▐
+ │                    │ │    threads: 21 runs waited in line                     ● harbor    measured     2m 34s │ │ Runs      21                                                           ▐
+ │ Settings           │ │    slot-4: delete its builds, unused for 9 days        ● harbor    —             31 GB │ │                                                                        ▐
+ │ In force         8 │ │    1 more left out. l shows it                                                         │ │ Evidence  In all of them it took 28m00s to build and 35m28s to test    ▐
+ │ Global        !1 9 │ │                                                                                        │ │ Meaning   So much earlier the runs had ended without fastgate. A       ▐
+ │ Project          · │ │                                                                                        │ │           faster or a split one wins a part of it                      ▐
+ │ Project local    · │ │                                                                                        │ │                                                                        ▐
+ │ Export           · │ │                                                                                        │ │ See more  fastgate analyze --project fastgate-77ab01cd23ef --target    ▐
+ │                    │ │                                                                                        │ │           fastgate                                                     ▐
+ │ Help             ? │ │                                                                                        │ │                                                                        ▐
+ │ Integrations     · │ │                                                                                        │ │ ── Way 1 of 2 ──────────────────────────────────────────────────────── ▐
+ │                    │ │                                                                                        │ │ Split queue admission::a_full_machine_waits                            ▐
+ │                    │ │                                                                                        │ │                                                                        ▐
+ │                    │ │                                                                                        │ │ Time       2m 03s                                                      ▐
+ │                    │ │                                                                                        │ │ How sure   at most                                                     ▐
+ │                    │ │                                                                                        │ │                                                                        ▐
+ │                    │ │                                                                                        │ │ Evidence   Its 14.2s median sets the estimated minimum for the         ▐
+ │                    │ │                                                                                        │ │            executable queue at width 16.                               ▐
+ │                    │ │                                                                                        │ │                                                                        ▐
+ │                    │ │                                                                                        │ │ Status     in progress. x sets it                                      ▐
+ │                    │ │                                                                                        │ │ Its ID     5a1c09e2                                                    ▐
+ │                    │ │                                                                                        │ │ Seen       6 times since Tue                                           ▐
+ │                    │ │                                                                                        │ │ First run  be0c0071f2bb, by fastgate 0.1.230                           ▐
+ │                    │ │                                                                                        │ │ Last run   eecf513c6ca9  ⧉ i                                           ▐
+ │                    │ │                                                                                        │ │ Found by   fastgate 0.1.230                                            ▐
+ │                    │ │                                                                                        │ │                                                                        ▐
+ │                    │ │                                                                                        │ │ Command    fastgate times --slowest 20 -- fastgate  ⧉ c                ▐
+ │ Machine            │ │                                                                                        │ │                                                                        ▐
+ │ Processor      72% │ │                                                                                        │ │ ── Way 2 of 2 ──────────────────────────────────────────────────────── ▐
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                                                        │ │ Review the 20 slowest cases in fastgate                                ▐
+ │ 18.8/23.1/32       │ │                                                                                        │ │                                                                        ▐
+ │                    │ │                                                                                        │ │ Time       1h 03m                                                      ▐
+ │ Memory         65% │ │                                                                                        │ │ How sure   at most                                                     ▐
+ │ ━━━━━━━━━━━╸────── │ │                                                                                        │ │                                                                        ▐
+ │ 18.6/41.3/64.0 GiB │ │                                                                                        │ │ Evidence   They account for 61% of measured case time. Split the slow  ▐
+ │                    │ │                                                                                        │ │            tests or move them to a separate target.                    │
  │ Writes    212 MB/s │ │                                                                                        │ │                                                                        │
- │                    │ │                                                                                        │ │                                                                        │
- │ fastgate slot-3    │ │                                                                                        │ │                                                                        │
- │ ○ this project     │ │                                                                                        │ │                                                                        │
- ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯
+ │                    │ │                                                                                        │ │ Status     not started                                                 │
+ │ fastgate slot-3    │ │                                                                                        │ │ Its ID     7e20b6a4                                                    │
+ │ ○ this project     │ │                                                                                        │ │ Seen       5 times since Tue                                           │
+ ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────── ↓ 5 below, J or the wheel ─╯
 
- ↑↓ select  Enter its times  / find  s sort  c copy  p project                                                                                                              ? explain  q quit
+ ↑↓ select  Enter its times  / find  s sort  c copy  i copy ID  p project  x status  Tab other way  l left out                                                              ? explain  q quit
 === while the runs are read 120x40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Improve   What should I change first?
@@ -134,36 +134,36 @@
  │                    │ │ reading…             │ │ 4 open               │ │ reading…             │ │ 31 GB            │
  │ Resources          │ │                      │ │ more are being read  │ │                      │ │ in 1 worktree    │
  │ Speed            4 │ ╰──────────────────────╯ ╰──────────────────────╯ ╰──────────────────────╯ ╰──────────────────╯
- │ Disk             5 │ ╭ What to change first ────────────────────────────╮ ╭ Details ───────────────────────────────╮
- │ Activity         6 │ │ SUGGESTION              PROJECT             WINS │ │ Delete the builds in slot-4, unused    │
- │ Remote CI        · │ │▌Delete the builds in s… ● harbor           31 GB │ │ for 9 days                             │
- │                    │ │ Split queue admission:… ● fastgate      reading… │ │                                        │
- │ Analytics          │ │ Investigate the slowdo… ● fastgate      reading… │ │ Project    harbor                      │
- │ Analytics        · │ │ Investigate the slowdo… ● harbor        reading… │ │ Worktree   slot-4                      │
- │▌Improve          7 │ │                                                  │ │                                        │
- │ Vulnerable    !2 · │ │                                                  │ │ Frees      31 GB once                  │
- │ AI slop guard    · │ │                                                  │ │ Last used  9 days ago                  │
- │ Code quality     · │ │                                                  │ │                                        │
- │                    │ │                                                  │ │ Careful    Delete only the folders     │
- │ Settings           │ │                                                  │ │            named target in it, not the │
- │ In force         8 │ │                                                  │ │            worktree.                   │
- │ Global        !1 9 │ │                                                  │ │ Then       The next run there builds   │
- │ Project          · │ │                                                  │ │            from the start.             │
- │ Project local    · │ │                                                  │ │ Not known  Builds that somebody made   │
- │ Export           · │ │                                                  │ │            there by hand.              │
- │                    │ │                                                  │ │                                        │
- │ Help             ? │ │                                                  │ │ ── Folder ──────────────────────────── │
- │ Integrations     · │ │                                                  │ │ /home/dev/projects/harbor/.worktrees/s │
- │                    │ │                                                  │ │ lot-4  ⧉ c                             │
- │                    │ │                                                  │ │ Delete only the folders named target   │
- │ Machine            │ │                                                  │ │ in it, not the worktree.               │
- │ Processor      72% │ │                                                  │ │                                        │
- │ Memory         65% │ │                                                  │ │                                        │
- │ Writes    212 MB/s │ │                                                  │ │                                        │
- │                    │ │                                                  │ │                                        │
- │ fastgate slot-3    │ │                                                  │ │                                        │
- │ ○ this project     │ │                                                  │ │                                        │
- ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
+ │ Disk             5 │ ╭ What to change first ───────────────────────────────────────────────────────────────────────╮
+ │ Activity         6 │ │    SUGGESTION                                               PROJECT     SURE           WINS │
+ │ Remote CI        · │ │▌   slot-4: delete its builds, unused for 9 days             ● harbor    —             31 GB │
+ │                    │ │    fastgate: find what made it slower                       ● fastgate  —          reading… │
+ │ Analytics          │ │ ▸  fastgate: split its longest case                         ● fastgate  —          reading… │
+ │ Analytics        · │ │ !  api: find what made it slower                            ● harbor    —          reading… │
+ │▌Improve          7 │ │                                                                                             │
+ │ Vulnerable    !2 · │ │                                                                                             │
+ │ AI slop guard    · │ │                                                                                             │
+ │ Code quality     · │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │ Settings           │ │                                                                                             │
+ │ In force         8 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Global        !1 9 │ ╭ Details ────────────────────────────────────────────────────────────────────────────────────╮
+ │ Project          · │ │ Delete the builds in slot-4, unused for 9 days                                              │
+ │ Project local    · │ │                                                                                             │
+ │ Export           · │ │ Project    harbor                                                                           │
+ │                    │ │ Worktree   slot-4                                                                           │
+ │ Help             ? │ │                                                                                             │
+ │ Integrations     · │ │ Frees      31 GB once                                                                       │
+ │                    │ │ Last used  9 days ago                                                                       │
+ │                    │ │                                                                                             │
+ │ Machine            │ │ Careful    Delete only the folders named target in it, not the worktree.                    │
+ │ Processor      72% │ │ Then       The next run there builds from the start.                                        │
+ │ Memory         65% │ │ Not known  Builds that somebody made there by hand.                                         │
+ │ Writes    212 MB/s │ │                                                                                             │
+ │                    │ │ ── Folder ───────────────────────────────────────────────────────────────────────────────── │
+ │ fastgate slot-3    │ │ /home/dev/projects/harbor/.worktrees/slot-4  ⧉ c                                            │
+ │ ○ this project     │ │ Delete only the folders named target in it, not the worktree.                               │
+ ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
 
  ↑↓ select  Enter copy  / find  s sort  c copy  p project                                             ? explain  q quit
 === blank 80x24 ===
@@ -176,12 +176,12 @@
  │ 5     │ │ fastgate       │ │ 9 win time │ │ over 56 runs    │ │            │
  │ 6     │ ╰────────────────╯ ╰────────────╯ ╰─────────────────╯ ╰────────────╯
  │ ·     │ ╭ What to change first ─────────────────────────────────── 5 of 9 ─╮
- │ ·     │ │ SUGGESTION              PROJECT         STATUS              WINS │
- │▌7     │ │▌fastgate set the end …  ● fastgate      —                 1h 03m │
- │ · ?   │ │ api set the end of 21…  ● harbor        —                33m 55s │
- │ ·     │ │ 7 commands ran again …  ● fastgate      —                24m 09s │
- │ ·     │ │ fastgate reused no pa…  ● fastgate      —                21m 00s │
- │ 8     │ │ 21 runs waited 19m01s…  ● fastgate      —                19m 01s │
+ │ ·     │ │ SUGGESTION                                                  WINS │
+ │▌7     │ │▌fastgate: set the end of 21 of 21 runs                    1h 03m │
+ │ · ?   │ │ api: set the end of 21 of 21 runs                        33m 55s │
+ │ ·     │ │ 7 commands ran though already green                      24m 09s │
+ │ ·     │ │ fastgate: 7 runs though already green                    21m 00s │
+ │ 8     │ │ memory: 21 runs waited in line                           19m 01s │
  │ 9     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Details ─────────────────────────────────────────────────────────╮
  │ ·     │ │ fastgate set the end of 21 of 21 runs: 1h03m in which nothing    │
@@ -201,12 +201,12 @@
  │ 5     │ │ fastgate       │ │ 9 win time │ │ over 56 runs    │ │            │
  │ 6     │ ╰────────────────╯ ╰────────────╯ ╰─────────────────╯ ╰────────────╯
  │ ·     │ ╭ What to change first ─────────────────────────────────── 5 of 9 ─╮
- │ ·     │ │ SUGGESTION              PROJECT         STATUS              WINS │
- │▌7     │ │▌fastgate set the end …  ● fastgate      —                 1h 03m │
- │ ·     │ │ api set the end of 21…  ● harbor        —                33m 55s │
- │ ·     │ │ 7 commands ran again …  ● fastgate      —                24m 09s │
- │ ·     │ │ fastgate reused no pa…  ● fastgate      —                21m 00s │
- │ 8     │ │ 21 runs waited 19m01s…  ● fastgate      —                19m 01s │
+ │ ·     │ │ SUGGESTION                                                  WINS │
+ │▌7     │ │▌fastgate: set the end of 21 of 21 runs                    1h 03m │
+ │ ·     │ │ api: set the end of 21 of 21 runs                        33m 55s │
+ │ ·     │ │ 7 commands ran though already green                      24m 09s │
+ │ ·     │ │ fastgate: 7 runs though already green                    21m 00s │
+ │ 8     │ │ memory: 21 runs waited in line                           19m 01s │
  │ 9 !1  │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Details ─────────────────────────────────────────────────────────╮
  │ ·     │ │ fastgate set the end of 21 of 21 runs: 1h03m in which nothing    │

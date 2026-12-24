@@ -107,6 +107,7 @@ fn waits(here: &Here<'_>, waits: &[Wait]) -> List {
                     Fact::new("Longest", fmt::took(wait.longest_ms)),
                 ],
             ],
+            parts: Vec::new(),
             more: here.command(),
             goes: Goes::Nowhere,
         }
@@ -221,6 +222,7 @@ fn memory(here: &Here<'_>, several: bool, machine: &Machine) -> List {
                     Fact::new("Held of it", Unit::Share.spread(&of.held_share)),
                 ],
             ],
+            parts: Vec::new(),
             more: here.command(),
             goes: Goes::Nowhere,
         }

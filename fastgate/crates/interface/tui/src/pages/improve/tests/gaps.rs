@@ -17,10 +17,12 @@ fn it_opens_at_once_with_what_is_known_and_says_what_is_being_read() {
     let mut stage = slow(&story());
     let screen = stage.screen(ROOMY.0, ROOMY.1);
     let now = rows(&screen);
-    let split = now.iter().find(|row| row.contains("Split queue"));
+    let split = now
+        .iter()
+        .find(|row| row.starts_with("fastgate: split its longest case"));
     let split = split.expect("the stored ones stand already");
     assert!(split.ends_with("reading…"), "{screen}");
-    let folder = now.iter().find(|row| row.contains("Delete the builds"));
+    let folder = now.iter().find(|row| row.contains("delete its builds"));
     assert!(folder.expect("a folder").ends_with("31 GB"), "{screen}");
     assert!(screen.contains("more are being read"), "{screen}");
     assert!(!screen.contains("set the end"), "{screen}");
@@ -37,8 +39,18 @@ fn a_store_that_cannot_be_read_says_why_and_the_stored_ones_still_stand() {
     stage.press("7");
     let screen = stage.screen(ROOMY.0, ROOMY.1);
     let rows = rows(&screen);
-    assert!(rows.iter().any(|row| row.contains("Split queue")));
+    let split = rows
+        .iter()
+        .find(|row| row.starts_with("fastgate: split its longest case"));
+    assert!(
+        split.expect("a stored one").ends_with("not read"),
+        "{screen}"
+    );
     assert!(!screen.contains("0 with"), "{screen}");
+    assert!(
+        !screen.contains("reading"),
+        "nobody reads any more: {screen}"
+    );
     assert!(screen.contains("the runs could not be read"), "{screen}");
     stage.press("?");
     let help = stage.screen(ROOMY.0, ROOMY.1);
@@ -73,8 +85,8 @@ fn a_time_that_nobody_knows_reads_unknown_and_never_zero() {
     let mut doc = story();
     // Its key names one case, and the kept runs know targets.
     let tracked = &mut stored(&mut doc).projects[0].tracked;
-    tracked[0].key = "FG6914:test:fastgate:queue one".into();
-    let screen = at(&doc, "");
+    tracked[2].key = "FG6914:test:fastgate:queue one".into();
+    let screen = at(&doc, "l");
     let row = rows(&screen)
         .into_iter()
         .find(|row| row.contains("queue one"));

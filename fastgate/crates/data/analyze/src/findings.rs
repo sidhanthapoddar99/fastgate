@@ -17,6 +17,7 @@ use crate::summary::groups;
 pub(crate) use again::{Both, both_ways, red_cases, repeats};
 pub(crate) use cause::{Met, met};
 use fastgate_analytics::commands::{Command, TargetCost};
+use fastgate_analytics::insights::track;
 use fastgate_analytics::local_time::Day;
 use fastgate_base::format::duration;
 use serde::Serialize;
@@ -52,6 +53,8 @@ pub struct Finding {
     pub runs: usize,
     /// How much of the time the findings before this one can count too, at most.
     pub counted_before_ms: u64,
+    /// In a few words what was found, its target first, for a list that shows the time beside it.
+    pub title: String,
     pub message: String,
     pub evidence: String,
     pub sure: Sure,
@@ -125,9 +128,9 @@ struct Claim<'a> {
 
 /// The target a finding is about. A lint unit and a test target can have one name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-struct About<'a> {
-    kind: &'a str,
-    target: &'a str,
+pub(crate) struct About<'a> {
+    pub(crate) kind: &'a str,
+    pub(crate) target: &'a str,
 }
 
 impl<'a> About<'a> {
@@ -154,6 +157,7 @@ struct Found<'a> {
     rule: Rule,
     about: Option<About<'a>>,
     claims: Vec<Claim<'a>>,
+    title: String,
     /// What it says, once the time is known.
     message: Box<dyn Fn(&str) -> String + 'a>,
     evidence: String,
@@ -223,6 +227,7 @@ fn told<'a>((project, found): (String, Found<'a>), counted: &mut Counted<'a>) ->
         time_ms: time,
         runs: found.claims.len(),
         counted_before_ms: millis(before),
+        title: found.title,
         message: (found.message)(&duration(time)),
         evidence: found.evidence,
         sure: found.sure,
@@ -275,7 +280,12 @@ impl<'a> TargetCosts<'a> {
         target: &str,
         most: Duration,
     ) -> Option<Duration> {
-        self.ends.time(About { kind, target }, most)
+        if kind != track::GATE {
+            return self.ends.time(About { kind, target }, most);
+        }
+        // A gate knows the names of what it ran and not their kinds.
+        let named = self.ends.abouts().filter(|about| about.target == target);
+        named.filter_map(|about| self.ends.time(about, most)).max()
     }
 
     /// What it cost that the target of this kind is slower than it was, from a day that began by

@@ -24,6 +24,7 @@ pub(crate) use act::{Copied, Enter};
 
 use crate::analysis::Ask;
 use crate::cx::{Cx, Gap};
+use crate::model::worth::Ways;
 use crate::theme::Role;
 use crate::widgets::gap;
 use ratatui::text::Line;
@@ -164,13 +165,14 @@ impl Page {
 
     /// The cells inside its box the page's list needs for its core columns. The detail stands
     /// beside the list only where the list keeps them, and goes under it where it does not.
-    /// Now, Disk, Improve and Activity have a narrow form made to stand beside the detail, which
-    /// says what the form leaves out, so they need no more than a list beside it always has.
+    /// Now, Disk and Activity have a narrow form made to stand beside the detail, which says what
+    /// the form leaves out, so they need no more than a list beside it always has.
     pub(crate) fn least_list(self) -> u16 {
         match self {
             Self::Runs => runs::least_list(),
             Self::Errors => errors::least_list(),
             Self::Speed => speed::least_list(),
+            Self::Improve => improve::least_list(),
             _ => 0,
         }
     }
@@ -331,6 +333,10 @@ pub(crate) trait PageModel {
     /// stored suggestions have one.
     fn mark(&self, _cx: &Cx<'_>, _at: usize) -> Result<Mark, String> {
         Err("This page has no statuses to set.".into())
+    }
+    /// The ways to change what the row names, which Tab goes through. Only Improve's rows have some.
+    fn ways(&self, _at: usize) -> Ways {
+        Ways::default()
     }
     /// The run the row came from, which `o` and the detail's open button show on the Runs page.
     /// `None` where a row has none, or its run is no longer listed.

@@ -252,6 +252,17 @@ impl Example {
         }
     }
 
+    /// The same with two of three runs that do not say where their time went.
+    #[must_use]
+    pub fn untold(mut self) -> Self {
+        for (at, run) in self.runs.iter_mut().enumerate() {
+            if at % 3 > 0 {
+                run.parts = Err("a fastgate before 0.1.200 did not record it".to_owned());
+            }
+        }
+        self
+    }
+
     pub fn versions() -> Vec<String> {
         VERSIONS.map(str::to_owned).to_vec()
     }

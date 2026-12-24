@@ -24,6 +24,8 @@ pub(crate) const EXPORTS: [&str; 2] = [
 pub(crate) struct Runs {
     /// The store holds none, as before the first run.
     pub(crate) none: bool,
+    /// Most runs do not say where their time went.
+    pub(crate) untold: bool,
     /// Why the store cannot be read.
     pub(crate) broken: Option<&'static str>,
     /// The key of another suggestion that is followed in `harbor`.
@@ -55,9 +57,10 @@ impl<'a> Words<'a> {
 impl Runs {
     fn example(&self) -> Example {
         let all = Example::new(NOW, PROJECTS);
-        match self.none {
-            true => all.of(None, (0, 0)),
-            false => all,
+        match (self.none, self.untold) {
+            (true, _) => all.of(None, (0, 0)),
+            (_, true) => all.untold(),
+            _ => all,
         }
     }
 

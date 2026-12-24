@@ -40,8 +40,8 @@ pub(super) const WORDS: &[(&str, &str)] = &[
     ),
     (
         "less, more",
-        "A clear difference: more than the runs of one side differ among themselves. One that \
-         can be a wait may come from how busy the machine was.",
+        "A clear difference, for time faster and slower: more than the runs of one side differ \
+         among themselves. One that can be a wait may come from how busy the machine was.",
     ),
     (
         "Red and green",

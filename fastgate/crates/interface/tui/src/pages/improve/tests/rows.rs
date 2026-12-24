@@ -21,45 +21,137 @@ fn every_time_is_that_of_the_answer_and_the_most_time_is_first() {
     let screen = on(&story(), "").screen(ROOMY.0, ROOMY.1);
     let rows = rows(&screen);
     let told = told();
-    let first = &told.worth.first[0].0;
-    assert!(rows[0].starts_with(&first.message[..30]), "{screen}");
     assert!(told.worth.first.len() > 5, "a list worth sorting");
-    for (finding, _) in &told.worth.first {
-        let says = |row: &&String| {
-            let time = row.ends_with(&fmt::took(finding.time_ms));
-            time && row.starts_with(&finding.message[..20])
-        };
-        assert!(rows.iter().any(|row| says(&row)), "{finding:?}\n{screen}");
-    }
-    let mut times: Vec<u64> = (told.worth.first.iter())
-        .map(|(finding, _)| finding.time_ms)
-        .chain(told.wins.values().filter_map(|wins| wins.ok()))
-        .collect();
-    times.sort_unstable_by(|a, b| b.cmp(a));
-    let shown = rows.iter().take(times.len());
-    for (row, time) in shown.zip(times) {
-        assert!(row.ends_with(&fmt::took(time)), "{row}\n{screen}");
+    // Each suggestion that wins something answers one of the findings, so it has no row of its own.
+    for (row, (finding, _)) in rows.iter().zip(&told.worth.first) {
+        assert!(row.starts_with(&finding.title), "{finding:?}\n{screen}");
+        assert!(row.ends_with(&fmt::took(finding.time_ms)), "{screen}");
     }
 }
 
 #[test]
+fn one_target_and_one_cause_are_one_row_with_every_way_in_its_details() {
+    let screen = on(&story(), "").screen(ROOMY.0, 90);
+    let about = |row: &&String| row.starts_with("fastgate: ") && row.contains("set the end");
+    assert_eq!(rows(&screen).iter().filter(about).count(), 1, "{screen}");
+    let told = told();
+    let first = &told.worth.first[0].0;
+    let of = |code: &str| {
+        let own = told.wins.iter().find(|((_, key), _)| key.starts_with(code));
+        fmt::took(own.expect("a time").1.expect("known"))
+    };
+    let text = said(&screen);
+    let says = [
+        first.message.clone(),
+        // The one that a person works on is the first.
+        "Way 1 of 2 ".into(),
+        format!("Time {} How sure at most", of("FG6910")),
+        "Status in progress. x sets it Its ID 5a1c09e2".into(),
+        "Way 2 of 2 ".into(),
+        format!("Time {} How sure at most", of("FG6911")),
+        "Status not started Its ID 7e20b6a4".into(),
+    ];
+    let mut from = 0;
+    for say in says {
+        let at = text[from..].find(&say);
+        from += at.unwrap_or_else(|| panic!("{say} after {from}: {text}\n{screen}"));
+    }
+    assert_eq!(text.matches("Command fastgate times").count(), 2, "{text}");
+    // The tile counts rows.
+    let open = rows(&screen).len() - 1;
+    assert!(text.contains(&format!("{open} open")), "{screen}");
+}
+
+#[test]
+fn tab_chooses_the_next_way_and_x_keeps_the_same_one() {
+    let mut stage = on(&story(), "");
+    let status = |stage: &mut Stage| {
+        let text = said(&stage.screen(ROOMY.0, 90));
+        let at = text.find("x sets it Its ID ").expect("a status to set");
+        text[at..].chars().skip(17).take(8).collect::<String>()
+    };
+    assert_eq!(status(&mut stage), "5a1c09e2");
+    stage.press("tab");
+    assert_eq!(status(&mut stage), "7e20b6a4");
+    // It goes behind the open one once it is closed, and x still moves it.
+    for _ in 0..4 {
+        stage.press("x");
+        assert_eq!(status(&mut stage), "7e20b6a4");
+    }
+    stage.press("V");
+    assert_eq!(status(&mut stage), "5a1c09e2");
+    let mut one = marked(&story(), "rust: set the end");
+    one.press("tab");
+    let screen = one.screen(ROOMY.0, ROOMY.1);
+    assert!(screen.contains("no other way to choose"), "{screen}");
+}
+
+#[test]
+fn what_nobody_can_act_on_is_counted_in_the_last_line_and_l_shows_it() {
+    let screen = on(&story(), "end").screen(ROOMY.0, ROOMY.1);
+    let listed = rows(&screen);
+    let last = listed.last().expect("rows");
+    assert!(last.starts_with("1 more left out. l shows it"), "{screen}");
+    assert!(
+        !listed.iter().any(|row| row.ends_with("unknown")),
+        "{screen}"
+    );
+    let why = "Left out 1 with no measured gain";
+    assert!(said(&screen).contains(why), "{screen}");
+    for key in ["l", "enter"] {
+        let mut stage = on(&story(), "end");
+        stage.press(key);
+        let screen = stage.screen(ROOMY.0, ROOMY.1);
+        let all = rows(&screen);
+        assert_eq!(all.len(), listed.len() + 1, "{screen}");
+        let last = all.last().expect("rows");
+        assert!(last.starts_with("fastgate: find what made it slower"));
+        assert!(last.ends_with("unknown"), "{screen}");
+        stage.press("l");
+        assert_eq!(rows(&stage.screen(ROOMY.0, ROOMY.1)), listed);
+    }
+    let mut elsewhere = Stage::new(story());
+    elsewhere.press("2 l");
+    let screen = elsewhere.screen(ROOMY.0, ROOMY.1);
+    assert!(
+        screen.contains("Only Improve leaves something out"),
+        "{screen}"
+    );
+}
+
+#[test]
+fn no_row_is_cut_where_the_page_is_wide_or_the_list_stands_over_the_details() {
+    for size in (120..=190).step_by(5).map(|wide| (wide, 50)) {
+        let mut stage = Stage::new(story());
+        stage.styled(size.0, size.1);
+        stage.press("7");
+        let screen = stage.screen(size.0, size.1);
+        for (finding, _) in &told().worth.first {
+            assert!(screen.contains(&finding.title), "{finding:?} {screen}");
+        }
+    }
+    // With one project its column says nothing.
+    let screen = super::at(&story(), "p harbor enter");
+    assert!(!screen.contains(" PROJECT"), "{screen}");
+}
+
+#[test]
 fn the_same_project_filter_goes_to_the_program_and_to_the_stored_ones() {
-    let stage = on(&story(), "p harbor enter");
-    let screen = stage.screen(ROOMY.0, ROOMY.1);
+    let screen = on(&story(), "p harbor enter l").screen(ROOMY.0, ROOMY.1);
     let rows = rows(&screen);
-    assert!(rows.iter().any(|row| row.starts_with("api set the end")));
-    assert!(rows.iter().any(|row| row.contains("slowdown in api")));
-    let other = ["fastgate", "rust", "queue"];
+    assert!(rows.iter().any(|row| row.starts_with("api: set the end")));
+    assert!(rows.iter().any(|row| row.starts_with("api: slower since")));
+    let other = ["fastgate:", "rust:", "queue"];
     let other = |row: &String| other.iter().any(|name| row.contains(name));
     assert!(!rows.iter().any(other), "{screen}");
 }
 
 #[test]
 fn enter_opens_the_target_on_speed_and_copies_the_path_of_a_folder() {
-    let mut stage = marked(&story(), "api set the end");
+    let mut stage = marked(&story(), "api: set the end");
     stage.press("enter");
     assert_eq!(stage.app().page, Page::Speed);
-    let mut stage = marked(&story(), "Delete the builds");
+    let mut stage = marked(&story(), "delete its builds");
     stage.press("enter");
     assert_eq!(stage.app().page, Page::Improve);
     let did = format!("{:?}", stage.did);
@@ -77,25 +169,25 @@ fn a_command_is_copied_with_the_folder_it_must_run_in() {
         stage.press("c");
         format!("{:?}", stage.did)
     };
-    let harbor = copied("slowdown in api");
+    let harbor = copied("api: slower since");
     assert!(harbor.contains("cd /home/dev/projects/harbor/"), "{harbor}");
     let command = "&& fastgate times --slowest 20 -- api";
     assert!(harbor.contains(command), "{harbor}");
     // The folder in view is already fastgate's.
-    let here = copied("Split queue");
+    let here = copied("fastgate: set the end");
     assert!(!here.contains("cd /home"), "{here}");
 }
 
 #[test]
 fn the_danger_of_a_deletion_stands_with_it() {
-    let screen = marked(&story(), "Delete the builds").screen(ROOMY.0, ROOMY.1);
+    let screen = marked(&story(), "delete its builds").screen(ROOMY.0, ROOMY.1);
     let says = "Careful Delete only the folders named target in it, not the worktree.";
     assert!(said(&screen).contains(says), "{screen}");
 }
 
 #[test]
 fn a_folder_that_is_small_or_in_use_is_not_offered() {
-    let unused = |doc: &Status| super::at(doc, "").contains("Delete the builds");
+    let unused = |doc: &Status| super::at(doc, "").contains("delete its builds");
     assert!(unused(&story()));
     let mut small = story();
     if let Part::Read(analytics) = &mut small.analytics
@@ -129,12 +221,13 @@ fn a_change_that_wins_nothing_says_so_and_stands_after_all_that_win_something() 
     let mut stage = Stage::new(doc);
     stage.analyses.follows = Some(KEY);
     stage.styled(ROOMY.0, ROOMY.1);
-    stage.press("7 end");
+    stage.press("7 l end");
     let screen = stage.screen(ROOMY.0, ROOMY.1);
     let rows = rows(&screen);
     let last = rows.last().expect("rows");
+    let says = "web: review its slowest cases";
     assert!(
-        last.starts_with(KEY) && last.ends_with("nothing"),
+        last.starts_with(says) && last.ends_with("nothing"),
         "{screen}"
     );
     let says = "Time nothing: no run of the last 7 days waited for its target alone";

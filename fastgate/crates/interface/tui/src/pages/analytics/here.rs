@@ -98,6 +98,7 @@ impl<'a> Here<'a> {
             cells,
             name: say::command(run),
             facts: std::iter::once(of_run).chain(facts).collect(),
+            parts: Vec::new(),
             more: self.of_run(run),
             goes: self.run(run),
         }

@@ -309,6 +309,11 @@ impl Stage {
         let found = all.find_map(|p| p.tracked.iter_mut().find(|t| t.key == key));
         let saved = found.map(|tracked| {
             tracked.status = status.to_owned();
+            tracked.set = Some(fastgate_status::StatusSet {
+                by: "person".into(),
+                at_ms: doc.at_ms,
+                fastgate: Some(doc.fastgate.clone()),
+            });
             tracked.id.clone()
         });
         let saved = saved.ok_or_else(|| "fastgate no longer tracks this suggestion".to_owned());

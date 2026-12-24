@@ -4,13 +4,14 @@
 
 pub(crate) mod facts;
 mod table;
-pub(crate) use table::{Cell, Goes, Head, List, More, Row};
+pub(crate) use table::{Cell, Goes, Head, List, More, Part, Row};
 
 use crate::cx::{Cx, Gap};
+use crate::fmt;
 use crate::pages::{Copied, Detail, Drawn, Enter, Item, Page, Room, RowKey, Section, Tile};
 use crate::say::fitting;
 use crate::theme::Role;
-use crate::widgets::details::{Shown, command, lead};
+use crate::widgets::details::{Shown, command, heading, lead};
 use ratatui::text::Line;
 
 /// A key number and what stands under it, each from its longest form to its shortest.
@@ -37,14 +38,50 @@ impl Number {
 
     /// The first `most` of them side by side.
     pub(crate) fn tiles(cx: &Cx<'_>, numbers: &[Self], most: usize) -> Vec<Tile> {
-        let most = most.min(numbers.len());
-        let room = cx.tile_room(u16::try_from(most).unwrap_or(1));
-        let tile = |number: &Self| Tile {
+        let numbers = &numbers[..most.min(numbers.len())];
+        let tile = |(number, room): (&Self, usize)| Tile {
             label: number.name.to_owned(),
             value: Line::raw(fitting(&number.says, room)),
             context: Line::from(cx.theme.span(Role::Dim, fitting(&number.under, room))),
         };
-        numbers.iter().take(most).map(tile).collect()
+        numbers.iter().zip(rooms(cx, numbers)).map(tile).collect()
+    }
+
+    /// The cells of its words in their longest forms, each no wider than `most`. `None` when a
+    /// line has no form as short as that, or when its name needs more.
+    fn cells(&self, most: usize) -> Option<usize> {
+        let name = fmt::cells(self.name) + 1;
+        let of = |forms: &Vec<String>| match forms.is_empty() {
+            true => Some(0),
+            false => forms.iter().map(|f| fmt::cells(f)).find(|f| *f <= most),
+        };
+        let words = of(&self.says)?.max(of(&self.under)?).max(name);
+        (words <= most).then_some(words)
+    }
+}
+
+/// The cells inside each tile. While the row does not hold them, the widest one that has shorter
+/// words takes them. Where none has any, all share the row alike, and what is longer is cut.
+fn rooms(cx: &Cx<'_>, numbers: &[Number]) -> Vec<usize> {
+    let longest = |number: &Number| number.cells(usize::MAX).unwrap_or(0);
+    let mut rooms: Vec<usize> = numbers.iter().map(longest).collect();
+    loop {
+        let wide = |room: &usize| u16::try_from(room + 2).unwrap_or(u16::MAX);
+        if cx.tiles_hold(&rooms.iter().map(wide).collect::<Vec<_>>()) {
+            return rooms;
+        }
+        let shorter = numbers.iter().zip(&rooms).enumerate();
+        let shorter = shorter.filter_map(|(at, (number, room))| {
+            let cells = number.cells(room.checked_sub(1)?)?;
+            Some((*room, at, cells))
+        });
+        match shorter.max() {
+            Some((_, at, cells)) => rooms[at] = cells,
+            None => {
+                let even = cx.tile_room(u16::try_from(numbers.len()).unwrap_or(1));
+                return vec![even; numbers.len()];
+            }
+        }
     }
 }
 
@@ -112,12 +149,21 @@ impl Lists {
         let mut lines = lead(t, &crate::clean::text(&row.name), room.width);
         lines.push(Line::default());
         lines.extend(facts::lines(t, &row.facts, room.width));
-        lines.push(Line::default());
-        let shown = Shown::Command {
-            text: &row.more.text,
-            note: row.more.note.as_deref(),
-        };
-        lines.extend(command(t, row.more.name, shown, room.width));
+        for part in &row.parts {
+            lines.push(Line::default());
+            lines.push(heading(t, &part.title, room.width));
+            lines.extend(lead(t, &crate::clean::text(&part.name), room.width));
+            lines.push(Line::default());
+            lines.extend(facts::lines(t, &part.facts, room.width));
+        }
+        if row.parts.is_empty() {
+            lines.push(Line::default());
+            let shown = Shown::Command {
+                text: &row.more.text,
+                note: row.more.note.as_deref(),
+            };
+            lines.extend(command(t, row.more.name, shown, room.width));
+        }
         lines.truncate(usize::from(room.rows));
         Detail::details(Line::default(), lines)
     }
@@ -142,6 +188,7 @@ impl Lists {
                 go(Page::Speed, RowKey::target(project, kind, target))
             }
             Goes::Finding(key) => go(Page::Improve, RowKey(key.clone())),
+            Goes::LeftOut => Enter::LeftOut,
             // The lists of the other pages hold less than what was read here. The command tells of
             // every kept run.
             _ => Enter::Copy,
@@ -158,8 +205,11 @@ impl Lists {
     }
 
     pub(crate) fn run_id(&self, at: usize) -> Option<String> {
-        let mut facts = self.row_at(at)?.facts.iter().flatten();
-        facts.find(|fact| fact.is_id).map(|fact| fact.says.clone())
+        let row = self.row_at(at)?;
+        let of_parts = row.parts.iter().flat_map(|part| &part.facts);
+        let mut facts = row.facts.iter().chain(of_parts).flatten();
+        let id = facts.find(|fact| fact.is == facts::Is::Id);
+        id.map(|fact| fact.says.clone())
     }
 
     pub(crate) fn linked_run(&self, cx: &Cx<'_>, at: usize) -> Option<String> {

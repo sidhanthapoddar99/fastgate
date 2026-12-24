@@ -9,7 +9,7 @@ use crate::app::opened::{Opened, Pane};
 use crate::app::{App, Notice, Shown};
 use crate::copy::Takes;
 use crate::fmt;
-use crate::pages::{Copied, Enter, Page};
+use crate::pages::{Copied, Enter, Item, Page};
 use crate::shell::layout::NOTICE;
 use crate::shell::{lines_at, put};
 use crate::theme::Role;
@@ -189,6 +189,8 @@ fn deeper(app: &App) -> String {
         Enter::Setting => "open",
         Enter::Choose(_) => "change",
         Enter::Copy => "copy",
+        Enter::LeftOut if app.scope.worth.all => "hide them",
+        Enter::LeftOut => "show them",
         Enter::CheckUpdates => "look now",
         Enter::InstallUpdate if app.upgrade.offer().is_some() => "install",
         Enter::InstallUpdate => "why not",
@@ -244,6 +246,9 @@ fn of_page(app: &App, at: impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
             }
             hints.push(at(Act::Source, "export", 6));
         }
+        if app.page == Page::Improve {
+            hints.extend(improve_keys(app, &at));
+        }
         hints.push(at(Act::Explain, "explain", 3));
     }
     if let Some(word) = undoes(app) {
@@ -277,6 +282,27 @@ fn project_keys(app: &App, at: &impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
         hints.push(at(Act::RemoveProjects, "remove", 1));
     }
     hints
+}
+
+/// What Improve offers for the selected row, and for what its list leaves out.
+fn improve_keys(app: &App, at: &impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
+    let Some(shown) = &app.shown else {
+        return Vec::new();
+    };
+    let ways = app
+        .selected()
+        .map_or(0, |row| shown.model.ways(row).keys.len());
+    let is_line = |item: &Item| item.key.0 == crate::pages::improve::LEFT_OUT;
+    let keys = [
+        (ways > 0, at(Act::Mark, "status", 3)),
+        (ways > 1, at(Act::Tab(1), "other way", 2)),
+        (
+            shown.fixed.items.iter().any(is_line),
+            at(Act::LeftOut, "left out", 5),
+        ),
+    ];
+    let offered = keys.into_iter().filter(|(offers, _)| *offers);
+    offered.map(|(_, hint)| hint).collect()
 }
 
 /// `m` and `b`, on the tabs whose graphs they change.

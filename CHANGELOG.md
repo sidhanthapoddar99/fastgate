@@ -5,12 +5,16 @@
 Added
 
 - **The live view's page Analytics shows where the time of your runs went.** Its tabs are Summary, Compare, Waits, Reuse and Failures, and each says what its command says: `fastgate analyze`, and `compare`, `machine`, `reuse` and `failures` after it. `t` changes the days and `p` the project, and `c` copies the command. The page opens at once and reads the runs in the background.
-- **Compare holds the runs against the days before, or against another version of fastgate** (`w`). A row says less, more, no clear difference or too few runs, as the command does.
+- **Compare holds the runs against the days before, or against another version of fastgate** (`w`). It counts how many targets got clearly faster or slower, and a row says how much less or more, no clear difference or too few runs, as the command does.
 - **`e` on Analytics reads an export from another machine:** one of the zips that `fastgate export` wrote, with every tab.
 
 Changed
 
 - **The live view's page Improve is one list of what to change first.** It holds the suggestions of your gates, the findings of `fastgate analyze` and the build folders that no run used for a week, with the time or the disk room that each can win. The most time comes first. Before, it worked out some numbers of its own that no command showed.
+- **On Improve, one target and one cause are one row.** Its details say what it costs and every way to change it, such as splitting the target or looking at its slowest cases, each with its status and its command. `Tab` goes to the next way, and `x` sets the status of the one in view. A row says the target first and then what to do, and never a key such as `FG6914:test:api:`.
+- **Improve leaves out what nobody can act on:** suggestions that the last gate no longer found, and those with no measured gain. The last line says how many there are, and `l` shows them. One that a person marked stays in the list while a gate finds it.
+- **`fastgate improve` prints the same list,** joined in the same way with the findings of `fastgate analyze`. `--all` lists what is left out too. `--json` always holds everything, with the new list `changes`.
+- `fastgate analyze compare` says "faster" and "slower" for time. For core time and threads used it still says "less" and "more".
 - `fastgate improve` counts for a single long test at most what splitting it wins. Before, it gave the test the whole time of its target.
 
 ## 0.7.2

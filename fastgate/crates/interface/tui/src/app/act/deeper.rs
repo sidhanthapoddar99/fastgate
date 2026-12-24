@@ -53,6 +53,10 @@ impl App {
             Enter::Setting => self.open_setting(None),
             Enter::Choose(key) => self.open_setting(Some(&key)),
             Enter::Copy => self.copy(),
+            Enter::LeftOut => {
+                self.left_out();
+                Vec::new()
+            }
             Enter::CheckUpdates => self.check_updates(),
             Enter::InstallUpdate => self.install_update(),
             Enter::Export => self.start_export(),

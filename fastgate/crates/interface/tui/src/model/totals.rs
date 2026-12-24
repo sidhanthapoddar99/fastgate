@@ -63,6 +63,8 @@ pub(crate) struct Scope {
     pub(crate) look: super::look::Look,
     /// How Analytics is.
     pub(crate) study: super::study::Study,
+    /// What Improve shows beside its list.
+    pub(crate) worth: super::worth::Worth,
     /// Runs given `--filter` or `--case` are shown. They are hidden at first, because an agent
     /// makes many and each tells little of how the project goes.
     pub(crate) narrowed: bool,

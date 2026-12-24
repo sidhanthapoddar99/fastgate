@@ -147,12 +147,18 @@ fn a_person_sets_a_suggestions_status_and_every_reader_sees_it() {
     assert_eq!(doc["tracked"][0]["id"], SPLIT_ID);
     assert_eq!(doc["tracked"][0]["seen"], 3);
     let shown = crate::common::stdout(&sample.run(&["improve"]));
+    // No run says what it can win.
+    let says = "left out: 1 with no measured gain. `fastgate improve --all` lists them\n";
+    assert!(shown.contains(says) && !shown.contains(SPLIT_ID), "{shown}");
+    let shown = crate::common::stdout(&sample.run(&["improve", "--all"]));
     // Written before fastgate kept which run found it.
-    let line = format!(
-        "{SPLIT_ID}  not-started     unknown      3  unknown    unknown    Split cli-tests into smaller \
-         targets by its test groups\n"
+    let lines = format!(
+        " unknown  cli-tests: split it into smaller targets
+          {SPLIT_ID}  not-started    split it into smaller targets
+                    seen 3 times, first by an unknown run, last by an unknown run
+                    see more: fastgate plan --json\n"
     );
-    assert!(shown.contains(&line), "{shown}");
+    assert!(shown.contains(&lines), "{shown}");
 
     let (doc, out) = sample.json(&["improve", "set", SPLIT_ID, "in-progress"]);
     assert_eq!(code(&out), 0, "{doc}");
@@ -212,8 +218,28 @@ fn a_suggestion_says_what_it_can_win_and_the_most_comes_first() {
     assert_eq!(rows[0]["id"], SPLIT_ID);
     assert_eq!(rows[0]["time_ms"], ran["time_ms"], "one rule gives both");
     assert_eq!(rows[1]["time_ms"], Value::Null, "{doc}");
+    // The finding and the suggestion that answers it are one entry, in the words of `analyze`.
+    let changes = doc["changes"].as_array().expect("changes");
+    for field in ["title", "message", "time_ms", "sure"] {
+        assert_eq!(changes[0][field], ran[field], "{field}");
+    }
+    assert_eq!(changes[0]["suggestions"], json!([SPLIT_ID]));
+    let of_its_own = |id: &Value| {
+        let mut others = changes[1..].iter();
+        !others.any(|c| {
+            c["suggestions"]
+                .as_array()
+                .is_some_and(|ids| ids.contains(id))
+        })
+    };
+    assert!(of_its_own(&json!(SPLIT_ID)), "one entry has it: {doc}");
+    let missed = changes.last().expect("the one about docs");
+    assert_eq!(missed["left_out"], "not_found", "{doc}");
     let text = crate::common::stdout(&sample.run(&["improve"]));
+    let entry = format!("  {}\n", ran["title"].as_str().expect("a title"));
+    assert!(text.contains(&entry), "{text}");
     assert!(text.contains("last 7 days"), "{text}");
+    assert!(!text.contains("docs"), "the last gate missed it: {text}");
 }
 
 #[test]
@@ -258,11 +284,11 @@ fn a_suggestion_without_a_time_says_why_and_takes_none_of_another_kind() {
     assert_eq!(why("FG6910:lint:cli-tests:"), (true, json!("unknown")));
     assert_eq!(why("FG6914:test:cli-tests:"), (true, json!("older")));
     assert_eq!(why("FG6910:test:cli-tests:"), (true, json!("closed")));
-    let text = crate::common::stdout(&sample.run(&["improve"]));
+    let text = crate::common::stdout(&sample.run(&["improve", "--all"]));
     for said in [
-        "  older ",
+        "   older  cli-tests: find what made it slower",
         "older: its target got slower before",
-        "dropped               -  ",
+        "  dropped        split its longest case",
     ] {
         assert!(text.contains(said), "{said}: {text}");
     }

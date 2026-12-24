@@ -91,7 +91,7 @@ fn two_periods_and_two_versions_give_one_answer_from_a_store_and_from_its_export
         "after: 6 runs of fastgate 0.7.1",
         "50% less",
         "at least 5 runs",
-        "  time          1 less, 0 more, 0 no clear difference; 1 of the clear ones can be a wait",
+        "  time          1 faster, 0 slower, 0 no clear difference; 1 of the clear ones can be a wait",
         "50% less, can be a wait",
         "not compared of 6 after: 1 not green",
     ] {

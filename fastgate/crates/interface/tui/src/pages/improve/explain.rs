@@ -1,6 +1,5 @@
 //! What `?` says of Improve.
 
-use super::rows;
 use crate::cx::{Cx, Gap};
 use crate::fmt;
 
@@ -15,8 +14,9 @@ pub(super) const WORDS: &[(&str, &str)] = &[
          runs of the last 7 days. For a build folder it is the room that it gives back once.",
     ),
     (
-        "One target",
-        "Suggestions about one target share one time, so do not add them up.",
+        "One row",
+        "One target and one cause are one row, with the most that one change of it wins. The \
+         details name each way to do it, and Tab goes to the next one.",
     ),
     ("measured", "So much time went there."),
     (
@@ -28,8 +28,9 @@ pub(super) const WORDS: &[(&str, &str)] = &[
         "Worked out from records that do not say it themselves.",
     ),
     (
-        "unknown",
-        "The kept runs do not say what it wins, as for one case of a target.",
+        "left out",
+        "What the last gate did not find any more, and what has no measured gain, such as one \
+         case of a target. l shows them. One that a person marked stays in the list.",
     ),
     (
         "Status",
@@ -37,9 +38,18 @@ pub(super) const WORDS: &[(&str, &str)] = &[
          again. fastgate calls one fixed when 10 analyses in a row miss it, and not addressed \
          is one called fixed that came back. A finding of the last 7 days has none.",
     ),
+    (
+        "▸ ! ✓ –",
+        "In progress, not addressed, fixed, and dropped or gone. One that is not started has \
+         no sign.",
+    ),
 ];
 
-pub(super) fn of(cx: &Cx<'_>, gap: Option<&Gap>) -> Vec<(String, String)> {
+pub(super) fn of(
+    cx: &Cx<'_>,
+    gap: Option<&Gap>,
+    left_out: Option<&(usize, String)>,
+) -> Vec<(String, String)> {
     let mut said = Vec::new();
     let mut say = |name: &str, text: String| said.push((name.to_owned(), text));
     if let Some(gap) = gap {
@@ -48,12 +58,10 @@ pub(super) fn of(cx: &Cx<'_>, gap: Option<&Gap>) -> Vec<(String, String)> {
     if let Err(gap) = cx.insights() {
         say("Stored ones", format!("{}: {}.", fmt::UNKNOWN, gap.why()));
     }
-    let closed = rows::left_out(cx);
-    if closed > 0 {
-        let closed = fmt::count(closed as u64, "closed one", "closed ones");
+    if let Some((_, why)) = left_out {
         say(
-            "Not here",
-            format!("{closed} that no analysis finds any more. `fastgate improve` lists them."),
+            "Left out now",
+            format!("{why}. `fastgate improve --all` lists them too."),
         );
     }
     if let Some(here) = cx.facts.here.as_deref() {

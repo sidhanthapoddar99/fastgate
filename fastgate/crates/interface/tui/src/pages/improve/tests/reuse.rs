@@ -6,14 +6,14 @@ use fastgate_status::{Part, Status};
 
 /// Whether the detail of the target that never reuses a pass names the setting.
 fn offered(doc: &Status) -> bool {
-    let screen = marked(doc, "fastgate reused no pass").screen(240, 60);
+    let screen = marked(doc, "runs though already green").screen(240, 60);
     assert!(screen.contains("│ Evidence"), "{screen}");
     screen.contains("cache-inputs = \"declared\"")
 }
 
 #[test]
 fn a_target_that_never_reuses_gets_the_setting_its_place_and_its_danger() {
-    let screen = marked(&story(), "fastgate reused no pass").screen(240, 60);
+    let screen = marked(&story(), "runs though already green").screen(240, 60);
     let screen = super::said(&screen);
     for says in [
         "One way cache-inputs = \"declared\"",
@@ -80,5 +80,5 @@ fn only_a_rust_target_whose_settings_are_in_view_gets_it() {
     let mut stage = on(&unread, "p fastgate enter");
     let shown = stage.app().scope.project.clone();
     assert_eq!(shown.as_deref(), Some(FASTGATE));
-    assert!(stage.screen(240, 48).contains("fastgate reused no pass"));
+    assert!(stage.screen(240, 48).contains("though already green"));
 }

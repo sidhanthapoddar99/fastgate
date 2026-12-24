@@ -67,8 +67,18 @@ fn marked(doc: &Status, what: &str) -> Stage {
     stage
 }
 
-/// The rows of the list, as their cells: the text of its box under the column heads.
+/// The rows of the list without the sign of their status, which [`signed`] has.
 fn rows(screen: &str) -> Vec<String> {
+    let rows = signed(screen).into_iter();
+    rows.map(|row| {
+        row.trim_start_matches(['▸', '!', '✓', '–', '?', ' '])
+            .to_owned()
+    })
+    .collect()
+}
+
+/// The rows of the list, as their cells: the text of its box under the column heads.
+fn signed(screen: &str) -> Vec<String> {
     let mut lines = screen.lines().skip_while(|l| !l.contains(" SUGGESTION "));
     lines.next();
     // The menu's box, then the list's.

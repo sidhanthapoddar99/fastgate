@@ -1,5 +1,6 @@
 //! The rules of every answer, over commands made by hand.
 
+mod advice;
 mod compare;
 mod failures;
 mod filters;

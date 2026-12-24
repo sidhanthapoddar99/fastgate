@@ -135,6 +135,7 @@ fn causes(here: &Here<'_>, several: bool, failures: &Failures) -> List {
             cells,
             name: cause(met),
             facts,
+            parts: Vec::new(),
             more: here.of_run(&met.last),
             goes: here.run(&met.last),
         }
@@ -203,6 +204,7 @@ fn both_ways(here: &Here<'_>, several: bool, failures: &Failures) -> List {
             cells,
             name: of.target.clone(),
             facts,
+            parts: Vec::new(),
             more: here.of_run(&of.last),
             goes: here.run(&of.last),
         }

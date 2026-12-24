@@ -1,81 +1,117 @@
-//! The table `fastgate improve` prints.
+//! The list `fastgate improve` prints.
 
-use super::Row;
+use super::list::{Change, List, Row};
 use fastgate_analytics::insights::track;
 use fastgate_analyze::NoTime;
 use fastgate_base::format::duration;
 use fastgate_status::{ShownBy, Tracked};
 use std::fmt::Write as _;
 
-/// One line per suggestion: its id, status, what it can win, how many refreshes saw it, its first and last run, and
-/// what to change. One the last gate no longer found shows its key. The closed ones stand apart,
-/// after those still open. `mine` is the version that is installed.
-pub(super) fn text(rows: &[Row], mine: &str) -> String {
-    if rows.is_empty() {
+/// Each entry with its time and its suggestions under it, and what is left out. `all`: list that
+/// too. `mine` is the version that is installed.
+pub(super) fn text(list: &List, all: bool, mine: &str) -> String {
+    if list.changes.is_empty() {
         return "no suggestions yet: each `fastgate gate` stores what it finds\n".into();
     }
-    let runs = |row: &Row| [&row.tracked.first, &row.tracked.last].map(|by| named(by.as_ref()));
-    let wide = rows.iter().flat_map(runs).map(|run| run.len());
-    let wide = wide.max().unwrap_or(0).max("first run".len());
-    let mut body = format!(
-        "{:<8}  {:<13}  {:>8}  {:>5}  {:<wide$}  {:<wide$}  suggestion\n",
-        "id", "status", "time", "seen", "first run", "last run"
-    );
-    let (closed, open): (Vec<&Row>, _) = rows.iter().partition(|row| closed(&row.tracked.status));
-    for (at, row) in open.iter().chain(&closed).enumerate() {
-        if at == open.len() {
-            body.push_str("closed:\n");
-        }
-        let Row {
-            tracked,
-            message,
-            time_ms,
-            no_time,
-        } = row;
-        let time = match (time_ms, no_time) {
-            (Some(time), _) => duration(*time),
-            (None, Some(NoTime::Closed)) => "-".to_owned(),
-            (None, Some(NoTime::Older)) => "older".to_owned(),
-            (None, Some(NoTime::Unknown) | None) => "unknown".to_owned(),
+    let (listed, aside): (Vec<&Change>, _) =
+        (list.changes.iter()).partition(|change| change.left_out.is_none());
+    let mut body = match listed.is_empty() {
+        true => "nothing to change was found\n".to_owned(),
+        false => format!("{:>TIME$}  what to change\n", "time"),
+    };
+    let mut shown = listed.clone();
+    for change in &listed {
+        write(&mut body, list, change, all);
+    }
+    if let Some((_, words)) = &list.left_out {
+        let how = match all {
+            true => ":",
+            false => ". `fastgate improve --all` lists them",
         };
-        let said = message.as_deref().map_or(tracked.key.as_str(), headline);
-        let [first, last] = runs(row);
-        let _ = writeln!(
-            body,
-            "{:<8}  {:<13}  {time:>8}  {:>5}  {first:<wide$}  {last:<wide$}  {said}{}",
-            tracked.id,
-            tracked.status,
-            tracked.seen,
-            gone(tracked)
-        );
+        let _ = writeln!(body, "left out: {words}{how}");
     }
-    if rows.iter().any(|row| row.time_ms.is_some()) {
-        body.push_str(TIME);
+    if all {
+        for change in &aside {
+            write(&mut body, list, change, all);
+        }
+        shown.extend(aside);
     }
-    if rows.iter().any(|row| row.no_time == Some(NoTime::Older)) {
+    if shown.iter().any(|change| change.time_ms.is_some()) {
+        body.push_str(TIMES);
+    }
+    if shown.iter().any(|c| c.no_time == Some(NoTime::Older)) {
         body.push_str(OLDER);
     }
-    body.push_str(&not_looked(&open, mine));
+    body.push_str(&not_looked(&list.rows, mine));
     body
 }
 
-const TIME: &str = "time: what the runs of the last 7 days could win by it at most; suggestions about one target share one time. `fastgate analyze` shows what else cost time\n";
+/// The cells of the column with the times.
+const TIME: usize = 8;
+/// What stands under an entry starts here, and what stands under one of its suggestions there.
+const UNDER: usize = TIME + 2;
+const DEEPER: usize = UNDER + 10;
+
+const TIMES: &str = "time: what the runs of the last 7 days could win by one change of the entry at most, so do not add up those of one target. `fastgate analyze` shows how it is worked out\n";
 
 const OLDER: &str = "older: its target got slower before the last 7 days. `fastgate analyze trend <target> --since 30d` shows when\n";
 
-/// The version and the ID of a run, as the table shows them.
-fn named(by: Option<&ShownBy>) -> String {
-    match by {
-        Some(by) => {
-            let id = by.short_id.as_deref().unwrap_or("not kept");
-            format!("{} {id}", by.fastgate)
-        }
-        None => "unknown".into(),
+fn write(body: &mut String, list: &List, change: &Change, all: bool) {
+    let time = time(change.time_ms, change.no_time);
+    let _ = writeln!(body, "{time:>TIME$}  {}", change.title);
+    if let Some(next) = &change.next {
+        let _ = writeln!(body, "{:UNDER$}see more: {}", "", next.join(" "));
+    }
+    // What is left out of an entry that is in the list is left out here too.
+    let others = change.others.iter().filter(|_| all);
+    let rows = change.suggestions.iter().chain(others);
+    for row in rows.filter_map(|id| list.row(id)) {
+        suggestion(body, row);
     }
 }
 
-pub(super) fn closed(status: &str) -> bool {
-    matches!(status, "fixed" | "dropped" | track::GONE)
+fn time(time_ms: Option<u64>, no_time: Option<NoTime>) -> String {
+    match (time_ms, no_time) {
+        (Some(time), _) => duration(time),
+        (None, Some(NoTime::Closed)) => "-".to_owned(),
+        (None, Some(NoTime::Older)) => "older".to_owned(),
+        (None, Some(NoTime::Unknown) | None) => "unknown".to_owned(),
+    }
+}
+
+/// What it asks for behind its id and its status, its history, and the command that shows more.
+fn suggestion(body: &mut String, row: &Row) {
+    let tracked = &row.tracked;
+    let _ = writeln!(
+        body,
+        "{:UNDER$}{:<8}  {:<13}  {}{}",
+        "",
+        tracked.id,
+        tracked.status,
+        row.to_do,
+        gone(tracked)
+    );
+    let times = if tracked.seen == 1 { "time" } else { "times" };
+    let [first, last] = [&tracked.first, &tracked.last].map(|by| named(by.as_ref()));
+    let _ = writeln!(
+        body,
+        "{:DEEPER$}seen {} {times}, first by {first}, last by {last}",
+        "", tracked.seen
+    );
+    if let Some(next) = row.next.as_ref().filter(|next| !next.is_empty()) {
+        let _ = writeln!(body, "{:DEEPER$}see more: {}", "", next.join(" "));
+    }
+}
+
+/// The version and the ID of a run.
+fn named(by: Option<&ShownBy>) -> String {
+    match by {
+        Some(by) => match &by.short_id {
+            Some(id) => format!("{} in run {id}", by.fastgate),
+            None => format!("{} in a run that is not kept", by.fastgate),
+        },
+        None => "an unknown run".into(),
+    }
 }
 
 /// Which version no longer finds one that is gone.
@@ -88,108 +124,14 @@ fn gone(tracked: &Tracked) -> String {
 }
 
 /// Says that the installed version has not looked yet, when all the open ones are of others.
-fn not_looked(open: &[&Row], mine: &str) -> String {
-    let mut found = open.iter().filter_map(|row| row.tracked.last.as_ref());
-    match open.is_empty() || found.any(|by| by.fastgate == mine) {
+fn not_looked(rows: &[Row], mine: &str) -> String {
+    let open = || rows.iter().filter(|row| !row.tracked.closed());
+    let mut found = open().filter_map(|row| row.tracked.last.as_ref());
+    match open().count() == 0 || found.any(|by| by.fastgate == mine) {
         true => String::new(),
         false => format!("fastgate {mine} looks when the next run ends\n"),
     }
 }
 
-/// The first sentence of a suggestion, which says what to change.
-fn headline(message: &str) -> &str {
-    message.split_once(". ").map_or(message, |(first, _)| first)
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use fastgate_status::StatusSet;
-
-    const FIRST: &str = "0a1b2c3d4e5f";
-
-    fn row(status: &str, message: Option<&str>) -> Row {
-        let by = |fastgate: &str, short_id: Option<&str>| {
-            Some(ShownBy {
-                fastgate: fastgate.into(),
-                short_id: short_id.map(str::to_owned),
-            })
-        };
-        Row {
-            tracked: Tracked {
-                key: "FG6918:test:cli-tests:".into(),
-                id: "1a2b3c4d".into(),
-                status: status.into(),
-                seen: 12,
-                missing: 0,
-                first_ms: 1,
-                first: by("1.0.0", None),
-                last_seen_ms: Some(2),
-                last: by("1.1.0", Some(FIRST)),
-                set: Some(StatusSet {
-                    by: "fastgate".into(),
-                    at_ms: 3,
-                    fastgate: Some("2.0.0".into()),
-                }),
-            },
-            message: message.map(str::to_owned),
-            time_ms: Some(90_000),
-            no_time: None,
-        }
-    }
-
-    #[test]
-    fn each_suggestion_is_one_line_with_its_status_its_runs_and_what_it_says() {
-        let rows = [
-            row("in-progress", None),
-            row("in-progress", Some("Split it. It is long.")),
-        ];
-        let said = text(&rows, "1.1.0");
-        for what in ["FG6918:test:cli-tests:", "Split it"] {
-            let line = format!(
-                "1a2b3c4d  in-progress       1m30s     12  1.0.0 not kept      1.1.0 {FIRST}  {what}\n"
-            );
-            assert!(said.contains(&line), "{line}\n{said}");
-        }
-        assert!(
-            !said.contains("closed") && !said.contains("looks when"),
-            "{said}"
-        );
-        let unknown = Row {
-            tracked: Tracked {
-                first: None,
-                ..row("fixed", None).tracked
-            },
-            message: None,
-            time_ms: None,
-            no_time: Some(NoTime::Unknown),
-        };
-        assert!(text(&[unknown], "1.1.0").contains("   unknown     12  unknown  "));
-        assert!(text(&[], "1.1.0").starts_with("no suggestions yet"));
-    }
-
-    #[test]
-    fn the_closed_ones_come_last_and_one_that_is_gone_names_the_version() {
-        let rows = [
-            row("gone", None),
-            row("fixed", None),
-            row("not-started", Some("Split it.")),
-        ];
-        let said = text(&rows, "2.0.0");
-        let at = |what: &str| said.find(what).unwrap_or_else(|| panic!("{what}: {said}"));
-        assert!(
-            at("Split it") < at("closed:\n") && at("closed:\n") < at("gone"),
-            "{said}"
-        );
-        assert_eq!(
-            said.matches("does not find it any more").count(),
-            1,
-            "{said}"
-        );
-        assert!(at("(fastgate 2.0.0 does not find it any more)") > 0);
-        assert!(
-            said.ends_with("fastgate 2.0.0 looks when the next run ends\n"),
-            "{said}"
-        );
-    }
-}
+mod tests;

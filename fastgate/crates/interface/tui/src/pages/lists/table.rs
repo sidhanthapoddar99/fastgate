@@ -22,10 +22,13 @@ pub(crate) struct Head {
     size: Size,
     side: Side,
     rank: u8,
+    /// The cells that it needs before a column of a higher rank may stand beside it.
+    needs: u16,
 }
 
-/// The cells that the column which takes the rest needs before another one may stand beside it.
-const REST: u16 = 22;
+/// What a column that takes the rest needs for a name, and for a sentence.
+const NAME: u16 = 22;
+const SENTENCE: u16 = 48;
 
 impl Head {
     pub(crate) fn words(name: &'static str, cells: u16, rank: u8) -> Self {
@@ -38,7 +41,18 @@ impl Head {
 
     /// The one that takes the rest. It always stands.
     pub(crate) fn rest(name: &'static str) -> Self {
-        Self::new(name, Size::Rest, Side::Left, 0)
+        Self {
+            needs: NAME,
+            ..Self::new(name, Size::Rest, Side::Left, 0)
+        }
+    }
+
+    /// The same for a sentence, which says little once it is cut.
+    pub(crate) fn sentence(name: &'static str) -> Self {
+        Self {
+            needs: SENTENCE,
+            ..Self::rest(name)
+        }
     }
 
     fn new(name: &'static str, size: Size, side: Side, rank: u8) -> Self {
@@ -47,6 +61,7 @@ impl Head {
             size,
             side,
             rank,
+            needs: 0,
         }
     }
 
@@ -63,10 +78,11 @@ impl List {
     /// The columns that have room in `width` cells.
     pub(crate) fn columns(&self, width: u16) -> Vec<Column> {
         let mut most = self.columns.iter().map(|head| head.rank).max().unwrap_or(0);
+        let rest: u16 = self.columns.iter().map(|head| head.needs).sum();
         loop {
             let kept = self.columns.iter().filter(|head| head.rank <= most);
             let columns: Vec<Column> = kept.map(Head::column).collect();
-            if most == 0 || crate::shell::layout::needs(&columns) + REST <= width {
+            if most == 0 || crate::shell::layout::needs(&columns) + rest <= width {
                 return columns;
             }
             most -= 1;
@@ -82,9 +98,20 @@ pub(crate) struct Row {
     /// What stands first in its details.
     pub(crate) name: String,
     pub(crate) facts: Vec<Group>,
-    /// What shows more of it, which `c` copies.
+    /// What stands under its facts, each under a title of its own.
+    pub(crate) parts: Vec<Part>,
+    /// What shows more of it, which `c` copies. With parts, one of them has it among its facts.
     pub(crate) more: More,
     pub(crate) goes: Goes,
+}
+
+/// A part of a row's details.
+#[derive(Clone)]
+pub(crate) struct Part {
+    pub(crate) title: String,
+    /// What it is, in its first lines.
+    pub(crate) name: String,
+    pub(crate) facts: Vec<Group>,
 }
 
 #[derive(Clone)]
@@ -125,6 +152,8 @@ pub(crate) enum Goes {
     },
     /// A finding on the page Improve, by its row there.
     Finding(String),
+    /// What Improve leaves out at first, shown or hidden again.
+    LeftOut,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

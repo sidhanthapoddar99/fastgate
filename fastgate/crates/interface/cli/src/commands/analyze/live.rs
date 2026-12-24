@@ -95,19 +95,20 @@ pub(in crate::commands) fn answer(words: &[String]) -> Result<Analyzed, Failure>
     })
 }
 
-/// Every finding about the runs that these `words` ask for, those runs, oldest first, and the moment
-/// they are read from.
+/// Every finding about the runs that these `words` ask for, those runs, oldest first, and their
+/// period.
 pub(in crate::commands) fn every_finding(
     words: &[String],
-) -> Result<(Improved, Vec<Command>, i64), Failure> {
+) -> Result<(Improved, Vec<Command>, Period), Failure> {
     let (many, findings) = summed(&parsed(words)?, usize::MAX)?;
+    let period = period(&many);
     let improved = Improved {
         read: many.read,
         cost: many.found.cost,
         worth: worth(findings),
         wins: BTreeMap::new(),
     };
-    Ok((improved, many.asked.runs, many.asked.period.since_ms))
+    Ok((improved, many.asked.runs, period))
 }
 
 pub(super) fn parsed(words: &[String]) -> Result<ArgMatches, Failure> {

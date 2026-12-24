@@ -3,7 +3,8 @@
 
 use crate::theme::Role;
 use crate::theme::Theme;
-use crate::widgets::details::named_id_line;
+use crate::widgets::command::coloured;
+use crate::widgets::details::{self, Button, named_id_line};
 use crate::widgets::{under, wrapped};
 use ratatui::text::Line;
 
@@ -15,8 +16,19 @@ pub(crate) struct Fact {
     pub(crate) name: String,
     pub(crate) says: String,
     pub(crate) role: Role,
-    /// It is a run's ID, which `i` and its button copy.
-    pub(crate) is_id: bool,
+    pub(crate) is: Is,
+}
+
+/// What a fact says, which decides how it is drawn and what copies it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Is {
+    Words,
+    /// A run's ID, which `i` and its button copy.
+    Id,
+    /// A command.
+    Command,
+    /// The command that `c` and its button copy.
+    Copied,
 }
 
 pub(crate) type Group = Vec<Fact>;
@@ -27,14 +39,22 @@ impl Fact {
             name: name.into(),
             says: crate::clean::text(says.as_ref()),
             role: Role::Text,
-            is_id: false,
+            is: Is::Words,
+        }
+    }
+
+    /// A command as a person types it. `copied`: it is the one that `c` copies.
+    pub(crate) fn command(name: impl Into<String>, text: impl AsRef<str>, copied: bool) -> Self {
+        Self {
+            is: if copied { Is::Copied } else { Is::Command },
+            ..Self::new(name, text)
         }
     }
 
     /// The ID of the run that a row is about.
     pub(crate) fn id(name: impl Into<String>, id: impl AsRef<str>) -> Self {
         Self {
-            is_id: true,
+            is: Is::Id,
             ..Self::new(name, id)
         }
     }
@@ -60,11 +80,19 @@ pub(crate) fn lines(t: &Theme, groups: &[Group], width: u16) -> Vec<Line<'static
             lines.push(Line::default());
         }
         for fact in group {
-            if fact.is_id {
-                lines.push(named_id_line(t, (&fact.name, &fact.says), (width, names)));
-                continue;
-            }
-            let says = wrapped(t, fact.role, &fact.says, width.saturating_sub(names));
+            let room = width.saturating_sub(names);
+            let says = match fact.is {
+                Is::Id => {
+                    lines.push(named_id_line(t, (&fact.name, &fact.says), (width, names)));
+                    continue;
+                }
+                Is::Words => wrapped(t, fact.role, &fact.says, room),
+                Is::Command => coloured(t, &fact.says, room),
+                Is::Copied => {
+                    let says = details::text(t, &fact.says, room);
+                    details::pressed(t, says, Button::Copy, (room, 0))
+                }
+            };
             lines.extend(under(t, (&fact.name, names), says));
         }
     }

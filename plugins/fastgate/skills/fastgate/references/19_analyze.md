@@ -124,7 +124,7 @@ Start with the first one and run its last line. The hours are time from a comman
 
 - A finding below a hundredth of the time of the runs is left out. With several projects, those in folders for temporary files are left out too, and the last line gives their time.
 - A finding says only what the records show. A run in which a target does not say when it ran counts for no target, and a time that some runs do not know names how many.
-- `fastgate improve` gives each open suggestion a time by the same rules, so its suggestions about one target all show the time of that target. From 0.8.0 a suggestion about one long test counts at most what splitting that test wins, not the whole target. `unknown` stands where the kept runs do not say, as for a single case, and `older` where the target got slower before the last 7 days.
+- `fastgate improve` gives each open suggestion a time by the same rules, so its suggestions about one target all show the time of that target. From 0.8.0 they stand under the finding that they answer, as one entry with one time, and a suggestion about one long test counts at most what splitting that test wins, not the whole target. `unknown` stands where the kept runs do not say, as for a single case, and `older` where the target got slower before the last 7 days.
 
 ## The same in the live view
 
@@ -137,7 +137,7 @@ From 0.8.0 the live view (`fastgate tui`) shows a person these answers, made by 
 | Analytics, Waits | `fastgate analyze machine` |
 | Analytics, Reuse | `fastgate analyze reuse` |
 | Analytics, Failures | `fastgate analyze failures` |
-| Improve | `fastgate improve` and the findings of `fastgate analyze`, always for the last 7 days |
+| Improve | `fastgate improve`, always for the last 7 days, and the build folders that no run used for a week |
 
 `t` changes the days, `p` the project, `e` reads a zip that `fastgate export` wrote, and `c` copies the command with the same choices. When a person tells you a number from there, run that command.
 

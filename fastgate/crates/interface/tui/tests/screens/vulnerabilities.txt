@@ -424,20 +424,20 @@
  │                    │ │ Lists             u reads them again from the internet, beside the     │ │            --filter or --case                            │
  │                    │ │                   view. fastgate does so by itself after a run when    │ │ P          show or hide the projects in temporary        │
  │                    │ │                   they are old.                                        │ │            folders                                       │
- │                    │ │ OSV               The lists come from osv.dev, under CC BY 4.0 and     │ │ Tab        Activity and Analytics: the next tab, and     │
- │ Machine            │ │                   CC0, cut down for fastgate.                          │ │            Shift+Tab the one before, also v and V        │
- │ Processor      72% │ ╰────────────────────────────────────────────────────────────────────────╯ │ x          Improve: set the suggestion's status: in      │
- │ ━━━━━━━━━━╸━━╸──── │ ╭ Bars and charts ───────────────────────────────────────────────────────╮ │            progress, fixed, dropped, open again          │
- │ 18.8/23.1/32       │ │ ·░▓█▒     waited in line, got ready, built, tested, finished up        │ │ d          Global: take the recommended option of the    │
- │                    │ │ ━━━╸────  how much of the whole, or of the usual time                  │ │            row                                           │
- │ Memory         65% │ │ ━━━━━━━!  past the usual time, or more than is free                    │ │ D          Global: list every recommended option not     │
- │ ━━━━━━━━━━━╸────── │ │ ▃▃▄▅▆     days: ▄ is the time before them, a step is 10%               │ │            taken, and take them all                      │
- │ 18.6/41.3/64.0 GiB │ │ ▂▃▆       other small charts start at zero                             │ │ f          Global: turn on what the row says is off,     │
- │                    │ │ ·         in a small chart: no run that day                            │ │            here, with the command it names               │
- │ Writes    212 MB/s │ │ ▾         where the usual time would have ended                        │ │ Space      Global: choose the project of the row, or     │
- │                    │ ╰────────────────────────────────────────────────────────────────────────╯ │            leave it out again                            │
- │ fastgate slot-3    │                                                                            │ a          Global: choose every temporary project, or    │
- │ ○ this project     │                                                                            │            none of them                                  │
- ╰────────────────────╯                                                                            │ X          Global: show what removing the chosen         │
+ │                    │ │ OSV               The lists come from osv.dev, under CC BY 4.0 and     │ │ Tab        the next tab, on Improve the next way to      │
+ │ Machine            │ │                   CC0, cut down for fastgate.                          │ │            change the row, and Shift+Tab the one before, │
+ │ Processor      72% │ ╰────────────────────────────────────────────────────────────────────────╯ │            also v and V                                  │
+ │ ━━━━━━━━━━╸━━╸──── │ ╭ Bars and charts ───────────────────────────────────────────────────────╮ │ x          Improve: set the status of the way in view:   │
+ │ 18.8/23.1/32       │ │ ·░▓█▒     waited in line, got ready, built, tested, finished up        │ │            in progress, fixed, dropped, open again       │
+ │                    │ │ ━━━╸────  how much of the whole, or of the usual time                  │ │ l          Improve: show or hide what its list leaves    │
+ │ Memory         65% │ │ ━━━━━━━!  past the usual time, or more than is free                    │ │            out                                           │
+ │ ━━━━━━━━━━━╸────── │ │ ▃▃▄▅▆     days: ▄ is the time before them, a step is 10%               │ │ d          Global: take the recommended option of the    │
+ │ 18.6/41.3/64.0 GiB │ │ ▂▃▆       other small charts start at zero                             │ │            row                                           │
+ │                    │ │ ·         in a small chart: no run that day                            │ │ D          Global: list every recommended option not     │
+ │ Writes    212 MB/s │ │ ▾         where the usual time would have ended                        │ │            taken, and take them all                      │
+ │                    │ ╰────────────────────────────────────────────────────────────────────────╯ │ f          Global: turn on what the row says is off,     │
+ │ fastgate slot-3    │                                                                            │            here, with the command it names               │
+ │ ○ this project     │                                                                            │ Space      Global: choose the project of the row, or     │
+ ╰────────────────────╯                                                                            │            leave it out again                            │
 
  Esc close  ↑↓ scroll                                                                                                                                    q quit

@@ -30,6 +30,12 @@ pub(super) fn short(sum: &Time) -> String {
     said.unwrap_or_else(|| UNKNOWN.to_owned())
 }
 
+/// What is known of it, where another line says how much is not.
+pub(super) fn known(sum: &Time) -> String {
+    let said = sum.total().map(|sum| fmt::took(ms(sum)));
+    said.unwrap_or_else(|| UNKNOWN.to_owned())
+}
+
 pub(super) fn share(share: Option<f64>) -> String {
     const WHOLE: u64 = 1_000_000;
     let part = share.map(|share| whole(share * WHOLE as f64));

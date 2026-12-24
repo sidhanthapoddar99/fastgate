@@ -124,6 +124,7 @@ impl App {
                 range: Range::Week,
                 look: Default::default(),
                 study: Default::default(),
+                worth: Default::default(),
                 narrowed: false,
                 temporary: false,
             },

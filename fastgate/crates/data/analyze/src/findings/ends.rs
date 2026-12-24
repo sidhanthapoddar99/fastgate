@@ -34,6 +34,11 @@ impl<'a> Ends<'a> {
         ends
     }
 
+    /// What ran in these runs.
+    pub(super) fn abouts(&self) -> impl Iterator<Item = About<'a>> {
+        self.of.keys().copied()
+    }
+
     /// `most`: no more than this counts of one run.
     pub(super) fn time(&self, about: About<'_>, most: Duration) -> Option<Duration> {
         let set = self.of.get(&about)?;
@@ -62,6 +67,7 @@ pub(super) fn found<'a>(runs: &[&'a Command]) -> Vec<Found<'a>> {
     vec![Found {
         rule: Rule::SetsTheEnd,
         about: Some(about),
+        title: format!("{about}: set the end of {runs} of {}", count(all, "run")),
         message: Box::new(move |time| {
             format!(
                 "{about} set the end of {runs} of {}: {time} in which nothing else still ran",
