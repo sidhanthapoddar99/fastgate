@@ -260,6 +260,8 @@ pub struct Swept {
     pub removed: Vec<String>,
     /// How many run graphs went that nobody needs, beside those of these projects.
     pub graphs: usize,
+    /// How many run graphs were begun anew, because they held far more than their newest results.
+    pub anew: usize,
     /// What went wrong, each with its project.
     pub failed: Vec<String>,
     /// The time was up before all of them were gone.
@@ -267,7 +269,7 @@ pub struct Swept {
 }
 
 /// Removes the temporary projects whose last run is more than seven days old, and the run graphs that
-/// nobody needs. It stops at `until`.
+/// nobody needs, and begins those anew that hold far too much. It stops at `until`.
 pub fn sweep(home: &Home, now_ms: i64, until: Instant) -> Swept {
     let mut swept = Swept::default();
     // A store that can not be read is for the run itself to say.

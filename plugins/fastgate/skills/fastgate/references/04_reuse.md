@@ -622,7 +622,7 @@ From 0.8.1, fastgate keeps a run graph of each project: what each check read, fo
 - Trouble with the graph never fails, stops or reddens a run. The run goes on without it, and one line in `run-graph.log`, beside the logs of its targets, says why.
 - Its folder comes with the first run that starts something, so a project that nothing ran in has none. `fastgate projects` shows its size under `graph`, and `fastgate projects remove` takes it along.
 - A graph that no run used for 90 days goes by itself, and one whose repository is gone goes after a week.
-- Nothing inside a graph is removed. One that takes over 100 times the room of the newest result of each target and check is begun anew after a run's answer, and a line says so. That can only make checks run again.
+- Nothing inside a graph is removed. Once a day, after a run's answer, one that takes over 100 times the room of the newest result of each target and check is begun anew, and a line says so. That can only make checks run again.
 
 ## Cleaning up
 

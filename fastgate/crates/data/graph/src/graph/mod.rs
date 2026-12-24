@@ -16,6 +16,7 @@ use crate::log::{Head, Log, Mark};
 use crate::model::*;
 use crate::pack::Pack;
 use crate::{Answer, Folded, RunGraph, Trouble};
+use fastgate_base::fs::flock::FileLock;
 use files::{Lock, Member, log_path, members, pack_path};
 use look::withdrawn_in;
 use std::collections::BTreeMap;
@@ -164,6 +165,20 @@ impl Graph {
         patience: Duration,
         step: impl FnOnce() -> T,
     ) -> Answer<Option<T>> {
+        let quiet = Quiet::within(folder, patience)?;
+        Ok(quiet.map(|_quiet| step()))
+    }
+}
+
+/// As long as it is there, nobody writes into a graph or folds it.
+struct Quiet {
+    _no_fold: FileLock,
+    _nobody_writes: FileLock,
+}
+
+impl Quiet {
+    /// `None` when somebody is at the graph in `folder` for longer than `patience`.
+    fn within(folder: &Path, patience: Duration) -> Answer<Option<Self>> {
         let until = Instant::now() + patience;
         let take = |lock: Lock| loop {
             let taken = lock.take_if_free(folder)?;
@@ -172,11 +187,14 @@ impl Graph {
             }
             std::thread::sleep(Duration::from_millis(5));
         };
-        let Some(_no_fold) = take(Lock::Fold)? else {
+        let Some(no_fold) = take(Lock::Fold)? else {
             return Ok(None);
         };
         let nobody_writes = take(Lock::Write)?;
-        Ok(nobody_writes.map(|_lock| step()))
+        Ok(nobody_writes.map(|nobody_writes| Self {
+            _no_fold: no_fold,
+            _nobody_writes: nobody_writes,
+        }))
     }
 }
 

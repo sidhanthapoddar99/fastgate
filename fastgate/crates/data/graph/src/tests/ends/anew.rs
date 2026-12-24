@@ -5,6 +5,7 @@ use super::damage::read;
 use crate::model::*;
 use crate::tests::play::make::{self, end, name, outcome, print, starts};
 use crate::{Graph, RunGraph, Trouble};
+use fastgate_base::fs::flock::{FileLock, open_lock_file};
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -35,6 +36,28 @@ fn result(graph: &mut Graph, n: u64) {
     added.expect("an end");
 }
 
+fn begun(graph: Graph) -> Graph {
+    let new = graph.begin_anew(Duration::ZERO).expect("a new graph");
+    new.expect("nobody is at it")
+}
+
+/// A fold that goes on, or a process that is stopped in the middle of a write, holds nobody up.
+#[test]
+fn a_graph_that_somebody_is_at_is_not_begun_anew() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let mut graph = Graph::open(folder.path()).expect("a graph");
+    result(&mut graph, 1);
+    for lock in ["1-write", "1-fold"] {
+        let file = open_lock_file(&folder.path().join(lock)).expect("its file");
+        let _at_it = FileLock::exclusive(file).expect("its lock");
+        let same = Graph::open(folder.path()).expect("the same graph");
+        let begun = same.begin_anew(Duration::ZERO).expect("an answer");
+        assert!(begun.is_none(), "somebody holds {lock}");
+    }
+    let known = graph.find(&[print("work", 1)]).expect("the same graph");
+    assert!(known[0].is_some());
+}
+
 #[test]
 fn a_graph_has_outgrown_a_hundred_times_its_newest_results_and_begins_anew() {
     let folder = tempfile::tempdir().expect("a folder");
@@ -53,14 +76,14 @@ fn a_graph_has_outgrown_a_hundred_times_its_newest_results_and_begins_anew() {
     assert!(graph.has_outgrown().expect("an answer"), "and folded");
 
     let mut other = Graph::open(folder.path()).expect("the graph");
-    let mut new = graph.begin_anew().expect("a new graph");
+    let mut new = begun(graph);
     let last = print("work", 179);
     assert_eq!(new.find(&[last]).expect("an answer"), [None]);
     assert!(!folder.path().join("1-spoiled").exists(), "nothing is kept");
     assert!(matches!(other.find(&[last]), Err(Trouble::Renewed)));
     // One that found it too large at the same time leaves the new one alone.
     result(&mut new, 200);
-    let mut second = other.begin_anew().expect("the new graph");
+    let mut second = begun(other);
     let known = second.find(&[print("work", 200)]).expect("an answer");
     assert!(known[0].is_some());
 }

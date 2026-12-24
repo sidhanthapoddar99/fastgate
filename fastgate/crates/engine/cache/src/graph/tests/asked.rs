@@ -251,7 +251,7 @@ fn what_a_graph_said_counts_for_nothing_once_it_was_begun_anew() {
         panic!("the graph is there");
     };
     let graph = Graph::open(&case.graph).expect("the graph");
-    graph.begin_anew().expect("a new graph");
+    graph.begin_anew(Duration::ZERO).expect("a new graph");
     let keeper = keeper.begin_anew(Trouble::Renewed);
     let looked = keeper.expect("the new graph").look(&question, known, life);
     let Ok(Looked::Said(reply)) = looked else {
@@ -392,7 +392,7 @@ fn a_graph_that_was_begun_anew_meanwhile_leaves_the_question_open() {
     run.look(case.question("one"));
     let proved = proved(replied(&run));
     let graph = Graph::open(&case.graph).expect("the graph");
-    graph.begin_anew().expect("a new graph");
+    graph.begin_anew(Duration::ZERO).expect("a new graph");
     run.look(case.question("one"));
     let anew = Reply::Unknown("the run graph was begun anew".into());
     assert_eq!(replied(&run), anew);

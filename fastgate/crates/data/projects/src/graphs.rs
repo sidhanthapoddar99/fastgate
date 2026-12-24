@@ -1,8 +1,9 @@
-//! The daily removal of run graphs that nobody needs. A graph only saves work, so one that is
-//! missed costs a run and never an answer. That is why it goes by itself, and a project does not.
+//! The daily clean-up of the run graphs, and the fold after an answer. A graph only saves work, so
+//! one that is missed costs a run and never an answer. That is why it goes by itself, and a project
+//! does not.
 
 use crate::removal::{self, Swept};
-use fastgate_graph::{Answer, Folded, Graph, RunGraph};
+use fastgate_graph::{Answer, Graph, RunGraph};
 use fastgate_store::run_graphs::{self, Kept};
 use fastgate_store::{Home, ProjectId};
 use std::io;
@@ -15,10 +16,13 @@ const UNUSED: Duration = DAY.saturating_mul(90);
 /// How long it stays when its repository is gone, or when it does not say whose it is. A disk that
 /// is not mounted looks as if everything on it were gone.
 const GONE: Duration = DAY.saturating_mul(7);
-/// How long a removal waits for whoever writes into a graph, which takes a moment.
+/// How long a clean-up waits for whoever writes into a graph, which takes a moment.
 const PATIENCE: Duration = Duration::from_millis(500);
+/// A graph up to this size is not looked at for how much of it is old. It costs nobody much room.
+const SMALL: u64 = 1 << 20;
 
-/// Removes them as far as it comes until then. The caller holds the turn of removals.
+/// Removes those that nobody needs, as far as it comes until then, and begins those anew that hold
+/// far too much. The caller holds the turn of removals.
 pub(crate) fn sweep(home: &Home, now: SystemTime, until: Instant, swept: &mut Swept) {
     let listed = run_graphs::aside(home).and_then(|left| Ok((left, run_graphs::all(home)?)));
     let (left, all) = match listed {
@@ -50,26 +54,42 @@ pub(crate) fn sweep(home: &Home, now: SystemTime, until: Instant, swept: &mut Sw
                 .push(format!("{}: {e}", graph.folder.display())),
         }
     }
+    let stay = all.iter().filter(|graph| graph.folder.is_dir());
+    swept.anew += begin_outgrown(stay, until);
+}
+
+/// Begins each of `graphs` anew that has outgrown what its newest results need, and gives how many
+/// those were. The largest come first. One that the time does not reach waits for another day and
+/// is no work that is left, because a look at a graph that stays as it is brings nobody further.
+fn begin_outgrown<'g>(graphs: impl Iterator<Item = &'g Kept>, until: Instant) -> usize {
+    let sized = graphs.map(|graph| (Graph::size(&graph.folder), &graph.folder));
+    let mut large: Vec<_> = sized.filter(|(size, _)| *size > SMALL).collect();
+    large.sort_unstable_by(|one, other| other.cmp(one));
+    let in_time = large.iter().take_while(|_| Instant::now() < until);
+    // Trouble with a graph is for the next run that writes into it, which says it.
+    let anew = |folder: &Path| begin_if_outgrown(folder).unwrap_or(false);
+    in_time.filter(|(_, folder)| anew(folder)).count()
+}
+
+fn begin_if_outgrown(folder: &Path) -> Answer<bool> {
+    let mut graph = Graph::open(folder)?;
+    // This takes a while, and runs may write into it meanwhile. It only grows by that.
+    if !graph.has_outgrown()? {
+        return Ok(false);
+    }
+    graph.begin_anew(PATIENCE).map(|new| new.is_some())
 }
 
 /// Folds the long logs of the graphs of `project`, for a command that gave its answer, until the time
-/// is up. Gives how many of them had outgrown what their newest results need and were begun anew.
-pub fn fold(home: &Home, project: &ProjectId, until: Instant) -> usize {
+/// is up.
+pub fn fold(home: &Home, project: &ProjectId, until: Instant) {
     let all = run_graphs::all(home).unwrap_or_default().into_iter();
     let own = all.filter(|graph| graph.project.as_ref() == Some(project));
-    let long = own.filter(|graph| Graph::is_long(&graph.folder));
-    // Trouble with a graph is for the next run that writes into it, which says it.
-    let anew = |graph: &Kept| fold_one(&graph.folder, until).unwrap_or(false);
-    long.filter(anew).count()
-}
-
-fn fold_one(folder: &Path, until: Instant) -> Answer<bool> {
-    let mut graph = Graph::open(folder)?;
-    let folded = graph.fold(&|| Instant::now() >= until)?;
-    if folded != Folded::Done || !graph.has_outgrown()? {
-        return Ok(false);
+    for graph in own.filter(|graph| Graph::is_long(&graph.folder)) {
+        let graph = Graph::open(&graph.folder);
+        // Trouble with a graph is for the next run that writes into it, which says it.
+        let _ = graph.and_then(|mut graph| graph.fold(&|| Instant::now() >= until));
     }
-    graph.begin_anew().map(|_| true)
 }
 
 /// Runs `step` while no run writes into the graph in `folder`, or gives `None` when somebody goes on

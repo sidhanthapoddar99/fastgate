@@ -308,9 +308,9 @@ The counts are `run_graph` in the JSON report, and `fastgate why <target>` shows
 
 The graph has a thread of its own, and a run waits at most a second for it, once. Whatever goes wrong
 there, the run goes on without it, and one line in `run-graph.log` in the run's folder says why. After
-the answer, a command folds a log of over 1 MiB into the graph's packed files. A graph that then takes
-over 100 times the room of the newest result of each target and check is begun anew, and a line says
-so.
+the answer, a command folds a log of over 1 MiB into the graph's packed files. The look of the day
+begins a graph anew that takes over 1 MiB and over 100 times the room of the newest result of each
+target and check, and a line says so. It does that only while no run writes into the graph.
 
 ### Retry-aware JUnit reports
 

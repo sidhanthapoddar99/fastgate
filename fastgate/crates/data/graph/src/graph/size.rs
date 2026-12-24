@@ -39,8 +39,16 @@ impl Graph {
         newest.is_some_and(|(_, path)| len(&path) > LONG)
     }
 
+    /// The bytes that the graph in `folder` takes, which is not opened for it. What cannot be read
+    /// counts as nothing.
+    pub fn size(folder: &Path) -> u64 {
+        let members = members(folder).unwrap_or_default().into_iter();
+        let lens = members.filter_map(|(_, path)| Some(path.metadata().ok()?.len()));
+        lens.sum()
+    }
+
     /// Whether the graph takes far more room than the newest result of each work that it knows.
-    /// It reads much, so ask only after a fold, when nobody waits.
+    /// It reads much, so ask only when nobody waits.
     pub fn has_outgrown(&mut self) -> Answer<bool> {
         self.refresh()?;
         let packs: u64 = self.packs.iter().map(Pack::len).sum();

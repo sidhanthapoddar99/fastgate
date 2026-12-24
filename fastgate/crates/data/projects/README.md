@@ -10,8 +10,8 @@ Says what fastgate keeps of each project on this machine, and removes it. The li
 | `temporary` | the IDs of the projects that lie only in temporary folders. It asks neither the queue nor for sizes, so the live view can read it again and again |
 | `Choice`, `Filter`, `Chosen`, `Kept` | which projects a removal is about, by name, by filter or by the IDs a person chose from a list, and which ones stay and why |
 | `Removal`, `Removed`, `Stopped` | the one removal that runs in a home: `finish_stopped` finishes earlier ones, `remove` takes one project out. Both can be given a moment to stop at |
-| `sweep`, `Swept` | removes the temporary projects whose last run is more than seven days old, and the run graphs that nobody needs, until a moment. The CLI calls it in its one look a day |
-| `fold_graphs` | folds the long logs of a project's run graphs after an answer, and begins one anew that has outgrown its results |
+| `sweep`, `Swept` | removes the temporary projects whose last run is more than seven days old, and the run graphs that nobody needs, and begins a graph anew that has outgrown its results, until a moment. The CLI calls it in its one look a day |
+| `fold_graphs` | folds the long logs of a project's run graphs after an answer |
 
 ## Rules
 

@@ -508,7 +508,7 @@ fn a_graph_that_was_begun_anew_gets_the_failures_and_no_results() {
     let run = case.run(1);
     run.start(&row.work);
     let graph = Graph::open(&case.graph).expect("the graph");
-    graph.begin_anew().expect("a new graph");
+    graph.begin_anew(Duration::ZERO).expect("a new graph");
     assert_eq!(case.ran(2, "one", End::Green), Ok(()));
     assert_eq!(case.answers("one").len(), 1);
     run.red(&row.work.scope);

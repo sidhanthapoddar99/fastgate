@@ -7,7 +7,7 @@ Owns the run graph of one project: what each piece of work read, found and made,
 | Type or call | What it gives |
 |---|---|
 | `RunGraph` | the calls, as a trait, so another store can stand behind them. In the tests SQLite does, as the judge |
-| `Graph` | the graph in one folder: `open` makes it when there is none, `start_over` puts a spoiled one aside and begins a new one, `wants_fold` and `is_long` say when a fold is worth it, `has_outgrown` says when it takes over 100 times the room of the newest result of each work, `begin_anew` then puts an empty one in its place, and `while_still` keeps every writer out while its folder is moved |
+| `Graph` | the graph in one folder: `open` makes it when there is none, `start_over` puts a spoiled one aside and begins a new one, `wants_fold` and `is_long` say when a fold is worth it, `has_outgrown` says when it takes over 100 times the room of the newest result of each work, `size` gives its bytes without opening it, `begin_anew` puts an empty one in its place while nobody is at it, and `while_still` keeps every writer out while its folder is moved |
 | `add` | writes one `Piece`: names, sets, details, snapshots, starts, ends, reds, withdrawals and worktrees, as one frame that is there as a whole or not at all |
 | `find`, `Work::answers` | what is known of each work, and the proofs that may answer. There are none while another attempt is open in the scope |
 | `accept` | whether each chosen proof still answers, all from one moment in which nobody writes |

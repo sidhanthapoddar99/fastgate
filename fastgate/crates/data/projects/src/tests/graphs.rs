@@ -192,32 +192,59 @@ fn results(folder: &Path, count: u8) {
     }
 }
 
+fn size(folder: &Path) -> u64 {
+    let files = fs::read_dir(folder).expect("listed");
+    files
+        .map(|file| file.unwrap().metadata().unwrap().len())
+        .sum()
+}
+
+/// A graph for a project of its own, with so many results of one target.
+fn with_results(f: &Fixture, name: &str, count: u8) -> PathBuf {
+    let folder = f.graph(name, true, 0);
+    fs::remove_file(folder.join("1-1.log")).expect("no graph yet");
+    results(&folder, count);
+    folder
+}
+
 #[test]
-fn a_long_log_is_folded_after_an_answer_and_a_graph_that_outgrew_its_results_begins_anew() {
+fn a_long_log_is_folded_after_an_answer_and_nothing_goes_that_the_graph_holds() {
     let f = Fixture::new();
-    let made = |name, count| {
-        let folder = f.graph(name, true, 0);
-        fs::remove_file(folder.join("1-1.log")).expect("no graph yet");
-        results(&folder, count);
-        folder
-    };
-    let (own, large, other) = (made("own", 80), made("large", 160), made("other", 80));
-    let fold = |project| graphs::fold(&f.home, &id(project), later());
-    assert_eq!((fold("own"), fold("large")), (0, 1));
-    assert!(!Graph::is_long(&own) && !Graph::is_long(&large) && Graph::is_long(&other));
-    let size = |folder: &Path| -> u64 {
-        let files = fs::read_dir(folder).expect("listed");
-        files
-            .map(|file| file.unwrap().metadata().unwrap().len())
-            .sum()
-    };
-    assert!(
-        size(&own) > 1 << 20 && size(&large) < 1 << 19,
-        "{}",
-        size(&large)
-    );
-    assert_eq!(graphs::fold(&f.home, &id("other"), Instant::now()), 0);
+    let (own, other) = (with_results(&f, "own", 160), with_results(&f, "other", 80));
+    graphs::fold(&f.home, &id("own"), later());
+    assert!(!Graph::is_long(&own) && Graph::is_long(&other));
+    assert!(size(&own) > 2 << 20, "{}", size(&own));
+    graphs::fold(&f.home, &id("other"), Instant::now());
     assert!(Graph::is_long(&other), "no time was left");
+}
+
+/// It may have a long log or a folded one.
+#[test]
+fn the_look_of_the_day_begins_a_graph_anew_that_outgrew_its_results() {
+    let f = Fixture::new();
+    let (own, large) = (with_results(&f, "own", 80), with_results(&f, "large", 160));
+    let folded = with_results(&f, "folded", 160);
+    graphs::fold(&f.home, &id("folded"), later());
+    // Each byte of this one is more than its results need, and it is too small to matter.
+    with_results(&f, "empty", 0);
+    let late = f.sweep(Instant::now());
+    // The next look would begin at the first graph again, so nothing is said to be left.
+    assert!(late.anew == 0 && !late.more, "no time was left");
+    let swept = f.sweep(later());
+    assert_eq!((swept.anew, swept.graphs), (2, 0));
+    assert!(size(&large) < 1 << 19 && size(&folded) < 1 << 19);
+    assert!(size(&own) > 1 << 20, "{}", size(&own));
+    assert_eq!(f.sweep(later()).anew, 0);
+}
+
+/// A run that writes meanwhile must find what it wrote.
+#[test]
+fn a_graph_that_somebody_writes_into_is_begun_anew_on_another_day() {
+    let f = Fixture::new();
+    let large = with_results(&f, "large", 160);
+    let swept = graphs::while_still(&large, || f.sweep(later())).expect("locked");
+    assert_eq!(swept.expect("nobody else").anew, 0);
+    assert!(size(&large) > 2 << 20);
 }
 
 #[test]
