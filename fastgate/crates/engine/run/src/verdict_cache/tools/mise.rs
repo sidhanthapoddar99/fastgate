@@ -75,12 +75,8 @@ impl Answers {
         }
     }
 
-    /// Each mise that this look asked for a program in `cwd` with the variables `effective`.
-    pub(in crate::verdict_cache) fn mises(
-        &self,
-        cwd: &Path,
-        effective: &[(OsString, OsString)],
-    ) -> Vec<String> {
+    /// Each mise that this look asked for its config files in `cwd` with the variables `effective`.
+    fn mises(&self, cwd: &Path, effective: &[(OsString, OsString)]) -> Vec<String> {
         let local = self.local.lock();
         let local = local.unwrap_or_else(std::sync::PoisonError::into_inner);
         let asked = local.keys().filter(|(query, _)| lists_configs(query));

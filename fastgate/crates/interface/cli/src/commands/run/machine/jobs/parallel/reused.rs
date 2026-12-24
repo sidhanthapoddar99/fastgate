@@ -346,9 +346,11 @@ impl Driver<'_, '_> {
         );
     }
 
-    /// Takes back each reused pass whose target's files a worker of the run changed.
+    /// Takes back each reused pass whose target's files a worker of the run changed, or that ended
+    /// while the run waited for its grant.
     pub(super) fn take_back_moved(&self, batch: &mut Batch, dir: &Folder) {
-        if batch.spans.is_empty() || batch.interrupted {
+        let idle = batch.spans.is_empty() && !self.work.waited_with_answers();
+        if idle || batch.interrupted {
             return;
         }
         let config = &self.work.loaded.config;
@@ -362,7 +364,8 @@ impl Driver<'_, '_> {
             result.reused().then(|| (id.clone(), leaf))
         });
         let (ids, leaves): (Vec<JobId>, _) = reused.unzip();
-        let moved = self.work.moved(self.home, dir, leaves, Some(self.lease));
+        let held = (Some(self.lease), Stands::Inside);
+        let moved = self.work.moved(self.home, dir, leaves, held);
         for id in ids {
             if let Some(moved) = moved.get(id.run_name()) {
                 let why = Failure(vec![again::refusal(id.run_name(), moved)]);

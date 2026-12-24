@@ -78,8 +78,8 @@ enum Round {
 /// What the rounds of a gate before this one left.
 #[derive(Default)]
 struct Earlier {
-    /// The grant that a round waited for in the queue while a file moved. No part of it stands on
-    /// anything yet.
+    /// The grant that a round waited for in the queue while a file moved, or while a stored pass that
+    /// answered a test ended. No part of it stands on anything yet.
     held: Option<Lease>,
     /// The round that was stopped at its own memory limit.
     stopped: Option<Stopped>,
@@ -321,8 +321,8 @@ struct Coordinator<'a, 'b> {
 }
 
 impl Coordinator<'_, '_> {
-    /// Runs the gate, or gives back what the next round begins with: the grant when a file moved
-    /// while it waited for it, or the stop at its own memory limit.
+    /// Runs the gate, or gives back what the next round begins with: the grant when what it chose is
+    /// out of date after the wait for it, or the stop at its own memory limit.
     fn run(
         &self,
         // The tests, and whether their selection could be made. Without one there are none here.
@@ -390,7 +390,7 @@ impl Coordinator<'_, '_> {
             report.interrupt_worker();
             return Ok(None);
         };
-        if waited && ground.moved(self.args, self.inputs)? {
+        if waited && (ground.moved(self.args, self.inputs)? || !tests.still_answered(&answered)) {
             let held = Some(lease);
             return Ok(Some(Earlier { held, stopped }));
         }

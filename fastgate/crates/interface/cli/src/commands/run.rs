@@ -776,12 +776,13 @@ fn run_targets(
         let look = |leaves| {
             machine::again::moved(
                 leaves,
-                &run.machine.lease().env(),
+                (&run.machine.lease().env(), Stands::Inside),
                 place,
                 (decisions(work.reuse.is_some()), since),
             )
         };
-        machine::again::check(config, (&mut report, &mut finished.notes), look);
+        let found = (&mut report, &mut finished.notes);
+        machine::again::check(config, found, work.waited_with_answers(), look);
     }
 
     let timing = if req.part.is_some() || keys.is_none() {
