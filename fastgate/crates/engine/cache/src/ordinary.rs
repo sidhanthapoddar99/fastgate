@@ -53,6 +53,8 @@ pub struct Results {
 pub struct Attempt {
     target: String,
     marker: PathBuf,
+    /// The pass that its look read, which alone the end of the look may take.
+    found: Option<passes::Made>,
 }
 
 /// Serializable [`Attempt`] for coordinator-to-worker handoff inside one run.
@@ -75,6 +77,8 @@ impl Attempt {
         let attempt = Self {
             target: handoff.target,
             marker: handoff.marker,
+            // The look that found a pass ends in its own process.
+            found: None,
         };
         attempt.check_store(results).ok()?;
         Some(attempt)

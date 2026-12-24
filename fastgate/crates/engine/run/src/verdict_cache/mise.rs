@@ -11,6 +11,7 @@ use super::inside::{Inside, Launch, Says, Under};
 use super::snapshot::Reader;
 use super::wrappers::Wrappers;
 use fastgate_cache::declared::{MiseConfig, RunInputs};
+use fastgate_cache::ordinary::text_digest;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -18,6 +19,10 @@ use std::sync::Arc;
 
 /// The name of the fact that a key holds of what mise sets.
 pub(super) const FACT: &str = "the variables that mise sets";
+/// The name of the fact that holds the version of each tool that mise uses.
+pub(super) const TOOLS: &str = "the tools that mise uses";
+/// Every version of these has its programs in one folder, and a variable says which one starts.
+const IN_ONE_FOLDER: [&str; 2] = ["rust", "core:rust"];
 
 /// Where programs of a target start: the folder, and the environment that counts and the whole one.
 pub(super) type Place<'a> = (
@@ -40,8 +45,9 @@ pub(super) fn places<'a>(
 
 /// What mise does around the tools of a target.
 pub(super) struct ByMise {
-    /// One digest of the variables that it sets in each place, when it sets some.
-    pub(super) sets: Option<String>,
+    /// One digest of the variables that it sets in each place, when it sets some, and one of the
+    /// tools that it uses there.
+    pub(super) facts: Vec<(String, String)>,
     /// What a run tells of its wrappers.
     pub(super) wrapped: Option<String>,
 }
@@ -55,14 +61,17 @@ impl Reader<'_> {
         places: &[Place<'_>],
     ) -> Result<ByMise, Unkeyable> {
         let mut wrappers = Wrappers::of(inputs);
-        let mut sets = Vec::new();
+        let (mut sets, mut tools) = (Vec::new(), Vec::new());
         for &place @ (cwd, effective, env) in places {
             for mise in self.answers.mises(cwd, effective) {
                 let listed = self.answers.mise_configs(&mise, cwd, (effective, env));
-                let listed = match listed.map_err(Unkeyable::new)? {
+                let mut listed = match listed.map_err(Unkeyable::new)? {
                     Some(answer) => Listed::read(&answer, env)?,
                     None => Listed::unknown(),
                 };
+                let folders = self.answers.mise_folders(&mise, cwd, (effective, env));
+                // One that does not tell its folders still says what it sets for each tool.
+                listed.unknown |= folders.is_err();
                 if wrappers.stand_in(&mise, &listed.configs) {
                     self.count_files(inputs, listed.configs.keys())?;
                 }
@@ -70,13 +79,17 @@ impl Reader<'_> {
                     let inside = self.mise_sets(&mise, place, &listed)?;
                     sets.push(inside.digest(self.answers.keys(), &self.loaded.root));
                 }
+                let versions = versions(&folders.unwrap_or_default());
+                tools.push(text_digest(&versions, &self.loaded.root));
             }
         }
         // Each place stands at its own position, also one where mise sets what is set already.
         let any = sets.iter().any(Option::is_some);
-        let sets = sets.into_iter().map(Option::unwrap_or_default);
+        let sets: Vec<_> = sets.into_iter().map(Option::unwrap_or_default).collect();
+        let sets = any.then(|| (FACT.to_owned(), sets.join(" ")));
+        let tools = (!tools.is_empty()).then(|| (TOOLS.to_owned(), tools.join(" ")));
         Ok(ByMise {
-            sets: any.then(|| sets.collect::<Vec<_>>().join(" ")),
+            facts: sets.into_iter().chain(tools).collect(),
             wrapped: wrappers.told(),
         })
     }
@@ -108,12 +121,25 @@ impl Reader<'_> {
     }
 }
 
+/// The version of each tool in `folders`, as its folder names it. Mise sets variables by it that no
+/// config file names, such as `JAVA_HOME`, and puts each folder on the search path. The folder of
+/// `java = '21'` is a link to the newest one, so where it leads counts too.
+fn versions(folders: &str) -> String {
+    let leads = |folder: &str| fastgate_base::path::resolve_guarded(Path::new(folder));
+    let named = |folder: &str| {
+        let real = leads(folder).unwrap_or_default();
+        format!("{folder}\n{}\n", real.display())
+    };
+    folders.lines().map(named).collect()
+}
+
 /// What decides around the tools in one place.
 struct Listed {
     configs: BTreeMap<PathBuf, MiseConfig>,
-    /// Whether mise takes variables from a file that is no config file.
+    /// Whether mise takes variables from a file that is no config file, or sets one for a tool that
+    /// the folder of the tool does not tell.
     variables: bool,
-    /// Whether nobody knows the config files, so mise may set any variable.
+    /// Whether nobody knows the config files or the tools, so mise may set any variable.
     unknown: bool,
 }
 
@@ -145,6 +171,7 @@ impl Listed {
             unknown: false,
         };
         for Entry { path, tools } in entries {
+            all.variables |= tools.iter().any(|it| IN_ONE_FOLDER.contains(&it.as_str()));
             if tools.is_empty() && !is_config(&path, env) {
                 all.variables = true;
                 continue;

@@ -33,6 +33,8 @@ use std::{
 
 /// Each fact's name and its value.
 type Facts = Vec<(String, String)>;
+/// The name of the fact that holds the state of Git, which each edit and each commit can move.
+const GIT: &str = "git";
 type AskTool<'a> = dyn Fn(&ToolQuery) -> Result<String, String> + 'a;
 
 /// How long one look at the inputs may take. The first one of a large checkout reads every file.
@@ -137,6 +139,12 @@ impl Snapshot {
         &self.facts
     }
 
+    /// The facts that no edit of a source file moves, such as the variables that a `wrap` sets.
+    pub(super) fn beside_files(&self) -> Facts {
+        let beside = self.facts.iter().filter(|(name, _)| name != GIT);
+        beside.cloned().collect()
+    }
+
     #[cfg(test)]
     pub(super) fn include(&mut self, stamp: fastgate_cache::input::InputStamp) {
         self.digest.take();
@@ -176,13 +184,13 @@ impl Snapshot {
         {
             return Err(Unkeyable::new(format!("{name} changed during the command")));
         }
-        for variables in [inside::FACT, mise::FACT] {
+        for around in [inside::FACT, mise::FACT, mise::TOOLS] {
             let of = |facts: &Facts| -> Vec<_> {
-                let of = facts.iter().filter(|fact| fact.0.ends_with(variables));
+                let of = facts.iter().filter(|fact| fact.0.ends_with(around));
                 of.cloned().collect()
             };
             if of(&self.facts) != of(&after.facts) {
-                let why = format!("{variables} changed during the command");
+                let why = format!("{around} changed during the command");
                 return Err(Unkeyable::new(why));
             }
         }
@@ -590,7 +598,7 @@ impl Reader<'_> {
         };
         let mut inputs = declared::collect_shared_verdict(&request, &derived, listing, until())?;
         let by_mise = self.by_mise(&mut inputs, &places)?;
-        facts.extend(by_mise.sets.map(|digest| (mise::FACT.to_owned(), digest)));
+        facts.extend(by_mise.facts);
         if inspect {
             let place = python::Place {
                 inventory: inputs.whole(),
@@ -752,7 +760,7 @@ impl Reader<'_> {
         let mut facts = found_in(place, (required, own), ask, python)?;
         if reach.git || !reach.computed.is_empty() {
             let state = listing.git_state(reach.asks_branch() || !reach.computed.is_empty())?;
-            facts.push(("git".into(), fastgate_base::hex::encode(state)));
+            facts.push((GIT.into(), fastgate_base::hex::encode(state)));
         }
         Ok(facts)
     }

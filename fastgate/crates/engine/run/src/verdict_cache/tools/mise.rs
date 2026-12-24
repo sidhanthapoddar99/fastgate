@@ -2,7 +2,7 @@
 //! whether it sets variables.
 
 use super::missing::Said;
-use super::{Answers, manager_choice};
+use super::{Answers, manager_choice, toolset};
 use crate::language::ToolQuery;
 use fastgate_cache::declared::lists_folders;
 use std::collections::BTreeMap;
@@ -41,6 +41,17 @@ impl Answers {
             Err(why) if why.ends_with(TOO_OLD) => Ok(None),
             listed => listed.map(Some),
         }
+    }
+
+    /// The folder of each tool that `mise` uses in `cwd`, one on each line. A look that asked mise for
+    /// a program has them already.
+    pub(in crate::verdict_cache) fn mise_folders(
+        &self,
+        mise: &str,
+        cwd: &Path,
+        (effective, env): (&[(OsString, OsString)], &BTreeMap<String, String>),
+    ) -> Result<String, String> {
+        self.ask(&toolset::folders(mise, cwd), effective, env)
     }
 
     /// Which file the version manager `manager` starts for `name` in `cwd`. While mise answers the first

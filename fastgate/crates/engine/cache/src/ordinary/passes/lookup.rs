@@ -97,13 +97,14 @@ impl Results {
                     Err(error) => unread(error),
                 };
             }
-            let decision = match candidate {
-                Ok(receipt) => decide(receipt),
-                Err(why) => Lookup::Miss(why),
-            };
             let attempt = Attempt {
                 target: target.into(),
                 marker: marker.clone(),
+                found: candidate.as_ref().ok().map(Receipt::made),
+            };
+            let decision = match candidate {
+                Ok(receipt) => decide(receipt),
+                Err(why) => Lookup::Miss(why),
             };
             BoundLookup {
                 decision,

@@ -21,6 +21,7 @@ mod record;
 mod take_back;
 
 pub use lookup::{BoundLookup, Lookup};
+pub(super) use record::Made;
 pub use take_back::{Distrust, Why};
 
 #[cfg(target_os = "linux")]
@@ -161,10 +162,13 @@ impl Passes<'_> {
         })
     }
 
-    /// Whether the pass under `keys`, which a look found, answers at its end: it is still there and
-    /// of a checkout of `made`, the target still reuses passes, each compiled file that the pass
-    /// recorded is the same on the second look, whose stamps `stamps` holds, and nothing ended the
-    /// pass meanwhile. Gives those files.
+    /// Whether the pass under `keys`, which the look of `attempt` found, answers at its end: it is
+    /// still that one, of a checkout of `made`, the target still reuses passes, each compiled file
+    /// that the pass recorded is the same on the second look, whose stamps `stamps` holds, and
+    /// nothing ended the pass meanwhile. Gives those files.
+    ///
+    /// Another run can store its own pass under the key between the two looks. Its files say nothing
+    /// of the cases that the first look read.
     pub fn accept(
         &self,
         attempt: &Attempt,
@@ -177,6 +181,9 @@ impl Passes<'_> {
         let receipt = self.store.receipt(&keys.pass.selector).ok_or(GONE)?;
         if !self.is_of(made, &receipt) {
             return Err("the pass belongs to a different checkout".into());
+        }
+        if attempt.found != Some(receipt.made()) {
+            return Err("another run stored the pass anew during the lookup".into());
         }
         let mut artifacts = receipt.artifacts;
         artifacts.retain(|stamp| stamp.key().1.is_compiled());

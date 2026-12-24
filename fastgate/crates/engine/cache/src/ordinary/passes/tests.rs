@@ -204,7 +204,7 @@ fn a_pass_that_a_mark_ended_is_neither_stored_nor_accepted() {
         let passes = v.passes("run");
         assert_eq!(passes.may_store(&attempt, of), Ok(()), "{what}");
         assert_eq!(v.store(&attempt, of, "run"), Ok(()), "{what}");
-        let accept = || passes.accept(&attempt, of, Within::Project, &Stamps::default());
+        let accept = || passes.accept(&v.attempt(&key), of, Within::Project, &Stamps::default());
         assert_eq!(accept(), Ok(Vec::new()), "{what}");
 
         end();
@@ -226,8 +226,8 @@ fn a_pass_that_a_mark_ended_is_neither_stored_nor_accepted() {
 fn a_look_within_the_checkout_finds_and_takes_no_pass_of_another_one() {
     let v = Verdict::new();
     let key = v.key(&v.inputs(&["input"], "same"));
+    v.remember(&v.attempt(&key), &key, "here").unwrap();
     let attempt = v.attempt(&key);
-    v.remember(&attempt, &key, "here").unwrap();
     let elsewhere = tempfile::tempdir().unwrap();
     let report = |root: &Path| root.join("report.xml");
     fs::copy(report(&v.root), report(elsewhere.path())).unwrap();
