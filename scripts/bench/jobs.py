@@ -220,10 +220,7 @@ def add_facts(out, repo, scenario, tool, index, places, **facts):
 def warm_up(repo, tool, checkout, label):
     started = time.monotonic()
     config_state(repo, tool, checkout)
-    # An adapter may prepare a tool's tree first, untimed (abseil-cpp: fastgate's old config cannot finish
-    # the first build itself, so CMake builds the tree and fastgate's warm runs start from it).
     body = (f"tool_env {tool} {shlex.quote(str(tool_home(repo, tool)))}; "
-            f"if declare -F before_warm >/dev/null; then before_warm {tool} {shlex.quote(str(checkout))}; fi; "
             + run_line(repo, tool, checkout, label, full=True))
     code = limited_adapter(repo, body, "warm-up", f"warm-{tool}-{label}", checkout, sample_env(repo, tool))
     try:

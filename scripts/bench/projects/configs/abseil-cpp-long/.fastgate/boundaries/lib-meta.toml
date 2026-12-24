@@ -1,2 +1,0 @@
-paths = ["absl/meta/**"]
-ignore = ["absl/meta/**/*_test.cc"]

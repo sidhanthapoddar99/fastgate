@@ -1,2 +1,0 @@
-paths = ["absl/hash/**"]
-ignore = ["absl/hash/**/*_test.cc"]
