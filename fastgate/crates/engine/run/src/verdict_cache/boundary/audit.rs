@@ -399,7 +399,12 @@ impl Run<'_> {
             prefix,
             listed: &|relative| files.lists(relative),
             watched: &mut watched,
-            claims: &|path| claims.holds(path) || self.excluded_read(path) || makes(path),
+            claims: &|path| {
+                claims.holds(path)
+                    || self.excluded_read(path)
+                    || fastgate_base::ignored::build_state(path)
+                    || makes(path)
+            },
         };
         audit(name, observed, &mut sorting)
     }

@@ -7,6 +7,7 @@ use std::fs;
 
 mod changes;
 mod clashes;
+mod commands;
 mod configured;
 mod passes;
 mod programs;
