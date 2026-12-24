@@ -36,6 +36,9 @@ pub(super) struct Room {
     memory: i64,
     /// Available memory now, less outstanding grants.
     live: i64,
+    /// Available memory once every run and server of fastgate has ended. What other programs hold is
+    /// no part of it.
+    freed: i64,
     floor: i64,
     /// A run that runs alone and holds a lease, granted in this plan or before.
     alone: Option<Registration>,
@@ -94,6 +97,7 @@ impl Room {
             over_threads,
             memory: as_i64(budget.memory),
             live: as_i64(machine.memory_available),
+            freed: as_i64(machine.memory_available),
             floor: as_i64(budget.floor),
             alone: None,
             busy: false,
@@ -105,11 +109,27 @@ impl Room {
             locks: BTreeMap::new(),
         };
         for l in leases {
+            room.freed = room.freed.saturating_add(room.returned_by(l));
             let debit = room.take(&l.lease.ticket, l.charged_threads(), l.charged(), false);
             // What it holds is gone from the free memory already. The rest is still to come.
             room.live = room.live.saturating_add(debit.min(as_i64(l.held)));
         }
         room
+    }
+
+    /// The most of the machine's memory that the end of `l` gives back, beside the leases before it:
+    /// what its programs hold, and the whole allowance of each server it pays for. Nobody measures
+    /// a server, nor a run without a slice, so either may hold all it is charged for.
+    fn returned_by(&self, l: &Live) -> i64 {
+        let t = &l.lease.ticket;
+        if !self.children.charges_machine(t) {
+            return 0;
+        }
+        let servers = t.ask.external_minimum();
+        let most = l
+            .memory_now
+            .map_or(l.charged(), |_| l.held.saturating_add(servers));
+        as_i64(most.saturating_sub(self.paid.covered(t)))
     }
 
     /// What runs that wait together divide among themselves, before outside load.
@@ -281,10 +301,11 @@ impl Room {
             && self.claims_fit(t).is_ok()
     }
 
+    /// Whether the threads and the memory for `t` can be free at all: all that fastgate's own runs
+    /// take comes back, and what other programs hold does not.
     pub(super) fn attainable(&self, t: &Ticket) -> bool {
-        self.budget.threads >= t.ask.threads_min
-            && self.budget.memory >= t.ask.memory
-            && self.available.saturating_sub(self.floor as u64) >= t.ask.memory
+        let memory = as_i64(self.budget.memory).min(self.freed.saturating_sub(self.floor));
+        self.budget.threads >= t.ask.threads_min && memory >= as_i64(grow::least(t, memory))
     }
 
     /// The threads `t`'s project's share leaves it, unbounded without a cap, or why the share

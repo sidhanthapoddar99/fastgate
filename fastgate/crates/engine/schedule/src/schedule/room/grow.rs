@@ -44,27 +44,9 @@ impl Room {
         bound.map_or(free, |bound| free.min(as_i64(bound)))
     }
 
-    /// The memory `t` starts with at least: its ask, or what is free when that is at least three
-    /// quarters of an ask fastgate sized itself. Such an ask can be the whole budget, and other
-    /// programs always hold some of the memory of the machine or of a container, so the rest of it
-    /// may never be free. `bound` is the least room a cgroup above the run leaves.
+    /// The memory `t` starts with at least. `bound` is the least room a cgroup above the run leaves.
     pub(in crate::schedule) fn settled(&self, t: &Ticket, bound: Option<u64>) -> u64 {
-        let asked = t.ask.memory;
-        let Some(growth) = t.ask.grow.filter(|_| t.parent.is_none()) else {
-            return asked;
-        };
-        // A shared service must always fit in full beside its runner.
-        // Only a pool with an explicit process floor proves that at a lower grant.
-        if !t.ask.shared_memory.is_empty() && growth.min_memory <= t.ask.external_minimum() {
-            return asked;
-        }
-        match u64::try_from(self.bounded(t, bound)) {
-            Ok(free) if free >= asked - asked / 4 => {
-                let least = growth.min_memory.max(growth.known.min(asked));
-                asked.min(free).max(least)
-            }
-            _ => asked,
-        }
+        least(t, self.bounded(t, bound))
     }
 
     /// The memory `t` gets with `threads`: what it asked for, or more when its ask may grow. Each
@@ -118,6 +100,29 @@ impl Room {
                     .saturating_sub(kept),
             )
             .max(asked)
+    }
+}
+
+/// The memory `t` starts with at least where `free` is free: its ask, or what is free when that is
+/// at least three quarters of an ask fastgate sized itself. Such an ask can be the whole budget, and
+/// other programs always hold some of the memory of the machine or of a container, so the rest of it
+/// may never be free.
+pub(super) fn least(t: &Ticket, free: i64) -> u64 {
+    let asked = t.ask.memory;
+    let Some(growth) = t.ask.grow.filter(|_| t.parent.is_none()) else {
+        return asked;
+    };
+    // A shared service must always fit in full beside its runner.
+    // Only a pool with an explicit process floor proves that at a lower grant.
+    if !t.ask.shared_memory.is_empty() && growth.min_memory <= t.ask.external_minimum() {
+        return asked;
+    }
+    match u64::try_from(free) {
+        Ok(free) if free >= asked - asked / 4 => {
+            let least = growth.min_memory.max(growth.known.min(asked));
+            asked.min(free).max(least)
+        }
+        _ => asked,
     }
 }
 

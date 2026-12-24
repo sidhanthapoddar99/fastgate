@@ -40,6 +40,7 @@ Fixed
 - **An edit while a gate waits in the queue no longer ends it.** It chooses its work again from the files as they are then, and keeps its place. Before, it waited for its turn and then ended with exit 3.
 - An edit to a file that no part of a gate reads no longer stops a gate that stored passes answer.
 - A run no longer ends with exit 3 and "did not acknowledge startup in time" (`FG8011`) when its command started in time and only fastgate itself was held up, such as on a very full machine.
+- **A large run that has waited for 10 minutes (`[reserve] starve-after`) is no longer passed by smaller, newer ones while fastgate's own runs fill the memory.** fastgate took the memory that its runs used for memory that never comes free. So it kept no room for the large run, which could wait for as long as small ones kept coming. Memory that other programs use still counts as gone, so a run that can never start holds up no other.
 - A gate over Rust code asks Cargo for its package graph once for lint and typecheck. Before, it asked up to three times.
 
 ## 0.7.2
