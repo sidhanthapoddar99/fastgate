@@ -1,2 +1,4 @@
 # fastgate.toml for abseil-cpp 4ea0d22c. Abseil leaves its tests off by default, so the configure arguments
 # turn them on. They are the ones the own command's build gets.
+# What differs from what `fastgate init` writes (its `docs = "exclude"` is the default, so it is left out):
+# - `configure` turns the tests on and is that of the own command, and `env` is that of the project's CI.

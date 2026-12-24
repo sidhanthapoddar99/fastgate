@@ -1,3 +1,8 @@
 # fastgate.toml for pydantic 25159a9291: the root's pytest suite, as `pytest` runs it. pydantic-core/ has a
 # suite of its own, which that command does not run.
 # tests/test_docs.py runs the examples under docs/.
+# What differs from what `fastgate init` writes (its `docs = "exclude"` is the default, so it is left out):
+# - One target, so one boundary with every file. init adds targets for pydantic-core/, which the own
+#   command does not run.
+# - `include` counts the docs that the tests read, `budget` lets one test take longer than 30 s, and
+#   `rewrites` names the files that the tests write.
