@@ -68,6 +68,10 @@ pub fn limit() -> Duration {
     LIMIT
 }
 
+fn choice_query((manager, name): (&Path, &str), cwd: &Path) -> ToolQuery {
+    ToolQuery::new(manager.to_string_lossy(), ["which", name], cwd)
+}
+
 /// Asks a version manager through `ask` which file it starts for `name` in `cwd`: `None` when it
 /// ran to its end and starts none there, an error when the question itself failed.
 pub(super) fn manager_choice(
@@ -75,11 +79,7 @@ pub(super) fn manager_choice(
     cwd: &Path,
     ask: impl FnOnce(&ToolQuery) -> Result<String, String>,
 ) -> Result<Option<String>, String> {
-    match ask(&ToolQuery::new(
-        manager.to_string_lossy(),
-        ["which", name],
-        cwd,
-    )) {
+    match ask(&choice_query((manager, name), cwd)) {
         Ok(path) => Ok(Some(path)),
         Err(why) if why.ends_with(NO_ANSWER) => Ok(None),
         Err(why) => Err(why),

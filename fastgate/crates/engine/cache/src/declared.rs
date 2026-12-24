@@ -70,10 +70,10 @@ pub use explicit::explicit_inputs;
 pub use handoff::RunInputsHandoff;
 pub(crate) use listing::{HintKey, Scopes};
 pub use listing::{Hints, Listing, Place};
-pub use managers::{Which, in_folders, lists_folders, manager_reads, noting};
+pub use managers::{Unasked, Which, in_folders, lists_folders, manager_reads, noting};
 pub use mise_config::MiseConfig;
 pub(crate) use owned::{Owned, deciding};
-pub use programs::{program, search};
+pub use programs::{program, program_in, search};
 pub use stamps::Stamps;
 pub use unowned::unowned;
 pub use verdict_tools::{interpreter, interpreter_chain};
@@ -135,6 +135,8 @@ pub struct Around<'a> {
     pub outputs: &'a [PathBuf],
     /// Asks a version manager which file it starts.
     pub which: Option<&'a Which<'a>>,
+    /// Tells which question of `which` is worth another thread. Without it, each one is.
+    pub unasked: Option<&'a Unasked<'a>>,
     /// What a check tool opens. `None` for a target that may open any file. No `ignore` rule takes
     /// a file from such a tool, because the tool does not read the config.
     pub opens: Option<&'a Opens>,
@@ -161,6 +163,7 @@ pub struct Elsewhere<'a> {
     pub cwd: &'a Path,
     pub search: &'a OsStr,
     pub which: &'a Which<'a>,
+    pub unasked: &'a Unasked<'a>,
 }
 
 impl<'a> Request<'a> {
@@ -178,6 +181,7 @@ impl<'a> Request<'a> {
             around: Around {
                 programs: elsewhere.programs,
                 which: Some(elsewhere.which),
+                unasked: Some(elsewhere.unasked),
                 elsewhere: &[],
                 ..self.around
             },
@@ -369,13 +373,14 @@ pub fn collect_shared_verdict(
     let beside = additional_reads(request, listing, until)?;
     let whole = Whole::of(request, (derived, beside.clone()), listing, until)?;
     let configs = || request.configs.iter().cloned();
+    let paths = listing.paths();
     let content = configs().map(|path| (path, InputKind::Content));
-    let mut tools = verdict_tools::paths(request, until)?;
-    let mut programs = programs::tools(request)?;
+    let mut tools = verdict_tools::paths(request, paths, until)?;
+    let mut programs = programs::tools(request, paths)?;
     for elsewhere in request.around.elsewhere {
         let request = request.elsewhere(elsewhere);
-        tools.extend(verdict_tools::paths(&request, until)?);
-        programs.extend(programs::tools(&request)?);
+        tools.extend(verdict_tools::paths(&request, paths, until)?);
+        programs.extend(programs::tools(&request, paths)?);
     }
     let exact = configs()
         .chain(derived.files.iter().cloned())

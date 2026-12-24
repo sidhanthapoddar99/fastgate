@@ -13,7 +13,8 @@ use super::inside::{Inside, Launch, Says, Under};
 use super::snapshot::Reader;
 use super::tools::Answers;
 use super::wrappers::Wrappers;
-use fastgate_cache::declared::{MiseConfig, RunInputs, Which, lists_folders};
+use fastgate_base::path::AskedPaths;
+use fastgate_cache::declared::{MiseConfig, RunInputs, Unasked, Which, lists_folders};
 use fastgate_cache::ordinary::text_digest;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
@@ -39,6 +40,12 @@ pub(super) struct Place<'a> {
     mises: Mutex<BTreeSet<PathBuf>>,
 }
 
+/// The questions to the version managers of one [`Place`].
+pub(super) struct Asks<'a> {
+    pub(super) which: Box<Which<'a>>,
+    pub(super) unasked: Box<Unasked<'a>>,
+}
+
 impl<'a> Place<'a> {
     fn new(cwd: &'a Path, launch: Launched<'a>) -> Self {
         let mises = Mutex::default();
@@ -47,13 +54,18 @@ impl<'a> Place<'a> {
 
     /// Asks a version manager which file it starts here. `answers` asks each question once for all
     /// targets of a run.
-    pub(super) fn which(&'a self, answers: &'a Answers) -> Box<Which<'a>> {
-        Box::new(move |manager, name| {
-            if lists_folders(manager) {
-                self.mises().insert(manager.to_owned());
-            }
-            answers.choice((manager, name), self.cwd, self.launch)
-        })
+    pub(super) fn asks(&'a self, answers: &'a Answers) -> Asks<'a> {
+        Asks {
+            which: Box::new(move |manager, name| {
+                if lists_folders(manager) {
+                    self.mises().insert(manager.to_owned());
+                }
+                answers.choice((manager, name), self.cwd, self.launch)
+            }),
+            unasked: Box::new(move |manager, name| {
+                answers.is_first((manager, name), self.cwd, self.launch.0)
+            }),
+        }
     }
 
     fn mises(&self) -> std::sync::MutexGuard<'_, BTreeSet<PathBuf>> {
@@ -61,9 +73,9 @@ impl<'a> Place<'a> {
     }
 }
 
-/// [`Place::which`] of each of `places`, in their order.
-pub(super) fn whiches<'a>(places: &'a [Place<'a>], answers: &'a Answers) -> Vec<Box<Which<'a>>> {
-    places.iter().map(|place| place.which(answers)).collect()
+/// [`Place::asks`] of each of `places`, in their order.
+pub(super) fn all_ask<'a>(places: &'a [Place<'a>], answers: &'a Answers) -> Vec<Asks<'a>> {
+    places.iter().map(|place| place.asks(answers)).collect()
 }
 
 /// Where the programs of a target start.
@@ -107,10 +119,10 @@ impl Reader<'_> {
     /// found.
     pub(super) fn by_mise(
         &self,
-        inputs: &mut RunInputs,
+        (inputs, paths): (&mut RunInputs, &AskedPaths),
         places: &Places<'_>,
     ) -> Result<ByMise, Unkeyable> {
-        let mut wrappers = Wrappers::of(inputs);
+        let mut wrappers = Wrappers::of(inputs, paths);
         let (mut sets, mut tools) = (Vec::new(), Vec::new());
         let of_steps = places.apart.iter().chain(&places.before);
         for place in std::iter::once(&places.own).chain(of_steps) {

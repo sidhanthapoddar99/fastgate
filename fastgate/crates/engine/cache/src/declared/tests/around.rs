@@ -173,6 +173,73 @@ fn rustups_copies_of_itself_stand_for_the_toolchains_programs() {
     stamps(&fixture, &search, "cargo", Some(&never)).unwrap();
 }
 
+/// What a search for `tool` finds in `v1/bin` and then in `own`, before and after `change`. The targets
+/// of one look search once, so a second one of the same look finds the same. The next look searches
+/// again.
+#[cfg(unix)]
+fn searched_again(change: impl FnOnce(&Programs), found: [&[&str]; 2]) {
+    let fixture = Fixture::new("", "default", None);
+    let programs = Programs::new(&["v1/bin/tool", "v2/bin/tool", "own/tool"]);
+    let search = programs.search(&["v1/bin", "own"]);
+    let request = Request {
+        search: &search,
+        around: Around {
+            programs: &["tool"],
+            ..Around::default()
+        },
+        ..fixture.request(&fixture.project.root, &[])
+    };
+    let finds = |listing: &Listing<'_>| -> BTreeSet<PathBuf> {
+        let derived = Derived::default();
+        let inputs = collect_shared_verdict(&request, &derived, listing, deadline()).unwrap();
+        let keys = inputs.stamps().iter().map(InputStamp::key);
+        let programs = keys.filter(|(_, kind)| *kind == InputKind::Executable);
+        programs.map(|(path, _)| path.to_owned()).collect()
+    };
+    let [before, after] = found.map(|names| {
+        let paths = names.iter().map(|name| programs.path(name));
+        paths.collect::<BTreeSet<_>>()
+    });
+    let first = look(&request).unwrap();
+    assert_eq!(finds(&first), before);
+    change(&programs);
+    assert_eq!(finds(&first), before, "the same look");
+    let later = first.next(deadline()).unwrap();
+    assert_eq!(finds(&later), after, "the next look");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_next_look_sees_that_a_program_was_replaced() {
+    let notes = |at: &Programs| {
+        fs::remove_file(at.path("v1/bin/tool")).unwrap();
+        fs::write(at.path("v1/bin/tool"), "nobody may start this").unwrap();
+    };
+    searched_again(notes, [&["v1/bin/tool"], &["own/tool"]]);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_next_look_sees_that_a_link_was_turned() {
+    let turn = |at: &Programs| {
+        fs::remove_file(at.path("v1/bin/tool")).unwrap();
+        std::os::unix::fs::symlink(at.path("v2/bin/tool"), at.path("v1/bin/tool")).unwrap();
+    };
+    searched_again(turn, [&["v1/bin/tool"], &["v1/bin/tool", "v2/bin/tool"]]);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_next_look_sees_that_a_folder_moved() {
+    let away = |at: &Programs| fs::rename(at.path("v1"), at.path("old")).unwrap();
+    searched_again(away, [&["v1/bin/tool"], &["own/tool"]]);
+    let another = |at: &Programs| {
+        away(at);
+        std::os::unix::fs::symlink(at.path("v2"), at.path("v1")).unwrap();
+    };
+    searched_again(another, [&["v1/bin/tool"], &["v1/bin/tool", "v2/bin/tool"]]);
+}
+
 #[test]
 fn a_steps_inputs_are_inputs_and_the_files_it_makes_are_not() {
     let fixture = Fixture::new("", "default", None);

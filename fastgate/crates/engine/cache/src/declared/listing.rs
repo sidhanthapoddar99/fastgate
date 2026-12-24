@@ -16,6 +16,7 @@ use crate::files::ignored::Observation;
 use crate::input::{InputKind, InputStamp};
 use crate::outputs::Outputs;
 use fastgate_base::fs::file::stamped_now;
+use fastgate_base::path::AskedPaths;
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::Compiled;
 use std::collections::BTreeMap;
@@ -64,6 +65,8 @@ pub struct Listing<'a> {
     /// What Git ignored and what the ignored walks read from disk, shared by this moment's views:
     /// a look widened from this one keeps it, and a later look starts its own.
     pub(super) observed: Arc<Observation>,
+    /// What the paths beside the checkout lead to, shared as `observed` is.
+    paths: Arc<AskedPaths>,
     /// What targets keyed by the whole checkout share.
     pub(super) whole: Shared,
 }
@@ -123,6 +126,7 @@ impl<'a> Listing<'a> {
             earlier: None,
             stamps: Stamps::default(),
             observed,
+            paths: Arc::default(),
             whole: Shared::default(),
         }
     }
@@ -164,6 +168,11 @@ impl<'a> Listing<'a> {
     /// The stamps of inputs beside the checkout's files, which each snapshot of the moment shares.
     pub fn stamps(&self) -> &Stamps {
         &self.stamps
+    }
+
+    /// What this moment knows of the paths that lead to a program.
+    pub fn paths(&self) -> &AskedPaths {
+        &self.paths
     }
 
     pub(super) fn moved(&self) -> &Arc<Vec<PathBuf>> {

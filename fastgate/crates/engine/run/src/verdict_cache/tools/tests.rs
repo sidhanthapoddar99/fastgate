@@ -88,3 +88,37 @@ fn a_prepared_target_asks_from_the_nearest_folder_until_its_own_is_made() {
     std::fs::remove_dir(&vanishing).unwrap();
     assert!(ask(&chosen).is_err());
 }
+
+#[cfg(all(test, unix))]
+mod asked_first {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// Each question to a version manager is the first one for one target of a phase. A look that confirms
+    /// the one before it asks nothing again, and the look after the commands asks again.
+    #[test]
+    fn one_target_is_the_first_to_ask_and_the_others_take_its_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let keys = Home::fixture(dir.path().join("home")).case_keys().unwrap();
+        let manager = dir.path().join("pyenv");
+        std::fs::write(&manager, "#!/bin/sh\necho /chosen/$2\n").unwrap();
+        std::fs::set_permissions(&manager, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let env = BTreeMap::from([("PATH".to_owned(), "/usr/bin:/bin".to_owned())]);
+        let effective = vec![(OsString::from("PATH"), OsString::from("/usr/bin:/bin"))];
+        let mut answers = Answers::new(keys);
+        let targets = |answers: &Answers| {
+            ["python", "pip", "python"].map(|name| {
+                let (choice, launch) = ((&*manager, name), (&effective[..], &env));
+                let is_first = answers.is_first(choice, dir.path(), &effective);
+                let answer = answers.choice(choice, dir.path(), launch).unwrap();
+                assert_eq!(answer.unwrap().trim(), format!("/chosen/{name}"));
+                is_first
+            })
+        };
+        assert_eq!(targets(&answers), [true, true, false]);
+        answers.begin_confirmation();
+        assert_eq!(targets(&answers), [false; 3]);
+        answers.next_phase();
+        assert_eq!(targets(&answers), [true, true, false]);
+    }
+}
