@@ -187,6 +187,14 @@ impl Watch {
         };
     }
 
+    /// The entries that a planned watch begins with.
+    pub(in crate::verdict_cache) fn planned(&self) -> &[PathBuf] {
+        match self {
+            Self::Planned(plan) => &plan.entries,
+            _ => &[],
+        }
+    }
+
     /// Whether the watch is planned or running.
     pub(in crate::verdict_cache) fn watching(&self) -> bool {
         matches!(self, Self::Planned(_) | Self::Armed(_))

@@ -231,6 +231,11 @@ impl Section {
         self.entries.iter().find(|entry| entry.program == name)
     }
 
+    /// Whether a `[cmake]` section has an entry for a test program, not only for the configure.
+    pub fn programs(&self) -> bool {
+        self.entries.len() > usize::from(self.configure().is_some())
+    }
+
     /// Every glob that any program reads.
     pub fn reads(&self) -> impl Iterator<Item = &str> {
         self.entries

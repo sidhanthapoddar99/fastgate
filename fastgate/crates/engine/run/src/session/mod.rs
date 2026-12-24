@@ -918,6 +918,13 @@ fn start(
         cache.as_deref(),
     );
     if let Some(cache) = cache.as_deref_mut() {
+        let language = req
+            .languages
+            .of(t.run)
+            .filter(|_| replay != ToolReplay::Off);
+        if language.is_some_and(|language| language.keeps_programs(req.root)) {
+            cache.tell_programs_run(t.name);
+        }
         cache.target_starts(t.name);
     }
     let compiler = cache

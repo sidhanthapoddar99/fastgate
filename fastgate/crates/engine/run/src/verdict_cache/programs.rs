@@ -7,6 +7,7 @@ use super::key::{Built, action, effective_environment, settings, written_environ
 use super::{Run, around, decide};
 use crate::contract::Programs;
 use fastgate_cache::ordinary::KeyedRun;
+use fastgate_diag::codes::config::PROGRAMS_RUN;
 use fastgate_reuse::program::Mode;
 use std::collections::BTreeMap;
 
@@ -32,6 +33,41 @@ impl Run<'_> {
             Mode::On
         };
         Some(Programs::new(mode, settled, decide::first_rate()))
+    }
+
+    /// Says once in a run that every test program of `target` runs because ignored files are watched
+    /// while it does, before that watch begins.
+    pub(crate) fn tell_programs_run(&mut self, target: &str) {
+        let told = self
+            .wrong
+            .iter()
+            .any(|said| said.code.id == PROGRAMS_RUN.id);
+        let settled = self.settled.contains_key(target) && self.filters.on(target).is_none();
+        let Some(pending) = self.pending.get(target).filter(|_| settled && !told) else {
+            return;
+        };
+        let top = pending.before.files.root();
+        let entries = pending.watch.planned();
+        if entries.is_empty() || self.audit {
+            return;
+        }
+        let shown = entries.iter().find_map(|entry| {
+            let own = entry.strip_prefix(top).ok()?;
+            let name = self.visible_ignored(own)?;
+            let rules = &self.place.exclude;
+            Some(match entry.is_dir() {
+                true => (format!(" such as `{name}/`"), rules.unused_folder_hint(own)),
+                false => (format!(" such as `{name}`"), rules.hint(own)),
+            })
+        });
+        let (such, hint) = shown.unwrap_or_default();
+        let hint = hint.map_or_else(String::new, |hint| format!(" {hint}"));
+        let cause = format!(
+            "The tests of `{target}` keep no passes of their own, so each one runs after every edit, \
+             because ignored files{such} are watched while they run.{hint} Name a file that a test \
+             reads in the test's `[cmake]` entry too."
+        );
+        self.warn_once(&PROGRAMS_RUN, &cause);
     }
 
     /// Keeps for each of `asked` that `decided` leaves to run what its test programs meet, from the

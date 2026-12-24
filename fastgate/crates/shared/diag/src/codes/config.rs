@@ -292,6 +292,7 @@ pub const ALL: &[&Code] = &[
     &OLD_CONFIG,
     &COMPILED_READ,
     &CTEST_READS,
+    &PROGRAMS_RUN,
 ];
 
 pub const KEY_WITHOUT_EFFECT: Code = Code {
@@ -464,6 +465,14 @@ pub const CTEST_READS: Code = Code {
     title: "a command target runs CTest, and its pass counts no header that the config leaves out",
     explain: "A warning. A target with `runner = \"command\"`, or one of its steps, calls ctest. fastgate does not know what the compiler read for such a target, so its pass counts only the files that its boundary and its reads name. An edit to a header elsewhere leaves the pass as it is, and a test that this edit breaks still answers green. `runner = \"cmake\"` builds and runs the same tests and counts every header that the compiler read. A target that sets cache-inputs to never keeps no pass and gets no warning.",
     next: Some("fastgate help config-files"),
+};
+
+pub const PROGRAMS_RUN: Code = Code {
+    id: "FG2065",
+    exit: ExitClass::Usage,
+    title: "ignored files keep the tests of a CMake target from keeping passes of their own",
+    explain: "A warning. A `[cmake]` entry in `.fastgate/reads.toml` lets a test keep its own pass, so an edit starts only the tests whose programs changed. While files that Git ignores lie in the target's reach and nothing names them, fastgate watches which of them the tests open. A test that does not run opens nothing, so its pass would miss such a file. So every test runs after every edit. Add a folder or a file that no test reads to `.fastignore`. Name one that a test reads in the test's `[cmake]` entry and in the target's reads.",
+    next: Some("fastgate config show"),
 };
 
 pub const TRACKED_IGNORED: Code = Code {
