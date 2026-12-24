@@ -102,7 +102,7 @@ fn a_wait_for_room_is_told_and_is_no_time_of_the_command() {
     let took = fastgate_base::format::duration(waited);
     let said = format!("fastgate waited {took} {of}");
     let log = std::fs::read_to_string(target["log"].as_str().unwrap()).unwrap();
-    // It times this one wait. The report also counts the look that found room at once.
+    // One wait has one number, in the log and in the report.
     assert_eq!(log.matches(&of).count(), 1, "{log}");
     let own = log.split_once("exit Some(0) after ").expect("its end").1;
     let own: f64 = own.split('s').next().unwrap().parse().expect("a time");

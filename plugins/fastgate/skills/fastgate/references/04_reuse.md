@@ -150,6 +150,14 @@ A pass is independent of the machine grant. If a test depends on granted resourc
 
 On macOS and Windows, fastgate relies on the committed declarations without watching file opens. FG2052 appears on the first reuse per checkout, in `check` and in `why` for a cached target. A missing declaration can cause a stale pass. Set `warnings.runtime-watch = false` to suppress this notice.
 
+### What a `command` target counts
+
+A `command` target counts the files that its config names: in its boundary and `uses`, in `include` and `reads`, in the inputs of its steps, and the scripts that its words start. It does not learn what a compiler or a script finds by itself, such as a header that a source file includes. After an edit to such a file, the old pass still answers.
+
+- For C and C++, use `runner = "cmake"` (`02_config.md` § Targets). It counts every header that the compiler read. A `command` target that calls `ctest`, itself or in a step, gets the warning FG2064 in `fastgate check` and in each run that keeps or uses its pass.
+- For another tool, run `fastgate check --reads <target>` and add the lines it prints. It names only what that one run opened. In a project that is already built the compiler does not start, so no header is named. Remove what the command built first.
+- When nobody can name the files, set `cache-inputs = "never"`. The target then runs every time.
+
 ### Files a run writes
 
 A file that changes during a run stores no pass, even when it ends with the bytes it started with, because another program can write it and put it back while a test reads it. Repetition proves nothing: that looks the same on every run. When the target itself writes a file again on each run, such as a test of a file watcher that edits a fixture and puts it back, say so in the committed config:

@@ -60,3 +60,15 @@ fn place(from: &Path, word: &str, env: &BTreeMap<String, String>) -> Option<Path
     let path = known.then(|| lexical(&from.join(expand(word, &env))))?;
     Some(canonical(&path).unwrap_or(path))
 }
+
+/// Whether `words` start `tool`, also in `sh -c` or after the `--` of a wrapper such as `mise exec`.
+pub(in crate::verdict_cache) fn starts(words: &[String], tool: &str) -> bool {
+    let words = argv::program(words);
+    if let argv::Action::Shell(body) = argv::action(words) {
+        let calls = shell::parse(body).calls;
+        return calls.iter().any(|call| starts(&call.words, tool));
+    }
+    let wrapped = words.split(|word| word == "--").nth(1);
+    words.first().is_some_and(|first| base(first) == tool)
+        || wrapped.is_some_and(|inner| starts(inner, tool))
+}

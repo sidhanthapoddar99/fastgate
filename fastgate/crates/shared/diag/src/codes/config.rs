@@ -291,6 +291,7 @@ pub const ALL: &[&Code] = &[
     &LOCAL_CHANGES_GATE,
     &OLD_CONFIG,
     &COMPILED_READ,
+    &CTEST_READS,
 ];
 
 pub const KEY_WITHOUT_EFFECT: Code = Code {
@@ -455,6 +456,14 @@ pub const COMPILED_READ: Code = Code {
     title: "a build reads a file that no boundary counts for its target",
     explain: "A warning. The compiler or a build script read a file, such as one that `include_str!` names, that the target's boundary and its reads leave out: a document while docs are excluded, a file in no boundary, or one of a boundary the target does not use. The pass checks it by content, and fastgate remembers it for this project, so an edit to it selects the target with --changed and --delta. A machine that never built the target, such as a new CI runner, remembers nothing, so there the edit selects no test. Add the file to the target's reads.",
     next: Some("fastgate check"),
+};
+
+pub const CTEST_READS: Code = Code {
+    id: "FG2064",
+    exit: ExitClass::Usage,
+    title: "a command target runs CTest, and its pass counts no header that the config leaves out",
+    explain: "A warning. A target with `runner = \"command\"`, or one of its steps, calls ctest. fastgate does not know what the compiler read for such a target, so its pass counts only the files that its boundary and its reads name. An edit to a header elsewhere leaves the pass as it is, and a test that this edit breaks still answers green. `runner = \"cmake\"` builds and runs the same tests and counts every header that the compiler read. A target that sets cache-inputs to never keeps no pass and gets no warning.",
+    next: Some("fastgate help config-files"),
 };
 
 pub const TRACKED_IGNORED: Code = Code {

@@ -105,3 +105,35 @@ fn one_preset_is_one_folder() {
     assert_eq!(folders(&["cmake", "--build", "--preset=ci"], &[]), one);
     assert_ne!(folders(&["cmake", "--build", "--preset", "dev"], &[]), one);
 }
+
+#[test]
+fn a_program_is_found_where_the_words_start_it() {
+    let starts = |words: &[&str]| {
+        let words: Vec<_> = words.iter().map(|word| (*word).to_owned()).collect();
+        super::super::starts(&words, "ctest")
+    };
+    for words in [
+        &["ctest", "--test-dir", "build"][..],
+        &["/usr/bin/ctest"],
+        &["env", "CTEST_PARALLEL_LEVEL=4", "ctest"],
+        &["mise", "exec", "--", "ctest"],
+        &["mise", "exec", "cmake@4", "--", "sh", "-c", "cd b && ctest"],
+        &["sh", "-c", "cmake --build b && ctest --test-dir b"],
+        &["bash", "-ec", "if make; then (cd b; ctest); fi"],
+    ] {
+        assert!(starts(words), "{words:?}");
+    }
+    for words in [
+        &["cmake", "--build", "build"][..],
+        &["sh", "ctest.sh"],
+        &[
+            "sh",
+            "-c",
+            "echo ctest; command -v ctest; pip install ctest",
+        ],
+        &["cat", "ctest"],
+        &[],
+    ] {
+        assert!(!starts(words), "{words:?}");
+    }
+}

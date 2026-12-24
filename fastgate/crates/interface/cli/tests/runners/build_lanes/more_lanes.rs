@@ -105,15 +105,15 @@ fn a_nearly_full_disk_takes_the_lanes_too_and_the_run_begins_a_new_one() {
     let config = lab.home().join("fastgate.toml");
     let text = fs::read_to_string(&config).expect("the home's config");
     assert!(text.contains("disk-floor = '0KiB'"), "{text}");
-    fs::write(&config, text.replace("'0KiB'", "'3%'")).expect("a floor");
-    let (left, log) = (lab.more.path().join("left"), lab.more.path().join("stderr"));
-    fs::write(&left, "1073741824").expect("left");
-    let run = on_a_disk(lab.text(&b, &RUN), &left, &log);
-    until("the lanes are gone", || lab.numbers().is_empty());
-    fs::write(&left, (50_u64 << 30).to_string()).expect("left");
-    let out = run.wait_with_output().expect("fastgate");
-    let said = fs::read_to_string(&log).expect("stderr");
-    assert!(out.status.success(), "{out:?} {said}");
+    fs::write(&config, text.replace("'0KiB'", "'2MiB'")).expect("a floor");
+    // The larger lane goes first. The other one holds the file that says how little is left, so the
+    // disk has room once both are gone.
+    fs::write(lab.lanes().join("1/large"), vec![1; 16 << 20]).expect("a large file");
+    let left = write(&lab.lanes(), "2/left", "1048576");
+    let out = lab.text(&b, &RUN).env("FG_TEST_DISK_LEFT", left).output();
+    let out = out.expect("fastgate");
+    assert!(out.status.success(), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stderr);
     let line = "removed the 2 build folders that were unused longest (";
     assert!(said.contains(line), "{said}");
     lab.run(&b).built_in(1, 0);

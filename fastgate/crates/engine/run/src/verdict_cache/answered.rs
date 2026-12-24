@@ -129,7 +129,8 @@ impl Run<'_> {
         if let Some(files) = self.files.as_deref() {
             inspected(files);
         }
-        let warnings = std::mem::take(&mut self.wrong);
+        let mut warnings = std::mem::take(&mut self.wrong);
+        warnings.extend(super::ctest_warning(self.loaded, decided.reused.keys()));
         let compilers = self.pending.iter().filter_map(|(name, pending)| {
             Some((name.clone(), pending.before.compiler()?.to_owned()))
         });

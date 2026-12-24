@@ -98,7 +98,9 @@ impl<'a> Progress<'a> {
         Arc::new(move |told| {
             let mut out = lock(&out);
             let (target, part) = out.now.clone();
-            out.send(Seen::told(told, target, part));
+            if let Some(seen) = Seen::told(told, target, part) {
+                out.send(seen);
+            }
         })
     }
 
