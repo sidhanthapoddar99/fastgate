@@ -29,6 +29,16 @@ pub(super) fn is_too_old(status: ExitStatus, said: &Said) -> bool {
     status.code() == Some(2) && said.has("error: unexpected argument '--json'")
 }
 
+/// The config file that a `line` of mise names because nobody has trusted it yet, as both a shim and
+/// each question say it.
+pub(super) fn untrusted(line: &[u8]) -> Option<String> {
+    let mut text = String::new();
+    fastgate_base::plain::line(&String::from_utf8_lossy(line), &mut text);
+    let (_, file) = text.split_once("Config files in ")?;
+    let (file, _) = file.rsplit_once(" are not trusted")?;
+    Some(file.to_owned())
+}
+
 impl Answers {
     /// The config files that `mise` lists in `cwd`, or `None` when it is too old for the question.
     pub(in crate::verdict_cache) fn mise_configs(

@@ -10,7 +10,7 @@ use std::path::Path;
 const REPORT: &str = r#"<testsuites tests="1"><testsuite name="a.test.ts" file="a.test.ts" tests="1"><testcase name="adds" classname="" time="0.1" file="a.test.ts"/></testsuite></testsuites>"#;
 
 /// A committed project whose `bun` runs `before` first, with its own folder in `$dir`.
-fn managed(before: &str) -> Project {
+pub(super) fn managed(before: &str) -> Project {
     let project = Project::new("runner = 'bun'");
     write(project.bin.path(), "report", REPORT);
     project.ends(0, "a.test.ts:\n(pass) adds\n");

@@ -663,6 +663,8 @@ impl Driver<'_, '_> {
                         .map(|mut prepared| {
                             let unsettled = batch.unsettled.get(id.run_name());
                             prepared.seal.unsettled = unsettled.map(|found| found.why.clone());
+                            prepared.seal.unanswered =
+                                unsettled.and_then(|found| found.unanswered.clone());
                             if let Some(Ok(row)) = batch.baseline.get(id.run_name()) {
                                 evidence.attach(&mut prepared.seal, &row.paths);
                                 prepared.seal.beside.clone_from(&row.beside);

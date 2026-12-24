@@ -20,7 +20,7 @@ mod under;
 mod waited;
 pub(super) use under::start_wrap;
 
-pub(super) use missing::Told;
+pub use missing::Told;
 use shared::SharedEntry;
 pub use shared::SharedMetadata;
 pub(super) use shared::{ManagerCheck, env_digest, is_manager_which, manager_answer_digest};
@@ -686,14 +686,13 @@ impl Answers {
         let began = Instant::now();
         let answer = run_with(query, env, &fastgate_base::env::ASK_ONLY, limit);
         let answer = answer.map_err(|Failed { why, said }| {
-            let said = said.words(env);
             if why == late {
                 // A busy machine can make a tool slower than a short time of its own.
                 let again = limit < self.limit;
                 let (asked, time) = ((question, &why[..]), (began, Instant::now()));
-                self.waits().note(asked, time, (said.clone(), again));
+                self.waits().note(asked, time, (said.words(env), again));
             }
-            self.unanswered.tell(&why, Told::by_a_tool(&why, said));
+            self.unanswered.tell(&why, Told::of(&why, &said, env));
             why
         });
         match given.and_then(|(given, _)| toolset::differs(query, &given, &answer)) {
@@ -758,12 +757,13 @@ fn run_with(
     let _tools = fastgate_base::trace::span("cache_tool_probe");
     let stderr = tempfile::tempfile().ok();
     let said = || stderr.as_ref().map(missing::Said::read).unwrap_or_default();
-    // Mise reads the files with variables to list its config files, and may quote them.
+    // Mise reads the files with variables to list its config files, and may quote them. The name of
+    // one that it does not trust holds nothing of them.
     let quotes = mise::lists_configs(query);
     let failed = |why: &str| Failed {
         why: reason(query, why),
         said: if quotes {
-            missing::Said::default()
+            said().only_untrusted()
         } else {
             said()
         },

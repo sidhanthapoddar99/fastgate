@@ -14,8 +14,8 @@ fn same(entry: &Value) -> Option<(&str, u64)> {
 
 /// Whether the diagnostic `said` leaves nothing of `warning` to tell.
 pub(crate) fn covers(said: &Value, warning: &Value) -> bool {
-    let waited = || same(said).zip(same(warning).filter(|_| warning["waited_ms"].is_u64()));
-    said == warning || waited().is_some_and(|(said, new)| said.0 == new.0 && said.1 >= new.1)
+    let both = same(said).zip(same(warning));
+    both.is_some_and(|(said, new)| said.0 == new.0 && said.1 >= new.1)
 }
 
 /// The diagnostics of several reports, each told once.
@@ -69,5 +69,11 @@ mod tests {
         );
         assert!(covers(&longer, &first) && covers(&first, &first));
         assert!(!covers(&first, &longer) && !covers(&other, &first));
+        // A report of several targets says beside each warning whose it is.
+        let warning = Diagnostic::warning(&TOOL_UNANSWERED, "`a` did not succeed");
+        let warning = serde_json::to_value(crate::frame::render::json(&warning)).unwrap();
+        let mut of_a_target = warning.clone();
+        of_a_target["target"] = "web".into();
+        assert!(covers(&of_a_target, &warning) && !covers(&first, &warning));
     }
 }
