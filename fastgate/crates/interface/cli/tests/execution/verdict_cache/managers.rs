@@ -33,10 +33,10 @@ fn runs_all(project: &Project, tools: &Tools, targets: &[&str], state: &str) -> 
     report
 }
 
-/// Three questions tell a run that reuses its pass what it needs: one for mise's folders, and one
-/// each for rustup's `cargo` and `rustc`. The first run that stores a pass asks mise for each program
-/// once, after its command, and a later one takes that for its answer while mise has the same folders
-/// and tools.
+/// Two questions tell a run that reuses its pass what it needs: one for mise's folders, and one for
+/// rustup's `rustc`, which has `cargo` beside it. The first run that stores a pass asks mise for each
+/// program once, after its command, and a later one takes that for its answer while mise has the same
+/// folders and tools.
 #[test]
 fn an_unchanged_run_asks_each_question_once_and_mise_only_for_its_folders() {
     if guard_off() {
@@ -64,18 +64,11 @@ fn an_unchanged_run_asks_each_question_once_and_mise_only_for_its_folders() {
     // Once for the look before the run, once for the worker's own before it starts, and once beside
     // mise's own answers after the command.
     assert_eq!(asked("mise", "bin-paths"), 3, "{mise}");
-    let rustup = tools.read("rustup");
-    for name in ["cargo", "rustc"] {
-        assert_eq!(asked("rustup", &format!("which {name}")), 3, "{rustup}");
-    }
+    assert_eq!(tools.read("rustup"), "rustup which rustc\n".repeat(3));
 
     runs(&project, &tools, "reused");
     assert_eq!(tools.read("mise"), "bin-paths\n");
-    let rustup = tools.read("rustup");
-    assert_eq!(rustup.lines().count(), 2, "{rustup}");
-    for name in ["cargo", "rustc"] {
-        assert_eq!(asked("rustup", &format!("which {name}")), 1, "{rustup}");
-    }
+    assert_eq!(tools.read("rustup"), "rustup which rustc\n");
 }
 
 /// A mise that finds one program in another way than through its folders gets no pass, because the

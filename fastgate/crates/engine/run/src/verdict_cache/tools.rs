@@ -13,6 +13,7 @@ mod databases;
 mod kept;
 mod missing;
 mod shared;
+mod toolchain;
 pub(super) mod toolset;
 mod under;
 pub(super) use under::start_wrap;
@@ -601,13 +602,19 @@ impl Answers {
 
     /// What the tool says now. Before a run, the folders that mise lists say which programs it
     /// starts. After it, mise says so itself, and an answer that its folders do not give is an
-    /// error, so no pass rests on them. One question for the same facts is enough.
+    /// error, so no pass rests on them. One question for the same facts is enough. Rustup names every
+    /// program of a toolchain with one.
     fn told(
         &self,
         query: &ToolQuery,
         (effective, env): (&[(OsString, OsString)], &BTreeMap<String, String>),
         limit: Duration,
     ) -> Result<String, String> {
+        let compiler = toolchain::compiler_of(query)
+            .and_then(|asked| self.ask_within(&asked, effective, env, limit).ok());
+        if let Some(program) = compiler.and_then(|said| toolchain::beside(query, &said)) {
+            return Ok(program);
+        }
         let folders = toolset::folders_of(query)
             .and_then(|asked| self.ask_within(&asked, effective, env, limit).ok());
         let given = folders.and_then(|folders| Some((toolset::given(query, &folders)?, folders)));
