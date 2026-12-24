@@ -53,6 +53,11 @@ pub(crate) fn command(tool: Tool) -> Option<(&'static [&'static str], &'static [
     })
 }
 
+/// The endings of the files that oxlint checks.
+const LINTED: &[&str] = &[
+    "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "vue", "svelte", "astro",
+];
+
 /// The files that count for tsc. `extends` can name a config of any kind, which the config watch finds.
 /// A config of oxlint or oxfmt can be code and load plugins, which may read any file. Both are
 /// quick, so an edit of any file may run them again.
@@ -60,6 +65,10 @@ pub(crate) fn pass_reads(tool: Tool) -> Option<PassReads> {
     if matches!(tool, Tool::Oxlint | Tool::Oxfmt) {
         return Some(PassReads {
             every: true,
+            checks: match tool {
+                Tool::Oxlint => LINTED,
+                _ => &[],
+            },
             node: true,
             git_ignores: true,
             ..PassReads::default()

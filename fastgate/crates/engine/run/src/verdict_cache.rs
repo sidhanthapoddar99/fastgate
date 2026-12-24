@@ -7,6 +7,7 @@ mod apart;
 mod around;
 mod boundary;
 mod build_folders;
+pub mod built_beside;
 mod cargo_advice;
 mod check;
 mod checks;
@@ -196,7 +197,9 @@ pub struct Run<'a> {
     /// another one.
     seen: BTreeMap<String, waiting::Seen>,
     /// The build folders in the checkout that each target's last look found missing.
-    unbuilt: BTreeMap<String, Vec<PathBuf>>,
+    unbuilt: BTreeMap<String, Vec<build_folders::Unbuilt>>,
+    /// Where the tools of each target write in the checkout, as its last look found.
+    builds: BTreeMap<String, built_beside::Builds>,
     /// Whether this process may still make them. A worker never may, because its coordinator did.
     /// No run may once a command of it ran, because the targets before may read beside them.
     makes_build_folders: bool,
@@ -428,6 +431,7 @@ impl<'a> Run<'a> {
             after_steps: BTreeMap::new(),
             seen: BTreeMap::new(),
             unbuilt: BTreeMap::new(),
+            builds: BTreeMap::new(),
             makes_build_folders: true,
             run_started: None,
             stale_shared_build: Vec::new(),
@@ -1271,24 +1275,28 @@ impl Run<'_> {
     }
 
     /// The worker's ordinary first lookup also verifies any prepared artifacts
-    /// before they can be installed. Never publish a pass across that gap.
+    /// before they can be installed. Never publish a pass across that gap. `false`
+    /// when the target may start, and no pass can rest on its steps.
     pub(crate) fn verify_preparation(
         &mut self,
         target: &str,
         now: Option<&String>,
         seal: &preparation::Seal,
-    ) -> Result<(), Unkeyable> {
+    ) -> Result<bool, Unkeyable> {
         let prior = self.starting_snapshots.get(target);
         let now = now.or_else(|| self.worker_revision(target).map(|row| &row.snapshot));
         let same = prior
             .zip(now)
             .is_some_and(|(prior, now)| snapshot::handoff(prior) == snapshot::handoff(now));
         if same && self.confirms(target, seal) {
-            return Ok(());
+            return Ok(true);
         }
         if prior.is_none() && now.is_none() && !seal.blocked() && !self.requires_preparation(target)
         {
-            return Ok(());
+            return Ok(true);
+        }
+        if self.moved_by_builds_alone(target, seal) {
+            return Ok(self.rests_beside_builds(target, seal));
         }
         self.forget(target);
         self.settled.remove(target);
@@ -1362,11 +1370,12 @@ impl Run<'_> {
         self.starting_snapshots = self.starting_looks(asked);
     }
 
-    /// A target of a serial run or a step before it ran its commands, which may have changed a tool
-    /// that the next look names.
-    pub(crate) fn commands_ran(&mut self) {
-        self.answers.next_phase();
-        self.makes_build_folders = false;
+    /// A target of a serial run or a step before it ended. When it started a program, that may have
+    /// changed a tool that the next look names.
+    pub(crate) fn commands_ended(&mut self) {
+        if self.answers.after_commands() {
+            self.makes_build_folders = false;
+        }
     }
 }
 

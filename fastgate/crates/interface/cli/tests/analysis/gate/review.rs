@@ -128,10 +128,9 @@ fn the_check_rung_refuses_config_changed_by_a_test() {
         with_test_command(r#"printf '\n[step.new]\ncommand = [\"true\"]\n' >> fastgate.toml"#);
     crate::common::write_project(sample.dir.path().join("fastgate.toml"), config).unwrap();
     let report = gate(&sample, &["--all"], 3);
-    assert_eq!(
-        statuses(&report),
-        ["passed", "passed", "passed", "could-not-run"]
-    );
+    assert_eq!(statuses(&report), ["passed", "passed", "passed", "not-run"]);
+    let said = report["diagnostics"].to_string();
+    assert!(said.contains("the gate config changed"), "{report:#}");
 }
 
 #[test]

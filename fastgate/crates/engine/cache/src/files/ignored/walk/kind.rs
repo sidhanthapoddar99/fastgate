@@ -5,11 +5,12 @@ use super::Walk;
 use crate::files::Stop;
 use crate::files::ignored::{name, python};
 use fastgate_base::fs::regular;
+use fastgate_base::ignored::CACHE_TAG;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::outputs::{TAG, cache_name, tagged};
+use crate::outputs::{cache_name, tagged};
 
 /// What an ignored folder is, by what lies in it.
 #[derive(Clone, Copy, PartialEq)]
@@ -45,7 +46,7 @@ impl Walk<'_> {
             Kind::Python
         } else if has(fastgate_base::ignored::CARGO_MARKER) {
             Kind::Cargo
-        } else if has(TAG) && tagged(&self.look.root.join(path)) {
+        } else if has(CACHE_TAG) && tagged(&self.look.root.join(path)) {
             Kind::Cache
         } else if has(".git") && self.worktree(path)? {
             Kind::Worktree

@@ -4,9 +4,9 @@
 //! A caller that lands what the gate passed, such as `fastgate merge`, needs the gate to have
 //! checked that commit's tree. The supervisor checks once it holds the checkout's lock, before it
 //! selects, and again after the last rung, and the report names the commit only when both checks
-//! held. These are two checks, not a watch: a file rewritten during the run and put back before
-//! the last rung ends is not seen. The lock keeps fastgate's own runs out, and a test that
-//! rewrites its own inputs and restores them is outside what a gate can judge.
+//! held. Between the two, the gate's looks at the files say whether one that a part read moved, also
+//! one that was put back while no program of the project ran. The lock keeps fastgate's own runs
+//! out, and a test that rewrites its own inputs and restores them is outside what a gate can judge.
 
 use super::supervisor::fault;
 use crate::frame::spec::Failure;

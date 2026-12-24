@@ -3,7 +3,8 @@
 //! A pass holds the stamp of each folder that holds a declared read, because a file that is made,
 //! read and removed while the commands run shows nowhere else. In a new checkout the first build
 //! makes its own folder, which moves the stamp of the folder it is in, and every target that reads
-//! something there would lose its pass. So the run makes the folder itself and then looks again.
+//! something there would lose its pass. So the run makes the folder itself, with the mark that the
+//! tool would leave in it, and then looks again.
 //! Where no target holds the stamp of a folder that would move, the build makes its own folder and
 //! the run looks once.
 //! Every name made after that look still counts, so nothing that a command does is let through.
@@ -12,23 +13,42 @@ use super::Run;
 use super::boundary::Watch;
 use super::decide::Decided;
 use super::snapshot::{Snapshot, handoff};
+use fastgate_base::ignored::make_build_folder;
 use fastgate_cache::outputs::resolved;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 type Asked = [(String, BTreeMap<String, String>)];
 
+/// A build folder that is not there yet, and what the tool writes into the mark of one it makes.
+#[derive(Clone)]
+pub(super) struct Unbuilt {
+    folder: PathBuf,
+    mark: Option<&'static str>,
+}
+
 /// Those of the folders `named` by a target's build tool that are really below the resolved
-/// checkout `root`, whatever links or `..` their names hold, and not there yet. Any other folder
-/// holds no stamp that making it would move, so making it is left to the build.
-pub(super) fn absent(named: &[PathBuf], root: &Path) -> Vec<PathBuf> {
+/// checkout `root`, whatever links or `..` their names hold, and not there yet, with the tool's
+/// `mark` for one of them. Any other folder holds no stamp that making it would move, so making it
+/// is left to the build.
+pub(super) fn absent(
+    named: &[PathBuf],
+    mark: Option<&(PathBuf, &'static str)>,
+    root: &Path,
+) -> Vec<Unbuilt> {
     let gone = |folder: &PathBuf| {
         let found = folder.symlink_metadata();
         found.is_err_and(|why| fastgate_base::fs::file::is_absent(&why))
     };
-    let named = named.iter().filter_map(|folder| resolved(folder));
+    let named = named.iter().filter_map(|named| {
+        let mark = mark.filter(|(marked, _)| marked == named);
+        Some(Unbuilt {
+            folder: resolved(named)?,
+            mark: mark.map(|(_, text)| *text),
+        })
+    });
     named
-        .filter(|folder| folder.starts_with(root) && gone(folder))
+        .filter(|it| it.folder.starts_with(root) && gone(&it.folder))
         .collect()
 }
 
@@ -55,17 +75,17 @@ impl Run<'_> {
         }
         let run = asked.iter().map(|(target, _)| target);
         let run = run.filter(|target| !decided.reused.contains_key(*target));
-        let missing: Vec<PathBuf> = run.flat_map(|t| unbuilt.remove(t)).flatten().collect();
+        let missing: Vec<Unbuilt> = run.flat_map(|t| unbuilt.remove(t)).flatten().collect();
         // One folder that must be made can change what the next look stamps, so make them all.
-        if !missing.iter().any(|folder| self.moves_a_stamp(folder)) {
+        if !missing.iter().any(|it| self.moves_a_stamp(&it.folder)) {
             return;
         }
         let mut made = false;
-        for folder in missing {
+        for Unbuilt { folder, mark } in missing {
             // A folder made just now can be what a link on this path waited for, so ask again
             // where the path leads. The build itself says why a folder cannot be made.
             made |= resolved(&folder).is_some_and(|now| now == folder)
-                && std::fs::create_dir_all(folder).is_ok();
+                && make_build_folder(&folder, mark).is_ok();
         }
         if !made {
             return;

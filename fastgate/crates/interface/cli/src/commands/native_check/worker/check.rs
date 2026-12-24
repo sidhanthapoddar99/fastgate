@@ -49,8 +49,6 @@ pub(in crate::commands::native_check) struct Checked {
     pub answered: Vec<UnitResult>,
     /// The units whose pass the store holds now: the answered ones, and each fresh one it took.
     pub stored: BTreeSet<String>,
-    /// Whether the check started a tool, whatever it found. `fresh` keeps the passes alone.
-    pub ran: bool,
 }
 
 /// What a check came to.
@@ -154,7 +152,6 @@ pub(in crate::commands::native_check) fn check(
             fresh: Vec::new(),
             answered: carried,
             stored,
-            ran: false,
         })));
     }
     let Some(lease) = scope.lease else {
@@ -335,7 +332,6 @@ pub(in crate::commands::native_check) fn check(
         fresh: kept,
         answered: carried,
         stored,
-        ran: true,
     })))
 }
 

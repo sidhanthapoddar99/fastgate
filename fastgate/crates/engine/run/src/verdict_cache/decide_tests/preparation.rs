@@ -4,7 +4,7 @@ use super::*;
 use crate::verdict_cache::preparation::{Evidence, Revisions, Seal};
 use crate::verdict_cache::snapshot;
 
-fn consumers() -> Checkout {
+pub(super) fn consumers() -> Checkout {
     let mut checkout = Checkout::new(vec!["native".into(), "web".into()], |_| "seed");
     // These are input lookups only. Give the scripts a local interpreter
     // path even on hosts where the shell is not installed.
@@ -150,7 +150,7 @@ fn with_a_user_of_the_include() -> Checkout {
     c
 }
 
-fn recommit(c: &mut Checkout) {
+pub(super) fn recommit(c: &mut Checkout) {
     let root = c.loaded.root.clone();
     committed_checkout(&root);
     c.loaded = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
@@ -315,7 +315,7 @@ fn borrowed(between: fn(&Checkout)) -> bool {
 }
 
 /// Writes `text` at `path`, making its folders.
-fn put(c: &Checkout, path: &str, text: &str) {
+pub(super) fn put(c: &Checkout, path: &str, text: &str) {
     let path = c.loaded.root.join(path);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, text).unwrap();
@@ -506,7 +506,7 @@ fn compare_named(c: Checkout, change: impl FnOnce(&Checkout), web: Expect<'_>) {
 
 /// Makes the files that a coordinator hands its workers in `dir`, as the queue makes them in its
 /// own folder.
-fn handing(dir: &Folder) -> impl Fn() -> std::io::Result<tempfile::NamedTempFile> {
+pub(super) fn handing(dir: &Folder) -> impl Fn() -> std::io::Result<tempfile::NamedTempFile> {
     let dir = dir.path().to_owned();
     move || {
         let mut name = tempfile::Builder::new();

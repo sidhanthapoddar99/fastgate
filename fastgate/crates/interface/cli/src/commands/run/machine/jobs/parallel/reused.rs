@@ -81,6 +81,7 @@ impl Driver<'_, '_> {
                         let look = Look::begins();
                         let snapshots = verdicts.starting_parts(asked);
                         batch.starts.extend(look.starts(snapshots, &mut verdicts));
+                        batch.writes = verdicts.builds(|_| true);
                         verdicts.add_preparation(&mut batch.baseline);
                     }
                     Ok(())
@@ -170,6 +171,9 @@ impl Driver<'_, '_> {
         for (id, _) in &reports {
             recipients.remove(id.run_name());
         }
+        // One that reuses its pass builds nothing.
+        let settled: BTreeSet<_> = reports.iter().map(|(id, _)| id.run_name()).collect();
+        batch.writes = verdicts.builds(|name| !settled.contains(name));
         batch.handoff = Handoff::export(self.lease, &verdicts, &recipients);
         let notes = verdicts.keep_reused();
         for (id, report) in reports {

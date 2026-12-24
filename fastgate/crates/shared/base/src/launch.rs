@@ -22,7 +22,10 @@ pub fn spawn(command: &mut Command) -> io::Result<Child> {
     #[cfg(target_os = "linux")]
     return crate::reaper::spawn(command);
     #[cfg(not(target_os = "linux"))]
-    return locked(|| command.spawn());
+    {
+        crate::started::count();
+        locked(|| command.spawn())
+    }
 }
 
 /// Starts a program that outlives this one: it has no input, its output goes nowhere, and nobody
@@ -46,18 +49,11 @@ pub fn detached(command: &mut Command) -> io::Result<()> {
 
 /// Capture stdout and stderr. The helper has no input.
 pub fn output(command: &mut Command) -> io::Result<Output> {
-    begin(command);
-    #[cfg(target_os = "linux")]
-    return crate::reaper::output(command);
-    #[cfg(not(target_os = "linux"))]
-    {
-        use std::process::Stdio;
-        command
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        locked(|| command.spawn())?.wait_with_output()
-    }
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    spawn(command)?.wait_with_output()
 }
 
 /// Why [`bounded`] has no answer.

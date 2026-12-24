@@ -6,10 +6,10 @@
 //! pass of a unit that always runs, so only the look here does. It tells and records nothing before
 //! it is sure of every rung.
 
+use super::Coordinator;
 use super::work::{Left, NATIVE, Work};
-use super::{Coordinator, fault};
 use crate::commands::gate::{
-    limits,
+    ground::{Ground, Stage},
     plan::{Inputs, Mode},
     report::{Again, DayOld, RUNGS, Report, Row, TESTS},
     run_selected_tests,
@@ -109,7 +109,11 @@ struct Found<'s> {
 
 impl Work<'_, '_> {
     /// Each rung beside the tests, when stored passes and the built-in check alone pass them all.
-    fn found<'s>(&self, selected: &'s Selected) -> Result<Vec<Found<'s>>, Left> {
+    fn found<'s>(
+        &self,
+        selected: &'s Selected,
+        ground: &mut Ground,
+    ) -> Result<Vec<Found<'s>>, Left> {
         let mut clippy = selected
             .pair
             .as_ref()
@@ -122,7 +126,8 @@ impl Work<'_, '_> {
                 let own = match NATIVE.get(index) {
                     Some((name, kind)) => {
                         let picked = selected.native(index);
-                        let (outcome, _) = self.native(*kind, picked, clippy.as_mut())?;
+                        let given = (clippy.as_mut(), &mut *ground);
+                        let (outcome, _) = self.native(*kind, picked, given)?;
                         Row::outcome(name, outcome, start.elapsed())
                     }
                     None => Row::outcome("check", self.inputs.check(), start.elapsed()),
@@ -130,7 +135,10 @@ impl Work<'_, '_> {
                 if !own.status.passes() {
                     return Err(Left::default());
                 }
-                let commands = commands.as_ref().map(|picked| self.answers(picked));
+                let commands = commands.as_ref().map(|picked| {
+                    ground.runs(picked);
+                    self.answers(picked)
+                });
                 Ok(Found {
                     index,
                     own,
@@ -143,7 +151,7 @@ impl Work<'_, '_> {
 
     fn answers<'s>(&self, picked: &'s Picked) -> Result<(&'s Picked, Answered), Left> {
         let tests = self.tests(self.inputs, picked);
-        self.offer_look();
+        self.inputs.repo.offer_listing();
         let answered = tests.look_at_all(self.queue, self.drawn);
         let left = tests.left(&answered).targets;
         if left.is_empty() {
@@ -227,7 +235,7 @@ impl Coordinator<'_, '_> {
         &self,
         tests: &Tests<'_>,
         answered: &Answered,
-        (run, binding): (&RunId, &str),
+        (run, ground): (&RunId, &mut Ground),
         interrupt: &Interrupt,
         report: &mut Report,
     ) -> Result<Answer, Failure> {
@@ -256,10 +264,14 @@ impl Coordinator<'_, '_> {
             run,
             lease: None,
             answered,
+            answers_hold: true,
             drawn: &none,
-            moved: std::cell::Cell::new(false),
         };
-        let found = match selected.as_ref().map(|selected| work.found(selected)) {
+        ground.runs(tests.picked);
+        let found = match selected
+            .as_ref()
+            .map(|selected| work.found(selected, ground))
+        {
             Some(Err(Left { drawn, commands })) => {
                 report.again = commands.and_then(|commands| {
                     let (left, beside) = *commands;
@@ -270,8 +282,14 @@ impl Coordinator<'_, '_> {
             Some(Ok(found)) => found,
             None => Vec::new(),
         };
-        if !self.still(tests.picked, selected.as_ref(), binding)? {
+        if self.inputs.picks_changes() && !self.still(tests.picked, selected.as_ref()) {
             return Ok(Err(none));
+        }
+        match work.mixture(ground, Stage::Passes)? {
+            // The worker reads the files again, and may find the same passes.
+            Some(mixture) if mixture.rewritten => return Ok(Err(none)),
+            Some(mixture) => return Err(mixture.why),
+            None => {}
         }
         if interrupt.requested() {
             return Ok(Ok(Vec::new()));
@@ -306,23 +324,12 @@ impl Coordinator<'_, '_> {
             .then_some(Some(selected))
     }
 
-    /// Whether the gate would select the same work now. No process ran, but a file may have changed
-    /// during the look, and another checkout may have learned that a unit reads more.
-    fn still(
-        &self,
-        tests: &Picked,
-        before: Option<&Selected>,
-        binding: &str,
-    ) -> Result<bool, Failure> {
-        let now = self.inputs.again(self.args, self.mode)?;
-        let again = now.tests(self.mode);
-        let digest = now.binding(again.as_ref().ok())?;
-        if limits::bind(&digest, self.mode, self.admission.cap) != binding {
-            return Err(fault(
-                "the gate plan changed while its stored passes were read",
-            ));
-        }
-        let same = |before| Selected::of(&now, self.mode).is_some_and(|now| now.same(before));
-        Ok(again?.targets == tests.targets && before.is_none_or(same))
+    /// Whether the same changes would select the same work now. A file that Git ignores is no
+    /// change that Git names: only the passes that count one say whether it moved during the look.
+    fn still(&self, tests: &Picked, before: Option<&Selected>) -> bool {
+        let same =
+            |before| Selected::of(self.inputs, self.mode).is_some_and(|now| now.same(before));
+        let again = self.inputs.tests(self.mode);
+        again.is_ok_and(|again| again.targets == tests.targets) && before.is_none_or(same)
     }
 }

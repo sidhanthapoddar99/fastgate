@@ -483,6 +483,17 @@ fn command(program: &Path, home: &Path, runtime: &Path) -> Command {
     cmd
 }
 
+/// Where the toolchains of this machine are. A sample has a home of its own, so a test that builds
+/// with the real Cargo passes this on as `RUSTUP_HOME`.
+pub(crate) fn host_rustup_home() -> String {
+    std::env::var_os("RUSTUP_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".rustup")))
+        .expect("host RUSTUP_HOME or HOME")
+        .to_string_lossy()
+        .into_owned()
+}
+
 /// Scratch survives a change of login within one fixture and is private to that fixture.
 pub(crate) fn scratch_runtime(base: &Path) -> PathBuf {
     let runtime = base.join("runtime");

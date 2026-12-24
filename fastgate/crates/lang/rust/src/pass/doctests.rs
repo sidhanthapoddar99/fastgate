@@ -10,6 +10,7 @@ mod follow;
 mod reading;
 
 use crate::metadata::graph::Package;
+use fastgate_base::ignored::CACHE_TAG;
 use fastgate_base::path::lexical;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -178,7 +179,7 @@ impl<'c> Scanner<'c> {
         git: bool,
         sources: &mut BTreeSet<Source>,
     ) {
-        if git || path.join("CACHEDIR.TAG").exists() || path.join("Cargo.toml").exists() {
+        if git || path.join(CACHE_TAG).exists() || path.join("Cargo.toml").exists() {
             return self.warn(path, 1, "is a Git, build or package folder");
         }
         if link && !real.starts_with(self.checkout) {

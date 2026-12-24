@@ -2,6 +2,7 @@
 
 use super::super::{
     capture,
+    ground::{Ground, Mixture, Stage, Whose},
     plan::{Inputs, Mode},
     report::{RUNGS, Report, Row, Status, TESTS},
     run_selected_tests,
@@ -17,7 +18,7 @@ use crate::commands::{
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
 use clap::ArgMatches;
-use fastgate_base::RunId;
+use fastgate_base::{RunId, started::Mark};
 use fastgate_queue::{Lease, Queue, launch::Interrupt};
 use fastgate_run::verdict_cache::Answered;
 use fastgate_store::{Home, ProjectId};
@@ -41,15 +42,26 @@ pub(super) struct Work<'a, 'b> {
     pub(super) lease: Option<&'a Lease>,
     /// What the gate's supervisor settled before it asked the queue.
     pub(super) answered: &'a Answered,
+    /// Whether the files are as they were when it settled that.
+    pub(super) answers_hold: bool,
     /// The units beside the test targets that the gate's own look drew for a verification sample.
     pub(super) drawn: &'a BTreeSet<String>,
-    /// Whether a rung started a tool or a command unit, which may change a file the plan read.
-    pub(super) moved: std::cell::Cell<bool>,
 }
 
 /// A native rung's outcome, and the native units whose config files its pick found changed, when it
 /// made one.
 pub(super) type NativeOutcome = (Result<Outcome, Failure>, Option<pick::ChangedConfigs>);
+
+/// What the rungs of one gate hand on, from each to the next.
+struct Ladder<'l, 's> {
+    lease: &'l Lease,
+    picks: Option<&'l [Pick; 2]>,
+    clippy: Option<SharedClippy<'s>>,
+    tests: Option<Result<Picked, Failure>>,
+    ground: Ground,
+    /// What was done since the last look at the files.
+    stage: Option<Stage>,
+}
 
 /// Something of a rung is left to run, and there is no grant to run it under.
 #[derive(Default)]
@@ -77,38 +89,85 @@ impl Work<'_, '_> {
         &self,
         lease: &Lease,
         tests: Result<Picked, Failure>,
-        binding: &str,
+        ground: Ground,
         report: &mut Report,
     ) -> Result<(), Failure> {
         let interrupt = Interrupt::catch().map_err(io_fault)?;
         let picks = (!self.mode.test_only())
             .then(|| self.inputs.native_pair().ok())
             .flatten();
-        let mut clippy = picks.as_ref().and_then(|picks| self.shared_clippy(picks));
-        let mut tests = Some(tests);
+        let mut ladder = Ladder {
+            lease,
+            clippy: picks.as_ref().and_then(|picks| self.shared_clippy(picks)),
+            picks: picks.as_ref(),
+            tests: Some(tests),
+            ground,
+            stage: None,
+        };
+        // Only a gate that is green so far has to stand on one state of the files. Before the tests,
+        // which cost the most, any gate stops on a move.
+        let mut green = true;
         for index in report.requested_rungs() {
             let written = fastgate_exec::process::writes::by_ended_children();
             let mut row = if interrupt.requested() {
                 Row::new(Status::Interrupted, Duration::ZERO, None, String::new())
             } else {
-                // The plan was bound before the first rung; only a process can have moved it.
-                if index == TESTS && !self.mode.test_only() && self.moved.get() {
-                    self.verify_test_selection(binding)?;
+                if index == TESTS {
+                    self.stands(&mut ladder)?;
                 }
-                let given = (&mut tests, &mut report.leaf_insight_memory);
-                self.rung(lease, index, picks.as_ref(), clippy.as_mut(), given)?
+                self.rung(&mut ladder, index, &mut report.leaf_insight_memory)?
             };
             row.write_bytes = fastgate_exec::process::writes::by_ended_children()
                 .zip(written)
                 .and_then(|(after, before)| after.checked_sub(before));
             let stop = row.status.stops();
+            green &= row.status.passes();
             report.rungs[index] = row;
             capture::checkpoint(report, index)?;
             if stop {
                 return Ok(());
             }
+            // A native tool writes nothing, so the look after it can wait for what comes next.
+            if green && ladder.stage != Some(Stage::Native) {
+                self.stands(&mut ladder)?;
+            }
         }
         Ok(())
+    }
+
+    /// Fails when a file moved since the last look, and the gate's parts do not all stand on the
+    /// same files for it.
+    fn stands(&self, ladder: &mut Ladder<'_, '_>) -> Result<(), Failure> {
+        let Some(stage) = ladder.stage.take() else {
+            return Ok(());
+        };
+        match self.mixture(&mut ladder.ground, stage)? {
+            Some(mixture) => Err(mixture.why),
+            None => Ok(()),
+        }
+    }
+
+    /// What the parts of the gate in `ground` did not all read alike at the end of `stage`.
+    pub(super) fn mixture(
+        &self,
+        ground: &mut Ground,
+        stage: Stage,
+    ) -> Result<Option<Mixture>, Failure> {
+        let whose = Whose {
+            args: self.args,
+            mode: self.mode,
+            inputs: self.inputs,
+            unanswered: &|picked| self.unanswered(picked),
+        };
+        ground.mixture(stage, whose)
+    }
+
+    /// Those of `picked` that no stored pass answers for the files as they are now.
+    fn unanswered(&self, picked: &Picked) -> Vec<String> {
+        let tests = self.tests(self.inputs, picked);
+        self.inputs.repo.offer_listing();
+        let answered = tests.look(self.queue, &BTreeSet::new());
+        tests.left(&answered).targets
     }
 
     pub(super) fn shared_clippy<'p>(&'p self, picks: &'p [Pick; 2]) -> Option<SharedClippy<'p>> {
@@ -117,134 +176,112 @@ impl Work<'_, '_> {
 
     fn rung(
         &self,
-        lease: &Lease,
+        ladder: &mut Ladder<'_, '_>,
         index: usize,
-        picks: Option<&[Pick; 2]>,
-        clippy: Option<&mut SharedClippy<'_>>,
-        (tests, memory): (
-            &mut Option<Result<Picked, Failure>>,
-            &mut Vec<fastgate_analytics::insights::MemorySample>,
-        ),
+        memory: &mut Vec<fastgate_analytics::insights::MemorySample>,
     ) -> Result<Row, Failure> {
         let start = Instant::now();
         // The tests time their own stages.
         let _check =
             (index != TESTS).then(|| fastgate_base::trace::target_span("check_run", RUNGS[index]));
         match index {
-            0 | 1 => self.native_row(lease, index, picks, clippy, start),
+            0 | 1 => self.native_row(ladder, index, start),
             TESTS => {
-                let outcome = self.test(lease, tests.take().expect("one test rung"), memory);
+                let picked = ladder.tests.take().expect("one test rung");
+                if let Ok(picked) = &picked {
+                    ladder.ground.runs(picked);
+                    ladder.stage = Some(Stage::Tests);
+                }
+                let outcome = self.test(ladder.lease, picked, memory);
                 Ok(Row::outcome("run", outcome, start.elapsed()))
             }
-            _ => Ok(self.check_rung(lease, start)),
+            _ => Ok(self.check_rung(ladder, start)),
         }
     }
 
     /// The row of the check rung, selected from the tree as this rung finds it, which is the tree
-    /// the worker selected from while no process ran since.
-    fn check_rung(&self, lease: &Lease, start: Instant) -> Row {
-        if !self.moved.get() {
-            return self.check_row(lease, self.inputs, start);
+    /// the worker selected from while no process ran since and no file moved.
+    fn check_rung(&self, ladder: &mut Ladder<'_, '_>, start: Instant) -> Row {
+        ladder.stage = Some(Stage::Check);
+        if self.inputs.mark.quiet() && ladder.ground.still() {
+            return self.check_row(ladder, self.inputs, start);
         }
         match self.inputs.current(self.args, self.mode) {
-            Ok(current) => self.check_row(lease, &current, start),
+            Ok(current) => self.check_row(ladder, &current, start),
             Err(failure) => Row::outcome("check", Err(failure), start.elapsed()),
         }
     }
 
     /// The row of the check rung, with its command units, selected from `inputs`.
-    fn check_row(&self, lease: &Lease, inputs: &Inputs, start: Instant) -> Row {
+    fn check_row(&self, ladder: &mut Ladder<'_, '_>, inputs: &Inputs, start: Instant) -> Row {
         let row = Row::outcome("check", inputs.check(), start.elapsed());
         let commands = inputs.commands(self.mode, &[Rung::Check], None);
-        match self.commands_row(lease, (inputs, commands.transpose()), start) {
-            Some((commands, _)) => row.with_commands(commands),
+        match commands.transpose() {
+            Some(picked) => row.with_commands(self.commands_row(ladder, (inputs, picked), start)),
             None => row,
         }
-    }
-
-    /// Lets the next look start from what the look before it read, while no process ran.
-    pub(super) fn offer_look(&self) {
-        if !self.moved.get() {
-            self.inputs.repo.offer_listing();
-        }
-    }
-
-    /// Notes that a process ran which may have changed a file, a tool or its settings, so nothing
-    /// that was read before it is used again.
-    fn process_ran(&self) {
-        self.moved.set(true);
     }
 
     /// The row of native rung `index`, lint or typecheck, joined to its command units.
     fn native_row(
         &self,
-        lease: &Lease,
+        ladder: &mut Ladder<'_, '_>,
         index: usize,
-        picks: Option<&[Pick; 2]>,
-        mut clippy: Option<&mut SharedClippy<'_>>,
         start: Instant,
     ) -> Result<Row, Failure> {
         let (name, kind) = NATIVE[index];
-        let prepared = picks.map(|picks| &picks[index]);
+        let prepared = ladder.picks.map(|picks| &picks[index]);
+        let given = (ladder.clippy.as_mut(), &mut ladder.ground);
         let (outcome, configs) = self
-            .native(kind, prepared, clippy.as_deref_mut())
+            .native(kind, prepared, given)
             .map_err(|_| fault("a gate rung under a grant left units to run"))?;
+        ladder.stage = Some(Stage::Native);
         let commands = self
             .inputs
             .commands(self.mode, kind.rungs(), configs.as_ref());
         let native = Row::outcome(name, outcome, start.elapsed());
-        let commands = (self.inputs, commands.transpose());
-        let commands = self.commands_row(lease, commands, start);
-        let ran = commands.as_ref().is_some_and(|(_, ran)| *ran);
-        if ran && let Some(clippy) = clippy.as_deref() {
-            clippy.ran();
-        }
-        let lent = clippy.as_deref().filter(|clippy| clippy.lent());
-        let native = match (lent, ran, picks) {
-            (Some(clippy), true, Some([lint, _])) => {
+        let commands = match commands.transpose() {
+            Some(picked) => {
+                // From here on the project's own programs write files too.
+                if native.status.passes() {
+                    self.stands(ladder)?;
+                }
+                ladder.stage = Some(Stage::Commands(name));
+                Some(self.commands_row(ladder, (self.inputs, picked), start))
+            }
+            None => None,
+        };
+        let native = match (&ladder.clippy, ladder.picks) {
+            (Some(clippy), Some([lint, _])) if clippy.lent() && native.status.passes() => {
                 self.still_lent(name, native, clippy, lint, start)
             }
             _ => native,
         };
         Ok(match commands {
-            Some((commands, _)) => native.with_commands(commands),
+            Some(commands) => native.with_commands(commands),
             None => native,
         })
     }
 
-    fn verify_test_selection(&self, binding: &str) -> Result<(), Failure> {
-        // Native checkers have finished. Check the original selection before test work starts.
-        if self.inputs.binding_now(self.args, self.mode)? != binding {
-            return Err(fault("the gate plan changed before its test rung"));
-        }
-        Ok(())
-    }
-
-    /// The row of the rung's command units, run by the test runner inside the gate's lease, and
-    /// whether one of them ran instead of answering from its stored pass.
+    /// The row of a rung's command units, run by the test runner inside the gate's lease.
     fn commands_row(
         &self,
-        lease: &Lease,
-        (inputs, commands): (&Inputs, Option<Result<Picked, Failure>>),
+        ladder: &mut Ladder<'_, '_>,
+        (inputs, picked): (&Inputs, Result<Picked, Failure>),
         start: Instant,
-    ) -> Option<(Row, bool)> {
-        let picked = commands?;
-        self.offer_look();
-        let mut ran = false;
+    ) -> Row {
+        inputs.repo.offer_listing();
         let outcome = picked.and_then(|picked| {
+            ladder.ground.runs(&picked);
             let tests = run::Tests {
                 borrows: false,
                 ..self.tests(inputs, &picked)
             };
+            let looked = Mark::now();
             let answered = tests.look(self.queue, self.drawn);
-            ran = !tests.left(&answered).targets.is_empty();
-            let outcome = tests.run(self.ctx, (self.queue, lease), (&answered, false));
-            if ran {
-                self.process_ran();
-            }
-            outcome
+            tests.run(self.ctx, (self.queue, ladder.lease), (&answered, looked))
         });
-        Some((Row::outcome("run", outcome, start.elapsed()), ran))
+        Row::outcome("run", outcome, start.elapsed())
     }
 
     /// The run of `picked`, test targets or the command units of a rung, selected from `inputs`.
@@ -261,9 +298,9 @@ impl Work<'_, '_> {
         }
     }
 
-    /// `row`, a native rung that kept a pass with the lint rung's Clippy evidence, once its command
-    /// units ran: the evidence is observed again before the rung is kept, because a command unit
-    /// can change a file the evidence covered. Moved or unverifiable evidence withdraws the pass.
+    /// `row`, a native rung that kept a pass with the lint rung's Clippy evidence: the evidence is
+    /// looked at again at the end of the rung, for the files that Git does not list. Moved or
+    /// unverifiable evidence withdraws the pass.
     fn still_lent(
         &self,
         name: &str,
@@ -274,16 +311,14 @@ impl Work<'_, '_> {
     ) -> Row {
         let stands = || {
             let unread = |_| "they could not be read again".to_owned();
-            let current = self.inputs.again(self.args, self.mode).map_err(unread)?;
-            let (checked, _) = current.chosen(lint).map_err(unread)?;
-            let reference = self.mode.reference().unwrap_or("all");
-            clippy.confirm(reference, &checked, &current.repo)
+            let (checked, _) = self.inputs.chosen(lint).map_err(unread)?;
+            clippy.confirm(&checked, &self.inputs.repo)
         };
         let Err(what) = stands() else {
             return row;
         };
         let why = format!(
-            "the lint Clippy inputs that typecheck used changed while its command units ran: {what}"
+            "the lint Clippy inputs that typecheck used changed before the {name} rung ended: {what}"
         );
         Row::outcome(name, Err(native_check::drift(why)), start.elapsed())
     }
@@ -294,7 +329,7 @@ impl Work<'_, '_> {
         &self,
         kind: Kind,
         prepared: Option<&Pick>,
-        clippy: Option<&mut SharedClippy<'_>>,
+        (clippy, ground): (Option<&mut SharedClippy<'_>>, &mut Ground),
     ) -> Result<NativeOutcome, Left> {
         if let Some(outcome) = pick::no_unit(kind, &self.inputs.checked) {
             return Ok((Ok(outcome), None));
@@ -314,7 +349,7 @@ impl Work<'_, '_> {
             Ok(chosen) => chosen,
             Err(failure) => return Ok((Err(failure), None)),
         };
-        self.offer_look();
+        self.inputs.repo.offer_listing();
         let outcome = native_check::borrowed_rung(
             self.mode.reference().unwrap_or("all"),
             &checked,
@@ -322,12 +357,6 @@ impl Work<'_, '_> {
             pick,
             self.scope(),
             clippy,
-            (self.moved.get(), || {
-                let current = self.inputs.again(self.args, self.mode)?;
-                let pick = current.native(kind)?;
-                let (checked, _) = current.chosen(&pick)?;
-                Ok((checked, current.repo, pick))
-            }),
         );
         let outcome = match outcome {
             Ok(RungEnd::Left(drawn)) => {
@@ -336,14 +365,14 @@ impl Work<'_, '_> {
                     ..Left::default()
                 });
             }
-            Ok(RungEnd::Done(outcome, ran)) => Ok((*outcome, ran)),
+            Ok(RungEnd::Done(done)) => {
+                let (outcome, rests_on) = *done;
+                ground.stands_on((&checked, &self.inputs.repo), rests_on);
+                Ok(outcome)
+            }
             Err(failure) => Err(failure),
         };
-        // A rung that stopped may have started a tool first, and nothing says it did not.
-        if outcome.as_ref().ok().is_none_or(|(_, ran)| *ran) {
-            self.process_ran();
-        }
-        let outcome = outcome.map(|(outcome, _)| {
+        let outcome = outcome.map(|outcome| {
             let outcome = outcome.diagnostics(chosen.notes);
             if chosen.checkers.is_empty() {
                 outcome
@@ -368,12 +397,14 @@ impl Work<'_, '_> {
                 ..self.ctx.clone()
             };
             let tests = self.tests(self.inputs, &picked);
-            let given = (self.answered, self.moved.get());
-            let outcome = tests.run(&ctx, (self.queue, lease), given);
-            if !tests.left(self.answered).targets.is_empty() {
-                self.process_ran();
-            }
-            let outcome = outcome?;
+            let looked = Mark::now();
+            let again =
+                (!self.answers_hold).then(|| tests.look(self.queue, &self.answered.sampled));
+            let given = match &again {
+                Some(answered) => (answered, looked),
+                None => (self.answered, self.inputs.mark),
+            };
+            let outcome = tests.run(&ctx, (self.queue, lease), given)?;
             *memory = receipts
                 .into_inner()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);

@@ -11,11 +11,11 @@ mod toolchain;
 use super::{commit_workspace, write_with_restored_mtime};
 use crate::commands::schemas::{bundled, check, validator};
 use crate::common::cargo::write_workspace;
-use crate::common::{self, Sample};
+use crate::common::{self, Sample, host_rustup_home};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const CLIPPY_CONFIG: &str = r#"
 [share]
@@ -46,15 +46,6 @@ follows = ["test"]
 timeout = "30s"
 version = "0.1.100"
 "#;
-
-fn host_rustup_home() -> String {
-    std::env::var_os("RUSTUP_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".rustup")))
-        .expect("host RUSTUP_HOME or HOME")
-        .to_string_lossy()
-        .into_owned()
-}
 
 fn clippy_workspace(mathlib_src: &str, leaf_src: &str) -> Sample {
     let sample = Sample::new();

@@ -50,9 +50,11 @@ impl Snapshot {
             outputs,
             // The target's note, which goes with it, ends with these words.
             data_note: _,
-            // The coordinator is done with both: it has decided, and made the build folders.
+            // The coordinator is done with these: it has decided, made the build folders, and tells
+            // each worker behind a step where the others build.
             draft: _,
             unbuilt: _,
+            builds: _,
             // Each is a hash of the fields above.
             digest: _,
             toolchain: _,

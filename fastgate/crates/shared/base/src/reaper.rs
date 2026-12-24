@@ -9,7 +9,7 @@ use rustix::io::Errno;
 use rustix::process::{Pid, PidfdFlags, WaitId, WaitIdOptions, pidfd_open, waitid};
 use std::collections::HashMap;
 use std::io;
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Child, Command};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -27,8 +27,10 @@ pub fn spawn(command: &mut Command) -> io::Result<Child> {
     spawn_with(|| command.spawn())
 }
 
-/// Start a child with `start` and register it before the reaper can see it.
+/// Start a child with `start` and register it before the reaper can see it. Each child of this
+/// process starts here, so this is where a start counts.
 pub fn spawn_with(start: impl FnOnce() -> io::Result<Child>) -> io::Result<Child> {
+    crate::started::count();
     let mut direct = lock(&DIRECT);
     if direct.len() >= 64 {
         prune(&mut direct);
@@ -44,15 +46,6 @@ pub fn spawn_with(start: impl FnOnce() -> io::Result<Child>) -> io::Result<Child
 /// The registered children. One that ended can still be among them until the next prune.
 pub(crate) fn registered() -> Vec<Pid> {
     lock(&DIRECT).keys().copied().collect()
-}
-
-/// Capture both streams of a helper while leaving its status with the caller.
-pub fn output(command: &mut Command) -> io::Result<Output> {
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    spawn(command)?.wait_with_output()
 }
 
 /// Under the register's lock, call `reap` for each candidate that no registered spawn owns, until

@@ -20,7 +20,7 @@
 
 use crate::Unkeyable;
 use crate::globs::GlobScope;
-use fastgate_base::ignored::CACHES;
+use fastgate_base::ignored::{CACHE_TAG, CACHES};
 use fastgate_workspace::config::IgnoreDecision;
 use fastgate_workspace::select::Pattern;
 use std::collections::BTreeMap;
@@ -28,8 +28,7 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-/// The name of the file that marks a folder as a cache, and the line it begins with.
-pub const TAG: &str = "CACHEDIR.TAG";
+/// How the file begins that marks a folder as a cache.
 const SIGNATURE: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";
 
 /// Why a path is an output.
@@ -109,6 +108,11 @@ impl Outputs {
         })
     }
 
+    /// The tool's roots inside the checkout, relative to its top.
+    pub fn roots(&self) -> &[PathBuf] {
+        &self.roots
+    }
+
     pub fn to_handoff(&self) -> OutputsHandoff {
         OutputsHandoff {
             roots: self.roots.clone(),
@@ -185,7 +189,7 @@ impl Outputs {
     /// Whether a walk that goes down from the checkout's top leaves the absolute folder `folder`
     /// out whole: a tool's root or a name that `.fastignore` takes out. It reads nothing, and
     /// it holds for a folder that may hold a file Git lists. A caller that lists the folder and
-    /// sees [`TAG`] in it asks [`tagged`].
+    /// sees [`CACHE_TAG`] in it asks [`tagged`].
     pub fn prune(&self, folder: &Path) -> bool {
         self.prune_by(folder, |own| {
             self.folder(own).or_else(|| self.named(own, false))
@@ -270,7 +274,7 @@ impl Outputs {
 /// Whether the folder `folder` holds a cache tag that begins with the tag's signature, as the
 /// tag's own definition asks. One that cannot be read is no tag.
 pub fn tagged(folder: &Path) -> bool {
-    let Ok(Some(file)) = fastgate_base::fs::regular::open(&folder.join(TAG)) else {
+    let Ok(Some(file)) = fastgate_base::fs::regular::open(&folder.join(CACHE_TAG)) else {
         return false;
     };
     let mut start = Vec::with_capacity(SIGNATURE.len());

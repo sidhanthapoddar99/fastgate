@@ -44,7 +44,7 @@ pub(super) fn execute(
         return Err(drift);
     }
     let measured = observed.history.get_mut().take();
-    let mut receipt = observed.finish()?;
+    let (_, mut receipt) = observed.finish()?;
     if ctx.run_worker.is_some() {
         return Ok((report, receipt));
     }

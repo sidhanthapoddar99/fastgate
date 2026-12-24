@@ -345,6 +345,8 @@ impl<'a> Run<'a> {
                 self.observe_preparation(&job.target, outcome.as_ref().map(|(s, _)| s));
                 if let Ok((before, _)) = &outcome {
                     self.note_unbuilt(&job.target, before);
+                    self.builds
+                        .insert(job.target.clone(), before.builds.clone());
                 }
                 // The checkout proof is independent of a refusal to reuse.
                 // Never let a refused snapshot reach the pass store.

@@ -189,10 +189,10 @@ fn an_edit_at_any_moment_of_the_look_is_never_a_green_gate() {
     let doc = report_with_env(&sample, &["gate", "--all"], 0, &env);
     assert!(doc["lease"].is_null(), "{doc:#}");
     let asked = git_calls(calls.path());
-    // Git compares what the files hold with the commit here, and an edit after it is a later one.
-    let compares = |call: &String| call.contains(" diff --raw ") && !call.contains(" --cached ");
-    let last = asked.iter().rposition(compares).expect("Git compares");
-    assert!(asked.iter().position(compares) < Some(last), "{asked:#?}");
+    // The gate lists the files here to look at each of them, and an edit after it is a later one.
+    let lists = |call: &String| call.contains(" --stage --cached --others ");
+    let last = asked.iter().rposition(lists).expect("Git lists the files");
+    assert!(asked.iter().position(lists) < Some(last), "{asked:#?}");
     let source = sample.dir.path().join("src/lib.rs");
     let kept = fs::read_to_string(&source).unwrap();
     let edit = format!("echo '// bad-type' >> '{}'", source.display());

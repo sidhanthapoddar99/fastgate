@@ -3,6 +3,7 @@
 mod capture;
 mod exact;
 mod git_target;
+mod ground;
 pub(super) mod limits;
 mod plan;
 mod report;

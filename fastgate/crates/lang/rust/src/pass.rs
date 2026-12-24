@@ -12,6 +12,7 @@ use crate::metadata::{
     graph::{Metadata, Package},
 };
 use fastgate_base::executable::{candidates, relative_entry};
+use fastgate_base::ignored::CARGO_TAG;
 use fastgate_run::language::{Ask, Fact, Ignored, PassInputs, ToolQuery};
 use fastgate_workspace::config::{Run, RunKind};
 use std::collections::{BTreeMap, BTreeSet};
@@ -127,7 +128,10 @@ pub fn inputs(
     let build = metadata
         .build_directory
         .filter(|path| Some(path) != metadata.target_directory.as_ref());
+    // Beside a build folder of its own, the target folder holds finished programs, which count.
+    let marked = build.as_ref().or(target.as_ref()).cloned();
     Ok(PassInputs {
+        build_mark: marked.map(|folder| (folder, CARGO_TAG)),
         build_outputs: target.into_iter().chain(build).collect(),
         warning: found.warning,
         whole_reach: found.whole_reach,

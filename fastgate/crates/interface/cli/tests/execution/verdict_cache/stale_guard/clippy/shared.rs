@@ -2,9 +2,9 @@
 //! suits, so what several builds need is compiled once. No finding may go missing for it, whichever
 //! build comes first and whoever started it.
 
-use super::{CLIPPY_CONFIG, clippy_workspace, commit_workspace, host_rustup_home};
+use super::{CLIPPY_CONFIG, clippy_workspace, commit_workspace};
 use super::{lints, run_native_json_with};
-use crate::common::{RUN_MEMORY, Sample};
+use crate::common::{RUN_MEMORY, Sample, host_rustup_home};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::fs;

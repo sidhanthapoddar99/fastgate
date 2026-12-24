@@ -7,13 +7,14 @@ use std::path::PathBuf;
 /// The account's home, or why it could not be found.
 #[cfg(target_os = "linux")]
 pub(crate) fn account_home() -> Result<PathBuf, String> {
+    use fastgate_base::started::asking;
     use std::os::unix::ffi::OsStrExt;
     use std::path::Path;
     let uid = rustix::process::geteuid().as_raw();
     fastgate_base::bounded_io::with_deadline(move || {
-        let output = fastgate_base::reaper::output(
-            std::process::Command::new("/usr/bin/getent").args(["passwd", &uid.to_string()]),
-        )?;
+        let mut getent = std::process::Command::new("/usr/bin/getent");
+        getent.args(["passwd", &uid.to_string()]);
+        let output = asking(|| fastgate_base::launch::output(&mut getent))?;
         let home = output.stdout.split(|&b| b == b':').nth(5);
         let home = home.map(|bytes| Path::new(std::ffi::OsStr::from_bytes(bytes)));
         match home {

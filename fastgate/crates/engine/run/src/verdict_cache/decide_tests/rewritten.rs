@@ -2,6 +2,7 @@
 //! the look before the steps and the one after them, and ask what the run asks then.
 use super::preparation::looked;
 use super::*;
+use crate::verdict_cache::built_beside::Builds;
 use crate::verdict_cache::preparation::{Revision, Revisions};
 use crate::verdict_cache::unsettled::Unrested;
 use fastgate_cache::declared::Preparation;
@@ -75,7 +76,7 @@ fn rests(why: &str, c: &Checkout, change: impl FnOnce(&Checkout), costs: Option<
     let dir = c.claim("run");
     let languages = Languages::new();
     let run = c.run(&c.home, &dir, &languages);
-    let found = run.unsettled(&BTreeMap::new(), (&before, &after));
+    let (found, _) = run.unsettled(&BTreeMap::new(), (&before, &after), &Builds::default());
     let said = found.get("a").map(|unrested| unrested.why.as_str());
     let Some(path) = costs else {
         assert_eq!(said, None, "{why}");
@@ -268,7 +269,7 @@ fn a_file_that_came_and_went_in_a_scratch_folder_costs_the_pass_when_something_c
         let dir = c.claim("run");
         let languages = Languages::new();
         let run = c.run(&c.home, &dir, &languages);
-        let found = run.unsettled(&BTreeMap::new(), (&before, &after));
+        let (found, _) = run.unsettled(&BTreeMap::new(), (&before, &after), &Builds::default());
         let said = found.get("a").map(|unrested| unrested.why.as_str());
         let said = said.unwrap_or_else(|| panic!("{why}: a pass would rest on it"));
         assert!(said.contains("no pass can say"), "{why}: {said}");
