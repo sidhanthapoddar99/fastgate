@@ -76,9 +76,33 @@ pub(super) enum Tracked {
 
 /// Git's answer, which comes from a thread of its own, so a file system that stalls never holds
 /// the caller past its time.
-struct Answer(mpsc::Receiver<Option<Vec<u8>>>);
+pub(super) struct Answer(mpsc::Receiver<Option<Vec<u8>>>);
 
 impl Answer {
+    /// Git with `words` in the checkout of `repo`, in a thread, so a look stops waiting at its
+    /// time.
+    fn of(repo: &Repo, words: &[&str]) -> Self {
+        let repo = repo.clone();
+        let words: Vec<String> = words.iter().map(|&word| word.into()).collect();
+        let (send, receive) = mpsc::channel();
+        // Without a thread there is no sender, which reads as no answer.
+        let _ = thread::Builder::new().spawn(move || {
+            let words: Vec<&str> = words.iter().map(String::as_str).collect();
+            let _ = send.send(repo.read(&words).ok());
+        });
+        Self(receive)
+    }
+
+    /// The files and the folders that Git ignores in the checkout of `repo`, asked for now. The
+    /// question does not need the list of the files, because --ignored reverses the exclusion
+    /// rules, so both can run at once.
+    pub(super) fn ignored(repo: &Repo) -> Self {
+        // A path is never read as a pattern.
+        let words = ["--literal-pathspecs", "ls-files", "-z", "--others"];
+        let ignored = ["--exclude-standard", "--directory", "--ignored"];
+        Self::of(repo, &[&words[..], &ignored].concat())
+    }
+
     /// What Git printed.
     fn bytes(self, until: Instant) -> Result<Vec<u8>, Stop> {
         let left = until.saturating_duration_since(Instant::now());
@@ -104,17 +128,8 @@ impl Tree {
         self.run(&[&["--literal-pathspecs", "ls-files", "-z"], args].concat())
     }
 
-    /// Git with `words`, in a thread, so a look stops waiting at its time.
     fn run(&self, words: &[&str]) -> Answer {
-        let repo = self.repo.clone();
-        let words: Vec<String> = words.iter().map(|&word| word.into()).collect();
-        let (send, receive) = mpsc::channel();
-        // Without a thread there is no sender, which reads as no answer.
-        let _ = thread::Builder::new().spawn(move || {
-            let words: Vec<&str> = words.iter().map(String::as_str).collect();
-            let _ = send.send(repo.read(&words).ok());
-        });
-        Answer(receive)
+        Answer::of(&self.repo, words)
     }
 
     pub(super) fn head(&self) -> Head {
@@ -172,11 +187,16 @@ impl Tree {
         LsFiles::read(|words| self.run(words).bytes(until))
     }
 
-    /// Ignored files and directory roots. This query is independent of the
-    /// visible listing because --ignored reverses the exclusion rules.
-    pub(super) fn ignored(&self, until: Instant) -> Result<Vec<String>, Stop> {
-        let mut paths = self
-            .ask(&["--others", "--exclude-standard", "--directory", "--ignored"])
+    /// Ignored files and directory roots, from the question that was `asked` before for the
+    /// project's checkout, or from one put now.
+    pub(super) fn ignored(
+        &self,
+        asked: &mut Option<Answer>,
+        until: Instant,
+    ) -> Result<Vec<String>, Stop> {
+        let asked = asked.take_if(|_| self.prefix.is_empty());
+        let mut paths = asked
+            .unwrap_or_else(|| Answer::ignored(&self.repo))
             .wait(until)?;
         paths.sort_unstable();
         paths.dedup_by(|path, above| above.ends_with('/') && path.starts_with(above.as_str()));

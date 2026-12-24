@@ -26,6 +26,7 @@ pub use cargo::{cargo_left, cargo_sources};
 use fastgate_workspace::boundary::Scope;
 use fastgate_workspace::select::Pattern;
 pub(crate) use glob::Globs;
+pub(crate) use observed::Began;
 use observed::Entry;
 pub use observed::{Entries, Observation};
 use output::Output;

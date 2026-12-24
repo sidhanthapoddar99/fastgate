@@ -2,6 +2,7 @@
 
 use crate::Unkeyable;
 use crate::files::Files;
+use crate::files::git::Answer;
 use std::path::Path;
 use std::sync::OnceLock;
 use std::time::Instant;
@@ -81,13 +82,22 @@ impl Entries {
 impl Files {
     /// Asks Git what it ignores now.
     pub fn ignored_entries(&self, until: Instant) -> Result<Entries, Unkeyable> {
+        self.ignored_entries_asked(None, until)
+    }
+
+    /// The same, where the look `asked` Git for the project's checkout as it began.
+    pub(super) fn ignored_entries_asked(
+        &self,
+        mut asked: Option<Answer>,
+        until: Instant,
+    ) -> Result<Entries, Unkeyable> {
         let _timer = fastgate_base::trace::span("cache_ignored_list");
         fastgate_base::trace::record_ignored_inventory();
         #[cfg(test)]
         crate::files::tests::read_on_disk(crate::files::tests::OnDisk::Inventory, &self.root);
         let (mut entries, mut empty) = (Vec::new(), Vec::new());
         for tree in &self.trees {
-            let ignored = tree.ignored(until)?;
+            let ignored = tree.ignored(&mut asked, until)?;
             let folders = tree.folders.iter().map(|path| tree.prefix.clone() + path);
             empty.extend(folders.filter(|path| {
                 let path = path.trim_end_matches('/');

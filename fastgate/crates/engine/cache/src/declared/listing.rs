@@ -12,10 +12,9 @@ use super::stamps::Stamps;
 use super::whole::Shared;
 use crate::Unkeyable;
 use crate::files::Files;
-use crate::files::ignored::Observation;
+use crate::files::ignored::{Began, Observation};
 use crate::input::{InputKind, InputStamp};
 use crate::outputs::Outputs;
-use fastgate_base::fs::file::stamped_now;
 use fastgate_base::path::AskedPaths;
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::Compiled;
@@ -76,10 +75,10 @@ impl<'a> Listing<'a> {
     /// this one, so this look may start from the listing that a reader before it made.
     pub fn look(place: Arc<Place<'a>>, until: Instant, confirmed: bool) -> Result<Self, Unkeyable> {
         let _list = fastgate_base::trace::span("cache_checkout_list");
-        let began = stamped_now();
         let (repo, folder, exclude) = (&place.repo, &place.folder, &place.exclude);
+        let began = Began::now(repo, confirmed);
         let files = Files::look_with(repo, folder, exclude, until, None, confirmed)?;
-        let observed = Observation::of_look(repo, confirmed, began);
+        let observed = Observation::of_look(repo, began);
         Ok(Self::of(place, Arc::new(files), Vec::new(), observed))
     }
 
@@ -91,12 +90,12 @@ impl<'a> Listing<'a> {
         until: Instant,
     ) -> Result<Self, Unkeyable> {
         let _list = fastgate_base::trace::span("cache_checkout_list");
-        let began = stamped_now();
+        let began = Began::now(&place.repo, false);
         let (now, moved) = match files.later(until)? {
             None => (Arc::clone(files), Vec::new()),
             Some((later, moved)) => (Arc::new(later), moved),
         };
-        let observed = Observation::of_look(&place.repo, false, began);
+        let observed = Observation::of_look(&place.repo, began);
         Ok(Self {
             earlier: Some(Arc::clone(files)),
             ..Self::of(place, now, moved, observed)
