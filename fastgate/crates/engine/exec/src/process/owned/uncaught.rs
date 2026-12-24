@@ -1,12 +1,11 @@
 //! A stop of a process that does not catch one, such as a run that still looks at its stored passes,
 //! or a coordinator that still selects. The signal ends such a process at once. A program that it
 //! started in a group of its own would go on, because a terminal sends Ctrl-C only to the group of the
-//! command.
+//! command. So from the first such program on, the process ends as any stopped run does.
 
-use super::aside;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM, SIGUSR1};
 use signal_hook::iterator::Signals;
-use signal_hook::low_level::{emulate_default_handler, pipe};
+use signal_hook::low_level::pipe;
 use std::io;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,8 +22,9 @@ pub fn caught() {
     CAUGHT.store(true, Ordering::SeqCst);
 }
 
-/// From now on a signal first ends the programs that run aside, and then this process as if nobody
-/// had caught it. It does nothing once something [catches](caught) a stop.
+/// From now on a signal [stops the run](super::stop_run): the programs that run aside end first, and
+/// then this process, with its report and exit 130. It does nothing once something
+/// [catches](caught) a stop.
 pub(super) fn ends_programs_first() -> io::Result<()> {
     static WATCH: OnceLock<Result<(), io::ErrorKind>> = OnceLock::new();
     if CAUGHT.load(Ordering::SeqCst) {
@@ -46,10 +46,9 @@ fn watch() -> io::Result<()> {
     std::thread::Builder::new()
         .name("fastgate uncaught stop".into())
         .spawn(move || {
-            for signal in signals.forever() {
+            for _ in signals.forever() {
                 if !CAUGHT.load(Ordering::SeqCst) {
-                    aside::wait_for_end();
-                    let _ = emulate_default_handler(signal);
+                    super::stop_run();
                 }
             }
         })?;

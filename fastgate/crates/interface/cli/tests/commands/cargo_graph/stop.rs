@@ -2,18 +2,17 @@
 
 use super::workspace;
 use crate::common::interrupt::interrupt_when;
-use crate::common::{LIGHT_JOBS, alive, fixture, stdout, tidy};
+use crate::common::{LIGHT_JOBS, alive, document, fixture, tidy};
 use std::fs;
-use std::os::unix::process::ExitStatusExt;
 
 /// The starter asks Cargo what a change reaches, and the coordinator asks again. Cargo hangs for one
-/// of them. It ends with the run, and Ctrl-C is no fault of the run.
+/// of them. It ends with the run, whose report says that it was interrupted.
 #[test]
 fn a_stop_ends_a_question_to_cargo() {
     let sample = workspace();
     let pid = sample.home.path().join("asked");
     // The coordinator is started as `__run`, and the starter as `run`.
-    for (asks, ended) in [("run", (None, Some(2))), ("__run", (Some(130), None))] {
+    for asks in ["run", "__run"] {
         let shim = format!(
             "if [ \"$1\" = metadata ] && tr '\\0' '\\n' < /proc/$PPID/cmdline | grep -qx {asks}; then\n\
              echo $$ > {pid:?}; exec sleep 300; fi"
@@ -29,8 +28,10 @@ fn a_stop_ends_a_question_to_cargo() {
         let left = alive(cargo);
         tidy(cargo);
         assert!(!left, "{asks}: Cargo goes on");
-        let got = (out.status.code(), out.status.signal());
-        assert_eq!(got, ended, "{asks}: {}", stdout(&out));
+        let (report, exit) = document(&out);
+        assert_eq!(exit, 130, "{asks}: {report}");
+        let told = &report["diagnostics"][0]["code"];
+        assert_eq!(told, "FG6027", "{asks}: {report}");
         fs::remove_file(&pid).unwrap();
     }
 }

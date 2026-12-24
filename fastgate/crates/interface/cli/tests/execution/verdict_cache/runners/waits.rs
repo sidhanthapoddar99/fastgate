@@ -4,7 +4,6 @@ use super::*;
 use crate::common::interrupt::{interrupt_when, output_within};
 use crate::common::{alive, fixture::shim, tidy};
 use rustix::process::{Pid, Signal, kill_process};
-use std::os::unix::process::ExitStatusExt;
 use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
@@ -111,14 +110,7 @@ fn a_stop_while_the_first_process_looks_leaves_nothing_of_its_question() {
         let left = alive(sleeps);
         tidy(sleeps);
         assert!(!left, "{words:?}: the question goes on");
-        // Nothing of a run catches Ctrl-C yet, so the signal ends it.
-        let ended = (out.status.code(), out.status.signal());
-        let expected = [(None, Some(2)), (Some(130), None)];
-        assert_eq!(
-            ended,
-            expected[usize::from(words[0] == "gate")],
-            "{words:?}"
-        );
+        assert_eq!(code(&out), 130, "{words:?}: {}", stdout(&out));
         fs::remove_file(&pid).unwrap();
     }
 }
