@@ -1,6 +1,7 @@
 //! Writes into one graph what a run tells of its works. It lives on the thread of
 //! [`super::Beside`].
 
+mod signs;
 pub(super) mod worktree;
 
 use super::beside::{self, Masks};
@@ -14,6 +15,7 @@ use fastgate_graph::{
     Outcome, Piece, Print, RunGraph, Start, State, Trouble, Waiting,
 };
 use sha2::{Digest, Sha256};
+use signs::Signs;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use worktree::Lists;
@@ -37,16 +39,29 @@ pub(super) struct Keeper {
     /// The scopes in which this process saw a failure.
     failed: HashSet<Print>,
     lists: Lists,
+    signs: Signs,
+    /// Whether it looked for attempts that a lost run left.
+    looked: bool,
+    /// Whether the disk had no room for something.
+    pub(super) full: bool,
 }
 
 impl Keeper {
-    pub(super) fn open(found: beside::Found) -> Answer<Self> {
+    /// Opens the graph, or begins one that is spoiled anew and says so.
+    pub(super) fn open(found: beside::Found, say: &dyn Fn(&str)) -> Answer<Self> {
         let (folder, numbers) = (found.folder, found.numbers);
         let graph = match Graph::open(&folder) {
-            Err(Trouble::Spoiled { .. }) => Graph::start_over(&folder, None)?,
+            Err(trouble @ Trouble::Spoiled { .. }) => {
+                let graph = Graph::start_over(&folder, None)?;
+                say(&anew(&trouble));
+                graph
+            }
             graph => graph?,
         };
         Ok(Self {
+            signs: Signs::new(&folder, numbers.holder),
+            looked: false,
+            full: false,
             folder,
             graph,
             run: numbers.run,
@@ -76,12 +91,45 @@ impl Keeper {
         })
     }
 
+    /// Ends what was begun by runs that are gone. A run looks for them once: before its first attempt,
+    /// or when an attempt of another one lies in its way. Nobody knows what they saw, so each of their
+    /// attempts is a failure from now on: no older green answers any more, and one of a run that begins
+    /// after this does.
+    pub(super) fn end_lost(&mut self) -> Answer<()> {
+        if std::mem::replace(&mut self.looked, true) {
+            return Ok(());
+        }
+        let graph = &mut self.graph;
+        let ended: Answer<()> = self.signs.end_lost(|run| {
+            let ends = graph.open_of(run)?.into_iter().map(|attempt| End {
+                attempt,
+                how: How::Lost,
+            });
+            graph.add(&Piece {
+                ends: ends.collect(),
+                ..Piece::default()
+            })?;
+            Ok(())
+        });
+        match ended {
+            // Nothing from before them answers while they are open. The next run tries again.
+            Err(trouble) if trouble.is_full() => Ok(()),
+            ended => ended,
+        }
+    }
+
     /// Says that `work` is about to run. A target can start once for each of its parents, and that
     /// is one attempt, because the run judges it once.
     pub(super) fn start(&mut self, work: &Work) -> Answer<()> {
         if self.open.contains_key(&work.scope) {
             return Ok(());
         }
+        self.end_lost()?;
+        self.signs.live().map_err(|why| Trouble::Disk {
+            path: self.folder.clone(),
+            what: "given a sign of this run",
+            why,
+        })?;
         let name = self.name_of(&work.scope)?;
         let start = Start {
             work: work.print,
@@ -141,6 +189,12 @@ impl Keeper {
 
     /// Writes `rows` in one go and then ends every attempt that none of them ended.
     pub(super) fn finish(&mut self, rows: Vec<Row>) -> Answer<Vec<Written>> {
+        let written = self.end_all(rows)?;
+        self.signs.end();
+        Ok(written)
+    }
+
+    fn end_all(&mut self, rows: Vec<Row>) -> Answer<Vec<Written>> {
         let mut written = Vec::new();
         let mut attempts = Vec::new();
         let mut judged = Vec::new();
@@ -156,12 +210,28 @@ impl Keeper {
                     written.push(Written::not(row.work.scope.name, why));
                 }
                 None => {
-                    let why = "the run graph does not know its start";
+                    let why = match self.full {
+                        true => FULL,
+                        false => "the run graph does not know its start",
+                    };
                     written.push(Written::not(row.work.scope.name, why));
                 }
             }
         }
-        let outcomes = self.outcomes(&judged)?;
+        let outcomes = match self.outcomes(&judged) {
+            Err(trouble) if trouble.is_full() => {
+                for (row, attempt) in judged.into_iter().zip(attempts) {
+                    if row.state() != State::Green {
+                        self.failed.insert(attempt.scope);
+                    }
+                    written.push(Written::not(row.work.scope.name.clone(), FULL));
+                    self.open.insert(row.work.scope, attempt);
+                }
+                self.end_open(Vec::new())?;
+                return Ok(written);
+            }
+            outcomes => outcomes?,
+        };
         let mut others = Vec::new();
         for (row, outcome) in judged.iter().zip(&outcomes) {
             let old = row.expects.filter(|list| list.life == self.life);
@@ -185,22 +255,8 @@ impl Keeper {
                 },
             }
         });
-        let ends: Vec<End> = ends.collect();
-        let rest = self.open.drain().map(|(_, attempt)| End {
-            attempt,
-            how: match self.failed.contains(&attempt.scope) {
-                true => How::Lost,
-                false => How::Stopped,
-            },
-        });
-        let ends: Vec<End> = ends.into_iter().chain(rest).collect();
-        if ends.is_empty() {
-            return Ok(written);
-        }
-        let added = self.graph.add(&Piece {
-            ends,
-            ..Piece::default()
-        })?;
+        let ends = ends.collect();
+        let added = self.end_open(ends)?;
         let judged = judged.into_iter().zip(others).zip(waiting).zip(&attempts);
         written.extend(judged.map(|(((row, others), waiting), attempt)| Written {
             name: row.work.scope.name,
@@ -212,6 +268,22 @@ impl Keeper {
             waiting,
         }));
         Ok(written)
+    }
+
+    /// Writes `ends`, and ends every attempt that is open beside them. One that saw a failure is lost,
+    /// and one that saw none says nothing.
+    fn end_open(&mut self, mut ends: Vec<End>) -> Answer<Added> {
+        ends.extend(self.open.drain().map(|(_, attempt)| End {
+            attempt,
+            how: match self.failed.contains(&attempt.scope) {
+                true => How::Lost,
+                false => How::Stopped,
+            },
+        }));
+        self.graph.add(&Piece {
+            ends,
+            ..Piece::default()
+        })
     }
 
     /// Writes a green that waited, now that its word is there. One that failed elsewhere meanwhile
@@ -272,7 +344,7 @@ impl Keeper {
             details: details.iter().flatten().map(|(_, it)| it.clone()).collect(),
             ..Piece::default()
         };
-        let added = self.graph.add(&piece)?;
+        let added = self.things(&piece)?;
         let mut numbers = added.details.into_iter();
         let at = fastgate_base::time::now_ms();
         // Two lists were added for each row, in this order.
@@ -324,8 +396,24 @@ impl Keeper {
             names,
             ..Piece::default()
         };
-        Ok(self.graph.add(&piece)?.names)
+        Ok(self.things(&piece)?.names)
     }
+
+    /// Adds things whose numbers the next piece needs. A full disk takes none of them.
+    fn things(&mut self, piece: &Piece) -> Answer<Added> {
+        let added = self.graph.add(piece)?;
+        match added.only_blocks {
+            true => Err(Trouble::Full),
+            false => Ok(added),
+        }
+    }
+}
+
+const FULL: &str = "the disk is full";
+
+/// The line for a graph that a new one takes the place of.
+pub(super) fn anew(trouble: &Trouble) -> String {
+    format!("{trouble}, so it was begun anew")
 }
 
 /// Why there is no row yet of a green that waits.
@@ -334,7 +422,7 @@ const WAITS: &str = "its row comes once the service that it shares has ended wel
 /// What the graph did with the result of `attempt`.
 fn became(added: &Added, attempt: &Attempt) -> Result<(), String> {
     if added.only_blocks {
-        return Err("the disk is full".into());
+        return Err(FULL.into());
     }
     match added.refused.contains(attempt) {
         true => Err("it failed elsewhere while it ran".into()),

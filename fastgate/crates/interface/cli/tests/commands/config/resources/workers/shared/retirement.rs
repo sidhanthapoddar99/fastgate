@@ -83,7 +83,10 @@ fn a_client_that_failed_beside_a_shared_service_has_its_row_in_the_run_graph() {
         for name in ["a", "b"] {
             let graph = &common::target(&doc, name)["cache"]["graph"];
             let why = graph["why"].as_str().unwrap_or_default();
-            assert_eq!(why, "this work failed since its last green", "{name} {doc}");
+            assert_eq!(
+                why, "this work failed, or its run was lost, since its last green",
+                "{name} {doc}"
+            );
         }
     });
 }

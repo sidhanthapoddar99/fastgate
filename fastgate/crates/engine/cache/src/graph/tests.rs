@@ -13,12 +13,14 @@ use std::time::Duration;
 mod asked;
 mod ended;
 mod holds;
+mod lives;
 mod lost;
 mod masked;
+mod trouble;
 
 struct Case {
     fixture: Fixture,
-    _temp: tempfile::TempDir,
+    _temp: Option<tempfile::TempDir>,
     graph: PathBuf,
     said: Arc<Mutex<Vec<String>>>,
 }
@@ -40,9 +42,17 @@ impl Case {
     fn new() -> Self {
         let temp = crate::test_temp::tempdir();
         Self {
-            fixture: Fixture::new(),
             graph: temp.path().to_owned(),
-            _temp: temp,
+            _temp: Some(temp),
+            ..Self::in_graph(PathBuf::new())
+        }
+    }
+
+    fn in_graph(graph: PathBuf) -> Self {
+        Self {
+            fixture: Fixture::new(),
+            graph,
+            _temp: None,
             said: Arc::default(),
         }
     }

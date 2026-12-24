@@ -47,6 +47,8 @@ mod rewrites;
 mod rooted;
 #[cfg(unix)]
 mod routes;
+#[cfg(target_os = "linux")]
+mod run_graph;
 mod runners;
 mod rust;
 mod shadow;

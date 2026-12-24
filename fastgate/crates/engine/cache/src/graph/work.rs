@@ -102,8 +102,7 @@ impl RunNumbers {
     }
 }
 
-/// The number of the run `id`. To ask whether the run of an attempt lives, make the numbers of the
-/// runs that hold a share of the machine.
+/// The number of the run `id`.
 pub fn run_number(id: &str) -> u64 {
     let digest = Sha256::digest(id.as_bytes());
     u64::from_be_bytes(*digest.first_chunk().expect("a digest has 8 bytes"))

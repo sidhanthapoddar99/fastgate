@@ -23,6 +23,8 @@ pub(super) enum Asks {
 pub(super) struct Case {
     pub(super) checkout: Checkout,
     pub(super) read: std::path::PathBuf,
+    /// What the next run has to say at its end that is of no target.
+    pub(super) says: Cell<Vec<Diagnostic>>,
     runs: Cell<u32>,
 }
 
@@ -34,6 +36,7 @@ impl Case {
         Self {
             checkout,
             read,
+            says: Cell::default(),
             runs: Cell::new(0),
         }
     }
@@ -126,6 +129,7 @@ impl Case {
         target.reused = reused.map(|(pass, _)| pass);
         let report = Report {
             targets: vec![target],
+            diagnostics: self.says.take(),
             ..passing_report(&["t"])
         };
         run.finish(&report, Ok(())).notes.remove("t").unwrap()

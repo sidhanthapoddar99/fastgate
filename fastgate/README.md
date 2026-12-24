@@ -333,8 +333,8 @@ it once the service has ended well. If the target failed anywhere meanwhile, the
 Each run also asks the graph what it would have done. The passes decide first and never wait for it.
 The graph answers from what it held before the run wrote anything of the target, and once the run is
 over both answers are laid side by side. It compares files by the stamps that the passes made, and
-reads only those that they did not look at. An attempt of a target without an end is compared with
-nothing, because nobody can say here whether its run still lives. When the graph would have answered a
+reads only those that they did not look at. While another run of the same work goes on, nothing is
+compared, because nobody knows what it will see. When the graph would have answered a
 target that then ends red over the same files, `run-graph.log` and the target's record say `WRONG GREEN`.
 The counts are `run_graph` in the JSON report, and `fastgate why <target>` shows one target. The history
 keeps the comparisons with each run, and `fastgate analyze graph` adds them up.
@@ -346,12 +346,20 @@ number as it is now, and a row with another one does not answer. The marks go af
 result over 30 days old does not answer either, and the clean-up for room leaves a mark that an older
 version wrote until then. After `fastgate projects remove` the era is another one.
 
+A run that is killed cannot end what it began. So each process of a run holds the lock of an empty file
+in the graph's folder `1-runs` from before its first start until its last end. The system frees the lock
+when the process ends, however it ends. The next run that starts something finds the file, ends what the
+lost run began as a failure of that moment, and then removes the file. So no green from before the kill
+answers, and that of the next run does. An attempt whose run left no file stays open.
+
 The graph has a thread of its own, and a run waits at most a second for it, once. Whatever goes wrong
-there, the run goes on without it, and one line in `run-graph.log` in the run's folder says why. After
-the answer, a command folds a log of over 1 MiB into the graph's packed files. The look of the day
-begins a graph anew that takes over 1 MiB and over 100 times the room of the newest result of each
-target and check, plus four times the room of the files of all its worktrees. A line says so. It does
-that only while no run writes into the graph.
+there, the run goes on without it, and one line in `run-graph.log` in the run's folder says why. A graph
+that is damaged is begun anew, with such a line, and its files are kept once in the folder `1-spoiled`.
+On a full disk the results of a run are lost, and what ends an older one goes into room that the log
+keeps free for that. After the answer, a command folds a log of over 1 MiB into the graph's packed
+files. The look of the day begins a graph anew that takes over 1 MiB and over 100 times the room of the
+newest result of each target and check, plus four times the room of the files of all its worktrees. A
+line says so. It does that only while no run writes into the graph.
 
 ### Retry-aware JUnit reports
 

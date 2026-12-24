@@ -3,7 +3,7 @@
 
 use super::beside::{Folder, Opens};
 use super::files::{Candidate, Checker};
-use super::keeper::Keeper;
+use super::keeper::{Keeper, anew};
 use super::looking::{Before, Looked};
 use super::numbers::Kind;
 use super::question::{Question, Reply, Written};
@@ -228,7 +228,9 @@ impl State {
         // Where there is no graph, a step that makes none has nothing to do.
         let done = done.unwrap_or_else(|| Ok(Vec::new()));
         // The new graph knows no start of this run, so only what stands by itself goes into it.
-        if let (Err(_), Self::Open(_), Some(again)) = (&done, &*self, again) {
+        if let (Err(why), Some(again)) = (&done, again)
+            && why == ANEW
+        {
             self.with(folder, say, |keeper| again.run(keeper));
         }
         done
@@ -297,7 +299,7 @@ impl State {
             Self::Gone(why) => return (Self::Gone(why.clone()), Some(Err(why))),
             Self::Closed(mut opens) => match opens(folder) {
                 Ok(None) => return (Self::Closed(opens), None),
-                Ok(Some(found)) => match Keeper::open(found) {
+                Ok(Some(found)) => match Keeper::open(found, say) {
                     Ok(keeper) => Box::new(keeper),
                     Err(trouble) => return gone(trouble.to_string()),
                 },
@@ -306,10 +308,18 @@ impl State {
         };
         let trouble = match step(&mut keeper) {
             Ok(done) => return (Self::Open(keeper), Some(Ok(done))),
+            // What speaks against a result goes into the room that is kept for it.
+            Err(trouble) if trouble.is_full() => {
+                let why = trouble.to_string();
+                if !std::mem::replace(&mut keeper.full, true) {
+                    say(&why);
+                }
+                return (Self::Open(keeper), Some(Err(why)));
+            }
             Err(trouble) => trouble,
         };
         if matches!(trouble, Trouble::Spoiled { .. }) {
-            say(&format!("{trouble}, so it was begun anew"));
+            say(&anew(&trouble));
         }
         match keeper.begin_anew(trouble) {
             Ok(keeper) => (Self::Open(Box::new(keeper)), Some(Err(ANEW.to_owned()))),
