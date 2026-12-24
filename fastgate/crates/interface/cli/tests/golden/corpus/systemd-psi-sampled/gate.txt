@@ -473,9 +473,9 @@ exit: Some(0)
               "origin": "<gate-run>"
             },
             "proof": {
-              "work": null,
+              "work": "<hex>",
               "build": null,
-              "evidence": null,
+              "evidence": "<hex>",
               "checked": "reused",
               "checked_why": null,
               "first_red_ms": null
@@ -536,9 +536,9 @@ exit: Some(0)
               "origin": "<gate-run>"
             },
             "proof": {
-              "work": null,
+              "work": "<hex>",
               "build": null,
-              "evidence": null,
+              "evidence": "<hex>",
               "checked": "reused",
               "checked_why": null,
               "first_red_ms": null
@@ -646,9 +646,9 @@ exit: Some(0)
               "lock_wait_ms": null
             },
             "proof": {
-              "work": null,
+              "work": "<hex>",
               "build": null,
-              "evidence": null,
+              "evidence": "<hex>",
               "checked": "reused",
               "checked_why": null,
               "first_red_ms": null
