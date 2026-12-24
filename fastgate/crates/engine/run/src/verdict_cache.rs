@@ -342,6 +342,9 @@ struct Choice {
     builds: Builds,
     /// The key that a failure is remembered under.
     failed: VerdictKey,
+    /// What [`Results::taken_back`] said at the look.
+    #[serde(deserialize_with = "Option::deserialize")]
+    taken_back: Option<String>,
     #[serde(deserialize_with = "Option::deserialize")]
     sampled: Option<VerdictPass>,
 }

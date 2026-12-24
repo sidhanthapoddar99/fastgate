@@ -6,7 +6,8 @@ use super::super::{Results, unavailable};
 use super::marks::unique;
 use crate::Unkeyable;
 use crate::maintenance::record_disable_locked;
-use fastgate_base::fs::atomic;
+use fastgate_base::fs::{atomic, file};
+use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::{fs, io};
@@ -14,6 +15,11 @@ use std::{fs, io};
 /// How long a target's first wrong pass is remembered, and how long a target that had two reuses
 /// nothing. A person may have fixed the cause by then.
 const MEMORY: Duration = Duration::from_secs(30 * 86_400);
+
+/// What the names of the files begin with that remember the first wrong pass of a target, and that its
+/// files moved.
+const DOUBTED: &str = "doubted-";
+const MOVED: &str = "moved-";
 
 /// Why a target loses every pass it has.
 #[derive(Clone, Copy, Debug)]
@@ -45,7 +51,7 @@ impl Results {
         }
         self.delete_passes(target, |marker| match why {
             Why::Moved => {
-                remember(&beside(marker, "moved-")?, b"")?;
+                remember(&beside(marker, MOVED)?, b"")?;
                 Ok(Distrust::Dropped)
             }
             Why::Disagreed { text, .. } => distrust(marker, target, text),
@@ -53,15 +59,35 @@ impl Results {
         .map_err(unavailable)
     }
 
+    /// Tells the last time that `target` lost every pass from the times before it, and is empty when
+    /// it never did. fastgate 0.7 writes no mark then, so a result that lies somewhere else than the
+    /// passes knows of it by the files of [`Self::take_back`] alone. Each time makes one of them anew,
+    /// and no clean-up of the passes takes it. `None` when nobody can tell.
+    pub fn taken_back(&self, target: &str) -> Option<String> {
+        let marker = self.disabled(target);
+        let mut last = String::new();
+        for kind in [DOUBTED, MOVED] {
+            let path = beside(&marker, kind).ok()?;
+            let entry = match fs::symlink_metadata(&path) {
+                Err(why) if why.kind() == io::ErrorKind::NotFound => continue,
+                entry => entry.ok()?,
+            };
+            let id = file::id_with_metadata(&path, &entry).ok()?.inode;
+            let (at, part) = file::modified(&entry);
+            write!(last, "{kind}{id} {at}.{part} ").ok()?;
+        }
+        Some(last)
+    }
+
     /// Whether the files of `target` moved during a run of the last month.
     pub fn files_move(&self, target: &str) -> bool {
-        beside(&self.disabled(target), "moved-").is_ok_and(|mark| remembered(&mark))
+        beside(&self.disabled(target), MOVED).is_ok_and(|mark| remembered(&mark))
     }
 }
 
 /// Remembers the first wrong pass of `target`, and turns its reuse off at the second.
 fn distrust(marker: &Path, target: &str, reason: &str) -> io::Result<Distrust> {
-    let doubt = beside(marker, "doubted-")?;
+    let doubt = beside(marker, DOUBTED)?;
     if !remembered(&doubt) {
         remember(&doubt, reason.as_bytes())?;
         return Ok(Distrust::Dropped);

@@ -3,12 +3,15 @@
 use super::*;
 use crate::maintenance::automatic::trim_passes;
 use fastgate_base::fs::era;
-use std::time::{Duration, SystemTime};
+use fastgate_base::fs::upkeep::How;
+use std::time::{Duration, Instant, SystemTime};
 
 /// The number of a look at the files of `failed` now.
 fn number(v: &Verdict, failed: &VerdictKey) -> Option<u64> {
     let store = &v.fixture.store;
-    v.look(failed).marks_in(store.era().as_deref())
+    let taken_back = store.taken_back(&failed.target);
+    let key = v.look(failed);
+    key.marks_in(store.era().as_deref(), taken_back.as_deref())
 }
 
 #[test]
@@ -17,7 +20,7 @@ fn whatever_ends_a_pass_makes_another_number() {
     let failed = v.key(&v.inputs(&["input"], "same"));
     let store = &v.fixture.store;
     type Way<'w> = (&'w str, &'w dyn Fn());
-    let ways: [Way<'_>; 6] = [
+    let ways: [Way<'_>; 8] = [
         ("a failure", &|| v.passes("a").fail(&failed, None).unwrap()),
         ("one of fastgate 0.7", &|| v.red_by_hand(&failed, "old")),
         ("an end of all passes", &|| store.end_all("t", "b").unwrap()),
@@ -26,6 +29,12 @@ fn whatever_ends_a_pass_makes_another_number() {
         }),
         ("a pass that was wrong", &|| {
             store.take_back("t", disagreed("wrong")).unwrap();
+        }),
+        ("files that moved", &|| {
+            store.take_back("t", Why::Moved).unwrap();
+        }),
+        ("files that moved once more", &|| {
+            store.take_back("t", Why::Moved).unwrap();
         }),
         ("a failure that nothing could write", &|| {
             assert!(store.withdraw("t"));
@@ -46,7 +55,10 @@ fn whatever_ends_a_pass_makes_another_number() {
 fn a_mark_or_an_era_that_cannot_be_read_makes_no_number() {
     let v = Verdict::new();
     let failed = v.key(&v.inputs(&["input"], "same"));
-    assert_eq!(v.look(&failed).marks_in(None), None);
+    let key = v.look(&failed);
+    assert!(key.marks_in(Some("era"), Some("")).is_some());
+    assert_eq!(key.marks_in(None, Some("")), None);
+    assert_eq!(key.marks_in(Some("era"), None), None);
     fs::write(v.fixture.store.failure(&failed), "torn").unwrap();
     assert_eq!(number(&v, &failed), None);
 }
@@ -112,6 +124,39 @@ fn a_clean_up_by_a_person_brings_back_no_number() {
         let pruned = prune(&v.fixture.home, project, none, true).unwrap();
         assert!(pruned.values().all(|pruned| !pruned.busy));
     });
+}
+
+/// fastgate 0.7 deletes every pass of a target whose pass it found wrong, or whose files moved, and
+/// writes one file beside them and no mark. That ends the results of this target alone, and a clean-up
+/// of the passes later brings none of them back.
+#[test]
+fn an_older_version_that_takes_a_target_back_ends_its_results_and_no_others() {
+    for kind in ["doubted-", "moved-"] {
+        let v = Verdict::new();
+        let inputs = v.inputs(&["input"], "same");
+        let failed = v.key(&inputs);
+        let beside = v.target_key("beside", &[], &inputs);
+        let (first, others) = (number(&v, &failed), number(&v, &beside));
+        let mut seen = vec![first];
+        for time in ["once", "a month later"] {
+            let old = |marker: &Path| {
+                let name = marker.file_name().unwrap().to_str().unwrap();
+                let file = marker.with_file_name(name.replace("disabled-", kind));
+                fastgate_base::fs::atomic::write_unflushed(&file, b"").unwrap();
+                Ok(())
+            };
+            v.fixture.store.delete_passes("t", old).unwrap();
+            let now = number(&v, &failed);
+            assert!(now.is_some() && !seen.contains(&now), "{kind} {time}");
+            seen.push(now);
+            let (home, project) = (&v.fixture.home, &v.fixture.project);
+            trim_passes(home, project, 0).unwrap();
+            let until = How::Until(Instant::now() + Duration::from_secs(60));
+            Results::clear_aged(home, project, Duration::ZERO, until).unwrap();
+            assert_eq!(number(&v, &failed), now, "{kind} {time}: after a clean-up");
+        }
+        assert_eq!(number(&v, &beside), others, "{kind}: another target");
+    }
 }
 
 /// Such as after `fastgate projects remove`.

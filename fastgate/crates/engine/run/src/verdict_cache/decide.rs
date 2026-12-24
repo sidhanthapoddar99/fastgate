@@ -650,6 +650,7 @@ impl<'a> Run<'a> {
                     matched: matches!(decision, Lookup::Hit(_) | Lookup::Sample(_)),
                     key: keys.own.alone,
                     grouped: keys.own.grouped,
+                    taken_back: self.store.taken_back(keys.failed.target()),
                     failed: keys.failed,
                     sampled: None,
                 },

@@ -398,6 +398,7 @@ fn a_worker_gets_every_field_of_the_decision_and_the_look() {
             if_held: vec![graph::Built::Group(b"these".to_vec())],
         },
         failed: key("failed"),
+        taken_back: Some("then".into()),
         sampled: Some(VerdictPass {
             names: Some("names".into()),
             left_over: vec![1],
@@ -452,7 +453,7 @@ fn half_a_decision_and_a_file_of_another_version_are_refused() {
 
     let whole = serde_json::to_value(&handoff.bundle.entries[0]).unwrap();
     assert!(serde_json::from_value::<TargetHandoff>(whole.clone()).is_ok());
-    for (part, count) in [("", 7), ("/choice", 7), ("/before", 10)] {
+    for (part, count) in [("", 7), ("/choice", 8), ("/before", 10)] {
         let fields = whole.pointer(part).unwrap().as_object().unwrap();
         assert_eq!(fields.len(), count, "{part}");
         for field in fields.keys() {

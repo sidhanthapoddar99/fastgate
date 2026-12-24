@@ -69,6 +69,13 @@ impl<'a> Graph<'a> {
     }
 }
 
+impl Choice {
+    /// The number of all that had ended passes of the target by the look, for a result in the graph.
+    fn marks_in(&self, era: Option<&str>) -> Option<u64> {
+        self.key.marks_in(era, self.taken_back.as_deref())
+    }
+}
+
 /// Tells the graph of a failure from wherever it is seen.
 pub(crate) struct TellsRed(Beside, Scope);
 
@@ -244,7 +251,7 @@ impl Run<'_> {
             run: self.run_id.to_owned(),
             work,
             evidence,
-            marks: choice.key.marks_in(self.store.era_at_first()),
+            marks: choice.marks_in(self.store.era_at_first()),
         };
         let built = built(target, choice);
         let pass = compared::key_of(&built, (&choice.key, choice.grouped.as_ref()));

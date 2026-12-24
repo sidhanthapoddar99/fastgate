@@ -75,7 +75,7 @@ impl Run<'_> {
         };
         let work = self.graph_work(target, choice);
         let era = self.graph.era.get_or_init(|| self.store.era());
-        let marks = choice.key.marks_in(era.as_deref());
+        let marks = choice.marks_in(era.as_deref());
         let evidence = match passes {
             Passes::Match(evidence) => evidence,
             Passes::Run => None,

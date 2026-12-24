@@ -225,15 +225,19 @@ impl Results {
 }
 
 impl VerdictKey {
-    /// One number for all that had ended passes when this key was made: the marks in it, and `era`,
-    /// which lasted in the store then. It is for a result that lies somewhere else than the passes.
-    /// While the number is the same, nothing has ended a pass from its time. `None` when nobody can
-    /// tell, and then the result must not answer.
-    pub fn marks_in(&self, era: Option<&str>) -> Option<u64> {
+    /// One number for all that had ended passes when this key was made: the marks in it, `era`, which
+    /// lasted in the store then, and what [`Results::taken_back`] said then of its target. It is for a
+    /// result that lies somewhere else than the passes. While the number is the same, nothing has ended
+    /// a pass from its time. `None` when nobody can tell, and then the result must not answer.
+    pub fn marks_in(&self, era: Option<&str>, taken_back: Option<&str>) -> Option<u64> {
         let marks = marked(self);
         let era = era.filter(|_| all_read(&marks))?;
         let mut hash = Sha256::new();
         feed(&mut hash, b"era", era.as_bytes());
+        match taken_back? {
+            "" => {}
+            last => feed(&mut hash, b"taken back", last.as_bytes()),
+        }
         for mark in marks {
             feed(&mut hash, b"mark", mark.as_bytes());
         }
