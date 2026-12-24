@@ -13,7 +13,7 @@ import broken
 # Cells in which every case must have an answer, run or reused, so the counts must be equal.
 WHOLE = ("canary", "cold", "unchanged", "fresh-worktree-full")
 ORDER = ("cold", "unchanged", "leaf-edit", "shared-edit", "shared-edit-code", "docs-edit", "fresh-worktree",
-         "fresh-worktree-full", "four-worktrees")
+         "fresh-worktree-full", "two-worktrees", "four-worktrees")
 
 
 def good(rows, **want):

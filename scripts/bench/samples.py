@@ -20,7 +20,7 @@ CHECK = load_check_sample()
 
 
 def fastgate_reports(sample):
-    """Every report of a sample. The four-worktree lanes print theirs into NN.lanes-<k>.log beside it."""
+    """Every report of a sample. Worktrees that run at once print theirs into NN.lanes-<k>.log beside it."""
     logs = [sample / "stdout.log", *sorted(sample.parent.glob(f"{sample.name}.lanes-*.log"))]
     return CHECK.reports("".join(CHECK.read(log) for log in logs))
 

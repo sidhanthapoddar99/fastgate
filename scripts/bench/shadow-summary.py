@@ -4,7 +4,7 @@ disagreements, and how often a rebuilt test executable came out byte-identical.
 
 Usage: python3 -I shadow-summary.py <results folder> [tool]   (tool defaults to fastgate-shadow)
 Reads every report fastgate printed with --json in results/<repo>/<scenario>/<tool>/NN/stdout.log
-and, for four-worktrees, NN.lanes-<k>.log. Each target row's `shadow` record comes from
+and, for worktrees that run at once, NN.lanes-<k>.log. Each target row's `shadow` record comes from
 `fastgate run --cache-shadow`. Prints one JSON object per cell:
   samples, targets (rows with a shadow record), missing_shadow (target rows without one: the run
   could not open its results store, so the cell is incomplete), would_reuse, eligible_s (sum of

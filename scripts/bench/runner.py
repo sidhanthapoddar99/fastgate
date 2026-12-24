@@ -39,6 +39,8 @@ Scenarios beyond the six standard cells:
                        test reads, so a tool that keeps passes by what the tests read runs nothing.
   fresh-worktree-full  a new worktree with no edit, so every tool runs in full, on a machine whose
                        tool checkout has already built the repo at another path.
+  two-worktrees        the cell of four worktrees with two of them. Put it after that cell, whose runs would
+                       otherwise start beside its builds.
   broken-edit          fastgate tools only. After a warm pass, each of the adapter's BREAKS breaks one file
                        that the tests reach in an indirect way. fastgate runs as an agent does (--changed
                        HEAD), then plainly, then fresh. All must name the same failures (broken.py).
@@ -168,27 +170,29 @@ def scenario_fresh(repo, tools, scenario="fresh-worktree", edit=True):
             cleanup_worktrees(repo, [path], RESULTS / repo / scenario / tool / f"{index:02}")
 
 
-def scenario_four(repo, tools):
-    warm_tools(repo, tools, "four-worktrees")
-    for index, tool in turns("four-worktrees", tools):
+def scenario_lanes(repo, tools, scenario):
+    """Several new worktrees, each with an edit of its own, that all run at once."""
+    word = scenario.split("-")[0]
+    warm_tools(repo, tools, scenario)
+    for index, tool in turns(scenario, tools):
         paths, edits = [], []
         try:
-            for lane in range(1, 5):
-                paths.append(new_worktree(repo, tool, f"four-{index:02}-{lane}"))
-                edits.append(edit_file(repo, paths[-1], "LEAF", f"four worktrees {index:02} lane {lane}"))
-            lanes_file = RESULTS / repo / "four-worktrees" / tool / f"{index:02}.lanes"
+            for lane in range(1, samples.CHECK.LANES[scenario] + 1):
+                paths.append(new_worktree(repo, tool, f"{word}-{index:02}-{lane}"))
+                edits.append(edit_file(repo, paths[-1], "LEAF", f"{word} worktrees {index:02} lane {lane}"))
+            lanes_file = RESULTS / repo / scenario / tool / f"{index:02}.lanes"
             lanes_file.parent.mkdir(parents=True, exist_ok=True)
             lanes_file.unlink(missing_ok=True)      # an earlier try's lines would count as this one's
-            # Four lanes start together; each writes its own exit code and seconds.
+            # The lanes start together; each writes its own exit code and seconds.
             body = " ".join(
-                f"( s=$(date +%s.%N); ( {run_line(repo, tool, p, 'four-worktrees')} ) > {shlex.quote(str(lanes_file))}-{n}.log 2>&1 && e=0 || e=$?; "
+                f"( s=$(date +%s.%N); ( {run_line(repo, tool, p, scenario)} ) > {shlex.quote(str(lanes_file))}-{n}.log 2>&1 && e=0 || e=$?; "
                 f"echo \"{n} $e $s $(date +%s.%N)\" >> {shlex.quote(str(lanes_file))} ) &"
                 for n, p in enumerate(paths, 1)) + " wait; ! grep -qv ' 0 ' " + shlex.quote(str(lanes_file))
-            measure(repo, "four-worktrees", tool, index, paths[0], body, disk_checkouts=paths)
+            measure(repo, scenario, tool, index, paths[0], body, disk_checkouts=paths)
             for edited in edits:
                 edited.restore()
         finally:
-            cleanup_worktrees(repo, paths, RESULTS / repo / "four-worktrees" / tool / f"{index:02}")
+            cleanup_worktrees(repo, paths, RESULTS / repo / scenario / tool / f"{index:02}")
 
 
 def reference(label):
@@ -214,7 +218,8 @@ SCENARIOS = {
     "docs-edit": lambda repo, tools: scenario_warm(repo, tools, "docs-edit"),
     "fresh-worktree": scenario_fresh,
     "fresh-worktree-full": lambda repo, tools: scenario_fresh(repo, tools, "fresh-worktree-full", edit=False),
-    "four-worktrees": scenario_four,
+    "two-worktrees": lambda repo, tools: scenario_lanes(repo, tools, "two-worktrees"),
+    "four-worktrees": lambda repo, tools: scenario_lanes(repo, tools, "four-worktrees"),
     "broken-edit": scenario_broken,
 }
 
