@@ -19,7 +19,7 @@ use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_reuse::compiled::CompiledInputs;
 use fastgate_run::contract::{Executed, Listing, RunCtx};
 use std::cell::{OnceCell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use tools::{cache, compilers};
 
@@ -40,6 +40,9 @@ pub(crate) struct Built {
     pub version: String,
     /// Every file the compilers read for this build.
     pub compiled: CompiledInputs,
+    /// The files among them that the build itself made, by their paths from `dir`.
+    #[cfg_attr(not(target_os = "linux"), expect(dead_code))]
+    pub made: BTreeSet<String>,
     /// Where the build takes the checkout from, when it shares its compiles.
     pub place: Option<Place>,
     _folder: Folder,
@@ -125,6 +128,7 @@ impl Builder<'_> {
             ctest: self.program(&entries, "CMAKE_CTEST_COMMAND", "ctest"),
             version: record.cmake.1,
             compiled,
+            made: record.made.unwrap_or_default(),
             place: self.place(&folder),
             _folder: folder,
         })
@@ -341,10 +345,12 @@ impl Builder<'_> {
             return Err(Stop::Fault(why));
         }
         let _deps = self.span("cmake_deps_read");
-        let read = deps::read(entries, &dir, started, whole, &|argv, line| {
+        let since = record.made.as_ref().map_or((0, 0), |_| started);
+        let read = deps::read(entries, &dir, since, whole, &|argv, line| {
             self.lines(argv, line).map_err(|why| why.cause)
         });
-        let read = read.map_err(|why| self.fault(why))?;
+        let (read, made) = read.map_err(|why| self.fault(why))?;
+        record.made.get_or_insert_default().extend(made);
         // The key holds CMake itself, so not each of the files that came with it.
         let own = entries.get("CMAKE_ROOT").map(Path::new);
         let known = [Some(self.ctx.root), Some(folder.dir()), own];

@@ -10,12 +10,14 @@ mod facts;
 mod loader;
 mod named;
 mod places;
+mod sources;
 
 use super::apart::Again;
 use super::call::Place;
 use super::reds::{dir, passed_within, test};
 use fastgate_reuse::program::{Facts, Files, Look, Mode, Passes, Under, storable};
 use fastgate_run::{CaseId, CaseResult, Replay, Reported};
+use sources::Sources;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What one run decided for its programs before CTest ran.
@@ -26,6 +28,7 @@ pub(super) struct Decided {
     /// The facts of each looked-at test before CTest ran, and the files of their working folders.
     before: BTreeMap<CaseId, Facts>,
     folders: BTreeMap<String, Files>,
+    sources: Sources,
 }
 
 /// Takes each test whose kept pass answers out of `chosen`, and gives its passing row.
@@ -38,11 +41,12 @@ pub(super) fn decide(
     };
     let dir = dir(place.built);
     let ids: Vec<CaseId> = chosen.iter().map(|id| (*id).clone()).collect();
+    let sources = Sources::of(place, &ids);
     let Some(facts::Gathered {
         found,
         unnamed,
         folders,
-    }) = facts::gather(place, &dir, &ids)
+    }) = facts::gather(place, &dir, &ids, &sources.files)
     else {
         return (None, Vec::new());
     };
@@ -81,6 +85,7 @@ pub(super) fn decide(
         keys,
         before,
         folders,
+        sources: sources.watched(),
     };
     (Some(decided), rows)
 }
@@ -96,7 +101,9 @@ pub(super) fn settle(place: &Place<'_>, decided: Decided, rows: &[CaseResult], a
         keys,
         before: old,
         folders,
+        mut sources,
     } = decided;
+    let opened = sources.opened(&place.built.dir);
     let mut passed = Vec::new();
     for row in rows {
         let Some((under, checked)) = keys.get(&row.id) else {
@@ -123,7 +130,16 @@ pub(super) fn settle(place: &Place<'_>, decided: Decided, rows: &[CaseResult], a
         place.ctx.launcher.note(line);
         return;
     }
-    if let Some(after) = facts::gather(place, &dir(place.built), &passed) {
+    if let Some(first) = opened.first() {
+        let line = format!(
+            "kept no pass of a test program: a test opened `{}`, which the build made and \
+             compiled. From the next run on its content counts for every test in its folder",
+            first.trim_end()
+        );
+        place.ctx.launcher.note(&line);
+        return;
+    }
+    if let Some(after) = facts::gather(place, &dir(place.built), &passed, &sources.files) {
         store(place, passes, &keys, &old, &folders, after);
     }
 }
