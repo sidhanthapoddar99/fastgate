@@ -295,10 +295,12 @@ mod tests {
             ([None, None], 0, "passed (exit 0)".to_owned()),
         ] {
             let mut report = Report::new(&Mode::All);
-            for (row, left_out) in report.rungs.iter_mut().zip(rungs) {
+            for (step, left_out) in Step::ALL.into_iter().zip(rungs) {
                 let details = left_out
                     .map(|left_out| serde_json::json!({"no_unit": true, "left_out": left_out}));
-                *row = Row::new(Status::NoWork, Duration::ZERO, details, String::new());
+                let (status, none) = (Status::NoWork, Duration::ZERO);
+                let row = Row::new(step, status, none, details, String::new());
+                report.rungs.tell(row);
             }
             let text = report.text(exit, false);
             let line = format!("fastgate gate {said}");
