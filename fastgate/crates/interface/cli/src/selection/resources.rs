@@ -77,23 +77,14 @@ pub(crate) fn unproved(
     for leaf in selected.keys() {
         rust_scopes.remove(*leaf);
     }
-    reasons(&routes, selected)
-}
-
-fn reasons(routes: &Routes<'_>, selected: BTreeMap<&str, String>) -> Vec<(String, Reason)> {
-    let mut out = Vec::new();
-    for (leaf, path) in selected {
-        for parent in &routes[leaf] {
-            out.push((
-                parent.to_string(),
-                Reason {
-                    path: Some(path.clone()),
-                    why: Why::UnverifiedInput,
-                },
-            ));
-        }
-    }
-    out
+    // Under the leaf's own name, because a reason of the group would widen its other parts too.
+    let reason = |path| Reason {
+        path: Some(path),
+        why: Why::UnverifiedInput,
+    };
+    let own = selected.into_iter();
+    own.map(|(leaf, path)| (leaf.to_owned(), reason(path)))
+        .collect()
 }
 
 fn confirmed(
