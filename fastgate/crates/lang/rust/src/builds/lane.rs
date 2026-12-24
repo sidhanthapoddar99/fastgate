@@ -19,7 +19,9 @@
 //! - `n/cold.json`: how long the builds took until one succeeded.
 //! - `n/waits.json`: when runs waited for the lane in the last week.
 //! - `n/ids/<id>/env`: the ID's wrapper, a link to `env`, which runs the compiler it is given. The
-//!   folder's time is when the checkout last took the lane.
+//!   link's time is when the checkout first took the lane, and its folder's when it last did.
+//! - `n/ids/<id>/cold.json`: how long its builds took until one succeeded, in a lane others filled.
+//! - `n/ids/<id>/waits.json`: when its runs waited in the last week before they took this lane.
 //! - `n/build`: Cargo's build folder.
 //!
 //! A lane that is being removed is called `.removed-<n>-<time>`, so no run finds it.
@@ -53,6 +55,7 @@ const STATE: &str = "state.json";
 const KEY: &str = "key.json";
 const COLD: &str = "cold.json";
 const WAITS: &str = "waits.json";
+const WRAPPER: &str = "env";
 const MAX_RECORD: usize = 64 << 20;
 
 /// What a lane keeps about its users. Only the run that holds the lane writes it.
@@ -180,18 +183,39 @@ impl Lanes {
         changed(&self.dir(number).join(LOCK))
     }
 
-    /// Takes a lane no run has and whose key `checkout` agrees with: the one that it used last, else
-    /// the one that anyone did. Each lane keeps the checkout's own crates apart, so in one that it
-    /// does not know all of them are built again. An error names the one free lane that nobody can
-    /// use.
+    /// Takes one of the [`Lanes::known`] lanes that no run has and whose key `checkout` agrees with:
+    /// the one that it used last, else the one that anyone did. An error names the one free lane
+    /// that nobody can use.
     pub fn free(&self, checkout: &Checkout) -> Result<Option<Held>, String> {
-        self.first_free(checkout, &self.numbers())
+        self.free_of(checkout, &self.numbers())
+    }
+
+    /// The same among `numbers`. When a lane that the checkout knows is broken, any other will do.
+    fn free_of(&self, checkout: &Checkout, numbers: &[u32]) -> Result<Option<Held>, String> {
+        let known = self.known(checkout, numbers);
+        let held = self.first_free(checkout, &known);
+        held.or_else(|_| self.first_free(checkout, numbers))
+    }
+
+    /// Those of `numbers` that have the own crates of `checkout`, or all when none has: in a lane
+    /// that it does not know, a checkout builds all of them again.
+    fn known(&self, checkout: &Checkout, numbers: &[u32]) -> Vec<u32> {
+        let mut known = numbers.to_owned();
+        known.retain(|&number| self.known_at(checkout, number).is_some());
+        if known.is_empty() {
+            numbers.clone_into(&mut known);
+        }
+        known
+    }
+
+    /// When `checkout` last took lane `number`.
+    fn known_at(&self, checkout: &Checkout, number: u32) -> Option<u64> {
+        changed(&own_dir(&self.dir(number), &checkout.id))
     }
 
     fn first_free(&self, checkout: &Checkout, numbers: &[u32]) -> Result<Option<Held>, String> {
-        let own = |n| changed(&self.dir(n).join("ids").join(&checkout.id));
         let mut numbers = numbers.to_owned();
-        numbers.sort_by_cached_key(|&n| Reverse((own(n), self.used_at(n))));
+        numbers.sort_by_cached_key(|&n| Reverse((self.known_at(checkout, n), self.used_at(n))));
         let mut broken = None;
         for number in numbers {
             match self.lock(number, checkout, None) {
@@ -379,7 +403,7 @@ fn heal(dir: &Path, checkout: &Checkout, mut state: State) -> Result<State, Stri
         if !there {
             crate::stale_guard::forget_gone(&build, workspace);
         }
-        there || search::remove(&dir.join("ids").join(user)).is_err()
+        there || search::remove(&own_dir(dir, user)).is_err()
     });
     let mut made = BTreeMap::new();
     for path in search::of_one_checkout(&build, &own)? {
@@ -394,8 +418,13 @@ fn heal(dir: &Path, checkout: &Checkout, mut state: State) -> Result<State, Stri
     Ok(state)
 }
 
+/// What the lane at `dir` keeps for the checkout `id`.
+fn own_dir(dir: &Path, id: &str) -> PathBuf {
+    dir.join("ids").join(id)
+}
+
 fn wrapper_path(dir: &Path, id: &str) -> PathBuf {
-    dir.join("ids").join(id).join("env")
+    own_dir(dir, id).join(WRAPPER)
 }
 
 /// When `path` last changed, in milliseconds of Unix time.

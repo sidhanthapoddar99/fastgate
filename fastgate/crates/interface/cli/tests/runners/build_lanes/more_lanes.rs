@@ -50,7 +50,7 @@ fn the_waits_of_several_runs_together_bring_one_more_lane() {
     let holder = lab.hold(a);
     let log = lab.more.path().join("stderr");
     let waits = on_a_disk(lab.command(&b, &RUN), &lab.more.path().join("none"), &log);
-    let waiting = || fs::read_to_string(&log).is_ok_and(|text| text.contains("every build lane"));
+    let waiting = || fs::read_to_string(&log).is_ok_and(|text| text.contains("has build lane"));
     until("the wait", waiting);
     release(a, holder);
     Report::from(&waits.wait_with_output().expect("fastgate")).built_in(1, 0);
@@ -80,7 +80,7 @@ fn one_more_lane_comes_only_when_the_disk_has_room_for_it() {
     fs::write(&left, format!("1048576 {lanes}")).expect("left");
     let holder = lab.hold(a);
     let mut waits = on_a_disk(lab.command(&b, &RUN), &left, &log);
-    let waiting = || fs::read_to_string(&log).is_ok_and(|text| text.contains("every build lane"));
+    let waiting = || fs::read_to_string(&log).is_ok_and(|text| text.contains("has build lane"));
     until("the wait", waiting);
     // It looks at the disk each second.
     std::thread::sleep(Duration::from_secs(3));
@@ -133,4 +133,52 @@ fn a_checkout_goes_back_to_the_lane_that_it_used_last() {
     lab.run(a).built_in(1, 0);
     lab.run(&b).built_in(2, 0);
     lab.run(a).built_in(1, 0);
+}
+
+/// This one filled the lane, so nobody knows what its own crates take, and a move costs as much as
+/// a fill.
+#[test]
+fn a_checkout_waits_for_the_lane_that_has_its_crates() {
+    let Some(lab) = Lab::new() else { return };
+    let (a, b) = (lab.first(), lab.checkout("b", 2));
+    lab.run(a).built_in(1, 0);
+    lab.patience(Duration::from_millis(1));
+    let holder = lab.hold(a);
+    lab.run(&b).built_in(2, 0);
+    release(a, holder);
+    lab.run(a).built_in(1, 0);
+    let c = lab.checkout("c", 3);
+    lab.run(&c).built_in(1, 0);
+    lab.waited(&[]);
+    let holder = lab.hold(&c);
+    let log = lab.more.path().join("stderr");
+    let mut waits = on_a_disk(lab.command(a, &RUN), &lab.more.path().join("none"), &log);
+    let waiting = || fs::read_to_string(&log).is_ok_and(|text| text.contains("has build lane 1"));
+    until("the wait", waiting);
+    // It looks at the waits each second.
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(
+        waits.try_wait().expect("the run").is_none(),
+        "lane 2 is free"
+    );
+    lab.patience(Duration::from_millis(1));
+    Report::from(&waits.wait_with_output().expect("fastgate")).built_in(2, 0);
+    release(&c, holder);
+}
+
+/// Its tests can take far longer than its own crates, so it does not wait as long as a fill takes.
+#[test]
+fn a_checkout_moves_to_a_free_lane_when_its_own_crates_are_soon_built() {
+    let Some(lab) = Lab::new() else { return };
+    let (a, b, c) = (lab.first(), lab.checkout("b", 2), lab.checkout("c", 3));
+    lab.run(a).built_in(1, 0);
+    lab.run(&b).built_in(1, 0);
+    lab.patience(Duration::from_millis(1));
+    let holder = lab.hold(a);
+    lab.run(&c).built_in(2, 0);
+    lab.waited(&[]);
+    let began = std::time::Instant::now();
+    lab.run(&b).built_in(2, 0);
+    assert!(began.elapsed() < Duration::from_secs(300));
+    release(a, holder);
 }

@@ -454,7 +454,7 @@ fn a_run_waits_for_a_busy_lane_and_makes_one_more_when_that_takes_too_long() {
     lab.run(a).built_in(1, 0);
     lab.report(&b, &["run", "app"]).built_in(1, 0);
     let log = lab.more.path().join("stderr");
-    let waiting = || fs::read_to_string(&log).is_ok_and(|text| text.contains("every build lane"));
+    let waiting = || fs::read_to_string(&log).is_ok_and(|text| text.contains("has build lane"));
     let logged = || {
         let mut command = lab.command(&b, &RUN);
         command.stdout(Stdio::piped());
@@ -472,12 +472,12 @@ fn a_run_waits_for_a_busy_lane_and_makes_one_more_when_that_takes_too_long() {
     // A run that builds nothing needs no lane.
     let reused = lab.report(&b, &["run", "app"]);
     assert_eq!(reused.exit, 0, "{reused:?}");
-    assert!(!reused.stderr.contains("every build lane"), "{reused:?}");
+    assert!(!reused.stderr.contains("has build lane"), "{reused:?}");
     // Ctrl-C ends the wait.
     let stopped = interrupt_when(&mut logged(), waiting);
     assert_eq!(code(&stopped), 130, "{stopped:?}");
     let told = fs::read_to_string(&log).expect("stderr");
-    assert!(told.contains("lane 1 with run "), "{told}");
+    assert!(told.contains(" has build lane 1, for "), "{told}");
     assert!(!told.contains("place"), "{told}");
     let waits = logged().spawn().expect("fastgate");
     until("the wait", waiting);

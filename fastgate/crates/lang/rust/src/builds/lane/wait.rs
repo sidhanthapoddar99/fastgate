@@ -5,8 +5,14 @@
 //! together, up to the last fill, because that one answered the waits before it. It also needs room
 //! for the build beside the ones that run, or the fill would only take the place of a warm build.
 //! Until then a run waits, and one lane is filled at a time.
+//!
+//! In a lane that others filled, a checkout that comes there for the first time builds its own crates
+//! again. So while another run has the lanes that it knows, it takes a free one that it does not know
+//! only once its own waits cost as much as that build, which is what its first one took elsewhere.
 
-use super::{COLD, Checkout, Held, KEY, LOCK, Lanes, WAITS, read, write};
+use super::{
+    COLD, Checkout, Held, KEY, LOCK, Lanes, WAITS, WRAPPER, changed, locked, own_dir, read, write,
+};
 use crate::builds::lane::key::Key;
 use fastgate_base::fs::flock::{FileLock, open_lock_file};
 use fastgate_base::fs::{atomic, upkeep};
@@ -16,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read, Seek, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// The most lanes one project has.
@@ -46,10 +52,11 @@ type Wait = (u64, u64);
 pub type GoOn<'a> = &'a mut dyn FnMut(u32, String, u64, u64) -> bool;
 
 impl Lanes {
-    /// Takes a lane, and waits for a busy one until the project's waits cost as much as filling
-    /// another one. Then the run fills that, when there is `room` for the build now. Otherwise it
-    /// goes on waiting, until `limit` or the longest wait. It waits for no lane whose key it does
-    /// not agree with.
+    /// Takes a lane that `checkout` knows, and waits while other runs have them. It takes a free one
+    /// that it does not know once its own waits have paid for that. When none is free, it fills one
+    /// more once the project's waits have paid for that. Both need `room` for the build now.
+    /// Otherwise it goes on waiting, until `limit` or the longest wait. It waits for no lane whose
+    /// key it does not agree with.
     pub fn take(
         &self,
         checkout: &Checkout,
@@ -69,7 +76,11 @@ impl Lanes {
         );
         if let Some(lane) = waited_for {
             // One that is not kept only makes the next lane come later.
-            let _ = keep(&self.dir(lane), (began, now_ms()));
+            let wait = (began, now_ms());
+            let _ = keep(&self.dir(lane), wait);
+            if let Ok(held) = &held {
+                let _ = keep(&own_dir(&held.lane.dir, &held.lane.id), wait);
+            }
         }
         held
     }
@@ -84,7 +95,7 @@ impl Lanes {
         let began = Instant::now();
         let longest = began + LONGEST_WAIT;
         let last = limit.min(longest);
-        let (mut look, mut ask, mut worth) = (began, began, longest);
+        let (mut look, mut ask, mut fills, mut moves) = (began, began, longest, longest);
         let mut others = BTreeMap::new();
         loop {
             let (now, numbers) = (Instant::now(), self.numbers());
@@ -97,31 +108,49 @@ impl Lanes {
             }
             let mut fit = numbers.clone();
             fit.retain(|number| !others.contains_key(number));
-            if let Some(held) = self.first_free(checkout, &fit)? {
+            if let Some(held) = self.free_of(checkout, &fit)? {
                 return Ok(held);
             }
+            let known = self.known(checkout, &fit);
             if looks {
-                let left = self.pays_in(&numbers, &fit, since);
-                worth = left.map_or(longest, |left| longest.min(now + left));
+                let at =
+                    |left: Option<Duration>| left.map_or(longest, |left| longest.min(now + left));
+                fills = at(self.pays_in(&numbers, &fit, since));
+                moves = at(self.moves_in(&checkout.id, &fit, since));
             }
-            let pays = fit.is_empty() || now >= worth;
-            if pays
-                && now >= ask
-                && now < limit
-                && (!others.is_empty() || unused(&numbers).is_some())
-            {
+            if now >= ask && now < limit {
                 ask = now + ASK_AGAIN;
-                if (fit.is_empty() || room())
-                    && let Some(held) = self.fill(&numbers, &others, checkout)?
-                {
-                    return Ok(held);
+                // Other runs have those that it knows.
+                let free = known.len() < fit.len()
+                    && fit
+                        .iter()
+                        .any(|&number| locked(&self.dir(number)).is_some());
+                let pays = if free {
+                    now >= moves
+                } else {
+                    let more = !others.is_empty() || unused(&numbers).is_some();
+                    more && (fit.is_empty() || now >= fills)
+                };
+                if pays && (fit.is_empty() || room()) {
+                    let held = if free {
+                        self.first_free(checkout, &fit)?
+                    } else {
+                        self.fill(&numbers, &others, checkout)?
+                    };
+                    if let Some(held) = held {
+                        return Ok(held);
+                    }
                 }
             }
             if now >= last {
+                // A build of all its crates there costs no more than one in its own folder.
+                if let Some(held) = self.first_free(checkout, &fit)? {
+                    return Ok(held);
+                }
                 let waited = fastgate_base::format::duration(millis(now - began));
                 return Err(format!("every build lane stayed busy for {waited}"));
             }
-            let (lane, run, held) = self.busy(if fit.is_empty() { &numbers } else { &fit });
+            let (lane, run, held) = self.busy(if fit.is_empty() { &numbers } else { &known });
             if !go_on(lane, run, held, millis(last - began)) {
                 return Err("the run was interrupted".into());
             }
@@ -137,14 +166,28 @@ impl Lanes {
         let last = filled.collect::<Option<Vec<u64>>>()?.into_iter().max()?;
         let costs = numbers.iter().filter_map(|&number| self.filled(number));
         let cost = costs.map(|(took, _)| took).max()?;
-        let now = now_ms();
-        let from = last.max(now.saturating_sub(COUNTS_MS));
         let waits = fit.iter().flat_map(|&number| waits(&self.dir(number)));
-        let waited: u64 = waits
-            .chain([(since, now)])
-            .map(|(began, ended)| ended.saturating_sub(began.max(from)))
-            .sum();
-        Some(Duration::from_millis(cost.saturating_sub(waited)))
+        Some(left(cost, last, waits, since))
+    }
+
+    /// In how long the waits of the checkout `id` since it last came to a lane that it did not know,
+    /// with the one of its run that waits `since` then, will have taken as long as the build of its
+    /// own crates in one more of the lanes `fit`. That is what its first build took where others had
+    /// filled the lane, or else as long as a fill. `None` when it knows none of them.
+    fn moves_in(&self, id: &str, fit: &[u32], since: u64) -> Option<Duration> {
+        let own = fit.iter().map(|&number| own_dir(&self.dir(number), id));
+        let own: Vec<PathBuf> = own.collect();
+        let last = own.iter().filter_map(|own| came(own)).max()?;
+        let colds = own.iter().filter_map(|own| read::<Cold>(&own.join(COLD)));
+        let took = colds.filter(|cold| cold.filled).map(|cold| cold.ms).max();
+        let filled = || fit.iter().filter_map(|&number| self.filled(number));
+        let cost = took.or_else(|| filled().map(|(took, _)| took).max())?;
+        Some(left(
+            cost,
+            last,
+            own.iter().flat_map(|own| waits(own)),
+            since,
+        ))
     }
 
     /// Takes a new lane, or when the project may have no more, empties and takes the free one of
@@ -204,6 +247,24 @@ fn unused(numbers: &[u32]) -> Option<u32> {
     (1..=MOST).find(|number| !numbers.contains(number))
 }
 
+/// How much longer runs must wait until the `waits` of the last week that lie after `from`, with the
+/// one since `since`, take `cost` milliseconds.
+fn left(cost: u64, from: u64, waits: impl Iterator<Item = Wait>, since: u64) -> Duration {
+    let now = now_ms();
+    let from = from.max(now.saturating_sub(COUNTS_MS));
+    let waited: u64 = waits
+        .chain([(since, now)])
+        .map(|(began, ended)| ended.saturating_sub(began.max(from)))
+        .sum();
+    Duration::from_millis(cost.saturating_sub(waited))
+}
+
+/// When the checkout whose folder in a lane is `own` first took that lane.
+fn came(own: &Path) -> Option<u64> {
+    let link = fs::symlink_metadata(own.join(WRAPPER)).ok()?;
+    unix_ms(link.modified().ok()?)
+}
+
 /// The waits for the lane at `dir`. One that is being written now counts at the next look.
 fn waits(dir: &Path) -> Vec<Wait> {
     read(&dir.join(WAITS)).unwrap_or_default()
@@ -222,9 +283,17 @@ fn keep(dir: &Path, wait: Wait) -> io::Result<()> {
     file.write_all(&serde_json::to_vec(&waits)?)
 }
 
-/// Adds a build that `took` this long to the time that filling `lane` took, until one succeeds.
+/// Adds a build that `took` this long to the time that filling `lane` took, until one succeeds. In a
+/// lane that was full when the checkout first took it, it counts for the checkout's own crates.
 pub(crate) fn built(lane: &Lane, took: Duration, passed: bool) {
-    let path = lane.dir.join(COLD);
+    let mut path = lane.dir.join(COLD);
+    if read::<Cold>(&path).is_some_and(|cold| cold.filled) {
+        let own = own_dir(&lane.dir, &lane.id);
+        if came(&own) <= changed(&path) {
+            return;
+        }
+        path = own.join(COLD);
+    }
     let cold: Cold = read(&path).unwrap_or_default();
     if !cold.filled {
         let (ms, filled) = (cold.ms.saturating_add(millis(took)), passed);
@@ -235,10 +304,10 @@ pub(crate) fn built(lane: &Lane, took: Duration, passed: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::builds::lane::locked;
     use crate::builds::lane::reasons::Crates;
     use std::cell::Cell;
     use std::collections::BTreeSet;
+    use std::os::unix::fs::symlink;
     use std::time::UNIX_EPOCH;
 
     const MINUTE: u64 = 60 * 1000;
@@ -340,6 +409,65 @@ mod tests {
         };
         assert_eq!(asked(MOST - 1), 1);
         assert_eq!(asked(MOST), 0);
+    }
+
+    /// Whoever filled the lanes paid for the outside crates too, which the checkout does not build.
+    #[test]
+    fn a_checkout_moves_when_its_own_waits_cost_as_much_as_its_own_crates() {
+        let (_home, lanes) = project(30 * DAY);
+        fill(&lanes, 2, Some(29 * DAY));
+        let own = |number| own_dir(&lanes.dir(number), "one");
+        let comes_to = |number| {
+            fs::create_dir_all(own(number)).expect("its folder");
+            symlink("/usr/bin/env", own(number).join(WRAPPER)).expect("its link");
+        };
+        let left = |minutes: u64| {
+            let left = lanes.moves_in("one", &[1, 2], now_ms() - minutes * MINUTE);
+            left.map(|left| (left + Duration::from_secs(30)).as_secs() / 60)
+        };
+        assert_eq!(left(0), None, "it knows no lane");
+        comes_to(1);
+        // The waits of others, and those before it came.
+        keep(&lanes.dir(1), waited(90, 0)).expect("kept");
+        keep(&own(1), waited(90, 0)).expect("kept");
+        assert_eq!(left(0), Some(100), "nobody knows what its crates take");
+        let took = |lane, minutes, passed| {
+            let (dir, id) = (lanes.dir(lane), "one".into());
+            let (name, lock) = (String::new(), (0, 0));
+            let lane = Lane {
+                dir,
+                id,
+                name,
+                lock,
+            };
+            built(&lane, Duration::from_millis(minutes * MINUTE), passed);
+        };
+        took(1, 5, false);
+        assert_eq!(left(0), Some(100), "that build failed");
+        took(1, 15, true);
+        took(1, 1, true);
+        assert_eq!(left(0), Some(20));
+    }
+
+    #[test]
+    fn the_run_that_fills_a_lane_does_not_say_what_its_own_crates_take() {
+        let (_home, lanes) = project(DAY);
+        let dir = lanes.dir(1);
+        fs::remove_file(dir.join(COLD)).expect("not filled");
+        fs::create_dir_all(own_dir(&dir, "one")).expect("its folder");
+        symlink("/usr/bin/env", own_dir(&dir, "one").join(WRAPPER)).expect("its link");
+        let (name, id, lock) = (String::new(), "one".into(), (0, 0));
+        let lane = Lane {
+            dir,
+            id,
+            name,
+            lock,
+        };
+        std::thread::sleep(Duration::from_millis(20));
+        built(&lane, Duration::from_secs(60), true);
+        built(&lane, Duration::from_secs(1), true);
+        assert_eq!(lanes.filled(1).map(|(took, _)| took), Some(60_000));
+        assert!(!own_dir(&lane.dir, "one").join(COLD).exists());
     }
 
     #[test]
