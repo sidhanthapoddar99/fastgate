@@ -863,6 +863,7 @@ fn preparation_cannot_accept_a_missing_worker_and_coordinator_snapshot() {
     );
 }
 
+mod past_step;
 mod preparation;
 mod refused;
 mod replaced;

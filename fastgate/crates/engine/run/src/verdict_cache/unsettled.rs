@@ -108,6 +108,23 @@ impl Run<'_> {
         }
     }
 
+    /// Whether the steps before `target` ran between the two looks and nothing moved but what they
+    /// say they make, and no step reads what another one made.
+    pub(super) fn left_by_steps(
+        &self,
+        target: &str,
+        (was, now): (&Look, &Look),
+    ) -> Result<(), Unrested> {
+        let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
+        self.rests((target, above), (was, now), true)?;
+        match was.inputs.moved_by_steps_alone(&now.inputs) {
+            true => Ok(()),
+            false => {
+                Err("more than the `outputs` of the steps it needs moved while they ran".into())
+            }
+        }
+    }
+
     fn unrested(&self, unlike: &Unlike, (when, between): (&str, bool)) -> Unrested {
         let shown = unlike.path.as_deref().map(|path| {
             let shown = self.visible_ignored(path);

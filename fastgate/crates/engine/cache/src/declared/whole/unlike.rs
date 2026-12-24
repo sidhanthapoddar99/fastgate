@@ -73,6 +73,18 @@ impl RunInputs {
         again.or_else(|| (between && head).then(|| whole(false)))
     }
 
+    /// Whether nothing moved until the later look `now`, between which steps ran, but ignored files
+    /// that the config says a step makes, and the folders that hold them.
+    pub fn moved_by_steps_alone(&self, now: &Self) -> bool {
+        let (made, top) = (&self.whole.made, self.whole.kept.files.root());
+        let (was, is) = (&self.whole.ignored, &now.whole.ignored);
+        let mut folders = was.moved_read_parents(is);
+        folders.all(|folder| made.steps_make_in(top, folder))
+            && self
+                .unlike(now, true, &|path| !made.may_write(path, false))
+                .is_none()
+    }
+
     /// Refuses a pass when something wrote a step's output, or moved a folder that holds one, between
     /// this look, after which no step ran, and the look `now` after the target. The target can have
     /// read what was there meanwhile.
