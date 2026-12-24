@@ -52,6 +52,7 @@ Changed
 
 Fixed
 
+- **A very busy machine no longer ends a run with a write limit as "could not run"** (`FG8011`, "the owned cgroup counter could not be read"). fastgate gave the read of the counter only 50 ms. It now waits for it as long as for any other file of the system.
 - In a small window, the tile of the last run no longer cuts its words, as in `33 seconds a…`.
 - The tile `Tests` of an opened run no longer says `all of them` when a target failed or could not run before it had a test to count. It now counts those targets.
 - **A run that is killed after a failure no longer leaves an older pass behind.** Before, a run with `--filter` or `--case` whose processes were all killed at once, such as by a closed terminal or an out-of-memory kill, could leave the target's older pass over the same files, and the next run answered green from it. Now the next run starts the target. The same holds from the first red case on while the run still goes on, also under `--no-cache`: no other run takes the older pass then.
