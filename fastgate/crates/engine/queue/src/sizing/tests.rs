@@ -26,7 +26,7 @@ fn sized(queue: &Queue, dir: &std::path::Path) -> Request {
     let run = RunId::new("first").expect("id");
     let mut request = crate::ticket::fixture(run, dir, "p", "t", 1, 1);
     request.ask.threads_max = u32::MAX;
-    queue.size_first(&mut request, u64::MAX).expect("sized");
+    queue.size_first(&mut request).expect("sized");
     request
 }
 

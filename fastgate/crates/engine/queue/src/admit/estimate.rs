@@ -77,7 +77,7 @@ impl Queue {
                 &code::COMMAND_NOT_RUN,
                 format!(
                     "run {} needs {} but can never get a positive memory cap under its machine \
-                     budget, share, and enclosing cgroup limits",
+                     budget, own limit, and enclosing cgroup limits",
                     req.run,
                     fastgate_base::format::bytes(req.ask.memory)
                 ),

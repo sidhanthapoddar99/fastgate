@@ -48,12 +48,12 @@ impl crate::Queue {
             .filter(|bytes| *bytes >= MIN_COLD_MEMORY)
     }
 
-    /// Sizes a run nothing has measured: the least it starts with, at most `ceiling`, and the
-    /// memory each granted thread adds. It waits only for the least, so a busy machine starts it
+    /// Sizes a run nothing has measured: the least it starts with, and the memory each
+    /// granted thread adds. It waits only for the least, so a busy machine starts it
     /// as soon as before. A child of another run keeps its cold share of that run's grant.
-    pub fn size_first(&self, request: &mut Request, ceiling: u64) -> fastgate_diag::Result<()> {
+    pub fn size_first(&self, request: &mut Request) -> fastgate_diag::Result<()> {
         let fixture = self.fixture_setting(FIRST_SETTING);
-        let first = fixture.unwrap_or(FIRST_MEMORY).min(ceiling);
+        let first = fixture.unwrap_or(FIRST_MEMORY);
         request.ask.memory = self.cold_memory_for_run(first)?;
         // A fixture that sets its own first ask grows only with a thread's memory of its own.
         let per_thread = self

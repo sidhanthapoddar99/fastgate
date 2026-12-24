@@ -351,24 +351,6 @@ impl Loaded {
             )
         })
     }
-
-    /// The aggregate project's share and the checkout's independent cap, from their direct files.
-    pub fn shares(
-        &self,
-    ) -> (
-        crate::config::project::ShareSection,
-        crate::config::project::ShareSection,
-    ) {
-        let share = |kind| {
-            self.layers
-                .iter()
-                .find(|layer| layer.kind == kind)
-                .and_then(|layer| layer.tree.at(&["share"]))
-                .and_then(|node| crate::config::de::read(node, "share", &Sink::default()))
-                .unwrap_or_default()
-        };
-        (share(LayerKind::Project), share(LayerKind::Local))
-    }
 }
 
 /// Loads the project config. On failure, every diagnostic found, warnings included.
@@ -534,7 +516,7 @@ pub fn load_global_instead(home: &Path, text: &str) -> Result<LoadedGlobal, Vec<
 fn load_global_found(home: &Path, mut found: Found) -> Result<LoadedGlobal, Vec<Diagnostic>> {
     let file = home.join(GLOBAL_FILE);
     let layer = global_layer(&file, MachineRole::Home, &mut found);
-    found.warn_of_numbers();
+    found.warn_of_limits();
     let mut faults = found.faults;
     let mut global = GlobalFile::default();
     let mut tree = Node::empty_table();
@@ -638,7 +620,7 @@ fn gather(
             &mut found.faults,
         );
     }
-    found.warn_of_numbers();
+    found.warn_of_limits();
     layers.extend([Some(env), flags].into_iter().flatten());
     // The project file stands for all its parts, so it stays even when every setting is in them.
     layers.retain(|l| l.kind == LayerKind::Project || !l.tree.is_empty_table());

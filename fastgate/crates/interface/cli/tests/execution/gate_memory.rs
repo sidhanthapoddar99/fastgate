@@ -58,7 +58,7 @@ fn project_with(target: &str, memory: &str, asked: &str) -> Sample {
         "fastgate.toml",
         &crate::common::bounded(format!(
             r#"
-[share]
+[machine]
 memory = "{memory}"
 
 [target.checked]
@@ -170,24 +170,33 @@ fn a_gate_stopped_twice_ends_there_and_the_next_one_asks_for_more() {
     assert_eq!(ran(&sample), (1, vec![512, 1024, 2048]), "{doc}");
 }
 
+/// The advice names the limit that stopped it: the one of its own command line, or the reserve,
+/// which is the only one a config can set.
 #[test]
 fn a_gate_stopped_with_all_it_may_have_names_the_ways_out() {
     if guard_off() || fastgate_exec::outside::reran() {
         return;
     }
-    let sample = project("512MiB", "600");
-    let (doc, exit) = gate(&sample, &[]);
-    assert_eq!(exit, 3, "{doc}");
-    assert!(said(&doc, "FG8038").is_empty(), "{doc}");
-    let [(cause, whole)] = said(&doc, "FG8011").try_into().expect("one refusal");
-    assert_eq!(
-        cause,
-        "the gate was stopped at its memory limit of 512.0 MiB"
-    );
-    for part in ["already had 512.0 MiB", "smaller `[reserve] memory`"] {
-        assert!(whole.contains(part), "{part}: {whole}");
+    let (own, reserve) = ("larger `--max-memory`", "smaller `[reserve] memory`");
+    for (machine, args, named, other) in [
+        ("512MiB", &[][..], reserve, own),
+        ("4096MiB", &["--max-memory", "512MiB"][..], own, reserve),
+    ] {
+        let sample = project(machine, "600");
+        let (doc, exit) = gate(&sample, args);
+        assert_eq!(exit, 3, "{doc}");
+        assert!(said(&doc, "FG8038").is_empty(), "{doc}");
+        let [(cause, whole)] = said(&doc, "FG8011").try_into().expect("one refusal");
+        assert_eq!(
+            cause,
+            "the gate was stopped at its memory limit of 512.0 MiB"
+        );
+        for part in ["already had 512.0 MiB", named] {
+            assert!(whole.contains(part), "{part}: {whole}");
+        }
+        assert!(!whole.contains(other), "{whole}");
+        assert_eq!(ran(&sample), (1, vec![512]), "{doc}");
     }
-    assert_eq!(ran(&sample), (1, vec![512]), "{doc}");
 }
 
 /// There is no more memory for it, so it does less at once. The next gate goes by what each of its
@@ -197,8 +206,8 @@ fn a_gate_stopped_with_all_it_may_have_runs_once_more_on_half_its_threads() {
     if guard_off() || fastgate_exec::outside::reran() {
         return;
     }
-    let share = "512MiB\"\ncpu = \"4";
-    let sample = project_with("parallel = true", share, "200 each");
+    let machine = "512MiB\"\ncpu = \"4";
+    let sample = project_with("parallel = true", machine, "200 each");
     let (doc, exit) = gate(&sample, &[]);
     assert_eq!(exit, 0, "{doc}");
     let [(cause, _)] = said(&doc, "FG8038").try_into().expect("one line");

@@ -189,12 +189,12 @@ fn render_text(
     if !report.extra_json_old_keys.is_empty() {
         text.push_str("fastgate.extra.json is not rewritten automatically; old keys found:\n");
         for item in &report.extra_json_old_keys {
-            text.push_str(&format!(
-                "  {} -> {} ({})\n",
-                item.old_key,
-                item.new_key,
-                item.file.display()
-            ));
+            let to = match &item.new_key {
+                Some(new) => format!("-> {new}"),
+                None => "goes, and nothing took its place".to_owned(),
+            };
+            let file = item.file.display();
+            text.push_str(&format!("  {} {to} ({file})\n", item.old_key));
         }
     }
     if let Some(who) = some_of(&report.unbounded_targets) {

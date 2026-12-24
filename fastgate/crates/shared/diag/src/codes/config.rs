@@ -126,8 +126,8 @@ pub const NOT_IN_INCLUDE: Code = Code {
     exit: ExitClass::Usage,
     title: "this key is not allowed in this config file",
     explain: "Each config key belongs to specific files: `general.min-version`, `general.id`, and \
-`general.include` belong only in `fastgate.toml`; `config-dir` and `[share]` belong in `fastgate.toml` \
-or `fastgate.local.toml`. The global `fastgate.toml` owns `[ram]`, `[reserve]`, `[db]` and \
+`general.include` belong only in `fastgate.toml`; `config-dir` belongs in `fastgate.toml` or \
+`fastgate.local.toml`. The global `fastgate.toml` owns `[ram]`, `[reserve]`, `[db]` and \
 all of `[retention]` except `max-pass-bytes`. Rules, steps and groups belong in project files, a \
 boundary and its targets in `.fastgate/boundaries/<name>.toml`, and the paths every boundary leaves out in \
 `.fastignore`.",
@@ -304,8 +304,8 @@ pub const IGNORED_CACHE_EXCLUDES: Code = Code {
 pub const DEPRECATED_KEY: Code = Code {
     id: "FG2033",
     exit: ExitClass::Failed,
-    title: "this config key has moved to a new table",
-    explain: "The old key name still loads during the transition window, with a warning naming its replacement. Update the file to the new table and key name.",
+    title: "this config key is an old one",
+    explain: "An old key name still loads during the transition window, with a warning that names what took its place. A table that nothing took the place of, `[share]`, is read no more. Migrating the config puts the new names in and takes the rest out.",
     next: Some("fastgate config migrate"),
 };
 

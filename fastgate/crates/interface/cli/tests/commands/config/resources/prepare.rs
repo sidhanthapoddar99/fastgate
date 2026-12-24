@@ -29,7 +29,7 @@ fn fixture(recipe: &str, check: impl FnOnce(&Project, &Path, &[(&str, &str)])) {
         .replace("'STATE", "'ROOT")
         .replace("ROOT", root.to_str().unwrap());
     let p = Project::new(&[
-        ("fastgate.toml", "[share]\nmemory = \"512MiB\"\n"),
+        ("fastgate.toml", "[machine]\nmemory = \"512MiB\"\n"),
         ("build.sh", BUILD),
         ("seed/one.txt", "one\n"),
         (".fastgate/resources/store.yaml", &text),

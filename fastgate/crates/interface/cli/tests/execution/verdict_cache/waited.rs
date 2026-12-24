@@ -9,7 +9,7 @@ use std::fs;
 use std::process::Command;
 
 /// One thread for the project, so each run waits for the one before.
-const CONFIG: &str = "[share]\ncpu = '1'\nmemory = '2GiB'\n\
+const CONFIG: &str = "[machine]\ncpu = '1'\nmemory = '2GiB'\n\
     [target.t]\nrunner = 'command'\ncommand = ['sh', 'note', 't']\n\
     [target.style]\nrunner = 'command'\nrung = 'lint'\ncommand = ['true']\n\
     [target.types]\nrunner = 'command'\nrung = 'typecheck'\ncommand = ['true']\n\

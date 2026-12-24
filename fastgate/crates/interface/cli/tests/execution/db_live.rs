@@ -20,7 +20,7 @@ mod selection;
 mod target;
 
 const DATABASE: &str = r#"
-[share]
+[machine]
 memory = "512MiB"
 
 [database.d]

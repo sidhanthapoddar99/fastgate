@@ -36,7 +36,7 @@ use fastgate_schedule::schedule::{Bound, Plan, Verdict, Waiter};
 use std::path::PathBuf;
 use std::time::Instant;
 
-use crate::probe::{FIXED_QUEUE_CAPACITY_ENV, Probe};
+use crate::probe::{FIXED_QUEUE_CAPACITY_ENV, Named, Probe};
 use fastgate_schedule::request::{Request, Wait};
 
 /// An idle tmpfs cache still lowers MemAvailable after its writer's lease disappears.
@@ -63,13 +63,16 @@ impl Probe {
             .is_some_and(|value| value == "1" || std::path::Path::new(&value).is_absolute())
             && std::env::var_os("FG_TEST_LIVE_MACHINE").is_none()
         {
-            let threads = if Self::fixture_has_fixed_capacity() {
-                16
-            } else {
+            let named = Named::read();
+            let threads = named.threads.unwrap_or_else(|| {
+                if Self::fixture_has_fixed_capacity() {
+                    return 16;
+                }
                 std::thread::available_parallelism()
                     .map_or(1, |count| u32::try_from(count.get()).unwrap_or(u32::MAX))
-            };
-            return Self::Fixed(Machine::fixed(threads, 128 << 30, 128 << 30));
+            });
+            let memory = named.memory.unwrap_or(128 << 30);
+            return Self::Fixed(Machine::fixed(threads, memory, memory));
         }
         Self::Live
     }
@@ -149,7 +152,7 @@ impl Queue {
         };
         Self {
             store,
-            limits,
+            limits: Named::read().limits(limits),
             machine_limits: None,
             probe,
             launcher: None,
@@ -167,6 +170,7 @@ impl Queue {
     /// Apply a command's reserve privately. Other tickets still use their own policy.
     pub fn override_reserve(&mut self, limits: Limits) {
         self.machine_limits.get_or_insert(self.limits);
+        let limits = Named::read().limits(limits);
         self.limits.reserve_cpu = limits.reserve_cpu;
         self.limits.reserve_memory = limits.reserve_memory;
         self.limits.memory_floor = limits.memory_floor;

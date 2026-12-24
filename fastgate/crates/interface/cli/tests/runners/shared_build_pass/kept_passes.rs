@@ -12,7 +12,7 @@ use crate::common::{assert_reused, target, write};
 #[test]
 fn part_building_for_group_lets_plain_targets_store_every_pass() {
     let config = "
-[share]
+[machine]
 cpu = '1'
 [target.a1]
 runner = 'rust'
@@ -74,7 +74,7 @@ cache-inputs = 'declared'
 fn naming_the_compiler_for_another_target_leaves_running_cases_alone() {
     let names = ["a", "b", "c", "d"];
     let config = format!(
-        "[share]\ncpu = '4'\n{}{}",
+        "[machine]\ncpu = '4'\n{}{}",
         targets(&names[..3], ""),
         targets(&names[3..], DECLARED)
     );

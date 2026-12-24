@@ -11,9 +11,9 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 /// The threads of the run's share.
-const SHARE: usize = 4;
+const MACHINE: usize = 4;
 
-/// A case's seat: one of the share's [`SHARE`] threads. It fails when every seat is taken, so a run
+/// A case's seat: one of the share's [`MACHINE`] threads. It fails when every seat is taken, so a run
 /// passes only when it never runs more cases at once than its share has threads.
 const SEATS: &str = r#"
 struct Seat(std::path::PathBuf);
@@ -36,7 +36,7 @@ impl Drop for Seat {
 /// Four cases that each take a seat and end only once all four run, and `more` that each hold a
 /// seat for a moment. The four pass only on every thread of the share.
 fn filling(more: usize) -> String {
-    let four = (0..SHARE).map(|n| {
+    let four = (0..MACHINE).map(|n| {
         format!(
             "#[test] fn a_{n}() {{ let _seat = Seat::take(); marks::mark_and_wait(\"a-{n}\", 4); }}\n"
         )
@@ -58,7 +58,7 @@ fn moments(name: &str, count: usize) -> String {
 
 /// Three cases that end once another target leaves a mark.
 fn waiting() -> String {
-    let three = 0..SHARE - 1;
+    let three = 0..MACHINE - 1;
     let case = |n| format!("#[test] fn wait_{n}() {{ marks::wait_for(1); }}\n");
     three.map(case).collect()
 }
@@ -149,13 +149,13 @@ fn main() {
 #[test]
 fn a_target_takes_the_slots_of_one_that_ended_before_it_asked() {
     let config = format!(
-        "[share]\ncpu = '4'\n{}\
+        "[machine]\ncpu = '4'\n{}\
          [target.first]\nrunner = 'rust'\npackages = ['first']\nlib = true\nneeds = ['listing']\n\
          env = {{ CARGO_BUILD_JOBS = '1' }}\n\
          [target.late]\nrunner = 'rust'\npackages = ['late']\ntarget-dir = 'target-late'\n",
         step_until("listing", &["case-marks/listing"]),
     );
-    let first = moments("b", SHARE - 1);
+    let first = moments("b", MACHINE - 1);
     let first = format!("{SEATS}{first}");
     let sample = workspace(&config, &[("first", first.as_str()), ("late", "")]);
     let root = sample.dir.path();
@@ -210,7 +210,7 @@ fn a_part_and_a_target_after_a_step_take_the_slots_another_leaves() {
         (after_steps, &["first", "later"][..]),
     ] {
         let sample = workspace(
-            &format!("[share]\ncpu = '4'\n{config}"),
+            &format!("[machine]\ncpu = '4'\n{config}"),
             &[("first", first.as_str()), ("later", later.as_str())],
         );
         let (doc, exit) = run(&sample, targets);
@@ -255,7 +255,7 @@ fn kills_its_worker() {
 "#;
     let later = filling(8);
     let config = format!(
-        "[share]\ncpu = '4'\n{}\
+        "[machine]\ncpu = '4'\n{}\
          [target.first]\nrunner = 'rust'\npackages = ['first']\nlib = true\nparallel = true\n\
          [target.later]\nrunner = 'rust'\npackages = ['later']\nlib = true\n\
          target-dir = 'target-later'\nneeds = ['running']\n",
@@ -281,7 +281,7 @@ fn kills_its_worker() {
 fn a_part_takes_the_slots_of_one_it_built_with() {
     let later = filling(8);
     let sample = workspace(
-        "[share]\ncpu = '4'\n\
+        "[machine]\ncpu = '4'\n\
          [target.suite]\nrunner = 'parts'\nparts = ['first', 'later']\n\
          [target.first]\nrunner = 'rust'\npackages = ['first']\nlib = true\nselection = 'opt-in'\n\
          [target.later]\nrunner = 'rust'\npackages = ['later']\nlib = true\nselection = 'opt-in'\n",
@@ -303,7 +303,7 @@ fn a_target_that_waits_to_build_again_holds_no_slot() {
     let source = |note: &str| format!("{SEATS}// {note}\n{}", moments("a", 12));
     let (first, later) = (source("one"), format!("{SEATS}{}", moments("b", 60)));
     let sample = workspace(
-        "[share]\ncpu = '4'\n\
+        "[machine]\ncpu = '4'\n\
          [target.first]\nrunner = 'rust'\npackages = ['first']\nlib = true\n\
          [target.later]\nrunner = 'rust'\npackages = ['later']\nlib = true\n\
          target-dir = 'target-later'\n",
@@ -326,10 +326,10 @@ fn a_target_that_waits_to_build_again_holds_no_slot() {
     let (child, _runtime) = spawned(&sample, &args);
     let deadline = Instant::now() + Duration::from_secs(60);
     let taken = || fs::read_dir(root.join("seats")).map_or(0, Iterator::count);
-    while taken() < SHARE && Instant::now() < deadline {
+    while taken() < MACHINE && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!(taken(), SHARE, "`later` runs on every slot");
+    assert_eq!(taken(), MACHINE, "`later` runs on every slot");
     drop(lock);
     let (doc, exit) = judged(child);
     assert_eq!(exit, 0, "{doc}");
@@ -354,7 +354,7 @@ fn seated(name: &str, threads: usize, seconds: &str, first: &str) -> String {
 fn a_command_that_waits_for_slots_gets_them_while_a_rust_target_has_cases() {
     let until = |seat: &str| format!("until [ -e {seat} ]; do sleep 0.02; done");
     let config = format!(
-        "[share]\ncpu = '4'\n[target.busy]\nrunner = 'rust'\npackages = ['busy']\n{}{}{}{}",
+        "[machine]\ncpu = '4'\n[target.busy]\nrunner = 'rust'\npackages = ['busy']\n{}{}{}{}",
         seated("a", 1, "0.3", &until("case-marks/busy")),
         seated("b", 1, "0.6", &until("case-marks/busy")),
         seated("c", 1, "0.9", &until("case-marks/busy")),
@@ -375,7 +375,7 @@ fn a_command_that_waits_for_slots_gets_them_while_a_rust_target_has_cases() {
 #[test]
 fn the_cases_of_one_target_run_beside_the_last_slow_case_of_another() {
     let config = format!(
-        "[share]\ncpu = '3'\n{}{}",
+        "[machine]\ncpu = '3'\n{}{}",
         apart("atail", ""),
         apart("other", ""),
     );
@@ -406,12 +406,12 @@ fn apart(name: &str, more: &str) -> String {
 #[test]
 fn a_target_that_waits_for_a_slot_keeps_its_time_limit() {
     let config = format!(
-        "[share]\ncpu = '4'\n{}{}{}",
+        "[machine]\ncpu = '4'\n{}{}{}",
         step_until("busy", &["c0", "c1", "c2"]),
         apart("first", ""),
         apart("waiter", "needs = ['busy']\ntimeout = '6s'\n"),
     );
-    let long = (0..SHARE).map(|n| {
+    let long = (0..MACHINE).map(|n| {
         format!(
             "#[test] fn c{n}() {{\n    std::fs::write(\"../c{n}\", \"\").unwrap();\n    \
              while !std::path::Path::new(\"../waiter-builds\").exists() {{\n        \
@@ -446,7 +446,7 @@ fn cases_run_on_the_free_slots_while_a_wide_command_waits_for_other_commands() {
         )
     };
     let config = format!(
-        "[share]\ncpu = '6'\n{}{}{}\
+        "[machine]\ncpu = '6'\n{}{}{}\
          [target.a4]\nrunner = 'command'\nparallel = true\ncommand = ['true']\n\
          [target.other]\nrunner = 'rust'\npackages = ['other']\nlib = true\n\
          [target.wide]\nrunner = 'command'\nparallel = true\ncommand = ['true']\n",

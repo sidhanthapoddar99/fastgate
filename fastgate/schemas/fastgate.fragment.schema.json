@@ -115,17 +115,6 @@
         "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
       }
     },
-    "database": {
-      "type": "object",
-      "additionalProperties": {
-        "$ref": "#/$defs/DatabaseDef"
-      },
-      "description": "Test databases, by name: a shared server, a template per migration set, and a fresh copy\nfor each test case.",
-      "default": {},
-      "propertyNames": {
-        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
-      }
-    },
     "rust": {
       "$ref": "#/$defs/RustSection",
       "description": "Rust language and Rust test settings.",
@@ -242,6 +231,17 @@
         "$ref": "#/$defs/TargetDef"
       },
       "description": "The checks fastgate can run, by name. Each stands in the file of the boundary it tests.",
+      "default": {},
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+      }
+    },
+    "database": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/DatabaseDef"
+      },
+      "description": "Test databases, by name: a shared server, a template per migration set, and a fresh copy\nfor each test case.",
       "default": {},
       "propertyNames": {
         "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
@@ -682,22 +682,6 @@
         }
       },
       "description": "An explicitly named filesystem tree, with the targets that read its files."
-    },
-    "ShareSection": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "cpu": {
-          "type": "string",
-          "description": "Threads: a count, such as `8`, or a percentage of fastgate's thread budget, such as `50%`.",
-          "pattern": "^((100|[1-9]?[0-9])%|0|[1-9][0-9]*)$"
-        },
-        "memory": {
-          "type": "string",
-          "description": "Memory: a size, such as `32GiB`, or a percentage of fastgate's memory budget.",
-          "pattern": "^((100|[1-9]?[0-9])%|(0|[1-9][0-9]*)(\\.[0-9]+)?(KiB|MiB|GiB|TiB))$"
-        }
-      }
     },
     "RustSection": {
       "type": "object",

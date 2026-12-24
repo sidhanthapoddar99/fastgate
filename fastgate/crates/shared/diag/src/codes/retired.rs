@@ -104,6 +104,18 @@ The observed peak cannot size the next run.",
     next: Some("fastgate queue"),
 };
 
+const SHARE_CLAMPED: Code = Code {
+    id: "FG8026",
+    exit: ExitClass::Usage,
+    title: "the configured share was clamped",
+    explain: "Retired. fastgate no longer reports this code, and its id is never given to another \
+problem. Before it retired it meant this:\n\nA project's `[share]` could only reduce the machine's \
+budget, and a checkout's own share could only reduce its project's. A value above either limit was \
+read as that limit. fastgate no longer reads `[share]`: a run may use the whole machine except what \
+`[reserve]` in the global config keeps free.",
+    next: Some("fastgate config migrate"),
+};
+
 pub(crate) const ALL: &[&Code] = &[
     &BUILDS_SWEEP,
     &OWNS_OVERLAP,
@@ -113,5 +125,6 @@ pub(crate) const ALL: &[&Code] = &[
     &WEIGHT_REFUSED,
     &COMPILER_LOAN_BOOKKEEPING,
     &ADMISSION_EXPIRED,
+    &SHARE_CLAMPED,
     &MEMORY_THROTTLED,
 ];

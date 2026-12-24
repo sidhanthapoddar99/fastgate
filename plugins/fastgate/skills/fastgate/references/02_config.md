@@ -126,7 +126,7 @@ A key in the wrong file stops the load and names the file it belongs in, because
 | `[general] min-version`, `id`, `include` | yes | no | no | no | no |
 | `[general] tier`, `show-insights` | yes | yes | yes | no | yes |
 | `[boundaries]` | yes | yes | yes | no | no |
-| `[share]`, `config-dir` | yes | no | `fastgate.local.toml` only | no | no |
+| `config-dir` | yes | no | `fastgate.local.toml` only | no | no |
 | `all-targets`, `no-deps` under `[rust]`, `[rust.lint]`, `[rust.typecheck]` | yes | included files only | no (FG2018) | no | no |
 | `[gate.without-paths]` | yes | included files only (FG2018 in `fastgate.extra.json`) | no (FG2018) | no (FG2053) | no |
 | `[vulnerabilities]` `fail-on`, `exclude`, `development`, `accept` | yes | included files only (FG2018 in `fastgate.extra.json`) | no (FG2018) | no (FG2053) | no (FG2018) |
@@ -968,7 +968,6 @@ reads = ["api/input"]
 | `[general]` | `min-version`, `id`, `include`, `show-insights`, `tier`. Only the global config can set `check-updates` (default `true`): look once a day for a newer fastgate, and say so after a run and in the live view |
 | `[test]` | `budget`, `fail-fast`, `parallel` |
 | `[step.<name>]` | a preparation command that several targets `needs`, run once per run (§ Preparation steps) |
-| `[share]` | the most of the machine this project may hold at once (`06_queue-and-status.md`) |
 | `[selection]` | `ignore-untracked`: untracked paths that never count as changed |
 | `[cache]` | `reuse` accepts `true`, `"whole"` or `false`. See § Targets for `git-ignore` and `default-excludes`, and § The variables a test sees for `env-mode`, `pass-env` and `strip-session-env` |
 | `[log]` | `enabled` (default `true`) writes `run.log` and `report.json` for every run; `false` stops that, but `--headless` writes them anyway. `dir` must lie below the `logs/` folder of fastgate's home, else the run does not start, so it cannot put logs in the project |

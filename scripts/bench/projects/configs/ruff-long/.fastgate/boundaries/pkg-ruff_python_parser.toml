@@ -9,4 +9,4 @@ uses = [
 [target.ruff_python_parser]
 runner = "command"
 command = ["cargo", "test", "--locked", "-p", "ruff_python_parser", "--lib", "--tests"]
-threads = 4
+parallel = true

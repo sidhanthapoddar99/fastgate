@@ -8,7 +8,7 @@ use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
 const CONFIG: &str = r#"
-[share]
+[machine]
 cpu = "1"
 
 [target.first]
@@ -144,7 +144,7 @@ fn targets_and_parts_share_one_ready_graph(link: Option<(&str, &str)>) {
     crate::common::write_project(
         root.join("fastgate.toml"),
         r#"
-[share]
+[machine]
 cpu = "2"
 
 [target.whole]
@@ -204,7 +204,7 @@ fn started_sibling_is_reported_separately(link: Option<(&str, &str)>) {
     crate::common::write_project(
         root.join("fastgate.toml"),
         r#"
-[share]
+[machine]
 cpu = "2"
 
 [target.fail]
@@ -271,7 +271,7 @@ fn a_split_target_that_another_one_cut_off_is_in_the_command_for_the_rest() {
         let sample = Sample::new();
         let names: Vec<_> = parts.iter().map(|(name, _)| *name).collect();
         let mut config = format!(
-            "[share]\ncpu = '2'\n[target.fail]\nrunner = 'command'\ntimeout = '15s'\n\
+            "[machine]\ncpu = '2'\n[target.fail]\nrunner = 'command'\ntimeout = '15s'\n\
              command = ['sh', '-c', 'until test -e works.live; do sleep .02; done; exit 1']\n\
              [target.mix]\nrunner = 'parts'\nparts = {names:?}\n"
         );
@@ -299,7 +299,7 @@ fn a_target_stopped_for_another_one_says_so() {
     let peer = r#"runner = "command"
 command = ["sh", "-c", "sleep 10"]"#;
     let config = format!(
-        "[share]\ncpu = '2'\n[target.a-peer]\n{peer}\n[target.web]\nrunner = 'vitest'\n\
+        "[machine]\ncpu = '2'\n[target.a-peer]\n{peer}\n[target.web]\nrunner = 'vitest'\n\
          [target.z-peer]\n{peer}\n"
     );
     crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
@@ -373,7 +373,7 @@ fn interrupt_after_pass(
         root.join("fastgate.toml"),
         format!(
             r#"
-[share]
+[machine]
 cpu = "1"
 
 [target.passed]
@@ -425,7 +425,7 @@ fn an_unretired_leaf_stops_the_run_before_the_next_leaf_starts() {
     crate::common::write_project(
         root.join("fastgate.toml"),
         r#"
-[share]
+[machine]
 cpu = "1"
 
 [target.unproved]

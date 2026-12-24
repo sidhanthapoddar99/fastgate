@@ -17,5 +17,6 @@ mod precedence;
 mod rewrites;
 mod rust_overrides;
 mod set_overrides;
+mod share;
 mod suites;
 mod vulnerabilities;

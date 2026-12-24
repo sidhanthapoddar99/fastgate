@@ -83,7 +83,7 @@ fn a_run_refused_by_the_coordinator_cannot_add_a_pass_to_status() {
     crate::common::write_project(
         sample.dir.path().join("fastgate.toml"),
         r#"
-[share]
+[machine]
 cpu = "1"
 
 [target.t]

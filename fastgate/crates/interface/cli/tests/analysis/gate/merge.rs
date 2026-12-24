@@ -158,7 +158,7 @@ fn a_red_gate_lands_nothing_and_names_the_checkout_to_fix() {
 }
 
 /// A project in `tools/sub` whose only test fails, with `[merge]` landing on main.
-const NESTED: &str = "[share]\nmemory = \"1GiB\"\ncpu = \"2\"\n\n[boundary.sub]\npaths = [\"**\"]\n\n[target.sub-tests]\nrunner = \"command\"\ncommand = [\"/bin/sh\", \"-c\", \"exit 1\"]\ncache-inputs = \"declared\"\nboundary = \"sub\"\n\n[merge]\ninto = \"main\"\n";
+const NESTED: &str = "[machine]\nmemory = \"1GiB\"\ncpu = \"2\"\n\n[boundary.sub]\npaths = [\"**\"]\n\n[target.sub-tests]\nrunner = \"command\"\ncommand = [\"/bin/sh\", \"-c\", \"exit 1\"]\ncache-inputs = \"declared\"\nboundary = \"sub\"\n\n[merge]\ninto = \"main\"\n";
 
 #[test]
 fn the_merge_gates_the_project_it_was_started_on() {
