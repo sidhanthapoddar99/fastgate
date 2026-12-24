@@ -1,6 +1,7 @@
 //! The public ladder verdict and the private report verified by the supervisor.
 
 use super::{plan::Mode, supervisor::fault};
+use crate::commands::open_ends::failed::Failed;
 use crate::frame::render;
 use crate::frame::{
     emit::{self, Printed},
@@ -137,6 +138,29 @@ impl Report {
         self.rungs = Rungs::none_ran();
         self.lease = None;
         self.lost_stages = None;
+    }
+
+    /// Tells what `failed` on its rung in a worker that was stopped before it told. How the rest of
+    /// that rung ended is not known.
+    pub(super) fn tell_failed(&mut self, failed: &[(Step, Failed)]) {
+        for step in self.asked() {
+            let own = failed.iter().filter(|(of, _)| of == step);
+            let own: Vec<_> = own.map(|(_, failed)| failed).collect();
+            // A rung that could not run to its end can hold a test that had failed before.
+            let open = self.rungs[*step].status == Status::CouldNotRun || self.may_tell(*step);
+            if own.is_empty() || !open {
+                continue;
+            }
+            let text = own.iter().map(|failed| {
+                let case = failed.case.as_ref().filter(|case| **case != failed.target);
+                let case = case.map(|case| format!(" {case}")).unwrap_or_default();
+                let named =
+                    crate::runview::verdict::single_line(&format!("{}{case}", failed.target));
+                format!("✗ {named} failed before the gate was stopped\n")
+            });
+            let text: String = text.collect();
+            self.rungs[*step].failed_before_stop(&text, json!(own));
+        }
     }
 
     /// Whether a rung is known to have failed. No later round of the gate may hide it.

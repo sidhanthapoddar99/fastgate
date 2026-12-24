@@ -317,6 +317,7 @@ Every error code, its exit code and its title:
   FG8035  3  the run reached its memory limit
   FG8036  3  a disk fell below its floor while the run worked
   FG8037  3  a command was not started, because a disk is full
+  FG8038  3  the gate was stopped for memory and asked for more
   FG9001  1  a lint, format or typecheck tool found problems
   FG9002  3  a tool's program could not be started
   FG9003  3  a tool's version is not the one the unit pins

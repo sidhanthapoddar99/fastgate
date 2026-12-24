@@ -1,0 +1,106 @@
+//! The gate's worker, from its start until its report is settled.
+
+use super::admission::{Learns, Stopped};
+use super::{Coordinator, io_fault, settle};
+use crate::commands::gate::report::{Report, Step};
+use crate::commands::open_ends::failed::{self, Failed};
+use crate::commands::run;
+use crate::frame::spec::Failure;
+use fastgate_diag::Diagnostic;
+use fastgate_queue::Lease;
+use fastgate_queue::history::MeasuredRun;
+use fastgate_queue::launch::{Interrupt, Role, StartWait};
+use std::io::Write;
+use std::time::Duration;
+
+impl Coordinator<'_, '_> {
+    /// Runs the worker to its end and settles its report. A worker that was stopped at its own memory
+    /// limit gives back the stop when another round may run in its place.
+    pub(super) fn launch_worker(
+        &self,
+        (lease, plan): (&mut Lease, &crate::frame::WorkerPlan),
+        (timeout, interrupt): (Duration, &Interrupt),
+        (report, warnings): (&mut Report, &mut Vec<Diagnostic>),
+        mut learns: Learns<'_>,
+    ) -> Result<Option<Stopped>, Failure> {
+        // Only the inherited stdout handle reaches the worker. It first holds what the tools told this
+        // gate so far, and the worker's report goes on after it.
+        let mut capture = tempfile::tempfile().map_err(io_fault)?;
+        let known = crate::languages::answers();
+        capture.write_all(&known).map_err(io_fault)?;
+        let writer = capture.try_clone().map_err(io_fault)?;
+        let mut worker = crate::frame::worker_args(lease, plan).map_err(io_fault)?;
+        worker
+            .words
+            .splice(1..1, crate::commands::gate::git_target::handoff_args());
+        let launched = lease.run_to_end(
+            &worker.words,
+            StartWait::For(timeout),
+            (Role::Gate, interrupt),
+            |command| {
+                command.stdout(writer).stderr(std::process::Stdio::null());
+            },
+            |_| |_: &std::path::Path| {},
+        );
+        if let Ok(Some(finished)) = &launched {
+            run::sweep_after_worker(finished, warnings);
+        }
+        report.await_stages();
+        let finished = launched.as_ref().ok().and_then(Option::as_ref);
+        let mut stop = finished.and_then(|finished| learns.stop(lease, finished));
+        let green = finished.and_then(|finished| MeasuredRun::judged(finished, 0));
+        let capture = (capture, known.len() as u64);
+        // The worker's verdicts settle from its report before its servers retire, so neither a slow
+        // cleanup nor an interrupt during it changes them, and a failed cleanup adds to them.
+        let settled = settle::settle(report, capture, launched, interrupt, lease.runner_memory());
+        let mut failed = Vec::new();
+        if report.exit() != 0 || settled.is_err() {
+            failed = self.failed(lease);
+        }
+        if settled.is_err() {
+            report.tell_failed(&failed);
+        }
+        let cleanup = crate::commands::db::retire_workers(lease);
+        let again = stop.as_mut().and_then(|stop| stop.again.take());
+        if let Some(stopped) = again
+            && settled.is_err()
+            && cleanup.is_ok()
+            && !report.is_red()
+            && failed.is_empty()
+            && !interrupt.requested()
+        {
+            report.add([stopped.said()]);
+            return Ok(Some(stopped));
+        }
+        let twice = learns.before.is_some();
+        if let Some(sample) = green.filter(|_| settled.is_ok() && cleanup.is_ok()) {
+            learns.green(lease, sample, report);
+        }
+        let settled = settled.map_err(|failure| stop.map_or(failure, |stop| stop.fault(twice)));
+        match (settled, cleanup) {
+            (Ok(()), cleanup) => cleanup.map(|()| None),
+            (Err(failure), Ok(())) => Err(failure),
+            (Err(mut failure), Err(cleanup)) => {
+                failure.0.extend(cleanup.0);
+                Err(failure)
+            }
+        }
+    }
+
+    /// What failed in the worker that held `lease`, each on its rung. Its notes are gone then.
+    fn failed(&self, lease: &Lease) -> Vec<(Step, Failed)> {
+        let place = (self.home, self.project);
+        let failed = failed::take(place, lease.run().as_str());
+        let targets = &self.inputs.loaded.config.model.targets;
+        let step = |failed: &Failed| {
+            let rung = targets.get(&failed.target)?.rung;
+            Step::ALL
+                .into_iter()
+                .find(|step| step.units().contains(&rung))
+        };
+        let failed = failed.into_iter();
+        failed
+            .filter_map(|failed| Some((step(&failed)?, failed)))
+            .collect()
+    }
+}

@@ -30,7 +30,7 @@ pub(crate) mod load_args;
 pub(crate) mod merge;
 mod named_run;
 mod native_check;
-mod open_ends;
+pub(crate) mod open_ends;
 pub(crate) mod plan;
 pub(crate) mod projects;
 pub(crate) mod queue;

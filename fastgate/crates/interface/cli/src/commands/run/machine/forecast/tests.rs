@@ -1,7 +1,7 @@
 //! Which reports prove that a run did its whole work, which runs share a history, and what a run
 //! says of it.
 
-use super::{Judged, after_stop, asks_because, key};
+use super::{Judged, Raise, after_stop, asks_because, key};
 use crate::commands::queue::project::Checkout;
 use fastgate_base::RunId;
 use fastgate_queue::history::{Measured, MeasuredRun};
@@ -276,6 +276,38 @@ fn a_run_stopped_again_hears_what_the_next_one_really_does() {
 }
 
 /// A split target's own row names a pass only when every part reused one.
+/// A gate that had about all that its limits allow has nothing more to ask for.
+#[test]
+fn a_stopped_gate_asks_for_twice_what_it_had_or_not_at_all() {
+    for (had, least) in [(2, Some(4)), (4, Some(8)), (9, None)] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut queue = queue(dir.path());
+        queue.probe = Probe::Fixed(Machine::fixed(16, 12 * GIB, 12 * GIB));
+        let mut asked = Request::fixture("gate", 1, had * GIB);
+        asked.ask = Ask::resources(1, had * GIB);
+        let most = queue.most_memory(&asked).unwrap();
+        assert!((9 * GIB..12 * GIB).contains(&most), "{most}");
+        let lease = queue.admit(asked.clone(), Wait::No, &mut |_| {}).unwrap();
+        let raise = Raise::after(&queue, &asked, &lease);
+        assert_eq!(raise.map(|raise| raise.least), least.map(|gib| gib * GIB));
+        lease.release().unwrap();
+        let Some(raise) = raise else { continue };
+        assert_eq!(raise.had, had * GIB);
+        // It never starts on less, also where the queue may give an ask it sized itself less.
+        asked.ask.grow = Some(fastgate_schedule::model::Growth {
+            most,
+            ..Default::default()
+        });
+        raise.apply(&queue, &mut asked).unwrap();
+        let known = asked.ask.grow.as_ref().unwrap().known;
+        assert_eq!((asked.ask.memory, known), (raise.least, raise.least));
+        // An ask that is higher already stays.
+        asked.ask.memory = most;
+        raise.apply(&queue, &mut asked).unwrap();
+        assert_eq!(asked.ask.memory, most);
+    }
+}
+
 #[test]
 fn a_target_with_one_reused_part_did_not_do_all_of_its_work() {
     let mut split = target("passed", 0, 0);

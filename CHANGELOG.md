@@ -2,7 +2,7 @@
 
 ## 0.8.0
 
-- A gate that is stopped at its own memory limit asks once more, for at least twice as much and at most what its limits allow. It then runs again by itself, and what had passed by then is not run twice. The report says so in one line (FG8038). Before, such a gate ended with exit 3 and FG8011. A gate that is stopped a second time, or that had about all it may have, still ends so and says what to do.
+- A gate that is stopped at its own memory limit asks once more, for at least twice as much and at most what its limits allow. It then runs again by itself, and what had passed by then is not run twice. The report says so in one line (FG8038). Before, such a gate ended with exit 3 and FG8011. A gate that is stopped a second time, or that had about all it may have, still ends so and says what to do. A gate in which a test had already failed does not ask again: it ends red with exit 1 and names the test, and the stop stands beside it. Before, such a failure was lost when the stop came before the test step had ended.
 - After a gate was stopped for memory, the next gate of the same tests asks for more from the start, as `fastgate run` does.
 - A run that stalls for want of memory under its own limit now counts as stopped at that limit. The next run asks for more. Before, only a run in which the kernel ended a program did.
 
