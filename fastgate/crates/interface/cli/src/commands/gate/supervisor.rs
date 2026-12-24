@@ -63,7 +63,7 @@ pub(super) fn run(
             Round::Ended(warnings) => return Ok(warnings),
             Round::Again(earlier) => *earlier,
         };
-        report.begin_again();
+        report.begin_again(&earlier.why);
         let loaded = run::session_environment::load(args)?;
         let repo = Repo::open_kept(&loaded.root)?;
         round = selected(ctx, (args, mode), (loaded, repo), earlier, report)?;
@@ -85,6 +85,8 @@ struct Earlier {
     held: Option<Lease>,
     /// The round that was stopped at its own memory limit.
     stopped: Option<Before>,
+    /// Why the gate begins again, for the one who watches it.
+    why: String,
 }
 
 /// Selects the gate's work from the files as they are now, and supervises it.
@@ -332,7 +334,7 @@ impl Coordinator<'_, '_> {
         // The tests, and whether their selection could be made. Without one there are none here.
         (picked, selected): (&Picked, bool),
         (binding, mut ground): (String, Ground),
-        (Earlier { held, stopped }, interrupt): (Earlier, &Interrupt),
+        (Earlier { held, stopped, .. }, interrupt): (Earlier, &Interrupt),
         report: &mut Report,
         warnings: &mut Vec<Diagnostic>,
     ) -> Result<Option<Earlier>, Failure> {
@@ -397,9 +399,19 @@ impl Coordinator<'_, '_> {
             report.interrupt_worker();
             return Ok(None);
         };
-        if waited && (ground.moved(self.args, self.inputs)? || !tests.still_answered(&answered)) {
-            let held = Some(lease);
-            return Ok(Some(Earlier { held, stopped }));
+        let changed = if !waited {
+            None
+        } else if ground.moved(self.args, self.inputs)? {
+            Some("a file changed")
+        } else {
+            (!tests.still_answered(&answered)).then_some("a stored pass ended")
+        };
+        if let Some(changed) = changed {
+            return Ok(Some(Earlier {
+                held: Some(lease),
+                stopped,
+                why: format!("{changed} while the gate waited, so it chose its work again"),
+            }));
         }
         let databases = crate::commands::db::workers::reserve(
             loaded,
@@ -442,10 +454,10 @@ impl Coordinator<'_, '_> {
             let place = (self.home, self.project);
             open_ends::end_lost(place, id.as_str(), interrupt.requested());
         }
-        let stopped = ran?;
-        Ok(stopped.is_some().then_some(Earlier {
+        Ok(ran?.map(|stopped| Earlier {
             held: None,
-            stopped,
+            why: stopped.said().cause,
+            stopped: Some(stopped),
         }))
     }
 }

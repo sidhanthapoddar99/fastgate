@@ -5,7 +5,7 @@ use super::{Slice, SliceOwnership};
 use crate::store::{LaunchRecord, Presence};
 use fastgate_base::RunId;
 use fastgate_exec::isolation::systemd::lease::testing::{
-    CgroupKeeper, bind_live, fixture_command, retire_pinned, start_payload, stop_with,
+    CgroupKeeper, bind_live, cannot_keep, fixture_command, retire_pinned, start_payload, stop_with,
 };
 
 /// Whether retiring `victim`'s orphan leaves it retiring, with `after_pin` run once the slice's
@@ -64,6 +64,10 @@ fn a_record_of_a_replaced_slice_reads_retiring_before_its_bind_and_unknown_after
 
 #[test]
 fn a_restart_on_the_same_inode_refuses_stale_stop_and_memory_orphan_recovery() {
+    if let Some(why) = cannot_keep() {
+        eprintln!("a_restart_on_the_same_inode: skipped: {why}");
+        return;
+    }
     let slice = Slice::for_run(&RunId::new("monitor-live-restart").expect("run ID"));
     let created = slice
         .create("keep-inode", 256 << 20, 100)

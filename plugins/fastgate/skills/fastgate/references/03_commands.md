@@ -92,7 +92,7 @@ Runs four rungs in order, under one share of the machine:
 | test | the selected test targets, as `fastgate run` would |
 | check | the full `fastgate check`, then the selected command units with `rung = "check"`, on the tree as the tests left it, compared with the commit the gate began from |
 
-From 0.8.0, a gate shows its progress as a run does: a line when it starts, one each minute with what runs now, and one for a test that hangs. A gate that stored passes answer prints only its result.
+From 0.8.0, a gate shows its progress as a run does: a line when it starts, one each minute with what runs now, one for a test that hangs, and one that says why when it begins again, such as after a stop at its memory limit. A gate that stored passes answer prints only its result.
 
 A command unit is a `runner = "command"` target with a `rung` (`02_config.md` § Lint, format and typecheck units, and `12_worked-examples.md` § Command units on the gate's rungs). It reuses its pass when nothing it reads changed, as a test target does, and its rung's row in `--json` lists it under `details.commands`. A `tsc`, `mypy`, `ty` or Clippy unit reuses its pass, and so does a rustfmt, `ruff`, `oxlint` or `oxfmt` unit that checks its full scope (`04_reuse.md` § Lint, format and typecheck units).
 

@@ -8,7 +8,7 @@
 mod tests;
 mod view;
 
-pub(super) use view::{selected, waited, waiting};
+pub(super) use view::{again, selected, waited, waiting};
 
 use super::{Printed, State};
 use fastgate_base::sync::lock;

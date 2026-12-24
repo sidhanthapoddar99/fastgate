@@ -56,6 +56,11 @@ impl Shown {
         self.targets.clone_from(&picked.targets);
     }
 
+    /// The gate selects its work again, because of `why`. The next plan says what is done by then.
+    pub(super) fn again(&self, why: &str) {
+        self.view.live().again(why);
+    }
+
     /// The gate holds its grant: the queue's readers see from now on what it does. What still runs
     /// when `interrupt` comes is what the report names.
     pub(super) fn granted(&self, queue: &Queue, lease: &Lease, interrupt: &Interrupt) {

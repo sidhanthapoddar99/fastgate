@@ -36,6 +36,16 @@ pub(crate) fn waiting(what: &str, why: &str) -> Said {
     }
 }
 
+/// `Began again · the gate was stopped at its memory limit of …`.
+pub(crate) fn again(why: &str) -> Said {
+    Said {
+        verb: "Began again".into(),
+        tone: Tone::Warn,
+        words: Vec::new(),
+        details: vec![Fact::dim(single_line(why))],
+    }
+}
+
 /// `Waited 35s for the queue`.
 pub(crate) fn waited(took: Duration) -> Said {
     Said {

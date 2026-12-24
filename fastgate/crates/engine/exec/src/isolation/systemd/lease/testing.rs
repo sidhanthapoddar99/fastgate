@@ -2,7 +2,7 @@
 
 use super::client;
 use super::{Slice, SliceMemory, SliceOwnership};
-use crate::isolation::systemd::cgroup::manager::user_command;
+use crate::isolation::systemd::cgroup::manager::{manager_cgroup_path, user_command};
 use crate::isolation::systemd::client::{Capture, run};
 use crate::isolation::systemd::scope::RetirementError;
 use rustix::fd::OwnedFd;
@@ -122,6 +122,17 @@ pub fn start_payload(slice: &Slice) -> std::process::Child {
         std::thread::sleep(Duration::from_millis(20));
     }
     payload
+}
+
+/// Why this process may not put a child of its own into a [`CgroupKeeper`]. The kernel asks for the
+/// right to write in the closest group above both places, and a process outside the user manager's
+/// tree, such as one of a login over ssh, has none there.
+pub fn cannot_keep() -> Option<String> {
+    let tree = manager_cgroup_path();
+    let own = std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
+    let mut places = own.lines().filter_map(|line| line.strip_prefix("0::"));
+    let inside = places.any(|place| Path::new(place).starts_with(&tree));
+    (!inside).then(|| format!("this process is outside {tree}, so it may move no process into it"))
 }
 
 /// A process kept in a cgroup below the slice that systemd does not know about, so a restart of

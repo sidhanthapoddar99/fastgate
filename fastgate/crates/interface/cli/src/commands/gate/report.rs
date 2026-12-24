@@ -141,8 +141,12 @@ impl Report {
         }
     }
 
-    /// Drops what a round of the gate told that ended without a verdict, before the next one.
-    pub(super) fn begin_again(&mut self) {
+    /// Drops what a round of the gate told that ended without a verdict, before the next one, and
+    /// shows `why` there is one.
+    pub(super) fn begin_again(&mut self, why: &str) {
+        if let Some(shown) = &self.shown {
+            shown.again(why);
+        }
         self.rungs = Rungs::none_ran();
         self.lease = None;
         self.lost_stages = None;
