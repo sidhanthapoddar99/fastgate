@@ -5,7 +5,8 @@
 //! path reached one folder at a time, through the system's own links only; a folder whose entries are
 //! looked at only beneath it; the clearing of a private folder tree; the removal of a whole tree on
 //! every platform; a folder this process made for itself; a link made the same way on every platform;
-//! the memory disk an account keeps its short-lived files on;
+//! the memory disk an account keeps its short-lived files on; whether a full disk would end a process
+//! that writes a mapped file;
 //! and the rules the Windows layer follows.
 
 pub mod alive;
@@ -18,6 +19,7 @@ pub mod file;
 pub mod flock;
 pub mod inspect;
 pub mod link;
+pub mod mapped;
 #[cfg(target_os = "linux")]
 pub mod memory;
 pub mod own_output;

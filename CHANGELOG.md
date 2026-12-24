@@ -12,6 +12,7 @@ Changed
 - **A failure ends the older pass also on a full disk.** Before, a failure that could not be written down was forgotten, and the older pass answered again once there was room. Now fastgate deletes the target's stored passes instead. While the store takes no new file at all, no stored pass answers, so each target runs, and a warning says so (`FG6047`). It also says when an older pass could not be withdrawn.
 - A failure is on the disk before the run ends, so a power cut after that does not bring an older pass back.
 - The clean-up of the stored passes no longer removes the memory of a failure while a pass from before it can still answer. Such a memory goes after a month.
+- **fastgate no longer dies without a word when a btrfs disk is full.** The system ended it when a write to its history found no room. Now a run gives its result with a warning that the history could not be opened (`FG5010`), and `fastgate analyze` ends with that message.
 
 ## 0.7.3
 

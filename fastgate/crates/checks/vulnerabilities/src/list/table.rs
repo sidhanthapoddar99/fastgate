@@ -117,6 +117,9 @@ impl Table {
     /// Opens the table, made when it is not there.
     pub fn open(home: &Home) -> Result<Self, String> {
         let [path, ..] = files(home);
+        if let Some(full) = path.parent().and_then(fastgate_base::fs::mapped::refused) {
+            return Err(format!("{} could not be opened: {full}", path.display()));
+        }
         let open = || -> Sql<Self> {
             let conn = Connection::open(&path)?;
             conn.busy_timeout(PATIENCE)?;
