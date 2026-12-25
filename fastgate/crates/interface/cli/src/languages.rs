@@ -93,14 +93,18 @@ pub(crate) fn of_project<T>(
 /// The memory one process of the target's tests is charged, or 0 for a runner whose processes have
 /// no known size.
 pub(crate) fn case_bytes(target: &fastgate_workspace::config::Run) -> u64 {
+    known(|languages| languages.case_memory(target).map_or(0, |case| case.bytes))
+}
+
+/// The same languages for what they know of themselves, before the project has a folder in the home.
+pub(crate) fn known<T>(use_languages: impl FnOnce(&Languages<'_>) -> T) -> T {
     let none = || {
-        let why = "a charge is read from no folder";
+        let why = "what a language knows of itself is in no folder";
         Err(fastgate_diag::Diagnostic::error(&fastgate_diag::codes::run::NOT_RUN, why).boxed())
     };
     let (go, python) = (Go::new(&none, &none, false), Python::new(&none));
     let (web, cmake) = (Web::new(&none, false), Cmake::new(&none));
-    let languages = run(&go, &python, &web, &cmake, &LINT);
-    languages.case_memory(target).map_or(0, |case| case.bytes)
+    use_languages(&run(&go, &python, &web, &cmake, &LINT))
 }
 
 /// The languages a run dispatches to, and the crate that places their build outputs. `go` holds

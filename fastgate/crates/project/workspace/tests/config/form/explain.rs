@@ -219,7 +219,7 @@ fn a_key_is_explained_without_a_project_and_keeps_its_forms() {
         assert_eq!(key(of).kind, kind, "{of}");
     }
     let test = key("api.test");
-    assert!(test.keys.is_empty() && test.kind == "table of names");
+    assert!(test.keys.is_empty() && test.kind == "boolean or table of names");
     assert!(key("<name>.<test>").keys.contains(&"case-limit".to_owned()));
     // Two unknown words could be anything, and `checks` is no boundary's name.
     for unknown in ["general.tier", "checks.case-limt", "checks.variables.limit"] {

@@ -93,7 +93,11 @@ pub(super) struct Inputs {
 
 enum Scope {
     Changed(Box<Changed>, Inventory),
-    All { tracked: Vec<String> },
+    /// Every file that Git tracks, and those that are new.
+    All {
+        tracked: Vec<String>,
+        new: Vec<String>,
+    },
 }
 
 #[derive(serde::Serialize)]
@@ -184,16 +188,17 @@ impl Inputs {
         Ok(crate::commands::check::gate(&self.loaded, &tracked, self.files()))
     }
 
-    /// The files that this gate answers for: those of the change, or every tracked one.
+    /// The files that this gate answers for: those of the change, or every one.
     fn files(&self) -> impl Iterator<Item = (&str, Tracking)> {
-        let (paths, untracked) = match &self.scope {
-            Scope::Changed(changed, _) => (&changed.paths, Some(&changed.untracked)),
-            Scope::All { tracked } => (tracked, None),
+        let (paths, untracked, new) = match &self.scope {
+            Scope::Changed(changed, _) => (&changed.paths, Some(&changed.untracked), &[][..]),
+            Scope::All { tracked, new } => (tracked, None, &new[..]),
         };
-        paths.iter().map(move |path| {
+        let paths = paths.iter().map(move |path| {
             let new = untracked.is_some_and(|files| files.contains(path));
             (path.as_str(), Tracking::of(new))
-        })
+        });
+        paths.chain(new.iter().map(|path| (path.as_str(), Tracking::Untracked)))
     }
 
     fn sight(&self) -> Sight<'_> {
@@ -229,6 +234,7 @@ impl Inputs {
                 repo.listing()?;
                 Scope::All {
                     tracked: repo.tracked()?,
+                    new: repo.first_new()?,
                 }
             }
         };
@@ -276,7 +282,7 @@ impl Inputs {
                 pick::gate_pick(kind, self.place(), changed, inventory)
                     .and_then(|pick| pick.require_gate_coverage(&self.checked))
             }
-            Scope::All { tracked } => {
+            Scope::All { tracked, .. } => {
                 let files = self.repo.first_files()?;
                 Ok(pick::full(kind, &self.checked, &files, tracked))
             }
@@ -295,7 +301,7 @@ impl Inputs {
                     types.require_gate_coverage(&self.checked)?,
                 ])
             }
-            Scope::All { tracked } => {
+            Scope::All { tracked, .. } => {
                 let files = self.repo.first_files()?;
                 Ok([
                     pick::full(Kind::Lint, &self.checked, &files, tracked),
@@ -462,7 +468,7 @@ impl Inputs {
     pub(super) fn tracked(&self) -> &[String] {
         match &self.scope {
             Scope::Changed(_, inventory) => &inventory.tracked,
-            Scope::All { tracked } => tracked,
+            Scope::All { tracked, .. } => tracked,
         }
     }
 

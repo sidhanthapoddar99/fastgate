@@ -2,11 +2,13 @@
 
 mod boundary;
 mod checks;
+mod counts;
 #[cfg(feature = "schema")]
 mod explain;
 mod groups;
 mod limits;
 mod order;
+mod own_names;
 mod passes;
 mod names;
 mod refusals;

@@ -5,12 +5,14 @@
 
 mod cargo;
 mod globs;
+mod names;
 mod roots;
 mod tools;
 
 pub(crate) use globs::{Base, Globs};
+pub(crate) use names::Unread;
 pub(crate) use roots::own_folder;
-pub(crate) use tools::{Brings, is_test, shows_test};
+pub(crate) use tools::{Brings, is_test};
 
 use fastgate_base::parallel::ordered;
 use std::cell::RefCell;
@@ -29,6 +31,8 @@ pub(crate) struct Facts<'a> {
     tables: RefCell<HashMap<String, Option<Arc<toml::Table>>>>,
     objects: RefCell<HashMap<String, Option<Arc<serde_json::Value>>>>,
     packages: RefCell<HashMap<String, Arc<Vec<Package>>>>,
+    /// By the test tool and the folder.
+    names: RefCell<HashMap<(&'static str, String), Arc<names::Names>>>,
 }
 
 /// Everything that a load looked at in the code.
@@ -66,6 +70,7 @@ impl<'a> Facts<'a> {
             tables: RefCell::default(),
             objects: RefCell::default(),
             packages: RefCell::default(),
+            names: RefCell::default(),
         }
     }
 

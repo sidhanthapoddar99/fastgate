@@ -1,5 +1,6 @@
-//! The checks whose keys count a changed file outside their own paths: one that a recipe uses, or a
-//! script that a command leads to. The code that makes the keys says which files these are.
+//! The checks whose keys count a changed file outside their own paths: one that a recipe uses, a
+//! script that a command leads to, or a setting of a test tool. The code that makes the keys says
+//! which files these are.
 
 use super::inputs::{Inputs, add as select};
 use fastgate_run::recipes::Blocks;
@@ -20,23 +21,33 @@ pub(super) fn add(
     inputs: &mut Inputs,
 ) {
     let blocks = &loaded.config.recipes;
-    let changed = !changes.paths.is_empty();
-    if !changed && blocks.blocks.is_empty() {
+    let changed = super::unseen::from_top(repo, changes);
+    if changed.is_empty() && blocks.blocks.is_empty() {
         return;
     }
-    let look = changed.then(|| look(loaded, repo, changes, tracked));
+    let look = (!changed.is_empty()).then(|| look(loaded, repo, changes, tracked));
     let look = look.flatten().map(Arc::new);
     let commands = look.as_ref().map(|look| {
         let changed = changes.paths.iter().map(|path| loaded.root.join(path));
         keys::moved(loaded, look, &changed.collect::<Vec<_>>())
     });
     let commands = commands.unwrap_or_default();
+    let settings = look.as_ref().map(|look| {
+        crate::languages::known(|languages| {
+            keys::moved_settings(languages, (loaded, &repo.prefix, look), &changed)
+        })
+    });
+    let settings = settings.unwrap_or_default();
     let recipes = moved(loaded, repo, look.as_ref(), &changes.paths);
     for name in loaded.config.runs.keys().chain(loaded.config.checks.keys()) {
         for part in loaded.config.execution_names(name) {
             if let Some(path) = commands.get(part) {
                 let own = path.strip_prefix(&loaded.root).unwrap_or(path);
                 select(inputs, name, own);
+            }
+            if let Some(path) = settings.get(part) {
+                let own = Path::new(path).strip_prefix(&repo.prefix);
+                select(inputs, name, own.unwrap_or(&repo.top.join(path)));
             }
         }
         for block in blocks.needed(loaded.config.execution_names(name)) {

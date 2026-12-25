@@ -9,6 +9,7 @@ use super::around::{self, Beside};
 use super::behind::Behind;
 use super::inside::{self, Launch, Under};
 use super::reach::{Allowed, Reach, followed, reach};
+use super::settings::Place;
 use super::{Check, Run, containers, mise, outside, python, tools};
 use crate::language::{Ignored, Languages, PassInputs, TestsFrom, ToolQuery};
 use fastgate_cache::{
@@ -506,6 +507,7 @@ impl Reader<'_> {
             &mut facts,
             &mut beside,
         )?;
+        self.count_settings(target, listing.files(), (&mut files, &mut facts));
         let (behind, hidden) = self.behind_services(&run.resources, listing)?;
         files.extend(behind.scripts.iter().cloned());
         if let Some(branch) = behind.git() {
@@ -711,6 +713,23 @@ impl Reader<'_> {
             .map_err(Unkeyable::new)?,
         );
         Ok(facts)
+    }
+
+    /// Counts the settings of a test tool that its boundary leaves out. A lint or a type check has
+    /// none here, because it says itself which settings it reads.
+    fn count_settings(
+        &self,
+        target: &str,
+        listed: &Files,
+        (files, facts): (&mut Vec<PathBuf>, &mut Vec<(String, String)>),
+    ) {
+        let project = (self.loaded, &*self.repo.prefix);
+        let check = self.checked.contains_key(target);
+        let place = Place::of(self.languages, project, target);
+        if let Some(place) = place.filter(|_| !check) {
+            files.extend(place.counted(listed, &Path::is_file));
+            facts.extend(place.unopened(listed).into_iter().map(Into::into));
+        }
     }
 
     /// The scripts behind the commands of `services` and of those that they depend on, and what a

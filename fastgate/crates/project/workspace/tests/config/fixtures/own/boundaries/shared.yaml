@@ -1,0 +1,14 @@
+# The helpers and the diagnostics that every other crate uses.
+#
+# The boundaries are one per crate group, split where a group's crates sit on two sides of another
+# group, because boundaries cannot use each other in a circle. A boundary `uses` every group its
+# crates depend on, so an edit reruns the groups built from it and no other. A test in
+# `fastgate-workspace` compares each `uses` with the manifests.
+paths: [fastgate/crates/shared/**]
+uses: [cargo]
+language: rust
+root: fastgate
+
+test:
+  unit:
+    packages: [fastgate-base, fastgate-diag, fastgate-fake-systemd]

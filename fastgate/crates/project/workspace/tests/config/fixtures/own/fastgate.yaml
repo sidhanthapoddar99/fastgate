@@ -1,0 +1,27 @@
+# fastgate tests itself with the installed fastgate. `fastgate run` runs every group whose files
+# changed since its last pass, and `fastgate run <boundary> --filter <name>` runs one test.
+#
+# This file holds the settings of the whole project. Each boundary has its own file in `boundaries/`,
+# with its paths, what it uses and its crates' tests. Paths count from the repository's root.
+
+min-version: 0.9.0  # the oldest fastgate that reads this form
+
+# What holds for every check. A pass holds in every shell and under `ctl`, which exports its settings,
+# because the tests get only the variables named here and the ones their tools need.
+checks:
+  # Puts the pinned tools on PATH and makes the folders of the tests private.
+  wrap: [sh, -c, 'umask 077; exec mise exec -- "$0" "$@"']
+  # The same line as in `fastgate/.cargo/config.toml`, which only Cargo reads. It keeps the scratch of
+  # test builds out of the account's.
+  env: { FG_TEST_RUNTIME: "{project}/fastgate/target/fixture-runtime" }
+  variables:
+    mode: strict
+    keep:
+      - FG_PYTEST_PYTHON
+      - FG_RETRY_VITEST_MODULES
+      - XDG_RUNTIME_DIR  # where the user manager of systemd answers
+
+# `fastgate merge <branch>` lands a branch on main: it merges main in, gates the merged tree and moves
+# main. It runs no version step, because the version is raised only in a release commit.
+merge:
+  into: main

@@ -1,0 +1,2 @@
+# The JSON Schemas that tests and crates of several groups read.
+paths: [fastgate/schemas/**]

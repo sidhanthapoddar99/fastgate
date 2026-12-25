@@ -144,8 +144,11 @@ impl Inputs {
         }
     }
 
+    /// What the commands name, without what they write themselves.
     pub(super) fn names(&self) -> Vec<PathBuf> {
-        self.named.keys().cloned().collect()
+        let made = self.made();
+        let named = self.named.keys().filter(|path| !made(path));
+        named.cloned().collect()
     }
 
     fn declared(&self) -> Option<PatternSet> {
@@ -165,22 +168,27 @@ impl Inputs {
 
     /// What Git lists in the named folders, by whole paths, without what the commands write there.
     pub(super) fn within(&self, root: &Path, files: &Files) -> Vec<PathBuf> {
-        let written = PatternSet::new(&self.written, "service writes", &mut Vec::new());
-        let own = |path: &PathBuf| {
-            let label = path.strip_prefix(root).ok().and_then(slashes);
-            let written = written.as_ref().zip(label);
-            !written.is_some_and(|(set, label)| set.first_covering(&label).is_some())
-        };
+        let made = self.made();
         let folders = self.folders(root);
         let listed = folders.flat_map(|folder| files.under(&root.join(folder)));
+        let own = |path: &PathBuf| !path.strip_prefix(root).is_ok_and(&made);
         listed.filter(own).collect()
+    }
+
+    /// Whether the commands write a file themselves, by its path from the project's main folder.
+    fn made(&self) -> impl Fn(&Path) -> bool {
+        let written = PatternSet::new(&self.written, "service writes", &mut Vec::new());
+        move |path| {
+            let written = written.as_ref().zip(slashes(path));
+            written.is_some_and(|(set, label)| set.first_covering(&label).is_some())
+        }
     }
 
     pub(super) fn files(&self, root: &Path) -> Result<Vec<PathBuf>, String> {
         let mut files = Vec::new();
-        for rel in self.named.keys() {
+        for rel in self.names() {
             let Some(meta) =
-                inspect::metadata(root, rel).map_err(|_| "cannot verify named resource input")?
+                inspect::metadata(root, &rel).map_err(|_| "cannot verify named resource input")?
             else {
                 continue;
             };

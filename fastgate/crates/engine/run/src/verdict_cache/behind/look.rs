@@ -39,6 +39,10 @@ impl Look {
         }
     }
 
+    pub(in crate::verdict_cache) fn checkout(&self) -> &dyn Checkout {
+        &*self.checkout
+    }
+
     pub(crate) fn names(&self) -> Option<&[String]> {
         self.names.as_deref()
     }

@@ -13,9 +13,9 @@ mod tests;
 
 use env::Search;
 use fastgate_run::contract::{Runner, Schedule};
-use fastgate_run::language::{Ask, CaseMemory, Language, PassInputs, ToolQuery};
+use fastgate_run::language::{Ask, CaseMemory, Language, PassInputs, Setting, ToolQuery};
 use fastgate_workspace::config::{Run, Suite, SuiteTool};
-use fastgate_workspace::imports::python::is_test_file;
+use fastgate_workspace::imports::{python::is_test_file, suite::Suite as Scan};
 use runner::PytestRunner;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -88,6 +88,10 @@ impl Language for Python<'_> {
 
     fn finds_outside_wrap(&self) -> bool {
         true
+    }
+
+    fn setting(&self, name: &str) -> Option<Setting> {
+        Scan::Python.parent_config(name).then_some(Setting::Read)
     }
 
     fn pass_inputs(

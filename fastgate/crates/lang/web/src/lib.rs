@@ -7,12 +7,14 @@ mod near;
 mod pass;
 mod runner;
 
+use fastgate_lint::tools::js::configs::leads::suite as leads;
 use fastgate_run::contract::{Runner, Schedule};
-use fastgate_run::language::{Ask, Language, PassInputs, ToolStart};
+use fastgate_run::language::{Ask, Language, PassInputs, Setting, Settings, ToolStart};
 use fastgate_workspace::config::{Run, Suite, SuiteTool};
+use fastgate_workspace::imports::suite::Suite as Scan;
 use runner::WebRunner;
-use std::collections::BTreeMap;
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 use fastgate_run::language::Folder;
 
@@ -52,6 +54,19 @@ impl Language for Web<'_> {
             },
             _ => ToolStart::default(),
         }
+    }
+
+    fn setting(&self, name: &str) -> Option<Setting> {
+        Scan::Web.parent_config(name).then_some(Setting::Read)
+    }
+
+    fn led_to(&self, settings: &Settings<'_>) -> BTreeSet<PathBuf> {
+        let asked = leads::Asked {
+            top: settings.cwd,
+            held: settings.held,
+            there: settings.there,
+        };
+        leads::files(settings.files, &asked)
     }
 
     fn pass_inputs(

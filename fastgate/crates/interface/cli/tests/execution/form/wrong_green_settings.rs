@@ -52,6 +52,41 @@ fn an_edit_of_pytests_settings_above_the_tests_brings_them_back() {
 
 #[test]
 #[ignore = "requires node and FG_WEB_VITEST, a node_modules folder with Vitest 3 or newer"]
+fn a_test_file_with_a_name_from_vitests_settings_is_not_lost() {
+    let packages = std::env::var("FG_WEB_VITEST").expect("a node_modules folder with Vitest");
+    let test = |holds: bool| {
+        format!(
+            "import {{ expect, test }} from \"vitest\"\n\ntest(\"a\", () => \
+             expect({holds}).toBe(true))\n"
+        )
+    };
+    let project = roomy(&[
+        (".fastgate/fastgate.yaml", ALL),
+        (
+            ".fastgate/boundaries/web.yaml",
+            "paths: [web/**, '!web/made/**']\nlanguage: javascript\nlint: false\nformat: false\n",
+        ),
+        (".gitignore", "node_modules\n"),
+        (
+            "package.json",
+            "{ \"devDependencies\": { \"vitest\": \"*\" } }\n",
+        ),
+        (
+            "vitest.config.mjs",
+            "export default { test: { include: [\"**/*.{check,test}.?(c|m)js\"] } }\n",
+        ),
+        ("web/made/code.mjs", "\n"),
+        ("web/a.test.mjs", &test(true)),
+        ("web/b.check.mjs", &test(false)),
+    ]);
+    let link = project.root().join("node_modules");
+    std::os::unix::fs::symlink(packages, link).expect("a link");
+    let (report, exit) = project.ask(&["gate", "--all"]);
+    assert!(exit == 1 && report.to_string().contains("b.check.mjs"), "{report:#}");
+}
+
+#[test]
+#[ignore = "requires node and FG_WEB_VITEST, a node_modules folder with Vitest 3 or newer"]
 fn an_edit_of_vitests_settings_above_the_tests_brings_them_back() {
     let packages = std::env::var("FG_WEB_VITEST").expect("a node_modules folder with Vitest");
     let tests = "import { expect, test } from \"vitest\"\n\ntest(\"a\", () => {\n  \
@@ -88,4 +123,35 @@ fn an_edit_of_vitests_settings_above_the_tests_brings_them_back() {
             ),
         ],
     );
+}
+
+/// A line that takes files out makes fastgate name each test file to the tool, and the project may
+/// call its test files as it likes.
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn a_test_file_with_a_name_of_the_projects_own_is_not_lost() {
+    let python = std::env::var("FG_PYTEST_PYTHON").expect("a Python with pytest");
+    let project = roomy(&[
+        (".fastgate/fastgate.yaml", ALL),
+        (
+            ".fastgate/boundaries/api.yaml",
+            "paths: [api/**, '!api/made/**']\nlanguage: python\nlint: false\nformat: false\n",
+        ),
+        (".gitignore", ".venv\n__pycache__\n.pytest_cache\n"),
+        (
+            "pyproject.toml",
+            "[tool.pytest.ini_options]\npython_files = [\"check_*.py\", \"test_*.py\"]\n",
+        ),
+        ("api/made/code.py", "\n"),
+        ("api/test_a.py", "def test_a():\n    pass\n"),
+        (
+            "api/check_b.py",
+            "def test_b():\n    raise AssertionError\n",
+        ),
+    ]);
+    let programs = Path::new(&python).parent().and_then(Path::parent);
+    let venv = project.root().join(".venv");
+    std::os::unix::fs::symlink(programs.expect("a virtual environment"), venv).expect("a link");
+    let (report, exit) = project.ask(&["gate", "--all"]);
+    assert_ne!(exit, 0, "nobody ran `api/check_b.py`: {report:#}");
 }

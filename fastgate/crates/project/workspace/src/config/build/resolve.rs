@@ -48,9 +48,9 @@ pub struct Config {
     pub fail_fast: bool,
     /// `[log]`: whether every run writes its log, and the folder that keeps it.
     pub log: Log,
-    /// `[gate] without`: the rungs the project leaves empty on purpose, each once, in order.
+    /// `gate.without`: the rungs the project leaves empty on purpose, each once, in order.
     pub gate_without: Vec<crate::config::keys::gate::GateRung>,
-    /// `[gate.without-paths]`: the changed sources each rung leaves unchecked on purpose.
+    /// `gate.without-paths`: the changed sources each rung leaves unchecked on purpose.
     pub gate_without_paths: super::gate::WithoutPaths,
     /// `[merge]`: where `fastgate merge` lands branches and the commands around it.
     pub merge: Merge,

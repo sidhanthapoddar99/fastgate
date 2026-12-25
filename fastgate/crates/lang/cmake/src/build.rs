@@ -15,6 +15,7 @@ use crate::sharing::{
 #[cfg(unix)]
 pub(crate) use deps::paths;
 use errors::Printed;
+use fastgate_base::path::canonical;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_reuse::compiled::CompiledInputs;
 use fastgate_run::contract::{Executed, Listing, RunCtx};
@@ -351,13 +352,7 @@ impl Builder<'_> {
         });
         let (read, made) = read.map_err(|why| self.fault(why))?;
         record.made.get_or_insert_default().extend(made);
-        // The key holds CMake itself, so not each of the files that came with it.
-        let own = entries.get("CMAKE_ROOT").map(Path::new);
-        let known = [Some(self.ctx.root), Some(folder.dir()), own];
-        let known: Vec<&Path> = known.into_iter().flatten().collect();
-        let mut configured = deps::configured(&dir, &known);
-        let asked = record.asked.iter();
-        configured.extend(asked.flat_map(|asked| asked.outside(self.ctx.root).cloned()));
+        let configured = self.configured(folder, record, entries);
         record.files.read(&configured, started, false);
         record.files.read(&read, started, true);
         let mut compiled = record.files.compiled(&read, &configured);
@@ -365,6 +360,36 @@ impl Builder<'_> {
         record.build = Build::Ended(now());
         folder.write(record).map_err(|why| self.fault(why))?;
         built.map(|()| compiled)
+    }
+
+    /// The files that CMake read to configure the build. Those in the checkout count too, because the
+    /// boundary may leave one out, such as the top `CMakeLists.txt`. The key holds CMake itself, so
+    /// not each of the files that came with it.
+    fn configured(&self, folder: &Folder, record: &Record, entries: &Cache) -> BTreeSet<String> {
+        let (dir, link) = (folder.build(), folder.checkout());
+        let own = entries.get("CMAKE_ROOT").map(Path::new);
+        let known: Vec<&Path> = [Some(&*dir), own].into_iter().flatten().collect();
+        let real = |path: String| match Path::new(&path).strip_prefix(&link) {
+            Ok(below) => self.ctx.root.join(below).display().to_string(),
+            Err(_) => path,
+        };
+        let linked = self.linked_compilers(record);
+        let asked = record.asked.iter().flat_map(|asked| asked.files_read());
+        let asked = asked.filter(|path| !linked.contains(&Path::new(path)));
+        let named = deps::configured(&dir, &known).into_iter();
+        named.map(real).chain(asked.cloned()).collect()
+    }
+
+    /// The compilers that a link in the checkout leads to outside it. The key finds each by the search
+    /// path, and a pass can hold no file behind such a link.
+    fn linked_compilers<'r>(&self, record: &'r Record) -> Vec<&'r Path> {
+        let place = |path: &Path| canonical(path).unwrap_or_else(|_| path.to_owned());
+        let root = place(self.ctx.root);
+        let compilers = record.compilers.iter().map(PathBuf::as_path);
+        let named = compilers.filter(|path| path.starts_with(self.ctx.root));
+        named
+            .filter(|path| !place(path).starts_with(&root))
+            .collect()
     }
 
     /// Readies the store and tells the build's compiler calls how to use it. Without those

@@ -72,6 +72,9 @@ const NAMES: &[Case] = &[
 
 /// Options where they mean nothing.
 const OPTIONS: &[Case] = &[
+    (API, "paths: [api/**]\ncustom:\n  own: { type: check, reads: [], resources: [store], run: [look] }\n", 3, "a service is for tests"),
+    (API, "paths: [api/**]\ncustom:\n  own: { type: test, reads: [], resources: [store], run: [look, '{PORT}'] }\n", 3, "gets that as a variable"),
+    (API, "paths: [api/**]\ncustom:\n  own: { type: check, reads: [], each: ['api/*'], run: [look] }\n", 3, "give it `{file}`"),
     (API, "paths: [api/**]\ntest: { unit: {} }\n", 2, "needs the `language` of the boundary"),
     (API, "paths: [api/**]\nlint: { flags: [-x] }\n", 2, "else use `custom`"),
     (API, "paths: [api/**]\nlanguage: python\nlint: { platform: x }\n", 3, "only Rust has `platform`"),
@@ -97,7 +100,7 @@ fn each_mistake_is_told_once_at_its_place_with_the_way_out() {
             (".fastgate/recipes/types.yaml", "run: [types]\nwrites: [t.d.ts]\n"),
             (
                 ".fastgate/resources/store.yaml",
-                "services:\n  server: { run: [x], reads: [], refresh: [y], cleanup: [z] }\n",
+                "services:\n  server: { run: [x], reads: [], refresh: [y], cleanup: [z], request: { PORT: port }, export: [PORT] }\n",
             ),
             ("api/Cargo.toml", "[package]\nname = \"api\"\nversion = \"0.1.0\"\n"),
             ("api/tests/test_a.py", ""),

@@ -1,0 +1,9 @@
+# The documents of `fastgate status`, and the projects that fastgate keeps something of.
+paths: [fastgate/crates/data/status/**, fastgate/crates/data/projects/**]
+uses: [shared, project, data, machine, checks]
+language: rust
+root: fastgate
+
+test:
+  unit:
+    packages: [fastgate-status, fastgate-projects]

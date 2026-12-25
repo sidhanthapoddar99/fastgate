@@ -1,0 +1,9 @@
+# Lint, review and slop.
+paths: [fastgate/crates/checks/**]
+uses: [shared, project, data, machine, engine]
+language: rust
+root: fastgate
+
+test:
+  unit:
+    packages: [fastgate-lint, fastgate-review, fastgate-slop, fastgate-vulnerabilities]

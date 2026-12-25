@@ -26,6 +26,7 @@ impl Coordinator<'_, '_> {
             &inputs.loaded,
             targets,
             Some(inputs.tracked()),
+            || Ok(&inputs.repo),
         )?);
         warnings.extend(inputs.passed_over(mode)?);
         AfterAnswer::leave(self.ctx, &inputs.loaded, targets, (self.home, self.project));

@@ -1,0 +1,4 @@
+# These documents count, because tests read them.
+!/plugins/fastgate/skills/fastgate/templates/**/*.md
+!/plugins/fastgate/skills/fastgate/recipes/**/*.md
+!/plugins/fastgate/skills/fastgate/references/**/*.md

@@ -77,7 +77,7 @@ pub(in crate::commands) fn lends(loaded: &Loaded, name: &str, kind: Kind) -> boo
         && check.unit.tool.answers(target.rung, kind.unit_rung())
 }
 
-/// Whether a rung of the gate that `[gate] without` keeps has a unit that lends to `kind`, so the
+/// Whether a rung of the gate that `gate.without` keeps has a unit that lends to `kind`, so the
 /// gate can plan `kind`'s rung with no unit of its own. A lone `fastgate lint` or `typecheck` never
 /// borrows, because no other rung runs before it.
 pub(in crate::commands) fn has_lender(kind: Kind, loaded: &Loaded) -> bool {
@@ -153,7 +153,7 @@ fn rule(kind: Kind, sources: &[String], claims: &[Claim<'_>]) -> Option<Diagnost
 
 /// What a rung's coverage came to: the diagnostic for what nothing proved, each borrowed unit
 /// with the changed sources that only it proved, and the changed sources no unit checked that
-/// `[gate.without-paths]` leaves unchecked on purpose.
+/// `gate.without-paths` leaves unchecked on purpose.
 pub(super) struct Decision {
     pub(super) uncovered: Option<Diagnostic>,
     pub(super) credited: BTreeMap<String, Vec<String>>,

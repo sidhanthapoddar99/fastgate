@@ -1,0 +1,8 @@
+# Rustfmt and Clippy come by themselves, in the version of `fastgate/rust-toolchain.toml`.
+typecheck:
+  # One more Clippy for each target of that file, so code that only Linux uses stays behind its `cfg`.
+  # Without default features, because the bundled SQLite needs a C cross compiler. A target that the
+  # toolchain lacks could not run, and the gate is then not green.
+  also:
+    macos: { flags: [--no-default-features], platform: aarch64-apple-darwin }
+    windows: { flags: [--no-default-features], platform: x86_64-pc-windows-msvc }

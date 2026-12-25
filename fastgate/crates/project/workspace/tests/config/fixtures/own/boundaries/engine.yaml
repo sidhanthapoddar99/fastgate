@@ -1,0 +1,13 @@
+# A run, its stored passes and what they rest on.
+paths:
+  - fastgate/crates/engine/cache/**
+  - fastgate/crates/engine/remote/**
+  - fastgate/crates/engine/reuse/**
+  - fastgate/crates/engine/run/**
+uses: [shared, project, data, machine, services, reporters]
+language: rust
+root: fastgate
+
+test:
+  unit:
+    packages: [fastgate-cache, fastgate-remote, fastgate-reuse, fastgate-run]

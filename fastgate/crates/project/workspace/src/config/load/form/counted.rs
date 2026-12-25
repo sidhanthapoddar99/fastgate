@@ -27,7 +27,7 @@ const NEVER: [&str; 8] = [
 
 /// Settings that can stop a check, slow it down, put it behind another one or make it run again,
 /// and never make it pass.
-const LIMITS: [&str; 7] = [
+const LIMITS: [&str; 8] = [
     "budget",
     "timeout",
     "parallel",
@@ -35,6 +35,7 @@ const LIMITS: [&str; 7] = [
     "after",
     "reuse",
     "description",
+    "selection",
 ];
 
 /// The sections whose entries each count for the checks that name them.
@@ -74,32 +75,28 @@ impl Loaded {
     pub fn counted(&self, target: &str) -> Option<String> {
         self.sources.as_ref()?;
         let used = self.used(target)?;
-        let mut all = self.counted.get_or_init(|| whole(self)).clone();
         let own: BTreeSet<_> = (used.targets.values())
             .filter_map(|at| language(at.value.runner))
             .collect();
-        for section in LANGUAGES.iter().filter(|name| !own.contains(**name)) {
-            all.remove(*section);
-        }
-        let is_target = |name: &str| used.targets.contains_key(name);
-        let is_named = |names: &BTreeSet<String>, name: &str| names.contains(name);
-        for (section, value) in &mut all {
-            let Value::Object(entries) = value else {
-                continue;
+        let of_other = |section: &str| LANGUAGES.contains(&section) && !own.contains(section);
+        let is_target = |skip: &&Value| {
+            let of = skip.get("target").and_then(Value::as_str);
+            of.is_none_or(|name| used.targets.contains_key(name))
+        };
+        // Only what the check uses is copied, because a run asks this for every check.
+        let whole = self.counted.get_or_init(|| whole(self)).iter();
+        let whole = whole.filter(|(section, _)| !of_other(section));
+        let all = whole.map(|(section, value)| {
+            let part = match (section.as_str(), value) {
+                ("target", Value::Object(all)) => pick(all, used.targets.keys()),
+                ("boundary", Value::Object(all)) => pick(all, &used.boundaries),
+                ("resource", Value::Object(all)) => pick(all, &used.services),
+                ("skip", Value::Array(all)) => all.iter().filter(is_target).cloned().collect(),
+                _ => value.clone(),
             };
-            match section.as_str() {
-                "target" => entries.retain(|name, _| is_target(name)),
-                "boundary" => entries.retain(|name, _| is_named(&used.boundaries, name)),
-                "resource" => entries.retain(|name, _| is_named(&used.services, name)),
-                _ => {}
-            }
-        }
-        if let Some(Value::Array(skips)) = all.get_mut("skip") {
-            skips.retain(|skip| {
-                let of = skip.get("target").and_then(Value::as_str);
-                of.is_none_or(is_target)
-            });
-        }
+            (section.clone(), part)
+        });
+        let mut all: Map<String, Value> = all.collect();
         if self.config.checks.contains_key(target) {
             // A check that reads what one of these makes has no result, so no pass of it may stand.
             let recipes = self.project.recipe.iter();
@@ -193,6 +190,14 @@ impl Loaded {
             waits.map(|at| at.value.as_str()).collect()
         })
     }
+}
+
+/// The entries with these names.
+fn pick<T: AsRef<str>>(all: &Map<String, Value>, names: impl IntoIterator<Item = T>) -> Value {
+    let named = names.into_iter();
+    let named = named.filter_map(|name| all.get_key_value(name.as_ref()));
+    let named = named.map(|(name, value)| (name.clone(), value.clone()));
+    Value::Object(named.collect())
 }
 
 /// The names in `first` and all that `next` leads to from them.

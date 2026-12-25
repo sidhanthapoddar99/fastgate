@@ -231,7 +231,7 @@ impl Report {
         })
     }
 
-    /// The verdict line's part for the rungs that checked nothing: those `[gate] without` leaves
+    /// The verdict line's part for the rungs that checked nothing: those `gate.without` leaves
     /// out, and those the config has no unit for, which keep the gate from passing.
     fn without_unit_text(&self) -> String {
         let (left_out, missing): (Vec<_>, Vec<_>) = (self.rungs.iter())

@@ -1,0 +1,14 @@
+# The processes and the queue.
+paths:
+  - fastgate/crates/engine/exec/**
+  - fastgate/crates/engine/link/**
+  - fastgate/crates/engine/queue/**
+  - fastgate/crates/engine/schedule/**
+uses: [shared, data]
+language: rust
+root: fastgate
+
+test:
+  unit:
+    packages: [fastgate-exec, fastgate-link, fastgate-queue, fastgate-schedule]
+    case-limit: 2m  # the contract runs a case on seven backends, and each look at a fake one reads every process

@@ -9,8 +9,10 @@ use jsonc_parser::JsonValue;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+pub mod suite;
+
 /// The endings of a module that a config can be or import.
-const CODE: [&str; 6] = ["ts", "mts", "cts", "js", "mjs", "cjs"];
+const CODE: [&str; 8] = ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"];
 
 /// Whether `config` is a project of TypeScript.
 pub(super) fn is_project(config: &Path) -> bool {
@@ -26,12 +28,9 @@ pub(crate) fn places(root: &Path, configs: &BTreeSet<String>) -> Vec<String> {
     let mut places = projects_lead_to(root, &projects);
     let mut seen: BTreeSet<PathBuf> = left.iter().cloned().collect();
     while let Some(config) = left.pop() {
-        for place in names(&config) {
+        for place in names(&config, &Path::is_file) {
             let inside = place.strip_prefix(root).unwrap_or(Path::new(""));
-            let package = inside
-                .components()
-                .any(|part| part.as_os_str() == "node_modules");
-            if !package && seen.insert(place.clone()) {
+            if !is_package(inside) && seen.insert(place.clone()) {
                 places.push(place.display().to_string());
                 left.push(place);
             }
@@ -53,10 +52,20 @@ fn projects_lead_to(root: &Path, projects: &[PathBuf]) -> Vec<String> {
     named_places(root, &configs)
 }
 
-/// The files that `config` imports, or its plugins when it is JSON.
-fn names(config: &Path) -> Vec<PathBuf> {
-    let ending = config.extension().and_then(|ending| ending.to_str());
-    let code = ending.is_some_and(|ending| CODE.contains(&ending));
+/// Whether the file belongs to an installed package.
+fn is_package(path: &Path) -> bool {
+    let mut parts = path.components();
+    parts.any(|part| part.as_os_str() == "node_modules")
+}
+
+fn is_code(path: &Path) -> bool {
+    let ending = path.extension().and_then(|ending| ending.to_str());
+    ending.is_some_and(|ending| CODE.contains(&ending))
+}
+
+/// The files that `config` imports, or its plugins when it is JSON. `there` says which files exist.
+fn names(config: &Path, there: &dyn Fn(&Path) -> bool) -> Vec<PathBuf> {
+    let code = is_code(config);
     if !code && !is_json(config) {
         return Vec::new();
     }
@@ -64,7 +73,7 @@ fn names(config: &Path) -> Vec<PathBuf> {
     if code {
         // A name of no file is another string, such as the pattern of a rule.
         let names = quoted(&text).map(|name| beside(config, name));
-        return names.flat_map(|name| modules(&name)).collect();
+        return names.flat_map(|name| modules(&name, there)).collect();
     }
     let mut plugins = Vec::new();
     if let Ok(Some(JsonValue::Object(doc))) =
@@ -86,7 +95,7 @@ fn names(config: &Path) -> Vec<PathBuf> {
     }
     let paths = plugins.iter().filter(|name| is_path(name));
     let paths = paths.map(|name| beside(config, name));
-    let found = paths.flat_map(|name| match modules(&name) {
+    let found = paths.flat_map(|name| match modules(&name, there) {
         none if none.is_empty() => vec![name],
         found => found,
     });
@@ -95,8 +104,8 @@ fn names(config: &Path) -> Vec<PathBuf> {
 
 /// The files that `name` can mean as a module: itself, itself with an ending, the TypeScript file
 /// behind a `.js` name, and what a folder says it holds. Which one wins depends on the loader, so
-/// each that exists counts.
-fn modules(name: &Path) -> Vec<PathBuf> {
+/// each that is `there` counts.
+fn modules(name: &Path, there: &dyn Fn(&Path) -> bool) -> Vec<PathBuf> {
     let text = name.display().to_string();
     let endings = CODE.iter().copied().chain(["json"]);
     let mut files = vec![name.to_path_buf(), name.join("package.json")];
@@ -107,7 +116,7 @@ fn modules(name: &Path) -> Vec<PathBuf> {
     let ending = name.extension().and_then(|ending| ending.to_str());
     let typed = ending.and_then(|ending| ending.strip_suffix("js"));
     files.extend(typed.map(|kind| name.with_extension(format!("{kind}ts"))));
-    files.retain(|file| file.is_file());
+    files.retain(|file| there(file));
     files
 }
 
@@ -115,14 +124,19 @@ fn is_path(name: &str) -> bool {
     name.starts_with('.') || Path::new(name).is_absolute()
 }
 
-/// Every text between two equal quotes of one line that reads as a path. An apostrophe in a comment
-/// pairs up with the next quote, so each quote is taken as an opening one.
+/// Every text between quotes that reads as a path.
 fn quoted(text: &str) -> impl Iterator<Item = &str> {
+    texts(text).filter(|name| is_path(name))
+}
+
+/// Every text between two equal quotes of one line. An apostrophe in a comment pairs up with the
+/// next quote, so each quote is taken as an opening one.
+fn texts(text: &str) -> impl Iterator<Item = &str> {
     let quotes = |c: char| matches!(c, '\'' | '"' | '`');
     text.match_indices(quotes).filter_map(|(at, quote)| {
         let rest = &text[at + quote.len()..];
         let name = &rest[..rest.find(quote)?];
-        (!name.contains('\n') && is_path(name)).then_some(name)
+        (!name.contains('\n')).then_some(name)
     })
 }
 

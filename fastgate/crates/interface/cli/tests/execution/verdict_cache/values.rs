@@ -84,6 +84,16 @@ fn a_changed_value_ends_the_passes_of_the_checks_that_use_it_and_of_no_other() {
         (FRONT, "uses: [base]\n", "", front),
         (FRONT, "paths", "reuse: false\npaths", front),
         (FRONT, "cat,", "cat, -u,", front),
+        (FRONT, "reads: []", "reads: [], env: { B: two }", front),
+        (FRONT, "reads: []", "reads: [], request: { PORT: port }", front),
+        (FRONT, "reads: []", "reads: [], wrap: [env]", front),
+        (FRONT, "reads: []", "reads: [], looks: [web/new]", front),
+        (FRONT, "reads: []", "reads: [], writes: [web/made]", front),
+        (FRONT, "web/input]", "input], root: web", front),
+        // The same words in another way, the order alone, and which passes count.
+        (FRONT, "web/input]", "\"{file}\"], args: { file: web/input }", &[]),
+        (FRONT, "reads: []", "reads: [], after: [side.ui]", &[]),
+        (FRONT, "reads: []", "reads: [], reuse: whole", &[]),
         (BASE, "base/**", "base/**, more/**", front),
         (SIDE, "paths", "env: { B: one }\npaths", side),
     ] {

@@ -230,3 +230,49 @@ fn another_value_that_the_wrap_sets_runs_the_target_again() {
     assert!(!reused(&project, dir));
     assert!(reused(&project, dir));
 }
+
+/// MSBuild looks for them in each folder above a project, so they count where the boundary holds
+/// the project alone.
+#[test]
+fn a_pass_rests_on_the_settings_above_the_boundary() {
+    let project = passing();
+    let dir = project.sample.dir.path();
+    project.configure("paths = ['**']", "paths = ['A/**']");
+    project.sample.write("Directory.Build.props", "<Project/>");
+    commit(dir, "settings of every project");
+    assert!(!reused(&project, dir));
+    assert!(reused(&project, dir));
+    for (file, text) in [
+        ("Directory.Build.props", "<Project></Project>"),
+        ("Directory.Packages.props", "<Project/>"),
+        ("nuget.config", "<configuration/>"),
+        ("global.json", "{}"),
+    ] {
+        project.sample.write(file, text);
+        assert!(!reused(&project, dir), "{file}");
+        assert!(reused(&project, dir), "{file}");
+    }
+    project.sample.write("notes.md", "elsewhere");
+    assert!(reused(&project, dir));
+}
+
+/// NuGet's settings can hold a password, so nobody looks inside: another time of the same content
+/// counts as an edit.
+#[test]
+fn a_pass_rests_on_nugets_settings_by_their_time_alone() {
+    let project = passing();
+    let dir = project.sample.dir.path();
+    project.configure("paths = ['**']", "paths = ['A/**']");
+    project.sample.write("nuget.config", "<configuration/>");
+    commit(dir, "the project alone");
+    assert!(!reused(&project, dir));
+    assert!(reused(&project, dir));
+    let file = std::fs::File::options()
+        .write(true)
+        .open(dir.join("nuget.config"));
+    let file = file.expect("the settings");
+    file.set_modified(std::time::UNIX_EPOCH)
+        .expect("an old time");
+    assert!(!reused(&project, dir));
+    assert!(reused(&project, dir));
+}

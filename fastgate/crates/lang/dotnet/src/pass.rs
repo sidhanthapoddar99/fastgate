@@ -5,14 +5,12 @@
 use crate::AFTER_SDK;
 use crate::project::{is, is_project};
 use crate::sdk;
-use fastgate_run::language::{Fact, PassInputs};
+use fastgate_run::language::{Fact, PassInputs, size_and_time};
 use std::collections::BTreeMap;
-use std::fs::Metadata;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
 
 /// What the build and the compiler read in every folder above a project.
-const ABOVE: [&str; 9] = [
+pub(crate) const ABOVE: [&str; 9] = [
     "global.json",
     "Directory.Build.props",
     "Directory.Build.targets",
@@ -24,7 +22,7 @@ const ABOVE: [&str; 9] = [
     ".globalconfig",
 ];
 /// NuGet's settings may hold a password, so they count by size and time and are never opened.
-const NUGET_ABOVE: [&str; 3] = ["nuget.config", "NuGet.config", "NuGet.Config"];
+pub(crate) const NUGET_ABOVE: [&str; 3] = ["nuget.config", "NuGet.config", "NuGet.Config"];
 /// Where NuGet keeps a user's settings and a machine's, each below the folder a variable names.
 const NUGET: [(&str, &str); 6] = [
     ("DOTNET_CLI_HOME", ".nuget/NuGet/NuGet.Config"),
@@ -129,7 +127,7 @@ fn versions(install: &Path, facts: &mut Vec<Fact>) -> Result<(), String> {
         let mut held = Vec::new();
         for entry in std::fs::read_dir(&list).map_err(unread)? {
             let entry = entry.map_err(unread)?;
-            let when = stamp(&entry.metadata().map_err(unread)?);
+            let when = size_and_time(&entry.metadata().map_err(unread)?);
             held.push(format!("{} {when}", entry.file_name().to_string_lossy()));
             // `shared` and `packs` hold one folder of versions for each of their frameworks.
             if list.parent() == Some(install) && entry.path().is_dir() && !list.ends_with("sdk") {
@@ -143,16 +141,8 @@ fn versions(install: &Path, facts: &mut Vec<Fact>) -> Result<(), String> {
     Ok(())
 }
 
-fn stamp(meta: &Metadata) -> String {
-    let time = meta.modified().ok();
-    let time = time.and_then(|time| time.duration_since(UNIX_EPOCH).ok());
-    format!("{} {}", meta.len(), time.unwrap_or_default().as_nanos())
-}
-
 fn unopened(file: &Path, facts: &mut Vec<Fact>) {
-    if let Ok(meta) = file.metadata() {
-        facts.push(Fact::plain(file.display().to_string(), stamp(&meta)));
-    }
+    facts.extend(Fact::unopened(file.display().to_string(), file));
 }
 
 /// A floating version takes the newest package there is on the day of its restore, unless each

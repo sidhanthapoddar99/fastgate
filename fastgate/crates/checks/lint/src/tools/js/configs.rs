@@ -3,7 +3,7 @@
 //! JavaScript file is checked.
 
 mod inheritance;
-pub(crate) mod leads;
+pub mod leads;
 
 use crate::inputs::configs::shown;
 use crate::inputs::snapshot::Snapshot;

@@ -1,0 +1,10 @@
+# Config, project detection, selection and Git facts.
+paths: [fastgate/crates/project/**]
+uses: [shared, data, schemas, skill]
+language: rust
+root: fastgate
+
+test:
+  unit:
+    packages: [fastgate-workspace, fastgate-merge]
+    reads: [.fastgate/**]  # one test compares these boundaries with Cargo's graph

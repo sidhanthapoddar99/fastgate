@@ -1,7 +1,7 @@
 //! Which test files a group hands to its test tool.
 
 use super::At;
-use crate::config::form::facts::{Facts, Globs, is_test};
+use crate::config::form::facts::{Facts, Globs, Unread};
 use crate::config::form::keys::words::{Text, Texts};
 use crate::config::form::lower::out::placed;
 use crate::config::keys::target::Runner;
@@ -14,6 +14,8 @@ pub(crate) enum Files {
     None,
     Whole,
     Named(Texts),
+    /// Each file must be named to the tool, and its settings do not show which ones are tests.
+    Unread(Text, Unread),
 }
 
 /// One question about the files of a group: which of them the tool gets.
@@ -25,8 +27,9 @@ struct Search<'a> {
     /// The list that chooses, each `{a,b}` as entries of their own.
     written: Texts,
     globs: Globs,
-    /// Whether the group names its files, or takes those of the boundary.
-    own: bool,
+    /// The entries of the group's own list that name files, such as `check_*.py`. Whoever wrote
+    /// one says that these are tests.
+    tests: Globs,
 }
 
 pub(crate) fn of(facts: &Facts<'_>, at: &At<'_>, runner: Runner) -> Files {
@@ -46,8 +49,8 @@ pub(crate) fn of(facts: &Facts<'_>, at: &At<'_>, runner: Runner) -> Files {
         runner,
         cwd: &at.folder().value,
         globs: Globs::new(written.iter().map(|glob| glob.value.as_str())),
+        tests: Globs::new(own.iter().map(|glob| glob.value.as_str()).filter(|glob| says(glob))),
         written,
-        own: !own.is_empty(),
     };
     // A list of folders stays a list of folders, so a new file in one of them changes no command.
     match folders(&search.written) {
@@ -90,19 +93,27 @@ impl Search<'_> {
             && roots.iter().all(|root| !within(path, &root.value))
     }
 
-    fn is_test(&self, path: &str) -> bool {
-        let whole = |glob: &Text| glob.value == path;
+    /// Whether the group can hand this file to its tool.
+    fn can(&self, path: &str) -> bool {
         self.has(path)
             && self.named(path).is_some()
             && self.at.scope.holds(path)
-            && (is_test(self.runner, path) || (self.own && self.written.iter().any(whole)))
             && holds(&self.globs, &self.written, path)
+    }
+
+    fn is_test(&self, facts: &Facts<'_>, path: &str) -> bool {
+        (facts.takes(self.runner, path) || self.tests.holds(path)) && self.can(path)
+    }
+
+    /// Whether the file is a test, or only the tool can say so.
+    fn may_be(&self, facts: &Facts<'_>, path: &str) -> bool {
+        self.is_test(facts, path) || (facts.unread(self.runner, path).is_some() && self.can(path))
     }
 
     fn folders(&self, facts: &Facts<'_>, folders: &[Text]) -> Files {
         let tested = |folder: &&Text| {
             self.at.is_made(&folder.value)
-                || facts.any_file(&folder.value, &|path| self.is_test(path))
+                || facts.any_file(&folder.value, &|path| self.may_be(facts, path))
         };
         let folders: Vec<&Text> = folders.iter().filter(tested).collect();
         if folders.is_empty() {
@@ -120,12 +131,20 @@ impl Search<'_> {
 
     fn files(&self, facts: &Facts<'_>) -> Files {
         let mut files = Vec::new();
+        let mut open = None;
         for base in &self.globs.bases {
             facts.each_file(base, &mut |path| {
-                if self.is_test(path) {
+                if self.is_test(facts, path) {
                     files.push(path.to_owned());
+                } else if open.is_none() && self.can(path) {
+                    open = facts.unread(self.runner, path);
                 }
             });
+        }
+        let asks = |glob: &&Text| folders(std::slice::from_ref(*glob)).is_none();
+        let glob = self.written.iter().find(asks).or_else(|| self.written.first());
+        if let Some((open, glob)) = open.zip(glob) {
+            return Files::Unread(glob.clone(), open);
         }
         // What a recipe makes may not be there yet, so its name is taken as it stands.
         let made = self.written.iter().map(|at| at.value.as_str());
@@ -161,6 +180,13 @@ fn holds(globs: &Globs, written: &[Text], path: &str) -> bool {
         !plain.starts_with('!') && within(path, plain)
     };
     globs.holds(path) || written.iter().any(folder)
+}
+
+/// Whether an entry names files, and not only a folder or an ending: `check_*.py`, not `*.py`.
+fn says(glob: &str) -> bool {
+    let name = glob.rsplit('/').next().unwrap_or(glob);
+    let stem = name.rsplit_once('.').map_or("", |(stem, _)| stem);
+    !glob.starts_with('!') && stem.contains(char::is_alphanumeric)
 }
 
 fn is_glob(text: &str) -> bool {

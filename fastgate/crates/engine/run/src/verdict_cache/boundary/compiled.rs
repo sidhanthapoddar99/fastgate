@@ -1,8 +1,9 @@
 //! The files a target's build read that no line of the config leads to. Their target is selected
 //! for an edit to one from the project's list, and a warning names the line that needs no list.
 
+use crate::language::Languages;
 use crate::process::redact::Redactor;
-use crate::verdict_cache::Run;
+use crate::verdict_cache::{Run, settings::Place};
 use fastgate_diag::{Diagnostic, codes::config::COMPILED_READ};
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::select::{Changes, SelectionKind, select};
@@ -33,7 +34,8 @@ impl Run<'_> {
         }
         let new = self.store.keep_compiled(target, &read);
         let prefix = self.place.repo.prefix.clone();
-        let shown = warning(self.loaded, (target, &new), &prefix, self.redactor(), SHOWN);
+        let known = (self.loaded, self.languages);
+        let shown = warning(known, (target, &new), &prefix, self.redactor(), SHOWN);
         self.wrong.extend(shown);
     }
 }
@@ -42,7 +44,7 @@ impl Run<'_> {
 /// nothing of one that an edit already leads from to `target`, or that is gone. `prefix` is the
 /// project's folder below the top.
 pub fn warning(
-    loaded: &Loaded,
+    (loaded, languages): (&Loaded, &Languages<'_>),
     (target, read): (&str, &[String]),
     prefix: &str,
     redactor: &Redactor,
@@ -59,8 +61,10 @@ pub fn warning(
         return None;
     }
     let own = |path: &'_ String| path.strip_prefix(prefix).map(str::to_owned);
+    let settings = Place::of(languages, (loaded, prefix), target);
     let paths: Vec<String> = read
         .iter()
+        .filter(|path| !settings.iter().any(|place| place.takes(path)))
         .filter_map(own)
         .filter(|path| loaded.root.join(path).exists() && !leads(loaded, target, path))
         .filter_map(|path| redactor.visible_ignored(Path::new(&path)))
