@@ -1,8 +1,9 @@
 //! Which targets wait for a block that must run: those that name it, those whose keys count a file
 //! that it writes, and those that would keep no pass beside it.
 
+use super::Moment;
 use super::files::{covers, is_glob};
-use crate::verdict_cache::with_depended;
+use crate::verdict_cache::{counts_every_file, with_depended};
 use fastgate_workspace::boundary::{Scope, Tracking, default_ignored};
 use fastgate_workspace::config::{Block, Loaded};
 use fastgate_workspace::select::Pattern;
@@ -10,11 +11,11 @@ use fastgate_workspace::select::chosen::taken;
 use std::collections::{BTreeMap, BTreeSet};
 use std::iter::successors;
 
-/// The blocks of `due` that must end before each of `targets` starts. A target that waits for none
-/// of them is not in the answer.
+/// The blocks of `due` that must end before each of `targets` starts, as `moment` saw the checkout.
+/// A target that waits for none of them is not in the answer.
 pub fn awaited<'t>(
     loaded: &Loaded,
-    due: &BTreeMap<String, String>,
+    (due, moment): (&BTreeMap<String, String>, &Moment),
     targets: impl IntoIterator<Item = &'t str>,
 ) -> BTreeMap<String, BTreeSet<String>> {
     let recipes = &loaded.config.recipes;
@@ -23,7 +24,7 @@ pub fn awaited<'t>(
     let written: Vec<_> = written.collect();
     let waits = |target: &'t str| {
         let named = recipes.needed([target]);
-        let reader = Reader::of(loaded, target);
+        let reader = Reader::of(loaded, moment, target);
         let blocks = written.iter();
         let blocks = blocks
             .filter(|(name, written)| named.contains(name.as_str()) || reader.counts(written));
@@ -82,12 +83,12 @@ struct Reader {
     named: Vec<String>,
     /// The folder that holds what each of those globs names.
     folders: BTreeSet<String>,
-    /// Its paths, or `None` when nobody knows what it opens.
+    /// Its paths, or `None` when every file counts or nobody knows what it opens.
     scope: Option<Scope>,
 }
 
 impl Reader {
-    fn of(loaded: &Loaded, target: &str) -> Self {
+    fn of(loaded: &Loaded, moment: &Moment, target: &str) -> Self {
         let model = loaded.compiled.model();
         let own = model.targets.get(target);
         let database = own.and_then(|own| model.databases.get(own.database.as_ref()?));
@@ -102,7 +103,11 @@ impl Reader {
         let services: Vec<_> = services.flatten().collect();
         let table = loaded.project.target.get(target);
         let table = table.map(|table| &table.value);
+        // Without a look no target has a pass to lose.
+        let look = moment.look(loaded);
+        let every = look.is_ok_and(|look| counts_every_file(loaded, look, target));
         let known = table.filter(|at| at.boundary.is_some() && at.says_reads != Some(false));
+        let known = known.filter(|_| !every);
         let project = (&loaded.project, &loaded.compiled);
         let globs = spelled(named.chain(&services));
         let holds = |glob: &String| match is_glob(glob) {

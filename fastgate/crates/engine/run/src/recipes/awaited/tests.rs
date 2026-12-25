@@ -1,4 +1,5 @@
 use super::*;
+use crate::verdict_cache::Look;
 use fastgate_workspace::config::{Find, LoadOptions, load};
 
 #[test]
@@ -49,7 +50,10 @@ fn a_target_waits_for_the_blocks_that_it_names_or_counts() {
         target("other", "reads = ['gen/{slower,others}/**']"),
         target("top", "reads = ['seed']"),
         target("sub", "reads = ['web/seed']"),
+        target("always", "reads = ['web/seed']\ncache-inputs = 'never'"),
+        target("hides", "reads = ['web/seed']").replace("'true'", "'sh', 'tools/hide.sh'"),
     ];
+    write("tools/hide.sh", "part=$(cat seed)\nsh \"tools/$part.sh\"\n");
     write("fastgate.toml", &recipes.concat());
     for path in [
         "gen/first",
@@ -80,9 +84,11 @@ fn a_target_waits_for_the_blocks_that_it_names_or_counts() {
     let due = due.map(|name| (name.to_owned(), String::new())).into();
     let waits = |loaded: &Loaded| {
         let targets = [
-            "named", "keeps", "reads", "other", "top", "sub", "owns", "whole",
+            "named", "keeps", "reads", "other", "top", "sub", "owns", "whole", "always", "hides",
         ];
-        let rows = awaited(loaded, &due, targets).into_iter();
+        let look = Look::of_names(loaded, vec!["tools/hide.sh".to_owned()]);
+        let moment = Moment::at(Some(&look.into()));
+        let rows = awaited(loaded, (&due, &moment), targets).into_iter();
         let rows = rows.map(|(target, blocks)| {
             let blocks: Vec<_> = blocks.into_iter().collect();
             format!("{target}: {}", blocks.join(" "))
@@ -90,6 +96,9 @@ fn a_target_waits_for_the_blocks_that_it_names_or_counts() {
         rows.collect::<Vec<_>>()
     };
     let mut want = vec![
+        // Every file counts for one that always runs, and for one whose script hides a name.
+        "always: aside built first silent slow",
+        "hides: aside built first silent slow",
         "named: first slow",
         "owns: first slow",
         "reads: first slow",
@@ -99,11 +108,11 @@ fn a_target_waits_for_the_blocks_that_it_names_or_counts() {
     for folder in ["gen", "side"] {
         std::fs::remove_dir_all(dir.path().join(folder)).expect("removed");
     }
-    want.insert(3, "top: aside first slow");
+    want.insert(5, "top: aside first slow");
     assert_eq!(waits(&loaded), want, "the folders come to the main folder");
     // Nobody knows what a command opens that does not say it.
     let silent = loaded.project.target.get_mut("sub").expect("it is there");
     silent.value.says_reads = Some(false);
-    want.insert(3, "sub: aside built first silent slow");
+    want.insert(5, "sub: aside built first silent slow");
     assert_eq!(waits(&loaded), want);
 }

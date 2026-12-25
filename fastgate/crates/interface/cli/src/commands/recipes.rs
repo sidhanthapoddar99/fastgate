@@ -53,7 +53,7 @@ impl Due {
         loaded: &Loaded,
         targets: impl IntoIterator<Item = &'t str>,
     ) -> BTreeMap<String, BTreeSet<String>> {
-        awaited(loaded, &self.blocks, targets)
+        awaited(loaded, (&self.blocks, &self.moment), targets)
     }
 }
 

@@ -18,6 +18,7 @@ use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::keys::{resource::ResourceDef, service::ServiceDef};
 use fastgate_workspace::config::{Loaded, Run, RunKind, Step};
 use fastgate_workspace::git::Repo;
+pub(crate) use hidden::counts_every_file;
 pub use hidden::{check_scripts, hidden_by, trusted_reads};
 pub use look::Look;
 use std::collections::{BTreeMap, BTreeSet};
