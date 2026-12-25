@@ -8,6 +8,7 @@ Fixed
 - Project-file type checks (`tsc`, `bun-check`) are no longer created for a boundary whose source files are all excluded by `except`.
 - Web test runners (Bun, Vitest, Jest) now run only the exact chosen files or folders instead of substring- or regex-matching copies in other folders or sibling names.
 - A non-Rust data file inside another Cargo crate listed in a boundary's `paths` no longer pulls that crate into the boundary's Cargo packages, while editing the file still selects the boundary's checks.
+- `fastgate check` now reports a missing `bunfig` file relative to the folder where the tests run (skipping files made by a recipe), and the skill template and docs match that path.
 
 ## 0.9.1
 

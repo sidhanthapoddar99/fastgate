@@ -2,6 +2,7 @@
 //! exit 0. Configuration errors exit 2. A check that could not run exits 3.
 
 mod absent;
+mod bunfig;
 mod compiled;
 mod declared;
 mod imports;
@@ -323,6 +324,7 @@ fn findings_with_look(
     diagnostics.extend(fastgate_run::verdict_cache::check_data_names(loaded));
     diagnostics.extend(fastgate_run::verdict_cache::check_resource_inputs(loaded));
     diagnostics.extend(fastgate_run::session::check_programs(loaded));
+    diagnostics.extend(bunfig::errors(loaded));
     if let Some(script_notes) = precomputed_scripts {
         diagnostics.extend(script_notes);
     } else if let Some(look) = look {

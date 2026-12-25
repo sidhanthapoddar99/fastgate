@@ -110,7 +110,7 @@ test:                               # `test: false`: fastgate runs none of its t
     files: ["web/src/**/*.test.ts"] # Python, TypeScript, JavaScript: in place of `packages`
     tool: bun                       # vitest, jest, bun; normal: from the language's file
     runtime: node                   # what runs Vitest: node, bun
-    bunfig: web/bunfig.toml         # settings of `bun test`
+    bunfig: bunfig.toml             # settings of `bun test`, from the folder where the tests run
     isolate: false                  # `bun test`: each file has globals of its own
     split: false                    # pytest: the test files in several groups at once
     project: tests/Shop.csproj      # C#: the solution or project to test

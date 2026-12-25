@@ -191,3 +191,57 @@ fn check_suggests_consolidating_tracked_integration_binaries() {
         [format!("hint: {hint}")]
     );
 }
+
+#[test]
+fn check_names_a_missing_bunfig_relative_to_its_run_folder() {
+    let sample = Sample::new();
+    sample.write("web/package.json", "{\"private\":true}\n");
+    sample.write("web/bunfig.toml", "[test]\n");
+    sample.write("web/a.test.ts", "test('ok', () => {});\n");
+    sample.config(&[(
+        "boundaries/web.yaml",
+        "language: typescript\npaths: [web/**]\nlint: false\nformat: false\ntypecheck: false\n\
+         test:\n  unit:\n    tool: bun\n    root: web\n    bunfig: web/bunfig.toml\n",
+    )]);
+    common::git(sample.dir.path(), &["add", "-A"]);
+
+    let (doc, out) = sample.json(&["check"]);
+    assert_eq!(code(&out), 2, "{doc:#}");
+    assert!(codes(&doc).iter().any(|c| c == "FG2013"), "{doc:#}");
+    let rendered = doc["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|d| d["rendered"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        rendered.contains("web/bunfig.toml") && rendered.contains("bunfig: bunfig.toml"),
+        "{rendered}"
+    );
+
+    sample.config(&[(
+        "boundaries/web.yaml",
+        "language: typescript\npaths: [web/**]\nlint: false\nformat: false\ntypecheck: false\n\
+         test:\n  unit:\n    tool: bun\n    root: web\n    bunfig: bunfig.toml\n",
+    )]);
+    let (doc, out) = sample.json(&["check"]);
+    assert_eq!(code(&out), 0, "{doc:#}");
+    assert!(!codes(&doc).iter().any(|c| c == "FG2013"), "{doc:#}");
+
+    sample.config(&[
+        (
+            "recipes/make-bunfig.yaml",
+            "run: [sh, -c, 'echo > web/gen.toml']\nreads: []\nwrites: [web/gen.toml]\n",
+        ),
+        (
+            "boundaries/web.yaml",
+            "language: typescript\npaths: [web/**]\nlint: false\nformat: false\ntypecheck: false\n\
+             recipes: [make-bunfig]\n\
+             test:\n  unit:\n    tool: bun\n    root: web\n    bunfig: gen.toml\n",
+        ),
+    ]);
+    let (doc, out) = sample.json(&["check"]);
+    assert_eq!(code(&out), 0, "{doc:#}");
+    assert!(!codes(&doc).iter().any(|c| c == "FG2013"), "{doc:#}");
+}

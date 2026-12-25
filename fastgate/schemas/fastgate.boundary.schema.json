@@ -914,7 +914,7 @@
             "number",
             "boolean"
           ],
-          "description": "For Bun: its settings file. Normal: the language's file."
+          "description": "For Bun: its settings file, from the folder where the tests run. Normal: the language's file."
         },
         "isolate": {
           "type": "boolean",

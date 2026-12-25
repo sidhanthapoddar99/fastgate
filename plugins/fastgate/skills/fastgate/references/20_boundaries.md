@@ -290,7 +290,7 @@ Without a version any one runs, and its version counts for the pass. The test to
 |---|---|
 | `tools` | `lint`: oxlint. `format`: oxfmt. `typecheck`: `bun` or `tsc`. `test`: `vitest`, `jest` or `bun` |
 | `runtime` | what runs Vitest: `node` (normal) or `bun` |
-| `bunfig`, `isolate` | for `bun test`: its settings file, and globals of its own for each file (normal `true`) |
+| `bunfig`, `isolate` | for `bun test`: its settings file (from the folder where the tests run), and globals of its own for each file (normal `true`) |
 
 A JavaScript boundary takes these too. `javascript.yaml` holds only what differs there. JavaScript has no type check.
 
