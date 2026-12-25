@@ -26,8 +26,8 @@ fn external<'a>(loaded: &Loaded, jobs: impl Iterator<Item = &'a JobId>) -> Optio
             if let Some(service) = &spec.service {
                 return Some(format!(
                     "`{}` needs Linux with systemd, because it stays on after the run. Here, give \
-                     the line of its `run` that starts it `background: true`, and no `cleanup` \
-                     under `refresh`: then it ends with the run",
+                     the line of its `run` that starts it `background: true`, and take `refresh` \
+                     out: then it ends with the run, and all its tests share it",
                     service.name
                 ));
             }

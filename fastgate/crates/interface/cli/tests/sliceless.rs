@@ -88,57 +88,33 @@ mod macos {
     const SECRET: &str = "sliceless-secret";
     const WATCHED: &str =
         "    run:\n      - { run: [sh, -c, 'exec sleep 60'], background: true }\n";
-    const FRESH_COPY: &str = "    refresh:
-      run: [sh, -c, 'f=$(mktemp \"$DATA_DIR/copy.XXXXXX\"); echo seed > \"$f\"; echo \"DATA=$f\" > \"$FASTGATE_ENV\"']
-";
+    /// Each test asks for a copy of its own, as a Rust case and as a file of an `each` command.
     const EACH_BOUNDARY: &str = "\
 paths: ['**']
-language: rust
-lint: false
-format: false
-typecheck: false
-test:
-  a:
-    programs: [lib]
-    resources: [web.main: { refresh: each-test }]
 custom:
+  a: { type: test, run: [sh, test.sh], reads: [], resources: [web.main: { refresh: true }] }
   b:
     type: test
     each: ['cases/*.txt']
-    run: [sh, file.sh, '{file}']
+    run: [sh, test.sh, '{file}']
     reads: []
     resources: [web.main: { refresh: each-test }]
 ";
-    const CASES: &str = r#"#[cfg(test)]
-mod tests {
-    fn check() {
-        use std::{env::var, fs, io::Write};
-        let path = var("DATA").unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap().trim(), "seed");
-        fs::write(&path, "dirty").unwrap();
-        let mut marks = fs::OpenOptions::new().create(true).append(true).open("MARKS").unwrap();
-        writeln!(marks, "{path}").unwrap();
-    }
-    #[test]
-    fn one() { check() }
-    #[test]
-    fn two() { check() }
-}
-"#;
 
+    /// The files of a service last as long as its program, and an unchanged check starts neither.
     #[test]
-    fn each_test_gets_its_own_files_and_an_unchanged_one_starts_nothing() {
+    fn the_checks_of_a_run_share_a_service_s_files_and_an_unchanged_one_starts_nothing() {
         let resource = format!(
-            "    request: {{ DATA_DIR: folder }}\n    reads: []\n{WATCHED}    ready: ['true']\n{FRESH_COPY}    export: [DATA]\n"
+            "    request: {{ DATA_DIR: folder }}\n    reads: []\n{WATCHED}      - [sh, -c, 'echo seed > \"$DATA_DIR/data\"; echo \"DATA=$DATA_DIR/data\" > \"$FASTGATE_ENV\"']\n    ready: ['true']\n    export: [DATA]\n"
         );
         let test = "set -eu\ntest \"$(cat \"$DATA\")\" = seed\necho \"$DATA\" >> 'MARKS'\n";
-        let place = Place::new(&resource, "web.main: { refresh: true }", test);
+        let place = Place::new(&resource, "web.main", test);
         let (code, doc) = place.run(&["api.a", "api.b"], &[]);
         assert_eq!(code, Some(0), "{doc:#}");
         let marks = place.marks();
-        assert_eq!(marks.len(), 2);
-        assert_ne!(marks[0], marks[1]);
-        assert!(marks.iter().all(|file| !PathBuf::from(file).exists()));
+        assert_eq!(marks.len(), 2, "{marks:?}");
+        assert_eq!(marks[0], marks[1]);
+        assert!(!PathBuf::from(&marks[0]).exists(), "{marks:?}");
         let (code, doc) = place.run(&["api.a", "api.b"], &[]);
         assert_eq!(code, Some(0), "{doc:#}");
         assert_eq!(place.marks(), marks);
@@ -157,32 +133,30 @@ mod tests {
         assert!(!text.contains(SECRET) && !place.path("marks").exists());
     }
 
-    /// Each Rust case and each file of an `each` command dirties a copy that no other one sees.
+    /// A program in the background belongs to the whole run, so it gives no fresh copy. The run
+    /// says so and starts no test, because a test that got the shared one could be wrong.
     #[test]
-    fn each_rust_case_and_each_file_gets_its_own_copy() {
+    fn a_fresh_copy_of_a_program_in_the_background_is_refused() {
         let resource = format!(
-            "    request: {{ DATA_DIR: folder }}\n    reads: []\n{WATCHED}    ready: ['true']\n{FRESH_COPY}    export: [DATA]\n"
+            "    request: {{ DATA_DIR: folder }}\n    reads: []\n{WATCHED}    ready: ['true']\n    refresh:\n      run: ['true']\n"
         );
-        let script = "set -eu\ntest \"$(cat \"$DATA\")\" = seed\necho dirty > \"$DATA\"\necho \"$DATA\" >> 'MARKS'\n";
-        let manifest = "[package]\nname = \"cases\"\nversion = \"0.0.0\"\nedition = \"2024\"\n";
-        let lock = "version = 4\n\n[[package]]\nname = \"cases\"\nversion = \"0.0.0\"\n";
-        let files = [
-            ("Cargo.toml", manifest),
-            ("Cargo.lock", lock),
-            (".gitignore", "/target/\n"),
-            ("src/lib.rs", CASES),
-            ("file.sh", script),
-            ("cases/one.txt", "one"),
-            ("cases/two.txt", "two"),
-        ];
+        let files = [("test.sh", "touch 'MARKS'\n"), ("cases/one.txt", "one")];
         let place = Place::of(&resource, EACH_BOUNDARY, &files);
-        let (code, doc) = place.run(&["api.a", "api.b"], &[]);
-        assert_eq!(code, Some(0), "{doc:#}");
-        let mut marks = place.marks();
-        assert!(marks.iter().all(|file| !PathBuf::from(file).exists()));
-        marks.sort();
-        marks.dedup();
-        assert_eq!(marks.len(), 4, "{marks:?}");
+        for (check, why) in [
+            (
+                "api.a",
+                "a service in the background belongs to the whole run",
+            ),
+            (
+                "api.b",
+                "a program in the background has no copy for each test",
+            ),
+        ] {
+            let (code, doc) = place.run(&[check], &[]);
+            assert_eq!(code, Some(3), "{doc:#}");
+            assert!(doc.to_string().contains(why), "{doc:#}");
+            assert!(place.marks().is_empty() && !place.path("marks").exists());
+        }
     }
 
     /// A `background: true` server lives as long as the tests that use it and is gone afterwards.
