@@ -20,6 +20,10 @@ const ORDER: [&str; 11] = [
     "",
 ];
 
+/// The new file of a computer whose old settings need none.
+pub(super) const NOTHING: &str =
+    "# The settings of this computer, for every project. Nothing is set.\n";
+
 pub(super) fn write(draft: &mut Draft<'_>) {
     let header = draft.comments.header(std::path::Path::new(OLD_MAIN));
     let mut map = Map::open();

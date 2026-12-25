@@ -71,7 +71,11 @@ pub fn new_home(home: &Path) -> Result<NewForm, Vec<Diagnostic>> {
     let old = Old::home(home)?;
     let mut draft = Draft::new(&old);
     home::write(&mut draft);
-    Ok(finished(draft))
+    let mut form = finished(draft);
+    // This file says that the computer has moved, so it is there when no setting needs it too.
+    let main = form.files.entry(fastgate_base::config_files::MAIN.into());
+    main.or_insert_with(|| home::NOTHING.to_owned());
+    Ok(form)
 }
 
 fn finished(draft: Draft<'_>) -> NewForm {

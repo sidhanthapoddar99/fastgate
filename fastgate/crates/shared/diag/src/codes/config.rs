@@ -567,9 +567,7 @@ pub const OLD_LAYOUT: Code = Code {
     explain: "The project still has a `fastgate.toml`, and no `.fastgate/fastgate.yaml` that \
 takes its place. From 0.9.0, fastgate reads only the YAML files in `.fastgate/`, so nothing runs \
 before the config is moved. Run `fastgate config migrate`: it shows the new files and writes \
-nothing. Then run it with `--write`. The old files stay until `--remove-old`. As a warning, this \
-code names a `fastgate.toml` in `~/.fastgate` that stands beside the new `fastgate.yaml`, so \
-nothing reads it. fastgate 0.8.1 is the last version that reads the old form. A config \
+nothing. Then run it with `--write`. The old files stay until `--remove-old`. fastgate 0.8.1 is the last version that reads the old form. A config \
 from before 0.4.2 needs its `fastgate config migrate` first, then the one of this version.",
     next: Some("fastgate config migrate"),
 };

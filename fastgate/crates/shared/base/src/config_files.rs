@@ -6,8 +6,6 @@
 pub const MAIN: &str = "fastgate.yaml";
 /// The main file of the form before 0.9.0, which only `fastgate config migrate` reads.
 pub const OLD_MAIN: &str = "fastgate.toml";
-/// The name that the computer's old settings get when they are moved. No fastgate reads it.
-pub const OLD_ASIDE: &str = "fastgate.toml.old";
 
 /// The project's own settings, and the normal values of every check.
 pub const PROJECT: &str = ".fastgate/fastgate.yaml";

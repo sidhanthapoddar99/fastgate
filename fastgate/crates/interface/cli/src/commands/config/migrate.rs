@@ -5,9 +5,9 @@ mod text;
 use crate::commands::load_args::config_file_arg;
 use crate::frame::spec::{Doc, Example, Exit, Failure, Outcome};
 use clap::{Arg, ArgAction, ArgMatches, Command};
-use fastgate_base::config_files::PROJECT;
+use fastgate_base::config_files::{OLD_MAIN, PROJECT};
 use fastgate_diag::{Diagnostic, codes};
-use fastgate_workspace::config::form::home::old_sets;
+use fastgate_workspace::config::form::home::{old_alone, old_beside_new};
 use fastgate_workspace::config::migrate::form::steps::{self, Compared, Moved, Step};
 use fastgate_workspace::config::{CONFIG_DIR, Find, find};
 use serde_json::{Value, json};
@@ -32,7 +32,7 @@ pub(super) const MIGRATE: Doc = Doc {
     failing: &[
         Example {
             run: "fastgate config migrate --global --check",
-            does: "Exit 1: this computer's old settings file is still there",
+            does: "Exit 1: this computer's settings have only the old file",
         },
         Example {
             run: "fastgate config migrate --config missing.toml",
@@ -40,7 +40,7 @@ pub(super) const MIGRATE: Doc = Doc {
         },
         Example {
             run: "fastgate config migrate --global --remove-old",
-            does: "Exit 2: this computer's old file is renamed, and never deleted",
+            does: "Exit 2: this computer's old file stays, because fastgate 0.8 reads it",
         },
     ],
     related: &["config show", "config schema", "check"],
@@ -83,7 +83,8 @@ pub(super) fn command() -> Command {
                 .help("Do it for the settings of this computer, ~/.fastgate/fastgate.toml")
                 .long_help(
                     "Do it for the settings of this computer, ~/.fastgate/fastgate.toml. The old \
-                     file stays beside the new one as fastgate.toml.old.",
+                     file stays as it is, because fastgate 0.8 reads it. Delete it when no \
+                     project of this computer needs 0.8 any more.",
                 ),
         )
         .arg(flag("write", "Write the new files; the old ones stay"))
@@ -164,9 +165,10 @@ fn of_project(m: &ArgMatches) -> Result<(PathBuf, OldFiles), Failure> {
 
 fn of_home(m: &ArgMatches) -> Result<(PathBuf, OldFiles), Failure> {
     let home = global_dir(m)?;
-    let old = PathBuf::from("fastgate.toml");
-    let has_main = old_sets(&home.join(&old));
-    let files = has_main.then_some(old).into_iter().collect();
+    // Beside the new file the old one is only for a fastgate 0.8, so nothing is left to do.
+    let has_main = old_alone(&home).is_some();
+    let old = has_main || old_beside_new(&home).is_some();
+    let files = old.then(|| OLD_MAIN.into()).into_iter().collect();
     Ok((home, OldFiles { files, has_main }))
 }
 
@@ -191,6 +193,9 @@ fn checked(root: &Path, old: &OldFiles, global: bool) -> Outcome {
     let out = outcome(&moved, Step::Show);
     if old.files.is_empty() {
         return out.text("no old config file is there\n");
+    }
+    if global && !old.has_main {
+        return out.text(text::nothing(&moved, global));
     }
     let is_moved = !global && root.join(PROJECT).is_file();
     let next = match (old.has_main, global) {

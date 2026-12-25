@@ -267,6 +267,18 @@ fn a_command_that_follows_a_native_unit_runs_when_only_its_config_changed() {
         if mode[0] == "--delta" {
             commit(root, "a Ruff setting the policy forbids");
         }
+        let base = mode.get(1).unwrap_or(&"HEAD");
+        let (plan, _) = sample.json(&["plan", "--changed", base, "--rung", "lint"]);
+        // The plan names a command that a planned check covers in a list of its own.
+        let list = if extra.is_empty() {
+            "targets"
+        } else {
+            "covered"
+        };
+        for (list, name) in [("targets", "\"app-lint\""), (list, "\"ruff-policy\"")] {
+            let named = plan[list].to_string();
+            assert!(named.contains(name), "{extra}{plan:#}");
+        }
         let doc = gate(&sample, mode, 1);
         assert_eq!(statuses(&doc)[0], "failed", "{extra}{doc:#}");
         assert_eq!(commands(&doc, 0), ["ruff-policy"], "{extra}{doc:#}");
