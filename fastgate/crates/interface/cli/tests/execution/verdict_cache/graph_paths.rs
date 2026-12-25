@@ -238,6 +238,39 @@ fn reuse_whole_narrowed_check_answers_from_graph_without_old_passes() {
     assert_reused(&narrowed, &["all.unit"]);
 }
 
+fn assert_gate_all_reused(gate: &Value, expected_min: usize) {
+    assert!(
+        gate["lease"].is_null(),
+        "whole gate must reuse from graph alone without taking a lease: {gate:#}"
+    );
+    let mut reused_checks = 0usize;
+    for rung in gate["rungs"].as_array().expect("rungs") {
+        let details = &rung["details"];
+        let rows = details["units"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .chain(details["targets"].as_array().into_iter().flatten())
+            .chain(
+                details["commands"]["targets"]
+                    .as_array()
+                    .into_iter()
+                    .flatten(),
+            );
+        for row in rows {
+            assert_eq!(
+                row["cache"]["state"], "reused",
+                "gate rung must reuse from graph alone: {rung:#}"
+            );
+            reused_checks += 1;
+        }
+    }
+    assert!(
+        reused_checks >= expected_min,
+        "expected >={expected_min} native + custom checks reused, got {reused_checks}: {gate:#}"
+    );
+}
+
 #[test]
 fn lint_format_typecheck_and_custom_checks_are_decided_by_the_graph() {
     use crate::common::cargo::{generate_lockfile, write_workspace};
@@ -299,38 +332,7 @@ fn lint_format_typecheck_and_custom_checks_are_decided_by_the_graph() {
     assert!(delete_passes(&cache) > 0, "old passes existed");
     check_unit(&run_cmd(lint), "reused");
     let gate_reused = run_cmd(gate);
-    assert!(
-        gate_reused["lease"].is_null(),
-        "whole gate must reuse from graph alone without taking a lease: {gate_reused:#}"
-    );
-    let mut reused_checks = 0usize;
-    for rung in gate_reused["rungs"].as_array().expect("rungs") {
-        let details = &rung["details"];
-        for key in ["units", "targets"] {
-            if let Some(rows) = details[key].as_array() {
-                for row in rows {
-                    assert_eq!(
-                        row["cache"]["state"], "reused",
-                        "gate rung must reuse from graph alone: {rung:#}"
-                    );
-                    reused_checks += 1;
-                }
-            }
-        }
-        if let Some(rows) = details["commands"]["targets"].as_array() {
-            for row in rows {
-                assert_eq!(
-                    row["cache"]["state"], "reused",
-                    "custom check in gate must reuse from graph alone: {rung:#}"
-                );
-                reused_checks += 1;
-            }
-        }
-    }
-    assert!(
-        reused_checks >= 5,
-        "expected >=5 native + custom checks reused, got {reused_checks}: {gate_reused:#}"
-    );
+    assert_gate_all_reused(&gate_reused, 5);
 
     // 3. Re-prime both stores, then remove run-graphs while keeping old passes:
     // every check must run fresh (old passes must not decide under decide).

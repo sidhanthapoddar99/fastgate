@@ -105,8 +105,11 @@ impl Run<'_> {
         let own = self.asked(target);
         let is_part = own != Asked::All;
         let keeps_parts = self.target_reuse(target) != Reuse::Whole;
+        // Shadow mode runs the target to compare it with the pass, so a whole-target green can
+        // only answer a narrowed run when a filter recalls the chosen cases.
+        let whole_checkable = self.shadow.is_none() || self.filters.on(target).is_some();
         let asked = [
-            (Asked::All, true, is_part),
+            (Asked::All, true, is_part && whole_checkable),
             (own, false, !is_part || keeps_parts),
         ];
         let (mut unsaid, mut none) = (None, None);
