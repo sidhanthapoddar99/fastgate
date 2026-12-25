@@ -361,7 +361,7 @@ fn a_failure_after_an_input_was_put_back_ends_the_pass_over_it() {
 
 /// A project whose recipe writes the line `text` to `file` while `.git` holds `back`.
 fn puts_back(app: &str, text: &str, file: &str) -> Project {
-    let command = format!("test ! -e .git/back || echo {text} > {file}");
+    let command = format!("if [ -e .git/back ]; then echo {text} > {file}; sleep 0.05; fi");
     behind(app, &command, file)
 }
 

@@ -2,9 +2,9 @@
 use super::files::{COMMAND, Kind, PYTEST, RUST, WATCHED, project};
 use crate::commands::db::workers::require_room;
 use fastgate_base::RunId;
-use fastgate_queue::history::{Measured, MeasuredRun, WorkloadHistory};
+use fastgate_queue::history::WorkloadHistory;
 use fastgate_queue::launch::Interrupt;
-use fastgate_queue::{Ended, Finished, Lease, Probe, Queue, Store};
+use fastgate_queue::{Lease, Probe, Queue, Store};
 use fastgate_schedule::schedule::{Reason, Verdict};
 use fastgate_schedule::{Ask, Class, Limits, Machine, Request, Wait};
 use fastgate_workspace::config::Loaded;
@@ -119,31 +119,6 @@ fn released(lease: Lease) -> u64 {
     memory
 }
 
-/// A run that ended well and used `peak` bytes.
-fn used(peak: u64) -> MeasuredRun {
-    let finished = Finished {
-        ended: Ended::Exited(Default::default()),
-        wall_ms: 1,
-        left: 0,
-        measured: Some(Measured {
-            at_ms: 1,
-            wall_ms: 1,
-            cpu_usec: None,
-            peak,
-        }),
-        cap_at_peak: None,
-        hard_memory_limit: false,
-        memory_max_events: 0,
-        kernel_memory_peak: None,
-        write_cap: None,
-        handoff_wait: None,
-        temp: None,
-        unmeasured: None,
-        disk_low: None,
-    };
-    MeasuredRun::judged(&finished, 0).unwrap()
-}
-
 /// The run asks for 12 GiB, and three quarters of that leave a Rust target beside its container
 /// less than one compiler job takes, so it could only stop.
 #[test]
@@ -187,6 +162,33 @@ fn a_run_does_not_wait_for_a_runner_the_machine_can_never_fund() {
 mod linux {
     use super::super::files::linux::{KEPT, in_its_own_home};
     use super::*;
+    use fastgate_queue::history::{Measured, MeasuredRun};
+    use fastgate_queue::{Ended, Finished};
+
+    /// A run that ended well and used `peak` bytes.
+    fn used(peak: u64) -> MeasuredRun {
+        let finished = Finished {
+            ended: Ended::Exited(Default::default()),
+            wall_ms: 1,
+            left: 0,
+            measured: Some(Measured {
+                at_ms: 1,
+                wall_ms: 1,
+                cpu_usec: None,
+                peak,
+            }),
+            cap_at_peak: None,
+            hard_memory_limit: false,
+            memory_max_events: 0,
+            kernel_memory_peak: None,
+            write_cap: None,
+            handoff_wait: None,
+            temp: None,
+            unmeasured: None,
+            disk_low: None,
+        };
+        MeasuredRun::judged(&finished, 0).unwrap()
+    }
 
     /// What a run used, and the cap that stopped one, are the runner's alone, so the container
     /// comes on top. Only the container's own part outlasts the wait for them.

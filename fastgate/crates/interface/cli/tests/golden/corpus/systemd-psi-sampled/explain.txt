@@ -121,6 +121,7 @@ Every error code, its exit code and its title:
   FG2023  2  a FASTGATE_ variable fastgate does not read
   FG2026  2  Git tracks or does not ignore a checkout-local config file
   FG2027  2  the machine settings directory is invalid
+  FG2029  2  the moved machine settings contain a reserve
   FG2030  2  no config key has this name
   FG2035  2  this project requires a newer version of fastgate
   FG2037  2  this setting is never overridden by fastgate
@@ -145,6 +146,7 @@ Every error code, its exit code and its title:
   FG2058  2  a local file changes what a commit's gate runs
   FG2059  2  Git ignores a project configuration file
   FG2060  2  this config was written for a fastgate older than the oldest this one reads
+  FG2061  2  no test uses this resource
   FG2062  2  a resource command needs clearer file inputs
   FG2063  2  a build reads a file that no boundary counts for its target
   FG2064  2  a command of the project runs CTest, and its pass counts no header that the config leaves out

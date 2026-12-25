@@ -19,7 +19,10 @@ fn absorbed_clippy_typecheck_keeps_boundary_follows_and_recipes() {
         ("a/src/lib.rs", ""),
         ("b/Cargo.toml", CRATE_B),
         ("b/src/lib.rs", ""),
-        (".fastgate/recipes/gen.yaml", "run: [\"true\"]\nreads: []\nwrites: [\"b/gen.txt\"]\n"),
+        (
+            ".fastgate/recipes/gen.yaml",
+            "run: [\"true\"]\nreads: []\nwrites: [\"b/gen.txt\"]\n",
+        ),
         (
             ".fastgate/boundaries/a.yaml",
             "paths: [\"a/**\", \"b/Cargo.toml\"]\nlanguage: rust\nlint: true\nformat: false\ntypecheck: false\ntest: false\n",
@@ -32,7 +35,10 @@ fn absorbed_clippy_typecheck_keeps_boundary_follows_and_recipes() {
     let loaded = project.loaded();
     let target = &loaded.config.model.targets["a.lint"];
     let follows: Vec<&str> = target.follows.iter().map(|n| n.name.as_str()).collect();
-    assert!(follows.contains(&"a") && follows.contains(&"b"), "{follows:?}");
+    assert!(
+        follows.contains(&"a") && follows.contains(&"b"),
+        "{follows:?}"
+    );
     assert!(loaded.config.recipes.needed(["a.lint"]).contains("gen"));
     assert_eq!(
         loaded.checks_for("typecheck", Some("b")),
@@ -51,12 +57,16 @@ fn absorbed_clippy_typecheck_keeps_boundary_follows_and_recipes() {
 
 #[test]
 fn config_dir_cannot_override_home_reserve_and_emits_fg2029() {
-    let project = Project::new(&[
-        (".fastgate/boundaries/api.yaml", "paths: [\"api/**\"]\ncustom:\n  ok: { type: test, run: [\"true\"], reads: [] }\n"),
-    ])
+    let project = Project::new(&[(
+        ".fastgate/boundaries/api.yaml",
+        "paths: [\"api/**\"]\ncustom:\n  ok: { type: test, run: [\"true\"], reads: [] }\n",
+    )])
     .home(&[("fastgate.yaml", "reserve:\n  cpu: \"2\"\n")]);
     let other = tempfile::tempdir().expect("other dir");
-    write(other.path(), &[("fastgate.yaml", "reserve:\n  cpu: \"0\"\n")]);
+    write(
+        other.path(),
+        &[("fastgate.yaml", "reserve:\n  cpu: \"0\"\n")],
+    );
     let dir = other.path().to_str().expect("utf8");
     let loaded = project.with(&[], &[(CONFIG_DIR.key, dir)]).expect("loads");
     assert_eq!(loaded.reserve.effective.cpu.value, "2");
@@ -69,37 +79,41 @@ fn config_dir_cannot_override_home_reserve_and_emits_fg2029() {
 
 #[cfg(unix)]
 #[test]
-fn symlinks_inside_fastgate_folder_are_refused() {
+fn symlinked_config_folders_are_refused_while_linked_files_are_followed() {
     use std::os::unix::fs::symlink;
     let outside = tempfile::tempdir().expect("outside");
-    write(outside.path(), &[("f.yaml", "services: {}\n"), ("run.sh", "#!/bin/sh\n")]);
-    let cases: [(&str, &str); 4] = [
-        (".fastgate/resources/db.yaml", "f.yaml"),
-        (".fastgate/boundaries/api.yaml", "f.yaml"),
-        (".fastgate/recipes/gen.yaml", "f.yaml"),
-        (".fastgate/scripts/run.sh", "run.sh"),
-    ];
-    for (dest, src) in cases {
-        let project = Project::new(&[
-            (".fastgate/boundaries/ok.yaml", "paths: [\"ok/**\"]\n"),
-        ]);
-        let path = project.root.path().join(dest);
-        std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
-        symlink(outside.path().join(src), &path).expect("symlink");
-        let faults = project.load().expect_err("must refuse symlink");
-        assert!(faults.iter().any(|d| d.code.id == "FG2002"), "{dest}: {faults:?}");
+    write(outside.path(), &[("api.yaml", "paths: [\"api/**\"]\n")]);
+    for folder in [
+        ".fastgate/resources",
+        ".fastgate/recipes",
+        ".fastgate/scripts",
+    ] {
+        let project = Project::new(&[(".fastgate/boundaries/ok.yaml", "paths: [\"ok/**\"]\n")]);
+        symlink(outside.path(), project.root.path().join(folder)).expect("symlink");
+        let faults = project.load().expect_err("must refuse symlinked folder");
+        assert!(
+            faults.iter().any(|d| d.code.id == "FG2002"),
+            "{folder}: {faults:?}"
+        );
     }
-    let linked_dir = Project::new(&[(".fastgate/boundaries/ok.yaml", "paths: [\"ok/**\"]\n")]);
-    symlink(outside.path(), linked_dir.root.path().join(".fastgate/resources")).expect("symlink");
-    let faults = linked_dir.load().expect_err("must refuse symlinked folder");
-    assert!(faults.iter().any(|d| d.code.id == "FG2002"), "{faults:?}");
+    let project = Project::new(&[(".fastgate/boundaries/ok.yaml", "paths: [\"ok/**\"]\n")]);
+    symlink(
+        outside.path().join("api.yaml"),
+        project.root.path().join(".fastgate/boundaries/api.yaml"),
+    )
+    .expect("symlink file");
+    let loaded = project.load().expect("linked config file is followed");
+    assert!(loaded.project.boundary.contains_key("api"));
 }
 
 #[test]
 fn cmake_configure_looks_git_stays_out_of_reads() {
     let project = Project::new(&[
         ("CMakeLists.txt", ""),
-        (".fastgate/languages/c.yaml", "configure:\n  looks: [\".git\"]\n"),
+        (
+            ".fastgate/languages/c.yaml",
+            "configure:\n  looks: [\".git\"]\n",
+        ),
         (
             ".fastgate/boundaries/app.yaml",
             "paths: [\"src/**\"]\nlanguage: c\ntest:\n  unit:\n    looks: [\"marker.txt\"]\n",
@@ -108,7 +122,10 @@ fn cmake_configure_looks_git_stays_out_of_reads() {
     let loaded = project.loaded();
     let target = &loaded.project.target["app.unit"].value;
     let reads: Vec<&str> = target.reads.iter().map(|s| s.value.as_str()).collect();
-    assert!(!reads.contains(&".git") && !reads.contains(&"marker.txt"), "{reads:?}");
+    assert!(
+        !reads.contains(&".git") && !reads.contains(&"marker.txt"),
+        "{reads:?}"
+    );
     assert_eq!(target.configure_looks.len(), 1);
     assert_eq!(target.configure_looks[0].value, ".git");
     assert_eq!(target.looks.len(), 1);
@@ -117,9 +134,7 @@ fn cmake_configure_looks_git_stays_out_of_reads() {
 
 #[test]
 fn set_reserve_validates_every_override_and_for_queue_validates() {
-    let project = Project::new(&[
-        (".fastgate/boundaries/api.yaml", "paths: [\"api/**\"]\n"),
-    ]);
+    let project = Project::new(&[(".fastgate/boundaries/api.yaml", "paths: [\"api/**\"]\n")]);
     let faults = project
         .set(&["reserve.cpu=bad", "reserve.cpu=2"])
         .expect_err("must refuse earlier invalid --set reserve.cpu");
@@ -127,30 +142,48 @@ fn set_reserve_validates_every_override_and_for_queue_validates() {
 
     let queue_err = AdmissionReserve::for_queue(Reserve::default(), &["reserve.cpu=lots".into()])
         .expect_err("for_queue must validate reserve values");
-    assert!(queue_err.iter().any(|d| d.code.id == "FG8013"), "{queue_err:?}");
+    assert!(
+        queue_err.iter().any(|d| d.code.id == "FG8013"),
+        "{queue_err:?}"
+    );
 }
 
 #[test]
 fn case_insensitive_resource_and_recipe_names_and_bad_service_names_are_refused() {
     let dup_res = Project::new(&[
         (".fastgate/boundaries/api.yaml", "paths: [\"api/**\"]\n"),
-        (".fastgate/resources/db.yaml", "services:\n  a: { run: [\"true\"], reads: [] }\n"),
-        (".fastgate/resources/Db.yaml", "services:\n  b: { run: [\"true\"], reads: [] }\n"),
+        (
+            ".fastgate/resources/db.yaml",
+            "services:\n  a: { run: [\"true\"], reads: [] }\n",
+        ),
+        (
+            ".fastgate/resources/Db.yaml",
+            "services:\n  b: { run: [\"true\"], reads: [] }\n",
+        ),
     ]);
     let faults = dup_res.load().expect_err("dup resource files");
     assert!(faults.iter().any(|d| d.code.id == "FG2020"), "{faults:?}");
 
     let dup_rec = Project::new(&[
         (".fastgate/boundaries/api.yaml", "paths: [\"api/**\"]\n"),
-        (".fastgate/recipes/gen.yaml", "run: [\"true\"]\nreads: []\nwrites: [\"a\"]\n"),
-        (".fastgate/recipes/Gen.yaml", "run: [\"true\"]\nreads: []\nwrites: [\"b\"]\n"),
+        (
+            ".fastgate/recipes/gen.yaml",
+            "run: [\"true\"]\nreads: []\nwrites: [\"a\"]\n",
+        ),
+        (
+            ".fastgate/recipes/Gen.yaml",
+            "run: [\"true\"]\nreads: []\nwrites: [\"b\"]\n",
+        ),
     ]);
     let faults = dup_rec.load().expect_err("dup recipe files");
     assert!(faults.iter().any(|d| d.code.id == "FG2020"), "{faults:?}");
 
     let bad_svc = Project::new(&[
         (".fastgate/boundaries/api.yaml", "paths: [\"api/**\"]\n"),
-        (".fastgate/resources/db.yaml", "services:\n  \"@bad name\": { run: [\"true\"], reads: [] }\n"),
+        (
+            ".fastgate/resources/db.yaml",
+            "services:\n  \"@bad name\": { run: [\"true\"], reads: [] }\n",
+        ),
     ]);
     let faults = bad_svc.load().expect_err("bad service name");
     assert!(faults.iter().any(|d| d.code.id == "FG2020"), "{faults:?}");
@@ -192,12 +225,32 @@ fn boundary_parallel_reaches_custom_and_unreachable_top_keys_are_refused() {
          \x20 b: { type: test, parallel: true, run: [\"true\"], reads: [] }\n",
     )]);
     let loaded = project.loaded();
-    assert_eq!(loaded.project.target["api.a"].value.parallel.as_ref().map(|p| p.value), Some(false));
-    assert_eq!(loaded.project.target["api.b"].value.parallel.as_ref().map(|p| p.value), Some(true));
+    assert_eq!(
+        loaded.project.target["api.a"]
+            .value
+            .parallel
+            .as_ref()
+            .map(|p| p.value),
+        Some(false)
+    );
+    assert_eq!(
+        loaded.project.target["api.b"]
+            .value
+            .parallel
+            .as_ref()
+            .map(|p| p.value),
+        Some(true)
+    );
 
     let bad = Project::new(&[
-        (".fastgate/recipes/gen.yaml", "run: [\"true\"]\nreads: []\nwrites: [\"out\"]\n"),
-        (".fastgate/resources/db.yaml", "services:\n  s: { run: [\"true\"], reads: [] }\n"),
+        (
+            ".fastgate/recipes/gen.yaml",
+            "run: [\"true\"]\nreads: []\nwrites: [\"out\"]\n",
+        ),
+        (
+            ".fastgate/resources/db.yaml",
+            "services:\n  s: { run: [\"true\"], reads: [] }\n",
+        ),
         (
             ".fastgate/boundaries/a.yaml",
             "paths: [\"a/**\"]\nroot: a\nrecipes: [gen]\nresources: [db.s]\ntarget-dir: out\n",
@@ -205,9 +258,18 @@ fn boundary_parallel_reaches_custom_and_unreachable_top_keys_are_refused() {
     ]);
     let faults = bad.faults();
     assert!(faults.iter().any(|f| f.contains("`recipes`")), "{faults:?}");
-    assert!(faults.iter().any(|f| f.contains("`resources`")), "{faults:?}");
-    assert!(faults.iter().any(|f| f.contains("`target-dir`")), "{faults:?}");
-    assert!(faults.iter().any(|f| f.contains("`language`")), "{faults:?}");
+    assert!(
+        faults.iter().any(|f| f.contains("`resources`")),
+        "{faults:?}"
+    );
+    assert!(
+        faults.iter().any(|f| f.contains("`target-dir`")),
+        "{faults:?}"
+    );
+    assert!(
+        faults.iter().any(|f| f.contains("`language`")),
+        "{faults:?}"
+    );
 }
 
 #[test]
@@ -220,7 +282,12 @@ fn recipe_request_colliding_with_env_or_args_is_refused() {
         ),
     ]);
     let faults = env_clash.faults();
-    assert!(faults.iter().any(|f| f.contains("`PORT` stands in `request`")), "{faults:?}");
+    assert!(
+        faults
+            .iter()
+            .any(|f| f.contains("`PORT` stands in `request`")),
+        "{faults:?}"
+    );
 
     let args_clash = Project::new(&[
         (".fastgate/boundaries/api.yaml", "paths: [\"api/**\"]\n"),
@@ -230,5 +297,10 @@ fn recipe_request_colliding_with_env_or_args_is_refused() {
         ),
     ]);
     let faults = args_clash.faults();
-    assert!(faults.iter().any(|f| f.contains("`PORT` stands in `request`")), "{faults:?}");
+    assert!(
+        faults
+            .iter()
+            .any(|f| f.contains("`PORT` stands in `request`")),
+        "{faults:?}"
+    );
 }

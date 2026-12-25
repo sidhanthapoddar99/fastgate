@@ -216,9 +216,6 @@ fn levels(root: &Path, found: &mut Found) -> Result<Levels, Vec<Diagnostic>> {
     };
     for file in &listed.files {
         found.files.insert(file.path.clone(), ConfigFile::Required);
-        if !links::is_plain_file(root, &file.path, found) {
-            continue;
-        }
         let Some(text) = found.read_file(&file.path) else {
             continue;
         };
@@ -250,7 +247,8 @@ fn twice(levels: &Levels, found: &mut Found) {
         for (name, node) in typed::named(&levels.project, shelf) {
             let plain = name.to_lowercase();
             if let Some((_, first, other)) = seen.iter().find(|(held, ..)| *held == plain) {
-                let why = format!("{label} `{name}` has the name of `{other}`, which is in {first}");
+                let why =
+                    format!("{label} `{name}` has the name of `{other}`, which is in {first}");
                 let fault = Diagnostic::error(&codes::config::BAD_NAME, why);
                 found.faults.push(node.source.place(fault, name));
             }

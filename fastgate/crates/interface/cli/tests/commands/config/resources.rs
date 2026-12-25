@@ -9,9 +9,8 @@ services:
 /// Its check uses the service, and only its name starts it.
 const BOUND: &str = "\
 paths: [api/**]
-resources: [mail.top]
 custom:
-  bound: { type: test, when: asked, run: [touch, ran], reads: [] }
+  bound: { type: test, when: asked, run: [touch, ran], reads: [], resources: [mail.top] }
 ";
 const FREE: &str = "\
 paths: [plain/**]
@@ -31,7 +30,10 @@ fn check_show_and_explain_report_the_service_and_its_place_without_an_engine() {
     let out = p.run(&["config", "show", "--effective"], &[]);
     assert!(out.status.success(), "{}", stderr(&out));
     let text = String::from_utf8_lossy(&out.stdout);
-    assert!(text.contains("mail.top") && text.contains("api.yaml"), "{text}");
+    assert!(
+        text.contains("mail.top") && text.contains("api.yaml"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -100,7 +102,7 @@ fn a_service_shows_its_source_and_hides_its_secrets() {
     assert!(out.status.success(), "{doc}");
     assert!(!doc.to_string().contains("hidden-fixture-token"), "{doc}");
     let mut rows = doc["values"].as_array().unwrap().iter();
-    let place = rows.find(|row| row["key"] == "api.resources");
+    let place = rows.find(|row| row["key"] == "api.bound.resources");
     let place = place.unwrap_or_else(|| panic!("no row of the service: {doc}"));
     assert_eq!(place["source"]["file"], API, "{doc}");
 }
