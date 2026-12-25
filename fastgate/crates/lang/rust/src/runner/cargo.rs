@@ -363,8 +363,9 @@ fn alone(
         deadline,
     )?;
     let (parsed, finished) = judged(ctx, &guarded.captured)?;
-    // Only a target that leaves its packages to Cargo is ever narrowed to a part of its build.
-    if finished && settings.packages.is_empty() {
+    // A later run that narrows the target takes the tests from it. A target with a group looks for
+    // the build of that.
+    if finished && settings.group.is_none() {
         let held = super::held::Held::of(ctx, &args, planned, &build_dir);
         held.inspect(super::held::Held::keep);
     }

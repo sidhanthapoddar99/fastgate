@@ -30,8 +30,9 @@
 //! selects one builds the whole group when the build folder already holds the group's build, and
 //! else that target alone. `[rust] one-target` fixes it to `"group"` or `"alone"`.
 //!
-//! A target that a run narrows to the packages an edit reaches has a group of its own too: its
-//! whole declared build, which it takes its tests from when the build folder already holds it.
+//! A target that a run narrows to the packages an edit reaches keeps the group that the run plans
+//! for it. One without such a group gets one of its own: its whole declared build, which it takes
+//! its tests from when the build folder already holds it.
 
 use fastgate_workspace::config::project::OneTarget;
 use fastgate_workspace::config::{
@@ -184,10 +185,13 @@ pub fn declared(config: &Config) -> Vec<RustGroup> {
         .collect()
 }
 
-/// The whole build the target `name` declares, for a run that narrows it to a part of that. Only a
-/// target that leaves its packages to Cargo and sets no features is narrowed, so its words say the
-/// same in the group's call.
+/// The build of all that the target `name` declares, for a run that narrows it to a part of that:
+/// the one it plans with its group, or else its own, where the build folder holds that. Only a
+/// target that sets no features is narrowed, so its words say the same in the group's call.
 pub(crate) fn whole(name: &str, build: &RustBuild) -> RustGroup {
+    if let Some(planned) = &build.group {
+        return RustGroup::clone(planned);
+    }
     let share = RustShare {
         name: name.to_owned(),
         packages: build.packages.clone(),

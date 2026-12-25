@@ -359,10 +359,11 @@ pub(super) fn changed_from(
         untracked: changed.untracked,
     };
     let candidates = selection::unseen::Candidates::new(repo, &changed.links);
-    let (mut plan, can_narrow) = if let Some(reason) = unsure {
+    // What nobody could compare, for a plan that a language may narrow.
+    let (mut plan, unverified) = if let Some(reason) = unsure {
         (
             fastgate_workspace::select::every_automatic(compiled, &changes, rung, reason)?,
-            false,
+            None,
         )
     } else {
         let inputs = selection::inputs::unverified_with_tracked(
@@ -380,7 +381,7 @@ pub(super) fn changed_from(
             fastgate_workspace::select::for_rung_with_inputs_and_configs(
                 compiled, plan, rung, &inputs, configs,
             )?,
-            rung == Rung::Test && inputs.is_empty(),
+            (rung == Rung::Test).then_some(inputs),
         )
     };
     // Resolve explicit names first. Unrelated targets must not trigger Cargo metadata or
@@ -388,15 +389,17 @@ pub(super) fn changed_from(
     if let Some(names) = limit {
         plan = fastgate_workspace::select::among(compiled, plan, names);
     }
-    let narrow = can_narrow && !plan.run.is_empty();
-    let only_go_source = narrow
+    let unverified = unverified.filter(|_| !plan.run.is_empty());
+    let only_go_source = unverified.as_ref().is_some_and(Vec::is_empty)
         && changed.skipped_untracked == 0
         && fastgate_lang_go::changes_only_source(&loaded.config, &changes);
-    let (plan, mut rust_scopes) = if narrow {
-        fastgate_lang_rust::cargo::scope_changed(loaded, &changes, &repo.top, tracked, plan)
-            .map_err(Failure)?
-    } else {
-        (plan, Default::default())
+    let (plan, mut rust_scopes) = match unverified {
+        Some(unverified) => {
+            let files = (tracked, &unverified[..]);
+            fastgate_lang_rust::cargo::scope_changed(loaded, &changes, &repo.top, files, plan)
+                .map_err(Failure)?
+        }
+        None => (plan, Default::default()),
     };
     let (plan, seen, none) = with_unseen(
         loaded,

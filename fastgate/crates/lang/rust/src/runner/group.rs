@@ -126,11 +126,10 @@ pub(super) fn build(
     Ok(Some(BuiltTarget {
         build,
         built: Built {
-            // Only the whole build of a narrowed target leaves its packages to Cargo.
-            mode: Some(if group.packages.is_empty() {
-                cargo::WHOLE
-            } else {
-                cargo::GROUP
+            // The group of a part can be the whole build of its one target.
+            mode: Some(match super::part::declared(settings, ctx.target) {
+                Some(_) if !group.is_shared() => cargo::WHOLE,
+                _ => cargo::GROUP,
             }),
             shared: shared_out.shared_build,
             stale_guard: shared_out.made.stale_guard,

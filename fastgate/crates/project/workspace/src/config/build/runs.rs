@@ -258,6 +258,12 @@ impl RustGroup {
     pub fn either(&self) -> bool {
         self.only_held || self.guest
     }
+
+    /// Whether other targets have a share in this build, whose features can then reach the tests of
+    /// this one.
+    pub fn is_shared(&self) -> bool {
+        self.guest || self.members.len() + self.guests.len() > 1
+    }
 }
 
 /// What one member of a group asks of the group's build.

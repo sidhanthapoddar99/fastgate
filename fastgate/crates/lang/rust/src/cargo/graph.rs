@@ -1,12 +1,15 @@
 //! What a change reaches in one workspace: the targets and the packages to run.
 
+mod part;
+
+pub(super) use part::{Scoped, Selects};
+
 use super::ChangedPath;
-use super::dependencies::{Dependencies, Integration, Reach, member};
-use super::scope::every;
+use super::dependencies::{Dependencies, Reach, member};
 use crate::metadata::graph::{Metadata, Package};
 use fastgate_diag::{Diagnostic, codes::select::DATA_READER_MISSING};
 use fastgate_reuse::table::{Section, Selector};
-use fastgate_workspace::config::{DataReaders, RustScope};
+use fastgate_workspace::config::DataReaders;
 use fastgate_workspace::select::{Reason, Why};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -17,35 +20,8 @@ pub(super) struct Graph {
     queried_root: bool,
     has_root_defaults: bool,
     reached: BTreeMap<PathBuf, Reach>,
-    precise: bool,
-    integration: Option<Integration>,
-}
-
-/// What a target runs for a change, and why it runs more than Cargo's own graph asks for.
-#[derive(Default)]
-pub(super) struct Scoped {
-    /// `None` for every package.
-    pub(super) scope: Option<RustScope>,
-    pub(super) reasons: Vec<Reason>,
-}
-
-impl From<Option<RustScope>> for Scoped {
-    fn from(scope: Option<RustScope>) -> Self {
-        Self {
-            scope,
-            reasons: Vec::new(),
-        }
-    }
-}
-
-impl Scoped {
-    /// Every package, because of `path`.
-    pub(super) fn every(path: &str, because: &'static str) -> Self {
-        Self {
-            scope: None,
-            reasons: vec![every(path, because)],
-        }
-    }
+    /// `None` when Cargo did not resolve the dependencies, so nobody knows all that a source reaches.
+    sources: Option<part::Sources>,
 }
 
 impl Graph {
@@ -69,29 +45,9 @@ impl Graph {
             return None;
         }
         let dependencies = Dependencies::new(&inventory)?;
-        let precise = inventory.resolve.is_some()
-            && changes.iter().all(|path| dependencies.maps(&path.absolute));
-        let integration = precise
-            .then(|| dependencies.integration(&inventory, changes))
-            .flatten();
-        let reached = if let Some(integration) = &integration {
-            let package = inventory
-                .packages
-                .iter()
-                .find(|p| p.id == integration.package)?;
-            let dir = package.manifest_path.parent()?.to_path_buf();
-            [(
-                dir,
-                Reach {
-                    changed: changes[0].name.to_owned(),
-                    owner: Some(package.name.clone()),
-                    reads: None,
-                },
-            )]
-            .into()
-        } else {
-            dependencies.affected(&inventory, changes)
-        };
+        let resolved = inventory.resolve.is_some();
+        let sources = resolved.then(|| part::Sources::new(&dependencies, &inventory, changes));
+        let reached = dependencies.affected(&inventory, changes);
         let queried_root = manifest == root_manifest;
         let has_root_defaults = queried_root
             && !inventory.workspace_default_members.is_empty()
@@ -104,8 +60,7 @@ impl Graph {
             has_root_defaults,
             root_manifest,
             reached,
-            precise,
-            integration,
+            sources,
         })
     }
 
@@ -134,61 +89,6 @@ impl Graph {
                 let reach = reaches(&self.reached, package)?;
                 Some(reason(package, reach))
             })
-    }
-
-    pub(super) fn scope(&self, manifest: &Path) -> Option<RustScope> {
-        if !self.precise || (manifest == self.root_manifest && !self.has_root_defaults) {
-            return None;
-        }
-        let members = self
-            .inventory
-            .packages
-            .iter()
-            .filter(|package| self.configured(package, manifest, &[], false));
-        if let Some(integration) = &self.integration {
-            let package = members.clone().find(|p| p.id == integration.package)?;
-            return Some(RustScope::Integration {
-                package: package.name.clone(),
-                test: integration.test.clone(),
-            });
-        }
-        packages(members.filter(|package| reaches(&self.reached, package).is_some()))
-    }
-
-    /// The same for a change that also holds `data` files, whose readers `readers` names.
-    pub(super) fn scope_with_data(
-        &self,
-        manifest: &Path,
-        data: &[ChangedPath<'_>],
-        readers: &DataReaders,
-    ) -> Scoped {
-        if !self.precise || (manifest == self.root_manifest && !self.has_root_defaults) {
-            return Scoped::default();
-        }
-        let Some(dependencies) = Dependencies::new(&self.inventory) else {
-            return Scoped::default();
-        };
-        let data = match dependencies.readers(&self.inventory, data, readers) {
-            Ok(data) => data,
-            Err(stray) => {
-                return Scoped::every(stray, "no Cargo package holds it, so it can reach them all");
-            }
-        };
-        let members: Vec<_> = self
-            .inventory
-            .packages
-            .iter()
-            .filter(|package| self.configured(package, manifest, &[], false))
-            .collect();
-        let reasons = members
-            .iter()
-            .filter(|package| reaches(&self.reached, package).is_none())
-            .filter_map(|package| Some(reason(package, reaches(&data, package)?)))
-            .collect();
-        let scope = packages(members.into_iter().filter(|package| {
-            reaches(&self.reached, package).is_some() || reaches(&data, package).is_some()
-        }));
-        Scoped { scope, reasons }
     }
 
     /// An error for each reader that names no member of the workspace, or no test of it.
@@ -305,11 +205,6 @@ fn reason(package: &Package, reach: &Reach) -> Reason {
             None => Why::CargoGraph { from, package },
         },
     }
-}
-
-fn packages<'a>(chosen: impl Iterator<Item = &'a Package>) -> Option<RustScope> {
-    let names: BTreeSet<_> = chosen.map(|package| package.name.clone()).collect();
-    (!names.is_empty()).then(|| RustScope::Packages(names.into_iter().collect()))
 }
 
 /// Whether `package` builds the program that `selector` names, or any, for a whole package.
