@@ -111,11 +111,22 @@ impl Patterns {
     /// folder's name at the same depth. A glob that ends above the folder keeps the prefix answer,
     /// because a folder it matches may select what lies below.
     fn below(&self, folder: &str, names: &[&str]) -> bool {
+        self.leads_below(folder, names, |_| true)
+    }
+
+    /// The same, asked only of the globs that begin with a name. One such as `**/x` could match below
+    /// every folder, so it says nothing about this one.
+    fn names_below(&self, folder: &str, names: &[&str]) -> bool {
+        self.leads_below(folder, names, |prefix| !prefix.is_empty())
+    }
+
+    fn leads_below(&self, folder: &str, names: &[&str], asked: impl Fn(&str) -> bool) -> bool {
         if self.taken_back(folder) {
             return false;
         }
         self.prefixes.iter().zip(&self.globs).any(|(prefix, glob)| {
-            (prefix.starts_with(folder) || folder.starts_with(prefix.as_str()))
+            asked(prefix)
+                && (prefix.starts_with(folder) || folder.starts_with(prefix.as_str()))
                 && reach(glob, names) != Reach::Never
         })
     }
@@ -344,6 +355,14 @@ impl Scope {
         self.0
             .iter()
             .any(|(paths, _)| paths.matches(path) || paths.holds_below(&folder))
+    }
+
+    /// Whether a path of a boundary in scope that begins with a name could match below `path`.
+    pub fn names_below(&self, path: &str) -> bool {
+        let folder = format!("{}/", path.trim_end_matches('/'));
+        let names = names(&folder);
+        let mut scope = self.0.iter();
+        scope.any(|(paths, _)| paths.names_below(&folder, &names))
     }
 
     /// Whether a boundary in scope owns and force-includes this file.

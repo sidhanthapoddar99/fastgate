@@ -12,7 +12,6 @@ use fastgate_run::recipes::{Blocked, Blocks, Making, Moment, Tells, Told, awaite
 use fastgate_run::session::StepReport;
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::Loaded;
-use fastgate_workspace::git::Repo;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Where the blocks run, and for which run.
@@ -48,16 +47,13 @@ impl Due {
     }
 
     /// The blocks that must end before each of `targets` of the project starts, for those that wait
-    /// for any. When Git cannot say what it ignores, a target rather waits.
+    /// for any.
     pub(in crate::commands) fn awaited<'t>(
         &self,
-        (loaded, repo): (&Loaded, &Repo),
+        loaded: &Loaded,
         targets: impl IntoIterator<Item = &'t str>,
     ) -> BTreeMap<String, BTreeSet<String>> {
-        let ignored = |paths: &BTreeSet<String>| repo.ignored_among(paths).unwrap_or_default();
-        awaited(loaded, &self.blocks, targets, |paths| {
-            ignored(paths).into_iter().collect()
-        })
+        awaited(loaded, &self.blocks, targets)
     }
 }
 

@@ -2,8 +2,8 @@
 //! that it writes, and those that would keep no pass beside it.
 
 use super::files::{covers, is_glob};
-use crate::verdict_cache::{always_runs, with_depended};
-use fastgate_workspace::boundary::{Scope, Tracking};
+use crate::verdict_cache::with_depended;
+use fastgate_workspace::boundary::{Scope, Tracking, default_ignored};
 use fastgate_workspace::config::{Block, Loaded};
 use fastgate_workspace::select::Pattern;
 use fastgate_workspace::select::chosen::taken;
@@ -11,30 +11,23 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::iter::successors;
 
 /// The blocks of `due` that must end before each of `targets` starts. A target that waits for none
-/// of them is not in the answer. `ignored` gives those of some paths that Git ignores.
+/// of them is not in the answer.
 pub fn awaited<'t>(
     loaded: &Loaded,
     due: &BTreeMap<String, String>,
     targets: impl IntoIterator<Item = &'t str>,
-    ignored: impl FnOnce(&BTreeSet<String>) -> BTreeSet<String>,
 ) -> BTreeMap<String, BTreeSet<String>> {
     let recipes = &loaded.config.recipes;
-    let mut written: BTreeMap<&str, Written> = due
-        .keys()
-        .map(|name| (name.as_str(), Written::of(loaded, &recipes.blocks[name])))
-        .collect();
-    let names = written.values().flat_map(|written| &written.examples);
-    let ignored = ignored(&names.cloned().collect());
-    for written in written.values_mut() {
-        written.listed = !written.examples.iter().any(|path| ignored.contains(path));
-    }
+    let blocks = due.keys();
+    let written = blocks.map(|name| (name, Written::of(loaded, &recipes.blocks[name])));
+    let written: Vec<_> = written.collect();
     let waits = |target: &'t str| {
         let named = recipes.needed([target]);
         let reader = Reader::of(loaded, target);
-        let blocks = written
-            .iter()
-            .filter(|(name, written)| named.contains(*name) || reader.counts(written));
-        let blocks: BTreeSet<_> = blocks.map(|(name, _)| (*name).to_owned()).collect();
+        let blocks = written.iter();
+        let blocks = blocks
+            .filter(|(name, written)| named.contains(name.as_str()) || reader.counts(written));
+        let blocks: BTreeSet<_> = blocks.map(|(name, _)| (*name).clone()).collect();
         (!blocks.is_empty()).then(|| (target.to_owned(), blocks))
     };
     targets.into_iter().filter_map(waits).collect()
@@ -42,33 +35,42 @@ pub fn awaited<'t>(
 
 /// What a block says that it writes.
 struct Written {
-    /// The folders before the first wildcard of each glob, or the whole of one without any.
-    bases: Vec<String>,
-    /// A path for each glob as one of its files could have it.
-    examples: Vec<String>,
+    files: Vec<Example>,
     /// The folders that get a new name when it runs, because what it writes is not there yet.
     grows: BTreeSet<String>,
-    /// Whether Git lists its files, so that a key can count them without naming them.
-    listed: bool,
+}
+
+/// A file that one glob names.
+struct Example {
+    path: String,
+    /// The folders before the first wildcard of the glob, or the whole of one without any.
+    base: String,
+    /// Whether no key counts it unless the config names it, such as a file in a build folder.
+    left_out: bool,
 }
 
 impl Written {
     fn of(loaded: &Loaded, block: &Block) -> Self {
+        let example = |glob: &String, path: String| Example {
+            left_out: default_ignored(&path)
+                || loaded.project.fastignore.skips(path.as_ref(), false),
+            base: base(glob),
+            path,
+        };
         let globs = spelled(taken(&block.writes));
-        let bases: Vec<_> = globs.iter().map(|glob| base(glob)).collect();
+        let files = globs.iter();
+        let files = files.flat_map(|glob| examples(glob).into_iter().map(|at| example(glob, at)));
         let there = |path: &&str| loaded.root.join(path).exists();
-        let grows = |base: &String| {
+        let grows = |glob: &String| {
+            let base = base(glob);
             let above = successors(Some(base.as_str()), |path| folder(path));
             let found = above.enumerate().find(|(_, path)| there(path));
-            found
-                .filter(|(at, _)| *at > 0)
-                .map(|(_, path)| path.to_owned())
+            let grown = found.filter(|(at, _)| *at > 0);
+            grown.map(|(_, path)| path.to_owned())
         };
         Self {
-            grows: bases.iter().filter_map(grows).collect(),
-            bases,
-            examples: globs.iter().flat_map(|glob| examples(glob)).collect(),
-            listed: true,
+            files: files.collect(),
+            grows: globs.iter().filter_map(grows).collect(),
         }
     }
 }
@@ -80,7 +82,7 @@ struct Reader {
     named: Vec<String>,
     /// The folder that holds what each of those globs names.
     folders: BTreeSet<String>,
-    /// Its paths, or `None` when every file that Git lists counts.
+    /// Its paths, or `None` when nobody knows what it opens.
     scope: Option<Scope>,
 }
 
@@ -99,7 +101,8 @@ impl Reader {
         });
         let services: Vec<_> = services.flatten().collect();
         let table = loaded.project.target.get(target);
-        let bounded = table.is_some_and(|table| table.value.boundary.is_some());
+        let table = table.map(|table| &table.value);
+        let known = table.filter(|at| at.boundary.is_some() && at.says_reads != Some(false));
         let project = (&loaded.project, &loaded.compiled);
         let globs = spelled(named.chain(&services));
         let holds = |glob: &String| match is_glob(glob) {
@@ -109,27 +112,23 @@ impl Reader {
         Self {
             named: globs.iter().map(|glob| base(glob)).collect(),
             folders: globs.iter().map(holds).collect(),
-            scope: (bounded && !always_runs(loaded, target))
-                .then(|| Scope::counted(project, target, &[]).ok())
-                .flatten(),
+            scope: known.and_then(|_| Scope::counted(project, target, &[]).ok()),
         }
     }
 
+    /// Whether the block writes a file that the target may read. Two globs that differ only after
+    /// their first wildcard count as meeting: then somebody waits who need not.
     fn counts(&self, written: &Written) -> bool {
-        // Two globs that differ only after their first wildcard count as meeting: then somebody
-        // waits who need not.
-        let meets = |named: &String| {
-            let mut made = written.bases.iter();
-            made.any(|made| within(named, made) || within(made, named))
+        let Some(scope) = &self.scope else {
+            return true;
         };
-        let owns = |path: &String| match &self.scope {
-            Some(scope) if written.listed => scope.matches(path, Tracking::Untracked),
-            Some(scope) => scope.explicitly_includes(path),
-            None => written.listed,
+        let meets = |named: &str, made: &str| within(named, made) || within(made, named);
+        let counts = |file: &Example| {
+            self.named.iter().any(|named| meets(named, &file.base))
+                || scope.matches(&file.path, Tracking::Untracked)
+                || !file.left_out && scope.names_below(&file.base)
         };
-        self.named.iter().any(meets)
-            || written.examples.iter().any(owns)
-            || written.grows.iter().any(|folder| self.watches(folder))
+        written.files.iter().any(counts) || written.grows.iter().any(|folder| self.watches(folder))
     }
 
     /// Whether a new name in `grown` costs the target its pass. A name that comes to the folder of a

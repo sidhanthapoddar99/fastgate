@@ -1,5 +1,5 @@
-//! Which files the recipes that a target waits for make. The key of the target counts them by the
-//! recipe, so nobody has to name them.
+//! Which files the recipes make: those that a target waits for, which its key counts by the recipe, so
+//! that nobody has to name them, and the others.
 
 use super::Recipes;
 use crate::config::load::path::is_glob;
@@ -7,7 +7,7 @@ use crate::select::Pattern;
 use crate::select::chosen::{Chosen, taken};
 use std::path::Path;
 
-/// What the blocks behind a target write.
+/// What some blocks write.
 #[derive(Debug)]
 pub struct Made<'a>(Vec<Writes<'a>>);
 
@@ -21,8 +21,18 @@ struct Writes<'a> {
 impl Recipes {
     /// What the blocks behind `target` make, with those that these wait for.
     pub fn made(&self, target: &str) -> Made<'_> {
-        let blocks = self.needed([target]);
-        let writes = blocks.into_iter().filter_map(|name| {
+        self.by(self.needed([target]).into_iter())
+    }
+
+    /// What all other blocks make, for which `target` does not wait.
+    pub fn made_by_others(&self, target: &str) -> Made<'_> {
+        let behind = self.needed([target]);
+        let all = self.blocks.keys().map(String::as_str);
+        self.by(all.filter(|name| !behind.contains(name)))
+    }
+
+    fn by<'a>(&'a self, blocks: impl Iterator<Item = &'a str>) -> Made<'a> {
+        let writes = blocks.filter_map(|name| {
             let globs = &self.blocks[name].writes[..];
             let set = Chosen::new(globs, name, &mut Vec::new())?;
             Some(Writes { set, globs })

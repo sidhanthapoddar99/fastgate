@@ -15,8 +15,8 @@ fn a_glob_gives_a_path_that_it_names() {
     assert_eq!(choices("a/{b"), ["a/{b"]);
 }
 
-/// Of a project in which `aside` and `slow` must run: which target waits for them, and which does not.
-/// What a block is made from is nothing that its targets read.
+/// Of a project in which all blocks but `kept` must run: which target waits for them, and which does
+/// not. What a block is made from is nothing that its targets read.
 #[test]
 fn a_target_waits_for_the_blocks_that_it_names_or_counts() {
     let dir = tempfile::tempdir().expect("a folder");
@@ -34,6 +34,7 @@ fn a_target_waits_for_the_blocks_that_it_names_or_counts() {
     let recipes = [
         block("first", "writes = ['gen/first']"),
         block("aside", "writes = ['side/made']"),
+        block("built", "writes = ['web/target/app']"),
         block(
             "slow",
             "writes = ['gen/slow/**']\ndepends-on = ['first']\nlanguage = 'python'",
@@ -50,47 +51,59 @@ fn a_target_waits_for_the_blocks_that_it_names_or_counts() {
         target("sub", "reads = ['web/seed']"),
     ];
     write("fastgate.toml", &recipes.concat());
-    for path in ["gen/first", "gen/kept", "gen/slow/old", "side/made"] {
+    for path in [
+        "gen/first",
+        "gen/kept",
+        "gen/slow/old",
+        "side/made",
+        "web/target/app",
+    ] {
         write(path, "");
     }
     for (name, paths, targets) in [
-        ("web", "web/**", web.concat()),
-        ("made", "gen/**", target("owns", "")),
+        // The last two paths could match below any folder for all that their names say.
+        (
+            "web",
+            "web/**', '**/extra.txt', 'web/{a,b}/c.txt",
+            web.concat(),
+        ),
+        // Its files count also where Git ignores them.
+        ("made", "gen/**/*.py", target("owns", "")),
         ("all", "**", target("whole", "")),
     ] {
         let path = format!(".fastgate/boundaries/{name}.toml");
         write(&path, &format!("paths = ['{paths}']\n{targets}"));
     }
     let options = LoadOptions::files_only(Find::File(dir.path().join("fastgate.toml")));
-    let loaded = load(&options).unwrap_or_else(|faults| panic!("{faults:#?}"));
-    let due = ["aside", "first", "slow", "silent"].map(|name| (name.to_owned(), String::new()));
-    let waits = |ignores: bool| {
-        let ignored = |paths: &BTreeSet<String>| match ignores {
-            true => paths.clone(),
-            false => BTreeSet::new(),
-        };
+    let mut loaded = load(&options).unwrap_or_else(|faults| panic!("{faults:#?}"));
+    let due = ["aside", "built", "first", "silent", "slow"];
+    let due = due.map(|name| (name.to_owned(), String::new())).into();
+    let waits = |loaded: &Loaded| {
         let targets = [
             "named", "keeps", "reads", "other", "top", "sub", "owns", "whole",
         ];
-        let found = awaited(&loaded, &due.clone().into(), targets, ignored);
-        let rows = found.into_iter().map(|(target, blocks)| {
+        let rows = awaited(loaded, &due, targets).into_iter();
+        let rows = rows.map(|(target, blocks)| {
             let blocks: Vec<_> = blocks.into_iter().collect();
             format!("{target}: {}", blocks.join(" "))
         });
         rows.collect::<Vec<_>>()
     };
-    let by_name = ["named: first slow", "reads: first slow"];
-    assert_eq!(waits(true), by_name, "Git ignores what they write");
-    let all = [
-        by_name[0],
+    let mut want = vec![
+        "named: first slow",
         "owns: first slow",
-        by_name[1],
+        "reads: first slow",
         "whole: aside first slow",
     ];
-    assert_eq!(waits(false), all, "Git lists what they write");
+    assert_eq!(waits(&loaded), want);
     for folder in ["gen", "side"] {
         std::fs::remove_dir_all(dir.path().join(folder)).expect("removed");
     }
-    let cold = [by_name[0], by_name[1], "top: aside first slow"];
-    assert_eq!(waits(true), cold, "their folders come to the main folder");
+    want.insert(3, "top: aside first slow");
+    assert_eq!(waits(&loaded), want, "the folders come to the main folder");
+    // Nobody knows what a command opens that does not say it.
+    let silent = loaded.project.target.get_mut("sub").expect("it is there");
+    silent.value.says_reads = Some(false);
+    want.insert(3, "sub: aside built first silent slow");
+    assert_eq!(waits(&loaded), want);
 }
