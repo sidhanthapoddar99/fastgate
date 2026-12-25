@@ -15,7 +15,7 @@ pub(super) fn launcher(
     slice: Option<&scope::Slice>,
     marker: &Path,
 ) -> Result<Command, Failed> {
-    let (kept, removed) = carried(command)?;
+    let (kept, removed, dropped) = carried(command)?;
     let names: Vec<_> = kept.iter().map(|(name, _)| *name).collect();
     let environment = scope::Environment {
         isolated: false,
@@ -32,6 +32,9 @@ pub(super) fn launcher(
     if let Some(cwd) = command.get_current_dir() {
         child.current_dir(cwd);
     }
+    for key in dropped {
+        child.env_remove(key);
+    }
     for (index, (_, value)) in kept.into_iter().enumerate() {
         child.env(format!("FASTGATE_GUARD_V_{index}"), value);
     }
@@ -42,23 +45,34 @@ pub(super) fn launcher(
     Ok(child)
 }
 
-/// The tool's variables to set, and those to remove, by names the startup shell can carry.
-type Carried<'c> = (Vec<(&'c str, &'c OsStr)>, Vec<&'c str>);
+/// The tool's variables to set, the valid names to unset in the startup shell, and every key to
+/// remove from the launcher's own inherited environment (including non-identifier keys).
+type Carried<'c> = (Vec<(&'c str, &'c OsStr)>, Vec<&'c str>, Vec<&'c OsStr>);
 
 fn carried(command: &Command) -> Result<Carried<'_>, Failed> {
     let mut kept = Vec::new();
     let mut removed = Vec::new();
+    let mut dropped = Vec::new();
     for (key, value) in command.get_envs() {
-        let name = key
-            .to_str()
-            .filter(|name| scope::valid_name(name))
-            .ok_or_else(|| {
-                Failed::Start("a tool environment key cannot be carried into the launcher".into())
-            })?;
         match value {
-            Some(value) => kept.push((name, value)),
-            None => removed.push(name),
+            Some(value) => {
+                let name = key
+                    .to_str()
+                    .filter(|name| scope::valid_name(name))
+                    .ok_or_else(|| {
+                        Failed::Start(
+                            "a tool environment key cannot be carried into the launcher".into(),
+                        )
+                    })?;
+                kept.push((name, value));
+            }
+            None => {
+                dropped.push(key);
+                if let Some(name) = key.to_str().filter(|name| scope::valid_name(name)) {
+                    removed.push(name);
+                }
+            }
         }
     }
-    Ok((kept, removed))
+    Ok((kept, removed, dropped))
 }

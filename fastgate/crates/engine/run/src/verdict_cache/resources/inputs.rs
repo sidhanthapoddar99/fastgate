@@ -3,7 +3,7 @@
 
 mod warnings;
 
-use super::super::{named, reach::resource_calls};
+use super::super::{named, reach::resource_calls, self_selecting::base};
 use fastgate_base::{fs::inspect, path::slashes};
 use fastgate_cache::files::Files;
 use fastgate_diag::Location;
@@ -33,6 +33,10 @@ pub(super) struct Inputs {
     first: Option<Location>,
     /// The first command that gets the whole project.
     whole: Option<Location>,
+    /// Unpinned external fetch (HTTP, git) whose remote state is outside the pass key.
+    pub moving: bool,
+    /// Unpinned container image command, keyable only when the consumer sets `container-images`.
+    pub moving_container: Option<&'static str>,
 }
 
 impl Inputs {
@@ -105,6 +109,9 @@ impl Inputs {
             if let Some(scripts) = scripts.as_deref_mut() {
                 scripts.add(root, &call, at);
             }
+            let (external, container) = moving(&call);
+            self.moving |= external;
+            self.moving_container = self.moving_container.or(container);
             for word in &call {
                 self.name(root, word, at);
             }
@@ -177,6 +184,37 @@ impl Inputs {
             }
         }
         Ok(files)
+    }
+}
+
+/// Whether `words` fetches unpinned external state (`curl`/`wget`/`git`) or runs an unpinned
+/// container image (`docker`/`podman` without a `@sha256:` / `sha256:` digest).
+fn moving(words: &[String]) -> (bool, Option<&'static str>) {
+    let Some((program, args)) = words.split_first() else {
+        return (false, None);
+    };
+    match base(program) {
+        "curl" | "wget" => (args.iter().any(|v| v.contains("://")), None),
+        "git" => (
+            args.iter()
+                .any(|a| matches!(a.as_str(), "clone" | "fetch" | "pull")),
+            None,
+        ),
+        "docker" | "podman" => {
+            let cli = if base(program) == "docker" {
+                "docker"
+            } else {
+                "podman"
+            };
+            let unpinned = args
+                .iter()
+                .any(|a| matches!(a.as_str(), "pull" | "run" | "create" | "build"))
+                && !args
+                    .iter()
+                    .any(|a| a.contains("@sha256:") || a.starts_with("sha256:"));
+            (false, unpinned.then_some(cli))
+        }
+        _ => (false, None),
     }
 }
 

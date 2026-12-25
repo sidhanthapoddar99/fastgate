@@ -76,6 +76,8 @@ pub(super) struct Reach {
     declared_paths: BTreeSet<PathBuf>,
     /// The container engines that a command starts, when the target names its images.
     pub(super) engines: BTreeSet<&'static str>,
+    /// Container engines invoked inside scripts followed from a command.
+    pub(super) script_engines: BTreeSet<&'static str>,
 }
 
 #[derive(Default)]

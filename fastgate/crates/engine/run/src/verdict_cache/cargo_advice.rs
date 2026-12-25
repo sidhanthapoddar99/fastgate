@@ -21,12 +21,18 @@ fn consumed(loaded: &Loaded, root: &str) -> bool {
         return true;
     }
     let model = loaded.compiled.model();
-    let reads: Vec<_> = model
+    let mut reads: Vec<_> = model
         .targets
         .values()
         .flat_map(|t| t.inputs())
         .cloned()
         .collect();
+    for block in loaded.config.recipes.blocks.values() {
+        reads.extend(block.reads.iter().cloned());
+    }
+    for resource in loaded.project.resource.values() {
+        reads.extend(resource.value.input_patterns(&loaded.root));
+    }
     if may_read_ignored(&reads, &[format!("{root}/")]) {
         return true;
     }
@@ -52,7 +58,40 @@ fn consumed(loaded: &Loaded, root: &str) -> bool {
             return true;
         }
     }
-    false
+    recipe_or_resource_reads(loaded, root, &absolute)
+}
+
+fn recipe_or_resource_reads(loaded: &Loaded, root: &str, absolute: &Path) -> bool {
+    let in_recipes = loaded.config.recipes.blocks.values().any(|block| {
+        let cwd = loaded.root.join(&block.root);
+        cwd.starts_with(absolute)
+            || block
+                .run
+                .iter()
+                .flatten()
+                .chain(block.cleanup.iter().flatten())
+                .chain(&block.wrap)
+                .chain(block.env.values())
+                .any(|word| mentions_tree(&cwd, word, absolute, root))
+    });
+    if in_recipes {
+        return true;
+    }
+    loaded.project.resource.values().any(|resource| {
+        let spec = &resource.value;
+        let ends = spec.release.iter().flat_map(|lines| &lines.value);
+        let words = spec
+            .commands()
+            .chain(ends)
+            .flat_map(|cmd| cmd.run.value.iter());
+        let env = spec
+            .service
+            .iter()
+            .flat_map(|service| service.env.values().map(|v| &v.value));
+        words
+            .chain(env)
+            .any(|word| mentions_tree(&loaded.root, word, absolute, root))
+    })
 }
 
 // Native lint, format and typecheck units are separate from test runs.

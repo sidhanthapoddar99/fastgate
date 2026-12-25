@@ -351,17 +351,41 @@ impl Reader<'_> {
             .into_iter()
             .collect();
         started.extend(first.cloned());
-        let places = mise::Places::new((cwd, (environment, launched)), &before);
+        let (behind, hidden) = self.behind_services(&run.resources, listing)?;
+        let service_launch = (!behind.programs.is_empty()).then(service_launch);
+        let service_place = service_launch
+            .as_ref()
+            .map(|(env, effective, _)| (&*loaded.root, (&effective[..], env)));
+        let places = mise::Places::new((cwd, (environment, launched)), &before, service_place);
         let before_ask = mise::all_ask(&places.before, self.answers);
-        let elsewhere = (before.iter().zip(&before_ask)).map(|(it, asks)| Elsewhere {
-            tools: &it.program,
-            programs: &[],
-            cwd: it.cwd,
-            search: &it.search,
-            which: &*asks.which,
-            unasked: &*asks.unasked,
-        });
-        let elsewhere: Vec<Elsewhere<'_>> = elsewhere.collect();
+        let service_ask = places.services.as_ref().map(|p| p.asks(self.answers));
+        let mut elsewhere: Vec<Elsewhere<'_>> = (before.iter().zip(&before_ask))
+            .map(|(it, asks)| Elsewhere {
+                tools: &it.program,
+                programs: &[],
+                cwd: it.cwd,
+                search: &it.search,
+                which: &*asks.which,
+                unasked: &*asks.unasked,
+            })
+            .collect();
+        let service_programs: Vec<&str> = behind.programs.iter().map(String::as_str).collect();
+        let service_tools = match (&service_launch, &service_ask) {
+            (Some((_, _, search)), Some(ask)) => {
+                found_service_tools((&loaded.root, search, listing.paths()), &behind, &*ask.which)?
+            }
+            _ => Vec::new(),
+        };
+        if let (Some((_, _, search)), Some(ask)) = (&service_launch, &service_ask) {
+            elsewhere.push(Elsewhere {
+                tools: &service_tools,
+                programs: &service_programs,
+                cwd: &loaded.root,
+                search,
+                which: &*ask.which,
+                unasked: &*ask.unasked,
+            });
+        }
         // A command has no language, so any ignored file may be its input.
         let PassInputs {
             folders,
@@ -387,15 +411,25 @@ impl Reader<'_> {
         // The look after the run starts from this moment's own look, which the extended look of
         // the moment after extends from, so Git is asked once for every target of the moment.
         let moment = Arc::clone(listing.files());
+        let images = definition.map_or(&[][..], |target| &target.value.container_images);
+        let images: Vec<&str> = images.iter().map(|image| image.value.as_str()).collect();
         self.resources.append(
             &run.resources,
             (loaded, listing.files()),
+            !images.is_empty(),
             &mut files,
             &mut facts,
             &mut beside,
         )?;
+        if images.is_empty()
+            && let Some(engine) = behind.script_engines.first()
+        {
+            return Err(Unkeyable::new(format!(
+                "`{engine}` behind its services has a state that no file shows. \
+                 `container-images` can name what its containers start from"
+            )));
+        }
         self.count_settings(target, listing.files(), (&mut files, &mut facts));
-        let (behind, hidden) = self.behind_services(&run.resources, listing)?;
         if let Some(branch) = behind.git() {
             let state = fastgate_base::hex::encode(listing.git_state(branch)?);
             facts.push(("git behind its services".to_owned(), state));
@@ -405,8 +439,6 @@ impl Reader<'_> {
         named.extend(behind.scripts.iter().cloned());
         let made = (loaded, self.recipes);
         super::recipes::append(target, made, &mut facts, &mut beside)?;
-        let images = definition.map_or(&[][..], |target| &target.value.container_images);
-        let images: Vec<&str> = images.iter().map(|image| image.value.as_str()).collect();
         let inspect = super::behind::inspected(run);
         let everything = check.is_none() && super::always_runs(loaded, target);
         let allowed = Allowed {
@@ -515,7 +547,13 @@ impl Reader<'_> {
         let by_mise = self.by_mise((&mut inputs, listing.paths()), &places)?;
         facts.extend(by_mise.facts);
         let launch = (environment, launched);
-        facts.extend(self.image_facts(run, (&images, cwd), &reach, launch)?);
+        let engines: BTreeSet<&'static str> = reach
+            .engines
+            .iter()
+            .chain(&behind.engines)
+            .copied()
+            .collect();
+        facts.extend(self.image_facts(run, (&images, cwd), &engines, launch)?);
         let outputs = listing.outputs(&request)?;
         let inputs = if check.is_none() {
             let sources = (!computed).then_some(&reach.sources);
@@ -548,13 +586,13 @@ impl Reader<'_> {
         &self,
         run: &TargetRun,
         (images, cwd): (&[&str], &Path),
-        reach: &Reach,
+        engines: &BTreeSet<&'static str>,
         (environment, launched): (&[(OsString, OsString)], &BTreeMap<String, String>),
     ) -> Result<Facts, Unkeyable> {
         if images.is_empty() && run.resources.is_empty() {
             return Ok(Vec::new());
         }
-        let engines = containers::or_plain(&reach.engines);
+        let engines = containers::or_plain(engines);
         let mut facts = containers::images(images, &engines, cwd, &|query| {
             let limit = containers::LIMIT;
             self.answers.ask_within(query, environment, launched, limit)
@@ -921,4 +959,29 @@ fn widened<'a>(
     } else {
         Ok(None)
     }
+}
+
+/// The environment and search path that service commands start with.
+fn service_launch() -> (BTreeMap<String, String>, Vec<(OsString, OsString)>, OsString) {
+    let env = crate::resource_command::environment();
+    let effective: Vec<(OsString, OsString)> =
+        env.iter().map(|(k, v)| (k.into(), v.into())).collect();
+    let search = declared::search(&effective);
+    (env, effective, search)
+}
+
+/// The programs from `behind` that resolve on the service search path, so their interpreter chains
+/// are hashed alongside the service's own scripts.
+fn found_service_tools(
+    place: (&Path, &std::ffi::OsStr, &fastgate_base::path::AskedPaths),
+    behind: &Behind,
+    which: &declared::Which<'_>,
+) -> Result<Vec<String>, Unkeyable> {
+    let mut found = Vec::new();
+    for name in &behind.programs {
+        if declared::program_in(place, name, which)?.is_some() {
+            found.push(name.clone());
+        }
+    }
+    Ok(found)
 }

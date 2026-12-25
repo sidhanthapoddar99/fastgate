@@ -190,3 +190,67 @@ fn a_check_that_uses_the_build_folder_keeps_it_counted() {
         }]);
     }
 }
+
+fn yaml_advice(files: &[(&str, &str)]) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("repo");
+    let write = |path: &str, text: &str| {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write(".fastgate/fastgate.yaml", "");
+    write(
+        ".fastgate/boundaries/fixture.yaml",
+        "paths: ['**']\nlanguage: rust\ntest:\n  builder:\n    when: asked\n    \
+         target-dir: scratch/rust\ncustom:\n  a:\n    type: test\n    run: [sh, check]\n    \
+         reads: [published/app]\n",
+    );
+    for (path, text) in [
+        ("check", "true\n"),
+        ("Cargo.toml", "[package]\nname='fixture'\nversion='0.1.0'\n"),
+        ("src/lib.rs", ""),
+        (".gitignore", "/scratch/rust/\n/published/\n"),
+        ("published/app", "good\n"),
+        ("scratch/.fastignore", "/unused/\n"),
+        ("scratch/tests/keep", ""),
+        ("scratch/rust/release/tool", "program"),
+        (PROGRAM, "old"),
+    ] {
+        write(path, text);
+    }
+    for (path, text) in files {
+        write(path, text);
+    }
+    committed_checkout(&root);
+    let loaded = load(&LoadOptions::files_only(Find::Upward(root.clone()))).unwrap();
+    let repo = Repo::open(&root).unwrap();
+    cargo_advice::program(&loaded, &repo, &Redactor::default(), Path::new(PROGRAM), false)
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_recipe_or_resource_reading_the_build_folder_keeps_it_counted() {
+    let plain = yaml_advice(&[]);
+    assert!(plain.contains(LEAVE_OUT), "baseline should offer fastignore: {plain}");
+    for (why, file) in [
+        (
+            "a recipe reads from the build folder",
+            (
+                ".fastgate/recipes/pub.yaml",
+                "run: [cp, scratch/rust/release/tool, published/other]\nreads: ['scratch/rust/release/*']\nwrites: [published/other]\n",
+            ),
+        ),
+        (
+            "a resource runs a binary from the build folder",
+            (
+                ".fastgate/resources/svc.yaml",
+                "services:\n  top:\n    run: [scratch/rust/release/tool]\n    reads: []\n    cleanup: ['true']\n",
+            ),
+        ),
+    ] {
+        let said = yaml_advice(&[file]);
+        assert!(said.contains("that `fixture.builder` names as `target-dir`"), "{why}: {said}");
+        assert!(!said.contains(".fastignore"), "{why}: {said}");
+    }
+}

@@ -7,7 +7,7 @@
 
 mod around;
 mod behind_recipe;
-mod environment;
+pub(crate) mod environment;
 mod fail_fast;
 pub(crate) mod go_flags;
 pub mod graph;

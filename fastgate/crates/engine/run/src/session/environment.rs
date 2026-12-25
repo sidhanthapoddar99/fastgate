@@ -156,7 +156,7 @@ pub(super) fn kept_for(
 /// keyed by: `configured` over fastgate's own variables that the built-in tool list, `pass-env` or
 /// a language names, with a tidied `PATH`. Everything else is absent from the test and its pass
 /// key. `own` is the workload's own `env`, which `configured` holds.
-pub(super) fn strict(
+pub(crate) fn strict(
     config: &Config,
     languages: &Languages<'_>,
     root: &Path,

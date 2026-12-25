@@ -37,6 +37,10 @@ pub(crate) struct Behind {
     pub(crate) programs: BTreeSet<String>,
     /// Each place where a name is built only when it runs, so that nobody can follow it.
     pub(crate) computed: BTreeSet<String>,
+    /// Container engines invoked by the commands or their scripts.
+    pub(crate) engines: BTreeSet<&'static str>,
+    /// Container engines invoked inside scripts called by the commands.
+    pub(crate) script_engines: BTreeSet<&'static str>,
     asks_git: bool,
     asks_branch: bool,
 }
@@ -49,6 +53,8 @@ impl Behind {
             scripts: reach.sources.iter().map(|path| whole(path)).collect(),
             programs: reach.programs,
             computed: reach.computed,
+            engines: reach.engines,
+            script_engines: reach.script_engines,
         }
     }
 
@@ -74,6 +80,8 @@ impl Behind {
         self.scripts.extend(other.scripts);
         self.programs.extend(other.programs);
         self.computed.extend(other.computed);
+        self.engines.extend(other.engines);
+        self.script_engines.extend(other.script_engines);
         self.asks_git |= other.asks_git;
         self.asks_branch |= other.asks_branch;
     }
@@ -247,7 +255,7 @@ pub(crate) fn checkout(loaded: &Loaded) -> Result<Files, String> {
 }
 
 /// `names` with each service that one of them depends on.
-pub(crate) fn with_depended(loaded: &Loaded, names: &[String]) -> BTreeSet<String> {
+pub fn with_depended(loaded: &Loaded, names: &[String]) -> BTreeSet<String> {
     let (mut found, mut next) = (BTreeSet::new(), names.to_vec());
     while let Some(name) = next.pop() {
         let resource = loaded.project.resource.get(&name);

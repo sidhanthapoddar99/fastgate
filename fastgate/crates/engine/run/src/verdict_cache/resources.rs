@@ -19,6 +19,8 @@ pub(super) struct Batch {
     facts: BTreeMap<String, Result<Proof, String>>,
 }
 
+type ServiceNode<'l> = (&'l ResourceDef, Vec<(&'l String, Option<String>)>);
+
 struct Proof {
     digest: String,
     /// The files that it says it reads.
@@ -26,6 +28,8 @@ struct Proof {
     files: Vec<PathBuf>,
     /// The services whose commands name a folder.
     folders: Vec<Inputs>,
+    /// Container CLI (`docker`/`podman`) when a command uses an unpinned image.
+    moving_container: Option<&'static str>,
 }
 
 impl Run<'_> {
@@ -68,36 +72,34 @@ impl Run<'_> {
     fn observe_service(&self, name: &str) -> Result<Proof, String> {
         let loaded = self.loaded;
         let spec = &loaded.project.resource[name].value;
-        if spec.cache.is_some() {
-            return Err("cache: never".into());
-        }
+        let lives = self.service_graph(name)?;
         let mut files = Vec::new();
-        let mut before = vec![name];
-        let mut lives = Vec::new();
-        while let Some(name) = before.pop() {
-            let spec = &loaded.project.resource[name].value;
-            let service = spec.service.as_ref().ok_or("it is no service")?;
-            let kept = service
-                .keep
-                .iter()
-                .map(|name| (name, std::env::var(name).ok()));
-            lives.push((spec, kept.collect::<Vec<_>>()));
-            before.extend(service.depends_on.iter().map(|other| other.value.as_str()));
-        }
+        let mut reads = Vec::new();
         let mut folders = Vec::new();
+        let mut moving_container = None;
+        let excluded = self.resources.private.as_deref().map(|p| loaded.root.join(p));
         for (other, ..) in &lives {
             let inputs = Inputs::new(&loaded.root, other);
-            files.extend(inputs.files(&loaded.root)?);
+            if inputs.moving {
+                return Err("moving external input has no pinned version".into());
+            }
+            moving_container = moving_container.or(inputs.moving_container);
+            let mut named = inputs.files(&loaded.root)?;
+            if let Some(private) = &excluded {
+                named.retain(|file| !file.starts_with(private));
+            }
+            files.extend(named);
             let until = super::snapshot::until();
             let private = self.resources.private.as_deref();
-            let reads = fastgate_cache::declared::explicit_inputs(
+            let explicit = fastgate_cache::declared::explicit_inputs(
                 &loaded.root,
                 &inputs.reads,
                 until,
                 private,
-            );
-            let reads = reads.map_err(|why| why.0)?;
-            files.extend(reads.into_iter().map(|path| loaded.root.join(path)));
+            )
+            .map_err(|why| why.0)?;
+            files.extend(explicit.into_iter().map(|path| loaded.root.join(path)));
+            reads.extend(other.input_patterns(&loaded.root));
             if inputs.has_folders(&loaded.root) {
                 folders.push(inputs);
             }
@@ -107,10 +109,37 @@ impl Run<'_> {
         let digest = self.answers.keys().for_result(&Sha256::digest(data).into());
         Ok(Proof {
             digest: fastgate_base::hex::encode(digest),
-            reads: spec.input_patterns(&loaded.root),
+            reads,
             files,
             folders,
+            moving_container,
         })
+    }
+
+    fn service_graph<'l>(&'l self, name: &'l str) -> Result<Vec<ServiceNode<'l>>, String> {
+        let mut before = vec![name];
+        let mut seen = BTreeSet::new();
+        let mut lives = Vec::new();
+        while let Some(name) = before.pop() {
+            if !seen.insert(name) {
+                continue;
+            }
+            let spec = &self.loaded.project.resource[name].value;
+            if spec.cache.is_some() {
+                return Err("cache: never".into());
+            }
+            let service = spec.service.as_ref().ok_or("it is no service")?;
+            if service.env.contains_key("PATH") {
+                return Err("sets its own `PATH`".into());
+            }
+            let kept = service
+                .keep
+                .iter()
+                .map(|name| (name, std::env::var(name).ok()));
+            lives.push((spec, kept.collect()));
+            before.extend(service.depends_on.iter().map(|other| other.value.as_str()));
+        }
+        Ok(lives)
     }
 }
 
@@ -196,6 +225,7 @@ impl Batch {
             &fastgate_workspace::config::Loaded,
             &fastgate_cache::files::Files,
         ),
+        has_container_images: bool,
         files: &mut Vec<PathBuf>,
         facts: &mut Vec<(String, String)>,
         beside: &mut super::around::Beside,
@@ -203,6 +233,7 @@ impl Batch {
         if bindings.is_empty() {
             return Ok(());
         }
+        let excluded = self.private.as_deref().map(|p| loaded.root.join(p));
         let mut ordered = bindings.iter().collect::<Vec<_>>();
         ordered.sort_unstable();
         for name in ordered {
@@ -215,9 +246,20 @@ impl Batch {
                     )));
                 }
             };
+            if let Some(program) = value.moving_container
+                && !has_container_images
+            {
+                return Err(Unkeyable::new(format!(
+                    "resource `{name}`: unpinned `{program}` container image without \
+                     `container-images`"
+                )));
+            }
             files.extend(value.files.iter().cloned());
             for inputs in &value.folders {
-                files.extend(inputs.within(&loaded.root, seen));
+                let within = inputs.within(&loaded.root, seen).into_iter();
+                files.extend(
+                    within.filter(|f| excluded.as_ref().is_none_or(|p| !f.starts_with(p))),
+                );
             }
             if self.private.is_none() {
                 beside.reads.extend(value.reads.iter().cloned());

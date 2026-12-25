@@ -160,3 +160,27 @@ fn a_link_to_a_folder_counts_by_where_it_leads_when_every_file_counts() {
     std::os::unix::fs::symlink("b", &link).unwrap();
     assert_eq!(project.make(), ["gen"]);
 }
+
+/// An ignored script named by a recipe's command counts in both its key and selection.
+#[test]
+fn an_ignored_script_named_by_a_recipe_selects_and_reruns_it() {
+    if crate::test_process::reran() {
+        return;
+    }
+    let files = [
+        (".gitignore", "gen.out\n/build/\n"),
+        ("build/gen.sh", "echo gen >> \"$1\"\necho one > gen.out\n"),
+    ];
+    let project = reading(
+        "reads = ['in']",
+        "['sh', 'build/gen.sh', 'RAN']",
+        "echo one > gen.out",
+        &files,
+    );
+    assert_eq!(project.make(), ["gen"]);
+    assert_eq!(project.make(), NONE);
+    project.write("build/gen.sh", "echo gen >> \"$1\"\necho two > gen.out\n");
+    let selected = project.with(None, |blocks| blocks.moved(&[], None));
+    assert_eq!(selected.get("gen").map(String::as_str), Some("build/gen.sh"));
+    assert_eq!(project.make(), ["gen"]);
+}

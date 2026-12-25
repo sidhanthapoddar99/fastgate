@@ -83,18 +83,22 @@ pub(super) struct Places<'a> {
     pub(super) own: Place<'a>,
     /// Where each program before a `wrap` starts.
     pub(super) before: Vec<Place<'a>>,
+    /// Where service commands and their scripts start.
+    pub(super) services: Option<Place<'a>>,
 }
 
 impl<'a> Places<'a> {
     pub(super) fn new(
         (cwd, launch): (&'a Path, Launched<'a>),
         before: &'a [Before<'_>],
+        services: Option<(&'a Path, Launched<'a>)>,
     ) -> Self {
         let before = (before.iter()).map(|it| (it.cwd, &it.launch));
         let before = before.map(|(cwd, it)| Place::new(cwd, (&it.effective, &it.env)));
         Self {
             own: Place::new(cwd, launch),
             before: before.collect(),
+            services: services.map(|(cwd, launch)| Place::new(cwd, launch)),
         }
     }
 }
@@ -119,7 +123,10 @@ impl Reader<'_> {
     ) -> Result<ByMise, Unkeyable> {
         let mut wrappers = Wrappers::of(inputs, paths);
         let (mut sets, mut tools) = (Vec::new(), Vec::new());
-        for place in std::iter::once(&places.own).chain(&places.before) {
+        for place in std::iter::once(&places.own)
+            .chain(&places.before)
+            .chain(&places.services)
+        {
             for mise in place.mises().iter() {
                 let mise = mise.to_string_lossy();
                 let listed = self.answers.mise_configs(&mise, place.cwd, place.launch);

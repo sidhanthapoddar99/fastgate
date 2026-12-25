@@ -211,8 +211,16 @@ pub fn ctest_warning<'t>(
         let RunKind::Command { argv, .. } = &run.kind else {
             return false;
         };
+        let recipes = loaded
+            .config
+            .recipes
+            .needed([name.as_str()])
+            .into_iter()
+            .flat_map(|r| loaded.project.recipe.get(r))
+            .flat_map(|s| s.value.run.iter().map(|c| &c.value));
+        let mut calls = recipes.chain([argv]);
         let keeps = loaded.config.reuse != Reuse::Nothing && !always_runs(loaded, name);
-        keeps && starts(argv, "ctest")
+        keeps && calls.any(|words| starts(words, "ctest"))
     };
     asked.find(blind)?;
     let names = loaded.config.runs.keys().filter(blind);
