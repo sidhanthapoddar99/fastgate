@@ -47,6 +47,8 @@ pub struct Answered {
 pub struct Moved {
     /// The first file or folder that changed, when it can be told.
     pub path: Option<String>,
+    /// Who wrote it, when fastgate knows (such as `recipe \`name\`` or `` `target` ``).
+    pub by: Option<String>,
     /// A change was found but neither its name nor its exclusion can be shown.
     pub protected: bool,
     /// Advice only for a visible ignored file whose rule the project has not settled.
@@ -167,8 +169,12 @@ impl Run<'_> {
                 .map(|pending| pending.before.inputs());
             let mut change = inputs
                 .zip(since)
-                .and_then(|(inputs, since)| self.change(inputs, since))
+                .and_then(|(inputs, since)| {
+                    self.change(inputs, since)
+                        .or_else(|| self.change(inputs, before_tick(since)))
+                })
                 .unwrap_or_default();
+            self.fill_from_decision(&name, &mut change);
             change.forgotten = self.take_back(&name, Why::Moved).is_ok();
             (name, change)
         });
@@ -288,8 +294,7 @@ impl Run<'_> {
     /// A file that changed since `since`, with advice when Git ignores it.
     fn change(&self, inputs: &RunInputs, since: (i64, i64)) -> Option<Moved> {
         let (path, hint) = if let Some(path) = inputs.changed_since(since, 1).first() {
-            let own = path.strip_prefix(&self.loaded.root).unwrap_or(path);
-            (self.visible_ignored(own), None)
+            (self.visible_input(path), None)
         } else {
             let path = inputs.whole().ignored_since(since, |_| true)?;
             let shown = self.visible_ignored(&path);
@@ -302,9 +307,48 @@ impl Run<'_> {
         Some(Moved {
             protected: path.is_none(),
             path,
+            by: None,
             hint,
             forgotten: false,
         })
+    }
+
+    /// Shows a changed input path while still hiding forbidden files and secret values. Unlike
+    /// [`Self::visible_ignored`], non-secret paths outside the checkout root are not falsely
+    /// marked protected just because they start with `/`.
+    fn visible_input(&self, path: &std::path::Path) -> Option<String> {
+        if let Ok(own) = path.strip_prefix(&self.loaded.root) {
+            return self.visible_ignored(own);
+        }
+        if !path.is_absolute() {
+            return self.visible_ignored(path);
+        }
+        visible_external(path, |text| self.redactor().protects(text))
+    }
+
+    /// Fills any missing file or recipe writer from the decision note recorded during `moved`.
+    fn fill_from_decision(&self, name: &str, change: &mut Moved) {
+        let Some((_, note)) = self.decisions.get(name) else {
+            return;
+        };
+        if change.path.is_none()
+            && !change.protected
+            && let Some(ignored) = &note.changed_ignored
+        {
+            if let Some(entry) = ignored.paths.first() {
+                change.path = Some(entry.path.clone());
+            } else if ignored.protected > 0 {
+                change.protected = true;
+            }
+        }
+        if change.by.is_none()
+            && let Some(recipe) = note
+                .changed
+                .iter()
+                .find_map(|part| part.strip_prefix("recipe "))
+        {
+            change.by = Some(format!("recipe `{recipe}`"));
+        }
     }
 
     /// Runs each of `targets` fresh when a pass matches it, because an earlier decision of this run
@@ -329,6 +373,25 @@ impl Run<'_> {
     pub fn waited(&self) -> Waited {
         self.answers.waited()
     }
+}
+
+/// Subtracts one filesystem tick from a `(secs, nanos)` timestamp.
+fn before_tick((secs, nanos): (i64, i64)) -> (i64, i64) {
+    let tick = i64::from(TICK.subsec_nanos());
+    if nanos >= tick {
+        (secs, nanos - tick)
+    } else {
+        (secs.saturating_sub(1), nanos + 1_000_000_000 - tick)
+    }
+}
+
+/// Shows an external absolute input path unless it is forbidden (e.g. `.env`) or holds a secret.
+fn visible_external(path: &std::path::Path, protects: impl Fn(&str) -> bool) -> Option<String> {
+    if fastgate_base::forbidden(path) {
+        return None;
+    }
+    let text = fastgate_base::path::slashes(path)?;
+    (!protects(&text)).then_some(text)
 }
 
 #[cfg(test)]
@@ -402,5 +465,22 @@ mod tests {
             ..Answered::default()
         };
         assert!(Answered::default().is_empty() && !told.is_empty());
+    }
+
+    #[test]
+    fn external_input_paths_are_shown_unless_forbidden_or_secret() {
+        use std::path::Path;
+        assert_eq!(
+            visible_external(Path::new("/tmp/tool/config.toml"), |_| false).as_deref(),
+            Some("/tmp/tool/config.toml")
+        );
+        assert_eq!(
+            visible_external(Path::new("/tmp/app/.env.local"), |_| false),
+            None
+        );
+        assert_eq!(
+            visible_external(Path::new("/tmp/tool/tok"), |s| s.contains("tok")),
+            None
+        );
     }
 }

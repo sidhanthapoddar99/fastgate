@@ -28,6 +28,7 @@ Fixed
 - `fastgate check` now hints when a `custom` check omits `reads` (so it never reuses a pass, unless `reuse: false` is set) and when top-level `recipes` on a boundary do not reach a `custom` check.
 - `fastgate plan --explain` now accepts multiple paths and reports the checks triggered by `.fastgate/` config files and scripts instead of marking them ignored.
 - A group asking a `background: true` service for `refresh` is now refused when the config is read (`FG2013`) with what to write instead, rather than failing at run time with exit 3.
+- `FG6036` now names non-secret external changed files instead of labeling them protected, carries the changed file into last-round warnings, and names the recipe, target, or service that declared `writes` for it when known.
 
 ## 0.9.1
 

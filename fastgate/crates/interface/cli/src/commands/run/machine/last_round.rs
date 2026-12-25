@@ -38,6 +38,8 @@ struct First {
     moved: BTreeSet<String>,
     /// Passed fresh targets whose pass was not stored in the first round.
     not_stored: BTreeSet<String>,
+    /// Unique changed-input descriptions carried from the first round's FG6036 errors.
+    reasons: Vec<String>,
     /// The rows of the targets that ran, and the steps before them.
     ran: Vec<Value>,
     steps: Vec<Value>,
@@ -77,9 +79,23 @@ impl First {
             .filter(|row| unstored_why(row).is_some())
             .filter_map(|row| row["name"].as_str().map(str::to_owned))
             .collect();
+        let mut reasons = Vec::new();
+        for err in &errors {
+            if err["code"] == code::REUSED_PASS_MOVED.id
+                && let Some(cause) = err["cause"].as_str()
+                && let Some(what) = cause
+                    .split_once(", and then ")
+                    .and_then(|(_, rest)| rest.split_once(" while the rest of the run went on"))
+                    .map(|(what, _)| what.to_owned())
+                && !reasons.contains(&what)
+            {
+                reasons.push(what);
+            }
+        }
         Some(Self {
             moved,
             not_stored,
+            reasons,
             ran,
             steps: list("steps"),
         })
@@ -174,12 +190,13 @@ where
     };
     let mut printed = emit::result(ctx.json, &ctx.path[0], Ok(last));
     let mut doc = document(ctx, &printed)?;
+    let reasons = first.reasons.clone();
     first.complete(&mut doc);
     if let Some((refused, diags)) = unsettled(&doc, &left, hooks.recheck) {
         refuse_green(ctx, &mut printed, &mut doc, &refused, &diags)?;
         return Ok(Some(Outcome::supervised(printed)));
     }
-    finish_document(ctx, printed, doc, &said(&moved, &extra)).map(Some)
+    finish_document(ctx, printed, doc, &said(&moved, &extra, &reasons)).map(Some)
 }
 
 /// The `outcome` of the last round, which started `left` once more, with what `complete` adds.
@@ -187,12 +204,13 @@ pub(in crate::commands::run) fn ended(
     ctx: &Ctx<'_>,
     outcome: Outcome,
     left: &[String],
+    reasons: &[String],
     complete: impl FnOnce(&mut Value),
 ) -> Result<Outcome, Failure> {
     let printed = emit::result(ctx.json, &ctx.path[0], Ok(outcome));
     let mut doc = document(ctx, &printed)?;
     complete(&mut doc);
-    finish_document(ctx, printed, doc, &said(left, &[]))
+    finish_document(ctx, printed, doc, &said(left, &[], reasons))
 }
 
 fn finish_document(
@@ -221,7 +239,7 @@ fn document(ctx: &Ctx<'_>, printed: &emit::Printed) -> Result<Value, Failure> {
     Ok(printed.run_document.clone().unwrap_or_default())
 }
 
-fn said(moved: &[String], extra: &[String]) -> Diagnostic {
+fn said(moved: &[String], extra: &[String], reasons: &[String]) -> Diagnostic {
     let list = |names: &[String]| {
         names
             .iter()
@@ -231,6 +249,11 @@ fn said(moved: &[String], extra: &[String]) -> Diagnostic {
     };
     let moved_names = list(moved);
     let were = if moved.len() == 1 { "was" } else { "were" };
+    let what = if reasons.is_empty() {
+        "a file that the pass rests on changed".to_owned()
+    } else {
+        reasons.join("; ")
+    };
     let tail = if extra.is_empty() {
         String::new()
     } else {
@@ -239,9 +262,8 @@ fn said(moved: &[String], extra: &[String]) -> Diagnostic {
     Diagnostic::warning(
         &code::REUSED_PASS_MOVED,
         format!(
-            "{moved_names} {were} answered from the last pass, and then a file that the pass \
-             rests on changed while the rest of the run went on. So the run started \
-             {moved_names} at the end{tail}"
+            "{moved_names} {were} answered from the last pass, and then {what} while the rest \
+             of the run went on. So the run started {moved_names} at the end{tail}"
         ),
     )
     .next("fastgate explain FG6036")

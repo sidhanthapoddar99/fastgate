@@ -12,7 +12,9 @@ use fastgate_run::language::Languages;
 use fastgate_run::session::{self, Report};
 use fastgate_run::verdict_cache::{self, Answered, Moved, Notes};
 use fastgate_store::Home;
-use fastgate_workspace::config::Config;
+use fastgate_workspace::config::{Config, Loaded};
+use fastgate_workspace::select::Pattern;
+use fastgate_workspace::select::chosen::Chosen;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::SystemTime;
@@ -168,6 +170,7 @@ impl Work<'_> {
 /// Takes back each pass in `report` that `look` finds moved, when anything of the run ran or it
 /// `waited` with some of them in its hands.
 pub(in crate::commands::run) fn check(
+    loaded: &Loaded,
     (report, notes): (&mut Report, &mut Notes),
     waited: bool,
     look: impl FnOnce(Vec<String>) -> BTreeMap<String, Moved>,
@@ -184,7 +187,14 @@ pub(in crate::commands::run) fn check(
     if reused.is_empty() {
         return;
     }
-    let moved = look(reused);
+    let mut moved = look(reused);
+    for change in moved.values_mut() {
+        if change.by.is_none()
+            && let Some(path) = &change.path
+        {
+            change.by = known_writer(loaded, report, path);
+        }
+    }
     for target in &mut report.targets {
         for leaf in leaves(target) {
             if let Some(moved) = moved.get(&leaf) {
@@ -198,13 +208,70 @@ pub(in crate::commands::run) fn check(
     }
 }
 
+/// Identifies which recipe, fresh target, or service in `report` declared `writes` matching `path`.
+fn known_writer(loaded: &Loaded, report: &Report, path: &str) -> Option<String> {
+    let matches = |patterns: &[Pattern]| {
+        !patterns.is_empty()
+            && Chosen::new(patterns, "writes", &mut Vec::new()).is_some_and(|set| set.holds(path))
+    };
+    for step in &report.steps {
+        if let Some(block) = loaded.config.recipes.blocks.get(&step.name)
+            && matches(&block.writes)
+        {
+            return Some(format!("recipe `{}`", step.name));
+        }
+    }
+    let model = loaded.compiled.model();
+    for target in report.targets.iter().filter(|t| t.reused.is_none()) {
+        if let Some(declared) = model.targets.get(&target.name)
+            && matches(&declared.rewrites)
+        {
+            return Some(format!("`{}`", target.name));
+        }
+    }
+    for target in report.targets.iter().filter(|t| t.reused.is_none()) {
+        let Some(run) = loaded.config.runs.get(&target.name) else {
+            continue;
+        };
+        for svc_id in loaded.resource_closure(&run.resources) {
+            let Some(svc) = loaded
+                .project
+                .resource
+                .get(&svc_id)
+                .and_then(|r| r.value.service.as_ref())
+            else {
+                continue;
+            };
+            let patterns: Vec<Pattern> = svc
+                .writes
+                .iter()
+                .map(|w| Pattern::in_file(w.value.clone(), &loaded.root))
+                .collect();
+            if matches(&patterns) {
+                return Some(format!("service `{}`", svc.name));
+            }
+        }
+    }
+    None
+}
+
+/// Describes what changed for one moved pass, including who wrote it when fastgate knows.
+pub(in crate::commands::run) fn what_changed(moved: &Moved) -> String {
+    let by = moved
+        .by
+        .as_deref()
+        .map(|who| format!(" (written by {who})"))
+        .unwrap_or_default();
+    match &moved.path {
+        Some(path) => format!("`{path}`, which its result depends on, changed{by}"),
+        None if moved.protected => format!("1 protected input changed{by}"),
+        None => format!("a file that its result depends on changed{by}"),
+    }
+}
+
 /// Why `target` has no result, what changed, and what the next run does.
 pub(in crate::commands) fn refusal(target: &str, moved: &Moved) -> Diagnostic {
-    let what = match &moved.path {
-        Some(path) => format!("`{path}`, which its result depends on, changed"),
-        None if moved.protected => "1 protected input changed".to_owned(),
-        None => "a file that its result depends on changed".to_owned(),
-    };
+    let what = what_changed(moved);
     let next = match moved.forgotten {
         true => format!("Run again: the pass is deleted, so the next run runs `{target}` fresh"),
         false => "Run again with `--no-cache`, because the pass could not be deleted".to_owned(),
