@@ -189,10 +189,11 @@ impl Blocks<'_> {
             wall: ended.wall,
             log: ended.log.clone(),
             why: None,
+            unkept: None,
             start_wait: None,
         };
         match made {
-            Ok(made) => self.good(&name, before, (made, moment)),
+            Ok(made) => report.unkept = self.good(&name, before, (made, moment)),
             Err(why) => {
                 let why = why.map(|why| making.redactor.apply(&why));
                 report.why = why.clone();
@@ -209,13 +210,14 @@ impl Blocks<'_> {
         progress.reports.push(report);
     }
 
-    /// Writes down a good end. Without a steady look at its inputs the block has no key.
+    /// Writes down a good end, and gives why that failed. Without a steady look at its inputs the
+    /// block has no key.
     fn good(
         &self,
         name: &str,
         before: Result<Arc<Evidence>, String>,
         (made, moment): (Files, &Moment),
-    ) {
+    ) -> Option<String> {
         let mut record = Record {
             made,
             grant: self.grant.clone(),
@@ -235,8 +237,12 @@ impl Blocks<'_> {
             record.inputs.clone_from(&now.inputs);
             record.code.clone_from(&now.code);
         }
-        self.keep(name, record, moment);
+        let unkept = self.keep(name, record, moment).err();
+        if let Some(why) = &unkept {
+            self.leave_word(name, why);
+        }
         self.remember(name, now.as_deref().map(|now| (now, moment)));
+        unkept.map(|why| why.to_string())
     }
 
     /// What the block depends on now, when nothing wrote one of these files since the look `before`.
@@ -261,7 +267,7 @@ impl Blocks<'_> {
             grant: self.grant.clone(),
             ..Record::default()
         };
-        self.keep(name, record, moment);
+        let _ = self.keep(name, record, moment);
     }
 
     /// The files of a block that ended well, or what is wrong with them.

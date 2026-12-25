@@ -5,6 +5,8 @@ use super::run::{fault, run_dir, worker_unit};
 use crate::frame::spec::Failure;
 use fastgate_base::RunId;
 use fastgate_base::fs::claimed::Claimed as Folder;
+use fastgate_diag::Diagnostic;
+use fastgate_diag::codes::run::RECIPE_UNKEPT;
 use fastgate_exec::process::capture::Session;
 use fastgate_queue::Lease;
 use fastgate_run::process::redact::Redactor;
@@ -213,6 +215,18 @@ pub(super) fn always<'t>(
     let told = needed.filter_map(|name| Some((name, recipes.blocks[name].always()?)));
     told.map(|(name, why)| format!("the recipe `{name}` runs each time a check needs it: {why}"))
         .collect()
+}
+
+/// A warning for each recipe of `steps` that ended well and of which nothing could be written down.
+pub(in crate::commands) fn unkept(steps: &[StepReport]) -> impl Iterator<Item = Diagnostic> {
+    steps.iter().filter_map(|step| {
+        let (name, why) = (&step.name, step.unkept.as_ref()?);
+        let text = format!(
+            "the record of the recipe `{name}` could not be kept: {why}. So the recipe may run \
+             again though nothing that it reads has changed"
+        );
+        Some(Diagnostic::warning(&RECIPE_UNKEPT, text))
+    })
 }
 
 /// What a person sees of a block: `None` for its start, else whether it ended well. One that did not
