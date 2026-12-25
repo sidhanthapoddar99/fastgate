@@ -2,6 +2,7 @@
 
 use super::compared::group_ran;
 use super::created::{MAKES, creates};
+use super::red_ends;
 use super::rust::run_targets;
 use super::shared_part;
 use super::untold::home;
@@ -41,6 +42,26 @@ fn the_graph_answers_by_itself_until_a_file_changes() {
         project.reused("the graph holds the green");
         project.write("data/input.txt", text);
         project.fresh_once("an edit");
+    }
+}
+
+/// A red ends the greens of the graph and of the passes, whichever of them decides, so a machine can
+/// change over at any time.
+#[test]
+fn a_red_under_one_rule_ends_the_green_under_every_other() {
+    let project = red_ends::project(COMMAND);
+    for (before, after) in [
+        ("decide", "beside"),
+        ("beside", "decide"),
+        ("decide", "off"),
+        ("off", "decide"),
+    ] {
+        project.sample.run_graph(before);
+        project.write("data/input.txt", &format!("{before}, then {after}"));
+        project.fresh_once(before);
+        red_ends::run(&project, &["--no-cache", "t"], &["fail"], 1);
+        project.sample.run_graph(after);
+        project.fresh_once(&format!("red under {before}, then {after}"));
     }
 }
 

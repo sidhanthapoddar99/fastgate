@@ -10,7 +10,10 @@ use super::row::{Built, Origin, Verdict, checkout};
 use super::work::Work;
 use crate::ordinary::may_answer;
 use fastgate_base::secret::MASK;
-use fastgate_graph::{Answer, Outcome, Print, Proof, RunGraph, Seq, State, Work as Known};
+use fastgate_graph::{
+    Answer, Attempt, End, How, Open, Outcome, Piece, Print, Proof, RunGraph, Seq, State,
+    Work as Known,
+};
 use serde::de::DeserializeOwned;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -51,7 +54,47 @@ impl Keeper {
             self.end_lost()?;
             known = self.graph.find(&[work.print()])?.pop().flatten();
         }
+        if let Some(open) = known.as_ref().map(|known| &known.open)
+            && self.end_unsigned(work.scope.print, open)?
+        {
+            known = self.graph.find(&[work.print()])?.pop().flatten();
+        }
         Ok(Before::Known(known.map(Box::new), self.life))
+    }
+
+    /// Ends those of the attempts `open` in `scope` whose run has no sign, and says whether there are
+    /// any. A run has one from before its first attempt until all have ended, so a power cut took it,
+    /// and with it the run.
+    fn end_unsigned(&mut self, scope: Print, open: &[Open]) -> Answer<bool> {
+        if open.is_empty() {
+            return Ok(false);
+        }
+        // They were open before the signs are read. One that ends meanwhile is not ended again.
+        let Some(signed) = self.signs.runs() else {
+            return Ok(false);
+        };
+        let gone = |open: &&Open| open.run != self.holder && !signed.contains(&open.run);
+        let ends = open.iter().filter(gone).map(|open| End {
+            attempt: Attempt {
+                work: open.work,
+                scope,
+                started: open.started,
+            },
+            how: How::Lost,
+        });
+        let ends: Vec<End> = ends.collect();
+        if ends.is_empty() {
+            return Ok(false);
+        }
+        let piece = Piece {
+            ends,
+            ..Piece::default()
+        };
+        match self.graph.add(&piece) {
+            // They stay open, and the next run tries again.
+            Err(trouble) if trouble.is_full() => Ok(false),
+            added => added.map(|_| true),
+        }
     }
 
     /// What `known`, from the graph's life `life`, says to `question`.

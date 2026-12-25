@@ -29,7 +29,7 @@ pub(super) struct Keeper {
     /// The number that the results of this run bear.
     pub(super) run: u64,
     /// The number that its attempts bear.
-    holder: u64,
+    pub(super) holder: u64,
     masks: Masks,
     /// How often this process has begun the graph anew. A number of a thing in it says nothing in
     /// the next one.
@@ -39,7 +39,7 @@ pub(super) struct Keeper {
     /// The scopes in which this process saw a failure.
     failed: HashSet<Print>,
     lists: Lists,
-    signs: Signs,
+    pub(super) signs: Signs,
     /// Whether it looked for attempts that a lost run left.
     looked: bool,
     /// Whether the disk had no room for something.

@@ -1,6 +1,7 @@
 //! What answers a run that acts on the graph's word.
 
 use super::asked::{files, unproved};
+use super::holds::git;
 use super::*;
 use crate::declared::Stamps;
 use crate::ordinary::{PassCounts, Results};
@@ -59,6 +60,22 @@ fn a_green_answers_with_what_its_run_told_of_it() {
         (case.store(), &ReadFiles::default()),
     );
     assert!(own.is_ok_and(|own| own.is(&answer)));
+}
+
+/// A graph that has grown too large is made anew once a day, and the next run has nothing to do again.
+#[test]
+fn the_newest_green_answers_from_a_graph_that_was_made_anew() {
+    let case = Case::new();
+    git(case.root(), &["init", "-q"]);
+    case.keep(1, case.told("one"));
+    case.run(2).here(case.over(), vec![case.work("one").0]);
+    let graph = Graph::open(&case.graph).expect("the graph");
+    let new = graph.begin_anew(Duration::ZERO).expect("a new graph");
+    drop(new.expect("nobody is at it"));
+    let answer = case.answer(case.acts(Purpose::Decides), &ReadFiles::default());
+    let answer = answer.unwrap_or_else(|why| panic!("{why:?}"));
+    let names = case.run(3).cases_of(&answer.proved).expect("names");
+    assert_eq!((names.passed.len(), names.skipped.len()), (2, 1));
 }
 
 /// An older version writes no word of what a run needs.

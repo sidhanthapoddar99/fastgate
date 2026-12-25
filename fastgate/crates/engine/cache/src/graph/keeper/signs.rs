@@ -5,6 +5,7 @@
 use crate::maintenance::{LockMode, with_ordinary};
 use fastgate_base::fs::alive::{self, Owner, Sign};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
@@ -12,7 +13,7 @@ use std::{fs, io};
 /// The folder of these files, beside the graph's own.
 const FOLDER: &str = "1-runs";
 
-pub(super) struct Signs {
+pub(in crate::graph) struct Signs {
     folder: PathBuf,
     /// The number of this run.
     run: u64,
@@ -67,6 +68,19 @@ impl Signs {
         all.unwrap_or(Ok(()))
     }
 
+    /// Every run that has a file here, whether somebody holds it or not. `None` when nobody can tell.
+    pub(in crate::graph) fn runs(&self) -> Option<BTreeSet<u64>> {
+        let all = match fs::read_dir(&self.folder) {
+            Err(why) if why.kind() == io::ErrorKind::NotFound => return Some(BTreeSet::new()),
+            all => all.ok()?,
+        };
+        let mut runs = BTreeSet::new();
+        for entry in all {
+            runs.extend(run_of(&entry.ok()?.file_name()));
+        }
+        Some(runs)
+    }
+
     /// The files of every run that has some and that no process holds one of. Where that cannot be
     /// told, the run may live. A lost process of this very run is for the one that started it to end.
     fn lost(&self) -> BTreeMap<u64, Vec<PathBuf>> {
@@ -76,9 +90,7 @@ impl Signs {
             let Ok(entry) = entry else {
                 return BTreeMap::new();
             };
-            let name = entry.file_name();
-            let run = name.to_str().and_then(|name| name.split_once('.'));
-            let Some(run) = run.and_then(|(run, _)| u64::from_str_radix(run, 16).ok()) else {
+            let Some(run) = run_of(&entry.file_name()) else {
                 continue;
             };
             match alive::owner(&entry.path()) {
@@ -92,6 +104,12 @@ impl Signs {
         left.retain(|run, _| !live.contains(run));
         left
     }
+}
+
+/// The run that the file `name` is of.
+fn run_of(name: &OsStr) -> Option<u64> {
+    let (run, _) = name.to_str()?.split_once('.')?;
+    u64::from_str_radix(run, 16).ok()
 }
 
 #[cfg(test)]

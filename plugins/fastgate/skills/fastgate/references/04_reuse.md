@@ -651,7 +651,7 @@ From 0.8.1, fastgate keeps a run graph of each project: what each check read, fo
 - Trouble with the graph never fails, stops or reddens a run. The run goes on without it, and one line in `run-graph.log`, beside the logs of its targets, says why. A damaged graph is begun anew, and its files stay once in the graph's folder under `1-spoiled`. Only that project loses its graph's history.
 - Its folder comes with the first run that starts something, so a project that nothing ran in has none. `fastgate projects` shows its size under `graph`, and `fastgate projects remove` takes it along.
 - A graph that no run used for 31 days, a day more than `[retention] cache-days`, goes by itself, and one whose repository is gone goes after a week.
-- Nothing inside a graph is removed. Once a day, after a run's answer, one that takes over 100 times the room of the newest result of each target and check, with some room for its lists of files, is begun anew, and a line says so. That can only make checks run again.
+- Nothing inside a graph is removed. Once a day, after a run's answer, one that takes over 100 times the room of the newest result of each target and check, with some room for its lists of files, is begun anew, and a line says so. The new one takes over the newest green result of each target and check, unless a failure ended it or that target runs just then. The rest can only make checks run again.
 
 ### Let the graph decide
 
@@ -659,7 +659,7 @@ From 0.8.1, fastgate keeps a run graph of each project: what each check read, fo
 
 - The kept passes are still written and looked up, so the way back is to set the key to `"beside"`. The machine's config counts in every key, so the first run after either change starts everything once.
 - It answers more: the graph keeps older results of a target too, so going back to files that were green within 30 days answers at once. The clean-up of passes and `[retention] max-pass-bytes` do not take these results away.
-- It is stricter in three cases, which cost time and never a wrong answer. A target runs while another run of the same work has not ended. A Rust target that you run alone takes the result of its group's build only while the build folder still holds that build, where a kept pass answers in that checkout either way. And all runs once when its graph was damaged or begun anew.
+- It is stricter in three cases, which cost time and never a wrong answer. A target runs while another run of the same work has not ended. A Rust target that you run alone takes the result of its group's build only while the build folder still holds that build, where a kept pass answers in that checkout either way. And all runs once when its graph was damaged.
 - A result answers only when it says how many cases it had. One that 0.8.1 or 0.9.0 wrote does not, so its target runs once.
 - The kept passes still decide for a target that always runs, for `fastgate plan`, `--cache-shadow` and `cache-inputs = "never"`, for the tests that a CMake target keeps passes of one by one, and for a gate's stored answer for a whole commit.
 

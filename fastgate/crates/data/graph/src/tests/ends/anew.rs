@@ -11,7 +11,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 /// The worktree `tree` used `work` last for `name`, and its files are `snapshot`.
-fn stands_on(graph: &mut Graph, tree: u64, snapshot: Snapshot, used: &[(Name, Print)]) {
+pub(super) fn stands_on(graph: &mut Graph, tree: u64, snapshot: Snapshot, used: &[(Name, Print)]) {
     let worktree = Worktree {
         path: print("tree", tree),
         snapshot,
@@ -25,7 +25,7 @@ fn stands_on(graph: &mut Graph, tree: u64, snapshot: Snapshot, used: &[(Name, Pr
 }
 
 /// A list of `files`, each with the content `text`.
-fn list(graph: &mut Graph, files: &[Name], text: u64) -> Snapshot {
+pub(super) fn list(graph: &mut Graph, files: &[Name], text: u64) -> Snapshot {
     let list = NewSnapshot {
         parent: None,
         files: files
@@ -74,7 +74,7 @@ fn result_in(graph: &mut Graph, n: u64, name: &str, snapshot: Snapshot) {
     stands_on(graph, 1, snapshot, &[(names[0], print("work", n))]);
 }
 
-fn begun(graph: Graph) -> Graph {
+pub(super) fn begun(graph: Graph) -> Graph {
     let new = graph.begin_anew(Duration::ZERO).expect("a new graph");
     new.expect("nobody is at it")
 }
@@ -157,7 +157,9 @@ fn a_graph_has_outgrown_a_hundred_times_its_newest_results_and_begins_anew() {
     let mut other = Graph::open(folder.path()).expect("the graph");
     let mut new = begun(graph);
     let last = print("work", 179);
-    assert_eq!(new.find(&[last]).expect("an answer"), [None]);
+    let known = [last, print("work", 178)];
+    let known = new.find(&known).expect("an answer");
+    assert!(known[0].is_some() && known[1].is_none(), "only the newest");
     assert!(!folder.path().join("1-spoiled").exists(), "nothing is kept");
     assert!(matches!(other.find(&[last]), Err(Trouble::Renewed)));
     // One that found it too large at the same time leaves the new one alone.

@@ -56,16 +56,34 @@ impl Graph {
         self.refresh()?;
         let packs: u64 = self.packs.iter().map(Pack::len).sum();
         let size = packs + self.log.len();
-        let mut worktrees = self.all_worktrees()?;
-        // A list gets a higher number than every one before it.
-        worktrees.sort_unstable_by_key(|worktree| Reverse(worktree.snapshot.0));
-        worktrees.truncate(IN_USE);
+        let worktrees = self.worktrees_in_use()?;
         let may_take = TIMES.saturating_mul(self.newest_results(&worktrees)?);
         if size <= may_take {
             return Ok(false);
         }
         let files = self.files_of(&worktrees)?;
         Ok(size - may_take > TIMES_FILES.saturating_mul(files))
+    }
+
+    /// The worktrees that count as in use, the one whose files changed last first.
+    pub(super) fn worktrees_in_use(&self) -> Answer<Vec<Worktree>> {
+        let mut worktrees = self.all_worktrees()?;
+        // A list gets a higher number than every one before it.
+        worktrees.sort_unstable_by_key(|worktree| Reverse(worktree.snapshot.0));
+        worktrees.truncate(IN_USE);
+        Ok(worktrees)
+    }
+
+    /// For each name that `worktrees` used, the work that the first of them used last, and the place
+    /// of that one among them.
+    pub(super) fn newest_works(worktrees: &[Worktree]) -> BTreeMap<Name, (Print, usize)> {
+        let mut works = BTreeMap::new();
+        for (at, worktree) in worktrees.iter().enumerate() {
+            for (name, work) in &worktree.used {
+                works.entry(*name).or_insert((*work, at));
+            }
+        }
+        works
     }
 
     /// The bytes that the files of `worktrees` take, each with its name and content.
@@ -91,15 +109,12 @@ impl Graph {
     /// The bytes of one result for each name that `worktrees` used, with all that it points at: the
     /// newest one of the work that the first of them used last.
     fn newest_results(&self, worktrees: &[Worktree]) -> Answer<u64> {
-        let mut works: BTreeMap<Name, Print> = BTreeMap::new();
-        for (name, work) in worktrees.iter().flat_map(|worktree| &worktree.used) {
-            works.entry(*name).or_insert(*work);
-        }
-        self.load(Keyed::Work, works.values().map(|work| work.key()))?;
+        let works = Self::newest_works(worktrees);
+        self.load(Keyed::Work, works.values().map(|(work, _)| work.key()))?;
         let (mut bytes, mut value) = (0, Vec::new());
         let mut sets: BTreeSet<NameSet> = BTreeSet::new();
         let mut things: BTreeSet<(Thing, u32)> = BTreeSet::new();
-        for (name, work) in works {
+        for (name, (work, _)) in works {
             // A worktree notes other things in the same way, which are no works.
             let stored = self.stored(work)?;
             let outcomes = stored.iter().flat_map(|stored| &stored.outcomes);

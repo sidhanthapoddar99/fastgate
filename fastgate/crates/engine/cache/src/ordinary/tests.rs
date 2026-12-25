@@ -168,6 +168,42 @@ fn settings_enter_their_own_part() {
     assert_ne!(key_a.parts["settings"], key_b.parts["settings"]);
 }
 
+/// The run graph answers by the work alone, so a part that is left out there is a wrong green.
+#[test]
+fn each_part_of_a_key_makes_another_work_in_the_run_graph() {
+    let fixture = Fixture::new();
+    let (store, root) = (&fixture.store, fixture.root.path());
+    let config = root.join("config");
+    std::fs::write(&config, "a").unwrap();
+    let scope = VerdictScope {
+        root,
+        common_git_dir: root,
+        project_prefix: "",
+    };
+    let run = KeyedRun {
+        action: &["test:rust".into()],
+        settings: b"{}",
+        environment: &[("A".into(), "1".into())],
+        configs: &[config],
+        facts: &[("image".into(), "sha256:abc".into())],
+        ..Default::default()
+    };
+    let key = store.verdict_key(scope, "t", run);
+    let work = |key: &VerdictKey| store.graph_work(false, key, key).print();
+    let own = work(&key);
+    assert!(key.parts.len() > 5, "{:?}", key.parts.keys());
+    for name in key.parts.keys() {
+        let (mut other, mut without) = (key.clone(), key.clone());
+        other.parts.insert(name.clone(), "another".to_owned());
+        without.parts.remove(name);
+        assert!(work(&other) != own && work(&without) != own, "{name}");
+    }
+    let mut other = key.clone();
+    other.target = "u".to_owned();
+    assert_ne!(work(&other), own);
+    assert_ne!(store.graph_work(true, &key, &key).print(), own, "a check");
+}
+
 /// The notice that a host cannot watch omitted reads shows on a checkout's first run, once for all
 /// its workers and later runs, and again for another checkout.
 #[test]

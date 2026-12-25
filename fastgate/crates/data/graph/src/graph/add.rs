@@ -48,10 +48,22 @@ impl Graph {
         self.load(Keyed::Scope, prints(ends.map(|a| a.scope).collect()))
     }
 
-    fn write_locked(&mut self, piece: &Piece, kept_room: bool) -> Answer<Added> {
+    /// As [`Self::write`] once the write lock is held.
+    pub(super) fn write_locked(&mut self, piece: &Piece, kept_room: bool) -> Answer<Added> {
+        self.write_frame(kept_room, |writing| {
+            writing.things(piece)?;
+            writing.records(piece)
+        })
+    }
+
+    /// Writes one frame with all that `say` puts into it, or nothing. The write lock is held.
+    pub(super) fn write_frame(
+        &mut self,
+        kept_room: bool,
+        say: impl FnOnce(&mut Writing<'_>) -> Answer<()>,
+    ) -> Answer<Added> {
         let mut writing = Writing::new(self);
-        writing.things(piece)?;
-        writing.records(piece)?;
+        say(&mut writing)?;
         let (out, added) = (writing.out, writing.added);
         if out.is_empty() {
             return Ok(added);

@@ -23,7 +23,7 @@ const ENDS: &str = "if [ -e 'GIT/left' ]; then sleep 60 </dev/null >/dev/null 2>
 /// A run that checks the stored pass, and one that looks for none.
 const WAYS: [&str; 2] = ["--cache-shadow", "--no-cache"];
 
-fn project(config: &str) -> Project {
+pub(super) fn project(config: &str) -> Project {
     let project = Project::command(config);
     project.write("note", &format!("{NOTE}{ENDS}"));
     commit(project.root(), "a test that can end in many ways");
@@ -32,7 +32,7 @@ fn project(config: &str) -> Project {
 
 /// The report of `fastgate run` with `args`, which ends with `exit` while `.git` holds `marks`.
 #[track_caller]
-fn run(project: &Project, args: &[&str], marks: &[&str], exit: i32) -> Value {
+pub(super) fn run(project: &Project, args: &[&str], marks: &[&str], exit: i32) -> Value {
     run_at(project, project.root(), args, (marks, exit))
 }
 
