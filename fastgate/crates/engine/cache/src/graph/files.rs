@@ -128,26 +128,68 @@ impl Looks<'_> {
         }
         let started = self.started;
         let known = self.known.entry((path.clone(), kind));
-        *known.or_insert_with(|| read(files, path, kind, started))
+        *known.or_insert_with(|| read(files, path, role, started))
     }
 }
 
 /// Reads the file at `path`, which no look has read. No cell gets the result, because a pass must
 /// not be judged by a later moment than its look.
-fn read(files: &Files, path: PathBuf, kind: InputKind, started: &AtomicBool) -> Now {
+fn read(files: &Files, path: PathBuf, role: Role, started: &AtomicBool) -> Now {
+    let kind = role.looked_at();
     let Ok(stamp) = recheck_input(&files.root, path.clone(), kind, None) else {
         return Now::Unsure;
     };
     let is_older = || {
         let meta = path.symlink_metadata().ok()?;
-        (meta.is_file() && kind == InputKind::CompiledBytes)
+        (meta.is_file() && matches!(kind, InputKind::CompiledBytes | InputKind::NativeContent))
             .then(|| file::changed(&meta))
             .flatten()
             .map(|changed| changed < files.at)
     };
     // The order matters: a start after this question can not have written what was read before it.
-    match !started.load(Ordering::SeqCst) || is_older() == Some(true) {
+    // A retained report lives in an earlier run's log folder, which this run never writes to.
+    match role == Role::Report || !started.load(Ordering::SeqCst) || is_older() == Some(true) {
         true => Now::Is(*stamp.digest()),
         false => Now::Unsure,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::declared::Stamps;
+    use crate::input::declared_input;
+
+    #[test]
+    fn a_retained_report_answers_even_after_a_target_has_started() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().join("repo");
+        let logs = dir.path().join("logs");
+        std::fs::create_dir_all(&root).expect("repo");
+        std::fs::create_dir_all(&logs).expect("logs");
+        let report = logs.join("report.json");
+        std::fs::write(&report, b"[{\"id\":\"a\",\"reported\":\"passed\"}]").expect("report");
+        let stamp = declared_input(&root, report.clone(), InputKind::NativeContent).expect("stamp");
+        let started = AtomicBool::new(true);
+        let files = Files::new(&root, Arc::new(Stamps::default()));
+        let mut looks = Looks {
+            started: &started,
+            known: BTreeMap::new(),
+        };
+        let seen = [Seen {
+            place: Some((Role::Report, report.clone())),
+            digest: *stamp.digest(),
+        }];
+        assert_eq!(looks.stands(&files, &seen), Ok(()));
+
+        std::fs::remove_file(&report).expect("remove report");
+        let mut looks = Looks {
+            started: &started,
+            known: BTreeMap::new(),
+        };
+        assert!(matches!(
+            looks.stands(&files, &seen),
+            Err(Reply::Unproved(_))
+        ));
     }
 }
