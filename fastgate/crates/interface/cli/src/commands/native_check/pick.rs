@@ -146,6 +146,7 @@ fn picks<const N: usize>(
         paths: changed.paths.clone(),
         outside: changed.outside.clone(),
         untracked: changed.untracked.clone(),
+        content_only: changed.content_only.clone(),
     };
     let candidates = crate::selection::unseen::Candidates::new(repo, &changed.links);
     let unverified = crate::selection::inputs::unverified_with_tracked(

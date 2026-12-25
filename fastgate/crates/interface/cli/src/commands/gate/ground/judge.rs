@@ -254,6 +254,7 @@ impl Judge<'_> {
             paths: names(false).collect(),
             outside: names(true).collect(),
             untracked: untracked.map(|named| named.name.clone()).collect(),
+            content_only: Default::default(),
         };
         let mut readers = Readers::of(loaded, repo, &changes)?;
         let checks = &loaded.config.checks;

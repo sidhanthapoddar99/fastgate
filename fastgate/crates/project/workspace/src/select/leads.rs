@@ -168,6 +168,7 @@ fn led(model: &Model, rules: &BTreeMap<String, BTreeSet<usize>>, target: &str) -
         };
         let Target {
             reads,
+            looks: _,
             rewrites,
             made_from,
             // The names here are found by it.

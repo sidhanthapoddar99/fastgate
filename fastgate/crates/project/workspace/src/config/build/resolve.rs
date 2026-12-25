@@ -449,11 +449,12 @@ fn names(list: &[Sourced<String>], faults: &mut Vec<Diagnostic>) -> Vec<Name> {
 
 fn target_of(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) -> Target {
     let def = &target.value;
-    let reads: Vec<_> = def.reads.iter().chain(&def.looks).cloned().collect();
+    let looks: Vec<_> = def.looks.iter().chain(&def.configure_looks).cloned().collect();
     Target {
         rung: def.rung,
         selection: def.selection,
-        reads: patterns(&reads, faults),
+        reads: patterns(&def.reads, faults),
+        looks: patterns(&looks, faults),
         rewrites: patterns(&def.rewrites, faults),
         follows: if def.rung != Rung::Test && def.follows.is_empty() {
             names(def.boundary.as_slice(), faults)

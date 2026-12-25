@@ -15,12 +15,20 @@ pub struct Changes {
     pub outside: Vec<String>,
     /// Those of `paths` that Git does not track. Every other path counts as tracked.
     pub untracked: BTreeSet<String>,
+    /// Those of `paths` whose content changed while staying at the same path and kind. `looks`
+    /// paths ignore these and react only to additions, removals, renames or type changes.
+    pub content_only: BTreeSet<String>,
 }
 
 impl Changes {
     /// What Git says of one of `paths`.
     pub fn tracking(&self, path: &str) -> Tracking {
         Tracking::of(self.untracked.contains(path))
+    }
+
+    /// True when `path` only had its content edited at the same path and kind.
+    pub fn is_content_only(&self, path: &str) -> bool {
+        self.content_only.contains(path)
     }
 }
 

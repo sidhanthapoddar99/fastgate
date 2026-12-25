@@ -148,6 +148,8 @@ pub struct Target {
     pub selection: SelectionKind,
     /// Paths that select this target directly, whatever their owner, even when they count nowhere.
     pub reads: Vec<Pattern>,
+    /// Plain paths where only existence and kind count, never content.
+    pub looks: Vec<Pattern>,
     /// Files or globs of files the target writes again during its run. Each is an input that
     /// selects it, as one of its `reads` does.
     pub rewrites: Vec<Pattern>,

@@ -95,6 +95,7 @@ impl M {
                 rung: Default::default(),
                 selection,
                 reads: reads.iter().map(|g| pat(g)).collect(),
+                looks: Vec::new(),
                 rewrites: Vec::new(),
                 follows: Vec::new(),
                 made_from: Vec::new(),
