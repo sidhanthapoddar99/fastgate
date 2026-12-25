@@ -232,7 +232,7 @@
           "items": {
             "$ref": "#/$defs/GateRung"
           },
-          "description": "The kinds of check that this project has none of, on purpose: `lint`, `typecheck`. Without\nit, a gate that checked nothing of a kind is not green. Normal: none.",
+          "description": "The kinds of check that this project has none of, on purpose: `lint`, `typecheck`. Without\nit, the gate goes on too, and names the code that no tool looked at. Normal: none.",
           "default": []
         }
       },

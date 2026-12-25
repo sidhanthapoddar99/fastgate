@@ -81,6 +81,12 @@ const MARKS: &[Mark] = &[
     python(Runner::Pytest, "pytest", &["pytest.ini", "conftest.py"]),
 ];
 
+/// The package that brings the tool of `runner`, for one that a project can have or not have.
+pub(crate) fn package(runner: Runner) -> Option<&'static str> {
+    let mark = MARKS.iter().find(|mark| mark.runner == runner);
+    mark.map(|mark| mark.package)
+}
+
 /// How a project shows that it uses a tool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Brings {

@@ -110,7 +110,7 @@ pub struct Variables {
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Gate {
     /// The kinds of check that this project has none of, on purpose: `lint`, `typecheck`. Without
-    /// it, a gate that checked nothing of a kind is not green. Normal: none.
+    /// it, the gate goes on too, and names the code that no tool looked at. Normal: none.
     #[serde(default)]
     pub without: Vec<Sourced<GateRung>>,
 }

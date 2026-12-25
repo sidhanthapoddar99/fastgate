@@ -25,10 +25,10 @@ min-version: 0.9.0
 ```yaml
 # .fastgate/boundaries/api.yaml
 paths: [services/api/**]
-language: python
+language: rust
 ```
 
-That is enough for lint, format, type check and all tests of `services/api`. Add a line only where the project differs from the normal value. Every option with its normal value stands in `templates/complete/`; look there, and do not copy those files. A config of fastgate 0.8 or older, with a `fastgate.toml`: `22_from-0.8.md`.
+That is enough for lint, format, type check and all tests of `services/api`. `20_boundaries.md` says which of these each language has. Add a line only where the project differs from the normal value. Every option with its normal value stands in `templates/complete/`; look there, and do not copy those files. A config of fastgate 0.8 or older, with a `fastgate.toml`: `22_from-0.8.md`.
 
 ## Contents
 
@@ -283,7 +283,7 @@ It checks every file, key, name and glob, and compares them with the files that 
 | FG4015, FG4016 | the packages could not be listed, or a name is not there | the message names it |
 | FG9018 | a type check stays on `tsc`, and why | `20_boundaries.md` § TypeScript and JavaScript |
 
-It also names each boundary that has no lint, format or type check, with the tool that is missing, and old config files that are left over.
+It also names each boundary that has no lint, format or type check, with the tool that is missing, and the old files of fastgate 0.8 that are still there (FG2066).
 
 ### Find the files that a test reads
 

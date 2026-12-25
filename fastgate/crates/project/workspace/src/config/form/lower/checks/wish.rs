@@ -1,5 +1,6 @@
 //! What one boundary asks of lint, format or type check, for each project that it has code in.
 
+use super::absent::Lack;
 use super::projects::{Part, calls};
 use super::settings::settings;
 use super::tools::{self, Chosen};
@@ -123,13 +124,14 @@ fn on_place<T: Default + Clone>(at: Option<&Sourced<Switch<T>>>) -> Option<Place
     at.filter(|at| at.value.on().is_some()).map(place)
 }
 
-/// Every run of `kind` that the boundary asks for.
+/// Every run of `kind` that the boundary asks for. Without one, what is missing for it, or nothing
+/// when a person turned it off or the boundary has no file for it.
 pub(crate) fn of(
     model: &mut Model<'_>,
     lane: &Lane<'_>,
     language: Language,
     kind: Kind,
-) -> Vec<Wish> {
+) -> Result<Vec<Wish>, Option<Lack>> {
     let boundary = lane.boundary();
     let usual = Usual::of(&model.form.languages, language);
     let (found, on) = match kind {
@@ -150,20 +152,21 @@ pub(crate) fn of(
         if let Some(at) = on {
             model.fault(&at, not_built(language, kind));
         }
-        return Vec::new();
+        return Err(found.and_then(|_| Lack::of_language(language, kind)));
     }
     let Some((settings, said)) = found else {
-        return Vec::new();
+        return Err(None);
     };
     if let Some(at) = settings.of_rust().filter(|_| language != Language::Rust) {
         let why = "only Rust has `platform`, `features`, `all-targets` and `no-deps`";
         model.fault(&at, why);
     }
     let types = self::settings(boundary.typecheck.as_ref(), usual.typecheck.as_ref());
-    let mut wishes = Vec::new();
+    let (mut wishes, mut lack) = (Vec::new(), None);
     for root in &lane.roots {
         let Some((runner, tool)) = tools::choose(model, &usual, language, kind, (root, &said))
         else {
+            lack = Some(Lack::of_tool(language, kind));
             continue;
         };
         let (mut paths, mut packages) = (Vec::new(), Vec::new());
@@ -216,7 +219,11 @@ pub(crate) fn of(
             wishes.push(cargo_wide(model, wish));
         }
     }
-    wishes
+    match (wishes.is_empty(), language) {
+        (false, _) => Ok(wishes),
+        (true, Language::Rust) => Err(Lack::of_package(model, lane)),
+        (true, _) => Err(lack),
+    }
 }
 
 fn names(model: &Model<'_>, recipes: &[Text]) -> Texts {

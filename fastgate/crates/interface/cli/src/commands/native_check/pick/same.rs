@@ -25,12 +25,14 @@ impl Pick {
             gate_sources,
             warnings,
             checkers,
+            lone,
             whole,
         } = self;
         let own = |name: &&String| !made.contains(*name);
         paths.iter().filter(own).eq(other.paths.iter().filter(own))
             && files.iter().filter(own).eq(other.files.iter().filter(own))
-            && (kind, base, whole) == (&other.kind, &other.base, &other.whole)
+            && (kind, base) == (&other.kind, &other.base)
+            && (lone, whole) == (&other.lone, &other.whole)
             && (tracked, outside) == (&other.tracked, &other.outside)
             && (units, commands) == (&other.units, &other.commands)
             && (configuration, changed_configs) == (&other.configuration, &other.changed_configs)

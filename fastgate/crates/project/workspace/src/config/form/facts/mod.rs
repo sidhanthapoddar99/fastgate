@@ -13,7 +13,7 @@ mod typescript;
 pub(crate) use globs::{Base, Globs};
 pub(crate) use names::Unread;
 pub(crate) use roots::{marks_project, own_folder};
-pub(crate) use tools::{Brings, is_test};
+pub(crate) use tools::{Brings, is_test, package};
 pub(crate) use typescript::USUAL as TSCONFIG;
 
 use fastgate_base::parallel::ordered;

@@ -8,11 +8,11 @@ test: passed (<secs> s)
 check: passed (<secs> s)
 warning[FG9017]: `app-lint` checks Python on the lint rung, but no unit checks it on the typecheck rung, so `fastgate gate` cannot pass after an edit to a Python file in its folder
   --> .fastgate/boundaries/lane-app-tests.toml:11:1 (target.app-lint)
-  = note: write `tools: { typecheck: mypy }` in `.fastgate/languages/python.yaml`, or name `typecheck` in `gate.without` in `.fastgate/fastgate.yaml`
+  = note: write `tools: { typecheck: mypy }` in `.fastgate/languages/python.yaml`, or leave its folder out with `except` below `typecheck`
   hint: run fastgate check
 warning[FG9017]: `app-types` checks TypeScript on the typecheck rung, but no unit checks it on the lint rung, so `fastgate gate` cannot pass after an edit to a TypeScript file in its folder
   --> .fastgate/boundaries/lane-app-tests.toml:21:1 (target.app-types)
-  = note: write `tools: { lint: oxlint }` in `.fastgate/languages/typescript.yaml`, or name `lint` in `gate.without` in `.fastgate/fastgate.yaml`
+  = note: write `tools: { lint: oxlint }` in `.fastgate/languages/typescript.yaml`, or leave its folder out with `except` below `lint`
   hint: run fastgate check
 fastgate gate passed (exit 0) · in .<project-name> (main)
 --- stderr
@@ -329,9 +329,9 @@ exit: Some(0)
             },
             "next": "fastgate check",
             "notes": [
-              "write `tools: { typecheck: mypy }` in `.fastgate/languages/python.yaml`, or name `typecheck` in `gate.without` in `.fastgate/fastgate.yaml`"
+              "write `tools: { typecheck: mypy }` in `.fastgate/languages/python.yaml`, or leave its folder out with `except` below `typecheck`"
             ],
-            "rendered": "warning[FG9017]: `app-lint` checks Python on the lint rung, but no unit checks it on the typecheck rung, so `fastgate gate` cannot pass after an edit to a Python file in its folder\n  --> .fastgate/boundaries/lane-app-tests.toml:11:1 (target.app-lint)\n  = note: write `tools: { typecheck: mypy }` in `.fastgate/languages/python.yaml`, or name `typecheck` in `gate.without` in `.fastgate/fastgate.yaml`\n  hint: run fastgate check\n"
+            "rendered": "warning[FG9017]: `app-lint` checks Python on the lint rung, but no unit checks it on the typecheck rung, so `fastgate gate` cannot pass after an edit to a Python file in its folder\n  --> .fastgate/boundaries/lane-app-tests.toml:11:1 (target.app-lint)\n  = note: write `tools: { typecheck: mypy }` in `.fastgate/languages/python.yaml`, or leave its folder out with `except` below `typecheck`\n  hint: run fastgate check\n"
           },
           {
             "code": "FG9017",
@@ -347,9 +347,9 @@ exit: Some(0)
             },
             "next": "fastgate check",
             "notes": [
-              "write `tools: { lint: oxlint }` in `.fastgate/languages/typescript.yaml`, or name `lint` in `gate.without` in `.fastgate/fastgate.yaml`"
+              "write `tools: { lint: oxlint }` in `.fastgate/languages/typescript.yaml`, or leave its folder out with `except` below `lint`"
             ],
-            "rendered": "warning[FG9017]: `app-types` checks TypeScript on the typecheck rung, but no unit checks it on the lint rung, so `fastgate gate` cannot pass after an edit to a TypeScript file in its folder\n  --> .fastgate/boundaries/lane-app-tests.toml:21:1 (target.app-types)\n  = note: write `tools: { lint: oxlint }` in `.fastgate/languages/typescript.yaml`, or name `lint` in `gate.without` in `.fastgate/fastgate.yaml`\n  hint: run fastgate check\n"
+            "rendered": "warning[FG9017]: `app-types` checks TypeScript on the typecheck rung, but no unit checks it on the lint rung, so `fastgate gate` cannot pass after an edit to a TypeScript file in its folder\n  --> .fastgate/boundaries/lane-app-tests.toml:21:1 (target.app-types)\n  = note: write `tools: { lint: oxlint }` in `.fastgate/languages/typescript.yaml`, or leave its folder out with `except` below `lint`\n  hint: run fastgate check\n"
           }
         ],
         "next": [
@@ -380,11 +380,11 @@ test: passed (<secs> s) · reused from the last pass, nothing ran, `--no-cache` 
 check: passed (<secs> s)
 warning[FG9017]: `app-lint` checks Python on the lint rung, but no unit checks it on the typecheck rung, so `fastgate gate` cannot pass after an edit to a Python file in its folder
   --> .fastgate/boundaries/lane-app-tests.toml:11:1 (target.app-lint)
-  = note: write `tools: { typecheck: mypy }` in `.fastgate/languages/python.yaml`, or name `typecheck` in `gate.without` in `.fastgate/fastgate.yaml`
+  = note: write `tools: { typecheck: mypy }` in `.fastgate/languages/python.yaml`, or leave its folder out with `except` below `typecheck`
   hint: run fastgate check
 warning[FG9017]: `app-types` checks TypeScript on the typecheck rung, but no unit checks it on the lint rung, so `fastgate gate` cannot pass after an edit to a TypeScript file in its folder
   --> .fastgate/boundaries/lane-app-tests.toml:21:1 (target.app-types)
-  = note: write `tools: { lint: oxlint }` in `.fastgate/languages/typescript.yaml`, or name `lint` in `gate.without` in `.fastgate/fastgate.yaml`
+  = note: write `tools: { lint: oxlint }` in `.fastgate/languages/typescript.yaml`, or leave its folder out with `except` below `lint`
   hint: run fastgate check
 fastgate gate passed (exit 0) · in .<project-name> (main)
 --- stderr
@@ -731,9 +731,9 @@ exit: Some(0)
             },
             "next": "fastgate check",
             "notes": [
-              "write `tools: { typecheck: mypy }` in `.fastgate/languages/python.yaml`, or name `typecheck` in `gate.without` in `.fastgate/fastgate.yaml`"
+              "write `tools: { typecheck: mypy }` in `.fastgate/languages/python.yaml`, or leave its folder out with `except` below `typecheck`"
             ],
-            "rendered": "warning[FG9017]: `app-lint` checks Python on the lint rung, but no unit checks it on the typecheck rung, so `fastgate gate` cannot pass after an edit to a Python file in its folder\n  --> .fastgate/boundaries/lane-app-tests.toml:11:1 (target.app-lint)\n  = note: write `tools: { typecheck: mypy }` in `.fastgate/languages/python.yaml`, or name `typecheck` in `gate.without` in `.fastgate/fastgate.yaml`\n  hint: run fastgate check\n"
+            "rendered": "warning[FG9017]: `app-lint` checks Python on the lint rung, but no unit checks it on the typecheck rung, so `fastgate gate` cannot pass after an edit to a Python file in its folder\n  --> .fastgate/boundaries/lane-app-tests.toml:11:1 (target.app-lint)\n  = note: write `tools: { typecheck: mypy }` in `.fastgate/languages/python.yaml`, or leave its folder out with `except` below `typecheck`\n  hint: run fastgate check\n"
           },
           {
             "code": "FG9017",
@@ -749,9 +749,9 @@ exit: Some(0)
             },
             "next": "fastgate check",
             "notes": [
-              "write `tools: { lint: oxlint }` in `.fastgate/languages/typescript.yaml`, or name `lint` in `gate.without` in `.fastgate/fastgate.yaml`"
+              "write `tools: { lint: oxlint }` in `.fastgate/languages/typescript.yaml`, or leave its folder out with `except` below `lint`"
             ],
-            "rendered": "warning[FG9017]: `app-types` checks TypeScript on the typecheck rung, but no unit checks it on the lint rung, so `fastgate gate` cannot pass after an edit to a TypeScript file in its folder\n  --> .fastgate/boundaries/lane-app-tests.toml:21:1 (target.app-types)\n  = note: write `tools: { lint: oxlint }` in `.fastgate/languages/typescript.yaml`, or name `lint` in `gate.without` in `.fastgate/fastgate.yaml`\n  hint: run fastgate check\n"
+            "rendered": "warning[FG9017]: `app-types` checks TypeScript on the typecheck rung, but no unit checks it on the lint rung, so `fastgate gate` cannot pass after an edit to a TypeScript file in its folder\n  --> .fastgate/boundaries/lane-app-tests.toml:21:1 (target.app-types)\n  = note: write `tools: { lint: oxlint }` in `.fastgate/languages/typescript.yaml`, or leave its folder out with `except` below `lint`\n  hint: run fastgate check\n"
           }
         ],
         "next": [

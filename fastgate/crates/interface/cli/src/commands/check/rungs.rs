@@ -1,8 +1,7 @@
 //! A language that one gate rung checks and the other does not, so `fastgate gate` cannot pass after
 //! an edit to a file of that language.
 
-use crate::commands::native_check::Kind;
-use fastgate_base::config_files::PROJECT;
+use crate::commands::native_check::{Kind, no_tool::is_of_a_boundary};
 use fastgate_diag::Diagnostic;
 use fastgate_diag::codes::lint::{ONE_RUNG, WAIVER_MATCHES_NOTHING};
 use fastgate_workspace::check::{Language, Tool, Unit};
@@ -73,14 +72,15 @@ pub(super) fn warnings(loaded: &Loaded, tracked: &[String]) -> Vec<Diagnostic> {
                         && without.waives(other, path).is_none()
                 })
             };
-            let runs = !loaded.config.gate_without.contains(&other);
+            let runs = !loaded.config.leaves_out(other);
             (runs && !answered && holds()).then(|| warning(loaded, one, other))
         })
         .collect()
 }
 
-/// One warning per `except` glob of a lint or type check that no tracked file matches, at the glob, because
-/// such a glob is stale or misspelled and waives nothing it was meant to.
+/// One warning per `except` glob of a lint or type check that no tracked file matches, at the glob,
+/// because such a glob is stale or misspelled and waives nothing it was meant to. A boundary without
+/// such a check leaves out its own `paths`, and those have a warning of their own.
 pub(super) fn stale_waivers(loaded: &Loaded, tracked: &[String]) -> Vec<Diagnostic> {
     let without = &loaded.config.gate_without_paths;
     GateRung::ALL
@@ -97,7 +97,7 @@ pub(super) fn stale_waivers(loaded: &Loaded, tracked: &[String]) -> Vec<Diagnost
                 }
             }
             (patterns.iter().zip(matched))
-                .filter(|(_, seen)| !seen)
+                .filter(|(pattern, seen)| !seen && !is_of_a_boundary(loaded, pattern))
                 .map(move |(pattern, _)| {
                     let why = format!(
                         "the `except` below `{}` has the glob `{}`, which matches no tracked file",
@@ -134,7 +134,7 @@ fn warning(loaded: &Loaded, one: &Covers<'_>, missing: GateRung) -> Diagnostic {
     Diagnostic::warning(&ONE_RUNG, cause)
         .at(loaded.config.model.targets[one.name].source.clone())
         .note(format!(
-            "{}, or name `{}` in `gate.without` in `{PROJECT}`",
+            "{}, or leave its folder out with `except` below `{}`",
             advice(one.language, missing),
             missing.name(),
         ))

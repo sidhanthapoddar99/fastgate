@@ -1,9 +1,11 @@
 //! Validate the config and measure its rules against the files Git tracks. Warnings allow
 //! exit 0. Configuration errors exit 2. A check that could not run exits 3.
 
+mod absent;
 mod compiled;
 mod declared;
 mod imports;
+mod old_files;
 mod reads;
 mod rungs;
 mod same;
@@ -127,6 +129,7 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     diagnostics.extend(fastgate_run::verdict_cache::ctest_warning(&loaded, every));
     // It reads all code of a language. The gate asks for its check each time, so it goes without.
     diagnostics.extend(imports::warnings(&loaded, &tracked));
+    diagnostics.extend(old_files::warning(&loaded));
     let (diagnostics, hints) = all_findings(&loaded, diagnostics, tree, &tracked);
     let told = diagnostics.into_iter().map(not_itself).collect();
     Ok(report(&summary(&loaded), &versions(&loaded), told, &hints))
@@ -193,6 +196,7 @@ fn summary(loaded: &fastgate_workspace::config::Loaded) -> Summary<'_> {
     let model = &loaded.config.model;
     Summary {
         file: &loaded.file,
+        boundaries: loaded.project.boundary.len(),
         targets: model.targets.len(),
         groups: model.groups.len(),
         rules: model.rules.len(),
@@ -227,6 +231,7 @@ pub(super) fn findings(
         &loaded.root,
         &loaded.config.runs,
     ));
+    hints.extend(absent::hints(loaded));
     hints.extend(retry_hints(&loaded.config.runs));
     declared::inspect(loaded, git_ok, &mut diagnostics, &mut hints);
     hints.extend(steps::hints(loaded, tracked));
@@ -331,11 +336,12 @@ fn report(
     diagnostics: Vec<Diagnostic>,
     hints: &[String],
 ) -> Outcome {
+    let count =
+        |n: usize, one: &str, more: &str| format!("{n} {}", if n == 1 { one } else { more });
     let mut text = format!(
-        "config read: {} targets, {} groups, {} rules, from {}\n",
-        summary.targets,
-        summary.groups,
-        summary.rules,
+        "config read: {}, {}, from {}\n",
+        count(summary.boundaries, "boundary", "boundaries"),
+        count(summary.targets, "check", "checks"),
         summary.file.display()
     );
     let written = versions
@@ -377,6 +383,8 @@ struct Versions<'a> {
 #[derive(Serialize)]
 struct Summary<'a> {
     file: &'a Path,
+    #[serde(skip)]
+    boundaries: usize,
     targets: usize,
     groups: usize,
     rules: usize,

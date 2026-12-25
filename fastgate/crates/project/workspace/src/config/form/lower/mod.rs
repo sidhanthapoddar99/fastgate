@@ -19,6 +19,7 @@ use crate::config::de::Sourced;
 use crate::config::keys::recipe::BlockDef;
 use crate::config::keys::resource::ResourceDef;
 use crate::config::tree::Node;
+pub use checks::{Absent, Lack};
 use fastgate_diag::{Diagnostic, codes};
 use lane::Lane;
 use out::{Out, Place};
@@ -31,6 +32,7 @@ pub(crate) struct Lowered {
     pub(crate) recipes: BTreeMap<String, Sourced<BlockDef>>,
     pub(crate) resources: BTreeMap<String, Sourced<ResourceDef>>,
     pub(crate) names: Names,
+    pub(crate) absent: Vec<Absent>,
     /// What a person should know although the config is right.
     pub(crate) warnings: Vec<Diagnostic>,
 }
@@ -93,6 +95,8 @@ struct Model<'a> {
     /// The files that lint and type check leave out on purpose, by the kind of check.
     waived: BTreeMap<&'static str, Texts>,
     names: Names,
+    /// The checks that a boundary doesn't have although nobody wrote so.
+    absent: Vec<Absent>,
     faults: Vec<Diagnostic>,
     warnings: Vec<Diagnostic>,
 }
@@ -117,6 +121,7 @@ impl<'a> Model<'a> {
             uses: BTreeMap::new(),
             waived: BTreeMap::new(),
             names: Names::new(),
+            absent: Vec::new(),
             faults: std::mem::take(faults),
             warnings: Vec::new(),
         }
@@ -176,6 +181,7 @@ impl<'a> Model<'a> {
             recipes: with_wrap(self.blocks, self.form),
             resources: services.defs,
             names: self.names,
+            absent: self.absent,
             warnings: self.warnings,
         }
     }

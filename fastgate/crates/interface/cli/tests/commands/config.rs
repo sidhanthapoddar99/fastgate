@@ -82,7 +82,11 @@ fn check_exits_0_on_a_clean_config_and_2_on_errors() {
     )]);
     let out = p.run(&["check"], &[]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
-    assert!(String::from_utf8_lossy(&out.stdout).starts_with("config read: 1 targets"));
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        said.starts_with("config read: 1 boundary, 1 check, from "),
+        "{said}"
+    );
 
     let bad = Project::new(&[(
         "fastgate.toml",

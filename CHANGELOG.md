@@ -15,7 +15,7 @@ A new config. It is YAML in one folder, `.fastgate/`, and most of what an old on
 
 2. `fastgate config migrate` shows the new files and lists what it could not carry over. It also names each lint, format and type check that it switches off because 0.8 had none there. `fastgate config migrate --write` writes them. The old files stay.
 3. `fastgate check`, then `fastgate gate --all`. Compare the number of tests with your last run of 0.8.1.
-4. `fastgate config migrate --remove-old` takes the old files out, once Git holds them. Commit both together.
+4. `fastgate config migrate --remove-old` takes the old files out, once Git holds them. Until then `fastgate check` names them. Commit both together.
 5. `fastgate config migrate --global` does the same for `~/.fastgate/fastgate.toml`.
 
 **Checks have new names,** `<boundary>.<check>`, such as `api.unit` and `api.lint`. `fastgate run api` runs all tests of the boundary. Change the names in scripts, hooks and CI. Where a check has a new name, its passes, its usual times and its history begin anew, so the first run takes longer. The skill's page "From 0.8 to 0.9" has a table of every old key.
@@ -48,7 +48,7 @@ Changed
 - **Words:** a time limit is `case-limit` for one test and `limit` for a whole check. The flags are `--case-limit` and `--limit`, and the variables `FASTGATE_CASE_LIMIT` and `FASTGATE_LIMIT`. `--budget`, `--timeout`, `FASTGATE_BUDGET` and `FASTGATE_TIMEOUT` still work.
 - `fastgate config show`, `fastgate config explain` and `--set` speak in the words of the files, with dots: `checks.case-limit`, `api.unit.limit`, `reserve.cpu`.
 - **An edit to a boundary, a recipe or a service asks only for the checks that use it.** After a change in `.fastgate/boundaries/web.yaml` the gate leaves `api` alone.
-- **The gate asks for each check whose kept pass counts a changed file,** also a file that only its `reads`, a recipe or a service names.
+- **The gate asks for each check whose kept pass counts a changed file,** also a file that only its `reads`, a recipe or a service names. So it asks for a type check or Clippy too when a file changes that it read outside its boundary, such as a type of another one.
 - **After an edit, a group of Rust tests runs only its packages that the edit reaches,** also when it lists its packages or sets `env`, `wrap` or a start folder. In 0.8.1 each of these ran the whole group.
 - **A slow group has `when: asked`** and runs only by name or with `fastgate run --all`. A gate or a merge never starts one, also not with `gate --all`. It names those that the change reaches in one line: `not run: web.browser (when: asked). fastgate run web.browser`. This replaces the tiers: `--tier` and `FASTGATE_TIER` stop with an error that says so.
 - Commands of recipes and services see only `PATH`, `HOME` and a few more variables of your shell, those that you name in `checks.variables.keep`, and their own `env`. So a `DATABASE_URL` of yours never leads them to a real database.

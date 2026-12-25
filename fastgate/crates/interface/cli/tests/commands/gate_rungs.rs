@@ -94,7 +94,7 @@ fn check_names_a_language_that_only_one_gate_rung_checks() {
         "`api-ruff`",
         "the typecheck rung",
         "`tools: { typecheck: mypy }` in `.fastgate/languages/python.yaml`",
-        "`gate.without` in `.fastgate/fastgate.yaml`",
+        "or leave its folder out with `except` below `typecheck`",
     ] {
         assert!(text.contains(said), "{said}: {warning}");
     }

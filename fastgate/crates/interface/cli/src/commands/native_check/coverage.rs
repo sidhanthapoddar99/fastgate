@@ -1,4 +1,4 @@
-use super::{Kind, pick::Pick};
+use super::{Kind, no_tool, pick::Pick};
 use crate::frame::spec::Failure;
 use fastgate_diag::findings::{Status, UnitResult};
 use fastgate_diag::{Diagnostic, codes::lint};
@@ -37,7 +37,7 @@ pub(super) fn required(
     Ok(required)
 }
 
-fn needs_check(kind: Kind, loaded: &Loaded, path: &str) -> Result<bool, Failure> {
+pub(super) fn needs_check(kind: Kind, loaded: &Loaded, path: &str) -> Result<bool, Failure> {
     match Language::of_path(path) {
         Some(Language::Rust | Language::Python) => Ok(true),
         Some(Language::TypeScript) => Ok(kind == Kind::Lint
@@ -86,7 +86,7 @@ pub(in crate::commands) fn has_lender(kind: Kind, loaded: &Loaded) -> bool {
         let kept = [GateRung::Lint, GateRung::Typecheck]
             .into_iter()
             .find(|gate| gate.units().contains(&rung))
-            .is_some_and(|gate| !loaded.config.gate_without.contains(&gate));
+            .is_some_and(|gate| !loaded.config.leaves_out(gate));
         kept && lends(loaded, name, kind)
     })
 }
@@ -160,7 +160,7 @@ pub(super) struct Decision {
     pub(super) waived: Vec<Waived>,
 }
 
-/// A changed source a rung left unchecked on purpose, and the glob that says so.
+/// A changed source that a person left out of the rung, and the glob that says so.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(in crate::commands) struct Waived {
     pub(in crate::commands) path: String,
@@ -197,10 +197,13 @@ pub(super) fn decide(
             .waives(pick.kind.gate_rung(), path)
             .filter(|_| !all.iter().any(|claim| claim.checked(pick.kind, path)))
         {
-            waived.push(Waived {
-                path: path.clone(),
-                rule: glob.glob.clone(),
-            });
+            // What nobody wrote is not on purpose. The gate and a lone check say it on their own.
+            if !no_tool::explains(loaded, pick.kind, path, glob) {
+                waived.push(Waived {
+                    path: path.clone(),
+                    rule: glob.glob.clone(),
+                });
+            }
         } else {
             owed.push(path.clone());
         }

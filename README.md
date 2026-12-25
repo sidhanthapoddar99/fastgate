@@ -320,7 +320,7 @@ A project's config is a folder of small YAML files, `.fastgate/`. `fastgate init
 ```yaml
 # .fastgate/boundaries/api.yaml
 paths: [services/api/**]
-language: python
+language: rust
 ```
 
 A **boundary** is one part of your code. These two lines give it lint, format, type check and tests, with the tools that the project already has, and every check is kept by itself. Write more only where the project differs. Here an edit in `packages/ui` also runs the tests of `web`, and a second group of tests gets a database:

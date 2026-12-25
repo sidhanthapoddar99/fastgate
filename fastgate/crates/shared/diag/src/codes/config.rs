@@ -594,7 +594,7 @@ pub const OLD_FILES: Code = Code {
     id: "FG2066",
     exit: ExitClass::Failed,
     title: "config files of fastgate 0.8 are still there",
-    explain: "`fastgate config migrate --check` ends with exit 1 while a project still has files of the old form, `fastgate.toml` and the other `.toml` files in `.fastgate/`. Without the new files nothing else runs. Beside them the old ones do nothing, and `fastgate config migrate --remove-old` deletes them.",
+    explain: "`fastgate config migrate --check` ends with exit 1 while a project still has files of the old form, `fastgate.toml` and the other `.toml` files in `.fastgate/`. Without the new files nothing else runs. Beside them the old ones do nothing, `fastgate check` names them in a warning, and `fastgate config migrate --remove-old` deletes them.",
     next: Some("fastgate config migrate"),
 };
 

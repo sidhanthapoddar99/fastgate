@@ -147,6 +147,9 @@ impl Report {
         if !without_unit.is_empty() {
             document["rungs_without_unit"] = json!(without_unit);
         }
+        if !self.no_tool.is_empty() {
+            document["without_tool"] = self.no_tool.document();
+        }
         if let Some(suggestions) = self
             .insights
             .as_ref()
@@ -175,6 +178,7 @@ impl Report {
             timing::rung(&mut text, rung);
             text.push_str(&said_once(own, rung, &mut once));
         }
+        text.push_str(&self.no_tool.text());
         if let Some(line) = self.packages_line() {
             let _ = writeln!(text, "{line}");
         }
@@ -239,10 +243,10 @@ impl Report {
     }
 
     /// The verdict line's part for the rungs that checked nothing: those `gate.without` leaves
-    /// out, and those the config has no unit for, which keep the gate from passing.
+    /// out, and those that no boundary has a check for, unless a line of its own tells their code.
     fn without_unit_text(&self) -> String {
         let (left_out, missing): (Vec<_>, Vec<_>) = (self.rungs.iter())
-            .filter(|row| no_unit(row))
+            .filter(|row| no_unit(row) && !self.no_tool.names(row.step.name()))
             .partition(|row| row.details.as_ref().is_some_and(|d| d["left_out"] == true));
         let names = |rungs: Vec<&Row>| {
             let names = rungs.into_iter().map(|row| row.step.name());
@@ -250,11 +254,7 @@ impl Report {
         };
         let mut text = String::new();
         if !missing.is_empty() {
-            let _ = write!(
-                text,
-                ", without {}: the config has no unit there",
-                names(missing)
-            );
+            let _ = write!(text, ", without {}: no boundary has it", names(missing));
         }
         if !left_out.is_empty() {
             let _ = write!(
@@ -312,7 +312,7 @@ mod tests {
     /// purpose from what the config lacks.
     #[test]
     fn the_verdict_line_names_the_rungs_without_a_unit_and_why() {
-        let missing = "the config has no unit there";
+        let missing = "no boundary has it";
         let left = "`gate.without` leaves it out";
         for (rungs, exit, said) in [
             (
