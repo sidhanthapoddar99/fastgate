@@ -69,7 +69,7 @@ struct Before {
 /// One block's run as it ended, with what it depended on before.
 struct Done {
     name: String,
-    before: Option<Before>,
+    before: Result<Before, String>,
     ended: Ended,
 }
 
@@ -98,11 +98,12 @@ impl Blocks<'_> {
                     let (send, runner) = (send.clone(), &runner);
                     scope.spawn(move || {
                         let ended = runner.run(&name, self.block(&name), open);
-                        let _ = send.send(Done {
+                        let done = Done {
                             name,
                             before,
                             ended,
-                        });
+                        };
+                        let _ = send.send(done);
                     });
                 }
                 if progress.running.is_empty() {
@@ -124,7 +125,7 @@ impl Blocks<'_> {
         name: &str,
         making: &Making<'_>,
         progress: &mut Progress,
-    ) -> Option<(Option<Before>, Open)> {
+    ) -> Option<(Result<Before, String>, Open)> {
         // What ran before may have made new files, so each block gets its own look.
         let moment = Moment::default();
         let record = self.record(name);
@@ -162,13 +163,18 @@ impl Blocks<'_> {
         record.failed.clone()
     }
 
-    fn before(&self, name: &str, record: Option<&Record>, moment: &Moment) -> Option<Before> {
-        if self.block(name).always().is_some() {
-            return None;
+    fn before(
+        &self,
+        name: &str,
+        record: Option<&Record>,
+        moment: &Moment,
+    ) -> Result<Before, String> {
+        if let Some(why) = self.block(name).always() {
+            return Err(why.to_owned());
         }
-        let evidence = self.evidence(name, record, moment).ok()?;
+        let evidence = self.evidence(name, record, moment)?;
         let revision = evidence.revision(self.root);
-        Some(Before { evidence, revision })
+        Ok(Before { evidence, revision })
     }
 
     fn end(&self, done: Done, making: &Making<'_>, progress: &mut Progress) {
@@ -203,18 +209,22 @@ impl Blocks<'_> {
     }
 
     /// Writes down a good end. Without a steady look at its inputs the block has no key.
-    fn good(&self, name: &str, before: Option<Before>, made: Files) {
+    fn good(&self, name: &str, before: Result<Before, String>, made: Files) {
         let mut record = Record {
             made,
             grant: self.grant.clone(),
             ..Record::default()
         };
-        if let Some(at) = before.filter(|before| self.untouched(name, before)) {
-            let at = at.evidence;
-            record.key = Some(at.key);
-            record.settings = at.settings;
-            record.inputs = at.inputs;
-            record.code = at.code;
+        match before {
+            Ok(before) if self.untouched(name, &before) => {
+                let at = before.evidence;
+                record.key = Some(at.key);
+                record.settings = at.settings;
+                record.inputs = at.inputs;
+                record.code = at.code;
+            }
+            Ok(_) => {}
+            Err(why) => record.unknown = Some(why),
         }
         self.keep(name, &record);
     }
@@ -269,7 +279,8 @@ impl Blocks<'_> {
             .iter()
             .filter(|(other, _)| *other != name);
         others.into_iter().find_map(|(other, block)| {
-            let file = own.iter().find(|file| self.makes(block, file))?;
+            let makes = self.makes(block);
+            let file = own.iter().find(|file| makes(file))?;
             Some(format!(
                 "both {name} and {other} write `{file}`; one block makes a file"
             ))

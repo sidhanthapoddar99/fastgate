@@ -194,7 +194,7 @@ fn def(block: Block, depends_on: Texts, faults: &mut Vec<Diagnostic>) -> BlockDe
         description: block.description.map(|text| text.value),
         run,
         root: block.root,
-        reads: block.reads.unwrap_or_default(),
+        reads: block.reads,
         writes: block.writes,
         packages: block.packages,
         language: block.language,
@@ -207,7 +207,6 @@ fn def(block: Block, depends_on: Texts, faults: &mut Vec<Diagnostic>) -> BlockDe
         request: block.request,
         cleanup: block.cleanup.iter().flat_map(Sourced::lines).collect(),
         reuse: block.reuse,
-        sandbox: block.sandbox,
         wrap: None,
     }
 }

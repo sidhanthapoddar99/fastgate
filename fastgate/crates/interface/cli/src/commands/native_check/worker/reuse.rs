@@ -319,6 +319,9 @@ impl<'a> Ground<'a> {
             // Its absence counts too, so one that appears during the check keeps no pass.
             basis.files.push(self.exclude.clone());
         }
+        // Git may not list one of these, and then nothing else holds what it says.
+        let made = observed.made_for(name);
+        basis.files.extend(made.map(|file| root.join(file)));
         let own_files = basis.reads.own_files.then(|| {
             let prefix = Path::new(&self.repo.prefix);
             let files = observed.baseline().units.get(name).into_iter().flatten();

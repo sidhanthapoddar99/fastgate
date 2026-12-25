@@ -142,6 +142,12 @@ impl<'a> Run<'a> {
         self.wish.paths.extend(wish.paths);
         self.wish.packages.extend(wish.packages);
         self.wish.except.extend(wish.except);
+        let held = &mut self.wish.recipes;
+        for recipe in wish.recipes {
+            if held.iter().all(|known| known.value != recipe.value) {
+                held.push(recipe);
+            }
+        }
     }
 
     /// Whether `other` checks at least the same packages.

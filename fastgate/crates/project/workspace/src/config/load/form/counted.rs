@@ -100,6 +100,16 @@ impl Loaded {
                 of.is_none_or(is_target)
             });
         }
+        if self.config.checks.contains_key(target) {
+            // A check that reads what one of these makes has no result, so no pass of it may stand.
+            let recipes = self.project.recipe.iter();
+            let beside = recipes.filter(|(name, _)| !used.blocks.contains(*name));
+            let writes = beside.map(|(name, at)| {
+                let writes = at.value.writes.iter().map(|glob| glob.value.as_str());
+                (name.clone(), writes.collect())
+            });
+            all.insert("recipes-beside".to_owned(), Value::Object(writes.collect()));
+        }
         Some(serde_json::to_string(&all).expect("a map of values is a text"))
     }
 
@@ -122,7 +132,7 @@ impl Loaded {
             .filter_map(|name| project.recipe.get(name))
         {
             found.push(&at.source);
-            let texts = at.value.reads.iter().chain(&at.value.writes);
+            let texts = at.value.reads.iter().flatten().chain(&at.value.writes);
             found.extend(texts.map(|at| &at.source));
         }
         let boundaries = used.boundaries.iter();

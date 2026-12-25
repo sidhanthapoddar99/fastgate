@@ -149,7 +149,11 @@ pub(super) fn sources(file: &ProjectFile, recipes: &Recipes, faults: &mut Vec<Di
         let Some(writes) = Chosen::new(&block.writes, name, &mut unused) else {
             continue;
         };
-        let mut reads = placed(&file.recipe[name].value.reads, &block.reads).into_iter();
+        let mut reads = placed(
+            file.recipe[name].value.reads.as_deref().unwrap_or_default(),
+            &block.reads,
+        )
+        .into_iter();
         if let Some((at, _)) = reads.find(|(_, glob)| writes.holds(&glob.glob)) {
             let why = "the block writes this itself, so it is no input of it";
             faults.push(at.diagnostic(&codes::config::BAD_VALUE, why));

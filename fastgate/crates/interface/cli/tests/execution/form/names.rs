@@ -25,6 +25,7 @@ mod api {
 mod db {
     #[test] fn one() { crate::note("db::one") }
     #[test] fn parse() { crate::note("db::parse") }
+    #[test] fn six() { crate::note("db::six") }
 }
 #[cfg(test)]
 mod web_api {
@@ -39,7 +40,7 @@ mod web_api {
 fn a_group_has_the_tests_that_its_entries_pick_and_none_that_they_leave_out() {
     let groups = "language: rust\npaths: [app/**]\nlint: false\nformat: false\n\
                   typecheck: false\ncase-limit: 2m\ntest:\n  \
-                  picks: { only: [\"api::\", parse, two], except: [slow, \"web_api::\"] }\n  \
+                  picks: { only: [\"api::\", parse, six, two], except: [slow, \"web_api::\"] }\n  \
                   rest:\n    except: [\"api::\", parse]\n    \
                   flags: [--test]\n  \
                   none: { only: [absent, gone] }\n  \
@@ -57,8 +58,8 @@ fn a_group_has_the_tests_that_its_entries_pick_and_none_that_they_leave_out() {
         noted.sort();
         (noted, exit, report)
     };
-    let picks = ["api::one", "db::parse"];
-    let rest = ["db::one", "doc of write_all", "web_api::two"];
+    let picks = ["api::one", "db::parse", "db::six"];
+    let rest = ["db::one", "db::six", "doc of write_all", "web_api::two"];
     for (words, tests) in [
         (&["app.picks"][..], &picks[..]),
         (&["app.rest"], &rest),
@@ -75,7 +76,7 @@ fn a_group_has_the_tests_that_its_entries_pick_and_none_that_they_leave_out() {
     }
     for (group, told, why) in [
         ("app.none", 1, "it selected no test case"),
-        ("app.moved", 3, "the module `gone::`"),
+        ("app.moved", 3, "`gone::`"),
     ] {
         let (noted, exit, report) = noted(&[group]);
         assert_eq!((noted, exit), (vec![], told), "{group}: {report:#}");

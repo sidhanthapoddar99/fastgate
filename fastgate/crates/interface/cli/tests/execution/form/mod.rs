@@ -2,8 +2,10 @@
 //! run.
 
 mod after;
+mod hidden;
 mod names;
 mod request;
+mod unnamed;
 mod wrong_green;
 mod reuse;
 

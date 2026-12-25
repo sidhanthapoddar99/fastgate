@@ -75,7 +75,6 @@ impl Wish {
             && flag(&self.all_targets) == flag(&other.all_targets)
             && flag(&self.no_deps) == flag(&other.no_deps)
             && word(&self.project) == word(&other.project)
-            && words(&self.recipes) == words(&other.recipes)
     }
 
     /// Whether a run of clippy for the lint says all that this type check would.
@@ -245,6 +244,7 @@ pub(crate) fn of(
     let Some((settings, said)) = found else {
         return Vec::new();
     };
+    let types = self::settings(boundary.typecheck.as_ref(), usual.typecheck.as_ref());
     let mut wishes = Vec::new();
     for root in &lane.roots {
         let Some((runner, tool)) = tools::choose(model, &usual, language, kind, (root, &said))
@@ -264,6 +264,11 @@ pub(crate) fn of(
         if packages.is_empty() && paths.is_empty() && !paths::reads_project(runner) {
             continue;
         }
+        // Clippy checks the types on its way, so its lint reads what the type check reads.
+        let recipes = match (&types, kind, runner) {
+            (Some((types, _)), Kind::Lint, Runner::Clippy) => &types.recipes,
+            _ => &settings.recipes,
+        };
         let mut runs = vec![(None, &settings.more, said.clone())];
         let further = settings.also.iter();
         runs.extend(further.map(|(name, more)| (Some(name), &more.value, Some(place(more)))));
@@ -285,7 +290,7 @@ pub(crate) fn of(
                     .flatten(),
                 no_deps: also.is_none().then(|| settings.no_deps.clone()).flatten(),
                 project: settings.project.clone(),
-                recipes: names(model, &settings.recipes),
+                recipes: names(model, recipes),
                 except: settings.except.clone(),
                 paths: paths.clone(),
                 packages: packages.clone(),

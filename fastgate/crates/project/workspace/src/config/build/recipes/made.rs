@@ -55,7 +55,7 @@ fn code(block: &Block) -> &'static [&'static str] {
         // A package may hold any file, and only the tool knows the packages' folders.
         Some(Language::Rust | Language::Go) if !block.packages.is_empty() => &["**"],
         // Any file may be what a block reads that names none.
-        _ if taken(&block.reads).next().is_none() => &["**"],
+        _ if !block.has_reads => &["**"],
         Some(Language::Python) => &["**/*.py", "**/*.pyi"],
         Some(Language::TypeScript | Language::JavaScript) => &[
             "**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,json}",

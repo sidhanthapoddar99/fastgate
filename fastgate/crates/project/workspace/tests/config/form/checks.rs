@@ -59,6 +59,20 @@ fn boundaries_of_one_workspace_share_a_lint_of_their_packages() {
     }
 }
 
+/// Clippy's lint builds the code, so it reads what a recipe makes for the type check.
+#[test]
+fn a_lint_that_checks_the_types_waits_for_the_recipes_of_the_type_check() {
+    let recipe = |name| (name, "run: [sh, make.sh]\nwrites: [api/src/made.rs]\n");
+    let api = (
+        ".fastgate/boundaries/api.yaml",
+        "language: rust\npaths: [api/**]\ntypecheck: { recipes: [made] }\n",
+    );
+    let loaded = workspace(&[api, CORE, recipe(".fastgate/recipes/made.yaml")]).loaded();
+    assert!(!loaded.config.checks.contains_key("api.typecheck"));
+    assert_eq!(loaded.config.recipes.of("lint.rust"), ["made"]);
+    assert_eq!(loaded.config.recipes.of("format.rust"), [""; 0]);
+}
+
 #[test]
 fn an_option_of_a_kind_stays_with_its_first_run_and_one_of_the_language_reaches_all() {
     let rust = (

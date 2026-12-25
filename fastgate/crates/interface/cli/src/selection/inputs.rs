@@ -33,7 +33,7 @@ pub(crate) fn unverified_with_tracked(
             .extend(consumers.cloned());
     }
     runners(loaded, tracked, changes, candidates, &mut inputs);
-    super::counted::add(loaded, candidates.repo(), changes, &mut inputs);
+    super::counted::add(loaded, candidates.repo(), (changes, tracked), &mut inputs);
     if config_unknown(loaded, tracked, changes, &bindings) {
         inputs
             .entry(loaded.file.display().to_string())

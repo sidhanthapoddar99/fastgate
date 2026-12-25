@@ -4,8 +4,10 @@
 
 mod argv;
 mod built;
+mod checkout;
 pub use built::built_in;
 pub(super) use built::starts;
+pub(super) use checkout::{Checkout, Names};
 mod follow;
 mod javascript;
 mod judge;
@@ -21,7 +23,6 @@ mod recipes;
 use super::self_selecting::base;
 use fastgate_base::env::{DB_CONTROL_SOCKET_ENV, DB_RUN_FILE_ENV, DB_WORKER_URLS_ENV};
 use fastgate_cache::Unkeyable;
-use fastgate_cache::files::Files;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
@@ -180,7 +181,7 @@ struct Visit {
 }
 
 struct Reader<'a> {
-    files: &'a Files,
+    files: &'a dyn Checkout,
     sources: &'a Sources,
     /// The environment each command starts with, by its place among the commands. A line reads
     /// the one of the command it came from.
@@ -203,7 +204,7 @@ struct Reader<'a> {
 /// asks a program with a state of its own, unless `allowed` says otherwise.
 pub(super) fn reach<'a, 'e: 'a>(
     sources: &'a Sources,
-    files: &'a Files,
+    files: &'a dyn Checkout,
     allowed: Allowed,
     commands: impl IntoIterator<Item = (PathBuf, Vec<String>, &'e BTreeMap<String, String>)>,
     preparation: Option<&mut Option<Unkeyable>>,
@@ -225,7 +226,7 @@ pub(super) fn reach<'a, 'e: 'a>(
 /// may well ask a program that has a state of its own.
 pub(super) fn followed<'a, 'e: 'a>(
     sources: &'a Sources,
-    files: &'a Files,
+    files: &'a dyn Checkout,
     commands: impl IntoIterator<Item = (PathBuf, Vec<String>, &'e BTreeMap<String, String>)>,
 ) -> Reach {
     let allowed = Allowed {
@@ -237,7 +238,7 @@ pub(super) fn followed<'a, 'e: 'a>(
 
 fn walk<'a, 'e: 'a>(
     sources: &'a Sources,
-    files: &'a Files,
+    files: &'a dyn Checkout,
     allowed: Allowed,
     commands: impl IntoIterator<Item = (PathBuf, Vec<String>, &'e BTreeMap<String, String>)>,
 ) -> Reader<'a> {
