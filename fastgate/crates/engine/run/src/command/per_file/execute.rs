@@ -70,7 +70,7 @@ impl Launch<'_> {
         let _runs = clock::running();
         let mut instance = match self
             .cases
-            .map(|c| c.open(self.file, &self.launcher, clock::real(self.deadline)))
+            .map(|c| c.open(self.file, clock::real(self.deadline)))
             .transpose()
         {
             Ok(copy) => copy,

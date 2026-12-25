@@ -108,12 +108,7 @@ impl<'a> Cases<'a> {
 
     /// Starts the copies of one case, which may be used until `until`. The runner gives the time,
     /// because a target's clock can stand still while the target waits for the builds of others.
-    pub(crate) fn open(
-        &self,
-        label: &str,
-        launcher: &Launcher,
-        until: Instant,
-    ) -> fastgate_diag::Result<Instance<'_>> {
+    pub(crate) fn open(&self, label: &str, until: Instant) -> fastgate_diag::Result<Instance<'_>> {
         let failed = |why: String| {
             Diagnostic::error(&CANNOT_START, format!("resource for {label}: {why}")).boxed()
         };
@@ -131,7 +126,7 @@ impl<'a> Cases<'a> {
             taken: Vec::new(),
         };
         let started = self.copies(&mut instance).and_then(|()| {
-            let started = self.start(label, launcher, &mut instance);
+            let started = self.start(label, &mut instance);
             started.map_err(|why| Some(why.within(|why| format!("resource for {label}: {why}"))))
         });
         if let Err(why) = started {
@@ -154,12 +149,7 @@ impl<'a> Cases<'a> {
         Ok(())
     }
 
-    fn start(
-        &self,
-        label: &str,
-        launcher: &Launcher,
-        instance: &mut Instance<'a>,
-    ) -> Result<(), ResourceFault> {
+    fn start(&self, label: &str, instance: &mut Instance<'a>) -> Result<(), ResourceFault> {
         let workers = instance.workers.as_mut().expect("open case");
         self.batch.check_ready(workers)?;
         for (name, proof) in self.deferred {
@@ -175,14 +165,6 @@ impl<'a> Cases<'a> {
         workers
             .loss
             .extend(workers.servers.iter().map(|s| s.ended.clone()));
-        let env = launcher.launch_env();
-        if workers
-            .exports
-            .keys()
-            .any(|name| env.set.keys().any(|k| name.eq_ignore_ascii_case(k)))
-        {
-            return Err("resource output collides with the test environment".into());
-        }
         Ok(())
     }
 }

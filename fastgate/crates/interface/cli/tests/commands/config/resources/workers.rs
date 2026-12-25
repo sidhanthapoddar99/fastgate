@@ -81,7 +81,7 @@ fn workers_get_private_files_and_a_hit_starts_nothing() {
 #[test]
 fn invalid_exports_and_failed_readiness_never_start_the_consumer() {
     for text in [
-        PRIVATE.replace("PRIVATE_TOKEN=secret-resource-test", "LOG=override"),
+        PRIVATE.replace("PRIVATE_TOKEN=secret-resource-test", "PATH=override"),
         PRIVATE.replace("printf \"PRIVATE_FILE", "false && printf \"PRIVATE_FILE"),
     ] {
         with_fixture(&text, |p, log, env| {

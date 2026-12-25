@@ -1,5 +1,5 @@
 //! What a service's commands wrote after its plan was sealed, so its `cleanup` gets it too.
-use crate::session::resources::service::{COPIES, VALUES, Values};
+use crate::session::resources::service::{COPIES, UNNAMED, VALUES, Values};
 use fastgate_base::fs::regular;
 use fastgate_workspace::config::keys::resource::ResourceDef;
 use serde::{Deserialize, Serialize};
@@ -49,14 +49,15 @@ fn copies(folder: &Path) -> Result<Vec<Env>, String> {
         let path = file.map_err(|_| LOST)?.path();
         let bytes = regular::read(&path, 64 * 1024).map_err(|_| LOST)?;
         let text = String::from_utf8(bytes.ok_or(LOST)?).map_err(|_| LOST)?;
+        let whole = text == UNNAMED;
         let pairs = text.lines().filter_map(|line| line.split_once('='));
         // A killed command can leave half a line. What it says of a program's search never counts.
         let pairs = pairs.filter(|(name, _)| fastgate_base::env::resource_output_name(name));
-        Ok(pairs
+        let copy: Env = pairs
             .map(|(name, value)| (name.into(), value.into()))
-            .collect())
+            .collect();
+        // What was stopped before it named anything may have made nothing.
+        Ok((whole || !copy.is_empty()).then_some(copy))
     };
-    let all = files.map(one).collect::<Result<Vec<Env>, String>>()?;
-    // A file that names nothing stands for no copy.
-    Ok(all.into_iter().filter(|copy| !copy.is_empty()).collect())
+    files.map(one).filter_map(Result::transpose).collect()
 }

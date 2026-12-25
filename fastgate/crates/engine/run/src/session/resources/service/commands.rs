@@ -1,5 +1,5 @@
 //! Runs the commands of a service, and reads what they wrote for the tests.
-use super::{COPIES, Env, Told, WRITTEN};
+use super::{COPIES, Env, Told, UNNAMED, WRITTEN};
 use crate::{
     machine::WorkCheck,
     requested,
@@ -215,6 +215,10 @@ impl Worker<'_> {
             .map_err(|why| why.within(|why| format!("`refresh` of `{}`: {why}", service.name)))?;
         if !service.several {
             let written = self.written(&file)?;
+            // Its `cleanup` runs once for each file, so one stays also when there was nothing to write.
+            if written.is_empty() {
+                std::fs::write(&file, UNNAMED).map_err(|_| "cannot note a fresh copy")?;
+            }
             return Ok(vec![Fresh {
                 file: Some(file),
                 written,

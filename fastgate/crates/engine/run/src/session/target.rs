@@ -625,17 +625,6 @@ fn launcher(
     .with_lease_slice(t.share.unit())
     .asking(t.run, req.root);
     let launcher = if let Some(workers) = workers {
-        if workers
-            .exports
-            .keys()
-            .any(|key| env.keys().any(|k| k.eq_ignore_ascii_case(key)))
-        {
-            return Err(Diagnostic::error(
-                &code::CANNOT_START,
-                "resource output collides with the test environment",
-            )
-            .boxed());
-        }
         launcher.borrowing(
             std::mem::take(&mut workers.exports),
             workers.until,
