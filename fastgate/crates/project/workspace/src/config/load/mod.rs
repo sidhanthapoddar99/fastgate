@@ -5,6 +5,7 @@
 
 pub mod boundary_file;
 mod discover;
+mod enter;
 mod folded;
 pub(in crate::config) mod folder;
 mod form;
@@ -25,6 +26,7 @@ mod rules;
 mod versions;
 
 pub use discover::{find, root_of};
+pub use enter::{Enter, Named};
 use fastgate_base::config_files::{MAIN, OLD_MAIN};
 pub use folder::{
     FASTIGNORE, LOCAL_FOLDER, PROJECT_FOLDER, in_project_folder, is_home as folder_is_home,
@@ -431,14 +433,14 @@ impl Loaded {
 
 /// Loads the project config. On failure, every diagnostic found, warnings included.
 pub fn load(options: &LoadOptions) -> Result<Loaded, Vec<Diagnostic>> {
-    after_environment(options, |_, _| Ok(()))
+    after_environment(options, Enter::NOTHING)
 }
 
 /// A command may need to restart with its selected environment. Resolve those
 /// settings before asking Git, so only the final process asks about the index.
 pub fn after_environment(
     options: &LoadOptions,
-    enter: fn(&Path, &Config) -> Result<(), Vec<Diagnostic>>,
+    enter: Enter,
 ) -> Result<Loaded, Vec<Diagnostic>> {
     load_found(options, Found::default(), enter)
 }
@@ -464,7 +466,7 @@ pub fn load_given(
         instead: given,
         ..Found::default()
     };
-    load_found(options, found, |_, _| Ok(()))
+    load_found(options, found, Enter::NOTHING)
 }
 
 /// Loads a project in the form of fastgate 0.8, for the migration alone.
@@ -477,13 +479,13 @@ pub(in crate::config) fn load_old(
         old_form: true,
         ..Found::default()
     };
-    load_found(options, found, |_, _| Ok(()))
+    load_found(options, found, Enter::NOTHING)
 }
 
 fn load_found(
     options: &LoadOptions,
     mut found: Found,
-    enter: fn(&Path, &Config) -> Result<(), Vec<Diagnostic>>,
+    enter: Enter,
 ) -> Result<Loaded, Vec<Diagnostic>> {
     fastgate_base::trace::record_config_load();
     let _span = fastgate_base::trace::span("config_load");
@@ -499,7 +501,10 @@ fn load_found(
         .map_err(|d| vec![*d])?;
     let user_home = std::env::home_dir();
     let gathered = match form::is_main(&file) {
-        true => form::gather(options, (&root, &file), user_home.as_deref(), &mut found),
+        true => {
+            let place = (root.as_path(), file.as_path());
+            form::gather((options, enter), place, user_home.as_deref(), &mut found)
+        }
         false if !(found.old_form || form::reads_old()) => Err(vec![form::old_form(&file)]),
         false => gather(options, &root, &file, user_home.as_deref(), &mut found)
             .map_err(|fault| vec![*fault]),
@@ -527,7 +532,7 @@ fn load_found(
         let faults = folded::tell(faults, &root, &found.contents);
         with_warnings(with_root(faults, &root), &found.warnings)
     })?;
-    enter(&root, &config)?;
+    (enter.whole)(&root, &config)?;
     let rules::LoadedRules {
         fastignore,
         rule_index,

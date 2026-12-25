@@ -166,12 +166,22 @@ pub(super) fn runs(facts: &Facts<'_>, target: &Node, test: &str) -> bool {
     if !within(test, cwd) || !tool.is_some_and(|tool| facts.takes(tool, test)) {
         return false;
     }
+    let named = |name: &Node| {
+        matches!(&name.value, Value::String(name) if within(test, &join(cwd, name)))
+    };
+    named_files(target).is_none_or(|names| names.iter().any(named))
+}
+
+/// Whether the check of `target` hands its tool every test below `folder`.
+pub(super) fn runs_all(target: &Node, folder: &str) -> bool {
+    within(folder, word(target, "cwd")) && named_files(target).is_none()
+}
+
+/// `None` when the tool runs every test in its folder.
+fn named_files(target: &Node) -> Option<&[Node]> {
     match target.at(&["paths"]).map(|node| &node.value) {
-        Some(Value::Array(names)) => names.iter().any(|name| {
-            matches!(&name.value, Value::String(name) if within(test, &join(cwd, name)))
-        }),
-        // Without a name the tool runs every test in its folder.
-        _ => true,
+        Some(Value::Array(names)) => Some(names),
+        _ => None,
     }
 }
 
