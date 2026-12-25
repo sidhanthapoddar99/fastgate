@@ -4,7 +4,7 @@ use super::{RELEASED, old_project, report, text};
 use crate::common::{stderr, stdout, write};
 
 #[test]
-fn the_settings_of_the_computer_move_and_the_old_file_stays_under_another_name() {
+fn the_settings_of_the_computer_move_and_the_old_file_stays_for_fastgate_0_8() {
     let project = old_project();
     let home = tempfile::tempdir().expect("home");
     let old = "[reserve]\ncpu = \"25%\"\n";
@@ -27,9 +27,45 @@ fn the_settings_of_the_computer_move_and_the_old_file_stays_under_another_name()
         new.contains("reserve:") && new.contains("cpu: 25%"),
         "{new}"
     );
-    assert!(!home.path().join("fastgate.toml").exists());
-    assert_eq!(text(home.path(), "fastgate.toml.old"), old);
     assert_eq!(global(&["--check"]).1, Some(0));
+    // A person changes the new file, and it counts. The old one is only for the older program.
+    write(home.path(), "fastgate.yaml", "reserve:\n  cpu: 50%\n");
+    let (doc, code) = global(&["--write"]);
+    assert_eq!(code, Some(0), "{doc}");
+    report(&project, &["--write"], 0);
+    let ask = |args: &[&str]| {
+        let out = project.run(args, &[RELEASED, ("FASTGATE_CONFIG_DIR", folder)]);
+        let said = format!("{}{}", stdout(&out), stderr(&out));
+        assert_eq!(out.status.code(), Some(0), "{said}");
+        said
+    };
+    let said = ask(&["config", "show"]);
+    assert!(said.contains("reserve.cpu = \"50%\""), "{said}");
+    assert!(!said.contains("fastgate.toml"), "{said}");
+    assert!(ask(&["check"]).contains("fastgate.toml is for fastgate 0.8 only"));
+    assert_eq!(text(home.path(), "fastgate.toml"), old);
+}
+
+/// The new file says that the computer has moved, so it comes even when no setting needs it.
+#[test]
+fn old_settings_that_are_gone_stop_nobody_after_the_move() {
+    let project = old_project();
+    report(&project, &["--write"], 0);
+    let home = tempfile::tempdir().expect("home");
+    let here = [
+        RELEASED,
+        ("FASTGATE_CONFIG_DIR", home.path().to_str().expect("path")),
+    ];
+    write(
+        home.path(),
+        "fastgate.toml",
+        "[general]\ntier = \"heavy\"\n",
+    );
+    assert_eq!(project.run(&["check"], &here).status.code(), Some(2));
+    let out = project.run(&["config", "migrate", "--global", "--write"], &here);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let out = project.run(&["check"], &here);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
 }
 
 /// fastgate 0.8 put a file into every home that has only comments. It stops nobody, and stays for

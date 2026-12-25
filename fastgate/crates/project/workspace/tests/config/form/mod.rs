@@ -18,6 +18,7 @@ mod refusals;
 mod request;
 #[cfg(feature = "schema")]
 mod schemas;
+mod services;
 #[cfg(feature = "schema")]
 mod show;
 mod typescript;

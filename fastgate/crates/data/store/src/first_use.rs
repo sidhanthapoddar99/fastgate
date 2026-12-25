@@ -5,7 +5,7 @@
 //! stamp with its own.
 
 use crate::layout::{Area, VERSION_FILE};
-use fastgate_base::config_files::{OLD_ASIDE, OLD_MAIN};
+use fastgate_base::config_files::OLD_MAIN;
 use fastgate_base::fs::atomic::TEMP_PREFIX;
 use fastgate_base::fs::io_fault;
 use fastgate_diag::{Diagnostic, Location, Result, codes::home as code};
@@ -42,7 +42,6 @@ pub fn scan(root: &Path) -> Result<Scan> {
         let name = entry.file_name().to_string_lossy().into_owned();
         let may_hold = name == Area::Config.name()
             || name == OLD_MAIN
-            || name == OLD_ASIDE
             || name == Area::Tui.name()
             || name == VERSION_FILE
             || name.starts_with(TEMP_PREFIX);
@@ -93,7 +92,6 @@ mod tests {
         let root = dir.path();
         assert!(scan(root).expect("scan").is_clean());
         std::fs::write(root.join("fastgate.toml"), "").expect("write");
-        std::fs::write(root.join("fastgate.toml.old"), "").expect("write");
         std::fs::write(root.join(format!("{TEMP_PREFIX}1-x")), "").expect("write");
         assert!(scan(root).expect("scan").is_clean());
         std::fs::create_dir(root.join(format!("{TEMP_PREFIX}2-y"))).expect("mkdir");

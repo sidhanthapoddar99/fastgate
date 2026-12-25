@@ -7,6 +7,9 @@
 //!
 //! That holds for a config in TOML. In YAML a boundary has no `include`, so every line is the
 //! `reads` of the target, which counts a file wherever it lies.
+//!
+//! A file that a recipe makes needs no such line: the target names the recipe in its `recipes`, and
+//! waits for it.
 
 use fastgate_run::verdict_cache::Unclaimed;
 use fastgate_workspace::boundary::{Owners, lanes};
@@ -44,6 +47,9 @@ pub(super) struct Found {
     /// Whether it is a program that Cargo left for others to start, and that nothing counts.
     pub(super) program: bool,
     pub(super) place: Option<Place>,
+    /// The recipe that makes it, when the target does not name that one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) recipe: Option<String>,
 }
 
 /// The line for one place, and the files it counts, sorted.
@@ -56,6 +62,7 @@ pub(super) struct Line {
     /// The header the line goes under, without its brackets; `None` for the top of a boundary's
     /// file, above its first header.
     pub(super) section: Option<String>,
+    /// What the line names: files, or recipes.
     pub(super) paths: Vec<String>,
     /// The key to add there, in the form of the file.
     pub(super) line: String,
@@ -83,6 +90,15 @@ pub(super) fn found(loaded: &Loaded, target: &str, files: &[Unclaimed]) -> Vec<F
     let spot = loaded.in_yaml().then(|| loaded.spot(target).path);
     let lanes = lanes(project, target);
     let owners = Owners::new(project).ok();
+    let others = loaded.config.recipes.made_by_others(target);
+    let maker = |file: &Unclaimed| Some(others.maker(file.own.as_deref()?)?.to_owned());
+    let waits = || Place {
+        table: spot
+            .clone()
+            .unwrap_or_else(|| format!("target.{}", key(target))),
+        key: "recipes",
+        name: target.to_owned(),
+    };
     let place = |own: &str, program: bool| {
         if let Some(keys) = &spot {
             return Place {
@@ -114,7 +130,11 @@ pub(super) fn found(loaded: &Loaded, target: &str, files: &[Unclaimed]) -> Vec<F
         git: if file.listed { "listed" } else { "ignored" },
         counted_on_linux: file.watched,
         program: file.program,
-        place: file.own.as_deref().map(|own| place(own, file.program)),
+        place: match maker(file) {
+            Some(_) => Some(waits()),
+            None => file.own.as_deref().map(|own| place(own, file.program)),
+        },
+        recipe: maker(file),
     });
     found.collect()
 }
@@ -124,7 +144,8 @@ pub(super) fn lines(loaded: &Loaded, found: &[Found]) -> Vec<Line> {
     let mut grouped: BTreeMap<&Place, BTreeSet<String>> = BTreeMap::new();
     for file in found {
         if let (Some(place), Some(own)) = (&file.place, &file.own) {
-            grouped.entry(place).or_default().insert(own.clone());
+            let named = file.recipe.as_ref().unwrap_or(own);
+            grouped.entry(place).or_default().insert(named.clone());
         }
     }
     let line = |(place, paths): (&Place, BTreeSet<String>)| {

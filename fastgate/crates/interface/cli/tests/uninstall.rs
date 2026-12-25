@@ -6,6 +6,17 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+/// Copies a program in a process of its own. A child that another test thread forks holds every file
+/// that this process has open for writing, and the kernel starts no such file ("Text file busy").
+fn copy_program(from: &Path, to: &Path) {
+    if cfg!(unix) {
+        let done = Command::new("cp").arg(from).arg(to).status();
+        assert!(done.expect("cp starts").success(), "{}", to.display());
+    } else {
+        std::fs::copy(from, to).expect("a copy of the program");
+    }
+}
+
 struct Installed {
     _dir: tempfile::TempDir,
     base: PathBuf,
@@ -22,7 +33,7 @@ impl Installed {
             std::fs::create_dir(base.join(folder)).expect("runtime folders");
         }
         let program = bin.join(format!("fastgate{}", std::env::consts::EXE_SUFFIX));
-        std::fs::copy(env!("CARGO_BIN_EXE_fastgate"), &program).expect("install the program");
+        copy_program(env!("CARGO_BIN_EXE_fastgate").as_ref(), &program);
         Self {
             _dir: dir,
             base,
@@ -122,7 +133,7 @@ fn lay_out(t: &Installed) -> Layout {
     let ram = ram_folder(t);
     std::fs::create_dir_all(ram.join("run-left")).expect("RAM folder");
     std::fs::create_dir(t.at("other")).expect("other");
-    std::fs::copy(&t.program, t.at("other/fastgate")).expect("another copy");
+    copy_program(&t.program, &t.at("other/fastgate"));
     Layout {
         home,
         project,

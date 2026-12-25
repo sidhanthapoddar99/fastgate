@@ -1,5 +1,5 @@
-//! The variables of one check: those of the project, of its recipes, of its boundary and its own,
-//! the nearest value of each name.
+//! The variables of one check: those of the project, of its recipes, of its boundary, of its services
+//! and its own, the nearest value of each name.
 
 use super::lane::Lane;
 use super::out::{Out, placed};
@@ -53,12 +53,16 @@ pub(crate) fn lower(model: &mut Model<'_>, out: &mut Out, asked: &Asked<'_>) {
     let mut all = project.env;
     all.extend(asked.given.clone());
     all.extend(boundary.env);
-    all.retain(|name, _| !asked.request.contains_key(name));
-    all.extend(asked.own.clone());
     let values = Values {
         args: asked.args,
         later: &[],
     };
+    // A service is nearer than these. A line that is made from what one gives still holds.
+    all.retain(|name, at| {
+        let made = !asked.request.contains_key(name) && values.waits(&at.value, &served);
+        made || !served.contains(name.as_str())
+    });
+    all.extend(asked.own.clone());
     let mut faults = unfit(asked);
     let (env, later) = values.env(&all, &served, &mut faults);
     // The checks of a boundary share its variables, and one wrong value is one fault.

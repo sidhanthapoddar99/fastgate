@@ -61,7 +61,7 @@ At the top of the file `description`, `args` and `env` hold for all of its `serv
 | `env`, `args` | variables for the commands, and values for `{name}` |
 | `export` | the names that reach the tests: from `env`, `request` or `$FASTGATE_ENV`. The rest stays inside |
 | `reads` | the files that the commands open and don't name, docs too. A file, folder or script that a command names counts by itself (`21_recipes.md` § What you have to name in `reads`). `reads: []` says that they open nothing else. Without `reads`, `fastgate check` warns when it can't see what a command opens (FG2062) |
-| `writes` | files that the commands make in the project. Then other worktrees can't share the service |
+| `writes` | files that the commands make in the project, also a log that a command only names, as in `server >> logs/db.log`. Then other worktrees can't share the service |
 | `depends-on` | services of the same file that start first and end last |
 | `at-once` | so many tests may use it at the same time, over all runs |
 | `limit`, `reuse`, `description` | time for the commands (`60m`); `reuse: false` runs every check that uses it each time; what it is |
@@ -130,6 +130,7 @@ Making copies one by one starts a script for each. With `several: true` one call
 
 - **`request` first.** Two worktrees run at the same time, so a fixed port or name breaks one of them. The service keeps its values for as long as it lives. The values never count for a pass, the line in the config does.
 - **`export` names what the tests get.** Everything else, such as a password for the server, stays inside. A name in `export` that never got a value stops the group. Two services of one group may not export the same name.
+- **Which value wins:** what a service exports beats the same name in `checks.env` and in the `env` of the boundary, and the group's own `env` beats the service.
 - **A script hands on a value** by adding `NAME=value` to the file `$FASTGATE_ENV`. Later commands see it, and it wins over the same name in `env`. This is how a token or an address that is known only later reaches the tests. **Write the name first and make the thing after that**, because `cleanup` can end only what has a name.
 - **Another name for the tests:** `env: { TEST_DATABASE_URL: "{DATABASE_URL}" }` in the group, or at the top of the boundary for all of them. An address with something added goes there too, `"{DATABASE_URL}?sslmode=disable"`, and not in the service, because each copy has an address of its own.
 - **The commands see little of your shell:** `PATH`, `HOME`, `USER`, `LOGNAME`, `TMPDIR`, `LANG`, `LC_*`, `TZ`, the names in `checks.variables.keep`, and `env`. So a `DATABASE_URL` of yours never leads a test to a real database. For a key that a script needs, name it in `keep`.

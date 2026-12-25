@@ -2,6 +2,7 @@
 //! that such a script sources or starts. The reader is the one that follows a check's own command,
 //! so what counts for a check counts here as well.
 
+mod forgotten;
 mod hidden;
 mod look;
 
@@ -18,6 +19,8 @@ use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::keys::{resource::ResourceDef, service::ServiceDef};
 use fastgate_workspace::config::{Loaded, Run, RunKind, Step};
 use fastgate_workspace::git::Repo;
+pub use forgotten::check_recipes;
+pub(super) use forgotten::forgotten;
 pub(crate) use hidden::counts_every_file;
 pub use hidden::{check_scripts, hidden_by, trusted_reads};
 pub use look::Look;

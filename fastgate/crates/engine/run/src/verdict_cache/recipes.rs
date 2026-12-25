@@ -62,6 +62,20 @@ impl Run<'_> {
         (unnamed.clone().count(), unnamed.next().cloned())
     }
 
+    /// The first of the `learned` files, paths from `top`, that a recipe makes for which `target` does
+    /// not wait, and the recipe.
+    pub(super) fn forgets(
+        &self,
+        target: &str,
+        (top, learned): (&Path, &[PathBuf]),
+    ) -> Option<(PathBuf, String)> {
+        let others = self.loaded.config.recipes.made_by_others(target);
+        learned.iter().find_map(|path| {
+            let recipe = others.maker(&self.own(&top.join(path))?)?;
+            Some((path.clone(), recipe.to_owned()))
+        })
+    }
+
     /// Whether the key of `target` counts the file at an absolute path by a recipe.
     pub(super) fn counts_made(&self, target: &str) -> impl Fn(&Path) -> bool {
         let contents = &self.recipes.contents;

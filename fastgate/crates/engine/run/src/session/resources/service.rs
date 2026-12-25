@@ -3,6 +3,7 @@
 //! The values it asked for and what its `run` wrote stand beside its data for as long as it lives,
 //! so each run that uses it, and its own `cleanup`, sees the same.
 mod commands;
+mod content;
 mod copies;
 mod place;
 mod serve;
@@ -12,6 +13,9 @@ use super::{
 };
 use crate::{requested, resource_command::environment};
 pub(super) use commands::Fresh;
+pub(super) use content::Files;
+use content::kept;
+pub use content::service_content;
 pub(super) use copies::{Shelf, Taken, beside};
 use fastgate_base::fs::regular;
 use fastgate_exec::process::capture::Parent;
@@ -24,7 +28,6 @@ use fastgate_workspace::config::{
     },
 };
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     path::Path,
@@ -37,6 +40,8 @@ pub(super) type Env = BTreeMap<String, String>;
 pub(super) const VALUES: &str = "values.json";
 /// The folder with what was written for each fresh copy, in the data folder of who asked for it.
 pub(super) const COPIES: &str = "copies";
+/// What the file of a copy holds when the commands of `refresh` passed and wrote nothing.
+pub(super) const UNNAMED: &str = "\n";
 /// The most that the commands of one phase may write.
 const WRITTEN: usize = 64 * 1024;
 
@@ -240,74 +245,18 @@ pub(super) fn before(
     Ok(before)
 }
 
-/// The variables of this shell that the project lets through.
-fn kept(service: &ServiceDef) -> Env {
-    let kept = service.keep.iter();
-    kept.filter_map(|name| Some((name.clone(), std::env::var(name).ok()?)))
-        .collect()
-}
-
-/// Everything that a running service was made of, as one digest: its lines, the files they read, the
-/// variables they see and the services it depends on. Two checkouts with the same answer can share
-/// it.
-pub fn service_content(loaded: &Loaded, name: &str, home: &Path) -> Result<String, String> {
-    content(loaded, name, home, &mut Vec::new())
-}
-
-fn content(
-    loaded: &Loaded,
-    name: &str,
-    home: &Path,
-    open: &mut Vec<String>,
-) -> Result<String, String> {
-    let service = definition(loaded, name)?;
-    if open.iter().any(|outer| outer == name) {
-        return Err(format!("`{}` waits for itself", service.name));
-    }
-    open.push(name.to_owned());
-    let spec = &loaded.project.resource[name].value;
-    let before = service.depends_on.iter();
-    let before = before.map(|other| content(loaded, &other.value, home, open));
-    let before = before.collect::<Result<Vec<_>, _>>()?;
-    open.pop();
-    let root = &loaded.root;
-    let until = Instant::now() + Duration::from_secs(60);
-    let private = crate::resource_command::private_area(root, home);
-    let read = fastgate_cache::declared::explicit_inputs(
-        root,
-        &spec.input_patterns(root),
-        until,
-        private.as_deref(),
-    );
-    let mut files = read.map_err(|why| why.0)?;
-    files.extend(crate::verdict_cache::resource_names(
-        root,
-        spec,
-        &spec.bindings(),
-    ));
-    files.extend(crate::verdict_cache::service_folders(loaded, spec)?);
-    files.extend(crate::verdict_cache::service_files(loaded, name)?);
-    let files = super::proof::fingerprint(root, files, until, None)?;
-    let place = (!service.writes.is_empty()).then_some(root);
-    let all = (
-        "service/1",
-        spec.made(),
-        loaded.resource_memory(name),
-        kept(service),
-        files,
-        before,
-        place,
-    );
-    let bytes = serde_json::to_vec(&all).map_err(|_| "cannot tell what a service is made of")?;
-    Ok(fastgate_base::hex::encode(Sha256::digest(bytes)))
-}
-
-/// Puts the variables of the group's own `env` that take values from its services to `exports`.
+/// Puts the variables of the group's own `env` into `exports`: the ones that a service gives too,
+/// because the group's value wins, and the ones that are made from what its services give.
 pub(super) fn fill(
     loaded: &Loaded,
     run: &fastgate_workspace::config::Run,
     exports: &mut Env,
 ) -> Result<(), String> {
+    for (name, value) in &mut *exports {
+        if let Some(own) = fastgate_base::env::lookup(&run.env, name) {
+            own.clone_into(value);
+        }
+    }
     let texts = run.resource_env.iter().map(|(name, text)| {
         let filled = fastgate_workspace::config::keys::words::expand(text, |inner| {
             let value = match inner {

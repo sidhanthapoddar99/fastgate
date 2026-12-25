@@ -83,9 +83,6 @@ pub(in crate::config::load) fn read(
         home.layers = old_file(&old, role, found);
         return home;
     };
-    if old_sets(&old) {
-        found.warnings.push(leftover(&old));
-    }
     let Some(mut tree) = file_tree(&file, found) else {
         return home;
     };
@@ -129,16 +126,6 @@ fn old_file(file: &Path, role: MachineRole, found: &mut Found) -> Vec<Layer> {
         found.faults.push(fault);
     }
     Vec::new()
-}
-
-fn leftover(file: &Path) -> Diagnostic {
-    let why = format!(
-        "{} is not read any more, because `{MAIN}` stands beside it. Delete it",
-        file.display()
-    );
-    Diagnostic::warning(&codes::config::OLD_LAYOUT, why)
-        .next("fastgate help home-folder")
-        .at(fastgate_diag::Location::file(file.to_owned()))
 }
 
 fn file_tree(file: &Path, found: &mut Found) -> Option<Node> {
