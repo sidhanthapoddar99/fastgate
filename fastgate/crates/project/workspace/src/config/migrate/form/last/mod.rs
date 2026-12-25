@@ -2,10 +2,13 @@
 
 mod commands;
 mod names;
+mod silent;
 
 use super::draft::Draft;
+use super::plan::Plan;
 
-pub(super) fn write(draft: &mut Draft<'_>) {
+pub(super) fn write(draft: &mut Draft<'_>, plan: &Plan<'_>) {
+    silent::write(draft, plan);
     commands::unwrap(draft);
     names::write(draft);
 }

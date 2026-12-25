@@ -1,6 +1,6 @@
 //! The test files that a check names, from the main folder, wherever its tests start.
 
-use crate::config::form::facts::is_test;
+use crate::config::form::facts::Facts;
 use crate::config::keys::target::{Runner, TargetDef};
 use crate::config::migrate::form::plan::cover::{Globs, folder, joined, original};
 use crate::config::migrate::form::plan::role::by_name;
@@ -49,11 +49,15 @@ impl Tests {
 
     /// Both lists for a person. Nothing when they name the same tests, and else each what only it
     /// has.
-    pub(super) fn said(&self, new: &Self, paths: &[String]) -> (String, String) {
+    pub(super) fn said(
+        &self,
+        new: &Self,
+        (paths, tree): (&[String], &Facts<'_>),
+    ) -> (String, String) {
         if self.globs == new.globs {
             return (String::new(), String::new());
         }
-        let (old, own) = (self.tests(paths), new.tests(paths));
+        let (old, own) = (self.tests(paths, tree), new.tests(paths, tree));
         let only = |one: &[&str], other: &[&str]| {
             let only = one.iter().filter(|path| !other.contains(path));
             only.copied().collect::<Vec<_>>().join(" ")
@@ -66,13 +70,17 @@ impl Tests {
     }
 
     /// The test files that the project has. The old form listed other files too, which the test
-    /// tool then left out by their names.
-    fn tests<'p>(&self, paths: &'p [String]) -> Vec<&'p str> {
+    /// tool then left out by their names. A file counts where only the tool can say whether it is
+    /// one.
+    fn tests<'p>(&self, paths: &'p [String], tree: &Facts<'_>) -> Vec<&'p str> {
         if self.globs.is_empty() {
             return Vec::new();
         }
         let chosen = Globs::new(self.globs.iter().map(String::as_str));
-        let is_test = |path: &&str| self.runner.is_none_or(|runner| is_test(runner, path));
+        let is_test = |path: &&str| {
+            let may_be = |tool| tree.takes(tool, path) || tree.unread(tool, path).is_some();
+            self.runner.is_none_or(may_be)
+        };
         let paths = paths.iter().map(String::as_str);
         paths
             .filter(is_test)

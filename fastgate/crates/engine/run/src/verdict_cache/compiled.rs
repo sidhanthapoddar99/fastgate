@@ -5,12 +5,15 @@
 //! only the disk can give it, the disk must still hold what was recorded. Anything else stores
 //! nothing.
 
+mod places;
+
 use fastgate_base::fs::file::is_absent;
 use fastgate_cache::declared::RunInputs;
 use fastgate_cache::input::{
     InputKind, InputStamp, ResolvedCompiled, WatchedEntry, resolve_compiled_links,
 };
 use fastgate_reuse::compiled::{CompiledDigest, CompiledInputs};
+use places::{inventory_files, packages, registry_and_toolchain_dirs, with_canonical};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
@@ -20,8 +23,8 @@ use std::path::{Component, Path, PathBuf};
 pub(super) struct Extras {
     /// The stamps to store beside the inventory's own.
     pub stamps: Vec<InputStamp>,
-    /// Those of the stamped paths that the compiler or a build script named, or that a named path
-    /// led to. The rest are watched by default alone.
+    /// The paths outside of the target's boundary and `reads` that the compiler or a build script
+    /// named, or that a named path led to. The rest are watched by default alone.
     pub named: BTreeSet<PathBuf>,
 }
 
@@ -66,6 +69,7 @@ fn stamp_all(
         asked: HashSet::new(),
         folders: Vec::new(),
         named: BTreeSet::new(),
+        packages: packages(compiled),
         extras: BTreeMap::new(),
     };
     stamps.take(compiled)?;
@@ -83,24 +87,6 @@ fn stamp_all(
     })
 }
 
-/// The regular files the declared inventory already holds, as absolute paths.
-fn inventory_files(root: &Path, stamps: &[InputStamp]) -> HashSet<PathBuf> {
-    stamps
-        .iter()
-        .map(InputStamp::key)
-        .filter(|(_, kind)| {
-            matches!(
-                kind,
-                InputKind::Content
-                    | InputKind::NativeContent
-                    | InputKind::Named
-                    | InputKind::Executable
-            )
-        })
-        .map(|(path, _)| root.join(path))
-        .collect()
-}
-
 struct Stamps<'a> {
     root: &'a Path,
     /// What the build recorded, by paths without `..`.
@@ -116,6 +102,8 @@ struct Stamps<'a> {
     /// The watched folders already stamped, as the build named them.
     folders: Vec<PathBuf>,
     named: BTreeSet<PathBuf>,
+    /// The folders of the packages, for a build that says which manifests it read.
+    packages: HashSet<PathBuf>,
     extras: BTreeMap<(PathBuf, InputKind), InputStamp>,
 }
 
@@ -174,8 +162,8 @@ impl<'a> Stamps<'a> {
         if let Some(folder) = self.folders.iter().find(|folder| path.starts_with(folder)) {
             // The folder's stamp holds the content. Its name stands for this one only if the
             // folder was named too.
-            if asked && !self.asked.contains(folder) && !self.is_keyed(path) {
-                self.named.insert(path.to_path_buf());
+            if asked && !self.asked.contains(folder) {
+                self.name(path);
             }
             return Ok(());
         }
@@ -185,14 +173,14 @@ impl<'a> Stamps<'a> {
         if self.is_outside(&resolved.path) {
             return Ok(());
         }
+        if asked {
+            self.name(&resolved.path);
+        }
         // The run has checked that each file the inventory holds did not change. Behind a link, the
         // build may have read another file.
         let direct = resolved.links.is_empty() && !self.linked.contains(path);
         if direct && matches!(digest, CompiledDigest::File(_)) && self.is_keyed(&resolved.path) {
             return Ok(());
-        }
-        if asked && !self.is_keyed(&resolved.path) {
-            self.named.insert(resolved.path.clone());
         }
         match digest {
             CompiledDigest::Dir => self.folder(path, resolved.path),
@@ -206,6 +194,21 @@ impl<'a> Stamps<'a> {
             CompiledDigest::File(bytes) => self.file(path, resolved.path, Some(*bytes)),
             CompiledDigest::Absent => self.file(path, resolved.path, None),
         }
+    }
+
+    /// Names a path the build asked for, unless the config leads to it. The key can hold more: a
+    /// file that a documentation test includes, and for a check each file of its language.
+    fn name(&mut self, path: &Path) {
+        if !self.inputs.lists(path) || self.is_stray(path) {
+            self.named.insert(path.to_path_buf());
+        }
+    }
+
+    /// Whether `path` lies in none of the packages that the build says it compiled. Cargo's own
+    /// graph leads from each of those.
+    fn is_stray(&self, path: &Path) -> bool {
+        let mut above = path.ancestors().skip(1);
+        !self.packages.is_empty() && !above.any(|dir| self.packages.contains(dir))
     }
 
     /// A file whose content is in the key already.
@@ -292,45 +295,4 @@ impl<'a> Stamps<'a> {
 
 fn changed(path: &Path) -> String {
     format!("{} changed after the build read it", path.display())
-}
-
-fn with_canonical(dirs: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
-    dirs.into_iter()
-        .flat_map(|dir| [fastgate_base::path::canonical(&dir).ok(), Some(dir)])
-        .flatten()
-        .collect()
-}
-
-/// Where Cargo keeps downloaded crates, and the compiler's own library sources. The lockfile and
-/// the toolchain's report key them. A folder that holds the checkout is none of these.
-fn registry_and_toolchain_dirs(
-    root: &Path,
-    stamps: &[InputStamp],
-    launched: &BTreeMap<String, String>,
-) -> Vec<PathBuf> {
-    let folder = |name: &str, default: &str| {
-        let set = |name: &str| {
-            let launched = launched.get(name).map(PathBuf::from);
-            launched.or_else(|| std::env::var_os(name).map(PathBuf::from))
-        };
-        set(name).or_else(|| Some(set("HOME")?.join(default)))
-    };
-    let mut raw = Vec::new();
-    if let Some(cargo) = folder("CARGO_HOME", ".cargo") {
-        raw.extend([cargo.join("registry"), cargo.join("git")]);
-    }
-    raw.extend(folder("RUSTUP_HOME", ".rustup").map(|rustup| rustup.join("toolchains")));
-    for (path, kind) in stamps.iter().map(InputStamp::key) {
-        let is_program = matches!(kind, InputKind::Executable | InputKind::NativeContent);
-        let is_rustc = path.ends_with("bin/rustc") || path.ends_with("bin/rustc.exe");
-        if is_program
-            && is_rustc
-            && let Some(prefix) = path.ancestors().nth(2)
-        {
-            raw.push(prefix.join("lib/rustlib"));
-        }
-    }
-    let mut dirs = with_canonical(raw);
-    dirs.retain(|dir| !root.starts_with(dir));
-    dirs
 }

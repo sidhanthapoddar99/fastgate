@@ -98,6 +98,41 @@ fn a_rust_project_works_at_once() {
     new(sample, &files, edit).works("rust.unit");
 }
 
+/// `cargo new` makes no test, and `fastgate run` alone would have nothing to do.
+#[test]
+fn a_project_without_a_test_is_told_what_to_run_first() {
+    let sample = fresh();
+    let root = sample.dir.path();
+    fixture::lock(root, "app");
+    let manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+    write(root, "Cargo.toml", manifest);
+    write(root, "src/main.rs", "fn main() {}\n");
+    commit(root, "a project");
+    let (doc, out) = sample.json(&["init"]);
+    assert_eq!(code(&out), 0, "{doc:#}");
+    let hints = doc["hints"].as_array().expect("hints");
+    let said = |hint: &Value| {
+        hint.as_str()
+            .is_some_and(|hint| hint.contains("no check here runs tests"))
+    };
+    assert!(hints.iter().any(said), "{hints:?}");
+
+    let next = doc["next"].as_array().and_then(|all| all.last());
+    assert_eq!(next.expect("a next step"), "fastgate gate --all");
+    commit(root, "its config");
+    let mut gate = sample.kept_command();
+    gate.args(["gate", "--all", "--json"])
+        .env(LIGHT_JOBS.0, "6144");
+    let gate = gate.output().expect("fastgate runs").stdout;
+    let gate: Value = serde_json::from_slice(&gate).expect("a document");
+    let states = rungs(&gate).map(|rung| (rung["name"].as_str(), rung["status"].as_str()));
+    let states: Vec<_> = states.collect();
+    assert!(
+        states.contains(&(Some("lint"), Some("passed"))),
+        "{states:?}"
+    );
+}
+
 #[test]
 fn a_go_project_works_at_once() {
     let sample = go_seed::sample();

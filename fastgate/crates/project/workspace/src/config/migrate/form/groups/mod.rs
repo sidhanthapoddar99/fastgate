@@ -150,12 +150,6 @@ pub(super) fn write(
     for leaf in leaves {
         put(plan, pages, leaf);
     }
-    for (boundary, page) in plan.boundaries.iter().zip(pages.iter_mut()) {
-        // Without `test`, all tests of the boundary would be one group.
-        if boundary.language.is_some() && !boundary.has_tests() {
-            page.put("test", Map::default());
-        }
-    }
     elsewhere::write(draft, plan, pages);
     checks
 }

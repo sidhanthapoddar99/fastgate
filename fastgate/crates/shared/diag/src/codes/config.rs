@@ -469,7 +469,7 @@ pub const COMPILED_READ: Code = Code {
     id: "FG2063",
     exit: ExitClass::Usage,
     title: "a build reads a file that no boundary counts for its target",
-    explain: "A warning. The compiler or a build script read a file, such as one that `include_str!` names, that the target's boundary and its `reads` leave out: a document, a file in no boundary, or one of a boundary that `uses` does not name. The pass checks it by content, and fastgate remembers it for this project, so an edit to it selects the target with --changed and --delta. A machine that never built the target, such as a new CI runner, remembers nothing, so there the edit selects no test. Add the file to `reads` in the boundary's file.",
+    explain: "A warning. The compiler, a build script or a type check read a file, such as one that `include_str!` names or a module of another boundary, that the target's boundary and its `reads` leave out: a document, a file in no boundary, or one of a boundary that `uses` does not name. The pass checks it by content, and fastgate remembers it for this project, so an edit to it selects the target with --changed and --delta. A machine that never built the target, such as a new CI runner, remembers nothing, so there the edit selects no test. Add the file to `reads` in the boundary's file.",
     next: Some("fastgate check"),
 };
 

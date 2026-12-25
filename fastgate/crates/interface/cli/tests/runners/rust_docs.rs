@@ -243,6 +243,8 @@ fn tests_that_do_not_build_end_the_target_before_any_doctest() {
         let (exit, json, log) = run_with(&sample, args, &[]);
         assert_eq!(exit, 1, "{json}");
         let told = json["diagnostics"].as_array().unwrap();
+        // The README that the code includes is in no boundary, which is a warning.
+        let told: Vec<_> = told.iter().filter(|at| at["severity"] == "error").collect();
         assert_eq!(told.len(), 1, "{args:?}: {json}");
         assert_eq!(told[0]["code"], "FG6012", "{json}");
         assert_eq!(told[0]["location"]["file"], "a/tests/prices.rs", "{json}");

@@ -2,7 +2,7 @@
 //! In the new form a boundary owns its tests, and its `root` is a folder of the project.
 
 use super::top::code;
-use crate::config::form::facts::is_test;
+use crate::config::form::facts::Facts;
 use crate::config::form::yaml::{Comment, Item, Map, Yaml};
 use crate::config::migrate::form::draft::Draft;
 use crate::config::migrate::form::note::NoteKind;
@@ -12,9 +12,11 @@ use crate::config::migrate::form::plan::{Member, Plan, Planned};
 use std::collections::BTreeSet;
 
 pub(super) fn write(draft: &mut Draft<'_>, plan: &Plan<'_>, pages: &mut [Map]) {
+    let old = draft.old;
+    let facts = Facts::new(&old.root);
     for (boundary, page) in plan.boundaries.iter().zip(pages) {
         copies(draft, boundary, page);
-        tests(draft, boundary, page);
+        tests(draft, (boundary, &facts), page);
     }
 }
 
@@ -67,7 +69,7 @@ fn copies(draft: &mut Draft<'_>, boundary: &Planned<'_>, page: &mut Map) {
 
 /// A boundary's group takes only files that the boundary owns, so it owns its tests from now on.
 /// Another boundary may own the same files.
-fn tests(draft: &mut Draft<'_>, boundary: &Planned<'_>, page: &mut Map) {
+fn tests(draft: &mut Draft<'_>, (boundary, facts): (&Planned<'_>, &Facts<'_>), page: &mut Map) {
     let Some(Yaml::List(mut own)) = page.get("paths").cloned() else {
         return;
     };
@@ -79,7 +81,7 @@ fn tests(draft: &mut Draft<'_>, boundary: &Planned<'_>, page: &mut Map) {
             Some(Yaml::List(files)) => words(&files),
             _ => Vec::new(),
         };
-        let foreign = foreign(draft, member, &files, &words(&own));
+        let foreign = foreign((draft, facts), member, &files, &words(&own));
         if foreign.is_empty() {
             continue;
         }
@@ -107,7 +109,7 @@ fn tests(draft: &mut Draft<'_>, boundary: &Planned<'_>, page: &mut Map) {
 /// What the group tests beyond the boundary's files: its own globs that reach other files, or the
 /// tests that the tool found by itself in the folder where it started.
 fn foreign(
-    draft: &Draft<'_>,
+    (draft, facts): (&Draft<'_>, &Facts<'_>),
     member: &Member<'_>,
     files: &[String],
     own: &[String],
@@ -124,7 +126,7 @@ fn foreign(
     let paths = paths.filter(|path| chosen.holds(path) && !owned.holds(path));
     if files.is_empty() {
         return paths
-            .filter(|path| by_name(def.runner) && is_test(def.runner, path))
+            .filter(|path| by_name(def.runner) && facts.takes(def.runner, path))
             .cloned()
             .collect();
     }

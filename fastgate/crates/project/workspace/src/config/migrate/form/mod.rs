@@ -150,5 +150,5 @@ fn convert(draft: &mut Draft<'_>, version: &str) {
         draft.page(boundary.path(), header, page);
     }
     paths::skips(draft);
-    last::write(draft);
+    last::write(draft, &plan);
 }

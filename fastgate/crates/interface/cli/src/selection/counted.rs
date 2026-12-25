@@ -1,10 +1,11 @@
 //! The checks whose keys count a changed file outside their own paths: one that a recipe uses, a
-//! script that a command leads to, or a setting of a test tool. The code that makes the keys says
-//! which files these are.
+//! script that a command leads to, a setting of a test tool, or a module that ty can find. The code
+//! that makes the keys says which files these are.
 
 use super::inputs::{Inputs, add as select};
 use fastgate_run::recipes::Blocks;
 use fastgate_run::verdict_cache as keys;
+use fastgate_workspace::check::Tool;
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::Changes;
@@ -22,6 +23,7 @@ pub(super) fn add(
 ) {
     let blocks = &loaded.config.recipes;
     let changed = super::unseen::from_top(repo, changes);
+    searching(loaded, changes, inputs);
     if changed.is_empty() && blocks.blocks.is_empty() {
         return;
     }
@@ -54,6 +56,20 @@ pub(super) fn add(
             if let Some(why) = recipes.get(block) {
                 select(inputs, name, Path::new(why));
             }
+        }
+    }
+}
+
+/// The first changed Python file, for each type check that says which folders it searches and not
+/// which files it read there, such as that of ty. Its pass answers where the file was no input.
+fn searching(loaded: &Loaded, changes: &Changes, inputs: &mut Inputs) {
+    let is_python = |path: &&String| path.ends_with(".py") || path.ends_with(".pyi");
+    let Some(path) = changes.paths.iter().find(is_python) else {
+        return;
+    };
+    for (name, check) in &loaded.config.checks {
+        if check.unit.tool == Tool::Ty {
+            select(inputs, name, Path::new(path));
         }
     }
 }

@@ -154,10 +154,7 @@ fn a_rule_for_files_without_an_owner_becomes_strict() {
         ("stray.sh", ""),
     ]);
     let project = text(&form, ".fastgate/fastgate.yaml");
-    assert!(
-        project.contains("strict: [outside-boundaries]"),
-        "{project}"
-    );
+    assert!(project.contains("strict: [unowned-code]"), "{project}");
     assert!(
         form.notes
             .iter()

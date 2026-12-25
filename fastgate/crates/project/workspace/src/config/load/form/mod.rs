@@ -167,7 +167,10 @@ fn misspelt(fault: &Diagnostic, faults: &[Diagnostic]) -> bool {
     };
     let unknown = |other: &&Diagnostic| *other.code == codes::config::UNKNOWN_KEY;
     *fault.code == codes::config::MISSING_KEY
-        && faults.iter().filter(unknown).any(|other| table(other) == table(fault))
+        && faults
+            .iter()
+            .filter(unknown)
+            .any(|other| table(other) == table(fault))
 }
 
 /// The lines of `.fastignore`, as a layer of their own.

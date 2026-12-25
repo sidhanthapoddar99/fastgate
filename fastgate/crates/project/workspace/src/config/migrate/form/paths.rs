@@ -8,6 +8,7 @@ use crate::boundary::is_doc;
 use crate::config::de::Sourced;
 use crate::config::form::yaml::{Item, Map, Yaml};
 use crate::config::keys::boundaries::Docs;
+use std::collections::BTreeSet;
 
 pub(super) const IGNORE: &str = ".fastignore";
 
@@ -113,6 +114,13 @@ fn docs(draft: &mut Draft<'_>) -> Vec<String> {
     let mut lines = Vec::new();
     if whole {
         lines.extend(["!*.md", "!docs/"].map(str::to_owned));
+        let others = other_docs(draft, &|path| !path.split('/').any(|part| part == "docs"));
+        let others = others.into_iter().map(|line| format!("!{}", last(&line)));
+        for line in others {
+            if !lines.contains(&line) {
+                lines.push(line);
+            }
+        }
         draft.note_at(
             NoteKind::Changed,
             &["boundaries", "docs"],
@@ -139,6 +147,9 @@ fn docs(draft: &mut Draft<'_>) -> Vec<String> {
                         format!("!/{folder}/**/*.md")
                     }),
             );
+            let paths = Globs::new(def.value.paths.iter().map(|glob| glob.value.as_str()));
+            let others = other_docs(draft, &|path| paths.holds(path));
+            lines.extend(others.into_iter().map(|line| format!("!/{line}")));
         }
     }
     for name in own {
@@ -147,6 +158,25 @@ fn docs(draft: &mut Draft<'_>) -> Vec<String> {
         draft.note_at(NoteKind::Changed, &["boundary", name, "docs"], text);
     }
     lines
+}
+
+/// The documents among the files that `takes` holds and that `*.md` leaves out: a whole folder
+/// `docs`, with a `/` at its end, or a file such as `LICENSE.txt`.
+fn other_docs(draft: &Draft<'_>, takes: &dyn Fn(&str) -> bool) -> BTreeSet<String> {
+    let there = draft.old.paths.iter().map(String::as_str);
+    let there = there.filter(|path| !path.ends_with(".md") && is_doc(path) && takes(path));
+    let named = there.map(|path| {
+        let mut above = path.match_indices('/').map(|(at, _)| &path[..at]);
+        let folder = above.find(|above| last(above).eq_ignore_ascii_case("docs"));
+        folder.map_or_else(|| path.to_owned(), |folder| format!("{folder}/"))
+    });
+    named.collect()
+}
+
+/// The last name of a path, with the `/` at the end of a folder.
+fn last(path: &str) -> &str {
+    let name = path.trim_end_matches('/').rfind('/');
+    name.map_or(path, |at| &path[at + 1..])
 }
 
 /// `.fastgate/skip.yaml`, with the new names of the targets.
