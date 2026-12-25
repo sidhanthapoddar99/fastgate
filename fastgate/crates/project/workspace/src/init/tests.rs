@@ -53,7 +53,7 @@ fn checked(root: &Path, found: &Found, files: &[(&str, &str)]) -> Loaded {
     let loaded = load(&LoadOptions::files_only(Find::File(main)));
     let all = || found.project.clone() + &boundaries(found);
     let loaded = loaded.unwrap_or_else(|faults| panic!("{}{faults:#?}", all()));
-    let said = crate::select::check_tree(&loaded.compiled, &names(files));
+    let said = crate::select::check_tree(&loaded.compiled, &names(files), &|_, _| false);
     assert!(
         loaded.warnings.is_empty() && said.is_empty(),
         "{}{:#?}{said:#?}",

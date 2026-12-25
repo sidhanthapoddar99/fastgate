@@ -414,11 +414,11 @@ impl Run<'_> {
         };
         let mut done = observed::conclude(observed, &view, observed::BOUND);
         if let Some(stamped) = &mut done.stamped {
-            // The `outputs` of a step name a file already, so nobody has to hear of it.
-            let makes = self.step_makes(&target.name);
-            let mut unnamed = done.learned.iter().filter(|path| !makes(&root.join(path)));
-            stamped.count = unnamed.clone().count();
-            stamped.first = unnamed.next().unwrap_or(&stamped.first).clone();
+            let (count, first) = self.unnamed(&target.name, (root, &done.learned));
+            stamped.count = count;
+            if let Some(first) = first {
+                stamped.first = first;
+            }
             if stamped.count + stamped.private.len() + stamped.left_out > 0 {
                 self.warn_stamped(&target.name, stamped);
             }

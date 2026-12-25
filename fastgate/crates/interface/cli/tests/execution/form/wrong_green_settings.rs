@@ -155,3 +155,24 @@ fn a_test_file_with_a_name_of_the_projects_own_is_not_lost() {
     let (report, exit) = project.ask(&["gate", "--all"]);
     assert_ne!(exit, 0, "nobody ran `api/check_b.py`: {report:#}");
 }
+
+/// The checks of one boundary share the answer only when they start the same tool.
+#[test]
+fn a_custom_beside_the_tests_does_not_answer_for_their_settings() {
+    let project = roomy(&[
+        (".fastgate/fastgate.yaml", ALL),
+        (
+            ".fastgate/boundaries/api.yaml",
+            "paths: [api/**]\nlanguage: python\nlint: false\nformat: false\ncustom:\n  \
+             a: { type: test, run: [sh, -c, 'true'], reads: [] }\n  \
+             z: { type: test, run: [sh, -c, 'true'], reads: [] }\n",
+        ),
+        ("pyproject.toml", "[tool.pytest.ini_options]\n"),
+        ("api/tests/test_a.py", "def test_a():\n    pass\n"),
+    ]);
+    project.write("pyproject.toml", "[tool.pytest.ini_options]\n# new\n");
+    let (plan, _) = project.ask(&["plan", "--changed", "HEAD"]);
+    let targets = plan["targets"].as_array().expect("the checks");
+    let names: Vec<_> = targets.iter().map(|target| &target["name"]).collect();
+    assert_eq!(names, ["api.unit"], "{plan:#}");
+}

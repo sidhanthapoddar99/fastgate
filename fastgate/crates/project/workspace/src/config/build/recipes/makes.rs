@@ -1,0 +1,97 @@
+//! Which files the recipes that a target waits for make. The key of the target counts them by the
+//! recipe, so nobody has to name them.
+
+use super::Recipes;
+use crate::config::load::path::is_glob;
+use crate::select::Pattern;
+use crate::select::chosen::{Chosen, taken};
+use std::path::Path;
+
+/// What the blocks behind a target write.
+#[derive(Debug)]
+pub struct Made<'a>(Vec<Writes<'a>>);
+
+/// What one block writes.
+#[derive(Debug)]
+struct Writes<'a> {
+    set: Chosen,
+    globs: &'a [Pattern],
+}
+
+impl Recipes {
+    /// What the blocks behind `target` make, with those that these wait for.
+    pub fn made(&self, target: &str) -> Made<'_> {
+        let blocks = self.needed([target]);
+        let writes = blocks.into_iter().filter_map(|name| {
+            let globs = &self.blocks[name].writes[..];
+            let set = Chosen::new(globs, name, &mut Vec::new())?;
+            Some(Writes { set, globs })
+        });
+        Made(writes.collect())
+    }
+}
+
+impl Made<'_> {
+    /// Whether one of the blocks makes the file at `path`, from the project's main folder.
+    pub fn holds(&self, path: &str) -> bool {
+        self.0.iter().any(|block| block.set.holds(path))
+    }
+
+    /// Whether `read` may match a file that one of the blocks makes.
+    pub fn may_match(&self, read: &Pattern) -> bool {
+        self.0.iter().any(|block| block.may_match(read))
+    }
+}
+
+impl Writes<'_> {
+    /// Two globs show whether they share a file only once it is there, so it is enough that the
+    /// folder of one lies in that of the other.
+    fn may_match(&self, read: &Pattern) -> bool {
+        let one = Chosen::new(std::slice::from_ref(read), "reads", &mut Vec::new());
+        let named = |glob: &str| one.as_ref().is_some_and(|one| one.holds(glob));
+        let may_meet = |glob: &str| {
+            let (made, asked) = (folder(glob), folder(&read.glob));
+            let nested = made.starts_with(&asked) || asked.starts_with(&made);
+            nested && is_glob(glob) && is_glob(&read.glob)
+        };
+        let mut globs = taken(self.globs).map(|at| at.glob.as_str());
+        self.set.holds(&read.glob) || globs.any(|glob| named(glob) || may_meet(glob))
+    }
+}
+
+/// The folder that every file of `glob` lies in.
+fn folder(glob: &str) -> std::path::PathBuf {
+    let parts = Path::new(glob).iter();
+    parts
+        .take_while(|part| !part.to_str().is_none_or(is_glob))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_glob_may_match_only_what_a_block_can_write() {
+        let pattern = |glob: &str| Pattern::in_file(glob.into(), Path::new("x"));
+        for (read, writes, may) in [
+            ("made/a.txt", "made/a.txt", true),
+            ("made/a.txt", "made/**", true),
+            ("made/a.txt", "made", true),
+            ("made", "made/a.txt", true),
+            ("made/*.txt", "made/a.txt", true),
+            ("made/a*", "made/*.txt", true),
+            ("made/**/*.txt", "made/a/*", true),
+            ("made/b.txt", "made/a.txt", false),
+            ("made/*.json", "made/a.txt", false),
+            ("other/*", "made/*", false),
+            ("mad/*", "made/*", false),
+        ] {
+            let writes = [pattern(writes)];
+            let set = Chosen::new(&writes, "writes", &mut Vec::new()).expect("a set");
+            let globs = &writes[..];
+            let made = Made(vec![Writes { set, globs }]);
+            assert_eq!(made.may_match(&pattern(read)), may, "{read}, {writes:?}");
+        }
+    }
+}

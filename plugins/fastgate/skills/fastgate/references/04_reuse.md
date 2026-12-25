@@ -49,7 +49,7 @@ A check that writes into a shared folder makes every check that reads the folder
 - **The settings of its test tool,** also above the boundary: `conftest.py` and pytest's config, the configs of Vitest, Jest and Bun with the files they name, `Directory.Build.props`, `go.work`, `CMakeLists.txt`.
 - **Its recipes and services:** what they read, their commands, `env` and `args`, and every file that a recipe made, or only those that the check's `reads` names. The values of `request` never count.
 - **The settings that it uses,** by their value and not by their file. So a new `merge.into` or another boundary runs nothing again. `description`, `limit`, `case-limit`, `parallel`, `fail-fast` and `quiet` never count.
-- **The tools:** the version of the runner, of each program that a command names, and what a version manager such as mise picks. A file, folder or script that a command names counts by its content.
+- **The tools:** the version of the runner, of each program that a command names, and what a version manager such as mise picks. A file, folder or script that a command names counts by its content. A data file that Git ignores doesn't count by its name in a command, because most such files are output: for `run: [grep, -q, ok, made/word]` write `reads: [made/word]` too.
 - **The packages:** `node_modules`, `vendor` and a Python environment by the record of the package manager.
 - **The variables** that the check sees (`02_config.md` § The variables that a check sees).
 - **The files that count for every check,** such as lockfiles and tool pins: `02_config.md` § What counts for a pass, and `.fastignore`.

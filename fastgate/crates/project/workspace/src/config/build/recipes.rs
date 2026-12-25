@@ -4,6 +4,7 @@ mod block;
 mod faults;
 mod forgotten;
 mod made;
+mod makes;
 #[cfg(test)]
 mod tests;
 

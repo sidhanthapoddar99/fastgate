@@ -154,9 +154,9 @@ impl<'a> Blocks<'a> {
     /// must run first has none, and neither has one that waits for such a block.
     pub(crate) fn files<'t>(
         &self,
-        names: impl IntoIterator<Item = &'t String>,
+        names: impl IntoIterator<Item = &'t str>,
     ) -> BTreeMap<String, Result<Files, String>> {
-        let names: BTreeSet<&str> = names.into_iter().map(String::as_str).collect();
+        let names: BTreeSet<&str> = names.into_iter().collect();
         let behind = self.config.recipes.closure(names.iter().copied());
         let due = self.first(&behind, (false, &Moment::default()));
         let files = |name: &str| match due.get(name) {

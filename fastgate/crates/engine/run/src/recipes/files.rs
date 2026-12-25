@@ -191,21 +191,33 @@ impl Files {
     /// The content that counts for whoever names the block and reads `reads` itself: the files
     /// that these name, or all of them when they name none.
     pub(crate) fn content(&self, reads: &[Pattern]) -> String {
-        let set = Chosen::new(reads, "reads", &mut Vec::new());
-        let named = |path: &&String| {
-            let set = set.as_ref();
-            set.is_some_and(|set| set.holds(path))
-        };
-        let part = self.each.keys().any(|path| named(&path));
         let mut hash = Sha256::new();
-        for (path, digest) in &self.each {
-            if !part || named(&path) {
-                feed(&mut hash, path.as_bytes());
-                feed(&mut hash, digest.as_bytes());
-            }
+        for (path, digest) in self.counted(reads) {
+            feed(&mut hash, path.as_bytes());
+            feed(&mut hash, digest.as_bytes());
         }
         hex::encode(hash.finalize())
     }
+
+    /// Whether `reads` name one of the files.
+    pub(crate) fn named(&self, reads: &[Pattern]) -> bool {
+        let named = holds(reads);
+        self.each.keys().any(|path| named(path))
+    }
+
+    /// The files that count for whoever reads `reads`, each with its content.
+    pub(crate) fn counted(&self, reads: &[Pattern]) -> impl Iterator<Item = (&String, &String)> {
+        let part = self.named(reads);
+        let named = holds(reads);
+        self.each
+            .iter()
+            .filter(move |(path, _)| !part || named(path))
+    }
+}
+
+fn holds(reads: &[Pattern]) -> impl Fn(&str) -> bool + use<> {
+    let set = Chosen::new(reads, "reads", &mut Vec::new());
+    move |path| set.as_ref().is_some_and(|set| set.holds(path))
 }
 
 fn feed(hash: &mut Sha256, part: &[u8]) {

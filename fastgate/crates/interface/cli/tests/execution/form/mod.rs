@@ -4,6 +4,7 @@
 mod after;
 mod asked;
 mod hidden;
+mod made;
 mod names;
 mod passes;
 mod request;

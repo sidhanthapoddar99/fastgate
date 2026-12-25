@@ -22,7 +22,7 @@ use crate::frame::spec::Failure;
 use clap::ArgMatches;
 use fastgate_diag::Diagnostic;
 use fastgate_workspace::config::{Config, Loaded, Reuse};
-use fastgate_workspace::select::{Compiled, check_tree};
+use fastgate_workspace::select::{Compiled, Pattern, check_tree};
 use std::path::Path;
 
 /// Loads the project's config with every warning, the environment's first, or the diagnostics that
@@ -180,7 +180,9 @@ pub(crate) fn tree_with_tracked(
     compiled: &Compiled,
     files: &[String],
 ) -> Vec<Diagnostic> {
-    let mut diagnostics = check_tree(compiled, files);
+    let recipes = &loaded.config.recipes;
+    let made = |target: &str, glob: &Pattern| recipes.made(target).may_match(glob);
+    let mut diagnostics = check_tree(compiled, files, &made);
     diagnostics.extend(private::tracked(loaded, files));
     diagnostics
 }
