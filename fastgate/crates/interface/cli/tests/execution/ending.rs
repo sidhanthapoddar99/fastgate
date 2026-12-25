@@ -183,6 +183,40 @@ fn a_leftover_in_fastgates_own_group_is_never_clean_for_a_target() {
 }
 
 #[test]
+fn a_prepare_fails_when_retirement_kills_a_descendant() {
+    let s = Sample::new();
+    let pid_file = s.dir.path().join("recipe-child.pid");
+    let recipe = format!(
+        "run: [sh, -ec, 'sleep 300 </dev/null >/dev/null 2>&1 & echo $! > {}; echo child-started']\n\
+         reads: []\n\
+         writes: [made]\n",
+        pid_file.display()
+    );
+    s.config(&[
+        ("fastgate.yaml", ""),
+        ("recipes/s.yaml", &recipe),
+        (
+            "boundaries/app.yaml",
+            "paths: ['**']\ncustom:\n  e: { type: test, recipes: [s], reads: [], run: [touch, consumer-started] }\n",
+        ),
+    ]);
+    let (doc, out) = s.json_env(&["run", "app.e"], &[SHORT_RETIREMENT]);
+    let pid = read_pid(&pid_file);
+    let survived = alive(pid);
+    tidy(pid);
+    assert_eq!(code(&out), 3, "{doc}");
+    assert!(!survived, "the recipe's leftover descendant still runs");
+    let log = std::fs::read_to_string(doc["steps"][0]["log"].as_str().unwrap()).unwrap();
+    assert!(log.contains("child-started"), "{log}");
+    assert!(
+        log.contains("FG6027") && log.contains("left something behind"),
+        "{log}"
+    );
+    assert_eq!(doc["steps"][0]["passed"], false, "{doc}");
+    assert!(!s.dir.path().join("consumer-started").exists());
+}
+
+#[test]
 fn a_signal_stops_processes_started_while_the_run_is_being_stopped() {
     let s = Sample::new();
     for guard in guards() {

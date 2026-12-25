@@ -26,7 +26,12 @@ fn checkout(service: &str) -> Checkout {
         );
         write(&format!("{name}/code"), name);
     }
-    let service = format!("services:\n  top:\n    cleanup: ['true']\n{service}");
+    let cleanup = if service.contains("cleanup:") {
+        ""
+    } else {
+        "    cleanup: ['true']\n"
+    };
+    let service = format!("services:\n  top:\n{cleanup}{service}");
     for (path, text) in [
         (".fastgate/fastgate.yaml", ""),
         (".fastgate/resources/inbox.yaml", service.as_str()),
@@ -207,4 +212,54 @@ fn confirming_an_unrelated_hit_keeps_what_a_miss_starts_its_service_with() {
     assert_eq!(run.is_as_looked_up("mail.t", SERVICE), Ok(()));
     let other = run.is_as_looked_up("mail.t", "inbox.gone");
     assert_eq!(other, Err("resource evidence expired".into()));
+}
+
+/// Files named in any lifecycle command or variable of a service invalidate only its consumers,
+/// including doubled braces in literal filenames and quoted operands inside an inline shell.
+#[test]
+fn a_file_that_a_command_names_in_any_way_changes_only_consumers() {
+    for (file, service) in [
+        (
+            "stop-{blue}.sh",
+            "    run: ['true']\n    reads: []\n    cleanup: [sh, 'stop-{{blue}}.sh']\n",
+        ),
+        (
+            "seed-{blue}.sh",
+            "    run: [sh, -c, 'sh \"seed-{{blue}}.sh\"']\n    reads: []\n",
+        ),
+        (
+            "refresh.sh",
+            "    run: ['true']\n    reads: []\n    refresh: [sh, refresh.sh]\n",
+        ),
+        (
+            "service.conf",
+            "    run: ['true']\n    reads: []\n    env:\n      CONFIG: service.conf\n",
+        ),
+        ("seed", "    run: [./seed]\n    reads: []\n"),
+    ] {
+        let c = checkout(service);
+        let named = c.loaded.root.join(file);
+        fs::write(&named, "exit 0\n").unwrap();
+        committed_checkout(&c.loaded.root);
+        c.prime(&c.names);
+        assert_eq!(reused(&c, "same", || {}), ALL, "{service}");
+        fs::write(&named, "exit 0\n# change\n").unwrap();
+        assert_eq!(reused(&c, "change", || {}), PLAIN, "{service}");
+    }
+}
+
+#[test]
+fn resource_compose_file_after_f_enters_the_key_even_when_inputs_omit_it() {
+    for argv in [
+        r#"['true', compose, -f, stack.yaml, up]"#,
+        r#"[sh, -c, 'docker compose -p "$FASTGATE_ID" -f stack.yaml up -d --wait']"#,
+    ] {
+        let c = checkout(&format!("    run: {argv}\n    reads: []\n"));
+        c.write("stack.yaml", "services: {}\n");
+        committed_checkout(&c.loaded.root);
+        c.prime(&c.names);
+        assert_eq!(reused(&c, "same", || {}), ALL, "{argv}");
+        c.write("stack.yaml", "services: {mail: {image: local}}\n");
+        assert_eq!(reused(&c, "change", || {}), PLAIN, "{argv}");
+    }
 }
