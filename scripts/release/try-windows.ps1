@@ -88,7 +88,29 @@ try {
         Exit-Try 'install.ps1 did not print PATH instructions when install dir is off PATH'
     }
 
-    # 2. A failed install.ps1 (wrong SHA-256) leaves the installed fastgate.exe untouched.
+    # 2. Walk-back in PowerShell 5.1: latest/download has no Windows file, list.json names a newer
+    # Linux-only release and the older release that has Windows; install.ps1 installs the older one
+    # and prints its walk-back note.
+    $walkFrom = Join-Path -Path $work -ChildPath 'walk-from'
+    $walkLatest = Join-Path -Path $walkFrom -ChildPath 'latest\download'
+    $walkNewer = Join-Path -Path $walkFrom -ChildPath 'download\v99.0.0'
+    $walkOlder = Join-Path -Path $walkFrom -ChildPath "download\v$Version"
+    New-Item -ItemType Directory -Path $walkLatest, $walkNewer, $walkOlder -Force | Out-Null
+    $linuxOnly = "$('c' * 64)  fastgate-x86_64-unknown-linux-gnu.tar.gz`n"
+    [System.IO.File]::WriteAllText((Join-Path -Path $walkLatest -ChildPath 'SHA256SUMS'), $linuxOnly)
+    [System.IO.File]::WriteAllText((Join-Path -Path $walkNewer -ChildPath 'SHA256SUMS'), $linuxOnly)
+    Copy-Item -LiteralPath $archiveSrc -Destination (Join-Path -Path $walkOlder -ChildPath $archiveName) -Force
+    Write-ChecksumFile -Dir $walkOlder -ArchiveName $archiveName
+    $walkList = '[{"tag_name":"v99.0.0","draft":false,"prerelease":false},{"tag_name":"v' + $Version + '","draft":false,"prerelease":false}]'
+    [System.IO.File]::WriteAllText((Join-Path -Path $walkFrom -ChildPath 'list.json'), $walkList)
+    $binWalk = Join-Path -Path $work -ChildPath 'bin-walk'
+    $walkOut = (& $installer -From $walkFrom -To $binWalk -Yes | Out-String)
+    if ($walkOut -notmatch "fastgate 99\.0\.0 has no Windows build; installing $([regex]::Escape($Version))") {
+        Exit-Try "walk-back install did not print expected note: $walkOut"
+    }
+    Assert-Output -Exe (Join-Path -Path $binWalk -ChildPath 'fastgate.exe') -Arguments @('--version') -Expected "fastgate $Version"
+
+    # 3. A failed install.ps1 (wrong SHA-256) leaves the installed fastgate.exe untouched.
     $badDir = Join-Path -Path $work -ChildPath 'bad'
     $badRel = Join-Path -Path $badDir -ChildPath "download\v$Version"
     New-Item -ItemType Directory -Path $badRel -Force | Out-Null
@@ -105,7 +127,7 @@ try {
     }
     Assert-Output -Exe $installed -Arguments @('--version') -Expected "fastgate $Version"
 
-    # 3. Also verify install.ps1 under PowerShell 7 (pwsh) when available.
+    # 4. Also verify install.ps1 under PowerShell 7 (pwsh) when available.
     $pwsh = Get-Command pwsh -ErrorAction SilentlyContinue
     if ($null -ne $pwsh) {
         $binPwsh = Join-Path -Path $work -ChildPath 'bin-pwsh'
@@ -116,7 +138,7 @@ try {
         Assert-Output -Exe (Join-Path -Path $binPwsh -ChildPath 'fastgate.exe') -Arguments @('--version') -Expected "fastgate $Version"
     }
 
-    # 4. Self-update from the built release to a local newer release (99.0.0) without any published release.
+    # 5. Self-update from the built release to a local newer release (99.0.0) without any published release.
     $nextVersion = '99.0.0'
     $stubDir = Join-Path -Path $work -ChildPath 'stub'
     New-Item -ItemType Directory -Path $stubDir -Force | Out-Null
@@ -173,7 +195,7 @@ try {
         Exit-Try 'Windows update did not put the running program aside'
     }
 
-    # 5. Next start of real fastgate.exe clears leftover .fastgate-old-* files.
+    # 6. Next start of real fastgate.exe clears leftover .fastgate-old-* files.
     $staleAside = Join-Path -Path $binDir -ChildPath '.fastgate-old-99999.exe'
     Copy-Item -LiteralPath $asideFiles[0].FullName -Destination $staleAside -Force
     Assert-Output -Exe $installed -Arguments @('--version') -Expected "fastgate $Version"

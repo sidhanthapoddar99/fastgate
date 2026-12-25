@@ -229,9 +229,12 @@ function Get-ReleaseTagList {
         $hint = if (-not $From -and -not $token) { '; with GITHUB_TOKEN set, GitHub allows more requests' } else { '' }
         throw (Get-InstallError "could not list the releases at $listUrl$hint")
     }
-    $items = @($res.Content | ConvertFrom-Json)
+    if ([string]::IsNullOrWhiteSpace($res.Content)) {
+        return @()
+    }
+    $parsed = ConvertFrom-Json -InputObject $res.Content
     $versions = New-Object System.Collections.Generic.List[version]
-    foreach ($item in $items) {
+    foreach ($item in $parsed) {
         if ($null -eq $item) { continue }
         $isDraft = ($null -ne $item.PSObject.Properties['draft']) -and [bool]$item.draft
         $isPre = ($null -ne $item.PSObject.Properties['prerelease']) -and [bool]$item.prerelease
