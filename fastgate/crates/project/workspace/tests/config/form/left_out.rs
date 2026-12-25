@@ -1,0 +1,76 @@
+//! A boundary with groups of its own: a test that none of them takes is named.
+
+use super::Project;
+
+/// What a load says of the tests that nothing runs, for a boundary `api` with these groups.
+fn told(groups: &str, more: &[(&str, &str)]) -> Vec<String> {
+    let text = format!(
+        "language: python\npaths: [api/**]\nlint: false\nformat: false\ntypecheck: false\n{groups}"
+    );
+    let mut files = vec![
+        (".fastgate/boundaries/api.yaml", text.as_str()),
+        ("pytest.ini", ""),
+        ("api/unit/test_a.py", ""),
+        ("api/unit/helper.py", ""),
+        ("api/other/test_b.py", ""),
+    ];
+    files.extend(more);
+    let loaded = Project::new(&files).loaded();
+    let own = loaded.warnings.iter().filter(|warning| warning.code.id == "FG2069");
+    own.map(|warning| warning.cause.clone()).collect()
+}
+
+const UNIT: &str = "test: { unit: { files: [api/unit/**] } }\n";
+const OFF: (&str, &str) = (
+    ".fastgate/boundaries/slow.yaml",
+    "language: python\npaths: [api/other/**]\nlint: false\nformat: false\ntypecheck: false\n\
+     test: false\n",
+);
+const OTHERS: (&str, &str) = (
+    ".fastgate/boundaries/e2e.yaml",
+    "language: python\npaths: [e2e/**]\nuses: [api]\nlint: false\nformat: false\n\
+     typecheck: false\ntest: { all: { files: [api/other/**] } }\n",
+);
+
+#[test]
+fn a_test_that_no_group_takes_is_named() {
+    let names = ("pytest.ini", "[pytest]\npython_files = test_*.py check_*.py\n");
+    let checks = [names, ("api/unit/check_c.py", ""), ("api/other/check_d.py", "")];
+    for (what, groups, more, named) in [
+        ("a folder", UNIT, &[][..], &["api/other/test_b.py"][..]),
+        ("one file", "test: { unit: { files: [api/other/test_b.py] } }\n", &[], &["api/unit/test_a.py"]),
+        ("own names", UNIT, &checks, &["api/other/check_d.py", "api/other/test_b.py"]),
+        ("a root", "test: { unit: { root: api/unit } }\n", &[], &["api/other/test_b.py"]),
+        ("all of them", "test: { unit: { when: asked } }\n", &[], &[]),
+        (
+            "a second group",
+            "test: { unit: { files: [api/unit] }, slow: { files: [api/other], when: asked } }\n",
+            &[],
+            &[],
+        ),
+        ("another boundary's group", UNIT, &[OTHERS], &[]),
+        ("another boundary's `test: false`", UNIT, &[OFF], &[]),
+        (
+            "a command of one's own",
+            "test: { unit: { files: [api/unit] } }\ncustom: { all: { type: test, run: [make] } }\n",
+            &[],
+            &[],
+        ),
+    ] {
+        let told = told(groups, more);
+        assert_eq!(told.len(), usize::from(!named.is_empty()), "{what}: {told:?}");
+        let names = named.iter().all(|name| told[0].contains(&format!("`{name}`")));
+        assert!(names, "{what}: {told:?}");
+    }
+}
+
+/// The tests run in a copy that a recipe makes, where nobody can tell which file is which.
+#[test]
+fn a_group_that_runs_in_a_copy_leaves_nothing_to_say() {
+    let copy = (
+        ".fastgate/recipes/copy.yaml",
+        "run: [cp, -r, api, target/copy]\nreads: [api/**]\nwrites: [target/copy/**]\n",
+    );
+    let told = told("test: { unit: { root: target/copy, recipes: [copy] } }\n", &[copy]);
+    assert_eq!(told, Vec::<String>::new());
+}

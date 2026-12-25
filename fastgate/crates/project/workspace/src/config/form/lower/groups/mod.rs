@@ -1,6 +1,7 @@
 //! The groups of tests of a boundary, each as one check of the model.
 
 mod files;
+mod left_out;
 mod levels;
 mod made;
 mod options;
@@ -11,6 +12,7 @@ mod usual;
 
 pub(super) use levels::{first, reuse, wrap};
 pub(super) use suites::test_tool;
+pub(super) use left_out::tell;
 pub(super) use usual::{Silent, settle, untested};
 
 use super::lane::{Lane, Usual, trimmed};

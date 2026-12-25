@@ -134,6 +134,7 @@ pub(super) fn gather(
     };
     let facts = Facts::new(root);
     let lowered = lower::lower(&form, &merged, &facts, &mut found.faults);
+    found.warnings.extend(super::with_root(lowered.warnings, root));
     layers.push(Layer {
         kind: LayerKind::Project,
         file: Some(file.to_owned()),

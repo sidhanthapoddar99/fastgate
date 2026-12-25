@@ -93,16 +93,23 @@ pub fn entries(unit: &Unit) -> Result<Vec<Entry>, String> {
     }
     let mut found = Vec::new();
     let mut back: Vec<&str> = Vec::new();
-    let mut last: Option<Arc<GlobSet>> = None;
+    // How many of `back` are in the set. A list can have hundreds, mostly side by side.
+    let mut last: (usize, Option<Arc<GlobSet>>) = (0, None);
     for path in unit.paths.iter().rev() {
         if let Some(taken) = path.strip_prefix('!') {
             back.push(taken);
-            last = Some(Arc::new(folders_and_globs(&back)?));
             continue;
         }
+        if back.len() > last.0 {
+            last = (back.len(), Some(Arc::new(folders_and_globs(&back)?)));
+        }
         let mut entry = Entry::new(path)?;
-        entry.back.clone_from(&last);
+        entry.back.clone_from(&last.1);
         found.push(entry);
+    }
+    if back.len() > last.0 {
+        // One that stands before every operand takes nothing back, and must be right all the same.
+        folders_and_globs(&back)?;
     }
     found.reverse();
     Ok(found)

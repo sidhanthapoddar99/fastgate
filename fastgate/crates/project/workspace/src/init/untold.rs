@@ -5,9 +5,8 @@
 use super::links::{Lane, family};
 use super::tree::within;
 use super::{Part, Scan, Suite, Tests};
-use crate::config::form::facts::{Globs, is_test};
+use crate::config::form::facts::Globs;
 use crate::config::form::keys::words::Language;
-use crate::config::keys::target::Runner;
 use std::cell::{Cell, RefCell};
 use std::cmp::Reverse;
 
@@ -59,7 +58,7 @@ fn holds(scan: &Scan<'_>, part: &Part, lane: &Lane) -> Holds {
     // The reader looks at the folders too that the scan takes for test data.
     let from = if lane.is_alone(part) { part.at() } else { "" };
     scan.facts.any_file(from, &|file| {
-        if !shows_test(part.language, file) || !globs.holds(file) {
+        if !scan.facts.shows_test(part.language, file) || !globs.holds(file) {
             return false;
         }
         seen.set(true);
@@ -74,16 +73,6 @@ fn holds(scan: &Scan<'_>, part: &Part, lane: &Lane) -> Holds {
         (None, true) => Holds::Others,
         (None, false) => Holds::None,
     }
-}
-
-/// Whether some test tool of the language takes the file for a test by its name.
-fn shows_test(language: Language, file: &str) -> bool {
-    let tools: &[Runner] = match family(language) {
-        "python" => &[Runner::Pytest],
-        "js" => &[Runner::Bun, Runner::Jest],
-        _ => &[],
-    };
-    tools.iter().any(|tool| is_test(*tool, file))
 }
 
 /// What a person does to have the tests run.
