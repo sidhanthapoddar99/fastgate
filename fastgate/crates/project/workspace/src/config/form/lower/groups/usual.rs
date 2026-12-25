@@ -20,6 +20,9 @@ mod tests;
 
 const NAME: &str = "unit";
 
+/// The tools whose tests are files.
+pub(super) const TOOLS: [Runner; 4] = [Runner::Pytest, Runner::Vitest, Runner::Jest, Runner::Bun];
+
 /// A boundary that says nothing about its tests.
 pub(crate) struct Silent<'a> {
     pub(super) lane: &'a Lane<'a>,
@@ -157,9 +160,8 @@ fn runs_elsewhere(model: &Model<'_>, lane: &Lane<'_>, test: &str) -> bool {
 }
 
 /// Whether the check of `target` hands the file to its test tool.
-fn runs(facts: &Facts<'_>, target: &Node, test: &str) -> bool {
-    let tools = [Runner::Pytest, Runner::Vitest, Runner::Jest, Runner::Bun];
-    let tool = tools.into_iter().find(|tool| tool.name() == word(target, "runner"));
+pub(super) fn runs(facts: &Facts<'_>, target: &Node, test: &str) -> bool {
+    let tool = TOOLS.into_iter().find(|tool| tool.name() == word(target, "runner"));
     let cwd = word(target, "cwd");
     if !within(test, cwd) || !tool.is_some_and(|tool| facts.takes(tool, test)) {
         return false;
@@ -173,7 +175,7 @@ fn runs(facts: &Facts<'_>, target: &Node, test: &str) -> bool {
     }
 }
 
-fn word<'a>(target: &'a Node, key: &str) -> &'a str {
+pub(super) fn word<'a>(target: &'a Node, key: &str) -> &'a str {
     match target.at(&[key]).map(|node| &node.value) {
         Some(Value::String(word)) => word,
         _ => "",

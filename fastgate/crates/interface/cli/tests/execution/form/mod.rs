@@ -12,6 +12,7 @@ mod settings;
 mod wrong_green;
 #[cfg(target_os = "linux")]
 mod wrong_green_settings;
+mod wrong_green_unrun;
 
 use crate::common::{Sample, commit, document};
 use serde_json::Value;

@@ -31,6 +31,8 @@ pub(crate) struct Lowered {
     pub(crate) recipes: BTreeMap<String, Sourced<BlockDef>>,
     pub(crate) resources: BTreeMap<String, Sourced<ResourceDef>>,
     pub(crate) names: Names,
+    /// What a person should know although the config is right.
+    pub(crate) warnings: Vec<Diagnostic>,
 }
 
 /// The checks behind each name of a boundary's own lint, format and type check, such as
@@ -56,6 +58,7 @@ pub(crate) fn lower(
         custom::lower(&mut model, lane);
     }
     groups::settle(&mut model, &silent);
+    groups::tell(&mut model, &lanes);
     checks::lower(&mut model, &lanes);
     model.finish(faults)
 }
@@ -90,6 +93,7 @@ struct Model<'a> {
     waived: BTreeMap<&'static str, Texts>,
     names: Names,
     faults: Vec<Diagnostic>,
+    warnings: Vec<Diagnostic>,
 }
 
 impl<'a> Model<'a> {
@@ -113,6 +117,7 @@ impl<'a> Model<'a> {
             waived: BTreeMap::new(),
             names: Names::new(),
             faults: std::mem::take(faults),
+            warnings: Vec::new(),
         }
     }
 
@@ -170,6 +175,7 @@ impl<'a> Model<'a> {
             recipes: with_wrap(self.blocks, self.form),
             resources: services.defs,
             names: self.names,
+            warnings: self.warnings,
         }
     }
 }

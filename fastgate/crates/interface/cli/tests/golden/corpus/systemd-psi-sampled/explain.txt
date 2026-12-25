@@ -168,6 +168,7 @@ Every error code, its exit code and its title:
   FG2065  2  ignored files keep the tests of CMake from keeping passes of their own
   FG2066  1  config files of fastgate 0.8 are still there
   FG2067  2  fastgate config migrate changed nothing
+  FG2069  2  no group runs a test file
   FG3001  2  the project is not inside a git work tree
   FG3002  2  the ref names no commit
   FG3003  2  the ref has no merge base with HEAD

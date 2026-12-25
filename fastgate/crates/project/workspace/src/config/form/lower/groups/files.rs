@@ -136,8 +136,8 @@ impl Search<'_> {
             facts.each_file(base, &mut |path| {
                 if self.is_test(facts, path) {
                     files.push(path.to_owned());
-                } else if open.is_none() && self.can(path) {
-                    open = facts.unread(self.runner, path);
+                } else if open.is_none() {
+                    open = facts.unread(self.runner, path).filter(|_| self.can(path));
                 }
             });
         }

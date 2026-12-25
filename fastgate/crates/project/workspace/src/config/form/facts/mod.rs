@@ -24,6 +24,9 @@ use std::sync::Arc;
 const FOLDERS_FOR_A_THREAD: usize = 12;
 const MOST_THREADS: usize = 8;
 
+/// Paths that several questions share.
+type Names = Arc<[String]>;
+
 /// The files below the project's main folder, each read once. Every path here starts there.
 pub(crate) struct Facts<'a> {
     root: &'a Path,
@@ -31,6 +34,8 @@ pub(crate) struct Facts<'a> {
     tables: RefCell<HashMap<String, Option<Arc<toml::Table>>>>,
     objects: RefCell<HashMap<String, Option<Arc<serde_json::Value>>>>,
     packages: RefCell<HashMap<String, Arc<Vec<Package>>>>,
+    /// The files at the head of a glob, by its folder and depth.
+    below: RefCell<HashMap<(String, usize), Names>>,
     /// By the test tool and the folder.
     names: RefCell<HashMap<(&'static str, String), Arc<names::Names>>>,
 }
@@ -70,6 +75,7 @@ impl<'a> Facts<'a> {
             tables: RefCell::default(),
             objects: RefCell::default(),
             packages: RefCell::default(),
+            below: RefCell::default(),
             names: RefCell::default(),
         }
     }

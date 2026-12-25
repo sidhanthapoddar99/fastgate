@@ -28,7 +28,7 @@ Added
 - **A free port, name or folder for each test program:** `request` in a group of tests or in a `custom`, for tests that start a server of their own. `after` names the groups that run first.
 - **A choice of Rust tests by name:** `only` picks modules or parts of names, `except` leaves some out, and both take several. So two groups can share a package.
 - `reuse` says which earlier passes count, `true`, `whole` or `false`, for the project, for a boundary or for one check.
-- **A test file that nothing would run is an error**, such as a Vitest file in a project that shows no test tool. `test: false` says that fastgate should not run it. Names of your own, from `python_files` of pytest, `include` of Vitest or `testMatch` of Jest, count as well.
+- **A test file that nothing would run is an error**, such as a Vitest file in a project that shows no test tool. `test: false` says that fastgate should not run it. Names of your own, from `python_files` of pytest, `include` of Vitest or `testMatch` of Jest, count as well. In a boundary with groups of its own, a test file that no group takes is a warning (`FG2069`).
 - `strict: [unowned-code]` makes the gate red for a changed or new file that belongs to no boundary. Documents and files in `.fastignore` don't count.
 - `fastgate config schema` has a schema for each kind of file: `--boundary`, `--language <name>`, `--recipe`, `--resource`, `--skip` and `--home`.
 - **The skill is written anew for this form,** with pages on boundaries, recipes and resources, a page on moving from 0.8, templates for twelve kinds of project, and files that show every option with its normal value.

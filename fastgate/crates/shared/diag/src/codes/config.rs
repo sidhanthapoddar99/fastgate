@@ -303,6 +303,7 @@ pub const ALL: &[&Code] = &[
     &OLD_CONFIG,
     &OLD_FILES,
     &NOT_MIGRATED,
+    &UNRUN_TESTS,
     &COMPILED_READ,
     &CTEST_READS,
     &PROGRAMS_RUN,
@@ -594,6 +595,14 @@ pub const NOT_MIGRATED: Code = Code {
     title: "fastgate config migrate changed nothing",
     explain: "The new config files are not written, or the old ones are not deleted, for the reason that the message names. A file that a person made is never written over. An old file goes only when Git holds it as it is, so commit it first. The old files also stay while the new ones do not load.",
     next: Some("fastgate config migrate"),
+};
+
+pub const UNRUN_TESTS: Code = Code {
+    id: "FG2069",
+    exit: ExitClass::Usage,
+    title: "no group runs a test file",
+    explain: "A warning. A boundary has groups of tests of its own, and none of them takes a file that is a test by its name, so that test never runs and a red one is never seen. Add its folder to `files` of a group, or give it a group of its own. A group with `when: asked` runs only by its name or with `--all`. A file that is no test needs another name, or a `!` line in `paths`. fastgate knows this for pytest, Vitest, Jest and Bun, whose tests are files.",
+    next: Some("fastgate config show"),
 };
 
 pub const LOCAL_CHANGES_GATE: Code = Code {

@@ -1,10 +1,11 @@
 //! Which folders hold the project file of a language for a set of paths.
 
-use super::{Base, Facts, Globs};
+use super::{Base, Facts, Globs, Names};
 use crate::config::form::keys::words::Language;
 use crate::init::dotnet;
 use crate::init::tree::{join, upward};
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 /// The files that make a folder a project of the language.
 fn marks(language: Language) -> &'static [&'static str] {
@@ -109,14 +110,26 @@ impl Facts<'_> {
         if self.is_file(&base.path) {
             return each(&base.path);
         }
+        let key = (base.path.clone(), base.depth);
+        let held = self.below.borrow().get(&key).cloned();
+        // Several groups and checks ask for the files of one boundary.
+        let files = held.unwrap_or_else(|| {
+            let files: Names = self.files_below(base).into();
+            self.below.borrow_mut().insert(key, Arc::clone(&files));
+            files
+        });
+        files.iter().for_each(|path| each(path));
+    }
+
+    fn files_below(&self, base: &Base) -> Vec<String> {
+        let mut files = Vec::new();
         let mut level = vec![base.path.clone()];
         let mut depth = base.depth;
         while !level.is_empty() {
             self.list_all(&level);
             for folder in &level {
-                for name in &self.listing(folder).files {
-                    each(&join(folder, name));
-                }
+                let listing = self.listing(folder);
+                files.extend(listing.files.iter().map(|name| join(folder, name)));
             }
             if depth == 0 {
                 break;
@@ -124,6 +137,7 @@ impl Facts<'_> {
             depth -= 1;
             level = self.inner(&level);
         }
+        files
     }
 
     /// Goes through the files below `folder` for as long as `next` wants more.
