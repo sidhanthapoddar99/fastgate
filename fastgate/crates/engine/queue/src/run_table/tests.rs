@@ -118,6 +118,14 @@ fn a_build_that_is_alone_leaves_no_room_for_a_case() {
     }
 }
 
+/// Waits until the clock that times a look has moved: Windows moves it every 10 to 16 ms only.
+fn a_tick() {
+    let start = crate::clock::boot_ms();
+    while crate::clock::boot_ms() == start {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 /// A look at the cores helps the workers of the run, which are other processes, for its time only.
 #[test]
 fn a_look_at_idle_cores_counts_for_its_time() {
@@ -144,7 +152,7 @@ fn a_look_at_idle_cores_counts_for_its_time() {
         assert!(launch().is_none(), "it waits");
         coordinator.look(Some(idle), lasts).unwrap();
         coordinator.look(busy, lasts).unwrap();
-        std::thread::sleep(Duration::from_millis(5));
+        a_tick();
         let more = launch();
         assert_eq!(more.is_some(), starts, "{busy:?} {lasts:?}");
         more.into_iter().for_each(|grant| grant.end().unwrap());
