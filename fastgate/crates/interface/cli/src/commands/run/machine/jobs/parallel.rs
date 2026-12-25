@@ -18,6 +18,7 @@ use super::{
     Channel, Command, Driver, Failed, Failure, ObservedExit, ObservedRun, Recipe, Retired,
     TargetJob, WorkerPlan, capture_fault, code, fault, output_fault, reports,
 };
+use crate::commands::recipes::Due;
 use crate::commands::run::Stands;
 use crate::frame::LogDirectory;
 use crate::frame::worker::{BuildFolder, Coordinator, LeafWork, SharedSteps, Starts};
@@ -125,6 +126,8 @@ struct Batch {
     /// The threads the shared steps hold while they run, and the run of their worker. Only the
     /// leaves that need no step start until they end.
     preparing: Option<(u32, RunId)>,
+    /// The leaves that wait for recipes, which run beside the others.
+    recipes: recipes::Awaited,
     /// The shared steps ended and no leaf that needs them has started yet, so those that start
     /// next waited for the run's setup.
     after_steps: bool,
@@ -188,6 +191,10 @@ enum WorkerEvent {
     Finished(JobId, RunId, Settled, Option<String>),
     /// The shared steps ended.
     Prepared(Box<retry::Done>),
+    /// A recipe ended, or it stays as it is.
+    Made(String),
+    /// All recipes ended.
+    Cooked(Box<recipes::Cooked>),
 }
 
 /// Why a leaf starts only now. One that could have started before says what it `waited` for then,
@@ -280,6 +287,7 @@ impl Driver<'_, '_> {
             steps_said: reports::Said::default(),
             prepared: None,
             preparing: None,
+            recipes: Default::default(),
             after_steps: false,
             active: BTreeMap::new(),
             shares: BTreeMap::new(),
@@ -308,7 +316,7 @@ impl Driver<'_, '_> {
             warnings: Vec::new(),
             times: BTreeMap::new(),
         };
-        self.make_recipes(&mut batch, &dir)?;
+        let due = self.begin_recipes(&mut batch, &dir)?;
         self.settle_reused(&mut batch, &dir)?;
         batch.services = self.services(&batch.graph)?;
         let steps = self.shared_steps(&batch)?;
@@ -340,7 +348,7 @@ impl Driver<'_, '_> {
         let limits = self.owns_grant().then_some(self.limits);
         let table = || batch.suites.table();
         let looks = Looks::new((self.lease, limits), config, targets, table);
-        let driven = looks.during(|| self.drive(&mut batch, &dir, steps));
+        let driven = looks.during(|| self.drive(&mut batch, &dir, (steps, due)));
         let safe = batch.active.is_empty() && batch.stranded().is_none();
         let retired = if batch.services.active() {
             batch
@@ -414,7 +422,7 @@ impl Driver<'_, '_> {
         &self,
         batch: &mut Batch,
         dir: &fastgate_base::fs::claimed::Claimed,
-        steps: Option<(JobId, SharedSteps)>,
+        (steps, due): (Option<(JobId, SharedSteps)>, Option<Due>),
     ) -> Result<(), Failure> {
         let logs = LogDirectory::Invocation(dir.identity());
         let hand_over = || self.lease.hand_over();
@@ -466,6 +474,9 @@ impl Driver<'_, '_> {
                         .map_err(output_fault)?;
                     batch.preparing = Some((width, run));
                 }
+                if let Some(due) = due {
+                    self.cook_beside(scope, batch, (due, dir), (send.clone(), &abort))?;
+                }
                 loop {
                     for event in receive.try_iter() {
                         self.observe(batch, event)?;
@@ -481,6 +492,7 @@ impl Driver<'_, '_> {
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .is_none()
                     {
+                        self.settle_free(batch, dir)?;
                         charge.update(self, batch)?;
                         self.start_ready(batch, logs, &mut evidence, |id, job, demand, table| {
                             let (job, leaf) = job;
@@ -652,14 +664,17 @@ impl Driver<'_, '_> {
         let parallel = self.parallel_for(batch);
         let left = self.waits(batch, &ready);
         let waited = std::mem::replace(&mut batch.waits, left);
+        let late = ready.keys().filter(|id| batch.recipes.waited(id));
+        let late: BTreeSet<_> = late.cloned().collect();
         let why = |id: &JobId| {
-            let begins = match after_steps && prepare::needs_steps(config, id) {
+            let after_steps = after_steps && prepare::needs_steps(config, id);
+            let begins = match after_steps || late.contains(id) {
                 true => Some(WaitFor::Step),
                 false => first.then_some(WaitFor::Setup),
             };
             reason(begins, waited.get(id).copied(), parallel)
         };
-        let initial_wave = batch.spans.is_empty() && batch.steps.is_empty();
+        let initial_wave = batch.spans.is_empty() && batch.prepared.is_none();
         let early: BTreeSet<_> = ready
             .keys()
             .filter(|id| batch.graph.waits(id))
@@ -720,7 +735,7 @@ impl Driver<'_, '_> {
                         .and_then(|files| files.metadata.as_ref())
                         .map(|file| file.seal.clone()),
                     before_handoff: handoff
-                        .filter(|_| initial_wave)
+                        .filter(|_| initial_wave && !late.contains(id))
                         .and_then(|files| files.looks.as_ref())
                         .map(|file| file.seal.clone()),
                     start: batch.starts.get(id.run_name()).cloned(),
@@ -1076,6 +1091,8 @@ impl Driver<'_, '_> {
         match event {
             WorkerEvent::Capacity => batch.capacity_changed = true,
             WorkerEvent::Prepared(done) => self.steps_ended(batch, *done)?,
+            WorkerEvent::Made(recipe) => Self::recipe_ended(batch, &recipe),
+            WorkerEvent::Cooked(ended) => Self::recipes_ended(batch, *ended)?,
             WorkerEvent::Stopping(id) => {
                 batch.stopping.insert(id);
             }

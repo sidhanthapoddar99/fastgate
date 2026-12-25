@@ -5,6 +5,7 @@
 //! their content and never the run, so a block that made the same again leaves everything behind it
 //! as it was.
 
+mod awaited;
 mod code;
 mod counted;
 mod environment;
@@ -22,11 +23,12 @@ mod tests;
 
 use crate::language::Languages;
 use crate::verdict_cache::Look;
+pub use awaited::awaited;
 pub use failed::Blocked;
 use fastgate_cache::ordinary::{Records, Results};
 use fastgate_store::{CaseKeys, Home, ProjectId};
 use fastgate_workspace::config::{Block, Config, Loaded};
-pub use make::{Making, Tells};
+pub use make::{Making, Tells, Told};
 pub use moment::Moment;
 pub(crate) use record::Files;
 use std::collections::{BTreeMap, BTreeSet};

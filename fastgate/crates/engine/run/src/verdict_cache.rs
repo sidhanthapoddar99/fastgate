@@ -40,7 +40,7 @@ mod python;
 mod reach;
 mod recipes;
 mod resources;
-pub(crate) use behind::{Behind, checkout, service_files};
+pub(crate) use behind::{Behind, checkout, service_files, with_depended};
 pub use behind::{Look, check_scripts, hidden_by, look, moved, trusted_reads};
 pub use reach::built_in;
 pub(crate) use reach::{inner_tools, resource_calls, resource_scripts, shell_source};

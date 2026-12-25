@@ -264,7 +264,7 @@ pub(crate) fn checkout(loaded: &Loaded) -> Result<Files, String> {
 }
 
 /// `names` with each service that one of them depends on.
-pub(super) fn with_depended(loaded: &Loaded, names: &[String]) -> BTreeSet<String> {
+pub(crate) fn with_depended(loaded: &Loaded, names: &[String]) -> BTreeSet<String> {
     let (mut found, mut next) = (BTreeSet::new(), names.to_vec());
     while let Some(name) = next.pop() {
         let resource = loaded.project.resource.get(&name);

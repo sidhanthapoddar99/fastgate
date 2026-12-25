@@ -119,6 +119,12 @@ impl Repo {
         self.check_ignore(&["check-ignore", "-z", "--stdin"], &named)
     }
 
+    /// Those of `paths` that Git ignores, each relative to the project's main folder. No file has to
+    /// be there.
+    pub fn ignored_among(&self, paths: &BTreeSet<String>) -> fastgate_diag::Result<Vec<String>> {
+        self.ignored_config(paths)
+    }
+
     fn check_ignore<'p>(
         &self,
         words: &[&str],

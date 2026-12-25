@@ -3,6 +3,7 @@
 
 mod after;
 mod asked;
+mod beside;
 mod checkout;
 mod hidden;
 mod made;

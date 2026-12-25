@@ -11,8 +11,19 @@ use fastgate_exec::process::capture::{Session, WorkCheck};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, mpsc};
 
-/// Hears each start of a block, and each end with whether it was good.
-pub type Tells<'a> = &'a dyn Fn(&str, Option<bool>);
+/// What becomes of a block while the blocks run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Told {
+    Starts,
+    Ends {
+        good: bool,
+    },
+    /// It does not run: somebody else made its files meanwhile, or what it waits for failed.
+    Stays,
+}
+
+/// Hears of each block that must run. The last word on one is that it ended or that it stays.
+pub type Tells<'a> = &'a dyn Fn(&str, Told);
 
 /// What the blocks run in.
 pub struct Making<'a> {
@@ -40,9 +51,9 @@ struct Progress {
 }
 
 impl Progress {
-    fn of(needed: BTreeSet<&str>) -> Self {
+    fn of<'n>(due: impl IntoIterator<Item = &'n String>) -> Self {
         Self {
-            waiting: needed.into_iter().map(str::to_owned).collect(),
+            waiting: due.into_iter().cloned().collect(),
             running: BTreeSet::new(),
             failed: BTreeMap::new(),
             reports: Vec::new(),
@@ -58,16 +69,15 @@ struct Done {
 }
 
 impl Blocks<'_> {
-    /// Runs every block behind `targets` that must run, and says how each ended. `moment` is the
-    /// look that said so.
+    /// Runs every block of `due`, and says how each ended. `moment` is the look that found them due.
+    /// Once the run is stopped, no other block starts.
     pub fn make(
         &self,
-        targets: &[&str],
+        due: &BTreeMap<String, String>,
         making: &Making<'_>,
         (tells, moment): (Tells<'_>, &mut Moment),
     ) -> Vec<StepReport> {
-        let needed = self.config.recipes.needed(targets.iter().copied());
-        let mut progress = Progress::of(needed);
+        let mut progress = Progress::of(due.keys());
         let runner = Runner::new(self, making);
         let most = match making.session.can_overlap() {
             true => making.width.max(1),
@@ -77,14 +87,16 @@ impl Blocks<'_> {
         std::thread::scope(|scope| {
             loop {
                 while progress.running.len() < most
+                    && !(making.stopped)()
                     && let Some(name) = self.next(&progress)
                 {
                     progress.waiting.remove(&name);
                     let Some((before, open)) = self.start(&name, (making, moment), &mut progress)
                     else {
+                        tells(&name, Told::Stays);
                         continue;
                     };
-                    tells(&name, None);
+                    tells(&name, Told::Starts);
                     progress.running.insert(name.clone());
                     let (send, runner) = (send.clone(), &runner);
                     scope.spawn(move || {
@@ -106,7 +118,7 @@ impl Blocks<'_> {
                 *moment = std::mem::take(moment).next();
                 self.end(done, (making, moment), &mut progress);
                 let ended = progress.reports.last().expect("it was just told");
-                tells(&ended.name, Some(ended.passed));
+                tells(&ended.name, Told::Ends { good: ended.passed });
             }
         });
         progress.reports
@@ -184,8 +196,14 @@ impl Blocks<'_> {
             Err(why) => {
                 let why = why.map(|why| making.redactor.apply(&why));
                 report.why = why.clone();
-                let log = ended.log;
-                self.fail(&name, Failure { why, log }, (progress, moment));
+                let failure = Failure {
+                    why,
+                    log: ended.log,
+                };
+                // One that somebody stopped did not fail: later work of the same grant runs it.
+                let failed = (!(making.stopped)()).then(|| failure.clone());
+                self.fail(&name, failed, moment);
+                progress.failed.insert(name.clone(), failure);
             }
         }
         progress.reports.push(report);
@@ -234,14 +252,16 @@ impl Blocks<'_> {
         before.untouched(&now).then_some(now)
     }
 
-    fn fail(&self, name: &str, failure: Failure, (progress, moment): (&mut Progress, &Moment)) {
+    /// Writes down an end that was not good, with how the block `failed` unless it was stopped.
+    fn fail(&self, name: &str, failed: Option<Failure>, moment: &Moment) {
+        let stopped = failed.is_none();
         let record = Record {
-            failed: Some(failure.clone()),
+            failed,
+            unknown: stopped.then(|| "its last run was stopped".to_owned()),
             grant: self.grant.clone(),
             ..Record::default()
         };
         self.keep(name, record, moment);
-        progress.failed.insert(name.to_owned(), failure);
     }
 
     /// The files of a block that ended well, or what is wrong with them.

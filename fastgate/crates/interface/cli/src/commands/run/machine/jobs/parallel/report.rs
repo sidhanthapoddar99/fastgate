@@ -700,6 +700,7 @@ mod tests {
             steps_said: Default::default(),
             prepared: None,
             preparing: None,
+            recipes: Default::default(),
             after_steps: false,
             results: Default::default(),
             report_bytes: 0,
