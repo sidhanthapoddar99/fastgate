@@ -37,6 +37,8 @@ pub(super) type Env = BTreeMap<String, String>;
 pub(super) const VALUES: &str = "values.json";
 /// The folder with what was written for each fresh copy, in the data folder of who asked for it.
 pub(super) const COPIES: &str = "copies";
+/// What the file of a copy holds when the commands of `refresh` passed and wrote nothing.
+pub(super) const UNNAMED: &str = "\n";
 /// The most that the commands of one phase may write.
 const WRITTEN: usize = 64 * 1024;
 
@@ -302,12 +304,18 @@ fn content(
     Ok(fastgate_base::hex::encode(Sha256::digest(bytes)))
 }
 
-/// Puts the variables of the group's own `env` that take values from its services to `exports`.
+/// Puts the variables of the group's own `env` into `exports`: the ones that a service gives too,
+/// because the group's value wins, and the ones that are made from what its services give.
 pub(super) fn fill(
     loaded: &Loaded,
     run: &fastgate_workspace::config::Run,
     exports: &mut Env,
 ) -> Result<(), String> {
+    for (name, value) in &mut *exports {
+        if let Some(own) = fastgate_base::env::lookup(&run.env, name) {
+            own.clone_into(value);
+        }
+    }
     let texts = run.resource_env.iter().map(|(name, text)| {
         let filled = fastgate_workspace::config::keys::words::expand(text, |inner| {
             let value = match inner {
