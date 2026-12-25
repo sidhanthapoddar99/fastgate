@@ -130,11 +130,16 @@ fn whatever_listens_at_the_other_loopback_address_has_to_prove_itself_too() {
 
 #[test]
 fn a_port_that_a_program_holds_or_a_shard_beside_will_take_is_not_free() {
-    let held = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = held.local_addr().unwrap().port();
-    assert!(!is_free(port, &[]));
-    drop(held);
-    assert!(is_free(port, &[]));
+    // Another program can take a port as soon as it is given back, so one port
+    // that is free again is enough.
+    let given_back = (0..20).find_map(|_| {
+        let held = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = held.local_addr().unwrap().port();
+        assert!(!is_free(port, &[]));
+        drop(held);
+        is_free(port, &[]).then_some(port)
+    });
+    let port = given_back.expect("a port that was given back is free");
     let starting = Shard {
         container: "beside".into(),
         container_id: "beside".into(),
