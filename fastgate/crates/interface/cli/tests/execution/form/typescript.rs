@@ -103,10 +103,8 @@ fn the_real_tools_check_both_projects_and_leave_no_file() {
         let link = project.root().join("node_modules");
         std::os::unix::fs::symlink(&packages, link).expect("a link");
         both_parts_are_checked(&project);
-        let status = std::process::Command::new("git")
-            .args(["status", "--short"])
-            .current_dir(project.root())
-            .output();
+        let mut status = fastgate_base::test_git::command(project.root());
+        let status = status.args(["status", "--short"]).output();
         let status = status.expect("Git runs").stdout;
         assert_eq!(String::from_utf8_lossy(&status), "", "{tool}");
     }
