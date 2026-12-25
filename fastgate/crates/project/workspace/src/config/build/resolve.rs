@@ -300,7 +300,7 @@ pub fn resolve(
             .made_from
             .extend(super::recipes::made_from(&recipes, name));
     }
-    super::recipes::forgotten(&recipes, &model.targets, &mut faults);
+    super::recipes::forgotten(file, &recipes, &model.targets, &mut faults);
     let gate_without = super::gate::without(&file.gate.without, &model, &mut faults);
     let gate_empty: Vec<_> = file.gate.empty.iter().map(|rung| rung.value).collect();
     let none = [&gate_without[..], &gate_empty[..]].concat();

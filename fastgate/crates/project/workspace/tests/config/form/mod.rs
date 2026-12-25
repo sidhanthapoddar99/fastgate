@@ -15,6 +15,7 @@ mod names;
 mod order;
 mod own_names;
 mod passes;
+mod recipe_service;
 mod refusals;
 mod request;
 #[cfg(feature = "schema")]
