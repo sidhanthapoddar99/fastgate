@@ -42,7 +42,7 @@ impl Run<'_> {
         (target, pending): (&TargetReport, &Pending),
         (created, after): (Created, &Snapshot),
     ) -> Option<CreatedKeys> {
-        if created != Created::Declared || target.build_mode == Some("group") {
+        if created != Created::Declared || matches!(target.build_mode, Some("group" | "whole")) {
             return None;
         }
         let keys = self.keys(&target.name, &pending.environment, after)?;
