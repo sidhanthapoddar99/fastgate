@@ -3,9 +3,11 @@
 //! [`Compiled::new`] is the one way to get one, so selection never meets a dangling name or a glob
 //! that was never compiled.
 
+mod reads;
 mod shape;
 
 use crate::boundary::Tracking;
+use crate::select::compiled::reads::ReadsIndex;
 use crate::select::leads::Leads;
 use crate::select::matcher::{PatternSet, RuleMatcher};
 use crate::select::model::{DEFAULT_SET, GroupEdges, Model, Name, RuleAction, RuleOrigin};
@@ -24,8 +26,8 @@ struct CompiledModel {
     model: Arc<Model>,
     rules: RuleMatcher,
     filters: BTreeMap<usize, crate::boundary::Filter>,
-    /// Each target's `reads`, for the targets that have any.
-    reads: BTreeMap<String, PatternSet>,
+    /// Each target's `reads`, indexed for fast per-path matching.
+    reads: ReadsIndex,
     ignore_untracked: PatternSet,
     /// Worked out when first asked.
     leads: OnceLock<Leads>,
@@ -63,19 +65,7 @@ impl Compiled {
                 }
             }
         }
-        let mut reads = BTreeMap::new();
-        for (name, target) in &model.targets {
-            let what = format!("the `reads` of target `{name}`");
-            let parts = model.parts.get(name).into_iter().flatten();
-            let parts = parts.filter_map(|part| model.targets.get(part));
-            let inputs = target.inputs().chain(parts.flat_map(|part| part.inputs()));
-            let inputs: Vec<_> = inputs.cloned().collect();
-            if let Some(set) = PatternSet::new(&inputs, &what, &mut faults)
-                && !set.is_empty()
-            {
-                reads.insert(name.clone(), set);
-            }
-        }
+        let reads = ReadsIndex::new(&model, &mut faults);
         let ignore_untracked = PatternSet::new(
             &model.ignore_untracked,
             "`selection.ignore-untracked`",
@@ -137,20 +127,13 @@ impl Compiled {
         &'a self,
         path: &'a str,
     ) -> impl Iterator<Item = (&'a str, &'a crate::select::model::Pattern)> + 'a {
-        self.data
-            .reads
-            .iter()
-            .filter_map(move |(name, set)| set.first_covering(path).map(|p| (name.as_str(), p)))
+        self.data.reads.readers(path).into_iter()
     }
 
     /// Every target `reads` glob or `rewrites` file that matches the path: the target and the
     /// index in its [`inputs`](crate::select::model::Target::inputs).
     pub fn read_hits<'a>(&'a self, path: &'a str) -> impl Iterator<Item = (&'a str, usize)> + 'a {
-        self.data.reads.iter().flat_map(move |(name, set)| {
-            set.matching(path)
-                .into_iter()
-                .map(move |i| (name.as_str(), i))
-        })
+        self.data.reads.read_hits(path).into_iter()
     }
 
     /// True when an untracked path never counts as changed.

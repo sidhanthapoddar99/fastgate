@@ -33,6 +33,61 @@ pub(crate) struct Silent<'a> {
 /// test in none of the projects.
 type Open<'a> = BTreeMap<Option<&'a str>, Vec<String>>;
 
+/// Pre-parsed target fields used to check whether a test file is run by any group without
+/// repeatedly walking `Node` tables or allocating `join(cwd, path)` strings.
+pub(super) struct TargetCheck<'a> {
+    pub(super) boundary: &'a str,
+    pub(super) tool: Runner,
+    pub(super) cwd: &'a str,
+    pub(super) paths: Option<Vec<String>>,
+}
+
+impl TargetCheck<'_> {
+    pub(super) fn runs(&self, facts: &Facts<'_>, test: &str) -> bool {
+        if !within(test, self.cwd) || !facts.takes(self.tool, test) {
+            return false;
+        }
+        self.paths
+            .as_ref()
+            .is_none_or(|names| names.iter().any(|name| within(test, name)))
+    }
+
+    pub(super) fn runs_all(&self, folder: &str) -> bool {
+        within(folder, self.cwd) && self.paths.is_none()
+    }
+}
+
+pub(super) fn target_checks<'a>(model: &'a Model<'_>) -> Vec<TargetCheck<'a>> {
+    let Some(table) = model.out.node.at(&["target"]).and_then(Node::table) else {
+        return Vec::new();
+    };
+    table
+        .entries
+        .values()
+        .filter_map(|entry| {
+            let target = &entry.node;
+            let runner = word(target, "runner");
+            let tool = TOOLS.into_iter().find(|t| t.name() == runner)?;
+            let cwd = word(target, "cwd");
+            let paths = named_files(target).map(|nodes| {
+                nodes
+                    .iter()
+                    .filter_map(|n| match &n.value {
+                        Value::String(name) => Some(join(cwd, name)),
+                        _ => None,
+                    })
+                    .collect()
+            });
+            Some(TargetCheck {
+                boundary: word(target, "boundary"),
+                tool,
+                cwd,
+                paths,
+            })
+        })
+        .collect()
+}
+
 /// The groups of these boundaries, when all others are made: a test that no tool of the boundary
 /// takes may run in one of them.
 pub(crate) fn settle(model: &mut Model<'_>, silent: &[Silent<'_>]) {
@@ -45,21 +100,29 @@ pub(crate) fn settle(model: &mut Model<'_>, silent: &[Silent<'_>]) {
             tests => open.push((one, known, others, tests)),
         }
     }
-    let ran = |model: &Model<'_>, one: &Silent<'_>, tests: &[String]| {
-        let left = tests.iter().find(|test| !runs_elsewhere(model, one.lane, test));
-        left.cloned()
-    };
-    for (one, known, others, tests) in &mut open {
-        for (root, tests) in tests {
-            let Some(test) = ran(model, one, tests) else {
-                continue;
-            };
-            let root = others.iter().find(|other| Some(other.value.as_str()) == *root);
-            match root {
-                // pytest is the only tool of Python. For any other language it would be a guess.
-                Some(root) if one.language.value == Language::Python => known.push(root),
-                _ => model.fault(&one.lane.place(), one.way_out(&test, root.is_some())),
+    if !open.is_empty() {
+        let checks = target_checks(model);
+        let mut faults = Vec::new();
+        for (one, known, others, tests) in &mut open {
+            for (root, tests) in tests {
+                let left = tests.iter().find(|test| {
+                    !checks
+                        .iter()
+                        .any(|c| c.boundary != one.lane.name && c.runs(model.facts, test))
+                });
+                let Some(test) = left.cloned() else {
+                    continue;
+                };
+                let root = others.iter().find(|other| Some(other.value.as_str()) == *root);
+                match root {
+                    // pytest is the only tool of Python. For any other language it would be a guess.
+                    Some(root) if one.language.value == Language::Python => known.push(root),
+                    _ => faults.push((one.lane.place(), one.way_out(&test, root.is_some()))),
+                }
             }
+        }
+        for (at, why) in faults {
+            model.fault(&at, why);
         }
     }
     for (one, known, ..) in &open {
@@ -70,10 +133,15 @@ pub(crate) fn settle(model: &mut Model<'_>, silent: &[Silent<'_>]) {
 /// Each of these boundaries that has a test which no other group runs, with the first such file,
 /// whether or not its tool is known.
 pub(crate) fn untested(model: &Model<'_>, silent: &[Silent<'_>]) -> BTreeMap<String, String> {
+    let checks = target_checks(model);
     let first = |one: &Silent<'_>| {
         let open = one.open(model, &[]);
         let mut tests = open.values().flatten();
-        let left = tests.find(|test| !runs_elsewhere(model, one.lane, test));
+        let left = tests.find(|test| {
+            !checks
+                .iter()
+                .any(|c| c.boundary != one.lane.name && c.runs(model.facts, test))
+        });
         Some((one.lane.name.to_owned(), left?.clone()))
     };
     silent.iter().filter_map(first).collect()
@@ -152,31 +220,6 @@ impl<'a> Silent<'a> {
     }
 }
 
-/// Whether a group of another boundary hands the file to its tool.
-fn runs_elsewhere(model: &Model<'_>, lane: &Lane<'_>, test: &str) -> bool {
-    let targets = model.out.node.at(&["target"]).and_then(Node::table);
-    let mut targets = targets.into_iter().flat_map(|table| table.entries.values());
-    targets.any(|entry| word(&entry.node, "boundary") != lane.name && runs(model.facts, &entry.node, test))
-}
-
-/// Whether the check of `target` hands the file to its test tool.
-pub(super) fn runs(facts: &Facts<'_>, target: &Node, test: &str) -> bool {
-    let tool = TOOLS.into_iter().find(|tool| tool.name() == word(target, "runner"));
-    let cwd = word(target, "cwd");
-    if !within(test, cwd) || !tool.is_some_and(|tool| facts.takes(tool, test)) {
-        return false;
-    }
-    let named = |name: &Node| {
-        matches!(&name.value, Value::String(name) if within(test, &join(cwd, name)))
-    };
-    named_files(target).is_none_or(|names| names.iter().any(named))
-}
-
-/// Whether the check of `target` hands its tool every test below `folder`.
-pub(super) fn runs_all(target: &Node, folder: &str) -> bool {
-    within(folder, word(target, "cwd")) && named_files(target).is_none()
-}
-
 /// `None` when the tool runs every test in its folder.
 fn named_files(target: &Node) -> Option<&[Node]> {
     match target.at(&["paths"]).map(|node| &node.value) {
@@ -185,7 +228,7 @@ fn named_files(target: &Node) -> Option<&[Node]> {
     }
 }
 
-pub(super) fn word<'a>(target: &'a Node, key: &str) -> &'a str {
+fn word<'a>(target: &'a Node, key: &str) -> &'a str {
     match target.at(&[key]).map(|node| &node.value) {
         Some(Value::String(word)) => word,
         _ => "",

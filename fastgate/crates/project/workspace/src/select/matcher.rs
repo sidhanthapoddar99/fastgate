@@ -7,6 +7,8 @@
 use crate::select::model::{Pattern, Rule};
 use fastgate_diag::{Diagnostic, codes};
 use globset::{Glob, GlobSet, GlobSetBuilder};
+use std::collections::HashMap;
+use std::sync::Arc;
 
 /// Compiles one glob, or explains why it cannot match a project path.
 fn compile(pattern: &Pattern) -> fastgate_diag::Result<Glob> {
@@ -84,13 +86,36 @@ pub(super) fn written(list: &[Pattern], at: usize) -> &Pattern {
 #[derive(Debug, Clone)]
 pub struct PatternSet {
     patterns: Vec<Pattern>,
-    set: GlobSet,
+    set: Option<Arc<GlobSet>>,
 }
 
 impl PatternSet {
     /// Compiles every glob, pushing one diagnostic per bad glob. A set with a bad glob is `None`.
     /// `what` names the set in a diagnostic, such as "the `reads` of target `api`".
     pub fn new(patterns: &[Pattern], what: &str, faults: &mut Vec<Diagnostic>) -> Option<Self> {
+        Self::new_cached(patterns, what, faults, &mut HashMap::new())
+    }
+
+    /// As [`Self::new`], reusing compiled [`GlobSet`] instances across identical glob lists.
+    pub(crate) fn new_cached(
+        patterns: &[Pattern],
+        what: &str,
+        faults: &mut Vec<Diagnostic>,
+        cache: &mut HashMap<Vec<String>, Arc<GlobSet>>,
+    ) -> Option<Self> {
+        if patterns.is_empty() {
+            return Some(Self {
+                patterns: Vec::new(),
+                set: None,
+            });
+        }
+        let key: Vec<String> = patterns.iter().map(|p| p.glob.clone()).collect();
+        if let Some(set) = cache.get(&key) {
+            return Some(Self {
+                patterns: patterns.to_vec(),
+                set: Some(Arc::clone(set)),
+            });
+        }
         let mut builder = GlobSetBuilder::new();
         let mut ok = true;
         for pattern in patterns {
@@ -110,10 +135,14 @@ impl PatternSet {
         // Every glob compiled on its own above, so building the set only fails on limits such as
         // regex size; that is a fault of this config too.
         match builder.build() {
-            Ok(set) => Some(Self {
-                patterns: patterns.to_vec(),
-                set,
-            }),
+            Ok(set) => {
+                let set = Arc::new(set);
+                cache.insert(key, Arc::clone(&set));
+                Some(Self {
+                    patterns: patterns.to_vec(),
+                    set: Some(set),
+                })
+            }
             Err(e) => {
                 faults.push(too_large(what, patterns.iter(), &e));
                 None
@@ -124,6 +153,7 @@ impl PatternSet {
     /// The first glob that matches the path, in written order.
     pub fn first_match(&self, path: &str) -> Option<&Pattern> {
         self.set
+            .as_ref()?
             .matches(path)
             .into_iter()
             .min()
@@ -134,17 +164,21 @@ impl PatternSet {
     /// target's key counts every file below a folder its `reads` match. A deleted path counts the
     /// same way.
     pub fn first_covering(&self, path: &str) -> Option<&Pattern> {
+        let set = self.set.as_ref()?;
         let ancestors = path.match_indices('/').map(|(at, _)| &path[..at]);
         let paths = std::iter::once(path).chain(ancestors.filter(|folder| !folder.is_empty()));
         let first = paths
-            .filter_map(|at| self.set.matches(at).into_iter().min())
+            .filter_map(|at| set.matches(at).into_iter().min())
             .min()?;
         Some(&self.patterns[first])
     }
 
     /// The index of every glob that matches the path, in written order.
     pub fn matching(&self, path: &str) -> Vec<usize> {
-        let mut found = self.set.matches(path);
+        let Some(set) = self.set.as_ref() else {
+            return Vec::new();
+        };
+        let mut found = set.matches(path);
         found.sort_unstable();
         found
     }
@@ -155,7 +189,7 @@ impl PatternSet {
     }
 
     pub fn is_match(&self, path: &str) -> bool {
-        self.set.is_match(path)
+        self.set.as_ref().is_some_and(|set| set.is_match(path))
     }
 
     pub fn is_empty(&self) -> bool {

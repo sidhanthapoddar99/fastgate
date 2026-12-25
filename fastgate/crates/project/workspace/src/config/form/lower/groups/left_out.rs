@@ -2,12 +2,11 @@
 //! says so.
 
 use super::made::Made;
-use super::usual::{TOOLS, runs, runs_all, word};
+use super::usual::{TOOLS, TargetCheck, target_checks};
 use crate::config::form::keys::boundary::{Kind, Switch};
 use crate::config::form::lower::Model;
 use crate::config::form::lower::lane::Lane;
 use crate::config::keys::target::Runner;
-use crate::config::tree::Node;
 use crate::init::tree::within;
 use fastgate_diag::{Diagnostic, codes::config::UNRUN_TESTS};
 
@@ -17,17 +16,26 @@ const NAMED: usize = 3;
 /// A warning for each boundary whose groups leave out a test, when all groups are made: one of
 /// another boundary may run it.
 pub(crate) fn tell(model: &mut Model<'_>, lanes: &[Lane<'_>]) {
-    let told: Vec<Diagnostic> = lanes.iter().filter_map(|lane| told(model, lanes, lane)).collect();
+    let checks = target_checks(model);
+    let told: Vec<Diagnostic> = lanes
+        .iter()
+        .filter_map(|lane| told(model, lanes, lane, &checks))
+        .collect();
     model.warnings.extend(told);
 }
 
-fn told(model: &Model<'_>, lanes: &[Lane<'_>], lane: &Lane<'_>) -> Option<Diagnostic> {
+fn told(
+    model: &Model<'_>,
+    lanes: &[Lane<'_>],
+    lane: &Lane<'_>,
+    checks: &[TargetCheck<'_>],
+) -> Option<Diagnostic> {
     let test = lane.boundary().test.as_ref()?;
     let groups = lane.boundary().groups().next().is_some();
     if !groups || by_command(lane) || runs_a_copy(model, lane) {
         return None;
     }
-    let mut left = left(model, lane);
+    let mut left = left(model, lane, checks);
     left.retain(|path| !lanes.iter().any(|other| answers(other, lane, path)));
     let names: Vec<_> = left.iter().take(NAMED).map(|path| format!("`{path}`")).collect();
     let more = match left.len().saturating_sub(NAMED) {
@@ -77,12 +85,9 @@ fn runs_a_copy(model: &Model<'_>, lane: &Lane<'_>) -> bool {
 }
 
 /// The files of the boundary that one of its test tools takes for a test and that no check runs.
-fn left(model: &Model<'_>, lane: &Lane<'_>) -> Vec<String> {
-    let targets = model.out.node.at(&["target"]).and_then(Node::table);
-    let targets = targets.into_iter().flat_map(|table| table.entries.values());
-    let targets = targets.map(|entry| &entry.node);
-    let (own, others): (Vec<&Node>, Vec<&Node>) =
-        targets.partition(|target| word(target, "boundary") == lane.name);
+fn left(model: &Model<'_>, lane: &Lane<'_>, checks: &[TargetCheck<'_>]) -> Vec<String> {
+    let (own, others): (Vec<&TargetCheck<'_>>, Vec<&TargetCheck<'_>>) =
+        checks.iter().partition(|target| target.boundary == lane.name);
     let mut left = Vec::new();
     for base in &lane.globs.bases {
         let mut tools = TOOLS.to_vec();
@@ -94,7 +99,7 @@ fn left(model: &Model<'_>, lane: &Lane<'_>) -> Vec<String> {
         model.facts.each_file(base, &mut |path| {
             let is_test = || tools.iter().any(|tool| model.facts.takes(*tool, path));
             // Its own groups run nearly every one, so they are asked first.
-            let ran = || own.iter().chain(&others).any(|target| runs(model.facts, target, path));
+            let ran = || own.iter().chain(&others).any(|target| target.runs(model.facts, path));
             if is_test() && lane.globs.holds(path) && !ran() {
                 left.push(path.to_owned());
             }
@@ -106,7 +111,7 @@ fn left(model: &Model<'_>, lane: &Lane<'_>) -> Vec<String> {
 }
 
 /// Whether the boundary has groups for this tool and none of them runs all that lies in `folder`.
-fn leaves_some(own: &[&Node], tool: Runner, folder: &str) -> bool {
-    let mut groups = own.iter().filter(|target| word(target, "runner") == tool.name()).peekable();
-    groups.peek().is_some() && !groups.any(|target| runs_all(target, folder))
+fn leaves_some(own: &[&TargetCheck<'_>], tool: Runner, folder: &str) -> bool {
+    let mut groups = own.iter().filter(|target| target.tool == tool).peekable();
+    groups.peek().is_some() && !groups.any(|target| target.runs_all(folder))
 }

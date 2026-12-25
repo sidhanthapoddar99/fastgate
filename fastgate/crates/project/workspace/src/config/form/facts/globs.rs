@@ -34,6 +34,45 @@ enum Rest {
 }
 
 impl One {
+    fn plain(text: &str) -> Option<Self> {
+        if text.is_empty()
+            || text.starts_with(['/', '~'])
+            || text.contains(['$', '\\', '?', '[', '{'])
+            || text.contains("//")
+        {
+            return None;
+        }
+        if text == "**" {
+            return Some(Self {
+                head: String::new(),
+                rest: Rest::All,
+            });
+        }
+        if let Some(prefix) = text.strip_suffix("/**") {
+            if !prefix.is_empty()
+                && !prefix.ends_with('/')
+                && !prefix.contains('*')
+                && !prefix.split('/').any(|p| p == "." || p == "..")
+            {
+                return Some(Self {
+                    head: prefix.to_owned(),
+                    rest: Rest::All,
+                });
+            }
+            return None;
+        }
+        if !text.ends_with('/')
+            && !text.contains('*')
+            && !text.split('/').any(|p| p == "." || p == "..")
+        {
+            return Some(Self {
+                head: text.to_owned(),
+                rest: Rest::Nothing,
+            });
+        }
+        None
+    }
+
     fn new(text: &str, glob: Glob) -> Self {
         let head = head(text).join("/");
         let rest = match text[head.len()..].trim_start_matches('/') {
@@ -73,15 +112,21 @@ impl Globs {
                 Some(glob) => (false, glob),
                 None => (true, text),
             };
-            let Ok(matcher) = project_glob(glob) else {
-                continue;
+            let one = match One::plain(glob) {
+                Some(one) => one,
+                None => {
+                    let Ok(matcher) = project_glob(glob) else {
+                        continue;
+                    };
+                    One::new(glob, matcher)
+                }
             };
             // Behind its `/**` the name of a folder leads to no other place.
             let whole = |base: &Base| base.path == glob && base.depth == usize::MAX;
             if takes && !made.bases.iter().any(whole) {
                 made.add(base(glob));
             }
-            made.globs.push((takes, One::new(glob, matcher)));
+            made.globs.push((takes, one));
         }
         made
     }
