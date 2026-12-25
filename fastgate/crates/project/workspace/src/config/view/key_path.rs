@@ -1,9 +1,24 @@
 //! A dotted config key as `config explain` takes it: names, quoted names and list indexes.
 
 /// One name of a dotted key, and whether an index follows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::config) struct Step {
     pub name: String,
     pub indexed: bool,
+}
+
+impl Step {
+    pub(in crate::config) fn plain(name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            indexed: false,
+        }
+    }
+
+    /// Whether it stands for any name, as `*` and `<name>` do.
+    pub(in crate::config) fn is_any(&self) -> bool {
+        self.name.starts_with(['*', '<'])
+    }
 }
 
 /// The dotted key's parts, with array indexes dropped: `rule[0].paths` is `rule`, `paths`. A

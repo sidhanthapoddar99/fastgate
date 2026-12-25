@@ -24,7 +24,8 @@ pub(in crate::config) mod roles;
 mod rules;
 mod versions;
 
-pub use discover::find;
+pub(in crate::config) use discover::MAIN_FILE;
+pub use discover::{find, root_of};
 pub use folder::{
     FASTIGNORE, LOCAL_FOLDER, PROJECT_FOLDER, in_project_folder, is_home as folder_is_home,
 };
@@ -270,6 +271,11 @@ impl Loaded {
         self.sources.as_ref().map(|sources| &sources.tree)
     }
 
+    /// What those files were merged from, the lowest first, the variables and the flags last.
+    pub(in crate::config) fn levels(&self) -> &[Node] {
+        self.sources.as_ref().map_or(&[], |sources| &sources.levels)
+    }
+
     /// Resource definitions are config for trust checks, but inputs only of their own consumers.
     pub fn resource_file(&self, file: &Path) -> bool {
         folder::Part::of(&self.root, file) == Some(folder::Part::Resource)
@@ -408,6 +414,19 @@ pub fn load_given(
     load_found(options, found, |_, _| Ok(()))
 }
 
+/// Loads a project in the form of fastgate 0.8, for the migration alone.
+pub(in crate::config) fn load_old(
+    options: &LoadOptions,
+    given: Vec<(PathBuf, String)>,
+) -> Result<Loaded, Vec<Diagnostic>> {
+    let found = Found {
+        instead: given,
+        old_form: true,
+        ..Found::default()
+    };
+    load_found(options, found, |_, _| Ok(()))
+}
+
 fn load_found(
     options: &LoadOptions,
     mut found: Found,
@@ -415,7 +434,8 @@ fn load_found(
 ) -> Result<Loaded, Vec<Diagnostic>> {
     fastgate_base::trace::record_config_load();
     let _span = fastgate_base::trace::span("config_load");
-    let (root, file) = discover::find_with(&options.find, |path, absent| match absent {
+    let unwritten = found.unwritten();
+    let (root, file) = discover::find_with(&options.find, &unwritten, |path, absent| match absent {
         discover::Absent::Config => {
             found.files.insert(path.to_owned(), ConfigFile::Optional);
             found.absent(path);
@@ -426,7 +446,7 @@ fn load_found(
     let user_home = std::env::home_dir();
     let gathered = match form::is_main(&file) {
         true => form::gather(options, (&root, &file), user_home.as_deref(), &mut found),
-        false if !form::reads_old() => Err(vec![form::old_form(&file)]),
+        false if !(found.old_form || form::reads_old()) => Err(vec![form::old_form(&file)]),
         false => gather(options, &root, &file, user_home.as_deref(), &mut found)
             .map_err(|fault| vec![*fault]),
     };
@@ -550,9 +570,24 @@ pub fn load_global_instead(home: &Path, text: &str) -> Result<LoadedGlobal, Vec<
     load_global_found(home, found)
 }
 
+/// Loads the settings that fastgate 0.8 kept in `home`, for the migration alone.
+pub(in crate::config) fn load_old_global(home: &Path) -> Result<LoadedGlobal, Vec<Diagnostic>> {
+    let found = Found {
+        old_form: true,
+        ..Found::default()
+    };
+    load_global_found(home, found)
+}
+
 fn load_global_found(home: &Path, mut found: Found) -> Result<LoadedGlobal, Vec<Diagnostic>> {
-    let file = form::home_file(home);
-    let layer = form::read_home(home, MachineRole::Home, &mut found).layers.pop();
+    let (file, layer) = if found.old_form {
+        let file = home.join(crate::config::keys::global::GLOBAL_FILE);
+        let layer = layers::global_layer(&file, MachineRole::Home, &mut found);
+        (file, layer)
+    } else {
+        let layer = form::read_home(home, MachineRole::Home, &mut found).layers.pop();
+        (form::home_file(home), layer)
+    };
     found.warn_of_limits();
     let mut faults = found.faults;
     let mut global = GlobalFile::default();

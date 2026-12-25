@@ -19,7 +19,7 @@ pub(crate) const SPEC: Spec = Spec {
                 does: "Typecheck the units reached by working tree changes since HEAD",
             },
             Example {
-                run: "fastgate typecheck --changed main python-types --config fastgate.toml --tier fast --budget 1m --set test.fail-fast=false",
+                run: "fastgate typecheck --changed main api.typecheck --config .fastgate/fastgate.yaml --case-limit 1m --limit 30m --set checks.fail-fast=false",
                 does: "Run one unit for changes since the merge base with main",
             },
             Example {

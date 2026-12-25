@@ -4,14 +4,13 @@
 mod migrate;
 #[cfg(feature = "schema")]
 mod schemas;
+mod show;
 
-use super::load_args::{CONFIG_VARS, load_args, load_options, set_arg};
+use super::load_args::{CONFIG_VARS, load_args, set_arg};
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_diag::{Diagnostic, codes};
-use fastgate_workspace::config::show::{Row, effective, set_values};
-use fastgate_workspace::config::{LayerKind, LoadOptions, load};
-use serde::Serialize;
+use fastgate_workspace::config::form::keys::words::Language;
 
 const SHOW: Doc = Doc {
     path: "config show",
@@ -21,11 +20,11 @@ const SHOW: Doc = Doc {
             does: "Every value set, with its file and line, variable or flag",
         },
         Example {
-            run: "fastgate config show --effective --config fastgate.toml",
+            run: "fastgate config show --effective --config .fastgate/fastgate.yaml",
             does: "Every key in force in one named file, built-in defaults included",
         },
         Example {
-            run: "fastgate config show --config-dir .fastgate-settings --tier heavy --budget 1m --set test.fail-fast=false",
+            run: "fastgate config show --config-dir .fastgate-settings --case-limit 1m --limit 30m --set checks.fail-fast=false",
             does: "Read the settings of this computer from a named folder and set two limits",
         },
     ],
@@ -50,20 +49,20 @@ const EXPLAIN: Doc = Doc {
     path: "config explain",
     examples: &[
         Example {
-            run: "fastgate config explain test.budget --config fastgate.toml --tier heavy --budget 1m --set test.fail-fast=false",
+            run: "fastgate config explain checks.case-limit --config .fastgate/fastgate.yaml --case-limit 1m --limit 30m --set checks.fail-fast=false",
             does: "What the time limit of one test is, and where the named project gets it with these flags",
         },
         Example {
-            run: "fastgate config explain target.web.covered-by",
-            does: "What the `case-limit` of a group of tests does",
+            run: "fastgate config explain api.unit.limit",
+            does: "The same for one check, with the wider key or file it comes from and what lost",
         },
         Example {
-            run: "fastgate config explain t general.tier",
-            does: "Which file won a setting for one target, and what lost",
+            run: "fastgate config explain languages.rust.build-type",
+            does: "What a key of a language's file means, and its normal value",
         },
     ],
     failing: &[Example {
-        run: "fastgate config explain general.tieer",
+        run: "fastgate config explain checks.case-limt",
         does: "Exit 2: no config key has this name",
     }],
     related: &["config show"],
@@ -85,13 +84,13 @@ const SCHEMA: Doc = Doc {
             does: "The JSON Schema of a boundary's file, .fastgate/boundaries/<name>.yaml",
         },
         Example {
-            run: "fastgate config schema --resource",
-            does: "The JSON Schema of a file of services, .fastgate/resources/<name>.yaml",
+            run: "fastgate config schema --language rust",
+            does: "The JSON Schema of a language's file, .fastgate/languages/rust.yaml",
         },
     ],
     failing: &[Example {
-        run: "fastgate config schema --global --fragment",
-        does: "Exit 2: the two flags name different schemas",
+        run: "fastgate config schema --boundary --recipe",
+        does: "Exit 2: the two flags name different files",
     }],
     related: &["config show"],
     schema: Some(include_str!(
@@ -167,63 +166,71 @@ fn show_command() -> Command {
 
 fn explain_command() -> Command {
     Command::new("explain")
-        .about("What a config key does, or which file won a setting for one target")
+        .about("What a config key means, its normal value, and what is in force and from where")
         .arg(
             Arg::new("first")
-                .value_name("KEY|TARGET")
+                .value_name("KEY")
                 .required(true)
-                .help("A dotted key (checks.case-limit, <boundary>.<test>.limit), or a target name followed by a key"),
+                .help("A key in the words of the files, with dots: checks.case-limit, <boundary>.<test>.limit"),
         )
         .arg(
             Arg::new("key")
-                .value_name("KEY")
+                .value_name("REST")
                 .required(false)
-                .help("The setting key to resolve for the named target"),
+                .help("The rest of the key, when the first word is the name of a check"),
         )
         .args(load_args())
         .arg(set_arg())
 }
 
+/// The kinds of file that `config schema` knows beside `fastgate.yaml` and the languages.
+const FILES: [(&str, &str); 5] = [
+    ("boundary", "The schema of .fastgate/boundaries/<name>.yaml"),
+    ("recipe", "The schema of .fastgate/recipes/<name>.yaml"),
+    ("resource", "The schema of .fastgate/resources/<name>.yaml"),
+    ("skip", "The schema of .fastgate/skip.yaml"),
+    (
+        "home",
+        "The schema of this computer's file, ~/.fastgate/fastgate.yaml",
+    ),
+];
+const LANGUAGE: &str = "language";
+
 fn schema_command() -> Command {
+    let flag = |(name, help): (&'static str, &'static str)| {
+        let others = FILES.into_iter().map(|(other, _)| other);
+        let others = others.filter(|other| *other != name);
+        let flag = Arg::new(name)
+            .long(name)
+            .action(ArgAction::SetTrue)
+            .conflicts_with_all(others)
+            .help(help);
+        // The home has a file for a language too.
+        match name {
+            "home" => flag,
+            _ => flag.conflicts_with(LANGUAGE),
+        }
+    };
     Command::new("schema")
         .about("Print the JSON Schema of one of the project's config files, or of this computer's")
+        .args(FILES.map(flag))
         .arg(
-            Arg::new("resource")
-                .long("resource")
-                .action(ArgAction::SetTrue)
-                .conflicts_with_all(["global", "fragment", "boundary"])
-                .help("The schema of .fastgate/resources/<name>.yaml"),
-        )
-        .arg(
-            Arg::new("boundary")
-                .long("boundary")
-                .action(ArgAction::SetTrue)
-                .conflicts_with_all(["global", "fragment"])
-                .help("The schema of a boundary's file, .fastgate/boundaries/<name>.yaml"),
-        )
-        .arg(
-            Arg::new("global")
-                .long("global")
-                .action(ArgAction::SetTrue)
-                .help("The global fastgate.toml's schema instead"),
-        )
-        .arg(
-            Arg::new("fragment")
-                .long("fragment")
-                .action(ArgAction::SetTrue)
-                .conflicts_with("global")
-                .help("The schema of a part: an included file or fastgate.extra.json"),
+            Arg::new(LANGUAGE)
+                .long(LANGUAGE)
+                .value_name("NAME")
+                .value_parser(Language::ALL.map(Language::word))
+                .help("The schema of .fastgate/languages/<name>.yaml"),
         )
 }
 
 fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     match m.subcommand() {
-        Some(("show", sub)) => show(sub),
+        Some(("show", sub)) => show::show(sub),
         Some(("migrate", sub)) => migrate::run(sub),
         #[cfg(feature = "schema")]
         Some(("explain", sub)) => schemas::explain_key(sub),
         #[cfg(feature = "schema")]
-        Some(("schema", sub)) => Ok(schemas::schema(sub)),
+        Some(("schema", sub)) => schemas::schema(sub),
         #[cfg(not(feature = "schema"))]
         Some((name @ ("explain" | "schema"), _)) => Err(Diagnostic::error(
             &codes::cli::MISSING_COMMAND,
@@ -235,94 +242,6 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
             "`fastgate config` needs a subcommand: show, explain, schema or migrate",
         )
         .into()),
-    }
-}
-
-fn show(m: &ArgMatches) -> Result<Outcome, Failure> {
-    let (options, diagnostics) = load_options(m)?;
-    show_config(&options, m.get_flag("effective"), diagnostics)
-}
-
-fn show_config(
-    options: &LoadOptions,
-    is_effective: bool,
-    mut diagnostics: Vec<Diagnostic>,
-) -> Result<Outcome, Failure> {
-    let loaded = match load(options) {
-        Ok(l) => l,
-        Err(d) => {
-            diagnostics.extend(d);
-            return Err(Failure(diagnostics));
-        }
-    };
-    diagnostics.extend(loaded.warnings.iter().cloned());
-    let rows = if is_effective {
-        effective(&loaded)
-    } else {
-        set_values(&loaded)
-    };
-    let files: Vec<FileRow<'_>> = loaded
-        .layers
-        .iter()
-        .filter_map(|l| {
-            Some(FileRow {
-                layer: layer_name(&l.kind),
-                file: l.file.as_deref()?,
-            })
-        })
-        .collect();
-    let mut text = format!("root: {}\n", loaded.root.display());
-    if let Some(folder) = &loaded.machine_folder {
-        text.push_str(&format!(
-            "machine settings: {}  from {}\n",
-            folder.path.display(),
-            folder.source
-        ));
-    }
-    for f in &files {
-        text.push_str(&format!("{:<8} {}\n", f.layer, f.file.display()));
-    }
-    text.push('\n');
-    rows.iter().for_each(|row| text.push_str(&row_text(row)));
-    Ok(Outcome::new()
-        .text(text)
-        .field("root", &loaded.root)
-        .field("files", &files)
-        .field("machine_folder", &loaded.machine_folder)
-        .field("effective", is_effective)
-        .field("values", &rows)
-        .diagnostics(diagnostics)
-        .next("fastgate config explain checks.case-limit"))
-}
-
-#[derive(Serialize)]
-struct FileRow<'a> {
-    layer: &'a str,
-    file: &'a std::path::Path,
-}
-
-fn row_text(row: &Row) -> String {
-    let mut out = format!("{} = {}  ", row.key, row.value);
-    match &row.from_key {
-        Some(from) => out.push_str(&format!("from {from}, {}\n", row.source)),
-        None => out.push_str(&format!("{}\n", row.source)),
-    }
-    for s in &row.overrides {
-        out.push_str(&format!("  overrides {}  {}\n", s.value, s.source));
-    }
-    out
-}
-
-fn layer_name(kind: &LayerKind) -> &'static str {
-    match kind {
-        LayerKind::Global => "global",
-        LayerKind::Reserve => "reserve",
-        LayerKind::Project => "project",
-        LayerKind::Include => "include",
-        LayerKind::Extra => "extra",
-        LayerKind::Local => "local",
-        LayerKind::Env => "env",
-        LayerKind::Flags => "flags",
     }
 }
 

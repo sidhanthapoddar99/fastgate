@@ -64,9 +64,9 @@ pub struct Service {
     #[serde(default)]
     pub export: Texts,
     /// Files that the commands open, from the project's main folder. A script that a command names
-    /// counts by itself. Normal: none, so `run` is never repeated for a file.
-    #[serde(default)]
-    pub reads: Texts,
+    /// counts by itself, and `[]` says that it opens no other file. Normal: none, so `run` is never
+    /// repeated for a file.
+    pub reads: Option<Texts>,
     /// Files that the commands make in the project. Such a service is not shared between
     /// worktrees. Normal: none.
     #[serde(default)]

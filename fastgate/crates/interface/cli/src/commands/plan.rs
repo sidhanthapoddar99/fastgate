@@ -35,7 +35,7 @@ pub(crate) const SPEC: Spec = Spec {
                 does: "The targets the changes since the merge base with main reach, and why",
             },
             Example {
-                run: "fastgate plan --explain src/lib.rs --rung test --config fastgate.toml --tier heavy --budget 1m --set test.fail-fast=false",
+                run: "fastgate plan --explain src/lib.rs --rung test --config .fastgate/fastgate.yaml --case-limit 1m --limit 30m --set checks.fail-fast=false",
                 does: "The test targets one path selects and why, from a named project file with options set over it",
             },
         ],
@@ -50,7 +50,7 @@ pub(crate) const SPEC: Spec = Spec {
             },
             Example {
                 run: "fastgate plan --rung lint",
-                does: "Exit 3: the project loads no lint unit that follows a target or group, so no plan could be made",
+                does: "Exit 3: the project has no lint that a change can select, so no plan could be made",
             },
         ],
         related: &["check", "help selection"],

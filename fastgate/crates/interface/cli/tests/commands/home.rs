@@ -227,3 +227,21 @@ fn over_an_old_settings_file_init_writes_none_and_names_the_migration() {
     assert_eq!(kept, old);
     assert!(!root.join("fastgate.yaml").exists());
 }
+
+/// A build that people install does not read the old settings, and never runs as if there were none.
+#[test]
+fn a_release_stops_at_old_settings_and_names_the_migration() {
+    let s = Sample::without_home();
+    let root = s.home.path().join("fastgate");
+    std::fs::create_dir_all(&root).expect("mkdir");
+    std::fs::write(root.join("fastgate.toml"), "[reserve]\ncpu = \"2\"\n").expect("write");
+    let args = ["db", "gc", "--json"];
+    let old = s.run_env(&args, &[]);
+    assert_eq!(code(&old), 0, "{}", stderr(&old));
+    let release = s.run_env(&args, &[("FG_TEST_OLD_FORM", "refuse")]);
+    let doc: serde_json::Value = serde_json::from_slice(&release.stdout).expect("JSON");
+    assert_eq!(code(&release), 2, "{doc:#}");
+    let said = &doc["diagnostics"][0];
+    assert_eq!(said["code"], "FG2060", "{doc:#}");
+    assert_eq!(said["next"], "fastgate config migrate --global", "{doc:#}");
+}

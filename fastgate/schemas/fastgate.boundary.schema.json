@@ -2,892 +2,974 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "description": {
+      "type": [
+        "string",
+        "number",
+        "boolean"
+      ],
+      "description": "What this part of the code is. Normal: none."
+    },
     "paths": {
       "type": "array",
       "items": {
-        "type": "string"
+        "type": [
+          "string",
+          "number",
+          "boolean"
+        ]
       },
-      "description": "Project-relative globs for the paths of this boundary.",
+      "description": "The files that belong to it, as globs from the project's main folder. A `!` leaves files\nout. The order counts: the last match wins.",
       "minItems": 1
     },
     "uses": {
       "type": "array",
       "items": {
-        "type": "string"
+        "type": [
+          "string",
+          "number",
+          "boolean"
+        ]
       },
-      "description": "Other boundaries that supply inputs to this one, transitively.",
+      "description": "Other boundaries whose files its checks need too. Normal: none.",
       "default": []
     },
-    "ignore": {
+    "language": {
+      "description": "The one language of its code. Without one it has only `custom`.",
+      "$ref": "#/$defs/Language"
+    },
+    "platform": {
+      "type": [
+        "string",
+        "number",
+        "boolean"
+      ],
+      "description": "The system that lint and type check look at, such as `wasm32-unknown-unknown`. Only for Rust.\nNormal: this computer."
+    },
+    "root": {
+      "description": "The folder of its `Cargo.toml`, `pyproject.toml` or `package.json`, or a list of them.\nNormal: every one that fastgate finds under `paths` or above them.",
+      "$ref": "#/$defs/Roots"
+    },
+    "recipes": {
       "type": "array",
       "items": {
-        "type": "string"
+        "type": [
+          "string",
+          "number",
+          "boolean"
+        ]
       },
-      "description": "Project-relative globs ignored in this boundary.",
+      "description": "Recipes that every group of tests waits for. A group's own are added. Normal: none.",
       "default": []
-    },
-    "include": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "description": "Globs that override the ignored paths in this boundary.",
-      "default": []
-    },
-    "docs": {
-      "description": "Whether documentation counts as an input of this boundary: `exclude` or\n`include`. Without it, the boundary takes `[boundaries] docs`, else `exclude`.",
-      "$ref": "#/$defs/Docs"
-    },
-    "runner": {
-      "description": "Runner to use when the target sets none.",
-      "$ref": "#/$defs/Runner"
-    },
-    "test-paths": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "description": "Default runner paths for targets that accept a `paths` setting.",
-      "default": []
-    },
-    "cache-inputs": {
-      "$ref": "#/$defs/CacheInputs",
-      "description": "Which files decide whether this target's earlier pass still holds, so a run can reuse it.\n`auto` uses the boundary and the runner's build inputs. `never` runs the target every time.\nOnly a gate with nothing else to run reuses its green result, for up to 24 hours.",
-      "default": "auto"
-    },
-    "path-independent": {
-      "type": "boolean",
-      "description": "Whether a pass made in one checkout serves the others of the repository. Set `false` when\nthe checkout's own path can change the result. Default `true`."
     },
     "resources": {
       "type": "array",
       "items": {
-        "type": "string",
-        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+        "$ref": "#/$defs/ResourceUse"
       },
-      "description": "Named test resources. A target list replaces its boundary's list. An empty list clears it.",
-      "uniqueItems": true
-    },
-    "container-images": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "description": "The images that this target's containers start from, such as `postgres:17`, by the names that\nDocker or Podman knows them by. Naming them promises that the containers keep nothing that\nchanges a result, so the target can reuse a pass until an image has another ID. Without\nit, a target whose command or script starts containers always runs.",
-      "default": []
-    },
-    "git-ignore": {
-      "type": "boolean",
-      "description": "Does nothing any more, and stays so that an older config loads. fastgate decides which files\nthat Git ignores a pass counts. `.fastignore`, `include` and `reads` change that."
-    },
-    "rung": {
-      "$ref": "#/$defs/Rung",
-      "description": "The gate rung this target belongs to.",
-      "default": "test"
-    },
-    "root": {
-      "type": "string",
-      "description": "For a tool runner: the working folder relative to the project root."
-    },
-    "launcher": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "description": "For a tool runner, Vitest, Jest and Bun: words before fastgate appends the tool.\nEnd a web launcher with `{args}` to invoke a project command directly with the native\npaths, reporter and flags. A project driver selects its own inputs and always runs fresh.",
-      "default": []
-    },
-    "executable": {
-      "type": "string",
-      "description": "For a tool runner: path to the tool binary. For pytest: the Python to run it with. For\nVitest, Jest, Bun and Unity: the tool or the Editor, when the one fastgate finds is wrong."
-    },
-    "version": {
-      "type": "string",
-      "description": "For a tool runner: the exact version the project accepts."
-    },
-    "project-file": {
-      "type": "string",
-      "description": "For tsc: the TypeScript project file, relative to the tool's working folder. For .NET: the\nsolution or project to test, relative to the project root."
-    },
-    "args": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "description": "Extra options for tools that report per-file coverage, and for pytest, Vitest, Jest, Bun,\n`dotnet test` and CTest.",
-      "default": []
-    },
-    "follows": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "description": "For a check rung: test targets, groups or check units whose selection selects this unit.",
-      "default": []
-    },
-    "cwd": {
-      "type": "string",
-      "description": "Working directory for this target. Defaults to the project root."
-    },
-    "parts": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "description": "For `runner = \"parts\"`: names of opt-in leaf targets, in execution order.",
-      "minItems": 1
-    },
-    "command": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "description": "For `runner = \"command\"`: the program and its arguments, run from the project root.\nSupply this or `per-file`.",
-      "minItems": 1,
-      "prefixItems": [
-        {
-          "type": "string",
-          "minLength": 1
-        }
-      ]
-    },
-    "per-file": {
-      "description": "For `runner = \"command\"`: launch one command per tracked file matched by the globs.",
-      "$ref": "#/$defs/PerFileDef"
-    },
-    "junit": {
-      "type": "boolean",
-      "description": "For `runner = \"command\"`: the command writes a JUnit XML report, for one result per test\ncase. fastgate names a fresh file for each run and passes its path in `FASTGATE_JUNIT` and\nin place of `{junit}` in the command's arguments. A per-file command gets a fresh\nreport for each file. Without it, the exit status decides whether the launch passed."
-    },
-    "manifest": {
-      "type": "string",
-      "description": "For a Rust runner: the `Cargo.toml` of the workspace or package to test, relative to\nthe project root. Defaults to `Cargo.toml`."
-    },
-    "packages": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "description": "For Rust: packages as `cargo -p` takes them, or Cargo's default. For Go: package\npatterns as `go test` takes them, or `./...` when empty.",
-      "default": []
-    },
-    "trimpath": {
-      "type": "boolean",
-      "description": "For Go: trim source paths to share builds across worktrees. Defaults to true.\nA trimpath flag in GOFLAGS takes precedence."
-    },
-    "features": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "description": "For a Rust runner: Cargo features to turn on.",
-      "default": []
-    },
-    "filter": {
-      "type": "string",
-      "description": "Substring of the test names to run with the built-in Rust runner.\nA command-line `--filter` or `--case` overrides this default.",
-      "minLength": 1
-    },
-    "case-prefixes": {
-      "type": "array",
-      "items": {
-        "type": "string",
-        "minLength": 3,
-        "pattern": "^([_\\p{Alphabetic}][_\\p{Alphabetic}\\p{N}]*::)+$"
-      },
-      "description": "For native Rust cases: select module paths such as `api::read::`. A command-line\nfilter can only narrow this set. Select a native harness with lib, bins, tests or test.",
-      "minItems": 1
-    },
-    "run-ignored": {
-      "description": "For a Rust runner: whether cases marked `#[ignore]` run.",
-      "$ref": "#/$defs/RunIgnored"
-    },
-    "data-readers": {
-      "type": "object",
-      "additionalProperties": {
-        "type": "array",
-        "minItems": 1,
-        "items": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "description": "For a Rust target: which other packages read a data file of a package, each glob with its\nreaders. A reader is a package, as `\"api\"`, or one integration test of it, as\n`\"api --test fixtures\"`. Set, even empty, it promises that every other file in a package is\nread by that package and the packages built from it alone, so a run over a change that\nholds such files leaves the others out. Without it, such a change runs every package."
-    },
-    "target-dir": {
-      "type": "string",
-      "description": "For a Rust runner: Cargo's build folder, relative to the project root. Defaults to\nwhat Cargo picks."
-    },
-    "lib": {
-      "type": "boolean",
-      "description": "For a Rust target: select library tests."
-    },
-    "bins": {
-      "type": "boolean",
-      "description": "For a Rust target: select all binary targets."
-    },
-    "tests": {
-      "type": "boolean",
-      "description": "For a Rust target: select all test targets."
-    },
-    "test": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "description": "For a Rust target: select named integration test targets.",
-      "default": []
-    },
-    "doc": {
-      "type": "boolean",
-      "description": "For a Rust target: select only documentation tests."
-    },
-    "profile": {
-      "type": "string",
-      "description": "For a Rust target: the Cargo build profile. For CMake: the build type, such as `Release`.\nFor .NET: the build configuration.",
-      "minLength": 1
-    },
-    "parallel": {
-      "type": "boolean",
-      "description": "Whether the target can use more than one thread at once. A test runner's target can, unless\nthis is `false`: its tests then run one after another. A command can when it reads its number\nof threads from `FASTGATE_LEASE_THREADS`. fastgate sees that where `command`, `env` or `wrap`\nnames the variable, and `true` says it of a script that reads it."
-    },
-    "split": {
-      "type": "boolean",
-      "description": "For pytest: split the test files into groups that run side by side. Defaults to true."
-    },
-    "runtime": {
-      "description": "For Vitest, the runtime that starts its installed script. Defaults to Node.",
-      "$ref": "#/$defs/WebRuntime"
-    },
-    "test-files": {
-      "description": "For Bun, choose an exact set of files in place of `paths`.",
-      "$ref": "#/$defs/TestFiles"
-    },
-    "bunfig": {
-      "type": "string",
-      "description": "For Bun, a config file relative to the working directory."
-    },
-    "isolate": {
-      "type": "boolean",
-      "description": "For Bun: give each test file its own globals. Defaults to true."
-    },
-    "source": {
-      "type": "string",
-      "description": "For CMake: the folder of the top `CMakeLists.txt`, relative to the project root. Defaults\nto the project root."
-    },
-    "preset": {
-      "type": "string",
-      "description": "For CMake: the configure preset to start from.",
-      "minLength": 1
-    },
-    "configure": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "description": "For CMake: extra words for the configure call, such as `-DBUILD_TESTING=ON`.",
-      "default": []
-    },
-    "share-compiles": {
-      "type": "boolean",
-      "description": "For CMake: share compiled C and C++ files between the project's worktrees through\nfastgate's own store. Defaults to true. A compiler launcher of the project's own always\nwins."
-    },
-    "mode": {
-      "description": "For Unity: the test platform. Defaults to `edit`.",
-      "$ref": "#/$defs/UnityMode"
-    },
-    "wrap": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "description": "A command prefix every child of this target runs under, such as a memory guard:\n`[\"systemd-run\", \"--user\", \"--scope\", \"-p\", \"MemoryMax=8G\", \"--\"]`.",
-      "minItems": 1,
-      "prefixItems": [
-        {
-          "type": "string",
-          "minLength": 1
-        }
-      ]
-    },
-    "case-wrap": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "description": "A command prefix for each built-in Rust test case, such as `[\"fastgate\", \"wrap-db\"]`.",
-      "minItems": 1,
-      "prefixItems": [
-        {
-          "type": "string",
-          "minLength": 1
-        }
-      ]
-    },
-    "database": {
-      "type": "string",
-      "description": "The `[database.<name>]` whose fresh copy each launch of the target gets, used once and then\ndropped: each native Rust test case, the whole command, or each file of a per-file command.\nEvery test the launch runs shares that one copy. The run opens one session for the target,\nand each launch finds its copy in the variables of that table's `env` and in\n`DATABASE_URL`, with no other variable that leads to a database. A changed migration, seed,\nbuild script or hook script selects the target and invalidates its pass. For pytest, the\ncontroller's database with worker-urls-env."
-    },
-    "worker-urls-env": {
-      "type": "string",
-      "description": "For pytest with a database and split = false: the variable that receives the\nspace-separated private PostgreSQL URLs, one per xdist worker in index order.",
-      "minLength": 1,
-      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
-    },
-    "env": {
-      "type": "object",
-      "additionalProperties": {
-        "type": "string"
-      },
-      "description": "Variables set for every child of this target. In a value, `{root}` becomes the absolute path\nof the checkout that runs. Any other word in braces stays as written.",
-      "default": {}
-    },
-    "budget": {
-      "type": "string",
-      "description": "The time budget of one test case. Defaults to `test.budget` in the fast tier; a\nheavy-tier target sets its own. A case over its budget fails.",
-      "minLength": 1,
-      "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
-    },
-    "timeout": {
-      "type": "string",
-      "description": "The outer time limit of each process the target starts, as a backstop for a runner that\nhangs outside any one case. Past it, the target's processes are stopped and the target has\nnot run. Defaults to `60m`.",
-      "minLength": 1,
-      "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
-    },
-    "needs": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "description": "Steps, by name, that run before this target, once per run.",
-      "default": []
-    },
-    "selection": {
-      "$ref": "#/$defs/Selection",
-      "description": "Which runs include this target.",
-      "default": "default"
-    },
-    "tier": {
-      "description": "The tier this target runs in. Defaults to `general.tier`.",
-      "$ref": "#/$defs/Tier"
-    },
-    "reaches": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "description": "Targets or groups this target's own changes reach, followed until nothing new is added.",
-      "default": []
+      "description": "Services that every group of tests uses. A group's own are added. Normal: none."
     },
     "reads": {
       "type": "array",
       "items": {
-        "type": "string"
+        "type": [
+          "string",
+          "number",
+          "boolean"
+        ]
       },
-      "description": "Globs of paths that select this target whatever their owner, even when a rule ignores them.",
-      "default": []
+      "description": "Files that count for every group of tests and every `custom`. A group's own are added.\nNormal: none."
     },
-    "rewrites": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "description": "Project-relative files or globs of files that the target writes again during its run,\nfrom its keyed inputs, such as a fixture that a test edits and puts back, or files a test\ngenerates again. Each file is an input, counted by its content at the start also where Git\nignores it, and an edit to it selects the target. A fresh run whose file ends as it started\nkeeps its pass. Only add a file when this target is the only writer of the file during its\nrun. No `!` entry, absolute path, `.` or `..`. Like the boundaries, it must be committed.",
-      "default": []
-    },
-    "covered-by": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "description": "Targets that run this one's work too. When one of them is selected, this one is not run.",
-      "default": []
-    },
-    "description": {
-      "type": "string",
-      "description": "What the target checks."
-    },
-    "target": {
+    "env": {
       "type": "object",
       "additionalProperties": {
-        "$ref": "#/$defs/TargetDef"
+        "type": [
+          "string",
+          "number",
+          "boolean"
+        ]
       },
-      "description": "The targets that test this boundary, by name. Each belongs to it, so none says `boundary`.",
-      "default": {},
-      "propertyNames": {
-        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
-      }
+      "description": "Variables of all its tests and `custom`. They win over `checks.env`, name by name. Normal:\nnone.",
+      "default": {}
+    },
+    "wrap": {
+      "type": "array",
+      "items": {
+        "type": [
+          "string",
+          "number",
+          "boolean"
+        ]
+      },
+      "description": "Words that go before every program of its tests and `custom`. Normal: `checks.wrap`.",
+      "minItems": 1
+    },
+    "when": {
+      "default": "always",
+      "description": "Which runs include its tests and `custom`: `always`, `change` or `asked`. Normal: `always`.",
+      "$ref": "#/$defs/When"
+    },
+    "limit": {
+      "type": "string",
+      "description": "How long one whole group of tests or `custom` may take. Normal: `checks.limit`.",
+      "minLength": 1,
+      "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
+    },
+    "case-limit": {
+      "type": "string",
+      "description": "How long one single test may take. Normal: the language's file, then `checks.case-limit`.",
+      "minLength": 1,
+      "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
+    },
+    "parallel": {
+      "type": "boolean",
+      "description": "Whether its tests may run side by side. Normal: `checks.parallel`."
+    },
+    "reuse": {
+      "description": "Which earlier passes count: `true`, `whole` or `false`. Normal: `checks.reuse`.",
+      "$ref": "#/$defs/Reuse"
+    },
+    "variables": {
+      "$ref": "#/$defs/Kept",
+      "description": "Variables of the shell that its tests and `custom` see, besides those of `checks`."
+    },
+    "target-dir": {
+      "type": [
+        "string",
+        "number",
+        "boolean"
+      ],
+      "description": "Cargo's build folder for its tests. Only for Rust. Normal: the language's file."
+    },
+    "lint": {
+      "description": "The lint of its code. `false` turns it off. Normal: on, when the project has the tool.",
+      "$ref": "#/$defs/LintOrOff"
+    },
+    "format": {
+      "description": "The format check of its code. `false` turns it off. Normal: on, when the project has the\ntool.",
+      "$ref": "#/$defs/FormatOrOff"
+    },
+    "typecheck": {
+      "description": "The type check of its code. `false` turns it off. Normal: on, when the project has the tool.",
+      "$ref": "#/$defs/TypecheckOrOff"
+    },
+    "test": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Group"
+      },
+      "description": "Groups of tests, by name. `{}` says that there are none. Normal: one group, `unit`, with all\ntests."
+    },
+    "custom": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Custom"
+      },
+      "description": "Your own commands, by name, for what fastgate does not know. Normal: none."
     }
   },
   "required": [
     "paths"
   ],
-  "description": "`.fastgate/boundaries/<name>.toml`: one boundary, named after the file, and the targets that test it. Every path starts at the project root.",
+  "title": ".fastgate/boundaries/<name>.yaml",
+  "description": "`.fastgate/boundaries/<name>.yaml`. With only `paths` and `language`, lint, format, type check\nand all tests come by themselves. A group of tests is called `<file>.<group>`.",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "a boundary's file",
   "$defs": {
-    "TargetDef": {
+    "Language": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "rust",
+          "description": "Clippy, rustfmt and the tests of Cargo."
+        },
+        {
+          "type": "string",
+          "const": "python",
+          "description": "Ruff, mypy or ty, and pytest."
+        },
+        {
+          "type": "string",
+          "const": "typescript",
+          "description": "oxlint, oxfmt, `bun check` or tsc, and Vitest, Jest or Bun. JavaScript files may be among\nthem."
+        },
+        {
+          "type": "string",
+          "const": "javascript",
+          "description": "As TypeScript, without a type check."
+        },
+        {
+          "type": "string",
+          "const": "go",
+          "description": "The tests of `go test`."
+        },
+        {
+          "type": "string",
+          "const": "c",
+          "description": "C and C++, through CMake and CTest."
+        },
+        {
+          "type": "string",
+          "const": "csharp",
+          "description": "`dotnet test`."
+        }
+      ],
+      "description": "The language of the code. It brings its lint, format and type check and its tests."
+    },
+    "Roots": {
+      "anyOf": [
+        {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          }
+        }
+      ],
+      "description": "One folder, or a list of folders."
+    },
+    "ResourceUse": {
+      "anyOf": [
+        {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "The service as it is."
+        },
+        {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/ResourceOptions"
+          },
+          "description": "One name with its options.",
+          "minProperties": 1,
+          "maxProperties": 1
+        }
+      ],
+      "description": "One entry of `resources`: `database.postgres`, or `database.postgres: { refresh: each-test }`.\nThe file's name alone means all services of the file."
+    },
+    "ResourceOptions": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "description": {
-          "type": "string",
-          "description": "What the target checks."
-        },
-        "runner": {
-          "$ref": "#/$defs/Runner",
-          "description": "How the target runs. Required here when the boundary supplies no runner."
-        },
-        "paths": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "For a tool runner: files, directories or globs relative to its working folder. For pytest,\nVitest, Jest and Bun: the test folders or files to run, as the tool takes them.",
-          "default": []
-        },
-        "cache-inputs": {
-          "$ref": "#/$defs/CacheInputs",
-          "description": "Which files decide whether this target's earlier pass still holds, so a run can reuse it.\n`auto` uses the boundary and the runner's build inputs. `never` runs the target every time.\nOnly a gate with nothing else to run reuses its green result, for up to 24 hours.",
-          "default": "auto"
-        },
-        "path-independent": {
-          "type": "boolean",
-          "description": "Whether a pass made in one checkout serves the others of the repository. Set `false` when\nthe checkout's own path can change the result. Default `true`."
-        },
-        "resources": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
-          },
-          "description": "Named test resources. A target list replaces its boundary's list. An empty list clears it.",
-          "uniqueItems": true
-        },
-        "container-images": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "The images that this target's containers start from, such as `postgres:17`, by the names that\nDocker or Podman knows them by. Naming them promises that the containers keep nothing that\nchanges a result, so the target can reuse a pass until an image has another ID. Without\nit, a target whose command or script starts containers always runs.",
-          "default": []
-        },
-        "git-ignore": {
-          "type": "boolean",
-          "description": "Does nothing any more, and stays so that an older config loads. fastgate decides which files\nthat Git ignores a pass counts. `.fastignore`, `include` and `reads` change that."
-        },
-        "rung": {
-          "$ref": "#/$defs/Rung",
-          "description": "The gate rung this target belongs to.",
-          "default": "test"
-        },
-        "root": {
-          "type": "string",
-          "description": "For a tool runner: the working folder relative to the project root."
-        },
-        "launcher": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "For a tool runner, Vitest, Jest and Bun: words before fastgate appends the tool.\nEnd a web launcher with `{args}` to invoke a project command directly with the native\npaths, reporter and flags. A project driver selects its own inputs and always runs fresh.",
-          "default": []
-        },
-        "executable": {
-          "type": "string",
-          "description": "For a tool runner: path to the tool binary. For pytest: the Python to run it with. For\nVitest, Jest, Bun and Unity: the tool or the Editor, when the one fastgate finds is wrong."
-        },
-        "version": {
-          "type": "string",
-          "description": "For a tool runner: the exact version the project accepts."
-        },
-        "project-file": {
-          "type": "string",
-          "description": "For tsc: the TypeScript project file, relative to the tool's working folder. For .NET: the\nsolution or project to test, relative to the project root."
+        "refresh": {
+          "description": "`true`: fresh once, and this group has the service to itself. `each-test`: a copy for each\ntest. Normal: the tests use the service as it is.",
+          "$ref": "#/$defs/Fresh"
         },
         "args": {
-          "type": "array",
-          "items": {
-            "type": "string"
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
           },
-          "description": "Extra options for tools that report per-file coverage, and for pytest, Vitest, Jest, Bun,\n`dotnet test` and CTest.",
-          "default": []
+          "description": "Other values for the service's `args`. They give a service of its own.",
+          "default": {}
         },
-        "follows": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "For a check rung: test targets, groups or check units whose selection selects this unit.",
-          "default": []
-        },
-        "cwd": {
-          "type": "string",
-          "description": "Working directory for this target. Defaults to the project root."
-        },
-        "parts": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "For `runner = \"parts\"`: names of opt-in leaf targets, in execution order.",
-          "minItems": 1
-        },
-        "command": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "For `runner = \"command\"`: the program and its arguments, run from the project root.\nSupply this or `per-file`.",
-          "minItems": 1,
-          "prefixItems": [
-            {
-              "type": "string",
-              "minLength": 1
-            }
-          ]
-        },
-        "per-file": {
-          "description": "For `runner = \"command\"`: launch one command per tracked file matched by the globs.",
-          "$ref": "#/$defs/PerFileDef"
-        },
-        "junit": {
+        "at-once": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "description": "So many of this group's tests may use the service at the same time. Normal: as the service\nsays."
+        }
+      },
+      "description": "How this group of tests uses the service."
+    },
+    "Fresh": {
+      "anyOf": [
+        {
           "type": "boolean",
-          "description": "For `runner = \"command\"`: the command writes a JUnit XML report, for one result per test\ncase. fastgate names a fresh file for each run and passes its path in `FASTGATE_JUNIT` and\nin place of `{junit}` in the command's arguments. A per-file command gets a fresh\nreport for each file. Without it, the exit status decides whether the launch passed."
+          "description": "`true`: fresh once for the group, which has the service to itself."
         },
-        "manifest": {
+        {
+          "$ref": "#/$defs/FreshWord",
+          "description": "`each-test`: a copy for each test."
+        }
+      ],
+      "description": "How fresh a group of tests wants a service."
+    },
+    "FreshWord": {
+      "type": "string",
+      "enum": [
+        "each-test"
+      ],
+      "description": "The word that `refresh` takes in a boundary."
+    },
+    "When": {
+      "oneOf": [
+        {
           "type": "string",
-          "description": "For a Rust runner: the `Cargo.toml` of the workspace or package to test, relative to\nthe project root. Defaults to `Cargo.toml`."
+          "const": "always",
+          "description": "Every run and every gate that its files reach."
         },
-        "packages": {
+        {
+          "type": "string",
+          "const": "change",
+          "description": "Only when a file that it reads changed."
+        },
+        {
+          "type": "string",
+          "const": "asked",
+          "description": "Only when someone names it."
+        }
+      ],
+      "description": "Which runs include a check."
+    },
+    "Reuse": {
+      "oneOf": [
+        {
+          "const": true,
+          "description": "The pass of a whole target, and of the packages of a Rust target that a change reaches."
+        },
+        {
+          "const": "whole",
+          "description": "The pass of a whole target only."
+        },
+        {
+          "const": false,
+          "description": "None. Every run behaves as with `--no-cache`."
+        }
+      ]
+    },
+    "Kept": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "keep": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
           },
-          "description": "For Rust: packages as `cargo -p` takes them, or Cargo's default. For Go: package\npatterns as `go test` takes them, or `./...` when empty.",
+          "description": "Names that are handed on. Their values count for the pass. Normal: none.",
+          "default": []
+        }
+      },
+      "description": "Which variables of the shell a boundary adds."
+    },
+    "LintOrOff": {
+      "anyOf": [
+        {
+          "type": "boolean",
+          "description": "`false`: there is none."
+        },
+        {
+          "$ref": "#/$defs/Lint"
+        }
+      ],
+      "description": "A check that comes by itself: `false` turns it off, a table changes it."
+    },
+    "Lint": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "except": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Files that are not checked. They still count for the tests. Normal: none.",
           "default": []
         },
-        "trimpath": {
-          "type": "boolean",
-          "description": "For Go: trim source paths to share builds across worktrees. Defaults to true.\nA trimpath flag in GOFLAGS takes precedence."
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "More words for the tool, such as `[--, -Dwarnings]`. Normal: none.",
+          "default": []
+        },
+        "platform": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "The system it looks at. Only for Rust. Normal: the boundary's."
         },
         "features": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
           },
-          "description": "For a Rust runner: Cargo features to turn on.",
-          "default": []
+          "description": "Cargo features. Only for Rust. Normal: the packages' own."
         },
-        "filter": {
-          "type": "string",
-          "description": "Substring of the test names to run with the built-in Rust runner.\nA command-line `--filter` or `--case` overrides this default.",
-          "minLength": 1
+        "all-targets": {
+          "type": "boolean",
+          "description": "Clippy also checks tests, examples and benches. Only for Rust. Normal: the language's file."
         },
-        "case-prefixes": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 3,
-            "pattern": "^([_\\p{Alphabetic}][_\\p{Alphabetic}\\p{N}]*::)+$"
-          },
-          "description": "For native Rust cases: select module paths such as `api::read::`. A command-line\nfilter can only narrow this set. Select a native harness with lib, bins, tests or test.",
-          "minItems": 1
+        "no-deps": {
+          "type": "boolean",
+          "description": "Clippy leaves out the packages of other people. Only for Rust. Normal: the language's file."
         },
-        "run-ignored": {
-          "description": "For a Rust runner: whether cases marked `#[ignore]` run.",
-          "$ref": "#/$defs/RunIgnored"
-        },
-        "data-readers": {
+        "also": {
           "type": "object",
           "additionalProperties": {
-            "type": "array",
-            "minItems": 1,
-            "items": {
-              "type": "string",
-              "minLength": 1
-            }
+            "$ref": "#/$defs/More"
           },
-          "description": "For a Rust target: which other packages read a data file of a package, each glob with its\nreaders. A reader is a package, as `\"api\"`, or one integration test of it, as\n`\"api --test fixtures\"`. Set, even empty, it promises that every other file in a package is\nread by that package and the packages built from it alone, so a run over a change that\nholds such files leaves the others out. Without it, such a change runs every package."
-        },
-        "target-dir": {
-          "type": "string",
-          "description": "For a Rust runner: Cargo's build folder, relative to the project root. Defaults to\nwhat Cargo picks."
-        },
-        "lib": {
-          "type": "boolean",
-          "description": "For a Rust target: select library tests."
-        },
-        "bins": {
-          "type": "boolean",
-          "description": "For a Rust target: select all binary targets."
-        },
-        "tests": {
-          "type": "boolean",
-          "description": "For a Rust target: select all test targets."
-        },
-        "test": {
+          "description": "More runs of this check, by name, with other flags or for another system. One is called\n`<boundary>.lint-<name>`. Normal: none."
+        }
+      },
+      "description": "The lint of the code. It waits for nothing."
+    },
+    "More": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "flags": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
           },
-          "description": "For a Rust target: select named integration test targets.",
+          "description": "More words for the tool. Normal: none.",
           "default": []
         },
-        "doc": {
-          "type": "boolean",
-          "description": "For a Rust target: select only documentation tests."
+        "platform": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "The system it looks at. Only for Rust. Normal: the boundary's."
         },
-        "profile": {
-          "type": "string",
-          "description": "For a Rust target: the Cargo build profile. For CMake: the build type, such as `Release`.\nFor .NET: the build configuration.",
-          "minLength": 1
-        },
-        "parallel": {
-          "type": "boolean",
-          "description": "Whether the target can use more than one thread at once. A test runner's target can, unless\nthis is `false`: its tests then run one after another. A command can when it reads its number\nof threads from `FASTGATE_LEASE_THREADS`. fastgate sees that where `command`, `env` or `wrap`\nnames the variable, and `true` says it of a script that reads it."
-        },
-        "split": {
-          "type": "boolean",
-          "description": "For pytest: split the test files into groups that run side by side. Defaults to true."
-        },
-        "runtime": {
-          "description": "For Vitest, the runtime that starts its installed script. Defaults to Node.",
-          "$ref": "#/$defs/WebRuntime"
-        },
-        "test-files": {
-          "description": "For Bun, choose an exact set of files in place of `paths`.",
-          "$ref": "#/$defs/TestFiles"
-        },
-        "bunfig": {
-          "type": "string",
-          "description": "For Bun, a config file relative to the working directory."
-        },
-        "isolate": {
-          "type": "boolean",
-          "description": "For Bun: give each test file its own globals. Defaults to true."
-        },
-        "source": {
-          "type": "string",
-          "description": "For CMake: the folder of the top `CMakeLists.txt`, relative to the project root. Defaults\nto the project root."
-        },
-        "preset": {
-          "type": "string",
-          "description": "For CMake: the configure preset to start from.",
-          "minLength": 1
-        },
-        "configure": {
+        "features": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
           },
-          "description": "For CMake: extra words for the configure call, such as `-DBUILD_TESTING=ON`.",
+          "description": "Cargo features. Only for Rust. Normal: the packages' own."
+        }
+      },
+      "description": "One more run of a lint or a type check. It takes nothing from the first run."
+    },
+    "FormatOrOff": {
+      "anyOf": [
+        {
+          "type": "boolean",
+          "description": "`false`: there is none."
+        },
+        {
+          "$ref": "#/$defs/Format"
+        }
+      ],
+      "description": "A check that comes by itself: `false` turns it off, a table changes it."
+    },
+    "Format": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "except": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Files that are not checked. They still count for the tests. Normal: none.",
           "default": []
         },
-        "share-compiles": {
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "More words for the tool. Normal: none.",
+          "default": []
+        }
+      },
+      "description": "The format check of the code. It waits for nothing."
+    },
+    "TypecheckOrOff": {
+      "anyOf": [
+        {
           "type": "boolean",
-          "description": "For CMake: share compiled C and C++ files between the project's worktrees through\nfastgate's own store. Defaults to true. A compiler launcher of the project's own always\nwins."
+          "description": "`false`: there is none."
         },
-        "mode": {
-          "description": "For Unity: the test platform. Defaults to `edit`.",
-          "$ref": "#/$defs/UnityMode"
-        },
-        "wrap": {
+        {
+          "$ref": "#/$defs/Typecheck"
+        }
+      ],
+      "description": "A check that comes by itself: `false` turns it off, a table changes it."
+    },
+    "Typecheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "except": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
           },
-          "description": "A command prefix every child of this target runs under, such as a memory guard:\n`[\"systemd-run\", \"--user\", \"--scope\", \"-p\", \"MemoryMax=8G\", \"--\"]`.",
-          "minItems": 1,
-          "prefixItems": [
-            {
-              "type": "string",
-              "minLength": 1
-            }
-          ]
+          "description": "Files that are not checked. They still count for the tests. Normal: none.",
+          "default": []
         },
-        "case-wrap": {
+        "flags": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
           },
-          "description": "A command prefix for each built-in Rust test case, such as `[\"fastgate\", \"wrap-db\"]`.",
-          "minItems": 1,
-          "prefixItems": [
-            {
-              "type": "string",
-              "minLength": 1
-            }
-          ]
+          "description": "More words for the tool. Normal: none.",
+          "default": []
         },
-        "database": {
-          "type": "string",
-          "description": "The `[database.<name>]` whose fresh copy each launch of the target gets, used once and then\ndropped: each native Rust test case, the whole command, or each file of a per-file command.\nEvery test the launch runs shares that one copy. The run opens one session for the target,\nand each launch finds its copy in the variables of that table's `env` and in\n`DATABASE_URL`, with no other variable that leads to a database. A changed migration, seed,\nbuild script or hook script selects the target and invalidates its pass. For pytest, the\ncontroller's database with worker-urls-env."
+        "platform": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "The system it looks at. Only for Rust. Normal: the boundary's."
         },
-        "worker-urls-env": {
-          "type": "string",
-          "description": "For pytest with a database and split = false: the variable that receives the\nspace-separated private PostgreSQL URLs, one per xdist worker in index order.",
-          "minLength": 1,
-          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+        "features": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Cargo features. Only for Rust. Normal: the packages' own."
         },
-        "env": {
+        "all-targets": {
+          "type": "boolean",
+          "description": "Clippy also checks tests, examples and benches. Only for Rust. Normal: the language's file."
+        },
+        "no-deps": {
+          "type": "boolean",
+          "description": "Clippy leaves out the packages of other people. Only for Rust. Normal: the language's file."
+        },
+        "project": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "The tool's own project file, such as another `tsconfig.json`. Normal: what the tool finds."
+        },
+        "recipes": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Recipes that make files which the type check reads. The boundary's own `recipes` are for its\ntests only. Normal: none.",
+          "default": []
+        },
+        "also": {
           "type": "object",
           "additionalProperties": {
-            "type": "string"
+            "$ref": "#/$defs/More"
           },
-          "description": "Variables set for every child of this target. In a value, `{root}` becomes the absolute path\nof the checkout that runs. Any other word in braces stays as written.",
-          "default": {}
+          "description": "More runs of this check, by name, with other flags or for another system. One is called\n`<boundary>.typecheck-<name>`. Normal: none."
+        }
+      },
+      "description": "The type check of the code."
+    },
+    "Group": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "What the tests check. Normal: none."
         },
-        "budget": {
-          "type": "string",
-          "description": "The time budget of one test case. Defaults to `test.budget` in the fast tier; a\nheavy-tier target sets its own. A case over its budget fails.",
-          "minLength": 1,
-          "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
+        "when": {
+          "description": "`always`, `change` for runs where a file that it reads changed, or `asked` for only when\nsomeone names it. Normal: the boundary's.",
+          "$ref": "#/$defs/When"
         },
-        "timeout": {
-          "type": "string",
-          "description": "The outer time limit of each process the target starts, as a backstop for a runner that\nhangs outside any one case. Past it, the target's processes are stopped and the target has\nnot run. Defaults to `60m`.",
-          "minLength": 1,
-          "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
-        },
-        "needs": {
+        "packages": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
           },
-          "description": "Steps, by name, that run before this target, once per run.",
+          "description": "Packages whose tests run, for Rust and Go. Normal: every package of the boundary."
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Test files, as globs from the project's main folder. A `!` leaves files out, and the last\nmatch wins. A folder means the tool's test files below it. For Python, TypeScript and\nJavaScript. Normal: every test of the boundary."
+        },
+        "features": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Cargo features. Normal: the packages' own."
+        },
+        "programs": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "For Rust: `lib`, `bins`, `tests` for all test files, `doc`, or the name of one test file.\nNormal: all."
+        },
+        "only": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Modules, such as `login::`, or parts of names: only these tests. Normal: all."
+        },
+        "except": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Modules or parts of names that this group leaves out. Normal: none.",
           "default": []
         },
-        "selection": {
-          "$ref": "#/$defs/Selection",
-          "description": "Which runs include this target.",
-          "default": "default"
+        "ignored": {
+          "default": "skip",
+          "description": "For Rust, tests marked `#[ignore]`: `skip`, `only` or `all`. Normal: `skip`.",
+          "$ref": "#/$defs/Ignored"
         },
-        "tier": {
-          "description": "The tier this target runs in. Defaults to `general.tier`.",
-          "$ref": "#/$defs/Tier"
+        "tool": {
+          "description": "The test runner, for a language with a choice: `vitest`, `jest` or `bun`. Normal: the one of\nthe language's file.",
+          "$ref": "#/$defs/TestTool"
         },
-        "reaches": {
+        "recipes": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
           },
-          "description": "Targets or groups this target's own changes reach, followed until nothing new is added.",
+          "description": "Recipes that must be done first, besides those of the boundary. Normal: none.",
+          "default": []
+        },
+        "resources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ResourceUse"
+          },
+          "description": "Services that the tests use, besides those of the boundary. Normal: none."
+        },
+        "after": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Groups that run first, when they are part of the run. Only the order. Normal: none.",
           "default": []
         },
         "reads": {
           "type": "array",
           "items": {
-            "type": "string"
-          },
-          "description": "Globs of paths that select this target whatever their owner, even when a rule ignores them.",
-          "default": []
-        },
-        "rewrites": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Project-relative files or globs of files that the target writes again during its run,\nfrom its keyed inputs, such as a fixture that a test edits and puts back, or files a test\ngenerates again. Each file is an input, counted by its content at the start also where Git\nignores it, and an edit to it selects the target. A fresh run whose file ends as it started\nkeeps its pass. Only add a file when this target is the only writer of the file during its\nrun. No `!` entry, absolute path, `.` or `..`. Like the boundaries, it must be committed.",
-          "default": []
-        },
-        "covered-by": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Targets that run this one's work too. When one of them is selected, this one is not run.",
-          "default": []
-        }
-      },
-      "allOf": [
-        {
-          "if": {
-            "required": [
-              "per-file"
+            "type": [
+              "string",
+              "number",
+              "boolean"
             ]
           },
-          "then": {
-            "properties": {
-              "runner": {
-                "const": "command"
-              }
-            }
-          }
-        }
-      ],
-      "description": "One check fastgate can run. Its boundary supplies any settings left out here.",
-      "not": {
-        "required": [
-          "command",
-          "per-file"
-        ]
-      }
-    },
-    "Tier": {
-      "type": "string",
-      "enum": [
-        "fast",
-        "heavy"
-      ],
-      "description": "The tier a target runs in."
-    },
-    "Selection": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "default",
-          "description": "In the full run, and selected by changes."
+          "description": "Files that count besides the boundary's `reads` and the ones that fastgate finds itself.\nNormal: none.",
+          "default": []
         },
-        {
-          "type": "string",
-          "const": "affected",
-          "description": "Selected by changes, but not part of the full run."
-        },
-        {
-          "type": "string",
-          "const": "opt-in",
-          "description": "Only by name: never selected by changes, never in the full run."
-        }
-      ],
-      "description": "Which runs include a target."
-    },
-    "UnityMode": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "edit",
-          "description": "In the Editor itself."
-        },
-        {
-          "type": "string",
-          "const": "play",
-          "description": "In play mode."
-        }
-      ],
-      "description": "Where a Unity project's tests run."
-    },
-    "TestFiles": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "root": {
-          "type": "string",
-          "description": "Folder relative to the project root. Defaults to the test working folder.\nA prepared copy can run the same relative paths from a different working folder."
-        },
-        "patterns": {
+        "looks": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
           },
-          "description": "Globs relative to this folder, in order. Include a match, or exclude it with a leading `!`.\nThe last match wins. At least one file must match.",
+          "description": "Paths where only it counts whether something is there. Normal: none.",
+          "default": []
+        },
+        "writes": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Files in the project that the tests write again. Normal: none.",
+          "default": []
+        },
+        "request": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Requested"
+          },
+          "description": "What must be different in each run, by the variable that gets it: `port`, `name` or\n`folder`. Each program that fastgate starts gets its own. Normal: none.",
+          "default": {}
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Variables of the tests. `{NAME}` takes a value of `args`, `request` or an exported name of a\nservice. They win over the boundary's, name by name. Normal: none.",
+          "default": {}
+        },
+        "args": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Values for `{name}` in `env` and `flags`. Normal: none.",
+          "default": {}
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "More words for the test program. Normal: none.",
+          "default": []
+        },
+        "container-images": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Images that the tests' own code starts, such as `redis:8`. Another image behind the name\nends the pass. Normal: none.",
+          "default": []
+        },
+        "root": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "The folder where the tests start. Normal: the folder of the package."
+        },
+        "wrap": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Words that go before the test program. Normal: the boundary's.",
           "minItems": 1
+        },
+        "limit": {
+          "type": "string",
+          "description": "How long the whole group may take. Normal: the boundary's.",
+          "minLength": 1,
+          "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
+        },
+        "case-limit": {
+          "type": "string",
+          "description": "How long one test may take. Normal: the boundary's.",
+          "minLength": 1,
+          "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
+        },
+        "parallel": {
+          "type": "boolean",
+          "description": "Whether the tests may run side by side. Normal: the boundary's."
+        },
+        "reuse": {
+          "description": "Which earlier passes count: `true`, `whole` or `false`. Normal: the boundary's.",
+          "$ref": "#/$defs/Reuse"
+        },
+        "build-type": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "How the tests are built, such as `release`. For Rust, C and C#. Normal: the language's file.",
+          "minLength": 1
+        },
+        "target-dir": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "Cargo's build folder. Only for Rust. Normal: the boundary's."
+        },
+        "project": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "For C#: the solution or project to test. Normal: what .NET finds."
+        },
+        "runtime": {
+          "description": "For Vitest: the program that runs it. Normal: the language's file.",
+          "$ref": "#/$defs/WebRuntime"
+        },
+        "bunfig": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "For Bun: its settings file. Normal: the language's file."
+        },
+        "isolate": {
+          "type": "boolean",
+          "description": "For Bun: each test file has its own globals. Normal: the language's file."
+        },
+        "split": {
+          "type": "boolean",
+          "description": "For pytest: run the test files in several groups side by side. Normal: the language's file."
         }
       },
-      "required": [
-        "patterns"
+      "description": "A group of tests: which tests, what they wait for and what they use."
+    },
+    "Ignored": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "skip",
+          "description": "Only tests without the mark."
+        },
+        {
+          "type": "string",
+          "const": "only",
+          "description": "Only tests with the mark."
+        },
+        {
+          "type": "string",
+          "const": "all",
+          "description": "Both."
+        }
       ],
-      "description": "An exact Bun file selection, evaluated over Git-visible files."
+      "description": "Which tests marked `#[ignore]` run."
+    },
+    "TestTool": {
+      "type": "string",
+      "enum": [
+        "pytest",
+        "vitest",
+        "jest",
+        "bun"
+      ],
+      "description": "The test runner of a group, where the language has more than one."
+    },
+    "Requested": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "port",
+          "description": "A free port of this computer."
+        },
+        {
+          "type": "string",
+          "const": "name",
+          "description": "A name that nobody else on this computer uses, of letters, digits and hyphens."
+        },
+        {
+          "type": "string",
+          "const": "folder",
+          "description": "An empty folder, deleted afterwards."
+        }
+      ],
+      "description": "One thing that fastgate gives out so that no two runs share it."
     },
     "WebRuntime": {
       "type": "string",
@@ -897,67 +979,212 @@
       ],
       "description": "Runtime for a project's installed Vitest script."
     },
-    "RunIgnored": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "default",
-          "description": "Only cases not marked `#[ignore]`."
-        },
-        {
-          "type": "string",
-          "const": "only",
-          "description": "Only cases marked `#[ignore]`."
-        },
-        {
-          "type": "string",
-          "const": "all",
-          "description": "Both."
-        }
-      ],
-      "description": "Which cases marked `#[ignore]` a Rust target runs."
-    },
-    "PerFileDef": {
+    "Custom": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "files": {
+        "type": {
+          "$ref": "#/$defs/Kind",
+          "description": "What kind of check it is, which is where it stands in the gate: `lint`, `format`,\n`typecheck`, `test` or `check`."
+        },
+        "run": {
           "type": "array",
           "items": {
-            "type": "string",
-            "minLength": 1
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
           },
-          "description": "Project-relative globs. Each matching tracked file is one case.",
+          "description": "The command. With `each`, `{file}` is the file. With `report`, the command writes its list\nof tests to the file in `$FASTGATE_JUNIT`, which is also `{junit}`.",
           "minItems": 1
         },
-        "command": {
+        "each": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
           },
-          "description": "Program and arguments with a separate `{file}` argument for the selected file.",
-          "minItems": 2,
-          "contains": {
-            "const": "{file}"
+          "description": "One run for each file that Git tracks and one of these globs matches. Normal: one run."
+        },
+        "report": {
+          "description": "`junit`: the command writes a list of its tests. Normal: none, and the exit code says\nwhether it is green.",
+          "$ref": "#/$defs/Report"
+        },
+        "description": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "What the command checks. Normal: none."
+        },
+        "when": {
+          "description": "`always`, `change` or `asked`. Normal: the boundary's.",
+          "$ref": "#/$defs/When"
+        },
+        "recipes": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
           },
-          "prefixItems": [
-            {
-              "type": "string",
-              "minLength": 1,
-              "not": {
-                "const": "{file}"
-              }
-            }
-          ]
+          "description": "Recipes that must be done first. Normal: none.",
+          "default": []
+        },
+        "resources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ResourceUse"
+          },
+          "description": "Services that it uses. Normal: none."
+        },
+        "after": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Checks that run first, when they are part of the run. Only the order. Normal: none.",
+          "default": []
+        },
+        "reads": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Files that count besides the boundary's own and those of `uses`. `[]` says that there is\nnothing else. Normal: not known, and then it runs every time."
+        },
+        "looks": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Paths where only it counts whether something is there. Normal: none.",
+          "default": []
+        },
+        "writes": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Files in the project that it writes again. Normal: none.",
+          "default": []
+        },
+        "request": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Requested"
+          },
+          "description": "What must be different in each run, by the variable that gets it. Normal: none.",
+          "default": {}
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Variables of the command. They win over the boundary's, name by name. Normal: none.",
+          "default": {}
+        },
+        "args": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Values for `{name}` in `run` and `env`. Normal: none.",
+          "default": {}
+        },
+        "container-images": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Images that the command starts. Normal: none.",
+          "default": []
+        },
+        "root": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "The folder where the command starts. `reads` and `writes` start at the main folder all the\nsame. Normal: the project's main folder."
+        },
+        "wrap": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Words that go before the command. Normal: the boundary's.",
+          "minItems": 1
+        },
+        "limit": {
+          "type": "string",
+          "description": "How long it may take. Normal: the boundary's.",
+          "minLength": 1,
+          "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
+        },
+        "case-limit": {
+          "type": "string",
+          "description": "How long one test of its `report`, or one file of `each`, may take. Normal: the boundary's,\nand none for a command without `report` and `each`.",
+          "minLength": 1,
+          "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
+        },
+        "parallel": {
+          "type": "boolean",
+          "description": "Whether it uses more than one thread, as many as `$FASTGATE_LEASE_THREADS` says. Normal:\n`false`, unless the command names that variable.",
+          "default": false
+        },
+        "reuse": {
+          "description": "`false`: it runs every time. Normal: the boundary's.",
+          "$ref": "#/$defs/Reuse"
         }
       },
       "required": [
-        "files",
-        "command"
+        "type",
+        "run"
       ],
-      "description": "The command template and its tracked file inventory."
+      "description": "A command of the project's own, for a language or a tool that fastgate does not know."
     },
-    "Rung": {
+    "Kind": {
       "type": "string",
       "enum": [
         "lint",
@@ -966,116 +1193,17 @@
         "test",
         "check"
       ],
-      "description": "The gate rung a target belongs to."
+      "description": "The kind of a check, which is its place in the gate."
     },
-    "CacheInputs": {
+    "Report": {
       "oneOf": [
         {
           "type": "string",
-          "const": "auto",
-          "description": "The target's boundary, dependencies, declared reads, and inputs named by the build tool."
-        },
-        {
-          "type": "string",
-          "const": "declared",
-          "description": "The target reads nothing in the checkout but what its rules, `reads` and packages name. A unit\ntakes it as `auto`."
-        },
-        {
-          "type": "string",
-          "const": "never",
-          "description": "No files can tell, such as for a test that calls a live service: the target always runs. Only\na gate with nothing else to run reuses its green result, for a day and with a note."
+          "const": "junit",
+          "description": "A JUnit XML file."
         }
       ],
-      "description": "Which files decide whether a target's earlier pass still holds."
-    },
-    "Runner": {
-      "oneOf": [
-        {
-          "type": "string",
-          "enum": [
-            "ruff",
-            "oxlint",
-            "oxfmt",
-            "mypy",
-            "ty",
-            "tsc",
-            "bun-check",
-            "clippy",
-            "rustfmt"
-          ]
-        },
-        {
-          "type": "string",
-          "const": "command",
-          "description": "Runs `command` and judges it by its exit code, or by the JUnit file it writes."
-        },
-        {
-          "type": "string",
-          "const": "rust",
-          "description": "Runs Rust tests with the built-in per-case runner."
-        },
-        {
-          "type": "string",
-          "const": "go",
-          "description": "Runs Go tests in the selected packages."
-        },
-        {
-          "type": "string",
-          "const": "pytest",
-          "description": "Runs a Python project's tests with pytest."
-        },
-        {
-          "type": "string",
-          "const": "vitest",
-          "description": "Runs TypeScript and JavaScript tests with Vitest."
-        },
-        {
-          "type": "string",
-          "const": "jest",
-          "description": "Runs TypeScript and JavaScript tests with Jest."
-        },
-        {
-          "type": "string",
-          "const": "bun",
-          "description": "Runs TypeScript and JavaScript tests with `bun test`."
-        },
-        {
-          "type": "string",
-          "const": "cmake",
-          "description": "Builds a C or C++ project with CMake and runs its tests with CTest."
-        },
-        {
-          "type": "string",
-          "const": "dotnet",
-          "description": "Builds a .NET solution and runs its tests with `dotnet test`."
-        },
-        {
-          "type": "string",
-          "const": "unity",
-          "description": "Runs a Unity project's tests in the Editor."
-        },
-        {
-          "type": "string",
-          "const": "parts",
-          "description": "Runs named leaf targets in a fixed order as one target."
-        }
-      ],
-      "description": "How a target runs. Each runner arrives with the stage that builds it."
-    },
-    "Docs": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "exclude",
-          "description": "Leave documentation out: an edit to it selects no test and keeps every pass. An `include`\nor a target's `reads` still counts the doc it names."
-        },
-        {
-          "type": "string",
-          "const": "include",
-          "description": "Count documentation like any other file of the boundary."
-        }
-      ],
-      "description": "Whether documentation counts as an input of a boundary."
+      "description": "How a command tells its tests."
     }
   }
 }

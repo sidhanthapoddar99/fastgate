@@ -1,247 +1,122 @@
-//! JSON Schemas for each config file, so an editor checks the same keys the loader reads. The
-//! program carries the schema of the merged project config and the global one, and takes each
-//! file's own from the merged one. It does not carry the code that writes them, which is larger. A test generates them from the types again and fails when a file is stale.
+//! The JSON Schema of each kind of config file, so an editor checks the same keys the loader reads.
+//! The program carries the committed schemas and not the code that writes them, which is larger. A
+//! test makes them from the types again and fails when one is stale.
 
 #[cfg(test)]
 mod generated;
+#[cfg(test)]
+mod samples;
 
-use crate::config::load::FASTIGNORE;
+use crate::config::form::keys::words::Language;
 use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::LazyLock;
 
-const MERGED: &str = include_str!("../../../../../../schemas/fastgate.merged.schema.json");
-const GLOBAL: &str = include_str!("../../../../../../schemas/fastgate.global.schema.json");
-
-/// The schema of the project's whole config, every file merged: every required key, exactly one
-/// action per rule and one edge kind per group. No one file holds all of it.
-pub fn merged() -> Value {
-    committed(MERGED)
+/// One kind of config file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum File {
+    /// `fastgate.yaml` of a project.
+    Project,
+    Language(Language),
+    Recipe,
+    Resource,
+    Boundary,
+    Skip,
+    /// `fastgate.yaml` in fastgate's home.
+    Home,
+    /// The one language file that the home takes.
+    HomeRust,
 }
 
-/// The schema of `fastgate.toml`: the merged config without what has files of its own.
-pub fn project() -> Value {
-    project_of(merged())
-}
-
-/// The schema of one boundary's file, `.fastgate/boundaries/<name>.toml`.
-pub fn boundary() -> Value {
-    boundary_of(merged())
-}
-
-/// The schema of a part that merges into the project's config, such as an included file,
-/// `fastgate.extra.json` or `fastgate.local.toml`, so a key another layer may supply is never
-/// required here. A rule and a skipped case are whole in the file that writes them, because they
-/// join and never merge, so each keeps every rule of [`merged`]. The extra JSON may name its
-/// `$schema`.
-pub fn fragment() -> Value {
-    part_of(merged())
-}
-
-/// The top-level keys of the merged config that `fastgate.toml` does not hold, each with the file
-/// that does.
-pub(super) const OWN_FILES: [(&str, &str); 4] = [
-    ("boundary", ".fastgate/boundaries/<name>.toml"),
-    ("target", ".fastgate/boundaries/<name>.toml"),
-    ("ignore", FASTIGNORE),
-    ("resource", ".fastgate/resources/<name>.yaml"),
-];
-
-/// The merged keys as [`OWN_FILES`] hold them: a target's file already says its boundary.
-pub(super) fn own_files(mut merged: Value) -> Value {
-    take_property(&mut merged["$defs"]["TargetDef"], "boundary");
-    merged
-}
-
-fn project_of(mut v: Value) -> Value {
-    for (key, _) in OWN_FILES {
-        take_property(&mut v, key);
-    }
-    title(
-        &mut v,
-        "fastgate.toml",
-        "`fastgate.toml`, at the project root: the settings of the whole project. The root is the \
-         base of every path in it.",
-    );
-    reachable(&mut v);
-    v
-}
-
-/// Schema of a single named service file.
-pub fn resource() -> Value {
-    resource_of(merged())
-}
-
-fn resource_of(mut v: Value) -> Value {
-    let mut own = v["$defs"]["ResourceDef"].take();
-    own["$schema"] = v["$schema"].take();
-    own["$defs"] = v["$defs"].take();
-    reachable(&mut own);
-    own
-}
-
-fn boundary_of(mut v: Value) -> Value {
-    let named = |v: &Value, name: &str| v["$defs"][name].clone();
-    let mut own = named(&v, "BoundaryDef");
-    let mut target = v["properties"]["target"].clone();
-    target["description"] = Value::from(
-        "The targets that test this boundary, by name. Each belongs to it, so none says `boundary`.",
-    );
-    own["properties"]["target"] = target;
-    own["$schema"] = v["$schema"].clone();
-    take_property(&mut v["$defs"]["TargetDef"], "boundary");
-    own["$defs"] = v["$defs"].take();
-    title(
-        &mut own,
-        "a boundary's file",
-        "`.fastgate/boundaries/<name>.toml`: one boundary, named after the file, and the targets \
-         that test it. Every path starts at the project root.",
-    );
-    reachable(&mut own);
-    own
-}
-
-fn title(v: &mut Value, title: &str, description: &str) {
-    v["title"] = Value::from(title);
-    v["description"] = Value::from(description);
-}
-
-/// Takes the property `key` out of a table's schema, and out of the keys it requires.
-fn take_property(table: &mut Value, key: &str) {
-    if let Some(props) = table.get_mut("properties").and_then(Value::as_object_mut) {
-        props.remove(key);
-    }
-    let left = table.get_mut("required").and_then(Value::as_array_mut);
-    let left = left.map(|required| {
-        required.retain(|name| name != key);
-        required.len()
-    });
-    if left == Some(0)
-        && let Some(table) = table.as_object_mut()
-    {
-        table.remove("required");
-    }
-}
-
-/// Drops each definition that nothing left in the schema refers to.
-fn reachable(v: &mut Value) {
-    let Some(Value::Object(defs)) = v.as_object_mut().and_then(|top| top.remove("$defs")) else {
-        return;
+macro_rules! schema {
+    ($name:literal) => {
+        include_str!(concat!("../../../../../../schemas/fastgate.", $name, "schema.json"))
     };
-    let mut kept = serde_json::Map::new();
-    let mut left = Vec::new();
-    refs(v, &mut left);
-    while let Some(name) = left.pop() {
-        if let Some(def) = defs.get(&name)
-            && !kept.contains_key(&name)
-        {
-            refs(def, &mut left);
-            kept.insert(name, def.clone());
-        }
-    }
-    v["$defs"] = Value::Object(kept);
 }
 
-/// The name of every definition the value refers to.
-fn refs(v: &Value, out: &mut Vec<String>) {
-    match v {
-        Value::Object(map) => {
-            let name = map.get("$ref").and_then(Value::as_str);
-            out.extend(name.and_then(|r| Some(r.strip_prefix("#/$defs/")?.to_owned())));
-            map.values().for_each(|v| refs(v, out));
-        }
-        Value::Array(items) => items.iter().for_each(|v| refs(v, out)),
-        _ => {}
-    }
-}
+impl File {
+    /// Every kind, with one for each language.
+    pub const ALL: [Self; 14] = [
+        Self::Project,
+        Self::Language(Language::Rust),
+        Self::Language(Language::Python),
+        Self::Language(Language::TypeScript),
+        Self::Language(Language::JavaScript),
+        Self::Language(Language::Go),
+        Self::Language(Language::C),
+        Self::Language(Language::CSharp),
+        Self::Recipe,
+        Self::Resource,
+        Self::Boundary,
+        Self::Skip,
+        Self::Home,
+        Self::HomeRust,
+    ];
 
-fn remove_resources(v: &mut Value) {
-    if let Some(props) = v["properties"].as_object_mut() {
-        props.shift_remove("resource");
-    }
-    if let Some(defs) = v.get_mut("$defs").and_then(Value::as_object_mut) {
-        for name in ["BoundaryDef", "TargetDef"] {
-            if let Some(props) = defs
-                .get_mut(name)
-                .and_then(|d| d["properties"].as_object_mut())
-            {
-                props.shift_remove("resources");
-            }
-        }
-        defs.retain(|name, _| {
-            !matches!(
-                name.as_str(),
-                "ResourceDef" | "ResourceCommand" | "ResourceStart" | "ResourceCache" | "Share"
-            )
-        });
-    }
-}
-
-fn part_of(mut v: Value) -> Value {
-    remove_resources(&mut v);
-    take_property(&mut v, "ignore");
-    if let Some(top) = v.as_object_mut() {
-        top.remove("required");
-        top.remove("allOf");
-        top.insert("title".into(), Value::from("fastgate.toml part"));
-    }
-    if let Some(props) = v.get_mut("properties").and_then(Value::as_object_mut) {
-        props.remove("config-dir");
-        props.insert(
-            "$schema".into(),
-            serde_json::json!({"type": "string", "description": "The schema's URL or path, for editors."}),
-        );
-    }
-    if let Some(defs) = v.get_mut("$defs").and_then(Value::as_object_mut) {
-        if let Some(general_props) = defs
-            .get_mut("GeneralSection")
-            .and_then(|d| d.get_mut("properties"))
-            .and_then(Value::as_object_mut)
-        {
-            general_props.remove("min-version");
-            general_props.remove("id");
-            general_props.remove("include");
-        }
-        for (name, def) in defs.iter_mut() {
-            if name != "RuleDef"
-                && name != "SkipDef"
-                && name != "AcceptDef"
-                && let Some(def) = def.as_object_mut()
-            {
-                def.remove("required");
-                def.remove("allOf");
-                at_most_one(def);
-            }
-        }
-    }
-    v
-}
-
-/// A `oneOf` of required keys says "exactly one of these". A part may leave all of them to
-/// another file, but merging never removes a key, so it still may not set two: the `oneOf`
-/// becomes "not all of these". A `oneOf` of allowed values stays.
-fn at_most_one(def: &mut serde_json::Map<String, Value>) {
-    let Some(alts) = def.get("oneOf").and_then(Value::as_array) else {
-        return;
-    };
-    let keys: Option<Vec<Value>> = alts
-        .iter()
-        .map(
-            |a| match a.get("required").and_then(Value::as_array)?.as_slice() {
-                [key] => Some(key.clone()),
-                _ => None,
+    /// Where the file lies. A name that its author picks is `<name>`.
+    pub const fn path(self) -> &'static str {
+        match self {
+            Self::Project => ".fastgate/fastgate.yaml",
+            Self::Language(language) => match language {
+                Language::Rust => ".fastgate/languages/rust.yaml",
+                Language::Python => ".fastgate/languages/python.yaml",
+                Language::TypeScript => ".fastgate/languages/typescript.yaml",
+                Language::JavaScript => ".fastgate/languages/javascript.yaml",
+                Language::Go => ".fastgate/languages/go.yaml",
+                Language::C => ".fastgate/languages/c.yaml",
+                Language::CSharp => ".fastgate/languages/csharp.yaml",
             },
-        )
-        .collect();
-    if let Some(keys) = keys {
-        def.remove("oneOf");
-        def.insert("not".into(), serde_json::json!({ "required": keys }));
+            Self::Recipe => ".fastgate/recipes/<name>.yaml",
+            Self::Resource => ".fastgate/resources/<name>.yaml",
+            Self::Boundary => ".fastgate/boundaries/<name>.yaml",
+            Self::Skip => ".fastgate/skip.yaml",
+            Self::Home => "~/.fastgate/fastgate.yaml",
+            Self::HomeRust => "~/.fastgate/languages/rust.yaml",
+        }
+    }
+
+    const fn text(self) -> &'static str {
+        match self {
+            Self::Project => schema!(""),
+            Self::Language(language) => match language {
+                Language::Rust => schema!("language-rust."),
+                Language::Python => schema!("language-python."),
+                Language::TypeScript => schema!("language-typescript."),
+                Language::JavaScript => schema!("language-javascript."),
+                Language::Go => schema!("language-go."),
+                Language::C => schema!("language-c."),
+                Language::CSharp => schema!("language-csharp."),
+            },
+            Self::Recipe => schema!("recipe."),
+            Self::Resource => schema!("resource."),
+            Self::Boundary => schema!("boundary."),
+            Self::Skip => schema!("skip."),
+            Self::Home => schema!("home."),
+            Self::HomeRust => schema!("home-rust."),
+        }
     }
 }
 
-/// The schema of the global `fastgate.toml`.
-pub fn global() -> Value {
-    committed(GLOBAL)
+/// The schema of one kind of file.
+pub fn of(file: File) -> &'static Value {
+    static READ: LazyLock<HashMap<&str, Value>> = LazyLock::new(|| {
+        let read = |file: File| (file.path(), committed(file.text()));
+        File::ALL.into_iter().map(read).collect()
+    });
+    &READ[file.path()]
+}
+
+/// The keys of the project's files in the form of fastgate 0.8, all merged. Only the settings pages
+/// read them, until they list the keys of the files in `.fastgate/`.
+pub(in crate::config) fn merged() -> Value {
+    committed(include_str!("schema/old/merged.schema.json"))
+}
+
+/// The keys of the home's file in the form of fastgate 0.8, for the same pages.
+pub(in crate::config) fn global() -> Value {
+    committed(include_str!("schema/old/global.schema.json"))
 }
 
 fn committed(text: &str) -> Value {
-    serde_json::from_str(text).expect("a test reads every committed schema as JSON")
+    serde_json::from_str(text).expect("the committed schema is JSON")
 }

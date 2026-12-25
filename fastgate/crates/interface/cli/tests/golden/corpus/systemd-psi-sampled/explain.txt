@@ -109,7 +109,7 @@ Every error code, its exit code and its title:
   FG1036  3  a project could not be removed whole
   FG1900  70  fastgate crashed
   FG1999  3  fastgate hit an internal error
-  FG2001  2  no fastgate.toml was found
+  FG2001  2  no .fastgate/fastgate.yaml was found
   FG2002  2  a config file could not be read
   FG2003  2  a config file is not valid TOML
   FG2004  2  fastgate.extra.json is not valid JSON
@@ -123,7 +123,7 @@ Every error code, its exit code and its title:
   FG2017  2  an include is not valid
   FG2018  2  this key is not allowed in this config file
   FG2019  2  a key is set in two project files
-  FG2020  2  a target or group name is not valid
+  FG2020  2  a name in the config is not valid
   FG2021  2  an include glob matches no file
   FG2023  2  a FASTGATE_ variable fastgate does not read
   FG2025  2  an include glob did not enter a linked folder
@@ -140,17 +140,17 @@ Every error code, its exit code and its title:
   FG2037  2  this setting is never overridden by fastgate
   FG2038  2  invalid --set override or disallowed key
   FG2039  2  a profile package override names no crate in this project
-  FG2040  2  this version cannot run the target's runner yet
-  FG2041  2  the target's runner cannot leave out exactly one case
+  FG2040  2  this version cannot run the tests with this tool yet
+  FG2041  2  the test tool cannot leave out exactly one case
   FG2042  2  a skipped case runs again, because its entry is over
-  FG2043  2  this command requires a project fastgate.toml
+  FG2043  2  this command requires a project with .fastgate/fastgate.yaml
   FG2044  2  the starting folder is outside every boundary
   FG2045  2  the run selected only other boundaries
   FG2046  2  tracked code lies outside every boundary
   FG2047  2  the project boundaries are invalid
-  FG2048  2  a test opened an ignored file that no input names
+  FG2048  2  a test opened an ignored file that the config does not name
   FG2049  2  Git tracks files that fastgate ignores by default
-  FG2050  2  a boundary includes files that fastgate ignores by default
+  FG2050  2  the config brings back files that fastgate ignores by default
   FG2051  2  some ignored files could not be watched
   FG2052  2  this platform cannot watch reads outside a boundary
   FG2053  2  a boundary's file does not fit
@@ -161,11 +161,11 @@ Every error code, its exit code and its title:
   FG2058  2  a local file changes what a commit's gate runs
   FG2059  2  Git ignores a project configuration file
   FG2060  2  this config was written for a fastgate older than the oldest this one reads
-  FG2061  2  no test target uses this resource
+  FG2061  2  no test uses this resource
   FG2062  2  a resource command needs clearer file inputs
   FG2063  2  a build reads a file that no boundary counts for its target
-  FG2064  2  a command target runs CTest, and its pass counts no header that the config leaves out
-  FG2065  2  ignored files keep the tests of a CMake target from keeping passes of their own
+  FG2064  2  a command of the project runs CTest, and its pass counts no header that the config leaves out
+  FG2065  2  ignored files keep the tests of CMake from keeping passes of their own
   FG3001  2  the project is not inside a git work tree
   FG3002  2  the ref names no commit
   FG3003  2  the ref has no merge base with HEAD
@@ -203,7 +203,7 @@ Every error code, its exit code and its title:
   FG4013  2  an owner reaches no target a change can select
   FG4014  2  a `reads` glob matches no tracked file
   FG4015  2  a `data-readers` entry names a file, a package or a test that is not there
-  FG4016  2  the reads table `.fastgate/reads.toml` does not fit the project
+  FG4016  2  a file or a program that `reads` names is not there
   FG4020  3  the plan must run every default target, and there is none
   FG4021  3  an owner exception kept a check unit out of the plan
   FG4022  3  some test inputs could not be determined
@@ -234,11 +234,11 @@ Every error code, its exit code and its title:
   FG5020  3  the lists of known vulnerabilities could not be used
   FG5021  3  not everything could be checked for known vulnerabilities
   FG5022  1  a package has a vulnerability the project calls red
-  FG6001  2  a target needs a step that is not declared
+  FG6001  2  a target needs a recipe that is not there
   FG6002  2  a key is set that this target's runner does not read
   FG6003  2  a heavy-tier target sets no budget
   FG6010  1  a test case failed
-  FG6011  1  a test case ran over its time budget
+  FG6011  1  a test case took longer than its `case-limit`
   FG6012  1  a target's command failed
   FG6013  1  a target found no test cases
   FG6015  3  the selection uses the serial run
@@ -246,9 +246,9 @@ Every error code, its exit code and its title:
   FG6020  3  a selected case has no result
   FG6021  3  the runner wrote no report, or an unreadable one
   FG6022  3  the runner failed but its report says every case passed
-  FG6023  3  a case ran over its budget on an over-full machine
+  FG6023  3  a case took longer than its `case-limit` on an over-full machine
   FG6024  3  a runner's program could not be started
-  FG6025  3  a step failed, so the targets that need it did not run
+  FG6025  3  a recipe failed, so the targets that need it did not run
   FG6026  3  no path changed, so nothing was checked
   FG6027  3  the run stopped before every case ended
   FG6029  2  a named target is not in the config
@@ -266,8 +266,9 @@ Every error code, its exit code and its title:
   FG6043  2  the project driver selects its own test inputs
   FG6044  2  extra Bun arguments can change the selected test files
   FG6045  2  The shell chooses another Rust than the project pins
-  FG6046  1  a file changed between a run's steps and its targets
+  FG6046  1  a file changed between a run's recipes and its targets
   FG6047  3  a failure could not end an older pass
+  FG6048  2  a recipe does not say which files it makes
   FG7001  3  Docker is not available
   FG7002  3  a Docker command failed
   FG7003  3  the test server did not accept connections in time
@@ -330,7 +331,7 @@ Every error code, its exit code and its title:
   FG9008  2  a unit's settings are not valid
   FG9009  2  a check unit is shaped so selection could take it for a test, or a test target follows one
   FG9013  3  a file the check read changed while it ran
-  FG9014  3  a check rung has no unit to follow the changes
+  FG9014  3  a check rung has no unit that a change can select
   FG9015  3  a unit's lint reports passed its limit
   FG9016  3  changed source was not covered by a native gate check
   FG9017  3  a language is checked on one gate rung only

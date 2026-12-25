@@ -8,13 +8,14 @@ use super::check;
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use crate::selection;
 use clap::{Arg, ArgAction, ArgMatches, Command};
+use fastgate_base::config_files::PROJECT as CONFIG;
 use fastgate_base::fs::atomic::{self, Written};
 use fastgate_diag::{Diagnostic, Location, codes};
 use fastgate_workspace::config::{
     Find, LOCAL_FILE, LoadOptions, PROJECT_FILE as OLD_FILE, PROJECT_FOLDER, folder_is_home,
 };
 use fastgate_workspace::git::Repo;
-use fastgate_workspace::init::project_folder::{self, CONFIG, NewFile};
+use fastgate_workspace::init::project_folder::{self, NewFile};
 use fastgate_workspace::init::{self, Found};
 use serde_json::{Value, json};
 use std::io;
@@ -265,7 +266,7 @@ fn older(path: &Path) -> Failure {
     );
     Diagnostic::error(&codes::config::OLD_LAYOUT, why)
         .at(Location::file(path))
-        .next("fastgate config migrate --dry-run")
+        .next("fastgate config migrate")
         .into()
 }
 

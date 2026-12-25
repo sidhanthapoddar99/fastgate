@@ -89,7 +89,7 @@ fn every_other_script_stays_the_projects_command() {
 #[test]
 fn the_checks_before_the_tests_are_named() {
     let manifest = r#"{"scripts": {"test": "tsc --noEmit && oxlint && jest"}}"#;
-    let found = given(&[("package.json", manifest)]);
+    let found = given(&[("package.json", manifest), ("a.test.js", "")]);
     assert!(
         left(&found)[0].contains("also runs `tsc --noEmit`, `oxlint`, and no check here does"),
         "{:?}",
@@ -148,4 +148,16 @@ fn several_lockfiles_give_no_guess() {
     );
     let (named, _) = of(r#"{"packageManager": "bun@1.3.0", "scripts": {"test": "mocha"}}"#);
     assert!(named.contains("    run: [bun, run, test]\n"), "{named}");
+}
+
+/// The settings of the tool may name other files than fastgate looks for, so its own script runs.
+#[test]
+fn a_test_tool_without_a_file_that_is_named_as_a_test_keeps_the_script() {
+    let manifest = r#"{"scripts": {"test": "vitest run"}, "devDependencies": {"vitest": "4"}}"#;
+    let of = |test: &str| {
+        let found = given(&[("package.json", manifest), (test, "")]);
+        boundaries(&found).contains("run: [npm, run, test]")
+    };
+    assert!(of("test/all.js"));
+    assert!(!of("test/all.spec.js"));
 }

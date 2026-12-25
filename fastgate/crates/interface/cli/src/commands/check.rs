@@ -31,11 +31,11 @@ pub(crate) const SPEC: Spec = Spec {
                 does: "Check the config found from this folder, and its paths against the tracked files",
             },
             Example {
-                run: "fastgate check --config fastgate.toml --tier heavy --budget 1m",
+                run: "fastgate check --config .fastgate/fastgate.yaml --case-limit 1m --limit 30m",
                 does: "Check one named project file, with options set over it",
             },
             Example {
-                run: "fastgate check --set reserve.cpu=25% --reads t",
+                run: "fastgate check --set reserve.cpu=25% --reads api.unit",
                 does: "Run `t` once and name each file it opened that its pass does not count, with the line to add",
             },
         ],

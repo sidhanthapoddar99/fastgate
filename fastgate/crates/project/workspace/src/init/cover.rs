@@ -4,20 +4,18 @@ use super::tree::{folder, resolve, within};
 use super::{Found, Part};
 use crate::config::Loaded;
 use crate::config::keys::target::{Runner, TargetDef};
-use crate::select::model::{RuleAction, Rung};
+use crate::select::model::Rung;
+use std::path::Path;
 
-/// One line for each found project with tests that no check of the config runs and no rule ignores,
+/// One line for each found project with tests that no check of the config runs and `.fastignore` keeps,
 /// so a project added later is not missed in silence.
 pub fn uncovered(found: &Found, loaded: &Loaded) -> Vec<String> {
     let defs = || loaded.project.target.values().map(|target| &target.value);
     let covered = |part: &Part, runner: Runner| {
         defs().any(|def| def.rung == Rung::Test && covers(def, part, runner))
     };
-    let rules = &loaded.compiled.model().rules;
-    let ignored = |part: &Part| {
-        let rule = loaded.compiled.rules().first(&part.source);
-        rule.is_some_and(|hit| matches!(rules[hit.rule].action, RuleAction::Ignore))
-    };
+    let left_out = &loaded.compiled.model().fastignore;
+    let ignored = |part: &Part| left_out.skips(Path::new(&part.source), false);
     let missed = found.parts.iter().filter(|part| {
         let tested = part.runner.map(|runner| covered(part, runner));
         tested == Some(false) && !ignored(part)

@@ -211,7 +211,7 @@ fn quoted(names: &[&str]) -> String {
 }
 
 /// The allowed name closest to a misspelt one, when it is close enough to be a typo.
-fn closest<'a>(name: &str, allowed: &'a [String]) -> Option<&'a str> {
+pub(in crate::config) fn closest<'a>(name: &str, allowed: &'a [String]) -> Option<&'a str> {
     allowed
         .iter()
         .map(|a| (edit_distance(name, a), a))

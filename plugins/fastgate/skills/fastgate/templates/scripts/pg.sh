@@ -39,11 +39,12 @@ database=${DATABASE_URL##*/}
 # SQL from standard input, in the database that the first word names, as the second word or as the
 # server's first user. PostgreSQL never lets go of what its first user owns, so that is not `$user`.
 # The `psql` of this computer starts faster than one in the container. Debian's is a script that looks
-# for the newest one first.
+# for the newest one first, so it is passed by.
 first=pgsh
 sql() {
   client=$(command -v psql) || client=
-  for own in /usr/lib/postgresql/*/bin/psql; do [ ! -x "$own" ] || client=$own; done
+  [ "$client" != /usr/bin/psql ] ||
+    for own in /usr/lib/postgresql/??/bin/psql; do [ ! -x "$own" ] || client=$own; done
   if [ -n "$client" ]; then
     PGPASSWORD=$password "$client" -XAtq -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$port" -U "${2:-$first}" -d "$1"
   else
@@ -57,6 +58,13 @@ sql() {
 shares_network() {
   engine=$(docker info --format '{{.Name}} {{.SecurityOptions}}') || return 1
   case $engine in *rootless*) return 1 ;; "$(uname -n) "*) return 0 ;; *) return 1 ;; esac
+}
+
+# Waits until the server answers. While the image sets itself up, it does so on no address, only on a
+# socket. After Linux ended one of its processes, it starts anew.
+answers() {
+  docker exec "$DB_NAME" sh -c \
+    'n=0; until pg_isready -q -h 127.0.0.1; do n=$((n+1)); [ $n -lt 1200 ] || exit 1; sleep 0.05; done'
 }
 
 start() {
@@ -76,10 +84,7 @@ start() {
     --env "POSTGRES_USER=$first" --env POSTGRES_PASSWORD --env "POSTGRES_DB=$database" \
     --env POSTGRES_INITDB_ARGS "$@" \
     -c fsync=off -c synchronous_commit=off -c full_page_writes=off > /dev/null
-  # While the image sets itself up, its server answers on no address, only on a socket.
-  docker exec "$DB_NAME" sh -c \
-    'n=0; until pg_isready -q -h 127.0.0.1; do n=$((n+1)); [ $n -lt 1200 ] || exit 1; sleep 0.05; done' ||
-    fail "the server did not start: $(docker logs --tail 20 "$DB_NAME" 2>&1)"
+  answers || fail "the server did not start: $(docker logs --tail 20 "$DB_NAME" 2>&1)"
   # The three settings are ones that tests change, and that PostgreSQL keeps for superusers.
   sql postgres <<SQL
 create role "$user" superuser login password '$password';
@@ -136,7 +141,7 @@ SQL
 
 copy() {
   count=${FASTGATE_COPIES:-1}
-  names=$(od -An -v -tx1 -N $((16 * count)) /dev/urandom | tr -d ' \n' | fold -w 32)
+  names=$(od -An -v -tx1 -N $((16 * count)) /dev/urandom | tr -cd 0-9a-f | fold -w 32)
   n=0
   for name in $names; do
     n=$((n + 1)) file=$FASTGATE_ENV
@@ -152,15 +157,28 @@ copy() {
 }
 
 # Linux can end one process of the server for memory, and the server goes on. Then the test that ran
-# is red for no fault of its own, and this says why, once.
+# is red for no fault of its own, and this says why, once. fastgate knows these words.
+kill_told="update killed set seen = now.n from (select coalesce(substring(
+  pg_read_file('/sys/fs/cgroup/memory.events', 0, 4096, true) from 'oom_kill (\d+)')::int, 0) as n) now
+  where seen < now.n returning 'pg.sh: the server was killed for memory';"
+
 drop() {
   case $database in copy_*) ;; *) fail "DATABASE_URL names no copy: $database" ;; esac
+  end_copy || { answers && end_copy; } || { gone && killed; }
+}
+
+# A transaction that the test prepared and left would keep its database.
+end_copy() {
   sql postgres <<SQL
 select from pg_stat_activity where query like 'create database $database %' and pg_terminate_backend(pid, 5000);
+select count(*) > 0 as prepared from pg_prepared_xacts where database = '$database' \gset
+\if :prepared
+\c "$database"
+select format('rollback prepared %L', gid) from pg_prepared_xacts where database = current_database() \gexec
+\c postgres
+\endif
 drop database if exists "$database" with (force);
-update killed set seen = now.n from (select coalesce(substring(
-  pg_read_file('/sys/fs/cgroup/memory.events', 0, 4096, true) from 'oom_kill (\d+)')::int, 0) as n) now
-  where seen < now.n returning 'pg.sh: the server was killed for memory';
+$kill_told
 SQL
 }
 
@@ -171,16 +189,21 @@ remove() {
   [ -z "$found" ] || docker rm --force --volumes "$found" > /dev/null
 }
 
-# A command that failed because the server had no memory left says so. fastgate knows these words.
-why() {
-  code=$?
-  [ "$code" = 0 ] || case $(docker inspect --format 'dead={{.State.OOMKilled}}' "$DB_NAME" 2> /dev/null
-    docker exec "$DB_NAME" cat /sys/fs/cgroup/memory.events 2> /dev/null) in
-    *dead=true*|*"oom_kill "[1-9]*) echo "pg.sh: the server was killed for memory" >&2 ;;
+# A server that is gone took its copies along.
+gone() { there=$(docker ps --quiet --filter "name=^/$DB_NAME\$") && [ -z "$there" ]; }
+
+# Says it when the server has no memory left, or had none. A kill that was told already is not told
+# again, and a server that stopped by itself was not killed.
+killed() {
+  case $(docker inspect --format '{{.State.Running}} {{.State.ExitCode}} {{.State.OOMKilled}}' "$DB_NAME" 2> /dev/null) in
+    true*) answers && echo "$kill_told" | sql postgres ;;
+    'false 0 '*) ;;
+    false*true) echo "pg.sh: the server was killed for memory" ;;
   esac
-  exit "$code"
 }
-trap why EXIT
+
+# A command that failed says so too when that is why.
+trap 'code=$?; [ "$code" = 0 ] || killed >&2 || true; exit "$code"' EXIT
 
 word=${1:-}; [ $# = 0 ] || shift
 case $word in

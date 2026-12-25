@@ -3,13 +3,13 @@
 
 use super::keys::home::Home;
 use crate::config::de::{Sink, read};
+use crate::config::keys::global::GLOBAL_FILE as OLD_FILE;
 use crate::config::tree::yaml_doc;
-use fastgate_diag::{Diagnostic, codes::config as code};
+use fastgate_diag::{Diagnostic, Location, codes::config as code};
 use std::path::{Path, PathBuf};
 
 /// The file's name inside fastgate's home.
 pub const FILE: &str = "fastgate.yaml";
-const OLD_FILE: &str = "fastgate.toml";
 /// What turns the old file into the new one.
 const MIGRATE: &str = "fastgate config migrate --global";
 
@@ -22,11 +22,13 @@ pub fn old_alone(home: &Path) -> Option<PathBuf> {
 /// Says that `old` waits to be turned into the new form, and with what.
 pub fn wants_migration(old: &Path) -> Diagnostic {
     let cause = format!(
-        "{} holds this computer's settings in the form of an older fastgate; `{MIGRATE}` turns \
-         them into {FILE}",
-        old.display()
+        "this file holds the settings of this computer in the form of fastgate 0.8; `{MIGRATE}` \
+         shows them as {FILE}, and with `--write` it writes them"
     );
-    Diagnostic::warning(&code::OLD_CONFIG, cause).next(MIGRATE)
+    let at = Location::file(old.to_owned());
+    Diagnostic::warning(&code::OLD_CONFIG, cause)
+        .at(at)
+        .next(MIGRATE)
 }
 
 /// Whether fastgate can read `text` as the settings of `file`. A key it does not know is no

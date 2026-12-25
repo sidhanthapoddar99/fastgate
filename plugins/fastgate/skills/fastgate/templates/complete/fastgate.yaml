@@ -40,14 +40,15 @@ vulnerabilities:
       until: 2027-03-01
 
 # ── A WARNING THAT STOPS THE GATE ────────────────────────────
-strict: [outside-boundaries]        # a changed file that belongs to no boundary makes it red
+strict: [unowned-code]              # a changed file that belongs to no boundary makes it red;
+                                    # documents and files in .fastignore don't count
 
 # ── WARNINGS TO SWITCH OFF ───────────────────────────────────
 quiet:
   - project-dir-check               # any warning about the folder where fastgate was started
-  # - outside-boundaries            # started in a folder that no boundary owns; not with `strict`
+  - outside-boundaries              # started in a folder that no boundary owns
   - other-boundary                  # the run checks only other boundaries than this folder's
-  - unowned-code                    # a code file belongs to no boundary
+  # - unowned-code                  # a code file belongs to no boundary; not with `strict`
   - tracked-ignored                 # Git tracks a file that fastgate leaves out by itself
   - force-include                   # .fastignore brings back a file that fastgate leaves out
   - ignored-read                    # a test opened an ignored file that nothing names

@@ -10,6 +10,7 @@ use crate::config::form::facts::{Facts, Globs};
 use crate::config::form::keys::boundary::TestTool;
 use crate::config::form::yaml::{Comment, Map, Yaml, document};
 use crate::config::keys::target::Runner;
+use fastgate_base::version::{parse_semver, running};
 use std::collections::BTreeSet;
 
 pub(super) fn found(scan: Scan<'_>, lanes: &[Lane]) -> Found {
@@ -39,7 +40,7 @@ fn project(scan: &Scan<'_>) -> String {
         header.extend([String::new(), format!("Not covered: {}.", left.line())]);
     }
     let mut map = Map::open();
-    map.put("min-version", SINCE);
+    map.put("min-version", min_version(running()));
     let none = |kind: Kind| {
         let mut parts = scan.parts.iter();
         !parts.any(|part| kind.comes(&scan.facts, part.language, part.at()))
@@ -54,6 +55,13 @@ fn project(scan: &Scan<'_>) -> String {
         map.put("gate", gate);
     }
     document(&header, &map.into())
+}
+
+/// The oldest fastgate that reads these files. A build from before that release reads them too, and
+/// must not write a config that it refuses.
+fn min_version(running: Option<&str>) -> &str {
+    let early = running.filter(|version| parse_semver(version) < parse_semver(SINCE));
+    early.unwrap_or(SINCE)
 }
 
 fn boundary(facts: &Facts<'_>, part: &Part, lane: &Lane) -> Map {
@@ -138,4 +146,17 @@ fn beside(why: &str) -> Comment {
 
 fn words(list: &BTreeSet<String>) -> Vec<String> {
     list.iter().cloned().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_build_never_writes_a_version_that_it_refuses() {
+        assert_eq!(min_version(Some("0.8.1")), "0.8.1");
+        assert_eq!(min_version(Some(SINCE)), SINCE);
+        assert_eq!(min_version(Some("12.0.0")), SINCE);
+        assert_eq!(min_version(None), SINCE);
+    }
 }

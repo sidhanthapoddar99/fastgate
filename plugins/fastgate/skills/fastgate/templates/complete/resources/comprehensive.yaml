@@ -21,9 +21,9 @@ services:
                                     # it keeps them for as long as it lives
 
     # ── WHAT IT RUNS ─────────────────────────────────────────
-    root: tools/shop                # where its commands start; normal: the main folder
-    run:                            # once, and again when something that it counts changes
-      - [go, build, -o, "{project}/bin/shop", .]
+    run:                            # once, and again when something that it counts changes. Every
+                                    # command starts in the main folder; a script may leave it
+      - [go, build, -o, bin/shop, ./tools/shop]
       - [sh, shop.sh, start]        # starts something that stays on
       - [sh, shop.sh, fill, "{seed}"]
     ready: [sh, shop.sh, ready]     # asked once in each run; when it fails, `cleanup` and `run`
@@ -46,7 +46,7 @@ services:
     export: [SHOP_URL]              # only these names reach the tests
 
     # ── WHAT IT USES ─────────────────────────────────────────
-    reads: [tools/shop/**, go.mod]  # from the main folder, also with `root`
+    reads: [tools/shop/**, go.mod]  # the files that the commands open
     writes: [bin/shop]              # what it makes in the project; normal: none
     args: { seed: large }           # wins over the one at the top
     at-once: 40                     # so many tests may use it at once; normal: no limit
@@ -62,6 +62,7 @@ services:
                                     # needs no `cleanup`. It lives for one run; normal: false
 
   payments:                         # something that already runs elsewhere has no `run`
+    reads: []                       # its script opens nothing else
     refresh:
       - [sh, .fastgate/scripts/token.sh]
     export: [PAYMENTS_URL, PAYMENTS_TOKEN]

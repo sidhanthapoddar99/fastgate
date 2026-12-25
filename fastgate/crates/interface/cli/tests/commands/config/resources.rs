@@ -42,14 +42,13 @@ fn check_show_and_explain_report_bindings_and_origins_without_an_engine() {
 }
 
 #[test]
-fn resource_schema_matches_the_loader_and_rejects_other_schema_flags() {
+fn the_resource_schema_goes_with_no_other_schema_flag() {
     let p = example();
     let out = p.run(&["config", "schema", "--resource"], &[]);
     assert!(out.status.success(), "{}", stderr(&out));
     let schema: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert!(schema["properties"]["start"].is_object());
-    assert!(schema["properties"].get("kind").is_none());
-    for flag in ["--boundary", "--fragment", "--global"] {
+    assert!(schema["properties"]["services"].is_object());
+    for flag in ["--boundary", "--recipe", "--skip", "--home", "--language=rust"] {
         assert_eq!(
             p.run(&["config", "schema", "--resource", flag], &[])
                 .status
@@ -221,7 +220,7 @@ stop: []
         .filter(|told| told["code"] == "FG2062")
         .map(|told| told["cause"].as_str().unwrap())
         .collect();
-    let moves = "Move it to `.fastgate/resources/scripts/` or list everything it reads in `inputs`";
+    let hidden = "fastgate can't see what the script opens. List that in the service's `reads`";
     let mut missing = Vec::new();
     for (resource, file, script) in [
         ("seed", "seed.sql", false),
@@ -234,7 +233,7 @@ stop: []
     ] {
         let of = |cause: &&str| {
             let [resource, file] = [resource, file].map(|name| format!("`{name}`"));
-            let says = cause.contains(moves) == script && cause.contains("inputs");
+            let says = cause.contains(hidden) == script;
             says && cause.contains(&resource) && cause.contains(&file)
         };
         match told.iter().position(of) {
@@ -264,4 +263,4 @@ mod manager;
 mod prepare;
 
 #[cfg(target_os = "linux")]
-mod recipes;
+mod page;

@@ -72,7 +72,9 @@ impl Facts<'_> {
             local_paths(&manifest, &mut paths);
             let near = paths.iter().filter_map(|path| resolve(&folder, path));
             open.extend(near.filter(|at| within(at, workspace)));
-            if let Some(name) = manifest.get("package").and_then(|package| package.get("name"))
+            if let Some(name) = manifest
+                .get("package")
+                .and_then(|package| package.get("name"))
                 && let Some(name) = name.as_str()
             {
                 found.insert(folder, name.to_owned());
@@ -123,7 +125,9 @@ fn local_paths(manifest: &Table, out: &mut Vec<String>) {
             continue;
         };
         if key.ends_with("dependencies") {
-            let paths = table.values().filter_map(|entry| entry.get("path")?.as_str());
+            let paths = table
+                .values()
+                .filter_map(|entry| entry.get("path")?.as_str());
             out.extend(paths.map(str::to_owned));
         } else if matches!(key.as_str(), "workspace" | "target")
             || table.values().any(Value::is_table)

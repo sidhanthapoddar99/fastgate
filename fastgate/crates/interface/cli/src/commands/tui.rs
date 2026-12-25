@@ -10,7 +10,7 @@ mod projects;
 pub(crate) mod settings;
 
 use super::load_args::{
-    BUDGET_VAR, CONFIG_DIR_VAR, CONFIG_VAR, HOME_VAR, TIER_VAR, process_options,
+    CASE_LIMIT_VAR, CONFIG_DIR_VAR, CONFIG_VAR, HOME_VAR, LIMIT_VAR, process_options,
 };
 use crate::frame::spec::{Ctx, Doc, EnvVar, Example, Failure, Group, Outcome, Spec};
 use clap::builder::PossibleValuesParser;
@@ -57,8 +57,8 @@ pub(crate) const SPEC: Spec = Spec {
                 HOME_VAR,
                 CONFIG_VAR,
                 CONFIG_DIR_VAR,
-                TIER_VAR,
-                BUDGET_VAR,
+                CASE_LIMIT_VAR,
+                LIMIT_VAR,
                 NO_TUI_VAR,
             ]),
             ..Doc::EMPTY
@@ -87,7 +87,13 @@ pub(crate) const SPEC: Spec = Spec {
             ..Doc::EMPTY
         },
     ],
-    env: &[HOME_VAR, CONFIG_VAR, CONFIG_DIR_VAR, TIER_VAR, BUDGET_VAR],
+    env: &[
+        HOME_VAR,
+        CONFIG_VAR,
+        CONFIG_DIR_VAR,
+        CASE_LIMIT_VAR,
+        LIMIT_VAR,
+    ],
 };
 
 pub(crate) const NO_TUI_VAR: EnvVar = EnvVar {

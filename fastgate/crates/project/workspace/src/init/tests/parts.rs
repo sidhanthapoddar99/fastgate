@@ -1,6 +1,6 @@
 //! The file of a boundary: what it says, and what it leaves to the reader of the config.
 
-use super::{GO_TEST, RUST_TEST, boundaries, given};
+use super::{GO_TEST, RUST_TEST, boundaries, checked, checks, given, names, tree};
 
 fn text(files: &[(&str, &str)]) -> String {
     boundaries(&given(files))
@@ -23,9 +23,13 @@ fn one_project_of_each_language_gives_two_lines() {
         ),
         (
             "typescript",
-            &[("package.json", vitest), ("tsconfig.json", "{}")],
+            &[
+                ("package.json", vitest),
+                ("tsconfig.json", "{}"),
+                ("a.test.ts", ""),
+            ],
         ),
-        ("javascript", &[("package.json", vitest), ("a.js", "")]),
+        ("javascript", &[("package.json", vitest), ("a.test.js", "")]),
         ("go", &[("go.mod", "module x\n"), ("a_test.go", GO_TEST)]),
         ("c", &[("CMakeLists.txt", "enable_testing()\n")]),
         (
@@ -58,4 +62,36 @@ paths: [native/**]
 language: python
 ";
     assert_eq!(found, want);
+}
+
+/// The checks that come by themselves are the reason that the files are so short.
+#[test]
+fn each_tool_of_the_project_gives_its_check() {
+    for (files, want) in [
+        (
+            &[
+                ("Cargo.toml", "[package]\nname = 'x'\n"),
+                ("src/lib.rs", RUST_TEST),
+            ][..],
+            &["rust.format", "rust.lint", "rust.typecheck", "rust.unit"][..],
+        ),
+        (
+            &[
+                (
+                    "pyproject.toml",
+                    "[dependency-groups]\ndev = ['pytest', 'ruff', 'mypy']\n",
+                ),
+                ("test_a.py", ""),
+            ],
+            &["python.lint", "python.typecheck", "python.unit"],
+        ),
+        (
+            &[("go.mod", "module x\n"), ("a_test.go", GO_TEST)],
+            &["go.unit"],
+        ),
+    ] {
+        let dir = tree(files);
+        let found = crate::init::scan(dir.path(), &names(files));
+        assert_eq!(checks(&checked(dir.path(), &found, files)), want);
+    }
 }

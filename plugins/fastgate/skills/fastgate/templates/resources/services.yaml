@@ -25,6 +25,7 @@ services:
     ready: [sh, -c, 'until curl -fs "$MAIL_URL/health"; do sleep 0.1; done']
 
   payments:                         # AN API THAT RUNS ELSEWHERE: nothing to start
+    reads: []                       # the script opens nothing else
     refresh:                        # once for each run, before the first use
       - [sh, .fastgate/scripts/token.sh]
     export: [PAYMENTS_URL, PAYMENTS_TOKEN]

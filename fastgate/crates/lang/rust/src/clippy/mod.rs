@@ -26,6 +26,12 @@ pub fn stand_in_for_cargo() -> Option<std::process::ExitCode> {
     driver::dispatch()
 }
 
+/// Whether the Clippy of `version`, such as `0.1.97`, came with a Cargo before 1.97.
+fn is_too_old(version: &str) -> bool {
+    let minor = version.strip_prefix("0.1.").map(str::parse::<u32>);
+    minor.is_some_and(|minor| minor.is_ok_and(|minor| minor < 97))
+}
+
 /// Checks the unit's selected Cargo packages with Clippy and records what Cargo built.
 pub fn run(
     unit: &Unit,
@@ -34,6 +40,10 @@ pub fn run(
     result: &UnitResult,
 ) -> invoke::Result<Evidence> {
     let _ = fastgate_lint::run::checked_args(unit, ctx)?;
+    if result.version.as_deref().is_some_and(is_too_old) {
+        let why = "requires Cargo 1.97 or newer to deny warnings without changing build flags";
+        return Err(invoke::unreadable(unit, why));
+    }
     let argv = crate::lint::clippy_argv(unit.clippy, ctx.threads);
     let cwd = unit.cwd(ctx.root);
     // One toolchain for the unit: Cargo's metadata, Clippy itself and the compiler stamp.

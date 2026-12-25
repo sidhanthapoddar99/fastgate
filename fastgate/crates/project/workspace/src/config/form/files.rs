@@ -151,6 +151,9 @@ pub(crate) fn of(folder: &Path, path: &Path) -> Option<Found> {
 fn level(folder: &Path, local: bool, listed: &mut Listed) -> io::Result<()> {
     for name in listed.folders.read(folder)? {
         let path = folder.join(&name);
+        if of_the_old_form(&path) {
+            continue;
+        }
         let Some(text) = name.to_str() else {
             listed.strays.push((path, "its name is no valid text".into()));
             continue;
@@ -175,11 +178,17 @@ fn level(folder: &Path, local: bool, listed: &mut Listed) -> io::Result<()> {
     Ok(())
 }
 
+/// Whether the file or folder belonged to the config of fastgate 0.8. It stays until its project has
+/// moved, and only `fastgate check` names it.
+fn of_the_old_form(path: &Path) -> bool {
+    path.extension().is_some_and(|ending| ending == "toml") || path.ends_with("resources/scripts")
+}
+
 fn shelf_files(folder: &Path, shelf: Shelf, local: bool, listed: &mut Listed) -> io::Result<()> {
     for name in listed.folders.read(folder)? {
         let path = folder.join(&name);
         let text = name.to_str().unwrap_or_default();
-        if LEFT_ALONE.contains(&text) {
+        if LEFT_ALONE.contains(&text) || of_the_old_form(&path) {
             continue;
         }
         let stem = text.strip_suffix(".yaml").filter(|stem| !stem.is_empty());

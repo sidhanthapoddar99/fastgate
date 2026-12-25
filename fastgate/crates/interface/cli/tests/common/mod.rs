@@ -9,6 +9,7 @@ pub(crate) use boundaries::{bounded, project_text, write_project, write_test_pro
 pub(crate) mod build_notes;
 pub(crate) mod busy;
 pub(crate) mod cargo;
+mod examples;
 pub(crate) mod fixture;
 pub(crate) mod go_seed;
 mod history;

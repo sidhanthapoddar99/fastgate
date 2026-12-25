@@ -345,10 +345,10 @@ pub const OLD_CONFIG: Code = Code {
     explain: "`min-version` names the release a config was written for. Each release reads the \
 configs written for itself and for releases back to the oldest it still reads unchanged, which \
 `fastgate check` shows, because an older config can hold a layout or keys it no longer reads. \
-`fastgate config migrate` converts the config in place, keeps its comments and raises \
-`min-version`; `--dry-run` shows the change first. Commit what it writes. A config in the old \
-form, `fastgate.toml`, gives this code whatever its `min-version` says.",
-    next: Some("fastgate config migrate --dry-run"),
+A config in the old form, `fastgate.toml`, gives this code whatever its `min-version` says. \
+`fastgate config migrate` shows it in the new form and writes nothing; `--write` writes the new \
+files beside the old ones.",
+    next: Some("fastgate config migrate"),
 };
 
 pub const FORBIDDEN_SETTING: Code = Code {
@@ -395,7 +395,7 @@ pub const RESOURCE_INPUT: Code = Code {
     id: "FG2062",
     exit: ExitClass::Usage,
     title: "a resource command needs clearer file inputs",
-    explain: "A command of a service or recipe in `.fastgate/` reads a file that nothing names. List it in `reads`. A script that stands in the command counts by itself, and what the script opens belongs in `reads` too.",
+    explain: "A command of a service or recipe in `.fastgate/` reads a file that nothing names. List it in `reads`. A script that stands in the command counts by itself, and what the script opens belongs in `reads` too. `reads: []` says that it opens no other file.",
     next: Some("fastgate check"),
 };
 
@@ -557,9 +557,9 @@ fastgate.toml holds only the settings of the whole project. Each boundary has a 
 with the targets that test it, `.fastgate/boundaries/<name>.toml`, and the paths every boundary \
 leaves out are in `.fastignore`. fastgate no longer reads `[boundary.<name>]`, `[target.<name>]` \
 or `ignore` in fastgate.toml and its includes, the files `.fastgate/boundaries/<name>/settings`, \
-or the folder `.fastgate/targets/`. `fastgate config migrate` converts the project in place and \
-keeps the comments; `--dry-run` shows the change first. Commit what it writes.",
-    next: Some("fastgate config migrate --dry-run"),
+or the folder `.fastgate/targets/`. fastgate 0.8.1 still converts such a project: run its \
+`fastgate config migrate` first, then the one of this version.",
+    next: Some("fastgate config migrate"),
 };
 
 pub const READS_UNWATCHED: Code = Code {

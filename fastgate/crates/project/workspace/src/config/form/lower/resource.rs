@@ -232,7 +232,7 @@ fn def(
         max_copies: None,
         memory: None,
         identity: None,
-        inputs: service.reads.clone(),
+        inputs: service.reads.clone().unwrap_or_default(),
         service: Some(special(file, own, service, around, faults)),
     }
 }
@@ -266,6 +266,7 @@ fn special(
         at_once: service.at_once.map(|most| most.value),
         group_at_once: None,
         depends_on: service.depends_on.into_iter().map(beside).collect(),
+        has_reads: service.reads.is_some(),
         writes: service.writes,
         root: None,
         keep: around.keep.iter().map(|name| name.value.clone()).collect(),

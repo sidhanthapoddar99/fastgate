@@ -132,7 +132,7 @@ impl Stopped<'_> {
                 (next, "")
             }
             Some(_) => {
-                let or = ", and `parallel = false` on a target runs its tests one after another";
+                let or = ", and `parallel: false` for a check runs its tests one after another";
                 (String::new(), or)
             }
             None => Default::default(),

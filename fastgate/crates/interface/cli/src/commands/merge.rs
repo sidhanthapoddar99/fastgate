@@ -27,7 +27,7 @@ pub(crate) const SPEC: Spec = Spec {
                 does: "Land the branch feature on the default branch once its merged tree passes the gate",
             },
             Example {
-                run: "fastgate merge feature --into release --config fastgate.toml --tier fast --budget 30s -- --minor",
+                run: "fastgate merge feature --into release --config .fastgate/fastgate.yaml --case-limit 30s --limit 30m -- --minor",
                 does: "Land feature on release, and hand `--minor` to the version command",
             },
             Example {

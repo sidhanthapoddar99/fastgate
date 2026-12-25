@@ -132,7 +132,7 @@ pub const BAD_AMOUNT: Code = Code {
 `25%`. A memory size is a number with a unit, `KiB`, `MiB`, `GiB` or `TiB`, such as `16GiB` or \
 `1.5GiB`, or a percentage, such as `20%`. A percentage is a whole number from 0 to 100. The \
 message names the key and what is wrong with the value.",
-    next: Some("fastgate config schema --global"),
+    next: Some("fastgate config schema --home"),
 };
 
 pub const NO_BUDGET: Code = Code {

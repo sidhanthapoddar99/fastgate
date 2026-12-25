@@ -9,7 +9,7 @@ mod roots;
 mod tools;
 
 pub(crate) use globs::Globs;
-pub(crate) use tools::Brings;
+pub(crate) use tools::{Brings, is_test};
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -106,7 +106,10 @@ impl Seen {
     /// Whether a load would find the same in the code now.
     pub(crate) fn unchanged(&self) -> bool {
         self.texts.iter().all(|(path, text)| read(path) == *text)
-            && self.files.iter().all(|(path, there)| path.is_file() == *there)
+            && self
+                .files
+                .iter()
+                .all(|(path, there)| path.is_file() == *there)
             && self.folders.iter().all(|(path, held)| list(path) == **held)
     }
 }

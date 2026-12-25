@@ -62,7 +62,7 @@ fn ignoring_the_unused_build_tree_still_keys_the_published_file() {
     let s = fixture(true);
     let text = moved(&s, PROGRAM);
     let hint = "add `/rust/` to `scratch/.fastignore`";
-    for words in [OWNER, PROGRAM, "`needs`", "`reads`", hint] {
+    for words in [OWNER, PROGRAM, "`recipes`", "`reads`", hint] {
         assert!(text.contains(words), "{words}: {text}");
     }
     s.write("scratch/.fastignore", "/rust/\n");

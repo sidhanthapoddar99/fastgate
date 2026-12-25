@@ -1,0 +1,284 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "case-limit": {
+      "type": "string",
+      "description": "How long one single test of this language may take. Normal: `checks.case-limit`.",
+      "minLength": 1,
+      "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
+    },
+    "tools": {
+      "$ref": "#/$defs/UntypedTools",
+      "description": "Which tools, and which version of them. JavaScript has no type check."
+    },
+    "runtime": {
+      "description": "For Vitest: the program that runs it, `node` or `bun`. Normal: as in `typescript.yaml`.",
+      "$ref": "#/$defs/WebRuntime"
+    },
+    "bunfig": {
+      "type": [
+        "string",
+        "number",
+        "boolean"
+      ],
+      "description": "For Bun: its settings file, from the folder of the tests. Normal: as in `typescript.yaml`."
+    },
+    "isolate": {
+      "type": "boolean",
+      "description": "For Bun: each test file has its own globals. Normal: as in `typescript.yaml`."
+    },
+    "lint": {
+      "description": "The lint of every boundary of the language, unless one says otherwise. Normal: as in\n`typescript.yaml`.",
+      "$ref": "#/$defs/LintOrOff"
+    },
+    "format": {
+      "description": "The format check of every boundary of the language. Normal: as in\n`typescript.yaml`.",
+      "$ref": "#/$defs/FormatOrOff"
+    }
+  },
+  "title": ".fastgate/languages/javascript.yaml",
+  "description": "`.fastgate/languages/javascript.yaml`: only what differs from `typescript.yaml` for\n`language: javascript`.",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "UntypedTools": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "lint": {
+          "description": "The linter, such as `oxlint@1.30.0`. Normal: as in `typescript.yaml`.",
+          "$ref": "#/$defs/Tool"
+        },
+        "format": {
+          "description": "The formatter. Normal: as in `typescript.yaml`.",
+          "$ref": "#/$defs/Tool"
+        },
+        "test": {
+          "description": "The test runner: `vitest`, `jest` or `bun`. Normal: as in `typescript.yaml`.",
+          "$ref": "#/$defs/Tool"
+        }
+      },
+      "description": "The tools of a language without a type check."
+    },
+    "Tool": {
+      "anyOf": [
+        {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "`ruff`, or `ruff@0.14.1`: another version then stops the check."
+        },
+        {
+          "$ref": "#/$defs/ToolWithRun"
+        }
+      ],
+      "description": "One tool: its name, `name@version`, or a table for a tool that fastgate can't find by itself."
+    },
+    "ToolWithRun": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "The tool, such as `pytest`."
+        },
+        "version": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "The only version that may run. Normal: any, and the version counts for the pass."
+        },
+        "run": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "How the tool starts, such as `[uv, run, pytest]`. Normal: fastgate finds it in\n`node_modules/.bin` or `.venv/bin`, then on `PATH`.",
+          "minItems": 1
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "description": "A tool with the command that starts it."
+    },
+    "WebRuntime": {
+      "type": "string",
+      "enum": [
+        "node",
+        "bun"
+      ],
+      "description": "Runtime for a project's installed Vitest script."
+    },
+    "LintOrOff": {
+      "anyOf": [
+        {
+          "type": "boolean",
+          "description": "`false`: there is none."
+        },
+        {
+          "$ref": "#/$defs/Lint"
+        }
+      ],
+      "description": "A check that comes by itself: `false` turns it off, a table changes it."
+    },
+    "Lint": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "except": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Files that are not checked. They still count for the tests. Normal: none.",
+          "default": []
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "More words for the tool, such as `[--, -Dwarnings]`. Normal: none.",
+          "default": []
+        },
+        "platform": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "The system it looks at. Only for Rust. Normal: the boundary's."
+        },
+        "features": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Cargo features. Only for Rust. Normal: the packages' own."
+        },
+        "all-targets": {
+          "type": "boolean",
+          "description": "Clippy also checks tests, examples and benches. Only for Rust. Normal: the language's file."
+        },
+        "no-deps": {
+          "type": "boolean",
+          "description": "Clippy leaves out the packages of other people. Only for Rust. Normal: the language's file."
+        },
+        "also": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/More"
+          },
+          "description": "More runs of this check, by name, with other flags or for another system. One is called\n`<boundary>.lint-<name>`. Normal: none."
+        }
+      },
+      "description": "The lint of the code. It waits for nothing."
+    },
+    "More": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "More words for the tool. Normal: none.",
+          "default": []
+        },
+        "platform": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "The system it looks at. Only for Rust. Normal: the boundary's."
+        },
+        "features": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Cargo features. Only for Rust. Normal: the packages' own."
+        }
+      },
+      "description": "One more run of a lint or a type check. It takes nothing from the first run."
+    },
+    "FormatOrOff": {
+      "anyOf": [
+        {
+          "type": "boolean",
+          "description": "`false`: there is none."
+        },
+        {
+          "$ref": "#/$defs/Format"
+        }
+      ],
+      "description": "A check that comes by itself: `false` turns it off, a table changes it."
+    },
+    "Format": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "except": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Files that are not checked. They still count for the tests. Normal: none.",
+          "default": []
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "More words for the tool. Normal: none.",
+          "default": []
+        }
+      },
+      "description": "The format check of the code. It waits for nothing."
+    }
+  }
+}

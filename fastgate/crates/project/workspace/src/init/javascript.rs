@@ -2,9 +2,10 @@
 //! word on how it is tested, and each other package that a tool of the project checks.
 
 use super::links::Project;
-use super::script::call;
+use super::script::{Call, call};
 use super::tree::{Tree, folder, upward, within};
 use super::{Scan, Tests};
+use crate::config::form::facts::is_test;
 use crate::config::form::keys::words::Language;
 use crate::config::keys::target::Runner;
 use serde_json::Value;
@@ -97,7 +98,8 @@ fn package(
         .iter()
         .any(|name| manifest["scripts"][name].is_string());
     let language = language(&scan.tree, at);
-    if let Some(call) = (!around).then(|| call(&scan.tree, at, script)).flatten() {
+    let call = (!around).then(|| call(&scan.tree, at, script)).flatten();
+    if let Some(call) = call.filter(|call| has_tests(&scan.tree, at, call)) {
         if !call.checks.is_empty() {
             let checks = call.checks.join("`, `");
             let why = format!("its `test` script also runs `{checks}`, and no check here does");
@@ -112,6 +114,17 @@ fn package(
         }
         None => scan.leave(file, "several lockfiles; name one tool as `packageManager`"),
     }
+}
+
+/// Whether fastgate finds a test file by its name. The tool's own settings may give others, and then
+/// the script runs as it is.
+fn has_tests(tree: &Tree<'_>, at: &str, call: &Call<'_>) -> bool {
+    let files = &call.suite.files;
+    let chosen = |path: &str| files.is_empty() || files.iter().any(|file| within(path, file));
+    let mut all = tree.under(at);
+    all.any(|path| {
+        (chosen(path) && is_test(call.runner, path)) || files.iter().any(|file| file == path)
+    })
 }
 
 /// The package manager of the nearest folder that names one or has a lockfile. `None` when it has

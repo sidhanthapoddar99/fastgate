@@ -2,16 +2,31 @@
 //! it is resolved.
 
 use crate::config::keys::project::ProjectFile;
-use crate::config::load::{EXTRA_FILE, Find, LOCAL_FILE, LoadOptions, Loaded, load_given, load_global};
+use crate::config::Config;
+use crate::config::keys::resource::SCRIPTS;
+use crate::config::load::{
+    EXTRA_FILE, Find, LOCAL_FILE, LoadOptions, Loaded, load_old, load_old_global,
+};
 use crate::config::migrate::form::comments::Comments;
 use crate::config::tree::source::Source;
 use crate::config::tree::{Node, toml_doc};
-use fastgate_diag::Diagnostic;
-use std::collections::BTreeMap;
+use crate::git::run_git;
+use fastgate_diag::{Diagnostic, codes};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// What each program reads beyond its own folder, in the old form.
 pub(super) const READS: &str = ".fastgate/reads.toml";
+
+/// The old config as fastgate understood it.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Before {
+    pub root: PathBuf,
+    pub project: ProjectFile,
+    pub config: Config,
+    /// Every file of the project that Git does not ignore, with `/` between folders.
+    pub paths: Vec<String>,
+}
 
 pub(super) struct Old {
     pub root: PathBuf,
@@ -26,6 +41,9 @@ pub(super) struct Old {
     pub outside: Vec<PathBuf>,
     /// Every file of the project that Git does not ignore, with `/` between folders.
     pub paths: Vec<String>,
+    /// Old files that a new one has taken the place of. Their text comes from Git.
+    pub gone: BTreeSet<PathBuf>,
+    pub before: Option<Before>,
 }
 
 impl Old {
@@ -33,10 +51,13 @@ impl Old {
     /// for themselves.
     pub(crate) fn read(root: &Path) -> Result<Self, Vec<Diagnostic>> {
         let options = LoadOptions::files_only(Find::File(root.join("fastgate.toml")));
-        Self::of(load_given(&options, blank(root))?)
+        let replaced = replaced(root)?;
+        let mut given = blank(root);
+        given.extend(replaced.iter().map(|(file, text)| (root.join(file), text.clone())));
+        Self::of(load_old(&options, given).map_err(too_old)?, replaced)
     }
 
-    fn of(loaded: Loaded) -> Result<Self, Vec<Diagnostic>> {
+    fn of(loaded: Loaded, replaced: BTreeMap<PathBuf, String>) -> Result<Self, Vec<Diagnostic>> {
         let root = loaded.root.clone();
         let mut files = BTreeMap::new();
         let mut outside = Vec::new();
@@ -54,13 +75,23 @@ impl Old {
                 Err(_) => {}
             }
         }
+        let gone = replaced.keys().cloned().collect();
+        files.extend(replaced);
         let reads = match files.get(Path::new(READS)) {
             Some(text) => Some(toml_doc::parse(text, Path::new(READS))?),
             None => None,
         };
+        let paths = paths(&root);
         Ok(Self {
-            paths: paths(&root),
+            before: Some(Before {
+                root: root.clone(),
+                project: loaded.project.clone(),
+                config: loaded.config,
+                paths: paths.clone(),
+            }),
+            paths,
             root,
+            gone,
             project: loaded.project,
             tree: loaded.tree,
             reads,
@@ -71,7 +102,7 @@ impl Old {
 
     /// The home file in `home`. It has no boundaries, so only its tree counts.
     pub(crate) fn home(home: &Path) -> Result<Self, Vec<Diagnostic>> {
-        let loaded = load_global(home)?;
+        let loaded = load_old_global(home)?;
         let mut files = BTreeMap::new();
         if let Ok(text) = std::fs::read_to_string(&loaded.file) {
             files.insert(PathBuf::from("fastgate.toml"), text);
@@ -86,7 +117,16 @@ impl Old {
             files,
             outside: Vec::new(),
             paths: Vec::new(),
+            gone: BTreeSet::new(),
+            before: None,
         })
+    }
+
+    /// The scripts of the old resources, which move too.
+    pub(crate) fn scripts(&self) -> impl Iterator<Item = PathBuf> {
+        let from = format!("{SCRIPTS}/");
+        let ours = self.paths.iter().filter(move |path| path.starts_with(&from));
+        ours.map(PathBuf::from)
     }
 
     pub(crate) fn comments(&self) -> Comments {
@@ -113,6 +153,60 @@ impl Old {
     pub(crate) fn sets(&self, path: &[&str]) -> bool {
         self.tree.at(path).is_some()
     }
+}
+
+/// The old text of each resource file that holds a new one already, because an earlier call was
+/// interrupted or its old files are still to go.
+fn replaced(root: &Path) -> Result<BTreeMap<PathBuf, String>, Vec<Diagnostic>> {
+    let mut texts = BTreeMap::new();
+    let folder = Path::new(".fastgate/resources");
+    let entries = std::fs::read_dir(root.join(folder)).into_iter().flatten().flatten();
+    for name in entries.map(|entry| folder.join(entry.file_name())) {
+        let yaml = name.extension().is_some_and(|ending| ending == "yaml");
+        let text = std::fs::read_to_string(root.join(&name)).unwrap_or_default();
+        if yaml
+            && is_new(&text)
+            && let Some(old) = earlier(root, &name)?
+        {
+            texts.insert(name, old);
+        }
+    }
+    Ok(texts)
+}
+
+/// Whether a resource file has the new form, whose services stand below one key.
+fn is_new(text: &str) -> bool {
+    text.lines().any(|line| line.starts_with("services:"))
+}
+
+/// The last text of the old form that Git holds for the file.
+fn earlier(root: &Path, file: &Path) -> Result<Option<String>, Vec<Diagnostic>> {
+    const BACK: &str = "20";
+    let name = file.to_string_lossy().replace('\\', "/");
+    let told = |args: &[&str]| run_git(root, args, &[1, 128]).map_err(|fault| vec![*fault]);
+    let commits = told(&["log", "-n", BACK, "--format=%H", "--", &name])?.stdout;
+    for commit in String::from_utf8_lossy(&commits).lines() {
+        let held = told(&["show", &format!("{commit}:./{name}")])?;
+        let text = String::from_utf8_lossy(&held.stdout).into_owned();
+        if held.code == Some(0) && !is_new(&text) {
+            return Ok(Some(text));
+        }
+    }
+    Ok(None)
+}
+
+/// A config from before the last form has one answer, whatever else is wrong with it.
+fn too_old(faults: Vec<Diagnostic>) -> Vec<Diagnostic> {
+    let old = [&codes::config::OLD_LAYOUT, &codes::config::OLD_CONFIG];
+    let first = faults.iter().find(|fault| old.contains(&fault.code));
+    let Some(place) = first.map(|fault| fault.location.clone()) else {
+        return faults;
+    };
+    let why = "this config is older than the ones of fastgate 0.8, which are the only ones that \
+               are converted here. Run `fastgate config migrate` of fastgate 0.8.1 first";
+    let mut fault = Diagnostic::error(&codes::config::OLD_CONFIG, why);
+    fault.location = place;
+    vec![fault]
 }
 
 /// Names each file from `root`, as the files of a project are named.

@@ -1,11 +1,11 @@
 //! Which test files a group hands to its test tool.
 
 use super::At;
-use crate::config::form::facts::{Facts, Globs};
+use crate::config::form::facts::{Facts, Globs, is_test};
 use crate::config::form::keys::words::Text;
 use crate::config::form::lower::out::placed;
 use crate::config::keys::target::Runner;
-use crate::init::tree::{name, within};
+use crate::init::tree::within;
 
 /// What the tool gets, from its working folder. Empty for all that it finds there.
 pub(crate) enum Files {
@@ -25,19 +25,23 @@ pub(crate) fn of(facts: &Facts<'_>, at: &At<'_>, runner: Runner) -> Files {
     };
     let globs = Globs::new(written.iter().map(|glob| glob.value.as_str()));
     let cwd = group.root.as_ref().unwrap_or(at.root).value.as_str();
-    let is_test = |path: &str| {
+    let counts = |path: &str| {
         let whole = |glob: &Text| glob.value == path;
         within(path, &at.root.value)
             && at.lane.globs.holds(path)
             && (is_test(runner, path) || (own && written.iter().any(whole)))
             && holds(&globs, written, path)
     };
-    let place = written.first().map_or_else(|| at.place(), |first| placed(first, ()));
+    let place = written
+        .first()
+        .map_or_else(|| at.place(), |first| placed(first, ()));
     // A list of folders stays a list of folders, so a new file in one of them changes no command.
     if let Some(folders) = folders(written)
-        && folders.iter().all(|folder| within(&folder.value, cwd) || within(cwd, &folder.value))
+        && folders
+            .iter()
+            .all(|folder| within(&folder.value, cwd) || within(cwd, &folder.value))
     {
-        let tested = |folder: &&Text| facts.any_file(&folder.value, &is_test);
+        let tested = |folder: &&Text| facts.any_file(&folder.value, &counts);
         let folders: Vec<&Text> = folders.iter().filter(tested).collect();
         if folders.is_empty() {
             return Files::None;
@@ -54,7 +58,7 @@ pub(crate) fn of(facts: &Facts<'_>, at: &At<'_>, runner: Runner) -> Files {
     let mut files = Vec::new();
     for base in &globs.bases {
         facts.each_file(base, &mut |path| {
-            if is_test(path) {
+            if counts(path) {
                 files.push(path.to_owned());
             }
         });
@@ -98,19 +102,4 @@ fn below<'p>(path: &'p str, folder: &str) -> Option<&'p str> {
         return Some(path);
     }
     path.strip_prefix(folder)?.strip_prefix('/')
-}
-
-/// Whether a test tool takes the file for a test by its name.
-fn is_test(runner: Runner, path: &str) -> bool {
-    let Some((stem, end)) = name(path).rsplit_once('.') else {
-        return false;
-    };
-    if runner == Runner::Pytest {
-        return end == "py" && (stem.starts_with("test_") || stem.ends_with("_test"));
-    }
-    let script = matches!(end, "ts" | "tsx" | "js" | "jsx" | "mts" | "cts" | "mjs" | "cjs");
-    let marked = [".test", ".spec"].iter().any(|mark| stem.ends_with(mark));
-    let bun = runner == Runner::Bun && ["_test", "_spec"].iter().any(|mark| stem.ends_with(mark));
-    let jest = runner == Runner::Jest && path.split('/').any(|part| part == "__tests__");
-    script && (marked || bun || jest)
 }

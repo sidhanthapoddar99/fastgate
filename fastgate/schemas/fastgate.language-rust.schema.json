@@ -1,0 +1,511 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "case-limit": {
+      "type": "string",
+      "description": "How long one single test of this language may take. Normal: `checks.case-limit`.",
+      "minLength": 1,
+      "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
+    },
+    "all-targets": {
+      "type": "boolean",
+      "description": "Clippy also checks tests, examples and benches. Normal: `true`.",
+      "default": true
+    },
+    "no-deps": {
+      "type": "boolean",
+      "description": "Clippy leaves out the packages of other people. Normal: `true`.",
+      "default": true
+    },
+    "target-dir": {
+      "type": [
+        "string",
+        "number",
+        "boolean"
+      ],
+      "description": "Cargo's build folder. Normal: what Cargo picks."
+    },
+    "build-type": {
+      "type": [
+        "string",
+        "number",
+        "boolean"
+      ],
+      "description": "Cargo's profile for the tests: `dev`, `release` or one of your own. Normal: `dev`.",
+      "minLength": 1,
+      "default": "dev"
+    },
+    "share-builds": {
+      "default": "auto",
+      "description": "Whether the project's worktrees take turns on Cargo build folders in fastgate's home, so a\nnew worktree compiles no outside crate again: `true`, `false` or `auto`. Normal: `auto`.",
+      "$ref": "#/$defs/ShareBuilds"
+    },
+    "profile": {
+      "$ref": "#/$defs/ProfileSection",
+      "description": "How the tests are compiled, in place of Cargo's own values for the profile.",
+      "default": {}
+    },
+    "lint": {
+      "description": "The lint of every boundary of the language, unless one says otherwise. Normal: on, when the\nproject has the tool.",
+      "$ref": "#/$defs/LintOrOff"
+    },
+    "format": {
+      "description": "The format check of every boundary of the language. Normal: on, when the project has the\ntool.",
+      "$ref": "#/$defs/FormatOrOff"
+    },
+    "typecheck": {
+      "description": "The type check of every boundary of the language. Normal: on, when the project has the tool.",
+      "$ref": "#/$defs/TypecheckOrOff"
+    }
+  },
+  "title": ".fastgate/languages/rust.yaml",
+  "description": "`.fastgate/languages/rust.yaml`, for every Rust boundary. Rust has only clippy, rustfmt and\nCargo, so it takes no `tools`.",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "ShareBuilds": {
+      "oneOf": [
+        {
+          "const": "auto",
+          "description": "Linked Git worktrees share. The main checkout, a separate clone and a project without Git build in their own folder."
+        },
+        {
+          "const": true,
+          "description": "Every checkout shares. A run that cannot says so in a warning."
+        },
+        {
+          "const": false,
+          "description": "Every checkout builds in its own folder."
+        }
+      ]
+    },
+    "ProfileSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "opt-level": {
+          "description": "Optimization level for own workspace crates whose level the project did not set:\n`\"project\"`, 0 through 3, or `\"s\"` or `\"z\"`.",
+          "$ref": "#/$defs/ProfileValue_OptLevel"
+        },
+        "debug": {
+          "default": 0,
+          "description": "Debug information level for every crate of the test build: `\"project\"`, 0, 1, 2, false,\ntrue, `\"none\"`, `\"line-directives-only\"`, `\"line-tables-only\"`, `\"limited\"`, or `\"full\"`.\nWith `project`, Cargo uses the project's own value. Normal: `0`, no debug information.",
+          "$ref": "#/$defs/ProfileValue_DebugInfo"
+        },
+        "incremental": {
+          "description": "Whether Cargo requests incremental compilation: `\"project\"`, true, or false. Also sets\n`CARGO_INCREMENTAL` for that Cargo call unless the check's own `env` sets it.",
+          "$ref": "#/$defs/ProfileValue_boolean"
+        },
+        "codegen-units": {
+          "description": "Number of codegen units for own workspace crates whose value the project did not set:\n`\"project\"` or a whole number above 0.",
+          "$ref": "#/$defs/ProfileValue_NonZeroU32"
+        },
+        "split-debuginfo": {
+          "description": "Split debuginfo mode for every crate of the test build: `\"project\"`, `\"off\"`, `\"packed\"`,\nor `\"unpacked\"`.",
+          "$ref": "#/$defs/ProfileValue_SplitDebuginfo"
+        },
+        "dependencies": {
+          "$ref": "#/$defs/PackageProfileSection",
+          "description": "Overrides for every non-build dependency crate outside the workspace."
+        },
+        "package": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/PackageProfileSection"
+          },
+          "description": "Overrides for named crates (own workspace crates or dependencies)."
+        }
+      },
+      "description": "How Cargo compiles the tests, in place of the project's own profile. `project` undoes what a\nlower file says, so Cargo uses the project's own value."
+    },
+    "ProfileValue_OptLevel": {
+      "anyOf": [
+        {
+          "const": "project",
+          "description": "Pass no override; let Cargo use the project's own value."
+        },
+        {
+          "$ref": "#/$defs/OptLevel"
+        }
+      ]
+    },
+    "OptLevel": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 3
+        },
+        {
+          "$ref": "#/$defs/SizeMode"
+        }
+      ]
+    },
+    "SizeMode": {
+      "type": "string",
+      "enum": [
+        "s",
+        "z"
+      ]
+    },
+    "ProfileValue_DebugInfo": {
+      "anyOf": [
+        {
+          "const": "project",
+          "description": "Pass no override; let Cargo use the project's own value."
+        },
+        {
+          "$ref": "#/$defs/DebugInfo"
+        }
+      ]
+    },
+    "DebugInfo": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 2
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/DebugName"
+        }
+      ]
+    },
+    "DebugName": {
+      "type": "string",
+      "enum": [
+        "none",
+        "line-directives-only",
+        "line-tables-only",
+        "limited",
+        "full"
+      ]
+    },
+    "ProfileValue_boolean": {
+      "anyOf": [
+        {
+          "const": "project",
+          "description": "Pass no override; let Cargo use the project's own value."
+        },
+        {
+          "type": "boolean"
+        }
+      ]
+    },
+    "ProfileValue_NonZeroU32": {
+      "anyOf": [
+        {
+          "const": "project",
+          "description": "Pass no override; let Cargo use the project's own value."
+        },
+        {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1
+        }
+      ]
+    },
+    "ProfileValue_SplitDebuginfo": {
+      "anyOf": [
+        {
+          "const": "project",
+          "description": "Pass no override; let Cargo use the project's own value."
+        },
+        {
+          "$ref": "#/$defs/SplitDebuginfo"
+        }
+      ]
+    },
+    "SplitDebuginfo": {
+      "type": "string",
+      "enum": [
+        "off",
+        "packed",
+        "unpacked"
+      ]
+    },
+    "PackageProfileSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "opt-level": {
+          "description": "Optimization level: `\"project\"`, 0 through 3, or `\"s\"` or `\"z\"`.",
+          "$ref": "#/$defs/ProfileValue_OptLevel"
+        },
+        "debug": {
+          "description": "Debug information level: `\"project\"`, 0, 1, 2, false, true, `\"none\"`,\n`\"line-directives-only\"`, `\"line-tables-only\"`, `\"limited\"`, or `\"full\"`.",
+          "$ref": "#/$defs/ProfileValue_DebugInfo"
+        },
+        "codegen-units": {
+          "description": "Number of codegen units: `\"project\"` or a whole number above 0.",
+          "$ref": "#/$defs/ProfileValue_NonZeroU32"
+        },
+        "split-debuginfo": {
+          "description": "Split debuginfo mode: `\"project\"`, `\"off\"`, `\"packed\"`, or `\"unpacked\"`.",
+          "$ref": "#/$defs/ProfileValue_SplitDebuginfo"
+        }
+      },
+      "description": "How crates that are not named one by one, or one named crate, are compiled. It has no\n`incremental`, which Cargo takes only for all crates together."
+    },
+    "LintOrOff": {
+      "anyOf": [
+        {
+          "type": "boolean",
+          "description": "`false`: there is none."
+        },
+        {
+          "$ref": "#/$defs/Lint"
+        }
+      ],
+      "description": "A check that comes by itself: `false` turns it off, a table changes it."
+    },
+    "Lint": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "except": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Files that are not checked. They still count for the tests. Normal: none.",
+          "default": []
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "More words for the tool, such as `[--, -Dwarnings]`. Normal: none.",
+          "default": []
+        },
+        "platform": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "The system it looks at. Only for Rust. Normal: the boundary's."
+        },
+        "features": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Cargo features. Only for Rust. Normal: the packages' own."
+        },
+        "all-targets": {
+          "type": "boolean",
+          "description": "Clippy also checks tests, examples and benches. Only for Rust. Normal: the language's file."
+        },
+        "no-deps": {
+          "type": "boolean",
+          "description": "Clippy leaves out the packages of other people. Only for Rust. Normal: the language's file."
+        },
+        "also": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/More"
+          },
+          "description": "More runs of this check, by name, with other flags or for another system. One is called\n`<boundary>.lint-<name>`. Normal: none."
+        }
+      },
+      "description": "The lint of the code. It waits for nothing."
+    },
+    "More": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "More words for the tool. Normal: none.",
+          "default": []
+        },
+        "platform": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "The system it looks at. Only for Rust. Normal: the boundary's."
+        },
+        "features": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Cargo features. Only for Rust. Normal: the packages' own."
+        }
+      },
+      "description": "One more run of a lint or a type check. It takes nothing from the first run."
+    },
+    "FormatOrOff": {
+      "anyOf": [
+        {
+          "type": "boolean",
+          "description": "`false`: there is none."
+        },
+        {
+          "$ref": "#/$defs/Format"
+        }
+      ],
+      "description": "A check that comes by itself: `false` turns it off, a table changes it."
+    },
+    "Format": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "except": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Files that are not checked. They still count for the tests. Normal: none.",
+          "default": []
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "More words for the tool. Normal: none.",
+          "default": []
+        }
+      },
+      "description": "The format check of the code. It waits for nothing."
+    },
+    "TypecheckOrOff": {
+      "anyOf": [
+        {
+          "type": "boolean",
+          "description": "`false`: there is none."
+        },
+        {
+          "$ref": "#/$defs/Typecheck"
+        }
+      ],
+      "description": "A check that comes by itself: `false` turns it off, a table changes it."
+    },
+    "Typecheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "except": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Files that are not checked. They still count for the tests. Normal: none.",
+          "default": []
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "More words for the tool. Normal: none.",
+          "default": []
+        },
+        "platform": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "The system it looks at. Only for Rust. Normal: the boundary's."
+        },
+        "features": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Cargo features. Only for Rust. Normal: the packages' own."
+        },
+        "all-targets": {
+          "type": "boolean",
+          "description": "Clippy also checks tests, examples and benches. Only for Rust. Normal: the language's file."
+        },
+        "no-deps": {
+          "type": "boolean",
+          "description": "Clippy leaves out the packages of other people. Only for Rust. Normal: the language's file."
+        },
+        "project": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "The tool's own project file, such as another `tsconfig.json`. Normal: what the tool finds."
+        },
+        "recipes": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Recipes that make files which the type check reads. The boundary's own `recipes` are for its\ntests only. Normal: none.",
+          "default": []
+        },
+        "also": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/More"
+          },
+          "description": "More runs of this check, by name, with other flags or for another system. One is called\n`<boundary>.typecheck-<name>`. Normal: none."
+        }
+      },
+      "description": "The type check of the code."
+    }
+  }
+}

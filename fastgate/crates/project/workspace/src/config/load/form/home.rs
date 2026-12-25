@@ -6,19 +6,17 @@ use super::super::layers::{Found, MachineRole, global_layer};
 use super::super::{Layer, LayerKind, lenient};
 use crate::config::de::{Sink, check_fields};
 use crate::config::form::files::Shelf;
+use crate::config::form::home::{FILE, wants_migration};
 use crate::config::form::keys::home::{Home, HomeRust};
 use crate::config::form::keys::words::Language;
 use crate::config::keys::global::GLOBAL_FILE;
 use crate::config::tree::{Entry, Node, yaml_doc};
-use fastgate_diag::{Diagnostic, codes};
+use fastgate_diag::{Diagnostic, Severity, codes};
 use std::path::{Path, PathBuf};
-
-/// The home's own file in the new form.
-const HOME_FILE: &str = "fastgate.yaml";
 
 /// The file of the settings in the home `folder`.
 pub(in crate::config::load) fn file(folder: &Path) -> PathBuf {
-    let new = folder.join(HOME_FILE);
+    let new = folder.join(FILE);
     match super::reads_old() && !new.is_file() {
         true => folder.join(GLOBAL_FILE),
         false => new,
@@ -74,7 +72,12 @@ pub(in crate::config::load) fn read(
     found: &mut Found,
 ) -> HomeFiles {
     let mut home = HomeFiles::none();
-    let (file, old) = (folder.join(HOME_FILE), folder.join(GLOBAL_FILE));
+    let (file, old) = (folder.join(FILE), folder.join(GLOBAL_FILE));
+    let reserve_only = matches!(role, MachineRole::Reserve);
+    // The file of a language counts in a home without a `fastgate.yaml` too.
+    if !reserve_only && let Some(rust) = languages(folder, found) {
+        home.base.put(&[Shelf::Languages.name(), "rust"], rust);
+    }
     let Some(true) = found.optional_present(&file) else {
         home.layers = old_file(&old, role, found);
         return home;
@@ -82,14 +85,10 @@ pub(in crate::config::load) fn read(
     if old.is_file() {
         found.warnings.push(leftover(&old));
     }
-    let reserve_only = matches!(role, MachineRole::Reserve);
-    if !reserve_only && let Some(rust) = languages(folder, found) {
-        home.base.put(&[Shelf::Languages.name(), "rust"], rust);
-    }
     let Some(mut tree) = file_tree(&file, found) else {
         return home;
     };
-    refuse(&mut tree, "", OF_A_PROJECT, "fastgate.yaml", found);
+    refuse(&mut tree, "", OF_A_PROJECT, FILE, found);
     let mut tree = known::<Home>(tree, "", found);
     if let Some(checks) = tree.take(&["checks"]).filter(|_| !reserve_only) {
         home.base.put(&["checks"], checks);
@@ -121,18 +120,16 @@ fn old_file(file: &Path, role: MachineRole, found: &mut Found) -> Vec<Layer> {
         return global_layer(file, role, found).into_iter().collect();
     }
     if file.is_file() {
-        let why = "this file has the form of fastgate 0.8. Run `fastgate config migrate --global \
-                   --dry-run`, read it, then run it without `--dry-run`";
-        let fault = Diagnostic::error(&codes::config::OLD_LAYOUT, why);
-        let at = fastgate_diag::Location::file(file.to_owned());
-        found.faults.push(fault.at(at));
+        let mut fault = wants_migration(file);
+        fault.severity = Severity::Error;
+        found.faults.push(fault);
     }
     Vec::new()
 }
 
 fn leftover(file: &Path) -> Diagnostic {
     let why = format!(
-        "{} is not read any more, because `{HOME_FILE}` stands beside it. Delete it",
+        "{} is not read any more, because `{FILE}` stands beside it. Delete it",
         file.display()
     );
     Diagnostic::warning(&codes::config::OLD_LAYOUT, why)
@@ -159,7 +156,9 @@ fn languages(folder: &Path, found: &mut Found) -> Option<Entry> {
         };
         let keys = |tree: &Node| -> Vec<String> {
             let table = tree.table().into_iter();
-            table.flat_map(|table| table.entries.keys().cloned()).collect()
+            table
+                .flat_map(|table| table.entries.keys().cloned())
+                .collect()
         };
         let own = |key: &String| {
             language == Language::Rust && matches!(key.as_str(), "target-dir" | "share-builds")

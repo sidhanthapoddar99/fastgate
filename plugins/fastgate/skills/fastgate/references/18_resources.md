@@ -53,18 +53,17 @@ At the top of the file `description`, `args` and `env` hold for all of its `serv
 
 | Key | Meaning |
 |---|---|
-| `run` | the commands that start it. A program that keeps running stands as `{ run: [bin/mail], background: true }`: fastgate watches it, ends it, and needs no `cleanup`. Without `run` it is something that runs elsewhere |
+| `run` | the commands that start it, from the project's main folder. A program that keeps running stands as `{ run: [bin/mail], background: true }`: fastgate watches it, ends it, and needs no `cleanup`. Without `run` it is something that runs elsewhere |
 | `ready` | one command that ends well when the service works. Normal: a port of `request` answers |
 | `refresh` | makes its data new. A list of commands, or the long form with `run`, `several` and `cleanup` |
 | `cleanup` | ends what `run` started. It must do no harm when it runs twice, or when `run` broke off halfway |
 | `request` | a free `port`, a `name` that nobody else uses, or an empty `folder`, by the variable that gets it |
 | `env`, `args` | variables for the commands, and values for `{name}` |
 | `export` | the names that reach the tests: from `env`, `request` or `$FASTGATE_ENV`. The rest stays inside |
-| `reads` | the files that the commands open, docs too. A script that a command names counts by itself |
+| `reads` | the files that the commands open, docs too. A script that a command names counts by itself. When it opens nothing else, write `reads: []`: without `reads`, `fastgate check` warns (FG2062) |
 | `writes` | files that the commands make in the project. Then other worktrees can't share the service |
 | `depends-on` | services of the same file that start first and end last |
 | `at-once` | so many tests may use it at the same time, over all runs |
-| `root` | the folder where the commands start |
 | `limit`, `reuse`, `description` | time for the commands (`60m`); `reuse: false` runs every check that uses it each time; what it is |
 
 ## When each command runs

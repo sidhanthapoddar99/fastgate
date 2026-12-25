@@ -33,7 +33,12 @@ pub(in crate::config::migrate::form) fn boundary(
     let roots = roots(plan, boundary);
     match roots.as_slice() {
         [] => {}
-        [root] if root.is_empty() => {}
+        [root] if root.is_empty() => {
+            // Without a word fastgate looks for the projects itself, and would find another one.
+            if others(draft, boundary) {
+                map.put("root", ".");
+            }
+        }
         [root] => map.put("root", root.as_str()),
         roots => {
             let main = |root: &String| if root.is_empty() { ".".to_owned() } else { root.clone() };
@@ -108,6 +113,26 @@ pub(in crate::config::migrate::form) fn roots(plan: &Plan<'_>, boundary: &Planne
     roots.sort();
     roots.dedup();
     roots
+}
+
+/// Whether the boundary holds a project of its language below the main folder.
+fn others(draft: &Draft<'_>, boundary: &Planned<'_>) -> bool {
+    use crate::config::form::keys::words::Language;
+    let files: &[&str] = match boundary.language {
+        Some(Language::Rust) => &["Cargo.toml"],
+        Some(Language::Python) => &["pyproject.toml", "setup.py", "setup.cfg", "pytest.ini", "tox.ini"],
+        Some(Language::TypeScript | Language::JavaScript) => &["package.json"],
+        Some(Language::Go) => &["go.mod"],
+        Some(Language::C) => &["CMakeLists.txt"],
+        Some(Language::CSharp) | None => &[],
+    };
+    let below = |path: &&String| {
+        let named = path.rsplit_once('/').is_some_and(|(_, name)| {
+            files.contains(&name) || (boundary.language == Some(Language::CSharp) && name.ends_with("proj"))
+        });
+        named && boundary.files.holds(path)
+    };
+    draft.old.paths.iter().any(|path| below(&path))
 }
 
 /// The folder where a suite runs: that of its `Cargo.toml`, `CMakeLists.txt` or `package.json`.

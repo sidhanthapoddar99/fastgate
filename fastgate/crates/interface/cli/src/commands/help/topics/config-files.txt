@@ -68,10 +68,10 @@ only for an exception:
 Which value wins, from weak to strong: built-in defaults, ~/.fastgate/, fastgate.yaml with
 languages/, local/, the boundary, its group of tests, FASTGATE_* variables, flags. A list is
 replaced as a whole, a table such as `env` name by name. `recipes`, `resources` and `reads` of a
-group are added to those of its boundary. `fastgate config show` gives every value with its file
-and line, and `fastgate config explain <key>` says what a key does. In ~/.fastgate/ a setting that
-can change a result, such as the version of a tool, is an error, because a check would then be
-green on one computer and red on another.
+group are added to those of its boundary. `fastgate config show` gives every value with its file and
+line, and `config explain` with a key says what the key does. In ~/.fastgate/ a setting that can
+change a result, such as the version of a tool, is an error, because a check would then be green on
+one computer and red on another.
 
 .fastignore uses the syntax of .gitignore, in the main folder or in a subfolder. A name alone
 matches at any depth, a line that starts with / only from the file's own folder down, and the last
@@ -109,8 +109,8 @@ unwatched-folder and runtime-watch. No warning that is switched off ever makes a
 
 `min-version` in fastgate.yaml names the oldest fastgate that may read the config. An older one
 stops with FG2035. A config of fastgate 0.8, in fastgate.toml, gives one error. Run
-`fastgate config migrate --dry-run`, read the change, run it without the flag, then
-`fastgate check`, and commit the new files together.
+`fastgate config migrate`, read what it shows, run it with --write, then `fastgate check`. When all
+is right, `fastgate config migrate --remove-old` deletes the old files.
 
 An unknown key, a wrong type, a missing key, a bad time, a bad glob and a name that refers to
 nothing stop every command that reads the config with exit 2 and the file, line and column.

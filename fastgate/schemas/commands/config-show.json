@@ -66,7 +66,7 @@
             "properties": {
               "key": {
                 "type": "string",
-                "description": "The dotted key, such as rule[2].paths."
+                "description": "The dotted key in the words of the files, such as checks.case-limit or api.unit.reads."
               },
               "value": {
                 "description": "The value in force."
@@ -79,7 +79,7 @@
                   "string",
                   "null"
                 ],
-                "description": "The key this value is taken from when it is not set, such as defaults.tier."
+                "description": "The wider key this value is taken from when it is not set, such as checks.limit for api.unit.limit."
               },
               "overrides": {
                 "type": "array",

@@ -64,10 +64,15 @@ fn values(draft: &mut Draft<'_>, member: &Member<'_>, leaf: &mut Leaf) {
     };
     leaf.values.insert("when", when.into());
     let limit = def.timeout.as_ref().map(|limit| limit.value.as_str());
-    leaf.values.insert("limit", same(limit, "60m").into());
+    let budget = def.budget.as_ref().map(|budget| budget.value.clone());
     let reports = !member.custom || def.per_file.is_some() || def.junit.as_ref().is_some_and(|j| j.value);
-    if def.budget.is_some() || reports {
-        let budget = def.budget.as_ref().map(|budget| budget.value.clone());
+    // A command without a list of tests is one case, so the shorter of its two limits ends it.
+    let limit = match budget.as_deref().filter(|_| !reports) {
+        Some(budget) if time(budget) < time(limit.unwrap_or("60m")) => Some(budget),
+        _ => limit,
+    };
+    leaf.values.insert("limit", same(limit, "60m").into());
+    if reports {
         let budget = budget.or_else(|| wide(draft, def.runner, "budget"));
         leaf.values.insert("case-limit", same(budget.as_deref(), "30s").into());
     }
@@ -148,11 +153,14 @@ fn wide(draft: &Draft<'_>, runner: Runner, key: &str) -> Option<String> {
 
 /// `text`, or `normal` when both are the same time.
 fn same(text: Option<&str>, normal: &str) -> String {
-    let time = |text: &str| fastgate_base::duration::parse(text).unwrap_or(Duration::MAX);
     match text {
         Some(text) if time(text) != time(normal) => text.to_owned(),
         _ => normal.to_owned(),
     }
+}
+
+fn time(text: &str) -> Duration {
+    fastgate_base::duration::parse(text).unwrap_or(Duration::MAX)
 }
 
 /// Old settings of any target that have no place, and what stands in for them.

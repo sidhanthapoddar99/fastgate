@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "fastgate config migrate --json",
-  "description": "Convert a project's old config layout and old keys in place, keeping comments.",
+  "description": "Turn the config of fastgate 0.8 into the YAML files of this version.",
   "allOf": [
     {
       "$ref": "envelope.json"
@@ -10,53 +10,168 @@
       "type": "object",
       "properties": {
         "command": {
-          "enum": ["config migrate"]
+          "enum": [
+            "config migrate"
+          ]
         },
-        "changed": {
-          "type": "boolean",
-          "description": "Whether any file needed converting."
+        "root": {
+          "type": "string",
+          "description": "The project's main folder, or fastgate's home with --global."
         },
-        "dry_run": {
+        "step": {
+          "enum": [
+            "show",
+            "write",
+            "remove-old"
+          ],
+          "description": "What was asked for. --check only shows."
+        },
+        "written": {
           "type": "boolean",
-          "description": "Whether writing was skipped (--dry-run or --check)."
+          "description": "Whether this call wrote the new files."
         },
         "files": {
           "type": "array",
+          "description": "The new files.",
           "items": {
             "type": "object",
-            "required": ["path", "diff", "written"],
+            "required": [
+              "path",
+              "state",
+              "text"
+            ],
             "additionalProperties": false,
             "properties": {
-              "path": { "type": "string" },
-              "diff": { "type": "string" },
-              "written": { "type": "boolean" }
-            }
-          }
-        },
-        "extra_json_old_keys": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "required": ["file", "old_key", "new_key"],
-            "additionalProperties": false,
-            "properties": {
-              "file": { "type": "string" },
-              "old_key": { "type": "string" },
-              "new_key": {
-                "type": ["string", "null"],
-                "description": "Null for a key that nothing took the place of."
+              "path": {
+                "type": "string",
+                "description": "From root."
+              },
+              "state": {
+                "enum": [
+                  "new",
+                  "there",
+                  "replaces-old"
+                ],
+                "description": "What stood in its place: nothing, the same text already, or an old file with the same name."
+              },
+              "text": {
+                "type": "string",
+                "description": "The whole text. The value of a variable whose name looks like a secret is masked."
               }
             }
           }
         },
-        "unbounded_targets": {
+        "old_files": {
           "type": "array",
-          "description": "The test targets that lose a limit above one thread. A service that one of them starts needs room for all of its workers.",
-          "items": { "type": "string" }
+          "items": {
+            "type": "string"
+          },
+          "description": "The old files that are still there, from root."
         },
-        "global_note": {
-          "type": "string",
-          "description": "Coexistence note printed when migrating the global config file."
+        "removed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The old files that this call deleted, from root."
+        },
+        "not_carried": {
+          "type": "array",
+          "description": "The old settings that did not come over as they were.",
+          "items": {
+            "type": "object",
+            "required": [
+              "kind",
+              "text"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "enum": [
+                  "by-hand",
+                  "changed",
+                  "dropped",
+                  "comment"
+                ],
+                "description": "by-hand: the new files do not hold it, and somebody has to write it. changed: it came over and works a little differently. dropped: it is gone, and nothing needs it. comment: a comment whose setting went."
+              },
+              "file": {
+                "type": "string"
+              },
+              "line": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "old": {
+                "type": "string",
+                "description": "The old text."
+              },
+              "text": {
+                "type": "string",
+                "description": "What to do, or what took its place."
+              }
+            }
+          }
+        },
+        "checks": {
+          "type": "array",
+          "description": "Each old check beside the new ones that do its work. Empty while the new files do not load, and with --global.",
+          "items": {
+            "type": "object",
+            "required": [
+              "old",
+              "new",
+              "outcome",
+              "changes"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "old": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Null for a check that only the new config has."
+              },
+              "new": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "outcome": {
+                "enum": [
+                  "same",
+                  "changed",
+                  "only-old",
+                  "only-new"
+                ]
+              },
+              "changes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "what",
+                    "old",
+                    "new"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "what": {
+                      "type": "string"
+                    },
+                    "old": {
+                      "type": "string"
+                    },
+                    "new": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
         }
       },
       "if": {
@@ -65,10 +180,21 @@
             "const": true
           }
         },
-        "required": ["ok"]
+        "required": [
+          "ok"
+        ]
       },
       "then": {
-        "required": ["changed", "dry_run", "files", "extra_json_old_keys", "unbounded_targets"]
+        "required": [
+          "root",
+          "step",
+          "written",
+          "files",
+          "old_files",
+          "removed",
+          "not_carried",
+          "checks"
+        ]
       }
     }
   ],

@@ -22,7 +22,7 @@ enum Part {
 
 /// fastgate's flags that take the next word. Of a flag that is not here, the next word reads as a
 /// plain one.
-const VALUED: [&str; 23] = [
+const VALUED: [&str; 26] = [
     "--filter",
     "--case",
     "--changed",
@@ -38,8 +38,11 @@ const VALUED: [&str; 23] = [
     "--max-threads",
     "--max-memory",
     "--max-output",
+    "--case-limit",
+    "--limit",
     "--tier",
     "--budget",
+    "--timeout",
     "--set",
     "--config",
     "--config-dir",

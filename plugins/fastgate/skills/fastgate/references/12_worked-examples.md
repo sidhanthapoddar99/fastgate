@@ -99,8 +99,6 @@ language: python
 recipes: [clients.python]           # for every group of tests
 typecheck:
   recipes: [clients.python]         # the type check names its own
-lint:
-  except: [services/api/src/api/gen/**]
 ```
 
 ```yaml

@@ -123,7 +123,7 @@ test:
     limit: 20m
 ```
 
-`test: {}` says that there are none. fastgate does not leave a test out of one group because another one has it, so say it: `only` picks, `except` leaves out.
+`test: {}` says that there are none. A gate still needs one test somewhere in the project, and a `custom` with `type: test` is one. fastgate does not leave a test out of one group because another one has it, so say it: `only` picks, `except` leaves out.
 
 **Which tests:**
 

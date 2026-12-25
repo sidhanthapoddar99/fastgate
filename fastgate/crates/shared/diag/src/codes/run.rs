@@ -24,7 +24,7 @@ pub const FOREIGN_KEY: Code = Code {
 `project` to C#, `files` to the languages whose tests are files. A key that the target's runner \
 does not read would do nothing without a word, so it is an error. Remove it, or change the \
 `language`.",
-    next: Some("fastgate config explain target"),
+    next: Some("fastgate config schema --boundary"),
 };
 
 pub const HEAVY_WITHOUT_BUDGET: Code = Code {
@@ -237,7 +237,7 @@ pub const BUILDS_NOT_SHARED: Code = Code {
     explain: "`share-builds: true` in `.fastgate/languages/rust.yaml` asks for a Cargo build \
 folder that the project's checkouts take turns on. This run could not take one safely or in time, \
 so it built in a folder of its own. Its result is right. Only the time that sharing saves is lost.",
-    next: Some("fastgate config explain rust.share-builds"),
+    next: Some("fastgate config explain languages.rust.share-builds"),
 };
 
 pub const REUSED_PASS_MOVED: Code = Code {
@@ -316,7 +316,7 @@ pub const PROJECT_DRIVER: Code = Code {
     exit: ExitClass::Usage,
     title: "the project driver selects its own test inputs",
     explain: "Only a config in the old form, `fastgate.toml`, can cause this. The final `{args}` hands selection to a project command. Its results are valid for this run. To reuse passes, remove the driver and set `paths` and `args` on the native runner.",
-    next: Some("fastgate config explain target.launcher"),
+    next: Some("fastgate help config-files"),
 };
 
 pub const BUN_EXTRA_ARGS: Code = Code {
@@ -324,7 +324,7 @@ pub const BUN_EXTRA_ARGS: Code = Code {
     exit: ExitClass::Usage,
     title: "extra Bun arguments can change the selected test files",
     explain: "This target runs fresh. To reuse passes of single files, remove `flags`. Set `bunfig` for a config of its own.",
-    next: Some("fastgate config explain api.unit.files"),
+    next: Some("fastgate config schema --boundary"),
 };
 
 pub const OTHER_COMPILER: Code = Code {

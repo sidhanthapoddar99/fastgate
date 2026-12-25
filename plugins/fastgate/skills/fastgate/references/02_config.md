@@ -108,7 +108,7 @@ A list is replaced as a whole, and `env` and `args` are merged by their names. T
 | `merge` | for `fastgate merge`: `into`, the branch that takes the work; `version`, a command that sets the versions; `after`, a command once the merge landed. `03_commands.md` § `fastgate merge` |
 | `vulnerabilities` | § Known vulnerabilities |
 | `quiet` | warnings to switch off, § Warnings |
-| `strict` | `[outside-boundaries]`: a changed file that belongs to no boundary makes the gate red, and the gate names it. Put it in a boundary, or in `.fastignore` |
+| `strict` | `[unowned-code]`: a changed file that belongs to no boundary makes the gate red, and the gate names it. Put it in a boundary, or in `.fastignore`. Documents don't count |
 
 `checks` holds for lint, format, type check, every test and `custom`. A boundary or a group writes one of these again only for an exception:
 

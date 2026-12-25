@@ -3,6 +3,7 @@
 mod choice;
 mod common;
 mod custom;
+mod elsewhere;
 mod reads;
 mod suite;
 mod top;
@@ -89,6 +90,7 @@ pub(super) fn write(
             page.put("test", Map::default());
         }
     }
+    elsewhere::write(draft, plan, pages);
     checks
 }
 
@@ -117,7 +119,7 @@ fn leaf(
     } else {
         suite::write(draft, boundary, member, &mut leaf);
     }
-    waits::write(draft, plan, waits, member, &mut leaf);
+    waits::write(draft, waits, member, &mut leaf);
     draft
         .names
         .insert(member.old.to_owned(), vec![format!("{}.{}", boundary.name, member.name)]);
@@ -132,17 +134,27 @@ fn orders(draft: &mut Draft<'_>, plan: &Plan<'_>) {
             Role::Parts => {
                 let parts = target.value.parts.iter().flat_map(|parts| &parts.value);
                 let new = parts.filter_map(|part| waits::place(plan, &part.value));
-                draft.names.insert(name.clone(), new.collect());
-                let text = "goes: its parts are groups of their own now, and `after` keeps their \
-                            order. The boundary's name runs all of them";
+                let new: Vec<String> = new.collect();
+                let text = format!("goes: type `fastgate run {}`", umbrella(plan, &new));
+                draft.names.insert(name.clone(), new);
                 draft.note(NoteKind::Changed, source, text);
             }
             Role::Nothing => {
+                draft.names.insert(name.clone(), Vec::new());
                 draft.note(NoteKind::ByHand, source, "fastgate has no place for Unity tests");
             }
             _ => {}
         }
     }
+}
+
+/// The words that run all of `names`: a boundary's name where they are all that it has.
+fn umbrella(plan: &Plan<'_>, names: &[String]) -> String {
+    let whole = plan.boundaries.iter().find(|boundary| {
+        let all = boundary.members.iter().map(|member| format!("{}.{}", boundary.name, member.name));
+        boundary.members.len() == names.len() && all.into_iter().all(|name| names.contains(&name))
+    });
+    whole.map_or_else(|| names.join(" "), |boundary| boundary.name.clone())
 }
 
 fn put(plan: &Plan<'_>, pages: &mut [Map], mut leaf: Leaf) {

@@ -137,8 +137,8 @@ impl Out<'_> {
                     Some(keys) => self.text(part, &format!("{name}.txt"), &keys)?,
                     None => self.leave_out(
                         &name,
-                        "settings that could not be read as TOML or JSON, so no value in them \
-                         can be told safe",
+                        "settings that could not be read as YAML, TOML or JSON, so no value in \
+                         them can be told safe",
                     ),
                 }
             }

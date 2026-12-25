@@ -19,6 +19,7 @@ mod plan;
 mod project;
 mod recipes;
 mod services;
+pub mod steps;
 mod strict;
 #[cfg(test)]
 mod tests;
@@ -28,20 +29,24 @@ use draft::Draft;
 use fastgate_diag::Diagnostic;
 use languages::Languages;
 pub use note::{Note, NoteKind};
-use old::Old;
-use std::collections::BTreeMap;
+use old::{Before, Old};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// The new files of a project, and what could not be carried over.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct NewForm {
     /// Each new file with its text, by its path from the project's main folder.
     pub files: BTreeMap<PathBuf, String>,
-    /// The old files, from the project's main folder.
+    /// The old files that go, from the project's main folder.
     pub old: Vec<PathBuf>,
+    /// The new files that take the place of an old one with the same name.
+    replaced: BTreeSet<PathBuf>,
     pub notes: Vec<Note>,
     /// The new names of each old target.
     pub names: BTreeMap<String, Vec<String>>,
+    /// What the old config did, to compare the new one with. The home has none.
+    before: Option<Before>,
 }
 
 /// The new form of the old config in `root`, for fastgate `version`. It writes nothing.
@@ -73,13 +78,18 @@ fn finished(draft: Draft<'_>) -> NewForm {
         text: "a comment whose setting went, or that stood alone".to_owned(),
     }));
     notes.sort();
-    let old_files = draft.old.files.keys().filter(|file| *file != Path::new(".fastignore"));
-    let old_files = old_files.cloned().collect();
+    let old = draft.old;
+    let there = |file: &&PathBuf| *file != Path::new(paths::IGNORE);
+    let (same, gone): (Vec<_>, Vec<_>) =
+        old.files.keys().filter(there).cloned().partition(|file| files.contains_key(file));
+    let kept = |file: &PathBuf| !old.gone.contains(file);
     NewForm {
         files,
-        old: old_files,
+        old: gone.into_iter().chain(old.scripts()).collect(),
+        replaced: same.into_iter().filter(kept).collect(),
         notes,
         names: draft.names,
+        before: old.before.clone(),
     }
 }
 

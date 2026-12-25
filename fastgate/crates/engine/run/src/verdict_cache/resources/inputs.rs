@@ -202,6 +202,10 @@ impl Scripts {
 pub fn check_resource_inputs(loaded: &Loaded) -> Vec<Diagnostic> {
     let mut warnings = Vec::new();
     for (name, resource) in &loaded.project.resource {
+        let service = resource.value.service.as_ref();
+        if service.is_some_and(|service| service.has_reads) {
+            continue;
+        }
         let mut scripts = Scripts::default();
         let mut inputs = Inputs::read(&loaded.root, &resource.value, Some(&mut scripts));
         for (file, at) in scripts.0 {
@@ -213,6 +217,10 @@ pub fn check_resource_inputs(loaded: &Loaded) -> Vec<Diagnostic> {
                 "the service `{name}` runs the script `{label}`, and fastgate can't see what the script opens. List that in the service's `reads`"
             );
             warnings.push(Diagnostic::warning(&RESOURCE_INPUT, why).at(at));
+        }
+        // Any other file that a command of a service names counts by itself.
+        if service.is_some() {
+            continue;
         }
         let declared = inputs.declared();
         for (path, at) in inputs.named {

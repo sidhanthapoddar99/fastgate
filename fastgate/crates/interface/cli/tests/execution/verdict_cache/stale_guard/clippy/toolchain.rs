@@ -103,7 +103,7 @@ fn the_pinned_compiler_wins_over_the_shells() {
     let unit = ["run", "unit"];
     let doc = run(&sample, &unit, &other);
     set_aside(&doc, "`RUSTUP_TOOLCHAIN=other`");
-    let line = "env = { RUSTUP_TOOLCHAIN = \"other\" }";
+    let line = "env: { RUSTUP_TOOLCHAIN: \"other\" }";
     assert!(told(&doc)[0].contains(line), "{doc}");
     for (env, reused, warns) in [
         (&other, true, true),

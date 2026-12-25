@@ -8,7 +8,7 @@
 mod insights;
 
 use crate::common;
-use crate::common::{Sample, code, commit, split, write};
+use crate::common::{Sample, code, split};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Output;
@@ -325,12 +325,13 @@ fn check_examples(command: &Value, path: &str, help: &jsonschema::Validator) {
 /// The project and the home that the examples of the command run in.
 fn sample_of(path: &str) -> Sample {
     match path {
-        "lint" | "typecheck" => native_check_sample(),
-        "gate" => crate::analysis::gate::fixture(),
-        "merge" => crate::analysis::gate::merge::sample().0,
+        "lint" | "typecheck" | "gate" => Sample::of_the_python_examples(),
+        "merge" => Sample::of_the_merge_examples(),
         "improve set" => insights::tracked_sample().0,
         path if path.starts_with("analyze") => super::analyze::shop_and_its_export(),
-        _ => Sample::new(),
+        // Each starts from the older form.
+        "init" | "config migrate" => Sample::new(),
+        _ => Sample::of_the_examples(),
     }
 }
 
@@ -355,65 +356,6 @@ fn init_sample() -> Sample {
     std::fs::remove_dir_all(root.join(".fastgate")).expect("nor a boundary");
     std::fs::write(root.join("pyproject.toml"), "[tool.pytest]\n").expect("manifest");
     std::fs::write(root.join("test_a.py"), "\n").expect("test file");
-    sample
-}
-
-fn native_check_sample() -> Sample {
-    let sample = Sample::new();
-    let root = sample.dir.path();
-    let file = root.join("fastgate.toml");
-    let config = crate::common::project_text(&file).expect("sample config");
-    crate::common::write_project(
-        &file,
-        config
-            + r#"
-[target.python]
-runner = "ruff"
-rung = "lint"
-version = "0.17.6"
-root = "app"
-paths = ["a.py"]
-launcher = ["sh"]
-executable = "./ruff"
-reads = ["app/*.py"]
-
-[target.python-types]
-runner = "mypy"
-rung = "typecheck"
-version = "2.4.1"
-root = "app"
-paths = ["pkg"]
-launcher = ["sh"]
-executable = "./mypy"
-reads = ["app/pkg/*.py"]
-"#,
-    )
-    .expect("lint sample config");
-    std::fs::create_dir_all(root.join("app/pkg")).expect("native working folder");
-    std::fs::write(root.join("app/a.py"), "value = 1\n").expect("lint source");
-    std::fs::write(root.join("app/pkg/a.py"), "value: int = 1\n").expect("typecheck source");
-    std::fs::write(
-        root.join("app/mypy"),
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../checks/lint/tests/fakes/mypy.sh"
-        ))
-        .replace(">> calls.log", ">> ../.git/calls.log"),
-    )
-    .expect("pinned mypy fixture");
-    std::fs::write(
-        root.join("app/ruff"),
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../checks/lint/tests/fakes/ruff.sh"
-        ))
-        .replace(">> calls.log", ">> ../.git/calls.log"),
-    )
-    .expect("pinned Ruff fixture");
-    write(root, ".git/info/exclude", ".fastgate-settings/\n");
-    commit(root, "configure Python lint");
-    // Run the examples through a real worker and verify the unit fields, too.
-    std::fs::write(root.join("app/pkg/a.py"), "value: int = 2\n").expect("changed typecheck input");
     sample
 }
 

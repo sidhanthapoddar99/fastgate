@@ -71,7 +71,7 @@ pub(super) fn run(
 ) -> std::io::Result<Gated> {
     let file = checkout.join(&project.file);
     inside(&file, checkout)?;
-    let root = file.parent().unwrap_or(checkout).to_owned();
+    let root = fastgate_workspace::config::root_of(&file).to_owned();
     let mut gate = std::process::Command::new(fastgate_base::own_program::startable()?);
     gate.args(["gate", "--all", "--json", "--exact", commit, "--config"])
         .arg(&file)

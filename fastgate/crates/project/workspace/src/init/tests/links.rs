@@ -1,9 +1,10 @@
 //! Which files each boundary has, and which others it uses.
 
-use super::{GO_TEST, RUST_TEST, boundaries, given, parts};
+use super::{GO_TEST, RUST_TEST, boundaries, checked, given, names, parts, tree};
 use crate::config::form::keys::boundary::Boundary;
 use crate::config::form::testing::read;
 use crate::init::Found;
+use crate::select::{Changes, select};
 
 /// The boundary of the part `name`, as it is written.
 fn of(found: &Found, name: &str) -> Boundary {
@@ -87,6 +88,30 @@ paths: [web/**]
 language: javascript
 ";
     assert!(boundaries(&found).contains(want), "{}", boundaries(&found));
+}
+
+#[test]
+fn an_edit_selects_its_boundary_even_at_the_root() {
+    let files = [
+        ("go.mod", "module x\n"),
+        ("a_test.go", GO_TEST),
+        ("tool/go.mod", "module tool\n"),
+        ("tool/a_test.go", GO_TEST),
+    ];
+    let dir = tree(&files);
+    let found = crate::init::scan(dir.path(), &names(&files));
+    let loaded = checked(dir.path(), &found, &files);
+    let run = |path: &str| -> Vec<String> {
+        let changes = Changes {
+            paths: vec![path.into()],
+            ..Changes::default()
+        };
+        let plan = select(&loaded.compiled, &changes).expect("a plan");
+        plan.run.into_iter().map(|target| target.name).collect()
+    };
+    assert_eq!(run("tool/a_test.go"), ["tool.unit"]);
+    assert_eq!(run("a_test.go"), ["go.unit"]);
+    assert!(run("README.md").is_empty());
 }
 
 #[test]

@@ -25,7 +25,7 @@ Added
 - **Fast copies for any service.** With `several: true` one call of your script makes many copies ahead of the tests.
 - **PostgreSQL as a script of your own.** The skill has `pg.sh`: a server in memory, your migrations once, and a copy of the result for each test. The login of a copy owns the copy and may make no other database.
 - **Your own commands** (`custom`) stand in the gate beside the others, as lint, type check, test or check. `each` runs one for each file, and `report: junit` judges each test of it alone.
-- `strict: [outside-boundaries]` makes the gate red for a changed file that belongs to no boundary.
+- `strict: [unowned-code]` makes the gate red for a changed file that belongs to no boundary. Documents and files in `.fastignore` don't count.
 - `fastgate config schema` has a schema for each kind of file: `--boundary`, `--language <name>`, `--recipe`, `--resource`, `--skip` and `--home`.
 - **The skill is written anew for this form,** with pages on boundaries, recipes and resources, a page on moving from 0.8, templates for twelve kinds of project, and files that show every option with its normal value.
 

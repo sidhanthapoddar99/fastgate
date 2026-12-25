@@ -26,7 +26,7 @@ pub(super) const DOC: Doc = Doc {
             does: "The same help; --run names the run the report is about",
         },
         Example {
-            run: "fastgate report draft --title t --what w --config fastgate.toml --tier fast --budget 30s --worktree main --help",
+            run: "fastgate report draft --title t --what w --config .fastgate/fastgate.yaml --case-limit 30s --limit 30m --worktree main --help",
             does: "The same help; the config flags pick the checkout and config, as in fastgate last",
         },
     ],

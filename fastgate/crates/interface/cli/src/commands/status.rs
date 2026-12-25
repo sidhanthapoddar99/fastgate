@@ -32,7 +32,7 @@ pub(crate) const SPEC: Spec = Spec {
                 does: "The newest 1,000 runs, not 100, and the runs, tests, time and memory of the last 7 days by hour, day, starter and project",
             },
             Example {
-                run: "fastgate status --machine --disk --config fastgate.toml --tier fast --budget 1m",
+                run: "fastgate status --machine --disk --config .fastgate/fastgate.yaml --case-limit 1m --limit 30m",
                 does: "Include build folder sizes and read a named config",
             },
         ],

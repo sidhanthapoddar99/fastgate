@@ -12,6 +12,8 @@ mod node;
 mod shape;
 mod sourced;
 
+#[cfg(feature = "schema")]
+pub(in crate::config) use error::closest;
 pub use error::{DeError, Kind};
 pub(in crate::config) use sourced::DATE;
 pub use sourced::Sourced;

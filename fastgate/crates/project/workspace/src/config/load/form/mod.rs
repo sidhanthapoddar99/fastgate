@@ -8,7 +8,9 @@ mod over;
 pub(super) use home::{HomeFiles, file as home_file, read as read_home};
 
 use super::layers::{Found, read_ignored, shown};
-use super::{ConfigFile, FASTIGNORE, Gathered, Layer, LayerKind, LoadOptions, Made, PROJECT_FOLDER};
+use super::{
+    ConfigFile, FASTIGNORE, Gathered, Layer, LayerKind, LoadOptions, Made, PROJECT_FOLDER,
+};
 use crate::config::form::facts::{Facts, Seen};
 use crate::config::form::files::{self, Listings, PROJECT_FILE};
 use crate::config::form::{lower, tree, typed};
@@ -33,8 +35,8 @@ pub(super) fn reads_old() -> bool {
 pub(super) fn old_form(file: &Path) -> Diagnostic {
     Diagnostic::error(
         &codes::config::OLD_LAYOUT,
-        "this config has the form of fastgate 0.8. Run `fastgate config migrate --dry-run`, read \
-         it, then run it without the flag",
+        "this config has the form of fastgate 0.8. Run `fastgate config migrate`, read what it \
+         shows, then run it with `--write`",
     )
     .at(Location::file(file.to_owned()))
 }
@@ -44,6 +46,9 @@ pub(super) fn old_form(file: &Path) -> Diagnostic {
 pub(crate) struct Sources {
     /// The merged files, in their own words.
     pub(crate) tree: Node,
+    /// What they were merged from, the lowest first: the home, the project, this checkout alone, the
+    /// variables and the flags.
+    pub(crate) levels: Vec<Node>,
     listings: Listings,
     code: Seen,
 }
@@ -80,12 +85,13 @@ pub(super) fn gather(
     if let Some(old) = needs_newer(&levels.project, options) {
         return Err(vec![old]);
     }
-    let mut merged = machine.base;
+    let mut merged = machine.base.clone();
     let mut layers = machine.layers;
     for level in [&levels.project, &levels.local] {
         found.faults.extend(typed::faults(level));
         merge(&mut merged, level.clone(), Policy::Over, &mut Vec::new());
     }
+    let [variables, flags] = over.named.clone();
     over.put(&mut merged);
     layers.extend(over.reserve());
     found.faults.append(&mut over.faults);
@@ -121,6 +127,13 @@ pub(super) fn gather(
             resources: lowered.resources,
             sources: Some(Sources {
                 tree: merged,
+                levels: vec![
+                    machine.base,
+                    levels.project,
+                    levels.local,
+                    variables,
+                    flags,
+                ],
                 listings: levels.listings,
                 code: facts.into_seen(),
             }),
@@ -151,7 +164,9 @@ fn levels(root: &Path, found: &mut Found) -> Result<Levels, Vec<Diagnostic>> {
     })?;
     for (path, _) in &found.instead {
         let known = listed.files.iter().any(|file| file.path == *path);
-        listed.files.extend(files::of(&folder, path).filter(|_| !known));
+        listed
+            .files
+            .extend(files::of(&folder, path).filter(|_| !known));
     }
     for (path, why) in &listed.strays {
         let shown = shown(root, path);

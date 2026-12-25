@@ -1,19 +1,26 @@
 //! Every worked example on the skill's worked-examples page loads through the real config
 //! loader, so an example that drifts from the program fails here. Each `## ` section is one
-//! project: every TOML block in it is a file, named by the comment on its first line.
+//! project: every YAML block in it is a file, named by the comment on its first line. `trees` holds
+//! the code that an example speaks of.
+
+mod trees;
 
 use crate::common::{Sample, git, write};
-use fastgate_workspace::config::{Find, LoadOptions, PROJECT_FILE, load};
+use fastgate_workspace::config::{Find, LoadOptions, load};
 use std::fs;
 use std::path::{Path, PathBuf};
+use trees::tree;
+
+/// The file that every project's config has.
+const MAIN: &str = ".fastgate/fastgate.yaml";
 
 /// The sections the page must hold, in order, so a dropped example fails too.
 const SECTIONS: [&str; 5] = [
     "A monorepo of three languages",
-    "Preparation steps whose outputs tests read",
-    "Database suites",
-    "Docker services",
-    "Command units on the gate's rungs",
+    "Generated code that the tests read",
+    "Databases",
+    "Compose, and tests that start their own containers",
+    "Your own commands in the gate",
 ];
 
 /// The one reference page whose name ends in `_worked-examples.md`, found by that ending because
@@ -50,21 +57,20 @@ fn every_worked_example_loads() {
         let files = files(title, text);
         let sample = Sample::new();
         let root = sample.dir.path();
-        for (path, toml) in &files {
-            write(root, path, toml);
+        super::templates::bare(root);
+        for (path, text) in files.iter().chain(tree(title)) {
+            write(root, path, text);
         }
         git(root, &["add", "-A"]);
         git(root, &["commit", "-q", "-m", title]);
 
-        let loaded = load(&LoadOptions::files_only(Find::File(
-            root.join(PROJECT_FILE),
-        )))
-        .unwrap_or_else(|e| panic!("{title}: the loader refused the example: {e:?}"));
-        for (_, toml) in &files {
-            for target in declared_targets(toml) {
+        let loaded = load(&LoadOptions::files_only(Find::File(root.join(MAIN))))
+            .unwrap_or_else(|e| panic!("{title}: the loader refused the example: {e:?}"));
+        for (path, text) in &files {
+            for check in named_checks(path, text) {
                 assert!(
-                    loaded.project.target.contains_key(target),
-                    "{title}: the target `{target}` did not load"
+                    loaded.project.target.contains_key(&check),
+                    "{title}: the check `{check}` did not load"
                 );
             }
         }
@@ -80,15 +86,15 @@ fn sections(page: &str) -> Vec<(&str, &str)> {
         .collect()
 }
 
-/// Each TOML block of a section, as the file its first line names and the block's text. A block
+/// Each YAML block of a section, as the file its first line names and the block's text. A block
 /// that names no file is an error in the page, because the test could not place it.
 fn files<'a>(title: &str, text: &'a str) -> Vec<(&'a str, &'a str)> {
     let blocks: Vec<&str> = text
-        .split("```toml\n")
+        .split("```yaml\n")
         .skip(1)
         .map(|rest| rest.split_once("```").expect("a closed code block").0)
         .collect();
-    assert!(!blocks.is_empty(), "{title}: no TOML block");
+    assert!(!blocks.is_empty(), "{title}: no YAML block");
     blocks
         .into_iter()
         .map(|block| {
@@ -97,17 +103,35 @@ fn files<'a>(title: &str, text: &'a str) -> Vec<(&'a str, &'a str)> {
                 .next()
                 .and_then(|line| line.strip_prefix("# "))
                 .and_then(|line| line.split_whitespace().next())
-                .filter(|path| path.ends_with(".toml"))
-                .unwrap_or_else(|| panic!("{title}: a TOML block whose first line names no file"));
+                .filter(|path| path.ends_with(".yaml"))
+                .unwrap_or_else(|| panic!("{title}: a YAML block whose first line names no file"));
             (path, block)
         })
         .collect()
 }
 
-/// The names of the `[target.<name>]` tables a file declares.
-fn declared_targets(toml: &str) -> impl Iterator<Item = &str> {
-    toml.lines()
-        .filter_map(|line| line.trim().strip_prefix("[target."))
-        .filter_map(|rest| rest.strip_suffix(']'))
-        .filter(|name| !name.contains('.'))
+/// The checks that a boundary file names itself: each key one level below `test:` and `custom:`.
+fn named_checks(path: &str, text: &str) -> Vec<String> {
+    let boundary = path
+        .strip_prefix(".fastgate/boundaries/")
+        .and_then(|name| name.strip_suffix(".yaml"));
+    let Some(boundary) = boundary else {
+        return Vec::new();
+    };
+    let mut inside = false;
+    let mut found = Vec::new();
+    for line in text.lines() {
+        let word = line.trim_start();
+        match line.len() - word.len() {
+            0 if !word.is_empty() && !word.starts_with('#') => {
+                inside = matches!(word.split_whitespace().next(), Some("test:" | "custom:"));
+            }
+            2 if inside && !word.starts_with('#') => {
+                let name = word.split(':').next().unwrap_or(word);
+                found.push(format!("{boundary}.{name}"));
+            }
+            _ => {}
+        }
+    }
+    found
 }

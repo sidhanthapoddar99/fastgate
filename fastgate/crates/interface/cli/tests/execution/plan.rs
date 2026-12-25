@@ -275,7 +275,7 @@ fn a_check_rung_with_no_follows_to_load_could_not_be_planned() {
         let out = s.run(&["plan", "--rung", rung]);
         assert_eq!(code(&out), 3, "{rung}");
         assert!(
-            common::stderr(&out).contains("follows"),
+            common::stderr(&out).contains("unit that a change can select"),
             "{}",
             common::stderr(&out)
         );

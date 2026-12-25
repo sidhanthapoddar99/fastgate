@@ -10,7 +10,10 @@ use super::{Found, LeftOut, scan};
 use crate::config::form::keys::boundary::Boundary;
 use crate::config::form::keys::project::Project;
 use crate::config::form::testing::read;
+use crate::config::{Find, LoadOptions, Loaded, load};
+use fastgate_base::config_files::PROJECT;
 use std::fs;
+use std::path::Path;
 
 /// A folder that holds `files`, as paths and contents.
 fn tree(files: &[(&str, &str)]) -> tempfile::TempDir {
@@ -27,7 +30,7 @@ fn names(files: &[(&str, &str)]) -> Vec<String> {
     files.iter().map(|(path, _)| (*path).to_owned()).collect()
 }
 
-/// What `files` give. Every written file must read back as its own type.
+/// What `files` give. Every written file must read back as its own type, and the whole must load.
 fn given(files: &[(&str, &str)]) -> Found {
     let dir = tree(files);
     let found = scan(dir.path(), &names(files));
@@ -35,7 +38,33 @@ fn given(files: &[(&str, &str)]) -> Found {
     for file in &found.boundaries {
         read::<Boundary>(&file.text);
     }
+    if !found.parts.is_empty() {
+        checked(dir.path(), &found, files);
+    }
     found
+}
+
+/// The written config loads, and it gives no error and no warning on the tree.
+fn checked(root: &Path, found: &Found, files: &[(&str, &str)]) -> Loaded {
+    let main = root.join(PROJECT);
+    super::project_folder::make(root, &found.boundaries).expect("boundaries");
+    fs::write(&main, &found.project).expect("config");
+    let loaded = load(&LoadOptions::files_only(Find::File(main)));
+    let all = || found.project.clone() + &boundaries(found);
+    let loaded = loaded.unwrap_or_else(|faults| panic!("{}{faults:#?}", all()));
+    let said = crate::select::check_tree(&loaded.compiled, &names(files));
+    assert!(
+        loaded.warnings.is_empty() && said.is_empty(),
+        "{}{:#?}{said:#?}",
+        all(),
+        loaded.warnings
+    );
+    loaded
+}
+
+/// The names of every check that the config has.
+fn checks(loaded: &Loaded) -> Vec<&str> {
+    loaded.project.target.keys().map(String::as_str).collect()
 }
 
 /// The files of the boundaries one after the other, each below a line with its name.

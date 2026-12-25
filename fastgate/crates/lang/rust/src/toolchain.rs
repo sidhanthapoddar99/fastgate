@@ -1,17 +1,16 @@
-//! The pinned Rust toolchain: where Cargo keeps its home, and the installed toolchain a lint tool
-//! runs from, with Cargo's dispatch kept on it.
+//! The Rust toolchain: which one a project pins, where Cargo and rustup keep theirs, and what a
+//! compiler says of itself.
 
-use fastgate_lint::language::Toolchain;
-use fastgate_lint::run::invoke;
-use fastgate_workspace::check::{Tool, Unit};
 use std::collections::BTreeMap;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 mod asked;
-pub use asked::{Answer, know_late, late};
+mod launch;
+pub use asked::{Answer, Known, know, known};
 pub(crate) use asked::{Get, ask, beside_rustup, chooses_compiler, lacks, would_install};
+pub(crate) use launch::{Launch, launch};
 
 /// Cargo treats an empty CARGO_HOME as unset and resolves a relative value from its cwd.
 pub fn home(cwd: &Path, get: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
@@ -40,127 +39,6 @@ fn system() -> String {
 /// The file name of the program `name` on this system, such as `rustc.exe` on Windows.
 pub(crate) fn program_file(name: &str) -> String {
     format!("{name}{}", std::env::consts::EXE_SUFFIX)
-}
-
-/// A pinned toolchain's `bin` folder, which a lint tool runs from.
-pub struct Launch {
-    bin: PathBuf,
-}
-
-impl Launch {
-    pub(crate) fn rustc(&self) -> PathBuf {
-        self.beside("rustc")
-    }
-
-    /// The toolchain's program `name`.
-    pub(crate) fn beside(&self, name: &str) -> PathBuf {
-        self.bin.join(program_file(name))
-    }
-
-    fn installed(&self, tool: Tool) -> Vec<PathBuf> {
-        let names: &[&str] = match tool {
-            Tool::Clippy => &["cargo", "cargo-clippy", "clippy-driver", "rustc"],
-            _ => &["rustfmt", "cargo", "rustc"],
-        };
-        names.iter().map(|name| self.beside(name)).collect()
-    }
-}
-
-impl Toolchain for Launch {
-    fn program(&self, tool: Tool) -> PathBuf {
-        self.beside(tool.executable())
-    }
-
-    fn files(&self, tool: Tool) -> Vec<PathBuf> {
-        self.installed(tool)
-    }
-
-    fn apply(&self, command: &mut Command) {
-        // The search path the command already has, because it is the one its pass is kept under.
-        let set = command.get_envs().find(|(name, _)| *name == "PATH");
-        let path = set.and_then(|(_, value)| value).map(OsStr::to_owned);
-        let path = path
-            .or_else(|| std::env::var_os("PATH"))
-            .unwrap_or_default();
-        if let Ok(path) = std::env::join_paths(
-            std::iter::once(self.bin.clone()).chain(std::env::split_paths(&path)),
-        ) {
-            command.env("PATH", path);
-        }
-        // Cargo keeps what it learns about the compiler only when this names the toolchain's folder.
-        // Mise sets the release alone, such as `1.100.1`.
-        if let Some(name) = self.bin.parent().and_then(Path::file_name) {
-            command.env("RUSTUP_TOOLCHAIN", name);
-        }
-        command
-            .env("RUSTC", self.rustc())
-            .env("RUSTC_WRAPPER", "")
-            .env_remove("RUSTC_WORKSPACE_WRAPPER")
-            .env_remove("CARGO_BUILD_RUSTC_WRAPPER")
-            .env_remove("CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER");
-    }
-}
-
-/// The exact toolchain the unit's folder pins in its toolchain file, installed with every program
-/// the unit's tool runs.
-pub fn launch(unit: &Unit, root: &Path) -> invoke::Result<Launch> {
-    let bad_pin = || {
-        invoke::unreadable(
-            unit,
-            "requires an exact installed release in rust-toolchain.toml or rust-toolchain",
-        )
-    };
-    let channel = pin(&unit.cwd(root)).ok_or_else(bad_pin)?;
-    let release = channel.split('-').next().unwrap_or_default();
-    let mut version = release.split('.').map(str::parse::<u32>);
-    let (Some(Ok(1)), Some(Ok(minor)), Some(Ok(_)), None) = (
-        version.next(),
-        version.next(),
-        version.next(),
-        version.next(),
-    ) else {
-        return Err(bad_pin());
-    };
-    if unit.tool == Tool::Clippy && minor < 97 {
-        return Err(invoke::unreadable(
-            unit,
-            "requires Cargo 1.97 or newer to deny warnings without changing build flags",
-        ));
-    }
-    let rustup = rustup_home().ok_or_else(bad_pin)?;
-    let name = if channel == release {
-        format!("{channel}-{}", system())
-    } else {
-        channel
-    };
-    let toolchain = rustup.join("toolchains").join(name);
-    let launch = Launch {
-        bin: toolchain.join("bin"),
-    };
-    if !launch
-        .installed(unit.tool)
-        .iter()
-        .all(|path| path.is_file())
-    {
-        return Err(bad_pin());
-    }
-    for triple in unit
-        .args
-        .iter()
-        .filter_map(|arg| arg.strip_prefix("--target="))
-    {
-        let library = toolchain.join("lib/rustlib").join(triple).join("lib");
-        if !library.is_dir() {
-            return Err(invoke::unreadable(
-                unit,
-                &format!(
-                    "has no standard library for `{triple}` in the pinned toolchain; \
-                     install it with `rustup target add {triple}`"
-                ),
-            ));
-        }
-    }
-    Ok(launch)
 }
 
 /// The channel the toolchain file that counts for `cwd` names, read as rustup reads it: the file is
@@ -564,25 +442,6 @@ mod tests {
         let named = Path::new(".").join("bin").join("wrap");
         assert!(stamp(named.to_str().unwrap(), &[relative, absolute]).is_some());
         assert_eq!(stamp("", &[relative]), Some(String::new()));
-    }
-
-    /// Windows gives each program the ending `.exe`, and no file has the bare name there.
-    #[test]
-    fn a_toolchains_programs_are_looked_up_by_their_file_names_on_this_system() {
-        let dir = tempfile::tempdir().unwrap();
-        let bin = dir.path().to_owned();
-        for name in ["cargo", "cargo-clippy", "clippy-driver", "rustc", "rustfmt"] {
-            let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
-            std::fs::write(bin.join(file), "").unwrap();
-        }
-        let launch = Launch { bin };
-        for tool in [Tool::Clippy, Tool::Rustfmt] {
-            let mut programs = launch.installed(tool);
-            programs.extend([launch.program(tool), launch.rustc()]);
-            for program in programs {
-                assert!(program.is_file(), "{}", program.display());
-            }
-        }
     }
 
     /// Lint takes its toolchain from the file rustup takes: in the nearest folder that holds one,

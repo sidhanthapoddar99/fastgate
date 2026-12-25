@@ -8,29 +8,11 @@ test: passed (<secs> s)
 check: passed (<secs> s)
 warning[FG9017]: `app-lint` checks Python on the lint rung, but no unit checks it on the typecheck rung, so `fastgate gate` cannot pass after an edit to a Python file in its folder
   --> .fastgate/boundaries/lane-app-tests.toml:11:1 (target.app-lint)
-  = note: add this unit beside `app-lint`, or name the typecheck rung in `[gate] without`:
-[target.app-lint-typecheck]
-runner = "mypy"
-rung = "typecheck"
-root = "app"
-launcher = ["sh"]
-executable = "./mypy"
-version = "…"  # what `mypy --version` prints
-follows = ["app-tests"]
-
+  = note: write `tools: { typecheck: mypy }` in `.fastgate/languages/python.yaml`, or name `typecheck` in `gate.without` in `.fastgate/fastgate.yaml`
   hint: run fastgate check
 warning[FG9017]: `app-types` checks TypeScript on the typecheck rung, but no unit checks it on the lint rung, so `fastgate gate` cannot pass after an edit to a TypeScript file in its folder
   --> .fastgate/boundaries/lane-app-tests.toml:21:1 (target.app-types)
-  = note: add this unit beside `app-types`, or name the lint rung in `[gate] without`:
-[target.app-types-lint]
-runner = "oxlint"
-rung = "lint"
-root = "app"
-launcher = ["sh"]
-executable = "./oxlint"
-version = "…"  # what `oxlint --version` prints
-follows = ["app-tests"]
-
+  = note: write `tools: { lint: oxlint }` in `.fastgate/languages/typescript.yaml`, or name `lint` in `gate.without` in `.fastgate/fastgate.yaml`
   hint: run fastgate check
 fastgate gate passed (exit 0) · in .<project-name> (main)
 --- stderr
@@ -347,9 +329,9 @@ exit: Some(0)
             },
             "next": "fastgate check",
             "notes": [
-              "add this unit beside `app-lint`, or name the typecheck rung in `[gate] without`:\n[target.app-lint-typecheck]\nrunner = \"mypy\"\nrung = \"typecheck\"\nroot = \"app\"\nlauncher = [\"sh\"]\nexecutable = \"./mypy\"\nversion = \"…\"  # what `mypy --version` prints\nfollows = [\"app-tests\"]\n"
+              "write `tools: { typecheck: mypy }` in `.fastgate/languages/python.yaml`, or name `typecheck` in `gate.without` in `.fastgate/fastgate.yaml`"
             ],
-            "rendered": "warning[FG9017]: `app-lint` checks Python on the lint rung, but no unit checks it on the typecheck rung, so `fastgate gate` cannot pass after an edit to a Python file in its folder\n  --> .fastgate/boundaries/lane-app-tests.toml:11:1 (target.app-lint)\n  = note: add this unit beside `app-lint`, or name the typecheck rung in `[gate] without`:\n[target.app-lint-typecheck]\nrunner = \"mypy\"\nrung = \"typecheck\"\nroot = \"app\"\nlauncher = [\"sh\"]\nexecutable = \"./mypy\"\nversion = \"…\"  # what `mypy --version` prints\nfollows = [\"app-tests\"]\n\n  hint: run fastgate check\n"
+            "rendered": "warning[FG9017]: `app-lint` checks Python on the lint rung, but no unit checks it on the typecheck rung, so `fastgate gate` cannot pass after an edit to a Python file in its folder\n  --> .fastgate/boundaries/lane-app-tests.toml:11:1 (target.app-lint)\n  = note: write `tools: { typecheck: mypy }` in `.fastgate/languages/python.yaml`, or name `typecheck` in `gate.without` in `.fastgate/fastgate.yaml`\n  hint: run fastgate check\n"
           },
           {
             "code": "FG9017",
@@ -365,9 +347,9 @@ exit: Some(0)
             },
             "next": "fastgate check",
             "notes": [
-              "add this unit beside `app-types`, or name the lint rung in `[gate] without`:\n[target.app-types-lint]\nrunner = \"oxlint\"\nrung = \"lint\"\nroot = \"app\"\nlauncher = [\"sh\"]\nexecutable = \"./oxlint\"\nversion = \"…\"  # what `oxlint --version` prints\nfollows = [\"app-tests\"]\n"
+              "write `tools: { lint: oxlint }` in `.fastgate/languages/typescript.yaml`, or name `lint` in `gate.without` in `.fastgate/fastgate.yaml`"
             ],
-            "rendered": "warning[FG9017]: `app-types` checks TypeScript on the typecheck rung, but no unit checks it on the lint rung, so `fastgate gate` cannot pass after an edit to a TypeScript file in its folder\n  --> .fastgate/boundaries/lane-app-tests.toml:21:1 (target.app-types)\n  = note: add this unit beside `app-types`, or name the lint rung in `[gate] without`:\n[target.app-types-lint]\nrunner = \"oxlint\"\nrung = \"lint\"\nroot = \"app\"\nlauncher = [\"sh\"]\nexecutable = \"./oxlint\"\nversion = \"…\"  # what `oxlint --version` prints\nfollows = [\"app-tests\"]\n\n  hint: run fastgate check\n"
+            "rendered": "warning[FG9017]: `app-types` checks TypeScript on the typecheck rung, but no unit checks it on the lint rung, so `fastgate gate` cannot pass after an edit to a TypeScript file in its folder\n  --> .fastgate/boundaries/lane-app-tests.toml:21:1 (target.app-types)\n  = note: write `tools: { lint: oxlint }` in `.fastgate/languages/typescript.yaml`, or name `lint` in `gate.without` in `.fastgate/fastgate.yaml`\n  hint: run fastgate check\n"
           }
         ],
         "next": [
@@ -398,29 +380,11 @@ test: passed (<secs> s) · reused from the last pass, nothing ran, `--no-cache` 
 check: passed (<secs> s)
 warning[FG9017]: `app-lint` checks Python on the lint rung, but no unit checks it on the typecheck rung, so `fastgate gate` cannot pass after an edit to a Python file in its folder
   --> .fastgate/boundaries/lane-app-tests.toml:11:1 (target.app-lint)
-  = note: add this unit beside `app-lint`, or name the typecheck rung in `[gate] without`:
-[target.app-lint-typecheck]
-runner = "mypy"
-rung = "typecheck"
-root = "app"
-launcher = ["sh"]
-executable = "./mypy"
-version = "…"  # what `mypy --version` prints
-follows = ["app-tests"]
-
+  = note: write `tools: { typecheck: mypy }` in `.fastgate/languages/python.yaml`, or name `typecheck` in `gate.without` in `.fastgate/fastgate.yaml`
   hint: run fastgate check
 warning[FG9017]: `app-types` checks TypeScript on the typecheck rung, but no unit checks it on the lint rung, so `fastgate gate` cannot pass after an edit to a TypeScript file in its folder
   --> .fastgate/boundaries/lane-app-tests.toml:21:1 (target.app-types)
-  = note: add this unit beside `app-types`, or name the lint rung in `[gate] without`:
-[target.app-types-lint]
-runner = "oxlint"
-rung = "lint"
-root = "app"
-launcher = ["sh"]
-executable = "./oxlint"
-version = "…"  # what `oxlint --version` prints
-follows = ["app-tests"]
-
+  = note: write `tools: { lint: oxlint }` in `.fastgate/languages/typescript.yaml`, or name `lint` in `gate.without` in `.fastgate/fastgate.yaml`
   hint: run fastgate check
 fastgate gate passed (exit 0) · in .<project-name> (main)
 --- stderr
@@ -767,9 +731,9 @@ exit: Some(0)
             },
             "next": "fastgate check",
             "notes": [
-              "add this unit beside `app-lint`, or name the typecheck rung in `[gate] without`:\n[target.app-lint-typecheck]\nrunner = \"mypy\"\nrung = \"typecheck\"\nroot = \"app\"\nlauncher = [\"sh\"]\nexecutable = \"./mypy\"\nversion = \"…\"  # what `mypy --version` prints\nfollows = [\"app-tests\"]\n"
+              "write `tools: { typecheck: mypy }` in `.fastgate/languages/python.yaml`, or name `typecheck` in `gate.without` in `.fastgate/fastgate.yaml`"
             ],
-            "rendered": "warning[FG9017]: `app-lint` checks Python on the lint rung, but no unit checks it on the typecheck rung, so `fastgate gate` cannot pass after an edit to a Python file in its folder\n  --> .fastgate/boundaries/lane-app-tests.toml:11:1 (target.app-lint)\n  = note: add this unit beside `app-lint`, or name the typecheck rung in `[gate] without`:\n[target.app-lint-typecheck]\nrunner = \"mypy\"\nrung = \"typecheck\"\nroot = \"app\"\nlauncher = [\"sh\"]\nexecutable = \"./mypy\"\nversion = \"…\"  # what `mypy --version` prints\nfollows = [\"app-tests\"]\n\n  hint: run fastgate check\n"
+            "rendered": "warning[FG9017]: `app-lint` checks Python on the lint rung, but no unit checks it on the typecheck rung, so `fastgate gate` cannot pass after an edit to a Python file in its folder\n  --> .fastgate/boundaries/lane-app-tests.toml:11:1 (target.app-lint)\n  = note: write `tools: { typecheck: mypy }` in `.fastgate/languages/python.yaml`, or name `typecheck` in `gate.without` in `.fastgate/fastgate.yaml`\n  hint: run fastgate check\n"
           },
           {
             "code": "FG9017",
@@ -785,9 +749,9 @@ exit: Some(0)
             },
             "next": "fastgate check",
             "notes": [
-              "add this unit beside `app-types`, or name the lint rung in `[gate] without`:\n[target.app-types-lint]\nrunner = \"oxlint\"\nrung = \"lint\"\nroot = \"app\"\nlauncher = [\"sh\"]\nexecutable = \"./oxlint\"\nversion = \"…\"  # what `oxlint --version` prints\nfollows = [\"app-tests\"]\n"
+              "write `tools: { lint: oxlint }` in `.fastgate/languages/typescript.yaml`, or name `lint` in `gate.without` in `.fastgate/fastgate.yaml`"
             ],
-            "rendered": "warning[FG9017]: `app-types` checks TypeScript on the typecheck rung, but no unit checks it on the lint rung, so `fastgate gate` cannot pass after an edit to a TypeScript file in its folder\n  --> .fastgate/boundaries/lane-app-tests.toml:21:1 (target.app-types)\n  = note: add this unit beside `app-types`, or name the lint rung in `[gate] without`:\n[target.app-types-lint]\nrunner = \"oxlint\"\nrung = \"lint\"\nroot = \"app\"\nlauncher = [\"sh\"]\nexecutable = \"./oxlint\"\nversion = \"…\"  # what `oxlint --version` prints\nfollows = [\"app-tests\"]\n\n  hint: run fastgate check\n"
+            "rendered": "warning[FG9017]: `app-types` checks TypeScript on the typecheck rung, but no unit checks it on the lint rung, so `fastgate gate` cannot pass after an edit to a TypeScript file in its folder\n  --> .fastgate/boundaries/lane-app-tests.toml:21:1 (target.app-types)\n  = note: write `tools: { lint: oxlint }` in `.fastgate/languages/typescript.yaml`, or name `lint` in `gate.without` in `.fastgate/fastgate.yaml`\n  hint: run fastgate check\n"
           }
         ],
         "next": [

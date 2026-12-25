@@ -7,9 +7,6 @@ use fastgate_diag::{Diagnostic, Location, codes::config as code, codes::home};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-/// The settings of the whole project, whose file marks its main folder.
-pub const CONFIG: &str = ".fastgate/fastgate.yaml";
-
 /// A file of the folder, by its path from the project root.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewFile {

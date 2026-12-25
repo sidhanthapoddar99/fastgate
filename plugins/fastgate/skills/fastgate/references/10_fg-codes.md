@@ -100,7 +100,7 @@ A warning never changes the exit code. `fastgate explain` may print exit 2 or 3 
 | FG2058 | a file in `.fastgate/local/` changes what the gate of a commit runs | Move the change into the shared config, or out of the local file before a merge |
 | FG2059 | Git ignores a file of the config | Correct `.gitignore`, or `git add -f` the file |
 | FG2061 | no group uses this service | Check the spelling |
-| FG2062 | a service reads a file that it does not name | Add it to the service's `reads` |
+| FG2062 | a service runs a script and has no `reads`, or its command names a file that is not in `reads` | Name in `reads` what the script opens, or write `reads: []` when it opens nothing else |
 | FG2063 | the build reads a file that the boundary does not have, such as one that `include_str!` names | Add it to `reads`, or its boundary to `uses`. Until then a new machine tests nothing for an edit to it |
 | FG2064 | a `custom` calls `ctest`, so its pass counts no header | Give the boundary `language: c` |
 | FG2065 | an ignored file appeared or was opened while CTest ran, so single tests keep no pass | Run again when another program did it. Else name the file in `reads`, or in `.fastignore` when no test reads it |

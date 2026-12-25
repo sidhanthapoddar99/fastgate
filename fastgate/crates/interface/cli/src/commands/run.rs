@@ -2,7 +2,7 @@
 //! budget, reconcile the results with what was selected, and keep the times in the home's store.
 
 use super::load_args::{
-    self, BUDGET_VAR, CONFIG_DIR_VAR, CONFIG_VAR, HOME_VAR, TIER_VAR, load_args, set_arg,
+    self, CASE_LIMIT_VAR, CONFIG_DIR_VAR, CONFIG_VAR, HOME_VAR, LIMIT_VAR, load_args, set_arg,
 };
 use crate::commands::queue::project::Checkout;
 use crate::frame::spec::EnvVar;
@@ -53,7 +53,7 @@ const FAILING: [Example; 3] = [
         does: "Exit 2: no target has that name",
     },
     Example {
-        run: "fastgate run t --filter no-such-case",
+        run: "fastgate run api.unit --filter no-such-case",
         does: "Exit 2: no case name holds that text; the closest names are listed",
     },
 ];
@@ -72,14 +72,14 @@ pub(crate) const SPEC: Spec = Spec {
                 does: "Run every test target fresh and stream JSON Lines",
             },
             Example {
-                run: "fastgate run --changed HEAD~1 --config fastgate.toml --tier heavy --budget 1m --set test.fail-fast=false --cache --cache-shadow --agent --headless --log ~/.fastgate/logs/run.log",
+                run: "fastgate run --changed HEAD~1 --config .fastgate/fastgate.yaml --case-limit 1m --limit 30m --set checks.fail-fast=false --cache --cache-shadow --agent --headless --log ~/.fastgate/logs/run.log",
                 does: "Run affected targets and record which targets could have reused a pass. Headless mode sends the output to the managed log.",
             },
             Example {
                 run: if HOLDS_WRITE_CAP {
-                    "fastgate run t --dir . --no-fail-fast --case t --max-output 20 --agent --why --write-cap 1073741824"
+                    "fastgate run api.unit --dir . --no-fail-fast --case api.unit --max-output 20 --agent --why --write-cap 1073741824"
                 } else {
-                    "fastgate run t --dir . --no-fail-fast --case t --max-output 20 --agent --why"
+                    "fastgate run api.unit --dir . --no-fail-fast --case api.unit --max-output 20 --agent --why"
                 },
                 does: "Run one case by its whole ID in the project at --dir and print a compact report",
             },
@@ -92,7 +92,7 @@ pub(crate) const SPEC: Spec = Spec {
                 FAILING[1],
                 FAILING[2],
                 Example {
-                    run: "fastgate run t --write-cap 1073741824",
+                    run: "fastgate run api.unit --write-cap 1073741824",
                     does: "Exit 3: write caps are unsupported on this platform",
                 },
             ]
@@ -128,8 +128,8 @@ pub(super) const RUN_VARS: &[EnvVar] = &[
     HOME_VAR,
     CONFIG_VAR,
     CONFIG_DIR_VAR,
-    TIER_VAR,
-    BUDGET_VAR,
+    CASE_LIMIT_VAR,
+    LIMIT_VAR,
     EnvVar {
         name: GUARD_ENV,
         meaning: "the memory guard: `required`, or `off` on a machine with no user systemd, such as CI",

@@ -33,7 +33,7 @@ fn an_unchanged_package_is_not_run_again_at_any_width() {
     assert_eq!(code(&out), 0, "{times}");
     assert_eq!(times["cases"][0]["runs"], 1, "{times}");
 
-    // Under a budget below its time it is measured again.
+    // Under a `case-limit` below its time it is measured again.
     let tight = CONFIG.replace("parallel = true", "parallel = true\nbudget = '30ms'");
     crate::common::write_project(sample.dir.path().join("fastgate.toml"), tight)
         .expect("a lower budget");
@@ -41,7 +41,9 @@ fn an_unchanged_package_is_not_run_again_at_any_width() {
     assert_ne!(exit, 0, "{doc}");
     assert!(doc["targets"][0]["cached_by_go"].is_null(), "{doc}");
     assert!(
-        doc["diagnostics"].to_string().contains("over their budget"),
+        doc["diagnostics"]
+            .to_string()
+            .contains("over their `case-limit`"),
         "{doc}"
     );
 }

@@ -1,4 +1,5 @@
-//! What a group waits for: recipes, services, and the group before it.
+//! What a group waits for: recipes and services. The parts of an old `parts` target ran side by
+//! side, so none waits for another.
 
 use super::Leaf;
 use crate::config::form::yaml::{Comment, Field, Map, Yaml};
@@ -42,7 +43,6 @@ pub(super) fn place(plan: &Plan<'_>, target: &str) -> Option<String> {
 
 pub(super) fn write(
     draft: &mut Draft<'_>,
-    plan: &Plan<'_>,
     waits: &Waits,
     member: &Member<'_>,
     leaf: &mut Leaf,
@@ -50,8 +50,6 @@ pub(super) fn write(
     let recipes = recipes(draft, waits, member);
     draft.put(&mut leaf.map, "recipes", recipes, &["target", member.old, "needs"]);
     resources(draft, waits, member, leaf);
-    let after = after(draft, plan, member, &plan.boundaries[leaf.at].name);
-    leaf.map.put_full("after", after);
 }
 
 /// The recipes of the steps that the target needed, and those of its `parts` parent.
@@ -137,24 +135,4 @@ fn parents<'a>(draft: &Draft<'a>, target: &str) -> Vec<&'a String> {
         parts.any(|part| part.value == target)
     });
     holds.map(|(name, _)| name).collect()
-}
-
-/// The part before this one, in each `parts` target that holds it.
-fn after(draft: &Draft<'_>, plan: &Plan<'_>, member: &Member<'_>, boundary: &str) -> Vec<String> {
-    let mut names = Vec::new();
-    let own = format!("{boundary}.");
-    for parent in parents(draft, member.old) {
-        let parts = draft.old.project.target[parent].value.parts.iter();
-        let parts: Vec<_> = parts.flat_map(|parts| &parts.value).collect();
-        let mine = parts.iter().position(|part| part.value == member.old);
-        let before = mine.and_then(|mine| mine.checked_sub(1)).map(|before| parts[before]);
-        let Some(place) = before.and_then(|before| place(plan, &before.value)) else {
-            continue;
-        };
-        let name = place.strip_prefix(&own).unwrap_or(&place).to_owned();
-        if !names.contains(&name) {
-            names.push(name);
-        }
-    }
-    names
 }

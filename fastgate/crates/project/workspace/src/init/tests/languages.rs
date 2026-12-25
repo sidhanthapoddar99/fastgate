@@ -1,6 +1,9 @@
 //! What counts as proof in each language.
 
-use super::{GO_TEST, RUST_TEST, boundaries, given, left};
+use super::{GO_TEST, RUST_TEST, boundaries, checked, given, left, names, tree};
+use crate::config::{Find, LoadOptions, load};
+use crate::init::{scan, uncovered};
+use fastgate_base::config_files::PROJECT;
 
 #[test]
 fn python_needs_settings_or_the_dependency_and_a_test_file() {
@@ -155,4 +158,40 @@ fn unity_is_named_and_its_generated_solution_gives_no_boundary() {
         "{:?}",
         left(&found)
     );
+}
+
+#[test]
+fn check_names_a_project_that_no_boundary_covers() {
+    let files = [
+        ("go.mod", "module x\n"),
+        ("a_test.go", GO_TEST),
+        ("tools/package.json", r#"{"scripts": {"test": "mocha"}}"#),
+    ];
+    let first = tree(&files);
+    let found = scan(first.path(), &names(&files));
+    let own = checked(first.path(), &found, &files);
+    assert_eq!(uncovered(&found, &own), [""; 0]);
+
+    let hints = |more: &[(&str, &str)]| {
+        let dir = tree(&[&files[..], &[(PROJECT, "")], more].concat());
+        let options = LoadOptions::files_only(Find::File(dir.path().join(PROJECT)));
+        uncovered(&found, &load(&options).expect("loads"))
+    };
+    let backend = (
+        ".fastgate/boundaries/backend.yaml",
+        "paths: ['*.go', go.mod]\nlanguage: go\n",
+    );
+    let missed = hints(&[backend]);
+    assert_eq!(missed.len(), 1);
+    assert!(
+        missed[0].starts_with("`tools/package.json` has tests and no boundary covers them"),
+        "{missed:?}"
+    );
+    assert_eq!(hints(&[backend, (".fastignore", "tools/**\n")]), [""; 0]);
+    let tools = (
+        ".fastgate/boundaries/tools.yaml",
+        "paths: ['tools/**']\ncustom:\n  all:\n    type: test\n    root: tools\n    run: [make]\n",
+    );
+    assert_eq!(hints(&[backend, tools]), [""; 0]);
+    assert_eq!(hints(&[tools]).len(), 1, "the Go module");
 }

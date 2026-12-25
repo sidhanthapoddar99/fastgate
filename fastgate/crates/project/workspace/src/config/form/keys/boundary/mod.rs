@@ -59,7 +59,7 @@ pub struct Boundary {
     /// How long one whole group of tests or `custom` may take. Normal: `checks.limit`.
     #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1)))]
     pub limit: Option<Text>,
-    /// How long one single test may take. Normal: `checks.case-limit`.
+    /// How long one single test may take. Normal: the language's file, then `checks.case-limit`.
     #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1)))]
     pub case_limit: Option<Text>,
     /// Whether its tests may run side by side. Normal: `checks.parallel`.

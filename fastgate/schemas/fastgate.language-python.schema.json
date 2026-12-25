@@ -1,0 +1,375 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "case-limit": {
+      "type": "string",
+      "description": "How long one single test of this language may take. Normal: `checks.case-limit`.",
+      "minLength": 1,
+      "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
+    },
+    "tools": {
+      "$ref": "#/$defs/Tools",
+      "description": "Which tools, and which version of them."
+    },
+    "mypy-incremental": {
+      "type": "boolean",
+      "description": "mypy keeps its own cache between runs. Normal: `false`.",
+      "default": false
+    },
+    "split": {
+      "type": "boolean",
+      "description": "Run the test files in several groups side by side. Normal: `true`.",
+      "default": true
+    },
+    "lint": {
+      "description": "The lint of every boundary of the language, unless one says otherwise. Normal: on, when the\nproject has the tool.",
+      "$ref": "#/$defs/LintOrOff"
+    },
+    "format": {
+      "description": "The format check of every boundary of the language. Normal: on, when the project has the\ntool.",
+      "$ref": "#/$defs/FormatOrOff"
+    },
+    "typecheck": {
+      "description": "The type check of every boundary of the language. Normal: on, when the project has the tool.",
+      "$ref": "#/$defs/TypecheckOrOff"
+    }
+  },
+  "title": ".fastgate/languages/python.yaml",
+  "description": "`.fastgate/languages/python.yaml`, for every Python boundary.",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Tools": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "lint": {
+          "description": "The linter, such as `ruff@0.14.1`. Normal: the one of the language, any version.",
+          "$ref": "#/$defs/Tool"
+        },
+        "format": {
+          "description": "The formatter. Normal: the one of the language, any version.",
+          "$ref": "#/$defs/Tool"
+        },
+        "typecheck": {
+          "description": "The type checker: `mypy` or `ty` for Python, `bun` or `tsc` for TypeScript. Normal: the one\nthat the project has.",
+          "$ref": "#/$defs/Tool"
+        },
+        "test": {
+          "description": "The test runner: `pytest` for Python; `vitest`, `jest` or `bun` for TypeScript. Normal: the\none that the project has.",
+          "$ref": "#/$defs/Tool"
+        }
+      },
+      "description": "The tools of a language, where there is a choice or a version to fix."
+    },
+    "Tool": {
+      "anyOf": [
+        {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "`ruff`, or `ruff@0.14.1`: another version then stops the check."
+        },
+        {
+          "$ref": "#/$defs/ToolWithRun"
+        }
+      ],
+      "description": "One tool: its name, `name@version`, or a table for a tool that fastgate can't find by itself."
+    },
+    "ToolWithRun": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "The tool, such as `pytest`."
+        },
+        "version": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "The only version that may run. Normal: any, and the version counts for the pass."
+        },
+        "run": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "How the tool starts, such as `[uv, run, pytest]`. Normal: fastgate finds it in\n`node_modules/.bin` or `.venv/bin`, then on `PATH`.",
+          "minItems": 1
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "description": "A tool with the command that starts it."
+    },
+    "LintOrOff": {
+      "anyOf": [
+        {
+          "type": "boolean",
+          "description": "`false`: there is none."
+        },
+        {
+          "$ref": "#/$defs/Lint"
+        }
+      ],
+      "description": "A check that comes by itself: `false` turns it off, a table changes it."
+    },
+    "Lint": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "except": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Files that are not checked. They still count for the tests. Normal: none.",
+          "default": []
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "More words for the tool, such as `[--, -Dwarnings]`. Normal: none.",
+          "default": []
+        },
+        "platform": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "The system it looks at. Only for Rust. Normal: the boundary's."
+        },
+        "features": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Cargo features. Only for Rust. Normal: the packages' own."
+        },
+        "all-targets": {
+          "type": "boolean",
+          "description": "Clippy also checks tests, examples and benches. Only for Rust. Normal: the language's file."
+        },
+        "no-deps": {
+          "type": "boolean",
+          "description": "Clippy leaves out the packages of other people. Only for Rust. Normal: the language's file."
+        },
+        "also": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/More"
+          },
+          "description": "More runs of this check, by name, with other flags or for another system. One is called\n`<boundary>.lint-<name>`. Normal: none."
+        }
+      },
+      "description": "The lint of the code. It waits for nothing."
+    },
+    "More": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "More words for the tool. Normal: none.",
+          "default": []
+        },
+        "platform": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "The system it looks at. Only for Rust. Normal: the boundary's."
+        },
+        "features": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Cargo features. Only for Rust. Normal: the packages' own."
+        }
+      },
+      "description": "One more run of a lint or a type check. It takes nothing from the first run."
+    },
+    "FormatOrOff": {
+      "anyOf": [
+        {
+          "type": "boolean",
+          "description": "`false`: there is none."
+        },
+        {
+          "$ref": "#/$defs/Format"
+        }
+      ],
+      "description": "A check that comes by itself: `false` turns it off, a table changes it."
+    },
+    "Format": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "except": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Files that are not checked. They still count for the tests. Normal: none.",
+          "default": []
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "More words for the tool. Normal: none.",
+          "default": []
+        }
+      },
+      "description": "The format check of the code. It waits for nothing."
+    },
+    "TypecheckOrOff": {
+      "anyOf": [
+        {
+          "type": "boolean",
+          "description": "`false`: there is none."
+        },
+        {
+          "$ref": "#/$defs/Typecheck"
+        }
+      ],
+      "description": "A check that comes by itself: `false` turns it off, a table changes it."
+    },
+    "Typecheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "except": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Files that are not checked. They still count for the tests. Normal: none.",
+          "default": []
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "More words for the tool. Normal: none.",
+          "default": []
+        },
+        "platform": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "The system it looks at. Only for Rust. Normal: the boundary's."
+        },
+        "features": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Cargo features. Only for Rust. Normal: the packages' own."
+        },
+        "all-targets": {
+          "type": "boolean",
+          "description": "Clippy also checks tests, examples and benches. Only for Rust. Normal: the language's file."
+        },
+        "no-deps": {
+          "type": "boolean",
+          "description": "Clippy leaves out the packages of other people. Only for Rust. Normal: the language's file."
+        },
+        "project": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "The tool's own project file, such as another `tsconfig.json`. Normal: what the tool finds."
+        },
+        "recipes": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Recipes that make files which the type check reads. The boundary's own `recipes` are for its\ntests only. Normal: none.",
+          "default": []
+        },
+        "also": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/More"
+          },
+          "description": "More runs of this check, by name, with other flags or for another system. One is called\n`<boundary>.typecheck-<name>`. Normal: none."
+        }
+      },
+      "description": "The type check of the code."
+    }
+  }
+}

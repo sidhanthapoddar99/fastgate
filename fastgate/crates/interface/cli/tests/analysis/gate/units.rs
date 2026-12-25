@@ -56,7 +56,10 @@ fn a_gate_without_units_cannot_pass_and_names_the_missing_rungs() {
             (&"FG9014".into(), &"error".into())
         );
         assert!(
-            said["cause"].as_str().unwrap().contains("under `[gate]`"),
+            said["cause"]
+                .as_str()
+                .unwrap()
+                .contains("`gate: { without: ["),
             "{said}"
         );
     }
