@@ -82,7 +82,7 @@ mod linux {
         let (report, exit) = project.ask(&["run", "api.t"]);
         assert_eq!(exit, 3, "{report:#}");
         let said = report["diagnostics"].to_string();
-        let why = "`sh` ended and left something behind (FG6031)";
+        let why = "`sh` ended and left something behind (FG6027)";
         assert!(said.contains(why), "{report:#}");
         cleaned_up(&project, 1, &report);
     }

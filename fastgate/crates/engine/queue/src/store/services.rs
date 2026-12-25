@@ -16,12 +16,6 @@ fn succeeds(actual: &Registration, prior: &Registration) -> bool {
 }
 
 impl Lease {
-    /// Add a handle only under this grant's locked registration.
-    #[cfg(test)]
-    pub(crate) fn register_service(&self, handle: String) -> Result<()> {
-        self.change_service("", usize::MAX, None, Some(&handle))
-    }
-
     /// Claim a slot, replace an intent with a verified identity, or forget an
     /// individually retired service. The service owner interprets the opaque handles and verifies
     /// their retirement. None of these changes releases grant memory.
@@ -149,12 +143,6 @@ impl Store {
             }
         }
         Ok(result)
-    }
-
-    /// Recoverable services after both the starter lock and the worker tree are gone.
-    #[cfg(test)]
-    pub(crate) fn abandoned_services(&self) -> Result<Vec<(Registration, BTreeSet<String>)>> {
-        self.abandoned_services_matching("")
     }
 
     /// Only finalize empty slices containing a handle for this collector.

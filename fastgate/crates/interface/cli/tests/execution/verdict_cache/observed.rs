@@ -121,10 +121,7 @@ fn a_file_that_the_recipe_makes_anew_and_the_test_reads_keeps_the_pass() {
     project.write("data/input.txt", "four");
     let report = project.run_held(|project| project.write("data/dist/made", "another program's"));
     assert!(!why(&report).contains("was stored"), "{report}");
-    assert!(
-        why(&report).contains("recipe make changed during the command"),
-        "{report}"
-    );
+    assert_eq!(said(&report, "FG6038").len(), 1, "{report}");
     project.fresh_once("nothing was stored for the changed file");
 }
 
