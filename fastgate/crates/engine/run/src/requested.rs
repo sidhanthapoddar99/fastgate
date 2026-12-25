@@ -15,9 +15,14 @@ pub fn draw(asked: Requested, folder: &Path) -> Result<String, String> {
         }
         Requested::Folder => {
             std::fs::create_dir_all(folder).map_err(|why| {
-                format!("cannot make the folder {} that was asked for: {why}", folder.display())
+                format!(
+                    "cannot make the folder {} that was asked for: {why}",
+                    folder.display()
+                )
             })?;
-            let path = folder.to_str().ok_or("fastgate's folder has a name that is no text")?;
+            let path = folder
+                .to_str()
+                .ok_or("fastgate's folder has a name that is no text")?;
             Ok(path.to_owned())
         }
     }
@@ -38,7 +43,9 @@ pub fn taken(port: &str) -> bool {
 
 /// Whether something answers at the port `port`.
 pub fn answers(port: &str) -> bool {
-    let at = port.parse::<u16>().map(|port| SocketAddr::from(([127, 0, 0, 1], port)));
+    let at = port
+        .parse::<u16>()
+        .map(|port| SocketAddr::from(([127, 0, 0, 1], port)));
     at.is_ok_and(|at| TcpStream::connect_timeout(&at, Duration::from_secs(1)).is_ok())
 }
 
@@ -58,7 +65,10 @@ mod tests {
             assert_eq!(answers(&one), port.is_some());
         }
         let folder = at.path().join("own");
-        assert_eq!(draw(Requested::Folder, &folder).unwrap(), folder.to_str().unwrap());
+        assert_eq!(
+            draw(Requested::Folder, &folder).unwrap(),
+            folder.to_str().unwrap()
+        );
         assert!(folder.is_dir());
     }
 }

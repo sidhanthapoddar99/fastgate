@@ -258,10 +258,8 @@ impl Setup<'_> {
                 let (identity, current) = self.evidence(&worker, self.verified)?;
                 let scope = worker.capture.recovery_scope()?;
                 retiring = self.guard.drain(Some(scope.clone()))?;
-                let unready = (&current == proof).then(|| {
-                    self.answers(&mut worker, kept, identity.as_deref())
-                        .err()
-                });
+                let unready = (&current == proof)
+                    .then(|| self.answers(&mut worker, kept, identity.as_deref()).err());
                 if let Some(None) = unready {
                     let shared = self.handoff(&worker, identity.as_deref())?;
                     if self.evidence(&worker, None)? != (identity.clone(), current) {
@@ -365,7 +363,10 @@ impl Setup<'_> {
             // What ran before the computer started anew is gone, whatever its files say.
             let boot = fastgate_base::process::boot_id().map_err(|_| "cannot tell this boot")?;
             let content = service::service_content(self.loaded, self.name, self.grant.home())?;
-            return Ok((None, format!("{content} {boot} {}", self.before.lives.join(" "))));
+            return Ok((
+                None,
+                format!("{content} {boot} {}", self.before.lives.join(" ")),
+            ));
         }
         let env = environment();
         let identity = worker.answer(self.spec, verified, &env, &self.grant.probe_check()?)?;
@@ -381,13 +382,10 @@ impl Setup<'_> {
     }
 
     fn build(&self, workers: &mut Workers) -> Result<Ready, ResourceFault> {
-        let mut entry = self
-            .guard
-            .owner()
-            .intent(
-                self.loaded.shown(self.name),
-                self.loaded.resource_memory(self.name),
-            );
+        let mut entry = self.guard.owner().intent(
+            self.loaded.shown(self.name),
+            self.loaded.resource_memory(self.name),
+        );
         entry.kept = Some(Prepared {
             port: worker::port()?,
             proof: None,
@@ -411,7 +409,9 @@ impl Setup<'_> {
             Some(told) => told.bindings(&dir),
             None => bindings(self.spec, &building, &dir, identity.as_deref())?,
         };
-        let env = told.as_ref().map_or_else(environment, |told| told.env.clone());
+        let env = told
+            .as_ref()
+            .map_or_else(environment, |told| told.env.clone());
         let recorded =
             intent.register(Some(worker.capture.recovery_scope()?), &dir, &env, &vars)?;
         let result = (|| {

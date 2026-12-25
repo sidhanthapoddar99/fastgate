@@ -78,7 +78,8 @@ impl Values<'_> {
         (made, later)
     }
 
-    fn waits(&self, text: &str, served: &BTreeSet<&str>) -> bool {
+    /// Whether `text` names something of `served`.
+    pub(crate) fn waits(&self, text: &str, served: &BTreeSet<&str>) -> bool {
         let mut waits = false;
         let read = expand(text, |name| {
             waits |= served.contains(name) && !self.args.contains_key(name);

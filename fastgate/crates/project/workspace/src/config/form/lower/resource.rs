@@ -1,6 +1,7 @@
 //! From the files in `resources/` to the services of the model.
 
 use crate::config::de::Sourced;
+use crate::config::form::keys::boundary::Boundary;
 use crate::config::form::keys::resource::{Resource, Service};
 use crate::config::form::keys::words::{
     CommandLine, Fresh, Launch, ResourceOptions, ResourceUse, Text, Texts,
@@ -61,11 +62,13 @@ pub fn services(
 }
 
 /// The names that these services give the tests. An entry that names nothing is told elsewhere.
-pub fn exported<'a>(
+fn exported<'a>(
     files: &'a Files,
     uses: impl IntoIterator<Item = &'a Sourced<ResourceUse>>,
 ) -> BTreeSet<&'a str> {
-    let names = uses.into_iter().filter_map(|at| Some(at.value.parts().ok()?.0));
+    let names = uses
+        .into_iter()
+        .filter_map(|at| Some(at.value.parts().ok()?.0));
     let services = names.filter_map(|name| behind(files, name).ok()).flatten();
     let services = services.filter_map(|name| {
         let (file, own) = name.split_once('.')?;
@@ -73,6 +76,39 @@ pub fn exported<'a>(
     });
     let names = services.flat_map(|service| &service.value.export);
     names.map(|name| name.value.as_str()).collect()
+}
+
+/// The names that services give, seen from one check.
+pub(super) struct Served<'a> {
+    /// What its own services give.
+    pub(super) here: BTreeSet<&'a str>,
+    /// What any service of its boundary gives, and any service of the project. A variable of the
+    /// boundary or of the project that names one of them is left out where the check has no such
+    /// service.
+    pub(super) boundary: BTreeSet<&'a str>,
+    pub(super) project: BTreeSet<&'a str>,
+}
+
+impl<'a> Served<'a> {
+    pub(super) fn new(
+        files: &'a Files,
+        boundary: &'a Boundary,
+        own: impl IntoIterator<Item = &'a Sourced<ResourceUse>>,
+    ) -> Self {
+        let groups = boundary.test.iter().flat_map(BTreeMap::values);
+        let groups = groups.flat_map(|group| &group.value.resources);
+        let custom = boundary
+            .custom
+            .values()
+            .flat_map(|custom| &custom.value.resources);
+        let all = files.values().flat_map(|file| file.value.services.values());
+        let all = all.flat_map(|service| &service.value.export);
+        Self {
+            here: exported(files, own),
+            boundary: exported(files, boundary.resources.iter().chain(groups).chain(custom)),
+            project: all.map(|name| name.value.as_str()).collect(),
+        }
+    }
 }
 
 /// `value` at the place of `at`.
@@ -133,7 +169,10 @@ fn behind(files: &Files, name: &str) -> Result<Vec<String>, String> {
         return Ok(vec![name.to_owned()]);
     }
     let known = all().map(|name| format!("`{name}`")).collect::<Vec<_>>();
-    Err(format!("no service is called `{name}`, only {}", known.join(", ")))
+    Err(format!(
+        "no service is called `{name}`, only {}",
+        known.join(", ")
+    ))
 }
 
 /// Makes `def` what `options` ask for, and tells how its name ends then.
@@ -190,7 +229,10 @@ impl Lines<'_> {
             words,
             background: false,
         };
-        lines.into_iter().map(|words| self.one(front(words))).collect()
+        lines
+            .into_iter()
+            .map(|words| self.one(front(words)))
+            .collect()
     }
 }
 
@@ -226,7 +268,11 @@ fn def(
         prepare: run,
         release: (!watched).then_some(release),
         ready: lines.all(service.ready.clone()),
-        start: service.refresh.as_ref().map(|at| placed(at, start)).unwrap_or_default(),
+        start: service
+            .refresh
+            .as_ref()
+            .map(|at| placed(at, start))
+            .unwrap_or_default(),
         stop: lines.all(end),
         copies: None,
         max_copies: None,
@@ -258,7 +304,9 @@ fn special(
     ServiceDef {
         name: full(file, own),
         refresh: Refresh::Run,
-        several: service.refresh.is_some_and(|refresh| refresh.steps().several.value),
+        several: service
+            .refresh
+            .is_some_and(|refresh| refresh.steps().several.value),
         request: service.request,
         env: service.env,
         args: args.map(|(name, at)| (name, at.value)).collect(),

@@ -42,16 +42,19 @@ pub(super) enum Out<'a> {
 }
 
 impl Worker<'_> {
-    /// Runs `lines` in their order, within the service's own `limit`.
+    /// Runs `lines` in their order, within the service's own `limit`. Gives the kill for memory that
+    /// one of them reports although it passed.
     pub(super) fn lines(
         &mut self,
         lines: &[ResourceCommand],
         told: &Told,
         out: (Out<'_>, bool),
         check: &WorkCheck,
-    ) -> Result<()> {
+    ) -> Result<Option<ResourceFault>> {
         let whole = self.until;
-        let own = told.limit.and_then(|limit| Instant::now().checked_add(limit));
+        let own = told
+            .limit
+            .and_then(|limit| Instant::now().checked_add(limit));
         self.until = own.map_or(whole, |own| own.min(whole));
         let done = self.each(lines, told, out, check);
         self.until = whole;
@@ -64,11 +67,15 @@ impl Worker<'_> {
         told: &Told,
         (out, calm): (Out<'_>, bool),
         check: &WorkCheck,
-    ) -> Result<()> {
+    ) -> Result<Option<ResourceFault>> {
+        let mut kill = None;
         let owner = Identity::this().map_err(|_| "cannot tell this process")?;
         let mut env = told.env.clone();
         env.insert("FASTGATE_OWNER_PID".into(), owner.pid.to_string());
-        env.insert("FASTGATE_OWNER_BIRTH".into(), owner.birth.number().to_string());
+        env.insert(
+            "FASTGATE_OWNER_BIRTH".into(),
+            owner.birth.number().to_string(),
+        );
         if let Out::Each(_, copies) = out {
             env.insert("FASTGATE_COPIES".into(), copies.to_string());
         }
@@ -92,9 +99,10 @@ impl Worker<'_> {
                 // A command can fail after it wrote a secret, and print it too.
                 env.extend(self.written(file)?);
             }
-            done.map_err(|why| why.within(|why| format!("`{}`: {why}", said(line))))?;
+            let told = done.map_err(|why| why.within(|why| format!("`{}`: {why}", said(line))))?;
+            kill = kill.or(told);
         }
-        Ok(())
+        Ok(kill)
     }
 
     fn stay(&mut self, line: &ResourceCommand, child: Command, check: &WorkCheck) -> Result<()> {
@@ -122,9 +130,9 @@ impl Worker<'_> {
         let text = std::str::from_utf8(&bytes).map_err(|_| "`$FASTGATE_ENV` holds no text")?;
         let mut env = Env::new();
         for line in text.lines().filter(|line| !line.is_empty()) {
-            let (name, value) = line.split_once('=').ok_or_else(|| {
-                format!("`{line}` in `$FASTGATE_ENV` is no NAME=value")
-            })?;
+            let (name, value) = line
+                .split_once('=')
+                .ok_or_else(|| format!("`{line}` in `$FASTGATE_ENV` is no NAME=value"))?;
             if !fastgate_base::env::resource_output_name(name) || value.contains(['\0', '\r']) {
                 return Err(format!("`{name}` in `$FASTGATE_ENV` cannot be set for a test").into());
             }
@@ -164,7 +172,7 @@ impl Worker<'_> {
         loop {
             let out = (Out::One(&file), false);
             let answer = match spec.ready.is_empty() {
-                false => self.lines(&spec.ready, told, out, check),
+                false => self.lines(&spec.ready, told, out, check).map(drop),
                 true => silent(service, values),
             };
             self.dir.remove(&name)?;
@@ -234,22 +242,23 @@ impl Worker<'_> {
         Ok(made)
     }
 
-    /// Ends one copy with the variables that were written for it.
+    /// Ends one copy with the variables that were written for it. A command that ends it well can
+    /// still say that the service was killed for memory, which only it sees.
     pub(in crate::session::resources) fn end(
         &mut self,
         spec: &ResourceDef,
         told: &Told,
         copy: &Fresh,
         check: &WorkCheck,
-    ) -> Result<()> {
+    ) -> Result<Option<ResourceFault>> {
         let Some(file) = &copy.file else {
-            return Ok(());
+            return Ok(None);
         };
         let mut told = told.clone();
         told.env.extend(copy.written.clone());
-        self.lines(&spec.stop, &told, (Out::Nothing, true), check)?;
+        let kill = self.lines(&spec.stop, &told, (Out::Nothing, true), check)?;
         std::fs::remove_file(file).map_err(|_| "cannot forget a copy that ended")?;
-        Ok(())
+        Ok(kill)
     }
 }
 
@@ -257,7 +266,9 @@ impl Worker<'_> {
 fn silent(service: &ServiceDef, values: &super::Values) -> Result<()> {
     let mut ports = values.ports(service);
     match ports.find(|port| !requested::answers(port)) {
-        Some(port) => Err(ResourceFault::from(format!("Nothing answers at port {port}"))),
+        Some(port) => Err(ResourceFault::from(format!(
+            "Nothing answers at port {port}"
+        ))),
         None => Ok(()),
     }
 }
@@ -269,7 +280,9 @@ fn yielding(command: Command) -> Command {
         return command;
     };
     let mut calm = Command::new(first);
-    calm.args(rest).arg(command.get_program()).args(command.get_args());
+    calm.args(rest)
+        .arg(command.get_program())
+        .args(command.get_args());
     for (name, value) in command.get_envs() {
         match value {
             Some(value) => calm.env(name, value),

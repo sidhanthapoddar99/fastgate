@@ -67,7 +67,8 @@ pub(super) fn pytest_batch(
     let private = || {
         list.iter().filter_map(|binding| {
             let def = &file.resource.get(&binding.value)?.value;
-            (def.share == Share::PerWorker && def.service.is_none()).then_some((binding, def.copies()))
+            (def.share == Share::PerWorker && def.service.is_none())
+                .then_some((binding, def.copies()))
         })
     };
     if let Some((binding, min)) = private().find_map(|(binding, copies)| match copies {
@@ -325,7 +326,8 @@ pub(in crate::config) fn unused(file: &ProjectFile) -> Vec<Diagnostic> {
             .then(|| super::services::surprises(def, service))
     });
     let mut found: Vec<_> = services.flatten().collect();
-    let unused = file.resource
+    let unused = file
+        .resource
         .iter()
         .filter(|(name, def)| !used.contains(name) && def.value.service.is_none())
         .map(|(name, def)| {

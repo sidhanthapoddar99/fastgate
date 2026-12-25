@@ -193,8 +193,14 @@ impl Run<'_> {
         let mut lives = Vec::new();
         while let Some(name) = before.pop() {
             let spec = &loaded.project.resource[name].value;
-            let service = spec.service.as_ref().ok_or("a service depends on no service")?;
-            let kept = service.keep.iter().map(|name| (name, std::env::var(name).ok()));
+            let service = spec
+                .service
+                .as_ref()
+                .ok_or("a service depends on no service")?;
+            let kept = service
+                .keep
+                .iter()
+                .map(|name| (name, std::env::var(name).ok()));
             lives.push((spec, kept.collect::<Vec<_>>()));
             before.extend(service.depends_on.iter().map(|other| other.value.as_str()));
         }
@@ -203,8 +209,12 @@ impl Run<'_> {
             files.extend(inputs.files(&loaded.root)?);
             let until = super::snapshot::until();
             let private = self.resources.private.as_deref();
-            let reads =
-                fastgate_cache::declared::explicit_inputs(&loaded.root, &inputs.reads, until, private);
+            let reads = fastgate_cache::declared::explicit_inputs(
+                &loaded.root,
+                &inputs.reads,
+                until,
+                private,
+            );
             let reads = reads.map_err(|why| why.0)?;
             files.extend(reads.into_iter().map(|path| loaded.root.join(path)));
         }
@@ -456,7 +466,10 @@ impl Run<'_> {
         let proof = self.resources.facts.get(name)?.as_ref().ok()?;
         let spec = &self.loaded.project.resource.get(name)?.value;
         // How much memory a service got says nothing of the tests, and it can be learned anew.
-        let memory = spec.service.is_none().then(|| self.loaded.resource_memory(name));
+        let memory = spec
+            .service
+            .is_none()
+            .then(|| self.loaded.resource_memory(name));
         let settings = serde_json::to_string(&(spec, memory));
         let grant = self.languages.resources.map(|(_, grant)| grant);
         Some(KnownResource {

@@ -125,6 +125,16 @@ impl Launcher {
         self.work_check.is_some() && super::metered_tmpdir()
     }
 
+    /// The file that start `n` marks as begun. A target's name can hold dots, so nothing of it may
+    /// be taken for an extension: targets that run at once would share one marker.
+    fn marker(&self, n: u32) -> std::path::PathBuf {
+        let named = self.file_markers.clone();
+        let named = named.unwrap_or_else(|| self.log_path.with_extension(""));
+        let mut name = named.into_os_string();
+        name.push(format!(".guard{n}"));
+        name.into()
+    }
+
     /// The whole command line of `argv` behind the words of its `opening`, the guard's marker, and
     /// the settings to start it with. Under a guard, the settings are carried past the guard's own programs, which run with fastgate's
     /// environment alone, so a target's `PATH` or `LD_PRELOAD` cannot change the check.
@@ -137,11 +147,7 @@ impl Launcher {
     ) -> fastgate_diag::Result<ChildArgs> {
         self.names_tmpdir(&mut env)?;
         let n = self.starts.fetch_add(1, Ordering::Relaxed);
-        let marker = self
-            .file_markers
-            .as_ref()
-            .unwrap_or(&self.log_path)
-            .with_extension(format!("guard{n}"));
+        let marker = self.marker(n);
         let first = if low { yielding() } else { Vec::new() };
         let mut argv = crate::language::wrapped(&self.wrap, opening.iter().chain(argv));
         argv.splice(..0, first);
@@ -198,6 +204,23 @@ mod tests {
     use super::*;
     use fastgate_store::logs::TextLog;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn targets_of_one_boundary_never_share_a_marker() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let markers = ["store.unit", "store.database"].map(|target| {
+            let log = folder.path().join(format!("{target}.log"));
+            let file = std::fs::File::create(&log).expect("the log");
+            let (root, env) = (folder.path(), BTreeMap::new());
+            let mut launcher =
+                Launcher::with_log(root, &[], &env, log.clone(), TextLog::new(file), None);
+            let own = launcher.marker(0);
+            launcher.file_markers = Some(log.with_file_name(format!("{target}-1")));
+            [own, launcher.marker(0)]
+        });
+        let names: std::collections::BTreeSet<_> = markers.concat().into_iter().collect();
+        assert_eq!(names.len(), 4, "{names:?}");
+    }
 
     /// Every system starts a command through the same two calls, and only one of them counts it.
     #[test]

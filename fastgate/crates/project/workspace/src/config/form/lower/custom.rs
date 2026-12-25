@@ -4,7 +4,8 @@ use super::groups::{env, first, reuse, selection};
 use super::lane::Lane;
 use super::out::{Out, place, placed};
 use super::values::Values;
-use super::{Model, recipe, resource};
+use super::resource::Served;
+use super::{Model, recipe};
 use crate::config::de::Sourced;
 use crate::config::form::keys::boundary::{Custom, Kind};
 use crate::config::form::keys::words::Text;
@@ -69,7 +70,7 @@ fn one(model: &mut Model<'_>, lane: &Lane<'_>, at: &Sourced<Custom>) -> Out {
         .collect();
     out.list(&["recipes"], &recipes);
     let wide = [&checks.env, &boundary.env, &custom.env];
-    let served = resource::exported(&model.form.resources, &custom.resources);
+    let served = Served::new(&model.form.resources, boundary, &custom.resources);
     env(model, &mut out, wide, &custom.args, &served);
     reuse(model, &mut out, [&custom.reuse, &boundary.reuse]);
     inputs(&mut out, lane, at);

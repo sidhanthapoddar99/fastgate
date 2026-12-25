@@ -8,12 +8,12 @@ mod suites;
 use super::lane::Lane;
 use super::out::{Out, Place, place, placed};
 use super::values::Values;
-use super::{Model, recipe, resource};
+use super::resource::Served;
+use super::{Model, recipe};
 use crate::config::de::Sourced;
 use crate::config::form::keys::boundary::Group;
 use crate::config::form::keys::words::{Args, Env, Language, ResourceUse, Reuse, Text, When};
 use crate::config::keys::target::Runner;
-use std::collections::BTreeSet;
 
 /// The group that a boundary has when it names none.
 const USUAL: &str = "unit";
@@ -176,7 +176,7 @@ fn common(model: &mut Model<'_>, lane: &Lane<'_>, at: &Sourced<Group>) -> Out {
     out.list(&["recipes"], &recipes);
     let wide = [&checks.env, &boundary.env, &group.env];
     let services = boundary.resources.iter().chain(&group.resources);
-    let served = resource::exported(&model.form.resources, services);
+    let served = Served::new(&model.form.resources, boundary, services);
     env(model, &mut out, wide, &group.args, &served);
     reuse(model, &mut out, [&group.reuse, &boundary.reuse]);
     if let Some(first) = group.after.first() {
@@ -200,14 +200,17 @@ pub(super) fn env(
     out: &mut Out,
     levels: [&Env; 3],
     args: &Args,
-    served: &BTreeSet<&str>,
+    served: &Served<'_>,
 ) {
-    let mut all = Env::new();
-    for level in levels {
-        all.extend(level.clone());
-    }
     let values = Values { args, later: &[] };
-    let (env, later) = values.env(&all, served, &mut model.faults);
+    let mut all = Env::new();
+    let elsewhere = [&served.project, &served.boundary, &served.here];
+    for (level, elsewhere) in levels.into_iter().zip(elsewhere) {
+        let elsewhere = elsewhere.difference(&served.here).copied().collect();
+        let here = level.iter().filter(|(_, at)| !values.waits(&at.value, &elsewhere));
+        all.extend(here.map(|(name, at)| (name.clone(), at.clone())));
+    }
+    let (env, later) = values.env(&all, &served.here, &mut model.faults);
     out.map(&["env"], &env);
     out.map(&["resource-env"], &later);
 }

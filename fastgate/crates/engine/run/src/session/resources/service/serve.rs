@@ -44,7 +44,10 @@ impl Worker<'_> {
             values.write(self.dir)?;
         }
         for (name, value) in told.exports(service, &written)? {
-            if exports.keys().any(|known| known.eq_ignore_ascii_case(&name)) {
+            if exports
+                .keys()
+                .any(|known| known.eq_ignore_ascii_case(&name))
+            {
                 return Err(format!("two services of one group give the tests `{name}`").into());
             }
             exports.insert(name, value);

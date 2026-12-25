@@ -60,14 +60,21 @@ impl<'a> Sharing<'a> {
             let rest = fastgate_base::hex::encode(Sha256::digest(of));
             format!("{start}{}", &rest[..rest.len() - START])
         };
-        if self.loaded.project.resource[self.name].value.copies_itself() {
+        if self.loaded.project.resource[self.name]
+            .value
+            .copies_itself()
+        {
             return Ok(id(0));
         }
         let folder = store.kept().join("services-used-alone");
         std::fs::create_dir_all(&folder).map_err(|_| "cannot note who uses a service alone")?;
         (0..)
             .map(id)
-            .find_map(|id| alone(&folder.join(&id)).map(|free| free.then_some(id)).transpose())
+            .find_map(|id| {
+                alone(&folder.join(&id))
+                    .map(|free| free.then_some(id))
+                    .transpose()
+            })
             .ok_or("no service is free")?
     }
 }
