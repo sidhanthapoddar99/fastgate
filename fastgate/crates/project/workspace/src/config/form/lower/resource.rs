@@ -1,5 +1,7 @@
 //! From the files in `resources/` to the services of the model.
 
+mod both;
+
 use crate::config::de::{Sourced, closest};
 use crate::config::form::keys::resource::{Resource, Service};
 use crate::config::form::keys::words::{
@@ -7,6 +9,7 @@ use crate::config::form::keys::words::{
 };
 use crate::config::keys::resource::{ResourceCache, ResourceCommand, ResourceDef, Share};
 use crate::config::keys::service::{Refresh, ServiceDef};
+pub(super) use both::without;
 use fastgate_diag::{Diagnostic, codes::config::BAD_VALUE};
 use std::collections::{BTreeMap, BTreeSet};
 
