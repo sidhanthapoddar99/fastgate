@@ -48,6 +48,8 @@ pub(crate) enum Role {
     Opened = 19,
     OpenedFolder = 20,
     OpenedLink = 21,
+    /// A retained JUnit report written by a command, kept in fastgate's home.
+    Report = 22,
     // What the run found.
     Passed = 32,
     Skipped = 33,
@@ -98,6 +100,7 @@ impl Role {
         match self {
             Self::BuiltFromFolder | Self::OpenedFolder => InputKind::CompiledDir,
             Self::BuiltThroughLink | Self::OpenedLink => InputKind::CompiledLink,
+            Self::Report => InputKind::NativeContent,
             _ => InputKind::CompiledBytes,
         }
     }
@@ -123,6 +126,7 @@ impl Role {
             Self::Opened,
             Self::OpenedFolder,
             Self::OpenedLink,
+            Self::Report,
         ];
         all.into_iter().find(|role| *role as u8 == number)
     }
@@ -181,6 +185,7 @@ fn a_number_keeps_its_meaning() {
         (R::Opened, 19),
         (R::OpenedFolder, 20),
         (R::OpenedLink, 21),
+        (R::Report, 22),
         (R::Passed, 32),
         (R::Skipped, 33),
         (R::Failed, 34),

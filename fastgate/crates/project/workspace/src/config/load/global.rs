@@ -53,8 +53,23 @@ pub fn check_updates(home: &Path) -> bool {
 pub fn run_graph(home: &Path) -> RunGraph {
     load_global(home).map_or(RunGraph::Off, |loaded| {
         let set = loaded.global.run_graph;
-        set.map_or_else(RunGraph::default, |set| set.value)
+        set.map_or_else(default_run_graph, |set| set.value)
     })
+}
+
+fn default_run_graph() -> RunGraph {
+    #[cfg(feature = "test-project")]
+    if std::env::var_os("FG_TEST_RUNTIME").is_some()
+        && let Ok(mode) = std::env::var("FG_TEST_RUN_GRAPH")
+    {
+        return match mode.as_str() {
+            "off" => RunGraph::Off,
+            "beside" => RunGraph::Beside,
+            "decide" => RunGraph::Decide,
+            other => panic!("unknown FG_TEST_RUN_GRAPH mode `{other}`"),
+        };
+    }
+    RunGraph::default()
 }
 
 fn load_found(home: &Path, mut found: Found) -> Result<LoadedGlobal, Vec<Diagnostic>> {

@@ -132,7 +132,12 @@ impl Run<'_> {
             false => row,
         };
         let read = extras.into_iter().flat_map(|extras| &extras.stamps);
-        Ok(row.rests_on(root, read, &ran.pending.observed))
+        let row = row.rests_on(root, read, &ran.pending.observed);
+        let row = match proved.and_then(|proved| proved.report.as_ref()) {
+            Some(report) => row.with_report(report),
+            None => row,
+        };
+        Ok(row)
     }
 
     /// What the look `files` found that no file holds. The value of an image is its ID, and of every

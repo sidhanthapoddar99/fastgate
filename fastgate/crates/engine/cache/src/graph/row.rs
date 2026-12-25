@@ -358,6 +358,17 @@ impl Row {
         self
     }
 
+    /// Adds a retained JUnit report in fastgate's home, which every worktree of the home shares.
+    pub fn with_report(mut self, report: &InputStamp) -> Self {
+        let (path, _) = report.key();
+        self.rests.insert(Rest {
+            role: Role::Report,
+            path: bytes(path),
+            digest: *report.digest(),
+        });
+        self
+    }
+
     pub fn work(&self) -> &Work {
         &self.work
     }

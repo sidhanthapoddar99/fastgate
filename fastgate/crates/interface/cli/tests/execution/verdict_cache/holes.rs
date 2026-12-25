@@ -421,6 +421,8 @@ fn a_run_that_ends_red_after_another_one_stored_its_pass_ends_that_pass() {
     let mut project = Project::custom(&format!("{CUSTOM}    parallel: false\n"));
     // The machine holds both runs at once.
     project.sample.machine("cpu=4 memory=2GiB");
+    // Tests old pass reuse while another run is open; in decide mode an open run blocks reuse.
+    project.sample.run_graph("beside");
     project.capacity = Some(crate::common::FIXED_QUEUE);
     project.write("note", &format!("{NOTE}[ ! -e 'GIT/fail' ]\n"));
     let (report, exit) = project.held(|project| {
