@@ -45,6 +45,9 @@ impl Reader<'_> {
             self.found.git |= matches!(program, "eval" | "git");
             if let Some(engine) = containers::engine(word) {
                 self.found.engines.insert(engine);
+                if line.from.is_some() {
+                    self.found.script_engines.insert(engine);
+                }
             }
         }
     }
