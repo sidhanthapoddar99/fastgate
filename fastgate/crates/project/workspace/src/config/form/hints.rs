@@ -27,6 +27,17 @@ fn hint(error: &DeError, path: &[&str]) -> Option<String> {
     }
 }
 
+/// The keys of the home's file that a project's file has not.
+const OF_THE_COMPUTER: [&str; 7] = [
+    "check-updates",
+    "show-insights",
+    "run-graph",
+    "reserve",
+    "ram",
+    "retention",
+    "log",
+];
+
 fn unknown(word: &str, above: &[&str]) -> Option<String> {
     let parent = above.last().copied().unwrap_or_default();
     let makes = matches!(above.first(), Some(&"recipes" | &"resources"));
@@ -39,6 +50,14 @@ fn unknown(word: &str, above: &[&str]) -> Option<String> {
         ("threads", _) => "`threads` is gone: write `parallel`",
         ("budget", _) => "`budget` is called `case-limit`",
         ("timeout", _) => "`timeout` is called `limit`",
+        ("tier" | "default-tier", _) => {
+            "there are no tiers: give a group of tests `when: asked`, and it runs only by its name"
+        }
+        (key, "") if OF_THE_COMPUTER.contains(&key) => {
+            return Some(format!(
+                "`{key}` belongs to the computer: write it in `~/.fastgate/fastgate.yaml`"
+            ));
+        }
         ("args", _) if check => "words for the tool are called `flags`",
         ("recipes" | "resources", "lint" | "format") => {
             return Some(format!("{parent} waits for nothing"));

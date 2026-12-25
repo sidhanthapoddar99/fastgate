@@ -1,15 +1,15 @@
 //! What one boundary asks of lint, format or type check, for each project that it has code in.
 
+use super::settings::settings;
 use super::tools::{self, Chosen};
-use super::{built, only_rust, paths};
+use super::{built, paths};
 use crate::config::de::Sourced;
-use crate::config::form::keys::boundary::{Format, Lint, More, Switch, Typecheck};
+use crate::config::form::keys::boundary::Switch;
 use crate::config::form::keys::words::{Language, Text, Texts};
 use crate::config::form::lower::lane::{Lane, Usual};
 use crate::config::form::lower::out::{Place, place, placed};
 use crate::config::form::lower::{Model, recipe};
 use crate::config::keys::target::Runner;
-use std::collections::BTreeMap;
 
 /// The three checks that come by themselves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,98 +101,6 @@ impl Wish {
     }
 }
 
-/// The settings of a kind in one shape.
-#[derive(Default)]
-struct Settings {
-    except: Texts,
-    more: More,
-    all_targets: Option<Sourced<bool>>,
-    no_deps: Option<Sourced<bool>>,
-    project: Option<Text>,
-    recipes: Texts,
-    also: BTreeMap<String, Sourced<More>>,
-}
-
-impl From<Lint> for Settings {
-    fn from(lint: Lint) -> Self {
-        Self {
-            except: lint.except,
-            more: More {
-                flags: lint.flags,
-                platform: lint.platform,
-                features: lint.features,
-            },
-            all_targets: lint.all_targets,
-            no_deps: lint.no_deps,
-            also: lint.also,
-            ..Self::default()
-        }
-    }
-}
-
-impl From<Format> for Settings {
-    fn from(format: Format) -> Self {
-        Self {
-            except: format.except,
-            more: More {
-                flags: format.flags,
-                ..More::default()
-            },
-            ..Self::default()
-        }
-    }
-}
-
-impl From<Typecheck> for Settings {
-    fn from(check: Typecheck) -> Self {
-        Self {
-            except: check.except,
-            more: More {
-                flags: check.flags,
-                platform: check.platform,
-                features: check.features,
-            },
-            all_targets: check.all_targets,
-            no_deps: check.no_deps,
-            project: check.project,
-            recipes: check.recipes,
-            also: check.also,
-        }
-    }
-}
-
-/// The boundary's own word, else the language's file, else the normal check. `None` is off.
-fn settings<T: Default + Clone + Into<Settings>>(
-    own: Option<&Sourced<Switch<T>>>,
-    usual: Option<&Sourced<Switch<T>>>,
-) -> Option<(Settings, Option<Place>)> {
-    let mut made: Settings = match usual {
-        Some(usual) => usual.value.on()?.into(),
-        None => Settings::default(),
-    };
-    let Some(at) = own else {
-        return Some((made, usual.map(place)));
-    };
-    let own: Settings = at.value.on()?.into();
-    // What the language leaves out holds for its files in every boundary.
-    made.except.extend(own.except);
-    if !own.more.flags.is_empty() {
-        made.more.flags = own.more.flags;
-    }
-    if !own.more.features.is_empty() {
-        made.more.features = own.more.features;
-    }
-    if !own.recipes.is_empty() {
-        made.recipes = own.recipes;
-    }
-    made.more.platform = own.more.platform.or(made.more.platform);
-    made.all_targets = own.all_targets.or(made.all_targets);
-    made.no_deps = own.no_deps.or(made.no_deps);
-    made.project = own.project.or(made.project);
-    made.also.extend(own.also);
-    Some((made, Some(place(at))))
-}
-
 /// A check needs a language. `false` says nothing new and is allowed.
 pub(crate) fn without_language(model: &mut Model<'_>, lane: &Lane<'_>) {
     let boundary = lane.boundary();
@@ -245,6 +153,10 @@ pub(crate) fn of(
     let Some((settings, said)) = found else {
         return Vec::new();
     };
+    if let Some(at) = settings.of_rust().filter(|_| language != Language::Rust) {
+        let why = "only Rust has `platform`, `features`, `all-targets` and `no-deps`";
+        model.fault(&at, why);
+    }
     let mut wishes = Vec::new();
     for root in &lane.roots {
         let Some((runner, tool)) = tools::choose(model, &usual, language, kind, (root, &said))
@@ -290,7 +202,6 @@ pub(crate) fn of(
                 paths: paths.clone(),
                 packages: packages.clone(),
             };
-            only_rust(model, &wish);
             wishes.push(cargo_wide(model, wish));
         }
     }
@@ -318,7 +229,7 @@ fn cargo_wide(model: &Model<'_>, mut wish: Wish) -> Wish {
     wish
 }
 
-fn not_built(language: Language, kind: Kind) -> String {
+pub(super) fn not_built(language: Language, kind: Kind) -> String {
     let (language, kind) = (language.word(), kind.word());
     match language {
         "javascript" => "JavaScript has no type check".to_owned(),

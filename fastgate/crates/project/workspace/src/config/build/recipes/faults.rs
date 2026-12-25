@@ -1,6 +1,7 @@
 //! What can't be right in the blocks, found without running anything.
 
 use super::{Block, Recipes};
+use crate::config::build::circle::circle as find;
 use crate::config::build::names::check_name;
 use crate::config::de::Sourced;
 use crate::config::keys::project::ProjectFile;
@@ -82,35 +83,12 @@ pub(super) fn waits(file: &ProjectFile, faults: &mut Vec<Diagnostic>) {
 
 /// Blocks that wait for each other in a circle can never start.
 pub(super) fn circle(file: &ProjectFile, faults: &mut Vec<Diagnostic>) {
-    let mut settled: Vec<&str> = Vec::new();
-    for name in file.recipe.keys() {
-        let mut way = Vec::new();
-        if let Some(circle) = walk(file, name, &mut way, &mut settled) {
-            let mut after = file.recipe[circle[0]].value.depends_on.iter();
-            let why = format!("these blocks wait for each other: {}", circle.join(" → "));
-            let at = after.find(|at| at.value == circle[1]);
-            faults.extend(at.map(|at| at.diagnostic(&codes::config::BAD_VALUE, why)));
-            return;
-        }
+    let names = file.recipe.keys().map(String::as_str);
+    let waits = |name: &str| file.recipe.get(name).map_or(&[][..], |at| &at.value.depends_on);
+    if let Some((circle, at)) = find(names, waits) {
+        let why = format!("these blocks wait for each other: {circle}");
+        faults.push(at.diagnostic(&codes::config::BAD_VALUE, why));
     }
-}
-
-fn walk<'a>(
-    file: &'a ProjectFile,
-    name: &'a str,
-    way: &mut Vec<&'a str>,
-    settled: &mut Vec<&'a str>,
-) -> Option<Vec<&'a str>> {
-    if let Some(start) = way.iter().position(|at| *at == name) {
-        return Some(way[start..].iter().copied().chain([name]).collect());
-    }
-    let block = file.recipe.get(name).filter(|_| !settled.contains(&name))?;
-    way.push(name);
-    let mut after = block.value.depends_on.iter();
-    let circle = after.find_map(|next| walk(file, &next.value, way, settled));
-    way.pop();
-    settled.push(name);
-    circle
 }
 
 /// Two blocks that make one file would undo each other. Only what the written names show is found

@@ -1,6 +1,7 @@
 //! Which tools the code uses: one with settings of its own in the project, or among its packages.
 
 use super::Facts;
+use crate::config::form::keys::words::Language;
 use crate::config::keys::target::Runner;
 use crate::init::tree::{join, name, upward};
 use serde_json::Value as Json;
@@ -186,4 +187,17 @@ pub(crate) fn is_test(runner: Runner, path: &str) -> bool {
     let bun = runner == Runner::Bun && ["_test", "_spec"].iter().any(|mark| stem.ends_with(mark));
     let jest = runner == Runner::Jest && path.split('/').any(|part| part == "__tests__");
     script && (marked || bun || jest)
+}
+
+/// Whether the file is a test of the language by its name, whatever tool the project has. In Rust
+/// any file can hold tests.
+pub(crate) fn shows_test(language: Language, path: &str) -> bool {
+    let tools: &[Runner] = match language {
+        Language::Rust => return path.ends_with(".rs"),
+        Language::Python => &[Runner::Pytest],
+        Language::TypeScript | Language::JavaScript => &[Runner::Bun, Runner::Jest],
+        // Their one tool finds the tests itself, and is always known.
+        Language::Go | Language::C | Language::CSharp => &[],
+    };
+    tools.iter().any(|tool| is_test(*tool, path))
 }

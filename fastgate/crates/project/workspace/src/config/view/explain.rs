@@ -122,7 +122,7 @@ fn unknown(key: &str, steps: &[Step], readings: &[Address], tree: Option<&Node>)
     };
     let mut fault = fault(format!("no config key is called `{key}`"));
     let wrong = names.get(depth).copied().unwrap_or_default();
-    if let Some(near) = closest(wrong, &known) {
+    if let Some(near) = closest(wrong, known.iter().map(String::as_str)) {
         let above = names[..depth].iter();
         let above = above.fold(String::new(), |key, name| join_key(&key, name));
         fault = fault.note(format!("did you mean `{}`?", join_key(&above, near)));

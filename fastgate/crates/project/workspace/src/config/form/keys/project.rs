@@ -120,8 +120,9 @@ pub struct Gate {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum Strict {
-    /// A changed file that no boundary has.
-    OutsideBoundaries,
+    /// A changed file that belongs to no boundary, of any kind but a document. It goes into a
+    /// boundary or into `.fastignore`.
+    UnownedCode,
 }
 
 /// A warning that `quiet` switches off.

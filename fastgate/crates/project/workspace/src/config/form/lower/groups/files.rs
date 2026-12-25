@@ -31,6 +31,10 @@ struct Search<'a> {
 
 pub(crate) fn of(facts: &Facts<'_>, at: &At<'_>, runner: Runner) -> Files {
     let own = &at.group.value.files;
+    // The boundary's project itself is made, and nobody knows its files before.
+    if at.made && at.own_root.is_none() && own.is_empty() {
+        return Files::Whole;
+    }
     let written = if own.is_empty() {
         &at.lane.boundary().paths
     } else {
@@ -90,7 +94,7 @@ impl Search<'_> {
         let whole = |glob: &Text| glob.value == path;
         self.has(path)
             && self.named(path).is_some()
-            && self.at.lane.globs.holds(path)
+            && self.at.scope.holds(path)
             && (is_test(self.runner, path) || (self.own && self.written.iter().any(whole)))
             && holds(&self.globs, &self.written, path)
     }

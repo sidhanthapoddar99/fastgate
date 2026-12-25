@@ -164,19 +164,38 @@ fn languages(folder: &Path, found: &mut Found) -> Option<Entry> {
                 .flat_map(|table| table.entries.keys().cloned())
                 .collect()
         };
+        let newer = newer_keys(language, &tree);
         let own = |key: &String| {
-            language == Language::Rust && matches!(key.as_str(), "target-dir" | "share-builds")
+            let here = language == Language::Rust;
+            (here && matches!(key.as_str(), "target-dir" | "share-builds")) || newer.contains(key)
         };
         let others: Vec<String> = keys(&tree).into_iter().filter(|key| !own(key)).collect();
         let others: Vec<&str> = others.iter().map(String::as_str).collect();
         refuse(&mut tree, "", &others, &name, found);
+        let key = format!("{}.{}", Shelf::Languages.name(), language.word());
+        let node = known::<HomeRust>(tree, &key, found);
         if language == Language::Rust {
-            let node = known::<HomeRust>(tree, "languages.rust", found);
             let key_source = node.source.clone();
             rust = Some(Entry { key_source, node });
         }
     }
     rust
+}
+
+/// The keys that no file of the language has in this version.
+fn newer_keys(language: Language, tree: &Node) -> Vec<String> {
+    let mut whole = Node::empty_table();
+    let entry = Entry {
+        key_source: tree.source.clone(),
+        node: tree.clone(),
+    };
+    whole.put(&[Shelf::Languages.name(), language.word()], entry);
+    let faults = typed::faults(&whole).into_iter();
+    let unknown = faults.filter(|fault| fault.code.id == codes::config::UNKNOWN_KEY.id);
+    let keys = unknown.filter_map(|fault| fault.location?.key);
+    let above = format!("{}.{}.", Shelf::Languages.name(), language.word());
+    let own = keys.filter_map(|key| key.strip_prefix(&above).map(str::to_owned));
+    own.filter(|key| !key.contains('.')).collect()
 }
 
 /// Takes out each key that belongs to a project, with a fault.

@@ -1,6 +1,8 @@
 //! Explain a surprising scope once, before workers divide the selected targets. Inspect the
 //! names in Git's index and the config without descending into ignored folders.
 
+pub(crate) mod unowned;
+
 use crate::frame::spec::Failure;
 use fastgate_diag::{Code, Diagnostic, codes::config as code};
 use fastgate_workspace::boundary::{

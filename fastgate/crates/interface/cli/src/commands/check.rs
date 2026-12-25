@@ -11,9 +11,10 @@ mod unnamed;
 
 use super::load_args::{CONFIG_VARS, load_args, load_options};
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
-use crate::selection;
+use crate::selection::{self, boundaries::unowned};
 use clap::{Arg, ArgMatches, Command};
 use fastgate_diag::Diagnostic;
+use fastgate_workspace::boundary::Tracking;
 use serde::Serialize;
 use std::path::Path;
 
@@ -105,20 +106,29 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         }
     };
     let (tree, tracked) = selection::tree(&loaded, &loaded.compiled);
-    diagnostics.extend(selection::boundaries::warnings(
-        &loaded,
-        &[],
-        Some(&tracked),
-    )?);
+    let mut around = selection::boundaries::warnings(&loaded, &[], Some(&tracked))?;
+    let every = tracked.iter().map(|path| (path.as_str(), Tracking::Tracked));
+    if let Some(fault) = unowned::fault(&loaded, every) {
+        around.retain(|note| note.code != fault.code);
+        around.push(fault);
+    }
+    diagnostics.extend(around);
     diagnostics.extend(fastgate_run::verdict_cache::platform_warning(&loaded));
     let every = loaded.config.runs.keys();
     diagnostics.extend(fastgate_run::verdict_cache::ctest_warning(&loaded, every));
     Ok(check_loaded(&loaded, diagnostics, tree, &tracked))
 }
 
-pub(super) fn gate(loaded: &fastgate_workspace::config::Loaded, tracked: &[String]) -> Outcome {
-    let diagnostics = selection::tree_with_tracked(loaded, &loaded.compiled, tracked);
-    check_loaded(loaded, Vec::new(), diagnostics, tracked)
+/// The gate's own check of its config against the tracked files. `changed` are the files that it
+/// answers for.
+pub(super) fn gate<'a>(
+    loaded: &fastgate_workspace::config::Loaded,
+    tracked: &[String],
+    changed: impl IntoIterator<Item = (&'a str, Tracking)>,
+) -> Outcome {
+    let tree = selection::tree_with_tracked(loaded, &loaded.compiled, tracked);
+    let unowned = unowned::fault(loaded, changed);
+    check_loaded(loaded, unowned.into_iter().collect(), tree, tracked)
 }
 
 fn check_loaded(

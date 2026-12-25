@@ -29,6 +29,10 @@ pub use selector::Selector;
 /// Where the table lives, relative to the project's folder.
 pub const FILE: &str = ".fastgate/reads.toml";
 
+/// The main file of a project whose groups of tests say themselves what they read. The table beside
+/// it is left over.
+const GROUPS_SAY: &str = ".fastgate/fastgate.yaml";
+
 /// The longest table read: far above any real one, and small enough to read at every run.
 const MAX_BYTES: usize = 1024 * 1024;
 
@@ -99,6 +103,9 @@ pub struct Entry {
 impl Table {
     /// The table of the project at `root`, `None` when it has none.
     pub fn load(root: &Path) -> Result<Option<Self>, Vec<Diagnostic>> {
+        if root.join(GROUPS_SAY).is_file() {
+            return Ok(None);
+        }
         let path = root.join(FILE);
         let fault = |cause: String| vec![bad(&path, None, cause)];
         let bytes = match fastgate_base::fs::regular::read(&path, MAX_BYTES) {
