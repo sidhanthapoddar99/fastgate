@@ -24,6 +24,7 @@ pub(crate) fn command(tool: Tool) -> Option<(&'static [&'static str], &'static [
     Some(match tool {
         Tool::Oxlint => (&["-f", "json"], &[]),
         Tool::Oxfmt => (&[], &["--check"]),
+        // A project with `composite` gets a state file in place of `--incremental false`.
         Tool::Tsc => (
             &["--pretty", "false"],
             &[

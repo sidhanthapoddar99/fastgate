@@ -18,7 +18,7 @@ use super::plan::{Member, Plan};
 use crate::config::form::yaml::Comment;
 use crate::config::form::yaml::{Field, Map, Yaml};
 use std::collections::BTreeMap;
-pub(super) use top::boundary;
+pub(super) use top::{boundary, roots};
 pub(super) use waits::{Served, Waits};
 
 /// One group of tests or command, with the values that may move to a wider place.

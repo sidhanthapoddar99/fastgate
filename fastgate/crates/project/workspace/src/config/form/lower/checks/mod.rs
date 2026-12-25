@@ -2,6 +2,7 @@
 //! run of a tool share it, so a tool never reads the same code twice.
 
 mod paths;
+mod projects;
 mod settings;
 mod tools;
 mod wish;
@@ -14,6 +15,7 @@ use super::out::{Out, placed};
 use crate::config::form::facts::Globs;
 use crate::config::form::keys::words::{Language, Text};
 use crate::config::keys::target::Runner;
+use projects::Part;
 pub(crate) use tools::named as known_tool;
 pub(crate) use wish::Kind;
 use wish::Wish;
@@ -141,7 +143,10 @@ struct Run<'a> {
 
 impl<'a> Run<'a> {
     fn join(&mut self, lane: &'a Lane<'a>, wish: Wish) {
-        self.lanes.push(lane);
+        // Two roots of one boundary can lead to the same project.
+        if self.lanes.iter().all(|held| held.name != lane.name) {
+            self.lanes.push(lane);
+        }
         self.wish.paths.extend(wish.paths);
         self.wish.packages.extend(wish.packages);
         self.wish.except.extend(wish.except);
@@ -176,23 +181,25 @@ impl<'a> Run<'a> {
     }
 
     /// `api.lint` for one boundary, and `lint.<folder>` for several. A name that is taken gets the
-    /// folder or the language too.
+    /// folder or the language too. One of several projects of TypeScript stands behind.
     fn name(&self, taken: &[String]) -> String {
         let wish = &self.wish;
         let (kind, language) = (wish.kind.word(), wish.language.word());
         let folder = word_of(&wish.root.value, language);
-        let also = |base: String| match &wish.also {
-            Some(name) => format!("{base}-{name}"),
-            None => base,
+        let with = |base: String, part: &str| {
+            let also = wish.also.as_deref().unwrap_or_default();
+            let more = [part, also].into_iter().filter(|word| !word.is_empty());
+            more.fold(base, |name, word| format!("{name}-{word}"))
         };
+        let Part { of_code, of_root } = &wish.part;
         let names = match self.lanes.as_slice() {
             [lane] => [
-                also(format!("{}.{kind}", lane.name)),
-                also(format!("{}.{kind}-{folder}", lane.name)),
+                with(format!("{}.{kind}", lane.name), of_code),
+                with(format!("{}.{kind}-{folder}", lane.name), of_root),
             ],
             _ => [
-                also(format!("{kind}.{folder}")),
-                also(format!("{kind}.{folder}-{language}")),
+                with(format!("{kind}.{folder}"), of_root),
+                with(format!("{kind}.{folder}-{language}"), of_root),
             ],
         };
         let free = names.iter().find(|name| !taken.contains(name));

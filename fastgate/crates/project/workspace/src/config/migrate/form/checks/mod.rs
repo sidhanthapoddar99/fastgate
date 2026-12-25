@@ -4,6 +4,7 @@
 
 mod except;
 mod present;
+mod projects;
 mod tools;
 
 use super::draft::Draft;
@@ -130,6 +131,7 @@ fn state(
             also.put(&names::also(first.name, unit.name), more);
         }
     }
+    projects::put(&mut map, draft, plan, (boundary, &units));
     map.put_full("also", also);
     map.into()
 }

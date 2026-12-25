@@ -8,11 +8,13 @@ mod globs;
 mod names;
 mod roots;
 mod tools;
+mod typescript;
 
 pub(crate) use globs::{Base, Globs};
 pub(crate) use names::Unread;
 pub(crate) use roots::{marks_project, own_folder};
 pub(crate) use tools::{Brings, is_test};
+pub(crate) use typescript::USUAL as TSCONFIG;
 
 use fastgate_base::parallel::ordered;
 use std::cell::RefCell;

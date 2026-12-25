@@ -2,7 +2,7 @@
 
 use crate::config::de::Sourced;
 use crate::config::form::keys::boundary::{Format, Lint, More, Switch, Typecheck};
-use crate::config::form::keys::words::{Text, Texts};
+use crate::config::form::keys::words::Texts;
 use crate::config::form::lower::out::{Place, place};
 use std::collections::BTreeMap;
 
@@ -13,7 +13,7 @@ pub(super) struct Settings {
     pub(super) more: More,
     pub(super) all_targets: Option<Sourced<bool>>,
     pub(super) no_deps: Option<Sourced<bool>>,
-    pub(super) project: Option<Text>,
+    pub(super) projects: Texts,
     pub(super) recipes: Texts,
     pub(super) also: BTreeMap<String, Sourced<More>>,
 }
@@ -69,7 +69,7 @@ impl From<Typecheck> for Settings {
             },
             all_targets: check.all_targets,
             no_deps: check.no_deps,
-            project: check.project,
+            projects: check.project.map_or_else(Vec::new, |at| at.each()),
             recipes: check.recipes,
             also: check.also,
         }
@@ -99,13 +99,15 @@ pub(super) fn settings<T: Default + Clone + Into<Settings>>(
     if !own.more.features.is_empty() {
         made.more.features = own.more.features;
     }
+    if !own.projects.is_empty() {
+        made.projects = own.projects;
+    }
     if !own.recipes.is_empty() {
         made.recipes = own.recipes;
     }
     made.more.platform = own.more.platform.or(made.more.platform);
     made.all_targets = own.all_targets.or(made.all_targets);
     made.no_deps = own.no_deps.or(made.no_deps);
-    made.project = own.project.or(made.project);
     made.also.extend(own.also);
     Some((made, Some(place(at))))
 }

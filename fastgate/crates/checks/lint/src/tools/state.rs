@@ -2,7 +2,7 @@
 //! incremental file. Both are kept only from a run fastgate could judge, under a stamp of what the
 //! tool leaves out of its own keys.
 
-use super::js::bun_state;
+use super::js::{bun_state, checker};
 use super::python::mypy_cache;
 use crate::run::{Ctx, Watch, invoke};
 use crate::tool::Argv;
@@ -18,6 +18,8 @@ use std::time::{Duration, SystemTime};
 pub(crate) enum State {
     Mypy(mypy_cache::Held),
     Bun(bun_state::State),
+    /// tsc's, which goes away with the run.
+    Tsc { _folder: bun_state::Throwaway },
 }
 
 /// Puts the state words in `argv` and holds the state for this run. mypy's is taken only for a
@@ -38,8 +40,21 @@ pub(crate) fn take(
         Tool::BunCheck => Some(State::Bun(bun_state::take(
             unit, ctx, watch, argv, version,
         )?)),
+        Tool::Tsc if composite(unit, ctx) => {
+            let state = bun_state::for_composite(argv).map_err(|why| {
+                let why = format!("could not prepare the state file of tsc: {why}");
+                invoke::unreadable(unit, &why)
+            })?;
+            Some(State::Tsc { _folder: state })
+        }
         _ => None,
     })
+}
+
+/// Whether other projects can refer to this one of TypeScript.
+fn composite(unit: &Unit, ctx: &Ctx<'_>) -> bool {
+    let setup = checker::setup(unit, &unit.cwd(ctx.root));
+    setup.is_ok_and(|setup| setup.composite == Some(true))
 }
 
 /// Whether `unit` keeps state between its runs.
@@ -62,7 +77,7 @@ impl State {
     ) {
         match self {
             Self::Mypy((cache, _own)) if status != Status::NotRun => cache.keep(read),
-            Self::Mypy(_) => {}
+            Self::Mypy(_) | Self::Tsc { .. } => {}
             Self::Bun(state) => state.settle(unit, ctx, status, read),
         }
     }

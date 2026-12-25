@@ -48,7 +48,7 @@
     },
     "root": {
       "description": "The folder of its `Cargo.toml`, `pyproject.toml` or `package.json`, or a list of them.\nNormal: every one that fastgate finds under `paths` or above them.",
-      "$ref": "#/$defs/Roots"
+      "$ref": "#/$defs/Places"
     },
     "recipes": {
       "type": "array",
@@ -211,7 +211,7 @@
       ],
       "description": "The language of the code. It brings its lint, format and type check and its tests."
     },
-    "Roots": {
+    "Places": {
       "anyOf": [
         {
           "type": [
@@ -231,7 +231,7 @@
           }
         }
       ],
-      "description": "One folder, or a list of folders."
+      "description": "One path, or a list of paths."
     },
     "ResourceUse": {
       "anyOf": [
@@ -585,12 +585,8 @@
           "description": "Clippy leaves out the packages of other people. Only for Rust. Normal: the language's file."
         },
         "project": {
-          "type": [
-            "string",
-            "number",
-            "boolean"
-          ],
-          "description": "The tool's own project file, such as another `tsconfig.json`. Normal: what the tool finds."
+          "description": "The project file of TypeScript, such as `web/tsconfig.check.json`, or a list of them. Each is\nchecked. Normal: the `tsconfig.json` at the root of the code or above it.",
+          "$ref": "#/$defs/Places"
         },
         "recipes": {
           "type": "array",

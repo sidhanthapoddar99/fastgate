@@ -1,5 +1,6 @@
 //! `lint`, `format` and `typecheck`, of a boundary or of a whole language.
 
+use super::Places;
 use crate::config::de::Sourced;
 use crate::config::form::keys::words::{Text, Texts};
 #[cfg(feature = "schema")]
@@ -89,8 +90,9 @@ pub struct Typecheck {
     pub all_targets: Option<Sourced<bool>>,
     /// Clippy leaves out the packages of other people. Only for Rust. Normal: the language's file.
     pub no_deps: Option<Sourced<bool>>,
-    /// The tool's own project file, such as another `tsconfig.json`. Normal: what the tool finds.
-    pub project: Option<Text>,
+    /// The project file of TypeScript, such as `web/tsconfig.check.json`, or a list of them. Each is
+    /// checked. Normal: the `tsconfig.json` at the root of the code or above it.
+    pub project: Option<Sourced<Places>>,
     /// Recipes that make files which the type check reads. The boundary's own `recipes` are for its
     /// tests only. Normal: none.
     #[serde(default)]

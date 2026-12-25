@@ -358,12 +358,8 @@
           "description": "Clippy leaves out the packages of other people. Only for Rust. Normal: the language's file."
         },
         "project": {
-          "type": [
-            "string",
-            "number",
-            "boolean"
-          ],
-          "description": "The tool's own project file, such as another `tsconfig.json`. Normal: what the tool finds."
+          "description": "The project file of TypeScript, such as `web/tsconfig.check.json`, or a list of them. Each is\nchecked. Normal: the `tsconfig.json` at the root of the code or above it.",
+          "$ref": "#/$defs/Places"
         },
         "recipes": {
           "type": "array",
@@ -386,6 +382,28 @@
         }
       },
       "description": "The type check of the code."
+    },
+    "Places": {
+      "anyOf": [
+        {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          }
+        }
+      ],
+      "description": "One path, or a list of paths."
     }
   }
 }

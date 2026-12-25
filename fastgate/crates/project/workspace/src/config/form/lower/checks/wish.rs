@@ -1,5 +1,6 @@
 //! What one boundary asks of lint, format or type check, for each project that it has code in.
 
+use super::projects::{Part, calls};
 use super::settings::settings;
 use super::tools::{self, Chosen};
 use super::{built, paths};
@@ -47,6 +48,8 @@ pub(crate) struct Wish {
     pub(crate) all_targets: Option<Sourced<bool>>,
     pub(crate) no_deps: Option<Sourced<bool>>,
     pub(crate) project: Option<Text>,
+    /// The project that it looks at, when others stand beside it.
+    pub(crate) part: Part,
     pub(crate) recipes: Texts,
     pub(crate) except: Texts,
     /// What it checks below `root`. Empty for a tool that knows by itself.
@@ -184,14 +187,16 @@ pub(crate) fn of(
         let mut runs = vec![(None, &settings.more, said.clone())];
         let further = settings.also.iter();
         runs.extend(further.map(|(name, more)| (Some(name), &more.value, Some(place(more)))));
-        for (also, more, at) in runs {
+        let calls = calls(model, (root, runner, tool), &settings.projects);
+        let each = runs.iter().flat_map(|run| calls.iter().map(move |call| (run, call)));
+        for ((also, more, at), call) in each {
             let wish = Wish {
                 kind,
                 language,
-                at: at.unwrap_or_else(|| lane.place()),
+                at: at.clone().unwrap_or_else(|| lane.place()),
                 runner,
-                tool: tool.clone(),
-                root: root.clone(),
+                tool: call.tool.clone(),
+                root: call.root.clone(),
                 also: also.cloned(),
                 flags: more.flags.clone(),
                 platform: more.platform.clone().or_else(|| boundary.platform.clone()),
@@ -201,7 +206,8 @@ pub(crate) fn of(
                     .then(|| settings.all_targets.clone())
                     .flatten(),
                 no_deps: also.is_none().then(|| settings.no_deps.clone()).flatten(),
-                project: settings.project.clone(),
+                project: call.project.clone(),
+                part: call.part.clone(),
                 recipes: names(model, recipes),
                 except: settings.except.clone(),
                 paths: paths.clone(),

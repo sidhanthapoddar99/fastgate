@@ -25,7 +25,7 @@ impl<'a> Lane<'a> {
         let globs = Globs::new(boundary.paths.iter().map(|glob| glob.value.as_str()));
         let language = boundary.language.as_ref();
         let roots = match (&boundary.root, language) {
-            (Some(root), _) => root.folders().iter().map(trimmed).collect(),
+            (Some(root), _) => root.each().iter().map(trimmed).collect(),
             (None, Some(language)) => facts
                 .roots(&globs, language.value)
                 .into_iter()

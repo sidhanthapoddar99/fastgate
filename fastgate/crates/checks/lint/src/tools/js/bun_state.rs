@@ -4,7 +4,8 @@
 //!
 //! Every call names a state file, because a tsconfig with `incremental` or `composite` makes Bun
 //! keep state without being asked, beside the tsconfig. A call that keeps no state gets an empty
-//! folder of its own that is deleted after it.
+//! folder of its own that is deleted after it. So does tsc for a project with `composite`, which
+//! can't go without a state file.
 
 use crate::run::{CheckoutDir, Ctx, Watch, invoke, unique, unit_folder};
 use crate::tool::Argv;
@@ -93,6 +94,19 @@ fn put(argv: &mut Argv, file: &Path, incremental: bool) -> Result<(), &'static s
         argv.tail.push("--incremental".into());
     }
     Ok(())
+}
+
+/// Gives tsc a state file in an empty folder in place of the words that turn its state off, which it
+/// refuses for a project with `composite`.
+pub(crate) fn for_composite(argv: &mut Argv) -> io::Result<Throwaway> {
+    let throwaway = Throwaway::new()?;
+    let file = throwaway.file();
+    let file = file.to_str().ok_or(io::ErrorKind::InvalidFilename)?;
+    let at = argv.tail.iter().position(|word| word == "--incremental");
+    let at = at.ok_or(io::ErrorKind::NotFound)?;
+    let own = ["--tsBuildInfoFile".to_owned(), file.to_owned()];
+    argv.tail.splice(at..at + 2, own);
+    Ok(throwaway)
 }
 
 /// Words that never read or keep state: `words` without `--incremental`, and with a state file
