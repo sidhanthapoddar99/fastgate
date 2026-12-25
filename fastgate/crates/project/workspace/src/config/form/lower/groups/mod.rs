@@ -19,10 +19,10 @@ use super::lane::{Lane, Usual, trimmed};
 use super::out::{Out, Place, place, placed};
 use super::values::Values;
 use super::env;
-use super::{Model, recipe};
+use super::{Model, recipe, resource};
 use crate::config::de::Sourced;
 use crate::config::form::keys::boundary::{Group, Switch};
-use crate::config::form::keys::words::{Language, ResourceUse, Text, When};
+use crate::config::form::keys::words::{Language, Text, When};
 use crate::config::keys::target::Runner;
 use crate::init::tree::within;
 use made::Made;
@@ -171,14 +171,14 @@ fn put(
     }
 }
 
-/// The services of the boundary and of the group. Where both name one, the group's options win.
+/// The services of the boundary and of the group. Where both name one, by itself or with its whole
+/// file, the group's options win.
 fn services(model: &mut Model<'_>, lane: &Lane<'_>, group: &Sourced<Group>, target: &str) {
     let own = &group.value.resources;
-    let name = |at: &Sourced<ResourceUse>| at.value.parts().ok().map(|(name, _)| name.to_owned());
+    let files = &model.form.resources;
     let wide = lane.boundary().resources.iter();
-    let wide =
-        wide.filter(|at| name(at).is_none_or(|n| own.iter().all(|o| name(o) != Some(n.clone()))));
-    let all: Vec<_> = wide.chain(own).cloned().collect();
+    let wide = wide.flat_map(|at| resource::without(files, at, own));
+    let all: Vec<_> = wide.chain(own.iter().cloned()).collect();
     if !all.is_empty() {
         model.uses.insert(target.to_owned(), all);
     }
