@@ -5,6 +5,18 @@
 Changed
 
 - `fastgate check` and `fastgate config show` run much faster on large projects: config loading avoids redundant tree clones and computes per-target setting trails on demand, `check` shares one checkout listing without hashing non-script files, follows commands and reads/scans JavaScript and TypeScript imports across threads, and caches tool-settings lookups.
+- A check's short name alone (such as `fastgate run unit` or `fastgate why unit`) resolves when only one check in the project has that short name.
+- Missing format tools now appear in the gate's and `fastgate lint`'s `no tool in the project:` line alongside missing lint and type-check tools, matching `fastgate check`.
+- `fastgate init` in a Rust project without `Cargo.lock` suggests `cargo generate-lockfile` before the first run.
+
+Fixed
+
+- `fastgate why` says when a check has no `reads` instead of claiming `reuse: false`.
+- `fastgate check` warns (`FG6024`) for a missing path-based service program when no earlier `run` step or recipe builds it.
+- Config loading refuses a recipe and a service that touch the same file when either writes it, validates service `writes` globs, and refuses a group whose service (directly or through `depends-on`) reads a recipe output without naming that recipe (`FG2013`).
+- A narrowed run of a multi-package Rust group without any test stays red instead of passing green.
+- A check with a service that enters a gate late after a file change reserves its service memory cleanly instead of failing with `FG6024`.
+- When Clippy is missing or does not pass on the lint rung, the gate's typecheck rung explains that it could not borrow a pass from that lint check instead of emitting `FG9014`, and automatic-check selection messages say `check` and name opt-in checks accurately.
 
 ## 0.9.0
 
