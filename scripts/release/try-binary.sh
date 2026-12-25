@@ -150,6 +150,7 @@ else
   server:
     env: { API_TOKEN: $secret }
     run:
+      - { run: [sleep, '300'], background: true }
       - [sh, -c, 'echo \"token \$API_TOKEN\"; echo the port is taken >&2; exit 3']
     export: [SERVER]"
   run 3 'the port is taken' run
