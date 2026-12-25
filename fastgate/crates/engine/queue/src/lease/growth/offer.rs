@@ -39,7 +39,7 @@ impl CapacityEvents {
         store: &Store,
         admission: &Admission,
         (width, ceiling): (u32, u32),
-        (held, raises): (u64, bool),
+        (held, external, raises): (u64, u64, bool),
     ) -> Option<Offer> {
         let seen = self.seen(store, admission)?;
         let (machine, leases, own) = (&seen.machine, &seen.leases, &seen.own);
@@ -49,7 +49,7 @@ impl CapacityEvents {
         if raises {
             let own = (own, own.held);
             let (width, memory) =
-                schedule::live_growth(machine, leases, own, &seen.bounds, ceiling);
+                schedule::live_growth(machine, leases, own, &seen.bounds, ceiling, external);
             let saw = seen.saw();
             return Some(Offer { width, memory, saw });
         }
@@ -58,7 +58,7 @@ impl CapacityEvents {
         let funded = own.lease.width_limit(held);
         Some(Offer {
             width: schedule::live_width(machine, leases, own, ceiling.min(funded)),
-            memory: held,
+            memory: held.saturating_add(external),
             saw: seen.saw(),
         })
     }

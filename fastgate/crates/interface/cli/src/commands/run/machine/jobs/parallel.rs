@@ -239,6 +239,12 @@ impl Driver<'_, '_> {
         super::super::owns_grant(self.lease, plan, self.work.run_id)
     }
 
+    /// Limits used for live growth and lending; leaves `self.limits` intact for worker recipes.
+    fn growth_limits(&self) -> fastgate_schedule::Limits {
+        let plan = self.ctx.run_worker.as_ref();
+        super::super::growth_limits(self.lease, plan, *self.limits)
+    }
+
     pub(super) fn parallel(&self, graph: Graph<RunId>) -> Result<super::Outcome, Failure> {
         let dir = super::super::super::run_dir(self.home, self.work.project, self.work.run_id)?;
         let mut batch = Batch {
@@ -301,7 +307,8 @@ impl Driver<'_, '_> {
             .map_err(fault)?;
         let targets = batch.graph.nodes().map(JobId::run_name);
         let config = &self.work.loaded.config;
-        let limits = self.owns_grant().then_some(self.limits);
+        let growth = self.growth_limits();
+        let limits = self.owns_grant().then_some(&growth);
         let table = || batch.suites.table();
         let looks = Looks::new((self.lease, limits), config, targets, table);
         let driven = looks.during(|| self.drive(&mut batch, &dir, due));

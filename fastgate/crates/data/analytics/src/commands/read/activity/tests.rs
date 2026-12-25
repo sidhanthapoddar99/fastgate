@@ -132,6 +132,7 @@ fn measured(target: &str) -> TargetCost {
         waits: Waits::default(),
         held: Held::default(),
         why_ran: None,
+        rerun_cause: None,
         average_bytes: Some(300),
         log: None,
     }

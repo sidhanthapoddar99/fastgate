@@ -167,6 +167,7 @@ impl Blocks<'_> {
                 code: evidence.code.clone(),
                 made: self.made(name, moment)?,
                 grant: self.grant.clone(),
+                last_diff: record.last_diff.clone(),
                 ..Record::default()
             };
             let _ = self.keep(name, record, moment);

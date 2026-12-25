@@ -58,6 +58,7 @@ pub(crate) const WIDTHS_SCHEMA: u32 = 25;
 pub(crate) const GRAPH_SCHEMA: u32 = 26;
 pub(crate) const BUILDS_SCHEMA: u32 = 27;
 pub(crate) const TEST_TIMES_SCHEMA: u32 = 28;
+pub(crate) const RERUN_CAUSE_SCHEMA: u32 = 29;
 
 /// Every step, oldest first. Step 1 creates `meta`, where the oldest usable schema lives.
 pub const MIGRATIONS: &[Migration] = &[
@@ -200,6 +201,11 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration {
         version: TEST_TIMES_SCHEMA,
         sql: test_times::TEST_TIMES,
+        oldest_usable: 4,
+    },
+    Migration {
+        version: RERUN_CAUSE_SCHEMA,
+        sql: "ALTER TABLE command_target ADD COLUMN rerun_cause TEXT;",
         oldest_usable: 4,
     },
 ];

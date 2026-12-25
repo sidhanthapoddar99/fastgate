@@ -7,7 +7,8 @@ use super::source::{self, Told};
 use super::summary::{of_project, part_of, what_was_read};
 use crate::frame::spec::{Doc, Example, Failure, Outcome};
 use clap::{ArgMatches, Command};
-use fastgate_analyze::{Chosen, Read, Reason, Reuse, ReusedOf, share};
+use fastgate_analyze::{Chosen, Read, Reason, Reuse, ReusedOf, UnopenedCause, share};
+use fastgate_base::format::duration;
 
 pub(super) const DOC: Doc = Doc {
     path: "analyze reuse",
@@ -88,6 +89,7 @@ fn page(told: &Told, asked: &Asked, read: &Read, reuse: &Reuse) -> String {
     ));
     older_gates(&mut page, reuse);
     reasons(&mut page, reuse, asked.top);
+    unopened_recipes(&mut page, &reuse.unopened_recipes);
     chosen(&mut page, &reuse.chosen);
     targets(&mut page, reuse, read.projects.len() > 1);
     page.line("");
@@ -152,6 +154,28 @@ fn names(reason: &Reason) -> String {
     let names = reason.names.iter();
     let names: Vec<String> = names.map(|n| format!("{} ({})", n.name, n.times)).collect();
     names.join(", ")
+}
+
+fn unopened_recipes(page: &mut Page, causes: &[UnopenedCause]) {
+    if causes.is_empty() {
+        return;
+    }
+    page.line("");
+    page.line("Ran again on unopened recipe files");
+    for cause in causes {
+        let groups: Vec<&str> = cause.targets.iter().map(|t| t.target.as_str()).collect();
+        page.line(format!(
+            "  recipe `{}`: {} ({} in {} of {} runs)",
+            cause.recipe,
+            groups.join(", "),
+            duration(cause.wall_ms),
+            cause.proven_runs,
+            count(cause.total_runs, "run"),
+        ));
+        if !cause.recommendation.is_empty() {
+            page.line(format!("    {}", cause.recommendation));
+        }
+    }
 }
 
 fn chosen(page: &mut Page, chosen: &Chosen) {

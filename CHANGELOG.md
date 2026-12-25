@@ -4,6 +4,7 @@
 
 Added
 
+- **fastgate names the recipe that made checks run again, and the line that stops it.** `why`, the reports, `analyze reuse` and `improve` say `recipe <name>` instead of `toolchain`. On Linux they also say when no check opened any of the files that changed, how much time that cost, and which `reads:` line to try for each group. A run that lost more than 10 s this way says so at its end.
 - `alone: true` on `lint`, `format`, `typecheck` and `also` entries runs that check in a tool call of its own instead of sharing one with other boundaries (for example when another crate in the same call would switch on features this crate must not see). Normal value: `false`.
 
 Fixed
@@ -26,6 +27,8 @@ Fixed
 - `fastgate lint` and `fastgate typecheck` now run `custom` commands of that kind (`type: lint`, `format`, `typecheck`) alongside built-in checks instead of stopping with FG9014.
 - `fastgate check` now hints when a `custom` check omits `reads` (so it never reuses a pass, unless `reuse: false` is set) and when top-level `recipes` on a boundary do not reach a `custom` check.
 - `fastgate plan --explain` now accepts multiple paths and reports the checks triggered by `.fastgate/` config files and scripts instead of marking them ignored.
+- **A gate that started with few cores on a busy machine takes more as other work ends**, and more memory with them, by the same rule as `fastgate run`. Runs that wait still start first. `queue`, `status` and the report show the width it reached.
+- `fastgate queue exec` goes on with a warning when a boundary that it doesn't use has a config fault. `fastgate run` and `fastgate gate` still stop.
 
 ## 0.9.1
 

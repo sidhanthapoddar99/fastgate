@@ -1,7 +1,7 @@
 //! The names that existed at arming, what was seen on each, and the verdict at the end.
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, HashSet},
     ffi::{CStr, OsStr, OsString},
     fs,
     os::unix::{ffi::OsStrExt, fs::MetadataExt},
@@ -24,8 +24,14 @@ pub(super) struct Seen {
 pub(super) struct Folder {
     pub(super) path: PathBuf,
     pub(super) files: HashMap<OsString, Seen>,
+    /// Direct child directory names that existed at arming.
+    pub(super) dirs: HashSet<OsString>,
     /// The names that came and did not go again, `None` where only single files are watched.
     pub(super) came: Option<BTreeSet<OsString>>,
+    /// Whether this folder itself was opened as a directory during the run.
+    pub(super) listed: bool,
+    /// Direct existing child directories opened as directories during the run.
+    pub(super) listed_children: BTreeSet<OsString>,
 }
 
 /// Watched folders by watch descriptor.
@@ -33,6 +39,9 @@ pub(super) struct Folder {
 pub(super) struct Table {
     pub(super) folders: HashMap<i32, Folder>,
     pub(super) wide: bool,
+    /// While `walk` lists folders that are already watched, ignore directory-read events so our
+    /// own `read_dir` calls never mark folders as listed, while keeping CREATE/MOVED/file events.
+    pub(super) ignoring_dir_reads: bool,
     /// The first folder whose watch stopped covering the original path.
     broken: Option<i32>,
     /// Why events were lost, the first cause only.
@@ -61,25 +70,41 @@ impl Table {
             self.broken.get_or_insert(wd);
             return;
         }
-        let (Some(name), Some(folder)) = (name, self.folders.get_mut(&wd)) else {
+        let Some(folder) = self.folders.get_mut(&wd) else {
             return;
         };
-        let name = OsStr::from_bytes(name.to_bytes());
-        let Some(seen) = folder.files.get_mut(name) else {
-            let came = folder.came.as_mut();
-            if mask.intersects(ReadFlags::CREATE | ReadFlags::MOVED_TO) {
-                came.map(|came| came.insert(name.to_owned()));
-            } else if mask.intersects(ReadFlags::DELETE | ReadFlags::MOVED_FROM) {
-                came.map(|came| came.remove(name));
+        let dir_read = mask.contains(ReadFlags::ISDIR)
+            && mask.intersects(ReadFlags::OPEN | ReadFlags::ACCESS | ReadFlags::CLOSE_NOWRITE);
+        let Some(name) = name else {
+            if dir_read && folder.came.is_some() && !self.ignoring_dir_reads {
+                folder.listed = true;
             }
             return;
         };
-        // A write alone tells nothing that a later `stat` does not.
-        if !mask.intersects(ReadFlags::OPEN | ReadFlags::ACCESS | ReadFlags::CLOSE_NOWRITE) {
+        let name = OsStr::from_bytes(name.to_bytes());
+        // Check regular files recorded at arming first: a file replaced by a directory during
+        // the run must still update `seen` so `conclude` reports it in `changed`.
+        if let Some(seen) = folder.files.get_mut(name) {
+            // A write alone tells nothing that a later `stat` does not.
+            if !mask.intersects(ReadFlags::OPEN | ReadFlags::ACCESS | ReadFlags::CLOSE_NOWRITE) {
+                return;
+            }
+            seen.opened = true;
+            seen.read |= mask.intersects(ReadFlags::ACCESS | ReadFlags::CLOSE_NOWRITE);
             return;
         }
-        seen.opened = true;
-        seen.read |= mask.intersects(ReadFlags::ACCESS | ReadFlags::CLOSE_NOWRITE);
+        if dir_read {
+            if folder.came.is_some() && !self.ignoring_dir_reads && folder.dirs.contains(name) {
+                folder.listed_children.insert(name.to_owned());
+            }
+            return;
+        }
+        let came = folder.came.as_mut();
+        if mask.intersects(ReadFlags::CREATE | ReadFlags::MOVED_TO) {
+            came.map(|came| came.insert(name.to_owned()));
+        } else if mask.intersects(ReadFlags::DELETE | ReadFlags::MOVED_FROM) {
+            came.map(|came| came.remove(name));
+        }
     }
 
     /// One `stat` per opened name. A regular file whose change time is before `observed.before`
@@ -100,7 +125,15 @@ impl Table {
                 why: "a folder moved, was removed or lost its watch during the audit".into(),
             });
         }
+        observed.watched_dirs.reserve(self.folders.len());
         for folder in self.folders.into_values() {
+            let track = folder.came.is_some();
+            if folder.listed {
+                observed.listed.insert(folder.path.clone());
+            }
+            for child in folder.listed_children {
+                observed.listed.insert(folder.path.join(child));
+            }
             let came = folder.came.into_iter().flatten();
             observed
                 .came
@@ -115,6 +148,9 @@ impl Table {
                 } else if seen.read {
                     observed.changed.insert(path);
                 }
+            }
+            if track {
+                observed.watched_dirs.push(folder.path);
             }
         }
         if let Some(why) = self.lost {

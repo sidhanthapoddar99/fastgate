@@ -58,6 +58,7 @@ pub(crate) fn cost(target: &str, writes: Measured<u64>) -> TargetCost {
         waits: Waits::default(),
         held: Held::default(),
         why_ran: None,
+        rerun_cause: None,
         average_bytes: None,
         log: None,
     }

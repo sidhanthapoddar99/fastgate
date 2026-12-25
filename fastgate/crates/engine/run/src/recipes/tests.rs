@@ -197,6 +197,29 @@ fn a_block_runs_again_only_when_what_it_builds_on_or_what_it_made_moved() {
 }
 
 #[test]
+fn a_block_records_made_diff_only_when_its_output_changes() {
+    if crate::test_process::reran() {
+        return;
+    }
+    let project = chain();
+    assert_eq!(project.make(), ["a", "b", "other"]);
+    // Same first line -> identical output -> no diff recorded.
+    project.write("in", "one\nmore\n");
+    assert_eq!(project.make(), ["a"]);
+    let same = project.with(None, |blocks| blocks.last_diff("a", &Moment::default()));
+    assert_eq!(same, None, "identical output leaves no diff");
+    // Different first line -> modified output recorded in last_diff.
+    project.write("in", "other\n");
+    assert_eq!(project.make(), ["a", "b"]);
+    let diff = project
+        .with(None, |blocks| blocks.last_diff("a", &Moment::default()))
+        .expect("diff recorded");
+    assert_eq!(diff.modified, vec!["a.out"]);
+    assert_eq!(diff.modified_count, 1);
+    assert_eq!(diff.added_or_removed, 0);
+}
+
+#[test]
 fn a_failed_command_stops_the_later_ones_and_what_waits_for_the_block() {
     if crate::test_process::reran() {
         return;

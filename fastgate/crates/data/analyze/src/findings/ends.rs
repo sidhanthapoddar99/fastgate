@@ -70,7 +70,25 @@ pub(super) fn found<'a>(runs: &[&'a Command]) -> Vec<Found<'a>> {
     let runs = set.len();
     let by_itself = set.iter().filter(|(run, _, _)| run.targets.len() == 1);
     let by_itself = by_itself.count();
+    let repeated: Duration = set
+        .iter()
+        .filter(|(_, target, _)| repeated_unopened(target))
+        .map(|(_, _, alone)| *alone)
+        .sum();
+    let total_alone: Duration = set.iter().map(|(_, _, alone)| *alone).sum();
     let phases = phases(set.iter().map(|(_, target, _)| *target));
+    let mut evidence = match by_itself {
+        0 => phases,
+        _ => format!("it was the only target of {by_itself} of these runs. {phases}"),
+    };
+    if !repeated.is_zero() {
+        let needed = total_alone.saturating_sub(repeated);
+        evidence.push_str(&format!(
+            ". Of that, {} was repeated on unopened recipe files and {} was needed",
+            said(repeated),
+            said(needed)
+        ));
+    }
     vec![Found {
         rule: Rule::SetsTheEnd,
         about: Some(about),
@@ -81,10 +99,7 @@ pub(super) fn found<'a>(runs: &[&'a Command]) -> Vec<Found<'a>> {
                 count(all, "run")
             )
         }),
-        evidence: match by_itself {
-            0 => phases,
-            _ => format!("it was the only target of {by_itself} of these runs. {phases}"),
-        },
+        evidence,
         sure: Sure::AtMost,
         why: format!(
             "so much earlier the runs had ended without {about}. A faster or a split one wins a part of it"
@@ -101,6 +116,13 @@ pub(super) fn found<'a>(runs: &[&'a Command]) -> Vec<Found<'a>> {
             })
             .collect(),
     }]
+}
+
+fn repeated_unopened(target: &TargetCost) -> bool {
+    target
+        .rerun_cause
+        .as_ref()
+        .is_some_and(|c| c.recipes.iter().any(|r| r.unopened_proven))
 }
 
 /// How long the target built and tested in these runs, and in how many of them nobody knows.

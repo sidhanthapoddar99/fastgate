@@ -41,6 +41,7 @@ pub mod questions;
 pub mod random;
 #[cfg(target_os = "linux")]
 pub mod reaper;
+pub mod rerun_cause;
 mod run_id;
 pub use run_id::RunId;
 pub mod search_path;

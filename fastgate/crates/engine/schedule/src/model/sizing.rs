@@ -106,9 +106,8 @@ impl super::Ask {
     /// whose memory may grow with its width goes past every limit an older program could check, so
     /// that one reads what the run started with, and the limit itself stands in `live`.
     pub fn granted(mut self, memory: u64) -> Self {
-        let own = self.shared_memory.is_empty() && self.external_minimum() == 0;
         if let Some(growth) = &mut self.grow {
-            growth.live = (own && memory < growth.most).then_some(growth.most);
+            growth.live = (memory < growth.most).then_some(growth.most);
             growth.most = match growth.live {
                 Some(_) => memory,
                 None => growth.most.min(ANY_WIDTH),
@@ -130,7 +129,7 @@ impl super::Lease {
             return current;
         }
         let mut limit = ask.threads_max;
-        // A runner that shares its grant with services has less than `most`, and never more.
+        // A live run's runner memory is checked against `growth.live`, with service memory apart.
         let most = |growth: super::Growth| match growth.live {
             Some(live) if runner_memory >= growth.most => live.min(ANY_WIDTH),
             _ => growth.most,
