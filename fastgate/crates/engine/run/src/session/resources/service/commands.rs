@@ -42,8 +42,23 @@ pub(super) enum Out<'a> {
 }
 
 impl Worker<'_> {
-    /// Runs `lines` in their order.
+    /// Runs `lines` in their order, within the service's own `limit`.
     pub(super) fn lines(
+        &mut self,
+        lines: &[ResourceCommand],
+        told: &Told,
+        out: (Out<'_>, bool),
+        check: &WorkCheck,
+    ) -> Result<()> {
+        let whole = self.until;
+        let own = told.limit.and_then(|limit| Instant::now().checked_add(limit));
+        self.until = own.map_or(whole, |own| own.min(whole));
+        let done = self.each(lines, told, out, check);
+        self.until = whole;
+        done
+    }
+
+    fn each(
         &mut self,
         lines: &[ResourceCommand],
         told: &Told,

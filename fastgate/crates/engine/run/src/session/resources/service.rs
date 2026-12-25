@@ -91,6 +91,8 @@ pub(super) struct Told {
     pub(super) names: Env,
     pub(super) env: Env,
     pub(super) memory: u64,
+    /// The time of the commands of one phase.
+    pub(super) limit: Option<Duration>,
 }
 
 impl Told {
@@ -112,6 +114,7 @@ impl Told {
             names,
             env,
             memory: loaded.resource_memory(name),
+            limit: service.limit_ms.map(Duration::from_millis),
         })
     }
 
@@ -269,12 +272,16 @@ fn content(
 
 /// Puts the variables of the group's own `env` that take values from its services to `exports`.
 pub(super) fn fill(
+    loaded: &Loaded,
     run: &fastgate_workspace::config::Run,
     exports: &mut Env,
 ) -> Result<(), String> {
     let texts = run.resource_env.iter().map(|(name, text)| {
         let filled = fastgate_workspace::config::keys::words::expand(text, |inner| {
-            let value = exports.get(inner).cloned();
+            let value = match inner {
+                PROJECT => loaded.root.to_str().map(str::to_owned),
+                _ => exports.get(inner).cloned(),
+            };
             value.ok_or_else(|| format!("no service gave `{inner}`, which `{name}` needs"))
         })?;
         Ok((name.clone(), filled))

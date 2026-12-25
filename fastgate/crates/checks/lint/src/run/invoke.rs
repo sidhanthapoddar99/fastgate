@@ -18,7 +18,7 @@ use std::process::Command;
 
 pub type Result<T> = std::result::Result<T, Box<Diagnostic>>;
 
-/// The tool's version, which must be the one the unit pins. A unit takes the answer an earlier
+/// The tool's version, which must be the one the unit pins, if it pins one. A unit takes the answer an earlier
 /// unit of the same command got from the same launch, so one tool is asked once per command.
 pub(super) fn version(
     unit: &Unit,
@@ -32,7 +32,7 @@ pub(super) fn version(
     plain.control.front = &[];
     let command = command(unit, &plain, toolchain, None, &version_words(unit), &[])?;
     match found_version(unit, ctx, launch, &command)? {
-        Ok(v) if v == unit.version => Ok(v),
+        Ok(v) if unit.version.is_empty() || v == unit.version => Ok(v),
         Ok(_) => Err(error(
             &code::TOOL_VERSION,
             format!("{}: {tool} did not match the configured version", unit.name),

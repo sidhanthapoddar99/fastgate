@@ -195,7 +195,7 @@ impl Run<'_> {
             let spec = &loaded.project.resource[name].value;
             let service = spec.service.as_ref().ok_or("a service depends on no service")?;
             let kept = service.keep.iter().map(|name| (name, std::env::var(name).ok()));
-            lives.push((spec, kept.collect::<Vec<_>>(), loaded.resource_memory(name)));
+            lives.push((spec, kept.collect::<Vec<_>>()));
             before.extend(service.depends_on.iter().map(|other| other.value.as_str()));
         }
         for (other, ..) in &lives {
@@ -455,7 +455,9 @@ impl Run<'_> {
         let name = name.strip_prefix("resource ")?;
         let proof = self.resources.facts.get(name)?.as_ref().ok()?;
         let spec = &self.loaded.project.resource.get(name)?.value;
-        let settings = serde_json::to_string(&(spec, self.loaded.resource_memory(name)));
+        // How much memory a service got says nothing of the tests, and it can be learned anew.
+        let memory = spec.service.is_none().then(|| self.loaded.resource_memory(name));
+        let settings = serde_json::to_string(&(spec, memory));
         let grant = self.languages.resources.map(|(_, grant)| grant);
         Some(KnownResource {
             identity: proof.identity.as_deref(),

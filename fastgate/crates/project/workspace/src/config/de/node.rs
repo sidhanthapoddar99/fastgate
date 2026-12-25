@@ -18,7 +18,17 @@ pub(super) struct NodeDe<'a> {
     pub(super) sink: &'a Sink,
 }
 
-impl NodeDe<'_> {
+impl<'a> NodeDe<'a> {
+    /// A value that stood under another key in its file keeps that key, which is the one that its
+    /// author can find.
+    pub(super) fn new(node: &'a Node, key: String, sink: &'a Sink) -> Self {
+        Self {
+            node,
+            key: node.original_key.clone().unwrap_or(key),
+            sink,
+        }
+    }
+
     fn locate(&self, e: DeError) -> DeError {
         e.locate(&self.node.source, &self.key)
     }
@@ -61,6 +71,17 @@ impl<'de> Deserializer<'de> for NodeDe<'_> {
             }),
         };
         result.map_err(|e| self.locate(e))
+    }
+
+    fn deserialize_str<V: Visitor<'de>>(self, v: V) -> Result<V::Value, DeError> {
+        match &self.node.written {
+            Some(text) => v.visit_str(text).map_err(|e| self.locate(e)),
+            None => self.deserialize_any(v),
+        }
+    }
+
+    fn deserialize_string<V: Visitor<'de>>(self, v: V) -> Result<V::Value, DeError> {
+        self.deserialize_str(v)
     }
 
     fn deserialize_option<V: Visitor<'de>>(self, v: V) -> Result<V::Value, DeError> {
@@ -122,7 +143,7 @@ impl<'de> Deserializer<'de> for NodeDe<'_> {
         v: V,
     ) -> Result<V::Value, DeError> {
         if name == SHAPE {
-            return match shape_of(&self.node.value, variants) {
+            return match shape_of(self.node, variants) {
                 Some(shape) => v.visit_enum(Shaped::new(shape, self)),
                 None => Err(self.type_error(&super::shape::Expected(variants))),
             };
@@ -136,7 +157,7 @@ impl<'de> Deserializer<'de> for NodeDe<'_> {
     }
 
     serde::forward_to_deserialize_any! {
-        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char
         bytes byte_buf unit unit_struct seq tuple tuple_struct map identifier ignored_any
     }
 }
@@ -157,12 +178,9 @@ impl<'de, 'a, I: Iterator<Item = (usize, &'a Node)>> SeqAccess<'de> for Seq<'a, 
         let Some((i, node)) = self.items.next() else {
             return Ok(None);
         };
-        seed.deserialize(NodeDe {
-            node,
-            key: join_index(self.key, node.local_index.unwrap_or(i)),
-            sink: self.sink,
-        })
-        .map(Some)
+        let key = join_index(self.key, node.local_index.unwrap_or(i));
+        seed.deserialize(NodeDe::new(node, key, self.sink))
+            .map(Some)
     }
 }
 
@@ -209,11 +227,7 @@ impl<'de, 'a, I: Iterator<Item = (&'a String, &'a Entry)>> MapAccess<'de> for Ma
             .pending
             .take()
             .ok_or_else(|| DeError::new(Kind::Other, "a value was read before its key"))?;
-        seed.deserialize(NodeDe {
-            node,
-            key: join_key(self.key, name),
-            sink: self.sink,
-        })
+        seed.deserialize(NodeDe::new(node, join_key(self.key, name), self.sink))
     }
 }
 

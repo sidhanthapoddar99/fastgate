@@ -76,15 +76,15 @@ impl<'a> Tree<'a> {
 }
 
 /// The folder of a file or a folder, empty for the project root.
-pub(super) fn folder(path: &str) -> &str {
+pub(crate) fn folder(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(folder, _)| folder)
 }
 
-pub(super) fn name(path: &str) -> &str {
+pub(crate) fn name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
-pub(super) fn join(dir: &str, name: &str) -> String {
+pub(crate) fn join(dir: &str, name: &str) -> String {
     if dir.is_empty() {
         name.to_owned()
     } else {
@@ -93,7 +93,7 @@ pub(super) fn join(dir: &str, name: &str) -> String {
 }
 
 /// Whether `path` is `dir` or lies below it.
-pub(super) fn within(path: &str, dir: &str) -> bool {
+pub(crate) fn within(path: &str, dir: &str) -> bool {
     dir.is_empty()
         || path
             .strip_prefix(dir)
@@ -101,12 +101,12 @@ pub(super) fn within(path: &str, dir: &str) -> bool {
 }
 
 /// `dir` and each folder above it, the nearest first and the project root last.
-pub(super) fn upward(dir: &str) -> impl Iterator<Item = &str> {
+pub(crate) fn upward(dir: &str) -> impl Iterator<Item = &str> {
     std::iter::successors(Some(dir), |dir| (!dir.is_empty()).then(|| folder(dir)))
 }
 
 /// Where `path`, written in a manifest in `dir`, leads. `None` when it leaves the project.
-pub(super) fn resolve(dir: &str, path: &str) -> Option<String> {
+pub(crate) fn resolve(dir: &str, path: &str) -> Option<String> {
     let mut parts: Vec<&str> = dir.split('/').filter(|part| !part.is_empty()).collect();
     if path.starts_with('/') {
         return None;

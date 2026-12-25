@@ -42,6 +42,11 @@ impl Sink {
             .collect()
     }
 
+    /// The errors themselves, for a reader with words of its own for some of them.
+    pub(in crate::config) fn into_errors(self) -> Vec<DeError> {
+        self.errors.into_inner()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.errors.borrow().is_empty()
     }
@@ -49,11 +54,7 @@ impl Sink {
 
 /// Reads a `T` from a node. On failure the error goes into the sink and the result is `None`.
 pub fn read<T: DeserializeOwned>(node: &Node, key: &str, sink: &Sink) -> Option<T> {
-    let de = NodeDe {
-        node,
-        key: key.to_owned(),
-        sink,
-    };
+    let de = NodeDe::new(node, key.to_owned(), sink);
     match T::deserialize(de) {
         Ok(v) => Some(v),
         Err(e) => {

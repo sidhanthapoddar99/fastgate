@@ -177,7 +177,7 @@ pub(super) fn group(
 /// Each `{NAME}` of the group's variables is one that a service gives its tests.
 fn taken(target: &TargetDef, exported: &BTreeMap<&str, &str>, faults: &mut Vec<Diagnostic>) {
     for text in target.resource_env.values() {
-        let given = expand(&text.value, |name| match exported.contains_key(name) {
+        let given = expand(&text.value, |name| match name == PROJECT || exported.contains_key(name) {
             true => Ok(String::new()),
             false => Err(format!("no service of this group exports `{name}`")),
         });

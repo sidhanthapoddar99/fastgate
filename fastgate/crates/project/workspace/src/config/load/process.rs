@@ -11,7 +11,7 @@ use std::path::PathBuf;
 /// The variables this crate reads: `FASTGATE_CONFIG` and one per option.
 pub fn env_vars() -> Vec<&'static str> {
     std::iter::once(CONFIG_ENV)
-        .chain(OPTIONS.iter().map(|o| o.env))
+        .chain(OPTIONS.iter().flat_map(|option| option.vars()))
         .collect()
 }
 
@@ -31,17 +31,16 @@ impl LoadOptions {
     ) -> Result<(Self, Vec<Diagnostic>), Vec<Diagnostic>> {
         let mut env = BTreeMap::new();
         let mut faults = Vec::new();
-        for opt in OPTIONS {
-            match std::env::var_os(opt.env).map(OsString::into_string) {
+        let vars = OPTIONS.iter();
+        let vars = vars.flat_map(|option| option.vars().map(move |var| (option.key, var)));
+        for (key, var) in vars {
+            match std::env::var_os(var).map(OsString::into_string) {
                 Some(Ok(value)) => {
-                    env.insert(opt.env.to_owned(), value);
+                    env.insert(var.to_owned(), value);
                 }
                 Some(Err(_)) => faults.push(Diagnostic::error(
                     &codes::config::BAD_VALUE,
-                    format!(
-                        "`{}` is not valid UTF-8, so it cannot set `{}`",
-                        opt.env, opt.key
-                    ),
+                    format!("`{var}` is not valid UTF-8, so it cannot set `{key}`"),
                 )),
                 None => {}
             }

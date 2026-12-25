@@ -163,7 +163,7 @@ impl<'a> Cases<'a> {
         if !workers.folders.is_empty() && matches!(self.run.kind, super::RunKind::Rust(_)) {
             self.batch.scratch.native_borrower()?;
         }
-        service::fill(self.run, &mut workers.exports)?;
+        service::fill(self.batch.loaded, self.run, &mut workers.exports)?;
         self.batch.check_bindings(self.target, self.run, workers)?;
         self.batch.check_ready(workers)?;
         workers

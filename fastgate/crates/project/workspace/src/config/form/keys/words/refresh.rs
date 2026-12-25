@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 pub enum Refresh {
     Words(CommandLine),
     List(Vec<Sourced<CommandLine>>),
-    Table(RefreshSteps),
+    Table(Box<RefreshSteps>),
 }
 
 /// The long form of a service's `refresh`.
@@ -49,7 +49,7 @@ impl Sourced<Refresh> {
         match &self.value {
             Refresh::Words(words) => short(Commands::Words(words.clone())),
             Refresh::List(lines) => short(Commands::List(lines.clone())),
-            Refresh::Table(steps) => steps.clone(),
+            Refresh::Table(steps) => (**steps).clone(),
         }
     }
 }

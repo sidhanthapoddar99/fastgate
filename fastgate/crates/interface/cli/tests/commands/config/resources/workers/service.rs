@@ -62,81 +62,75 @@ fi
 echo "test ${DATABASE_URL##*/}" >> "$LOG/log"
 "#;
 
-const SERVICE: &str = r#"inputs: [seed.txt]
-share: SHARE
-prepare: [{run: [sh, service.sh, start]}]
-ready: [{run: [sh, service.sh, ready]}]
-start: [{run: [sh, service.sh, copy]}]
-stop: [{run: [sh, service.sh, drop]}]
-release: [{run: [sh, service.sh, remove]}]
-service:
-  name: database.fake
-  refresh: REFRESH
-  request: {DB_PORT: port, DB_NAME: name, DB_FOLDER: folder}
-  env:
-    DATABASE_URL: 'fake://root@127.0.0.1:{DB_PORT}/app'
-    ADMIN_URL: '{DATABASE_URL}'
-    EVENTS: 'ROOT'
-  export: [DATABASE_URL, ADMIN_URL]
-  several: true
-  at_once: 3
+const SERVICE: &str = r#"env: { EVENTS: 'ROOT' }
+services:
+  fake:
+    request: { DB_PORT: port, DB_NAME: name, DB_FOLDER: folder }
+    env:
+      DATABASE_URL: 'fake://root@127.0.0.1:{DB_PORT}/app'
+      ADMIN_URL: '{DATABASE_URL}'
+    run: [sh, service.sh, start]
+    ready: [sh, service.sh, ready]
+    refresh:
+      run: [sh, service.sh, copy]
+      several: true
+      cleanup: [sh, service.sh, drop]
+    cleanup: [sh, service.sh, remove]
+    reads: [seed.txt]
+    export: [DATABASE_URL, ADMIN_URL]
+    at-once: 3
 "#;
 
-const GROUPS: &str = r#"paths=['**']
-[target.a]
-resources=['each']
-KIND
-[target.b]
-resources=['each']
-KIND
-[target.whole]
-resources=['once']
-runner='command'
-command=['sh','client.sh']
-env={LOG='ROOT'}
-resource-env={FULL='{DATABASE_URL}?schema=a'}
-[target.own]
-resources=['own']
-runner='command'
-command=['sh','client.sh']
-env={LOG='ROOT'}
-resource-env={FULL='{DATABASE_URL}?schema=a'}
+const CHECK: &str = r#"
+    type: test
+    reads: [client.sh, seed.txt]
+    env: { LOG: 'ROOT', FULL: '{DATABASE_URL}?schema=a' }
 "#;
-const KIND: &str = r#"runner='command'
-per-file={files=['cases/*.txt'],command=['sh','client.sh','{file}']}
-env={LOG='ROOT'}
-resource-env={FULL='{DATABASE_URL}?schema=a'}"#;
+
+/// Two checks with a copy for each file, one that takes the service as it is, and one that wants it
+/// fresh.
+fn boundary() -> String {
+    let each = "run: [sh, client.sh, '{file}']
+    each: [cases/*.txt]
+    resources: [database.fake: { refresh: each-test }]";
+    let once = |uses: &str| format!("run: [sh, client.sh]\n    resources: [{uses}]");
+    let checks = [
+        ("a", each.to_owned()),
+        ("b", each.to_owned()),
+        ("whole", once("database")),
+        ("own", once("database.fake: { refresh: true }")),
+    ];
+    let checks = checks.map(|(name, own)| format!("  {name}:{CHECK}    {own}\n"));
+    format!("paths: ['**']\ncustom:\n{}", checks.concat())
+}
 
 fn fixture(check: impl FnOnce(&Project, &Path, &[(&str, &str)])) {
     let state = tempfile::tempdir().unwrap();
-    let events = state.path().to_str().unwrap();
-    let of = |share: &str, refresh: &str| {
-        let text = SERVICE.replace("SHARE", share).replace("REFRESH", refresh);
-        text.replace("ROOT", events)
-    };
-    with_fixture(&of("per-worker", "each-test"), |p, _, env| {
-        let root = p.dir.path();
-        fs::remove_dir_all(root.join(".fastgate/resources/team")).unwrap();
-        for (name, share, refresh) in [
-            ("each", "per-worker", "each-test"),
-            ("own", "per-worker", "group"),
-            ("once", "run", "run"),
-        ] {
-            let file = format!(".fastgate/resources/{name}.yaml");
-            common::write(root, &file, &of(share, refresh));
-        }
-        let groups = GROUPS.replace("KIND", KIND).replace("ROOT", events);
-        common::write(root, ".fastgate/boundaries/api.toml", &groups);
-        common::write(root, "service.sh", SCRIPT);
-        common::write(root, "client.sh", CLIENT);
-        common::write(root, "seed.txt", "first data\n");
-        for case in 0..5 {
-            common::write(root, &format!("cases/{case}.txt"), "one");
-        }
-        common::commit(root, "a service of the project");
-        let env = [env, &[common::FIXED_QUEUE, (common::LIGHT_JOBS.0, "4096")]].concat();
-        check(p, state.path(), &env);
-    });
+    let here = |text: &str| text.replace("ROOT", state.path().to_str().unwrap());
+    let (service, boundary) = (here(SERVICE), here(&boundary()));
+    let p = Project::new(&[
+        (".fastgate/fastgate.yaml", ""),
+        (".fastgate/resources/database.yaml", &service),
+        (".fastgate/boundaries/api.yaml", &boundary),
+        ("service.sh", SCRIPT),
+        ("client.sh", CLIENT),
+        ("seed.txt", "first data\n"),
+    ]);
+    for case in 0..5 {
+        common::write(p.dir.path(), &format!("cases/{case}.txt"), "one");
+    }
+    common::commit(p.dir.path(), "a service of the project");
+    container_memory(&p, LIGHT_SERVICE);
+    let runtime = common::fixture::runtime();
+    let scratch = common::scratch_runtime(runtime.path());
+    let env = [
+        ("MISE_OFFLINE", "1"),
+        ("FASTGATE_PRIVATE_QUEUE", runtime.path().to_str().unwrap()),
+        ("FG_TEST_RUNTIME", scratch.to_str().unwrap()),
+        common::FIXED_QUEUE,
+        (common::LIGHT_JOBS.0, "4096"),
+    ];
+    check(&p, state.path(), &env);
 }
 
 /// The words after each `word` of the service's log.
@@ -159,7 +153,7 @@ fn copies(state: &Path) -> Vec<String> {
     names.filter(|name| name != "template").collect()
 }
 
-const ALL: &[&str] = &["run", "a", "b", "whole", "own", "--json"];
+const ALL: &[&str] = &["run", "api.a", "api.b", "api.whole", "api.own", "--json"];
 
 #[test]
 fn every_group_shares_one_service_and_every_test_has_a_copy_of_its_own() {
@@ -179,8 +173,14 @@ fn every_group_shares_one_service_and_every_test_has_a_copy_of_its_own() {
         // Nothing changed, so no command of the service runs.
         let before = fs::read_to_string(state.join("log")).unwrap();
         let (doc, _) = p.json(ALL, env);
-        common::assert_reused(&doc, &["a", "b", "whole", "own"]);
+        common::assert_reused(&doc, &["api.a", "api.b", "api.whole", "api.own"]);
         assert_eq!(fs::read_to_string(state.join("log")).unwrap(), before);
+
+        // How much memory it may have says nothing of the tests.
+        container_memory(p, "96MiB");
+        let (doc, _) = p.json(ALL, env);
+        common::assert_reused(&doc, &["api.a", "api.b", "api.whole", "api.own"]);
+        container_memory(p, LIGHT_SERVICE);
 
         // A file that it reads makes another service.
         fs::write(p.dir.path().join("seed.txt"), "second data\n").unwrap();
@@ -200,7 +200,7 @@ fn every_group_shares_one_service_and_every_test_has_a_copy_of_its_own() {
 fn a_refresh_that_wrote_and_then_failed_still_gets_its_cleanup() {
     fixture(|p, state, env| {
         fs::write(state.join("fail-copy"), "").unwrap();
-        for group in ["a", "whole"] {
+        for group in ["api.a", "api.whole"] {
             let (doc, out) = p.json(&["run", group, "--json"], env);
             assert!(!out.status.success(), "{doc:#}");
             let text = doc.to_string();

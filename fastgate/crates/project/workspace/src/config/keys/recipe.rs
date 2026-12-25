@@ -1,6 +1,7 @@
 //! One block of a recipe: commands that make files which a check reads, and then end.
 
 use crate::config::de::Sourced;
+pub use crate::config::form::keys::words::{Language, Requested};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -22,7 +23,7 @@ pub struct BlockDef {
     /// The packages whose code it builds, with all that they use.
     pub packages: Vec<Sourced<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub language: Option<Sourced<BlockLanguage>>,
+    pub language: Option<Sourced<Language>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub platform: Option<Sourced<String>>,
     /// The blocks it waits for, by their full names.
@@ -30,6 +31,8 @@ pub struct BlockDef {
     /// Values for `{name}` in its commands and variables.
     pub args: BTreeMap<String, Sourced<String>>,
     pub env: BTreeMap<String, Sourced<String>>,
+    /// Names of its `env` that every check gets which names the block.
+    pub export: Vec<Sourced<String>>,
     /// The longest its commands may take together. The normal limit is 60 minutes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limit: Option<Sourced<String>>,
@@ -46,41 +49,4 @@ pub struct BlockDef {
     /// A prefix that its commands run under.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wrap: Option<Sourced<Vec<String>>>,
-}
-
-/// The language of the code that a block builds or runs, whose files fastgate finds by itself.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum BlockLanguage {
-    Rust,
-    Go,
-    Python,
-    TypeScript,
-    JavaScript,
-    C,
-    CSharp,
-}
-
-impl BlockLanguage {
-    /// Whether its code is named by `packages`.
-    pub fn has_packages(self) -> bool {
-        matches!(self, Self::Rust | Self::Go)
-    }
-
-    /// Whether fastgate follows the imports of a script that a command names.
-    pub fn follows_scripts(self) -> bool {
-        matches!(self, Self::Python | Self::TypeScript | Self::JavaScript)
-    }
-}
-
-/// A value that no other run has at the same time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Requested {
-    /// A free port on this computer.
-    Port,
-    /// A name of its own, such as that of a container or a database.
-    Name,
-    /// An empty folder.
-    Folder,
 }
