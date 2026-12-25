@@ -142,17 +142,6 @@ fn a_target_that_ran_unmeasured_makes_the_run_unknown_and_one_that_never_ran_doe
 }
 
 #[test]
-fn oversized_advice_never_changes_the_event_verdict() {
-    let mut doc = says_green();
-    doc["padding"] = json!("x".repeat(emit::JOB_REPORT_LIMIT + 63 * 1024));
-    doc["insights"] = json!([{"message": "a".repeat(2048)}]);
-    let (exit, report) = summarized(doc, 0, wire::SUMMARY_LIMIT);
-    assert_eq!(exit, 0);
-    assert_eq!(report["ok"], true);
-    assert!(report.get("insights").is_none());
-}
-
-#[test]
 fn oversized_stages_never_turn_a_green_events_run_red() {
     let mut doc = says_green();
     doc["padding"] = json!("x".repeat(emit::JOB_REPORT_LIMIT + 63 * 1024));
@@ -280,12 +269,11 @@ trace_near_the_production_limit! {
 }
 
 #[test]
-fn events_sweep_trace_never_displaces_insights_or_failure_output() {
+fn events_sweep_trace_never_displaces_failure_output() {
     let mut base = says_green();
     base["exit_code"] = json!(1);
     base["ok"] = json!(false);
     base["verdict"] = json!({"state": "red"});
-    base["insights"] = json!([{"message": "a".repeat(120)}]);
     base["failure_output"] = json!({
         "cases": [{"case": "c", "target": "t", "text": "b".repeat(160)}],
         "bytes_dropped": 0,

@@ -1,9 +1,8 @@
 //! A run inside another run's lease. It takes no second share of threads and memory: one process
 //! tree with two shares could wait on itself. It may use no more than the enclosing run holds. The
-//! named slots and locks the enclosing run does not hold, such as a database server's connections,
-//! are claimed for it in the queue: a lease of no threads and no memory, which lives while the
-//! claiming process holds it or the enclosing run's slice holds a process, so it is released with
-//! the run.
+//! named slots the enclosing run does not hold, such as a database server's connections, are claimed
+//! for it in the queue: a lease of no threads and no memory, which lives while the claiming process
+//! holds it or the enclosing run's slice holds a process, so it is released with the run.
 
 use super::{Queue, Request, Wait, WaitFor};
 use crate::lease::Lease;
@@ -76,7 +75,7 @@ impl Queue {
             .map_err(|e| asks_more(&req, &outer, &e.to_string()))?;
         let own_disk = self.disk_policy(&req.worktree)?;
         let needs_disk = needs_outputs(&outer, own_disk.as_ref());
-        if missing.slots.is_empty() && missing.locks.is_empty() && !needs_disk {
+        if missing.slots.is_empty() && !needs_disk {
             outer.set_covered_claims(seen);
             return Ok(outer);
         }
@@ -254,8 +253,7 @@ fn asks_more(req: &Request, outer: &Lease, what: &str) -> Box<Diagnostic> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fastgate_schedule::claim::ClaimError;
-    use fastgate_schedule::model::{LockMode, Slot};
+    use fastgate_schedule::model::Slot;
 
     fn ask() -> Ask {
         Ask::resources(1, 1)
@@ -321,13 +319,9 @@ mod tests {
 
     #[test]
     fn only_what_the_enclosing_run_lacks_is_claimed() {
-        let mut outer = ask();
-        outer.locks.insert("schema".into(), LockMode::Shared);
-        let outer = outer.connections("pg-a", 2, 50).expect("pool");
-        let mut inner = ask().connections("pg-a", 1, 50).expect("pool");
-        inner = inner.connections("pg-b", 3, 50).expect("pool");
-        inner.locks.insert("schema".into(), LockMode::Shared);
-        inner.locks.insert("cache".into(), LockMode::Exclusive);
+        let outer = ask().connections("pg-a", 2, 50).expect("pool");
+        let inner = ask().connections("pg-a", 1, 50).expect("pool");
+        let inner = inner.connections("pg-b", 3, 50).expect("pool");
         let claim = uncovered(&[&outer], &inner, 4).expect("a claim");
         let names: Vec<&str> = claim.slots.keys().map(String::as_str).collect();
         assert_eq!(names, ["db:pg-b"], "pg-a is covered: 4 of 8");
@@ -336,12 +330,6 @@ mod tests {
             "3 per thread, for the run's 4 threads"
         );
         assert!(!claim.slots["db:pg-b"].per_thread);
-        assert_eq!(claim.locks.keys().collect::<Vec<_>>(), ["cache"]);
-        inner.locks.insert("schema".into(), LockMode::Exclusive);
-        assert_eq!(
-            uncovered(&[&outer], &inner, 4),
-            Err(ClaimError::Lock("schema".into()))
-        );
     }
 
     #[test]
@@ -369,5 +357,7 @@ mod tests {
         assert_eq!(claim.slots["db:pg"].count, 1);
         let all = uncovered(&[&outer, &fixed(2)], &inner, 1).expect("covered");
         assert!(all.slots.is_empty());
+        let refused = uncovered(&[&outer], &fixed(5), 1).expect_err("more than the pool holds");
+        assert_eq!(refused.to_string(), "5 slots from `db:pg` with capacity 4");
     }
 }

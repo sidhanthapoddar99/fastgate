@@ -44,11 +44,6 @@ impl database::Databases for Databases {
     }
 }
 
-/// No server starts here, so none is known.
-pub(crate) fn known_databases(_: &Home, _: &Loaded) -> Vec<fastgate_analytics::insights::Database> {
-    Vec::new()
-}
-
 pub(super) fn shard(_: &Loaded) -> fastgate_diag::Result<u64> {
     Err(fastgate_db::unavailable().into())
 }

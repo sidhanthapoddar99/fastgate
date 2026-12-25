@@ -272,14 +272,6 @@ impl Files {
         *self.whole.get_or_init(|| self.digest(&|_| true))
     }
 
-    /// The digest of every file but those in `minus`.
-    pub fn digest_without(&self, minus: &BTreeSet<PathBuf>) -> [u8; 32] {
-        match minus.is_empty() {
-            true => self.whole(),
-            false => self.digest(&|path| !minus.contains(path)),
-        }
-    }
-
     /// The file at `path`, or `None` when Git would not list it. A tracked file that is gone from
     /// disk is [`Kind::Absent`].
     pub fn file(&self, path: &Path) -> Option<FileState> {

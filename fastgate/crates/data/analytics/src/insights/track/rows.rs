@@ -34,8 +34,7 @@ fn select(written: u32) -> String {
 /// How many columns a holder has: its command, its version and its short ID's.
 const HOLDER: usize = 2 + SHOWN_COLUMNS;
 
-/// Records that `refresh` held `suggestions` and missed the project's other keys, in the
-/// transaction that keeps its command.
+/// Records that `refresh` held `suggestions` and missed the project's other keys.
 pub(crate) fn observed(
     tx: &Connection,
     project: &str,

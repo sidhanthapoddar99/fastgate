@@ -17,6 +17,7 @@ fn after(home: &Path, root: &Path, runs: Vec<Run>) -> AfterAnswer {
         root: root.to_owned(),
         runs,
         made_room: OnceLock::new(),
+        advice: None,
     }
 }
 

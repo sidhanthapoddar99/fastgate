@@ -263,6 +263,7 @@ fn an_unknown_file_or_alias_is_unsure_in_doc_text() {
 
 #[test]
 fn only_markdown_examples_that_rustdoc_can_compile_can_open_a_file() {
+    let silent = |markdown: &str| document(markdown) == Named::default();
     for markdown in [
         "A module can include\n`from . import b`. See also `include_str!(\"example\")`.",
         "Text with include_str!(\"not a call\") in a sentence.",
@@ -270,7 +271,7 @@ fn only_markdown_examples_that_rustdoc_can_compile_can_open_a_file() {
         "```python\ninclude_str!(\"example\");\n```",
         "~~~rust,ignore\ninclude_str!(\"example\");\n~~~",
     ] {
-        assert!(!super::document_names_a_file_macro(markdown), "{markdown}");
+        assert!(silent(markdown), "{markdown}");
     }
     for markdown in [
         "```rust\ninclude_str!(\"example\");\n```",
@@ -279,7 +280,7 @@ fn only_markdown_examples_that_rustdoc_can_compile_can_open_a_file() {
         "Example\n\n    include_str!(\"example\");",
         "> ```\n> include!(\"example\");\n> ```",
     ] {
-        assert!(super::document_names_a_file_macro(markdown), "{markdown}");
+        assert!(!silent(markdown), "{markdown}");
     }
 }
 

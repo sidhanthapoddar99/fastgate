@@ -192,7 +192,7 @@ fn observe_second_output_refusal(sample: &Sample, build: &Path) -> Value {
 }
 
 #[test]
-fn fresh_gate_insights_are_structured_and_schema_checked() {
+fn a_gate_leaves_its_suggestions_to_whoever_asks_for_them() {
     if guard_off() {
         return;
     }
@@ -212,13 +212,10 @@ boundary = 'lane-noisy'
     crate::common::write_project(sample.dir.path().join("fastgate.toml"), config).unwrap();
     sample.write("noise.txt", &"output from the test\n".repeat(60_000));
     let doc = gate(&sample, &["--all"], 0);
-    assert!(
-        doc["insights"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|item| { item["code"] == "FG6916" && item["target"] == "noisy" }),
-        "{doc}"
-    );
+    assert!(doc.get("insights").is_none(), "{doc}");
     conforms(&sample, &["gate"], &doc);
+    let (found, _) = sample.json(&["improve"]);
+    let mut keys = found["tracked"].as_array().unwrap().iter();
+    let about = "FG6916:test:noisy:";
+    assert!(keys.any(|row| row["key"] == about), "{found}");
 }

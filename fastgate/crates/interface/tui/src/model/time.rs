@@ -1,7 +1,7 @@
 //! The local clock, days before today, and "2 minutes ago". The offsets from UTC come with the
 //! document, because nothing in this crate can ask the system for its time zone.
 
-use fastgate_status::{Part, Status};
+use fastgate_status::Status;
 
 const SECOND: i64 = 1000;
 const MINUTE: i64 = 60 * SECOND;
@@ -23,7 +23,7 @@ pub(crate) struct Time {
 
 impl Time {
     pub(crate) fn of(doc: &Status) -> Self {
-        let offsets = doc.local.as_ref().and_then(Part::read);
+        let offsets = doc.local.read();
         Self::new(
             offsets.map_or_else(Vec::new, |l| {
                 l.offsets.iter().map(|o| (o.from_ms, o.minutes)).collect()

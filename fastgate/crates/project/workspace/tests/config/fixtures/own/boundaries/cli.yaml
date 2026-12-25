@@ -1,8 +1,5 @@
 # The command. Its own tests drive the whole program, so an edit to any crate reaches them.
-paths:
-  - fastgate/crates/interface/ci/**
-  - fastgate/crates/interface/cli/**
-  - fastgate/crates/interface/hooks/**
+paths: [fastgate/crates/interface/cli/**]
 uses:
   - shared
   - project
@@ -21,5 +18,5 @@ root: fastgate
 
 test:
   unit:
-    packages: [fastgate, fastgate-ci, fastgate-hooks]
+    packages: [fastgate]
     case-limit: 3m  # one case sweeps every event size, and many build a small project with its own tool

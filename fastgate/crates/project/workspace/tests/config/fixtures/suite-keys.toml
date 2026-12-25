@@ -73,12 +73,6 @@ project-file = "All.slnx"
 profile = "Release"
 args = ["-p:X=1"]
 
-[target.play]
-boundary = "tools"
-runner = "unity"
-executable = "/opt/unity/Editor/Unity"
-mode = "play"
-
 [vulnerabilities]
 fail-on = "high"
 exclude = ["examples/**"]

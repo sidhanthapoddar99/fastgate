@@ -15,7 +15,7 @@ const WIDE: (u16, u16) = (300, 60);
 fn changed(change: impl FnOnce(&mut Commands)) -> Status {
     let mut doc = story();
     match &mut doc.commands {
-        Some(Part::Read(c)) => change(c),
+        Part::Read(c) => change(c),
         _ => panic!("the story has its commands"),
     }
     doc

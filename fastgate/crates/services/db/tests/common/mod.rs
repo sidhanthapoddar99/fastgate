@@ -149,7 +149,6 @@ pub(crate) fn request(root: &Path) -> Request {
             memory: 64 << 20,
             slots: Default::default(),
             shared_memory: Default::default(),
-            locks: Default::default(),
             alone: false,
             grow: None,
             no_loan: false,

@@ -18,6 +18,7 @@ pub(crate) use call::tests_from;
 use super::cargo::{self, Artifact, Build, BuildMessages, BuiltTarget};
 use super::held::Held;
 use super::{Planned, incomplete, shared};
+use crate::cargo_files::is_library;
 use crate::jobs::Funding;
 use crate::metadata::runner::{Metadata, Target};
 use fastgate_diag::{Diagnostic, codes::run as code};
@@ -330,7 +331,7 @@ fn selects(targets: &RustTargets, target: &Target) -> bool {
         return false;
     };
     let by_default = targets.is_default() || targets.tests;
-    by_default && target.test && (library(&target.kind) || TESTABLE.contains(&kind.as_str()))
+    by_default && target.test && (is_library(&target.kind) || TESTABLE.contains(&kind.as_str()))
         || named(targets, &target.kind, &target.name)
 }
 
@@ -344,22 +345,13 @@ pub(super) fn takes(own: &BTreeSet<String>, targets: &RustTargets, artifact: &Ar
 
 /// Whether explicitly named kinds take a target of this kind and name.
 fn named(targets: &RustTargets, kind: &[String], name: &str) -> bool {
-    targets.lib && library(kind)
+    targets.lib && is_library(kind)
         || targets.bins && kind.first().is_some_and(|kind| kind == "bin")
         || kind.first().is_some_and(|kind| kind == "test")
             && targets.named.iter().any(|n| n == name)
 }
 
 const TESTABLE: [&str; 4] = ["bin", "test", "bench", "example"];
-
-fn library(kind: &[String]) -> bool {
-    kind.iter().any(|kind| {
-        matches!(
-            kind.as_str(),
-            "lib" | "rlib" | "dylib" | "proc-macro" | "cdylib" | "staticlib"
-        )
-    })
-}
 
 /// The target's failure: Cargo reported a compile error in one of its own packages.
 fn failed(ctx: &RunCtx<'_>, broken: &[&str], error: Option<ToolError>) -> Build {

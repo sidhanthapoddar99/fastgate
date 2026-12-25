@@ -85,7 +85,7 @@ pub use wrappers::may_be_wrapped;
 
 use crate::Unkeyable;
 use crate::input::{InputKind, InputStamp};
-use fastgate_base::forbidden;
+use fastgate_base::{forbidden, toolchain_files};
 use fastgate_workspace::select::{Compiled, Led, Pattern};
 use std::{
     collections::BTreeSet,
@@ -237,20 +237,7 @@ impl RunInputs {
 
     /// A hit needs two equal inventories. Publication tolerates newly produced ignored files under
     /// the original input key, and a declared file that the run wrote with what it held.
-    pub fn verify_verdict_unchanged(
-        &self,
-        after: &Self,
-        outputs: Option<&mut Outputs>,
-    ) -> Result<(), Unkeyable> {
-        self.verify_with_names(
-            after,
-            outputs,
-            &|path| crate::files::ignored::visible_path(path, |_| false),
-            &|_| None,
-        )
-    }
-
-    /// The display policy affects only explanations, never comparison or admission.
+    /// `visible` and `advice` affect only explanations, never comparison or admission.
     pub fn verify_with_names(
         &self,
         after: &Self,
@@ -275,7 +262,7 @@ impl RunInputs {
     }
 
     /// Feeds every stamp with its filesystem observation into `hash`, matching everything
-    /// [`verify_verdict_unchanged`](Self::verify_verdict_unchanged) compares but the stamps of the
+    /// [`verify_with_names`](Self::verify_with_names) compares but the stamps of the
     /// folders of declared reads, which [`Self::folder_stamps`] gives.
     pub fn feed_verdict_state(&self, hash: &mut sha2::Sha256) {
         use sha2::Digest;
@@ -449,10 +436,12 @@ fn inside(root: &Path, folders: &[PathBuf]) -> Result<Vec<PathBuf>, Unkeyable> {
 }
 
 pub(crate) fn settings(path: &Path) -> bool {
+    let name = path.file_name().and_then(OsStr::to_str);
     path.ends_with(".cargo/config")
         || path.ends_with(".cargo/config.toml")
+        || name.is_some_and(|name| toolchain_files::NAMES.contains(&name))
         || matches!(
-            path.file_name().and_then(OsStr::to_str),
+            name,
             Some(
                 "Cargo.lock"
                     | "bun.lock"
@@ -468,8 +457,6 @@ pub(crate) fn settings(path: &Path) -> bool {
                     | ".mise.toml"
                     | "mise.toml"
                     | ".tool-versions"
-                    | "rust-toolchain.toml"
-                    | "rust-toolchain"
             )
         )
 }

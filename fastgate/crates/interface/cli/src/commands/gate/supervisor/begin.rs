@@ -36,7 +36,9 @@ impl Coordinator<'_, '_> {
         warnings.extend(inputs.passed_over(mode)?);
         report.no_tool = inputs.no_tool(mode);
         report.not_asked = NotAsked::of(inputs.not_asked(mode, tests));
-        AfterAnswer::leave(self.ctx, &inputs.loaded, targets, (self.home, self.project));
+        let (ctx, loaded) = (self.ctx, &inputs.loaded);
+        let advice = crate::commands::insights::asked(ctx, loaded);
+        AfterAnswer::leave(ctx, loaded, targets, (self.home, self.project), advice);
         let picked = (tests.unwrap_or(&empty), tests.is_some());
         self.run(picked, (binding, ground), held, report, warnings)
     }

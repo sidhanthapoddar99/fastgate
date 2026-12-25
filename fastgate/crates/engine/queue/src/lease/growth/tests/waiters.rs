@@ -4,19 +4,18 @@ use super::*;
 use crate::store::{LeaseFile, TicketFile};
 use fastgate_schedule::schedule::{Reason, Verdict};
 
-/// Only a waiter that needs room the run could take goes first. One that waits for a lock, or for
+/// Only a waiter that needs room the run could take goes first. One that waits for a slot, or for
 /// the full share of another project, gains nothing when the free threads stay idle.
 #[test]
 fn a_waiter_that_needs_no_shared_room_does_not_hold_growth_back() {
     type Change = fn(&mut Ticket);
     let share: Change = |ticket| ticket.cap.threads = Some(1);
-    let lock: Change = |ticket| {
-        let locks = &mut ticket.ask.locks;
-        locks.insert("db".into(), model::LockMode::Exclusive);
+    let slot: Change = |ticket| {
+        ticket.ask.slots.insert("db".into(), one_slot());
     };
     let wide: Change = |ticket| ticket.ask.threads_min = 16;
     let cases = [
-        ("other", lock, 6),
+        ("other", slot, 6),
         ("other", share, 6),
         // The run's own threads count in this share, so it would take what the waiter waits for.
         ("p", share, 1),
@@ -46,21 +45,20 @@ fn a_waiter_that_needs_no_shared_room_does_not_hold_growth_back() {
     }
 }
 
-/// A run that wants every thread of the machine and starts on one, and holds or waits for a lock.
-fn wants_a_lock(run: &str, seq: u64) -> Ticket {
+/// A run that wants every thread of the machine and starts on one, and holds or waits for a slot.
+fn wants_a_slot(run: &str, seq: u64) -> Ticket {
     let mut ticket = Ticket::fixture(run, 24, GIB);
     ticket.seq = seq;
     ticket.ask.threads_min = 1;
     ticket.who.project = "other".into();
-    let locks = &mut ticket.ask.locks;
-    locks.insert("db".into(), model::LockMode::Exclusive);
+    ticket.ask.slots.insert("db".into(), one_slot());
     ticket
 }
 
-/// The first of `runs` holds the lock on four threads, and the others wait for it.
-fn at_one_lock(store: &Store, runs: &[&str]) -> (LeaseFile, Vec<TicketFile>) {
+/// The first of `runs` holds the slot on four threads, and the others wait for it.
+fn at_one_slot(store: &Store, runs: &[&str]) -> (LeaseFile, Vec<TicketFile>) {
     let admission = store.admission().unwrap();
-    let mut tickets = (100..).zip(runs).map(|(seq, run)| wants_a_lock(run, seq));
+    let mut tickets = (100..).zip(runs).map(|(seq, run)| wants_a_slot(run, seq));
     let holder = model::Lease::fixture(tickets.next().unwrap(), 4);
     let launch = LaunchRecord::for_ticket(&holder.ticket);
     let holder = store
@@ -70,41 +68,25 @@ fn at_one_lock(store: &Store, runs: &[&str]) -> (LeaseFile, Vec<TicketFile>) {
     (holder, waiting.collect())
 }
 
-/// A run keeps the width it starts on, so one that waits for a lock must find its floor free when it
-/// gets it: a quarter of the 24 threads it could hold. The runs behind it at that lock start only
+/// A run keeps the width it starts on, so one that waits for a slot must find its floor free when it
+/// gets it: a quarter of the 24 threads it could hold. The runs behind it at that slot start only
 /// after it, so they take nothing more from the run that grows.
 #[test]
-fn a_grown_run_leaves_the_next_run_at_a_lock_the_room_to_start() {
+fn a_grown_run_leaves_the_next_run_at_a_slot_the_room_to_start() {
     for waiting in [&["holder", "next"][..], &["holder", "next", "b", "c", "d"]] {
         let temp = tempfile::tempdir().unwrap();
         let store = Store::at(temp.path()).unwrap();
         let (lease, q) = running_beside(&store, 24, 24);
-        let (holder, tickets) = at_one_lock(&store, waiting);
+        let (holder, tickets) = at_one_slot(&store, waiting);
         let events = lease.subscribe(q.clone(), 24, || {}).unwrap();
         assert_eq!(events.grow(&lease, 1, 24), 14, "{waiting:?}");
         drop((holder, tickets));
         let mut next = Request::fixture("next", 24, GIB);
-        next.ask = wants_a_lock("next", 0).ask;
+        next.ask = wants_a_slot("next", 0).ask;
         let next = q.admit(next, Wait::No, &mut |_| {}).unwrap();
         assert_eq!(next.threads(), 10);
         next.release().unwrap();
     }
-}
-
-/// A run that waits for the lock of this run starts only once this one has ended, and then it finds
-/// the room of this one too. So this run leaves it nothing meanwhile.
-#[test]
-fn a_waiter_at_the_lock_of_this_run_keeps_nothing_free() {
-    let temp = tempfile::tempdir().unwrap();
-    let store = Store::at(temp.path()).unwrap();
-    let locks = wants_a_lock("waiter", 100).ask.locks;
-    let (lease, q) = running_with(&store, 24, 24, |ask| ask.locks = locks);
-    let admission = store.admission().unwrap();
-    let waiter = wants_a_lock("waiter", 100);
-    let _waits = store.write_ticket(&admission, &waiter).unwrap();
-    admission.release().unwrap();
-    let events = lease.subscribe(q, 24, || {}).unwrap();
-    assert_eq!(events.grow(&lease, 1, 24), 24);
 }
 
 /// A long run that waits for more threads than are free now, first in the queue, gets every thread

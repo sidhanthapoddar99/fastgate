@@ -1,4 +1,4 @@
-use crate::{Part, ProjectVulnerabilities, Vulnerabilities, VulnerabilityList};
+use crate::{Part, ProjectVulnerabilities, Shared, Vulnerabilities, VulnerabilityList};
 use fastgate_analytics::store::StoreStamp;
 use fastgate_store::{Home, Located, Source};
 use fastgate_vulnerabilities as found;
@@ -20,7 +20,7 @@ struct Kept {
     looked: Instant,
     read: Instant,
     from: Option<From>,
-    part: Part<Vulnerabilities>,
+    part: Part<Shared<Vulnerabilities>>,
 }
 
 /// What an answer was made from.
@@ -37,7 +37,7 @@ impl Reader {
         set: Option<&Result<GlobalVulnerabilitiesSection, String>>,
         now: Instant,
         at_ms: u64,
-    ) -> Part<Vulnerabilities> {
+    ) -> Part<Shared<Vulnerabilities>> {
         if let Some(kept) = &self.0
             && now.saturating_duration_since(kept.looked) < LOOK
         {
@@ -45,7 +45,7 @@ impl Reader {
         }
         let (from, part) = match open(home, set) {
             Err(why) => (None, Part::Unknown { why }),
-            Ok(None) => (None, none()),
+            Ok(None) => (None, none().map(Shared::from)),
             Ok(Some((home, from))) => {
                 if let Some(kept) = &mut self.0
                     && kept.from.as_ref() == Some(&from)
@@ -54,7 +54,7 @@ impl Reader {
                     kept.looked = now;
                     return kept.part.clone();
                 }
-                let part = read(&home, &from.set, at_ms);
+                let part = read(&home, &from.set, at_ms).map(Shared::from);
                 (Some(from), part)
             }
         };

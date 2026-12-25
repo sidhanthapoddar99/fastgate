@@ -141,6 +141,16 @@ fn keyed(request: &Request<'_>, derived: &Derived<'_>) -> Result<RunInputs, Unke
     Ok(inputs)
 }
 
+/// Whether a verdict of `before` still holds at `after`, with no secret to hide in the reason.
+fn verified(
+    before: &RunInputs,
+    after: &RunInputs,
+    outputs: Option<&mut Outputs>,
+) -> Result<(), Unkeyable> {
+    let visible = |path: &Path| crate::files::ignored::visible_path(path, |_| false);
+    before.verify_with_names(after, outputs, &visible, &|_| None)
+}
+
 fn same_key(left: &RunInputs, right: &RunInputs) -> bool {
     compare_inputs(left.stamps(), right.stamps()).is_ok()
         && left.whole().parts() == right.whole().parts()

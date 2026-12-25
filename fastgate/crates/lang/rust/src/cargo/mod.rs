@@ -12,7 +12,9 @@ mod scope;
 pub use known::{answers, keep_on_disk, receive};
 pub use scope::{Scopes, scope_changed, scoped_runs};
 
+use crate::cargo_files::{CONFIG_FOLDER, CONFIG_NAMES};
 use catalog::Catalog;
+use fastgate_base::toolchain_files;
 use fastgate_workspace::config::{Loaded, RunKind, RustBuild};
 use fastgate_workspace::select::{Changes, Plan, Reason, SelectionKind, Why};
 
@@ -194,12 +196,11 @@ fn cargo_input(path: &Path) -> bool {
 }
 
 fn cargo_settings_dir(path: &Path) -> Option<&Path> {
-    match path.file_name().and_then(|name| name.to_str()) {
-        Some("rust-toolchain" | "rust-toolchain.toml") => path.parent(),
-        Some("config" | "config.toml") => path
-            .parent()
-            .filter(|dir| dir.ends_with(".cargo"))
-            .and_then(Path::parent),
-        _ => None,
+    let name = path.file_name()?.to_str()?;
+    if toolchain_files::NAMES.contains(&name) {
+        return path.parent();
     }
+    let folder = path.parent()?;
+    let config = CONFIG_NAMES.contains(&name) && folder.ends_with(CONFIG_FOLDER);
+    folder.parent().filter(|_| config)
 }

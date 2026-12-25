@@ -269,6 +269,10 @@ pub(crate) trait PageModel {
     fn lead(&self) -> usize {
         0
     }
+    /// Whether there are [`tiles`](Self::tiles), which the layout asks without making them.
+    fn tiled(&self) -> bool {
+        true
+    }
     /// Four at `Width::Compact`, else five. Improve has four at every width.
     fn tiles(&self, cx: &Cx<'_>) -> Vec<Tile>;
     /// One per group, in group order.

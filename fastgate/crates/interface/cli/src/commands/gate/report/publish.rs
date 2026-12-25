@@ -8,7 +8,7 @@ use crate::frame::{
     repeated::Once,
     spec::Outcome,
 };
-use crate::runview::{self, retained::READ_LIMIT, verdict};
+use crate::runview::{self, costs::Costs, retained::READ_LIMIT, settle::Leaves, verdict};
 use fastgate_base::RunId;
 use fastgate_base::starter::Starter;
 use fastgate_diag::{Diagnostic, codes::home as code};
@@ -62,17 +62,23 @@ impl Report {
         mut self,
         json: bool,
         warnings: Vec<Diagnostic>,
+        leaves: Leaves,
     ) -> Outcome {
         self.add(warnings);
         let exit = self.exit();
-        let mut text = self.text(exit, false);
-        let document = self.document(exit);
+        let document = self.document(exit, leaves.costs.as_ref());
+        if let Some(costs) = &leaves.costs {
+            costs.tell_end(exit);
+        }
+        let end = runview::costs::run_end_line(&document);
+        let mut text = self.text(exit, false, end.as_deref());
         let kept = self.kept.take().map(|kept| {
             let tests = self.rungs[Step::Test]
                 .details
                 .as_ref()
                 .unwrap_or(&Value::Null);
-            kept.save(self.text(exit, true), document.clone(), tests)
+            let whole = self.text(exit, true, end.as_deref());
+            kept.save(whole, document.clone(), tests)
         });
         let mut warned = None;
         match kept {
@@ -85,21 +91,22 @@ impl Report {
             }
             _ => {}
         }
+        let mut errors = String::new();
         if json {
-            let text = serde_json::to_string_pretty(&document).expect("gate report serializes");
-            let warned = warned.unwrap_or_default();
-            return Outcome::supervised(Printed::new(exit, text + "\n", warned));
+            text = serde_json::to_string_pretty(&document).expect("gate report serializes") + "\n";
+        } else {
+            let told = self.diagnostics.iter();
+            errors.extend(told.filter_map(|diag| diag["rendered"].as_str()));
         }
-        let mut errors: String = self
-            .diagnostics
-            .iter()
-            .filter_map(|diag| diag["rendered"].as_str())
-            .collect();
         errors.extend(warned);
-        Outcome::supervised(Printed::new(exit, text, errors))
+        Outcome::supervised(Printed {
+            leaves: Some(Box::new(leaves)),
+            ..Printed::new(exit, text, errors)
+        })
     }
 
-    fn document(&self, exit: u8) -> Value {
+    /// The report of the gate, with what names its record in `costs`.
+    fn document(&self, exit: u8, costs: Option<&Costs>) -> Value {
         let rungs: Vec<_> = (self.rungs.iter())
             .map(|rung| {
                 json!({
@@ -114,13 +121,8 @@ impl Report {
         document["base_ref"] = json!(self.base_ref);
         document["base"] = json!(self.base);
         document["root"] = json!(self.root);
-        if let Some(short_id) = &self.short_id {
-            document["short_id"] = json!(short_id);
-            document["fastgate"] = json!(crate::version::shown());
-            document["widths"] = json!(self.widths);
-        }
-        if let Some(end) = &self.end_set_by {
-            document["end_set_by"] = end.clone();
+        if let Some(costs) = costs {
+            costs.describe(&mut document);
         }
         document["started_by"] = json!(Starter::of_this_process());
         if let Some(root) = &self.root {
@@ -150,13 +152,6 @@ impl Report {
         if !self.no_tool.is_empty() {
             document["without_tool"] = self.no_tool.document();
         }
-        if let Some(suggestions) = self
-            .insights
-            .as_ref()
-            .and_then(crate::commands::insights::suggestions)
-        {
-            document["insights"] = json!(suggestions);
-        }
         document
     }
 
@@ -164,8 +159,9 @@ impl Report {
         self.again.as_ref()?.borne_out(self.rungs.iter())
     }
 
-    /// With `whole`, the test step shows every failure, as the log of a run does.
-    fn text(&self, exit: u8, whole: bool) -> String {
+    /// With `whole`, the test step shows every failure, as the log of a run does. `end` says what
+    /// set the end of the gate.
+    fn text(&self, exit: u8, whole: bool, end: Option<&str>) -> String {
         let mut text = String::new();
         let own = |rung: &Row| match &rung.details {
             Some(tests) if whole && tests["verdict"].is_object() => events::report_text(tests),
@@ -191,8 +187,7 @@ impl Report {
         if let Some(again) = self.ran_again() {
             let _ = writeln!(text, "{}", again.text());
         }
-        let end = json!({"end_set_by": self.end_set_by});
-        if let Some(line) = crate::runview::costs::run_end_line(&end) {
+        if let Some(line) = end {
             let _ = writeln!(text, "{line}");
         }
         let verdict = match exit {
@@ -224,11 +219,6 @@ impl Report {
                 folder::command("fastgate gate --all"),
                 folder::command("fastgate gate --delta <ref>"),
             );
-        }
-        if self.show_insights
-            && let Some(snapshot) = &self.insights
-        {
-            text.push_str(&crate::commands::insights::text(snapshot));
         }
         text
     }
@@ -342,7 +332,7 @@ mod tests {
                 let row = Row::new(step, status, none, details, String::new());
                 report.rungs.tell(row);
             }
-            let text = report.text(exit, false);
+            let text = report.text(exit, false, None);
             let line = format!("fastgate gate {said}");
             assert!(text.contains(&line), "{line} in {text}");
         }

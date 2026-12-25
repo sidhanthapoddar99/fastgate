@@ -22,7 +22,6 @@ use crate::config::tree::source::Source;
 use crate::select::Pattern;
 use crate::select::matcher::PatternSet;
 pub use data_readers::{DataReaders, Reader};
-use fastgate_base::env::RETIRED_SEED_ENV;
 use fastgate_diag::{Diagnostic, codes};
 pub use names::Names;
 pub use per_file::PerFile;
@@ -30,7 +29,6 @@ pub use requests::Requests;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::Duration;
-pub(super) use suite::not_built;
 pub(crate) use suite::suite_owns_flag;
 pub use suite::{PytestWorkers, Suite, SuiteTool, WorkerDatabase};
 
@@ -403,12 +401,6 @@ pub(super) fn run_of(
     for image in images.filter(|image| !names_an_image(&image.value)) {
         let why = "name one image as Docker or Podman knows it, such as `postgres:17`";
         faults.push(image.diagnostic(&codes::config::BAD_VALUE, why));
-    }
-    if let Some(setting) = def.env.get(RETIRED_SEED_ENV) {
-        faults.push(setting.diagnostic(
-            &codes::config::BAD_VALUE,
-            format!("{RETIRED_SEED_ENV} has been removed with cross-worktree Cargo dependency seeding. Remove this target environment setting."),
-        ));
     }
     let cwd = def
         .cwd
@@ -860,7 +852,7 @@ fn budget_of(
 /// The order a tool's unread keys are reported in. A test runner's go in the order of the list.
 const TOOL_KEYS: &str = "command per-file junit manifest packages trimpath features filter \
     case-prefixes run-ignored data-readers target-dir wrap case-wrap resources database worker-urls-env env container-images budget needs parts parallel lib bins tests test doc \
-    profile split isolate runtime test-files bunfig source preset configure share-compiles mode";
+    profile split isolate runtime test-files bunfig source preset configure share-compiles";
 
 /// An error for each key set on a target whose runner does not read it.
 pub(super) fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) {
@@ -928,7 +920,6 @@ pub(super) fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnos
         ("preset", def.preset.is_some(), false),
         ("configure", !def.configure.is_empty(), false),
         ("share-compiles", def.share_compiles.is_some(), false),
-        ("mode", def.mode.is_some(), false),
     ];
     let unread = keys
         .iter()

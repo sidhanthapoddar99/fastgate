@@ -20,27 +20,25 @@ use std::sync::mpsc;
 
 const GIB: u64 = 1 << 30;
 
+/// All of a slot that one run has at a time.
+pub(super) fn one_slot() -> model::Slot {
+    model::Slot {
+        count: 1,
+        capacity: 1,
+        per_thread: false,
+    }
+}
+
 fn running(store: &Store) -> (Lease, Queue) {
     running_beside(store, 16, 8)
 }
 
 /// A live run on one thread that could use `most`, in the queue of a machine with `threads`.
 fn running_beside(store: &Store, threads: u32, most: u32) -> (Lease, Queue) {
-    running_with(store, threads, most, |_| {})
-}
-
-/// The same run, with `change` made to what it asked for.
-fn running_with(
-    store: &Store,
-    threads: u32,
-    most: u32,
-    change: impl FnOnce(&mut model::Ask),
-) -> (Lease, Queue) {
     let mut q = Queue::new(store.clone(), model::Limits::fixture(GIB / 4));
     q.probe = Probe::Fixed(Machine::fixed(threads, 64 * GIB, 64 * GIB));
     let mut ticket = Ticket::fixture("run", most, GIB);
     ticket.ask.threads_min = 1;
-    change(&mut ticket.ask);
     let record = model::Lease::fixture(ticket, 1);
     let admission = store.admission().unwrap();
     let mut launch = LaunchRecord::for_ticket(&record.ticket);
@@ -422,8 +420,7 @@ fn a_supplemental_claim_under_a_grown_parent_never_inherits_parent_accounting() 
     claim_queue.probe = Probe::Fixed(Machine::fixed(16, 64 * GIB, 64 * GIB));
     claim_queue.cgroups.clear();
     let mut ask = model::Ask::none();
-    ask.locks
-        .insert("claim-lock".into(), model::LockMode::Exclusive);
+    ask.slots.insert("claimed".into(), one_slot());
     let _claim = claim_queue
         .grant_supplemental_claim(&lease, ask)
         .expect("grant supplemental claim under grown parent");

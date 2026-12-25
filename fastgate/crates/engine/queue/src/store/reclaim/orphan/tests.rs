@@ -282,8 +282,8 @@ fn a_fake_units_orphaned_tree_is_swept_before_its_room_comes_back() {
     for profile in PROFILES {
         let backend = fake(profile, &[Fault::SupervisorCrash]);
         let dir = tempfile::tempdir().expect("scratch");
-        let (lease, mut child) = running(&backend, profile, dir.path());
-        let pid = child.id();
+        let (lease, work) = running(&backend, profile, dir.path());
+        let pid = work.id();
         let phase = started(lease.handle().clone(), dead_supervisor());
         let look_now = || {
             look(
@@ -314,7 +314,7 @@ fn a_fake_units_orphaned_tree_is_swept_before_its_room_comes_back() {
                 }),
                 "{profile:?}: the kernel ended the tree"
             );
-            finish(&lease, child);
+            finish(&lease, work);
             continue;
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -344,8 +344,7 @@ fn a_fake_units_orphaned_tree_is_swept_before_its_room_comes_back() {
             "{profile:?}: the room comes back once the tree is gone"
         );
         assert_eq!(state.advance(Seen::Empty), Ok(Orphan::Cleared));
-        let _ = child.wait();
-        finish(&lease, child);
+        finish(&lease, work);
     }
 }
 
@@ -356,7 +355,7 @@ fn a_fake_unit_with_a_live_launcher_or_a_held_lock_is_never_claimed() {
     for profile in PROFILES {
         let backend = fake(profile, &[]);
         let dir = tempfile::tempdir().expect("scratch");
-        let (lease, mut child) = running(&backend, profile, dir.path());
+        let (lease, work) = running(&backend, profile, dir.path());
         let me = Identity::this().expect("this process");
         for (lock, supervisor) in [
             (Liveness::Dead, me.clone()),
@@ -374,11 +373,8 @@ fn a_fake_unit_with_a_live_launcher_or_a_held_lock_is_never_claimed() {
             assert_eq!(Orphan::Supervised.advance(seen), Ok(Orphan::Supervised));
         }
         std::thread::sleep(Duration::from_millis(100));
-        assert!(
-            child.try_wait().expect("asked").is_none(),
-            "{profile:?}: untouched"
-        );
-        finish(&lease, child);
+        assert!(work.runs(), "{profile:?}: untouched");
+        finish(&lease, work);
     }
 }
 

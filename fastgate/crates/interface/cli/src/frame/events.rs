@@ -5,7 +5,6 @@
 
 mod agent;
 mod foreground;
-mod insights;
 mod live;
 mod log;
 mod observe;
@@ -25,6 +24,7 @@ use crate::frame::render;
 use crate::runview::{
     costs,
     failures::{self, Failure},
+    settle::Leaves,
     verdict::{self, Action},
 };
 use fastgate_base::sync::lock;
@@ -107,7 +107,6 @@ struct State {
     retention: Option<crate::runview::explain::Retention>,
     timings: Option<crate::runview::record::History>,
     origin: Option<costs::Origin>,
-    show_insights: bool,
     /// The look for a newer fastgate beside a person's run.
     daily: Option<crate::commands::update::daily::Daily>,
     /// The check of the project's packages beside the run.
@@ -181,28 +180,12 @@ impl Stream {
             doc["vulnerabilities"] = judged.document.clone();
         }
         let elapsed_ms = self.live.elapsed_ms();
-        let (written, timings, advice) = {
+        let written = {
             let _report = fastgate_base::trace::span("report");
-            let written = self.close_writer();
-            let (timings, show_insights) = {
-                let mut state = self.live.lock();
-                (state.timings.take(), state.show_insights)
-            };
-            let advice = insights::after_work(
-                timings.as_ref(),
-                self.live.mode,
-                show_insights,
-                printed.exit,
-                &mut doc,
-            );
-            (written, timings, advice)
+            self.close_writer()
         };
-        let (held, advice) = advice;
-        let mut costs = self.prepare_report(&mut printed, &mut doc, &written, elapsed_ms);
-        if let Some(costs) = &mut costs {
-            costs.held = held;
-        }
-        printed.stdout.push_str(&advice);
+        let timings = self.live.lock().timings.take();
+        let costs = self.prepare_report(&mut printed, &mut doc, &written, elapsed_ms);
         if self.live.mode == Mode::Live
             && let Some(line) = packages.and_then(|judged| judged.line)
         {
@@ -213,8 +196,12 @@ impl Stream {
         if let Some(daily) = daily {
             printed.stdout.push_str(&daily.finish(printed.exit));
         }
-        let kept = (timings, costs);
-        finish_report(printed, doc, written.log, elapsed_ms, kept, deliver)
+        let leaves = Leaves {
+            history: timings,
+            costs,
+            ..Leaves::default()
+        };
+        finish_report(printed, doc, written.log, elapsed_ms, leaves, deliver)
     }
 
     fn prepare_report(
@@ -267,12 +254,7 @@ impl Stream {
         // Taken before the output is made, because a long report drops fields to fit its limit.
         let costs = self.costs(origin, doc, trace, (elapsed_ms, printed.exit));
         if let Some(costs) = &costs {
-            doc["short_id"] = json!(costs.command.short_id);
-            doc["fastgate"] = json!(costs.command.fastgate);
-            doc["widths"] = json!(costs.command.widths);
-            if let Some(end) = costs.end_set_by() {
-                doc["end_set_by"] = end;
-            }
+            costs.describe(doc);
         }
         match self.live.mode {
             Mode::Events => event_summary(printed, doc, written.seq, elapsed_ms),
@@ -285,8 +267,7 @@ impl Stream {
         costs
     }
 
-    /// What the run cost. One that failed before it knew its project is kept too, because nobody
-    /// would learn of it otherwise; a command line the parser refused never was a run.
+    /// What the run cost. A command line the parser refused never was a run.
     fn costs(
         &self,
         origin: Option<costs::Origin>,
@@ -294,9 +275,11 @@ impl Stream {
         trace: fastgate_base::trace::TracePacket,
         (elapsed_ms, exit): (u64, u8),
     ) -> Option<costs::Costs> {
-        let failed = !matches!(exit, 0 | INTERRUPTED) && self.live.mode != Mode::Usage;
-        let origin = origin.or_else(|| failed.then(costs::Origin::here).flatten())?;
-        costs::of_run(origin, doc, trace, (elapsed_ms, exit))
+        let origin = match self.live.mode {
+            Mode::Usage => origin,
+            _ => costs::Origin::of_ended(origin, exit),
+        };
+        costs::of_run(origin?, doc, trace, (elapsed_ms, exit))
     }
 
     fn close_writer(&mut self) -> wire::Written {
@@ -361,10 +344,6 @@ impl Live {
         if let Some(origin) = &mut self.lock().origin {
             origin.widths = widths;
         }
-    }
-
-    pub(crate) fn show_insights(&self, enabled: bool) {
-        self.lock().show_insights = enabled;
     }
 
     pub(crate) fn daily(&self, daily: Option<crate::commands::update::daily::Daily>) {
@@ -462,10 +441,7 @@ fn finish_report(
     mut doc: Value,
     mut log: Option<log::LogFile>,
     elapsed_ms: u64,
-    (timings, costs): (
-        Option<crate::runview::record::History>,
-        Option<costs::Costs>,
-    ),
+    mut leaves: Leaves,
     deliver: impl FnOnce(&Printed) -> fastgate_diag::Result<()>,
 ) -> u8 {
     // Its exit is fixed, so keep the interrupt report even if the output blocks.
@@ -476,7 +452,11 @@ fn finish_report(
         refuse(&mut printed, &mut doc, elapsed_ms, &fault);
         emit::write_diagnostic(&fault);
     }
-    crate::runview::record::settle(timings, costs, printed.exit);
+    leaves.history = leaves.history.map(|rows| rows.after(printed.exit));
+    if let Some(costs) = &leaves.costs {
+        costs.tell_end(printed.exit);
+    }
+    leaves.settle(printed.exit);
     log::keep(log, &doc);
     printed.exit
 }
@@ -534,13 +514,6 @@ fn event_summary_with_limit(
     let mut encoded = summary(doc);
     let trace_dropped = encoded.is_err() && strip_trace_fields(doc);
     if trace_dropped {
-        encoded = summary(doc);
-    }
-    if encoded.is_err()
-        && doc
-            .as_object_mut()
-            .is_some_and(|fields| fields.remove("insights").is_some())
-    {
         encoded = summary(doc);
     }
     if encoded.is_err() && crate::runview::failure_output::omit(doc) > 0 {

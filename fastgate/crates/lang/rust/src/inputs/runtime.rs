@@ -1,6 +1,7 @@
 //! Cargo supplies these variables to programs it runs. Native harnesses start outside Cargo.
 
 use super::CargoSources;
+use crate::cargo_files::config_base;
 use fastgate_base::env;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -47,10 +48,7 @@ impl Variable {
         if !self.relative {
             return Ok(text);
         }
-        let root = file
-            .parent()
-            .and_then(Path::parent)
-            .ok_or_else(|| format!("cannot place {name}"))?;
+        let root = config_base(&file).ok_or_else(|| format!("cannot place {name}"))?;
         root.join(text)
             .into_os_string()
             .into_string()

@@ -1,9 +1,8 @@
-//! Keeping a finished run in the home's store.
+//! The times of a finished run, as they travel to the end of its command.
 
-use super::costs::Costs;
 use super::listed::{self, Cases};
-use fastgate_analytics::commands::{self, DiskReading, Ended, Listed, Records, Waits};
-use fastgate_analytics::store::{self, Store};
+use fastgate_analytics::commands::{Listed, Waits};
+use fastgate_analytics::insights::MemorySample;
 use fastgate_analytics::timings::{
     CaseRow, Completion, RunRow, Setup, SetupPart, TargetRow, TestTimes,
 };
@@ -16,15 +15,16 @@ pub(crate) fn omission_warnings(
     doc: &serde_json::Value,
     limit: &str,
 ) -> Vec<fastgate_diag::Diagnostic> {
-    super::rows(doc, "targets")
-        .filter_map(|row| row["name"].as_str())
-        .map(|target| {
-            fastgate_diag::Diagnostic::warning(
-                &fastgate_diag::codes::home::TIMINGS_OMITTED,
-                format!("timing history for target `{target}` exceeded the {limit}"),
-            )
-        })
-        .collect()
+    let names = super::rows(doc, "targets").filter_map(|row| row["name"].as_str());
+    names.map(|target| omitted(target, limit)).collect()
+}
+
+/// Says that the times of `target` were left out of a report, because they did not fit `limit`.
+pub(crate) fn omitted(target: &str, limit: &str) -> fastgate_diag::Diagnostic {
+    fastgate_diag::Diagnostic::warning(
+        &fastgate_diag::codes::home::TIMINGS_OMITTED,
+        format!("timing history for target `{target}` exceeded the {limit}"),
+    )
 }
 
 /// The timing data carried through the private worker packet until the coordinator settles it.
@@ -49,7 +49,7 @@ pub(crate) struct Pending {
     pub listed: Vec<Cases>,
     // Added only by the coordinator after it verifies the leaf's receipt.
     #[serde(skip)]
-    pub memory: Option<fastgate_analytics::insights::MemorySample>,
+    pub memory: Option<MemorySample>,
 }
 
 #[derive(Debug)]
@@ -58,8 +58,6 @@ pub(crate) struct History {
     pub project: ProjectId,
     pub root: std::path::PathBuf,
     pub rows: Vec<Pending>,
-    /// What the config says of the project's targets, for the suggestions.
-    pub configured: fastgate_analytics::insights::Configured,
 }
 
 pub(crate) fn defer(
@@ -77,119 +75,19 @@ pub(crate) fn defer(
             project: project.clone(),
             root: loaded.root.clone(),
             rows,
-            configured: crate::commands::insights::configured(home, loaded),
         });
     }
-}
-
-/// How long an interrupted command waits for the store, so Ctrl-C ends it soon.
-const INTERRUPTED_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
-
-/// How long a command with no timings to keep waits for the store. Nothing later needs its costs,
-/// so a busy store may not hold its verdict back for long.
-const COSTS_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
-
-/// Keeps what a finished command leaves, all in one transaction: its timings, its costs and the
-/// disks' counters. The store only serves later commands, so one that cannot be written is a
-/// warning.
-pub(crate) fn settle(history: Option<History>, costs: Option<Costs>, exit: u8) {
-    if let Err(fault) = keep(history, costs, exit) {
-        crate::frame::emit::write_diagnostic(&fastgate_diag::Diagnostic {
-            severity: fastgate_diag::Severity::Warning,
-            ..*fault
-        });
-    }
-}
-
-fn keep(history: Option<History>, mut costs: Option<Costs>, exit: u8) -> fastgate_diag::Result<()> {
-    let Some(home) = history
-        .as_ref()
-        .map(|history| &history.home)
-        .or_else(|| costs.as_ref().map(|costs| &costs.origin.home))
-        .cloned()
-    else {
-        return Ok(());
-    };
-    let own = costs.as_ref().map(|costs| costs.command.id.clone());
-    let mut history = history;
-    let listed = history
-        .as_mut()
-        .map(|history| history.listed(own.as_deref()));
-    let mut listed = listed.unwrap_or_default();
-    if let Some(costs) = &mut costs {
-        listed.extend(costs.seen_to_end(&listed));
-    }
-    let runs = history.map(|history| history.kept(exit)).transpose()?;
-    let runs: Vec<_> = runs.iter().flatten().map(Kept::rows).collect();
-    if runs.is_empty() && listed.is_empty() && costs.is_none() {
-        return Ok(());
-    }
-    let mut store = match exit {
-        130 => Store::open_brief(&home, INTERRUPTED_WAIT)?,
-        _ if runs.is_empty() => Store::open_brief(&home, COSTS_WAIT)?,
-        _ => Store::open_brief(&home, store::BUSY_TIMEOUT)?,
-    };
-    let disks = costs
-        .as_ref()
-        .map(|costs| disks([home.root(), &costs.origin.root]))
-        .unwrap_or_default();
-    let (mut held, mut records, mut beside) = (None, Records::default(), Vec::new());
-    let command = costs.map(|mut costs| {
-        held = costs.held.take();
-        beside = std::mem::take(&mut costs.beside);
-        records = costs.records(|project, worktree, before| {
-            commands::started_before(&store, (project, worktree), before).ok()
-        });
-        costs.settled(exit)
-    });
-    commands::record_ended(
-        &mut store,
-        Ended {
-            runs: &runs,
-            command: command.as_ref(),
-            records: Some(&records),
-            beside: &beside,
-            listed: &listed,
-            held: held.as_ref(),
-            disks: &disks,
-        },
-    )
-}
-
-/// The counters of the disks behind these folders, each disk once. A disk that cannot be read is
-/// left out; the view reads it again and says why.
-fn disks(folders: [&Path; 2]) -> Vec<DiskReading> {
-    let Ok(boot) = fastgate_exec::disk::boot() else {
-        return Vec::new();
-    };
-    let time = |ms: u64| i64::try_from(ms).unwrap_or(i64::MAX);
-    let mut found = std::collections::BTreeMap::new();
-    for disk in folders
-        .into_iter()
-        .filter_map(|folder| fastgate_exec::disk::behind(folder).ok())
-        .flatten()
-    {
-        let read_ms = time(fastgate_base::time::now_ms());
-        found.entry(disk.id.clone()).or_insert(DiskReading {
-            disk: disk.id,
-            boot: boot.id.clone(),
-            booted_ms: time(boot.at_ms),
-            read_ms,
-            counter: disk.written,
-        });
-    }
-    found.into_values().collect()
 }
 
 /// One run's rows, ready to write.
-struct Kept {
+pub(super) struct Kept {
     run: RunRow,
     targets: Vec<TargetRow>,
     cases: Vec<CaseRow>,
 }
 
 impl Kept {
-    fn rows(&self) -> (RunRow, &[TargetRow], &[CaseRow]) {
+    pub(super) fn rows(&self) -> (RunRow, &[TargetRow], &[CaseRow]) {
         (self.run.clone(), &self.targets, &self.cases)
     }
 }
@@ -211,7 +109,7 @@ impl History {
 
     /// The cases of every target that ran, taken out of these rows. They are kept of a stopped run
     /// too. `own` is the command that they belong to. Without one each belongs to its run.
-    fn listed(&mut self, own: Option<&str>) -> Vec<Listed> {
+    pub(super) fn listed(&mut self, own: Option<&str>) -> Vec<Listed> {
         let ended_ms = i64::try_from(fastgate_base::time::now_ms()).unwrap_or(i64::MAX);
         let project = self.project.as_str();
         let rows = self.rows.iter_mut();
@@ -224,28 +122,25 @@ impl History {
         .collect()
     }
 
-    /// The rows worth keeping after `exit`: none of an interrupted run, and no pass of a run that
-    /// could not finish its work.
-    fn kept(self, exit: u8) -> fastgate_diag::Result<Vec<Kept>> {
-        if exit == 130 {
-            return Ok(Vec::new());
-        }
-        let mut kept = Vec::new();
-        for mut row in self.rows {
-            if exit >= 3 {
-                row.targets
-                    .retain(|target| target.status != fastgate_analytics::outcome::PASSED);
-                row.cases.retain(|case| {
-                    row.targets
-                        .iter()
-                        .any(|target| target.target == case.target)
-                });
-            }
-            if !row.targets.is_empty() {
-                kept.push(row.kept(&self.project, &self.root)?);
-            }
-        }
-        Ok(kept)
+    /// The same without what `exit` of its command says nothing of.
+    pub(crate) fn after(mut self, exit: u8) -> Self {
+        let rows = self.rows.into_iter();
+        self.rows = rows.map(|row| row.after(exit)).collect();
+        self
+    }
+
+    /// What the runs needed of the memory they were granted, which no row keeps.
+    pub(super) fn memory(&self) -> impl Iterator<Item = MemorySample> {
+        self.rows.iter().filter_map(|row| row.memory.clone())
+    }
+
+    /// The rows of the runs that have any.
+    pub(super) fn kept(self) -> fastgate_diag::Result<Vec<Kept>> {
+        let (project, root) = (&self.project, &self.root);
+        let rows = self.rows.into_iter();
+        rows.filter(|row| !row.targets.is_empty())
+            .map(|row| row.kept(project, root))
+            .collect()
     }
 }
 
@@ -276,6 +171,22 @@ impl Pending {
             listed: listed::of(report),
             memory: None,
         }
+    }
+
+    /// The times worth keeping of a run that ended with `exit`: none of an interrupted one, and no
+    /// pass of one that could not finish its work. The cases that it had stay listed.
+    pub(crate) fn after(mut self, exit: u8) -> Self {
+        if exit < 3 {
+            return self;
+        }
+        self.memory = None;
+        let passed = fastgate_analytics::outcome::PASSED;
+        self.targets
+            .retain(|target| exit != 130 && target.status != passed);
+        let targets = &self.targets;
+        self.cases
+            .retain(|case| targets.iter().any(|target| target.target == case.target));
+        self
     }
 
     pub(crate) fn matches(&self, doc: &serde_json::Value) -> bool {
@@ -338,7 +249,7 @@ fn run_row(
 
 /// `at` in milliseconds since 1970, or `None` for a time not after 1970 or past what the store
 /// holds, because the store orders history by it.
-pub(crate) fn epoch_ms(at: SystemTime) -> Option<i64> {
+fn epoch_ms(at: SystemTime) -> Option<i64> {
     at.duration_since(UNIX_EPOCH)
         .ok()
         .and_then(|since| i64::try_from(since.as_millis()).ok())
@@ -451,6 +362,7 @@ fn path_text(p: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runview::settle::Leaves;
     use fastgate_run::verdict::Judged;
     use fastgate_run::{CaseId, CaseResult, CaseStatus, Reported};
     use fastgate_store::{Located, Source};
@@ -464,10 +376,10 @@ mod tests {
         Home::open(&located).expect("home")
     }
 
-    fn save_run(home: &Home, id: &str, started: SystemTime) -> fastgate_diag::Result<()> {
-        let target = TargetRow {
-            target: "unit".into(),
-            status: "passed".into(),
+    fn target(name: &str, status: &str) -> TargetRow {
+        TargetRow {
+            target: name.into(),
+            status: status.into(),
             completion: Completion::Complete,
             wall: Duration::from_secs(1),
             waits: Default::default(),
@@ -476,40 +388,86 @@ mod tests {
             peak_bytes: None,
             peak_scope: None,
             log: None,
-        };
+        }
+    }
+
+    fn pending(id: &str, started: SystemTime, targets: Vec<TargetRow>) -> Pending {
+        Pending {
+            id: id.into(),
+            timing: Timing {
+                commit: None,
+                started,
+                width: 1,
+                load_max: None,
+                over_full: false,
+                filter: None,
+            },
+            targets,
+            cases: Vec::new(),
+            listed: Vec::new(),
+            memory: None,
+        }
+    }
+
+    fn case(of: &TargetRow) -> CaseRow {
+        CaseRow {
+            target: of.target.clone(),
+            case_key: "key".into(),
+            case_id: "case".into(),
+            whole: false,
+            attempt: 1,
+            status: of.status.clone(),
+            duration: None,
+            cpu: None,
+            peak_bytes: None,
+        }
+    }
+
+    fn save_run(home: &Home, id: &str, started: SystemTime) -> fastgate_diag::Result<()> {
         let history = History {
             home: home.clone(),
             project: ProjectId::explicit("history").expect("project"),
             root: home.root().to_owned(),
-            rows: vec![Pending {
-                id: id.into(),
-                timing: Timing {
-                    commit: None,
-                    started,
-                    width: 1,
-                    load_max: None,
-                    over_full: false,
-                    filter: None,
-                },
-                targets: vec![target],
-                cases: Vec::new(),
-                listed: Vec::new(),
-                memory: None,
-            }],
-            configured: Default::default(),
+            rows: vec![pending(id, started, vec![target("unit", "passed")])],
         };
-        keep(Some(history), None, 0)
+        let leaves = Leaves {
+            history: Some(history),
+            ..Leaves::default()
+        };
+        leaves.keep(0)
     }
 
     fn kept(home: &Home) -> Vec<(String, i64)> {
         let Some(reader) = fastgate_analytics::timings::open_reader(home).expect("reader") else {
             return Vec::new();
         };
-        fastgate_analytics::timings::recent_runs_known(&reader, 10, &mut Default::default())
+        fastgate_analytics::timings::recent_runs(&reader, 10)
             .expect("runs")
             .into_iter()
             .map(|run| (run.id, run.started_ms))
             .collect()
+    }
+
+    #[test]
+    fn a_run_that_did_not_finish_keeps_no_pass_and_a_stopped_one_no_time() {
+        for (exit, kept) in [
+            (0, &["passed", "failed"][..]),
+            (1, &["passed", "failed"]),
+            (3, &["failed"]),
+            (130, &[]),
+        ] {
+            let targets = ["passed", "failed"].map(|status| target(status, status));
+            let mut run = pending("r-1", UNIX_EPOCH, targets.into());
+            run.cases = run.targets.iter().map(case).collect();
+            let run = run.after(exit);
+            let targets: Vec<_> = run.targets.iter().map(|of| of.target.as_str()).collect();
+            let cases: Vec<_> = run.cases.iter().map(|of| of.target.as_str()).collect();
+            assert_eq!(
+                (targets.as_slice(), cases.as_slice()),
+                (kept, kept),
+                "{exit}"
+            );
+        }
     }
 
     #[test]

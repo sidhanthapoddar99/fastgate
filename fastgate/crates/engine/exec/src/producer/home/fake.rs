@@ -50,6 +50,18 @@ pub(crate) struct FakeHome {
     starts: AtomicU32,
 }
 
+#[cfg(test)]
+impl super::Home {
+    /// The fake unit that holds this home's work; none for a real home. No producer starts here
+    /// while the caller keeps it.
+    pub(crate) fn fake_unit(&self) -> Option<MutexGuard<'_, Unit>> {
+        match &self.os {
+            HomeOs::Fake(fake) => Some(fake.unit()),
+            HomeOs::Linux(_) => None,
+        }
+    }
+}
+
 impl From<FakeHome> for HomeOs {
     fn from(home: FakeHome) -> Self {
         HomeOs::Fake(Box::new(home))

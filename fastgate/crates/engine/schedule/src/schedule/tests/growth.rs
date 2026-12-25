@@ -437,7 +437,7 @@ fn a_run_grows_to_what_it_would_have_started_on() {
     }
 }
 
-/// A run that waits for a lock starts once the lock is free, so growth leaves it the threads and the
+/// A run that waits for a slot starts once the slot is free, so growth leaves it the threads and the
 /// memory for that. It grows no further into the memory than half of what is then still free.
 #[test]
 fn a_live_run_leaves_a_waiting_run_the_room_to_start() {

@@ -58,13 +58,12 @@ const KEYS: &[(&str, &str)] = &[
     ("preset", "'a'"),
     ("configure", "['a']"),
     ("share-compiles", "true"),
-    ("mode", "'edit'"),
 ];
 
 #[test]
 fn a_key_another_runner_reads_is_refused_by_name() {
     let web = ["cwd", "paths", "launcher", "executable", "args"];
-    let reads: [(&str, &[&str]); 9] = [
+    let reads: [(&str, &[&str]); 8] = [
         (
             "pytest",
             &[
@@ -91,7 +90,6 @@ fn a_key_another_runner_reads_is_refused_by_name() {
             ],
         ),
         ("dotnet", &["cwd", "project-file", "args", "profile"]),
-        ("unity", &["cwd", "executable", "mode"]),
         ("go", &["cwd", "packages", "trimpath"]),
         (
             "rust",

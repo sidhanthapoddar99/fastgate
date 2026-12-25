@@ -46,8 +46,8 @@ fn across_a_build(ignore: &str, named: bool) -> Across {
     assert!(!roots[0].exists());
     build(&roots[0]);
     let after = inputs(&request, &at.next(deadline()).unwrap());
-    let publishing = before.verify_verdict_unchanged(&after, Some(&mut Publishing::default()));
-    let strict = || before.verify_verdict_unchanged(&after, None);
+    let publishing = verified(&before, &after, Some(&mut Publishing::default()));
+    let strict = || verified(&before, &after, None);
     let refused = publishing.and_then(|()| strict()).err().map(|why| why.0);
     if named && refused.is_none() {
         for whole in [&before, &after].map(|inputs| inputs.whole()) {
@@ -111,7 +111,7 @@ fn a_name_on_the_list_of_caches_takes_out_only_what_git_ignores() {
             false => outputs.ignored(coverage),
         };
         assert_eq!(output.is_none(), counts, "{ignore:?}: {output:?}");
-        let changed = before.verify_verdict_unchanged(&after, None).is_err();
+        let changed = verified(&before, &after, None).is_err();
         assert_eq!(changed, counts, "{ignore:?}");
     }
 }

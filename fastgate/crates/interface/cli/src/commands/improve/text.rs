@@ -11,7 +11,7 @@ use std::fmt::Write as _;
 /// too. `mine` is the version that is installed.
 pub(super) fn text(list: &List, all: bool, mine: &str) -> String {
     if list.changes.is_empty() {
-        return "no suggestions yet: each `fastgate gate` stores what it finds\n".into();
+        return "no suggestions yet: they come from what the runs and gates here measure\n".into();
     }
     let (listed, aside): (Vec<&Change>, _) =
         (list.changes.iter()).partition(|change| change.left_out.is_none());

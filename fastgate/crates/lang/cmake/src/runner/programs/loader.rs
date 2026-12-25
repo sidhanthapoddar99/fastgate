@@ -61,13 +61,10 @@ pub(super) fn loads(
                 .iter()
                 .map(|start| start.program.display().to_string()),
         );
-        // `--list` runs none of a program's code, so it is a question; one a plain child cannot
-        // answer is asked under the guard, whose log keeps what the loader said on stderr.
-        let said = match place.ctx.launcher.ask_plainly(&argv, place.ctx.run.timeout) {
-            Some(said) => Some(said),
-            None => under_guard(place, &argv),
-        };
-        let read = said.as_deref().map(read).unwrap_or_default();
+        // `--list` runs none of a program's code, so it is a question.
+        let said = place.ctx.launcher.ask(&argv, place.ctx.target_cap()).ok();
+        let said = said.filter(|said| said.exit == Some(0));
+        let read = said.map(|said| read(&said.printed)).unwrap_or_default();
         for start in starts {
             let libraries = read.get(&start.program.display().to_string()).cloned();
             let libraries =
@@ -77,23 +74,6 @@ pub(super) fn loads(
         }
     }
     found
-}
-
-/// What the shell printed on stdout under the target's guard, `None` when it failed.
-fn under_guard(place: &Place<'_>, argv: &[String]) -> Option<String> {
-    let mut said = String::new();
-    let ended = place
-        .ctx
-        .launcher
-        .run(argv, &[], place.ctx.target_cap(), &mut |line| {
-            said.push_str(line);
-            said.push('\n');
-            false
-        });
-    ended
-        .ok()
-        .filter(|ended| ended.exit == Some(0))
-        .map(|_| said)
 }
 
 /// What the loader said of each program: the path of each library it loads, the loader itself

@@ -54,6 +54,10 @@ pub(super) fn plan(page: Page) -> Option<&'static [&'static str]> {
 }
 
 impl PageModel for Soon {
+    fn tiled(&self) -> bool {
+        false
+    }
+
     fn tiles(&self, _: &Cx<'_>) -> Vec<Tile> {
         Vec::new()
     }

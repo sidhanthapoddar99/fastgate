@@ -11,6 +11,7 @@ mod insights;
 mod machine;
 mod project;
 mod queue;
+mod shared;
 mod vulnerabilities;
 mod window;
 
@@ -35,6 +36,7 @@ pub use project::{
     Analytics, Builds, ConfigRow, ConfigView, ProjectStats, TemporaryProjects, WorktreeBuild,
 };
 pub use queue::{Budget, Clock, Damaged, QueueView, Running, Waiting};
+pub use shared::Shared;
 pub use vulnerabilities::{
     AcceptedFinding, FindingKind, KnownVulnerability, NotKnown, PackageVerdict,
     ProjectVulnerabilities, Severity, Vulnerabilities, VulnerabilityList,
@@ -59,46 +61,37 @@ pub struct Status {
     pub fastgate: String,
     /// The machine's host name, or `None` when it cannot be read.
     pub host: Option<String>,
-    /// The machine's operating system and processor kind, `Ubuntu 24.04 · x86_64`. Older status
-    /// documents do not have it.
+    /// The machine's operating system and processor kind, `Ubuntu 24.04 · x86_64`. `None` when
+    /// it cannot be read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system: Option<String>,
-    /// The machine's local time. Older status documents do not have it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub local: Option<Part<LocalTime>>,
+    /// The machine's local time.
+    pub local: Part<LocalTime>,
     /// The folder it was gathered in, which the config part reads.
     pub folder: PathBuf,
     pub machine: Part<Machine>,
     pub queue: Part<QueueView>,
     /// fastgate's own use, from its runs' slices.
     pub share: Part<Share>,
+    /// The newest finished runs, in a one-shot document only.
     pub history: Part<History>,
     pub timings: Part<Timings>,
     pub analytics: Part<Analytics>,
-    /// Older status documents have no insight part.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub insights: Option<Part<ProjectInsights>>,
-    /// Older status documents have no part for known vulnerabilities.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub vulnerabilities: Option<Part<Vulnerabilities>>,
-    /// The projects that lie only in folders for temporary files. Older status documents do not
-    /// say which.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub temporary: Option<Part<TemporaryProjects>>,
-    /// Every kept command with its cost and causes. Older status documents have neither this nor
-    /// the disks.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub commands: Option<Part<Commands>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub disks: Option<Part<Disks>>,
-    /// The kept commands added up per hour, day, starter and project. Older status documents do
-    /// not have it, and read as never asked.
-    #[serde(default = "activity_absent", skip_serializing_if = "not_asked")]
-    pub activity: Part<Activity>,
+    pub insights: Part<Shared<ProjectInsights>>,
+    pub vulnerabilities: Part<Shared<Vulnerabilities>>,
+    /// The projects that lie only in folders for temporary files.
+    pub temporary: Part<TemporaryProjects>,
+    /// Every kept command with its cost and causes.
+    pub commands: Part<Shared<Commands>>,
+    pub disks: Part<Disks>,
+    /// The kept commands added up per hour, day, starter and project. It is left out of a written
+    /// document that did not ask for it, so that one stays small, and reads as never asked.
+    #[serde(default = "never_asked", skip_serializing_if = "not_asked")]
+    pub activity: Part<Shared<Activity>>,
     /// The window of the list of runs a live view asked for. `None` while none asks; never
     /// written in a document.
     #[serde(skip)]
-    pub runs_window: Option<Part<RunWindow>>,
+    pub runs_window: Option<Part<Shared<RunWindow>>>,
     pub config: Part<ConfigView>,
     /// What fastgate can use on this machine, and the command that turns each on.
     pub capabilities: Vec<Capability>,
@@ -119,19 +112,17 @@ pub const CASES_NOT_ASKED: &str = "not read: a live view reads the case lists on
 /// The same for the activity, which a live view asks for while it shows it.
 pub const ACTIVITY_NOT_ASKED: &str = "not read: a live view reads the activity only while it shows \
                                       it; `fastgate status --machine --json --activity <days>` reads it";
-/// Why a document has no activity: the fastgate that wrote it did not read it.
-pub const ACTIVITY_ABSENT: &str =
-    "not in this document: the fastgate that wrote it reads no activity";
+/// Why a live view's document has none of the finished runs.
+pub const HISTORY_NOT_SHOWN: &str =
+    "not read: no page of a live view shows it; `fastgate status --machine --json` reads it";
 
-/// A document whose reader did not ask for the activity leaves it out, so it stays as small as
-/// it was before there was one. A reader takes the missing part as never asked.
-fn not_asked(part: &Part<Activity>) -> bool {
+fn not_asked(part: &Part<Shared<Activity>>) -> bool {
     part.why() == Some(ACTIVITY_NOT_ASKED)
 }
 
-fn activity_absent() -> Part<Activity> {
+fn never_asked() -> Part<Shared<Activity>> {
     Part::None {
-        why: ACTIVITY_ABSENT.into(),
+        why: ACTIVITY_NOT_ASKED.into(),
     }
 }
 
@@ -153,6 +144,14 @@ pub enum Part<T> {
 impl<T> Part<T> {
     /// The part when it was read.
     pub fn read(&self) -> Option<&T> {
+        match self {
+            Self::Read(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    /// The part when it was read, to change it.
+    pub fn read_mut(&mut self) -> Option<&mut T> {
         match self {
             Self::Read(value) => Some(value),
             _ => None,
@@ -214,12 +213,12 @@ mod tests {
     }
 
     #[test]
-    fn an_older_document_without_the_activity_reads_as_never_asked() {
+    fn a_document_without_the_activity_reads_as_never_asked() {
         let text = include_str!("../../tests/fixtures/status.json");
         let mut doc: serde_json::Value = serde_json::from_str(text).expect("JSON");
         doc.as_object_mut().expect("object").remove("activity");
-        let doc: Status = serde_json::from_value(doc).expect("an older document");
-        assert_eq!(doc.activity.why(), Some(ACTIVITY_ABSENT));
+        let doc: Status = serde_json::from_value(doc).expect("a document without it");
+        assert_eq!(doc.activity.why(), Some(ACTIVITY_NOT_ASKED));
     }
 
     #[test]

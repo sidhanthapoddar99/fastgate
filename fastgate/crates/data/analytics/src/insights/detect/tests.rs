@@ -27,7 +27,6 @@ fn target(cases: Vec<Case>) -> Target {
         case_runs: 1,
         log_bytes: Vec::new(),
         memory: None,
-        database: None,
         runs: Vec::new(),
         red: false,
         record: None,
@@ -40,48 +39,6 @@ fn only(input: &Input, code: &str) -> Vec<Insight> {
         .into_iter()
         .filter(|finding| finding.code == code)
         .collect()
-}
-
-const ALPINE: &str = "PostgreSQL 18.7 on x86_64-pc-linux-musl, compiled by gcc (Alpine 15.2.0)";
-const DEBIAN: &str = "PostgreSQL 18.7 on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19)";
-
-fn on_server(version: &str, runs_ms: &[u64]) -> Input {
-    let database = crate::insights::Database {
-        target: "suite".into(),
-        image: "registry.example/our-postgres:18".into(),
-        version: version.into(),
-    };
-    Input {
-        targets: vec![Target {
-            own: Own::exact(runs_ms),
-            database: Some(database),
-            ..target(Vec::new())
-        }],
-        ..Input::default()
-    }
-}
-
-#[test]
-fn a_server_built_for_alpine_is_known_by_its_own_words_and_not_by_its_images_name() {
-    let found = only(&on_server(ALPINE, &[38_000, 40_000, 44_000]), SERVER);
-    let [one] = &found[..] else {
-        panic!("{found:?}")
-    };
-    // What a run without other work beside its queries won, and no target wins more.
-    assert_eq!(most_wins(one), Some(Duration::from_secs(10).into()));
-    assert_eq!(wins(&one.code, None), Some(Wins::AtMost));
-    for told in [
-        "registry.example/our-postgres:18",
-        "sorts text in another order",
-        r#"`initdb-args = ["--locale=C.UTF-8"]`"#,
-    ] {
-        assert!(one.message.contains(told), "{}", one.message);
-    }
-
-    assert!(only(&on_server(DEBIAN, &[40_000]), SERVER).is_empty());
-    // Half a second in a run is not worth another image.
-    assert!(only(&on_server(ALPINE, &[1_900]), SERVER).is_empty());
-    assert!(only(&on_server(ALPINE, &[]), SERVER).is_empty());
 }
 
 #[test]

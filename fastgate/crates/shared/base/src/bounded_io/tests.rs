@@ -1,6 +1,6 @@
 use super::*;
 use crate::io_pool::{WORKER_BACKLOG, WORKER_THREADS};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 
 #[test]
 fn a_full_reader_queue_starts_no_late_read_and_keeps_writes_available() {
@@ -24,23 +24,22 @@ fn a_full_reader_queue_starts_no_late_read_and_keeps_writes_available() {
         return;
     }
 
-    let readers = readers().expect("pool");
     let release = Arc::new(std::sync::Barrier::new(WORKER_THREADS + 1));
     let (ready, started) = mpsc::sync_channel(WORKER_THREADS);
     for _ in 0..WORKER_THREADS {
         let (blocked, ready) = (Arc::clone(&release), ready.clone());
-        readers
-            .try_send(Box::new(move || {
-                ready.send(()).expect("started receiver");
-                blocked.wait();
-            }))
-            .expect("occupy a reader");
+        let taken = READERS.offer(Box::new(move || {
+            ready.send(()).expect("started receiver");
+            blocked.wait();
+        }));
+        assert!(taken.expect("pool"), "occupy a reader");
     }
     for _ in 0..WORKER_THREADS {
         started.recv_timeout(READ_TIMEOUT).expect("reader occupied");
     }
     for _ in 0..WORKER_BACKLOG {
-        readers.try_send(Box::new(|| {})).expect("fill the queue");
+        let taken = READERS.offer(Box::new(|| {}));
+        assert!(taken.expect("pool"), "fill the queue");
     }
     let written = write_before(
         MonotonicDeadline::after(READ_TIMEOUT).expect("write window"),
@@ -52,9 +51,38 @@ fn a_full_reader_queue_starts_no_late_read_and_keeps_writes_available() {
     release.wait();
     assert_eq!(written.expect("the write pool is separate"), 7);
     assert_eq!(
-        expired.expect_err("the queue stayed full").kind(),
-        io::ErrorKind::TimedOut
+        expired.expect_err("the queue stayed full").to_string(),
+        read_timeout().to_string()
     );
+}
+
+/// A pool of its own never makes a disk observer wait: what finds no room is refused at once.
+#[test]
+fn busy_disk_workers_refuse_more_work() {
+    let workers = DiskWorkers::default();
+    let end = Instant::now() + Duration::from_secs(60);
+    let (release, held) = mpsc::channel::<()>();
+    let held = Arc::new(std::sync::Mutex::new(held));
+    let (ready, started) = mpsc::channel();
+    let hold = || {
+        let (held, ready) = (Arc::clone(&held), ready.clone());
+        move || {
+            let _ = ready.send(());
+            let _ = held.lock().map(|held| held.recv());
+        }
+    };
+    for _ in 0..WORKER_THREADS {
+        workers.submit(end, hold()).expect("occupy a worker");
+    }
+    for _ in 0..WORKER_THREADS {
+        started.recv_timeout(READ_TIMEOUT).expect("worker occupied");
+    }
+    for _ in 0..WORKER_BACKLOG {
+        workers.submit(end, || {}).expect("fill the queue");
+    }
+    let refused = workers.submit(end, || {}).expect_err("there is no room");
+    assert_eq!(refused.to_string(), "disk readers are busy");
+    drop(release);
 }
 
 #[test]

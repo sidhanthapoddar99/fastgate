@@ -1,6 +1,5 @@
 //! Pure suggestions from measured project histories. These numbers never affect a verdict.
 
-mod database;
 mod last;
 mod limits;
 mod never_red;
@@ -9,7 +8,7 @@ mod shape;
 mod signals;
 mod split;
 
-use super::{Database, MemorySample, TargetSettings};
+use super::{MemorySample, TargetSettings};
 use crate::commands::Waits;
 use crate::timings::insights::Record;
 use crate::timings::{Setup, TestTimes};
@@ -30,6 +29,7 @@ const VARIANCE: &str = "FG6915";
 const LOGS: &str = "FG6916";
 const MEMORY: &str = "FG6917";
 const SPLIT: &str = "FG6918";
+/// Only an older fastgate finds it.
 const SERVER: &str = "FG6919";
 const SETUP: &str = "FG6920";
 const LIMITS: &str = "FG6921";
@@ -53,7 +53,7 @@ pub enum Wins {
 pub fn wins(code: &str, subject: Option<&str>) -> Option<Wins> {
     match code {
         LONG_POLE if subject.is_some() => Some(Wins::AtMost),
-        SERVER | SETUP => Some(Wins::AtMost),
+        SETUP => Some(Wins::AtMost),
         LONG_POLE | LONG_TAIL | CONCENTRATION | IMBALANCE | SPLIT | NEVER_RED => {
             Some(Wins::EarlierEnd)
         }
@@ -62,6 +62,11 @@ pub fn wins(code: &str, subject: Option<&str>) -> Option<Wins> {
         TREND if subject.is_none() => Some(Wins::OldTime),
         _ => None,
     }
+}
+
+/// Whether this code is found only with what the project's config says of its targets.
+pub(super) fn needs_config(code: &str) -> bool {
+    matches!(code, LIMITS | NEVER_RED)
 }
 
 /// What the suggestion of this code asks for, in a few words that stand behind the name of its
@@ -126,7 +131,6 @@ pub fn most_wins(found: &Insight) -> Option<Most> {
             Some(alone) => alone,
             None => of(shape::MEDIAN)?.saturating_sub(of(shape::PEER_FLOOR)?),
         },
-        SERVER => of(database::MOST)?,
         SETUP => of(setup::MOST)?,
         LIMITS => {
             let limit = of(limits::LIMIT)?;
@@ -186,8 +190,6 @@ pub(crate) struct Target {
     pub case_runs: usize,
     pub log_bytes: Vec<u64>,
     pub memory: Option<MemorySample>,
-    /// What gives each of its cases a database.
-    pub database: Option<Database>,
     /// The runs whose times are in `wall_ms`, in the same order.
     pub runs: Vec<Ran>,
     /// One of its newest runs was red, a filtered one with them.
@@ -262,7 +264,6 @@ pub(crate) fn detect(input: &Input) -> Vec<Insight> {
         shape::detect(target, &mut found);
         signals::detect(target, &mut found);
         found.extend(split::detect(target));
-        found.extend(database::detect(target));
         found.extend(setup::detect(target));
         found.extend(limits::detect(target));
         found.extend(never_red::detect(target));
@@ -293,7 +294,6 @@ impl Insight {
                 vec!["fastgate", "config", "explain", "--", target, setting]
             }
             (NEVER_RED, _) => vec!["fastgate", "analyze", "--since", "30d", "--target", target],
-            (SERVER, _) => vec!["fastgate", "db", "status"],
             _ => vec!["fastgate", "status", "--machine", "--json"],
         };
         Self {
@@ -308,7 +308,7 @@ impl Insight {
         }
     }
 
-    fn identity(&self) -> (&str, UnitKind, &str, Option<&str>) {
+    pub(super) fn identity(&self) -> (&str, UnitKind, &str, Option<&str>) {
         (&self.code, self.kind, &self.target, self.subject.as_deref())
     }
 }

@@ -200,17 +200,7 @@ pub(crate) fn main() -> std::process::ExitCode {
     crash::late();
     let exit = match stream.into_inner() {
         Some(stream) => stream.finish(printed),
-        None => {
-            let code = if is_worker {
-                stopped_worker::write(&printed)
-            } else {
-                emit::write(&printed)
-            };
-            if let Some(signal) = printed.signal {
-                fastgate_db::cli::die_by(signal);
-            }
-            code
-        }
+        None => answer(printed, is_worker),
     };
     if let Some(cleanup) = after_answer.into_inner()
         && exit != events::INTERRUPTED
@@ -220,6 +210,24 @@ pub(crate) fn main() -> std::process::ExitCode {
         let _ = panic::guard(clean);
     }
     std::process::ExitCode::from(exit)
+}
+
+/// Prints what a command without a foreground says, then keeps what it leaves in the store, and
+/// returns the exit code. A command that a signal ended ends by that signal here.
+fn answer(mut printed: Printed, is_worker: bool) -> u8 {
+    let leaves = printed.leaves.take();
+    let exit = if is_worker {
+        stopped_worker::write(&printed)
+    } else {
+        emit::write(&printed)
+    };
+    if let Some(leaves) = leaves {
+        leaves.settle(exit);
+    }
+    if let Some(signal) = printed.signal {
+        fastgate_db::cli::die_by(signal);
+    }
+    exit
 }
 
 fn worker_channel(args: &mut Vec<OsString>) -> Option<fastgate_link::events::Endpoint> {
@@ -400,7 +408,7 @@ fn dispatch(
         json,
         live: stream.map(|stream| &stream.live),
         run_config: run_config.as_ref(),
-        insight_receipts: None,
+        gate_times: None,
         event_address: address,
         after_answer: run_worker.is_none().then_some(after_answer),
         run_worker,

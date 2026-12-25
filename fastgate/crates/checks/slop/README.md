@@ -7,7 +7,6 @@ Holds the deterministic checks for the ways a coding agent degrades code, read f
 | Module | What it gives |
 |---|---|
 | `drift` | `inspect(root, base)`: the findings behind `fastgate drift`. It reports a test exclusion or a relaxed `max`/`min` bound added since the merge base with `base` (`WEAKENED_TEST`), and a folder that five or more fix or revert commits in the last 24 hours touched without shrinking it (`PATCH_CHURN`) |
-| `health` | `HealthAnalyzer`, `HealthInput` and `HealthFile`: the trait an optional code-health analyzer implements, and the captured diff and files it reads |
 
 ## Depends on
 

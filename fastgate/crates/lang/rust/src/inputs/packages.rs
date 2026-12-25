@@ -1,12 +1,11 @@
 //! Find Clippy's package roots and local path dependencies before starting Cargo.
 
 use super::{Documents, regular, relative};
+use crate::cargo_files;
 use fastgate_workspace::check::Unit;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-
-const DEPENDENCIES: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
 
 pub(super) fn watch(
     unit: &Unit,
@@ -38,7 +37,9 @@ pub(super) fn watch(
     }
     pending.extend(additions.overrides);
     pending.extend(patches(workspace_dir, &doc)?);
-    pending.extend(dependencies(workspace_dir, doc.get("replace"))?);
+    let replaced = doc.get("replace").and_then(toml::Value::as_table);
+    let replaced = replaced.into_iter().flat_map(|table| table.values());
+    pending.extend(manifests_of(workspace_dir, replaced)?);
     let mut seen = BTreeSet::new();
     while let Some(path) = pending.pop() {
         if !seen.insert(path.clone()) {
@@ -238,24 +239,13 @@ fn add_dependencies(
     inherited: Option<(&Path, &toml::Value)>,
     pending: &mut Vec<PathBuf>,
 ) -> Result<(), String> {
-    let tables = std::iter::once(doc).chain(
-        doc.get("target")
-            .and_then(toml::Value::as_table)
-            .into_iter()
-            .flat_map(|targets| targets.values()),
-    );
-    for dep in tables
-        .flat_map(|table| DEPENDENCIES.iter().filter_map(|key| table.get(key)))
-        .filter_map(toml::Value::as_table)
-        .flatten()
-    {
-        let (name, value) = dep;
+    for (name, value) in cargo_files::dependencies(doc) {
         if value.get("workspace").and_then(toml::Value::as_bool) == Some(true) {
             if let Some((dir, values)) = inherited {
-                pending.extend(dependencies(dir, values.get(name))?);
+                pending.extend(manifests_of(dir, values.get(name))?);
             }
         } else {
-            pending.extend(dependencies(folder, Some(value))?);
+            pending.extend(manifests_of(folder, [value])?);
         }
     }
     Ok(())
@@ -263,23 +253,17 @@ fn add_dependencies(
 
 /// The manifests that the `[patch]` tables of a manifest or a Cargo config put in place of others.
 pub(super) fn patches(base: &Path, doc: &toml::Value) -> Result<Vec<PathBuf>, String> {
-    let sources = doc.get("patch").and_then(toml::Value::as_table);
-    dependencies(base, sources.into_iter().flat_map(|table| table.values()))
+    manifests_of(base, cargo_files::patches(doc).map(|(_, entry)| entry))
 }
 
-fn dependencies<'a>(
+/// The manifests of the local packages among `entries`, whose paths start at `dir`.
+fn manifests_of<'a>(
     dir: &Path,
-    deps: impl IntoIterator<Item = &'a toml::Value>,
+    entries: impl IntoIterator<Item = &'a toml::Value>,
 ) -> Result<Vec<PathBuf>, String> {
-    deps.into_iter()
-        .flat_map(|value| {
-            value.get("path").into_iter().chain(
-                value
-                    .as_table()
-                    .into_iter()
-                    .flat_map(|table| table.values().filter_map(|value| value.get("path"))),
-            )
-        })
+    entries
+        .into_iter()
+        .filter_map(|entry| entry.get("path"))
         .map(|path| {
             let name = path
                 .as_str()

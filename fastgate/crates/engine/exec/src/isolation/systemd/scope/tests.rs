@@ -306,18 +306,18 @@ fn a_slice_start_without_an_answer_releases_startup_at_the_deadline() {
 /// manager is a fake, and says how the start went. The slice and the scope share one limit, so a slow
 /// slice leaves the scope only the rest of it.
 fn touch_in_a_scope(folder: &Path, limit: Duration) -> Result<PathBuf, String> {
-    use crate::isolation::held;
     let end = client::default_deadline();
     let id = format!("scope-{}", std::process::id());
     let run = RunSlice::start_until(&id, None, end, |_| Ok(())).expect("a run's slice");
     let slice = run.target(0);
     let marker = folder.join("marker");
     let words = startup_prefix(Some(&slice), &marker, &[], Environment::default()).expect("words");
-    let mut touch = Command::new("sh");
-    touch.args(["-c", "cat /proc/self/cgroup > \"$0\""]);
+    let mut touch = Command::new(&words[0]);
+    touch.args(&words[1..]);
+    touch.args(["sh", "-c", "cat /proc/self/cgroup > \"$0\""]);
     touch.arg(folder.join("ran"));
-    let mut child =
-        held::launch(words, &touch, &[], held::Place::Beside).expect("the startup shell");
+    touch.stdin(Stdio::piped());
+    let mut child = fastgate_base::reaper::spawn(&mut touch).expect("the startup shell");
     bus::ASKED.take();
     let end = Instant::now() + limit;
     let placed = placing(|_| slice.place_until(child.id(), end));

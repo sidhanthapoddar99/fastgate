@@ -61,7 +61,7 @@ fn a_small_screen_counts_the_holders_that_it_has_no_row_for() {
 #[test]
 fn only_the_runs_that_the_queue_names_hold_it_up() {
     let held = told_of("Held by", |q| {
-        q.waiting[0].kind = Some("lock".into());
+        q.waiting[0].kind = Some("slot".into());
         q.waiting[0].holding = vec![q.running[1].run.clone()];
         q.running[1].holder_alive = false;
     });
@@ -175,8 +175,8 @@ fn a_run_with_a_filter_is_held_against_the_runs_with_the_same_filter() {
             let run = &mut q.running[0];
             (run.filter, run.usual_ms) = (Some(filter.into()), usual);
         });
-        if let Some(fastgate_status::Part::Read(c)) =
-            doc.commands.as_mut().filter(|_| usual.is_some())
+        if usual.is_some()
+            && let fastgate_status::Part::Read(c) = &mut doc.commands
         {
             let mut like: Vec<_> = c.runs.iter_mut().collect();
             like.retain(|r| r.targets.iter().any(|t| t.target == "api"));
@@ -209,7 +209,7 @@ fn a_run_with_a_filter_is_held_against_the_runs_with_the_same_filter() {
 #[test]
 fn the_wait_in_line_is_no_part_of_how_a_run_compares() {
     let mut doc = super::idle();
-    if let Some(fastgate_status::Part::Read(c)) = &mut doc.commands {
+    if let fastgate_status::Part::Read(c) = &mut doc.commands {
         let mut like = c.runs[0].clone();
         like.filter = None;
         c.runs = [60_000, 0, 0, 0]

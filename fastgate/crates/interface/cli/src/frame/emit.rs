@@ -287,6 +287,8 @@ pub(crate) struct Printed {
     pub exit: u8,
     /// The signal to die by after printing.
     pub signal: Option<i32>,
+    /// What the command leaves in the store, which is written once this is out.
+    pub leaves: Option<Box<crate::runview::settle::Leaves>>,
 }
 
 impl Printed {
@@ -298,6 +300,7 @@ impl Printed {
             stderr,
             exit,
             signal: None,
+            leaves: None,
         }
     }
 }
@@ -460,6 +463,7 @@ fn render_outcome(
         stdout: stdout.finish()?,
         stderr: stderr.finish()?,
         exit,
+        leaves: None,
     })
 }
 

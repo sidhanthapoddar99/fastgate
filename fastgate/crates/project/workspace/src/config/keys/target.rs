@@ -163,7 +163,7 @@ definitions! {
     #[serde(default)]
     pub launcher: Vec<Sourced<String>>,
     /// For a tool runner: path to the tool binary. For pytest: the Python to run it with. For
-    /// Vitest, Jest, Bun and Unity: the tool or the Editor, when the one fastgate finds is wrong.
+    /// Vitest, Jest and Bun: the tool, when the one fastgate finds is wrong.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub executable: Option<Sourced<String>>,
     /// For a tool runner: the exact version the project accepts.
@@ -310,9 +310,6 @@ definitions! {
     /// wins.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub share_compiles: Option<Sourced<bool>>,
-    /// For Unity: the test platform. Defaults to `edit`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub mode: Option<UnityMode>,
     /// A command prefix every child of this target runs under, such as a memory guard:
     /// `["systemd-run", "--user", "--scope", "-p", "MemoryMax=8G", "--"]`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -475,8 +472,6 @@ pub enum Runner {
     Cmake,
     /// Builds a .NET solution and runs its tests with `dotnet test`.
     Dotnet,
-    /// Runs a Unity project's tests in the Editor.
-    Unity,
     /// Runs named leaf targets in a fixed order as one target.
     Parts,
     Ruff,
@@ -513,7 +508,6 @@ impl Runner {
             Self::Bun => "bun",
             Self::Cmake => "cmake",
             Self::Dotnet => "dotnet",
-            Self::Unity => "unity",
             Self::Parts => "parts",
             Self::Ruff => "ruff",
             Self::Oxlint => "oxlint",
@@ -539,13 +533,9 @@ impl Runner {
             Self::Clippy => Some(Tool::Clippy),
             Self::Rustfmt => Some(Tool::Rustfmt),
             Self::Rust | Self::Go | Self::Command | Self::Parts => None,
-            Self::Pytest
-            | Self::Vitest
-            | Self::Jest
-            | Self::Bun
-            | Self::Cmake
-            | Self::Dotnet
-            | Self::Unity => None,
+            Self::Pytest | Self::Vitest | Self::Jest | Self::Bun | Self::Cmake | Self::Dotnet => {
+                None
+            }
         }
     }
 
@@ -560,27 +550,9 @@ impl Runner {
     pub(in crate::config) const fn is_suite(self) -> bool {
         matches!(
             self,
-            Self::Pytest
-                | Self::Vitest
-                | Self::Jest
-                | Self::Bun
-                | Self::Cmake
-                | Self::Dotnet
-                | Self::Unity
+            Self::Pytest | Self::Vitest | Self::Jest | Self::Bun | Self::Cmake | Self::Dotnet
         )
     }
-}
-
-/// Where a Unity project's tests run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(rename_all = "kebab-case")]
-pub enum UnityMode {
-    /// In the Editor itself.
-    #[default]
-    Edit,
-    /// In play mode.
-    Play,
 }
 
 /// Which cases marked `#[ignore]` a Rust target runs.

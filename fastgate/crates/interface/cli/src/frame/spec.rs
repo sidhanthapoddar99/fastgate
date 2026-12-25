@@ -168,8 +168,8 @@ pub(crate) struct Ctx<'a> {
     pub(crate) admission: &'a super::admission::Waits,
     pub(crate) live: Option<&'a super::events::Live>,
     pub(crate) run_config: Option<&'a Result<crate::commands::run::Prepared, Failure>>,
-    pub(crate) insight_receipts:
-        Option<&'a std::sync::Mutex<Vec<fastgate_analytics::insights::MemorySample>>>,
+    /// Where the runs inside a gate's worker leave their times, for the gate's own end.
+    pub(crate) gate_times: Option<&'a std::sync::Mutex<Vec<crate::runview::record::Pending>>>,
     pub(crate) event_address: Option<&'a fastgate_link::events::Endpoint>,
     /// Where a command leaves the cleanup that follows its answer.
     pub(crate) after_answer:

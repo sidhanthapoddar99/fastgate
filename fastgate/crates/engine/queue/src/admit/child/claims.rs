@@ -3,7 +3,7 @@
 use crate::store::Scan;
 use fastgate_base::RunId;
 use fastgate_diag::Result;
-use fastgate_schedule::model::{Ask, Lease, LockMode, Registration};
+use fastgate_schedule::model::{Ask, Lease, Registration};
 
 pub(super) fn check(scan: &Scan, ask: &Ask, parent: &Registration, run: &RunId) -> Result<()> {
     let mut held = Vec::new();
@@ -27,17 +27,16 @@ pub(super) fn check(scan: &Scan, ask: &Ask, parent: &Registration, run: &RunId) 
             );
             return Err(super::impossible(parent, run, &why));
         }
-        if ask.locks.is_empty() && ask.slots.is_empty() {
+        if ask.slots.is_empty() {
             return Ok(());
         }
         let lease = &active.lease;
-        held.push((lease.run(), lease));
+        held.push(lease);
         held.extend(
             scan.leases
                 .iter()
                 .map(|entry| &entry.lease)
-                .filter(|claim| claim.ticket.supplemental_parent() == Some(ancestor))
-                .map(|claim| (lease.run(), claim)),
+                .filter(|claim| claim.ticket.supplemental_parent() == Some(ancestor)),
         );
         child_seq = ancestor.seq;
         next = lease.ticket.allocation_parent();
@@ -48,24 +47,11 @@ pub(super) fn check(scan: &Scan, ask: &Ask, parent: &Registration, run: &RunId) 
     Ok(())
 }
 
-fn held_conflict(ask: &Ask, ancestors: &[(&RunId, &Lease)]) -> Option<String> {
-    for (name, mode) in &ask.locks {
-        let holder =
-            ancestors.iter().find(|(_, lease)| {
-                lease.ticket.ask.locks.get(name).is_some_and(|held| {
-                    *held == LockMode::Exclusive || *mode == LockMode::Exclusive
-                })
-            });
-        if let Some((run, _)) = holder {
-            return Some(format!(
-                "it needs lock `{name}`, held by enclosing run {run}"
-            ));
-        }
-    }
+fn held_conflict(ask: &Ask, ancestors: &[&Lease]) -> Option<String> {
     for (name, slot) in &ask.slots {
         let mut used = 0_u32;
         let mut capacity = slot.capacity;
-        for (_, lease) in ancestors {
+        for lease in ancestors {
             if let Some(held) = lease.ticket.ask.slots.get(name) {
                 used = used.saturating_add(held.taken(lease.grant.threads));
                 capacity = capacity.min(held.capacity);
@@ -93,7 +79,6 @@ mod tests {
         let store = crate::Store::at(dir.path()).unwrap();
         let mut parent = fixture_parent();
         parent.ticket.ask.slots.clear();
-        parent.ticket.ask.locks.clear();
         let admission = store.admission().unwrap();
         let _holder = store.write_lease(&admission, &parent).unwrap();
         let mut scan = store.scan().unwrap();
@@ -125,33 +110,22 @@ mod tests {
         claim.ticket.ask.slots.get_mut("db").unwrap().per_thread = false;
         claim.ticket.ask.slots.get_mut("db").unwrap().count = 2;
         let mut parent = parent;
-        parent.ticket.ask.locks.clear();
         parent.ticket.ask.slots.clear();
         let admission = store.admission().unwrap();
         let _parent = store.write_lease(&admission, &parent).unwrap();
         let _claim = store.write_lease(&admission, &claim).unwrap();
         let scan = store.scan().unwrap();
-        let mut ask = fixture_parent().ticket.ask;
+        let ask = fixture_parent().ticket.ask;
         let inner = RunId::new("inner").unwrap();
         let slot = check(&scan, &ask, &parent_id, &inner).unwrap_err();
         assert!(slot.cause.contains("`db`"), "{}", slot.cause);
-        ask.locks.insert("schema".into(), LockMode::Exclusive);
-        let lock = check(&scan, &ask, &parent_id, &inner).unwrap_err();
-        assert!(lock.cause.contains("`schema`") && lock.cause.contains("parent"));
     }
 
     #[test]
     fn fixed_ancestor_claims_report_the_permanent_conflict_by_name() {
         let parent = fixture_parent();
-        let mut ask = parent.ticket.ask.clone();
-        assert!(
-            held_conflict(&ask, &[(parent.run(), &parent)])
-                .unwrap()
-                .contains("`db`")
-        );
-        ask.locks.insert("schema".into(), LockMode::Exclusive);
-        let reason = held_conflict(&ask, &[(parent.run(), &parent)]).unwrap();
-        assert!(reason.contains("`schema`") && reason.contains("parent"));
+        let reason = held_conflict(&parent.ticket.ask, &[&parent]).unwrap();
+        assert!(reason.contains("`db`"), "{reason}");
     }
 
     fn fixture_parent() -> Lease {
@@ -163,7 +137,6 @@ mod tests {
             per_thread: true,
         };
         ticket.ask.slots.insert("db".into(), slot);
-        ticket.ask.locks.insert("schema".into(), LockMode::Shared);
         Lease::fixture(ticket, 2)
     }
 }

@@ -125,7 +125,7 @@ pub(super) fn least(t: &Ticket, free: i64) -> u64 {
 }
 
 /// Extra CPU for a live run comes only from released threads. Keep its
-/// memory, locks and project charges in the room and add no new claims.
+/// memory, slots and project charges in the room and add no new claims.
 pub fn live_width(
     machine: &crate::model::Machine,
     leases: &[crate::schedule::Live],

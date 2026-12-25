@@ -1,28 +1,24 @@
 //! One bounded sample of a project's full, measured runs for advisory analytics.
 
-mod checkpoint;
 mod record;
 
 pub use record::Record;
 
 use super::cases::{Known, passed_first_attempts};
 use super::read::query;
-use super::{CaseRow, Completion, TargetRow, TestTimes, test_times};
+use super::{TestTimes, open_reader_within, test_times};
 use crate::Reader;
 use crate::commands::{Waits, duration};
-use crate::outcome;
-use crate::store::{COMPLETION_SCHEMA, MIGRATIONS, TIMINGS_SCHEMA, WAITS_SCHEMA};
-use fastgate_store::Area;
+use crate::store::{COMPLETION_SCHEMA, WAITS_SCHEMA};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 /// Preserve enough history for two median windows, without walking every retained attempt.
 const RUN_WINDOW: usize = 12;
-/// A busy or oversized history must never stall the command completion path.
+/// A busy or oversized history must never stall who asks.
 const QUERY_STEPS: i32 = 1_000;
 const TARGET_ROWS: &str = "512";
-const MAX_CURRENT_TARGETS: usize = 512;
 const CASE_ROWS: usize = 75_000;
 
 #[derive(Default)]
@@ -64,92 +60,27 @@ pub struct Case {
     pub millis: Vec<u64>,
 }
 
-/// Exact settled timing rows still awaiting delivery and the existing store transaction.
-#[derive(Clone, Copy)]
-pub struct CurrentRun<'a> {
-    pub id: &'a str,
-    pub started_ms: i64,
-    pub width: u32,
-    pub filtered: bool,
-    pub over_full: bool,
-    pub targets: &'a [TargetRow],
-    pub cases: &'a [CaseRow],
-}
-
-/// An absent store still allows in-memory measurements. No input is persisted here.
-pub fn read(
-    home: &Path,
-    project: &str,
-    deadline: Instant,
-    checkpointed_only: bool,
-    current: &[CurrentRun<'_>],
-) -> fastgate_diag::Result<History> {
-    let path = Area::Store.path(home);
-    let present = match std::fs::symlink_metadata(&path) {
-        Ok(_) => true,
-        Err(why) if why.kind() == std::io::ErrorKind::NotFound => false,
-        Err(why) => {
-            return Err(limit(&format!(
-                "the insight timing store could not be found: {why}"
-            )));
-        }
-    };
-    if !present {
-        let targets = by_target(current_observations(current)?);
-        return Ok(History {
-            targets: collect_cases(targets, (None, current), (CASE_ROWS, deadline))?,
-        });
-    }
-    let read = || read_store(&path, project, deadline, checkpointed_only, current);
-    if checkpointed_only {
-        checkpoint::guarded(&path, read)
-    } else {
-        read()
-    }
-}
-
-fn read_store(
-    path: &Path,
-    project: &str,
-    deadline: Instant,
-    checkpointed_only: bool,
-    current: &[CurrentRun<'_>],
-) -> fastgate_diag::Result<History> {
-    let mut reader = if checkpointed_only {
-        Reader::open_immutable(path, MIGRATIONS)?
-    } else {
-        Reader::open_wait(path, MIGRATIONS, Duration::ZERO)?
+/// An absent store has no history.
+pub fn read(home: &Path, project: &str, deadline: Instant) -> fastgate_diag::Result<History> {
+    let wait = deadline.saturating_duration_since(Instant::now());
+    let Some(mut reader) = open_reader_within(home, wait)? else {
+        return Ok(History::default());
     };
     reader
         .connection_mut()
         .progress_handler(QUERY_STEPS, Some(move || Instant::now() >= deadline))
         .map_err(|_| limit("insight timing scan could not install its deadline"))?;
-    reader.in_one_snapshot(|reader| snapshot(reader, project, current, deadline))
+    reader.in_one_snapshot(|reader| snapshot(reader, project, deadline))
 }
 
-fn snapshot(
-    reader: &Reader,
-    project: &str,
-    current: &[CurrentRun<'_>],
-    deadline: Instant,
-) -> fastgate_diag::Result<History> {
-    let schema = reader.schema().written;
+fn snapshot(reader: &Reader, project: &str, deadline: Instant) -> fastgate_diag::Result<History> {
     let mut records = record::records(reader, project)?;
-    let mut observations = current_observations(current)?;
-    if schema >= TIMINGS_SCHEMA {
-        let fresh_ids: BTreeSet<&str> = current.iter().map(|run| run.id).collect();
-        observations.extend(
-            target_history(reader, project, schema)?
-                .into_iter()
-                .filter(|row| !fresh_ids.contains(row.run.id.as_str())),
-        );
-    }
-    let mut targets = by_target(observations);
+    let mut targets = by_target(target_history(reader, project)?);
     for (name, target) in &mut targets {
         target.record = records.remove(name);
     }
     Ok(History {
-        targets: collect_cases(targets, (Some(reader), current), (CASE_ROWS, deadline))?,
+        targets: collect_cases(targets, reader, (CASE_ROWS, deadline))?,
     })
 }
 
@@ -158,7 +89,7 @@ fn snapshot(
 /// cases has the times of fewer runs, and still those of each target.
 fn collect_cases(
     targets: BTreeMap<String, Target>,
-    from: (Option<&Reader>, &[CurrentRun<'_>]),
+    reader: &Reader,
     (mut room, deadline): (usize, Instant),
 ) -> fastgate_diag::Result<Vec<Target>> {
     let mut all: Vec<_> = targets
@@ -173,7 +104,8 @@ fn collect_cases(
             if Instant::now() >= deadline {
                 return Err(limit("insight timing scan reached its deadline"));
             }
-            let Some(rows) = sampled.rows(run, &target.name, from, room)? else {
+            let of = (run.id.as_str(), target.name.as_str());
+            let Some(rows) = cases_for_run(reader, of, &mut sampled.known, room)? else {
                 sampled.full = true;
                 continue;
             };
@@ -200,23 +132,6 @@ struct Sampled {
 }
 
 impl Sampled {
-    /// `None` when they are more than there is room for.
-    fn rows(
-        &mut self,
-        run: &Run,
-        target: &str,
-        (store, current): (Option<&Reader>, &[CurrentRun<'_>]),
-        room: usize,
-    ) -> fastgate_diag::Result<Option<Vec<Timed>>> {
-        if let Some(row) = current.iter().find(|row| row.id == run.id) {
-            return Ok(current_cases(row, target, room));
-        }
-        match store {
-            Some(reader) => cases_for_run(reader, &run.id, target, &mut self.known, room),
-            None => Ok(Some(Vec::new())),
-        }
-    }
-
     fn add(&mut self, rows: Vec<Timed>) {
         let newest = self.runs == 0;
         self.runs += 1;
@@ -238,11 +153,8 @@ impl Sampled {
 /// A case's key, its name and its time.
 type Timed = (String, String, u64);
 
-fn target_history(
-    reader: &Reader,
-    project: &str,
-    schema: u32,
-) -> fastgate_diag::Result<Vec<Observation>> {
+fn target_history(reader: &Reader, project: &str) -> fastgate_diag::Result<Vec<Observation>> {
+    let schema = reader.schema().written;
     let completion = if schema >= COMPLETION_SCHEMA {
         "AND t.completion = 'complete'"
     } else {
@@ -299,42 +211,6 @@ struct Observation {
     full_pass: bool,
 }
 
-/// The coordinator may finish multiple targets at once. Avoid assigning an invocation's shared
-/// width to the individual target unless that target was the only one in the timing record.
-fn current_observations(current: &[CurrentRun<'_>]) -> fastgate_diag::Result<Vec<Observation>> {
-    let mut observations = Vec::new();
-    for run in current {
-        let width = (run.targets.len() == 1 && run.width != 0).then_some(run.width);
-        for target in run.targets {
-            if observations.len() >= MAX_CURRENT_TARGETS {
-                return Err(limit("current work exceeded the insight target row limit"));
-            }
-            if target.completion != Completion::Complete
-                || target.wall.is_zero()
-                || !matches!(target.status.as_str(), outcome::PASSED | outcome::FAILED)
-            {
-                continue;
-            }
-            observations.push(Observation {
-                target: target.target.clone(),
-                width,
-                run: Run {
-                    id: run.id.to_owned(),
-                    started_ms: run.started_ms,
-                    wall_ms: duration_ms(target.wall),
-                    waits: target.waits,
-                    tests: target.tests.clone(),
-                    log: target.log.clone(),
-                    tool: target.tool.clone(),
-                },
-                red: target.status != outcome::PASSED,
-                full_pass: target.status == outcome::PASSED && !run.filtered && !run.over_full,
-            });
-        }
-    }
-    Ok(observations)
-}
-
 fn by_target(rows: Vec<Observation>) -> BTreeMap<String, Target> {
     let mut targets = BTreeMap::<_, Target>::new();
     for row in rows {
@@ -365,34 +241,14 @@ fn by_target(rows: Vec<Observation>) -> BTreeMap<String, Target> {
     targets
 }
 
-fn current_cases(run: &CurrentRun<'_>, target: &str, room: usize) -> Option<Vec<Timed>> {
-    let rows: Vec<_> = run
-        .cases
-        .iter()
-        .filter(|case| {
-            case.target == target && !case.whole && case.attempt == 1 && case.status == "passed"
-        })
-        .filter_map(|case| {
-            let duration = case.duration?;
-            Some((
-                case.case_key.clone(),
-                case.case_id.clone(),
-                duration_ms(duration),
-            ))
-        })
-        .take(room.saturating_add(1))
-        .collect();
-    (rows.len() <= room).then_some(rows)
-}
-
+/// `None` when they are more than there is room for.
 fn cases_for_run(
     reader: &Reader,
-    id: &str,
-    target: &str,
+    of: (&str, &str),
     known: &mut Known,
     room: usize,
 ) -> fastgate_diag::Result<Option<Vec<Timed>>> {
-    let rows = passed_first_attempts(reader, (id, target), known, room)?;
+    let rows = passed_first_attempts(reader, of, known, room)?;
     let timed = |(key, name, time)| (key, name, duration_ms(time));
     Ok(rows.map(|rows| rows.into_iter().map(timed).collect()))
 }

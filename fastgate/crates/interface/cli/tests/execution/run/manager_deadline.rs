@@ -1,5 +1,5 @@
 use crate::common::interrupt::{RefusedStop, active_store, interrupt_at_barrier, scope_reads};
-use crate::common::{EXEC_FIXTURE_MEMORY, Sample, code, guard_off, stdout, write_script};
+use crate::common::{EXEC_FIXTURE_MEMORY, Sample, code, guard_off, stdout};
 use fastgate_base::test_wait::until;
 use fastgate_fake_systemd::{Answer, Call, FakeSystemd, Rule, Value};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -33,36 +33,29 @@ fn a_target_slice_gets_the_time_of_systemd_and_not_of_the_target() {
     assert_eq!(asked, 1, "the run asks once: {}", stdout(&out));
 }
 
-/// A systemd that does not answer holds no run for as long as its target may take: the lease's slice is
-/// asked for with the time that any start gives systemd, which a stand-in for `busctl` writes down.
+/// A systemd that does not answer holds no run for as long as its target may take: the lease's slice
+/// gets the time that any start gives systemd.
 #[test]
 fn a_leases_slice_is_not_asked_for_with_the_limit_of_the_target() {
     if guard_off() {
         return;
     }
     let s = sleeps_a_moment("10m");
-    let dir = s.dir.path().join("bin");
-    std::fs::create_dir(&dir).expect("shims");
-    write_script(
-        &dir.join("busctl"),
-        r#"#!/bin/sh
-case "$*" in *' StartTransientUnit '*) echo "$*" >> asked ;; esac
-PATH="$FG_REAL_PATH" exec busctl "$@"
-"#,
-    );
-    let real_path = std::env::var("PATH").expect("PATH");
-    let path = format!("{}:{real_path}", dir.display());
-    let env = [("PATH", path.as_str()), ("FG_REAL_PATH", &real_path)];
+    let silent = Rule::on("StartTransientUnit").answer(Answer::Hang);
+    let bus = FakeSystemd::start(vec![silent]).expect("fake systemd bus");
+    let mut env = bus.env().to_vec();
+    env.push(("FG_TEST_OPENING_SECONDS", "5"));
+    let began = Instant::now();
     let out = s.run_env(&["run", "t", "--json"], &env);
-    assert_eq!(code(&out), 0, "{}", stdout(&out));
-    let asked = std::fs::read_to_string(s.dir.path().join("asked")).expect("the lease's slice");
-    for call in asked.lines() {
-        let mut words = call.split(' ');
-        let time = words.find_map(|word| word.strip_prefix("--timeout=")?.strip_suffix("us"));
-        let time = Duration::from_micros(time.expect("a time").parse().expect("a number"));
-        let most = fastgate_exec::process::placing::PLACEMENT;
-        assert!(time > most / 2 && time <= most, "{call}");
-    }
+    let took = began.elapsed();
+    assert_eq!(code(&out), 3, "{}", stdout(&out));
+    assert!(
+        stdout(&out).contains("systemd did not answer"),
+        "{}",
+        stdout(&out)
+    );
+    assert!(took >= Duration::from_secs(5), "{took:?}");
+    assert!(took < Duration::from_mins(5), "{took:?}");
 }
 
 /// A project with the target `t`, which may take `timeout`.

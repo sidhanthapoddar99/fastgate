@@ -66,16 +66,6 @@ impl LeaseFile {
         &self.path
     }
 
-    /// The locked file, for a child that must hold the lease too. If this process is killed, the
-    /// lease stays locked until the child ends.
-    pub(crate) fn share(&self) -> std::io::Result<std::fs::File> {
-        self.file
-            .as_ref()
-            .expect("held until release")
-            .file()
-            .try_clone()
-    }
-
     pub(crate) fn release(mut self) -> std::io::Result<()> {
         let file = self.file.take().expect("held until release");
         crate::machine::close_lease(file, true)

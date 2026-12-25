@@ -9,7 +9,7 @@ use fastgate_status::{Builds, DiskView, Disks, Part, Status};
 
 fn disks(doc: &mut Status) -> &mut Disks {
     match &mut doc.disks {
-        Some(Part::Read(disks)) => disks,
+        Part::Read(disks) => disks,
         _ => panic!("the story has disks"),
     }
 }

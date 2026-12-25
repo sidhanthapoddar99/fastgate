@@ -190,26 +190,15 @@ fn leaf(
 /// Names what the old `parts` targets became, before a leaf asks for its order.
 fn orders(draft: &mut Draft<'_>, plan: &Plan<'_>) {
     for (name, target) in &draft.old.project.target {
-        let source = &target.source;
-        match role(&target.value) {
-            Role::Parts => {
-                let parts = target.value.parts.iter().flat_map(|parts| &parts.value);
-                let new = parts.filter_map(|part| waits::place(plan, &part.value));
-                let new: Vec<String> = new.collect();
-                let text = format!("goes: type `fastgate run {}`", umbrella(plan, &new));
-                draft.names.insert(name.clone(), new);
-                draft.note(NoteKind::Changed, source, text);
-            }
-            Role::Nothing => {
-                draft.names.insert(name.clone(), Vec::new());
-                draft.note(
-                    NoteKind::ByHand,
-                    source,
-                    "fastgate has no place for Unity tests",
-                );
-            }
-            _ => {}
+        if role(&target.value) != Role::Parts {
+            continue;
         }
+        let parts = target.value.parts.iter().flat_map(|parts| &parts.value);
+        let new = parts.filter_map(|part| waits::place(plan, &part.value));
+        let new: Vec<String> = new.collect();
+        let text = format!("goes: type `fastgate run {}`", umbrella(plan, &new));
+        draft.names.insert(name.clone(), new);
+        draft.note(NoteKind::Changed, &target.source, text);
     }
 }
 

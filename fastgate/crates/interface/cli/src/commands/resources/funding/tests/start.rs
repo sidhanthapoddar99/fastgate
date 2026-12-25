@@ -221,7 +221,7 @@ fn what_earlier_runs_show_is_kept_beside_the_container() {
         let mut run = Fixture::new(COMMAND, share, 4);
         let (_, history) = run.sized();
         if stops {
-            history.record_stop(8 * GIB).unwrap();
+            history.stopped(8 * GIB, false, None).unwrap();
         } else {
             history.record_whole(used(8 * GIB), None).unwrap();
         }

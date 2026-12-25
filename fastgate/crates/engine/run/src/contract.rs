@@ -198,18 +198,6 @@ impl RunCtx<'_> {
         }
     }
 
-    /// Ask a tool before the first workload, taking its answer from the target's lookup
-    /// only when the question and the whole environment are the same. Without a fallback
-    /// timeout this only reads the lookup, leaving the caller to handle a miss.
-    pub fn ask_initial(
-        &self,
-        query: &crate::language::ToolQuery,
-        fallback: Option<Duration>,
-    ) -> Option<String> {
-        self.launcher
-            .ask_with(query, fallback, self.probes.as_ref())
-    }
-
     /// Report why this target could not start. The runner decides whether the cause
     /// includes a command that the user can run next.
     pub fn cannot_start(&self, why: &str) -> fastgate_diag::Diagnostic {
@@ -267,6 +255,8 @@ pub enum Listing {
 
 mod filter;
 pub use filter::Filter;
+mod judged;
+pub use judged::{SkipCounts, judged_cases, judged_rows};
 
 /// Where results go as each case ends, so a killed run keeps what finished and progress is live.
 pub trait ResultSink {

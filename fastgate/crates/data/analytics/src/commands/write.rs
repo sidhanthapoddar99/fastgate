@@ -1,6 +1,5 @@
-//! Writing one ended command: its run history, its cost, its causes, its day's totals, its record,
-//! the suggestions it held and the disk readings, all in one transaction, so two commands that end
-//! together never lose a total.
+//! Writing one ended command: its run history, its cost, its causes, its record and the disk
+//! readings, all in one transaction, so two commands that end together never lose a total.
 
 use super::cause::cause_key;
 use super::records::{self, Beside, Listed, Records};
@@ -9,7 +8,6 @@ use super::{
     units,
 };
 use crate::Store;
-use crate::insights::{Snapshot, track};
 use crate::store::{SHORT_ID_SCHEMA, SUMMARIES_SCHEMA};
 use crate::timings::{
     CaseRow, KEEP_RUNS, RunRow, TargetRow, clamp, insert_rows, nanos, pack_older_rows,
@@ -29,8 +27,6 @@ pub struct Ended<'a> {
     pub beside: &'a [Beside],
     /// The cases of the targets of these runs.
     pub listed: &'a [Listed],
-    /// The suggestions `command` found at its end, when it looked for them.
-    pub held: Option<&'a Snapshot>,
     pub disks: &'a [DiskReading],
 }
 
@@ -57,7 +53,6 @@ pub fn record_ended(store: &mut Store, ended: Ended<'_>) -> fastgate_diag::Resul
                 records::insert(tx, command, kept, known)?;
             }
             records::insert_beside(tx, command, ended.beside, known)?;
-            follow(tx, command, ended.held)?;
         }
         for listed in ended.listed {
             records::insert_cases(tx, listed, known)?;
@@ -74,23 +69,6 @@ pub fn record_ended(store: &mut Store, ended: Ended<'_>) -> fastgate_diag::Resul
     Ok(())
 }
 
-/// Counts what `command` held and missed in the history of the project's suggestions.
-fn follow(
-    tx: &Transaction<'_>,
-    command: &Command,
-    held: Option<&Snapshot>,
-) -> rusqlite::Result<()> {
-    let Some(held) = held else {
-        return Ok(());
-    };
-    let refresh = track::Refresh {
-        at_ms: held.read_at_ms,
-        command: command.id.clone(),
-        fastgate: command.fastgate.clone(),
-    };
-    track::observed(tx, &command.project, &held.suggestions, &refresh)
-}
-
 /// Keeps `c` in a store whose last step is `known` and adds it with every other queued command to
 /// the summaries.
 pub(crate) fn insert_command(
@@ -105,15 +83,10 @@ pub(crate) fn insert_command(
     let ended_ms = c
         .started_ms
         .saturating_add(i64::try_from(c.whole.as_millis()).unwrap_or(i64::MAX));
-    let day = disk::day_of(tx, ended_ms)?;
     for t in &c.targets {
         insert_target(tx, &c.id, t, known)?;
-        // One that never started cost nothing, and is no run to count.
-        if !t.wall.is_zero() {
-            add_target(tx, &day, c, t)?;
-        }
     }
-    insert_reused(tx, &day, c)?;
+    insert_reused(tx, c)?;
     units::insert(tx, c, known)?;
     insert_failures(tx, c, ended_ms)?;
     if known >= SUMMARIES_SCHEMA {
@@ -121,7 +94,7 @@ pub(crate) fn insert_command(
     }
     // The days that the clean-up counts.
     tx.prepare_cached("INSERT OR IGNORE INTO command_day (day) VALUES (?1)")?
-        .execute([day])?;
+        .execute([disk::day_of(tx, ended_ms)?])?;
     Ok(())
 }
 
@@ -197,89 +170,8 @@ fn reason<T>(measured: &Measured<T>) -> Option<&String> {
     measured.as_ref().err()
 }
 
-/// What one target adds to its day.
-#[derive(Default)]
-struct Added {
-    runs: u32,
-    failed: bool,
-    reused: u32,
-    wall_ns: i64,
-    saved_ns: Option<i64>,
-    write_bytes: Option<i64>,
-    cpu_ns: Option<i64>,
-    /// Its time building and its time testing.
-    phases_ns: Option<(i64, i64)>,
-}
-
-fn add_target(
-    tx: &Transaction<'_>,
-    day: &str,
-    c: &Command,
-    t: &TargetCost,
-) -> rusqlite::Result<()> {
-    let added = Added {
-        runs: 1,
-        failed: t.status == crate::outcome::FAILED,
-        wall_ns: nanos(t.wall),
-        write_bytes: t.writes.as_ref().ok().map(|(bytes, _)| clamp(*bytes)),
-        cpu_ns: t.cpu.as_ref().ok().map(|b| nanos(b.cpu)),
-        phases_ns: t.phases.as_ref().ok().map(|p| {
-            let ns = |phase: Option<Duration>| phase.map_or(0, nanos);
-            (ns(p.build), ns(p.test))
-        }),
-        ..Added::default()
-    };
-    add_total(tx, (day, c, &t.kind, &t.target), &added)
-}
-
-fn add_total(
-    tx: &Transaction<'_>,
-    (day, c, kind, target): (&str, &Command, &str, &str),
-    a: &Added,
-) -> rusqlite::Result<()> {
-    // Only a target that ran can have an unmeasured number; a reused one wrote nothing to measure.
-    let unknown = |missing: bool| a.runs > 0 && missing;
-    tx.prepare_cached(
-        "INSERT INTO day_total (day, project, target, worktree, runs, failed, reused, wall_ns,
-           saved_ns, write_bytes, write_unknown, cpu_ns, cpu_unknown, kind, build_ns, test_ns,
-           phases_unknown, saved_unknown)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
-         ON CONFLICT (day, project, kind, target, worktree) DO UPDATE SET
-           runs = runs + excluded.runs, failed = failed + excluded.failed,
-           reused = reused + excluded.reused, wall_ns = wall_ns + excluded.wall_ns,
-           saved_ns = saved_ns + excluded.saved_ns,
-           saved_unknown = saved_unknown + excluded.saved_unknown,
-           write_bytes = write_bytes + excluded.write_bytes,
-           write_unknown = write_unknown + excluded.write_unknown,
-           cpu_ns = cpu_ns + excluded.cpu_ns, cpu_unknown = cpu_unknown + excluded.cpu_unknown,
-           build_ns = build_ns + excluded.build_ns, test_ns = test_ns + excluded.test_ns,
-           phases_unknown = phases_unknown + excluded.phases_unknown",
-    )?
-    .execute(params![
-        day,
-        c.project,
-        target,
-        c.worktree,
-        a.runs,
-        a.failed,
-        a.reused,
-        a.wall_ns,
-        a.saved_ns.unwrap_or(0),
-        a.write_bytes.unwrap_or(0),
-        unknown(a.write_bytes.is_none()),
-        a.cpu_ns.unwrap_or(0),
-        unknown(a.cpu_ns.is_none()),
-        kind,
-        a.phases_ns.map_or(0, |(build, _)| build),
-        a.phases_ns.map_or(0, |(_, test)| test),
-        unknown(a.phases_ns.is_none()),
-        a.reused > 0 && a.saved_ns.is_none(),
-    ])?;
-    Ok(())
-}
-
 /// A reused pass saved the time of the run that earned it.
-fn insert_reused(tx: &Transaction<'_>, day: &str, c: &Command) -> rusqlite::Result<()> {
+fn insert_reused(tx: &Transaction<'_>, c: &Command) -> rusqlite::Result<()> {
     for r in &c.reused {
         let saved = earned(tx, c, r)?;
         tx.prepare_cached(
@@ -287,12 +179,6 @@ fn insert_reused(tx: &Transaction<'_>, day: &str, c: &Command) -> rusqlite::Resu
              VALUES (?1, ?2, ?3, ?4)",
         )?
         .execute(params![c.id, r.target, r.origin, saved])?;
-        let added = Added {
-            reused: 1,
-            saved_ns: saved,
-            ..Added::default()
-        };
-        add_total(tx, (day, c, "test", &r.target), &added)?;
     }
     Ok(())
 }

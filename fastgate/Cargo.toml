@@ -7,7 +7,6 @@ members = [
   "crates/shared/diag",
   "crates/shared/fake-systemd",
   "crates/checks/slop",
-  "crates/checks/review",
   "crates/checks/vulnerabilities",
   "crates/project/workspace",
   "crates/project/merge",
@@ -28,16 +27,12 @@ members = [
   "crates/lang/web",
   "crates/lang/cmake",
   "crates/lang/dotnet",
-  "crates/lang/unity",
   "crates/engine/schedule",
   "crates/engine/reuse",
   "crates/engine/queue",
-  "crates/engine/remote",
   "crates/data/status",
   "crates/data/projects",
   "crates/interface/tui",
-  "crates/interface/hooks",
-  "crates/interface/ci",
 ]
 
 [workspace.package]
@@ -97,7 +92,6 @@ fastgate-lang-python = { path = "crates/lang/python" }
 fastgate-lang-web = { path = "crates/lang/web" }
 fastgate-lang-cmake = { path = "crates/lang/cmake" }
 fastgate-lang-dotnet = { path = "crates/lang/dotnet" }
-fastgate-lang-unity = { path = "crates/lang/unity" }
 fastgate-projects = { path = "crates/data/projects" }
 fastgate-queue = { path = "crates/engine/queue" }
 fastgate-reuse = { path = "crates/engine/reuse" }

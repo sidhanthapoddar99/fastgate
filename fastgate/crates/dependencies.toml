@@ -1,7 +1,7 @@
 # The allowed dependency edges between workspace packages. The repository's check enforces this
 # file: it reads `cargo metadata` (normal, dev and build dependencies, every platform) and fails on
-# an edge between workspace packages that is not listed here, and on a workspace package that has no
-# line here.
+# an edge between workspace packages that is not listed here, on an edge listed here that no Cargo.toml
+# has, and on a workspace package that has no line here.
 #
 # One line per package: `<package> = ["<package it may depend on>", …]`. A crate depends only on
 # crates listed above it, never sideways inside lang/, and the check fails a line that lists a
@@ -35,18 +35,13 @@ fastgate-resources = ["fastgate-base"]
 fastgate-run = ["fastgate-resources", "fastgate-diag", "fastgate-base", "fastgate-graph", "fastgate-workspace", "fastgate-store", "fastgate-exec", "fastgate-cache", "fastgate-reuse"]
 fastgate-lint = ["fastgate-diag", "fastgate-base", "fastgate-workspace", "fastgate-store", "fastgate-exec", "fastgate-reuse"]
 fastgate-lang-rust = ["fastgate-diag", "fastgate-base", "fastgate-workspace", "fastgate-exec", "fastgate-run", "fastgate-lint", "fastgate-reuse"]
-fastgate-lang-go = ["fastgate-diag", "fastgate-base", "fastgate-workspace", "fastgate-exec", "fastgate-run"]
+fastgate-lang-go = ["fastgate-diag", "fastgate-base", "fastgate-workspace", "fastgate-run"]
 fastgate-lang-python = ["fastgate-diag", "fastgate-base", "fastgate-workspace", "fastgate-exec", "fastgate-run"]
-fastgate-lang-web = ["fastgate-diag", "fastgate-base", "fastgate-workspace", "fastgate-exec", "fastgate-run", "fastgate-lint"]
+fastgate-lang-web = ["fastgate-diag", "fastgate-base", "fastgate-workspace", "fastgate-run", "fastgate-lint"]
 fastgate-lang-cmake = ["fastgate-diag", "fastgate-base", "fastgate-workspace", "fastgate-exec", "fastgate-run", "fastgate-reuse"]
-fastgate-lang-dotnet = ["fastgate-diag", "fastgate-base", "fastgate-workspace", "fastgate-exec", "fastgate-run"]
-fastgate-lang-unity = ["fastgate-diag", "fastgate-base", "fastgate-workspace", "fastgate-exec", "fastgate-run"]
-fastgate-slop = ["fastgate-diag", "fastgate-base", "fastgate-workspace"]
+fastgate-lang-dotnet = ["fastgate-diag", "fastgate-base", "fastgate-workspace", "fastgate-run"]
+fastgate-slop = ["fastgate-diag", "fastgate-workspace"]
 fastgate-vulnerabilities = ["fastgate-base", "fastgate-store"]
-fastgate-review = ["fastgate-diag"]
-fastgate-remote = ["fastgate-diag"]
-fastgate-hooks = ["fastgate-diag"]
-fastgate-ci = ["fastgate-diag"]
 fastgate-db = ["fastgate-diag", "fastgate-base", "fastgate-exec", "fastgate-store", "fastgate-schedule", "fastgate-queue"]
 fastgate-projects = ["fastgate-diag", "fastgate-base", "fastgate-graph", "fastgate-store", "fastgate-analytics", "fastgate-queue", "fastgate-vulnerabilities"]
 fastgate-status = ["fastgate-diag", "fastgate-base", "fastgate-workspace", "fastgate-store", "fastgate-analytics", "fastgate-schedule", "fastgate-exec", "fastgate-queue", "fastgate-vulnerabilities", "fastgate-projects"]

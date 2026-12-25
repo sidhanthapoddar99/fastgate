@@ -2,7 +2,7 @@
 //! edit the same file: cli `FG1xxx`, config `FG2xxx`, git `FG3xxx`, select `FG4xxx`, home `FG5xxx`,
 //! run `FG6xxx`, db `FG7xxx`, queue `FG8xxx`, lint `FG9xxx`.
 //! A code is never reused or renumbered once it ships, because agents and scripts match on it. A
-//! code nothing raises any more moves to the retired list, which `find` still answers from.
+//! code nothing raises any more leaves its area, and its id moves to the retired list.
 
 pub mod cli;
 pub mod config;
@@ -41,12 +41,14 @@ pub fn all() -> Vec<&'static Code> {
     all
 }
 
-/// The code with this id, live or retired.
+/// The code with this id. A retired one has none.
 pub fn find(id: &str) -> Option<&'static Code> {
-    all()
-        .into_iter()
-        .chain(retired::ALL.iter().copied())
-        .find(|c| c.id.eq_ignore_ascii_case(id))
+    all().into_iter().find(|c| c.id.eq_ignore_ascii_case(id))
+}
+
+/// Whether an earlier fastgate raised a code with this id and none does any more.
+pub fn is_retired(id: &str) -> bool {
+    retired::ALL.iter().any(|old| old.eq_ignore_ascii_case(id))
 }
 
 #[cfg(test)]
@@ -95,37 +97,21 @@ mod tests {
     fn a_retired_id_is_never_defined_again() {
         let live: BTreeSet<&str> = all().iter().map(|c| c.id).collect();
         let mut seen = BTreeSet::new();
-        for code in retired::ALL {
-            assert!(seen.insert(code.id), "{} is retired twice", code.id);
+        for id in retired::ALL.iter().copied() {
+            assert!(seen.insert(id), "{id} is retired twice");
             assert!(
-                !live.contains(code.id),
-                "{} is retired and must not be defined again",
-                code.id
+                !live.contains(id),
+                "{id} is retired and must not be defined again"
             );
+            assert!(is_retired(&id.to_lowercase()) && find(id).is_none(), "{id}");
         }
         assert_eq!(
             seen.into_iter().collect::<Vec<_>>(),
             [
-                "FG1014", "FG4005", "FG6028", "FG6040", "FG8009", "FG8025", "FG8026", "FG8028",
-                "FG8031", "FG8033"
+                "FG1014", "FG2040", "FG4005", "FG6028", "FG6040", "FG6919", "FG8009", "FG8025",
+                "FG8026", "FG8028", "FG8031", "FG8033"
             ]
         );
-    }
-
-    #[test]
-    fn a_retired_code_is_found_and_says_it_is_retired() {
-        const LEAD: &str = "Retired. fastgate no longer reports this code, and its id is never \
-                            given to another problem. Before it retired it meant this:\n\n";
-        for code in retired::ALL {
-            let found = find(&code.id.to_lowercase()).expect("a retired code is still found");
-            assert_eq!(found.id, code.id);
-            assert_eq!(found.explain, code.explain);
-            let before = found
-                .explain
-                .strip_prefix(LEAD)
-                .unwrap_or_else(|| panic!("{} does not say it is retired", code.id));
-            assert!(!before.is_empty(), "{} needs its old meaning", code.id);
-            assert!(!code.title.is_empty(), "{} needs its title", code.id);
-        }
+        assert!(!is_retired("FG1001") && !is_retired("FG0000"));
     }
 }

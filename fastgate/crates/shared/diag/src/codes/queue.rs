@@ -195,8 +195,8 @@ pub const ASKS_MORE: Code = Code {
     explain: "A run started inside another run's lease shares that run's threads and memory; it \
 takes no second share, because two shares for one process tree would let it wait on itself. It asked \
 for more threads or memory than the enclosing run holds, so it could never get them. Ask for less, or \
-give the enclosing run more. Named slots and locks the enclosing run does not hold are claimed for it \
-in the queue instead.",
+give the enclosing run more. Named slots the enclosing run does not hold are claimed for it in the \
+queue instead.",
     next: Some("fastgate queue"),
 };
 

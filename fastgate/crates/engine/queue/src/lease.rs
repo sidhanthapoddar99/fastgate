@@ -32,8 +32,8 @@ pub struct Lease {
     raising: std::sync::Mutex<crate::scope::Raising>,
     /// `None` for the lease of an enclosing run, taken over rather than granted.
     pub(crate) file: Option<LeaseFile>,
-    /// Slots and locks this process claimed under an enclosing run that did not hold them. Each is
-    /// a lease of no threads and no memory, released with the run.
+    /// Slots this process claimed under an enclosing run that did not hold them. Each is a lease of no
+    /// threads and no memory, released with the run.
     claim_files: Vec<LeaseFile>,
     /// Claims of this registration already charged to the enclosing run.
     covered_claims: Vec<model::Ask>,

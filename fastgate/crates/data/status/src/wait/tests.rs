@@ -127,7 +127,7 @@ fn a_wait_is_said_by_the_queues_own_word_for_it() {
         ("share-threads", Some("for threads")),
         ("runs-alone", Some("to run alone")),
         ("builds", Some("for another build")),
-        ("behind-lock", Some("in line")),
+        ("behind-alone", Some("in line")),
         ("disk-floor", Some("for disk")),
         ("narrow", Some("for threads")),
         ("lane", Some("for a build folder")),

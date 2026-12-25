@@ -14,26 +14,6 @@ use fastgate_base::test_wait::once;
 use serde_json::Value;
 
 #[test]
-fn the_retired_cargo_seed_key_has_a_config_diagnostic() {
-    let setting = "FASTGATE_SEED_BUILDS";
-    let sample = Sample::command_without_repo();
-    let (env, env_exit) = sample.json_env(&["run", "t"], &[(setting, "0")]);
-    let config = Sample::without_repo(&format!(
-        "[target.t]\nrunner = 'command'\ncommand = ['true']\n[target.t.env]\n{setting} = '0'\n"
-    ));
-    let (file, file_exit) = config.json(&["run", "t"]);
-    for (doc, out) in [(env, env_exit), (file, file_exit)] {
-        assert_eq!(code(&out), 2, "{doc}");
-        assert_eq!(doc["diagnostics"][0]["code"], "FG2013", "{doc}");
-        let why = doc["diagnostics"][0]["cause"].as_str().expect("cause");
-        assert!(
-            why.contains(setting) && why.contains("has been removed"),
-            "{doc}"
-        );
-    }
-}
-
-#[test]
 fn a_waiting_leaf_reports_its_admission_on_stderr_and_in_the_pass_receipt() {
     let receipt = run_with_full_queue(&crate::queue::sample(), &["t"]);
     let waits = &receipt["admission_waits"][receipt["run_id"].as_str().expect("run ID")];

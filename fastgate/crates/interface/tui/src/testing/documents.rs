@@ -4,7 +4,7 @@
 use super::story as made;
 use crate::app::opened::{Opened, What};
 use fastgate_status::{
-    Analytics, Builds, CaseLists, Commands, Part, ProjectInsights, Status, Switch, Timings,
+    Analytics, Builds, CaseLists, Commands, Part, ProjectInsights, Shared, Status, Switch, Timings,
 };
 
 /// Saturday 12 December 2026, 14:32:07, at UTC+5:30: five projects, three runs, two that wait.
@@ -15,7 +15,7 @@ pub(crate) fn story() -> Status {
 /// The story with this run as its newest one.
 pub(crate) fn with_run(run: fastgate_status::CommandRun) -> Status {
     let mut doc = story();
-    if let Some(Part::Read(commands)) = &mut doc.commands {
+    if let Part::Read(commands) = &mut doc.commands {
         commands.runs.insert(0, run);
     }
     doc
@@ -47,17 +47,17 @@ fn locked<T>() -> Part<T> {
 pub(crate) fn blank() -> Status {
     let mut doc = story();
     doc.host = None;
-    doc.local = Some(locked());
+    doc.local = locked();
     doc.machine = locked();
     doc.queue = locked();
     doc.share = locked();
     doc.history = locked();
     doc.timings = locked();
     doc.analytics = locked();
-    doc.insights = Some(locked());
-    doc.vulnerabilities = Some(locked());
-    doc.commands = Some(locked());
-    doc.disks = Some(locked());
+    doc.insights = locked();
+    doc.vulnerabilities = locked();
+    doc.commands = locked();
+    doc.disks = locked();
     doc.config = locked();
     doc.activity = locked();
     doc.recent.clear();
@@ -83,7 +83,7 @@ pub(crate) fn fresh() -> Status {
         (share.cpu_threads, share.cpu_threads_measured) = (Some(0.0), 0.0);
         (share.memory, share.memory_measured) = (Some(0), 0);
     }
-    doc.commands = Some(Part::Read(Commands {
+    doc.commands = Part::Read(Shared::from(Commands {
         runs: Vec::new(),
         listed: fastgate_status::Listed {
             project: None,
@@ -99,40 +99,40 @@ pub(crate) fn fresh() -> Status {
         targets: Vec::new(),
         read_at_ms,
     }));
-    doc.activity = Part::Read(fastgate_status::Activity {
+    doc.activity = Part::Read(Shared::from(fastgate_status::Activity {
         read_at_ms,
         keep_days: 90,
         ..fastgate_status::Activity::default()
-    });
+    }));
     doc.timings = Part::Read(Timings {
-        targets: Vec::new(),
-        cases: Part::Read(CaseLists {
+        targets: Some(Vec::new()),
+        cases: Part::Read(Shared::from(CaseLists {
             slowest: Vec::new(),
             slowing: Vec::new(),
             read_at_ms,
-        }),
+        })),
         read_at_ms,
     });
     doc.analytics = Part::Read(Analytics {
-        projects: Vec::new(),
-        builds: Part::Read(Builds {
+        projects: Some(Vec::new()),
+        builds: Part::Read(Shared::from(Builds {
             worktrees: Vec::new(),
             bytes: 0,
             unknown: Vec::new(),
             measured_at_ms: read_at_ms,
-        }),
+        })),
         read_at_ms,
     });
-    doc.insights = Some(Part::Read(ProjectInsights {
+    doc.insights = Part::Read(Shared::from(ProjectInsights {
         projects: Vec::new(),
         read_at_ms,
     }));
-    doc.vulnerabilities = Some(Part::None {
+    doc.vulnerabilities = Part::None {
         why: "no project's packages were checked yet: `fastgate run` and `fastgate \
               vulnerabilities` check them"
             .into(),
-    });
-    if let Some(Part::Read(disks)) = &mut doc.disks {
+    };
+    if let Part::Read(disks) = &mut doc.disks {
         for disk in &mut disks.disks {
             disk.days.clear();
         }
@@ -143,7 +143,7 @@ pub(crate) fn fresh() -> Status {
 /// 4,000 target days, 100 runs, 100 causes, 14 projects.
 pub(crate) fn busy() -> Status {
     let mut doc = story();
-    let Some(Part::Read(c)) = &mut doc.commands else {
+    let Part::Read(c) = &mut doc.commands else {
         panic!("the story has its commands");
     };
     let project = |n: usize| format!("project-{:02}-{:012x}", n % 14, n % 14);
@@ -192,7 +192,7 @@ pub(crate) fn busy() -> Status {
 /// The story's failed run of Friday, opened.
 pub(crate) fn opened_run() -> Opened {
     let doc = story();
-    let runs = doc.commands.as_ref().and_then(Part::read);
+    let runs = doc.commands.read();
     let runs = runs.expect("the story has its commands").runs.iter();
     let mut failed = runs.filter(|r| r.command == "gate" && r.result == "failed");
     let run = failed.next().expect("a failed gate").clone();

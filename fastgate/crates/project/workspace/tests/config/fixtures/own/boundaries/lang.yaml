@@ -12,5 +12,4 @@ test:
       - fastgate-lang-go
       - fastgate-lang-python
       - fastgate-lang-rust
-      - fastgate-lang-unity
       - fastgate-lang-web

@@ -213,7 +213,6 @@ fn tool(kind: &RunKind) -> &'static str {
         SuiteTool::Bun { .. } => "Bun",
         SuiteTool::Cmake { .. } => "CTest",
         SuiteTool::Dotnet { .. } => "dotnet test",
-        SuiteTool::Unity { .. } => "Unity",
     }
 }
 

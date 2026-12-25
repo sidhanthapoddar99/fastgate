@@ -15,8 +15,8 @@ fn exec(s: &Sample, run: &str) -> Command {
     cmd
 }
 
-/// The answer busctl reports as `Call failed: Connection timed out`: the manager may have
-/// carried the call out, and its reply never came.
+/// The answer the bus gives when the manager's never came: the manager may have carried the call
+/// out all the same.
 fn lost_answer() -> Answer {
     Answer::error("org.freedesktop.DBus.Error.NoReply", "Connection timed out")
 }
@@ -261,14 +261,13 @@ fn a_starter_killed_between_claim_and_request_frees_threads() {
     let s = sample();
     let bus = every_request(&s, Answer::Hang);
     let mut starter = start(&mut exec_on(&s, "killed-mid-submit", &bus));
-    let client = eventually("busctl never asked", || {
-        first_call(&bus, "StartTransientUnit").and_then(|call| call.client)
+    eventually("the start was never asked for", || {
+        first_call(&bus, "StartTransientUnit")
     });
 
-    // Kill the owner, and the waiting busctl, so no request ever reaches systemd.
+    // The bus keeps the request, so it never reaches systemd.
     let _ = starter.kill();
     let _ = starter.wait();
-    crate::common::tidy(client);
 
     eventually("the lost launch is never named", || {
         stdout(&s.run(&["queue"]))
@@ -281,46 +280,67 @@ fn a_starter_killed_between_claim_and_request_frees_threads() {
     threads_are_free(&mut next);
 }
 
+/// The manager is busy: it reads the start of a run that is dead by now, and only then the question
+/// whether it holds that run's slice. So the threads stay held until the slice is stopped.
 #[test]
-fn a_request_sent_after_its_starter_died_still_counts_and_leaves_no_slice() {
+fn a_starter_killed_between_its_request_and_the_answer_leaves_no_slice() {
     if guard_off() {
         return;
     }
     let s = sample();
-    // Each request reaches the manager only once the test lets it go.
-    let release = Gate::new();
-    let held = release.clone();
-    let bus = bus(&s, vec![requests().before(move |_| held.wait())]);
+    let (busy, started) = (Gate::new(), Gate::new());
+    let (held, done, before) = (busy.clone(), started.clone(), started);
+    let start_rule = Rule::on("StartTransientUnit")
+        .before(move |_| held.wait())
+        .after(move |_| done.open());
+    let question = Rule::on("GetUnit").before(move |_| before.wait());
+    let bus = bus(&s, vec![start_rule, question]);
     let mut starter = start(&mut exec_on(&s, "late", &bus));
-    let unit = eventually("busctl never asked", || {
+    let unit = eventually("the start was never asked for", || {
         first_call(&bus, "StartTransientUnit").and_then(|call| call.first)
     });
     let _ = starter.kill();
-
-    // The starter is not reaped yet, and its request can still be sent, so nothing is settled.
-    let status = eventually("the open request is never named", || {
-        Some(stdout(&s.run(&["queue"])))
-            .filter(|status| status.contains("its request to systemd has not ended"))
-    });
-    assert!(!status.contains("queue cancel late"), "{status}");
-    let cancel = s.run(&["queue", "cancel", "--json", "late"]);
-    let doc = assert_json_exit(&cancel, 3).to_string();
-    assert!(
-        doc.contains("FG8015") && doc.contains("request to systemd, has not ended"),
-        "{doc}"
-    );
     let _ = starter.wait();
+    eventually("the lost launch is never named", || {
+        stdout(&s.run(&["queue"]))
+            .contains("fastgate queue cancel late")
+            .then_some(())
+    });
+    nothing_settles_while_the_lease_is_locked(&s, "late");
 
-    let mut next = start(exec(&s, "after-late").args(["--", "true"]));
-    std::thread::sleep(Duration::from_secs(1));
+    let mut next = start(&mut exec_on(&s, "after-late", &bus));
+    eventually("nobody asked what became of the start", || {
+        first_call(&bus, "GetUnit")
+    });
     let early = next.try_wait().expect("next run");
-    release.open();
-    assert_eq!(early, None, "the request could still be sent");
+    busy.open();
+    assert_eq!(early, None, "the start could still make a slice");
     let ended = eventually("the next run never started", || {
         next.try_wait().expect("next run")
     });
     assert!(ended.success(), "{ended}");
     assert_retired(&unit);
+}
+
+/// Whoever holds the lock of a dead run's lease may still send its request.
+#[track_caller]
+fn nothing_settles_while_the_lease_is_locked(s: &Sample, run: &str) {
+    let store = crate::common::interrupt::active_store(&s.runtime().join("fastgate/queue"));
+    let run_id = fastgate_base::RunId::new(run).expect("run ID");
+    let lease = std::fs::File::open(store.lease_path(&run_id)).expect("the run's lease");
+    lease.lock().expect("hold the lease");
+    let status = stdout(&s.run(&["queue"]));
+    assert!(
+        status.contains("its request to systemd has not ended"),
+        "{status}"
+    );
+    assert!(!status.contains(&format!("queue cancel {run}")), "{status}");
+    let cancel = s.run(&["queue", "cancel", "--json", run]);
+    let doc = assert_json_exit(&cancel, 3).to_string();
+    assert!(
+        doc.contains("FG8015") && doc.contains("request to systemd, has not ended"),
+        "{doc}"
+    );
 }
 
 #[test]
@@ -419,7 +439,6 @@ fn a_login_with_another_manager_settles_an_accepted_start_through_the_accounts_o
     let unit = call.first.expect("the unit's name");
     let _ = starter.kill();
     let _ = starter.wait();
-    crate::common::tidy(call.client.expect("the start's client"));
     release.open();
     drop(own);
     eventually("the accepted unit never ran", || {

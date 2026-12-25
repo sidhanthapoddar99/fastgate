@@ -356,7 +356,7 @@ fn a_run_has_one_number_of_busy_threads_on_every_page() {
 #[test]
 fn what_was_not_recorded_is_said_and_is_no_zero() {
     let mut doc = story();
-    if let Some(Part::Read(commands)) = &mut doc.commands {
+    if let Part::Read(commands) = &mut doc.commands {
         for run in &mut commands.runs {
             run.grant_threads = None;
             run.targets.iter_mut().for_each(|t| t.average_bytes = None);
@@ -420,7 +420,7 @@ fn the_bars_of_the_list_and_of_the_machine_say_what_they_show() {
 /// Friday's failed gate in the box of details, changed like this.
 fn friday(change: impl FnOnce(&mut fastgate_status::CommandRun), size: (u16, u16)) -> Stage {
     let mut doc = story();
-    let Some(Part::Read(commands)) = &mut doc.commands else {
+    let Part::Read(commands) = &mut doc.commands else {
         panic!("the story has its commands");
     };
     let failed = |r: &fastgate_status::CommandRun| r.command == "gate" && r.result == "failed";
@@ -616,7 +616,7 @@ fn a_narrow_box_gives_up_the_total_then_what_was_written() {
 fn what_a_target_wrote_and_nobody_counted_says_why() {
     let doc = |state| {
         let mut doc = story();
-        let Some(Part::Read(commands)) = &mut doc.commands else {
+        let Part::Read(commands) = &mut doc.commands else {
             panic!("the story has its commands");
         };
         let why = "another launcher overlapped the waited-child counter";

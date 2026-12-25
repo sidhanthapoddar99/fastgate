@@ -94,12 +94,12 @@ pub(super) fn status() -> Status {
         fastgate: "0.1.230".into(),
         host: Some("dev-desktop".into()),
         system: Some("Ubuntu 24.04.1 LTS · x86_64".into()),
-        local: Some(Part::Read(LocalTime {
+        local: Part::Read(LocalTime {
             offsets: vec![UtcOffset {
                 from_ms: at(92, "00:00"),
                 minutes: OFFSET,
             }],
-        })),
+        }),
         folder: tree(FASTGATE, "slot-3").into(),
         machine: Part::Read(live::machine()),
         queue: Part::Read(live::queue()),
@@ -110,17 +110,20 @@ pub(super) fn status() -> Status {
         }),
         timings: Part::Read(timings),
         analytics: Part::Read(analytics),
-        insights: Some(Part::Read(speed::insights())),
-        commands: Some(Part::Read(commands())),
-        disks: Some(Part::Read(live::disks())),
-        vulnerabilities: Some(Part::Read(packages::vulnerabilities())),
+        insights: Part::Read(speed::insights().into()),
+        commands: Part::Read(commands().into()),
+        disks: Part::Read(live::disks()),
+        vulnerabilities: Part::Read(packages::vulnerabilities().into()),
         config: Part::Read(settings::config()),
         capabilities: settings::abilities(),
         remote: fastgate_status::Remote::none_configured(),
         recent: live::recent(),
-        activity: Part::Read(activity::activity()),
+        activity: Part::Read(activity::activity().into()),
         runs_window: None,
-        temporary: None,
+        temporary: Part::Read(fastgate_status::TemporaryProjects {
+            projects: Vec::new(),
+            read_at_ms: NOW as u64 - 900,
+        }),
     }
 }
 

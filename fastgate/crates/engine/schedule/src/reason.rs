@@ -24,7 +24,6 @@ fn taken(outside: Option<&Outside>) -> String {
 /// The text of a reason that names a run ahead.
 fn behind_text(r: &Reason) -> String {
     match r {
-        Reason::BehindLock { name, run } => format!("run {run} waits for the lock `{name}` first"),
         Reason::BehindStarved { run } => {
             format!("run {run} has waited past the bound and is reserving room")
         }
@@ -120,10 +119,7 @@ pub fn reason_text(r: &Reason) -> String {
         Reason::Builds { run } => {
             format!("run {run} builds in the same folder, and this run starts after that build")
         }
-        Reason::Lock { name } => format!("another run holds the lock `{name}`"),
-        Reason::BehindLock { .. } | Reason::BehindStarved { .. } | Reason::BehindAlone { .. } => {
-            behind_text(r)
-        }
+        Reason::BehindStarved { .. } | Reason::BehindAlone { .. } => behind_text(r),
         Reason::RunsAlone => {
             "it runs alone, because its memory estimate is the most it may be granted, and other \
              runs hold leases"
@@ -202,13 +198,10 @@ mod tests {
             | Reason::DiskUnknown { .. }
             | Reason::DiskPaths { .. } => WaitFor::Disk,
             Reason::Slot { .. } => WaitFor::Slot,
-            Reason::Lock { .. } => WaitFor::Lock,
             Reason::Lane { .. } => WaitFor::Lane,
             Reason::Builds { .. } => WaitFor::Build,
             Reason::RunsAlone => WaitFor::Alone,
-            Reason::BehindLock { .. }
-            | Reason::BehindStarved { .. }
-            | Reason::BehindAlone { .. } => WaitFor::InLine,
+            Reason::BehindStarved { .. } | Reason::BehindAlone { .. } => WaitFor::InLine,
             // A fault, which its own text tells.
             Reason::Unprobed { .. }
             | Reason::ParentGrant { .. }
@@ -220,7 +213,7 @@ mod tests {
     #[test]
     fn the_word_of_each_reason_is_in_the_one_list_of_waits() {
         let run = || fastgate_base::RunId::new("7-1").expect("run");
-        let (name, why) = (|| "db".to_owned(), || "x".to_owned());
+        let why = || "x".to_owned();
         let (path, need, free) = (|| "/d".into(), 2, 1);
         let all = [
             Reason::Pressure {
@@ -278,11 +271,10 @@ mod tests {
                 checkout: false,
             },
             Reason::Slot {
-                name: name(),
+                name: "db".into(),
                 need,
                 free,
             },
-            Reason::Lock { name: name() },
             Reason::Lane {
                 lane: 1,
                 run: why(),
@@ -290,10 +282,6 @@ mod tests {
                 longest_ms: 2,
             },
             Reason::Builds { run: run() },
-            Reason::BehindLock {
-                name: name(),
-                run: run(),
-            },
             Reason::BehindStarved { run: run() },
             Reason::RunsAlone,
             Reason::BehindAlone { run: run() },

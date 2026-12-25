@@ -8,7 +8,7 @@ const HOUR: i64 = 3_600_000;
 
 pub(super) fn commands(doc: &mut Status) -> &mut Commands {
     match &mut doc.commands {
-        Some(Part::Read(commands)) => commands,
+        Part::Read(commands) => commands,
         _ => panic!("the story has commands"),
     }
 }

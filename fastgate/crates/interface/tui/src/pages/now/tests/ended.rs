@@ -9,7 +9,7 @@ use fastgate_status::{Part, Status};
 /// The story with other runs kept.
 fn kept(change: impl Fn(&mut Vec<fastgate_status::CommandRun>)) -> Status {
     let mut doc = story();
-    if let Some(Part::Read(c)) = &mut doc.commands {
+    if let Part::Read(c) = &mut doc.commands {
         change(&mut c.runs);
     }
     doc
@@ -121,7 +121,7 @@ fn enter_follows_the_selection_and_the_history_in_the_next_document() {
     assert!(matches!(stage.app().enter(), Enter::Run(_)));
     stage.press("up");
     assert_eq!(stage.app().enter(), first);
-    if let Some(Part::Read(commands)) = &mut doc.commands {
+    if let Part::Read(commands) = &mut doc.commands {
         commands.runs.clear();
     }
     stage.document(doc);
@@ -224,7 +224,7 @@ fn the_mark_stays_on_a_run_that_ends() {
     let run = q.running.iter().find(|r| marked.contains(&r.target));
     let run = run.expect("the marked run").run.clone();
     let mut doc = with(|q| q.running.retain(|r| r.run != run));
-    if let Some(Part::Read(c)) = &mut doc.commands {
+    if let Part::Read(c) = &mut doc.commands {
         c.runs[0].id = run;
     }
     stage.document(doc);
@@ -254,7 +254,7 @@ fn one_esc_comes_back_to_the_same_row() {
 #[test]
 fn a_target_keeps_the_letters_of_its_name() {
     let mut doc = idle();
-    if let Some(Part::Read(c)) = &mut doc.commands {
+    if let Part::Read(c) = &mut doc.commands {
         let run = &mut c.runs[1];
         // The whole target failed, and no test of it.
         run.targets.clear();

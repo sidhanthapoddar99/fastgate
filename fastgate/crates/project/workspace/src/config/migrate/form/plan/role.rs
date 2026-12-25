@@ -32,15 +32,12 @@ pub(in crate::config::migrate::form) enum Role {
     Suite,
     Command,
     Parts,
-    /// Unity, which has no place in the new form.
-    Nothing,
 }
 
 pub(in crate::config::migrate::form) fn role(def: &TargetDef) -> Role {
     match def.runner {
         Runner::Command => Role::Command,
         Runner::Parts => Role::Parts,
-        Runner::Unity => Role::Nothing,
         Runner::Rust
         | Runner::Go
         | Runner::Pytest
@@ -70,7 +67,7 @@ pub(in crate::config::migrate::form) fn language(runner: Runner) -> Option<Langu
         Runner::Oxlint | Runner::Oxfmt | Runner::Tsc | Runner::BunCheck => Language::TypeScript,
         Runner::Cmake => Language::C,
         Runner::Dotnet => Language::CSharp,
-        Runner::Command | Runner::Parts | Runner::Unity => return None,
+        Runner::Command | Runner::Parts => return None,
     })
 }
 

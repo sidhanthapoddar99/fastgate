@@ -7,7 +7,6 @@ pub mod host;
 pub mod job;
 pub mod outcome;
 pub mod ownership;
-pub mod phase;
 pub mod poll;
 mod run_unit;
 pub mod spec;
@@ -22,8 +21,6 @@ pub mod darwin;
 pub mod fake;
 #[cfg(target_os = "linux")]
 pub mod group;
-#[cfg(target_os = "linux")]
-mod held;
 #[cfg(target_os = "linux")]
 pub mod signal;
 #[cfg(target_os = "linux")]
@@ -40,8 +37,6 @@ mod contract;
 
 #[cfg(target_os = "macos")]
 pub use darwin::{Held, Running};
-#[cfg(target_os = "linux")]
-pub use held::{Held, Running};
 #[cfg(windows)]
 pub use job::{Held, Running};
 pub use run_unit::RunAsk;
@@ -120,7 +115,7 @@ use handle::Presence;
 use handle::{Handle, Membership};
 
 #[cfg(target_os = "linux")]
-use spec::{Level, UnitSpec};
+use spec::UnitSpec;
 
 /// Called first in a fastgate process: a process its launcher started held inside its run's unit
 /// checks that it is there before it reads its arguments. Where nothing starts a process held,
@@ -195,9 +190,10 @@ impl Backend {
         }
     }
 
-    /// Makes a unit, inside `parent` when given, and calls `record` with what names it before
-    /// anything can run in it. A spec part the backend cannot apply refuses the unit, or reads
-    /// back as not applied; a unit never claims a limit it did not get.
+    /// Makes a run's own unit, inside `parent` when given, and calls `record` with what names it
+    /// before anything can run in it. A spec part the backend cannot apply refuses the unit, or
+    /// reads back as not applied; a unit never claims a limit it did not get. What runs in the unit
+    /// is started by a [`Home`](crate::producer::Home) of it.
     #[cfg(target_os = "linux")]
     pub fn create(
         &self,
@@ -206,32 +202,11 @@ impl Backend {
         record: &dyn Fn(&Claim<'_>) -> Result<(), String>,
     ) -> Result<Unit, CreateFault> {
         match self {
-            Self::Systemd(_) => match (spec.name.level, parent) {
-                (Level::Lease, _) => unit::create_slice(parent, spec, record),
-                (_, Some(parent)) => unit::create_target(parent, spec, record),
-                (_, None) => Err(CreateFault::Unsubmitted(
-                    "a target, part or case unit needs the unit it nests in".into(),
-                )),
-            },
+            Self::Systemd(_) => unit::create_slice(parent, spec, record),
             Self::Group(_) => unit::create_group(parent, spec, record),
             #[cfg(any(test, feature = "test-isolation"))]
             Self::Fake(driver) => unit::create_fake(driver, parent, spec, record),
         }
-    }
-
-    /// Starts `command` in `unit`, held so that none of its workload runs before
-    /// [`Held::release`]. The startup shell writes `marker` just before the workload's exec.
-    #[cfg(target_os = "linux")]
-    pub fn spawn(
-        &self,
-        unit: &Unit,
-        command: &std::process::Command,
-        marker: &std::path::Path,
-    ) -> std::io::Result<Held> {
-        if !self.names(unit.handle()) {
-            return Err(std::io::Error::other("the unit belongs to another backend"));
-        }
-        unit.spawn(command, marker)
     }
 
     /// Whether `who` belongs to the unit `handle` names, or to one nested in it.

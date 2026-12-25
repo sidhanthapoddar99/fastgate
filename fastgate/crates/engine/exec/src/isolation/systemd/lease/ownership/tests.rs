@@ -1,5 +1,6 @@
 use super::super::testing::{bind_live, fixture_command, start_in_scope, start_payload};
 use super::*;
+use crate::isolation::systemd::cgroup::manager::user_command;
 
 #[test]
 fn a_claim_reads_back_as_written_and_the_old_claimed_kind_is_refused() {
@@ -125,7 +126,7 @@ fn a_live_slice_gets_a_higher_memory_limit() {
 fn raises_its_limit(run: &str, high: super::super::MemoryHigh) {
     let slice = Slice::for_run(&fastgate_base::RunId::new(run).expect("run ID"));
     let owner = slice
-        .create_held(None, "raised", 256 << 20, 100, high)
+        .create_limited("raised", 256 << 20, 100, high)
         .expect("a slice");
     let owner = bind_live(&slice, &owner);
     let mut payload = start_payload(&slice);

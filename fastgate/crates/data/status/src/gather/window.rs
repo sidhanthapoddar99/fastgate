@@ -2,7 +2,7 @@
 //! again when the store changes while the view shows it.
 
 use super::commands::OLDER_STORE;
-use crate::doc::{NOT_READ, Part, RunWindow, RunsAnchor, RunsAsk, RunsBy};
+use crate::doc::{NOT_READ, Part, RunWindow, RunsAnchor, RunsAsk, RunsBy, Shared};
 use crate::read::commands::run;
 use crate::stored::Stored;
 use fastgate_analytics::commands::{self as kept, Anchor, By, Find, WindowAsk};
@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 pub(super) struct Reader {
     ask: Option<RunsAsk>,
     /// The last read and the ask it answers. `Ok(None)` in it is a store with no commands yet.
-    stored: Option<(Stored<Option<kept::Window>>, RunsAsk)>,
+    stored: Option<(Stored<Option<Shared<RunWindow>>>, RunsAsk)>,
 }
 
 impl Reader {
@@ -41,22 +41,19 @@ impl Reader {
         }
         let at_ms = i64::try_from(at_ms).unwrap_or(i64::MAX);
         let store_ask = store_ask(ask);
-        let read = Stored::read(home, stamp, now, |r| kept::window(r, at_ms, &store_ask));
+        let read = Stored::read(home, stamp, now, |r| {
+            let read = kept::window(r, at_ms, &store_ask)?;
+            Ok(read.map(|w| Shared::from(window(ask, &w))))
+        });
         self.stored = Some((read, ask.clone()));
     }
 
     /// The window as last read, or why there is none. `None` while none is asked.
-    pub(super) fn part(&self) -> Option<Part<RunWindow>> {
+    pub(super) fn part(&self) -> Option<Part<Shared<RunWindow>>> {
         self.ask.as_ref()?;
         Some(match self.stored.as_ref() {
-            Some((stored, asked)) => match &stored.read {
-                Ok(Some(Some(w))) => Part::Read(RunWindow {
-                    asked: asked.clone(),
-                    total: w.total,
-                    all: w.all,
-                    offset: w.offset,
-                    runs: w.runs.iter().map(run).collect(),
-                }),
+            Some((stored, _)) => match &stored.read {
+                Ok(Some(Some(window))) => Part::Read(window.clone()),
                 Ok(Some(None)) => Part::Unknown {
                     why: OLDER_STORE.into(),
                 },
@@ -69,6 +66,16 @@ impl Reader {
                 why: NOT_READ.into(),
             },
         })
+    }
+}
+
+fn window(asked: &RunsAsk, w: &kept::Window) -> RunWindow {
+    RunWindow {
+        asked: asked.clone(),
+        total: w.total,
+        all: w.all,
+        offset: w.offset,
+        runs: w.runs.iter().map(run).collect(),
     }
 }
 

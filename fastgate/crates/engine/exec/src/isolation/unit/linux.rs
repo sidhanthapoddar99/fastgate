@@ -1,51 +1,17 @@
-//! What the Linux backends do with a unit once it exists: start work in it, count its processes,
-//! stop them, and answer for it by its name alone.
+//! What the Linux backends do with a unit once it exists: count its processes, stop them, and
+//! answer for it by its name alone.
 
 use super::{Os, Unit};
 use crate::capabilities::{CapEvent, Evidence, PeakKind, Proof};
 use crate::isolation::handle::{Census, Handle, Membership, Presence};
-use crate::isolation::held::{self, Held};
 use crate::isolation::stop::{StopSent, StopStep};
-use crate::isolation::systemd::scope::{Environment, startup_prefix};
 use crate::isolation::{group, systemd};
 use fastgate_base::process::{Alive, Birth, Identity};
 use rustix::process::Signal;
 use std::collections::BTreeSet;
-use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 impl Unit {
-    /// Starts `command` in this unit, held behind the startup shell, which writes `marker` just
-    /// before the workload's exec. A systemd unit takes work only in a target's slice, in a scope
-    /// of its own that holds the process before it is returned.
-    pub(in crate::isolation) fn spawn(&self, command: &Command, marker: &Path) -> io::Result<Held> {
-        match &self.os {
-            Os::Target { slice } => {
-                let prefix = startup_prefix(Some(slice), marker, &[], Environment::default())
-                    .map_err(io::Error::other)?;
-                let child = held::launch(prefix, command, &[], held::Place::Beside)?;
-                if let Err(why) = slice.place(child.id()) {
-                    return Err(held::refuse(child, why));
-                }
-                held::hold(child, None)
-            }
-            Os::Group => {
-                let prefix = startup_prefix(None, marker, &[], Environment::default())
-                    .map_err(io::Error::other)?;
-                held::hold(
-                    held::launch(prefix, command, &[], held::Place::Beside)?,
-                    None,
-                )
-            }
-            Os::Enclosing { .. } | Os::Slice { .. } | Os::Recorded { .. } => Err(io::Error::other(
-                "a systemd unit takes work only in a target's slice",
-            )),
-            #[cfg(any(test, feature = "test-isolation"))]
-            Os::Fake(fake) => fake.spawn(command, marker),
-        }
-    }
-
     /// The folders of the slices that hold this unit's work. A run in its lease's slice shares that
     /// slice with its launcher and with this process, so its work is in its targets' slices.
     fn folders(&self) -> Vec<PathBuf> {
@@ -60,7 +26,7 @@ impl Unit {
     /// Whether the unit holds a process now.
     pub fn census(&self) -> Census {
         match &self.os {
-            Os::Enclosing { .. } | Os::Slice { .. } | Os::Target { .. } | Os::Recorded { .. } => {
+            Os::Enclosing { .. } | Os::Slice { .. } | Os::Recorded { .. } => {
                 let members = self
                     .folders()
                     .iter()
@@ -106,7 +72,7 @@ impl Unit {
                     .stop_owned(ownership, step == StopStep::Hard)
                     .map_err(|error| error.to_string())?;
             }
-            Os::Enclosing { .. } | Os::Slice { .. } | Os::Target { .. } => {
+            Os::Enclosing { .. } | Os::Slice { .. } => {
                 for dir in self.folders() {
                     crate::isolation::signal::Tree::Slice(&dir).signal(signal)?;
                 }
@@ -134,7 +100,7 @@ impl Unit {
             escaped: 0,
         };
         match &self.os {
-            Os::Enclosing { .. } | Os::Slice { .. } | Os::Target { .. } | Os::Recorded { .. } => {
+            Os::Enclosing { .. } | Os::Slice { .. } | Os::Recorded { .. } => {
                 base(kernel_kills(self.dir().expect("a slice unit has a folder")))
             }
             // A group holds no limit, so no limit can act on it.

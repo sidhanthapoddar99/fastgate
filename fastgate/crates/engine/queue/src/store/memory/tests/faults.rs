@@ -111,14 +111,21 @@ fn an_unverified_orphan_does_not_hold_the_floor_when_nothing_can_be_written() {
     let dir = tempfile::tempdir().expect("fixture");
     let (queue, watch) = queue(dir.path());
     let (_a, older, _) = running(&queue, dir.path(), "older");
-    let (lease, legacy, _) = running(&queue, dir.path(), "legacy");
+    let (lease, orphan, _) = running(&queue, dir.path(), "orphan");
     let store = &queue.store;
+    let (mut supervisor, mut member) = unanchored_group(store, &orphan);
     memory(&watch, 512 << 10);
-    assert_eq!(told(store, &watch, &[&older]), [""; 0], "legacy is elected");
-    lose_legacy_supervisor(store, &legacy);
+    let elected = told(store, &watch, &[&older]);
+    supervisor.kill().expect("kill owned supervisor");
+    supervisor.wait().expect("reap supervisor");
     lease.release().expect("release starter");
-    let _full = Full::new(store);
-    assert_eq!(told(store, &watch, &[&older]), ["older"]);
+    let full = Full::new(store);
+    let next = told(store, &watch, &[&older]);
+    drop(full);
+    let _ = member.kill();
+    member.wait().expect("reap fixture");
+    assert_eq!(elected, [""; 0], "the orphan is elected");
+    assert_eq!(next, ["older"]);
 }
 
 #[test]

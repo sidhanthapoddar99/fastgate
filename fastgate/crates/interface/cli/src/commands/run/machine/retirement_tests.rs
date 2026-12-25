@@ -21,7 +21,7 @@ fn cleaned_up(
         admission: &crate::frame::admission::Waits::new(None),
         live: None,
         run_config: None,
-        insight_receipts: None,
+        gate_times: None,
         after_answer: None,
         event_address: None,
         json: false,

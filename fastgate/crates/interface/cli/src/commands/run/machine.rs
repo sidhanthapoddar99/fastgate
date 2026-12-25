@@ -723,6 +723,7 @@ pub(super) fn gate_launch(
     Ok(outcome)
 }
 
+/// Hands the times of the run that ended with `outcome` on to the end of its command.
 fn keep_timings(
     ctx: &Ctx<'_>,
     home: &Home,
@@ -730,29 +731,13 @@ fn keep_timings(
     outcome: &Outcome,
     rows: Vec<crate::runview::record::Pending>,
 ) {
-    if rows.is_empty() {
+    let Some(times) = ctx.gate_times else {
+        crate::runview::record::defer(ctx.live, home, work.project, work.loaded, rows);
         return;
-    }
-    use crate::runview::record::{self, History};
-    if ctx.live.is_none() && work.worker_command.is_some() {
-        if let Some(receipts) = ctx.insight_receipts {
-            let mut receipts = receipts
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            receipts.extend(rows.iter().filter_map(|row| row.memory.clone()).take(128));
-        }
-        // The native ladder consumes this verified run before its outer report is written.
-        let history = History {
-            home: home.clone(),
-            project: work.project.clone(),
-            root: work.loaded.root.clone(),
-            rows,
-            configured: Default::default(),
-        };
-        record::settle(Some(history), None, outcome.exit_code(true));
-    } else {
-        record::defer(ctx.live, home, work.project, work.loaded, rows);
-    }
+    };
+    // The end of this run judges them, not that of the gate, which other rungs decide too.
+    let exit = outcome.exit_code(true);
+    fastgate_base::sync::lock(times).extend(rows.into_iter().map(|row| row.after(exit)));
 }
 
 pub(in crate::commands) fn selected_leaves<'a>(

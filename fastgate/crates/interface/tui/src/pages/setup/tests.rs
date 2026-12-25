@@ -219,7 +219,7 @@ fn an_ability_that_the_view_does_not_know_shows_its_own_words() {
 #[test]
 fn a_disk_that_cannot_be_asked_says_why_and_what_helps() {
     let mut doc = story();
-    if let Some(Part::Read(disks)) = &mut doc.disks {
+    if let Part::Read(disks) = &mut doc.disks {
         for disk in &mut disks.disks {
             disk.wear = Part::Unknown {
                 why: "the udisks service is not running".into(),
@@ -257,7 +257,7 @@ fn a_disk_that_cannot_be_asked_says_why_and_what_helps() {
 fn other_versions_are_compared_by_number() {
     let ran = |version: &str| {
         let mut doc = story();
-        if let Some(Part::Read(c)) = &mut doc.commands {
+        if let Part::Read(c) = &mut doc.commands {
             c.runs.iter_mut().for_each(|r| r.fastgate = version.into());
         }
         full(doc, "")

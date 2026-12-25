@@ -140,7 +140,6 @@ Every error code, its exit code and its title:
   FG2037  2  this setting is never overridden by fastgate
   FG2038  2  invalid --set override or disallowed key
   FG2039  2  a profile package override names no crate in this project
-  FG2040  2  this version cannot run the tests with this tool yet
   FG2041  2  the test tool cannot leave out exactly one case
   FG2042  2  a skipped case runs again, because its entry is over
   FG2043  2  this command requires a project with .fastgate/fastgate.yaml

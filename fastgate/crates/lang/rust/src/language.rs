@@ -2,6 +2,7 @@
 //! limit, its doctest IDs, and where Cargo's outputs go.
 
 use crate::{builds, jobs, runner};
+use fastgate_base::toolchain_files;
 use fastgate_run::CaseId;
 use fastgate_run::contract::{Runner, Schedule};
 use fastgate_run::database::Databases;
@@ -106,7 +107,7 @@ impl Language for Rust<'_> {
 
     fn setting(&self, name: &str) -> Option<Setting> {
         let manifest = ["Cargo.toml", "Cargo.lock"].contains(&name);
-        (manifest || crate::pass::TOOLCHAIN_FILES.contains(&name)).then_some(Setting::Found)
+        (manifest || toolchain_files::NAMES.contains(&name)).then_some(Setting::Found)
     }
 
     fn pass_inputs(

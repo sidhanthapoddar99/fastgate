@@ -229,7 +229,7 @@ impl Lease {
         wait: StartWait,
         setup: impl FnOnce(&mut Command),
     ) -> fastgate_diag::Result<Launch> {
-        let create = self.slice_creator(MemoryHigh::Unlimited)?;
+        let create = slice_creator(MemoryHigh::Unlimited);
         self.launch_configured(argv, wait, setup, create, LaunchBinding::default())
     }
 
@@ -262,7 +262,7 @@ impl Lease {
             }
             Role::WriteCapped(bytes) => binding.write_cap = Some(bytes),
         }
-        let create = self.slice_creator(binding.memory_high)?;
+        let create = slice_creator(binding.memory_high);
         match self.launch_configured(argv, wait, setup, create, binding)? {
             Launch::Cancelled => Ok(None),
             Launch::Started(mut started) => {
@@ -271,26 +271,6 @@ impl Lease {
                 started.wait_with(interrupt, observe, coordinated).map(Some)
             }
         }
-    }
-
-    /// Asks systemd for the run's slice through a client that holds the lease's lock too. So once
-    /// the lease reads as free, the request was sent or never will be.
-    fn slice_creator(
-        &self,
-        memory_high: MemoryHigh,
-    ) -> fastgate_diag::Result<
-        impl FnOnce(&Slice, &str, u64, u32) -> Result<SliceOwnership, RunError> + use<>,
-    > {
-        let lock = match &self.file {
-            Some(held) => Some(
-                held.share()
-                    .map_err(|e| crate::store::io(held.path(), "shared", &e))?,
-            ),
-            None => None,
-        };
-        Ok(move |slice: &Slice, ack: &str, bytes, weight| {
-            slice.create_held(lock, ack, bytes, weight, memory_high)
-        })
     }
 
     fn launch_configured(
@@ -722,6 +702,15 @@ impl Lease {
         unlock_start(a, &self.store)?;
         launch.sync()?;
         Ok(true)
+    }
+}
+
+/// What asks systemd for a run's slice.
+fn slice_creator(
+    memory_high: MemoryHigh,
+) -> impl FnOnce(&Slice, &str, u64, u32) -> Result<SliceOwnership, RunError> {
+    move |slice: &Slice, ack: &str, bytes, weight| {
+        slice.create_limited(ack, bytes, weight, memory_high)
     }
 }
 

@@ -215,7 +215,7 @@ fn a_key_acts_on_the_row_that_was_drawn_not_on_one_that_came_with_it() {
             1 if frame.contains("How did each run go") => {
                 step = 2;
                 let mut doc = story();
-                if let Some(Part::Read(c)) = &mut doc.commands {
+                if let Part::Read(c) = &mut doc.commands {
                     c.runs.remove(0);
                 }
                 // The document stands before the key in the queue.

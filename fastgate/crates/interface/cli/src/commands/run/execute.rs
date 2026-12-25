@@ -186,7 +186,8 @@ fn setup(
         picked
             .warnings
             .extend(crate::commands::cache::record_limit(&home, project, loaded));
-        AfterAnswer::leave(ctx, loaded, &picked.targets, (&home, project));
+        let advice = crate::commands::insights::asked(ctx, loaded);
+        AfterAnswer::leave(ctx, loaded, &picked.targets, (&home, project), advice);
         fastgate_store::logs::started::Started::now("run").keep(&home, project, &worktree);
     }
     let logs = runview::managed_logs(loaded, &home, log_flag(args))?;

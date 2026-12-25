@@ -7,20 +7,19 @@
 mod doctests;
 mod local;
 
+use crate::cargo_files::config_base;
 use crate::metadata::{
     Query,
     graph::{Metadata, Package},
 };
 use fastgate_base::executable::{candidates, relative_entry};
 use fastgate_base::ignored::CARGO_TAG;
+use fastgate_base::toolchain_files;
 use fastgate_run::language::{Ask, Fact, Ignored, PassInputs, ToolQuery};
 use fastgate_workspace::config::{Run, RunKind};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-
-/// The files that name a folder's toolchain, first the one that wins.
-pub(crate) const TOOLCHAIN_FILES: [&str; 2] = ["rust-toolchain", "rust-toolchain.toml"];
 
 /// The keys of a config's `build` table, also read from the environment, that name a program Cargo
 /// runs around the compiler or for doctests.
@@ -365,23 +364,22 @@ fn settings(
                 config.display()
             ));
         }
-        // Cargo reads a path in a config from the folder that holds the config's own folder.
-        let base = config.parent().and_then(Path::parent).unwrap_or(cwd);
+        let base = config_base(config).unwrap_or(cwd);
         for words in programs(doc) {
             found.program(base, search, home, words)?;
         }
         Ok(())
     })?;
-    toolchain_files(cwd, found)?;
+    nearest_toolchain(cwd, found)?;
     Ok(runtime)
 }
 
 /// Records the toolchain files from `cwd` up to the first folder that has one, because rustup
 /// looks no further up.
-fn toolchain_files(cwd: &Path, found: &mut Found) -> Result<(), String> {
+fn nearest_toolchain(cwd: &Path, found: &mut Found) -> Result<(), String> {
     for folder in cwd.ancestors() {
         let mut names = false;
-        for name in TOOLCHAIN_FILES {
+        for name in toolchain_files::NAMES {
             names |= found.file(&folder.join(name), false)?;
         }
         if names {

@@ -154,7 +154,7 @@ fn a_wait_for_threads_or_for_memory_counts_whole_and_another_wait_does_not() {
     let runs = [
         queued("narrow", 60, "threads", 60, 10),
         queued("wide", 0, "narrow", 30, 10),
-        queued("line", 0, "behind-lock", 30, 10),
+        queued("line", 0, "behind-alone", 30, 10),
         queued("floor", 0, "floor", 50, 10),
     ];
     let found = find(&runs);
@@ -582,8 +582,8 @@ fn a_suggestion_wins_the_end_of_its_target_or_no_more_than_was_measured_of_it() 
     let wins = |key: &str, most: Option<Duration>| costs.can_win((key, 0), 0, most.map(Most::from));
     assert_eq!(wins("FG6911:test:api:", None), Ok(secs(87)));
     let one = "FG6910:test:api:cart::empties";
-    let image = "FG6919:test:api:";
-    for key in [one, image] {
+    let setup = "FG6920:test:api:";
+    for key in [one, setup] {
         assert_eq!(wins(key, Some(secs(10))), Ok(secs(17)));
         // Without a measured time its whole target would be a promise that neither can keep.
         assert_eq!(wins(key, None), Err(NoTime::Unknown));

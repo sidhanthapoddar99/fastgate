@@ -11,7 +11,8 @@ use crate::isolation::systemd::client::property;
 impl Slice {
     /// Settles the unproved launch that `claim` describes, and answers as
     /// [`Self::unstarted_ownership`] does: `None` once nothing of it is left, the bound slice that
-    /// must still be stopped, or why the launch may yet start. The launch's client must be gone.
+    /// must still be stopped, or why the launch may yet start. The process that asked for the
+    /// launch must be gone.
     pub fn settle_submission(&self, claim: &str) -> Result<Option<SliceOwnership>, String> {
         if !bus::holds(&self.name, client::deadline())? {
             return Ok(None);

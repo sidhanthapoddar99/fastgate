@@ -115,8 +115,6 @@ fn text_masks() -> &'static [(Regex, &'static str)] {
     static ALL: OnceLock<Vec<(Regex, &'static str)>> = OnceLock::new();
     ALL.get_or_init(|| {
         [
-            // Advice about how long the last runs took, which a busy machine alone can cause.
-            (r"(?s),\n  \x22insights\x22: [\[{]\n.*?\n  [\]}]", ""),
             // What set the end of a run, which it says once that took 5 seconds.
             (r"(?m)^.* set the end of the run\n", ""),
             (
@@ -358,13 +356,7 @@ fn masked(text: &str) -> String {
 }
 
 #[test]
-fn advice_and_a_hex_name_without_a_letter_are_masked() {
-    let advice = "{\n  \"ok\": true,\n  \"insights\": [\n    {\n      \"files\": []\n    }\n  ],\n  \"next\": []\n}";
-    assert_eq!(masked(advice), "{\n  \"ok\": true,\n  \"next\": []\n}");
-    let of_a_gate = advice
-        .replace(": [\n    {", ": {\n    \"top\": {")
-        .replace("}\n  ],", "}\n  },");
-    assert_eq!(masked(&of_a_gate), masked(advice));
+fn a_hex_name_without_a_letter_is_masked() {
     assert_eq!(
         masked("<project-name>-790371414696"),
         "<project-name>-<hex>"

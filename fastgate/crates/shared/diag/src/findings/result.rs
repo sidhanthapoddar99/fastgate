@@ -127,11 +127,6 @@ impl UnitResult {
         self
     }
 
-    pub fn with_stale_build_guard(mut self, guard: Option<crate::StaleBuildGuard>) -> Self {
-        self.stale_build_guard = guard.map(Box::new);
-        self
-    }
-
     pub fn name(&self) -> &str {
         &self.name
     }

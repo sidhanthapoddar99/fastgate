@@ -3,20 +3,6 @@
 use crate::doc::{ConfigRow, ConfigView, Part};
 use fastgate_workspace::config::{LoadOptions, LoadedGlobal, show};
 
-pub(crate) struct Read {
-    pub(crate) view: Part<ConfigView>,
-    pub(crate) explicit_project: Option<String>,
-}
-
-impl Read {
-    pub(crate) fn from_view(view: Part<ConfigView>) -> Self {
-        Self {
-            view,
-            explicit_project: None,
-        }
-    }
-}
-
 /// Every value in force, set or not, with its source: the project's, and the machine's own from
 /// `global`, or a warning that says why those could not be read. A folder with no project file is
 /// `none`; a config that does not load is unknown, with the loader's own messages.
@@ -24,7 +10,7 @@ pub(crate) fn read(
     options: &LoadOptions,
     global: Result<&LoadedGlobal, &String>,
     now_ms: u64,
-) -> Read {
+) -> Part<ConfigView> {
     let loaded = match fastgate_workspace::config::load(options) {
         Ok(loaded) => loaded,
         Err(faults) => {
@@ -36,21 +22,20 @@ pub(crate) fn read(
             let missing = faults
                 .iter()
                 .any(|d| d.code.id == fastgate_diag::codes::config::NOT_FOUND.id);
-            return Read::from_view(if missing {
-                Part::None { why }
-            } else {
-                Part::Unknown { why }
-            });
+            return match missing {
+                true => Part::None { why },
+                false => Part::Unknown { why },
+            };
         }
     };
-    config_view(&loaded, global, now_ms)
+    Part::Read(config_view(&loaded, global, now_ms))
 }
 
 fn config_view(
     loaded: &fastgate_workspace::config::Loaded,
     global: Result<&LoadedGlobal, &String>,
     now_ms: u64,
-) -> Read {
+) -> ConfigView {
     let mut found = show::effective(loaded);
     let mut warnings: Vec<String> = loaded.warnings.iter().map(|d| d.cause.clone()).collect();
     let own = match loaded.written() {
@@ -65,15 +50,12 @@ fn config_view(
         )),
     }
     found.sort_by(|a, b| a.key.cmp(&b.key));
-    Read {
-        view: Part::Read(ConfigView {
-            root: loaded.root.clone(),
-            file: loaded.file.clone(),
-            rows: found.into_iter().map(row_view).collect(),
-            warnings,
-            read_at_ms: now_ms,
-        }),
-        explicit_project: loaded.config.project_id.clone(),
+    ConfigView {
+        root: loaded.root.clone(),
+        file: loaded.file.clone(),
+        rows: found.into_iter().map(row_view).collect(),
+        warnings,
+        read_at_ms: now_ms,
     }
 }
 
@@ -106,7 +88,7 @@ mod tests {
         std::fs::write(home.path().join("fastgate.toml"), global).unwrap();
         let global = load_global(home.path()).map_err(|_| "line 1 is no TOML".to_owned());
         let options = LoadOptions::files_only(Find::Upward(root.path().into()));
-        match read(&options, global.as_ref(), 5).view {
+        match read(&options, global.as_ref(), 5) {
             Part::Read(view) => view,
             other => panic!("{other:?}"),
         }
@@ -153,7 +135,7 @@ mod tests {
             home: Some(home.path().into()),
             ..LoadOptions::files_only(Find::Upward(root.path().into()))
         };
-        let Part::Read(view) = read(&options, global.as_ref(), 5).view else {
+        let Part::Read(view) = read(&options, global.as_ref(), 5) else {
             panic!("the project loads");
         };
         let named = |key: &str| view.rows.iter().filter(|row| row.key == key).count();

@@ -119,7 +119,7 @@ fn a_day_adds_up_its_runs_and_counts_those_not_measured() {
     }
     let totals: String = one(
         dir.path(),
-        "SELECT runs || ' ' || write_bytes || ' ' || write_unknown || ' ' || cpu_unknown FROM day_total",
+        "SELECT runs || ' ' || write_bytes || ' ' || write_unknown || ' ' || cpu_unknown FROM target_day",
     );
     assert_eq!(totals, "3 12 1 3");
     let kept: String = one(
@@ -147,12 +147,12 @@ fn a_reused_pass_saves_the_time_of_the_run_that_earned_it_and_is_no_run() {
     keep(&mut store, &again);
     let day: String = one(
         dir.path(),
-        "SELECT runs || ' ' || reused || ' ' || saved_ns || ' ' || write_unknown FROM day_total WHERE target = 't'",
+        "SELECT runs || ' ' || reused || ' ' || saved_ns || ' ' || write_unknown FROM target_day WHERE target = 't'",
     );
     assert_eq!(day, "1 1 3000000000 0");
     let uncounted: i64 = one(
         dir.path(),
-        "SELECT saved_unknown FROM day_total WHERE target = 'never-seen'",
+        "SELECT saved_unknown FROM target_day WHERE target = 'never-seen'",
     );
     assert_eq!(uncounted, 1, "the day says its saved time is too low");
     let unknown: Option<i64> = one(
@@ -214,7 +214,7 @@ fn a_target_that_never_started_is_kept_and_not_counted() {
     });
     keep(&mut store, &c);
     let rows: i64 = one(dir.path(), "SELECT count(*) FROM command_target");
-    let days: i64 = one(dir.path(), "SELECT count(*) FROM day_total");
+    let days: i64 = one(dir.path(), "SELECT count(*) FROM target_day");
     assert_eq!((rows, days), (1, 0));
 }
 
@@ -283,7 +283,7 @@ fn cleared(store: &mut Store, days: i64) {
 const KEPT: [&str; 5] = [
     "command_run",
     "command_target",
-    "day_total",
+    "target_day",
     "command_day",
     "failure_cause",
 ];

@@ -47,13 +47,12 @@ Do not wait for the time limit. Run that test alone with `--case`, and look for 
 
 ## Suggestions for a faster suite
 
-`fastgate improve` lists what would make the project's runs faster, with the time that it can win at most, the most first (`19_analyze.md` § What is worth doing). `fastgate run --json` and `gate --json` hold the same in `insights`, with a `message`, the numbers in `evidence` and a `next` command. A suggestion never changes a verdict. `show-insights: false` hides them after a run.
+`fastgate improve` lists what would make the project's runs faster, with the time that it can win at most, the most first (`19_analyze.md` § What is worth doing). With `--json`, each one in `tracked` has a `message` and a `next` command. No run or gate works them out for its own report, so ask for them when you want them. A suggestion never changes a verdict. At a terminal a person sees the new ones after the verdict; `show-insights: false` hides them there.
 
 | Code | It says | Do |
 |---|---|---|
 | FG6910 | one test decides when the group ends | split that test, or make it faster |
 | FG6918 | one group takes a minute or more, and its time spreads over several parts | cut it into several groups along the parts that it names, so a change runs only the one that it reaches |
-| FG6919 | a database runs on an image built for Alpine | take the Debian image, which needs less processor time. Look first for tests that expect text in Alpine's order |
 | FG6920 | the setup of the tests takes more time than the tests | give the fixture that it names a wider scope, or make it cheaper |
 | FG6921 | a `limit` or `case-limit` in the config is ten times what the tests need | write the value that it names |
 | FG6922 | a group was never red in 100 runs or more | no reason to delete it. Read what it guards, tell the user, and propose `when: asked` only when that seldom changes |

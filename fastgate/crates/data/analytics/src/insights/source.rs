@@ -1,4 +1,4 @@
-//! Assemble comparable samples from the retained timing rows and settled reports.
+//! Assemble comparable samples from the retained timing rows and what the ends of the runs left.
 
 mod output;
 
@@ -13,11 +13,9 @@ pub(super) fn history(
     home: &Path,
     project: &ProjectId,
     observed: &Observations,
-    current: &[records::CurrentRun<'_>],
     deadline: Instant,
-    checkpointed_only: bool,
 ) -> fastgate_diag::Result<Input> {
-    let records = records::read(home, project.as_str(), deadline, checkpointed_only, current)?;
+    let records = records::read(home, project.as_str(), deadline)?;
     let logs = Area::Logs.path(home).join(project.folder_name());
     let mut output = output::Reports::new(&logs, deadline);
     let mut targets: Vec<Target> = records
@@ -30,8 +28,8 @@ pub(super) fn history(
         own: Own::exact(&unit.wall_ms),
         ..empty(unit.name.clone(), unit.kind)
     }));
-    for memory in &observed.memory {
-        assign(&mut targets, &memory.sample);
+    for sample in observed.fresh_memory(fastgate_base::time::now_ms()) {
+        assign(&mut targets, sample);
     }
     let gates = observed
         .gates
@@ -120,7 +118,6 @@ fn empty(name: String, kind: UnitKind) -> Target {
         case_runs: 0,
         log_bytes: Vec::new(),
         memory: None,
-        database: None,
         runs: Vec::new(),
         red: false,
         record: None,
@@ -130,13 +127,8 @@ fn empty(name: String, kind: UnitKind) -> Target {
 
 /// Gives each measured test target what the project's config says of it.
 pub(super) fn configure(targets: &mut [Target], configured: Configured) {
-    let Configured {
-        databases,
-        targets: mut settings,
-    } = configured;
+    let mut settings = configured.targets;
     for target in targets.iter_mut().filter(|t| t.kind == UnitKind::Test) {
-        let mut databases = databases.iter();
-        target.database = databases.find(|d| d.target == target.name).cloned();
         target.settings = settings.remove(&target.name);
     }
 }

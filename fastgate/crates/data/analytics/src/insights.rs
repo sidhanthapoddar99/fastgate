@@ -1,48 +1,47 @@
-//! Per-project suggestions from recorded work. An unchanged gate never refreshes this data.
+//! Per-project suggestions from recorded work. A run or gate only leaves its numbers, with [`note`].
+//! The suggestions are worked out when somebody asks: [`refresh`] keeps them, and a [`View`] does not.
 
 mod cache;
 mod detect;
+mod look;
 mod source;
 pub mod track;
+mod view;
 
-pub use crate::timings::insights::CurrentRun;
 pub use detect::{Insight, Most, UnitKind, Wins, most_wins, to_do, wins};
+pub use view::{Current, ReadConfig, View};
 
 use fastgate_store::{Home, ProjectId};
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::BTreeMap,
-    io,
-    path::Path,
-    time::{Duration, Instant},
-};
-
-/// The cold scan stays off cached verdicts and gives back control quickly after a real run.
-const READ_BUDGET: Duration = Duration::from_millis(175);
+use std::{collections::BTreeMap, io, path::Path};
 
 #[derive(Clone, Default, Debug, Deserialize, Serialize)]
 pub struct Snapshot {
+    /// The end of the newest command that it knows.
     pub read_at_ms: u64,
     pub suggestions: Vec<Insight>,
-    /// Only suggestions new or materially worse since the last published snapshot.
+    /// Only suggestions new or materially worse since the look before it.
     pub new_or_worse: Vec<Insight>,
 }
 
-/// Measurements already available to the settled invocation. Callers must use exact grant pairs.
-#[derive(Default)]
-pub struct Observation<'a> {
-    pub current: Vec<CurrentRun<'a>>,
+/// What the end of a run or gate knows and the store does not keep. Callers must use exact grant
+/// pairs.
+#[derive(Debug, Default)]
+pub struct Observation {
     pub gate: Option<GateSample>,
     pub native_units: Vec<NativeUnit>,
     pub memory: Vec<MemorySample>,
-    pub configured: Configured,
+}
+
+impl Observation {
+    fn is_empty(&self) -> bool {
+        self.gate.is_none() && self.native_units.is_empty() && self.memory.is_empty()
+    }
 }
 
 /// What the project's config says of its test targets now, also of one that did not run this time.
 #[derive(Clone, Debug, Default)]
 pub struct Configured {
-    /// Every target with a database whose server is known.
-    pub databases: Vec<Database>,
     /// The settings of each target, by its name.
     pub targets: BTreeMap<String, TargetSettings>,
 }
@@ -64,16 +63,6 @@ pub struct TimeLimit {
     pub ms: u64,
     /// The file and line that say it.
     pub place: String,
-}
-
-/// The server that gives a target's cases their databases.
-#[derive(Clone, Debug)]
-pub struct Database {
-    pub target: String,
-    /// The image, as the project's config names it.
-    pub image: String,
-    /// What a server of the image answers to `SELECT version()`.
-    pub version: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -156,34 +145,24 @@ impl MemorySample {
     }
 }
 
-/// Recompute after executed work. Contention and unreadable evidence leave the last snapshot alone.
-/// The caller hands the snapshot to the write that keeps its command, which follows what it held.
-pub fn refresh(home: &Home, project: &ProjectId, observation: Observation<'_>) -> Option<Snapshot> {
-    cache::refresh(home, project, observation, Instant::now() + READ_BUDGET)
+/// Keeps what the end of a run or gate knows for the next look. It reads no history. While another
+/// command writes here, the numbers of this one are left out, because nothing waits for advice.
+pub fn note(home: &Home, project: &ProjectId, seen: Observation) {
+    if seen.is_empty() {
+        return;
+    }
+    if let Some(mut held) = cache::Held::take(home, project) {
+        let now = fastgate_base::time::now_ms();
+        held.saved.observations.insert(seen, now);
+        held.write();
+    }
 }
 
-/// A one-shot, read-only view for a project without a cached snapshot. It reads only checkpointed
-/// timings, so opening status never creates SQLite side files or falsely records a notice.
-pub fn preview(home: &Path, project: &ProjectId) -> io::Result<Option<Snapshot>> {
-    let deadline = Instant::now() + READ_BUDGET;
-    let evidence = source::history(
-        home,
-        project,
-        &cache::Observations::default(),
-        &[],
-        deadline,
-        true,
-    )
-    .map_err(|why| io::Error::other(why.cause.clone()))?;
-    if evidence.targets.is_empty() && evidence.gates.is_empty() {
-        return Ok(None);
-    }
-    let suggestions = cache::suggestions(&evidence);
-    Ok(Some(Snapshot {
-        read_at_ms: fastgate_base::time::now_ms(),
-        suggestions,
-        new_or_worse: Vec::new(),
-    }))
+/// Works out the suggestions when a run or gate has ended since the last look, keeps them and
+/// moves the history that [`track`] reads. `None` when no look was due, or when the evidence cannot
+/// be read, which leaves the last look alone.
+pub fn refresh(home: &Home, project: &ProjectId, configured: Configured) -> Option<Snapshot> {
+    look::refresh(home, project, configured)
 }
 
 /// Sets the status of one of `project`'s suggestions in the home's store, as a person chose it
@@ -200,14 +179,9 @@ pub fn set_status(
     track::set_in(&mut store, project.as_str(), named, status, (now, fastgate))
 }
 
-/// Read one saved snapshot without opening the timing store or writing anything.
+/// What the last look of [`refresh`] found, without opening the store or writing anything.
 pub fn read(home: &Path, project: &ProjectId) -> io::Result<Option<Snapshot>> {
-    cache::read(home, project)
-}
-
-/// List saved per-project snapshots, including projects whose timing rows are no longer recent.
-pub fn read_projects(home: &Path) -> io::Result<Vec<(String, Snapshot)>> {
-    cache::read_projects(home)
+    Ok(cache::load(home, project)?.and_then(cache::Saved::looked))
 }
 
 #[cfg(test)]
