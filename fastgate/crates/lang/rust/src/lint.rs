@@ -148,7 +148,7 @@ impl Language for Rust<'_> {
             return Ok(Err("Cargo evidence requires its workspace inventory".into()));
         }
         Ok(Ok(Report {
-            findings: crate::rustfmt::report::read(&out.stdout, place)?,
+            findings: crate::rustfmt::report::read(out, place)?,
             ..Report::default()
         }))
     }

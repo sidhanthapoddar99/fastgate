@@ -94,11 +94,6 @@ pub(crate) fn read_native(
             "it exited {code}, which it does not use for findings"
         ));
     }
-    if !crate::tools::reports_on_stderr(tool) && !out.stderr.is_empty() {
-        return Err(format!(
-            "it wrote unexpected output on stderr and exited {code}"
-        ));
-    }
     // A reader's outer fault is its whole sentence; the inner one is told with the exit code.
     let report = match crate::tools::report(tool, exit, code, out, place) {
         Some(read) => read?,

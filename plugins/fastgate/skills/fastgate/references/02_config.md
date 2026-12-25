@@ -165,12 +165,12 @@ A check counts the files of its boundary, those of the boundaries in `uses`, its
 
 fastgate leaves these out by itself:
 
-- **docs:** Markdown, `docs/`, README, LICENSE and CHANGELOG, also when Git tracks them;
+- **docs:** Markdown, README, LICENSE and CHANGELOG, and in a folder named `docs` every file that is neither code nor a project file such as `package.json`, also when Git tracks them;
 - **what Git does not track** in dependency folders such as `node_modules` and `.venv`, build output such as `target`, `dist` and `build`, tool caches, reports and logs.
 
 A file that Git tracks counts, also in such a folder. A doc that Rust or C code includes in the program counts by itself.
 
-**A doc below `paths` does not count, and a doc in `reads` does.** This is the most common way to a wrong pass: a test opens a Markdown file or something in `docs/`, someone edits it, and the old pass still answers. `reads` counts everything that it names, also with a glob:
+**A doc below `paths` does not count, and a doc in `reads` does.** This is the most common way to a wrong pass: a test opens a Markdown file or a picture in `docs/`, someone edits it, and the old pass still answers. `reads` counts everything that it names, also with a glob:
 
 ```yaml
 # .fastgate/boundaries/site.yaml

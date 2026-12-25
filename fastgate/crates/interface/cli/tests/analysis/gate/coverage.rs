@@ -11,11 +11,11 @@ fn changed_source_outside_all_boundaries_triggers_no_rung() {
     fs::write(root.join("outside.ts"), "export const outside = 1;\n").unwrap();
     fs::create_dir_all(root.join("app/docs")).unwrap();
     fs::write(
-        root.join("app/docs/example.ts"),
+        root.join("app/docs/example.txt"),
         "export const example = 1;\n",
     )
     .unwrap();
-    git(root, &["add", "outside.ts", "app/docs/example.ts"]);
+    git(root, &["add", "outside.ts", "app/docs/example.txt"]);
     let report = gate(&sample, &["--changed"], 0);
     assert_eq!(
         statuses(&report),
@@ -34,7 +34,12 @@ fn changed_source_requires_native_coverage() {
     }
     let sample = fixture();
     let root = sample.dir.path();
-    fs::write(root.join("app/uncovered.ts"), "export const outside = 1;\n").unwrap();
+    // A folder named `docs` makes no document of code.
+    let files = ["app/docs/page.ts", "app/uncovered.ts"];
+    fs::create_dir_all(root.join("app/docs")).unwrap();
+    for file in files {
+        fs::write(root.join(file), "export const outside = 1;\n").unwrap();
+    }
     let uncovered = gate(&sample, &["--changed"], 3);
     assert_eq!(
         statuses(&uncovered)[..2],
@@ -42,17 +47,11 @@ fn changed_source_requires_native_coverage() {
     );
     for rung in &uncovered["rungs"].as_array().unwrap()[..2] {
         let diagnostics = rung["details"]["diagnostics"].as_array().unwrap();
-        assert!(
-            diagnostics.iter().any(|d| {
-                d["code"] == "FG9016"
-                    && d["notes"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .any(|note| note == "app/uncovered.ts")
-            }),
-            "{rung}"
-        );
+        let named = |file: &str| {
+            let mut faults = diagnostics.iter().filter(|d| d["code"] == "FG9016");
+            faults.any(|d| d["notes"].as_array().unwrap().iter().any(|note| note == file))
+        };
+        assert!(files.into_iter().all(named), "{rung}");
     }
 }
 

@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct BoundariesSection {
     /// Whether documentation counts as an input of every boundary: `exclude`, the default, leaves
-    /// Markdown, `docs/` folders, README, LICENSE and CHANGELOG out; `include` counts them like
-    /// any other file. A boundary's own `docs` wins.
+    /// Markdown, README, LICENSE, CHANGELOG and what is no code in a `docs/` folder out; `include`
+    /// counts them like any other file. A boundary's own `docs` wins.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub docs: Option<Sourced<Docs>>,
 }

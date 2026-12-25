@@ -27,6 +27,16 @@ pub const CONFIGS: [&str; 7] = [
     "setup.cfg",
 ];
 
+/// The files that say which released packages a script gets, by their names.
+pub const PACKAGES: [&str; 6] = [
+    "pyproject.toml",
+    "uv.lock",
+    "poetry.lock",
+    "requirements.txt",
+    "setup.cfg",
+    ".python-version",
+];
+
 const TEST_FOLDERS: [&str; 2] = ["test", "tests"];
 
 /// Whether the scan needs the bytes of this file.

@@ -18,10 +18,7 @@ struct Progress {
 
 pub(super) fn read(stderr: &str) -> Result<Inventory, String> {
     let mut progress = Progress::default();
-    for line in stderr.lines() {
-        let Some((_, level, text)) = log_record(line) else {
-            return Err("unexpected stderr in the ty check".into());
-        };
+    for (level, text) in stderr.lines().filter_map(log_record) {
         progress.record(level, text)?;
     }
     if !progress.finished || progress.indexed != Some(progress.sources.len()) {
@@ -35,6 +32,12 @@ pub(super) fn read(stderr: &str) -> Result<Inventory, String> {
 
 impl Progress {
     fn record(&mut self, level: &str, text: &str) -> Result<(), String> {
+        if level == "ERROR" {
+            return Err("ty reported a failure of its own".into());
+        }
+        if level == "WARN" {
+            return Ok(()); // Its remark on a setting, such as one of two config files that it left.
+        }
         if let Some(count) = text.strip_prefix("Indexed ").filter(|_| level == "INFO") {
             let count = count
                 .split_once(" file(s) in ")
@@ -60,8 +63,9 @@ impl Progress {
     }
 }
 
-/// The formatter emits a UTC date and time, then a level and the message.
-fn log_record(line: &str) -> Option<(&str, &str, &str)> {
+/// The level and the message of a record, which ty starts with a UTC date and time. `None` for a line
+/// that is no record, which says nothing of the check.
+fn log_record(line: &str) -> Option<(&str, &str)> {
     let mut parts = line.splitn(4, ' ');
     let date = parts.next()?;
     let time = parts.next()?;
@@ -76,8 +80,8 @@ fn log_record(line: &str) -> Option<(&str, &str, &str)> {
             .as_bytes()
             .iter()
             .all(|b| b.is_ascii_digit() || matches!(b, b':' | b'.'))
-        && matches!(level, "DEBUG" | "INFO" | "TRACE"))
-    .then_some((time, level, text))
+        && matches!(level, "ERROR" | "WARN" | "INFO" | "DEBUG" | "TRACE"))
+    .then_some((level, text))
 }
 
 fn quoted<'a>(text: &'a str, prefix: &str, suffix: &str) -> Option<&'a str> {

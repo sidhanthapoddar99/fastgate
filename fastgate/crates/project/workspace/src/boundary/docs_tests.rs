@@ -95,9 +95,25 @@ fn including_docs_keeps_every_other_rule() {
     let scope = super::Scope::new(&loaded.project, "spec-t").unwrap();
     assert!(scope.may_contain("spec/docs"));
     assert!(!scope.may_contain("spec/target"));
+    // Code may lie there, so a walk goes in where docs are left out too.
     loaded = lanes("", "");
     let scope = super::Scope::new(&loaded.project, "spec-t").unwrap();
-    assert!(!scope.may_contain("spec/docs"));
+    assert!(scope.may_contain("spec/docs"));
+    assert!(!scope.may_contain("spec/docs/node_modules"));
+}
+
+/// A folder `docs` leaves out its documents, and no code or project file, tracked or not.
+#[test]
+fn excluding_docs_leaves_no_code_out() {
+    let loaded = lanes("", "");
+    for tracking in [Tracked, Untracked] {
+        for path in ["spec/docs/page.tsx", "spec/docs/package.json"] {
+            assert!(counts_as(&loaded, "spec-t", path, tracking), "{path}");
+        }
+        for path in ["spec/docs/shot.png", "spec/docs/page.md"] {
+            assert!(!counts_as(&loaded, "spec-t", path, tracking), "{path}");
+        }
+    }
 }
 
 /// With docs left out, a file Git tracks is left out only as a doc: a tracked file under

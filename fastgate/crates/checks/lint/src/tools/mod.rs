@@ -8,6 +8,8 @@ mod git_ignores;
 pub mod js;
 pub(crate) mod python;
 #[cfg(test)]
+mod remarks_tests;
+#[cfg(test)]
 mod report_tests;
 pub mod state;
 #[cfg(test)]
@@ -68,14 +70,6 @@ pub(crate) fn over_limit(tool: Tool, warned: usize) -> Option<String> {
     python::over_limit(tool, warned)
 }
 
-/// Whether the tool writes its progress, inventory or findings to stderr.
-pub(crate) fn reports_on_stderr(tool: Tool) -> bool {
-    matches!(
-        tool,
-        Tool::Mypy | Tool::Ruff | Tool::Ty | Tool::Oxfmt | Tool::BunCheck
-    )
-}
-
 /// Whether the tool explicitly reports an empty input, which needs no finding to agree with.
 pub(crate) fn reports_empty_input(tool: Tool) -> bool {
     tool == Tool::Oxfmt
@@ -129,13 +123,6 @@ pub(crate) fn verify_reported(
     reported: &[String],
 ) -> invoke::Result<()> {
     python::verify_reported(unit, ctx, files, reported)
-}
-
-/// Whether a lister's whole output says it found no file, which is not a fault.
-pub(crate) fn quiet_empty_listing(tool: Tool, stdout: &str, stderr: &str) -> bool {
-    stdout.is_empty()
-        && tool == Tool::Ruff
-        && stderr == "warning: No Python files found under the given path(s)\n"
 }
 
 /// Whether the tool reads the project's other files besides the ones it checks, so the snapshot

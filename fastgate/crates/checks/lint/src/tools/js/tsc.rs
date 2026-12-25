@@ -68,7 +68,7 @@ fn preflight(
     let throwaway = stateless(unit, &mut args)?;
     let out = invoke::call(unit, ctx, &args, &grant.env)?;
     drop(throwaway);
-    if out.code == Some(0) && out.stderr.is_empty() {
+    if out.code == Some(0) {
         let files = tsc_inventory(listed(&out.stdout), place)
             .map_err(|why| invoke::unreadable(unit, why))?;
         return Ok(Preflight::Program(Inventory {

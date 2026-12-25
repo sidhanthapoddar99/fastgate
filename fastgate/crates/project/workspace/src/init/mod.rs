@@ -4,7 +4,7 @@
 
 mod cmake;
 mod cover;
-mod dotnet;
+pub(crate) mod dotnet;
 mod go;
 mod javascript;
 mod links;

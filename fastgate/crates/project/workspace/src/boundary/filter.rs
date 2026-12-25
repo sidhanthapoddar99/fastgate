@@ -44,8 +44,10 @@ impl Patterns {
             return Ok(found.clone());
         }
         let made = Arc::new(Self::new(&globs)?);
-        kept().get_or_insert_default().insert(globs, made.clone());
-        Ok(made)
+        // Another thread may have compiled the same list meanwhile. The first one stays.
+        let mut all = kept();
+        let place = all.get_or_insert_default().entry(globs);
+        Ok(place.or_insert(made).clone())
     }
 
     fn new(globs: &[String]) -> Result<Self, String> {
@@ -239,7 +241,7 @@ impl Filter {
     }
 
     fn skips_tree(&self, path: &str) -> bool {
-        ignored_tree(path, self.docs)
+        ignored_tree(path)
             || (!self.subtrees.globs.is_empty()
                 && std::path::Path::new(path)
                     .ancestors()
@@ -413,6 +415,21 @@ mod tests {
         assert!(!first.matches("src/gen/a.rs"));
         assert!(list(&["src/**"]).matches("src/gen/a.rs"));
         assert!(list(&["!src/gen/**", "src/**"]).matches("src/gen/a.rs"));
+    }
+
+    #[test]
+    fn threads_that_compile_one_list_at_once_share_it() {
+        let together = std::sync::Barrier::new(8);
+        let made: Vec<Arc<Patterns>> = std::thread::scope(|all| {
+            let compile = || {
+                together.wait();
+                list(&["at-once/**", "!at-once/gen/**"])
+            };
+            let threads: Vec<_> = (0..8).map(|_| all.spawn(compile)).collect();
+            let made = threads.into_iter().map(|one| one.join().expect("a list"));
+            made.collect()
+        });
+        assert!(made.iter().all(|one| Arc::ptr_eq(one, &made[0])));
     }
 
     /// The includes of the project stand before those of a boundary, so a plain entry can follow.

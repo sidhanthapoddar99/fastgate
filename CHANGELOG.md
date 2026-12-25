@@ -53,6 +53,8 @@ Removed
 
 Fixed
 
+- **Code in a folder named `docs` counts.** 0.8.1 took a page such as `app/docs/page.tsx` for a document, so after an edit to it an old pass answered, and the gate said that there was nothing to do. Markdown, pictures and other files there still count only where `reads` names them.
+- **A warning of a tool no longer ends its check.** 0.8.1 stopped with exit 3 and `FG9004` when ruff warned that two rules exclude each other (`select = ["D"]`), when `rustfmt.toml` had a setting that only the nightly rustfmt knows, and at such words of mypy, ty, oxlint, oxfmt, `tsc` and Node. Now the exit code and the report decide. A file that ruff can't read is a finding (`E902`), whatever rules you pick.
 - **A Rust toolchain that changes behind the same name gives no old pass.** After `rustup update` moves `stable` to a newer release, the checks run again.
 - **A script or a folder that only a command of yours names counts for its check.** Before, an edit of it outside the boundary's paths could leave an old pass standing, and the gate did not ask for the check.
 - **A TypeScript type check no longer stops at a folder that you may not open,** such as the data folder of a database (`FG9004`). It passes by the folder, as the other checks do.

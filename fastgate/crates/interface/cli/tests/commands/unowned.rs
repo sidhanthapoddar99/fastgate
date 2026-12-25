@@ -52,7 +52,7 @@ fn a_change_with_a_file_that_no_boundary_has_makes_the_gate_red() {
     let sample = project(STRICT);
     sample.write("web/input", "second");
     // Each of these has its place, or none is needed.
-    for file in ["notes.md", "scratch/a.py", ".fastgate/scripts/a.sh"] {
+    for file in ["notes.md", "docs/a.txt", "scratch/a.py", ".fastgate/scripts/a.sh"] {
         sample.write(file, "second");
     }
     std::fs::remove_file(sample.dir.path().join("old/gone.csv")).expect("a file");
@@ -61,13 +61,17 @@ fn a_change_with_a_file_that_no_boundary_has_makes_the_gate_red() {
 
     sample.write("tools/a.sh", "second");
     sample.write("old/table.csv", "second");
+    sample.write("docs/conf.py", "second");
     let (doc, exit) = told(&sample, &["gate"]);
     let fault = fault(&doc).unwrap_or_else(|| panic!("no fault: {doc}"));
     assert_ne!(exit, 0, "{doc}");
-    for says in ["`old/table.csv`, `tools/a.sh`", "put each one in a boundary or in `.fastignore`"] {
+    for says in [
+        "`docs/conf.py`, `old/table.csv`, `tools/a.sh`",
+        "put each one in a boundary or in `.fastignore`",
+    ] {
         assert!(fault.contains(says), "{says}: {fault}");
     }
-    for file in ["gone.csv", "notes.md", "scratch", "scripts", "web/input"] {
+    for file in ["gone.csv", "notes.md", "docs/a.txt", "scratch", "scripts", "web/input"] {
         assert!(!fault.contains(file), "{file}: {fault}");
     }
     // A run answers for its tests alone.

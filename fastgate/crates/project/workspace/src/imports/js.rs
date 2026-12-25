@@ -31,6 +31,18 @@ const TEST_FOLDERS: [&str; 9] = [
     "__mocks__",
 ];
 
+/// The files that say which released packages a script gets, by their names.
+pub const PACKAGES: [&str; 8] = [
+    "package.json",
+    "bun.lock",
+    "bun.lockb",
+    "pnpm-lock.yaml",
+    "package-lock.json",
+    "yarn.lock",
+    "tsconfig.json",
+    "bunfig.toml",
+];
+
 /// Whether the scan needs the bytes of this file.
 pub fn reads(path: &str) -> bool {
     let name = file_name(path);

@@ -11,26 +11,6 @@ use std::path::Path;
 /// The most bytes that one look for imports reads.
 const MOST: usize = 64 << 20;
 
-/// The files that say which released packages a script gets, by their names.
-const PYTHON: [&str; 6] = [
-    "pyproject.toml",
-    "uv.lock",
-    "poetry.lock",
-    "requirements.txt",
-    "setup.cfg",
-    ".python-version",
-];
-const WEB: [&str; 8] = [
-    "package.json",
-    "bun.lock",
-    "bun.lockb",
-    "pnpm-lock.yaml",
-    "package-lock.json",
-    "yarn.lock",
-    "tsconfig.json",
-    "bunfig.toml",
-];
-
 impl Blocks<'_> {
     /// The scripts of the block's language, what they import, and what names the released packages
     /// for them. Where the imports can't be followed, all code of the language counts, but for a
@@ -56,7 +36,11 @@ impl Blocks<'_> {
                 all.cloned().collect()
             }
         };
-        let settings: &[&str] = if is_python { &PYTHON } else { &WEB };
+        let settings: &[&str] = if is_python {
+            &python::PACKAGES
+        } else {
+            &js::PACKAGES
+        };
         let known: BTreeSet<&str> = names.all.iter().map(String::as_str).collect();
         let above = found.iter().flat_map(|path| above(path, settings));
         let above: Vec<String> = above.filter(|path| known.contains(path.as_str())).collect();
@@ -158,8 +142,8 @@ pub(in crate::recipes) fn may_be_code(block: &Block, path: &str) -> bool {
     let (reads, settings): (fn(&str) -> bool, &[&str]) = match block.language {
         None => return false,
         Some(CodeLanguage::Rust | CodeLanguage::Go) => return !block.packages.is_empty(),
-        Some(CodeLanguage::Python) => (python::reads, &PYTHON),
-        Some(_) => (js::reads, &WEB),
+        Some(CodeLanguage::Python) => (python::reads, &python::PACKAGES),
+        Some(_) => (js::reads, &js::PACKAGES),
     };
     let name = path.rsplit('/').next().unwrap_or(path);
     !block.has_reads || reads(path) || settings.contains(&name)

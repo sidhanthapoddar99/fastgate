@@ -170,13 +170,6 @@ fn listed_files(
             &out.stderr,
         ));
     }
-    let nothing_found = crate::tools::quiet_empty_listing(unit.tool, &out.stdout, &out.stderr);
-    if !out.stderr.is_empty() && !nothing_found {
-        return Err(invoke::unreadable(
-            unit,
-            "wrote unexpected output while listing files",
-        ));
-    }
     let cwd = unit.cwd(ctx.root);
     let place = Place {
         root: ctx.root,

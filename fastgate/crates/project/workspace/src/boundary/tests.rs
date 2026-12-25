@@ -104,12 +104,16 @@ fn documentation_names_do_not_hide_code_with_a_similar_name() {
     for path in [
         "README",
         "README.md",
-        "src/docs/test.py",
         "guide.MD",
         "LICENSE",
         "CHANGELOG.rst",
+        "docs/notes.txt",
+        "docs/site.css",
+        "app/docs/shot.png",
+        "app/Docs/deep/page.mdx",
     ] {
         assert!(super::is_doc(path), "{path}");
+        assert!(!super::is_code(path), "{path}");
     }
     for path in [
         "src/reader.rs",
@@ -117,9 +121,35 @@ fn documentation_names_do_not_hide_code_with_a_similar_name() {
         "docs_helper.py",
         "license.ts",
         "test.c",
+        "app/docs/page.tsx",
+        "runner/docs/tests.rs",
+        "src/docs/test.py",
+        "docs/main.go",
     ] {
         assert!(!super::is_doc(path), "{path}");
         assert!(super::is_code(path), "{path}");
+    }
+}
+
+/// An app below `docs` has its settings there, and an edit to them moves its tests.
+#[test]
+fn a_project_file_below_docs_is_no_document() {
+    for name in [
+        "Cargo.toml",
+        "pyproject.toml",
+        "requirements.txt",
+        "pytest.ini",
+        "package.json",
+        "bun.lock",
+        "tsconfig.app.json",
+        "go.mod",
+        "CMakeLists.txt",
+        "app.csproj",
+    ] {
+        assert!(!super::is_doc(&format!("web/docs/{name}")), "{name}");
+    }
+    for name in ["data.json", "book.toml", "index.yaml"] {
+        assert!(super::is_doc(&format!("web/docs/{name}")), "{name}");
     }
 }
 
