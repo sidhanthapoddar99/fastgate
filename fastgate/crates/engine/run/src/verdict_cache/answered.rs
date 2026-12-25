@@ -220,11 +220,35 @@ impl Run<'_> {
                 continue;
             };
             let ended = self.fail(&job.target, &keys.failed, None);
-            if ended && since.is_none_or(|since| !before.inputs().written_since(since)) {
+            if ended
+                && since
+                    .is_none_or(|since| !self.written_during_failure(&job.target, &before, since))
+            {
                 known.insert(job.target);
             }
         }
         known
+    }
+
+    /// Whether any input of `before` was written at or after `since` by something other than a
+    /// recipe behind `target` whose recorded output digest still matches on disk.
+    fn written_during_failure(&self, target: &str, before: &Snapshot, since: (i64, i64)) -> bool {
+        if !before.inputs().written_since(since) {
+            return false;
+        }
+        let Some(blocks) = self.recipes.blocks.as_ref() else {
+            return true;
+        };
+        let after = crate::recipes::Moment::default();
+        let same = blocks.unchanged_made(target, &self.recipes.contents, &after);
+        if same.is_empty() {
+            return true;
+        }
+        before
+            .inputs()
+            .written_since_except(since, &self.loaded.root, |path| {
+                fastgate_base::path::slashes(path).is_some_and(|own| same.contains(&own))
+            })
     }
 
     /// Looks whole targets and parts up together.
