@@ -312,7 +312,7 @@
         "target": {"type": ["string", "null"], "description": "Null for a finding that is not about one target."},
         "kind": {"type": ["string", "null"], "description": "test, lint or typecheck, or gate for a suggestion about a unit of a gate whose kind is not known. Null without a target, and for a red cause."},
         "cause": {
-          "enum": ["sets_the_end", "waited_for_threads", "waited_for_memory", "never_reused", "same_cause", "red_and_green", "got_slower", "repeated", null],
+          "enum": ["sets_the_end", "waited_for_threads", "waited_for_memory", "never_reused", "same_cause", "red_and_green", "got_slower", "repeated", "unopened_recipe", null],
           "description": "What costs the time, as the rule of a finding of fastgate analyze. Null for a suggestion whose cause no rule has, such as one about output or memory."
         },
         "time_ms": {"type": ["integer", "null"], "minimum": 0, "description": "The most that one change of the entry wins, over the runs of the period. Null when no_time says why there is none."},
