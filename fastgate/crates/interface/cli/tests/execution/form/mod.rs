@@ -5,6 +5,7 @@ mod after;
 mod asked;
 mod beside;
 mod checkout;
+mod folders;
 mod hidden;
 mod made;
 mod names;

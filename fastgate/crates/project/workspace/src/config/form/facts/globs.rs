@@ -76,7 +76,9 @@ impl Globs {
             let Ok(matcher) = project_glob(glob) else {
                 continue;
             };
-            if takes {
+            // Behind its `/**` the name of a folder leads to no other place.
+            let whole = |base: &Base| base.path == glob && base.depth == usize::MAX;
+            if takes && !made.bases.iter().any(whole) {
                 made.add(base(glob));
             }
             made.globs.push((takes, One::new(glob, matcher)));

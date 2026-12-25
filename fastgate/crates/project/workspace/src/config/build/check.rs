@@ -28,6 +28,7 @@ use serde::de::DeserializeOwned;
 
 mod forbidden;
 mod paths;
+pub(in crate::config) use paths::plain_glob;
 
 /// Every fault in one project-shaped layer: a project file, an include, the extra JSON, the
 /// variables or the flags.

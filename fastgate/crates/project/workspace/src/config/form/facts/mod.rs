@@ -108,6 +108,12 @@ impl<'a> Facts<'a> {
         known(&mut seen.files, path, there)
     }
 
+    /// Whether something of the project lies in the folder `path`.
+    pub(crate) fn holds_any(&self, path: &str) -> bool {
+        let held = self.listing(path);
+        !held.files.is_empty() || !held.folders.is_empty()
+    }
+
     fn listing(&self, folder: &str) -> Arc<Listing> {
         let listing = || Arc::new(list(&self.root.join(folder)));
         known(&mut self.seen.borrow_mut().folders, folder, listing)
