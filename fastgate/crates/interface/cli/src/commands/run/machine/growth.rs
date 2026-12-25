@@ -6,7 +6,8 @@
 //! starts. On a machine that lends its reserve the run borrows threads in the same way, and gives
 //! them back when another run comes.
 
-use super::{Failure, Place, Reserved, Work, fault, is_gate, is_rust};
+use super::{Failure, Place, Reserved, Work, fault, is_rust, owns_grant};
+use crate::frame::WorkerPlan;
 use fastgate_lang_rust::builds::turn;
 use fastgate_queue::Lease;
 use fastgate_queue::lease::{CapacityEvents, LOOKS_AGAIN, Use};
@@ -47,11 +48,11 @@ impl Reserved {
     /// and watches nothing.
     pub(in crate::commands::run) fn growing<T>(
         &self,
-        work: &Work<'_>,
+        (work, plan): (&Work<'_>, Option<&WorkerPlan>),
         place: Place<'_>,
         targets: impl FnOnce(u32) -> T,
     ) -> T {
-        let Some((allowance, wanted)) = self.may_grow(work) else {
+        let Some((allowance, wanted)) = self.may_grow(work, plan) else {
             return targets(self.width);
         };
         let (send, receive) = mpsc::channel();
@@ -91,12 +92,12 @@ impl Reserved {
 
     /// The memory the run's cases share and the threads its target could use, when the run holds a
     /// grant of its own and its one target can take a thread while it runs.
-    fn may_grow(&self, work: &Work<'_>) -> Option<(Allowance, u32)> {
+    fn may_grow(&self, work: &Work<'_>, plan: Option<&WorkerPlan>) -> Option<(Allowance, u32)> {
         let [target] = work.picked.targets.as_slice() else {
             return None;
         };
         let kind = &work.loaded.config.runs[target].kind;
-        let own = self.lease.run().as_str() == work.run_id && !is_gate(&self.lease);
+        let own = owns_grant(&self.lease, plan, work.run_id);
         if !own || !is_rust(kind) {
             return None;
         }

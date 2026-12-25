@@ -20,13 +20,9 @@ pub(super) struct Charge {
 impl Charge {
     pub(super) fn new(driver: &Driver<'_, '_>, send: mpsc::Sender<WorkerEvent>) -> Self {
         let events = if follows_queue(driver) && driver.parallel {
-            // A gate's memory is planned once, for all of its rungs.
-            let more_memory = !is_gate(driver);
-            driver
-                .lease
-                .capacity_events(driver.limits, more_memory, move || {
-                    let _ = send.send(WorkerEvent::Capacity);
-                })
+            driver.lease.capacity_events(driver.limits, true, move || {
+                let _ = send.send(WorkerEvent::Capacity);
+            })
         } else {
             None
         };
@@ -131,16 +127,21 @@ impl Charge {
         Ok(())
     }
 
-    /// The run's workers are gone. What a gate runs after its tests uses its grant, or what is
-    /// left of it while another run has the rest.
+    /// The run's workers are gone. What a gate runs after its tests keeps the growth it took
+    /// within the usual budget, and gives back only what it borrowed of the reserve.
     pub(super) fn finish(&self, driver: &Driver<'_, '_>, batch: &Batch) -> Result<(), Failure> {
-        let Some(events) = self.events.as_ref().filter(|_| is_gate(driver)) else {
+        let Some(events) = self
+            .events
+            .as_ref()
+            .filter(|events| is_gate(driver) && events.lends())
+        else {
             return Ok(());
         };
-        let grant = driver.lease.threads();
+        let usual = events.usual();
+        let kept = batch.width.min(usual);
         let now = Use {
-            width: batch.width.min(grant),
-            wanted: grant,
+            width: kept,
+            wanted: kept.max(driver.lease.threads().min(usual)),
         };
         events
             .adjust(driver.lease, now, |next| {
@@ -179,11 +180,9 @@ fn settled(batch: &Batch) -> (usize, usize, usize) {
     (leaves, recipes, batch.suites.moves())
 }
 
-/// Whether the run's width follows the queue. A gate's does only where the reserve is lent, in the
-/// rung whose worker has a run of its own inside the gate's grant.
+/// Whether the run's width follows the queue: every run or gate rung that owns its grant.
 fn follows_queue(driver: &Driver<'_, '_>) -> bool {
-    let lends = || driver.limits.lends && driver.lease.may_borrow();
-    driver.owns_grant() && (!is_gate(driver) || lends())
+    driver.owns_grant()
 }
 
 /// A queued job can use its ceiling. An already running command keeps

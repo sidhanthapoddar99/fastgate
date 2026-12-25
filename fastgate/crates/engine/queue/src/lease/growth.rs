@@ -200,6 +200,11 @@ impl CapacityEvents {
         self.ceiling
     }
 
+    /// The threads of the usual budget, which every growth but a loan stays within.
+    pub fn usual(&self) -> u32 {
+        self.usual
+    }
+
     /// The width of the run within the usual budget, at least the one it has now, with the memory for
     /// it. Existing waiters go first. Every check and the new width commit share one lock.
     fn within_usual(

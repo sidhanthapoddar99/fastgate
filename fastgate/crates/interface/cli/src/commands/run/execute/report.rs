@@ -124,7 +124,7 @@ impl Plan<'_> {
         };
         // The coordinator of a target's worker looks for the whole run.
         let mut growing = || {
-            machine.growing(&run.work, place, |most| {
+            machine.growing((&run.work, self.role.plan()), place, |most| {
                 targets(&run, most, self.guard, &mut progress, diags)
             })
         };
