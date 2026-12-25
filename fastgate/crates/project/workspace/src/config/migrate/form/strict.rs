@@ -21,7 +21,7 @@ pub(super) fn write(draft: &mut Draft<'_>, plan: &Plan<'_>, project: &mut Map) {
     if owners().next().is_none() {
         return;
     }
-    project.put("strict", vec!["outside-boundaries".to_owned()]);
+    project.put("strict", vec!["unowned-code".to_owned()]);
     let missing = missing(draft, plan);
     let files = match missing.len() {
         0 => String::new(),
@@ -35,7 +35,7 @@ pub(super) fn write(draft: &mut Draft<'_>, plan: &Plan<'_>, project: &mut Map) {
         let owner = rule.value.owner.as_ref().map_or("", |owner| &owner.value);
         let text = format!(
             "a changed file that no boundary has makes the gate red now \
-             (`strict: [outside-boundaries]`), and `{owner}` no longer runs for it. Give each file \
+             (`strict: [unowned-code]`), and `{owner}` no longer runs for it. Give each file \
              to a boundary, or name it in `.fastignore`{files}"
         );
         draft.note(NoteKind::Changed, &rule.source, text);

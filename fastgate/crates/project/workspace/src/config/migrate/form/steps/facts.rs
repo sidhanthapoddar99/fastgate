@@ -28,7 +28,7 @@ pub(super) fn changes(
     let (Some(mut one), Some(mut other)) = (one, other) else {
         return Vec::new();
     };
-    one.settle(&mut other, before);
+    one.settle(&mut other, (before, tree));
     let mut out = Vec::new();
     for (what, old) in one.said {
         let new = other.said.remove(what).unwrap_or_default();
@@ -178,7 +178,7 @@ impl Facts {
     }
 
     /// Takes out what only looks different, and says the rest.
-    fn settle(&mut self, new: &mut Self, before: &Before) {
+    fn settle(&mut self, new: &mut Self, (before, tree): (&Before, &Tree<'_>)) {
         for name in std::mem::take(&mut self.served) {
             // The old table and the new service each fill it in when the tests run.
             let value = match new.env.get(&name) {
@@ -196,7 +196,7 @@ impl Facts {
             let env = env.collect::<Vec<_>>().join("\n");
             facts.put("env", env);
         }
-        let (old, own) = self.tests.said(&new.tests, &before.paths);
+        let (old, own) = self.tests.said(&new.tests, (&before.paths, tree));
         self.put("files", old);
         new.put("files", own);
         if !(self.shared && self.packages.is_subset(&new.packages)) {

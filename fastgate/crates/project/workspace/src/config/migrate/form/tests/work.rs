@@ -7,15 +7,17 @@ use super::{of, project, text};
 const OXLINT: &str = "\n[target.oxlint]\nrunner = \"oxlint\"\nrung = \"lint\"\nversion = \"1.95.0\"\n\
     executable = \"node_modules/.bin/oxlint\"\nroot = \"web\"\n";
 
+/// A boundary with the tests of one folder.
+fn of_folder(name: &str) -> String {
+    format!(
+        "paths = [\"{name}/**\"]\n\n[target.{name}-tests]\nrunner = \"bun\"\ncwd = \"{name}\"\n"
+    )
+}
+
 /// A language's file that has a check off is the last word where the boundary says nothing, so
 /// files to leave out must not switch it on.
 #[test]
 fn a_check_that_nobody_had_stays_off_beside_files_to_leave_out() {
-    let of_folder = |name: &str| {
-        format!(
-            "paths = [\"{name}/**\"]\n\n[target.{name}-tests]\nrunner = \"bun\"\ncwd = \"{name}\"\n"
-        )
-    };
     let form = of(&[
         (
             "fastgate.toml",
@@ -107,5 +109,81 @@ fn a_format_check_for_python_stays_a_command() {
     assert!(
         texts.contains("type: format\n    run: [ruff, format, --check, py]"),
         "{texts}"
+    );
+}
+
+/// Tests that nothing ever ran would start to run, or stay unseen, without a word.
+#[test]
+fn tests_that_nobody_ran_are_named() {
+    let form = of(&[
+        ("fastgate.toml", ""),
+        (
+            ".fastgate/boundaries/web.toml",
+            &format!("paths = [\"web/**\"]\n{OXLINT}"),
+        ),
+        ("web/package.json", "{}"),
+        ("web/a.test.ts", ""),
+    ]);
+    let web = text(&form, ".fastgate/boundaries/web.yaml");
+    assert!(web.contains("test: false"), "{web}");
+    let named = |note: &&super::super::note::Note| note.text.contains("`web/a.test.ts`");
+    let note = form
+        .notes
+        .iter()
+        .find(named)
+        .expect("a note that names the file");
+    assert_eq!(note.kind, super::super::NoteKind::ByHand);
+}
+
+/// The settings of pytest say which names its tests have, and a boundary owns its tests.
+#[test]
+fn tests_with_names_of_their_own_keep_their_place() {
+    let form = of(&[
+        ("fastgate.toml", ""),
+        (
+            ".fastgate/boundaries/app.toml",
+            "paths = [\"app/**\"]\n\n[target.unit]\nrunner = \"pytest\"\ncwd = \"checks\"\n",
+        ),
+        ("app/a.py", ""),
+        (
+            "pyproject.toml",
+            "[tool.pytest.ini_options]\npython_files = [\"check_*.py\"]\n",
+        ),
+        ("checks/check_a.py", ""),
+        ("checks/test_b.py", ""),
+    ]);
+    let app = text(&form, ".fastgate/boundaries/app.yaml");
+    assert!(app.contains("checks/check_a.py"), "{app}");
+    assert!(!app.contains("checks/test_b.py"), "{app}");
+}
+
+/// A document counted by the old word, whatever its name.
+#[test]
+fn every_document_that_counted_still_counts() {
+    let lines = |project: &str, boundary: &str| {
+        let form = of(&[
+            ("fastgate.toml", project),
+            (
+                ".fastgate/boundaries/web.toml",
+                &format!("{boundary}{}", of_folder("web")),
+            ),
+            ("web/a.test.ts", ""),
+            ("web/font/LICENSE.txt", ""),
+            ("web/b.md", ""),
+            ("web/Docs/page.html", ""),
+            ("other/LICENSE", ""),
+        ]);
+        let lines = text(&form, ".fastignore");
+        let lines = lines.lines().filter(|line| line.starts_with('!'));
+        lines.map(str::to_owned).collect::<Vec<_>>()
+    };
+    let word = "docs = \"include\"\n";
+    assert_eq!(
+        lines(&format!("[boundaries]\n{word}"), ""),
+        ["!*.md", "!docs/", "!LICENSE", "!Docs/", "!LICENSE.txt"]
+    );
+    assert_eq!(
+        lines("", word),
+        ["!/web/**/*.md", "!/web/Docs/", "!/web/font/LICENSE.txt"]
     );
 }

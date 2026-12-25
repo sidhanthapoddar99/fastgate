@@ -16,6 +16,7 @@ mod wrong_green_imports;
 mod wrong_green_rust;
 #[cfg(target_os = "linux")]
 mod wrong_green_settings;
+mod wrong_green_types;
 mod wrong_green_unrun;
 
 use crate::common::{Sample, commit, document};

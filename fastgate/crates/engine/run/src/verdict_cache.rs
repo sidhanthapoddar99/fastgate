@@ -982,14 +982,9 @@ impl<'a> Run<'a> {
             .map_err(Unkeyable::new)?,
             None => None,
         };
-        // Selection asks this list for test targets alone, each of them whole.
         let some_cases = self.filters.on(&target.name).is_some();
-        if let Some(extras) = &extras
-            && !self.checked.contains_key(&target.name)
-            && !some_cases
-        {
-            self.list_compiled(&target.name, &extras.named);
-        }
+        let named = extras.as_ref().map(|extras| &extras.named);
+        self.list_read((&target.name, some_cases), &pending.before, named);
         self.tell_evidence(target, &pending, (extras.as_ref(), pass.is_some()));
         self.graph_row(target, &pending, (extras.as_ref(), pass.as_ref()));
         let key = match (&pending.choice.grouped, target.build_mode) {

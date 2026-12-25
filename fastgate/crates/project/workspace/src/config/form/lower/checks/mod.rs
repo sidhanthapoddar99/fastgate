@@ -223,6 +223,24 @@ impl<'a> Run<'a> {
         }
     }
 
+    /// What the tests of its boundaries read elsewhere, because the types can come from there too,
+    /// such as those of a JSON file. A tool that only goes over its own files reads none of it.
+    fn reads(&self) -> Vec<Text> {
+        let boundaries = self.lanes.iter().map(|lane| lane.boundary());
+        let all = boundaries.flat_map(|boundary| {
+            let groups = boundary.groups();
+            let own = groups.flat_map(|(_, group)| &group.value.reads);
+            boundary.reads.iter().flatten().chain(own)
+        });
+        let mut reads = Vec::<Text>::new();
+        for at in all {
+            if reads.iter().all(|known| known.value != at.value) {
+                reads.push(at.clone());
+            }
+        }
+        reads
+    }
+
     fn put(mut self, model: &mut Model<'_>, name: &str) {
         self.packages(model);
         unchecked(model, self.wish.kind, &self.wish.except);
@@ -246,6 +264,9 @@ impl<'a> Run<'a> {
             Some(&wish.root).filter(|root| !root.value.is_empty()),
         );
         out.list(&["paths"], &paths::shortest(&wish.paths));
+        if wish.kind == Kind::Typecheck && wish.runner != Runner::Clippy {
+            out.list(&["reads"], &self.reads());
+        }
         out.list(&["args"], &wish.args());
         out.set(&["all-targets"], wish.all_targets.as_ref());
         out.set(&["no-deps"], wish.no_deps.as_ref());
@@ -268,4 +289,3 @@ fn built(language: Language, kind: Kind) -> bool {
         Language::Go | Language::C | Language::CSharp => false,
     }
 }
-

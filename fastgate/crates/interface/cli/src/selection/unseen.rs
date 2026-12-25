@@ -17,6 +17,7 @@ use std::path::Path;
 use told::Found;
 pub(crate) use told::{Seen, Sight};
 
+mod built;
 mod told;
 
 /// Both declared reads and step inputs use the same Git listing, only when needed.
@@ -84,7 +85,7 @@ fn look(loaded: &Loaded, candidates: &Candidates<'_>, changes: &Changes, save: b
     };
     let from_top = from_top(repo, changes);
     if let Some(store) = store.as_ref().filter(|_| !from_top.is_empty()) {
-        let built = compiled(store, &from_top, &seen);
+        let built = built::on_list((loaded, repo), store, &from_top, &seen);
         seen.found.extend(built);
     }
     seen = seen.and(unowned(loaded, candidates, changes, &records));
@@ -138,7 +139,8 @@ pub(crate) fn listed(loaded: &Loaded, candidates: &Candidates<'_>, changes: &Cha
     let from_top = from_top(repo, changes);
     let store = crate::runview::kept_results(loaded, Some(repo));
     let built = store.as_ref();
-    let built = built.map(|store| compiled(store, &from_top, &Seen::default()));
+    let built =
+        built.map(|store| built::on_list((loaded, repo), store, &from_top, &Seen::default()));
     let mut seen = Seen {
         found: built.unwrap_or_default(),
         ..Seen::default()
@@ -202,22 +204,6 @@ fn unowned(
         found: found.collect(),
         ..Seen::default()
     }
-}
-
-/// The targets a build of which read a changed path that the config does not count for them, as the
-/// project's list has it, less those `found` already.
-fn compiled(store: &Results, changed: &[String], seen: &Seen) -> Vec<Found> {
-    let list = store.compiled();
-    let targets = list.iter().filter(|(target, _)| !seen.finds(target));
-    let picked = targets.filter_map(|(target, _)| {
-        Some(Found {
-            target: target.to_owned(),
-            path: Some(list.first(target, changed)?.to_owned()),
-            by: Unseen::Compiled,
-            kept_by: None,
-        })
-    });
-    picked.collect()
 }
 
 /// The targets whose config spells a path into ignored files, for themselves or for the whole

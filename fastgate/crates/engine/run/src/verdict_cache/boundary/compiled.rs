@@ -1,12 +1,13 @@
-//! The files a target's build read that no line of the config leads to. Their target is selected
-//! for an edit to one from the project's list, and a warning names the line that needs no list.
+//! The files that a target's build or a type check read and that no line of the config leads to. An
+//! edit to one selects its target from the project's list, and a warning names the line that needs
+//! no list.
 
 use crate::language::Languages;
 use crate::process::redact::Redactor;
-use crate::verdict_cache::{Run, settings::Place};
+use crate::verdict_cache::{Run, settings::Place, snapshot::Snapshot};
 use fastgate_diag::{Diagnostic, codes::config::COMPILED_READ};
 use fastgate_workspace::config::Loaded;
-use fastgate_workspace::select::{Changes, SelectionKind, select};
+use fastgate_workspace::select::{Rung, SelectionKind, led_to};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -14,21 +15,31 @@ use std::path::{Path, PathBuf};
 const SHOWN: usize = 5;
 
 impl Run<'_> {
-    /// Adds `named`, what a build of `target` read by name and its key leaves out, to the project's
-    /// list, and warns once of what is new there.
-    pub(in crate::verdict_cache) fn list_compiled(
+    /// Adds `named`, what a build of `target` read by name and no boundary leads to, to the
+    /// project's list, with what a type check says it read beside the config. Warns once of what is
+    /// new there. A run of `some_cases` of a target says nothing of the rest.
+    pub(in crate::verdict_cache) fn list_read(
         &mut self,
-        target: &str,
-        named: &BTreeSet<PathBuf>,
+        (target, some_cases): (&str, bool),
+        before: &Snapshot,
+        named: Option<&BTreeSet<PathBuf>>,
     ) {
+        if some_cases {
+            return;
+        }
         // The build's paths have their links resolved, and a checkout can be opened through one.
         let top = &self.place.repo.top;
         let real = fastgate_base::path::canonical(top).unwrap_or_else(|_| top.clone());
-        let read: BTreeSet<String> = named
-            .iter()
-            .filter_map(|path| fastgate_base::path::slashes(path.strip_prefix(&real).ok()?))
-            .filter(|path| !path.is_empty())
+        let below = |path: &Path| {
+            let path = path.strip_prefix(&real).or_else(|_| path.strip_prefix(top));
+            fastgate_base::path::slashes(path.ok()?).filter(|path| !path.is_empty())
+        };
+        let mut read: BTreeSet<String> = named
+            .into_iter()
+            .flatten()
+            .filter_map(|path| below(path))
             .collect();
+        read.extend(self.types_read(target, before, &below));
         if read.is_empty() {
             return;
         }
@@ -38,6 +49,41 @@ impl Run<'_> {
         let shown = warning(known, (target, &new), &prefix, self.redactor(), SHOWN);
         self.wrong.extend(shown);
     }
+
+    /// The files that Git lists and that the type check `name` says it read, less those that the
+    /// config leads from. Its key holds every file of the language, so a gate would else miss an
+    /// edit to one that the check imports from a boundary it does not use.
+    fn types_read(
+        &self,
+        name: &str,
+        before: &Snapshot,
+        below: &dyn Fn(&Path) -> Option<String>,
+    ) -> Vec<String> {
+        let target = self.loaded.config.model.targets.get(name);
+        let types = target.is_some_and(|target| target.rung == Rung::Typecheck);
+        let Some(over) = self.coverage.get(name).filter(|_| types) else {
+            return Vec::new();
+        };
+        let covered = over.covered.iter().map(|path| self.loaded.root.join(path));
+        let read = covered.chain(over.read.iter().map(PathBuf::from));
+        let read = read.filter_map(|path| below(&path));
+        let listed = read.filter(|path| before.files.lists(Path::new(path)));
+        beside_config(self.loaded, name, listed.collect(), &self.place.repo.prefix)
+    }
+}
+
+/// Those of `read`, named from the checkout's top, whose edit does not lead to `target` by the
+/// config alone. `prefix` is the project's folder below the top.
+fn beside_config(loaded: &Loaded, target: &str, read: Vec<String>, prefix: &str) -> Vec<String> {
+    let own = |path: &String| path.strip_prefix(prefix).map(str::to_owned);
+    let inside: Vec<String> = read.iter().filter_map(own).collect();
+    if inside.is_empty() {
+        return read;
+    }
+    let names = loaded.config.run_as(target);
+    let led = led_to(&loaded.compiled, names, inside).unwrap_or_default();
+    let is_led = |path: &String| own(path).is_some_and(|path| led.contains(&path));
+    read.into_iter().filter(|path| !is_led(path)).collect()
 }
 
 /// What to say of the files `read`, named from the checkout's top, that a build of `target` read:
@@ -50,67 +96,69 @@ pub fn warning(
     redactor: &Redactor,
     most: usize,
 ) -> Option<Diagnostic> {
-    // Changes never select a target that runs by name alone, so there is nothing to miss.
-    let targets = &loaded.config.model.targets;
-    let mut names = loaded.config.run_as(target);
-    if names.all(|name| {
-        targets
-            .get(name)
-            .is_none_or(|t| t.selection == SelectionKind::OptIn)
-    }) {
+    if !can_be_missed(loaded, target) {
         return None;
     }
-    let own = |path: &'_ String| path.strip_prefix(prefix).map(str::to_owned);
+    let is_dir = |path: &str| loaded.root.join(path).is_dir();
     let settings = Place::of(languages, (loaded, prefix), target);
-    let paths: Vec<String> = read
+    let read = read
         .iter()
-        .filter(|path| !settings.iter().any(|place| place.takes(path)))
-        .filter_map(own)
-        .filter(|path| loaded.root.join(path).exists() && !leads(loaded, target, path))
-        .filter_map(|path| redactor.visible_ignored(Path::new(&path)))
-        .map(|path| match loaded.root.join(&path).is_dir() {
+        .filter(|path| !settings.iter().any(|place| place.takes(path)));
+    let own = read.filter_map(|path| path.strip_prefix(prefix));
+    let own = own.filter(|path| loaded.root.join(path).exists());
+    let edited = |path: &str| match is_dir(path) {
+        true => format!("{path}/any"),
+        false => path.to_owned(),
+    };
+    let edits: Vec<String> = own.clone().map(edited).collect();
+    let beside: BTreeSet<String> = beside_config(loaded, target, edits, "")
+        .into_iter()
+        .collect();
+    let paths: Vec<String> = own
+        .filter(|path| beside.contains(&edited(path)))
+        .filter_map(|path| redactor.visible_ignored(Path::new(path)))
+        .map(|path| match is_dir(&path) {
             true => format!("{path}/**"),
             false => path,
         })
         .collect();
-    let list = |paths: &[String]| {
-        let quoted: Vec<_> = paths.iter().map(|path| format!("{path:?}")).collect();
-        quoted.join(", ")
-    };
-    if paths.is_empty() {
-        return None;
-    }
+    (!paths.is_empty()).then(|| said_of(loaded, target, &paths, most))
+}
+
+/// Whether a machine that never built `target` can miss an edit that a warning would tell of. No
+/// change selects a target that runs by name alone. `reads` starts no lint, and the tests of its
+/// code say the same of the same files.
+fn can_be_missed(loaded: &Loaded, target: &str) -> bool {
+    let targets = &loaded.config.model.targets;
+    let mut run = loaded
+        .config
+        .run_as(target)
+        .filter_map(|name| targets.get(name));
+    run.any(|target| {
+        let has_reads = matches!(target.rung, Rung::Test | Rung::Typecheck);
+        has_reads && target.selection != SelectionKind::OptIn
+    })
+}
+
+fn said_of(loaded: &Loaded, target: &str, paths: &[String], most: usize) -> Diagnostic {
+    let shown = &paths[..paths.len().min(most)];
+    let shown: Vec<_> = shown.iter().map(|path| format!("{path:?}")).collect();
     let more = match paths.len().saturating_sub(most) {
         0 => String::new(),
         more => format!(" and {more} more, which `fastgate check` names"),
     };
-    let shown = &paths[..paths.len().min(most)];
-    let file = loaded.spot(target).file;
-    let file = file.display();
-    Some(Diagnostic::warning(
+    let (reads, place) = match loaded.config.checks.contains_key(target) {
+        true => ("", "`reads`".to_owned()),
+        false => ("the build of ", format!("`reads` of `{target}`")),
+    };
+    Diagnostic::warning(
         &COMPILED_READ,
         format!(
-            "the build of `{target}` reads files that its boundary and `reads` leave out: \
-             {}{more}. An edit to one selects `{target}` only where fastgate has seen such a \
-             build. For every machine, add them to `reads` of `{target}` in {file}, or a boundary \
-             that holds them to `uses`",
-            list(shown)
+            "{reads}`{target}` reads files that its boundary and `reads` leave out: {}{more}. An \
+             edit to one selects `{target}` only where fastgate has seen it read the file. For \
+             every machine, add them to {place} in {}, or a boundary that holds them to `uses`",
+            shown.join(", "),
+            loaded.spot(target).file.display()
         ),
-    ))
-}
-
-/// Whether the config alone leads from an edit of `path` to `target`.
-fn leads(loaded: &Loaded, target: &str, path: &str) -> bool {
-    let path = match loaded.root.join(path).is_dir() {
-        true => format!("{path}/any"),
-        false => path.to_owned(),
-    };
-    let changes = Changes {
-        paths: vec![path],
-        ..Changes::default()
-    };
-    select(&loaded.compiled, &changes).is_ok_and(|plan| {
-        let mut names = loaded.config.run_as(target);
-        names.any(|name| plan.reached.contains_key(name))
-    })
+    )
 }

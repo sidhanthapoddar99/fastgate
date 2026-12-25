@@ -15,6 +15,7 @@ use fastgate_workspace::config::{Find, LOCAL_FILE, LoadOptions, PROJECT_FOLDER, 
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::init::project_folder::{self, NewFile};
 use fastgate_workspace::init::{self, Found};
+use fastgate_workspace::select::reach::default_targets;
 use serde_json::{Value, json};
 use std::io;
 use std::path::Path;
@@ -137,14 +138,20 @@ fn run(_ctx: &Ctx, matches: &ArgMatches) -> Result<Outcome, Failure> {
         fastgate_workspace::config::load(&LoadOptions::files_only(Find::File(path.clone())))
             .map_err(Failure)?;
     let tree = selection::tree_with_tracked(&loaded, &loaded.compiled, &files);
-    let (diagnostics, hints) = check::findings(&loaded, unflushed, tree, &files);
+    let (diagnostics, mut hints) = check::findings(&loaded, unflushed, tree, &files);
+    let tests = default_targets(loaded.compiled.model()).next().is_some();
+    hints.extend((!tests).then(|| NO_TESTS.to_owned()));
     Ok(with_folder(outcome, kept, &folder)
         .text(summary(&found, (shown, &folder), &diagnostics, &hints))
         .field("path", shown)
         .field("hints", hints)
         .diagnostics(diagnostics)
         .next(format!("git add {PROJECT_FOLDER}"))
-        .next("fastgate run"))
+        .next(if tests {
+            "fastgate run"
+        } else {
+            "fastgate gate --all"
+        }))
 }
 
 /// Refuses a folder whose `.fastgate/` is fastgate's own home, where no boundary can have a file.
@@ -218,6 +225,10 @@ fn described(found: &Found) -> Outcome {
         .field("config", found.project.as_str())
         .field("boundaries", files)
 }
+
+/// `fastgate run` alone runs tests, and a gate that ran none is not green.
+const NO_TESTS: &str = "no check here runs tests yet, so `fastgate run` has nothing to do; \
+                        `fastgate gate --all` runs the others, and is green once one runs tests";
 
 /// What a person must know about the files, and cannot see in them.
 const ADVICE: &str = "\

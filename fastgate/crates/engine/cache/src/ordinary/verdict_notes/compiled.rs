@@ -7,8 +7,8 @@
 use crate::ordinary::{Results, read, write_ordinary};
 use fastgate_base::fs::flock;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::path::{Path, PathBuf};
 
 /// The list's file in the project's store. A new shape takes a new name. Pruning takes the oldest
 /// notes and this is none of them, because passes that rest on the list may outlive its last write.
@@ -43,6 +43,19 @@ impl Compiled {
             above.chain([path]).any(|name| read.contains(name))
         };
         changed.iter().find(holds).map(String::as_str)
+    }
+
+    /// Those of `changed` with a neighbour that `target` read: one in the same folder with the same
+    /// ending. A tool that takes whole folders takes a new file there too.
+    pub fn beside<'a>(&self, target: &str, changed: &'a [String]) -> impl Iterator<Item = &'a str> {
+        let place = |path: &str| {
+            let path = Path::new(path);
+            Some((path.parent()?.to_owned(), path.extension()?.to_owned()))
+        };
+        let read = self.targets.get(target).into_iter().flatten();
+        let read: HashSet<_> = read.filter_map(|path| place(path)).collect();
+        let near = changed.iter().map(String::as_str);
+        near.filter(move |path| place(path).is_some_and(|at| read.contains(&at)))
     }
 }
 
