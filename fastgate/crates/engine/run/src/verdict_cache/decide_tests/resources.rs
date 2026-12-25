@@ -124,6 +124,9 @@ fn a_service_without_reuse_never_gives_its_checks_a_pass() {
     let dir = c.claim("miss");
     let mut run = c.run(&c.home, &dir, &languages);
     run.decide_all(&c.asked(&c.names));
+    for name in &c.names {
+        run.mark(name, Mark::Start);
+    }
     let report = run.finish(&passing_report(&c.names), Ok(()));
     assert!(!report.notes["mail.t"].why.contains("was stored"));
     assert_eq!(reused(&c, "again", || {}), PLAIN);
@@ -240,6 +243,9 @@ fn a_service_with_unpinned_fetch_stores_no_pass() {
         let dir = c.claim("moving");
         let mut run = c.run(&c.home, &dir, &languages);
         run.decide_all(&c.asked(&c.names));
+        for name in &c.names {
+            run.mark(name, Mark::Start);
+        }
         let report = run.finish(&passing_report(&c.names), Ok(()));
         assert!(
             !report.notes["mail.t"].why.contains("was stored"),
@@ -264,6 +270,9 @@ fn a_depended_service_without_reuse_prevents_pass_storage() {
     let dir = c.claim("dep-no-reuse");
     let mut run = c.run(&c.home, &dir, &languages);
     run.decide_all(&c.asked(&c.names));
+    for name in &c.names {
+        run.mark(name, Mark::Start);
+    }
     let report = run.finish(&passing_report(&c.names), Ok(()));
     assert!(!report.notes["mail.t"].why.contains("was stored"));
     assert_eq!(reused(&c, "again", || {}), PLAIN);

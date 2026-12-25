@@ -101,10 +101,15 @@ fn a_machine_that_keeps_no_graphs_gets_none() {
 
 #[test]
 fn a_run_that_its_passes_answer_makes_no_graph() {
+    // Tests that beside mode creates no graph folder when old passes already answer the run.
     let case = Case::new();
     off(&case);
     let _ = case.ended(Asks::All, case.green());
-    fs::remove_file(case.checkout.home.root().join(MAIN)).unwrap();
+    fs::write(
+        case.checkout.home.root().join(MAIN),
+        "run-graph: \"beside\"\n",
+    )
+    .unwrap();
     let (state, told) = case.ended(Asks::All, case.green());
     assert_eq!((state, told.graph), (VerdictState::Reused, None));
     assert!(Held::of(&case).is_none());
@@ -273,8 +278,10 @@ fn a_target_that_always_runs_has_no_row_and_no_green_from_before() {
 /// The run ends as it would without a graph, and one line in its folder says what went wrong.
 #[test]
 fn a_graph_that_can_not_be_made_costs_one_line() {
+    // Tests that beside mode still reuses old passes and logs once when the graph folder cannot be created.
     let case = Case::new();
     let home = case.checkout.home.root();
+    fs::write(home.join(MAIN), "run-graph: \"beside\"\n").unwrap();
     fs::write(
         case.checkout.home.path(fastgate_store::Area::RunGraphs),
         "a file",

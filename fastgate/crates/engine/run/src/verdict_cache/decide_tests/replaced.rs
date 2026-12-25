@@ -13,8 +13,10 @@ fn a_pass_that_another_run_stored_between_the_looks_is_not_taken_for_the_first_o
     // It started before there was a pass.
     let beside = checkout.claim("beside");
     let mut other = checkout.run(&checkout.home, &beside, &languages);
+    other.part_of("other-run");
     let of_a = &checkout.names[..1];
     assert!(other.decide_all(&checkout.asked(of_a)).reused.is_empty());
+    other.mark("a.unit", Mark::Start);
     checkout.prime(&checkout.names);
 
     let run_dir = checkout.claim("check");

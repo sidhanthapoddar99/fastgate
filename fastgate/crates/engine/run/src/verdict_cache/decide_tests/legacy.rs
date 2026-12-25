@@ -5,7 +5,13 @@ use std::os::unix::fs::PermissionsExt;
 
 #[test]
 fn image_receipts_require_fresh_runner_results_after_upgrade() {
+    // Tests upgrading legacy old-pass VerdictKey receipts that predate the run graph.
     let checkout = with_image();
+    fs::write(
+        checkout.home.root().join(fastgate_base::config_files::MAIN),
+        "run-graph: \"beside\"\n",
+    )
+    .unwrap();
     let lang = StubRust::default();
     let languages = Languages::new().with(&lang);
     let dir = checkout.claim("legacy");

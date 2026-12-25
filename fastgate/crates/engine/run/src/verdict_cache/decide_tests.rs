@@ -176,6 +176,9 @@ impl Checkout {
             decided.reused.is_empty(),
             "priming run should not reuse anything"
         );
+        for name in names {
+            run.mark(name, Mark::Start);
+        }
         let finished = run.finish(&passing_report(names), Ok(()));
         for name in names {
             let note = &finished.notes[name];
@@ -468,9 +471,14 @@ fn a_pass_answers_only_a_run_that_makes_its_build() {
                 let mut run = drawn_run(whole);
                 let reused = run.decide_all(&checkout.asked(one)).reused;
                 let expected = answered.contains(&from);
-                assert_eq!(reused.contains_key("t.unit"), expected, "{made} {from:?}");
-                let reply = run.graph_replies().remove("t.unit").expect("a reply");
                 let graph = expected && (made == "alone" || from.is_some());
+                let want_reused = if run.graph_decides() { graph } else { expected };
+                assert_eq!(
+                    reused.contains_key("t.unit"),
+                    want_reused,
+                    "{made} {from:?}"
+                );
+                let reply = run.graph_replies().remove("t.unit").expect("a reply");
                 let proved = matches!(reply, Reply::Proved(_));
                 assert_eq!(proved, graph, "{made} {from:?}: {reply:?}");
                 if let (false, Some(from)) = (expected, from) {
@@ -553,6 +561,8 @@ fn only_the_first_fresh_run_with_an_input_warning_reports_it() {
             if let Some((pass, _)) = decided.reused.get(&target.name) {
                 target.cases.clear();
                 target.reused = Some(pass.clone());
+            } else {
+                run.mark(&target.name, Mark::Start);
             }
         }
         // A host that cannot watch omitted reads says so once per checkout, whatever the inputs

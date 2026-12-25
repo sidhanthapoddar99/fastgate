@@ -19,6 +19,12 @@ fn keeps_graphs(case: &Case, does: bool) {
     }
 }
 
+/// Pins the machine of `case` to `beside`, so passes decide and the graph only compares.
+fn pin_beside(case: &Case) {
+    let config = case.checkout.home.root().join(MAIN);
+    fs::write(config, "run-graph: \"beside\"\n").unwrap();
+}
+
 /// Removes every pass as a clean-up for room does. Nothing ended them, so the graph still answers.
 pub(super) fn lose_the_passes(case: &Case) {
     trim_passes(&case.checkout.home, &case.checkout.project, 0).unwrap();
@@ -71,8 +77,11 @@ fn an_unchanged_run_reads_the_graph_and_writes_nothing() {
     let note = run(&case, Asks::All, || case.green());
     assert_eq!(note.state, VerdictState::Reused);
     let origin = note.origin.clone();
+    let decided = fastgate_workspace::config::run_graph(case.checkout.home.root())
+        == fastgate_workspace::config::keys::global::RunGraph::Decide;
     let expected = Compared {
         origin,
+        decided,
         ..Compared::new(Together::BothReuse)
     };
     assert_eq!(note.graph, Some(expected));
@@ -145,7 +154,9 @@ fn a_pass_from_before_the_graph_is_one_that_only_the_passes_know() {
 /// The whole target covers its parts for both.
 #[test]
 fn a_part_is_answered_by_the_whole_and_chosen_cases_are_not_compared() {
+    // Beside-mode comparison skips chosen cases, while decide mode actively asks the graph for them.
     let case = Case::new();
+    pin_beside(&case);
     run(&case, Asks::All, || case.green());
     let part = compared(&case, Asks::Package, || case.green());
     assert_eq!(part.result, Together::BothReuse);
@@ -154,6 +165,7 @@ fn a_part_is_answered_by_the_whole_and_chosen_cases_are_not_compared() {
     assert_eq!(why(&chosen), (Together::NotCompared, not));
 
     let case = Case::new();
+    pin_beside(&case);
     run(&case, Asks::Package, || case.green());
     let whole = compared(&case, Asks::All, || case.green());
     let other = "its result is of other packages or cases";
@@ -172,7 +184,9 @@ fn with_case(case: &Case, id: &str) -> TargetReport {
 /// A test may name its cases by what it reads, such as an address with its password.
 #[test]
 fn a_comparison_names_no_secret() {
+    // Tests beside-mode redaction of `compared.others` on the fresh run when only the graph would reuse.
     let case = Case::new();
+    pin_beside(&case);
     run(&case, Asks::All, || case.green());
     lose_the_passes(&case);
     let end = || with_case(&case, "https://user:private@case.invalid");
@@ -197,7 +211,9 @@ fn what_only_the_graph_would_have_reused_is_laid_beside_the_fresh_run() {
         (super::graph::stopped, Afterwards::Unknown, &[]),
     ];
     for (end, afterwards, others) in ends {
+        // Tests beside-mode `afterwards` verdicts laid beside the fresh run when passes alone decide.
         let case = Case::new();
+        pin_beside(&case);
         let first = run(&case, Asks::All, || case.green());
         assert_eq!(first.state, VerdictState::Fresh);
         lose_the_passes(&case);
@@ -220,7 +236,9 @@ fn what_only_the_graph_would_have_reused_is_laid_beside_the_fresh_run() {
 /// A red over files that moved says nothing of the green over those from before.
 #[test]
 fn a_red_over_files_that_moved_is_no_wrong_green() {
+    // Tests beside-mode `Afterwards::Red` when passes run fresh after passes are trimmed.
     let case = Case::new();
+    pin_beside(&case);
     run(&case, Asks::All, || case.green());
     lose_the_passes(&case);
     let write = |run: &mut Run<'_>| {
@@ -237,7 +255,9 @@ fn a_red_over_files_that_moved_is_no_wrong_green() {
 /// The graph's row lacks a file that the build read. The passes know it, and it changed.
 #[test]
 fn a_file_that_the_graph_missed_is_named_with_what_the_passes_saw() {
+    // Tests beside-mode `WrongGreen` detection and alarm when passes run fresh on a file the graph missed.
     let case = Case::new();
+    pin_beside(&case);
     let blind = || {
         let mut report = case.green();
         report.compiled_inputs.as_mut().unwrap().files.clear();
@@ -247,7 +267,7 @@ fn a_file_that_the_graph_missed_is_named_with_what_the_passes_saw() {
     lose_the_passes(&case);
     keeps_graphs(&case, false);
     run(&case, Asks::All, || case.green());
-    keeps_graphs(&case, true);
+    pin_beside(&case);
     fs::write(&case.read, "after").unwrap();
     let only = compared(&case, Asks::All, || case.red());
     assert_eq!(only.result, Together::OnlyGraphReuses);

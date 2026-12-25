@@ -149,6 +149,7 @@ fn handoff_round_trips_skips_worker_before_snapshot_and_stores_pass() {
         "worker with valid handoff must skip its before snapshot"
     );
 
+    worker.mark("alpha.unit", crate::verdict_cache::Mark::Start);
     let finished = worker.finish(&passing_report(&["alpha.unit"]), Ok(()));
     assert_eq!(
         worker_lang.calls.load(Ordering::SeqCst),
@@ -211,6 +212,7 @@ fn edit_between_coordinator_snapshot_and_worker_start_stores_no_pass() {
         "worker accepted coordinator before snapshot"
     );
 
+    worker.mark("alpha.unit", crate::verdict_cache::Mark::Start);
     let finished = worker.finish(&passing_report(&["alpha.unit"]), Ok(()));
     assert!(
         !finished.notes["alpha.unit"]
@@ -617,6 +619,7 @@ mod manager_handoff {
         let d1 = fixture.claim("run1");
         let mut run1 = fixture.run(&d1, &langs);
         let _ = run1.decide_all(&asked);
+        run1.mark("b.t1", crate::verdict_cache::Mark::Start);
         let finished = run1.finish(&passing_report(&["b.t1"]), Ok(()));
         assert!(
             finished.notes["b.t1"]

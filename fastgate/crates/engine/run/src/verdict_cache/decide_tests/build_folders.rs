@@ -26,6 +26,7 @@ fn the_build_folder_is_there_before_the_look_a_target_starts_from() {
     assert!(folder.is_dir());
     for name in &c.names {
         assert_eq!(decided.snapshots[name], run.pending[name].before.key());
+        run.mark(name, Mark::Start);
     }
     let finished = run.finish(&passing_report(&c.names), Ok(()));
     for name in &c.names {
@@ -249,6 +250,7 @@ mod watched {
         let mut decided = run.decide_all(&c.asked(&c.names));
         c.write("data/fixture.log", "A");
         run.make_build_folders(&c.asked(&c.names), &mut decided);
+        run.mark("t.unit", Mark::Start);
         run.target_starts("t.unit");
         fs::read(c.loaded.root.join("data/fixture.log")).unwrap();
         run.target_ends("t.unit");

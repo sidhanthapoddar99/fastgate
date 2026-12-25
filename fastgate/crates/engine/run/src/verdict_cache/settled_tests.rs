@@ -199,6 +199,7 @@ impl Checkout {
         let decided = run.decide_all(&self.asked());
         let why = match decided.reused.is_empty() {
             true => {
+                run.mark("module.go", super::Mark::Start);
                 during();
                 // As a session does once the target's commands ended.
                 fastgate_base::started::count();
@@ -397,6 +398,7 @@ fn confirming_hit_preserves_recorded_shared_metadata_for_missed_sibling() {
     let dir1 = Folder::claim(&dir.path().join("prime")).unwrap();
     let mut run1 = drawn_run(scope(&loaded, (&home, &project), &dir1, &languages));
     let _ = run1.decide_all(&[("module.go".into(), env.clone())]);
+    run1.mark("module.go", super::Mark::Start);
     fastgate_base::started::count();
     run1.commands_ended();
     let fin1 = run1.finish(&passing_report(&["module.go"]), Ok(()));

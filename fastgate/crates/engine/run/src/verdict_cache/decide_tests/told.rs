@@ -139,7 +139,15 @@ impl Case {
     }
 
     pub(super) fn ended(&self, asks: Asks, report: TargetReport) -> (VerdictState, Told) {
-        self.told(asks, || report, |_| {})
+        self.told(
+            asks,
+            || report,
+            |run| {
+                if run.pending.contains_key("t.unit") {
+                    run.mark("t.unit", Mark::Start);
+                }
+            },
+        )
     }
 }
 
