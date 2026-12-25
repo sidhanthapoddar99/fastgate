@@ -7,6 +7,7 @@
 mod doctests;
 mod local;
 
+use crate::builds::notes::Builds;
 use crate::cargo_files::config_base;
 use crate::metadata::{
     Query,
@@ -15,8 +16,9 @@ use crate::metadata::{
 use fastgate_base::executable::{candidates, relative_entry};
 use fastgate_base::ignored::CARGO_TAG;
 use fastgate_base::toolchain_files;
-use fastgate_run::language::{Ask, Fact, Ignored, PassInputs, ToolQuery};
-use fastgate_workspace::config::{Run, RunKind};
+use fastgate_run::language::{Ask, Fact, Ignored, PassInputs, TestsFrom, ToolQuery};
+use fastgate_run::placement::Placement;
+use fastgate_workspace::config::{Run, RunKind, RustBuild};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -32,6 +34,18 @@ pub fn inputs(
     run: &Run,
     env: &BTreeMap<String, String>,
     ask: &Ask<'_>,
+) -> Result<PassInputs, String> {
+    inputs_with(root, run, env, ask, (&Builds::none(), None))
+}
+
+/// [`inputs`] with access to the run's build-folder notes and settled build placement, so a target
+/// whose build folder decides between its group's build and its own knows which build it makes.
+pub(crate) fn inputs_with(
+    root: &Path,
+    run: &Run,
+    env: &BTreeMap<String, String>,
+    ask: &Ask<'_>,
+    (builds, placement): (&Builds<'_>, Option<&Placement>),
 ) -> Result<PassInputs, String> {
     let RunKind::Rust(test) = &run.kind else {
         return Err("the target is not a Rust target".into());
@@ -62,15 +76,13 @@ pub fn inputs(
     let text = text?;
     let unread = "Cargo metadata could not be read";
     let metadata: Metadata = serde_json::from_str(&text).map_err(|_| unread)?;
-    // The runner asks the same of the same answer of Cargo, which only a guest's build needs.
-    let tests_from = match test.build.group.as_deref().filter(|group| group.guest) {
-        Some(group) => {
-            let metadata = serde_json::from_str(&text).map_err(|_| unread)?;
-            let own = (&test.build.packages[..], &test.build.targets);
-            crate::runner::tests_from(group, own, &metadata)
-        }
-        None => None,
-    };
+    let rustc = rustc?;
+    let tests_from = decide_tests_from(
+        (root, run, &test.build),
+        (&text, &rustc),
+        env,
+        (builds, placement),
+    )?;
     let mut found = Found::default();
     let workspace = canonical(&metadata.workspace_root)?;
     let members = local::members(&metadata)?;
@@ -90,16 +102,16 @@ pub fn inputs(
         .files
         .extend(metadata.packages.iter().map(|p| p.manifest_path.clone()));
     let group = match &test.build.group {
-        Some(group) => Some(group_inputs(
+        Some(group) if group.is_shared() => Some(group_inputs(
             &metadata, &members, &manifest, group, &mut found,
         )?),
-        None => None,
+        _ => None,
     };
     let runtime = settings(&cwd, env, &mut found)?;
     if test.runs_doctests() {
         doctested(ask, (root, &cwd, &manifest), &metadata, &mut found);
     }
-    let mut facts = vec![Fact::plain("cargo", cargo?), Fact::plain("rustc", rustc?)];
+    let mut facts = vec![Fact::plain("cargo", cargo?), Fact::plain("rustc", rustc)];
     if !runtime.is_empty() {
         // The config files already key the values. Record which defaults actually
         // apply without binding relative paths to this checkout's absolute root.
@@ -141,6 +153,47 @@ pub fn inputs(
         ignored: Ignored::OwnPackages,
         ..PassInputs::default()
     })
+}
+
+/// Which build gives `run` its tests when its group allows either its own build or the group's.
+/// For an `only_held` group, asks the build folder once whether it holds the group's build.
+fn decide_tests_from(
+    (root, run, build): (&Path, &Run, &RustBuild),
+    (text, rustc): (&str, &str),
+    env: &BTreeMap<String, String>,
+    (builds, placement): (&Builds<'_>, Option<&Placement>),
+) -> Result<Option<TestsFrom>, String> {
+    let Some(group) = build.group.as_deref().filter(|group| group.either()) else {
+        return Ok(None);
+    };
+    let unread = "Cargo metadata could not be read";
+    let runner_meta = serde_json::from_str(text).map_err(|_| unread)?;
+    let from = if group.guest {
+        let own = (&build.packages[..], &build.targets);
+        crate::runner::tests_from(group, own, &runner_meta)
+    } else {
+        None
+    };
+    if group.guest && from != Some(TestsFrom::HeldBuild) {
+        return Ok(from);
+    }
+    if !group.only_held || !builds.has_home() {
+        return Ok(from);
+    }
+    let held = crate::runner::group_is_held(
+        builds,
+        root,
+        run,
+        (build, group),
+        (&runner_meta, rustc),
+        env,
+        placement,
+    );
+    Ok(Some(match held {
+        Some(true) => TestsFrom::GroupBuild,
+        Some(false) => TestsFrom::OwnBuild,
+        None => TestsFrom::HeldBuild,
+    }))
 }
 
 /// Adds the files that the doctests of the packages in `found.folders` can read. `metadata` lists no

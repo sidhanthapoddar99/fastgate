@@ -640,7 +640,8 @@ fn targets(
         teller: run.machine.teller(),
     };
     let project = (work.loaded, run.home, work.project);
-    crate::languages::of_project(project, Some(running), |languages| {
+    let placement = Some(run.machine.build_cache());
+    crate::languages::of_project_placed(project, Some(running), placement, |languages| {
         run_targets(run, guard, progress, diags, languages)
     })
 }

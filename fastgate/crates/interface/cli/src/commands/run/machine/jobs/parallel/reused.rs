@@ -59,6 +59,7 @@ impl Driver<'_, '_> {
             return Ok(());
         };
         let (home, looks_only) = (self.home, reuse::looks_only(args));
+        let placement = Some(super::super::super::placement(&batch.builds));
         type Verdicts<'a> = verdict_cache::Run<'a>;
         let decide = |verdicts: Option<Verdicts<'_>>,
                       planned: &Config,
@@ -99,7 +100,7 @@ impl Driver<'_, '_> {
             }
         };
         self.work
-            .deciding(home, dir, args, Some(self.lease), decide)
+            .deciding_placed(home, dir, args, Some(self.lease), placement, decide)
     }
 }
 
@@ -112,6 +113,19 @@ impl Work<'_> {
         dir: &Folder,
         args: &clap::ArgMatches,
         held: Option<&fastgate_queue::Lease>,
+        decide: impl FnOnce(Option<verdict_cache::Run<'_>>, &Config, &Languages<'_>) -> T,
+    ) -> T {
+        self.deciding_placed(home, dir, args, held, None, decide)
+    }
+
+    /// [`Self::deciding`] with a settled Rust build-folder `placement`, when known.
+    pub(in crate::commands::run::machine) fn deciding_placed<T>(
+        &self,
+        home: &Home,
+        dir: &Folder,
+        args: &clap::ArgMatches,
+        held: Option<&fastgate_queue::Lease>,
+        placement: Option<fastgate_run::placement::Placement>,
         decide: impl FnOnce(Option<verdict_cache::Run<'_>>, &Config, &Languages<'_>) -> T,
     ) -> T {
         let running = held
@@ -128,15 +142,20 @@ impl Work<'_> {
                 databases: None,
                 teller: None,
             });
-        crate::languages::of_project((self.loaded, home, self.project), running, |languages| {
-            let keyed = self.keyed((home, dir), self.selection, languages);
-            let verdicts = keyed.verdicts(args);
-            let verdicts = match self.answers_always {
-                true => verdicts.map(|run| run.with_always(verdict_cache::Always::Answers)),
-                false => verdicts,
-            };
-            decide(verdicts, &keyed.planned.config, languages)
-        })
+        crate::languages::of_project_placed(
+            (self.loaded, home, self.project),
+            running,
+            placement,
+            |languages| {
+                let keyed = self.keyed((home, dir), self.selection, languages);
+                let verdicts = keyed.verdicts(args);
+                let verdicts = match self.answers_always {
+                    true => verdicts.map(|run| run.with_always(verdict_cache::Always::Answers)),
+                    false => verdicts,
+                };
+                decide(verdicts, &keyed.planned.config, languages)
+            },
+        )
     }
 }
 

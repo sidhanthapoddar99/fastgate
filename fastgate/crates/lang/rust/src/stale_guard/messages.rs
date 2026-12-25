@@ -179,13 +179,29 @@ pub(crate) fn output_dirs(
     metadata: &crate::metadata::runner::Metadata,
 ) -> (PathBuf, PathBuf) {
     let cwd = ctx.run.cwd.as_deref().unwrap_or(ctx.root);
-    let target_dir = match (ctx.placement, &settings.target_dir) {
+    output_dirs_for(cwd, ctx.placement, settings, metadata)
+}
+
+/// Resolves Cargo's `(target_dir, build_dir)` from `cwd` and a resolved `placement`.
+pub(crate) fn output_dirs_for(
+    cwd: &Path,
+    placement: Option<&fastgate_run::placement::Placement>,
+    settings: &fastgate_workspace::config::RustBuild,
+    metadata: &crate::metadata::runner::Metadata,
+) -> (PathBuf, PathBuf) {
+    let target_dir = match (placement, &settings.target_dir) {
         (Some(fastgate_run::placement::Placement::Ram(path)), _) => path.clone(),
         (_, Some(dir)) => cwd.join(dir),
         _ => metadata.target_directory.clone(),
     };
+    let lane_build = match placement {
+        Some(fastgate_run::placement::Placement::Lane(lane)) => {
+            Some(crate::builds::lane::build_dir(&lane.dir))
+        }
+        _ => None,
+    };
     let configured = metadata.build_directory.as_ref();
-    let build_dir = crate::runner::args::build_dir_override(ctx)
+    let build_dir = lane_build
         .or_else(|| {
             configured
                 .filter(|dir| **dir != metadata.target_directory)

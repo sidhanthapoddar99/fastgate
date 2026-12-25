@@ -218,7 +218,7 @@ fn tried_again(case: &CaseResult) -> bool {
 fn built(target: &TargetReport, choice: &Choice) -> Built {
     match target.build_mode {
         None => Built::OneWay,
-        Some("group") => group_of(choice.grouped.as_ref().unwrap_or(&choice.key)),
+        Some("group" | "whole") => group_of(choice.grouped.as_ref().unwrap_or(&choice.key)),
         Some(_) => Built::Alone,
     }
 }

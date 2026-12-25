@@ -5,6 +5,7 @@ mod cargo;
 mod docs;
 mod group;
 pub(crate) use group::tests_from;
+pub(crate) use held::group_is_held;
 mod harness;
 mod held;
 pub mod ids;

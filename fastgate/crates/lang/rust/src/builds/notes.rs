@@ -49,6 +49,11 @@ impl<'a> Builds<'a> {
         }
     }
 
+    /// Whether these notes have a home folder to read from.
+    pub(crate) fn has_home(&self) -> bool {
+        self.share.is_some()
+    }
+
     /// The notes of `build`, when it has a token: one that its last build made.
     pub(crate) fn found(&self, build: &Path) -> Option<Arc<Notes>> {
         self.of(build, false)
@@ -75,11 +80,15 @@ impl<'a> Builds<'a> {
     }
 }
 
+type SeenNotes = BTreeMap<(String, String), Option<Vec<u8>>>;
+
 /// The notes of one build folder under one token.
 pub(crate) struct Notes {
     folder: PathBuf,
     build: PathBuf,
     token: String,
+    /// Cached reads of notes in this run, updated on writes and deletes.
+    seen: Mutex<SeenNotes>,
 }
 
 impl Notes {
@@ -96,15 +105,34 @@ impl Notes {
             folder,
             build,
             token,
+            seen: Mutex::default(),
         })
     }
 
     /// The note `name` of the kind `kind`, when it was written under the build folder's token.
     pub(crate) fn read(&self, kind: &str, name: &str) -> Option<Vec<u8>> {
+        let key = (kind.to_owned(), name.to_owned());
+        if let Some(cached) = self
+            .seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&key)
+        {
+            return cached.clone();
+        }
         let path = self.folder.join(kind).join(name);
-        let bytes = fastgate_base::fs::regular::read(&path, 1 << 20).ok()??;
-        let body = bytes.strip_prefix(self.token.as_bytes())?;
-        body.strip_prefix(b"\n").map(<[u8]>::to_vec)
+        let found = fastgate_base::fs::regular::read(&path, 1 << 20)
+            .ok()
+            .flatten()
+            .and_then(|bytes| {
+                let body = bytes.strip_prefix(self.token.as_bytes())?;
+                body.strip_prefix(b"\n").map(<[u8]>::to_vec)
+            });
+        self.seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key, found.clone());
+        found
     }
 
     /// Writes the note `name` of the kind `kind` under the build folder's token. A note that
@@ -120,7 +148,13 @@ impl Notes {
         if std::fs::read_to_string(&of).ok().as_deref() != Some(says.as_str()) {
             let _ = fastgate_base::fs::atomic::write_unflushed(&of, says.as_bytes());
         }
-        let _ = fastgate_base::fs::atomic::write_unflushed(&folder.join(name), &self.text(body));
+        if fastgate_base::fs::atomic::write_unflushed(&folder.join(name), &self.text(body)).is_ok()
+        {
+            self.seen
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert((kind.to_owned(), name.to_owned()), Some(body.to_vec()));
+        }
     }
 
     fn text(&self, body: &[u8]) -> Vec<u8> {
@@ -141,6 +175,10 @@ impl Notes {
     /// Removes the note `name` of the kind `kind`.
     pub(crate) fn forget(&self, kind: &str, name: &str) {
         let _ = std::fs::remove_file(self.folder.join(kind).join(name));
+        self.seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert((kind.to_owned(), name.to_owned()), None);
     }
 }
 

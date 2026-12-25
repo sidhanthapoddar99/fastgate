@@ -95,12 +95,9 @@ fn a_run_counts_what_the_graph_would_have_done_and_why_tells_it_of_one_check() {
 fn a_green_of_a_group_build_would_not_answer_where_only_the_build_folder_could_tell() {
     let (project, report) = group_and_alone();
     let (result, why) = graph(&report, BOTH[0]);
-    assert!(
-        ["both_run", "only_passes_reuse"].contains(&result),
-        "{report}"
-    );
-    let held = "the build folder does not hold the build of its result any more";
-    assert_eq!(why, held, "{report}");
+    assert_eq!(result, "both_run", "{report}");
+    let other = "its result is of another build of the tests";
+    assert_eq!(why, other, "{report}");
     let (exit, fresh) = run_targets(&project, &["--no-cache"], &BOTH[..1], &[]);
     assert_eq!(exit, 1, "{fresh}");
     assert_eq!(target(&fresh, BOTH[0])["rust_build"], "alone", "{fresh}");

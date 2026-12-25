@@ -10,6 +10,7 @@ use fastgate_lang_rust::language::Rust;
 use fastgate_lang_web::Web;
 use fastgate_queue::Lease;
 use fastgate_run::language::Languages;
+use fastgate_run::placement::Placement;
 use fastgate_store::{CacheShare, Home, ProjectId};
 use fastgate_workspace::config::Loaded;
 
@@ -55,8 +56,18 @@ pub(crate) struct Running<'a> {
 /// Give a lookup or worker the same languages. They borrow the lazy cache folders for the
 /// duration of `use_languages`, so a lookup opens only the folders it needs.
 pub(crate) fn of_project<T>(
+    project: (&Loaded, &Home, &ProjectId),
+    running: Option<Running<'_>>,
+    use_languages: impl FnOnce(&Languages<'_>) -> T,
+) -> T {
+    of_project_placed(project, running, None, use_languages)
+}
+
+/// [`of_project`] with a settled Rust build-folder `placement`, when the run already knows it.
+pub(crate) fn of_project_placed<T>(
     (loaded, home, project): (&Loaded, &Home, &ProjectId),
     running: Option<Running<'_>>,
+    placement: Option<Placement>,
     use_languages: impl FnOnce(&Languages<'_>) -> T,
 ) -> T {
     let fresh = running.as_ref().is_some_and(|run| run.fresh);
@@ -77,7 +88,9 @@ pub(crate) fn of_project<T>(
     let jest_cache = || folder(CacheShare::Jest);
     let web = Web::new(&jest_cache, fresh);
     let notes = || folder(CacheShare::Builds);
-    let rust = Rust::with_funding(funding).with_notes(&notes);
+    let rust = Rust::with_funding(funding)
+        .with_notes(&notes)
+        .with_placement(placement);
     let pytest = || folder(CacheShare::Pytest);
     let python = Python::new(&pytest);
     let mut languages = run(&go, &python, &web, &cmake, &rust);

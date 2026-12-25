@@ -13,6 +13,7 @@
 //! another target's feature on in the target's own package.
 
 mod call;
+pub(super) use call::for_build;
 pub(crate) use call::tests_from;
 
 use super::cargo::{self, Artifact, Build, BuildMessages, BuiltTarget};
@@ -52,7 +53,7 @@ pub(super) fn build(
         return Ok(None);
     };
     // Asked before the build only when the answer decides it, because it can ask the compiler.
-    let held = || Held::of(ctx, &words, planned, &build_dir);
+    let held = || Held::of(ctx, settings, &words, planned, &build_dir);
     if group.only_held && !held().is_some_and(|held| held.is_there()) {
         ctx.launcher
             .note("fastgate: this build folder does not hold the target's whole build");
@@ -255,7 +256,7 @@ fn ticked(names: &[&str]) -> String {
 
 /// The group's one Cargo command: the target's own settings with the call's packages, features
 /// and target kinds.
-fn command(settings: &RustBuild, call: &call::Call<'_>) -> Vec<String> {
+pub(super) fn command(settings: &RustBuild, call: &call::Call<'_>) -> Vec<String> {
     let shared = RustBuild {
         packages: call.packages.clone(),
         features: call.features.clone(),

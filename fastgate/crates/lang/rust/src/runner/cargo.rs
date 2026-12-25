@@ -354,7 +354,7 @@ fn alone(
     // A later run that narrows the target takes the tests from it. A target with a group looks for
     // the build of that.
     if finished && settings.group.is_none() {
-        let held = super::held::Held::of(ctx, &args, planned, &build_dir);
+        let held = super::held::Held::of(ctx, settings, &args, planned, &build_dir);
         held.inspect(super::held::Held::keep);
     }
     let build = if finished {
