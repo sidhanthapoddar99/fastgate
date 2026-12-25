@@ -6,6 +6,8 @@ use serde_json::{Value, json};
 use std::path::Path;
 use std::process::Output;
 
+mod computer;
+
 const MAIN: &str = "# keep me\n[general]\nmin-version = \"0.8.0\"\n\n[test]\nbudget = \"15s\"\n";
 const AREA: &str = "paths = [\"area/**\"]\n\n[target.files]\nrunner = \"command\"\n\
     command = [\"sh\", \"area/check.sh\"]\nenv = { API_TOKEN = \"not-for-a-log\" }\n";
@@ -148,6 +150,24 @@ fn a_step_can_be_done_again() {
     assert_eq!(report(&project, &[], 0)["files"], json!([]));
 }
 
+/// Whoever changed a new file has moved already, and must not hear that the file should go.
+#[test]
+fn after_the_move_the_old_files_are_what_goes() {
+    let project = old_project();
+    let root = project.dir.path();
+    report(&project, &["--write"], 0);
+    write(root, NEW, "paths: [area/**]\ntest: false\n");
+    let next = "fastgate config migrate --remove-old";
+    let left = report(&project, &["--check"], 1);
+    assert_eq!(left["diagnostics"][0]["next"], next, "{left}");
+    let again = ends(&project, &["config", "migrate"], 2);
+    let says = format!("If your new files are right, `{next}` deletes the old ones");
+    assert!(again.contains(&says), "{again}");
+    assert!(again.contains("hint: run fastgate check\n"), "{again}");
+    report(&project, &["--remove-old"], 0);
+    assert_eq!(text(root, NEW), "paths: [area/**]\ntest: false\n");
+}
+
 /// Git does not hold a person's own file, so it stays under a name that nothing reads.
 #[test]
 fn a_persons_own_file_moves_to_the_local_folder_and_is_never_deleted() {
@@ -239,33 +259,4 @@ fn a_config_from_before_the_last_form_names_the_release_that_converts_it() {
             "{said}"
         );
     }
-}
-
-#[test]
-fn the_settings_of_the_computer_move_and_the_old_file_stays_under_another_name() {
-    let project = old_project();
-    let home = tempfile::tempdir().expect("home");
-    let old = "[reserve]\ncpu = \"25%\"\n";
-    write(home.path(), "fastgate.toml", old);
-    let folder = home.path().to_str().expect("path");
-    let global = |flags: &[&str]| {
-        let args = [&["config", "migrate", "--global", "--json"], flags].concat();
-        let (doc, out) = project.json(&args, &[RELEASED, ("FASTGATE_CONFIG_DIR", folder)]);
-        (doc, out.status.code())
-    };
-    assert_eq!(global(&["--check"]).1, Some(1));
-    // `config schema` calls the same place `--home`.
-    let args = ["config", "migrate", "--home", "--check", "--json"];
-    let (doc, out) = project.json(&args, &[RELEASED, ("FASTGATE_CONFIG_DIR", folder)]);
-    assert_eq!(out.status.code(), Some(1), "{doc}");
-    let (doc, code) = global(&["--write"]);
-    assert_eq!(code, Some(0), "{doc}");
-    let new = text(home.path(), "fastgate.yaml");
-    assert!(
-        new.contains("reserve:") && new.contains("cpu: 25%"),
-        "{new}"
-    );
-    assert!(!home.path().join("fastgate.toml").exists());
-    assert_eq!(text(home.path(), "fastgate.toml.old"), old);
-    assert_eq!(global(&["--check"]).1, Some(0));
 }

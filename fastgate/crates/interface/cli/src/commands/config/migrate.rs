@@ -5,7 +5,9 @@ mod text;
 use crate::commands::load_args::config_file_arg;
 use crate::frame::spec::{Doc, Example, Exit, Failure, Outcome};
 use clap::{Arg, ArgAction, ArgMatches, Command};
+use fastgate_base::config_files::PROJECT;
 use fastgate_diag::{Diagnostic, codes};
+use fastgate_workspace::config::form::home::old_sets;
 use fastgate_workspace::config::migrate::form::steps::{self, Compared, Moved, Step};
 use fastgate_workspace::config::{CONFIG_DIR, Find, find};
 use serde_json::{Value, json};
@@ -163,7 +165,7 @@ fn of_project(m: &ArgMatches) -> Result<(PathBuf, OldFiles), Failure> {
 fn of_home(m: &ArgMatches) -> Result<(PathBuf, OldFiles), Failure> {
     let home = global_dir(m)?;
     let old = PathBuf::from("fastgate.toml");
-    let has_main = home.join(&old).is_file();
+    let has_main = old_sets(&home.join(&old));
     let files = has_main.then_some(old).into_iter().collect();
     Ok((home, OldFiles { files, has_main }))
 }
@@ -190,13 +192,20 @@ fn checked(root: &Path, old: &OldFiles, global: bool) -> Outcome {
     if old.files.is_empty() {
         return out.text("no old config file is there\n");
     }
+    let is_moved = !global && root.join(PROJECT).is_file();
     let next = match (old.has_main, global) {
         (true, true) => "fastgate config migrate --global",
+        (true, false) if is_moved => "fastgate config migrate --remove-old",
         (true, false) => "fastgate config migrate",
         (false, _) => "fastgate help config-files",
     };
+    let does = if next.ends_with("--remove-old") {
+        "deletes them"
+    } else {
+        "says what to do"
+    };
     let why = format!(
-        "{} old config file(s) are still there; `{next}` says what to do",
+        "{} old config file(s) are still there; `{next}` {does}",
         old.files.len()
     );
     let fault = Diagnostic::error(&codes::config::OLD_FILES, why).next(next);

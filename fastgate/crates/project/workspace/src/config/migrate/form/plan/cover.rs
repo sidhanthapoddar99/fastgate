@@ -25,13 +25,7 @@ impl Globs {
                 None => (true, glob),
             };
             let glob = glob.trim_start_matches("./").trim_end_matches('/');
-            // The main folder holds every file.
-            let below = if glob.is_empty() {
-                "**".to_owned()
-            } else {
-                format!("{glob}/**")
-            };
-            for glob in [glob.to_owned(), below] {
+            for glob in std::iter::once(glob.to_owned()).chain(below(glob)) {
                 if let Ok(glob) = GlobBuilder::new(&glob).literal_separator(true).build() {
                     set.add(glob);
                     all.takes.push(takes);
@@ -80,6 +74,16 @@ impl Globs {
     pub(crate) fn spans(&self, other: &Self) -> bool {
         let below = |theirs: &String| self.fixed.iter().any(|mine| inside(theirs, mine));
         !other.fixed.is_empty() && other.fixed.iter().all(below)
+    }
+}
+
+/// What a glob names besides itself: all files of the folder that it may be. One that ends in a
+/// wildcard names files of one folder and nothing deeper.
+fn below(glob: &str) -> Option<String> {
+    let last = glob.rsplit('/').next().unwrap_or_default();
+    match last {
+        "" => Some("**".to_owned()),
+        last => (!last.contains('*')).then(|| format!("{glob}/**")),
     }
 }
 
@@ -149,6 +153,14 @@ mod tests {
         let globs = Globs::new(["web/**", "!web/gen/**", "web/gen/keep.ts"]);
         assert!(globs.holds("web/a.ts") && globs.holds("web/gen/keep.ts"));
         assert!(!globs.holds("web/gen/b.ts") && !globs.holds("api/a.ts"));
+    }
+
+    #[test]
+    fn a_folder_holds_all_below_it_and_a_wildcard_one_level() {
+        let globs = Globs::new(["web", "docs/*"]);
+        assert!(globs.holds("web/src/a.ts") && globs.holds("docs/a.md"));
+        assert!(!globs.holds("docs/web/src/a.ts"));
+        assert!(Globs::new([""]).holds("a/b.ts"));
     }
 
     #[test]

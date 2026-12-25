@@ -146,20 +146,23 @@ fn a_command_keeps_its_threads() {
 /// A file that no boundary has started one target. Now it makes the gate red.
 #[test]
 fn a_rule_for_files_without_an_owner_becomes_strict() {
-    let main = "[[rule]]\npaths = [\"**\"]\nowner = \"helpers\"\n";
-    let map =
-        "paths = [\"map/**\"]\n[target.helpers]\nrunner = \"command\"\ncommand = [\"make\"]\n";
+    let main =
+        "[boundaries]\ndocs = \"include\"\n[[rule]]\npaths = [\"**\"]\nowner = \"helpers\"\n";
+    let map = "paths = [\"map/**\", \"apps/*\"]\n[target.helpers]\nrunner = \"command\"\ncommand = [\"make\"]\n";
     let form = of(&[
         ("fastgate.toml", main),
         (".fastgate/boundaries/map.toml", map),
+        ("README.md", ""),
+        ("apps/run.sh", ""),
+        ("apps/web/deep.sh", ""),
         ("stray.sh", ""),
     ]);
     let project = text(&form, ".fastgate/fastgate.yaml");
     assert!(project.contains("strict: [unowned-code]"), "{project}");
     assert!(
-        form.notes
-            .iter()
-            .any(|note| note.text.contains("`stray.sh`")),
+        form.notes.iter().any(|note| note
+            .text
+            .ends_with("these yet: `apps/web/deep.sh`, `stray.sh`")),
         "{:?}",
         form.notes
     );

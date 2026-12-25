@@ -16,7 +16,7 @@ A new config. It is YAML in one folder, `.fastgate/`, and most of what an old on
 2. `fastgate config migrate` shows the new files and lists what it could not carry over. It also names each lint, format and type check that it switches off because 0.8 had none there. `fastgate config migrate --write` writes them. The old files stay.
 3. `fastgate check`, then `fastgate gate --all`. Compare the number of tests with your last run of 0.8.1.
 4. `fastgate config migrate --remove-old` takes the old files out, once Git holds them. Until then `fastgate check` names them. Commit both together.
-5. `fastgate config migrate --global` does the same for `~/.fastgate/fastgate.toml`.
+5. `fastgate config migrate --global` does the same for `~/.fastgate/fastgate.toml`. The one that 0.8 made, with only comments in it, can stay.
 
 **Checks have new names,** `<boundary>.<check>`, such as `api.unit` and `api.lint`. `fastgate run api` runs all tests of the boundary. Change the names in scripts, hooks and CI. Where a check has a new name, its passes, its usual times and its history begin anew, so the first run takes longer. The skill's page "From 0.8 to 0.9" has a table of every old key.
 
