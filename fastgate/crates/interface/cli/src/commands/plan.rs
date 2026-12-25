@@ -573,6 +573,7 @@ mod tests {
                 glob: "web/**".into(),
                 source: source.clone(),
             }],
+            looks: Vec::new(),
             rewrites: Vec::new(),
             made_from: Vec::new(),
             follows: Vec::new(),

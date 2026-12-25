@@ -79,14 +79,22 @@ fn boundary_variables_keep_holds_only_for_that_boundary() {
         assert_eq!(exit, 0, "{mode}: {doc:#}");
         let mut noted = project.noted();
         noted.sort();
-        assert_eq!(noted, [format!("deploy=v1"), "other=".to_owned()], "{mode}");
+        assert_eq!(noted, ["deploy=v1", "other="], "{mode}");
 
         project.env = vec![(var, "v2")];
         let (doc, exit) = project.ask(&["run", "--all"]);
         assert_eq!(exit, 0, "{mode}: {doc:#}");
-        assert_eq!(target(&doc, "deploy.t")["cache"]["state"], "fresh", "{mode}: {doc:#}");
-        assert_eq!(target(&doc, "other.t")["cache"]["state"], "reused", "{mode}: {doc:#}");
-        assert_eq!(project.noted(), [format!("deploy=v2")], "{mode}");
+        assert_eq!(
+            target(&doc, "deploy.t")["cache"]["state"],
+            "fresh",
+            "{mode}: {doc:#}"
+        );
+        assert_eq!(
+            target(&doc, "other.t")["cache"]["state"],
+            "reused",
+            "{mode}: {doc:#}"
+        );
+        assert_eq!(project.noted(), ["deploy=v2"], "{mode}");
     }
 }
 
@@ -116,7 +124,15 @@ fn boundary_variables_remove_holds_only_for_that_boundary() {
     project.env = vec![("MY_NOISE", "v2")];
     let (doc, exit) = project.ask(&["run", "--all"]);
     assert_eq!(exit, 0, "{doc:#}");
-    assert_eq!(target(&doc, "clean.t")["cache"]["state"], "reused", "{doc:#}");
-    assert_eq!(target(&doc, "noisy.t")["cache"]["state"], "fresh", "{doc:#}");
+    assert_eq!(
+        target(&doc, "clean.t")["cache"]["state"],
+        "reused",
+        "{doc:#}"
+    );
+    assert_eq!(
+        target(&doc, "noisy.t")["cache"]["state"],
+        "fresh",
+        "{doc:#}"
+    );
     assert_eq!(project.noted(), ["noisy=v2"]);
 }

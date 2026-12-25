@@ -129,12 +129,7 @@ pub(super) fn kept(
     own: &BTreeMap<String, String>,
     (pass_env, strip_session_env): (&[String], &[String]),
 ) -> Result<BTreeMap<String, String>, String> {
-    kept_for(
-        root,
-        (configured, own),
-        (pass_env, strip_session_env),
-        None,
-    )
+    kept_for(root, (configured, own), (pass_env, strip_session_env), None)
 }
 
 /// [`kept`] for a question to a tool that reads only the variables `reads` names, or every one

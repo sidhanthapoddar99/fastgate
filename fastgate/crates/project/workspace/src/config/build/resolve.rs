@@ -467,7 +467,12 @@ fn names(list: &[Sourced<String>], faults: &mut Vec<Diagnostic>) -> Vec<Name> {
 
 fn target_of(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) -> Target {
     let def = &target.value;
-    let looks: Vec<_> = def.looks.iter().chain(&def.configure_looks).cloned().collect();
+    let looks: Vec<_> = def
+        .looks
+        .iter()
+        .chain(&def.configure_looks)
+        .cloned()
+        .collect();
     Target {
         rung: def.rung,
         selection: def.selection,

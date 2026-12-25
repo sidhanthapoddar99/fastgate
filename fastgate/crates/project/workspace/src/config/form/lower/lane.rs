@@ -69,10 +69,7 @@ impl<'a> Lane<'a> {
 
 /// Validates `variables.keep` and `variables.remove` once per boundary, also when the boundary has
 /// no tests or `custom`.
-fn check_variables(
-    model: &mut Model<'_>,
-    variables: &crate::config::form::keys::boundary::Kept,
-) {
+fn check_variables(model: &mut Model<'_>, variables: &crate::config::form::keys::boundary::Kept) {
     use crate::config::session_environment::{can_pass, can_strip, is_name};
     for name in &variables.keep {
         if !can_pass(&name.value) {

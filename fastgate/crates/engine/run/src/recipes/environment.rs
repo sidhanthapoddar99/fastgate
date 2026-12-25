@@ -32,7 +32,8 @@ impl Blocks<'_> {
             return env;
         }
         let mut env = crate::resource_command::environment();
-        let filtered = fastgate_workspace::config::session_environment::Filtered::of(vars.0, vars.1);
+        let filtered =
+            fastgate_workspace::config::session_environment::Filtered::of(vars.0, vars.1);
         let locale = std::env::vars_os().filter_map(|(raw_name, value)| {
             if filtered.gone.iter().any(|gone| gone == &raw_name) {
                 return None;

@@ -579,15 +579,11 @@ fn launcher(
         t.share,
         &req.redactor,
     )?;
-    let launcher = super::environment::equipped(
-        launcher,
-        (req.config, req.languages),
-        t.share,
-        t.run,
-    )?
-    .in_unit(t.slice, t.index, t.part.map(|part| part.index))
-    .with_lease_slice(t.share.unit())
-    .asking(t.run, req.root);
+    let launcher =
+        super::environment::equipped(launcher, (req.config, req.languages), t.share, t.run)?
+            .in_unit(t.slice, t.index, t.part.map(|part| part.index))
+            .with_lease_slice(t.share.unit())
+            .asking(t.run, req.root);
     let launcher = if let Some(workers) = workers {
         launcher.borrowing(
             std::mem::take(&mut workers.exports),
