@@ -78,11 +78,8 @@ mod tests {
     fn a_configured_twenty_percent_or_zero_remains_explicit() {
         let dir = tempfile::tempdir().unwrap();
         for (value, expected) in [("20%", Amount::Percent(20)), ("0GiB", Amount::Count(0))] {
-            crate::config::migrate::write_test_project(
-                dir.path().join("fastgate.toml"),
-                format!("[reserve]\nmemory = \"{value}\"\n"),
-            )
-            .unwrap();
+            let text = format!("reserve: {{ memory: {value} }}\n");
+            std::fs::write(dir.path().join("fastgate.yaml"), text).unwrap();
             let loaded = crate::config::load_global(dir.path()).unwrap();
             let limits = loaded.global.reserve.limits().unwrap();
             assert_eq!(limits.memory, Some(expected));
@@ -95,20 +92,21 @@ mod tests {
         use crate::config::global::{IdleCores, RunPriority};
         let dir = tempfile::tempdir().unwrap();
         let read = |text: &str| {
-            std::fs::write(dir.path().join("fastgate.toml"), text).unwrap();
+            let text = format!("reserve: {{ {text} }}\n");
+            std::fs::write(dir.path().join("fastgate.yaml"), text).unwrap();
             crate::config::load_global(dir.path()).map(|loaded| {
                 let reserve = loaded.global.reserve;
                 (reserve.idle_cores.value, reserve.priority.value)
             })
         };
         let unset = (IdleCores::Keep, RunPriority::Normal);
-        assert_eq!(read("[reserve]\ncpu = \"25%\"\n").unwrap(), unset);
+        assert_eq!(read("cpu: 25%").unwrap(), unset);
         assert_eq!(
-            read("[reserve]\nidle-cores = \"lend\"\npriority = \"low\"\n").unwrap(),
+            read("idle-cores: lend, priority: low").unwrap(),
             (IdleCores::Lend, RunPriority::Low)
         );
-        for wrong in ["idle-cores = \"all\"", "idle-cores = true", "priority = 10"] {
-            assert!(read(&format!("[reserve]\n{wrong}\n")).is_err(), "{wrong}");
+        for wrong in ["idle-cores: all", "idle-cores: true", "priority: 10"] {
+            assert!(read(wrong).is_err(), "{wrong}");
         }
     }
 

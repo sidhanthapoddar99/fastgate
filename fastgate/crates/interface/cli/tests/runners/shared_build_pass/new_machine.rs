@@ -1,25 +1,20 @@
-//! On a new machine, or in a new checkout, only the target's own `wrap` may lead to the project's
+//! On a new machine, or in a new checkout, only the group's own `wrap` may lead to the project's
 //! Cargo, such as `mise exec --`, while the version manager's own `cargo` refuses to start. The key
 //! asks the Cargo that the runner starts, so the first run there stores its passes like any other.
 
 use super::cold_build::{assert_first_run_counts, stored};
-use super::{Checkout, DECLARED, LEAF2_ASSERT_3, ONE_THREAD, targets};
+use super::{Checkout, LEAF2_ASSERT_3, LEAVES};
 use crate::common::manager::Manager;
 use crate::common::{target, write_script};
 use std::path::Path;
 
-const LEAVES: [&str; 2] = ["leaf", "leaf2"];
 const REFUSED: &str = "#!/bin/sh\necho 'the config file is not trusted' >&2\nexit 1\n";
 
-/// Two targets that start everything under a `wrap`, which finds its programs in the last folder of
+/// Two checks that start everything under a `wrap`, which finds its programs in the last folder of
 /// `PATH` before all others. Gives that folder too.
-fn wrapped(share: &str) -> (Checkout, std::path::PathBuf) {
-    let wrap = r#"wrap = ['sh', '-c', 'PATH="${PATH##*:}:$PATH" exec "$0" "$@"']"#;
-    let config = format!(
-        "{share}{}",
-        targets(&LEAVES, &format!("{DECLARED}{wrap}\n"))
-    );
-    let mut checkout = Checkout::two_leaves(&config, LEAF2_ASSERT_3, LEAF2_ASSERT_3);
+fn wrapped() -> (Checkout, std::path::PathBuf) {
+    let wrap = r#", wrap: [sh, -c, 'PATH="${PATH##*:}:$PATH" exec "$0" "$@"']"#;
+    let mut checkout = Checkout::two_leaves(wrap, LEAF2_ASSERT_3, LEAF2_ASSERT_3);
     let inner = checkout.tools.path().join("inner");
     std::fs::create_dir(&inner).expect("the folder of the wrap");
     let first = checkout.path.split(':').next().expect("a folder");
@@ -48,8 +43,11 @@ fn in_front(checkout: &mut Checkout, script: &str) {
 
 #[test]
 fn the_first_run_stores_a_pass_when_only_the_wrap_leads_to_cargo() {
-    for (share, names) in [(ONE_THREAD, &LEAVES[..]), ("", &LEAVES), ("", &["leaf"])] {
-        let (mut checkout, _) = wrapped(share);
+    for (one_thread, names) in [(true, &LEAVES[..]), (false, &LEAVES), (false, &LEAVES[..1])] {
+        let (mut checkout, _) = wrapped();
+        if one_thread {
+            checkout = checkout.one_thread();
+        }
         in_front(&mut checkout, REFUSED);
         assert_first_run_counts(&checkout, names);
     }
@@ -57,8 +55,9 @@ fn the_first_run_stores_a_pass_when_only_the_wrap_leads_to_cargo() {
 
 /// A pass names the compiler that the `wrap` chose, not the one that `PATH` shows without it.
 #[test]
-fn another_compiler_under_the_wrap_runs_the_targets_again() {
-    let (checkout, inner) = wrapped(ONE_THREAD);
+fn another_compiler_under_the_wrap_runs_the_checks_again() {
+    let (checkout, inner) = wrapped();
+    let checkout = checkout.one_thread();
     assert_first_run_counts(&checkout, &LEAVES);
     let rustc = inner.join("rustc");
     std::fs::remove_file(&rustc).expect("the old compiler");
@@ -76,11 +75,10 @@ fn another_compiler_under_the_wrap_runs_the_targets_again() {
     }
 }
 
-/// Two targets that start everything under `manager`.
+/// Two checks that start everything under `manager`.
 fn managed(manager: &Manager) -> Checkout {
-    let config = targets(&LEAVES, &format!("{DECLARED}{}\n", manager.wrap()));
-    let config = format!("{ONE_THREAD}{config}");
-    Checkout::two_leaves(&config, LEAF2_ASSERT_3, LEAF2_ASSERT_3)
+    let wrap = format!(", {}", manager.wrap());
+    Checkout::two_leaves(&wrap, LEAF2_ASSERT_3, LEAF2_ASSERT_3).one_thread()
 }
 
 #[track_caller]
@@ -95,7 +93,7 @@ fn assert_all(checkout: &Checkout, state: &str) {
 /// The `wrap` leads Cargo to another compiler with `RUSTC`, while the `rustc` on `PATH` stays. Then
 /// the compiler stays, and only a setting of the `wrap` has another value.
 #[test]
-fn another_compiler_or_value_that_the_wrap_sets_runs_the_targets_again() {
+fn another_compiler_or_value_that_the_wrap_sets_runs_the_checks_again() {
     let manager = Manager::new("");
     let patched = manager.dir().join("rustc-of-the-wrap");
     let script = |said: &str| {

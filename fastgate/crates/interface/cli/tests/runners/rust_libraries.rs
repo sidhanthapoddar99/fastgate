@@ -11,7 +11,7 @@ use std::fs;
 #[test]
 fn a_test_loads_the_shared_libraries_its_build_made() {
     let sample = workspace(
-        "[target.app]\nrunner = 'rust'\npackages = ['app']\n",
+        "app: { packages: [app] }",
         &[
             (
                 "native",
@@ -57,9 +57,9 @@ fn a_test_loads_the_shared_libraries_its_build_made() {
     );
     generate_lockfile(root);
     let home = sample.home.path().join("fastgate");
-    let (doc, exit) = fixture::run_json(root, &home, &["run", "app", "--json"], &[]);
+    let (doc, exit) = fixture::run_json(root, &home, &["run", "rust.app", "--json"], &[]);
     assert_eq!(exit, 0, "{doc}");
-    assert_eq!(target(&doc, "app")["cases"]["passed"], 1, "{doc}");
+    assert_eq!(target(&doc, "rust.app")["cases"]["passed"], 1, "{doc}");
 }
 
 /// The test binary of a proc macro's own crate loads Rust's shared runtime. Cargo hands the tests
@@ -67,7 +67,7 @@ fn a_test_loads_the_shared_libraries_its_build_made() {
 #[test]
 fn a_proc_macros_own_tests_find_rusts_runtime() {
     let sample = workspace(
-        "[target.app]\nrunner = 'rust'\npackages = ['app']\n",
+        "app: { packages: [app] }",
         &[("app", "#[test] fn it() {}\n")],
     );
     let root = sample.dir.path();
@@ -77,16 +77,16 @@ fn a_proc_macros_own_tests_find_rusts_runtime() {
     generate_lockfile(root);
     let home = sample.home.path().join("fastgate");
     let no_path = [("LD_LIBRARY_PATH", ""), ("DYLD_FALLBACK_LIBRARY_PATH", "")];
-    let (doc, exit) = fixture::run_json(root, &home, &["run", "app", "--json"], &no_path);
+    let (doc, exit) = fixture::run_json(root, &home, &["run", "rust.app", "--json"], &no_path);
     assert_eq!(exit, 0, "{doc}");
-    assert_eq!(target(&doc, "app")["cases"]["passed"], 1, "{doc}");
+    assert_eq!(target(&doc, "rust.app")["cases"]["passed"], 1, "{doc}");
 }
 
 /// Cargo names the folder of Rust's own libraries to every test, not only to those that load one.
 #[test]
 fn every_test_gets_the_folder_of_rusts_own_libraries() {
     let sample = workspace(
-        "[target.app]\nrunner = 'rust'\npackages = ['quick']\n",
+        "app: { packages: [quick] }",
         &[(
             "quick",
             r#"#[test] fn quick() {
@@ -99,7 +99,12 @@ fn every_test_gets_the_folder_of_rusts_own_libraries() {
         )],
     );
     let home = sample.home.path().join("fastgate");
-    let (doc, exit) = fixture::run_json(sample.dir.path(), &home, &["run", "app", "--json"], &[]);
-    assert_eq!(exit, 0, "{doc}\n{}", log(target(&doc, "app")));
-    assert_eq!(target(&doc, "app")["cases"]["passed"], 1, "{doc}");
+    let (doc, exit) = fixture::run_json(
+        sample.dir.path(),
+        &home,
+        &["run", "rust.app", "--json"],
+        &[],
+    );
+    assert_eq!(exit, 0, "{doc}\n{}", log(target(&doc, "rust.app")));
+    assert_eq!(target(&doc, "rust.app")["cases"]["passed"], 1, "{doc}");
 }

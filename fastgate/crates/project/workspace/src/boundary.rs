@@ -1,13 +1,13 @@
 //! Ownership and filtering for project-relative paths with `/` separators.
 //!
-//! `[boundary.<name>]` declares `paths` and optional `uses`. Every target names exactly one
-//! boundary. A setting on the target overrides the boundary's setting, which overrides the
-//! general tables. Boundary `test-paths` supplies the runner's `paths` independently of ownership.
+//! A boundary has `paths` and may name others in `uses`. Every check belongs to exactly one
+//! boundary. A setting of the check overrides the boundary's setting, which overrides the one of
+//! the whole project.
 //!
-//! Use [Owners] for raw membership and [Scope] for the files that affect a target. Each boundary
-//! in a target's dependency graph applies its own [Filter]. Project and boundary ignores add
-//! to the built-in list, which leaves a file Git tracks out only when it is a doc. An include
-//! from either level wins inside that boundary's paths.
+//! Use [Owners] for raw membership and [Scope] for the files that affect a check. Each boundary
+//! in a check's dependency graph applies its own [Filter]. The lines of `.fastignore` add
+//! to the built-in list, which leaves a file Git tracks out only when it is a doc, and a `!` line
+//! takes a file back. A `!` entry in `paths` takes files out of that boundary alone.
 //! A file in overlapping boundaries counts if any applicable boundary keeps it.
 
 mod filter;
@@ -166,8 +166,6 @@ impl Owners {
     }
 }
 
-#[cfg(test)]
-mod beside_tests;
 #[cfg(test)]
 mod docs_tests;
 #[cfg(test)]

@@ -25,9 +25,9 @@ impl Manager {
         write(self.dir(), "vars", &format!("{vars}\n"));
     }
 
-    /// The line of a target, or of a step, that starts everything under it.
+    /// The key of a boundary, or of a group, that starts everything under it.
     pub(crate) fn wrap(&self) -> String {
-        format!("wrap = ['{}']", self.dir().join("manager").display())
+        format!("wrap: ['{}']", self.dir().join("manager").display())
     }
 
     /// How often it was started since the last call.

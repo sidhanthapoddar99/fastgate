@@ -2,7 +2,7 @@
 //! file of the checkout counts. Only a check of the whole unit keeps or takes a pass, so each one
 //! here is a full gate.
 
-use super::{RUFF, code, commit, fs, git, write};
+use super::{LINTED, RUFF, RUN, code, commit, fs, git, ruff_run_by, write};
 use crate::common::Sample;
 use serde_json::Value;
 
@@ -17,51 +17,26 @@ fi
 echo '{"diagnostics":[],"number_of_files":1}'
 "#;
 
-const CONFIG: &str = r#"[gate]
-without = ["typecheck"]
-[target.python]
-runner = "ruff"
-rung = "lint"
-version = "0.17.6"
-root = "app"
-paths = ["a.py", "b.py"]
-launcher = ["sh"]
-executable = "./ruff"
-reads = ["app/*.py"]
-[target.script]
-runner = "oxlint"
-rung = "lint"
-version = "1.95.0"
-root = "web"
-paths = ["src"]
-launcher = ["sh"]
-executable = "./oxlint"
-reads = ["web/src/**"]
-[target.format]
-runner = "oxfmt"
-rung = "format"
-version = "0.80.0"
-root = "web"
-paths = ["src"]
-launcher = ["sh"]
-executable = "./oxfmt"
-reads = ["web/src/**"]
-[boundary.lane-tests]
-paths = ["notes.md"]
-[target.tests]
-runner = "command"
-command = ["true"]
-boundary = "lane-tests"
-cache-inputs = "declared"
-"#;
+const TYPESCRIPT: &str = "tools:\n  \
+    lint: { name: oxlint, version: 1.95.0, run: [sh, ./oxlint] }\n  \
+    format: { name: oxfmt, version: 0.80.0, run: [sh, ./oxfmt] }\n";
+const WEB: &str = "language: typescript\nroot: web\npaths: [web/src/**]\ntypecheck: false\n";
+const NOTES: &str = "paths: [notes.md]\ncustom:\n  \
+                     tests: { type: test, run: ['true'], reads: [] }\n";
 
 struct Project(Sample);
 
 impl Project {
     fn new() -> Self {
-        let sample = Sample::new();
+        let sample = Sample::with_config(&[
+            ("fastgate.yaml", "gate: { without: [typecheck] }\n"),
+            ("languages/python.yaml", &ruff_run_by(RUN)),
+            ("languages/typescript.yaml", TYPESCRIPT),
+            ("boundaries/python.yaml", LINTED),
+            ("boundaries/web.yaml", WEB),
+            ("boundaries/notes.yaml", NOTES),
+        ]);
         let root = sample.dir.path();
-        crate::common::write_project(root.join("fastgate.toml"), CONFIG).unwrap();
         let oxfmt = include_str!("../../../../../checks/lint/tests/fakes/oxfmt.sh");
         // The log of its calls would be one more file of the checkout that moves.
         let oxfmt = oxfmt.replace(">> calls.log", "> /dev/null");
@@ -138,7 +113,11 @@ fn an_unchanged_gate_with_fast_linters_ends_before_the_queue_until_any_file_chan
     // A plugin of oxlint is an installed package. Ruff has none.
     let package = "node_modules/plugin/package.json";
     write(root, package, "{\"version\":\"1.0.0\"}\n");
-    let expected = [("python", true), ("script", false), ("format", false)];
+    let expected = [
+        ("python.lint", true),
+        ("web.lint", false),
+        ("web.format", false),
+    ];
     project.reuses(&expected, "a package");
 }
 
@@ -153,7 +132,7 @@ fn an_edit_of_the_persons_own_files_ends_the_passes() {
     let home = project.0.home.path();
     for text in ["", "line-length = 90\n"] {
         write(home, ".config/ruff/ruff.toml", text);
-        project.reuses(&[("python", false)], text);
+        project.reuses(&[("python.lint", false)], text);
     }
     for (file, text) in [
         (".config/git/ignore", "b.py\n"),
@@ -184,7 +163,7 @@ fn a_config_that_leads_out_of_the_checkout_leaves_no_pass() {
     for (text, kept) in [(inside, true), (&leading_out, false), (inside, true)] {
         write(root, "web/oxlint.config.ts", text);
         project.gate(0);
-        project.reuses(&[("script", kept)], text);
+        project.reuses(&[("web.lint", kept)], text);
     }
 }
 

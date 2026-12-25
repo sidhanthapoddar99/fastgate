@@ -72,7 +72,7 @@ impl Case {
     }
 
     fn set(&self, config: &str) {
-        fs::write(self.home().join("fastgate.toml"), config).expect("the config");
+        fs::write(self.home().join("fastgate.yaml"), config).expect("the settings");
     }
 }
 
@@ -155,7 +155,7 @@ fn floor(case: &Case) -> String {
         .expect("a disk")
         .expect("its space");
     format!(
-        "disk-floor = '{}%'\n",
+        "reserve: {{ disk-floor: '{}%' }}\n",
         (space.available * 100 / space.total + 3).min(100)
     )
 }
@@ -164,22 +164,17 @@ fn floor(case: &Case) -> String {
 fn a_run_or_a_lint_below_the_disk_floor_removes_them_and_names_the_prune() {
     let case = Case::new(Sample::in_target_dir());
     let root = case.sample.dir.path();
-    let config = fs::read_to_string(root.join("fastgate.toml")).expect("the config");
-    let short = config.replace("timeout = \"15s\"", "timeout = \"1s\"");
-    let short = short.replace(
-        "command = [\"true\"]",
-        "command = [\"true\"]\ntimeout = \"1s\"",
-    );
-    fs::write(root.join("fastgate.toml"), short).expect("a short wait");
-    let low = format!("[reserve]\n{}", floor(&case));
-    let off = "[retention]\nold-builds-after-days = 0\n";
+    let short = MAIN.replace("15s", "1s");
+    fs::write(root.join(".fastgate/fastgate.yaml"), short).expect("a short wait");
+    let low = floor(&case);
+    let off = "retention: { old-builds-after-days: 0 }\n";
     for (words, config, left) in [
         (&["lint"][..], format!("{low}{off}"), 2),
         (&["lint"], low.clone(), 1),
-        (&["run", "test", "--no-cache"], low.clone(), 1),
+        (&["run", "app.unit", "--no-cache"], low.clone(), 1),
         (&["gate", "--no-cache"], low.clone(), 1),
     ] {
-        case.set("[reserve]\ndisk-floor = '0KiB'\n");
+        case.set("reserve: { disk-floor: 0KiB }\n");
         if !case.other.exists() {
             case.second_checkout(&format!("before {words:?}"));
         }

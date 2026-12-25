@@ -20,15 +20,11 @@ struct Project {
 impl Project {
     /// `manifest` is that of the workspace, and `boundaries` are the files of that folder.
     fn new(manifest: &str, boundaries: &[(&str, &str)]) -> Self {
-        let sample = Sample::new();
+        let all = "checks: { env: { MODE: fast }, wrap: [env, WRAPPED=yes] }\n";
+        let sample = Sample::with_config(&[("fastgate.yaml", all)]);
         let notes = sample.dir.path().join(".git/ran");
         let project = Self { sample, notes };
         let root = project.root();
-        // The template's own config has the form of before.
-        std::fs::remove_dir_all(root.join(".fastgate")).expect("removed");
-        let _ = std::fs::remove_file(root.join("fastgate.toml"));
-        let all = "checks: { env: { MODE: fast }, wrap: [env, WRAPPED=yes] }\n";
-        project.sample.write(".fastgate/fastgate.yaml", all);
         project.sample.write(".gitignore", "target\n");
         for (name, text) in boundaries {
             let text = format!("{QUIET}{text}");

@@ -5,6 +5,7 @@
 //! Each case runs with the guard on, when this machine has one, and off, because each mode finds
 //! and kills a tree its own way.
 
+use super::checks;
 use crate::common;
 use crate::common::interrupt::STOPS;
 use crate::common::{SHORT_RETIREMENT, Sample, alive, code, tidy, write_script};
@@ -22,21 +23,25 @@ fn guards() -> Vec<&'static str> {
     }
 }
 
+/// Gives the sample one check, `api.e`, that runs the shell script `script` within `limit`.
+fn write_check(s: &Sample, script: &str, limit: &str) {
+    s.write("end.sh", script);
+    checks(s, &check("e", "end.sh", limit));
+}
+
+/// The line of a check that runs the shell script in `file`.
+fn check(name: &str, file: &str, limit: &str) -> String {
+    let check = format!("type: test, run: [sh, {file}], reads: [], case-limit: {limit}");
+    format!("  {name}: {{ {check} }}\n")
+}
+
 /// Runs one command target whose shell script is `script`, and returns its document, exit code and
 /// time.
 fn run(s: &Sample, script: &str, guard: &str, settings: &[(&str, &str)]) -> (Value, i32, Duration) {
-    let path = s.dir.path().join("end.toml");
-    let script = serde_json::to_string(script).expect("quote the fixture command");
-    let text = format!(
-        "[target.e]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", {script}]\nbudget = \"1m\"\n"
-    );
-    crate::common::write_project(&path, text).expect("write");
+    write_check(s, script, "1m");
     let mut env = vec![("FASTGATE_GUARD", guard)];
     env.extend_from_slice(settings);
-    let (out, took) = s.timed_run(
-        &["run", "--config", path.to_str().expect("UTF-8"), "--json"],
-        &env,
-    );
+    let (out, took) = s.timed_run(&["run", "--json"], &env);
     let doc = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
     (doc, code(&out), took)
 }
@@ -74,15 +79,13 @@ fn a_stopped_leftover_never_reads_as_a_possible_kill_for_memory() {
     if common::guard_off() {
         return;
     }
-    let s = Sample::new();
     let target = |i: usize| {
         let script = "sleep 300 </dev/null >/dev/null 2>&1 & echo done";
-        format!(
-            "[target.t{i}]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"{script}\"]\nbudget = \"1m\"\n"
-        )
+        format!("  t{i}: {{ type: test, run: [sh, -c, '{script}'], reads: [], case-limit: 1m }}\n")
     };
-    let config: String = (0..8).map(target).collect();
-    s.write("fastgate.toml", &common::bounded(config));
+    let targets: String = (0..8).map(target).collect();
+    let s = Sample::new();
+    checks(&s, &targets);
     let (doc, _) = s.json_env(&["run", "--no-fail-fast"], &[SHORT_RETIREMENT]);
     let said = doc["diagnostics"].as_array().expect("diagnostics");
     let causes: Vec<_> = said.iter().map(|d| d["cause"].as_str().unwrap()).collect();
@@ -96,15 +99,11 @@ fn a_signal_stops_every_process_of_the_run_and_exits_130() {
     let s = Sample::new();
     for guard in guards() {
         let pid_file = s.dir.path().join(format!("sig-{guard}"));
-        let path = s.dir.path().join("sig.toml");
         let script = format!("sleep 300 & echo $! > {}; wait", pid_file.display());
-        let text = format!(
-            "[target.e]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"{script}\"]\nbudget = \"10m\"\n"
-        );
-        crate::common::write_project(&path, text).expect("write");
+        write_check(&s, &script, "10m");
         let mut child = s
             .command()
-            .args(["run", "--config", path.to_str().expect("UTF-8")])
+            .arg("run")
             .env("FASTGATE_GUARD", guard)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -216,15 +215,10 @@ fn a_signal_stops_processes_started_while_the_run_is_being_stopped() {
     let s = Sample::new();
     for guard in guards() {
         let pid_file = s.dir.path().join(format!("born-{guard}"));
-        let path = s.dir.path().join("born.toml");
-        let script = serde_json::to_string(&racing_sleepers(&pid_file)).expect("quote the script");
-        let text = format!(
-            "[target.e]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", {script}]\nbudget = \"10m\"\n"
-        );
-        crate::common::write_project(&path, text).expect("write");
+        write_check(&s, &racing_sleepers(&pid_file), "10m");
         let mut child = s
             .command()
-            .args(["run", "--json", "--config", path.to_str().expect("UTF-8")])
+            .args(["run", "--json"])
             .env("FASTGATE_GUARD", guard)
             // The live sleepers alone can use more than 512 MiB.
             .env(common::LIGHT_JOBS.0, "1024")
@@ -304,17 +298,17 @@ fn a_child_that_prints_without_a_pause_is_still_stopped_at_its_cap() {
 
 #[test]
 fn a_whole_command_with_no_budget_is_stopped_at_the_targets_timeout() {
-    let s = Sample::new();
-    let path = s.dir.path().join("unbudgeted.toml");
-    crate::common::write_project(
-        &path,
-        "[target.e]\nrunner = \"command\"\ncommand = [\"timeout\", \"30\", \"sh\", \"-c\", \"echo started > started; while :; do echo x; done\"]\ntimeout = \"2s\"\n",
-    )
-    .expect("write");
-    let (out, took) = s.timed_run(
-        &["run", "--config", path.to_str().expect("UTF-8"), "--json"],
-        &[],
-    );
+    let api = "\
+paths: ['**']
+custom:
+  e:
+    type: test
+    run: [timeout, '30', sh, -c, 'echo started > started; while :; do echo x; done']
+    reads: []
+    limit: 2s
+";
+    let s = Sample::with_config(&[("boundaries/api.yaml", api)]);
+    let (out, took) = s.timed_run(&["run", "--json"], &[]);
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
     assert!(took < Duration::from_secs(20), "took {took:?}");
     assert!(s.dir.path().join("started").exists(), "{doc}");
@@ -364,17 +358,10 @@ echo leader-ended-with-live-thread"#,
 
 #[test]
 fn a_time_limit_too_long_for_the_clock_could_not_run_and_never_panics() {
-    let s = Sample::new();
-    let path = s.dir.path().join("long.toml");
-    crate::common::write_project(
-        &path,
-        "[target.e]\nrunner = \"command\"\ncommand = [\"true\"]\ntimeout = \"18446744073709551615s\"\n",
-    )
-    .expect("write");
-    let out = s.run_env(
-        &["run", "--config", path.to_str().expect("UTF-8"), "--json"],
-        &[("FASTGATE_GUARD", "off")],
-    );
+    let e = "type: test, run: ['true'], reads: [], limit: 18446744073709551615s";
+    let api = format!("paths: ['**']\ncustom: {{ e: {{ {e} }} }}\n");
+    let s = Sample::with_config(&[("boundaries/api.yaml", &api)]);
+    let out = s.run_env(&["run", "--json"], &[("FASTGATE_GUARD", "off")]);
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
     assert_eq!(
         code(&out),
@@ -403,19 +390,9 @@ fn git_that_reads_the_commit_never_runs_beside_a_target_with_the_guard_off() {
     let work = s.dir.path().join("target-started");
     let overlap = bin.join("commit-probe-overlap");
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").expect("PATH"));
-    let config = s.dir.path().join("quick.toml");
-    crate::common::write_project(
-        &config,
-        r#"
-[target.e]
-runner = "command"
-command = ["sh", "-ec", ": > target-started; sleep 0.1"]
-budget = "1m"
-"#,
-    )
-    .expect("write");
+    write_check(&s, "set -e; : > target-started; sleep 0.1", "1m");
     let out = s.run_env(
-        &["run", "--config", config.to_str().expect("UTF-8"), "--json"],
+        &["run", "--json"],
         &[
             ("FASTGATE_GUARD", "off"),
             ("PATH", &path),
@@ -480,12 +457,9 @@ fn what_a_target_leaves_running_is_killed_and_named_without_its_words() {
         let leaves =
             format!("sh -c 'sleep 303; :' {words} </dev/null {to} &\necho $! > {name}.pid\n");
         s.write(&format!("{name}.sh"), &leaves);
-        format!(
-            "[target.{name}]\nrunner = \"command\"\ncommand = [\"sh\", \"{name}.sh\"]\nbudget = \"1m\"\n"
-        )
+        check(name, &format!("{name}.sh"), "1m")
     };
-    let config = scripts.map(target).concat();
-    s.write("fastgate.toml", &common::bounded(config));
+    checks(&s, &scripts.map(target).concat());
     let names = scripts.map(|(name, _)| name);
     let shell = common::program("sh");
     for guard in guards() {
@@ -513,10 +487,10 @@ fn what_a_target_leaves_running_is_killed_and_named_without_its_words() {
         let told = told.iter().filter(|it| it["code"] == "FG6027").count();
         assert_eq!(told, 2, "{guard}: {doc}");
         for name in names {
-            says_what_was_left(common::target(&doc, name), &shell);
+            says_what_was_left(common::target(&doc, &format!("api.{name}")), &shell);
         }
         let told = common::stdout(&run(&["run", "--no-fail-fast"]));
-        let line = "target `quiet`: fastgate waited ";
+        let line = "target `api.quiet`: fastgate waited ";
         assert_eq!(told.matches(line).count(), 1, "{guard}: {told}");
         let line = format!("for `{shell}`, which it left running, then stopped it");
         assert_eq!(told.matches(&line).count(), 2, "{guard}: {told}");

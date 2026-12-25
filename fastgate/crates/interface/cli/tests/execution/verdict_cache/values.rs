@@ -32,18 +32,13 @@ fn edited(file: &str, old: &str, new: &str) -> String {
 }
 
 fn project() -> Sample {
-    let sample = Sample::new();
-    let root = sample.dir.path();
-    std::fs::remove_file(root.join("fastgate.toml")).expect("the old config");
-    std::fs::remove_dir_all(root.join(".fastgate")).expect("the old folder");
-    std::fs::create_dir_all(root.join(".fastgate/boundaries")).expect("a folder");
+    let files =
+        FILES.map(|(file, text)| (file.strip_prefix(".fastgate/").expect("its folder"), text));
+    let sample = Sample::with_config(&files);
     for file in ["web/input", "side/input", "base/input", "notes.md"] {
         sample.write(file, "first");
     }
-    for (file, text) in FILES {
-        sample.write(file, text);
-    }
-    commit(root, "the config");
+    commit(sample.dir.path(), "the config");
     sample
 }
 

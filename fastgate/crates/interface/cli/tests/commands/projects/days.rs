@@ -78,7 +78,7 @@ fn fewer_days_show_what_goes_and_the_next_answers_take_that_and_nothing_else() {
     };
     let nothing = json!({"runs": 0, "logs": 0, "passes": 0, "builds": 0, "graph": 0});
     let answer = || {
-        let out = m.ask(&["run", "t"]);
+        let out = m.ask(&["run", "api.unit"]);
         assert_eq!(code(&out), 0, "{}", stdout(&out));
         stderr(&out)
     };
@@ -91,10 +91,8 @@ fn fewer_days_show_what_goes_and_the_next_answers_take_that_and_nothing_else() {
     );
     assert!(stdout(&m.ask(&["projects"])).contains("nothing"));
 
-    let config = home.join("fastgate.toml");
-    let text = fs::read_to_string(&config).unwrap_or_default();
-    let fewer = format!("{text}\n[retention]\nhistory-days = 7\ncache-days = 7\n");
-    fs::write(&config, fewer).expect("the settings");
+    let fewer = "reserve:\n  disk-floor: 0KiB\nretention:\n  history-days: 7\n  cache-days: 7\n";
+    fs::write(home.join("fastgate.yaml"), fewer).expect("the settings");
     // Today and six days before it stay, one of them the day of a project that is gone.
     let (runs, goes) = next(&m);
     assert_eq!(

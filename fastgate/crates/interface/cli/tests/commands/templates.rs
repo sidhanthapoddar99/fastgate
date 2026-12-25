@@ -124,8 +124,9 @@ fn the_complete_files_have_no_unknown_key() {
 
 /// Takes the config of the shared sample away, so that the project has only its own.
 pub(super) fn bare(root: &Path) {
-    fs::remove_file(root.join("fastgate.toml")).expect("the sample's config");
-    fs::remove_dir_all(root.join(".fastgate")).expect("the sample's config folder");
+    // Only one of the two is there.
+    let _ = fs::remove_file(root.join("fastgate.toml"));
+    let _ = fs::remove_dir_all(root.join(".fastgate"));
 }
 
 /// A project set up from the template `name` can pass its gate: each lint and typecheck rung has a

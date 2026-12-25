@@ -4,8 +4,6 @@
 use super::{Sample, commit, git, write, write_script};
 use std::path::Path;
 
-const HOME: &str = "reserve:\n  disk-floor: 0KiB\n";
-const SETTINGS: &str = "checks:\n  parallel: true\n";
 const PROJECT: &str = "checks:\n  case-limit: 45s\n";
 const API: &str = "\
 paths: ['**']
@@ -112,20 +110,12 @@ impl Sample {
         sample
     }
 
-    /// Puts the files of `.fastgate/` in the place of the older ones, in the project, in the
-    /// folder of the machine's settings and in the home.
+    /// Gives the sample the settings of the examples and this boundary `api`.
     fn take_new_form(&self, boundary: &str) {
-        let root = self.dir.path();
-        let home = self.home.path().join("fastgate");
-        let gone = |path: &Path| std::fs::remove_file(path).expect("a file in the older form");
-        gone(&root.join("fastgate.toml"));
-        gone(&root.join(".fastgate-settings/fastgate.toml"));
-        gone(&home.join("fastgate.toml"));
-        std::fs::remove_dir_all(root.join(".fastgate")).expect("the older boundaries");
-        write(root, ".fastgate/fastgate.yaml", PROJECT);
-        write(root, ".fastgate/boundaries/api.yaml", boundary);
-        write(root, ".fastgate-settings/fastgate.yaml", SETTINGS);
-        write(&home, "fastgate.yaml", HOME);
+        self.config(&[
+            ("fastgate.yaml", PROJECT),
+            ("boundaries/api.yaml", boundary),
+        ]);
     }
 }
 

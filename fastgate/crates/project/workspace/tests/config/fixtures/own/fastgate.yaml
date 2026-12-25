@@ -17,6 +17,7 @@ checks:
   variables:
     mode: strict
     keep:
+      - FG_GRAPH_SEEDS
       - FG_PYTEST_PYTHON
       - FG_RETRY_VITEST_MODULES
       - XDG_RUNTIME_DIR  # where the user manager of systemd answers

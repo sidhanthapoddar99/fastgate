@@ -1,13 +1,14 @@
 use super::*;
 use crate::contract::{Runner, Schedule};
 use crate::language::{Ask, Fact, Language, Languages, PassInputs};
+use crate::verdict_cache::Always;
 use crate::verdict_cache::tests::{committed_checkout, drawn_run, passing_report, scope};
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_cache::graph;
 use fastgate_cache::ordinary::{Cases, PassCounts, VerdictPass};
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::load::{Find, LoadOptions, load};
-use fastgate_workspace::config::{Loaded, Run as TargetConfig};
+use fastgate_workspace::config::{Loaded, Run as TargetConfig, test_project};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -23,17 +24,19 @@ struct Fixture {
 }
 
 impl Fixture {
-    /// A checkout of the one Rust target `alpha`.
+    /// A checkout of the one Rust check `alpha.unit`.
     fn alpha() -> Self {
+        let alpha = "language: rust\nroot: .\npaths: ['alpha/**']\n\
+                     lint: false\nformat: false\ntypecheck: false\n\
+                     test: { unit: { packages: [alpha] } }\n";
         Self::new(
             &[("alpha/src/lib.rs", "pub fn v() -> i32 { 1 }\n")],
-            "[boundary.suite]\npaths = ['alpha/**']\n\
-             [target.alpha]\nboundary = 'suite'\nrunner = 'rust'\npackages = ['alpha']\n",
+            &[("boundaries/alpha.yaml", alpha)],
         )
     }
 
-    /// A checkout of `files` under the settings `config`, with a home beside it.
-    fn new(files: &[(impl AsRef<Path>, impl AsRef<str>)], config: &str) -> Self {
+    /// A checkout of `files` under the files of its `config`, with a home beside it.
+    fn new(files: &[(impl AsRef<Path>, impl AsRef<str>)], config: &[(&str, &str)]) -> Self {
         let dir = TempDir::new().unwrap();
         let root = dir.path().join("repo");
         for (path, text) in files {
@@ -41,10 +44,9 @@ impl Fixture {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, text.as_ref()).unwrap();
         }
-        let file = root.join("fastgate.toml");
-        fastgate_workspace::config::migrate::write_test_project(&file, config).unwrap();
+        test_project::write(&root, config);
         committed_checkout(&root);
-        let loaded = load(&LoadOptions::files_only(Find::File(file))).unwrap();
+        let loaded = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
         Self {
             home: Home::fixture(dir.path().join("home")),
             project: ProjectId::from_git_common_dir(&loaded.root.join(".git")),
@@ -121,7 +123,7 @@ fn handoff_round_trips_skips_worker_before_snapshot_and_stores_pass() {
     let coord_langs = Languages::new().with(&coord_lang);
     let coord_dir = fixture.claim("coord");
     let mut coord = fixture.run(&coord_dir, &coord_langs);
-    let decided = coord.decide_all(&fixture.asked(&["alpha"]));
+    let decided = coord.decide_all(&fixture.asked(&["alpha.unit"]));
     assert!(decided.reused.is_empty());
     assert_eq!(coord_lang.calls.load(Ordering::SeqCst), 1);
 
@@ -134,11 +136,11 @@ fn handoff_round_trips_skips_worker_before_snapshot_and_stores_pass() {
     let worker_dir = fixture.claim("worker");
     let mut worker = fixture.run(&worker_dir, &worker_langs);
     worker.with_before_handoff(restored);
-    let worker_decided = worker.decide_all(&fixture.asked(&["alpha"]));
+    let worker_decided = worker.decide_all(&fixture.asked(&["alpha.unit"]));
     assert!(worker_decided.reused.is_empty());
     assert_eq!(
-        worker_decided.snapshots.get("alpha"),
-        decided.snapshots.get("alpha"),
+        worker_decided.snapshots.get("alpha.unit"),
+        decided.snapshots.get("alpha.unit"),
         "worker handoff must keep the exact coordinator snapshot digest"
     );
     assert_eq!(
@@ -147,31 +149,31 @@ fn handoff_round_trips_skips_worker_before_snapshot_and_stores_pass() {
         "worker with valid handoff must skip its before snapshot"
     );
 
-    let finished = worker.finish(&passing_report(&["alpha"]), Ok(()));
+    let finished = worker.finish(&passing_report(&["alpha.unit"]), Ok(()));
     assert_eq!(
         worker_lang.calls.load(Ordering::SeqCst),
         1,
         "worker still takes its after snapshot before storing a pass"
     );
     assert!(
-        finished.notes["alpha"]
+        finished.notes["alpha.unit"]
             .why
             .contains("a verified pass was stored"),
         "expected stored pass: {:?}",
-        finished.notes["alpha"]
+        finished.notes["alpha.unit"]
     );
-    let work = coord.decisions["alpha"].1.told.work;
+    let work = coord.decisions["alpha.unit"].1.told.work;
     assert!(work.is_some());
-    assert_eq!(finished.notes["alpha"].told.work, work);
+    assert_eq!(finished.notes["alpha.unit"].told.work, work);
 
     // A follow-up run must reuse the pass stored by the worker.
     let next_lang = CountingLang::default();
     let next_langs = Languages::new().with(&next_lang);
     let next_dir = fixture.claim("next");
     let mut next = fixture.run(&next_dir, &next_langs);
-    let next_decided = next.decide_all(&fixture.asked(&["alpha"]));
+    let next_decided = next.decide_all(&fixture.asked(&["alpha.unit"]));
     assert!(
-        next_decided.reused.contains_key("alpha"),
+        next_decided.reused.contains_key("alpha.unit"),
         "follow-up run must reuse the pass stored via handoff"
     );
 }
@@ -183,7 +185,7 @@ fn edit_between_coordinator_snapshot_and_worker_start_stores_no_pass() {
     let coord_langs = Languages::new().with(&coord_lang);
     let coord_dir = fixture.claim("coord");
     let mut coord = fixture.run(&coord_dir, &coord_langs);
-    let _ = coord.decide_all(&fixture.asked(&["alpha"]));
+    let _ = coord.decide_all(&fixture.asked(&["alpha.unit"]));
     let bytes = coord
         .before_handoff()
         .expect("coordinator exports handoff")
@@ -202,20 +204,20 @@ fn edit_between_coordinator_snapshot_and_worker_start_stores_no_pass() {
     let worker_dir = fixture.claim("worker");
     let mut worker = fixture.run(&worker_dir, &worker_langs);
     worker.with_before_handoff(BeforeHandoff::from_bytes(&bytes).expect("decode"));
-    let _ = worker.decide_all(&fixture.asked(&["alpha"]));
+    let _ = worker.decide_all(&fixture.asked(&["alpha.unit"]));
     assert_eq!(
         worker_lang.calls.load(Ordering::SeqCst),
         0,
         "worker accepted coordinator before snapshot"
     );
 
-    let finished = worker.finish(&passing_report(&["alpha"]), Ok(()));
+    let finished = worker.finish(&passing_report(&["alpha.unit"]), Ok(()));
     assert!(
-        !finished.notes["alpha"]
+        !finished.notes["alpha.unit"]
             .why
             .contains("a verified pass was stored"),
         "edit between coordinator snapshot and worker start must store no pass: {:?}",
-        finished.notes["alpha"]
+        finished.notes["alpha.unit"]
     );
 
     // Follow-up run must NOT reuse a stale pass.
@@ -223,9 +225,9 @@ fn edit_between_coordinator_snapshot_and_worker_start_stores_no_pass() {
     let next_langs = Languages::new().with(&next_lang);
     let next_dir = fixture.claim("next");
     let mut next = fixture.run(&next_dir, &next_langs);
-    let next_decided = next.decide_all(&fixture.asked(&["alpha"]));
+    let next_decided = next.decide_all(&fixture.asked(&["alpha.unit"]));
     assert!(
-        !next_decided.reused.contains_key("alpha"),
+        !next_decided.reused.contains_key("alpha.unit"),
         "follow-up run must not reuse after edit between coordinator and worker"
     );
 }
@@ -240,7 +242,7 @@ fn handoff_rejects_wrong_env_tampered_bytes_and_omits_secret_values() {
     let coord_langs = Languages::new().with(&coord_lang);
     let coord_dir = fixture.claim("coord");
     let mut coord = fixture.run(&coord_dir, &coord_langs);
-    let _ = coord.decide_all(&fixture.asked(&["alpha"]));
+    let _ = coord.decide_all(&fixture.asked(&["alpha.unit"]));
     let bytes = coord
         .before_handoff()
         .expect("coordinator exports handoff")
@@ -271,7 +273,7 @@ fn handoff_rejects_wrong_env_tampered_bytes_and_omits_secret_values() {
     worker.with_before_handoff(BeforeHandoff::from_bytes(&bytes).expect("decode"));
     let mut other_env = fixture.env.clone();
     other_env.insert("MY_PRIVATE_TOKEN".to_owned(), "different-value".to_owned());
-    let _ = worker.decide_all(&[("alpha".to_owned(), other_env)]);
+    let _ = worker.decide_all(&[("alpha.unit".to_owned(), other_env)]);
     assert_eq!(
         worker_lang.calls.load(Ordering::SeqCst),
         1,
@@ -286,9 +288,9 @@ fn handoff_preserves_computed_warnings_and_test_files_without_duplicating_data_n
     let coord_langs = Languages::new().with(&coord_lang);
     let coord_dir = fixture.claim("coord");
     let mut coord = fixture.run(&coord_dir, &coord_langs);
-    let _ = coord.decide_all(&fixture.asked(&["alpha"]));
+    let _ = coord.decide_all(&fixture.asked(&["alpha.unit"]));
 
-    let pending = coord.pending.get_mut("alpha").expect("pending alpha");
+    let pending = coord.pending.get_mut("alpha.unit").expect("pending alpha");
     pending
         .before
         .computed
@@ -296,7 +298,7 @@ fn handoff_preserves_computed_warnings_and_test_files_without_duplicating_data_n
     pending.before.test_files = Some(vec!["a.test.ts".to_owned(), "b.test.ts".to_owned()]);
     pending.before.leads_back = true;
     pending.before.data_note = " (data note once)".to_owned();
-    if let Some((_, note)) = coord.decisions.get_mut("alpha") {
+    if let Some((_, note)) = coord.decisions.get_mut("alpha.unit") {
         note.why.push_str(" (data note once)");
     }
 
@@ -311,15 +313,15 @@ fn handoff_preserves_computed_warnings_and_test_files_without_duplicating_data_n
     let worker_dir = fixture.claim("worker");
     let mut worker = fixture.run(&worker_dir, &worker_langs);
     worker.with_before_handoff(BeforeHandoff::from_bytes(&bytes).expect("decode"));
-    let _ = worker.decide_all(&fixture.asked(&["alpha"]));
+    let _ = worker.decide_all(&fixture.asked(&["alpha.unit"]));
     assert_eq!(worker_lang.calls.load(Ordering::SeqCst), 0);
     assert_eq!(
-        worker.test_files("alpha"),
+        worker.test_files("alpha.unit"),
         Some(&["a.test.ts".to_owned(), "b.test.ts".to_owned()][..]),
         "worker must preserve keyed test_files from coordinator handoff"
     );
     assert!(
-        worker.leads_back("alpha") == Some(true),
+        worker.leads_back("alpha.unit") == Some(true),
         "the worker asks no `wrap` again"
     );
     assert!(
@@ -330,7 +332,7 @@ fn handoff_preserves_computed_warnings_and_test_files_without_duplicating_data_n
         "worker must emit COMPUTED_PROGRAM warning from handoff: {:?}",
         worker.wrong
     );
-    let why = &worker.decisions["alpha"].1.why;
+    let why = &worker.decisions["alpha.unit"].1.why;
     assert_eq!(
         why.matches("(data note once)").count(),
         1,
@@ -353,7 +355,7 @@ fn s1_a_value_that_a_person_set_is_never_in_the_file_and_a_worker_takes_the_look
     let coord_langs = Languages::new().with(&coord_lang);
     let coord_dir = fixture.claim("coord");
     let mut coord = fixture.run(&coord_dir, &coord_langs);
-    let _ = coord.decide_all(&fixture.asked(&["alpha"]));
+    let _ = coord.decide_all(&fixture.asked(&["alpha.unit"]));
     let handoff = coord.before_handoff().expect("coordinator exports handoff");
     let bytes = handoff.to_bytes().expect("encode");
     let text = String::from_utf8_lossy(&bytes);
@@ -365,9 +367,9 @@ fn s1_a_value_that_a_person_set_is_never_in_the_file_and_a_worker_takes_the_look
     let worker_dir = fixture.claim("worker");
     let mut worker = fixture.run(&worker_dir, &worker_langs);
     worker.with_before_handoff(handoff);
-    let _ = worker.decide_all(&fixture.asked(&["alpha"]));
+    let _ = worker.decide_all(&fixture.asked(&["alpha.unit"]));
     assert_eq!(worker_lang.calls.load(Ordering::SeqCst), 0);
-    let before = |run: &Run<'_>| run.pending["alpha"].before.key().to_owned();
+    let before = |run: &Run<'_>| run.pending["alpha.unit"].before.key().to_owned();
     assert_eq!(before(&worker), before(&coord));
 }
 
@@ -380,9 +382,9 @@ fn a_worker_gets_every_field_of_the_decision_and_the_look() {
     let coord_langs = Languages::new().with(&lang);
     let coord_dir = fixture.claim("coord");
     let mut coord = fixture.run(&coord_dir, &coord_langs);
-    let _ = coord.decide_all(&fixture.asked(&["alpha"]));
+    let _ = coord.decide_all(&fixture.asked(&["alpha.unit"]));
 
-    let pending = coord.pending.get_mut("alpha").expect("pending alpha");
+    let pending = coord.pending.get_mut("alpha.unit").expect("pending alpha");
     let key = |selector: &str| {
         let mut key = pending.choice.key.clone();
         key.selector = selector.to_owned();
@@ -424,9 +426,9 @@ fn a_worker_gets_every_field_of_the_decision_and_the_look() {
     let worker_dir = fixture.claim("worker");
     let mut worker = fixture.run(&worker_dir, &langs);
     worker.with_before_handoff(BeforeHandoff::from_bytes(&bytes).expect("decode"));
-    let decided = worker.decide_all(&fixture.asked(&["alpha"]));
-    assert!(decided.sampled.contains("alpha"));
-    let (sent, got) = (&coord.pending["alpha"], &worker.pending["alpha"]);
+    let decided = worker.decide_all(&fixture.asked(&["alpha.unit"]));
+    assert!(decided.sampled.contains("alpha.unit"));
+    let (sent, got) = (&coord.pending["alpha.unit"], &worker.pending["alpha.unit"]);
     let written = |choice: &Choice| serde_json::to_value(choice).unwrap();
     assert_eq!(written(&got.choice), written(&sent.choice));
     assert_eq!(got.before.key(), sent.before.key());
@@ -448,7 +450,7 @@ fn half_a_decision_and_a_file_of_another_version_are_refused() {
     let langs = Languages::new().with(&lang);
     let dir = fixture.claim("coord");
     let mut coord = fixture.run(&dir, &langs);
-    let _ = coord.decide_all(&fixture.asked(&["alpha"]));
+    let _ = coord.decide_all(&fixture.asked(&["alpha.unit"]));
     let handoff = coord.before_handoff().expect("coordinator exports handoff");
 
     let whole = serde_json::to_value(&handoff.bundle.entries[0]).unwrap();
@@ -480,26 +482,22 @@ fn s4_shared_widened_checkout_is_encoded_once_and_cap_falls_back_cleanly() {
     let scripts =
         ["t1", "t2", "t3", "t4"].map(|t| (format!("{t}/run.sh"), "#!/bin/sh\n$CMD\n".to_owned()));
     let files: Vec<_> = extra.chain(scripts).collect();
-    let config = "\
-[boundary.b1]\npaths = ['t1/**']\n\
-[boundary.b2]\npaths = ['t2/**']\n\
-[boundary.b3]\npaths = ['t3/**']\n\
-[boundary.b4]\npaths = ['t4/**']\n\
-[boundary.b_extra]\npaths = ['extra/**']\n\
-[target.t1]\nboundary = 'b1'\nrunner = 'command'\ncommand = ['sh', 't1/run.sh']\n\
-[target.t2]\nboundary = 'b2'\nrunner = 'command'\ncommand = ['sh', 't2/run.sh']\n\
-[target.t3]\nboundary = 'b3'\nrunner = 'command'\ncommand = ['sh', 't3/run.sh']\n\
-[target.t4]\nboundary = 'b4'\nrunner = 'command'\ncommand = ['sh', 't4/run.sh']\n\
-[target.extra]\nboundary = 'b_extra'\nrunner = 'command'\ncommand = ['true']\n";
-    let fixture = Fixture::new(&files, config);
+    let names = ["t1.run", "t2.run", "t3.run", "t4.run"];
+    let config = ["t1", "t2", "t3", "t4"].map(|name| {
+        let run = format!("custom: {{ run: {{ type: test, run: [sh, {name}/run.sh] }} }}");
+        let text = format!("paths: ['{name}/**']\n{run}\n");
+        (format!("boundaries/{name}.yaml"), text)
+    });
+    let config = config.each_ref().map(|(at, text)| (&**at, &**text));
+    let fixture = Fixture::new(&files, &config);
     let langs = Languages::new();
     let coord_dir = fixture.claim("coord");
-    let mut coord = fixture.run(&coord_dir, &langs);
-    let _ = coord.decide_all(&fixture.asked(&["t1", "t2", "t3", "t4"]));
+    let mut coord = fixture.run(&coord_dir, &langs).with_always(Always::Answers);
+    let _ = coord.decide_all(&fixture.asked(&names));
     let handoff = coord.before_handoff().expect("exports handoff");
     assert!(
         !handoff.checkout_wide_bin.is_empty(),
-        "computed targets must share one bundle-level widened checkout look"
+        "checks that count the whole checkout must share one widened look in the bundle"
     );
     let bytes = handoff.to_bytes().expect("fits under default cap");
     assert!(
@@ -507,9 +505,9 @@ fn s4_shared_widened_checkout_is_encoded_once_and_cap_falls_back_cleanly() {
         "exceeding the byte cap must return None before writing"
     );
 
-    let subset = coord.before_handoff_for(|name| name == "t2").unwrap();
+    let subset = coord.before_handoff_for(|name| name == "t2.run").unwrap();
     assert_eq!(subset.bundle.entries.len(), 1);
-    assert_eq!(subset.bundle.entries[0].target, "t2");
+    assert_eq!(subset.bundle.entries[0].target, "t2.run");
 
     // Early termination: a small budget stops exporting before visiting all 4 targets.
     let mut visited = 0usize;
@@ -530,10 +528,12 @@ fn s4_shared_widened_checkout_is_encoded_once_and_cap_falls_back_cleanly() {
 
     // Round-trip into a worker for t1 succeeds cleanly.
     let worker_dir = fixture.claim("worker");
-    let mut worker = fixture.run(&worker_dir, &langs);
+    let mut worker = fixture
+        .run(&worker_dir, &langs)
+        .with_always(Always::Answers);
     worker.with_before_handoff(BeforeHandoff::from_bytes(&bytes).expect("decode"));
-    let decided = worker.decide_all(&fixture.asked(&["t1"]));
-    assert!(decided.snapshots.contains_key("t1"));
+    let decided = worker.decide_all(&fixture.asked(&names[..1]));
+    assert!(decided.snapshots.contains_key("t1.run"));
 }
 
 #[cfg(all(test, unix))]
@@ -544,7 +544,20 @@ mod manager_handoff {
     use crate::language::{ToolQuery, ToolStart};
     use crate::verdict_cache::{decide::Decided, test_path};
 
+    /// The boundary `b` over `a.txt` with one command, which has these `options`.
+    fn command(name: &str, options: &str) -> String {
+        format!("paths: [a.txt]\ncustom: {{ {name}: {{ type: test, reads: [], {options} }} }}\n")
+    }
+
     impl Fixture {
+        /// A checkout whose Vitest tests `b.t` run under the program `inside`.
+        fn vitest_inside() -> Self {
+            let tests = "language: typescript\nroot: .\npaths: [a.test.ts]\n\
+                         lint: false\nformat: false\ntypecheck: false\n\
+                         test: { t: { tool: vitest, wrap: [inside] } }\n";
+            Self::new(&[("a.test.ts", "a\n")], &[("boundaries/b.yaml", tests)])
+        }
+
         /// Writes the program `path` beside the checkout.
         fn program(&self, path: &str, body: &str) -> PathBuf {
             let path = self.dir.path().join(path);
@@ -590,8 +603,7 @@ mod manager_handoff {
     fn r2_a_version_manager_is_asked_by_the_first_look_of_a_run_and_again_by_the_next_run() {
         let mut fixture = Fixture::new(
             &[("a.txt", "ok\n")],
-            "[boundary.b1]\npaths = ['a.txt']\n\
-             [target.t1]\nboundary = 'b1'\nrunner = 'command'\ncommand = ['ruby']\n",
+            &[("boundaries/b.yaml", &command("t1", "run: [ruby]"))],
         );
         let ruby_a = fixture.program("installs/ruby-a", "#!/bin/sh\nexit 0\n");
         let ruby_b = fixture.program("installs/ruby-b", "#!/bin/sh\nexit 1\n");
@@ -607,19 +619,19 @@ mod manager_handoff {
         );
         fixture.search(&[".rbenv/shims", ".rbenv/bin"]);
         let langs = Languages::new();
-        let asked = fixture.asked(&["t1"]);
+        let asked = fixture.asked(&["b.t1"]);
 
         // Run 1: store a real pass under ruby-a.
         let d1 = fixture.claim("run1");
         let mut run1 = fixture.run(&d1, &langs);
         let _ = run1.decide_all(&asked);
-        let finished = run1.finish(&passing_report(&["t1"]), Ok(()));
+        let finished = run1.finish(&passing_report(&["b.t1"]), Ok(()));
         assert!(
-            finished.notes["t1"]
+            finished.notes["b.t1"]
                 .why
                 .contains("a verified pass was stored"),
             "run 1 must store a pass under ruby-a: {:?}",
-            finished.notes["t1"]
+            finished.notes["b.t1"]
         );
 
         // Run 2: switch rbenv version from ruby-a to ruby-b between the first look and its confirmation.
@@ -628,7 +640,7 @@ mod manager_handoff {
         let decided = run2.decide_all_with(&asked, || {
             fs::write(&global_file, format!("{}\n", ruby_b.display())).unwrap();
         });
-        assert!(decided.reused.contains_key("t1"));
+        assert!(decided.reused.contains_key("b.t1"));
         drop(run2);
 
         // Run 3 starts after the switch.
@@ -645,9 +657,11 @@ mod manager_handoff {
     fn r1_compiled_mise_winner_switch_with_old_binary_intact_stores_no_pass_and_never_reuses() {
         let mut fixture = Fixture::new(
             &[("a.txt", "ok\n")],
-            "[boundary.b1]\npaths = ['a.txt']\n\
-             [target.t1]\nboundary = 'b1'\nrunner = 'command'\ncommand = ['node']\n\
-             [target.t2]\nboundary = 'b1'\nrunner = 'command'\ncommand = ['node']\n",
+            &[(
+                "boundaries/b.yaml",
+                "paths: [a.txt]\ncustom:\n  t1: { type: test, run: [node], reads: [] }\n  \
+                 t2: { type: test, run: [node], reads: [] }\n",
+            )],
         );
         let node_a = fixture.program("installs/node-20.1.0", "#!/bin/sh\nexit 1\n");
         let node_b = fixture.program("installs/node-20.2.0", "#!/bin/sh\nexit 0\n");
@@ -669,13 +683,13 @@ mod manager_handoff {
         ));
         let langs = Languages::new();
 
-        // Phase 1: coordinator snapshots t1 & t2 under node-20.1.0 (deduplicates within phase,
+        // Phase 1: coordinator snapshots both checks under node-20.1.0 (deduplicates within phase,
         // exports no shared metadata answer for mise, and attaches a keyed ManagerCheck to
         // before-handoff so workers verify mise fresh before accepting the checkout look).
         let d1 = fixture.claim("run1");
         let mut run1 = fixture.run(&d1, &langs);
         run1.record_shared_metadata();
-        let _ = run1.decide_all(&fixture.asked(&["t1", "t2"]));
+        let _ = run1.decide_all(&fixture.asked(&["b.t1", "b.t2"]));
         assert_eq!(
             fs::read_to_string(&calls_log).unwrap().lines().count(),
             1,
@@ -698,7 +712,7 @@ mod manager_handoff {
         worker1.with_before_handoff(BeforeHandoff::from_bytes(&handoff_bytes).expect("decode"));
         let mut decided_w1 = Decided::default();
         assert!(
-            !worker1.try_apply_handoff(&fixture.asked(&["t1"]), &mut decided_w1),
+            !worker1.try_apply_handoff(&fixture.asked(&["b.t1"]), &mut decided_w1),
             "worker must reject handoff when mise switched from A to B before worker start"
         );
 
@@ -708,33 +722,33 @@ mod manager_handoff {
         let dw2 = fixture.claim("worker-switched-during");
         let mut worker2 = fixture.run(&dw2, &langs);
         worker2.with_before_handoff(BeforeHandoff::from_bytes(&handoff_bytes).expect("decode"));
-        let _ = worker2.decide_all(&fixture.asked(&["t1"]));
+        let _ = worker2.decide_all(&fixture.asked(&["b.t1"]));
         fs::write(&winner, format!("{}\n", node_b.display())).unwrap();
-        let finished_w2 = worker2.finish(&passing_report(&["t1"]), Ok(()));
+        let finished_w2 = worker2.finish(&passing_report(&["b.t1"]), Ok(()));
         assert!(
-            !finished_w2.notes["t1"]
+            !finished_w2.notes["b.t1"]
                 .why
                 .contains("a verified pass was stored"),
             "imported worker must re-ask mise post-run and store no pass when winner changed to B: {:?}",
-            finished_w2.notes["t1"]
+            finished_w2.notes["b.t1"]
         );
 
         // Local path: switch mise's winner from A to B while keeping A installed and unchanged,
         // then finish run1 with a passing report -> post-run asks mise fresh and stores no pass.
-        let finished = run1.finish(&passing_report(&["t1"]), Ok(()));
+        let finished = run1.finish(&passing_report(&["b.t1"]), Ok(()));
         assert!(
-            !finished.notes["t1"]
+            !finished.notes["b.t1"]
                 .why
                 .contains("a verified pass was stored"),
             "switching mise's winner mid-run with A intact must store no pass: {:?}",
-            finished.notes["t1"]
+            finished.notes["b.t1"]
         );
 
         // Switch back to node-20.1.0: no stored pass may be reused.
         fs::write(&winner, format!("{}\n", node_a.display())).unwrap();
         let d2 = fixture.claim("run2");
         let mut run2 = fixture.run(&d2, &langs);
-        let decided = run2.decide_all(&fixture.asked(&["t1"]));
+        let decided = run2.decide_all(&fixture.asked(&["b.t1"]));
         assert!(
             decided.reused.is_empty(),
             "returning to A after a B pass must never reuse: {:?}",
@@ -750,9 +764,10 @@ mod manager_handoff {
         for changes in ["", "winner", "flavour"] {
             let mut fixture = Fixture::new(
                 &[("a.txt", "ok\n")],
-                "[boundary.b1]\npaths = ['a.txt']\n\
-                 [target.t1]\nboundary = 'b1'\nrunner = 'command'\nwrap = ['inside']\n\
-                 command = ['ruby']\n",
+                &[(
+                    "boundaries/b.yaml",
+                    &command("t1", "run: [ruby], wrap: [inside]"),
+                )],
             );
             let ruby = ["one", "two"]
                 .map(|name| fixture.program(&format!("installs/{name}/ruby"), "#!/bin/sh\n"));
@@ -773,7 +788,7 @@ mod manager_handoff {
             fixture.program("bin/inside", &inside);
             fixture.search(&[".rbenv/shims", ".rbenv/bin", "bin"]);
             let langs = Languages::new();
-            let asked = fixture.asked(&["t1"]);
+            let asked = fixture.asked(&["b.t1"]);
 
             let claim = fixture.claim("coordinator");
             let mut coordinator = fixture.run(&claim, &langs);
@@ -799,10 +814,18 @@ mod manager_handoff {
     fn u2_worker_verifies_only_its_own_directory_manager_checks() {
         let mut fixture = Fixture::new(
             &[("pkg-a/a.txt", "a\n"), ("pkg-b/b.txt", "b\n")],
-            "[boundary.ba]\npaths = ['pkg-a/**']\n\
-             [boundary.bb]\npaths = ['pkg-b/**']\n\
-             [target.ta]\nboundary = 'ba'\nrunner = 'command'\ncwd = 'pkg-a'\ncommand = ['node']\n\
-             [target.tb]\nboundary = 'bb'\nrunner = 'command'\ncwd = 'pkg-b'\ncommand = ['node']\n",
+            &[
+                (
+                    "boundaries/a.yaml",
+                    "paths: ['pkg-a/**']\n\
+                     custom: { t: { type: test, run: [node], root: pkg-a, reads: [] } }\n",
+                ),
+                (
+                    "boundaries/b.yaml",
+                    "paths: ['pkg-b/**']\n\
+                     custom: { t: { type: test, run: [node], root: pkg-b, reads: [] } }\n",
+                ),
+            ],
         );
         let node_a = fixture.program("installs/node-a", "#!/bin/sh\nexit 0\n");
         let node_b = fixture.program("installs/node-b", "#!/bin/sh\nexit 0\n");
@@ -832,14 +855,14 @@ mod manager_handoff {
         let d1 = fixture.claim("coord");
         let mut coord = fixture.run(&d1, &langs);
         coord.record_shared_metadata();
-        let _ = coord.decide_all(&fixture.asked(&["ta", "tb"]));
+        let _ = coord.decide_all(&fixture.asked(&["a.t", "b.t"]));
         let bytes = coord
             .before_handoff()
             .expect("exports handoff")
             .to_bytes()
             .expect("encode");
 
-        // Switch only pkg-b's selection and clear the log: a worker for `ta` must verify only
+        // Switch only pkg-b's selection and clear the log: a worker for `a.t` must verify only
         // `pkg-a` (1 call, not 2) and must still accept its own handoff.
         fs::write(&winner_b, format!("{}\n", node_b.display())).unwrap();
         fs::write(&calls_log, "").unwrap();
@@ -849,8 +872,8 @@ mod manager_handoff {
         worker.with_before_handoff(BeforeHandoff::from_bytes(&bytes).expect("decode"));
         let mut decided = Decided::default();
         assert!(
-            worker.try_apply_handoff(&fixture.asked(&["ta"]), &mut decided),
-            "unrelated switch in pkg-b must not discard ta's valid handoff"
+            worker.try_apply_handoff(&fixture.asked(&["a.t"]), &mut decided),
+            "unrelated switch in pkg-b must not discard `a.t`'s valid handoff"
         );
         let calls: Vec<String> = fs::read_to_string(&calls_log)
             .unwrap()
@@ -860,7 +883,7 @@ mod manager_handoff {
         assert_eq!(
             calls,
             vec!["pkg-a".to_owned()],
-            "worker for ta must verify only pkg-a's manager check, not pkg-b's"
+            "the worker for `a.t` must verify only pkg-a's manager check, not pkg-b's"
         );
     }
 
@@ -908,11 +931,7 @@ mod manager_handoff {
     /// of `INSIDE` stays.
     #[test]
     fn a_worker_asks_the_tool_under_the_wrap_only_after_its_commands() {
-        let mut fixture = Fixture::new(
-            &[("a.txt", "a\n")],
-            "[boundary.b]\npaths = ['a.txt']\n\
-             [target.t]\nboundary = 'b'\nrunner = 'vitest'\nwrap = ['inside']\n",
-        );
+        let mut fixture = Fixture::vitest_inside();
         let (log, chosen) = (
             fixture.dir.path().join("starts"),
             fixture.dir.path().join("chosen"),
@@ -928,7 +947,7 @@ mod manager_handoff {
         fixture.program("bin/inside", &inside);
         fixture.search(&["bin"]);
         let langs = Languages::new().with(&Asks);
-        let asked = fixture.asked(&["t"]);
+        let asked = fixture.asked(&["b.t"]);
         let d1 = fixture.claim("coord");
         let mut coord = fixture.run(&d1, &langs);
         coord.record_shared_metadata();
@@ -947,8 +966,8 @@ mod manager_handoff {
             assert!(worker.try_apply_handoff(&asked, &mut Decided::default()));
             assert!(!log.exists(), "{name}: {}", starts());
             fs::write(&chosen, format!("{release}\n")).unwrap();
-            let finished = worker.finish(&passing_report(&["t"]), Ok(()));
-            let why = &finished.notes["t"].why;
+            let finished = worker.finish(&passing_report(&["b.t"]), Ok(()));
+            let why = &finished.notes["b.t"].why;
             assert_eq!(why.contains("a verified pass was stored"), stored, "{why}");
             assert_eq!(starts(), format!("{release}true\n"), "{name}");
         }
@@ -957,18 +976,14 @@ mod manager_handoff {
     /// A plan starts nothing of the project's own, and a `wrap` can start a container.
     #[test]
     fn a_look_for_a_plan_does_not_start_the_wrap() {
-        let mut fixture = Fixture::new(
-            &[("a.txt", "a\n")],
-            "[boundary.b]\npaths = ['a.txt']\n\
-             [target.t]\nboundary = 'b'\nrunner = 'vitest'\nwrap = ['inside']\n",
-        );
+        let mut fixture = Fixture::vitest_inside();
         let started = fixture.dir.path().join("started");
         fixture.program("bin/tool", "#!/bin/sh\necho tool\n");
         let inside = format!("#!/bin/sh\ntouch '{}'\nexec \"$@\"\n", started.display());
         fixture.program("bin/inside", &inside);
         fixture.search(&["bin"]);
         let langs = Languages::new().with(&Asks);
-        let asked = fixture.asked(&["t"]);
+        let asked = fixture.asked(&["b.t"]);
         for selecting in [true, false] {
             let folder = fixture.claim(if selecting { "plan" } else { "run" });
             let mut run = fixture.run(&folder, &langs);

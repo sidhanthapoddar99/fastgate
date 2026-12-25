@@ -19,40 +19,45 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
-const CLIPPY_CONFIG: &str = r#"
-[machine]
-cpu = "2"
-memory = "1GiB"
+/// What a boundary says that has a lint alone, or a type check alone.
+const LINT_ALONE: &str = "typecheck: false\nformat: false\n";
+const TYPECHECK_ALONE: &str = "lint: false\nformat: false\n";
 
-[boundary.sources]
-paths = ["mathlib/**", "leaf/**", "Cargo*", "rust-toolchain.toml", "fastgate.toml", ".gitignore"]
+/// The boundary of the two crates, whose only test is a command. `checks` says which of the others
+/// it has.
+fn sources(checks: &str) -> String {
+    format!(
+        "paths: [mathlib/**, leaf/**, 'Cargo*', rust-toolchain.toml, .gitignore]\n\
+         language: rust\n{checks}test: false\n\
+         custom:\n  test: {{ type: test, run: ['true'], reads: [] }}\n"
+    )
+}
 
-[target.test]
-boundary = "sources"
-runner = "command"
-command = ["true"]
-
-[target.clippy]
-boundary = "sources"
-runner = "clippy"
-rung = "lint"
-follows = ["test"]
-timeout = "30s"
-version = "0.1.100"
-
-[target.rust-types]
-boundary = "sources"
-runner = "clippy"
-rung = "typecheck"
-follows = ["test"]
-timeout = "30s"
-version = "0.1.100"
-"#;
+/// One lint for each of `runs`, which are the settings of each: the lint itself and the further
+/// ones, in this order.
+fn lint_runs(runs: &[&str]) -> String {
+    let Some((first, further)) = runs.split_first() else {
+        return "lint: false\n".to_owned();
+    };
+    let further = further.iter().enumerate();
+    let further: Vec<_> = further
+        .map(|(at, run)| format!("n{at}: {{ {run} }}"))
+        .collect();
+    let mut settings = vec![format!("also: {{ {} }}", further.join(", "))];
+    if !first.is_empty() {
+        settings.push((*first).to_owned());
+    }
+    format!("lint: {{ {} }}\n", settings.join(", "))
+}
 
 fn clippy_workspace(mathlib_src: &str, leaf_src: &str) -> Sample {
-    let sample = Sample::new();
+    workspace_with(LINT_ALONE, mathlib_src, leaf_src)
+}
+
+fn workspace_with(checks: &str, mathlib_src: &str, leaf_src: &str) -> Sample {
+    let sample = Sample::with_config(&[("boundaries/sources.yaml", &sources(checks))]);
+    sample.machine("cpu=2 memory=1GiB");
     let root = sample.dir.path();
-    crate::common::write_test_project(root.join("fastgate.toml"), CLIPPY_CONFIG).unwrap();
     fs::write(
         root.join("rust-toolchain.toml"),
         "[toolchain]\nchannel = \"1.100.1\"\n",
@@ -126,13 +131,13 @@ fn clippy_lint_restored_mtime_warning_is_caught_and_unchanged_rerun_stays_clean(
     let sample = clippy_workspace(clean_math, clean_leaf);
     let root = sample.dir.path();
 
-    let (rc1, r1) = run_native_json(&sample, &["lint", "clippy", "--changed", "HEAD~1"]);
+    let (rc1, r1) = run_native_json(&sample, &["lint", "sources.lint", "--changed", "HEAD~1"]);
     assert_eq!(rc1, 0, "clean lint run 1 failed: {r1}");
     check(&validator(&bundled("lint.json")), &r1, "lint.json clean");
     assert!(r1["units"][0].get("stale_build_guard").is_none(), "{r1}");
 
     // Unchanged rerun must trust recorded check units with zero retries.
-    let (rc2, r2) = run_native_json(&sample, &["lint", "clippy", "--changed", "HEAD~1"]);
+    let (rc2, r2) = run_native_json(&sample, &["lint", "sources.lint", "--changed", "HEAD~1"]);
     assert_eq!(rc2, 0, "clean lint run 2 failed: {r2}");
     assert!(
         r2["units"][0].get("stale_build_guard").is_none(),
@@ -142,7 +147,7 @@ fn clippy_lint_restored_mtime_warning_is_caught_and_unchanged_rerun_stays_clean(
     // Same-length edit introducing `clippy::identity_op` with mtime restored.
     write_with_restored_mtime(&root.join("mathlib/src/lib.rs"), warn_math);
 
-    let (rc3, r3) = run_native_json(&sample, &["lint", "clippy", "--changed", "HEAD~1"]);
+    let (rc3, r3) = run_native_json(&sample, &["lint", "sources.lint", "--changed", "HEAD~1"]);
     assert_eq!(
         rc3, 1,
         "restored-mtime Clippy warning must fail lint, not pass stale: {r3}"
@@ -163,7 +168,7 @@ fn clippy_lint_restored_mtime_warning_is_caught_and_unchanged_rerun_stays_clean(
     );
 
     // Repeat run without further edits still fails cleanly with no guard retry.
-    let (rc4, r4) = run_native_json(&sample, &["lint", "clippy", "--changed", "HEAD~1"]);
+    let (rc4, r4) = run_native_json(&sample, &["lint", "sources.lint", "--changed", "HEAD~1"]);
     assert_eq!(rc4, 1, "{r4}");
     assert!(r4["units"][0].get("stale_build_guard").is_none(), "{r4}");
 }
@@ -173,10 +178,11 @@ fn clippy_typecheck_restored_mtime_dependency_type_error_is_caught_and_reported_
     let clean_math = "pub fn value() -> i32 { 3 }\n";
     let broken_math = "pub fn value() -> u32 { 3 }\n";
     let clean_leaf = "pub fn check() -> i32 { mathlib::value() }\n";
-    let sample = clippy_workspace(clean_math, clean_leaf);
+    let sample = workspace_with(TYPECHECK_ALONE, clean_math, clean_leaf);
     let root = sample.dir.path();
+    let args = ["typecheck", "sources.typecheck", "--changed", "HEAD~1"];
 
-    let (rc1, r1) = run_native_json(&sample, &["typecheck", "rust-types", "--changed", "HEAD~1"]);
+    let (rc1, r1) = run_native_json(&sample, &args);
     assert_eq!(rc1, 0, "clean typecheck run 1 failed: {r1}");
     check(
         &validator(&bundled("typecheck.json")),
@@ -188,7 +194,7 @@ fn clippy_typecheck_restored_mtime_dependency_type_error_is_caught_and_reported_
     // Same-length type change (`i32` -> `u32`) in dependency with mtime restored breaks `leaf`.
     write_with_restored_mtime(&root.join("mathlib/src/lib.rs"), broken_math);
 
-    let (rc2, r2) = run_native_json(&sample, &["typecheck", "rust-types", "--changed", "HEAD~1"]);
+    let (rc2, r2) = run_native_json(&sample, &args);
     assert_eq!(
         rc2, 1,
         "restored-mtime type error in dep must fail typecheck: {r2}"
@@ -210,17 +216,10 @@ fn clippy_typecheck_restored_mtime_dependency_type_error_is_caught_and_reported_
     // Restore clean code, run once to record, then repeat restored-mtime break and check text output.
     fs::write(root.join("mathlib/src/lib.rs"), clean_math).unwrap();
     // Its pass would answer without Cargo, whose folder then holds nothing stale.
-    let args = [
-        "typecheck",
-        "rust-types",
-        "--changed",
-        "HEAD~1",
-        "--no-cache",
-    ];
-    let (rc3, _) = run_native_json(&sample, &args);
+    let (rc3, _) = run_native_json(&sample, &[&args[..], &["--no-cache"]].concat());
     assert_eq!(rc3, 0);
     write_with_restored_mtime(&root.join("mathlib/src/lib.rs"), broken_math);
-    let (rc4, text) = run_native_text(&sample, &["typecheck", "rust-types", "--changed", "HEAD~1"]);
+    let (rc4, text) = run_native_text(&sample, &args);
     assert_eq!(rc4, 1, "{text}");
     assert!(
         text.contains("stale-build guard:"),
@@ -241,20 +240,20 @@ fn host_triple(sample: &Sample) -> String {
     host.expect("rustc names its host").to_owned()
 }
 
+/// A type check for the system `triple` and no lint.
+fn types_for(triple: &str) -> String {
+    format!("{TYPECHECK_ALONE}typecheck: {{ platform: {triple} }}\n")
+}
+
 #[test]
 fn clippy_for_a_named_target_catches_a_restored_mtime_type_error() {
     let clean_math = "pub fn value() -> i32 { 3 }\n";
     let broken_math = "pub fn value() -> u32 { 3 }\n";
     let clean_leaf = "pub fn check() -> i32 { mathlib::value() }\n";
-    let sample = clippy_workspace(clean_math, clean_leaf);
+    let triple = host_triple(&clippy_workspace("", ""));
+    let sample = workspace_with(&types_for(&triple), clean_math, clean_leaf);
     let root = sample.dir.path();
-    let triple = host_triple(&sample);
-    let config = format!(
-        "{CLIPPY_CONFIG}\n[target.rust-cross]\nboundary = \"sources\"\nrunner = \"clippy\"\nrung = \"typecheck\"\nfollows = [\"test\"]\ntimeout = \"30s\"\nversion = \"0.1.100\"\nargs = [\"--target={triple}\"]\n"
-    );
-    crate::common::write_test_project(root.join("fastgate.toml"), config).unwrap();
-    commit_workspace(root);
-    let args = ["typecheck", "rust-cross", "--changed", "HEAD~1"];
+    let args = ["typecheck", "sources.typecheck", "--changed", "HEAD~1"];
 
     let (rc1, r1) = run_native_json(&sample, &args);
     assert_eq!(rc1, 0, "clean typecheck for {triple} failed: {r1}");
@@ -274,14 +273,13 @@ fn clippy_for_a_named_target_catches_a_restored_mtime_type_error() {
 
 #[test]
 fn clippy_for_a_target_the_toolchain_lacks_could_not_run() {
-    let sample = clippy_workspace("pub fn value() -> i32 { 3 }\n", "pub fn check() {}\n");
-    let root = sample.dir.path();
-    let config = format!(
-        "{CLIPPY_CONFIG}\n[target.rust-cross]\nboundary = \"sources\"\nrunner = \"clippy\"\nrung = \"typecheck\"\nfollows = [\"test\"]\ntimeout = \"30s\"\nversion = \"0.1.100\"\nargs = [\"--target=x86_64-nowhere-none\"]\n"
+    let sample = workspace_with(
+        &types_for("x86_64-nowhere-none"),
+        "pub fn value() -> i32 { 3 }\n",
+        "pub fn check() {}\n",
     );
-    crate::common::write_test_project(root.join("fastgate.toml"), config).unwrap();
-    commit_workspace(root);
-    let (rc, doc) = run_native_json(&sample, &["typecheck", "rust-cross", "--changed", "HEAD~1"]);
+    let args = ["typecheck", "sources.typecheck", "--changed", "HEAD~1"];
+    let (rc, doc) = run_native_json(&sample, &args);
     assert_eq!(rc, 3, "{doc}");
     assert!(
         doc.to_string()
@@ -298,7 +296,7 @@ const WARNED: (&str, &str) = ("clippy::needless_return", "i32 { return x; }");
 const DENIED: (&str, &str) = ("clippy::eq_op", "bool { x == x }");
 
 /// A workspace with a profile override for one of its crates, and one lint unit at its root for
-/// each of `selections`, each a list of Clippy arguments.
+/// each of `selections`, each the settings of a lint.
 fn units_at_one_root(all_targets: bool, body: &str, selections: &[&str]) -> Sample {
     let sample = clippy_workspace("", "pub fn check() -> i32 { mathlib::value() }\n");
     let root = sample.dir.path();
@@ -310,15 +308,12 @@ fn units_at_one_root(all_targets: bool, body: &str, selections: &[&str]) -> Samp
     let manifest = fs::read_to_string(root.join("Cargo.toml")).unwrap();
     let profile = "\n[profile.dev.package.mathlib]\nopt-level = 1\n";
     fs::write(root.join("Cargo.toml"), manifest + profile).unwrap();
-    let (before, _) = CLIPPY_CONFIG.split_once("[target.clippy]").unwrap();
-    let unit = |(at, args): (usize, &&str)| {
-        format!(
-            "[target.lint-{at}]\nboundary = \"sources\"\nrunner = \"clippy\"\nrung = \"lint\"\nargs = [{args}]\nfollows = [\"test\"]\ntimeout = \"30s\"\nversion = \"0.1.100\"\n"
-        )
-    };
-    let units: String = selections.iter().enumerate().map(unit).collect();
-    let config = format!("[rust]\nall-targets = {all_targets}\n{before}{units}");
-    crate::common::write_test_project(root.join("fastgate.toml"), config).unwrap();
+    let checks = format!("typecheck: false\nformat: false\n{}", lint_runs(selections));
+    let rust = format!("all-targets: {all_targets}\n");
+    sample.config(&[
+        ("boundaries/sources.yaml", &sources(&checks)),
+        ("languages/rust.yaml", &rust),
+    ]);
     commit_workspace(root);
     sample
 }
@@ -357,9 +352,9 @@ fn a_finding_shows_in_its_own_units_alone(
     }
 }
 
-/// The arguments of a unit that checks one crate.
-const OF_LEAF: &str = "\"--package=leaf\"";
-const OF_MATH: &str = "\"--package=mathlib\"";
+/// A lint that checks one crate.
+const OF_LEAF: &str = "flags: ['--package=leaf']";
+const OF_MATH: &str = "flags: ['--package=mathlib']";
 
 #[test]
 fn a_warning_shows_in_its_own_units_alone_with_all_targets() {

@@ -74,39 +74,51 @@ fn row_view(row: show::Row) -> ConfigRow {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fastgate_workspace::config::{Find, load_global};
+    use fastgate_workspace::config::{Find, load_global, test_project};
 
-    fn view(global: &str) -> ConfigView {
+    /// The view of a project with one check, in a home with these settings.
+    fn view(settings: &str) -> Part<ConfigView> {
         let (home, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let project = "[general]\nid = \"p\"\n[boundary.all]\npaths = [\"**\"]\n\
-            [target.t]\nboundary = \"all\"\nrunner = \"command\"\ncommand = [\"true\"]\n";
-        fastgate_workspace::config::migrate::write_test_project(
-            root.path().join("fastgate.toml"),
-            project,
-        )
-        .unwrap();
-        std::fs::write(home.path().join("fastgate.toml"), global).unwrap();
-        let global = load_global(home.path()).map_err(|_| "line 1 is no TOML".to_owned());
-        let options = LoadOptions::files_only(Find::Upward(root.path().into()));
-        match read(&options, global.as_ref(), 5) {
-            Part::Read(view) => view,
-            other => panic!("{other:?}"),
-        }
+        test_project::write(
+            root.path(),
+            &[
+                ("fastgate.yaml", "id: p\n"),
+                (
+                    "boundaries/all.yaml",
+                    "paths: [\"**\"]\ncustom: { t: { type: test, run: [\"true\"] } }\n",
+                ),
+            ],
+        );
+        std::fs::write(home.path().join("fastgate.yaml"), settings).unwrap();
+        let global = load_global(home.path()).map_err(|_| "unreadable".to_owned());
+        let options = LoadOptions {
+            home: Some(home.path().into()),
+            ..LoadOptions::files_only(Find::Upward(root.path().into()))
+        };
+        read(&options, global.as_ref(), 5)
     }
 
     #[test]
     fn the_machines_own_settings_stand_among_the_projects_with_their_place() {
-        let view = view("[reserve]\ncpu = \"8\"\n\n[retention]\nmax-trace-bytes = 14\n");
-        let row = |key: &str| {
-            let found = view.rows.iter().find(|r| r.key == key);
-            found.unwrap_or_else(|| panic!("no {key}"))
+        let view =
+            view("check-updates: false\nreserve:\n  cpu: 8\nretention:\n  max-trace-bytes: 14\n");
+        let Part::Read(view) = view else {
+            panic!("{view:?}");
         };
-        let end = |key: &str, at: &str| row(key).source.ends_with(&format!("fastgate.toml:{at}"));
-        assert!(row("reserve.cpu").value == "8" && end("reserve.cpu", "2:7"));
+        let row = |key: &str| {
+            let mut found = view.rows.iter().filter(|r| r.key == key);
+            let row = found.next().unwrap_or_else(|| panic!("no {key}: {view:?}"));
+            assert!(found.next().is_none(), "{key} stands there once: {view:?}");
+            row
+        };
+        let end = |key: &str, at: &str| row(key).source.ends_with(&format!("fastgate.yaml:{at}"));
+        assert!(row("all.t.run").source.ends_with("all.yaml:2:33"));
+        assert!(row("check-updates").value == "false" && end("check-updates", "1:16"));
+        assert!(row("reserve.cpu").value == "8" && end("reserve.cpu", "3:8"));
         assert!(row("retention.max-trace-bytes").value == "14");
-        assert!(end("retention.max-trace-bytes", "5:19"));
-        assert_eq!(row("reserve.starve-after").value, "10m");
-        assert_eq!(row("reserve.starve-after").source, "built-in default");
+        assert!(end("retention.max-trace-bytes", "5:20"));
+        let inside = view.rows.iter().any(|r| r.key == "general.check-updates");
+        assert!(!inside, "the words of the file: {view:?}");
         assert!(
             view.rows.is_sorted_by(|a, b| a.key < b.key),
             "each key once"
@@ -115,41 +127,11 @@ mod tests {
     }
 
     #[test]
-    fn a_project_in_yaml_has_each_setting_once_and_in_the_words_of_its_file() {
-        let (home, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let write = |file: std::path::PathBuf, text: &str| {
-            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-            std::fs::write(file, text).unwrap();
-        };
-        write(root.path().join(".fastgate/fastgate.yaml"), "id: p\n");
-        write(
-            root.path().join(".fastgate/boundaries/all.yaml"),
-            "paths: [\"**\"]\ncustom: { t: { type: test, run: [\"true\"] } }\n",
+    fn machine_settings_that_do_not_load_leave_no_default_in_their_place() {
+        let view = view("reserve: [\n");
+        assert!(
+            matches!(&view, Part::Unknown { why } if !why.is_empty()),
+            "{view:?}"
         );
-        write(
-            home.path().join("fastgate.yaml"),
-            "check-updates: false\nreserve: { cpu: 8 }\n",
-        );
-        let global = load_global(home.path()).map_err(|_| "unreadable".to_owned());
-        let options = LoadOptions {
-            home: Some(home.path().into()),
-            ..LoadOptions::files_only(Find::Upward(root.path().into()))
-        };
-        let Part::Read(view) = read(&options, global.as_ref(), 5) else {
-            panic!("the project loads");
-        };
-        let named = |key: &str| view.rows.iter().filter(|row| row.key == key).count();
-        for key in ["all.t.run", "check-updates", "reserve.cpu"] {
-            assert_eq!(named(key), 1, "{key}: {:?}", view.rows);
-        }
-        assert_eq!(named("general.check-updates"), 0);
-    }
-
-    #[test]
-    fn machine_settings_that_do_not_load_are_a_warning_and_not_a_default() {
-        let view = view("[reserve\n");
-        assert!(view.rows.iter().all(|r| !r.key.starts_with("reserve.")));
-        let said = "the machine's own settings could not be read: line 1 is no TOML";
-        assert_eq!(view.warnings, [said]);
     }
 }

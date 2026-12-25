@@ -33,14 +33,15 @@ fn run(tool: &str, parallel: bool, targets: &[(&str, &str)]) -> (Sample, Value) 
     let leases = queue.root().join("leases");
     let target = |(name, line): &(&str, &str)| {
         let line = line.replace("$FASTGATE_RUNTIME", leases.to_str().expect("a UTF-8 path"));
+        let run = serde_json::json!(["sh", "-c", line.replace('}', "}}")]);
         format!(
-            "[target.{name}]\nrunner = 'command'\ncommand = ['sh', '-c', '''{line}''']\n\
-             timeout = '30s'\nparallel = {parallel}\n"
+            "  {name}: {{ type: test, run: {run}, reads: [], limit: 30s, parallel: {parallel} }}\n"
         )
     };
     let targets: String = targets.iter().map(target).collect();
-    let config = format!("[machine]\ncpu = '8'\n{targets}");
-    common::write_project(s.dir.path().join("fastgate.toml"), config).expect("a config");
+    let api = format!("paths: ['**']\ncustom:\n{targets}");
+    s.config(&[("boundaries/api.yaml", &api)]);
+    s.machine("cpu=8");
     let mut run = s.kept_command();
     run.args(["run", "--no-cache", "--json"])
         .envs([FIXED_QUEUE]);

@@ -8,26 +8,25 @@ use crate::common::{Sample, commit, target};
 use serde_json::Value;
 use std::fs;
 
-const TARGETS: &str = "
-[target.alpha]
-runner = 'rust'
-packages = ['alpha']
-budget = '30s'
-cache-inputs = 'declared'
-[target.beta]
-runner = 'rust'
-packages = ['beta']
-budget = '30s'
-cache-inputs = 'declared'
-";
+/// The checks of the two packages, each on its own.
+const BOTH: [&str; 2] = ["alpha.unit", "beta.unit"];
+
+fn boundary(name: &str) -> String {
+    format!(
+        "language: rust\npaths: ['{name}/**']\nlint: false\nformat: false\ntypecheck: false\n\
+         test:\n  unit:\n    case-limit: 30s\n"
+    )
+}
 
 /// A committed workspace where only `beta` turns on `dep`'s `extra` feature, so `alpha`'s test
 /// executable differs between its group build and its build alone.
 fn workspace() -> Sample {
     let sample = Sample::new();
     let root = sample.dir.path();
-    let config = format!("[rust]\none-target = 'alone'\n{TARGETS}");
-    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
+    sample.config(&[
+        ("boundaries/alpha.yaml", &boundary("alpha")),
+        ("boundaries/beta.yaml", &boundary("beta")),
+    ]);
     fs::write(root.join(".gitignore"), "/target\n").unwrap();
     let crates = [
         (
@@ -57,7 +56,7 @@ fn workspace() -> Sample {
 fn alpha(project: &Sample, targets: &[&str]) -> (String, Vec<(String, String)>) {
     let (exit, report) = run_targets(project, &["--cache-shadow"], targets, &[]);
     assert_eq!(exit, 0, "{report}");
-    let row = target(&report, "alpha");
+    let row = target(&report, BOTH[0]);
     let binaries: Vec<(String, String)> = row["shadow"]["binaries"]
         .as_array()
         .unwrap_or_else(|| panic!("no shadow binaries: {report}"))
@@ -83,39 +82,37 @@ fn last_passes(binaries: &[(String, String)]) -> Vec<&str> {
 #[test]
 fn a_build_alone_and_a_group_build_each_compare_with_their_own_last_pass() {
     let project = workspace();
-    let both = ["alpha", "beta"];
-    let (shape, first) = alpha(&project, &both);
-    assert_eq!(shape, "group");
-    assert!(
-        last_passes(&first).iter().all(|&last| last == "none"),
-        "{first:?}"
-    );
-    let (_, again) = alpha(&project, &both);
-    assert!(
-        last_passes(&again).iter().all(|&last| last == "unchanged"),
-        "{again:?}"
-    );
-
-    let (shape, alone) = alpha(&project, &["alpha"]);
+    let one = &BOTH[..1];
+    let all = |binaries: &[(String, String)], last: &str| {
+        let same = last_passes(binaries).iter().all(|&found| found == last);
+        assert!(same, "{last}: {binaries:?}");
+    };
+    // The build folder is empty, so the target builds alone.
+    let (shape, first) = alpha(&project, one);
     assert_eq!(shape, "alone");
-    assert_ne!(alone, again, "the two shapes built the same executable");
-    assert!(
-        last_passes(&alone).iter().all(|&last| last == "none"),
-        "{alone:?}"
-    );
+    all(&first, "none");
+    let (shape, alone) = alpha(&project, one);
+    assert_eq!(shape, "alone");
+    all(&alone, "unchanged");
 
-    // Cargo left the group's file alone while the target built alone.
-    let (shape, grouped) = alpha(&project, &both);
+    let (shape, group) = alpha(&project, &BOTH);
     assert_eq!(shape, "group");
-    assert!(
-        last_passes(&grouped)
-            .iter()
-            .all(|&last| last == "unchanged"),
-        "{grouped:?}"
-    );
+    all(&group, "none");
     let hashes =
         |rows: &[(String, String)]| rows.iter().map(|(_, sha)| sha.clone()).collect::<Vec<_>>();
-    assert_eq!(hashes(&grouped), hashes(&again));
+    assert_ne!(
+        hashes(&group),
+        hashes(&alone),
+        "the two shapes built the same executable"
+    );
+
+    // The folder holds the group's build now, which the target takes from there.
+    for names in [&BOTH[..], one] {
+        let (shape, again) = alpha(&project, names);
+        assert_eq!(shape, "group", "{names:?}");
+        all(&again, "unchanged");
+        assert_eq!(hashes(&again), hashes(&group), "{names:?}");
+    }
 }
 
 /// A check looks for no pass of the group's build, though one stands over these very files. The
@@ -129,21 +126,17 @@ fn a_red_check_ends_the_pass_of_the_group_build_it_did_not_look_up() {
     let fail = root.join(".git/fail");
     let test = test.replace("FAIL", fail.to_str().expect("a plain path"));
     fs::write(root.join("alpha/src/lib.rs"), test).unwrap();
-    // The build folder decides which build a target takes, so the two passes have two keys.
-    let config = fs::read_to_string(root.join("fastgate.toml")).unwrap();
-    let config = config.replace("one-target = 'alone'", "one-target = 'auto'");
-    fs::write(root.join("fastgate.toml"), config).unwrap();
     commit(root, "a test that can fail");
-    let (exit, first) = run_targets(&project, &[], &["alpha", "beta"], &[]);
+    let (exit, first) = run_targets(&project, &[], &BOTH, &[]);
     assert_eq!(exit, 0, "{first}");
-    assert_eq!(target(&first, "alpha")["rust_build"], "group", "{first}");
-    let run = |args: &[&str]| run_targets(&project, args, &["alpha"], &[]);
-    crate::common::assert_reused(&run(&[]).1, &["alpha"]);
+    assert_eq!(target(&first, BOTH[0])["rust_build"], "group", "{first}");
+    let run = |args: &[&str]| run_targets(&project, args, &BOTH[..1], &[]);
+    crate::common::assert_reused(&run(&[]).1, &BOTH[..1]);
     fs::write(&fail, "").unwrap();
     let (exit, red) = run(&["--cache-shadow"]);
     assert_eq!(exit, 1, "{red}");
     fs::remove_file(&fail).unwrap();
     let (exit, after) = run(&[]);
     assert_eq!(exit, 0, "{after}");
-    assert!(target(&after, "alpha")["reused"].is_null(), "{after}");
+    assert!(target(&after, BOTH[0])["reused"].is_null(), "{after}");
 }

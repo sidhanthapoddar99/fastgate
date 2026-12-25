@@ -1,39 +1,37 @@
 //! The public entry check, explicit test scopes and the three location warnings.
 
+mod included;
+mod overlap;
+
 use crate::common::{Sample, code, commit};
 use serde_json::Value;
 use std::fs;
 
-const CONFIG: &str = r#"
-[boundary.client]
-paths = ["apps/web/**", "apps/admin/**"]
+const CLIENT: &str = "\
+paths: [apps/web/**, apps/admin/**]
+custom:
+  browser: { type: test, run: ['true'], reads: [] }
+  dashboard: { type: test, run: ['true'], reads: [], when: asked }
+";
+const SERVER: &str = "\
+paths: [svc/**]
+custom:
+  api: { type: test, run: ['true'], reads: [] }
+";
 
-[boundary.server]
-paths = ["svc/**"]
+/// Two boundaries and a file that neither has. `quiet` are the warnings that the project turns off.
+fn sample(quiet: &str) -> Sample {
+    let main = format!("quiet: [{quiet}]\n");
+    let sample = Sample::with_config(&[
+        ("fastgate.yaml", &main),
+        ("boundaries/client.yaml", CLIENT),
+        ("boundaries/server.yaml", SERVER),
+    ]);
+    add_files(&sample);
+    sample
+}
 
-[target.browser]
-boundary = "client"
-runner = "command"
-command = ["true"]
-
-[target.dashboard]
-boundary = "client"
-runner = "command"
-command = ["true"]
-selection = "opt-in"
-
-[target.api]
-boundary = "server"
-runner = "command"
-command = ["true"]
-"#;
-
-fn sample(warnings: &str) -> Sample {
-    let sample = Sample::new();
-    sample.write(
-        "fastgate.toml",
-        &format!("{CONFIG}\n[warnings]\n{warnings}"),
-    );
+fn add_files(sample: &Sample) {
     for name in [
         "apps/web/view.js",
         "apps/admin/panel.js",
@@ -43,7 +41,6 @@ fn sample(warnings: &str) -> Sample {
         sample.write(name, "");
     }
     commit(sample.dir.path(), "two boundaries");
-    sample
 }
 
 fn warning(doc: &Value, code: &str) -> bool {
@@ -57,6 +54,13 @@ fn warning(doc: &Value, code: &str) -> bool {
 fn selected(sample: &Sample, args: &[&str], want: &[&str]) -> Value {
     let (doc, out) = sample.json(args);
     assert_eq!(code(&out), 0, "{args:?}: {doc}");
+    holds_only(&doc, want);
+    doc
+}
+
+/// Asserts that the run had exactly the checks `want`.
+#[track_caller]
+fn holds_only(doc: &Value, want: &[&str]) {
     let mut names: Vec<_> = doc["targets"]
         .as_array()
         .unwrap()
@@ -65,13 +69,15 @@ fn selected(sample: &Sample, args: &[&str], want: &[&str]) -> Value {
         .collect();
     names.sort();
     assert_eq!(names, want, "{doc}");
-    doc
 }
 
 #[test]
 fn missing_project_stops_project_work_before_opening_the_home_and_names_init() {
     let sample = Sample::without_home();
-    fs::remove_file(sample.dir.path().join("fastgate.toml")).unwrap();
+    let root = sample.dir.path();
+    // The template has its config in one of the two places.
+    let _ = fs::remove_file(root.join("fastgate.toml"));
+    let _ = fs::remove_dir_all(root.join(".fastgate"));
     for args in [
         &["run"][..],
         &["gate"],
@@ -79,13 +85,13 @@ fn missing_project_stops_project_work_before_opening_the_home_and_names_init() {
         &["plan"],
         &["lint"],
         &["typecheck"],
-        &["why", "browser"],
+        &["why", "client.browser"],
         &["times"],
         &["last"],
         &["drift"],
         &["status"],
         &["config", "show"],
-        &["config", "explain", "browser", "case-limit"],
+        &["config", "explain", "client.browser", "case-limit"],
         &["config", "migrate"],
     ] {
         let (doc, out) = sample.json(args);
@@ -134,10 +140,11 @@ fn machine_and_reference_commands_work_outside_a_project() {
 fn project_presence_uses_the_chosen_directory_and_stops_at_a_nested_checkout() {
     let sample = sample("");
     sample.write("outside/nested/.git/HEAD", "ref: refs/heads/main\n");
-    sample.write("outside/nested/custom.toml", CONFIG);
+    sample.write("outside/nested/.fastgate/another.yaml", "strict: true\n");
+    let another = ".fastgate/another.yaml";
     for args in [
         &["--dir", "outside/nested", "status"][..],
-        &["--dir", "outside/nested", "plan", "--config", "custom.toml"],
+        &["--dir", "outside/nested", "plan", "--config", another],
     ] {
         let (doc, out) = sample.json(args);
         assert_eq!(code(&out), 2, "{doc}");
@@ -150,19 +157,23 @@ fn project_presence_uses_the_chosen_directory_and_stops_at_a_nested_checkout() {
 #[test]
 fn named_boundary_and_all_are_unions_including_opt_in_targets() {
     let sample = sample("");
-    selected(
-        &sample,
-        &["run", "client", "browser"],
-        &["browser", "dashboard"],
-    );
+    let client = ["client.browser", "client.dashboard"];
+    selected(&sample, &["run", "client", "client.browser"], &client);
     for args in [
         &["run", "--all"][..],
         &["--all"],
-        &["run", "api", "client", "api"],
+        &["run", "server.api", "client", "server.api"],
     ] {
-        selected(&sample, args, &["api", "browser", "dashboard"]);
+        selected(
+            &sample,
+            args,
+            &["client.browser", "client.dashboard", "server.api"],
+        );
     }
-    for args in [&["run", "--all", "api"], &["run", "missing", "browser"]] {
+    for args in [
+        &["run", "--all", "server.api"],
+        &["run", "missing", "client.browser"],
+    ] {
         let (doc, out) = sample.json(args);
         assert_eq!(code(&out), 2, "{doc}");
     }
@@ -173,13 +184,14 @@ fn named_boundary_caps_changed_selection() {
     let sample = sample("");
     sample.write("apps/web/view.js", "new");
     sample.write("svc/main.go", "new");
-    selected(&sample, &["run", "server", "--changed", "HEAD"], &["api"]);
+    let args = ["run", "server", "--changed", "HEAD"];
+    selected(&sample, &args, &["server.api"]);
 }
 
 #[test]
 fn boundary_warnings_are_independent_and_the_root_is_a_valid_start() {
     let sample = sample("");
-    let doc = selected(&sample, &["run", "api"], &["api"]);
+    let doc = selected(&sample, &["run", "server.api"], &["server.api"]);
     assert!(
         warning(&doc, "FG2046") && doc.to_string().contains("outside/extra.rs"),
         "{doc}"
@@ -188,14 +200,22 @@ fn boundary_warnings_are_independent_and_the_root_is_a_valid_start() {
         !warning(&doc, "FG2044") && !warning(&doc, "FG2045"),
         "{doc}"
     );
-    let doc = selected(&sample, &["run", "api", "--dir", "outside"], &["api"]);
+    let doc = selected(
+        &sample,
+        &["run", "server", "--dir", "outside"],
+        &["server.api"],
+    );
     assert!(warning(&doc, "FG2044"), "{doc}");
-    let doc = selected(&sample, &["run", "api", "--dir", "apps/web"], &["api"]);
+    let doc = selected(
+        &sample,
+        &["run", "server", "--dir", "apps/web"],
+        &["server.api"],
+    );
     assert!(warning(&doc, "FG2045"), "{doc}");
     let doc = selected(
         &sample,
         &["run", "client", "--dir", "apps/admin"],
-        &["browser", "dashboard"],
+        &["client.browser", "client.dashboard"],
     );
     assert!(
         !warning(&doc, "FG2044") && !warning(&doc, "FG2045"),
@@ -205,13 +225,10 @@ fn boundary_warnings_are_independent_and_the_root_is_a_valid_start() {
 
 #[test]
 fn boundary_warnings_can_be_suppressed_by_kind_or_by_directory() {
-    for config in [
-        "project-dir-check=false",
-        "outside-boundaries=false\nother-boundary=false",
-    ] {
-        let sample = sample(config);
+    for quiet in ["project-dir-check", "outside-boundaries, other-boundary"] {
+        let sample = sample(quiet);
         for dir in ["outside", "apps/admin"] {
-            let doc = selected(&sample, &["run", "api", "--dir", dir], &["api"]);
+            let doc = selected(&sample, &["run", "server", "--dir", dir], &["server.api"]);
             assert!(
                 !warning(&doc, "FG2044") && !warning(&doc, "FG2045"),
                 "{doc}"
@@ -219,38 +236,37 @@ fn boundary_warnings_can_be_suppressed_by_kind_or_by_directory() {
             assert!(warning(&doc, "FG2046"), "{doc}");
         }
     }
-    let sample = sample("unowned-code=false");
-    let doc = selected(&sample, &["run", "api", "--dir", "outside"], &["api"]);
+    let sample = sample("unowned-code");
+    let doc = selected(
+        &sample,
+        &["run", "server", "--dir", "outside"],
+        &["server.api"],
+    );
     assert!(!warning(&doc, "FG2046") && warning(&doc, "FG2044"), "{doc}");
 }
 
 #[test]
-fn overlapping_folders_match_either_boundary_and_force_include_has_its_own_warning() {
+fn a_folder_of_two_boundaries_matches_either_and_a_tracked_document_has_its_own_warning() {
+    let both = SERVER.replace("[svc/**]", "[svc/**, apps/web/**]");
+    let config = |quiet| {
+        [
+            ("fastgate.yaml", quiet),
+            ("boundaries/client.yaml", CLIENT),
+            ("boundaries/server.yaml", both.as_str()),
+        ]
+    };
     let sample = sample("");
     sample.write("apps/web/docs/api.json", "a reference");
-    let config = CONFIG.replace(
-        "paths = [\"svc/**\"]",
-        "paths = [\"svc/**\", \"apps/web/**\"]\ninclude = [\"apps/web/docs/api.json\"]",
-    );
-    sample.write("fastgate.toml", &config);
-    commit(
-        sample.dir.path(),
-        "a tracked document included by a second boundary",
-    );
-    let args = ["run", "api", "--dir", "apps/web"];
-    let doc = selected(&sample, &args, &["api"]);
-    assert!(warning(&doc, "FG2049") && warning(&doc, "FG2050"), "{doc}");
+    sample.config(&config(""));
+    commit(sample.dir.path(), "a tracked document of two boundaries");
+    let args = ["run", "server", "--dir", "apps/web"];
+    let doc = selected(&sample, &args, &["server.api"]);
+    assert!(warning(&doc, "FG2049"), "{doc}");
     assert!(doc.to_string().contains("apps/web/docs/api.json"), "{doc}");
     assert!(!warning(&doc, "FG2045"), "{doc}");
-    sample.write(
-        "fastgate.toml",
-        &format!("{config}\n[warnings]\ntracked-ignored=false\nforce-include=false\n"),
-    );
-    let doc = selected(&sample, &args, &["api"]);
-    assert!(
-        !warning(&doc, "FG2049") && !warning(&doc, "FG2050"),
-        "{doc}"
-    );
+    sample.config(&config("quiet: [tracked-ignored]\n"));
+    let doc = selected(&sample, &args, &["server.api"]);
+    assert!(!warning(&doc, "FG2049"), "{doc}");
     assert!(warning(&doc, "FG2046"), "{doc}");
 }
 
@@ -291,218 +307,21 @@ fn an_unowned_or_default_ignored_edit_never_runs_the_whole_project() {
 }
 
 #[test]
-fn a_literal_include_warns_even_before_the_file_is_added_to_git() {
-    let sample = sample("");
-    sample.write("apps/web/README.md", "pending");
-    sample.write(
-        "fastgate.toml",
-        &format!("include = ['apps/web/README.md']\n{CONFIG}"),
-    );
-    let (doc, out) = sample.json(&["plan"]);
-    assert_eq!(code(&out), 0, "{doc}");
-    assert!(!warning(&doc, "FG2049") && warning(&doc, "FG2050"), "{doc}");
-    assert!(
-        doc.to_string().contains("client → apps/web/README.md"),
-        "{doc}"
-    );
-}
-
-const OVERLAP: &str = r#"
-[boundary.app]
-paths = ["app/**", "lib/**"]
-
-[boundary.lib]
-paths = ["lib/**"]
-
-[target.whole]
-boundary = "app"
-runner = "parts"
-parts = ["one", "two"]
-
-[target.one]
-boundary = "app"
-selection = "opt-in"
-runner = "command"
-command = ["sh", "app/one.sh"]
-
-[target.two]
-boundary = "app"
-selection = "opt-in"
-runner = "command"
-command = ["sh", "app/two.sh"]
-
-[target.small]
-boundary = "lib"
-runner = "command"
-command = ["sh", "lib/small.sh"]
-covered-by = ["whole"]
-"#;
-
-/// Two boundaries that both own `lib/`, a target with parts, and one that it covers.
-fn overlap(more: &str) -> Sample {
-    let sample = Sample::new();
-    sample.write("fastgate.toml", &format!("{OVERLAP}{more}"));
-    for name in ["app/one.sh", "app/two.sh", "lib/small.sh"] {
-        sample.write(name, "exit 0\n");
-    }
-    commit(sample.dir.path(), "two boundaries that overlap");
-    sample
-}
-
-fn left_out<'a>(doc: &'a Value, name: &str) -> &'a str {
-    let mut rows = doc["left_out"].as_array().unwrap().iter();
-    let row = rows.find(|row| row["target"] == name);
-    row.unwrap_or_else(|| panic!("{name} ran: {doc}"))["why"]
-        .as_str()
-        .unwrap()
-}
-
-#[test]
-fn a_boundary_and_all_run_each_part_once_and_leave_out_what_another_target_covers() {
-    let sample = overlap("");
-    for args in [&["run", "--all"][..], &["run", "app", "lib"]] {
-        let doc = selected(&sample, args, &["whole"]);
-        for name in ["one", "two", "small"] {
-            assert_eq!(left_out(&doc, name), "covered by whole", "{args:?}: {doc}");
-        }
-        assert_eq!(doc["cases"]["selected"], 2, "{doc}");
-    }
-    selected(&sample, &["run", "lib"], &["small"]);
-}
-
-#[test]
-fn a_target_typed_by_name_runs_unless_it_is_a_part_of_one_that_runs() {
-    let sample = overlap("");
-    selected(&sample, &["run", "app", "small"], &["small", "whole"]);
-    selected(&sample, &["run", "one", "whole"], &["whole"]);
-    selected(&sample, &["run", "one"], &["one"]);
-}
-
-#[test]
-fn a_changed_boundary_runs_each_part_once() {
-    let sample = overlap("");
-    sample.write("app/one.sh", "true\n");
-    let args = ["run", "app", "--changed", "HEAD"];
-    let doc = selected(&sample, &args, &["whole"]);
-    assert_eq!(left_out(&doc, "one"), "covered by whole", "{doc}");
-}
-
-#[test]
-fn one_case_is_looked_for_in_the_part_and_in_the_target_that_holds_it() {
-    let sample = overlap("");
-    let ran = |case: &str| {
-        let (doc, out) = sample.json(&["run", "app", "--case", case]);
-        assert_eq!(code(&out), 0, "{case}: {doc}");
-        assert_eq!(doc["cases"]["selected"], 1, "{case}: {doc}");
-        let rows = doc["targets"].as_array().unwrap().clone();
-        let hit = rows.iter().find(|row| row["cases"]["selected"] == 1);
-        hit.unwrap()["name"].as_str().unwrap().to_owned()
-    };
-    assert_eq!(ran("one"), "one");
-    assert_eq!(ran("one::one"), "whole");
-}
-
-const AGAIN: &str = r#"
-[target.again]
-boundary = "lib"
-runner = "command"
-command = ["sh", "lib/small.sh"]
-"#;
-
-#[test]
-fn a_case_that_two_targets_judge_is_counted_as_overlap() {
-    let sample = overlap(AGAIN);
-    let doc = selected(&sample, &["run", "lib", "--no-cache"], &["again", "small"]);
-    assert_eq!(doc["cases"]["selected"], 2, "{doc}");
-    assert_eq!(doc["cases"]["overlap"], 1, "{doc}");
-    let rows = doc["targets"].as_array().unwrap();
-    let of = |name: &str| &rows.iter().find(|row| row["name"] == name).unwrap()["cases"];
-    assert!(of("again").get("overlap").is_none(), "{doc}");
-    assert_eq!(of("small")["overlap"], 1, "{doc}");
-    let out = sample.run(&["run", "lib", "--no-cache", "--agent"]);
-    let said = crate::common::stdout(&out);
-    assert!(said.contains("2 cases, 1 overlap"), "{said}");
-    // A pass that is reused judges nothing, so nothing is judged twice.
-    selected(&sample, &["run", "lib"], &["again", "small"]);
-    let doc = selected(&sample, &["run", "lib"], &["again", "small"]);
-    assert!(doc["cases"].get("overlap").is_none(), "{doc}");
-}
-
-#[test]
-fn check_names_two_targets_that_run_the_same_tests_until_one_covers_the_other() {
-    let found = |more: &str| {
-        let sample = overlap(more);
-        let (doc, out) = sample.json(&["check"]);
-        assert_eq!(code(&out), 0, "{doc}");
-        warning(&doc, "FG4023").then(|| doc.to_string())
-    };
-    assert_eq!(found(""), None);
-    let said = found(AGAIN).expect("a warning");
-    assert!(
-        said.contains("`small` runs the same tests as `again`"),
-        "{said}"
-    );
-    assert!(said.contains("give each its own tests with"), "{said}");
-    assert_eq!(found(&format!("{AGAIN}covered-by = [\"small\"]\n")), None);
-    // A part runs inside its parent, so the parent is the one that can cover another target.
-    let part = AGAIN.replace("lib/small.sh", "app/one.sh");
-    let said = found(&part).expect("a warning");
-    assert!(
-        said.contains("`again` runs the same tests as `one`, a part of `whole`,"),
-        "{said}"
-    );
-    assert!(said.contains("a part of `whole`"), "{said}");
-    assert_eq!(found(&format!("{part}covered-by = [\"whole\"]\n")), None);
-    assert_eq!(found(&format!("{AGAIN}env = {{ MODE = \"b\" }}\n")), None);
-}
-
-#[test]
-fn a_plan_names_every_boundary_that_owns_a_path() {
-    let sample = overlap("");
-    let (doc, out) = sample.json(&["plan", "--explain", "lib/small.sh"]);
-    assert_eq!(code(&out), 0, "{doc}");
-    let path = &doc["paths"][0];
-    let owners = [&path["owner"], &path["also_owned"][0]["owner"]];
-    assert!(
-        owners.contains(&&Value::from("app")) && owners.contains(&&Value::from("lib")),
-        "{doc}"
-    );
-    assert_eq!(path["also_owned"][0]["rule"]["glob"], "lib/**", "{doc}");
-    let (doc, _) = sample.json(&["plan", "--explain", "app/one.sh"]);
-    assert_eq!(
-        doc["paths"][0]["also_owned"],
-        serde_json::json!([]),
-        "{doc}"
-    );
-}
-
-#[test]
-fn protected_ignored_examples_are_counted_even_when_force_included() {
+fn a_protected_name_among_the_ignored_files_is_only_counted() {
     let sample = sample("");
     let token = "private-doc-71";
-    sample.write("apps/web/docs/private-doc-71.json", "fixture");
-    let config = CONFIG.replace(
-        "paths = [\"svc/**\"]",
-        "paths = [\"svc/**\",\"apps/web/**\"]\ninclude = [\"apps/web/docs/*.json\"]",
-    );
-    sample.write("fastgate.toml", &config);
+    sample.write(&format!("apps/web/docs/{token}.json"), "fixture");
     commit(sample.dir.path(), "tracked document");
-    let out = sample
-        .kept_command()
-        .env("GITHUB_TOKEN", token)
-        .args(["run", "api", "--json"])
-        .output()
-        .unwrap();
-    let (doc, exit) = crate::common::document(&out);
-    assert_eq!(exit, 0);
-    for code in ["FG2049", "FG2050"] {
-        let d = doc["diagnostics"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|d| d["code"] == code)
-            .expect("warning");
-        assert!(!d.to_string().contains(token));
-        assert!(d["cause"].as_str().unwrap().contains("protected"));
-    }
+    let mut command = sample.kept_command();
+    command.env("GITHUB_TOKEN", token);
+    let out = command.args(["run", "server.api", "--json"]).output();
+    let (doc, exit) = crate::common::document(&out.unwrap());
+    assert_eq!(exit, 0, "{doc}");
+    let mut told = doc["diagnostics"].as_array().unwrap().iter();
+    let told = told.find(|d| d["code"] == "FG2049").expect("a warning");
+    assert!(!told.to_string().contains(token), "{told}");
+    assert!(
+        told["cause"].as_str().unwrap().contains("protected"),
+        "{told}"
+    );
 }

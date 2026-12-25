@@ -44,14 +44,8 @@ fn main() {
 
 /// The project. Every test of its crate passes only when the code's value is the one in `want`,
 /// and `waits` runs for as long as there is a file `slow`. A run of one target takes every free
-/// thread, one of both targets takes two.
+/// thread, one of two checks takes two.
 const PROJECT: &str = r#"
-=== fastgate.toml
-general.id = "lanes"
-rust.test.share-builds = true
-boundary.fixture.paths = ["**"]
-target.app = { boundary = "fixture", runner = "rust", packages = ["app"], parallel = false, cache-inputs = "declared" }
-target.quick = { boundary = "fixture", runner = "command", command = ["true"] }
 === .gitignore
 target
 .git-fixture-home
@@ -83,7 +77,10 @@ pub fn value() -> u32 { outside::one() * number::VALUE }
 }
 "#;
 
-const RUN: [&str; 3] = ["run", "app", "--no-cache"];
+const RUN: [&str; 3] = ["run", "app.unit", "--no-cache"];
+/// The one part of the config that a project can leave out: it says that checkouts share builds.
+const SHARES: (&str, &str) = ("languages/rust.yaml", "share-builds: true\n");
+const TESTS: &str = "test: { unit: { packages: [app] } }\n";
 
 /// Checkouts of one project with one crate, which needs a crate from a Git repository.
 struct Lab {
@@ -110,10 +107,30 @@ impl Lab {
         unpack(&outside, &crates.replace("SLOW", &at("slow")));
         commit(&outside);
         unpack(root, &PROJECT.replace("OUTSIDE", &at("outside")));
+        lab.config(TESTS, &[SHARES]);
         Lab::give(root, 1, 1);
         lab.cargo(root, &["generate-lockfile"]);
         commit(root);
         Some(lab)
+    }
+
+    /// Gives the first checkout a boundary with these `tests`, and the config files `more`.
+    fn config(&self, tests: &str, more: &[(&str, &str)]) {
+        let app = format!(
+            "language: rust\npaths: ['**']\nlint: false\nformat: false\ntypecheck: false\n\
+             parallel: false\ncustom: {{ quick: {{ type: test, run: ['true'], reads: [] }} }}\n\
+             {tests}"
+        );
+        let usual = [
+            ("fastgate.yaml", "id: lanes\n"),
+            ("boundaries/app.yaml", &app),
+        ];
+        self.sample.config(&[&usual, more].concat());
+    }
+
+    /// Writes the settings of the machine.
+    fn settings(&self, text: &str) {
+        write(&self.home(), "fastgate.yaml", text);
     }
 
     /// Runs Cargo in `root` as a person would.
@@ -197,7 +214,7 @@ impl Lab {
         write(&root.join("app"), "slow", "");
         let began = root.join("app/began");
         let _ = fs::remove_file(&began);
-        let mut command = self.command(root, &["run", "app", "quick", "--no-cache"]);
+        let mut command = self.command(root, &["run", "app.unit", "app.quick", "--no-cache"]);
         let child = command.stdout(Stdio::null()).stderr(Stdio::null()).spawn();
         until("the test began", || began.exists());
         child.expect("fastgate")
@@ -444,7 +461,7 @@ fn a_run_waits_for_a_busy_lane_and_makes_one_more_when_that_takes_too_long() {
     let Some(lab) = Lab::new() else { return };
     let (a, b) = (lab.first(), lab.checkout("b", 2));
     lab.run(a).built_in(1, 0);
-    lab.report(&b, &["run", "app"]).built_in(1, 0);
+    lab.report(&b, &["run", "app.unit"]).built_in(1, 0);
     let log = lab.more.path().join("stderr");
     let waiting = || fs::read_to_string(&log).is_ok_and(|text| text.contains("has build lane"));
     let logged = || {
@@ -455,14 +472,14 @@ fn a_run_waits_for_a_busy_lane_and_makes_one_more_when_that_takes_too_long() {
     };
     lab.patience(Duration::from_secs(600));
     let holder = lab.hold(a);
-    // The target's timeout ends the wait too.
-    let soon = ["run", "app", "--no-cache", "--set", "target.app.timeout=2s"];
+    // The check's time limit ends the wait too.
+    let soon = [&RUN[..], &["--set", "app.unit.limit=2s"]].concat();
     let late = lab.report(&b, &soon);
     let told = late.doc["diagnostics"].to_string();
     assert!(told.contains("every build lane stayed busy"), "{told}");
     assert_eq!(late.exit, 3);
     // A run that builds nothing needs no lane.
-    let reused = lab.report(&b, &["run", "app"]);
+    let reused = lab.report(&b, &["run", "app.unit"]);
     assert_eq!(reused.exit, 0, "{reused:?}");
     assert!(!reused.stderr.contains("has build lane"), "{reused:?}");
     // Ctrl-C ends the wait.

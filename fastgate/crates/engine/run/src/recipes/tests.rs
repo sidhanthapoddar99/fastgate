@@ -7,11 +7,14 @@ use fastgate_base::fs::claimed::Claimed;
 use fastgate_base::test_git::git;
 use fastgate_exec::process::capture::Session;
 use fastgate_store::{Home, ProjectId};
-use fastgate_workspace::config::{Find, LoadOptions, Loaded, load};
+use fastgate_workspace::config::{Find, LoadOptions, Loaded, load, test_project};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// A project whose blocks note each of their runs in a file beside it.
+/// A recipe by the name and the text of its file.
+type Recipe = (&'static str, String);
+
+/// A project whose recipes note each of their runs in a file beside it, which they call `RAN`.
 struct Project {
     dir: tempfile::TempDir,
     loaded: Loaded,
@@ -21,24 +24,29 @@ struct Project {
 }
 
 impl Project {
-    fn new(recipes: &str, files: &[(&str, &str)]) -> Self {
+    /// The check `all.t` waits for the recipes `named`, the entries of a list.
+    fn new(recipes: &[Recipe], named: &str, files: &[(&str, &str)]) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("repo");
-        let write = |path: &str, text: &str| {
+        let ran = dir.path().join("ran");
+        let all = format!(
+            "paths: ['**']\ncustom:\n  \
+             t: {{ type: test, run: ['true'], reads: [], recipes: [{named}] }}\n"
+        );
+        let recipes = recipes.iter().map(|(name, text)| {
+            let text = text.replace("RAN", ran.to_str().unwrap());
+            (format!("recipes/{name}.yaml"), text)
+        });
+        let recipes: Vec<_> = recipes.collect();
+        let mut config = vec![("boundaries/all.yaml", all.as_str())];
+        config.extend(recipes.iter().map(|(name, text)| (&**name, &**text)));
+        test_project::write(&root, &config);
+        for (path, text) in files {
             let path = root.join(path);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, text).unwrap();
-        };
-        let ran = dir.path().join("ran");
-        write(
-            "fastgate.toml",
-            &recipes.replace("RAN", ran.to_str().unwrap()),
-        );
-        write(".fastgate/boundaries/all.toml", "paths = ['**']\n");
-        files.iter().for_each(|(path, text)| write(path, text));
-        let loaded = load(&LoadOptions::files_only(Find::File(
-            root.join("fastgate.toml"),
-        )));
+        }
+        let loaded = load(&LoadOptions::files_only(Find::Upward(root.clone())));
         let loaded = loaded.unwrap_or_else(|faults| panic!("{faults:#?}"));
         git(&root, &["init", "--quiet"]);
         Self {
@@ -90,7 +98,7 @@ impl Project {
         };
         let reports = self.with(Some(grant), |blocks| {
             let mut moment = Moment::default();
-            let due = blocks.due(["t"], (fresh, &moment));
+            let due = blocks.due(["all.t"], (fresh, &moment));
             blocks.make(&due, &making, (&|_, _| {}, &mut moment))
         });
         let failed = reports.iter().filter(|report| !report.passed);
@@ -111,48 +119,29 @@ impl Project {
     fn due(&self) -> Vec<(String, String)> {
         // Whatever the clock says, a file of this moment is too new to be vouched for by its times.
         self.with(None, |blocks| {
-            blocks.due(["t"], (false, &Moment::default()))
+            blocks.due(["all.t"], (false, &Moment::default()))
         })
         .into_iter()
         .collect()
     }
 }
 
-/// A block that notes its name and copies its first word of `reads` to `out`.
-fn copies(name: &str, from: &str, out: &str, more: &str) -> String {
-    format!(
-        "[recipe.\"{name}\"]\nrun = [['sh', '-c', 'echo {name} >> RAN; head -n 1 {from} > {out}']]\n\
-         writes = ['{out}']\n{more}\n"
-    )
-}
-
-/// The targets of a project, which read what `recipes` make.
-fn target(recipes: &str) -> String {
-    format!("[target.t]\nrunner = 'command'\ncommand = ['true']\nrecipes = {recipes}\n")
+/// A recipe that notes its name and copies its first word of `reads` to `out`.
+fn copies(name: &'static str, from: &str, out: &str, more: &str) -> Recipe {
+    let text = format!(
+        "run: [[sh, -c, 'echo {name} >> RAN; head -n 1 {from} > {out}']]\nwrites: [{out}]\n{more}\n"
+    );
+    (name, text)
 }
 
 fn chain() -> Project {
-    let recipes = copies("a", "in", "a.out", "reads = ['in']")
-        + &copies(
-            "b",
-            "a.out",
-            "b.out",
-            "depends-on = ['a']\nreads = ['b.in']",
-        )
-        + &copies("other", "in2", "other.out", "reads = ['in2']");
-    let target = target("['b', 'other']");
-    Project::new(
-        &recipes,
-        &[
-            ("in", "one\n"),
-            ("in2", "two\n"),
-            ("b.in", ""),
-            (
-                ".fastgate/boundaries/all.toml",
-                &format!("paths = ['**']\n{target}"),
-            ),
-        ],
-    )
+    let recipes = [
+        copies("a", "in", "a.out", "reads: [in]"),
+        copies("b", "a.out", "b.out", "recipes: [a]\nreads: [b.in]"),
+        copies("other", "in2", "other.out", "reads: [in2]"),
+    ];
+    let files = [("in", "one\n"), ("in2", "two\n"), ("b.in", "")];
+    Project::new(&recipes, "b, other", &files)
 }
 
 const NONE: [&str; 0] = [];
@@ -211,22 +200,20 @@ fn a_failed_command_stops_the_later_ones_and_what_waits_for_the_block() {
     if crate::test_process::reran() {
         return;
     }
-    let recipes =
-        "[recipe.a]\nrun = [['sh', '-c', 'echo a1 >> RAN'], ['sh', '-c', 'echo no; exit 3'], \
-                   ['sh', '-c', 'echo a3 >> RAN']]\nwrites = ['a.out']\nreads = ['in']\n"
-            .to_owned()
-            + &copies("b", "in", "b.out", "depends-on = ['a']\nreads = ['in']")
-            + &copies("c", "in", "c.out", "reads = ['in']");
-    let boundary = format!("paths = ['**']\n{}", target("['b', 'c']"));
-    let files = [
-        ("in", "one\n"),
-        (".fastgate/boundaries/all.toml", boundary.as_str()),
+    let run = "run:\n- [sh, -c, 'echo a1 >> RAN']\n- [sh, -c, 'echo no; exit 3']\n\
+               - [sh, -c, 'echo a3 >> RAN']\nwrites: [a.out]\nreads: [in]\n";
+    let recipes = [
+        ("a", run.to_owned()),
+        copies("b", "in", "b.out", "recipes: [a]\nreads: [in]"),
+        copies("c", "in", "c.out", "reads: [in]"),
     ];
-    let project = Project::new(&recipes, &files);
+    let project = Project::new(&recipes, "b, c", &[("in", "one\n")]);
     let ran = project.make_under("g", false);
     assert_eq!(ran, ["!a: no\n`sh` ended with status 3", "a1", "c"]);
     let blocked = project
-        .with(Some("g"), |blocks| blocks.blocked("t", &Moment::default()))
+        .with(Some("g"), |blocks| {
+            blocks.blocked("all.t", &Moment::default())
+        })
         .unwrap();
     assert_eq!(blocked.block, "a");
     assert!(blocked.log.ends_with("recipe.a.log"), "{blocked:?}");
@@ -243,11 +230,13 @@ fn a_good_end_without_the_files_that_it_names_is_a_failure() {
     if crate::test_process::reran() {
         return;
     }
-    let boundary = format!("paths = ['**']\n{}", target("['a', 'b']"));
-    let recipes = "[recipe.a]\nrun = [['true']]\nwrites = ['a.out']\n\
-                   [recipe.b]\nrun = [['sh', '-c', 'echo x > x.a.b']]\nwrites = ['*.b']\n\
-                   [recipe.c]\nrun = [['true']]\nwrites = ['*.a.?']\n";
-    let project = Project::new(recipes, &[(".fastgate/boundaries/all.toml", &boundary)]);
+    let makes = |run: &str, writes: &str| format!("run: [{run}]\nwrites: ['{writes}']\n");
+    let recipes = [
+        ("a", makes("['true']", "a.out")),
+        ("b", makes("[sh, -c, 'echo x > x.a.b']", "*.b")),
+        ("c", makes("['true']", "*.a.?")),
+    ];
+    let project = Project::new(&recipes, "a, b", &[]);
     assert_eq!(
         project.make(),
         [
@@ -263,20 +252,16 @@ fn independent_blocks_run_side_by_side() {
         return;
     }
     // Each waits until the other has started, which one after the other never ends well.
-    let meets = |own: &str, other: &str| {
-        format!(
-            "[recipe.{own}]\nrun = [['sh', '-c', 'touch RAN.{own}; n=0; until [ -e RAN.{other} ]; do \
-             n=$((n+1)); [ $n -lt 200 ] || exit 1; sleep 0.05; done; echo {own} > {own}.out']]\n\
-             writes = ['{own}.out']\nreads = ['in']\n"
-        )
+    let meets = |own: &'static str, other: &str| {
+        let text = format!(
+            "run: [[sh, -c, 'touch RAN.{own}; n=0; until [ -e RAN.{other} ]; do n=$((n+1)); \
+             [ $n -lt 200 ] || exit 1; sleep 0.05; done; echo {own} > {own}.out']]\n\
+             writes: [{own}.out]\nreads: [in]\n"
+        );
+        (own, text)
     };
-    let boundary = format!("paths = ['**']\n{}", target("['a', 'b']"));
-    let recipes = meets("a", "b") + &meets("b", "a");
-    let files = [
-        ("in", ""),
-        (".fastgate/boundaries/all.toml", boundary.as_str()),
-    ];
-    let project = Project::new(&recipes, &files);
+    let recipes = [meets("a", "b"), meets("b", "a")];
+    let project = Project::new(&recipes, "a, b", &[("in", "")]);
     if !Session::new().unwrap().can_overlap() {
         return;
     }

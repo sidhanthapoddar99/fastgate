@@ -1,12 +1,12 @@
 //! Loss guards and no-rebuild checks:
 //! - a run whose tests write files into the checkout makes the exact same number of Cargo calls as
 //!   on main (one group build, zero rebuilds)
-//! - an unchanged run still reuses all targets
+//! - an unchanged run still reuses all passes
 //! - a fresh run with no edit still stores every pass, not only the first and the last
 
 use super::{
-    Checkout, DECLARED, LEAF2_ASSERT_3, ONE_THREAD, PASS_3, USES_MATHLIB, assert_no_stale_warning,
-    stale_cause, targets, two_targets,
+    Checkout, DECLARED, LEAF2_ASSERT_3, LEAVES, PASS_3, USES_MATHLIB, assert_no_stale_warning,
+    groups, stale_cause, targets, two_crates, two_groups,
 };
 use crate::common::{assert_reused, target, write_script};
 
@@ -19,15 +19,12 @@ fn writes_to_checkout() {
     std::fs::write(root.join("scratch-artifact.txt"), "written by test\n").unwrap();
 }
 "#;
-    let crates = [
-        ("mathlib", "", PASS_3),
-        ("leaf", USES_MATHLIB, leaf_rs),
-        ("leaf2", USES_MATHLIB, LEAF2_ASSERT_3),
-    ];
-    let checkout = Checkout::new(&two_targets(DECLARED), &crates, |root| {
+    let crates = two_crates(leaf_rs, LEAF2_ASSERT_3);
+    let checkout = Checkout::new(&two_groups(""), &crates, |root| {
         crate::common::write(root, ".fastignore", "/scratch-artifact.txt\n");
-    });
-    let (doc, exit) = checkout.run(&["leaf", "leaf2"]);
+    })
+    .one_thread();
+    let (doc, exit) = checkout.run(&LEAVES);
     assert_eq!(exit, 0, "{doc}");
     let builds = checkout.builds();
     assert_eq!(
@@ -39,17 +36,19 @@ fn writes_to_checkout() {
 }
 
 #[test]
-fn a_fresh_run_of_five_targets_stores_all_passes_and_an_unchanged_one_reuses_all() {
+fn a_fresh_run_of_five_checks_stores_all_passes_and_an_unchanged_one_reuses_all() {
     let names: Vec<String> = (1..=5).map(|i| format!("t{i:02}")).collect();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let checks: Vec<String> = names.iter().map(|name| format!("rust.{name}")).collect();
+    let checks: Vec<&str> = checks.iter().map(String::as_str).collect();
     let mut crates = vec![("mathlib", "", PASS_3)];
     crates.extend(
         names
             .iter()
             .map(|name| (*name, USES_MATHLIB, LEAF2_ASSERT_3)),
     );
-    let checkout = Checkout::new(&targets(&names, DECLARED), &crates, |_| {});
-    let args = [&["--why"], &*names].concat();
+    let checkout = Checkout::new(&groups(&names, ""), &crates, |_| {});
+    let args = [&["--why"], &*checks].concat();
 
     let (first_doc, first_exit) = checkout.run(&args);
     assert_eq!(first_exit, 0, "{first_doc}");
@@ -57,10 +56,10 @@ fn a_fresh_run_of_five_targets_stores_all_passes_and_an_unchanged_one_reuses_all
     assert_eq!(
         builds.len(),
         1,
-        "a fresh run of five targets must make one group Cargo build: {builds:?}"
+        "a fresh run of five checks must make one group Cargo build: {builds:?}"
     );
     assert_no_stale_warning(&first_doc);
-    for name in &names {
+    for name in &checks {
         let row = target(&first_doc, name);
         let why = row["cache"]["why"].as_str().unwrap_or("");
         assert!(
@@ -71,15 +70,15 @@ fn a_fresh_run_of_five_targets_stores_all_passes_and_an_unchanged_one_reuses_all
 
     let (second_doc, second_exit) = checkout.run(&args);
     assert_eq!(second_exit, 0, "{second_doc}");
-    assert_reused(&second_doc, &names);
+    assert_reused(&second_doc, &checks);
 
     // Also pin a fully reused unchanged run with zero Cargo calls.
     let before = checkout.builds().len();
-    let (doc, exit) = checkout.run(&["t01", "t02", "t03"]);
+    let (doc, exit) = checkout.run(&checks[..3]);
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(doc["width"], 0, "{doc}");
     assert_eq!(checkout.builds().len(), before, "{doc}");
-    assert_reused(&doc, &["t01", "t02", "t03"]);
+    assert_reused(&doc, &checks[..3]);
 }
 
 /// A `rustc` in `checkout`'s tools whose version report names another commit, `label`, whenever
@@ -120,36 +119,36 @@ fn reporting_rustc(checkout: &Checkout, when: &str, label: &str) -> String {
 
 #[test]
 fn compiler_swapped_for_builder_and_restored_warns_and_stores_no_pass() {
-    let checkout = Checkout::two_leaves(&two_targets(DECLARED), LEAF2_ASSERT_3, LEAF2_ASSERT_3);
+    let checkout = Checkout::two_leaves("", LEAF2_ASSERT_3, LEAF2_ASSERT_3).one_thread();
     // Call 1 (coordinator) sees normal `rustc -vV`; call 2 (builder's before snapshot) sees a
     // different compiler report; call 3+ (builder's after and leaf2's before/after) sees normal
     // `rustc -vV` again so leaf2's before snapshot matches the coordinator's digest.
     let rustc = reporting_rustc(&checkout, "\"$n\" = 2", "swapped-builder");
     let env = [("RUSTC", rustc.as_str())];
 
-    let (doc, exit) = checkout.run_env(&["leaf", "leaf2", "--why"], &env);
+    let (doc, exit) = checkout.run_env(&["rust.leaf", "rust.leaf2", "--why"], &env);
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(checkout.builds().len(), 1, "{doc}");
     assert_only_the_compiler_changed(&doc);
 
     // Follow-up run must not reuse any pass for leaf2.
-    let (second_doc, second_exit) = checkout.run_env(&["leaf", "leaf2"], &env);
+    let (second_doc, second_exit) = checkout.run_env(&LEAVES, &env);
     assert_eq!(second_exit, 0, "{second_doc}");
     assert!(
-        target(&second_doc, "leaf2")["reused"].is_null(),
+        target(&second_doc, "rust.leaf2")["reused"].is_null(),
         "leaf2 must not reuse a pass from a swapped-compiler build: {second_doc}"
     );
 }
 
 #[test]
 fn toolchain_changed_after_coordinator_warns_compiler_never_files() {
-    let checkout = Checkout::two_leaves(&two_targets(DECLARED), LEAF2_ASSERT_3, LEAF2_ASSERT_3);
+    let checkout = Checkout::two_leaves("", LEAF2_ASSERT_3, LEAF2_ASSERT_3).one_thread();
     // Call 1 (coordinator) sees normal `rustc -vV`; every worker call (2+) sees a different
     // compiler report, so leaf2's before == after while differing from the coordinator's toolchain
     // facts and with zero file changes.
     let rustc = reporting_rustc(&checkout, "\"$n\" -ge 2", "moved-after-coordinator");
 
-    let words = ["leaf", "leaf2", "--why"];
+    let words = ["rust.leaf", "rust.leaf2", "--why"];
     let (doc, exit) = checkout.run_env(&words, &[("RUSTC", &rustc)]);
     assert_eq!(exit, 0, "{doc}");
     assert_only_the_compiler_changed(&doc);
@@ -167,8 +166,10 @@ fn toolchain_changed_after_coordinator_warns_compiler_never_files() {
 
 /// Checks that `leaf2`'s own note and the run's one warning blame the compiler, never a file.
 fn assert_only_the_compiler_changed(doc: &serde_json::Value) {
-    super::assert_one_stale_warning(doc, &["leaf2"]);
-    let why = target(doc, "leaf2")["cache"]["why"].as_str().unwrap_or("");
+    super::assert_one_stale_warning(doc, &["rust.leaf2"]);
+    let why = target(doc, "rust.leaf2")["cache"]["why"]
+        .as_str()
+        .unwrap_or("");
     assert!(
         why.contains("compiler changed") && !why.contains("files"),
         "expected compiler-changed cache note (never files) for leaf2: {doc}"
@@ -191,21 +192,15 @@ fn a_folder_that_a_shared_step_moved_is_not_named_with_the_one_that_moved_later(
     let step = "[step.prep]\ncommand = ['mkdir', '-p', 'app/target']\ninputs = ['Cargo.toml']\n";
     let reads = "reads = ['mathlib/data.txt', 'app/data.txt']\n";
     let settings = format!("needs = ['prep']\n{DECLARED}{reads}");
-    let config = format!(
-        "{ONE_THREAD}{step}{}",
-        targets(&["leaf", "leaf2"], &settings)
-    );
-    let crates = [
-        ("mathlib", "", PASS_3),
-        ("leaf", USES_MATHLIB, LEAF2_ASSERT_3),
-        ("leaf2", USES_MATHLIB, LEAF2_ASSERT_3),
-    ];
-    let checkout = Checkout::new(&config, &crates, |root| {
+    let config = format!("{step}{}", targets(&["leaf", "leaf2"], &settings));
+    let crates = two_crates(LEAF2_ASSERT_3, LEAF2_ASSERT_3);
+    let checkout = Checkout::stepped(&config, &crates, |root| {
         crate::common::write(root, "mathlib/data.txt", "good\n");
         crate::common::write(root, "app/data.txt", "good\n");
         crate::common::write(root, "mathlib/build.rs", MAKES_A_FOLDER);
         crate::common::write(root, ".gitignore", "target/\n");
-    });
+    })
+    .one_thread();
     let (doc, exit) = checkout.run(&["leaf", "leaf2"]);
     assert_eq!(exit, 0, "{doc}");
     let cause = stale_cause(&doc);

@@ -1,7 +1,7 @@
 use super::*;
 
 fn smoke_step(targets: &[&str]) {
-    let guard = Service::new(|_| {
+    let guard = Service::old(|_| {
         let mut config = String::from("[step.service]\ncommand = ['sh', 'setup.sh']\n");
         for name in targets {
             config.push_str(&format!(
@@ -48,7 +48,7 @@ fn guard_defaults_cover_shared_preparation() {
 
 #[test]
 fn guard_defaults_cover_a_parent_step() {
-    let guard = Service::new(|_| {
+    let guard = Service::old(|_| {
         r#"
 [step.service]
 command = ["sh", "setup.sh"]

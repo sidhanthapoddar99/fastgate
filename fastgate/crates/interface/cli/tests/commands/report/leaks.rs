@@ -2,7 +2,7 @@
 //! machine, the tests or the config hold it, and shows that it never reaches the draft, the
 //! issue or the link.
 
-use super::{PINNED, WHAT, draft, fake_gh, gh_calls, read};
+use super::{PINNED, WHAT, draft, fake_gh, gh_calls, read, running};
 use crate::common::{Sample, code, git, stdout};
 use fastgate_base::test_wait::until;
 use std::fs;
@@ -11,17 +11,15 @@ use std::fs;
 /// draft is written, so doctor's disk listing would name its build folder.
 #[test]
 fn the_doctor_part_names_no_other_checkout_and_no_disk() {
-    let s = Sample::new();
+    let s = Sample::of_the_examples();
     let path = fake_gh(&s, true);
     let other = s.home.path().join("clients/fgfixture-acme-client");
     fs::create_dir_all(other.join("target")).expect("another checkout");
-    crate::common::write_project(
-        other.join("fastgate.toml"),
-        "[target.t]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"touch started; sleep 600\"]\n",
-    )
-    .expect("its config");
+    let unit = "paths: ['**']\ncustom:\n  \
+                unit: { type: test, run: [sh, -c, touch started; sleep 600], reads: [] }\n";
+    fastgate_workspace::config::test_project::write(&other, &[("boundaries/api.yaml", unit)]);
     git(&other, &["init", "-q", "-b", "main"]);
-    git(&other, &["add", "fastgate.toml", ".fastgate"]);
+    git(&other, &["add", ".fastgate"]);
     git(
         &other,
         &[
@@ -66,22 +64,17 @@ impl Drop for Running {
 /// A test's own failure message holds what the test read; only fastgate's words go in.
 #[test]
 fn the_run_part_holds_no_test_output() {
-    let s = Sample::new();
-    s.write(
-        "fastgate.toml",
-        &crate::common::bounded(
-            "[target.t]\nrunner = \"command\"\ncommand = [\"sh\", \"fail.sh\"]\njunit = true\n",
-        ),
-    );
+    let s = Sample::with_config(&[(
+        "boundaries/api.yaml",
+        "paths: ['**']\ncustom:\n  \
+         unit: { type: test, run: [sh, fail.sh], reads: [], report: junit }\n",
+    )]);
     s.write(
         "fail.sh",
         "printf '%s' '<testsuite name=\"s\"><testcase name=\"c\"><failure message=\"fgfixture-leaked-output\">\
          fgfixture-leaked-output in detail</failure></testcase></testsuite>' > \"$FASTGATE_JUNIT\"\nexit 1\n",
     );
-    git(
-        s.dir.path(),
-        &["add", "fastgate.toml", ".fastgate", "fail.sh"],
-    );
+    git(s.dir.path(), &["add", ".fastgate", "fail.sh"]);
     let path = fake_gh(&s, true);
     let out = s.run_env(&["run"], &[("PATH", &path)]);
     assert_eq!(code(&out), 1, "{}", stdout(&out));
@@ -97,23 +90,22 @@ fn the_run_part_holds_no_test_output() {
 /// A value under any key but a few plain settings may be a credential, as in a command line.
 #[test]
 fn the_config_part_holds_no_value_that_could_be_a_credential() {
-    let s = Sample::new();
-    s.write(
-        "fastgate.toml",
-        &crate::common::bounded("[target.t]\nrunner = \"command\"\ncommand = [\"curl\", \"-H\", \"Authorization: Bearer fgfixture-inline-token\"]\n"),
-    );
+    let s = running("[curl, -H, 'Authorization: Bearer fgfixture-inline-token']");
     let path = fake_gh(&s, true);
     let (_, file) = draft(&s, &path, WHAT, &[]);
     let text = read(&file);
     assert!(!text.contains("fgfixture-inline-token"), "{text}");
-    assert!(text.contains("target.t.runner = \"command\""), "{text}");
+    assert!(text.contains("api.unit.type = \"test\""), "{text}");
+    assert!(
+        text.contains("api.unit.run = (3 values, left out)"),
+        "{text}"
+    );
 }
 
 /// A config that does not load still names the checkout; its folder name never goes out.
 #[test]
 fn a_broken_config_still_hides_the_checkout_and_its_name() {
-    let s = Sample::new();
-    s.write("fastgate.toml", "[target.t\nrunner = 1\n");
+    let s = Sample::with_config(&[("fastgate.yaml", "checks: { limit: [\n")]);
     let path = fake_gh(&s, true);
     let name = s
         .dir
@@ -132,7 +124,7 @@ fn a_broken_config_still_hides_the_checkout_and_its_name() {
 /// The file name is local, but it is printed; it takes the redacted title.
 #[test]
 fn the_file_name_takes_the_redacted_title() {
-    let s = Sample::new();
+    let s = Sample::of_the_examples();
     let path = fake_gh(&s, true);
     let args = [
         "report",
@@ -151,7 +143,7 @@ fn the_file_name_takes_the_redacted_title() {
 /// What the person saw is what goes out, even when the file changes while they read it.
 #[test]
 fn send_sends_the_bytes_it_checked_even_if_the_file_changes_after() {
-    let s = Sample::new();
+    let s = Sample::of_the_examples();
     let path = fake_gh(&s, true);
     let (_, file) = draft(&s, &path, WHAT, &[]);
     let read_before = fs::read(&file).expect("the draft");
@@ -169,11 +161,7 @@ fn send_sends_the_bytes_it_checked_even_if_the_file_changes_after() {
 /// `GH_HOST` never moves a report off github.com.
 #[test]
 fn every_gh_call_names_github_com() {
-    let s = Sample::new();
-    s.write(
-        "fastgate.toml",
-        &crate::common::bounded("[target.t]\nrunner = \"command\"\ncommand = [\"false\"]\n"),
-    );
+    let s = running("['false']");
     let path = fake_gh(&s, true);
     let host = [("PATH", path.as_str()), ("GH_HOST", "ghe.example.test")];
     s.run_env(&["run"], &host);
@@ -191,13 +179,11 @@ fn every_gh_call_names_github_com() {
 /// A link is kept in browser history: it carries the title and what happened, both capped.
 #[test]
 fn the_link_holds_only_the_title_and_what_happened_both_capped() {
-    let s = Sample::new();
-    s.write(
-        "fastgate.toml",
-        &crate::common::bounded(
-            "[target.fgfixtureconfigtarget]\nrunner = \"command\"\ncommand = [\"true\"]\n",
-        ),
-    );
+    let s = Sample::with_config(&[(
+        "boundaries/api.yaml",
+        "paths: ['**']\ncustom:\n  \
+         fgfixtureconfigcheck: { type: test, run: ['true'], reads: [] }\n",
+    )]);
     let path = super::without_gh(&s);
     let title = "a".repeat(3_000);
     let args = ["report", "draft", "--title", &title, "--what", WHAT];
@@ -208,7 +194,7 @@ fn the_link_holds_only_the_title_and_what_happened_both_capped() {
     assert_eq!(code(&out), 0, "{doc}");
     let link = doc["link"].as_str().expect("a link");
     assert!(link.len() <= 2_500, "{} bytes", link.len());
-    assert!(!link.contains("fgfixtureconfigtarget"), "{link}");
+    assert!(!link.contains("fgfixtureconfigcheck"), "{link}");
     assert!(!link.contains("Isolation"), "{link}");
     assert!(link.contains("edited%20src%2Flib.rs"), "{link}");
 }
@@ -216,7 +202,7 @@ fn the_link_holds_only_the_title_and_what_happened_both_capped() {
 /// gh can pass and print no URL; the error says so instead of an empty cause.
 #[test]
 fn a_gh_that_passes_without_a_url_says_so() {
-    let s = Sample::new();
+    let s = Sample::of_the_examples();
     let path = fake_gh(&s, true);
     let (_, file) = draft(&s, &path, WHAT, &[]);
     let arg = file.display().to_string();

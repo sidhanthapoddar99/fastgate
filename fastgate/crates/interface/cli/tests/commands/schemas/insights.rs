@@ -45,25 +45,19 @@ fn suggestions_are_worked_out_when_somebody_asks_and_never_for_a_runs_document()
     if crate::common::guard_off() {
         return;
     }
-    let sample = Sample::new();
-    let root = sample.dir.path();
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        r#"
-[project]
-show-insights = false
-[boundary.lane-t]
-paths = ["noise.txt"]
-[target.t]
-runner = "command"
-cache-inputs = "declared"
-command = ["/bin/cat", "noise.txt"]
-boundary = 'lane-t'
-"#,
-    )
-    .unwrap();
-    write(root, "noise.txt", &"output from the test\n".repeat(60_000));
-    let (doc, out) = sample.json(&["run", "t"]);
+    let sample = Sample::with_config(&[(
+        "boundaries/api.yaml",
+        "paths: [noise.txt]\ncustom:\n  \
+         unit: { type: test, run: [/bin/cat, noise.txt], reads: [] }\n",
+    )]);
+    let settings = "reserve: { disk-floor: 0KiB }\nshow-insights: false\n";
+    write(sample.home.path(), "fastgate/fastgate.yaml", settings);
+    write(
+        sample.dir.path(),
+        "noise.txt",
+        &"output from the test\n".repeat(60_000),
+    );
+    let (doc, out) = sample.json(&["run", "api.unit"]);
     assert_eq!(code(&out), 0, "{doc}");
     assert!(doc.get("cache").is_none(), "{doc}");
     assert!(doc.get("insights").is_none(), "{doc}");

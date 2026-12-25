@@ -1,63 +1,49 @@
-//! `rewrites`: the files a target writes again during its run, each named exactly or by a glob,
-//! set on the target or on its boundary.
+//! `writes`: the files a command writes again during its run, each named exactly or by a glob.
 
-use crate::config::common::*;
+use crate::config::form::Project;
+use fastgate_workspace::config::Loaded;
 use fastgate_workspace::select::{Changes, select};
 
-/// Two lanes, each with one target. `extra` is added to the table of `t`, the target of `own`.
-fn project(own: &str, extra: &str) -> String {
-    format!(
-        "[boundary.own]\npaths = ['a/**']\n{own}[boundary.other]\npaths = ['b/**']\n\
-         [target.u]\nboundary = 'other'\nrunner = 'command'\ncommand = ['true']\n\
-         [target.t]\nboundary = 'own'\nrunner = 'command'\ncommand = ['true']\n{extra}"
-    )
+/// Two boundaries, each with one command. `own.unit` writes `value` again.
+fn project(value: Option<&str>) -> Project {
+    // A text of JSON is one of YAML too, and keeps every character.
+    let quoted = value.map(|value| serde_json::to_string(value).expect("a string"));
+    let writes = quoted.map_or_else(String::new, |text| format!("    writes: [{text}]\n"));
+    let boundary = |folder: &str, more: &str| {
+        format!(
+            "paths: ['{folder}/**']\ncustom:\n  unit:\n    type: test\n    run: [make]\n    \
+             reads: []\n{more}"
+        )
+    };
+    Project::new(&[
+        (".fastgate/boundaries/own.yaml", &boundary("a", &writes)),
+        (".fastgate/boundaries/other.yaml", &boundary("b", "")),
+    ])
 }
 
-fn load_project(
-    text: &str,
-) -> Result<fastgate_workspace::config::Loaded, Vec<fastgate_diag::Diagnostic>> {
-    Setup::new(&[("fastgate.toml", text)], &[]).load(&[], &[])
-}
-
-/// The names of the targets that a change of `path` selects.
-fn selected(loaded: &fastgate_workspace::config::Loaded, path: &str) -> Vec<String> {
+/// The names of the checks that a change of `path` selects.
+fn selected(loaded: &Loaded, path: &str) -> Vec<String> {
     let changes = Changes {
         paths: vec![path.to_owned()],
         ..Changes::default()
     };
     let plan = select(&loaded.compiled, &changes).expect("selection succeeds");
-    plan.run_names().map(str::to_owned).collect()
+    let mut names: Vec<_> = plan.run_names().map(str::to_owned).collect();
+    names.sort();
+    names
 }
 
 #[test]
-fn a_target_takes_rewrites_from_its_own_table_or_from_its_boundary() {
-    for (own, extra) in [
-        ("", "rewrites = ['b/data.txt']\n"),
-        ("rewrites = ['b/data.txt']\n", ""),
-    ] {
-        let loaded = load_project(&project(own, extra)).expect("loads");
-        let named: Vec<_> = loaded.project.target["t"]
-            .value
-            .rewrites
-            .iter()
-            .map(|path| path.value.as_str())
-            .collect();
-        assert_eq!(named, ["b/data.txt"], "{own}{extra}");
-        // The file lies in another lane, and its edit still selects the target that writes it.
-        assert_eq!(selected(&loaded, "b/data.txt"), ["t", "u"], "{own}{extra}");
-    }
-    let loaded = load_project(&project("", "")).expect("loads");
-    assert_eq!(selected(&loaded, "b/data.txt"), ["u"]);
-}
-
-/// The `rewrites` line holding `value`, written as a TOML string that keeps every character.
-fn rewrites(value: &str) -> String {
-    let quoted = serde_json::to_string(value).expect("a string");
-    format!("rewrites = [{quoted}]\n")
+fn an_edit_of_a_file_that_a_command_writes_selects_the_command() {
+    // The file lies in the other boundary, and its edit still selects the command that writes it.
+    let loaded = project(Some("b/data.txt")).loaded();
+    assert_eq!(selected(&loaded, "b/data.txt"), ["other.unit", "own.unit"]);
+    let loaded = project(None).loaded();
+    assert_eq!(selected(&loaded, "b/data.txt"), ["other.unit"]);
 }
 
 #[test]
-fn a_rewrites_value_is_a_file_or_a_glob_of_the_project() {
+fn an_entry_of_writes_is_a_file_or_a_glob_of_the_project() {
     for (glob, path) in [
         ("b/*.txt", "b/a.txt"),
         ("b/**", "b/c/a.txt"),
@@ -66,19 +52,17 @@ fn a_rewrites_value_is_a_file_or_a_glob_of_the_project() {
         ("b/[ab].txt", "b/a.txt"),
         ("b/{a,b}.txt", "b/b.txt"),
     ] {
-        for (own, extra) in [
-            (String::new(), rewrites(glob)),
-            (rewrites(glob), String::new()),
-        ] {
-            let loaded = load_project(&project(&own, &extra)).expect(glob);
-            // An edit to a file the glob matches selects the target that writes it.
-            assert_eq!(selected(&loaded, path), ["t", "u"], "{glob}");
-        }
+        let loaded = project(Some(glob)).loaded();
+        assert_eq!(
+            selected(&loaded, path),
+            ["other.unit", "own.unit"],
+            "{glob}"
+        );
     }
 }
 
 #[test]
-fn a_rewrites_value_outside_the_project_or_with_an_exception_is_refused() {
+fn an_entry_of_writes_outside_the_project_or_with_an_exception_is_refused() {
     for bad in [
         "/abs/data.txt",
         "~/data.txt",
@@ -88,24 +72,19 @@ fn a_rewrites_value_outside_the_project_or_with_an_exception_is_refused() {
         "b/../data.txt",
         "./b/data.txt",
         "b//data.txt",
-        "b/",
         "",
         "b/da\u{7}ta.txt",
         "!b/data.txt",
         "b/a**",
     ] {
-        for (own, extra) in [
-            (String::new(), rewrites(bad)),
-            (rewrites(bad), String::new()),
-        ] {
-            let faults = load_project(&project(&own, &extra)).expect_err(bad);
-            let says = |fault: &fastgate_diag::Diagnostic| {
-                fault.code.id == "FG2013"
-                    && fault
-                        .cause
-                        .contains("a `rewrites` entry is a file or a glob")
-            };
-            assert!(faults.iter().any(says), "{bad:?}: {faults:#?}");
-        }
+        let faults = project(Some(bad)).load().map(|_| ()).expect_err(bad);
+        let says = |fault: &fastgate_diag::Diagnostic| {
+            let line = fault.location.as_ref().and_then(|at| at.line);
+            (fault.code.id, line) == ("FG2013", Some(7))
+                && fault
+                    .cause
+                    .contains("entry is a file or a glob relative to the project root")
+        };
+        assert!(faults.iter().any(says), "{bad:?}: {faults:#?}");
     }
 }

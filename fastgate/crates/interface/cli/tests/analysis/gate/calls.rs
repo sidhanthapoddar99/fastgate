@@ -1,25 +1,23 @@
 //! How often one gate asks Git and mise when nothing changed, and that it asks again once
 //! something did.
 
-use super::command_units::unit;
-use super::{CONFIG, Sample, commit, fixture, gate_with_env, guard_off, statuses};
+use super::command_units::{command_at, unit};
+use super::{
+    APP, PASSES, Sample, app_with, commit, fixture, gate_with_env, guard_off, statuses, word,
+};
 use crate::common::tools::{TOOL, Tools};
 use serde_json::Value;
 use std::fs;
 
-/// A command on the check rung that runs mise's tool, in a boundary of its own, so an edit of the
-/// test's files leaves its pass alone.
-fn contract() -> String {
-    format!(
-        "\n[boundary.lane-contract]\npaths = ['app/contract']\n[target.contract]\n\
-         boundary = 'lane-contract'\nrunner = 'command'\nrung = 'check'\n\
-         command = ['{TOOL}', 'app/contract']\ncache-inputs = 'declared'\nreads = ['app/contract']\n"
-    )
-}
-
-fn with_config(sample: Sample, config: &str) -> Sample {
+/// Adds and commits a command on the check rung that runs mise's tool, in a boundary of its own, so
+/// an edit of the test's files leaves its pass alone.
+fn with_contract(sample: Sample) -> Sample {
     sample.write("app/contract", "ok\n");
-    sample.write("fastgate.toml", config);
+    let text = format!(
+        "paths: [app/contract]\ncustom:\n  \
+         tool: {{ type: check, run: [{TOOL}, app/contract], reads: [] }}\n"
+    );
+    sample.write(".fastgate/boundaries/contract.yaml", &text);
     commit(sample.dir.path(), "a command on the check rung");
     sample
 }
@@ -28,32 +26,35 @@ fn gate(tools: &Tools, sample: &Sample, expected: i32) -> Value {
     gate_with_env(sample, &["--all"], expected, &[("PATH", &tools.path)])
 }
 
-/// The gate's sample with [`contract`] and the test command `test`.
+/// The gate's sample with the check command and the test command `test`.
 fn sample(test: &str) -> Sample {
-    let config = CONFIG.replace("test \\\"$(cat verdict.txt)\\\" = pass", test);
-    with_config(fixture(), &(config + &contract()))
+    let sample = fixture();
+    sample.write(APP, &app_with(test));
+    with_contract(sample)
 }
 
-/// The command that [`unit`] gives the lint rung here.
-const PASSES: &str = "test \\\"$(cat app/s)\\\" = ok";
-
-/// The gate's sample with [`contract`] and a command on each native rung. The fixture's native
-/// tools are scripts, which run every time, and here every rung answers from its pass.
+/// The gate's sample with the check command and a command on each native rung. The fixture's native
+/// tools are scripts, which run every time, and here every rung answers from its pass, so no
+/// boundary has a language.
 fn quiet_sample() -> Sample {
-    quiet_with(PASSES)
+    quiet_with(r#"test "$(cat app/s)" = ok"#)
 }
 
 /// The same with `lint` as the command on the lint rung, which reads `app/s`.
 fn quiet_with(lint: &str) -> Sample {
-    let native = CONFIG.find("[target.app-lint]").unwrap();
-    let mut config = CONFIG[..native].to_owned() + &contract();
     let sample = fixture();
-    for (name, rung) in [("s", "lint"), ("t", "typecheck")] {
-        config += &unit(name, rung, name);
-        sample.write(&format!("app/{name}"), "ok\n");
+    let tests = format!(
+        "paths: [verdict.txt, app/**]\ncustom:\n  \
+         tests: {{ type: test, run: [/bin/sh, -c, {}], reads: [] }}\n",
+        word(PASSES)
+    );
+    sample.config(&[("boundaries/app.yaml", &tests)]);
+    for file in ["app/s", "app/t"] {
+        sample.write(file, "ok\n");
     }
-    assert!(config.contains(PASSES), "{config}");
-    with_config(sample, &config.replace(PASSES, lint))
+    command_at(&sample, ("s", "lint", "app/s"), lint);
+    unit(&sample, "t", "typecheck", "t");
+    with_contract(sample)
 }
 
 #[test]

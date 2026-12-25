@@ -1,7 +1,7 @@
 //! A verdict decision parses the config again only when a file the load consulted changed, and it
-//! still refuses every change a fresh load would see: an included file, a new local file, a new
-//! include match and a changed variable. The checkout, run and report that the other verdict tests
-//! share are here too.
+//! still refuses every change a fresh load would see: a language's file, a new local file, a new
+//! boundary and a changed variable. The checkout, run and report that the other verdict tests share
+//! are here too.
 
 use super::permit::reads_external;
 use super::{Run, Scope, check::Checks, config_unchanged};
@@ -11,7 +11,9 @@ use crate::verdict::{CaseStatus, Judged, TargetStatus};
 use crate::{CaseId, CaseResult, Reported};
 use fastgate_base::{fs::claimed::Claimed, test_git::git};
 use fastgate_store::{Home, ProjectId};
-use fastgate_workspace::config::{Find, LoadOptions, Loaded, OPTIONS, Run as TargetConfig, load};
+use fastgate_workspace::config::{
+    Find, LoadOptions, Loaded, OPTIONS, Run as TargetConfig, load, test_project,
+};
 use fastgate_workspace::git::Repo;
 use std::{cell::Cell, collections::BTreeMap, fs, path::Path};
 
@@ -20,9 +22,9 @@ thread_local! {
     pub(super) static RELOADS: Cell<usize> = const { Cell::new(0) };
 }
 
-const FILE: &str = ".fastgate/boundaries/suite.toml";
-const BOUNDARY: &str = "paths = ['**']\n[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
-const INCLUDED: &str = "[test]\nbudget = \"40s\"\n";
+const FILE: &str = ".fastgate/boundaries/suite.yaml";
+const BOUNDARY: &str = "paths: ['**']\ncustom:\n  t: { type: test, run: ['true'], reads: [] }\n";
+const RUST: &str = ".fastgate/languages/rust.yaml";
 
 /// Only verdict fixtures need a real commit. Pure config comparisons use a directory marker.
 pub(super) fn committed_checkout(root: &Path) {
@@ -109,13 +111,13 @@ impl Project {
         let dir = tempfile::tempdir().unwrap();
         // A `.git` folder bounds the walk up to the project file.
         fs::create_dir(dir.path().join(".git")).unwrap();
-        write(
+        test_project::write(
             dir.path(),
-            "fastgate.toml",
-            "[general]\ninclude = [\"parts/*.toml\"]\n",
+            &[
+                ("boundaries/suite.yaml", BOUNDARY),
+                ("languages/rust.yaml", "share-builds: false\n"),
+            ],
         );
-        write(dir.path(), FILE, BOUNDARY);
-        write(dir.path(), "parts/a.toml", INCLUDED);
         let options = LoadOptions::files_only(Find::Upward(dir.path().to_owned()));
         let loaded = load(&options).unwrap();
         Self {
@@ -126,7 +128,9 @@ impl Project {
     }
 
     fn write(&self, name: &str, text: &str) {
-        write(self.dir.path(), name, text);
+        let path = self.dir.path().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
     }
 
     /// Whether the config still matches, and whether it was parsed again to tell.
@@ -135,12 +139,6 @@ impl Project {
         let same = config_unchanged(&self.loaded, options);
         (same, RELOADS.with(Cell::get) > before)
     }
-}
-
-fn write(root: &Path, name: &str, text: &str) {
-    let path = root.join(name);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
 }
 
 #[test]
@@ -159,9 +157,9 @@ fn an_edit_that_changes_nothing_still_matches_after_a_fresh_load() {
 }
 
 #[test]
-fn an_edited_include_or_boundary_does_not_match() {
+fn an_edited_language_or_boundary_does_not_match() {
     for (file, text) in [
-        ("parts/a.toml", INCLUDED.replace("40s", "50s")),
+        (RUST, "share-builds: true\n".into()),
         (FILE, BOUNDARY.replace("true", "false")),
         (".fastignore", "*.tmp\n".into()),
     ] {
@@ -174,15 +172,21 @@ fn an_edited_include_or_boundary_does_not_match() {
 #[test]
 fn a_new_local_file_does_not_match() {
     let project = Project::new();
-    project.write("fastgate.local.toml", "[target.t]\ncommand = [\"false\"]\n");
+    project.write(
+        ".fastgate/local/boundaries/suite.yaml",
+        "custom:\n  t: { run: ['false'] }\n",
+    );
     assert_eq!(project.check(&project.options), (false, true));
 }
 
 #[test]
-fn a_new_include_match_or_boundary_does_not_match() {
+fn a_new_language_or_boundary_does_not_match() {
     for (file, text) in [
-        ("parts/b.toml", "[test]\nparallel = true\n"),
-        (".fastgate/boundaries/more.toml", "paths = ['more/**']\n"),
+        (
+            ".fastgate/languages/python.yaml",
+            "mypy-incremental: true\n",
+        ),
+        (".fastgate/boundaries/more.yaml", "paths: ['more/**']\n"),
     ] {
         let project = Project::new();
         project.write(file, text);

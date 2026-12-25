@@ -2,6 +2,7 @@
 //! secrets, names and paths planted in them, in any member's name or text or in the manifest.
 
 use super::{Place, Source, Step, export, files};
+use fastgate_workspace::config::test_project;
 use std::io::Read;
 use std::path::Path;
 
@@ -98,15 +99,15 @@ pub(super) fn made_up(dir: &Path) -> Source {
     );
     put(&home.join("reports/crash.md"), "# A crash\n");
     put(&home.join("update.json"), "{}\n");
-    std::fs::create_dir_all(&project).expect("project");
-    fastgate_workspace::config::migrate::write_test_project(
-        project.join("fastgate.toml"),
-        "[boundary.api]\npaths = ['**']\n\
-         env = { API_TOKEN = 'planted-config-secret', OTHER_TOKEN = '4f2a9c01d7be' }\n\
-         [target.api-tests]\nboundary = 'api'\nrunner = 'command'\n\
-         command = ['deploy', '--token', 'TEST_ONLY_COMMAND']\n",
-    )
-    .expect("project");
+    test_project::write(
+        &project,
+        &[(
+            "boundaries/api.yaml",
+            "paths: ['**']\n\
+             env: { API_TOKEN: planted-config-secret, OTHER_TOKEN: '4f2a9c01d7be' }\n\
+             custom:\n  tests: { type: test, run: [deploy, --token, TEST_ONLY_COMMAND], reads: [] }\n",
+        )],
+    );
     put(&project.join(".env"), "API_TOKEN=planted-env-file\n");
     Source {
         home,
@@ -164,7 +165,7 @@ fn keep_a_command(home: &fastgate_store::Home) {
     let suggested =
         "INSERT INTO suggestion (project, key, first_ms, last_seen_ms, seen, missing, status,
            first_run, first_fastgate, last_run, last_fastgate)
-         VALUES ('OrchidShop-aaaaaaaaaaaa', 'FG6910:test:api-tests:orders --token TEST_ONLY_ARG',
+         VALUES ('OrchidShop-aaaaaaaaaaaa', 'FG6910:test:api.tests:orders --token TEST_ONLY_ARG',
            1797076803000, 1797076803000, 1, 0, 'not-started', '1-1', '0', '1-1', '0')";
     let kept = store.batch(|tx| tx.execute(suggested, []));
     assert_eq!(kept.expect("a suggestion"), 1);
@@ -233,8 +234,8 @@ fn holds_each_part(files: &[(String, String)]) {
     for part in [
         "settings/home/fastgate.yaml.txt",
         "settings/home/tui.toml.txt",
-        "settings/project/fastgate.toml.txt",
-        "settings/project/.fastgate/boundaries/api.toml.txt",
+        "settings/project/.fastgate/fastgate.yaml.txt",
+        "settings/project/.fastgate/boundaries/api.yaml.txt",
         "analytics/meta.jsonl",
         "analytics/command_run.jsonl",
         "fastgate/queue/v5/retired/1-1.json",
@@ -347,7 +348,7 @@ fn says_what_was_found_and_by_which_run(files: &[(String, String)]) {
     let followed: serde_json::Value = serde_json::from_str(followed).expect("one suggestion");
     let key = followed["key"].as_str().expect("its key");
     assert!(
-        key.starts_with("FG6910:test:api-tests:"),
+        key.starts_with("FG6910:test:api.tests:"),
         "says what: {key}"
     );
     for (run, version) in [
@@ -404,9 +405,9 @@ fn one_zip_holds_each_part_and_none_of_the_planted_secrets() {
     let settings = |name: &str| &files.iter().find(|(n, _)| n == name).expect(name).1;
     let home = settings("settings/home/fastgate.yaml.txt");
     assert!(home.contains("retention.listed-runs = 200"), "{home}");
-    let boundary = settings("settings/project/.fastgate/boundaries/api.toml.txt");
+    let boundary = settings("settings/project/.fastgate/boundaries/api.yaml.txt");
     assert!(
-        boundary.contains("command = (3 values, left out)"),
+        boundary.contains("custom.tests.run = (3 values, left out)"),
         "{boundary}"
     );
     assert!(settings("settings/home/tui.toml.txt").contains("theme = \"onyx\""));
@@ -441,9 +442,9 @@ fn settings_that_do_not_load_show_their_keys_and_no_value() {
     let source = made_up(dir.path());
     let project = source.cwd.clone().expect("project");
     put(
-        &project.join("fastgate.local.toml"),
-        "[boundary.api]\nenv = { API_TOKEN = 'TEST_ONLY_LOCAL' }\n\n[tyop]\nx = 1\n\n\
-         [database.test.build-env]\nAPI_TOKEN = 'TEST_ONLY_BUILD'\n",
+        &project.join(".fastgate/local/boundaries/api.yaml"),
+        "env: { API_TOKEN: TEST_ONLY_LOCAL }\ntyop: { x: 1 }\n\
+         custom:\n  tests: { env: { API_TOKEN: TEST_ONLY_OWN } }\n",
     );
     put(
         &source.home.join("fastgate.toml"),
@@ -464,12 +465,12 @@ fn settings_that_do_not_load_show_their_keys_and_no_value() {
     holds_nothing_planted(&files, &dir.path().display().to_string());
     let local = &files
         .iter()
-        .find(|(n, _)| n == "settings/project/fastgate.local.toml.txt")
+        .find(|(n, _)| n == "settings/project/.fastgate/local/boundaries/api.yaml.txt")
         .expect("the local file")
         .1;
     assert!(local.contains("tyop.x = 1"), "{local}");
     assert!(
-        local.contains("database.test.build-env.API_TOKEN = (text, left out)"),
+        local.contains("custom.tests.env.API_TOKEN = (text, left out)"),
         "{local}"
     );
     let manifest = manifest_of(&files);
@@ -498,9 +499,9 @@ fn a_project_settings_file_under_an_environment_folder_is_left_out_by_its_own_pa
     let home = tempfile::tempdir().expect("home");
     let project = tempfile::tempdir().expect("project");
     let elsewhere = tempfile::tempdir().expect("elsewhere");
-    let inside = project.path().join("conf.env/extra.toml");
-    let outside = elsewhere.path().join("prod.env/shared.toml");
-    let plain = project.path().join("fastgate.toml");
+    let inside = project.path().join("conf.env/extra.yaml");
+    let outside = elsewhere.path().join("prod.env/shared.yaml");
+    let plain = project.path().join(".fastgate/fastgate.yaml");
     let held = files::Held::open(home.path()).expect("held");
     let found = files::gather(
         &held,
@@ -509,7 +510,7 @@ fn a_project_settings_file_under_an_environment_folder_is_left_out_by_its_own_pa
         Some(project.path()),
     );
     let names: Vec<_> = found.entries.iter().map(|e| e.name.as_str()).collect();
-    assert_eq!(names, ["project/fastgate.toml"]);
+    assert_eq!(names, ["project/.fastgate/fastgate.yaml"]);
     let left: Vec<_> = found
         .left_out
         .iter()
@@ -518,8 +519,8 @@ fn a_project_settings_file_under_an_environment_folder_is_left_out_by_its_own_pa
     assert_eq!(
         left,
         [
-            "settings/project/conf.env/extra.toml",
-            "settings/other/shared.toml"
+            "settings/project/conf.env/extra.yaml",
+            "settings/other/shared.yaml"
         ]
     );
 }

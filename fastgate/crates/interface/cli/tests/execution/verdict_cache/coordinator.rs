@@ -1,6 +1,6 @@
-//! A run of several Rust targets decides reuse once, before any worker starts: a target that
+//! A run of several Rust checks decides reuse once, before any worker starts: a check that
 //! reuses its pass starts no worker, so a fully reused run reports a width of 0, while an edited
-//! target in the same run still goes to a worker and runs fresh. Because `PWD` is stripped before
+//! check in the same run still goes to a worker and runs fresh. Because `PWD` is stripped before
 //! admission, even a run whose `PWD` names another folder still reuses in the coordinator.
 
 mod look_first;
@@ -15,33 +15,42 @@ use crate::common::{Sample, assert_reused, commit, target};
 use serde_json::Value;
 use std::fs;
 
-const NAMES: [&str; 3] = ["alpha", "beta", "gamma"];
+const CRATES: [&str; 3] = ["alpha", "beta", "gamma"];
+/// The check of each crate.
+const NAMES: [&str; 3] = ["alpha.unit", "beta.unit", "gamma.unit"];
 
-/// A committed workspace of three crates, each a declared Rust target whose one case appends its
-/// crate's name to a file Git never lists, so the file says which targets really ran.
+/// A committed workspace of three crates, each a boundary with one group of tests. The one case of
+/// each appends the name of its check to a file Git never lists, so the file says which checks
+/// really ran.
 fn workspace() -> Sample {
     workspace_with(|_| String::new())
 }
 
-/// The workspace, with the settings `extra` gives each target added to its table. One target of it
-/// always builds alone, whatever the build folder holds, so a test says which build makes a pass.
-fn workspace_with(extra: impl Fn(&str) -> String) -> Sample {
-    let sample = Sample::new();
+/// The workspace, with the lines that `more` gives the group of each crate below that group.
+fn workspace_with(more: impl Fn(&str) -> String) -> Sample {
+    workspace_of("", more)
+}
+
+/// [`workspace_with`] where `project` holds the settings of the whole project.
+fn workspace_of(project: &str, more: impl Fn(&str) -> String) -> Sample {
+    let boundaries = CRATES.map(|name| {
+        let text = format!(
+            "language: rust\npaths: ['{name}/**']\nlint: false\nformat: false\n\
+             typecheck: false\ncase-limit: 30s\ntest:\n  unit:\n    programs: [lib]\n{}",
+            more(name)
+        );
+        (format!("boundaries/{name}.yaml"), text)
+    });
+    let mut files = vec![("fastgate.yaml", project)];
+    let boundaries = boundaries.iter();
+    files.extend(boundaries.map(|(file, text)| (file.as_str(), text.as_str())));
+    let sample = Sample::with_config(&files);
     let root = sample.dir.path();
-    let mut config = "[rust]\none-target = 'alone'\n".to_owned();
-    for name in NAMES {
-        config.push_str(&format!(
-            "[boundary.{name}-src]\npaths = ['{name}/**', '**/Cargo.toml']\n[target.{name}]\nboundary = '{name}-src'\nrunner = 'rust'\npackages = ['{name}']\nlib = true\n\
-             budget = '30s'\ncache-inputs = 'declared'\n{}",
-            extra(name)
-        ));
-    }
-    crate::common::write_test_project(root.join("fastgate.toml"), config).unwrap();
     write_workspace(
         root,
         &[("alpha", "", ""), ("beta", "", ""), ("gamma", "", "")],
     );
-    for name in NAMES {
+    for name in CRATES {
         write_crate(root, name, "", &counted(name));
     }
     fs::write(root.join(".gitignore"), "/target\nnode_modules/\n").unwrap();
@@ -57,19 +66,19 @@ fn counted(name: &str) -> String {
         "#[test]\nfn counted() {{\n    use std::io::Write;\n    let path = concat!(env!(\
          \"CARGO_MANIFEST_DIR\"), \"/../.git/executions\");\n    let mut file = std::fs::\
          OpenOptions::new().create(true).append(true).open(path).unwrap();\n    \
-         file.write_all(b\"{name}\\n\").unwrap();\n    let fail = concat!(env!(\"CARGO_MANIFEST_DIR\"), \
+         file.write_all(b\"{name}.unit\\n\").unwrap();\n    let fail = concat!(env!(\"CARGO_MANIFEST_DIR\"), \
          \"/../.git/fail-{name}\");\n    assert!(!std::path::Path::new(fail).exists());\n}}\n"
     )
 }
 
-/// The targets that ran a case so far, one entry per run of one.
+/// The checks that ran a case so far, one entry per run of one.
 fn executions(project: &Sample) -> Vec<String> {
     let path = project.dir.path().join(".git/executions");
     let text = fs::read_to_string(path).unwrap_or_default();
     text.lines().map(str::to_owned).collect()
 }
 
-/// A run of every target with `env` added, started as a shell in the fixture starts it: with
+/// A run of every check with `env` added, started as a shell in the fixture starts it: with
 /// `PWD` naming the folder it runs in.
 fn run_all(project: &Sample, env: &[(&str, &str)]) -> Value {
     let (exit, report) = run_in_shell(project, &[], env);
@@ -77,7 +86,7 @@ fn run_all(project: &Sample, env: &[(&str, &str)]) -> Value {
     report
 }
 
-/// The exit and report of a run of every target with `extra` arguments and `env`, with `PWD`
+/// The exit and report of a run of every check with `extra` arguments and `env`, with `PWD`
 /// naming the folder it runs in.
 fn run_in_shell(project: &Sample, extra: &[&str], env: &[(&str, &str)]) -> (i32, Value) {
     let root = project.dir.path().to_str().expect("a UTF-8 fixture path");
@@ -87,7 +96,7 @@ fn run_in_shell(project: &Sample, extra: &[&str], env: &[(&str, &str)]) -> (i32,
 }
 
 /// Checks that only `fresh` ran a case in the run that `report` describes, one each and with no pass
-/// reused, and that each other target reused its pass. `ran` lists the cases that ran.
+/// reused, and that each other check reused its pass. `ran` lists the cases that ran.
 fn assert_only_ran(report: &Value, ran: &[String], fresh: &[&str]) {
     let mut ran = ran.to_vec();
     ran.sort_unstable();
@@ -100,7 +109,7 @@ fn assert_only_ran(report: &Value, ran: &[String], fresh: &[&str]) {
     assert_reused(report, &others);
 }
 
-/// Runs every target with `env`, and checks that only `fresh`, in the order of their names, ran.
+/// Runs every check with `env`, and asserts that only `fresh`, in the order of their names, ran.
 fn ran_fresh(project: &Sample, env: &[(&str, &str)], fresh: &[&str]) -> Value {
     let before = executions(project).len();
     let report = run_all(project, env);
@@ -108,7 +117,7 @@ fn ran_fresh(project: &Sample, env: &[(&str, &str)], fresh: &[&str]) -> Value {
     report
 }
 
-/// Runs every target with `env`, and checks that the coordinator decided the reuse of them all: no
+/// Runs every check with `env`, and asserts that the coordinator decided the reuse of them all: no
 /// worker started.
 fn fully_reused(project: &Sample, env: &[(&str, &str)]) -> Value {
     let report = ran_fresh(project, env, &[]);
@@ -116,14 +125,14 @@ fn fully_reused(project: &Sample, env: &[(&str, &str)]) -> Value {
     report
 }
 
-/// Whether a worker started for some target of `report`: a worker reports the width it
+/// Whether a worker started for some check of `report`: a worker reports the width it
 /// reserved, so a run where none started used none.
 fn a_worker_ran(report: &Value) -> bool {
     report["width"].as_u64().is_some_and(|width| width > 0)
 }
 
 #[test]
-fn a_fully_reused_run_starts_no_worker_and_an_edited_target_still_runs_fresh() {
+fn a_fully_reused_run_starts_no_worker_and_an_edited_check_still_runs_fresh() {
     let project = workspace();
     let first = run_all(&project, &[]);
     assert_eq!(executions(&project).len(), 3, "{first}");
@@ -144,24 +153,22 @@ fn a_fully_reused_run_starts_no_worker_and_an_edited_target_still_runs_fresh() {
 
     let edited = format!("{}// edited\n", counted("gamma"));
     fs::write(project.dir.path().join("gamma/src/lib.rs"), edited).unwrap();
-    let edited = ran_fresh(&project, &[], &["gamma"]);
-    assert_eq!(target(&edited, "gamma")["status"], "passed", "{edited}");
+    let edited = ran_fresh(&project, &[], &["gamma.unit"]);
+    assert_eq!(
+        target(&edited, "gamma.unit")["status"],
+        "passed",
+        "{edited}"
+    );
     assert!(a_worker_ran(&edited), "{edited}");
 }
 
-/// A worker keys a target by the very environment the coordinator looks it up with, in either
-/// environment mode, also when the target's own locale replaces fastgate's fixed `LC_ALL`.
+/// A worker keys a check by the very environment the coordinator looks it up with, in either
+/// environment mode, also when the check's own locale replaces fastgate's fixed `LC_ALL`.
 #[test]
 fn a_workers_pass_has_the_key_the_coordinator_asks_for_in_either_environment_mode() {
     for mode in ["inherit", "strict"] {
-        let project = workspace_with(|name| {
-            let cache = if name == "gamma" {
-                format!("[cache]\nenv-mode = '{mode}'\n")
-            } else {
-                String::new()
-            };
-            format!("env = {{ LANG = 'C' }}\n{cache}")
-        });
+        let variables = format!("checks: {{ variables: {{ mode: {mode} }} }}\n");
+        let project = workspace_of(&variables, |_| "    env: { LANG: C }\n".into());
         run_all(&project, &[]);
         assert_eq!(executions(&project).len(), 3, "{mode}");
         fully_reused(&project, &[]);

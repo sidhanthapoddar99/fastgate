@@ -13,7 +13,7 @@ const READ: &str = "out/sub/optional.in";
 
 /// A project whose target reads `read`. The ignore list names `out`, and Git ignores `hidden`.
 fn reading(read: &str, hidden: &str) -> Checkout {
-    let mut checkout = Checkout::new(&format!("reads = ['{read}']\n"));
+    let mut checkout = Checkout::new(&format!("'{read}'"));
     checkout.alone = true;
     checkout.write(".git/info/exclude", hidden);
     commit_rules(checkout.dir.path(), "app/.fastignore", "/out/\n");

@@ -28,26 +28,53 @@ files
 echo '✓ No type errors in 1 file [1ms]' >&2
 "#;
 
-fn project() -> Project {
-    with_units(&["bun"])
+/// The type check of `web/`.
+pub(super) const UNIT: &str = "web.typecheck";
+
+const WEB: &str = "language: typescript\nroot: web\npaths: [web/**]\nformat: false\ntest: false\n";
+
+const TOOL: &str = "tools: { typecheck: { name: bun, version: 1.5.0, run: [sh, ./bun] } }\n";
+
+/// Gives the project the one type check [`UNIT`]. `typescript` is the file of the language. A gate
+/// asks for a test too, so there is one, of code that no test here edits.
+pub(super) fn configure(project: &Project, typescript: &str) {
+    project.sample.config(&[
+        ("fastgate.yaml", "gate: { without: [lint] }\n"),
+        ("languages/typescript.yaml", typescript),
+        ("boundaries/web.yaml", WEB),
+        (
+            "boundaries/src.yaml",
+            "paths: [src/**]\ncustom:\n  look: { type: test, run: ['true'], reads: [] }\n",
+        ),
+    ]);
 }
 
-/// A project whose `units` all ask for the same check, so one run of Bun answers them all.
-fn with_units(units: &[&str]) -> Project {
+fn project() -> Project {
     let project = Project::new();
-    let mut config = crate::common::project_text(project.root().join("fastgate.toml")).unwrap();
-    for name in units {
-        config.push_str(&UNIT.replace("NAME", name));
-    }
-    project.write("fastgate.toml", &crate::common::bounded(config));
+    configure(&project, TOOL);
     project.write("web/bun", BUN);
     commit(project.root(), "bun check");
     project.write("web/a.ts", "export const a = 2\n");
     project
 }
 
-const UNIT: &str = "[target.NAME]\nrung = 'typecheck'\nlauncher = ['sh']\nrunner = 'bun-check'\nroot = 'web'\n\
-                executable = './bun'\nversion = '1.5.0'\nproject-file = 'tsconfig.json'\nreads = ['web/**']\n";
+/// A run whose check has state and leaves a pass, which answers the run after it.
+#[track_caller]
+fn settled(project: &Project) {
+    for ran in [true, false] {
+        let before = calls(project).len();
+        let (doc, exit) = project.check(UNIT);
+        assert_eq!(exit, 0, "{doc}");
+        assert_eq!(calls(project).len() - before, usize::from(ran), "{doc}");
+        assert_eq!(doc["units"][0]["reused"].is_null(), ran, "{doc}");
+    }
+}
+
+/// Adds a second type check that asks for the same as [`UNIT`], so one run of the tool answers both.
+pub(super) fn add_twin(project: &Project) {
+    let twin = format!("{WEB}typecheck: {{ also: {{ twin: {{}} }} }}\n");
+    project.write(".fastgate/boundaries/web.yaml", &twin);
+}
 
 /// The checks Bun made, each `warm` or `cold`.
 fn calls(project: &Project) -> Vec<String> {
@@ -66,7 +93,7 @@ fn a_gate_checks_with_no_state_and_reuses_only_its_own_full_pass() {
         return;
     }
     let project = project();
-    project.settled("bun", "a run with state");
+    settled(&project);
     assert_eq!(calls(&project), ["warm"]);
     let (text, exit) = gate(&project);
     assert_eq!(exit, Some(0), "{text}");
@@ -82,7 +109,7 @@ fn a_gate_checks_with_no_state_and_reuses_only_its_own_full_pass() {
         ["warm", "cold"],
         "the gate's own pass answers it: {text}"
     );
-    assert!(text.contains("bun reused from "), "{text}");
+    assert!(text.contains("web.typecheck reused from "), "{text}");
 }
 
 #[test]
@@ -91,13 +118,13 @@ fn a_gate_failure_clears_the_pass_checked_with_state() {
         return;
     }
     let project = project();
-    project.settled("bun", "a run with state");
+    settled(&project);
     project.write(".git/fail", "");
     let (text, exit) = gate(&project);
     assert_eq!(exit, Some(1), "{text}");
     assert_eq!(calls(&project), ["warm", "cold"]);
     // A full check found what the state's check passed: that pass is gone, so the next run checks.
-    let (doc, exit) = project.check("bun");
+    let (doc, exit) = project.check(UNIT);
     assert_eq!(exit, 1, "{doc}");
     assert_eq!(calls(&project), ["warm", "cold", "warm"], "{doc}");
 }
@@ -109,14 +136,14 @@ fn a_gate_failure_before_an_edit_clears_the_pass_checked_with_state() {
         return;
     }
     let project = project();
-    project.settled("bun", "a run with state");
+    settled(&project);
     project.write(".git/fail", "");
     project.write(".git/during", "echo 'export const a = 4' > a.ts\n");
     let (text, exit) = gate(&project);
     assert_eq!(exit, Some(3), "{text}");
     fs::remove_file(project.root().join(".git/during")).expect("removed");
     project.write("web/a.ts", "export const a = 2\n");
-    let (doc, exit) = project.check("bun");
+    let (doc, exit) = project.check(UNIT);
     assert_eq!(exit, 1, "{doc}");
     assert_eq!(calls(&project), ["warm", "cold", "warm"], "{doc}");
 }
@@ -148,7 +175,7 @@ fn a_failure_while_another_run_holds_the_state_clears_the_gates_pass() {
         return;
     }
     let project = project();
-    project.settled("bun", "a run with state");
+    settled(&project);
     // An edit leaves the pass with state behind, so only the gate's pass answers these inputs.
     project.write("web/a.ts", "export const a = 3\n");
     let (text, exit) = gate(&project);
@@ -162,7 +189,7 @@ fn a_failure_while_another_run_holds_the_state_clears_the_gates_pass() {
     for (name, value) in &project.env {
         command.env(name, value);
     }
-    let child = command.args(["typecheck", "bun", "--json"]);
+    let child = command.args(["typecheck", UNIT, "--json"]);
     let child = child
         .stdout(std::process::Stdio::piped())
         .spawn()
@@ -209,7 +236,10 @@ fn a_failure_clears_the_state_of_the_twin_it_answered() {
     if guard_off() {
         return;
     }
-    let project = with_units(&["bun", "twin"]);
+    let project = project();
+    add_twin(&project);
+    commit(project.root(), "a second check");
+    project.write("web/a.ts", "export const a = 3\n");
     // A run keeps state only for files older than the current second.
     let old = std::time::SystemTime::now() - Duration::from_secs(60);
     for file in ["web/a.ts", "web/bun", "web/tsconfig.json"] {
@@ -220,7 +250,7 @@ fn a_failure_clears_the_state_of_the_twin_it_answered() {
             .set_modified(old)
             .expect("its time");
     }
-    let (doc, exit) = project.check("twin");
+    let (doc, exit) = project.check("web.typecheck-twin");
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(
         kept_states(&project),
@@ -236,7 +266,7 @@ fn a_failure_clears_the_state_of_the_twin_it_answered() {
 }
 
 #[test]
-fn a_bun_check_target_stops_on_a_transform_plugin() {
+fn a_bun_check_stops_on_a_transform_plugin() {
     if guard_off() {
         return;
     }
@@ -244,21 +274,21 @@ fn a_bun_check_target_stops_on_a_transform_plugin() {
     let plugins =
         "{ \"compilerOptions\": { \"plugins\": [{ \"transform\": \"typia/lib/transform\" }] } }\n";
     project.write("web/tsconfig.json", plugins);
-    let (doc, exit) = project.check("bun");
+    let (doc, exit) = project.check(UNIT);
     assert_eq!(exit, 3, "{doc}");
     assert!(calls(&project).is_empty(), "{doc}");
     assert!(doc.to_string().contains("transform plugin"), "{doc}");
 }
 
 #[test]
-fn the_report_names_the_bun_a_bun_check_target_configures() {
+fn the_report_names_the_bun_that_the_config_names() {
     if guard_off() {
         return;
     }
     let project = project();
-    let (doc, exit) = project.check("bun");
+    let (doc, exit) = project.check(UNIT);
     assert_eq!(exit, 0, "{doc}");
-    let checker = doc["checkers"]["bun"].as_str().unwrap_or_default();
+    let checker = doc["checkers"][UNIT].as_str().unwrap_or_default();
     assert!(
         checker.starts_with("bun-check 1.5.0")
             && checker.contains("web/bun")

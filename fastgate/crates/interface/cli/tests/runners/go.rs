@@ -1,7 +1,7 @@
 //! Real Go test inventory and results through the guarded CLI.
 
 use crate::common::go_seed::{self, Library};
-use crate::common::{Sample, code, fixture, git, stdout, write};
+use crate::common::{Sample, code, commit, fixture, git, stdout, write};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -18,7 +18,18 @@ mod seeded;
 mod stale;
 mod worktrees;
 
-const CONFIG: &str = "
+/// The boundary `go`, whose one check is `go.unit`. Its variables keep this machine's own settings
+/// of Go out.
+const GO: &str = "\
+language: go
+paths: ['**']
+parallel: true
+env: { GOENV: 'off', GOFLAGS: '', GOTOOLCHAIN: local }
+test: { unit: {} }
+";
+
+/// [`GO`] in the form of `fastgate.toml`, for what only that form has.
+const OLD: &str = "
 [target.go]
 runner = 'go'
 parallel = true
@@ -28,26 +39,33 @@ GOFLAGS = ''
 GOTOOLCHAIN = 'local'
 ";
 
-/// What `fastgate check` says of a target that builds with trimmed paths.
-const TRIMMED: &str = "Go builds `go` with -trimpath";
+/// What `fastgate check` says of a check that builds with trimmed paths.
+const TRIMMED: &str = "Go builds `go.unit` with -trimpath";
+
+/// Makes this boundary `go` the whole config.
+fn config(sample: &Sample, boundary: &str) {
+    sample.config(&[("boundaries/go.yaml", boundary)]);
+}
 
 fn project(test: &str) -> Sample {
     let sample = go_seed::sample();
+    config(&sample, GO);
+    committed(sample, test)
+}
+
+/// [`project`] with this `fastgate.toml`.
+fn old_project(test: &str, text: &str) -> Sample {
+    let sample = go_seed::sample();
+    let file = sample.dir.path().join("fastgate.toml");
+    crate::common::write_project(file, text).expect("config");
+    committed(sample, test)
+}
+
+fn committed(sample: Sample, test: &str) -> Sample {
     let dir = sample.dir.path();
-    crate::common::write_project(dir.join("fastgate.toml"), CONFIG).expect("config");
     write(dir, "go.mod", "module example.test/fixture\n\ngo 1.24\n");
     fs::write(dir.join("fixture_test.go"), test).expect("test");
-    git(
-        dir,
-        &[
-            "add",
-            "fastgate.toml",
-            ".fastgate",
-            "go.mod",
-            "fixture_test.go",
-        ],
-    );
-    git(dir, &["commit", "-qm", "Go fixture"]);
+    commit(dir, "Go fixture");
     sample
 }
 
@@ -68,7 +86,7 @@ fn run_with_cache(
     env: &[(&str, &str)],
     cache: Option<&Path>,
 ) -> (Value, i32) {
-    let command = ["run", "go", "--json", "--why"]
+    let command = ["run", "go.unit", "--json", "--why"]
         .into_iter()
         .chain(args.iter().copied())
         .collect::<Vec<_>>();
@@ -142,7 +160,7 @@ fn discovers_go_and_selects_an_exact_case_in_one_package() {
     let own = crate::common::build_notes::own_names(dir, &[]);
     assert_eq!(own, before, "no file of fastgate's own in the project");
     assert!(project_cache(&sample).join("README").is_file());
-    let (times, out) = sample.json(&["times", "go"]);
+    let (times, out) = sample.json(&["times", "go.unit"]);
     assert_eq!(code(&out), 0, "{times}");
     assert_eq!(times["cases"][0]["case_id"], name);
 }
@@ -217,8 +235,8 @@ fn go_trimpath_setting_preserves_runtime_caller_paths() {
     assert_eq!(exit, 1, "{doc}");
     assert!(cache_reason(&doc).contains("Go trimpath is enabled by the fastgate default"));
 
-    let off = CONFIG.replace("[target.go.env]", "trimpath = false\n[target.go.env]");
-    crate::common::write_project(dir.join("fastgate.toml"), off).expect("opt out of trimming");
+    let off = ("languages/go.yaml", "trimpath: false\n");
+    sample.config(&[("boundaries/go.yaml", GO), off]);
     let checked = sample.run(&["check", "--json"]);
     assert_eq!(code(&checked), 0, "{}", stdout(&checked));
     assert!(!stdout(&checked).contains(TRIMMED));
@@ -234,8 +252,7 @@ fn go_trimpath_setting_preserves_runtime_caller_paths() {
 fn go_honours_trimpath_from_inherited_goflags() {
     let sample = source_path_project();
     let dir = sample.dir.path();
-    let inherit = CONFIG.replace("GOFLAGS = ''", "");
-    crate::common::write_project(dir.join("fastgate.toml"), inherit).expect("inherit GOFLAGS");
+    config(&sample, &GO.replace("GOFLAGS: '', ", ""));
     go_seed::cache_of(sample.home.path(), &[Library::Ordinary]);
     let (doc, exit) = run(&sample, dir, &[], &[("GOFLAGS", "-trimpath=false")]);
     assert_eq!(exit, 0, "{doc}");

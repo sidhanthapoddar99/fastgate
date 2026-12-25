@@ -142,7 +142,7 @@ fn a_run_with_nothing_to_do_is_not_kept_and_one_that_could_not_work_is() {
     let broken = json!({"diagnostics": [
         {"severity": "warning", "cause": "old key", "location": null},
         {"severity": "error", "cause": "the key `x` is unknown",
-         "location": {"file": "fastgate.toml", "line": 3, "column": 1, "key": "x"}},
+         "location": {"file": ".fastgate/boundaries/api.yaml", "line": 3, "column": 1, "key": "x"}},
     ]});
     let command = run(&broken, &stages, 2).expect("kept");
     let [failed] = command.failures.as_slice() else {
@@ -150,7 +150,10 @@ fn a_run_with_nothing_to_do_is_not_kept_and_one_that_could_not_work_is() {
     };
     assert_eq!(failed.status, "not_run");
     assert_eq!(failed.cause.target, "run");
-    assert_eq!(failed.cause.location.as_deref(), Some("fastgate.toml:3:1"));
+    assert_eq!(
+        failed.cause.location.as_deref(),
+        Some(".fastgate/boundaries/api.yaml:3:1")
+    );
     assert_eq!(failed.cause.lines, ["the key `x` is unknown"]);
     assert_eq!(
         command.parts.expect("parts").ready,

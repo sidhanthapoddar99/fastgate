@@ -63,7 +63,7 @@ fn same(left: &[InputStamp], right: &[InputStamp]) -> bool {
 
 #[test]
 fn a_manager_that_starts_another_version_changes_the_inputs() {
-    let fixture = Fixture::new("", "default", None);
+    let fixture = Fixture::new("", "always", None);
     for (name, stand_in, manager) in [
         ("python3", ".pyenv/shims/python3", ".pyenv/bin/pyenv"),
         ("node", "asdf/shims/node", "asdf/bin/asdf"),
@@ -97,7 +97,7 @@ fn a_manager_that_starts_another_version_changes_the_inputs() {
 
 #[test]
 fn a_stand_in_whose_version_cannot_be_read_gives_no_key() {
-    let fixture = Fixture::new("", "default", None);
+    let fixture = Fixture::new("", "always", None);
     let programs = Programs::new(&[".pyenv/shims/python3", ".pyenv/bin/pyenv"]);
     let search = programs.search(&[".pyenv/shims"]);
     let failed = |_: &Path, _: &str| Err("it did not finish in time".to_owned());
@@ -121,7 +121,7 @@ fn a_stand_in_whose_version_cannot_be_read_gives_no_key() {
 #[cfg(unix)]
 #[test]
 fn another_mise_changes_the_inputs_and_another_pyenv_does_not() {
-    let fixture = Fixture::new("", "default", None);
+    let fixture = Fixture::new("", "always", None);
     for (manager, counts) in [("mise", true), ("pyenv", false)] {
         let program = format!("{manager}/bin/{manager}");
         let programs = Programs::new(&[&format!("{manager}/shims/node"), &program, "v1/node"]);
@@ -143,7 +143,7 @@ fn another_mise_changes_the_inputs_and_another_pyenv_does_not() {
 
 #[test]
 fn the_search_goes_on_behind_a_stand_in_that_starts_nothing_here() {
-    let fixture = Fixture::new("", "default", None);
+    let fixture = Fixture::new("", "always", None);
     let programs = Programs::new(&[".pyenv/shims/python3", ".pyenv/bin/pyenv", "own/python3"]);
     let search = programs.search(&[".pyenv/shims", "own"]);
     let idle = |_: &Path, _: &str| Ok(None);
@@ -155,7 +155,7 @@ fn the_search_goes_on_behind_a_stand_in_that_starts_nothing_here() {
 
 #[test]
 fn rustups_copies_of_itself_stand_for_the_toolchains_programs() {
-    let fixture = Fixture::new("", "default", None);
+    let fixture = Fixture::new("", "always", None);
     let programs = Programs::new(&["bin/rustup", "bin/cargo", "toolchain/cargo"]);
     // rustup installs each proxy as a byte-for-byte copy of itself.
     std::fs::copy(programs.path("bin/rustup"), programs.path("bin/cargo")).unwrap();
@@ -178,7 +178,7 @@ fn rustups_copies_of_itself_stand_for_the_toolchains_programs() {
 /// again.
 #[cfg(unix)]
 fn searched_again(change: impl FnOnce(&Programs), found: [&[&str]; 2]) {
-    let fixture = Fixture::new("", "default", None);
+    let fixture = Fixture::new("", "always", None);
     let programs = Programs::new(&["v1/bin/tool", "v2/bin/tool", "own/tool"]);
     let search = programs.search(&["v1/bin", "own"]);
     let request = Request {
@@ -242,7 +242,7 @@ fn the_next_look_sees_that_a_folder_moved() {
 
 #[test]
 fn a_steps_inputs_are_inputs_and_the_files_it_makes_are_not() {
-    let fixture = Fixture::new("", "default", None);
+    let fixture = Fixture::new("", "always", None);
     let write = |name: &str, text: &str| {
         let path = fixture.project.root.join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -251,7 +251,10 @@ fn a_steps_inputs_are_inputs_and_the_files_it_makes_are_not() {
     write(".gitignore", "/schema/made/\n");
     write("schema/a.txt", "one");
     write("schema/made/out.txt", "one");
-    let command = fixture.project.project.target["t"].value.command.as_ref();
+    let command = fixture.project.project.target["suite.t"]
+        .value
+        .command
+        .as_ref();
     let place = command.and_then(|words| words.source.location("")).unwrap();
     let pattern = |glob: &str| Pattern {
         glob: glob.into(),
@@ -281,10 +284,7 @@ fn a_steps_inputs_are_inputs_and_the_files_it_makes_are_not() {
     write("schema/made/out.txt", "three");
     assert!(!same_key(&without, &collect(&[])));
     write("schema/a.txt", "two");
-    assert!(
-        !same_key(&before, &collect(&made)),
-        "a step's input is an input"
-    );
+    assert!(!same_key(&before, &collect(&made)), "a step's input");
 
     // A file that Git tracks is a source, whatever a step does to it.
     let root = &fixture.project.root;

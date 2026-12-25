@@ -166,11 +166,9 @@ fn a_broken_home_is_described_with_findings_and_one_it_cannot_read_exits_3() {
 
 #[test]
 fn a_command_warns_about_a_machine_key_it_does_not_know_and_still_runs() {
-    let s = Sample::new();
-    let root = s.home.path().join("fastgate");
-    std::fs::create_dir_all(&root).expect("mkdir");
-    let config = root.join("fastgate.toml");
-    std::fs::write(&config, "[reserve]\nmemory-flour = \"4GiB\"\n").expect("write");
+    let s = Sample::of_the_examples();
+    let config = s.home.path().join("fastgate/fastgate.yaml");
+    std::fs::write(&config, "reserve:\n  memory-flour: 4GiB\n").expect("write");
     let (doc, out) = s.json(&["queue"]);
     assert_eq!(code(&out), 0, "{doc}");
     let warned = &doc["diagnostics"][0];
@@ -181,7 +179,7 @@ fn a_command_warns_about_a_machine_key_it_does_not_know_and_still_runs() {
     );
     assert!(stderr(&s.run(&["queue"])).starts_with("warning["));
 
-    std::fs::write(&config, "[reserve]\nmemory-floor = \"much\"\n").expect("write");
+    std::fs::write(&config, "reserve:\n  memory-floor: much\n").expect("write");
     let (doc, out) = s.json(&["queue"]);
     assert_eq!(code(&out), 2, "a value it cannot use still stops it: {doc}");
 }

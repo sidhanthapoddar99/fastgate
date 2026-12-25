@@ -1,22 +1,24 @@
 //! End-to-end coverage of the final scope, after the shared inventory is projected.
-use super::{COMMAND, Project, commit, document};
+use super::{CHECK, CUSTOM, Project, commit, document};
 use std::fs;
 
-fn check_edit(project: &Project, path: &str, other: &str, computed: bool) {
+/// A project whose command also reads `path`.
+fn reading(path: &str) -> Project {
+    Project::custom(&CUSTOM.replace("reads: []", &format!("reads: ['{path}']")))
+}
+
+fn check_edit(project: &Project, path: &str, other: &str) {
     project.write(path, "1\n");
     let first = project.fresh_once("the input passed and was reused");
-    assert_eq!(
-        first["diagnostics"].to_string().contains("FG4024"),
-        computed,
-        "{first}"
-    );
+    let said = first["diagnostics"].to_string();
+    assert!(!said.contains("FG4024"), "`reads` says it all: {first}");
     project.write(other, "unrelated");
     project.reused("the excluded sibling is still an output");
     project.write(path, "0\n");
     let out = project
         .sample
         .kept_command()
-        .args(["run", "--json", "t"])
+        .args(["run", "--json", CHECK])
         .output()
         .unwrap();
     let (report, exit) = document(&out);
@@ -26,7 +28,7 @@ fn check_edit(project: &Project, path: &str, other: &str, computed: bool) {
 
 #[test]
 fn creating_an_unrelated_output_root_does_not_move_a_nested_read() {
-    let p = Project::command(&format!("{COMMAND}reads=['data/**']\n"));
+    let p = reading("data/**");
     p.write(".gitignore", "/output/\n");
     p.write(".fastignore", "/output/\n");
     p.write("data/input", "ok");
@@ -40,7 +42,7 @@ fn creating_an_unrelated_output_root_does_not_move_a_nested_read() {
 
 #[test]
 fn a_missing_plain_read_can_reuse_only_until_it_appears() {
-    let p = Project::command(&format!("{COMMAND}reads=['out/sub/optional.in']\n"));
+    let p = reading("out/sub/optional.in");
     p.write(".gitignore", "/out/\n");
     p.write(".fastignore", "/out/\n");
     p.write(
@@ -53,7 +55,7 @@ fn a_missing_plain_read_can_reuse_only_until_it_appears() {
     let out = p
         .sample
         .kept_command()
-        .args(["run", "--json", "t"])
+        .args(["run", "--json", CHECK])
         .output()
         .unwrap();
     let (report, exit) = document(&out);
@@ -61,13 +63,9 @@ fn a_missing_plain_read_can_reuse_only_until_it_appears() {
     assert_eq!(p.ran(), 2, "{report}");
 }
 
-fn addable(computed: bool) {
-    let start = if computed {
-        "tool=true\n\"$tool\""
-    } else {
-        "true"
-    };
-    let p = Project::command(&format!("{COMMAND}reads=['out/source.txt']\n"));
+/// A check that starts a program with the line `start`.
+fn addable(start: &str) {
+    let p = reading("out/source.txt");
     p.write(".fastignore", "/out/\n");
     p.write(
         "note",
@@ -76,17 +74,17 @@ fn addable(computed: bool) {
         ),
     );
     commit(p.root(), "an explicit read of an untracked input");
-    check_edit(&p, "out/source.txt", "out/other.txt", computed);
+    check_edit(&p, "out/source.txt", "out/other.txt");
 }
 
 #[test]
 fn boundary_keeps_an_addable_read() {
-    addable(false);
+    addable("true");
 }
 
 #[test]
 fn computed_command_keeps_an_addable_read() {
-    addable(true);
+    addable("tool=true\n\"$tool\"");
 }
 
 #[cfg(unix)]
@@ -96,7 +94,7 @@ fn linked_input() -> Project {
 
 #[cfg(unix)]
 fn linked_read(read: &str) -> Project {
-    let p = Project::command(&format!("{COMMAND}reads=['{read}']\n"));
+    let p = reading(read);
     p.write(".gitignore", "/out/\n");
     p.write(".fastignore", "/out/\n");
     p.write(
@@ -114,7 +112,7 @@ fn linked_read(read: &str) -> Project {
 #[test]
 fn a_read_through_a_folder_link_tracks_the_destination() {
     let p = linked_input();
-    check_edit(&p, "out/v1/input.json", "out/v1/other.json", false);
+    check_edit(&p, "out/v1/input.json", "out/v1/other.json");
 
     // The other folder holds the bytes that passed in the first one.
     let turn = |link: &str, to: &str| {
@@ -184,7 +182,7 @@ fn mixed(read: &str) {
     let out = p
         .sample
         .kept_command()
-        .args(["run", "--json", "t"])
+        .args(["run", "--json", CHECK])
         .output()
         .unwrap();
     let (report, exit) = document(&out);

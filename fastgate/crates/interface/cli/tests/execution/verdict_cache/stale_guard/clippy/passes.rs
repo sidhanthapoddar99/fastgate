@@ -1,6 +1,8 @@
 //! A Clippy unit whose last pass answers it, and the edits that must take that answer away.
 
-use super::{clippy_workspace, commit_workspace, run_native_json_in, run_native_json_with};
+use super::{
+    clippy_workspace, commit_workspace, run_native_json_in, run_native_json_with, sources,
+};
 use crate::common::{Sample, commit, git};
 use serde_json::Value;
 use std::fs;
@@ -65,7 +67,7 @@ fn lint(sample: &Sample) -> (i32, Value, String) {
 }
 
 fn lint_with(sample: &Sample, env: &[(&str, &str)]) -> (i32, Value, String) {
-    let args = ["lint", "clippy", "--changed", "HEAD~1"];
+    let args = ["lint", "sources.lint", "--changed", "HEAD~1"];
     let (exit, doc) = run_native_json_with(sample, &args, env);
     let shown = format!("{} {}", doc["units"][0], doc["diagnostics"]);
     (exit, doc["units"][0].clone(), shown)
@@ -120,7 +122,7 @@ fn a_clippy_pass_answers_until_an_edit_to_anything_the_build_read() {
     let (_, second, shown) = lint(&sample);
     let origin = &second["reused"]["origin"];
     assert!(origin.is_string(), "{shown} after {before}");
-    for key in ["status", "version", "files", "checked", "findings"] {
+    for key in ["status", "files", "checked", "findings"] {
         assert_eq!(first[key], second[key], "{key}: {shown}");
     }
     says_what_it_rests_on(&sample, [&first["proof"], &second["proof"]]);
@@ -136,7 +138,7 @@ fn a_clippy_pass_answers_until_an_edit_to_anything_the_build_read() {
         assert_eq!(exit, 0, "{file} restored: {shown}");
     }
 
-    let args = ["lint", "clippy", "--changed", "HEAD~1"];
+    let args = ["lint", "sources.lint", "--changed", "HEAD~1"];
     let fresh = [&args[..], &["--no-cache"]].concat();
     let (exit, doc) = run_native_json_with(&sample, &fresh, &[]);
     assert_eq!(exit, 0, "{doc}");
@@ -295,13 +297,10 @@ fn a_command_unit_that_moves_a_file_of_the_build_withdraws_the_lent_pass(
     let root = sample.dir.path();
     let outside = away.path().join("outside.in");
     fs::write(root.join(".gitignore"), "/target\n/local.in\n/move.sh\n").unwrap();
-    let command = format!(
-        "\n[target.moves]\nrunner = 'command'\nrung = '{rung}'\n\
-         command = ['sh', 'move.sh']\ncache-inputs = 'never'\nboundary = 'sources'\n"
-    );
-    let config = crate::common::project_text(root.join("fastgate.toml")).unwrap();
-    crate::common::write_test_project(root.join("fastgate.toml"), format!("{config}{command}"))
-        .unwrap();
+    // A further type check runs beside the lint although it asks the same of Clippy.
+    let checks = "typecheck: { also: { again: {} } }\nformat: false\n";
+    let moves = format!("  moves: {{ type: {rung}, run: [sh, move.sh] }}\n");
+    sample.config(&[("boundaries/sources.yaml", &(sources(checks) + &moves))]);
     for file in [root.join("local.in"), outside] {
         fs::write(&file, "good\n").unwrap();
         fs::write(root.join("move.sh"), "true\n").unwrap();

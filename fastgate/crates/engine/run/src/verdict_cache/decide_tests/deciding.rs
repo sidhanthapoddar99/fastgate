@@ -14,11 +14,11 @@ use fastgate_store::run_graphs;
 
 /// Says what the graph may do on the machine of `case`.
 fn switch(case: &Case, rule: &str) {
-    let config = case.checkout.home.root().join("fastgate.toml");
-    fs::write(config, format!("[cache]\nrun-graph = \"{rule}\"\n")).unwrap();
+    let config = case.checkout.home.root().join("fastgate.yaml");
+    fs::write(config, format!("run-graph: {rule}\n")).unwrap();
 }
 
-/// A machine whose graph decides, and which holds a green of `t` that no pass knows.
+/// A machine whose graph decides, and which holds a green of `t.unit` that no pass knows.
 fn only_the_graph() -> Case {
     let case = Case::new();
     switch(&case, "decide");
@@ -28,7 +28,7 @@ fn only_the_graph() -> Case {
     case
 }
 
-/// Decides `t` in the run `id`, in which `between` happens before the second look. Says whether `t`
+/// Decides `t.unit` in the run `id`, in which `between` happens before the second look. Says whether `t.unit`
 /// is reused.
 fn is_reused(case: &Case, id: &str, between: impl FnOnce()) -> bool {
     let c = &case.checkout;
@@ -38,7 +38,7 @@ fn is_reused(case: &Case, id: &str, between: impl FnOnce()) -> bool {
     let mut look = drawn_run(scope(&c.loaded, (&c.home, &c.project), &dir, &languages));
     look.part_of(id);
     let decided = look.decide_all_with(&c.asked(&c.names[..1]), between);
-    decided.reused.contains_key("t")
+    decided.reused.contains_key("t.unit")
 }
 
 #[test]
@@ -98,7 +98,7 @@ fn a_green_answers_only_while_nothing_changed() {
             switch(case, "decide");
         }),
         ("an end of all passes", |case| {
-            store(case).end_all("t", "another").unwrap();
+            store(case).end_all("t.unit", "another").unwrap();
         }),
         ("a graph that nobody can read", |case| {
             let kept = run_graphs::all(&case.checkout.home).unwrap().remove(0);
@@ -146,7 +146,7 @@ fn what_changes_between_the_two_looks_ends_the_answer() {
             fs::write(&case.read, "after").unwrap();
         }),
         ("a failure of another run", |case| {
-            store(case).end_all("t", "another").unwrap();
+            store(case).end_all("t.unit", "another").unwrap();
         }),
     ];
     for (what, change) in changes {
@@ -166,14 +166,14 @@ fn an_answer_that_was_refused_is_no_wrong_green() {
     let languages = Languages::new().with(&lang);
     let mut refused = drawn_run(scope(&c.loaded, (&c.home, &c.project), &dir, &languages));
     refused.part_of("refused");
-    let end = || store(&case).end_all("t", "another").unwrap();
+    let end = || store(&case).end_all("t.unit", "another").unwrap();
     refused.decide_all_with(&c.asked(&c.names[..1]), end);
-    refused.mark("t", Mark::Start);
+    refused.mark("t.unit", Mark::Start);
     let report = crate::session::Report {
         targets: vec![case.red()],
-        ..passing_report(&["t"])
+        ..passing_report(&["t.unit"])
     };
-    let note = refused.finish(&report, Ok(())).notes.remove("t").unwrap();
+    let note = refused.finish(&report, Ok(())).notes.remove("t.unit").unwrap();
     assert_eq!(note.state, VerdictState::Fresh);
     assert_eq!(alarms(&case), [""; 0]);
 }
@@ -212,7 +212,7 @@ fn a_run_ends_with_the_answer_that_it_began_with() {
         last.part_of(id);
         let asked = c.asked(&c.names[..1]).into_iter();
         let asked = asked.map(|(name, env)| (name, env, Vec::new()));
-        last.moved(asked.collect(), None).contains_key("t")
+        last.moved(asked.collect(), None).contains_key("t.unit")
     };
     assert!(!moved("nothing"));
     // Another run of a part began meanwhile, and nobody knows its end.
@@ -222,9 +222,9 @@ fn a_run_ends_with_the_answer_that_it_began_with() {
     asked.scoped = &part;
     let mut other = drawn_run(asked);
     other.part_of("other");
-    other.drawn.insert("t".to_owned());
+    other.drawn.insert("t.unit".to_owned());
     let _ = other.decide_all(&c.asked(&c.names[..1]));
-    other.graph_start("t");
+    other.graph_start("t.unit");
     assert!(!is_reused(&case, "a-new-run", || {}), "nobody knows");
     assert!(!moved("another-run"));
     fs::write(&case.read, "after").unwrap();

@@ -1,5 +1,5 @@
-//! `fastgate check --reads <target>`: one fresh run under a watch of the whole checkout, which
-//! names each file the target opened that its pass does not count, and changes no pass.
+//! `fastgate check --reads <check>`: one fresh run under a watch of the whole checkout, which
+//! names each file the check opened that its pass does not count, and changes no pass.
 
 use crate::common::{Sample, commit, conforms, document};
 use serde_json::Value;
@@ -11,38 +11,30 @@ mod interrupted;
 mod parts;
 mod programs;
 
+const FRONT: &str = ".fastgate/boundaries/front.yaml";
+
 /// `ui` in `front`, which uses `shared`, reads with `cat` the files `reads` names. `back` is another
 /// lane. Git ignores `web/dist/` and `web/.cache/`, a cache by its name, and tracks `web/vendor/a.js`
 /// under a name the built-in list skips for an untracked file.
 fn project(reads: &str) -> Sample {
-    project_with(reads, "")
+    project_running(&format!("cat {reads} > /dev/null"))
 }
 
-/// [`project`] with `head` written at the top of its config.
-fn project_with(reads: &str, head: &str) -> Sample {
-    let sample = Sample::new();
-    sample.write(
-        "fastgate.toml",
-        &format!(
-            r#"{head}
-[boundary.front]
-paths = ["web/**"]
-uses = ["shared"]
-[boundary.back]
-paths = ["api/**"]
-[boundary.shared]
-paths = ["lib/**"]
-[target.ui]
-boundary = "front"
-runner = "command"
-command = ["sh", "-c", "cat {reads} > /dev/null"]
-[target.server]
-boundary = "back"
-runner = "command"
-command = ["cat", "api/input.txt"]
-"#
-        ),
+/// [`project`] whose `ui` runs the shell's `script`.
+fn project_running(script: &str) -> Sample {
+    let front = format!(
+        "paths: ['web/**']\nuses: [shared]\ncustom:\n  \
+         ui: {{ type: test, run: [sh, -c, '{script}'], reads: [] }}\n"
     );
+    let sample = Sample::with_config(&[
+        ("boundaries/front.yaml", &front),
+        (
+            "boundaries/back.yaml",
+            "paths: ['api/**']\ncustom:\n  \
+             server: { type: test, run: [cat, api/input.txt], reads: [] }\n",
+        ),
+        ("boundaries/shared.yaml", "paths: ['lib/**']\n"),
+    ]);
     sample.write(".gitignore", "/web/dist/\n/web/.cache/\n");
     for path in [
         "web/input",
@@ -59,7 +51,7 @@ command = ["cat", "api/input.txt"]
     sample
 }
 
-/// `fastgate check --reads <target> --json`, its document and its exit.
+/// `fastgate check --reads <check> --json`, its document and its exit.
 fn audit(sample: &Sample, target: &str) -> (Value, i32) {
     let out = sample
         .kept_command()
@@ -70,16 +62,14 @@ fn audit(sample: &Sample, target: &str) -> (Value, i32) {
 }
 
 fn deep_tree(command: &str) -> Sample {
-    let sample = Sample::new();
-    sample.write(
-        "fastgate.toml",
-        &format!(
-            "[boundary.b]\npaths = ['src/**']\n[target.t]\nboundary = 'b'\nrunner = 'command'\ncommand = ['sh', '-c', '{command}']\n"
-        ),
+    let deep = format!(
+        "paths: ['src/**']\ncustom:\n  \
+         t: {{ type: test, run: [sh, -c, '{command}'], reads: [] }}\n"
     );
+    let sample = Sample::with_config(&[("boundaries/b.yaml", &deep)]);
     sample.write("src/input", "declared");
     sample.write(".gitignore", "/deep/\n");
-    commit(sample.dir.path(), "target above an ignored tree");
+    commit(sample.dir.path(), "a check above an ignored tree");
     std::fs::create_dir_all(sample.dir.path().join("deep").join("d/".repeat(96))).unwrap();
     sample
 }
@@ -87,7 +77,7 @@ fn deep_tree(command: &str) -> Sample {
 #[test]
 fn a_no_op_under_deep_empty_parents_needs_few_watches() {
     let sample = deep_tree("true");
-    let (doc, exit) = audit(&sample, "t");
+    let (doc, exit) = audit(&sample, "b.t");
     let reads = &doc["reads"];
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(reads["run"]["status"], "passed", "{doc}");
@@ -110,7 +100,7 @@ fn an_undeclared_read_under_deep_empty_parents_is_seen() {
     let sample = deep_tree(&format!("cat {parent}* > /dev/null"));
     let leaf = format!("{parent}input");
     sample.write(&leaf, "data");
-    let (doc, exit) = audit(&sample, "t");
+    let (doc, exit) = audit(&sample, "b.t");
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(doc["reads"]["run"]["status"], "passed", "{doc}");
     assert_eq!(doc["reads"]["complete"], true, "{doc}");
@@ -125,7 +115,7 @@ fn an_undeclared_read_under_deep_empty_parents_is_seen() {
 }
 
 fn run(sample: &Sample, expected: &str) -> Value {
-    run_target(sample, "ui", expected)
+    run_target(sample, "front.ui", expected)
 }
 
 fn run_target(sample: &Sample, target: &str, expected: &str) -> Value {
@@ -165,7 +155,7 @@ fn a_resolved_extensionless_operand_keeps_the_other_lane_out_of_the_key() {
     sample.write("api/input", "first");
     commit(sample.dir.path(), "plain operand outside the lane");
     resolved(&sample);
-    let (doc, exit) = audit(&sample, "ui");
+    let (doc, exit) = audit(&sample, "front.ui");
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(doc["reads"]["complete"], true, "{doc}");
     assert!(named(&doc).is_empty(), "{doc}");
@@ -190,19 +180,15 @@ fn resolved(sample: &Sample) {
 
 #[test]
 fn a_script_in_the_other_lane_still_keys_its_bytes_and_nested_launches() {
-    let sample = project("web/input");
+    let sample = project_running("sh web/input");
     sample.write("web/input", "sh api/input");
     sample.write("api/input", "exit 0");
-    let config = crate::common::project_text(sample.dir.path().join("fastgate.toml"))
-        .unwrap()
-        .replace("cat web/input > /dev/null", "sh web/input");
-    sample.write("fastgate.toml", &config);
     commit(sample.dir.path(), "literal shell outside the lane");
     resolved(&sample);
     sample.write("api/input", "exit 1");
     let out = sample
         .kept_command()
-        .args(["run", "--json", "--cache", "ui"])
+        .args(["run", "--json", "--cache", "front.ui"])
         .output()
         .unwrap();
     assert_eq!(
@@ -212,17 +198,14 @@ fn a_script_in_the_other_lane_still_keys_its_bytes_and_nested_launches() {
         String::from_utf8_lossy(&out.stdout)
     );
     sample.write("api/input", "name=true; \"$name\"");
-    let computed = run(&sample, "fresh");
-    assert!(
-        computed["diagnostics"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|d| d["code"] == "FG4024"),
-        "{computed}"
-    );
-    sample.write("api/input.txt", "a change under a computed program");
     run(&sample, "fresh");
+    // `reads` says what counts beside the scripts, so nothing more does. Only `check` tells that
+    // nobody can follow the name.
+    sample.write("api/input.txt", "a change under a computed program");
+    run(&sample, "reused");
+    let (checked, _) = sample.json(&["check"]);
+    let note = "starts a program by a name made while it runs";
+    assert!(checked.to_string().contains(note), "{checked}");
     sample.write("api/input", "if false; then docker info; fi");
     assert!(run(&sample, "fresh").to_string().contains("docker"));
 }
@@ -236,13 +219,13 @@ fn the_report_names_each_file_the_pass_leaves_out_with_its_line() {
     let reads = "web/input web/README.m? web/vendor/a.js api/input.tx? lib/input web/dist/out \
                  web/.cache/entry";
     let sample = project(reads);
-    let (doc, exit) = audit(&sample, "ui");
+    let (doc, exit) = audit(&sample, "front.ui");
     assert_eq!(exit, 0, "{doc}");
     conforms(&sample, &["check"], &doc);
     let expected: BTreeMap<String, String> = [
-        ("api/input.txt", "target.ui reads"),
-        ("web/README.md", "boundary.front include"),
-        ("web/dist/out", "boundary.front include"),
+        ("api/input.txt", "custom.ui reads"),
+        ("web/README.md", "custom.ui reads"),
+        ("web/dist/out", "custom.ui reads"),
     ]
     .into_iter()
     .map(|(path, place)| (path.to_owned(), place.to_owned()))
@@ -278,23 +261,16 @@ fn the_report_names_each_file_the_pass_leaves_out_with_its_line() {
         .iter()
         .map(|l| l["line"].as_str().unwrap())
         .collect();
-    assert_eq!(
-        lines,
-        [
-            r#"include = ["web/README.md", "web/dist/out"]"#,
-            r#"reads = ["api/input.txt"]"#
-        ]
-    );
+    let line = r#"reads: ["api/input.txt", "web/README.md", "web/dist/out"]"#;
+    assert_eq!(lines, [line]);
     let out = sample
         .kept_command()
-        .args(["check", "--reads", "ui"])
+        .args(["check", "--reads", "front.ui"])
         .output()
         .unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        text.contains("commit these lines in .fastgate/boundaries/front.toml:\n\n# at the top of the file, above its first [table]\ninclude = [\"web/README.md\", \"web/dist/out\"]"),
-        "{text}"
-    );
+    let wanted = format!("commit these lines in {FRONT}:\n\ncustom:\n  ui:\n    {line}\n");
+    assert!(text.contains(&wanted), "{text}");
     assert!(
         text.contains("web/dist/out  ignored by Git, eligible for automatic tracking on Linux"),
         "{text}"
@@ -306,34 +282,30 @@ fn the_report_names_each_file_the_pass_leaves_out_with_its_line() {
     assert!(text.contains("another program"), "{text}");
 }
 
-/// The watch begins before the steps, so what only a step reads is named too. What a step made and
-/// the target reads is its declared output, which counts already.
+/// The watch begins before the recipes, so what only a recipe reads is named too. What it made and
+/// the check reads is in its `writes`, which count already.
 #[test]
-fn a_file_that_only_a_step_reads_is_named() {
-    let sample = Sample::new();
-    sample.write(
-        "fastgate.toml",
-        r#"
-[boundary.front]
-paths = ["web/**"]
-[step.schema]
-command = ["sh", "-c", "mkdir -p web/dist && cat web/input api/schema.sql > web/dist/out"]
-outputs = ["web/dist/**"]
-[target.ui]
-boundary = "front"
-runner = "command"
-command = ["sh", "-c", "cat web/dist/out > /dev/null"]
-needs = ["schema"]
-"#,
-    );
+fn a_file_that_only_a_recipe_reads_is_named() {
+    let sample = Sample::with_config(&[
+        (
+            "boundaries/front.yaml",
+            "paths: ['web/**']\ncustom:\n  ui:\n    type: test\n    recipes: [schema]\n    \
+             run: [sh, -c, 'cat web/dist/out > /dev/null']\n    reads: []\n",
+        ),
+        (
+            "recipes/schema.yaml",
+            "run: [sh, -c, 'mkdir -p web/dist && cat web/input api/schema.sq? > web/dist/out']\n\
+             reads: [web/input]\nwrites: ['web/dist/**']\n",
+        ),
+    ]);
     sample.write(".gitignore", "/web/dist/\n");
     sample.write("web/input", "own");
     sample.write("api/schema.sql", "the other lane's");
-    commit(sample.dir.path(), "a step before the target");
+    commit(sample.dir.path(), "a recipe before the check");
     let expected: BTreeMap<String, String> =
-        [("api/schema.sql".to_owned(), "target.ui reads".to_owned())].into();
+        [("api/schema.sql".to_owned(), "custom.ui reads".to_owned())].into();
     for made in ["for the first time", "again"] {
-        let (doc, exit) = audit(&sample, "ui");
+        let (doc, exit) = audit(&sample, "front.ui");
         assert_eq!(exit, 0, "{made}: {doc}");
         assert_eq!(doc["reads"]["complete"], true, "{made}: {doc}");
         assert_eq!(doc["reads"]["run"]["status"], "passed", "{made}: {doc}");
@@ -341,56 +313,49 @@ needs = ["schema"]
     }
 }
 
-/// With `docs = "include"` every tracked doc counts like any other file, so a read of one is not
-/// reported; the files the key still leaves out are.
+/// Where `.fastignore` takes the docs in, every tracked doc counts like any other file, so a read of
+/// one is not reported; the files the key still leaves out are.
 #[test]
 fn with_docs_included_a_tracked_doc_is_counted_and_not_reported() {
-    let sample = project_with(
-        "web/README.md api/input.tx?",
-        "[boundaries]\ndocs = \"include\"\n",
-    );
-    let (doc, exit) = audit(&sample, "ui");
+    let sample = project("web/README.m? api/input.tx?");
+    sample.write(".fastignore", "!*.md\n");
+    commit(sample.dir.path(), "the docs count");
+    let (doc, exit) = audit(&sample, "front.ui");
     assert_eq!(exit, 0, "{doc}");
     let expected: BTreeMap<String, String> =
-        [("api/input.txt".to_owned(), "target.ui reads".to_owned())].into();
+        [("api/input.txt".to_owned(), "custom.ui reads".to_owned())].into();
     assert_eq!(named(&doc), expected, "{doc}");
 }
 
-/// A tracked doc that a test reads and the config does not name is not counted. The line for a
-/// boundary goes at the top of its own file, which has no table of its name. Committed, it counts
-/// the doc.
+/// A tracked doc that a test reads and the config does not name is not counted. The printed line goes
+/// below the check in the file of its boundary. Committed, it counts the doc.
 #[test]
-fn an_include_is_printed_for_the_boundarys_own_file() {
+fn a_printed_line_counts_a_doc_once_it_is_committed() {
     let sample = project("web/README.m?");
     run(&sample, "fresh");
     sample.write("web/README.md", "not counted yet");
     run(&sample, "reused");
-    let file = ".fastgate/boundaries/front.toml";
-    let (doc, exit) = audit(&sample, "ui");
+    let (doc, exit) = audit(&sample, "front.ui");
     assert_eq!(exit, 0, "{doc}");
     let lines = doc["reads"]["lines"].as_array().unwrap();
     let [line] = lines.as_slice() else {
         panic!("one line: {doc}");
     };
-    let include = "include = [\"web/README.md\"]";
-    assert_eq!(
-        (&line["file"], &line["section"], &line["line"]),
-        (&Value::from(file), &Value::Null, &Value::from(include)),
-        "{doc}"
-    );
-    assert_eq!(line["table"], "boundary.front", "{doc}");
+    let reads = "reads: [\"web/README.md\"]";
+    let places = ["file", "section", "table", "line"].map(|key| line[key].as_str());
+    let wanted = [FRONT, "custom.ui", "custom.ui", reads].map(Some);
+    assert_eq!(places, wanted, "{doc}");
     let out = sample
         .kept_command()
-        .args(["check", "--reads", "ui"])
+        .args(["check", "--reads", "front.ui"])
         .output()
         .unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
-    let wanted = format!(
-        "commit these lines in {file}:\n\n# at the top of the file, above its first [table]\n{include}\n"
-    );
+    let wanted = format!("commit these lines in {FRONT}:\n\ncustom:\n  ui:\n    {reads}\n");
     assert!(text.contains(&wanted), "{text}");
-    let held = std::fs::read_to_string(sample.dir.path().join(file)).unwrap();
-    sample.write(file, &format!("{include}\n{held}"));
+    let held = std::fs::read_to_string(sample.dir.path().join(FRONT)).unwrap();
+    assert!(held.contains("reads: []"), "{held}");
+    sample.write(FRONT, &held.replace("reads: []", reads));
     commit(sample.dir.path(), "the printed line");
     run(&sample, "fresh");
     run(&sample, "reused");
@@ -437,7 +402,7 @@ fn the_report_changes_no_pass() {
         records(&before) > 0,
         "the pass learned the ignored file: {names:?}"
     );
-    let (doc, exit) = audit(&sample, "ui");
+    let (doc, exit) = audit(&sample, "front.ui");
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(doc["reads"]["run"]["status"], "passed", "{doc}");
     // The learned record claims no file: the audit reports what a pass counts with no record.
@@ -461,7 +426,7 @@ fn the_report_changes_no_pass() {
     run(&sample, "reused");
 }
 
-/// A target that does not exist, or no name, is a usage error.
+/// A check that does not exist, or no name, is a usage error.
 #[test]
 fn an_unknown_or_missing_target_is_exit_2() {
     let sample = project("web/input");
@@ -488,7 +453,7 @@ fn an_audit_counts_protected_ignored_reads_without_naming_them_in_config_lines()
     for json in [true, false] {
         let mut command = sample.kept_command();
         command
-            .args(["check", "--reads", "ui"])
+            .args(["check", "--reads", "front.ui"])
             .env("GITHUB_TOKEN", token);
         if json {
             command.arg("--json");

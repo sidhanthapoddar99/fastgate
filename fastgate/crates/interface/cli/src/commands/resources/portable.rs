@@ -41,7 +41,40 @@ fn external<'a>(loaded: &Loaded, jobs: impl Iterator<Item = &'a JobId>) -> Optio
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fastgate_workspace::config::{Find, LoadOptions, load};
+    use fastgate_workspace::config::{Find, LoadOptions, load, test_project};
+
+    /// Why macOS refuses a check with this service, if it does.
+    fn refused(service: &str) -> Option<String> {
+        let dir = tempfile::tempdir().unwrap();
+        let services = format!("services:\n  server: {{ {service} }}\n");
+        let boundary = "paths: ['**']\ncustom:\n  \
+                        a: { type: test, run: ['true'], reads: [], resources: [web] }\n";
+        test_project::write(
+            dir.path(),
+            &[
+                ("resources/web.yaml", &services),
+                ("boundaries/api.yaml", boundary),
+            ],
+        );
+        let find = Find::Upward(dir.path().to_owned());
+        let loaded = load(&LoadOptions::files_only(find)).unwrap();
+        let jobs = loaded.config.graph.leaves("api.a").unwrap();
+        external(&loaded, jobs.iter().map(|leaf| &leaf.id))
+    }
+
+    #[test]
+    fn only_a_service_that_ends_with_the_run_is_taken() {
+        let watched = "run: [{ run: ['true'], background: true }], ready: ['true']";
+        assert_eq!(refused(watched), None);
+        for service in [
+            "run: ['true'], cleanup: ['true']",
+            "run: ['true']",
+            &format!("{watched}, refresh: {{ run: ['true'], cleanup: ['true'] }}"),
+        ] {
+            let why = refused(service).unwrap_or_else(|| panic!("{service} stays on"));
+            assert!(why.contains("`web.server` needs Linux"), "{why}");
+        }
+    }
 
     const START: &str = "inputs: []\nstart: [{run: ['true']}]\n";
 

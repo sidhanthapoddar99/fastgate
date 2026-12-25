@@ -18,6 +18,7 @@ use fastgate_cache::ordinary::{
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::{
     Find, LoadOptions, Loaded, Run as TargetConfig, RunKind, RustGroup, RustTargets, load,
+    test_project,
 };
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -77,10 +78,11 @@ fn note_tuple(
     )
 }
 
-/// A checkout of Rust targets, each over the package folder of its own name, with a home for their
-/// passes and a stub `cargo` on the search path they run with.
+/// A checkout of Rust packages, each with a boundary of its name and one check in it, with a home for
+/// their passes and a stub `cargo` on the search path they run with.
 struct Checkout {
     dir: tempfile::TempDir,
+    /// The checks, such as `a.unit` of the package `a`.
     names: Vec<String>,
     loaded: Loaded,
     home: Home,
@@ -89,40 +91,41 @@ struct Checkout {
 }
 
 impl Checkout {
-    /// These targets all count the same sources plus their own declared reads.
-    fn new(names: Vec<String>, reads: impl Fn(&str) -> &'static str) -> Self {
-        Self::with_sources(names, reads, |_| "**/*.rs".to_owned())
+    /// The checks of these `packages` all count the same sources and the file that each one reads.
+    fn new(packages: Vec<String>, reads: impl Fn(&str) -> &'static str) -> Self {
+        Self::with_sources(packages, reads, |_| "**/*.rs".to_owned())
     }
 
-    /// The read and the source glob may vary independently for each target.
+    /// The read and the source glob may vary independently for each package.
     fn with_sources(
-        names: Vec<String>,
+        packages: Vec<String>,
         reads: impl Fn(&str) -> &'static str,
         sources: impl Fn(&str) -> String,
     ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("repo");
-        fs::create_dir(&root).unwrap();
-        let mut config = String::new();
-        for name in &names {
-            let read = reads(name);
-            let source = sources(name);
-            config.push_str(&format!(
-                "[boundary.{name}-src]\npaths = ['{source}', 'Cargo.toml']\n\
-                 [target.{name}]\nboundary = '{name}-src'\nrunner = \"rust\"\npackages = [\"{name}\"]\n\
-                 cache-inputs = \"declared\"\nreads = [\"{read}\"]\n\n"
-            ));
-            fs::write(root.join(read), "before\n").unwrap();
+        let boundary = |name: &String| {
+            let (read, source) = (reads(name), sources(name));
+            let text = format!(
+                "language: rust\nroot: .\npaths: ['{source}', Cargo.toml]\n\
+                 lint: false\nformat: false\ntypecheck: false\n\
+                 test:\n  unit: {{ packages: [{name}], reads: [{read}] }}\n"
+            );
+            (format!("boundaries/{name}.yaml"), text)
+        };
+        let config: Vec<_> = packages.iter().map(boundary).collect();
+        let config: Vec<_> = config.iter().map(|(at, text)| (&**at, &**text)).collect();
+        test_project::write(&root, &config);
+        for name in &packages {
+            fs::write(root.join(reads(name)), "before\n").unwrap();
             fs::create_dir(root.join(name)).unwrap();
             fs::write(root.join(name).join("lib.rs"), format!("// {name}\n")).unwrap();
         }
-        fastgate_workspace::config::migrate::write_test_project(root.join("fastgate.toml"), config)
-            .unwrap();
         fs::write(root.join("Cargo.toml"), "[workspace]\n").unwrap();
         committed_checkout(&root);
         let loaded = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
         Self {
-            names,
+            names: packages.iter().map(|name| format!("{name}.unit")).collect(),
             home: Home::fixture(dir.path().join("home")),
             project: ProjectId::from_git_common_dir(&loaded.root.join(".git")),
             env: stub_cargo_env(dir.path()),
@@ -192,12 +195,12 @@ fn a_part_that_ran_without_a_key_cannot_look_complete() {
     let dir = checkout.claim("audit");
     let mut run = checkout.run(&checkout.home, &dir, &languages);
     run.audit_reads();
-    run.refuse("part", "the part had no key");
+    run.refuse("part.unit", "the part had no key");
     run.part_ended(&passing_report(&checkout.names).targets[0]);
     let finished = run.finish(&passing_report(&["parent"]), Ok(()));
     assert_eq!(finished.audits.len(), 1);
     let audit = &finished.audits[0];
-    assert_eq!(audit.target, "part");
+    assert_eq!(audit.target, "part.unit");
     assert_eq!(audit.unwatched.as_deref(), Some("the part had no key"));
 }
 
@@ -205,14 +208,14 @@ fn a_part_that_ran_without_a_key_cannot_look_complete() {
 #[test]
 fn a_unit_that_is_red_as_a_part_or_as_a_target_stores_no_pass() {
     let red = || {
-        let mut report = passing_report(&["unit"]);
+        let mut report = passing_report(&["a.unit"]);
         report.targets[0].status = TargetStatus::Failed;
         report.targets[0].cases[0].status = CaseStatus::Failed;
         report
     };
-    let green = || passing_report(&["unit"]);
+    let green = || passing_report(&["a.unit"]);
     for (part, target) in [(green(), red()), (red(), green())] {
-        let checkout = Checkout::new(vec!["unit".into()], |_| "input");
+        let checkout = Checkout::new(vec!["a".into()], |_| "input");
         let lang = StubRust::default();
         let languages = Languages::new().with(&lang);
         let dir = checkout.claim("run");
@@ -302,28 +305,29 @@ impl Language for StubRust {
     }
 }
 
-/// The run of the target `t` of `checkout`, narrowed to the package `u`.
+/// The run of the check `t.unit` of `checkout`, narrowed to the package `u`.
 fn narrowed(checkout: &Checkout) -> BTreeMap<String, TargetConfig> {
-    let mut run = checkout.loaded.config.runs["t"].clone();
+    let mut run = checkout.loaded.config.runs["t.unit"].clone();
     let RunKind::Rust(rust) = &mut run.kind else {
         panic!("a Rust target");
     };
     rust.build.packages = vec!["u".into()];
-    BTreeMap::from([("t".into(), run)])
+    BTreeMap::from([("t.unit".into(), run)])
 }
 
 #[test]
 fn a_pass_of_the_whole_target_answers_a_part_and_is_not_drawn_for_a_check() {
     let names = ["t", "u"].map(str::to_owned).to_vec();
-    let checkout = Checkout::new(names.clone(), |_| "read.txt");
-    checkout.prime(&names[..1]);
+    let checkout = Checkout::new(names, |_| "read.txt");
+    let one = &checkout.names[..1];
+    checkout.prime(one);
     let scoped = narrowed(&checkout);
     let (lang, dir) = (StubRust::default(), checkout.claim("part"));
     let languages = Languages::new().with(&lang);
     let mut run = checkout.run_of(&scoped, &checkout.home, &dir, &languages);
     run.checks = super::check::Checks::One(SampleRate::ALWAYS);
-    let decided = run.decide_all(&checkout.asked(&names[..1]));
-    assert!(decided.reused.contains_key("t") && decided.sampled.is_empty());
+    let decided = run.decide_all(&checkout.asked(one));
+    assert!(decided.reused.contains_key("t.unit") && decided.sampled.is_empty());
 }
 
 /// A key's selector, parts and variables, which `VerdictKey` does not compare itself.
@@ -337,7 +341,7 @@ fn bytes(key: &VerdictKey) -> Bytes {
     )
 }
 
-/// The key that the store makes by itself for each build of `t`, from one look at its inputs.
+/// The key that the store makes by itself for each build of `t.unit`, from one look at its inputs.
 struct EachBuild {
     /// Of the part that the run narrows `t` to, built alone and with the group.
     part: Option<[Bytes; 2]>,
@@ -402,14 +406,14 @@ fn keys_and_each_build(
     (made.map(|key| key.map(bytes)), each)
 }
 
-/// Lets `t` take its tests from one build of `t` and `u` or from its own.
+/// Lets `t.unit` take its tests from one build with `u.unit` or from its own.
 fn share_a_build(loaded: &mut Loaded) {
-    let held = loaded.config.runs.get_mut("t").expect("t");
+    let held = loaded.config.runs.get_mut("t.unit").expect("t.unit");
     let RunKind::Rust(rust) = &mut held.kind else {
         panic!("a Rust target");
     };
     rust.build.group = Some(Box::new(RustGroup {
-        members: vec!["t".into(), "u".into()],
+        members: vec!["t.unit".into(), "u.unit".into()],
         packages: vec!["t".into(), "u".into()],
         features: Vec::new(),
         targets: RustTargets::default(),
@@ -445,7 +449,7 @@ fn a_pass_answers_only_a_run_that_makes_its_build() {
         let mut run = checkout.run(&checkout.home, &dir, &known);
         run.part_of("another run than those below");
         run.decide_all(&checkout.asked(one));
-        run.mark("t", Mark::Start);
+        run.mark("t.unit", Mark::Start);
         let mut report = passing_report(one);
         report.targets[0].build_mode = Some(made);
         assert_eq!(run.finish(&report, Ok(())).stored.len(), 1);
@@ -470,13 +474,13 @@ fn a_pass_answers_only_a_run_that_makes_its_build() {
                 let mut run = drawn_run(whole);
                 let reused = run.decide_all(&checkout.asked(one)).reused;
                 let expected = answered.contains(&from);
-                assert_eq!(reused.contains_key("t"), expected, "{made} {from:?}");
-                let reply = run.graph_replies().remove("t").expect("a reply");
+                assert_eq!(reused.contains_key("t.unit"), expected, "{made} {from:?}");
+                let reply = run.graph_replies().remove("t.unit").expect("a reply");
                 let graph = expected && (made == "alone" || from.is_some());
                 let proved = matches!(reply, Reply::Proved(_));
                 assert_eq!(proved, graph, "{made} {from:?}: {reply:?}");
                 if let (false, Some(from)) = (expected, from) {
-                    let why = &run.decisions["t"].1.why;
+                    let why = &run.decisions["t.unit"].1.why;
                     let says = match from {
                         HeldBuild => "the build folder decides",
                         OwnBuild => "this run builds the target's own packages alone",
@@ -505,7 +509,7 @@ fn keys_equal_one_verdict_key_per_build() {
         let mut run = checkout.run_of(&scoped, &checkout.home, &dir, &languages);
         keys_and_each_build(&mut run, &asked)
     };
-    let [part, _] = each.part.expect("the run narrows `t`");
+    let [part, _] = each.part.expect("the run narrows `t.unit`");
     assert_ne!(part, each.alone, "a part and its whole target key apart");
     assert_eq!(made, [Some(part), None, Some(each.alone), Some(each.any)]);
 
@@ -514,7 +518,7 @@ fn keys_equal_one_verdict_key_per_build() {
         let (scoped, dir) = (narrowed(&checkout), checkout.claim("keys-part-held"));
         let mut run = checkout.run_of(&scoped, &checkout.home, &dir, &languages);
         let (made, each) = keys_and_each_build(&mut run, &asked);
-        let [part, grouped] = each.part.expect("the run narrows `t`");
+        let [part, grouped] = each.part.expect("the run narrows `t.unit`");
         assert_ne!(part, grouped, "`u` can turn on features for the part too");
         let own = [Some(part), Some(grouped)];
         assert_eq!(made[..2], own);
@@ -531,7 +535,7 @@ fn keys_equal_one_verdict_key_per_build() {
     );
 }
 
-/// `count` target names that start with `prefix`.
+/// `count` package names that start with `prefix`.
 fn names(prefix: &str, count: usize) -> Vec<String> {
     (0..count).map(|i| format!("{prefix}{i}")).collect()
 }
@@ -597,12 +601,12 @@ fn file_edited_between_looks_refuses_only_its_readers() {
     });
 
     let reused: BTreeSet<&str> = decided.reused.keys().map(String::as_str).collect();
-    assert_eq!(reused, BTreeSet::from(["c", "d"]));
+    assert_eq!(reused, BTreeSet::from(["c.unit", "d.unit"]));
     let notes = run.decisions;
-    assert!(notes["a"].1.state == VerdictState::Fresh);
-    assert!(notes["b"].1.state == VerdictState::Fresh);
-    assert!(notes["c"].1.state == VerdictState::Reused);
-    assert!(notes["d"].1.state == VerdictState::Reused);
+    assert!(notes["a.unit"].1.state == VerdictState::Fresh);
+    assert!(notes["b.unit"].1.state == VerdictState::Fresh);
+    assert!(notes["c.unit"].1.state == VerdictState::Reused);
+    assert!(notes["d.unit"].1.state == VerdictState::Reused);
 }
 
 /// Another run was red over the same files after this one found their pass.
@@ -618,12 +622,12 @@ fn a_failure_between_the_looks_refuses_the_pass_it_ended() {
     let decided = run.decide_all_with(&checkout.asked(&checkout.names), || {
         let beside = checkout.claim("beside");
         let mut red = checkout.run(&checkout.home, &beside, &languages);
-        let asked = checkout.asked(&["a".to_owned()]).into_iter();
+        let asked = checkout.asked(&checkout.names[..1]).into_iter();
         let asked = asked.map(|(name, environment)| (name, environment, Vec::new()));
         red.failed(asked.collect(), &BTreeSet::new(), None);
     });
     let reused: Vec<&str> = decided.reused.keys().map(String::as_str).collect();
-    assert_eq!(reused, ["b"]);
+    assert_eq!(reused, ["b.unit"]);
 }
 
 /// Only a decision whose passes a later look confirms starts from a listing a reader made.
@@ -797,10 +801,10 @@ fn a_panicking_snapshot_worker_never_becomes_a_reused_pass() {
     let decided = run.decide_all(&checkout.asked(&checkout.names));
 
     assert!(
-        !decided.reused.contains_key("r2"),
+        !decided.reused.contains_key("r2.unit"),
         "a target whose confirm snapshot panicked must never be reused"
     );
-    assert!(run.decisions["r2"].1.state == VerdictState::Fresh);
+    assert!(run.decisions["r2.unit"].1.state == VerdictState::Fresh);
     assert_eq!(decided.reused.len(), 5);
 }
 
@@ -837,9 +841,9 @@ fn a_runner_can_only_read_the_same_question_in_the_same_environment_and_phase() 
     let mut run = checkout.run(&checkout.home, &dir, &languages);
     let query = ToolQuery::new("git", ["--version"], &checkout.loaded.root);
     let env = &checkout.env;
-    assert!(run.probes("t").is_none());
+    assert!(run.probes("t.unit").is_none());
     run.decide_all(&checkout.asked(&checkout.names));
-    let probes = run.probes("t").expect("a pending target");
+    let probes = run.probes("t.unit").expect("a pending target");
     assert!(
         probes
             .get(&query, env)
@@ -855,7 +859,7 @@ fn a_runner_can_only_read_the_same_question_in_the_same_environment_and_phase() 
     assert!(probes.get(&other, env).is_none());
     fastgate_base::started::count();
     run.commands_ended();
-    assert!(run.probes("t").unwrap().get(&query, env).is_none());
+    assert!(run.probes("t.unit").unwrap().get(&query, env).is_none());
     assert_eq!(run.answers.calls(), 1, "a lookup starts no tool");
 }
 
@@ -884,11 +888,12 @@ fn preparation_cannot_accept_a_missing_worker_and_coordinator_snapshot() {
     let dir = checkout.claim("proof");
     let mut run = checkout.run(&checkout.home, &dir, &languages);
     assert!(
-        run.verify_preparation("a", None, &Default::default())
+        run.verify_preparation("a.unit", None, &Default::default())
             .is_err()
     );
 }
 
+mod old_form;
 mod past_step;
 mod preparation;
 mod refused;

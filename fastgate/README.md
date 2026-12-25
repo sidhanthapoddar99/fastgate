@@ -374,12 +374,10 @@ first-attempt pass. Fastgate also recognizes the `flakyFailure`,
 Fastgate runs each Rust case once. For a `custom`
 without a report, fastgate uses the whole command's exit status.
 
-To run the live reporter fixtures, set `FG_RETRY_VITEST_MODULES` to the `node_modules` directory of a
-Vitest 5.1.2 npm install with its lockfile and put Node on PATH.
+To run the live reporter fixtures with the pinned Node and Vitest of [live-tools](live-tools/README.md):
 
 ```sh
-../scripts/common/memory-scope.sh -- cargo test --locked \
-  -p fastgate --test integration runners::retry_reporters -- --ignored
+../scripts/common/memory-scope.sh -- bash ../scripts/release/live-tests.sh runners::retry_reporters
 ```
 
 ### Lock files

@@ -1,7 +1,7 @@
-//! A run over a changed data file, for a Rust target that says who reads such files.
+//! A run over a changed data file, for a Rust target whose `data-readers` say who reads such files.
 
 use super::json_with;
-use super::scope::{assert_builds, scoped_workspace};
+use super::scope::{assert_builds, scoped_crates};
 use crate::common::{LIGHT_JOBS, Sample, commit, fixture, write};
 use std::{fs, path::PathBuf};
 
@@ -17,7 +17,7 @@ struct Project {
 
 impl Project {
     fn new(readers: &str) -> Self {
-        let sample = scoped_workspace();
+        let sample = scoped_crates(Sample::new());
         let root = sample.dir.path();
         for file in [
             "provider/data/x.txt",
@@ -80,13 +80,6 @@ impl Project {
     fn commit(&self) {
         commit(self.sample.dir.path(), "the change");
     }
-}
-
-#[test]
-fn a_data_file_runs_every_package_while_the_target_does_not_say_who_reads_it() {
-    let project = Project::new("");
-    project.edit("provider/data/x.txt");
-    project.builds(&[]);
 }
 
 #[test]

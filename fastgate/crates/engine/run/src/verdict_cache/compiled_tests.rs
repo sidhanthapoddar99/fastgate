@@ -1,7 +1,7 @@
 //! The stamps a pass takes for what its build read beyond the declared inputs.
 
 use super::compiled;
-use super::shared_build_tests::{CONFIG, snapshot_fixture};
+use super::shared_build_tests::{configure, snapshot_fixture};
 use super::tests::committed_checkout;
 use fastgate_cache::input::{InputKind, InputStamp, declared_input, verify_inputs_at};
 use fastgate_reuse::compiled::{CompiledDigest, CompiledInputs};
@@ -23,8 +23,7 @@ fn extra_compiled_stamps(
 fn extra_compiled_stamps_catch_each_change_to_what_the_build_read() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    fastgate_workspace::config::migrate::write_test_project(root.join("fastgate.toml"), CONFIG)
-        .unwrap();
+    configure(root);
     std::fs::write(root.join("in.txt"), "ok").unwrap();
     committed_checkout(root);
     std::fs::create_dir_all(root.join("proto")).unwrap();
@@ -139,8 +138,7 @@ fn only_the_compilers_own_sources_need_no_stamp() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, "x").unwrap();
     }
-    fastgate_workspace::config::migrate::write_test_project(root.join("fastgate.toml"), CONFIG)
-        .unwrap();
+    configure(&root);
     committed_checkout(&root);
     let mut snap = snapshot_fixture("rustc 1.100.1", &root);
     let rustc = declared_input(&root, prefix.join("bin/rustc"), InputKind::Executable).unwrap();
@@ -191,11 +189,7 @@ mod linked {
             std::fs::create_dir_all(base.join(name).parent().unwrap()).unwrap();
             std::fs::write(base.join(name), text).unwrap();
         }
-        fastgate_workspace::config::migrate::write_test_project(
-            base.join("repo/fastgate.toml"),
-            CONFIG,
-        )
-        .unwrap();
+        configure(&root);
         symlink(base.join("home/registry/a"), root.join("away")).unwrap();
         symlink("home/registry/a", root.join("near")).unwrap();
         symlink("two", root.join("current")).unwrap();
@@ -252,8 +246,7 @@ mod linked {
             std::fs::write(path, "x").unwrap();
         }
         symlink("../guide.md", root.join("crate/latest.md")).unwrap();
-        fastgate_workspace::config::migrate::write_test_project(root.join("fastgate.toml"), CONFIG)
-            .unwrap();
+        configure(&root);
         committed_checkout(&root);
         let snap = snapshot_fixture("rustc 1.100.1", &root);
         let digest = CompiledDigest::File(Sha256::digest(b"x").into());

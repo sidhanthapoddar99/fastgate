@@ -13,19 +13,23 @@ fn a_pass_that_another_run_stored_between_the_looks_is_not_taken_for_the_first_o
     // It started before there was a pass.
     let beside = checkout.claim("beside");
     let mut other = checkout.run(&checkout.home, &beside, &languages);
-    let of_a = ["a".to_owned()];
-    assert!(other.decide_all(&checkout.asked(&of_a)).reused.is_empty());
+    let of_a = &checkout.names[..1];
+    assert!(other.decide_all(&checkout.asked(of_a)).reused.is_empty());
     checkout.prime(&checkout.names);
 
     let run_dir = checkout.claim("check");
     let mut run = checkout.run(&checkout.home, &run_dir, &languages);
     let decided = run.decide_all_with(&checkout.asked(&checkout.names), || {
-        let mut report = passing_report(&of_a);
-        report.targets[0].cases[0].result.id = crate::CaseId("a::renamed".into());
+        let mut report = passing_report(of_a);
+        report.targets[0].cases[0].result.id = crate::CaseId("a.unit::renamed".into());
         let finished = other.finish(&report, Ok(()));
-        assert!(finished.stored.contains("a"), "{}", finished.notes["a"].why);
+        assert!(
+            finished.stored.contains("a.unit"),
+            "{}",
+            finished.notes["a.unit"].why
+        );
     });
     let reused: Vec<&str> = decided.reused.keys().map(String::as_str).collect();
-    assert_eq!(reused, ["b"]);
-    assert!(run.decisions["a"].1.state == VerdictState::Fresh);
+    assert_eq!(reused, ["b.unit"]);
+    assert!(run.decisions["a.unit"].1.state == VerdictState::Fresh);
 }

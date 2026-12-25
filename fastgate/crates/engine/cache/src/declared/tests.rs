@@ -1,6 +1,6 @@
 use super::*;
 use crate::input::compare_inputs;
-use fastgate_workspace::config::{Find, LoadOptions, load};
+use fastgate_workspace::config::{Find, LoadOptions, load, test_project};
 use std::{fs, sync::Arc, time::Duration};
 
 // Its search path and the tool link it makes use Unix paths.
@@ -22,44 +22,35 @@ pub(crate) mod whole;
 struct Fixture {
     _repo: tempfile::TempDir,
     project: fastgate_workspace::config::Loaded,
-    /// The one text the project's config files were written from.
-    config: String,
+}
+
+/// A boundary of `paths` whose check `t` is a command that reads `reads` too. Both are entries of a
+/// list, as the file has them.
+fn boundary(paths: &str, reads: &str) -> String {
+    format!(
+        "paths: [{paths}]\ncustom:\n  t: {{ type: test, run: [/bin/sh, test.sh], reads: [{reads}] }}\n"
+    )
 }
 
 impl Fixture {
-    fn new(folder: &str, selection: &str, path: Option<&str>) -> Self {
-        Self::in_repo(crate::test_temp::tempdir(), folder, selection, path)
+    fn new(folder: &str, when: &str, path: Option<&str>) -> Self {
+        Self::in_repo(crate::test_temp::tempdir(), folder, when, path)
     }
 
-    fn in_repo(repo: tempfile::TempDir, folder: &str, selection: &str, path: Option<&str>) -> Self {
+    fn in_repo(repo: tempfile::TempDir, folder: &str, when: &str, path: Option<&str>) -> Self {
         let root = repo.path().join(folder);
         fs::create_dir_all(&root).unwrap();
-        let path = path.unwrap_or("test.sh");
-        let config = format!(
-            r#"
-[boundary.single]
-paths = ["unit.sh"]
-[boundary.suite]
-paths = ["{path}"]
-
-[target.unit]
-boundary = "single"
-runner = "command"
-command = ["/bin/true"]
-
-[target.t]
-boundary = "suite"
-runner = "command"
-selection = "{selection}"
-cache-inputs = "declared"
-command = ["/bin/sh", "test.sh"]
-"#
+        let suite = boundary(path.unwrap_or("test.sh"), "") + &format!("when: {when}\n");
+        test_project::write(
+            &root,
+            &[
+                (
+                    "boundaries/single.yaml",
+                    "paths: [unit.sh]\ncustom:\n  unit: { type: test, run: [/bin/true], reads: [] }\n",
+                ),
+                ("boundaries/suite.yaml", &suite),
+            ],
         );
-        fastgate_workspace::config::migrate::write_test_project(
-            root.join("fastgate.toml"),
-            &config,
-        )
-        .unwrap();
         fs::write(root.join("unit.sh"), "exit 0\n").unwrap();
         fs::write(root.join("test.sh"), "exit 0\n").unwrap();
         fs::write(root.join("owned-by-t.txt"), "stable\n").unwrap();
@@ -71,7 +62,6 @@ command = ["/bin/sh", "test.sh"]
         Self {
             _repo: repo,
             project,
-            config,
         }
     }
 
@@ -109,11 +99,14 @@ fn request_for_project<'a>(
     root: &'a Path,
     tools: &'a [String],
 ) -> Request<'a> {
+    let mut names = project.config.runs.keys().map(String::as_str);
+    let name = names.find(|name| name.ends_with(".t"));
+    let name = name.expect("the check `t` of a boundary");
     Request {
         root,
-        cwd: project.config.runs["t"].cwd.as_deref().unwrap_or(root),
+        cwd: project.config.runs[name].cwd.as_deref().unwrap_or(root),
         compiled: &project.compiled,
-        targets: BTreeSet::from(["t"]),
+        targets: BTreeSet::from([name]),
         tools,
         configs: std::slice::from_ref(&project.file),
         // A Unix search path reads as one bad folder name on Windows.
@@ -127,17 +120,24 @@ fn request_for_project<'a>(
     }
 }
 
+/// The full name of the one check that `request` is for.
+fn asked<'a>(request: &Request<'a>) -> &'a str {
+    let mut names = request.targets.iter();
+    names.next().copied().expect("one check")
+}
+
 /// What a pass keys for `request`, with what a language derived, in a listing of its own.
 fn verdict(request: &Request<'_>, derived: &Derived<'_>) -> Result<RunInputs, Unkeyable> {
     collect_shared_verdict(request, derived, &look(request)?, deadline())
 }
 
-/// What a run of the target `t` is keyed by: the checkout as far as its boundary reaches.
+/// What a run of the check `t` is keyed by: the checkout as far as its boundary reaches.
 fn keyed(request: &Request<'_>, derived: &Derived<'_>) -> Result<RunInputs, Unkeyable> {
     let place = Arc::new(place(request));
-    let listing = Listing::look_scoped(place, deadline(), request.project, ["t"], false)?;
+    let listing =
+        Listing::look_scoped(place, deadline(), request.project, [asked(request)], false)?;
     let mut inputs = collect_shared_verdict(request, derived, &listing, deadline())?;
-    inputs.scope_to_boundary(request, "t", &listing.outputs(request)?)?;
+    inputs.scope_to_boundary(request, asked(request), &listing.outputs(request)?)?;
     Ok(inputs)
 }
 
@@ -222,25 +222,25 @@ fn git(root: &Path, args: &[&str]) {
 
 #[test]
 fn review_regression_a_declared_subproject_rechecks_its_script() {
-    let fixture = Fixture::new("sub", "default", Some("test.sh"));
+    let fixture = Fixture::new("sub", "always", Some("test.sh"));
     assert!(fixture.moves("test.sh", "exit 1\n"));
 }
 
 #[test]
 fn review_regression_a_declared_subproject_rechecks_its_lockfile() {
-    let fixture = Fixture::new("sub", "default", Some("test.sh"));
+    let fixture = Fixture::new("sub", "always", Some("test.sh"));
     assert!(fixture.moves("Cargo.lock", "# changed\n"));
 }
 
 #[test]
-fn review_regression_a_declared_opt_in_target_rechecks_its_owned_script() {
-    let fixture = Fixture::new("", "opt-in", Some("test.sh"));
+fn review_regression_a_check_that_runs_when_asked_rechecks_its_owned_script() {
+    let fixture = Fixture::new("", "asked", Some("test.sh"));
     assert!(fixture.moves("test.sh", "exit 1\n"));
 }
 
 #[test]
-fn review_regression_a_declared_affected_target_rechecks_its_owned_script() {
-    let fixture = Fixture::new("", "affected", Some("test.sh"));
+fn review_regression_a_check_that_runs_on_a_change_rechecks_its_owned_script() {
+    let fixture = Fixture::new("", "change", Some("test.sh"));
     assert!(fixture.moves("test.sh", "exit 1\n"));
 }
 
@@ -252,7 +252,7 @@ fn symlinked_project_roots_still_hash_working_file_bytes() {
         os::unix::fs::symlink,
     };
 
-    let fixture = Fixture::new("", "default", Some("test.sh"));
+    let fixture = Fixture::new("", "always", Some("test.sh"));
     let aliases = tempfile::tempdir().unwrap();
     let alias = aliases.path().join("checkout");
     symlink(&fixture.project.root, &alias).unwrap();
@@ -275,26 +275,22 @@ fn symlinked_project_roots_still_hash_working_file_bytes() {
 
 #[test]
 fn a_declared_pass_compares_the_consuming_checkout_inventory() {
-    let first = Fixture::new("sub", "default", Some("test.sh"));
-    let other = Fixture::new("sub", "default", Some("test.sh"));
+    let first = Fixture::new("sub", "always", Some("test.sh"));
+    let other = Fixture::new("sub", "always", Some("test.sh"));
     let pass = first.keyed().unwrap();
     assert!(same_key(&pass, &other.keyed().unwrap()));
     other.write("Cargo.lock", "# changed\n");
     assert!(!same_key(&pass, &other.keyed().unwrap()));
 }
 
-const EXCLUDED_TREE: &str = r#""app/node_modules", "app/node_modules/**""#;
+const WITHOUT_PACKAGES: &str = "test.sh, 'app/**', '!app/node_modules', '!app/node_modules/**'";
 
-fn owned_tree(except: &str, reads: &str, later: &str) -> Fixture {
-    let mut fixture = Fixture::new("", "default", None);
+/// A project whose check `t` has these paths and reads.
+fn owned_tree(paths: &str, reads: &str) -> Fixture {
+    let mut fixture = Fixture::new("", "always", None);
     let root = &fixture.project.root;
-    let config = format!(
-        "{}\nreads = [{reads}]\n\n[[rule]]\npaths = [\"app/**\"]\nexcept = [{except}]\nowner = \"t\"\n{later}",
-        fixture.config
-    );
-    fastgate_workspace::config::migrate::write_test_project(&fixture.project.file, &config)
-        .unwrap();
-    fixture.config = config;
+    let suite = boundary(paths, reads);
+    test_project::write(root, &[("boundaries/suite.yaml", &suite)]);
     fs::write(root.join(".git/info/exclude"), "/app/\n/dependency/\n").unwrap();
     fs::create_dir_all(root.join("app/node_modules-copy")).unwrap();
     fs::write(root.join("app/node_modules-copy/source.txt"), "before").unwrap();
@@ -303,8 +299,8 @@ fn owned_tree(except: &str, reads: &str, later: &str) -> Fixture {
 }
 
 #[cfg(unix)]
-fn linked_dependencies(except: &str) -> Fixture {
-    let fixture = owned_tree(except, "", "");
+fn linked_dependencies() -> Fixture {
+    let fixture = owned_tree(WITHOUT_PACKAGES, "");
     let root = &fixture.project.root;
     fs::create_dir(root.join("dependency")).unwrap();
     std::os::unix::fs::symlink("../dependency", root.join("app/node_modules")).unwrap();
@@ -314,17 +310,16 @@ fn linked_dependencies(except: &str) -> Fixture {
 #[cfg(unix)]
 #[test]
 fn a_file_outside_the_exclusion_still_invalidates_the_run() {
-    let fixture = linked_dependencies(EXCLUDED_TREE);
+    let fixture = linked_dependencies();
     fixture.track();
     assert!(fixture.moves("app/node_modules-copy/source.txt", "after"));
 }
 
 #[test]
-fn independent_reads_and_owners_still_stamp_files_in_an_excluded_tree() {
+fn reads_and_later_paths_still_stamp_files_in_an_excluded_tree() {
     let fixture = owned_tree(
-        EXCLUDED_TREE,
-        r#""app/node_modules/read.*""#,
-        "\n[[rule]]\npaths = [\"app/node_modules/owned.*\"]\nowner = \"t\"\n",
+        &format!("{WITHOUT_PACKAGES}, 'app/node_modules/owned.*'"),
+        "'app/node_modules/read.*'",
     );
     let names = ["read.txt", "owned.txt", "excluded.txt"];
     let at = |name: &str| format!("app/node_modules/{name}");
@@ -336,11 +331,11 @@ fn independent_reads_and_owners_still_stamp_files_in_an_excluded_tree() {
     assert_eq!(moved, [true, true, false]);
 }
 
-/// A run whose command is computed looks at the whole checkout, where the config's rules count as
-/// they do in a look over one target's files.
+/// A run whose command is computed looks at the whole checkout, where the paths of a boundary count
+/// as they do in a look over one check's files.
 #[test]
 fn a_look_at_the_whole_checkout_holds_the_same_owned_files() {
-    let fixture = owned_tree(EXCLUDED_TREE, "", "");
+    let fixture = owned_tree(WITHOUT_PACKAGES, "");
     fixture.write("app/node_modules/excluded.txt", "before");
     fixture.track();
     let files = || {
@@ -349,7 +344,8 @@ fn a_look_at_the_whole_checkout_holds_the_same_owned_files() {
         let derived = Derived::default();
         let mut wide = collect_shared_verdict(&request, &derived, &listing, deadline()).unwrap();
         let outputs = listing.outputs(&request).unwrap();
-        wide.scope_to_boundary(&request, "t", &outputs).unwrap();
+        wide.scope_to_boundary(&request, asked(&request), &outputs)
+            .unwrap();
         let narrow = fixture.keyed().unwrap();
         assert_eq!(wide.whole().parts()[0], narrow.whole().parts()[0]);
         narrow.whole().parts()[0]

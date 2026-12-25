@@ -22,8 +22,8 @@ struct Engine {
 }
 
 impl Engine {
-    /// The fixture's target, which starts a stack around its tests, with `key` in its table.
-    fn new(key: &str) -> Self {
+    /// The fixture's check, which starts a stack around its tests, with `line` as one more of it.
+    fn new(line: &str) -> Self {
         let mut f = Fixture::new();
         let bin = tempfile::tempdir().unwrap();
         write_script(&bin.path().join("docker"), ENGINE);
@@ -33,10 +33,8 @@ impl Engine {
             &f.root().join("suite.sh"),
             "#!/bin/sh\nset -e\ndocker compose up -d\n./reporter\ndocker compose down -v\n",
         );
-        let config = CONFIG
-            .replace("\"./reporter\"", "\"./suite.sh\"")
-            .replace("cache-inputs = \"declared\"\n", key);
-        f.configure(&config);
+        let config = CONFIG.replace("[./reporter]", "[./suite.sh]");
+        f.configure(&format!("{config}{line}"));
         let engine = Self { f, bin };
         engine.holds("db:1 sha256:one\napi sha256:api\n");
         engine
@@ -57,7 +55,7 @@ impl Engine {
 
 #[test]
 fn a_target_that_names_its_images_keeps_its_pass_until_one_changes() {
-    let engine = Engine::new("container-images = ['db:1', 'api']\n");
+    let engine = Engine::new("    container-images: ['db:1', api]\n");
     engine.f.prime();
     fs::write(engine.bin.path().join("calls"), "").unwrap();
     engine.f.assert_reused();
@@ -87,7 +85,7 @@ fn a_target_that_starts_containers_and_names_none_runs_every_time() {
 
 #[test]
 fn an_engine_that_is_slow_or_lacks_an_image_makes_the_target_run_and_says_why() {
-    let engine = Engine::new("container-images = ['db:1']\n");
+    let engine = Engine::new("    container-images: ['db:1']\n");
     engine.f.prime();
     engine.holds("other sha256:one\n");
     let why = engine.runs();
@@ -110,7 +108,7 @@ fn an_engine_that_is_slow_or_lacks_an_image_makes_the_target_run_and_says_why() 
 
 #[test]
 fn an_image_that_changes_during_the_run_stores_no_pass() {
-    let engine = Engine::new("container-images = ['db:1']\n");
+    let engine = Engine::new("    container-images: ['db:1']\n");
     let report = engine.f.run_held(|_| engine.holds("db:1 sha256:two\n"));
     let why = report["targets"][0]["cache"].to_string();
     assert!(
@@ -124,7 +122,7 @@ fn an_image_that_changes_during_the_run_stores_no_pass() {
 /// Tests that start containers from their own code name no engine, so Docker is asked.
 #[test]
 fn a_command_that_names_no_engine_still_rests_on_the_images_it_names() {
-    let engine = Engine::new("container-images = ['db:1']\n");
+    let engine = Engine::new("    container-images: ['db:1']\n");
     write_script(&engine.f.root().join("suite.sh"), "#!/bin/sh\n./reporter\n");
     engine.f.prime();
     engine.holds("db:1 sha256:two\n");

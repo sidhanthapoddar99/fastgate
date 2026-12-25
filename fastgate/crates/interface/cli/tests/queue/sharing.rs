@@ -57,17 +57,14 @@ fn two_measured_suites_that_wait_together_get_half_of_the_threads_each() {
 
 #[test]
 fn a_run_reserve_report_includes_a_live_peers_protection() {
-    let s = crate::common::Sample::new();
-    s.write(
-        "fastgate.toml",
-        &crate::common::bounded("[target.a]\nrunner='command'\ncommand=['true']\njunit=false\n"),
-    );
+    let app = "paths: ['**']\ncustom: { unit: { type: test, run: ['true'], reads: [] } }\n";
+    let s = crate::common::Sample::with_config(&[("boundaries/app.yaml", app)]);
     let _peer = ordinary_peer(&s);
     let log = s.home.path().join("fastgate/logs/now/run.log");
     let (doc, out) = s.json_env(
         &[
             "run",
-            "a",
+            "app.unit",
             "--no-cache",
             "--log",
             log.to_str().unwrap(),
@@ -127,7 +124,7 @@ fn a_peer_exit_grows_a_live_run_while_its_first_command_is_blocked() {
     // With a size for each thread, the threads it takes bring their memory.
     for per_thread in ["256", "0"] {
         let s = sample();
-        crate::common::write_project(s.dir.path().join("fastgate.toml"), GROW).unwrap();
+        s.config(&GROW);
         let peer = Bg::held(
             &s,
             &[
@@ -151,7 +148,7 @@ fn a_peer_exit_grows_a_live_run_while_its_first_command_is_blocked() {
             .command()
             .env(FIXED.0, FIXED.1)
             .env("FG_TEST_THREAD_MEMORY_MIB", per_thread)
-            .args(["run", "--no-cache", "--json", "first", "second"])
+            .args(["run", "--no-cache", "--json", "app.first", "app.second"])
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .spawn()
@@ -193,19 +190,24 @@ fn wait_for_first(ready: std::fs::File) -> bool {
     poll(&mut [PollFd::new(&ready, PollFlags::IN)], Some(&limit)).unwrap() == 1
 }
 
-const GROW: &str = r#"
-[target.first]
-runner = "command"
-parallel = false
-command = ["sh", "-ec", "echo ready > ready; read ok < gate"]
-timeout = "10s"
-
-[target.second]
-runner = "command"
-parallel = true
-command = ["sh", "-ec", 'echo "$FASTGATE_LEASE_THREADS" > width; echo ok > gate']
-timeout = "10s"
-"#;
+const GROW: [(&str, &str); 1] = [(
+    "boundaries/app.yaml",
+    r#"paths: ['**']
+custom:
+  first:
+    type: test
+    parallel: false
+    run: [sh, -ec, "echo ready > ready; read ok < gate"]
+    reads: []
+    limit: 10s
+  second:
+    type: test
+    parallel: true
+    run: [sh, -ec, 'echo "$FASTGATE_LEASE_THREADS" > width; echo ok > gate']
+    reads: []
+    limit: 10s
+"#,
+)];
 
 /// Three cases of one target end only once all three run at once, and so do two of its doctests. The
 /// run starts on the one thread that a peer leaves, so the second case starts after the peer ended,
@@ -229,12 +231,11 @@ fn gains_threads_while_it_runs(first: &str, each: &str) {
     let cases =
         (0..3).map(|n| format!("#[test] fn c{n}() {{ marks::mark_and_wait(\"c{n}\", 3); }}\n"));
     let cases: String = docs.chain(cases).collect();
-    let s = crate::runners::rust_pool::workspace(
-        "[target.app]\nrunner = 'rust'\npackages = ['app']\n\n[target.other]\nrunner = 'command'\ncommand = ['true']\n",
-        &[("app", &cases)],
-    );
-    let global = s.home.path().join("fastgate/fastgate.toml");
-    std::fs::write(global, super::GLOBAL).expect("global config");
+    let rust = crate::runners::rust_pool::boundary("app: { packages: [app] }")
+        + "custom: { other: { type: test, run: ['true'], reads: [] } }\n";
+    let config = [("boundaries/rust.yaml", rust.as_str())];
+    let s = crate::runners::rust_pool::workspace_of(&config, &[("app", &cases)]);
+    super::set_home(&s, super::GLOBAL);
     let peer = ["queue", "exec", "--run", "peer", "--threads", "15"];
     let hold = super::held::hold_script();
     let held = ["--memory", "128MiB", "--", "/bin/bash", "-c", &hold];
@@ -245,7 +246,7 @@ fn gains_threads_while_it_runs(first: &str, each: &str) {
         .env(crate::common::LIGHT_JOBS.0, first)
         .env("FG_TEST_THREAD_MEMORY_MIB", each)
         .envs(crate::common::fixture::tool_homes())
-        .args(["run", "app", "other", "--no-cache", "--json"])
+        .args(["run", "rust.app", "rust.other", "--no-cache", "--json"])
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()

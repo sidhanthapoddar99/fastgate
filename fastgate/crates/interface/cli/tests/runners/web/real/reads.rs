@@ -1,23 +1,18 @@
-//! The reads table of a web target adds file inputs to its boundary and never removes any: every
-//! listed file in the lane counts, whatever the test imports, and a project that wants a smaller
-//! key splits the boundary. A tracked doc that no config line names is left out of the key.
+//! Which files the pass of a web check counts: every listed file of its boundary, whatever the test
+//! imports, and what `reads` names. A project that wants fewer splits the boundary. A tracked doc that
+//! no `reads` names is left out.
 
-use super::{Sample, project, run};
+use super::{ALL, Sample, boundary, configure, project, run};
 use crate::common::commit;
 
-const TABLE: &str = ".fastgate/reads.toml";
 /// A tracked file that nothing imports and no doc rule leaves out.
 const PROBE: &str = "notes.dat";
-/// The fixture's config with the tracked doc `notes.md` named in its boundary's `include`.
-const NAMED_DOC: &str = "[boundary.fixture]\npaths = ['**']\ninclude = ['notes.md']\n\
-                         [target.web]\nboundary = 'fixture'\nrunner = 'bun'\nparallel = true\n";
-/// A boundary that holds the TypeScript and the package manifest and nothing else, so `data/`,
-/// `shared.txt` and the probe lie outside it.
-const CODE_LANE: &str = "[boundary.fixture]\npaths = ['*.ts', 'package.json']\n\
-                         [target.web]\nboundary = 'fixture'\nrunner = 'bun'\nparallel = true\n";
+/// The TypeScript and the package manifest and nothing else, so `data/`, `shared.txt` and the probe
+/// lie outside.
+const CODE: &str = "'*.ts', package.json";
 const TEST: &str = "import { expect, test } from 'bun:test';\nimport { value } from './api';\ntest('value', () => expect(value).toBe(1));\n";
 
-fn bun(test: &str, table: &str) -> Sample {
+fn bun(test: &str) -> Sample {
     project(
         "bun",
         "",
@@ -30,7 +25,6 @@ fn bun(test: &str, table: &str) -> Sample {
             ("data/extra.txt", "old"),
             ("notes.md", "notes"),
             (PROBE, "notes"),
-            (TABLE, table),
         ],
     )
 }
@@ -42,65 +36,62 @@ fn state(sample: &Sample, state: &str) {
     assert_eq!(doc["targets"][0]["cache"]["state"], state, "{doc}");
 }
 
-/// The target runs again because what its key holds changed, as `what` names it: `files` for a file
-/// of its lane, and `tools` for a read that the table adds, which the key holds among its facts.
+/// The check runs again because a file that its key holds changed.
 #[track_caller]
-fn reruns_for(sample: &Sample, what: &str) {
+fn reruns(sample: &Sample) {
     let (exit, .., doc) = run(sample, &[]);
     assert_eq!(exit, 0, "{doc}");
     let cache = &doc["targets"][0]["cache"];
     assert_eq!(cache["state"], "fresh", "{doc}");
     let changed = cache["changed"].as_array();
     assert!(
-        changed.is_some_and(|all| all.iter().any(|kind| kind == what)),
+        changed.is_some_and(|all| all.iter().any(|kind| kind == "files")),
         "{doc}"
     );
 }
 
-/// Writes `text` to `file`, commits the checkout, and runs the target fresh once and reused once.
+/// Commits a new config, and runs the check fresh once and reused once.
 #[track_caller]
-fn committed(sample: &Sample, file: &str, text: &str) {
-    sample.write(file, text);
-    commit(sample.dir.path(), "settle the checkout");
+fn configured(sample: &Sample, paths: &str, groups: &str) {
+    sample.config(&[("boundaries/app.yaml", &boundary(paths, groups))]);
+    commit(sample.dir.path(), "another config");
     state(sample, "fresh");
     state(sample, "reused");
 }
 
-/// What the key of a target whose boundary holds the whole checkout counts, whatever its table
-/// says: the doc alone reuses, the file that nothing imports runs it again, and the doc runs it
-/// again once a committed `include` names it.
+/// What the key of a check whose boundary holds the whole checkout counts: the doc alone reuses, the
+/// file that nothing imports runs it again, and the doc runs it again once `reads` name it.
 #[track_caller]
-fn the_lane_counts(sample: &Sample) {
+fn the_boundary_counts(sample: &Sample) {
     sample.write("notes.md", "an edited doc");
     state(sample, "reused");
     sample.write(PROBE, "an edited file");
-    reruns_for(sample, "files");
+    reruns(sample);
     state(sample, "reused");
-    committed(sample, "fastgate.toml", NAMED_DOC);
+    configured(sample, ALL, "  web: { tool: bun, reads: [notes.md] }\n");
     sample.write("notes.md", "a named doc");
-    reruns_for(sample, "files");
+    reruns(sample);
 }
 
-/// The table adds its own and its shared reads to a boundary that does not hold them, and the
-/// boundary alone decides the rest: a file in it that nothing imports counts, and a file outside
-/// it that no read names does not. An older rule let the table narrow the key to the imports.
+/// `reads` add to a boundary that does not hold the files, and the boundary decides the rest: a file
+/// in it that nothing imports counts, and a file outside it that no `reads` names does not.
 #[test]
 #[ignore = "requires bun"]
-fn a_table_adds_its_own_and_shared_reads_to_the_lane() {
-    let sample = bun(TEST, "[web]\nweb = ['data/**']\n'*' = ['shared.txt']\n");
+fn reads_add_to_the_files_of_the_boundary() {
+    let sample = bun(TEST);
     sample.write("shared.txt", "one");
-    committed(&sample, "fastgate.toml", CODE_LANE);
+    let web = "  web: { tool: bun, reads: [data/**, shared.txt] }\n";
+    configured(&sample, CODE, web);
     sample.write("notes.md", "new notes");
-    sample.write(PROBE, "outside the lane");
+    sample.write(PROBE, "outside the boundary");
     state(&sample, "reused");
     sample.write("unused.ts", "export const unused = false;");
-    reruns_for(&sample, "files");
+    reruns(&sample);
     state(&sample, "reused");
-    // A file that Git does not track yet counts as one of the lane's files, because the look lists
-    // untracked files beside the tracked ones. A new test file also adds what it imports, but the
-    // lane's files alone already run the target again, and its failure fails the run.
+    // A file that Git does not track yet counts as one of the boundary's files, because the look
+    // lists untracked files beside the tracked ones.
     sample.write("new.ts", "export const fresh = 1;");
-    reruns_for(&sample, "files");
+    reruns(&sample);
     state(&sample, "reused");
     let failing =
         "import { expect, test } from 'bun:test';\ntest('new', () => expect(1).toBe(2));\n";
@@ -108,20 +99,11 @@ fn a_table_adds_its_own_and_shared_reads_to_the_lane() {
     let (exit, .., doc) = run(&sample, &[]);
     assert_eq!(exit, 1, "{doc}");
     assert_eq!(doc["cases"]["failed"], 1, "{doc}");
-    let changed = doc["targets"][0]["cache"]["changed"].as_array();
-    assert!(
-        changed.is_some_and(|all| all.iter().any(|kind| kind == "files")),
-        "{doc}"
-    );
     std::fs::remove_file(sample.dir.path().join("new.test.ts")).expect("remove the new test");
     state(&sample, "reused");
-    for (path, what) in [
-        ("data/extra.txt", "tools"),
-        ("shared.txt", "tools"),
-        ("package.json", "files"),
-    ] {
+    for path in ["data/extra.txt", "shared.txt", "package.json"] {
         sample.write(path, "{}");
-        reruns_for(&sample, what);
+        reruns(&sample);
         state(&sample, "reused");
     }
     sample.write("value.ts", "export const value = 2;");
@@ -132,7 +114,7 @@ fn a_table_adds_its_own_and_shared_reads_to_the_lane() {
 
 #[test]
 #[ignore = "requires bun"]
-fn a_dynamic_import_or_data_read_counts_the_whole_lane() {
+fn a_dynamic_import_or_data_read_counts_the_whole_boundary() {
     for body in [
         "const path = './value'; expect((await import(path)).value).toBe(1)",
         "const path = './value'; expect(require(path).value).toBe(1)",
@@ -141,10 +123,10 @@ fn a_dynamic_import_or_data_read_counts_the_whole_lane() {
         let test = format!(
             "import {{ test, expect }} from 'bun:test';\ntest('reads', async () => {{ {body} }});"
         );
-        let sample = bun(&test, "[web]\n'*' = []\n");
+        let sample = bun(&test);
         state(&sample, "fresh");
         state(&sample, "reused");
-        the_lane_counts(&sample);
+        the_boundary_counts(&sample);
         sample.write("value.ts", "export const value = 2;");
         sample.write("data/value.txt", "2");
         assert_eq!(run(&sample, &[]).0, 1, "{body}");
@@ -153,22 +135,14 @@ fn a_dynamic_import_or_data_read_counts_the_whole_lane() {
 
 #[test]
 #[ignore = "requires bun"]
-fn missing_promises_wildcards_setup_and_links_count_the_whole_lane() {
-    for (table, extra) in [
-        ("[web]\nother=[]", None),
-        ("[web]", None),
-        ("[web]\nweb=[]\n'*'=['**']", None),
-        (
-            "[web]\nweb=[]",
-            Some(("bunfig.toml", "[test]\npreload=['./init.ts']")),
-        ),
-        (
-            "[web]\nweb=[]",
-            Some((".gitignore", "node_modules\ninit.ts\n")),
-        ),
-        ("[web]\nweb=[]", Some(("link", ""))),
+fn setup_files_and_links_count_the_whole_boundary() {
+    for extra in [
+        None,
+        Some(("bunfig.toml", "[test]\npreload=['./init.ts']")),
+        Some((".gitignore", "node_modules\ninit.ts\n")),
+        Some(("link", "")),
     ] {
-        let sample = bun(TEST, table);
+        let sample = bun(TEST);
         sample.write("init.ts", "export {};");
         if let Some((path, body)) = extra {
             if path == "link" {
@@ -179,16 +153,16 @@ fn missing_promises_wildcards_setup_and_links_count_the_whole_lane() {
         }
         state(&sample, "fresh");
         state(&sample, "reused");
-        the_lane_counts(&sample);
+        the_boundary_counts(&sample);
     }
 }
 
-fn node(runner: &str, modules: &str, import: &str) {
+fn node(tool: &str, modules: &str, import: &str) {
     let test = format!(
         "{import}const value = require('./value');\ntest('example', () => expect(value).toBe(1));"
     );
     let sample = project(
-        runner,
+        tool,
         modules,
         &[
             (
@@ -198,7 +172,6 @@ fn node(runner: &str, modules: &str, import: &str) {
             ("example.test.js", &test),
             ("value.js", "module.exports = 1;"),
             ("notes.md", "old"),
-            (TABLE, "[web]\n'*'=[]"),
         ],
     );
     state(&sample, "fresh");
@@ -210,13 +183,13 @@ fn node(runner: &str, modules: &str, import: &str) {
 
 #[test]
 #[ignore = "requires node and FG_WEB_JEST"]
-fn jest_uses_the_web_promise() {
+fn a_doc_keeps_a_pass_of_jest() {
     node("jest", "FG_WEB_JEST", "");
 }
 
 #[test]
 #[ignore = "requires node and FG_WEB_VITEST"]
-fn vitest_uses_the_web_promise() {
+fn a_doc_keeps_a_pass_of_vitest() {
     node(
         "vitest",
         "FG_WEB_VITEST",
@@ -224,22 +197,22 @@ fn vitest_uses_the_web_promise() {
     );
 }
 
-/// A committed table edit takes effect at once: a read it adds for the target counts, even a doc
-/// that the key leaves out otherwise, and a read it adds only for another target does not.
+/// What another group of the boundary reads does not count for this one.
 #[test]
 #[ignore = "requires bun"]
-fn a_table_edit_adds_its_reads_to_the_matching_target_only() {
-    let sample = bun(TEST, "[web]\nweb = []\n");
+fn reads_of_a_group_count_for_that_group_only() {
+    let sample = bun(TEST);
+    let web = "  web: { tool: bun, parallel: true }\n";
+    let other = "  other: { tool: bun, reads: [notes.md] }\n";
+    let both = boundary(ALL, &format!("{web}{other}"));
+    sample.config(&[("boundaries/app.yaml", &both)]);
+    commit(sample.dir.path(), "two groups");
     state(&sample, "fresh");
-    sample.write("notes.md", "other");
-    state(&sample, "reused");
-    committed(&sample, TABLE, "[web]\nweb = ['notes.md']\n");
-    sample.write("notes.md", "now an input");
-    reruns_for(&sample, "tools");
-    committed(&sample, TABLE, "[web]\nother = ['notes.md']\n");
     sample.write("notes.md", "not covered");
     state(&sample, "reused");
-    the_lane_counts(&sample);
+    configured(&sample, ALL, "  web: { tool: bun, reads: [notes.md] }\n");
+    sample.write("notes.md", "now an input");
+    reruns(&sample);
 }
 
 #[test]
@@ -258,7 +231,6 @@ fn jest_global_can_load_a_computed_name() {
                 "exports.load = n => jest.createMockFromModule('./' + n);",
             ),
             ("dep.js", "exports.ok = () => true;"),
-            (TABLE, "[web]\nweb=[]"),
         ],
     );
     state(&sample, "fresh");
@@ -268,31 +240,12 @@ fn jest_global_can_load_a_computed_name() {
     assert_eq!(exit, 1, "{doc}");
 }
 
-#[test]
-#[ignore = "requires bun"]
-fn custom_ts_project_and_working_directory_keep_the_web_key_broad() {
-    for option in ["env = { TS_NODE_PROJECT = 'custom.json' }", "cwd = 'app'"] {
-        let sample = bun(TEST, "[web]\nweb=[]");
-        sample.write(
-            "fastgate.toml",
-            &crate::common::bounded(format!("[target.web]\nrunner='bun'\n{option}\n")),
-        );
-        sample.write(
-            "app/test.test.ts",
-            "import { test } from 'bun:test';\ntest('ok', () => {});",
-        );
-        state(&sample, "fresh");
-        sample.write("notes.md", "other");
-        state(&sample, "fresh");
-    }
-}
-
-/// A project in a folder whose parent holds a web tool's settings file. The lane counts the same
+/// A project in a folder whose parent holds a web tool's settings file. The boundary counts the same
 /// files whatever the parent holds, and the parent's settings do not stop an unchanged run from
 /// reusing its pass.
 #[test]
 #[ignore = "requires bun"]
-fn ancestor_settings_leave_the_lane_as_it_is() {
+fn settings_above_the_project_leave_the_boundary_as_it_is() {
     for name in [
         "package.json",
         "tsconfig.json",
@@ -303,7 +256,7 @@ fn ancestor_settings_leave_the_lane_as_it_is() {
         let (_parent, sample) = beside(name);
         state(&sample, "fresh");
         state(&sample, "reused");
-        the_lane_counts(&sample);
+        the_boundary_counts(&sample);
     }
 }
 
@@ -313,15 +266,11 @@ fn beside(setting: &str) -> (tempfile::TempDir, Sample) {
     let sample = Sample::on_disk_at(parent.path());
     let contents = if setting.ends_with("json") { "{}" } else { "" };
     std::fs::write(parent.path().join(setting), contents).unwrap();
-    sample.write(
-        "fastgate.toml",
-        &crate::common::bounded("[target.web]\nrunner='bun'\n"),
-    );
+    configure(&sample, "bun", "parallel: true");
     sample.write(
         "x.test.ts",
         "import { test } from 'bun:test';\ntest('ok', () => {});",
     );
-    sample.write(TABLE, "[web]\nweb=[]");
     sample.write("notes.md", "one");
     sample.write(PROBE, "one");
     commit(sample.dir.path(), "web beside settings");

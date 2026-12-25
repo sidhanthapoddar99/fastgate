@@ -2,8 +2,8 @@
 //! it while the gate runs leaves the parts on two states, as an edit to a tracked file does.
 
 use super::command_selection::{WAITS, paused};
-use super::command_units::unit_at;
-use super::{fixture, gate, guard_off, statuses, with_test_command};
+use super::command_units::boundary;
+use super::{APP, app_with, fixture, gate, guard_off, statuses, word};
 use crate::common::{Sample, commit};
 use serde_json::Value;
 use std::fs;
@@ -11,43 +11,58 @@ use std::path::Path;
 
 const SETTINGS: &str = "notes/settings.json";
 
-/// The gate fixture whose lint command `first` wants `ok` in `file`, whose test runs `tests` with
-/// the lines `more` in its config, and whose check command `last` runs `check`. Each of them names
-/// `file`, which Git does not track, and which it ignores for `ignored`.
+/// The option of a check that waits for the recipe, which makes the file.
+const NEEDS: &str = "    recipes: [make]\n";
+
+/// The gate fixture whose lint command `first.ok` wants `ok` in `file`, whose test runs `tests` with
+/// the options `more`, and whose check command `last.ok` runs `check`. Each of them names `file`,
+/// which Git does not track, and which it ignores for `ignored`.
 fn sample(file: &str, tests: (&str, &str), check: &str, ignored: bool) -> Sample {
-    sample_in(fixture(), file, tests, check, ignored)
+    sample_in(fixture(), (file, file), tests, check, ignored)
 }
 
-/// The same in a fixture that can have links already.
+/// The same in a fixture that can have links already, and where each part names the file by the glob
+/// `reads`.
 fn sample_in(
     sample: Sample,
-    file: &str,
+    (file, reads): (&str, &str),
     (tests, more): (&str, &str),
     check: &str,
     ignored: bool,
 ) -> Sample {
-    let root = sample.dir.path();
-    let head = "[target.app-tests]\n";
-    let reads = match more.contains("reads") || more.contains("rewrites") {
-        true => String::new(),
-        false => format!("reads = [\"{file}\"]\n"),
+    // Whoever reads what a recipe makes waits for it.
+    let waits = more == NEEDS;
+    let options = |more: &str| format!("    reads: ['{reads}']\n{more}");
+    // A file that the test writes is no input of it.
+    let own = match more.contains("writes") {
+        true => format!("    reads: []\n{more}"),
+        false => options(more),
     };
-    let tests = with_test_command(tests).replace(head, &format!("{head}{reads}{more}"));
-    let first = unit_at("first", "lint", file).replace("cat ", "head -n1 ");
-    let last = format!(
-        "\n[boundary.lane-last]\npaths = [\"layout/**\"]\n[target.last]\nboundary = 'lane-last'\n\
-         runner = \"command\"\nrung = \"check\"\ncommand = [\"/bin/sh\", \"-c\", \"{check}\"]\n\
-         cache-inputs = \"declared\"\nreads = [\"{file}\"]\n\
-         [step.make]\ncommand = [\"sh\", \"-c\", \"echo ok > {file}; date +%s%N >> {file}\"]\n\
-         inputs = [\"layout/rules.txt\"]\noutputs = [\"{file}\"]\n"
-    );
-    for folder in ["layout", "notes"] {
-        fs::create_dir_all(root.join(folder)).unwrap();
+    let tests = app_with(tests).replace("    reads: []\n", &own);
+    sample.write(APP, &tests);
+    let part = |name: &str, (kind, paths): (&str, &str), command: &str| {
+        let command = word(command);
+        let options = options(if waits { NEEDS } else { "" });
+        let text = format!(
+            "paths: ['{paths}']\ncustom:\n  ok:\n    type: {kind}\n    \
+             run: [/bin/sh, -c, {command}]\n{options}"
+        );
+        sample.write(&boundary(name), &text);
+    };
+    let first = format!(r#"test "$(head -n1 {file})" = ok"#);
+    part("first", ("lint", file), &first);
+    part("last", ("check", "layout/**"), check);
+    if waits {
+        let makes = word(&format!("echo ok > {file}; date +%s%N >> {file}"));
+        let recipe =
+            format!("run: [sh, -c, {makes}]\nreads: [layout/rules.txt]\nwrites: [{file}]\n");
+        sample.write(".fastgate/recipes/make.yaml", &recipe);
     }
-    fs::write(root.join("layout/rules.txt"), "ok\n").unwrap();
-    crate::common::write(root, "fastgate.toml", &(tests + &first + &last));
+    let root = sample.dir.path();
+    fs::create_dir_all(root.join("notes")).unwrap();
+    sample.write("layout/rules.txt", "ok\n");
     if ignored {
-        crate::common::write(root, ".gitignore", "/notes/\n");
+        sample.write(".gitignore", "/notes/\n");
     }
     commit(root, "parts that name one file");
     fs::write(root.join(file), "ok\n").unwrap();
@@ -55,7 +70,7 @@ fn sample_in(
 }
 
 fn holds(word: &str) -> String {
-    format!(r#"test \"$(cat {SETTINGS})\" = {word}"#)
+    format!(r#"test "$(cat {SETTINGS})" = {word}"#)
 }
 
 fn edit(root: &Path) {
@@ -114,7 +129,7 @@ fn edited_during_the_last_rung(ignored: bool) {
         let check = format!("{WAITS} {}", holds("other"));
         let sample = sample(SETTINGS, (&holds("ok"), ""), &check, ignored);
         if reused {
-            let (doc, _) = sample.json(&["run", "app-tests"]);
+            let (doc, _) = sample.json(&["run", "app.tests"]);
             assert_eq!(doc["ok"], true, "{doc:#}");
         }
         let doc = paused(&sample, &["--all"], edit);
@@ -134,23 +149,31 @@ fn a_file_that_the_gate_makes_is_no_edit() {
     }
     let other = format!("echo ok > {SETTINGS}; date +%s%N >> {SETTINGS}");
     let same = format!("echo ok > {SETTINGS}");
-    let glob = "reads = ['notes/*.json']\n";
+    let glob = "notes/*.json";
     for ignored in [false, true] {
         for (tests, more) in [
-            (&other[..], &format!("rewrites = ['{SETTINGS}']\n")[..]),
-            ("true", "needs = ['make']\n"),
+            (&other[..], &format!("    writes: [{SETTINGS}]\n")[..]),
             (&same, ""),
         ] {
             let sample = sample(SETTINGS, (tests, more), "true", ignored);
             let doc = gate(&sample, &["--all"], 0);
             assert_eq!(statuses(&doc), ["passed"; 4], "{more}: {doc:#}");
         }
-        let sample = sample(SETTINGS, (&other, glob), "true", ignored);
-        let root = sample.dir.path();
-        let config = crate::common::project_text(root.join("fastgate.toml")).unwrap();
-        let spelled = format!("reads = [\"{SETTINGS}\"]\n");
-        assert_eq!(config.matches(&spelled).count(), 2, "{config}");
-        crate::common::write(root, "fastgate.toml", &config.replace(&spelled, glob));
+        let sample = sample_in(fixture(), (SETTINGS, glob), (&other, ""), "true", ignored);
+        let doc = gate(&sample, &["--all"], 0);
+        assert_eq!(statuses(&doc), ["passed"; 4], "{doc:#}");
+    }
+}
+
+/// Each part that names the file waits for the recipe that makes it, also the last command, which the
+/// gate selects after the tests. The type check, which waits for none, opens no such file.
+#[test]
+fn a_file_that_a_recipe_makes_is_no_edit() {
+    if guard_off() {
+        return;
+    }
+    for ignored in [false, true] {
+        let sample = sample("notes/settings.txt", ("true", NEEDS), "true", ignored);
         let doc = gate(&sample, &["--all"], 0);
         assert_eq!(statuses(&doc), ["passed"; 4], "{doc:#}");
     }
@@ -211,13 +234,9 @@ fn an_edit_behind_a_link_during_the_tests_is_never_green() {
             std::os::unix::fs::symlink(to, root.join(SETTINGS)).unwrap();
             let after = "; if [ -e .git/after ]; then sh .git/after; fi";
             let tests = format!("{tests} || exit 1{after}");
-            let sample = sample_in(sample, SETTINGS, (&tests, ""), "true", ignored);
+            let names = (SETTINGS, SETTINGS);
+            let sample = sample_in(sample, names, (&tests, ""), "true", ignored);
             let root = sample.dir.path();
-            // No step may write outside the checkout, and no target here needs the one of the sample.
-            let config = fs::read_to_string(root.join("fastgate.toml")).unwrap();
-            let (config, _) = config.split_once("[step.make]").unwrap();
-            fs::write(root.join("fastgate.toml"), config).unwrap();
-            commit(root, "no step");
             let what = format!("{to}, put back: {back}");
             // Nobody lets the test go on here, so it fails and leaves the pass of the lint alone.
             gate(&sample, &["--all"], 1);
@@ -238,7 +257,7 @@ fn an_edit_behind_a_link_during_the_tests_is_never_green() {
             fs::write(root.join(SETTINGS), "ok\n").unwrap();
             let _ = fs::remove_file(root.join(".git/after"));
             crate::common::write(root, ".git/release", "");
-            let (doc, _) = sample.json(&["run", "app-tests"]);
+            let (doc, _) = sample.json(&["run", "app.tests"]);
             assert_eq!(doc["ok"], false, "{what}: {doc:#}");
         }
     }

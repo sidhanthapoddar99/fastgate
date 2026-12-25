@@ -102,10 +102,7 @@ fn a_nearly_full_disk_takes_the_lanes_too_and_the_run_begins_a_new_one() {
     lab.run(&b).built_in(2, 0);
     release(a, holder);
     lab.run(&b).built_in(2, 0);
-    let config = lab.home().join("fastgate.toml");
-    let text = fs::read_to_string(&config).expect("the home's config");
-    assert!(text.contains("disk-floor = '0KiB'"), "{text}");
-    fs::write(&config, text.replace("'0KiB'", "'2MiB'")).expect("a floor");
+    lab.settings("reserve:\n  disk-floor: 2MiB\n");
     // The larger lane goes first. The other one holds the file that says how little is left, so the
     // disk has room once both are gone.
     fs::write(lab.lanes().join("1/large"), vec![1; 16 << 20]).expect("a large file");

@@ -2,7 +2,7 @@
 //! removal takes and leaves is tested in `fastgate-projects`.
 
 use super::analyze::run;
-use crate::common::{Sample, code, conforms, stderr, stdout, write_project};
+use crate::common::{Sample, code, conforms, stderr, stdout};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -12,8 +12,7 @@ mod days;
 mod graphs;
 
 const DAY: i64 = 24 * 60;
-const CONFIG: &str =
-    "[project]\nid = \"ours\"\n[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
+const UNIT: &str = "paths: ['**']\ncustom:\n  unit: { type: test, run: ['true'], reads: [] }\n";
 
 /// A home with two temporary projects, one of them old, and an old one elsewhere.
 struct Machine {
@@ -23,7 +22,7 @@ struct Machine {
 impl Machine {
     fn new() -> Self {
         let sample = Sample::new();
-        configure(&sample, CONFIG);
+        configure(&sample, UNIT);
         sample.keep(&[
             run("trial-old", "/tmp/made-up/old", "aaaa00000001", 8 * DAY),
             run("trial-new", "/tmp/made-up/new", "bbbb00000002", 6 * DAY),
@@ -69,8 +68,12 @@ impl Machine {
     }
 }
 
-fn configure(sample: &Sample, config: &str) {
-    write_project(sample.dir.path().join("fastgate.toml"), config).expect("a config");
+/// Makes the sample the project `ours` with this boundary `api`.
+fn configure(sample: &Sample, boundary: &str) {
+    sample.config(&[
+        ("fastgate.yaml", "id: ours\n"),
+        ("boundaries/api.yaml", boundary),
+    ]);
 }
 
 fn names(doc: &Value, part: &str) -> Value {
@@ -145,12 +148,12 @@ fn a_removal_says_which_projects_it_is_about() {
 #[test]
 fn a_project_with_a_live_run_is_refused_by_name_and_stays_with_a_filter() {
     let m = Machine::new();
-    let slow = CONFIG.replace("[\"true\"]", "[\"sleep\", \"600\"]");
+    let slow = UNIT.replace("['true']", "[sleep, '600']");
     configure(&m.sample, &slow);
     let mut child = m
         .sample
         .command()
-        .args(["run", "t"])
+        .args(["run", "api.unit"])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -195,7 +198,7 @@ fn the_first_run_of_a_day_removes_temporary_projects_a_week_after_their_last_run
         dir
     };
     let first = build("0a");
-    let out = m.ask(&["run", "t"]);
+    let out = m.ask(&["run", "api.unit"]);
     assert_eq!(code(&out), 0, "{}", stdout(&out));
     let said = stderr(&out);
     assert!(said.contains("trial-old"), "{said}");
@@ -207,7 +210,7 @@ fn the_first_run_of_a_day_removes_temporary_projects_a_week_after_their_last_run
     let again = run("trial-again", "/tmp/made-up/again", "dddd00000004", 9 * DAY);
     m.sample.keep(&[again]);
     let second = build("0b");
-    assert_eq!(code(&m.ask(&["run", "t"])), 0);
+    assert_eq!(code(&m.ask(&["run", "api.unit"])), 0);
     assert!(second.exists());
     let left = m.listed();
     assert_eq!(left, json!(["ours", "trial-new", "trial-again", "shop"]));
@@ -216,10 +219,10 @@ fn the_first_run_of_a_day_removes_temporary_projects_a_week_after_their_last_run
 #[test]
 fn a_removed_project_that_runs_again_starts_as_a_new_one() {
     let m = Machine::new();
-    assert_eq!(code(&m.ask(&["run", "t"])), 0);
+    assert_eq!(code(&m.ask(&["run", "api.unit"])), 0);
     let done = m.json(&["projects", "remove", "ours", "--apply"]);
     assert_eq!(done["projects"][0]["removed"], true);
-    let out = m.ask(&["run", "t", "--json"]);
+    let out = m.ask(&["run", "api.unit", "--json"]);
     let doc: Value = serde_json::from_slice(&out.stdout).expect("a document");
     assert_eq!(doc["ok"], true);
     assert!(

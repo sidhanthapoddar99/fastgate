@@ -2,12 +2,13 @@
 # release/checks.sh — one part of the release's checks, on the commit RELEASE_SHA names. The release
 # workflow splits them over several machines that start beside the builds.
 #
-#   bash scripts/release/checks.sh <fmt|clippy|typecheck|check>…           the named checks, in order
+#   bash scripts/release/checks.sh <fmt|clippy|typecheck|check|live>…      the named checks, in order
 #   bash scripts/release/checks.sh test (--only <f> | --skip <f>)…         one shard of the tests
 #
 # Each check calls its tool directly, never fastgate, so the program is not the judge of its own
 # release: rustfmt, Clippy, cargo check for the host and for each target of rust-toolchain.toml,
-# ctl check, and cargo test. A checkout on CI has no earlier run to trust, so every check runs in full.
+# ctl check, and cargo test, with live-tests.sh for the tests that start a real pytest, Vitest and the
+# like. A checkout on CI has no earlier run to trust, so every check runs in full.
 # The tools get only their runtime settings, so no token a step may hold reaches the code under test,
 # and a fastgate home of their own in a new folder, because a test build refuses the account's own.
 # A check that could not run exits 3, which fails the job.
@@ -15,7 +16,7 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; cd "$CTL_ROOT"
 source "$CTL_ROOT/scripts/worktree/_git.sh"
 
-usage="usage: checks.sh <fmt|clippy|typecheck|check>… | checks.sh test (--only <filter> | --skip <filter>)…"
+usage="usage: checks.sh <fmt|clippy|typecheck|check|live>… | checks.sh test (--only <filter> | --skip <filter>)…"
 (( $# )) || die "$usage"
 [[ -n ${RELEASE_SHA:-} ]] || die "RELEASE_SHA is not set; the workflow gives it the commit the plan picked"
 [[ $RELEASE_SHA =~ ^[0-9a-f]{40}$ ]] || die "RELEASE_SHA is not a full commit: $RELEASE_SHA"
@@ -77,12 +78,29 @@ typecheck() {
 # fastgate rightly refuses FASTGATE_GUARD=off. No memory lid: the runner holds nothing else.
 user_scope=(systemd-run --user --scope --quiet --expand-environment=no -p MemorySwapMax=0 --)
 
+# scoped <command…> — the command in such a scope, from the app's folder. Its output goes to the
+# screen and stays in $output. The command leaves a mark once it runs inside the scope, so a scope
+# that never started is told from a test run that failed: exit codes cannot tell systemd-run's
+# failure from the command's. The random tests of the run graph play a third of their seeds unless
+# FG_GRAPH_SEEDS asks for all.
+output="$scratch/tests.log"
+scoped() {
+  local started="$scratch/tests.started" result=0
+  rm -f -- "$started"
+  ( umask 077 && cd "$APP" && bare NO_COLOR=1 FG_GRAPH_SEEDS=all "${user_scope[@]}" \
+      bash -c ': > "$0" && exec "$@"' "$started" "$@" ) >"$output" 2>&1 || result=$?
+  cat -- "$output"
+  [[ -e $started ]] \
+    || { err "the tests need a user systemd scope, and systemd-run --user could not start one"; exit 3; }
+  return "$result"
+}
+
 # tests <filters…> — cargo test narrowed to --only and --skip. libtest runs a test whose name holds
 # one of the --only filters, or any test when there is none, and leaves out every test whose name
 # holds a --skip filter, in each test program and doctest. cargo test exits 0 when the filters match
 # nothing, so the run counts only when libtest reports a passing test.
 tests() {
-  local only=() args=() output result=0
+  local only=() args=() result=0
   (( $# )) || die "$usage"
   while (( $# )); do
     case $1 in
@@ -91,15 +109,8 @@ tests() {
       *) die "$1 is not --only or --skip; $usage" ;;
     esac
   done
-  output="$scratch/tests.log" started="$scratch/tests.started"
-  # The command leaves a mark once it runs inside the scope, so a scope that never started is told
-  # from a test run that failed: exit codes cannot tell systemd-run's failure from cargo's.
-  ( umask 077 && cd "$APP" && bare NO_COLOR=1 "${user_scope[@]}" bash -c ': > "$0" && exec "$@"' "$started" \
-      cargo test --workspace --locked --no-fail-fast -- ${only[@]+"${only[@]}"} ${args[@]+"${args[@]}"} ) \
-    >"$output" 2>&1 || result=$?
-  cat -- "$output"
-  [[ -e $started ]] \
-    || { err "the tests need a user systemd scope, and systemd-run --user could not start one"; exit 3; }
+  scoped cargo test --workspace --locked --no-fail-fast -- ${only[@]+"${only[@]}"} ${args[@]+"${args[@]}"} \
+    || result=$?
   grep -Eq '^test result: ok\. [1-9][0-9]* passed;' "$output" \
     || { err "the filters matched no passing test, or cargo reported none"; return 1; }
   return "$result"
@@ -111,7 +122,7 @@ if [[ $1 == test ]]; then
   tests "${@:2}"
 else
   for check; do
-    case $check in fmt|clippy|typecheck|check) ;; *) die "$check is not a check; $usage" ;; esac
+    case $check in fmt|clippy|typecheck|check|live) ;; *) die "$check is not a check; $usage" ;; esac
   done
   for check; do
     section "$check (release, in full)"
@@ -120,6 +131,7 @@ else
       clippy)    ( cd "$APP" && bare cargo clippy --workspace --all-targets --locked -- -D warnings ) ;;
       typecheck) typecheck ;;
       check)     bare ./ctl check ;;
+      live)      scoped bash "$CTL_ROOT/scripts/release/live-tests.sh" ;;
     esac
   done
 fi

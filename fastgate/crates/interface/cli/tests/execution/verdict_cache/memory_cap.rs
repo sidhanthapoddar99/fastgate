@@ -19,7 +19,7 @@ fn a_run_whose_file_cache_filled_its_memory_cap_passes_and_stores_its_pass() {
         return;
     }
     let f = Fixture::new();
-    f.configure(&CONFIG.replace("memory = \"512MiB\"", "memory = \"128MiB\""));
+    f.sample.machine("cpu=1 memory=128MiB");
     let junit = "printf '%s\\n' '<testsuite";
     f.write(
         "reporter",
@@ -37,7 +37,7 @@ fn a_run_whose_file_cache_filled_its_memory_cap_passes_and_stores_its_pass() {
     assert!(written.success());
     f.write(".git/pressure", pressure.to_str().unwrap());
 
-    let capped = f.invoke(&["run", "--cache", "--json", "t"], "one");
+    let capped = f.invoke(&["run", "--cache", "--json", CHECK], "one");
     let doc: Value = serde_json::from_slice(&capped.stdout).unwrap();
     assert_eq!(f.count(), 1, "{doc}");
     assert_eq!(code(&capped), 0, "{doc}");
@@ -50,7 +50,7 @@ fn a_run_whose_file_cache_filled_its_memory_cap_passes_and_stores_its_pass() {
             .any(|item| item["code"] == "FG8035" && item["severity"] == "warning"),
         "{doc}"
     );
-    let why = f.invoke(&["why", "t", "--json"], "one");
+    let why = f.invoke(&["why", CHECK, "--json"], "one");
     let note =
         serde_json::from_slice::<Value>(&why.stdout).unwrap()["explanation"]["cache"].clone();
     assert!(
@@ -97,7 +97,7 @@ fn a_run_with_a_process_killed_for_memory_stores_no_pass() {
 
     let killed = f.run("one");
     assert_eq!(f.count(), 1, "{killed}");
-    let why = f.invoke(&["why", "t", "--json"], "one");
+    let why = f.invoke(&["why", CHECK, "--json"], "one");
     let note =
         serde_json::from_slice::<Value>(&why.stdout).unwrap()["explanation"]["cache"].clone();
     assert!(

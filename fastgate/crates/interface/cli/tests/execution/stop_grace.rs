@@ -43,49 +43,39 @@ fn cache_state<'a>(doc: &'a Value, name: &str) -> Option<&'a str> {
 fn a_stopped_sibling_runs_its_sigterm_cleanup_and_exits_early() {
     let state = tempfile::tempdir().expect("state dir");
     let state_dir = state.path().display();
-    let sample = Sample::new();
-    let root = sample.dir.path();
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        format!(
-            r#"
-[machine]
-cpu = "2"
-memory = "384MiB"
-
-[target.sibling]
-runner = "command"
-timeout = "60s"
-command = [
-  "sh",
-  "-c",
-  'STATE="{state_dir}"; if [ -f "$STATE/allow-pass" ]; then printf fresh > "$STATE/ran-fresh.marker"; exit 0; fi; cleanup() {{ kill "$child" 2>/dev/null; sleep 0.3 && printf cleaned > "$STATE/cleaned.marker.tmp" && mv "$STATE/cleaned.marker.tmp" "$STATE/cleaned.marker"; exit 0; }}; trap cleanup TERM; sleep 60 & child=$!; printf "%s\n" "$$" > "$STATE/sibling.pid"; touch "$STATE/sibling.ready"; wait "$child"',
-]
-
-[target.breaker]
-runner = "command"
-timeout = "60s"
-command = [
-  "sh",
-  "-c",
-  'STATE="{state_dir}"; i=0; while [ ! -f "$STATE/sibling.ready" ] && [ "$i" -lt 400 ]; do sleep 0.05; i=$((i+1)); done; [ -f "$STATE/sibling.ready" ] || exit 2; touch "$STATE/fail.at"; exit 1',
-]
+    let suites = format!(
+        r#"paths: ['**']
+limit: 60s
+custom:
+  sibling:
+    type: test
+    reads: []
+    run:
+      - sh
+      - -c
+      - 'STATE="{state_dir}"; if [ -f "$STATE/allow-pass" ]; then printf fresh > "$STATE/ran-fresh.marker"; exit 0; fi; cleanup() {{{{ kill "$child" 2>/dev/null; sleep 0.3 && printf cleaned > "$STATE/cleaned.marker.tmp" && mv "$STATE/cleaned.marker.tmp" "$STATE/cleaned.marker"; exit 0; }}}}; trap cleanup TERM; sleep 60 & child=$!; printf "%s\n" "$$" > "$STATE/sibling.pid"; touch "$STATE/sibling.ready"; wait "$child"'
+  breaker:
+    type: test
+    run:
+      - sh
+      - -c
+      - 'STATE="{state_dir}"; i=0; while [ ! -f "$STATE/sibling.ready" ] && [ "$i" -lt 400 ]; do sleep 0.05; i=$((i+1)); done; [ -f "$STATE/sibling.ready" ] || exit 2; touch "$STATE/fail.at"; exit 1'
 "#
-        ),
-    )
-    .unwrap();
-    commit(root, "stop-grace fixture");
+    );
+    let sample = Sample::with_config(&[("boundaries/suites.yaml", &suites)]);
+    sample.machine("cpu=2 memory=384MiB");
+    commit(sample.dir.path(), "stop-grace fixture");
 
     let env = [LIGHT_JOBS, FIXED_QUEUE];
-    let (doc, out) = sample.json_env(&["run", "sibling", "breaker"], &env);
+    let (doc, out) = sample.json_env(&["run", "suites.sibling", "suites.breaker"], &env);
     assert_eq!(code(&out), 1, "{doc:#}");
     assert_eq!(
-        target_field(&doc, "breaker", "status"),
+        target_field(&doc, "suites.breaker", "status"),
         Some("failed"),
         "{doc:#}"
     );
     assert_eq!(
-        target_field(&doc, "sibling", "state"),
+        target_field(&doc, "suites.sibling", "state"),
         Some("fail_fast_after_exec"),
         "{doc:#}"
     );
@@ -115,12 +105,19 @@ command = [
 
 fn assert_fresh_then_reused(sample: &Sample, state: &Path) {
     std::fs::write(state.join("allow-pass"), b"ok").expect("allow pass");
-    let (fresh, fresh_out) = sample.json_env(&["run", "sibling"], &[LIGHT_JOBS]);
+    let (fresh, fresh_out) = sample.json_env(&["run", "suites.sibling"], &[LIGHT_JOBS]);
     assert_eq!(code(&fresh_out), 0, "{fresh:#}");
-    assert_eq!(target_field(&fresh, "sibling", "status"), Some("passed"));
-    assert_ne!(cache_state(&fresh, "sibling"), Some("reused"), "{fresh:#}");
+    assert_eq!(
+        target_field(&fresh, "suites.sibling", "status"),
+        Some("passed")
+    );
+    assert_ne!(
+        cache_state(&fresh, "suites.sibling"),
+        Some("reused"),
+        "{fresh:#}"
+    );
     assert!(
-        target_row(&fresh, "sibling").is_some_and(|row| row["reused"].is_null()),
+        target_row(&fresh, "suites.sibling").is_some_and(|row| row["reused"].is_null()),
         "stopped sibling must not reuse a pass: {fresh:#}"
     );
     assert_eq!(
@@ -133,16 +130,19 @@ fn assert_fresh_then_reused(sample: &Sample, state: &Path) {
 
     // Positive control: repeating the unchanged passing command reuses its stored pass.
     std::fs::remove_file(state.join("ran-fresh.marker")).expect("remove fresh marker");
-    let (reused, reused_out) = sample.json_env(&["run", "sibling"], &[LIGHT_JOBS]);
+    let (reused, reused_out) = sample.json_env(&["run", "suites.sibling"], &[LIGHT_JOBS]);
     assert_eq!(code(&reused_out), 0, "{reused:#}");
-    assert_eq!(target_field(&reused, "sibling", "status"), Some("passed"));
     assert_eq!(
-        cache_state(&reused, "sibling"),
+        target_field(&reused, "suites.sibling", "status"),
+        Some("passed")
+    );
+    assert_eq!(
+        cache_state(&reused, "suites.sibling"),
         Some("reused"),
         "third unchanged run must reuse the stored pass: {reused:#}"
     );
     assert!(
-        target_row(&reused, "sibling").is_some_and(|row| row["reused"].is_object()),
+        target_row(&reused, "suites.sibling").is_some_and(|row| row["reused"].is_object()),
         "third unchanged run must record a reused pass: {reused:#}"
     );
     assert!(
@@ -159,34 +159,33 @@ fn siblings_ignoring_sigterm_are_killed_after_one_grace_in_parallel() {
     const SIBLINGS: [&str; 7] = ["a", "b", "c", "d", "e", "f", "g"];
     let sample = Sample::new();
     let root = sample.dir.path();
-    let target = |name: &str, script: &str| {
-        format!(
-            "[target.{name}]\nrunner = 'command'\ntimeout = '60s'\ncommand = ['sh', '-c', '''{script}''']\n"
-        )
+    let check = |name: &str, script: &str| {
+        format!("  {name}: {{ type: test, limit: 60s, run: [sh, -c, {script:?}] }}\n")
     };
-    let mut config = String::from("[machine]\ncpu = '8'\nmemory = '1GiB'\n");
+    let mut suites = String::from("paths: ['**']\ncustom:\n");
     let mut ready = String::from("true");
     for name in SIBLINGS {
         let ignores = "trap '' TERM; echo $$ > NAME.pid; touch NAME.ready; \
                        while touch NAME.alive; do sleep 0.05; done";
-        config.push_str(&target(name, &ignores.replace("NAME", name)));
+        suites.push_str(&check(name, &ignores.replace("NAME", name)));
         ready.push_str(&format!(" && [ -f {name}.ready ]"));
     }
     let breaks = format!(
         "i=0; until {ready}; do [ $i -lt 400 ] || exit 2; sleep 0.05; i=$((i+1)); done; \
          touch fail.at; exit 1"
     );
-    config.push_str(&target("breaker", &breaks));
-    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
+    suites.push_str(&check("breaker", &breaks));
+    sample.config(&[("boundaries/suites.yaml", &suites)]);
+    sample.machine("cpu=8 memory=1GiB");
 
     let (doc, out) = sample.json_env(&["run"], &[LIGHT_JOBS, FIXED_QUEUE, SHORT_RETIREMENT]);
     assert_eq!(code(&out), 1, "{doc:#}");
-    let breaker = target_field(&doc, "breaker", "status");
+    let breaker = target_field(&doc, "suites.breaker", "status");
     assert_eq!(breaker, Some("failed"), "{doc:#}");
     let grace = Duration::from_millis(500);
     let failed = written(&root.join("fail.at"));
     let ends = SIBLINGS.map(|name| {
-        let state = target_field(&doc, name, "state");
+        let state = target_field(&doc, &format!("suites.{name}"), "state");
         assert_eq!(state, Some("fail_fast_after_exec"), "{name}: {doc:#}");
         let pid = read_pid(&root.join(format!("{name}.pid")));
         assert!(!alive(pid), "{name} must be killed at the grace");

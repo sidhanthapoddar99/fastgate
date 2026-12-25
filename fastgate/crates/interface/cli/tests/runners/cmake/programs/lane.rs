@@ -2,8 +2,7 @@
 //! that Git lists, so leaving one out costs no program its pass. An ignored file in the target's
 //! reach is watched, and a program keeps its pass beside it only from a run that opened none.
 
-use super::super::project::CONFIG;
-use super::{CHANGED_A, EVERY, Programs};
+use super::{CHANGED_A, CONFIG, EVERY, Programs};
 use crate::common::commit;
 
 /// The target's lane: every file of the project but `other/`, which Git lists. Git ignores `build/`

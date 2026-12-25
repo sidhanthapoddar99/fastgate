@@ -1,6 +1,6 @@
 //! What a test finds through its variables, and what a kept pass rests on.
 
-use super::project::{CONFIG, Project, passes};
+use super::project::{ALONE, C, Project, passes};
 use crate::common::{assert_reused, commit, fixture, git};
 use std::fs;
 
@@ -18,11 +18,12 @@ int main() {
 "#;
     project.write("limit_test.cpp", test);
     project.write("zones/utc", "0");
-    let env = |value: &str| format!("{CONFIG}env = {{ ZONES = '{value}/zones/utc' }}\n");
-    project.write("fastgate.toml", &crate::common::bounded(env("{root}")));
-    passes(&project.run(&["c"]));
-    project.write("fastgate.toml", &crate::common::bounded(env("{other}")));
-    assert_eq!(project.run(&["c"]).1, 1);
+    let env = |value: &str| format!("{C}env: {{ ZONES: '{value}/zones/utc' }}\n");
+    project.config(&env("{project}"), ALONE);
+    passes(&project.run(&["c.unit"]));
+    // Doubled braces are the letters themselves.
+    project.config(&env("{{other}}"), ALONE);
+    assert_eq!(project.run(&["c.unit"]).1, 1);
 }
 
 /// The header stands outside the checkout, as a system's does, so no look at the checkout sees it
@@ -37,22 +38,15 @@ fn a_pass_rests_on_each_header_that_a_compiler_read() {
     fs::write(&header, "#define SYSTEM 10\n").expect("a header");
     let test = "#include <system.h>\nint main() { return SYSTEM == 10 ? 0 : 1; }\n";
     project.write("limit_test.cpp", test);
-    project.write(
-        "fastgate.toml",
-        &crate::common::bounded(format!("{CONFIG}cache-inputs = 'declared'\n")),
-    );
-    commit(
-        project.sample.dir.path(),
-        "declare the target that reads the header",
-    );
+    commit(project.sample.dir.path(), "a test that reads the header");
     let flags = format!("-isystem {}", system.path().display());
-    let run = || project.run_env(&["--cache", "c"], &[("CXXFLAGS", &flags)]);
+    let run = || project.run_env(&["--cache", "c.unit"], &[("CXXFLAGS", &flags)]);
     let first = run();
     passes(&first);
     let why = &first.0["targets"][0]["cache"]["why"];
     let stored = why.as_str().is_some_and(|why| why.contains("was stored"));
     assert!(stored, "{:#}", first.0);
-    assert_reused(&run().0, &["c"]);
+    assert_reused(&run().0, &["c.unit"]);
     fs::write(&header, "#define SYSTEM 11\n").expect("another header");
     let (doc, exit) = run();
     assert_eq!(exit, 1, "{doc:#}");
@@ -61,7 +55,7 @@ fn a_pass_rests_on_each_header_that_a_compiler_read() {
     let again = run();
     passes(&again);
     assert!(again.0["targets"][0]["reused"].is_null(), "{:#}", again.0);
-    assert_reused(&run().0, &["c"]);
+    assert_reused(&run().0, &["c.unit"]);
 }
 
 /// A system's header lies in one place for every worktree. One that lies elsewhere may have been
@@ -83,16 +77,16 @@ fn another_worktree_uses_a_pass_that_rests_on_the_systems_headers() {
     let tree = beside.path().join("linked");
     let path = tree.to_str().expect("a plain path");
     git(root, &["worktree", "add", "-q", "--detach", path]);
-    passes(&project.run(&["c"]));
-    assert_reused(&project.run_in(&tree, &["c"], &[]).0, &["c"]);
+    passes(&project.run(&["c.unit"]));
+    assert_reused(&project.run_in(&tree, &["c.unit"], &[]).0, &["c.unit"]);
 
     let system = tempfile::tempdir().expect("a folder of headers");
     fs::write(system.path().join("system.h"), "").expect("a header");
     let flags = format!("-isystem {} -include system.h", system.path().display());
     let env = [("CXXFLAGS", flags.as_str())];
-    passes(&project.run_env(&["c"], &env));
-    assert_reused(&project.run_env(&["c"], &env).0, &["c"]);
-    let there = project.run_in(&tree, &["c"], &env);
+    passes(&project.run_env(&["c.unit"], &env));
+    assert_reused(&project.run_env(&["c.unit"], &env).0, &["c.unit"]);
+    let there = project.run_in(&tree, &["c.unit"], &env);
     passes(&there);
     assert!(there.0["targets"][0]["reused"].is_null(), "{:#}", there.0);
 }
@@ -115,14 +109,14 @@ fn a_pass_rests_on_the_files_outside_the_checkout_that_cmake_read() {
     let test = "#include \"limit.h\"\nint main() { return limit() == WANTED ? 0 : 1; }\n";
     project.write("limit_test.cpp", test);
     commit(root, "Shared options");
-    passes(&project.run(&["c"]));
-    assert_reused(&project.run(&["c"]).0, &["c"]);
+    passes(&project.run(&["c.unit"]));
+    assert_reused(&project.run(&["c.unit"]).0, &["c.unit"]);
     // A build without a configure call names the file too.
     project.write(
         "limit.cpp",
         "#include \"limit.h\"\nint limit() { return 10; }\n",
     );
-    passes(&project.run(&["c"]));
+    passes(&project.run(&["c.unit"]));
     fs::write(&options, "add_compile_definitions(WANTED=11)\n").expect("written");
     // The build tool goes by times, and this one is old.
     let old = fs::metadata(root.join("limit.h"))
@@ -132,24 +126,24 @@ fn a_pass_rests_on_the_files_outside_the_checkout_that_cmake_read() {
     let file = file.expect("the options");
     file.set_modified(old.expect("a time"))
         .expect("an old time");
-    let (doc, exit) = project.run(&["c"]);
+    let (doc, exit) = project.run(&["c.unit"]);
     assert_eq!(exit, 1, "{doc:#}");
     fs::write(&options, "add_compile_definitions(WANTED=10)\n").expect("written");
-    let again = project.run(&["c"]);
+    let again = project.run(&["c.unit"]);
     passes(&again);
     assert!(again.0["targets"][0]["reused"].is_null(), "{:#}", again.0);
-    assert_reused(&project.run(&["c"]).0, &["c"]);
+    assert_reused(&project.run(&["c.unit"]).0, &["c.unit"]);
 
     // Once the project no longer takes it in, the pass is the same in every worktree.
     project.write("CMakeLists.txt", lists);
     project.write("limit_test.cpp", "int main() { return 0; }\n");
     commit(root, "No shared options");
-    passes(&project.run(&["c"]));
+    passes(&project.run(&["c.unit"]));
     let beside = tempfile::tempdir().expect("a folder");
     let tree = beside.path().join("linked");
     let path = tree.to_str().expect("a plain path");
     git(root, &["worktree", "add", "-q", "--detach", path]);
-    assert_reused(&project.run_in(&tree, &["c"], &[]).0, &["c"]);
+    assert_reused(&project.run_in(&tree, &["c.unit"], &[]).0, &["c.unit"]);
 }
 
 /// CMake finds a compiler through a relative entry of `PATH` from the folder it starts in, so the
@@ -172,14 +166,12 @@ fn a_relative_search_path_keys_the_compiler_cmake_finds() {
     std::os::unix::fs::symlink(other.path().join("bin"), beside).expect("a link");
     let ignored = fs::read_to_string(root.join(".gitignore")).unwrap_or_default();
     project.write(".gitignore", &format!("{ignored}relbin\n"));
-    let config = format!("{CONFIG}cache-inputs = 'declared'\n");
-    project.write("fastgate.toml", &crate::common::bounded(config));
     commit(root, "a compiler on a relative path");
     let search = format!("relbin:{}", std::env::var("PATH").expect("a PATH"));
     let env = [("CXX", "c++"), ("PATH", search.as_str())];
-    let run = || project.run_in(&root.join("sub"), &["--cache", "c"], &env);
+    let run = || project.run_in(&root.join("sub"), &["--cache", "c.unit"], &env);
     passes(&run());
-    assert_reused(&run().0, &["c"]);
+    assert_reused(&run().0, &["c.unit"]);
     let program = runs.path().join("bin/c++");
     let text = fs::read_to_string(&program).expect("the compiler");
     fs::write(&program, format!("{text}# edited\n")).expect("written");
@@ -194,10 +186,7 @@ fn a_pass_rests_on_what_cmake_read_above_the_boundary() {
         return;
     };
     let root = project.sample.dir.path();
-    let config = crate::common::project_text(root.join("fastgate.toml")).expect("a config");
-    let own = config.replace("paths = ['**']", "paths = ['*.cpp', '*.h']");
-    assert_ne!(own, config);
-    project.write("fastgate.toml", &own);
+    project.config(&C.replace("['**']", "['*.cpp', '*.h']"), ALONE);
     let include = "include(more.cmake)\nadd_library";
     let lists = super::project::CXX_LISTS.replace("add_library", include);
     project.write("CMakeLists.txt", &lists);
@@ -205,8 +194,8 @@ fn a_pass_rests_on_what_cmake_read_above_the_boundary() {
     let test = "#include \"limit.h\"\nint main() { return limit() == WANTED ? 0 : 1; }\n";
     project.write("limit_test.cpp", test);
     commit(root, "The sources alone");
-    passes(&project.run(&["c"]));
-    assert_reused(&project.run(&["c"]).0, &["c"]);
+    passes(&project.run(&["c.unit"]));
+    assert_reused(&project.run(&["c.unit"]).0, &["c.unit"]);
     let bad = "add_compile_definitions(WANTED=11)\n";
     for (name, text) in [
         ("more.cmake", bad.to_owned()),
@@ -217,9 +206,9 @@ fn a_pass_rests_on_what_cmake_read_above_the_boundary() {
     ] {
         let before = fs::read_to_string(root.join(name)).expect("a file");
         project.write(name, &text);
-        let (doc, exit) = project.run(&["c"]);
+        let (doc, exit) = project.run(&["c.unit"]);
         assert_eq!(exit, 1, "{name}: {doc:#}");
         project.write(name, &before);
-        passes(&project.run(&["c"]));
+        passes(&project.run(&["c.unit"]));
     }
 }

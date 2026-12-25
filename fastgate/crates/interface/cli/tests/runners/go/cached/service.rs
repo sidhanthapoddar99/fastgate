@@ -1,6 +1,7 @@
 //! A setup client can change a service without a change in the checkout.
 
-use super::{CONFIG, Sample, Value, project};
+use super::super::{OLD, old_project};
+use super::{Sample, Value, project};
 use crate::common::fixture;
 use std::fs;
 
@@ -69,7 +70,7 @@ fn prime_service(mode: Mode, check: impl Fn() -> (Value, i32)) {
 }
 
 fn service_project(folder: &std::path::Path, step: &str, mode: Mode) -> Sample {
-    let sample = project(&format!(
+    let test = format!(
         r#"package fixture
 import ("os"; "testing")
 func TestService(t *testing.T) {{
@@ -78,14 +79,14 @@ func TestService(t *testing.T) {{
 }}
 "#,
         folder.join("response").display()
-    ));
-    let dir = sample.dir.path();
+    );
     let target = service_target(mode);
+    let sample = old_project(&test, &format!("{step}{target}"));
+    let dir = sample.dir.path();
     if matches!(mode, Mode::Script | Mode::ImageScript) {
         fs::write(dir.join("check.sh"), "exec go test ./...\n").unwrap();
+        crate::common::commit(dir, "require a service");
     }
-    crate::common::write_project(dir.join("fastgate.toml"), format!("{step}{target}")).unwrap();
-    crate::common::commit(dir, "require a service");
     sample
 }
 
@@ -101,7 +102,7 @@ fn service_target(mode: Mode) -> String {
     };
     let common = format!("[target.go]\nneeds = ['service']\n{images}");
     if command.is_empty() {
-        return CONFIG.replace("[target.go]", &common);
+        return OLD.replace("[target.go]", &common);
     }
     let flags = if mode == Mode::ImageScript {
         ""

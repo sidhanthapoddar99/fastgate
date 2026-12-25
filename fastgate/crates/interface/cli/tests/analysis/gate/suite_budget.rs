@@ -1,3 +1,4 @@
+use super::word;
 use crate::common::cargo::{generate_lockfile, write_workspace};
 use crate::common::{self, Sample, code, fixture, guard_off};
 use serde_json::Value;
@@ -51,9 +52,8 @@ fn rust_discovery_and_cases_get_a_separate_memory_limit_from_cargo_jobs() {
         r#"std::fs::write(".git/case-threads", std::env::var("RUST_TEST_THREADS").unwrap()).unwrap();"#,
     );
     let root = sample.dir.path();
-    let mut config = crate::common::project_text(root.join("fastgate.toml")).unwrap();
-    config.push_str("\n[target.a-wide.env]\nCARGO_BUILD_JOBS = '64'\n");
-    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
+    let jobs = format!("{LIMIT}, env: {{ CARGO_BUILD_JOBS: '64' }}");
+    sample.write(CORE, &suite_config("true", &jobs));
     fs::write(
         root.join("build.rs"),
         r#"fn main() {
@@ -62,7 +62,7 @@ fn rust_discovery_and_cases_get_a_separate_memory_limit_from_cargo_jobs() {
     )
     .unwrap();
 
-    let doc = gate(&sample, &["--test-target", "a-wide"], "3500MiB");
+    let doc = gate(&sample, &["--test-target", "core.a-wide"], "3500MiB");
     let read = |name: &str| fs::read_to_string(root.join(".git").join(name)).unwrap();
     assert_eq!(
         (read("case-threads"), read("compiler-jobs")),
@@ -83,7 +83,7 @@ fn a_native_rust_leaf_with_less_than_one_case_of_memory_refuses_to_run() {
         r#"fn main() { std::fs::write(".git/started-cargo", []).unwrap(); }"#,
     )
     .unwrap();
-    let out = gate_output(&sample, &["--test-target", "a-wide"], "1400MiB");
+    let out = gate_output(&sample, &["--test-target", "core.a-wide"], "1400MiB");
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(code(&out), 3, "{doc:#}");
     assert!(
@@ -107,7 +107,7 @@ fn a_native_rust_leaf_with_less_than_one_compiler_job_of_memory_refuses_to_build
         r#"fn main() { std::fs::write(".git/started-cargo", []).unwrap(); }"#,
     )
     .unwrap();
-    let out = gate_output(&sample, &["--test-target", "a-wide"], "1800MiB");
+    let out = gate_output(&sample, &["--test-target", "core.a-wide"], "1800MiB");
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(code(&out), 3, "{doc:#}");
     assert!(!root.join(".git/started-cargo").exists());
@@ -136,13 +136,13 @@ fn case() {
 "#;
     let cases = (0..16).map(|n| format!("#[test] fn case_{n}() {{ case(); }}\n"));
     let later = format!("{CASE}{}", cases.collect::<String>());
-    let sample = Sample::new();
+    let config = "language: rust\npaths: ['**']\nlint: false\nformat: false\ntypecheck: false\n\
+                  test: { later: { packages: [later] } }\n\
+                  custom:\n  first: { type: test, run: ['true'], parallel: true }\n";
+    let sample = Sample::with_config(&[("boundaries/core.yaml", config)]);
     let root = sample.dir.path();
     write_workspace(root, &[("later", "", later.as_str())]);
     generate_lockfile(root);
-    let config = "[target.first]\nrunner = 'command'\nparallel = true\ncommand = ['true']\n\
-                  [target.later]\nrunner = 'rust'\npackages = ['later']\n";
-    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
     gate(&sample, &["--test-all"], "3500MiB");
     assert!(root.join(".git/two-at-once").exists());
 }
@@ -178,8 +178,12 @@ fn gate_output(sample: &Sample, selection: &[&str], memory: &str) -> Output {
         .unwrap()
 }
 
+/// The boundary of the samples, and how long its Rust tests may take.
+const CORE: &str = ".fastgate/boundaries/core.yaml";
+const LIMIT: &str = "limit: 45s";
+
 fn project(peer: &str, rust_case: &str) -> Sample {
-    let sample = Sample::new();
+    let sample = Sample::with_config(&[]);
     let root = sample.dir.path();
     fs::create_dir(root.join("src")).unwrap();
     fs::write(
@@ -193,19 +197,20 @@ fn project(peer: &str, rust_case: &str) -> Sample {
         format!("{RUST_CASE_START}\n{rust_case}\n}}\n"),
     )
     .unwrap();
-    crate::common::write_project(root.join("fastgate.toml"), suite_config(peer)).unwrap();
+    sample.write(CORE, &suite_config(peer, LIMIT));
     sample
 }
 
-fn suite_config(peer: &str) -> String {
-    let mut config = "[target.a-wide]\nrunner = 'rust'\ntimeout = '45s'\n".to_owned();
-    for name in ["oracle", "wrappers"] {
-        config.push_str(&format!(
-            "\n[target.{name}]\nrunner = 'command'\ncommand = {}\n",
-            serde_json::json!(["/bin/sh", "-ec", peer, "peer", name])
-        ));
-    }
-    config
+/// The Rust tests, whose group has the options `wide`, beside two commands that run `peer`.
+fn suite_config(peer: &str, wide: &str) -> String {
+    let peer = word(peer);
+    let of =
+        |name| format!("  {name}: {{ type: test, run: [/bin/sh, -ec, {peer}, peer, {name}] }}\n");
+    let peers = ["oracle", "wrappers"].map(of).concat();
+    format!(
+        "language: rust\npaths: ['**']\nlint: false\nformat: false\ntypecheck: false\n\
+         test:\n  a-wide: {{ {wide} }}\ncustom:\n{peers}"
+    )
 }
 
 const RUST_CASE_START: &str = r#"

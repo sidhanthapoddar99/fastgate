@@ -136,11 +136,28 @@ pub(crate) fn register_lint() {
 mod tests {
     use super::*;
     use fastgate_run::contract::Schedule;
-    use fastgate_workspace::config::{Find, LoadOptions, SuiteTool, load};
+    use fastgate_workspace::config::{Find, LoadOptions, RunKind, SuiteTool, load, test_project};
+
+    /// The boundary whose tests `tool` runs, and a file that makes its project.
+    fn boundary_of(tool: &str) -> (String, &'static str) {
+        let (language, file) = match tool {
+            "pytest" => ("python", "test_a.py"),
+            "vitest" | "jest" | "bun" => ("typescript", "a.test.ts"),
+            "cmake" => ("c", "CMakeLists.txt"),
+            "dotnet" => ("csharp", "a.csproj"),
+            _ => panic!("no language of the config has the tests of {tool}"),
+        };
+        let group = match language {
+            "typescript" => format!("{{ tool: {tool} }}"),
+            _ => "{}".to_owned(),
+        };
+        let text = format!("language: {language}\npaths: ['**']\ntest:\n  t: {group}\n");
+        (text, file)
+    }
 
     /// A target that nothing can run would start no test and still look green.
     #[test]
-    fn every_suite_that_the_loader_takes_has_a_language_that_runs_it() {
+    fn each_test_tool_that_the_config_can_name_has_a_language_that_runs_it() {
         let folder = || unreachable!("no target runs");
         let go = Go::new(&folder, &folder, false);
         let python = Python::new(&folder);
@@ -148,14 +165,19 @@ mod tests {
         let cmake = Cmake::new(&folder);
         let languages = run(&go, &python, &web, &cmake, &LINT);
         for tool in SuiteTool::NAMES {
+            let (boundary, file) = boundary_of(tool);
             let dir = tempfile::tempdir().expect("project folder");
-            let file = dir.path().join("fastgate.toml");
-            fastgate_workspace::config::migrate::write_test_project(&file, format!("[boundary.fixture]\npaths = ['**']\n[target.t]\nboundary = 'fixture'\nrunner = \"{tool}\"\n")).expect("config");
-            let loaded = load(&LoadOptions::files_only(Find::File(file)))
-                .unwrap_or_else(|faults| panic!("{tool}: {faults:#?}"));
-            let run = &loaded.config.runs["t"];
-            let language = languages.of(run).expect("a language of its own");
-            let runner = language.runner(run, Schedule::Full);
+            std::fs::write(dir.path().join(file), "").expect("a file of the project");
+            test_project::write(dir.path(), &[("boundaries/fixture.yaml", &boundary)]);
+            let find = Find::Upward(dir.path().to_owned());
+            let loaded = load(&LoadOptions::files_only(find)).expect(tool);
+            let target = &loaded.config.runs["fixture.t"];
+            let RunKind::Suite(suite) = &target.kind else {
+                panic!("{tool} is a suite");
+            };
+            assert_eq!(suite.tool.name(), tool);
+            let language = languages.of(target).expect("a language of its own");
+            let runner = language.runner(target, Schedule::Full);
             assert!(runner.is_some(), "{tool} loads and nothing runs it");
         }
     }

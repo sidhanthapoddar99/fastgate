@@ -7,7 +7,7 @@ mod hints;
 
 pub(super) use hints::assert_hint;
 
-use super::rust::project_with;
+use super::rust::{project_of, project_with};
 use crate::common::busy::until_beside;
 use crate::common::{Sample, commit, document, git, target};
 use serde_json::Value;
@@ -16,9 +16,32 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-/// The fixture writer adds a project-wide boundary to these targets.
+/// The fixture writer adds a project-wide boundary to this target.
 pub(super) const COMMAND: &str = "[target.t]\nrunner = 'command'\ncommand = ['sh', 'note']\n";
-pub(super) const RUST: &str = "[target.t]\nrunner = 'rust'\nlib = true\n";
+
+/// A boundary whose only check is `unit`, a command. A line that is added at the end belongs to it.
+pub(super) const CUSTOM: &str = "\
+paths: ['**']
+custom:
+  unit:
+    type: test
+    run: [sh, note]
+    reads: []
+";
+/// A boundary whose only check is `unit`, the tests of a Rust library. A line that is added at the
+/// end belongs to it.
+pub(super) const CARGO: &str = "\
+language: rust
+paths: ['**']
+lint: false
+format: false
+typecheck: false
+test:
+  unit:
+    programs: [lib]
+";
+/// The check of a [`Project`] whose config is in `.fastgate/`.
+pub(super) const CHECK: &str = "app.unit";
 
 /// Adds a line to `GIT/ran`, then waits while `GIT/hold` is there and `GIT/release` is not.
 pub(super) const NOTE: &str = "echo run >> 'GIT/ran'\nif [ -e 'GIT/hold' ]; then\n: > 'GIT/ready'\n\
@@ -43,9 +66,61 @@ pub(super) struct Project {
     pub(super) sample: Sample,
     pub(super) git: PathBuf,
     pub(super) capacity: Option<(&'static str, &'static str)>,
+    /// The name of its check.
+    pub(super) check: &'static str,
 }
 
 impl Project {
+    /// A project whose check `app.unit` is the command of the script `note`, with the boundary
+    /// `app`, such as [`CUSTOM`].
+    pub(super) fn custom(app: &str) -> Self {
+        Self::custom_with(&[("boundaries/app.yaml", app)])
+    }
+
+    /// [`Project::custom`] with all files of its config.
+    pub(super) fn custom_with(config: &[(&str, &str)]) -> Self {
+        let mut project = Self::of(project_of(config, ""));
+        project.check = CHECK;
+        project.write("note", NOTE);
+        commit(project.root(), "the command");
+        project
+    }
+
+    /// A project whose check `app.unit` is the one test of a Rust library, with the boundary `app`,
+    /// such as [`CARGO`].
+    pub(super) fn cargo(app: &str) -> Self {
+        Self::cargo_with(&[("boundaries/app.yaml", app)])
+    }
+
+    /// [`Project::cargo`] with all files of its config.
+    pub(super) fn cargo_with(config: &[(&str, &str)]) -> Self {
+        let mut project = Self::of(project_of(config, ""));
+        project.check = CHECK;
+        project.write("src/lib.rs", CASE);
+        commit(project.root(), "the case");
+        project
+    }
+
+    /// Commits these files as the whole config, and no other change.
+    pub(super) fn config(&self, files: &[(&str, &str)]) {
+        self.sample.config(files);
+        git(self.root(), &["add", "-A", "--", ".fastgate"]);
+        let words = [
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "the config",
+            "--",
+            ".fastgate",
+        ];
+        git(self.root(), &words);
+    }
+
+    /// Commits this boundary `app` as the whole config.
+    pub(super) fn boundary(&self, app: &str) {
+        self.config(&[("boundaries/app.yaml", app)]);
+    }
+
     pub(super) fn command(config: &str) -> Self {
         let project = Self::of(project_with(config, ""));
         project.write("note", NOTE);
@@ -53,16 +128,10 @@ impl Project {
         project
     }
 
-    pub(super) fn rust(config: &str) -> Self {
-        let project = Self::of(project_with(config, ""));
-        project.write("src/lib.rs", CASE);
-        commit(project.root(), "the case");
-        project
-    }
-
-    /// A Rust package in the folder `app`, so nothing beside that folder is its own.
-    pub(super) fn rust_in_app(config: &str) -> Self {
-        let project = Self::rust(&format!("{config}manifest = 'app/Cargo.toml'\n"));
+    /// The project with its Rust package in the folder `app`, so nothing beside that folder is its
+    /// own.
+    pub(super) fn in_app(self) -> Self {
+        let project = self;
         fs::create_dir(project.root().join("app")).expect("a folder");
         for name in ["Cargo.toml", "Cargo.lock", "src"] {
             let at = project.root().join(name);
@@ -81,6 +150,7 @@ impl Project {
             sample,
             git,
             capacity: None,
+            check: "t",
         }
     }
 
@@ -109,7 +179,7 @@ impl Project {
         let out = command
             .envs(self.capacity)
             .current_dir(folder)
-            .args(["run", "--json", "t"])
+            .args(["run", "--json", self.check])
             .output();
         let (report, exit) = document(&out.expect("the binary runs"));
         assert_eq!(exit, 0, "{report}");
@@ -137,7 +207,7 @@ impl Project {
         let before = self.ran();
         let report = self.run_in(self.root());
         assert_eq!(self.ran(), before, "{what}: {report}");
-        assert!(!target(&report, "t")["reused"].is_null(), "{report}");
+        assert!(!target(&report, self.check)["reused"].is_null(), "{report}");
         report
     }
 
@@ -155,7 +225,7 @@ impl Project {
             .sample
             .kept_command()
             .envs(self.capacity)
-            .args(["run", "--json", "t"])
+            .args(["run", "--json", self.check])
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn();
@@ -173,10 +243,16 @@ impl Project {
     }
 }
 
+/// What the report says of a [`Project`]'s check.
+pub(super) fn own(report: &Value) -> &Value {
+    let rows = report["targets"].as_array().expect("the checks");
+    let own = |row: &&Value| row["name"] == CHECK || row["name"] == "t";
+    rows.iter().find(own).expect("the project's check")
+}
+
+/// What the report says of the pass of that check.
 pub(super) fn why(report: &Value) -> &str {
-    target(report, "t")["cache"]["why"]
-        .as_str()
-        .unwrap_or_default()
+    own(report)["cache"]["why"].as_str().unwrap_or_default()
 }
 
 /// What a person sees who wrote nothing about inputs, from the first run to the next worktree.
@@ -224,19 +300,19 @@ fn a_pass_lives_as_long_as_the_files(project: &Project) {
 
 #[test]
 fn a_command_with_a_project_boundary_reuses_its_pass_until_a_file_changes() {
-    a_pass_lives_as_long_as_the_files(&Project::command(COMMAND));
+    a_pass_lives_as_long_as_the_files(&Project::custom(CUSTOM));
 }
 
 #[test]
 fn a_rust_target_with_a_project_boundary_reuses_its_pass_until_a_file_changes() {
-    a_pass_lives_as_long_as_the_files(&Project::rust(RUST));
+    a_pass_lives_as_long_as_the_files(&Project::cargo(CARGO));
 }
 
 #[test]
 fn installed_packages_count_for_commands_and_unread_build_outputs_are_ignored() {
     for (project, every) in [
-        (Project::command(COMMAND), true),
-        (Project::rust(RUST), false),
+        (Project::custom(CUSTOM), true),
+        (Project::cargo(CARGO), false),
     ] {
         let ignore = "/target\n/node_modules\n/dist\n.env\n/report.xml\n";
         project.write(".gitignore", ignore);
@@ -270,7 +346,7 @@ fn installed_packages_count_for_commands_and_unread_build_outputs_are_ignored() 
 /// another program changed and put back, so no run of it stores a pass either.
 #[test]
 fn a_run_that_writes_an_ignored_report_stores_no_pass_until_the_config_leaves_it_out() {
-    let project = Project::command(COMMAND);
+    let project = Project::custom(CUSTOM);
     project.write(".gitignore", "/target\n/report.xml\n");
     project.write("note", &format!("{NOTE}echo same > report.xml\n"));
     project.fresh("the report is new");
@@ -299,7 +375,7 @@ fn a_run_that_writes_an_ignored_report_stores_no_pass_until_the_config_leaves_it
 #[test]
 fn a_private_file_is_keyed_without_being_opened() {
     use std::os::unix::fs::PermissionsExt;
-    let project = Project::command(COMMAND);
+    let project = Project::custom(CUSTOM);
     project.write(".gitignore", "/target\n.env\nplain\n");
     project.write(".env", "KEY=1");
     project.write("plain", "KEY=1");
@@ -340,32 +416,29 @@ fn a_step_starts_only_for_a_miss_and_need_not_say_what_it_reads() {
 /// A narrower boundary keeps its pass across an edit outside it. The old boundary still sees it.
 #[test]
 fn a_pass_of_a_smaller_boundary_does_not_answer_for_a_larger_one() {
-    let project = Project::command(COMMAND);
+    let project = Project::custom(CUSTOM);
     project.fresh_once("the whole checkout");
-    let declared = format!(
-        "[boundary.script]\npaths = ['note']\n{COMMAND}boundary = 'script'\ncache-inputs = 'declared'\nreads = ['note']\n"
-    );
-    project.configure(&declared);
+    project.boundary(&CUSTOM.replace("'**'", "note"));
     project.fresh_once("the declared inputs");
     project.write("data/input.txt", "two");
     project.reused("nobody declared the file");
-    project.configure(COMMAND);
+    project.boundary(CUSTOM);
     project.fresh("the file counts again");
 }
 
 /// A Rust target looks at no ignored file outside its packages, so a person can ask for those.
 #[test]
 fn why_names_the_ignored_folders_and_files_that_a_rust_target_does_not_look_at() {
-    let project = Project::rust_in_app(RUST);
+    let project = Project::cargo(CARGO).in_app();
     project.write(".gitignore", "target/\n/web/\n/local.json\n*.log\n");
     project.write("web/dist/app.js", "one");
     project.write("local.json", "one");
     project.write("run.log", "one");
     let report = project.fresh_once("the first run");
-    let named = target(&report, "t")["cache"]["unwatched"].to_string();
+    let named = target(&report, CHECK)["cache"]["unwatched"].to_string();
     assert!(named.contains("\"local.json\",\"web\""), "{report}");
     assert!(!named.contains("run.log"), "{report}");
-    let out = project.sample.kept_command().args(["why", "t"]).output();
+    let out = project.sample.kept_command().args(["why", CHECK]).output();
     let text = crate::common::stdout(&out.expect("the binary runs"));
     assert!(
         text.contains("web. If a test reads one, name it in the check's `reads`"),
@@ -374,10 +447,9 @@ fn why_names_the_ignored_folders_and_files_that_a_rust_target_does_not_look_at()
 
     project.write("web/dist/app.js", "two");
     project.reused("nobody named the folder");
-    let config = crate::common::project_text(project.root().join("fastgate.toml")).expect("read");
-    project.configure(&format!("{config}reads = ['web/dist/**']\n"));
+    project.boundary(&format!("{CARGO}    reads: ['web/dist/**']\n"));
     let report = project.fresh_once("the config names the folder");
-    let named = target(&report, "t")["cache"]["unwatched"].to_string();
+    let named = target(&report, CHECK)["cache"]["unwatched"].to_string();
     assert!(!named.contains("web"), "{report}");
     project.write("web/dist/app.js", "three");
     project.fresh_once("the folder was built again");
@@ -386,15 +458,13 @@ fn why_names_the_ignored_folders_and_files_that_a_rust_target_does_not_look_at()
 /// The project's boundary is rooted in its own folder, even in a larger checkout.
 #[test]
 fn a_new_file_outside_the_projects_folder_keeps_the_pass() {
-    let project = Project::command(COMMAND);
-    for name in ["fastgate.toml", "note"] {
-        let text = crate::common::project_text(project.root().join(name)).expect("read");
-        fs::remove_file(project.root().join(name)).expect("removed");
-        project.write(&format!("app/{name}"), &text);
-    }
-    fs::remove_dir_all(project.root().join(".fastgate")).expect("its boundaries moved too");
-    commit(project.root(), "move the project below the checkout root");
+    let project = Project::custom(CUSTOM);
     let app = project.root().join("app");
+    fs::create_dir(&app).expect("a folder");
+    for name in [".fastgate", "note"] {
+        fs::rename(project.root().join(name), app.join(name)).expect("moved");
+    }
+    commit(project.root(), "move the project below the checkout root");
     let runs = |expected: usize, what: &str| {
         let before = project.ran();
         let report = project.run_in(&app);
@@ -427,7 +497,7 @@ fn a_listed_file_that_a_step_writes_again_stops_no_reuse() {
 /// What this is all for: a large tree that did not change is answered without reading its files.
 #[test]
 fn a_tree_of_45000_files_is_reused_without_reading_one_again() {
-    let project = Project::command(COMMAND);
+    let project = Project::custom(CUSTOM);
     for folder in 0..450 {
         let folder = project.root().join(format!("data/{folder}"));
         fs::create_dir(&folder).expect("a folder");
@@ -451,7 +521,7 @@ fn ignored_output_new_at_the_end_is_absent_in_the_starting_key() {
         ("/state/\n", "mkdir state"),
         ("", "mkdir state"),
     ] {
-        let project = Project::command(COMMAND);
+        let project = Project::custom(CUSTOM);
         project.write(".gitignore", ignore);
         project.write(
             "note",
@@ -467,12 +537,12 @@ fn ignored_output_new_at_the_end_is_absent_in_the_starting_key() {
             &["worktree", "add", "-q", "--detach", other.to_str().unwrap()],
         );
         let doc = project.run_in(&other);
-        assert!(!target(&doc, "t")["reused"].is_null(), "{doc}");
+        assert!(!target(&doc, CHECK)["reused"].is_null(), "{doc}");
         assert_eq!(project.ran(), 1);
         let out = project
             .sample
             .kept_command()
-            .args(["run", "--json", "t"])
+            .args(["run", "--json", CHECK])
             .output()
             .unwrap();
         let (doc, exit) = document(&out);
@@ -484,7 +554,7 @@ fn ignored_output_new_at_the_end_is_absent_in_the_starting_key() {
 /// The pass belongs to the absent start state, never to the changed checkout.
 #[test]
 fn ignored_output_created_by_another_writer_uses_the_start_key() {
-    let project = Project::command(COMMAND);
+    let project = Project::custom(CUSTOM);
     project.write(".gitignore", "/generated/\n");
     let report = project.run_held(|p| p.write("generated/entry", "another writer"));
     assert!(why(&report).contains("pass was stored"), "{report}");

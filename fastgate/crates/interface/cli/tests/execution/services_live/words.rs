@@ -165,7 +165,6 @@ fn tells(command: &mut Command) -> bool {
 /// Migrations run as a superuser and may do everything. The login of the copies owns its copy, and
 /// is a plain one.
 #[test]
-#[ignore = "requires Docker and the image postgres:19.0"]
 fn a_copy_holds_the_data_and_belongs_to_a_plain_login() {
     let server = Server::new();
     let types = "CREATE EXTENSION IF NOT EXISTS pg_trgm; CREATE TYPE size AS ENUM ('small');
@@ -224,7 +223,6 @@ fn a_copy_holds_the_data_and_belongs_to_a_plain_login() {
 
 /// A prepared transaction and an open session both keep a database.
 #[test]
-#[ignore = "requires Docker and the image postgres:19.0"]
 fn a_drop_ends_what_the_test_left_and_may_repeat() {
     let server = Server::seeded();
     let url = server.copied("one");
@@ -252,7 +250,6 @@ fn a_drop_ends_what_the_test_left_and_may_repeat() {
 
 /// PostgreSQL starts anew when it loses a process, and lets nobody in until then.
 #[test]
-#[ignore = "requires Docker and the image postgres:19.0"]
 fn a_drop_waits_for_a_server_that_starts_anew() {
     let server = Server::seeded();
     let url = server.copied("one");
@@ -280,7 +277,6 @@ exec docker exec --interactive --env PGPASSWORD {name} sh -c "${{kill-}} "'exec 
 
 /// The SQL of a killed call can run on inside the server. The name came first, so the drop finds it.
 #[test]
-#[ignore = "requires Docker and the image postgres:19.0"]
 fn a_copy_killed_half_way_makes_nothing_after_its_drop() {
     let server = Server::seeded();
     let lock = "BEGIN; LOCK pg_database IN SHARE MODE; SELECT pg_sleep(4)";
@@ -311,7 +307,6 @@ fn a_copy_killed_half_way_makes_nothing_after_its_drop() {
 /// A server that is gone took its copies along, so a drop has nothing to do. A Docker that does not
 /// answer proves nothing.
 #[test]
-#[ignore = "requires Docker and the image postgres:19.0"]
 fn an_end_passes_when_the_server_is_gone_and_fails_when_nobody_can_tell() {
     let server = Server::seeded();
     let url = server.copied("one");
@@ -346,7 +341,6 @@ fn an_end_passes_when_the_server_is_gone_and_fails_when_nobody_can_tell() {
 /// The server goes on, so only a drop can tell why a test was red. It does so once, however soon it
 /// comes, and a command that fails later has another reason.
 #[test]
-#[ignore = "requires Docker and the image postgres:19.0"]
 fn a_kill_for_memory_is_told_once() {
     let server = Server::seeded();
     let [one, two] = ["one", "two"].map(|call| server.copied(call));
@@ -370,7 +364,6 @@ fn a_kill_for_memory_is_told_once() {
 
 /// A server that was killed as a whole says so from Docker's answer.
 #[test]
-#[ignore = "requires Docker and the image postgres:19.0"]
 fn a_server_that_died_for_memory_says_so() {
     let server = Server::seeded();
     let url = server.copied("one");
@@ -388,7 +381,6 @@ fn a_server_that_died_for_memory_says_so() {
 
 /// A project that is gone leaves no server behind, and a test that is quiet for long keeps its own.
 #[test]
-#[ignore = "requires Docker and the image postgres:19.0"]
 fn an_unused_server_stops_itself() {
     let server = Server::new();
     let script = template("scripts/pg.sh");
@@ -410,7 +402,6 @@ fn an_unused_server_stops_itself() {
 /// A `psql` of this computer starts faster than one in the container. Whoever puts one on PATH chose
 /// it, but for Debian's script, which looks for the newest at each start.
 #[test]
-#[ignore = "requires Docker and the image postgres:19.0"]
 fn the_sql_goes_through_this_computers_psql() {
     let server = Server::seeded();
     let bin = server.dir.path().join("own");

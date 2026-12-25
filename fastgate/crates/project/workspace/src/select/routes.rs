@@ -79,35 +79,25 @@ impl<'c> Routes<'c> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{Find, LoadOptions, load};
+    use crate::config::{Find, LoadOptions, load, test_project};
 
-    const CONFIG: &str = r#"
-[boundary.api]
-paths = ["api/**"]
-[boundary.web]
-paths = ["web/**"]
-uses = ["api"]
-[target.api-tests]
-boundary = "api"
-runner = "command"
-command = ["true"]
-[target.web-tests]
-boundary = "web"
-runner = "command"
-command = ["true"]
-reads = ["data/*.json"]
-"#;
+    const API: &str = "paths: [api/**]\ncustom: { tests: { type: test, run: ['true'], reads: [] } }\n";
+    const WEB: &str = "\
+paths: [web/**]
+uses: [api]
+custom: { tests: { type: test, run: ['true'], reads: ['data/*.json'] } }
+";
 
     #[test]
     fn many_paths_of_one_kind_are_one_selection_with_the_answer_of_each_path_alone() {
         let folder = tempfile::tempdir().expect("a folder");
-        let main = folder.path().join("fastgate.toml");
-        crate::config::migrate::write_test_project(&main, CONFIG).expect("written");
-        let options = LoadOptions::files_only(Find::File(main));
+        let files = [("boundaries/api.yaml", API), ("boundaries/web.yaml", WEB)];
+        test_project::write(folder.path(), &files);
+        let options = LoadOptions::files_only(Find::Upward(folder.path().into()));
         let loaded = load(&options).expect("a valid config");
         let routes = Routes::new(&loaded.compiled);
         let led = |path: &str| {
-            let of = ["api-tests", "web-tests"].map(|name| routes.lead(path, &BTreeSet::from([name])));
+            let of = ["api.tests", "web.tests"].map(|name| routes.lead(path, &BTreeSet::from([name])));
             of.map(|led| led.expect("an answer"))
         };
         for at in 0..50 {

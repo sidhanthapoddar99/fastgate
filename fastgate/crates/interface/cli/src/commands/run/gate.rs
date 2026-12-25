@@ -342,20 +342,15 @@ mod tests {
     use fastgate_queue::{Probe, Store};
     use fastgate_schedule::Machine;
     use fastgate_schedule::{Cap, Limits};
-    use fastgate_workspace::config::{Find, LoadOptions};
+    use fastgate_workspace::config::{Find, LoadOptions, test_project};
 
     fn fixture() -> (tempfile::TempDir, Loaded, Queue) {
-        configured(
-            "[boundary.fixture]\npaths = ['**']\n[target.t]\nboundary = 'fixture'\nrunner = 'command'\ncommand = ['true']\n",
-        )
-    }
-
-    fn configured(settings: &str) -> (tempfile::TempDir, Loaded, Queue) {
+        const BOUNDARY: &str =
+            "paths: ['**']\ncustom:\n  t: { type: test, run: ['true'], reads: [] }\n";
         let fixture = tempfile::tempdir().unwrap();
-        let config = fixture.path().join("fastgate.toml");
-        fastgate_workspace::config::migrate::write_test_project(&config, settings).unwrap();
-        let loaded =
-            fastgate_workspace::config::load(&LoadOptions::files_only(Find::File(config))).unwrap();
+        test_project::write(fixture.path(), &[("boundaries/fixture.yaml", BOUNDARY)]);
+        let find = Find::Upward(fixture.path().to_owned());
+        let loaded = fastgate_workspace::config::load(&LoadOptions::files_only(find)).unwrap();
         let store = Store::at(&fixture.path().join("queue")).unwrap();
         let mut queue = Queue::new(store, Limits::test_defaults());
         queue.probe = Probe::Fixed(Machine::fixed(4, 16 << 30, 16 << 30));

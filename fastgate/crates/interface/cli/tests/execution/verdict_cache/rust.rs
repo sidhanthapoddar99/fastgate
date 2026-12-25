@@ -3,6 +3,7 @@
 //! edited source, an opted-out target and a compiler that changed during the
 //! run each run fresh.
 
+use super::whole::{CARGO, CHECK};
 use crate::common::{Sample, assert_moved, assert_reused, commit, document, fixture, write_script};
 use serde_json::Value;
 use std::fs;
@@ -18,14 +19,33 @@ fn counted() {
 }
 "#;
 
-const TARGET: &str = "[target.rust]\nrunner = 'rust'\nlib = true\nbudget = '30s'\n\
-cache-inputs = 'declared'\n";
+/// The committed package of [`SOURCE`], whose check `app.unit` has these lines beside those of
+/// [`CARGO`].
+fn project(more: &str) -> Sample {
+    project_from(SOURCE, more)
+}
 
-fn project(config: &str) -> Sample {
-    project_with(config, SOURCE)
+fn project_from(source: &str, more: &str) -> Sample {
+    project_of(&[("boundaries/app.yaml", &checked(more))], source)
+}
+
+/// The boundary `app` with `more` lines of its check.
+pub(super) fn checked(more: &str) -> String {
+    format!("{CARGO}    case-limit: 30s\n{more}")
+}
+
+/// A committed Rust package with this library and these files as its config.
+pub(super) fn project_of(config: &[(&str, &str)], source: &str) -> Sample {
+    package(source, |sample| sample.config(config))
 }
 
 pub(super) fn project_with(config: &str, source: &str) -> Sample {
+    package(source, |sample| {
+        crate::common::write_project(sample.dir.path().join("fastgate.toml"), config).unwrap();
+    })
+}
+
+fn package(source: &str, configure: impl FnOnce(&Sample)) -> Sample {
     let sample = Sample::new();
     let dir = sample.dir.path();
     fs::create_dir(dir.join("src")).unwrap();
@@ -37,7 +57,7 @@ pub(super) fn project_with(config: &str, source: &str) -> Sample {
     fs::write(dir.join("src/lib.rs"), source).unwrap();
     fs::write(dir.join(".gitignore"), "/target\n").unwrap();
     fixture::lock(dir, "reuse-fixture");
-    crate::common::write_project(dir.join("fastgate.toml"), config).unwrap();
+    configure(&sample);
     commit(dir, "reuse fixture");
     sample
 }
@@ -54,7 +74,7 @@ fn run_env(project: &Sample, extra: &[&str], env: &[(&str, &str)]) -> Value {
 
 /// The run's exit code and its JSON report, whatever the exit.
 pub(super) fn run_exit(project: &Sample, extra: &[&str], env: &[(&str, &str)]) -> (i32, Value) {
-    run_targets(project, extra, &["rust"], env)
+    run_targets(project, extra, &[CHECK], env)
 }
 
 /// The exit code and JSON report of a run of `targets`, whatever the exit.
@@ -89,7 +109,7 @@ fn reused(fixture: &Sample) -> Value {
     let before = count(fixture);
     let report = run(fixture, &[]);
     assert_eq!(count(fixture), before, "{report}");
-    assert_reused(&report, &["rust"]);
+    assert_reused(&report, &[CHECK]);
     report
 }
 
@@ -101,7 +121,7 @@ fn edit_toolchain() {
     std::fs::OpenOptions::new().append(true).open("rust-toolchain.toml")
         .and_then(|mut file| std::io::Write::write_all(&mut file, b"\n# edited\n")).unwrap();
 }"#;
-    let sample = project_with(TARGET, source);
+    let sample = project_from(source, "");
     sample.write(
         "rust-toolchain.toml",
         include_str!("../../../../../../rust-toolchain.toml"),
@@ -126,7 +146,7 @@ fn cargo_version_is_asked_with_the_jobs_the_gate_funds() {
     if crate::common::guard_off() {
         return;
     }
-    let sample = project(&format!("{TARGET}env.CARGO_BUILD_JOBS = '64'\n"));
+    let sample = project("    env: { CARGO_BUILD_JOBS: '64' }\n");
     let tools = tempfile::tempdir().unwrap();
     let log = tools.path().join("jobs");
     let path = fixture::cargo_shim(
@@ -141,7 +161,7 @@ fn cargo_version_is_asked_with_the_jobs_the_gate_funds() {
         .args([
             "gate",
             "--test-target",
-            "rust",
+            CHECK,
             "--max-threads",
             "4",
             "--max-memory",
@@ -158,11 +178,11 @@ fn cargo_version_is_asked_with_the_jobs_the_gate_funds() {
 
 #[test]
 fn an_unchanged_rust_target_reuses_its_pass_unless_told_not_to() {
-    let fixture = project(TARGET);
+    let fixture = project("");
     // Cargo makes its output folder in the checkout during this first build, beside the absent
     // optional configs, which are checked by their own paths, so the run stores its pass.
     let root = fixture.dir.path();
-    assert!(!root.join("target").exists() && !root.join("fastgate.local.toml").exists());
+    assert!(!root.join("target").exists() && !root.join(".fastgate/local").exists());
     let first = run(&fixture, &[]);
     assert!(root.join("target").is_dir(), "{first}");
     assert_eq!(count(&fixture), 1, "{first}");
@@ -206,7 +226,7 @@ fn cargo_s_own_folders_are_outputs_where_git_does_not_ignore_them() {
             ["objects-here"],
         ),
     ] {
-        let fixture = project(TARGET);
+        let fixture = project("");
         let root = fixture.dir.path();
         fs::remove_file(root.join(".gitignore")).unwrap();
         if let Some(config) = config {
@@ -280,7 +300,7 @@ fn counted() {
 
 #[test]
 fn a_compiler_that_changes_during_the_run_stores_no_pass() {
-    let fixture = project_with(TARGET, MOVES_TOOLCHAIN);
+    let fixture = project_from(MOVES_TOOLCHAIN, "");
     let compiler = Compiler::new();
     let env = compiler.env();
     let first = run_env(&fixture, &[], &env);
@@ -297,29 +317,30 @@ fn a_compiler_that_changes_during_the_run_stores_no_pass() {
     assert!(second["targets"][0]["reused"].is_null(), "{second}");
 }
 
+/// A package with [`checked`] and this `opt-level` of the project's own test profile.
+fn at_level(level: u32) -> Sample {
+    project_of(&at_files(&checked(""), &profile(level)), SOURCE)
+}
+
+fn at_files<'a>(app: &'a str, rust: &'a str) -> [(&'static str, &'a str); 2] {
+    [("boundaries/app.yaml", app), ("languages/rust.yaml", rust)]
+}
+
+fn profile(level: u32) -> String {
+    format!("profile: {{ opt-level: {level} }}\n")
+}
+
 #[test]
-fn changing_the_global_rust_test_profile_invalidates_a_stored_pass() {
-    let project = project(TARGET);
-    let global = project.home.path().join("fastgate/fastgate.toml");
-    fixture::configure_home(global.parent().unwrap());
-    let set = |level| {
-        fs::write(
-            &global,
-            format!(
-                "{}\n[rust.test-profile]\nopt-level = {level}\n",
-                fixture::DISK_RESERVE
-            ),
-        )
-        .unwrap();
-    };
-    set(1);
+fn changing_the_test_profile_of_the_project_invalidates_a_stored_pass() {
+    let project = at_level(1);
     run(&project, &[]);
     reused(&project);
     let before = count(&project);
-    set(0);
+    project.config(&at_files(&checked(""), &profile(0)));
+    commit(project.dir.path(), "another level");
     let changed = run(&project, &[]);
     assert_eq!(count(&project), before + 1, "{changed}");
-    assert_moved(&changed, "rust", "settings");
+    assert_moved(&changed, CHECK, "settings");
     assert!(changed["targets"][0]["reused"].is_null(), "{changed}");
     assert!(
         changed["targets"][0]["cache"]["origin"].is_null(),
@@ -330,7 +351,7 @@ fn changing_the_global_rust_test_profile_invalidates_a_stored_pass() {
 
 #[test]
 fn editing_cargo_profile_tables_invalidates_a_stored_rust_test_profile_pass() {
-    let project = project(&format!("{TARGET}\n[rust.test-profile]\nopt-level = 0\n"));
+    let project = at_level(0);
     let root = project.dir.path();
     let cargo_config = root.join(".cargo/config.toml");
     fs::create_dir(cargo_config.parent().unwrap()).unwrap();
@@ -348,7 +369,7 @@ fn editing_cargo_profile_tables_invalidates_a_stored_rust_test_profile_pass() {
         fs::write(&file, body).unwrap();
         let changed = run(&project, &[]);
         assert_eq!(count(&project), before + 1, "{}: {changed}", file.display());
-        assert_moved(&changed, "rust", "tools");
+        assert_moved(&changed, CHECK, "tools");
         assert!(changed["targets"][0]["reused"].is_null(), "{changed}");
         assert!(
             changed["targets"][0]["cache"]["origin"].is_null(),
@@ -360,9 +381,9 @@ fn editing_cargo_profile_tables_invalidates_a_stored_rust_test_profile_pass() {
 
 #[test]
 fn cargo_runtime_environment_reaches_lists_cases_and_the_pass_key() {
-    let target = "[target.rust]\nrunner = 'rust'\ntests = true\nbudget = '30s'\n\
-                  env.KEEP_ME = 'target'\nenv.REPLACE_ME = 'target'\n";
-    let project = project_with(target, "");
+    let app = checked("    env: { KEEP_ME: target, REPLACE_ME: target }\n");
+    let app = app.replace("programs: [lib]", "programs: [tests]");
+    let project = project_of(&[("boundaries/app.yaml", &app)], "");
     let root = project.dir.path();
     let manifest = fs::read_to_string(root.join("Cargo.toml")).unwrap();
     project.write(
@@ -403,8 +424,8 @@ fn main() {
     run(&project, &[]);
     let saved = || fs::read_to_string(root.join(".git/runtime")).unwrap();
     assert_eq!(saved(), "first");
-    assert_reused(&run(&project, &[]), &["rust"]);
+    assert_reused(&run(&project, &[]), &[CHECK]);
     configure("second");
-    assert_moved(&run(&project, &[]), "rust", "tools");
+    assert_moved(&run(&project, &[]), CHECK, "tools");
     assert_eq!(saved(), "second");
 }

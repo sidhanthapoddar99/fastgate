@@ -12,7 +12,7 @@ use std::path::PathBuf;
 /// and read nothing beside the checkout.
 fn ran(case: &Case) {
     let green = || {
-        let mut report = passing_report(&["t"]).targets.remove(0);
+        let mut report = passing_report(&["t.unit"]).targets.remove(0);
         report.binaries = vec![BuiltBinary {
             id: "t".into(),
             path: PathBuf::from("target/debug/deps/t"),
@@ -21,7 +21,7 @@ fn ran(case: &Case) {
         report
     };
     let start = |run: &mut Run<'_>| {
-        run.mark("t", Mark::Start);
+        run.mark("t.unit", Mark::Start);
     };
     let (state, told) = case.told(Asks::All, green, start);
     assert_ne!(state, VerdictState::Reused);
@@ -71,7 +71,7 @@ fn a_row_names_its_tools_its_programs_and_the_files_it_ran_over() {
     let [(name, work)] = &used[..] else {
         panic!("one target ran: {used:?}");
     };
-    assert_eq!(name, "t");
+    assert_eq!(name, "t.unit");
     let outcome = held.green(*work).outcome;
     let found = held.texts(outcome.found.expect("a list").names);
     assert!(found.contains(&(36, "t".into())), "{found:?}");
@@ -141,9 +141,9 @@ mod images {
         for name in &checkout.names {
             run.mark(name, Mark::Start);
         }
-        let work = run.graph_work("service", &run.pending["service"].choice);
+        let work = run.graph_work("service.unit", &run.pending["service.unit"].choice);
         let finished = run.finish(&passing_report(&checkout.names), Ok(()));
-        assert_eq!(finished.notes["service"].told.graph, Some(Ok(())));
+        assert_eq!(finished.notes["service.unit"].told.graph, Some(Ok(())));
         let mut held = Held::at(&checkout.home).expect("a graph");
         let outcome = held.green(work.print()).outcome;
         let detail = outcome.details.iter().find(|(says, _)| *says == 7);

@@ -1,13 +1,37 @@
 //! Which programs a command can reach, and what counts when the name is computed.
-use super::whole::{COMMAND, NOTE, Project, RUST};
-use crate::common::{assert_moved, commit};
+use super::whole::{CARGO, CHECK, CUSTOM, NOTE, Project};
+use crate::common::{assert_moved, commit, write_script};
+
+/// [`CUSTOM`] with these paths alone.
+fn narrow(paths: &str) -> String {
+    CUSTOM.replace("'**'", paths)
+}
+
+/// A project of these paths whose `checks.data-names` are `names`.
+fn named(names: &str, paths: &str) -> Project {
+    Project::custom_with(&[
+        ("fastgate.yaml", &data_names(names)),
+        ("boundaries/app.yaml", &narrow(paths)),
+    ])
+}
+
+fn data_names(names: &str) -> String {
+    format!("checks:\n  data-names: {{ {names} }}\n")
+}
+
+/// A Rust check that starts all it starts through this script. Its boundary leaves `data` out, and no
+/// config says what the script opens, so every file counts once it chooses a program as it runs.
+fn wrapped(script: &str) -> Project {
+    let paths = "src/**, 'Cargo.*', tool, launch.ts";
+    let app = CARGO.replace("'**'", paths);
+    let project = Project::cargo(&format!("{app}    wrap: [./tool]\n"));
+    write_script(&project.root().join("tool"), &format!("#!/bin/sh\n{script}"));
+    project
+}
 
 #[test]
 fn a_computed_program_counts_edits_beyond_the_target_boundary() {
-    let project = Project::command(&format!(
-        "[boundary.script]\npaths = ['note', 'launch.ts']\n{COMMAND}boundary = 'script'\n"
-    ));
-    project.write("note", &format!("{NOTE}if false; then bun launch.ts; fi\n"));
+    let project = wrapped("if false; then bun launch.ts; fi\n\"$@\"\n");
     project.write(
         "launch.ts",
         "const name = process.argv[2];\nBun.spawn([name]);\n",
@@ -24,7 +48,7 @@ fn a_computed_program_counts_edits_beyond_the_target_boundary() {
 
 #[test]
 fn why_lists_each_command_that_keeps_a_pass_from_being_stored() {
-    let project = Project::command(COMMAND);
+    let project = Project::custom(CUSTOM);
     project.write(
         "note",
         &format!("{NOTE}if false; then sh one.sh; sh two.sh; pytest --lf; fi\n"),
@@ -34,7 +58,10 @@ fn why_lists_each_command_that_keeps_a_pass_from_being_stored() {
     project.write("shared.sh", "docker info\ndocker info\n");
     let report = project.fresh("three independent reasons");
     let id = report["run_id"].as_str().unwrap();
-    for args in [vec!["why", "t"], vec!["why", "t", "--run", id, "--json"]] {
+    for args in [
+        vec!["why", CHECK],
+        vec!["why", CHECK, "--run", id, "--json"],
+    ] {
         let output = project.sample.kept_command().args(&args).output().unwrap();
         let text = String::from_utf8(output.stdout).unwrap();
         assert!(output.status.success(), "{text}");
@@ -51,17 +78,15 @@ fn why_lists_each_command_that_keeps_a_pass_from_being_stored() {
     }
 }
 
+/// Its test ends with a script that no word of the project names in full.
 fn computed_project() -> Project {
-    let project = Project::command(&format!(
-        "[boundary.script]\npaths = ['note','launch.ts']\n{COMMAND}boundary = 'script'\n"
-    ));
-    project.write(
-        "note",
-        &format!("{NOTE}name=$(printf sh)\n\"$name\" data/helper.sh\n"),
+    let project = wrapped(
+        "name=$(printf sh)\ncase \"$*\" in\n\
+         *--exact*) \"$@\" && \"$name\" data/helper.sh ;;\n*) \"$@\" ;;\nesac\n",
     );
-    project.write(".gitignore", "data/local.in\n");
+    project.write(".gitignore", "/target\ndata/local.in\n");
     project.write("data/input.txt", "bad");
-    commit(project.root(), "a narrow command with a computed child");
+    commit(project.root(), "a narrow check with a computed child");
     project.write("data/helper.sh", "true");
     project
 }
@@ -84,26 +109,6 @@ fn computed_programs_count_untracked_and_ignored_inputs_beyond_the_boundary() {
     project.fresh_once("ignored input removed");
 }
 
-/// Cargo reads no ignored file beyond the target's packages, but its step may start any program, and
-/// no watch sees what a step opens. The `inputs` that the step names cannot know that program.
-#[test]
-fn a_computed_program_in_a_step_of_a_rust_target_counts_ignored_files_beyond_its_packages() {
-    let project = Project::rust_in_app(&format!(
-        "[step.s]\ncommand = ['sh', 'prepare.sh']\ninputs = ['prepare.sh']\n{RUST}needs = ['s']\n"
-    ));
-    project.write(
-        "prepare.sh",
-        "name=$(printf cat)\n\"$name\" data/local.in\n",
-    );
-    project.write(".gitignore", "/app/target\n/data/local.in\n");
-    project.write("data/local.in", "one");
-    commit(project.root(), "a step that computes its program");
-    project.fresh_once("the first run");
-    project.write("data/local.in", "two");
-    let report = project.fresh_once("the ignored file that the step reads changed");
-    assert_moved(&report, "t", "ignored files");
-}
-
 #[test]
 fn restored_input_outside_the_boundary_cannot_publish_a_computed_pass() {
     let project = computed_project();
@@ -119,12 +124,13 @@ fn restored_input_outside_the_boundary_cannot_publish_a_computed_pass() {
     let out = project
         .sample
         .kept_command()
-        .args(["run", "t", "--json"])
+        .args(["run", CHECK, "--json"])
         .output()
         .unwrap();
+    // The test itself is green, and what the wrapper did after it failed. Nobody can judge that.
     assert_eq!(
         out.status.code(),
-        Some(1),
+        Some(3),
         "{}",
         String::from_utf8_lossy(&out.stdout)
     );
@@ -133,14 +139,17 @@ fn restored_input_outside_the_boundary_cannot_publish_a_computed_pass() {
 
 #[test]
 fn why_says_when_an_explicit_policy_skipped_command_discovery() {
-    let project = Project::command(&format!("{COMMAND}cache-inputs = 'never'\n"));
+    let project = Project::custom(&format!("{CUSTOM}    reuse: false\n"));
     project.write(
         "note",
         &format!("{NOTE}if false; then ssh host; docker info; fi\n"),
     );
     let report = project.fresh("never");
     let id = report["run_id"].as_str().unwrap();
-    for args in [vec!["why", "t"], vec!["why", "t", "--run", id, "--json"]] {
+    for args in [
+        vec!["why", CHECK],
+        vec!["why", CHECK, "--run", id, "--json"],
+    ] {
         let out = project.sample.kept_command().args(&args).output().unwrap();
         let text = String::from_utf8(out.stdout).unwrap();
         assert!(
@@ -153,7 +162,7 @@ fn why_says_when_an_explicit_policy_skipped_command_discovery() {
 #[test]
 #[ignore = "requires bun"]
 fn shell_child_observes_a_staged_change_with_identical_working_bytes() {
-    let project = Project::command(COMMAND);
+    let project = Project::custom(CUSTOM);
     project.write("note", &format!("{NOTE}bun --no-env-file launch.ts\n"));
     project.write(
         "launch.ts",
@@ -167,7 +176,7 @@ process.exit(result.status ?? 2);"#,
 
 #[test]
 fn a_quoted_here_document_can_run_an_index_probe() {
-    let project = Project::command(COMMAND);
+    let project = Project::custom(CUSTOM);
     project.write(
         "note",
         &format!("{NOTE}sh <<'END'\ngit diff --cached --quiet\nEND\n"),
@@ -183,7 +192,7 @@ fn index_changes_selection(project: Project) {
     let out = project
         .sample
         .kept_command()
-        .args(["run", "t", "--json"])
+        .args(["run", CHECK, "--json"])
         .output()
         .unwrap();
     assert_eq!(
@@ -198,7 +207,7 @@ fn index_changes_selection(project: Project) {
 #[test]
 #[ignore = "requires bun"]
 fn a_constant_git_child_cannot_reuse_a_selection_after_the_comparison_ref_moves() {
-    let project = Project::command(COMMAND);
+    let project = Project::custom(CUSTOM);
     project.write("note", &format!("{NOTE}bun --no-env-file launch.ts\n"));
     project.write(
         "launch.ts",
@@ -211,7 +220,7 @@ process.exit(result.exitCode || (result.stdout.length ? 1 : 0));"#,
 
 #[test]
 fn shell_positional_parameters_can_name_a_moving_comparison() {
-    let project = Project::command(COMMAND);
+    let project = Project::custom(CUSTOM);
     project.write(
         "note",
         &format!("{NOTE}sh -c 'exec \"$@\"' dummy git diff --name-only --exit-code comparison\n"),
@@ -228,7 +237,7 @@ fn comparison_changes_selection(project: Project) {
     let out = project
         .sample
         .kept_command()
-        .args(["run", "t", "--json"])
+        .args(["run", CHECK, "--json"])
         .output()
         .unwrap();
     assert_eq!(
@@ -242,18 +251,17 @@ fn comparison_changes_selection(project: Project) {
 
 #[test]
 fn declared_data_names_are_local_keyed_inputs_and_visible_in_why() {
-    let narrow = format!(
-        "[boundary.scripts]\npaths=['note','copy.ts','other.ts']\n{COMMAND}boundary='scripts'\n"
-    );
-    let config = format!("[cache.data-names]\n'copy.ts'=['helper']\n{narrow}");
-    let project = Project::command(&config);
+    let project = named("copy.ts: [helper]", "note, copy.ts, other.ts");
     project.write("note", &format!("{NOTE}if false; then bun copy.ts; fi\n"));
     project.write("copy.ts", "const copied = ['helper'].includes(name);");
     project.write("helper", "docker info");
     commit(project.root(), "a filename in the copy list");
     let report = project.fresh_once("only a filename");
     let id = report["run_id"].as_str().unwrap();
-    for args in [vec!["why", "t"], vec!["why", "t", "--run", id, "--json"]] {
+    for args in [
+        vec!["why", CHECK],
+        vec!["why", CHECK, "--run", id, "--json"],
+    ] {
         let output = project.sample.kept_command().args(args).output().unwrap();
         let text = String::from_utf8(output.stdout).unwrap();
         assert!(
@@ -266,7 +274,7 @@ fn declared_data_names_are_local_keyed_inputs_and_visible_in_why() {
     }
     project.write("helper", "docker ps");
     let report = project.fresh_once("the copied script still counts");
-    crate::common::assert_moved(&report, "t", "tools");
+    assert_moved(&report, CHECK, "tools");
     project.write("other.ts", "const x=['helper'].includes(name);");
     project.write(
         "note",
@@ -282,7 +290,7 @@ fn declared_data_names_are_local_keyed_inputs_and_visible_in_why() {
             .contains("docker")
     );
     project.write("copy.ts", "const copied = ['helper'].includes(name);");
-    project.configure(&narrow);
+    project.boundary(&narrow("note, copy.ts, other.ts"));
     assert!(
         project
             .fresh("removed declaration")
@@ -293,9 +301,7 @@ fn declared_data_names_are_local_keyed_inputs_and_visible_in_why() {
 
 #[test]
 fn stale_data_names_warn_without_stopping_check() {
-    let project = Project::command(&format!(
-        "[cache.data-names]\n'missing.ts'=['one']\n'note'=['two']\n{COMMAND}"
-    ));
+    let project = named("missing.ts: [one], note: [two]", "'**'");
     let output = project
         .sample
         .kept_command()
@@ -315,9 +321,10 @@ fn stale_data_names_warn_without_stopping_check() {
 
 #[test]
 fn data_names_stamp_files_even_when_the_script_parser_cannot_read_them() {
-    let project = Project::command(&format!(
-        "[cache.data-names]\n'scripts/copy.ts'=['schema.json','big','future.json']\n[boundary.app]\npaths=['note','scripts/copy.ts']\n{COMMAND}boundary='app'\n"
-    ));
+    let project = named(
+        "scripts/copy.ts: [schema.json, big, future.json]",
+        "note, scripts/copy.ts",
+    );
     project.write(
         "note",
         &format!("{NOTE}if false; then bun scripts/copy.ts; fi\n"),
@@ -342,9 +349,7 @@ fn data_names_stamp_files_even_when_the_script_parser_cannot_read_them() {
 
 #[test]
 fn data_name_warnings_use_the_parser_candidates() {
-    let project = Project::command(&format!(
-        "[cache.data-names]\n'copy.ts'=['one','two','three']\n'other.py'=['four']\n{COMMAND}"
-    ));
+    let project = named("copy.ts: [one, two, three], other.py: [four]", "'**'");
     project.write(
         "copy.ts",
         "const files=['three']; // one\nthrow new Error('two');",
@@ -376,9 +381,7 @@ fn data_name_warnings_use_the_parser_candidates() {
 
 #[test]
 fn declared_data_after_cd_still_counts_outside_the_boundary() {
-    let project = Project::command(&format!(
-        "[cache.data-names]\n'note'=['schema.json']\n[boundary.app]\npaths=['note']\n{COMMAND}boundary='app'\n"
-    ));
+    let project = named("note: [schema.json]", "note");
     project.write(
         "note",
         &format!("{NOTE}cd fixtures && grep -qx pass schema.json\n"),
@@ -390,7 +393,7 @@ fn declared_data_after_cd_still_counts_outside_the_boundary() {
     let out = project
         .sample
         .kept_command()
-        .args(["run", "t", "--json"])
+        .args(["run", CHECK, "--json"])
         .output()
         .unwrap();
     assert_eq!(
@@ -404,9 +407,7 @@ fn declared_data_after_cd_still_counts_outside_the_boundary() {
 
 #[test]
 fn declared_data_in_a_literal_child_cwd_is_stamped() {
-    let project = Project::command(&format!(
-        "[cache.data-names]\n'child.js'=['schema.json']\n[boundary.app]\npaths=['note','child.js']\n{COMMAND}boundary='app'\n"
-    ));
+    let project = named("child.js: [schema.json]", "note, child.js");
     project.write("note", &format!("{NOTE}if false; then node child.js; fi\n"));
     project.write(
         "child.js",

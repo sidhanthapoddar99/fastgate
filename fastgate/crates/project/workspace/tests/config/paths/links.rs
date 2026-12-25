@@ -2,39 +2,41 @@
 #![cfg(unix)]
 
 use crate::config::common::*;
-use fastgate_workspace::config::migrate::convert_test_project;
+use crate::config::form::{MAIN, Project, write as write_files};
 use fastgate_workspace::config::{Find, LoadOptions, load};
 use std::os::unix::fs::symlink;
 
+const API: (&str, &str) = (".fastgate/boundaries/api.yaml", "paths: ['**']\n");
+
 #[test]
-fn a_dangling_extra_json_or_global_config_is_an_error() {
+fn a_dangling_extra_json_is_an_error() {
     let s = Setup::new(&[("fastgate.toml", TARGET)], &[]);
     symlink("nowhere.json", s.project.path().join("fastgate.extra.json")).expect("link");
     let err = s.load(&[], &[]).expect_err("dangling extra");
     assert_eq!(err[0].code.id, "FG2002");
     assert!(err[0].cause.contains("leads nowhere"), "{}", err[0].cause);
-    std::fs::remove_file(s.project.path().join("fastgate.extra.json")).expect("rm");
+}
 
-    symlink("nowhere.toml", s.home.path().join("fastgate.toml")).expect("link");
-    let err = s.load(&[], &[]).expect_err("dangling global");
-    assert_eq!(err[0].code.id, "FG2002");
-    let loc = err[0].location.as_ref().expect("placed");
-    assert!(
-        loc.file.ends_with("fastgate.toml"),
-        "{}",
-        loc.file.display()
-    );
+#[test]
+fn a_dangling_file_of_the_home_is_an_error_at_its_place() {
+    let project = Project::new(&[API]);
+    let file = project.home.path().join("fastgate.yaml");
+    symlink("nowhere.yaml", &file).expect("link");
+    let faults = project.load().map(|_| ()).expect_err("dangling home file");
+    assert_eq!(faults[0].code.id, "FG2002");
+    let cause = &faults[0].cause;
+    assert!(cause.contains("leads nowhere"), "{cause}");
+    let place = faults[0].location.as_ref().expect("placed");
+    assert_eq!(place.file, file);
 }
 
 #[test]
 fn a_dangling_project_file_stops_the_walk() {
-    let dir = tempfile::tempdir().expect("temp");
-    write(dir.path(), &[("fastgate.toml", TARGET), ("sub/.keep", "")]);
-    symlink("gone.toml", dir.path().join("sub/fastgate.toml")).expect("link");
-    let err = load(&LoadOptions::files_only(Find::Upward(
-        dir.path().join("sub"),
-    )))
-    .expect_err("the parent's file must not be taken");
+    let project = Project::new(&[API, ("sub/.fastgate/.keep", "")]);
+    let start = project.root.path().join("sub");
+    symlink("gone.yaml", start.join(MAIN)).expect("link");
+    let err = load(&LoadOptions::files_only(Find::Upward(start)))
+        .expect_err("the parent's file must not be taken");
     assert_eq!(err[0].code.id, "FG2002");
 }
 
@@ -88,35 +90,26 @@ fn an_include_glob_does_not_enter_a_linked_folder_and_says_so() {
 /// project's resolved folder is the last value.
 fn linked_project() -> (tempfile::TempDir, std::path::PathBuf) {
     let dir = tempfile::tempdir().expect("temp");
-    write(
-        dir.path(),
-        &[
-            ("real/proj/fastgate.toml", TARGET),
-            ("real/proj/sub/.keep", ""),
-        ],
-    );
-    convert_test_project(&dir.path().join("real/proj/fastgate.toml")).expect("boundary files");
+    let folder = dir.path().join("real/proj");
+    write_files(&folder, &[(MAIN, ""), API, ("sub/.keep", "")]);
     symlink("real", dir.path().join("link")).expect("link");
-    let resolved = std::fs::canonicalize(dir.path().join("real/proj")).expect("resolves");
+    let resolved = std::fs::canonicalize(folder).expect("resolves");
     (dir, resolved)
 }
 
 /// The project's root has one spelling whatever path named it, because Git, the store and the
 /// build tools all name the checkout by its resolved folder.
 #[test]
-fn a_project_file_named_through_a_linked_folder_has_its_resolved_root() {
+fn a_project_named_through_a_linked_folder_has_its_resolved_root() {
     let (dir, resolved) = linked_project();
-    let file = dir.path().join("link/proj/fastgate.toml");
-    let loaded = load(&LoadOptions::files_only(Find::File(file))).expect("loads");
-    assert_eq!(loaded.root, resolved);
-}
-
-#[test]
-fn a_walk_up_from_a_folder_reached_through_a_link_has_its_resolved_root() {
-    let (dir, resolved) = linked_project();
-    let start = dir.path().join("link/proj/sub");
-    let loaded = load(&LoadOptions::files_only(Find::Upward(start))).expect("loads");
-    assert_eq!(loaded.root, resolved);
+    let linked = dir.path().join("link/proj");
+    for find in [
+        Find::File(linked.join(MAIN)),
+        Find::Upward(linked.join("sub")),
+    ] {
+        let loaded = load(&LoadOptions::files_only(find)).expect("loads");
+        assert_eq!(loaded.root, resolved);
+    }
 }
 
 #[test]

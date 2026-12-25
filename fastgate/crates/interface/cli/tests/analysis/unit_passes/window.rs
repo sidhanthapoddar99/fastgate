@@ -103,7 +103,7 @@ fn a_source_of_the_unit_linked_elsewhere_while_it_runs_still_stops_the_verdict()
 #[test]
 fn a_package_swapped_above_a_root_reported_after_the_run_stops_the_verdict() {
     for swapped in [true, false] {
-        let project = Project::new();
+        let project = Project::with_ty();
         let (dir, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let copy = other.path().join("copy");
         let store = dir.path().canonicalize().unwrap().join("store");

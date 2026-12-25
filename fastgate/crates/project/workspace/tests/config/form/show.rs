@@ -153,12 +153,9 @@ fn known(loaded: &Loaded) {
 }
 
 #[test]
-fn an_export_hides_the_secrets_of_every_file() {
-    let secrets = secret_values(&project().loaded());
-    for planted in ["planted", "planted-too"] {
-        assert!(
-            secrets.iter().any(|secret| secret == planted),
-            "{secrets:?}"
-        );
-    }
+fn an_export_hides_the_secrets_of_every_file_and_nothing_else() {
+    let mut secrets = secret_values(&project().loaded());
+    secrets.sort();
+    secrets.dedup();
+    assert_eq!(secrets, ["planted", "planted-too"]);
 }

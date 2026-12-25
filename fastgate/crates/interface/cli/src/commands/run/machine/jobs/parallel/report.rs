@@ -667,34 +667,45 @@ mod tests {
         }
     }
 
+    /// The one check of each boundary here.
+    const CHECK: &str = "fixture.t";
+    const COMMAND: &str = "custom:\n  t: { type: test, run: ['true'], reads: [] }\n";
+    const JEST: &str = "language: typescript\ntest:\n  t: { tool: jest }\n";
+
     fn report_batch() -> Batch {
-        with_runner("runner = 'command'\ncommand = ['true']").0
+        with_check(COMMAND).0
     }
 
-    fn with_runner(runner: &str) -> (Batch, fastgate_workspace::config::Config) {
+    /// The project whose one boundary has `check`, with a file for the tests of each language.
+    fn loaded(check: &str) -> (tempfile::TempDir, fastgate_workspace::config::Loaded) {
+        use fastgate_workspace::config::{Find, LoadOptions, load, test_project};
         let root = tempfile::tempdir().unwrap();
-        let file = root.path().join("fastgate.toml");
-        fastgate_workspace::config::migrate::write_test_project(
-            &file,
-            format!(
-                "[boundary.fixture]\npaths = ['**']\n[target.t]\nboundary = 'fixture'\n{runner}\n"
-            ),
-        )
-        .unwrap();
-        let config = fastgate_workspace::config::load(
-            &fastgate_workspace::config::load::LoadOptions::files_only(
-                fastgate_workspace::config::load::Find::File(file),
-            ),
-        )
-        .unwrap()
-        .config;
+        std::fs::create_dir(root.path().join("src")).unwrap();
+        let manifest = "[package]\nname = 'a'\nversion = '0.1.0'\nedition = '2024'\n";
+        for (file, text) in [
+            ("Cargo.toml", manifest),
+            ("src/lib.rs", ""),
+            ("go.mod", "module a\n"),
+            ("a.test.ts", ""),
+        ] {
+            std::fs::write(root.path().join(file), text).unwrap();
+        }
+        let boundary = format!("paths: ['**']\n{check}");
+        test_project::write(root.path(), &[("boundaries/fixture.yaml", &boundary)]);
+        let find = Find::Upward(root.path().to_owned());
+        let loaded = load(&LoadOptions::files_only(find)).unwrap();
+        (root, loaded)
+    }
+
+    fn with_check(check: &str) -> (Batch, fastgate_workspace::config::Config) {
+        let config = loaded(check).1.config;
         let batch = Batch {
             services: Default::default(),
             width: 1,
             most: 1,
             peak_width: 1,
             capacity_changed: false,
-            graph: super::super::Graph::select(&config.graph, &["t".into()], None, true).unwrap(),
+            graph: super::super::Graph::select(&config.graph, &[CHECK.into()], None, true).unwrap(),
 
             steps: Vec::new(),
             steps_said: Default::default(),
@@ -734,7 +745,8 @@ mod tests {
 
     #[test]
     fn ready_pool_keeps_the_grant_before_the_first_submission() {
-        let (mut batch, config) = with_runner("runner = 'rust'\nlib = true\nparallel = false");
+        let (mut batch, config) =
+            with_check("language: rust\ntest:\n  t: { programs: [lib], parallel: false }\n");
         batch.width = 8;
         assert!(batch.active.is_empty());
         assert!(super::super::charge::demand(&config, &batch, |_| 1) >= 8);
@@ -748,28 +760,31 @@ mod tests {
             parts: BTreeMap::new(),
             cases: std::num::NonZeroU32::new(cases),
         };
-        [("t".to_owned(), hint)].into()
+        [(CHECK.to_owned(), hint)].into()
     }
 
     /// What a suite cannot use goes to the other runs of the machine, also before it starts.
     #[test]
     fn a_run_asks_for_no_more_threads_than_its_last_suite_has_tests() {
-        let demand = |runner: &str, cases: u32| {
-            let (mut batch, config) = with_runner(runner);
+        const ONE_THREAD: &str =
+            "language: typescript\ntest:\n  t: { tool: jest, parallel: false }\n";
+        const GO: &str = "language: go\ntest:\n  t: {}\n";
+        let demand = |check: &str, cases: u32| {
+            let (mut batch, config) = with_check(check);
             batch.width = 8;
             batch.times = seen(5, cases);
             super::super::charge::demand(&config, &batch, |_| 1)
         };
-        assert_eq!(demand("runner = 'jest'", 3), 3);
-        assert_eq!(demand("runner = 'jest'", 0), u32::MAX, "never counted");
-        assert_eq!(demand("runner = 'jest'\nparallel = false", 3), 1);
-        assert_eq!(demand("runner = 'go'", 3), u32::MAX, "it builds first");
+        assert_eq!(demand(JEST, 3), 3);
+        assert_eq!(demand(JEST, 0), u32::MAX, "never counted");
+        assert_eq!(demand(ONE_THREAD, 3), 1);
+        assert_eq!(demand(GO, 3), u32::MAX, "it builds first");
     }
 
     #[test]
     fn a_wait_wins_nothing_where_no_thread_will_come_free() {
-        let (mut batch, _) = with_runner("runner = 'jest'");
-        let id = JobId::Target("t".into());
+        let (mut batch, _) = with_check(JEST);
+        let id = JobId::Target(CHECK.into());
         let ends = |batch: &Batch, first, times| {
             super::super::order::ends_first(batch, (&id, first), times, &Default::default())
         };
@@ -861,7 +876,7 @@ mod tests {
     fn an_unretired_leaf_keeps_its_width_and_leaves_the_rest_not_run() {
         use super::super::super::share::TargetShare;
         let mut batch = report_batch();
-        let waiting = JobId::Target("t".into());
+        let waiting = JobId::Target(CHECK.into());
         let retired = JobId::Target("retired".into());
         let unretired = JobId::Target("unretired".into());
         for id in [&retired, &unretired] {
@@ -1037,7 +1052,7 @@ mod tests {
     #[test]
     fn failure_output_can_make_room_for_a_judged_receipt() {
         let mut batch = report_batch();
-        let id = JobId::Target("t".into());
+        let id = JobId::Target(CHECK.into());
         let mut first = part(1, false, 0);
         first.bytes = JOB_REPORT_LIMIT;
         first.worker.document["failure_output"] = json!({
@@ -1200,16 +1215,8 @@ mod tests {
     /// never one a worker read later, and no commit when the coordinator could not read one.
     #[test]
     fn the_combined_history_row_names_the_coordinators_commit() {
-        use fastgate_workspace::config::{Find, LoadOptions, load};
-        let root = tempfile::tempdir().unwrap();
-        let file = root.path().join("fastgate.toml");
-        fastgate_workspace::config::migrate::write_test_project(
-            &file,
-            "[boundary.fixture]\npaths = ['**']\n[target.t]\nboundary = 'fixture'\nrunner = 'command'\ncommand = ['true']\n",
-        )
-        .unwrap();
-        let loaded = load(&LoadOptions::files_only(Find::File(file))).unwrap();
-        let picked = crate::runview::named(&loaded, &["t".into()]).unwrap();
+        let (_root, loaded) = loaded(COMMAND);
+        let picked = crate::runview::named(&loaded, &[CHECK.into()]).unwrap();
         let project = fastgate_store::ProjectId::explicit("fixture").unwrap();
         let run = fastgate_base::RunId::generate();
         let checkout = crate::commands::queue::project::Checkout::new(&loaded.root);

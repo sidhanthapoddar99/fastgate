@@ -7,32 +7,27 @@ mod outputs;
 mod routes;
 mod whole_reach;
 
-const CONFIG: &str = r#"
-[boundary.ui]
-paths = ["front/**", "admin/**"]
-uses = ["common"]
-[boundary.common]
-paths = ["shared/**"]
-uses = ["base"]
-[boundary.base]
-paths = ["base/**"]
-[boundary.api]
-paths = ["server/**"]
-[target.t]
-boundary = "ui"
-runner = "command"
-command = ["tool"]
-reads = ["data/*.md"]
-"#;
+const UI: &str = "\
+paths: ['front/**', 'admin/**']
+uses: [common]
+custom:
+  t: { type: test, run: [tool], reads: ['data/*.md'] }
+";
+
+const CONFIG: [(&str, &str); 4] = [
+    ("boundaries/ui.yaml", UI),
+    (
+        "boundaries/common.yaml",
+        "paths: ['shared/**']\nuses: [base]\n",
+    ),
+    ("boundaries/base.yaml", "paths: ['base/**']\n"),
+    ("boundaries/api.yaml", "paths: ['server/**']\n"),
+];
 
 fn fixture() -> tempfile::TempDir {
     let repo = crate::test_temp::tempdir();
     git(repo.path(), &["init", "-q"]);
-    fastgate_workspace::config::migrate::write_test_project(
-        repo.path().join("fastgate.toml"),
-        CONFIG,
-    )
-    .unwrap();
+    test_project::write(repo.path(), &CONFIG);
     for path in [
         "front/main.rs",
         "front/README.md",
@@ -63,7 +58,7 @@ fn scoped(root: &Path) -> Result<RunInputs, Unkeyable> {
     request.over = Sees::Everything;
     let at = boundary_look(&request)?;
     let mut inputs = collect_shared_verdict(&request, &Derived::default(), &at, deadline())?;
-    inputs.scope_to_boundary(&request, "t", &at.outputs(&request)?)?;
+    inputs.scope_to_boundary(&request, asked(&request), &at.outputs(&request)?)?;
     Ok(inputs)
 }
 
@@ -72,7 +67,7 @@ fn boundary_look<'a>(request: &Request<'a>) -> Result<Listing<'a>, Unkeyable> {
         Arc::new(place(request)),
         deadline(),
         request.project,
-        ["t"],
+        [asked(request)],
         false,
     )
 }
@@ -137,7 +132,9 @@ fn native_inputs_and_ignored_reads_survive_scoping() {
     let mut inputs = take();
     let before = inputs.stamps().to_vec();
     let outputs = boundary_look(&request).unwrap().outputs(&request).unwrap();
-    inputs.scope_to_boundary(&request, "t", &outputs).unwrap();
+    inputs
+        .scope_to_boundary(&request, asked(&request), &outputs)
+        .unwrap();
     assert_eq!(inputs.stamps(), before);
     let stamped = |inputs: &RunInputs| {
         let paths = inputs
@@ -153,14 +150,18 @@ fn native_inputs_and_ignored_reads_survive_scoping() {
     // The coordinator may have hashed this file for another target. A worker
     // that only knows the tool needs it must produce the same key.
     let mut shared = verdict(&request, &derived).unwrap();
-    shared.scope_to_boundary(&request, "t", &outputs).unwrap();
+    shared
+        .scope_to_boundary(&request, asked(&request), &outputs)
+        .unwrap();
     assert_eq!(inputs.stamps(), shared.stamps());
     assert_eq!(inputs.whole().parts(), shared.whole().parts());
     verified(&inputs, &shared, None).unwrap();
     assert!(inputs.whole().answers_for(&hidden));
     fs::write(hidden, "two").unwrap();
     let mut after = take();
-    after.scope_to_boundary(&request, "t", &outputs).unwrap();
+    after
+        .scope_to_boundary(&request, asked(&request), &outputs)
+        .unwrap();
     assert_ne!(inputs.whole().parts(), after.whole().parts());
 }
 
@@ -178,7 +179,9 @@ fn output_roots_skip_generated_files_but_keep_tracked_and_explicit_inputs() {
     let mut inputs =
         collect_shared_verdict(&request, &Derived::default(), &at, deadline()).unwrap();
     let outputs = at.outputs(&request).unwrap();
-    inputs.scope_to_boundary(&request, "t", &outputs).unwrap();
+    inputs
+        .scope_to_boundary(&request, asked(&request), &outputs)
+        .unwrap();
     let path = |name: &str| Path::new("server").join(name);
     assert!(!inputs.lists(&project.root.join("server/made")));
     assert_eq!(
@@ -200,7 +203,9 @@ fn edits_undone_during_a_run_still_veto_a_lane_pass() {
         let mut inputs =
             collect_shared_verdict(&request, &Derived::default(), at, deadline()).unwrap();
         let outputs = at.outputs(&request).unwrap();
-        inputs.scope_to_boundary(&request, "t", &outputs).unwrap();
+        inputs
+            .scope_to_boundary(&request, asked(&request), &outputs)
+            .unwrap();
         inputs
     };
     let at = boundary_look(&request).unwrap();
@@ -224,7 +229,7 @@ fn the_index_does_not_hash_skipped_paths_and_rechecks_the_same_set() {
     let request = request_for_project(&project, &project.root, &[]);
     let first = boundary_look(&request).unwrap();
     let first_omitted = first.files().has_omitted_under("", |_| true);
-    assert_eq!(first.files().hashed(), 7);
+    assert_eq!(first.files().hashed(), 6);
     assert!(first.files().file(Path::new("server/api.go")).is_none());
     assert!(first.files().file(Path::new("data/input.md")).is_some());
     assert!(first.files().has_omitted_under("server", |_| true));
@@ -256,7 +261,7 @@ fn scoped_look_never_opens_recent_out_of_scope_file() {
     let project = project(root);
     let request = request_for_project(&project, &project.root, &[]);
     let first = boundary_look(&request).unwrap();
-    assert_eq!(first.files().hashed(), 7);
+    assert_eq!(first.files().hashed(), 6);
     assert!(first.files().has_omitted_under("server", |_| true));
     assert!(first.files().has_omitted_under("front", |_| true));
     assert!(!first.files().has_omitted_under("admin", |_| true));
@@ -290,12 +295,8 @@ fn racy_forbidden_file_outside_boundary_is_never_opened() {
 fn later_serial_targets_load_bytes_the_first_boundary_did_not_request() {
     let repo = fixture();
     let root = repo.path();
-    let extra = "[target.svc]\nboundary='api'\nrunner='command'\ncommand=['tool']\n";
-    fastgate_workspace::config::migrate::write_test_project(
-        root.join("fastgate.toml"),
-        format!("{CONFIG}{extra}"),
-    )
-    .unwrap();
+    let svc = "paths: ['server/**']\ncustom:\n  svc: { type: test, run: [tool], reads: [] }\n";
+    fs::write(root.join(".fastgate/boundaries/api.yaml"), svc).unwrap();
     let project = project(root);
     let request = request_for_project(&project, &project.root, &[]);
     let first = boundary_look(&request).unwrap();
@@ -306,7 +307,7 @@ fn later_serial_targets_load_bytes_the_first_boundary_did_not_request() {
         first.files(),
         deadline(),
         &project.project,
-        ["svc"],
+        ["api.svc"],
         false,
     )
     .unwrap();
@@ -323,16 +324,12 @@ fn later_serial_targets_load_bytes_the_first_boundary_did_not_request() {
 }
 
 #[test]
-fn ignored_folders_stop_at_their_roots_unless_a_file_is_force_included() {
+fn ignored_folders_stop_at_their_roots_unless_a_line_keeps_a_file() {
     let repo = fixture();
     let root = repo.path();
     fs::write(root.join(".gitignore"), "front/dist/\nfront/generated/\n").unwrap();
-    let config = CONFIG.replace(
-        "[boundary.ui]",
-        "[boundary.ui]\nignore=['front/generated/**']\ninclude=['front/dist/keep.js']",
-    );
-    fastgate_workspace::config::migrate::write_test_project(root.join("fastgate.toml"), config)
-        .unwrap();
+    let lines = "/front/generated/\n!/front/dist/keep.js\n";
+    fs::write(root.join(".fastignore"), lines).unwrap();
     for name in ["dist/keep.js", "dist/omit.js", "generated/data.bin"] {
         let path = root.join("front").join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -340,13 +337,8 @@ fn ignored_folders_stop_at_their_roots_unless_a_file_is_force_included() {
     }
     let inputs = scoped(root).unwrap();
     let whole = inputs.whole();
-    assert_eq!(
-        whole.uncovered(),
-        [
-            PathBuf::from("front/dist/omit.js"),
-            PathBuf::from("front/generated")
-        ]
-    );
+    // Nobody has to watch the folder that a line says no check reads.
+    assert_eq!(whole.uncovered(), [Path::new("front/dist/omit.js")]);
     let parts = || scoped(root).unwrap().whole().parts();
     fs::write(root.join("front/dist/omit.js"), "second").unwrap();
     fs::write(root.join("front/generated/more"), "second").unwrap();

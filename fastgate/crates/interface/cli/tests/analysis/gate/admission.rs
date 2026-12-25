@@ -1,4 +1,4 @@
-use super::{CONFIG, Sample, fixture, gate, guard_off, statuses, with_test_command};
+use super::{APP, Sample, app_with, fixture, gate, guard_off, statuses, word};
 use crate::common::{assert_reused, commit, conforms};
 use std::{fs, path::Path};
 
@@ -10,78 +10,36 @@ fn an_unrelated_broken_output_does_not_block_the_next_gate_target() {
     let sample = fixture();
     let external = tempfile::tempdir().unwrap();
     let output = external.path().join("first-target");
-    configure(&sample, &output, None);
+    configure(&sample, &output);
     let report = gate(&sample, &["--all"], 0);
     let targets = &report["rungs"][2]["details"]["targets"];
-    assert_eq!(targets[0]["name"], "first", "{report}");
-    assert_eq!(targets[1]["name"], "second", "{report}");
+    assert_eq!(targets[0]["name"], "two.first", "{report}");
+    assert_eq!(targets[1]["name"], "two.second", "{report}");
     assert_eq!(targets[0]["status"], "passed", "{report}");
     assert_eq!(targets[1]["status"], "passed", "{report}");
     assert!(!output.exists() && output.is_symlink());
 }
 
-#[test]
-fn an_unrelated_broken_output_does_not_block_a_sibling_part() {
-    if guard_off() {
-        return;
-    }
-    let sample = fixture();
-    let external = tempfile::tempdir().unwrap();
-    let output = external.path().join("first-part");
-    configure(&sample, &output, Some("combined"));
-    let report = gate(&sample, &["--all"], 0);
-    let target = &report["rungs"][2]["details"]["targets"][0];
-    assert_eq!(target["name"], "combined", "{report}");
-    let parts = &target["parts"];
-    assert_eq!(parts[0]["name"], "first", "{report}");
-    assert_eq!(parts[1]["name"], "second", "{report}");
-    assert_eq!(parts[0]["status"], "passed", "{report}");
-    assert_eq!(parts[1]["status"], "passed", "{report}");
-    assert!(!output.exists() && output.is_symlink());
-}
-
-fn configure(sample: &Sample, output: &Path, parent: Option<&str>) {
+/// Two tests one after another. The first leaves a broken link in the place of its own build folder.
+fn configure(sample: &Sample, output: &Path) {
     fs::create_dir(output).unwrap();
-    fs::write(
-        sample.home.path().join("fastgate/fastgate.toml"),
-        "[reserve]\ndisk-floor = '1KiB'\n",
-    )
-    .unwrap();
-    let (group, selection) = parent.map_or((String::new(), ""), |name| {
-        (
-            format!("[target.{name}]\nrunner = 'parts'\nparts = ['first', 'second']\n"),
-            "selection = 'opt-in'",
-        )
-    });
-    let (_, native) = CONFIG.split_once("[target.app-lint]").unwrap();
-    let native = native.replace("lane-app-tests", "fixture").replace(
-        "follows = [\"app-tests\"]",
-        &format!("follows = ['{}']", parent.unwrap_or("first")),
+    let breaks = r#"mv "$CARGO_TARGET_DIR" "$CARGO_TARGET_DIR.saved"; ln -s "$CARGO_TARGET_DIR" "$CARGO_TARGET_DIR""#;
+    let text = format!(
+        "paths: [app/**]
+custom:
+  first:
+    type: test
+    run: [/bin/sh, -ec, {}]
+    parallel: false
+    env: {{ CARGO_TARGET_DIR: {output:?} }}
+  second: {{ type: test, run: [/bin/true], parallel: false }}
+",
+        word(breaks)
     );
-    let config = format!(
-        r#"
-[machine]
-memory = "1GiB"
-cpu = "1"
-
-{group}
-[target.first]
-{selection}
-runner = "command"
-parallel = false
-command = ["/bin/sh", "-ec", 'mv "$CARGO_TARGET_DIR" "$CARGO_TARGET_DIR.saved"; ln -s "$CARGO_TARGET_DIR" "$CARGO_TARGET_DIR"']
-env = {{ CARGO_TARGET_DIR = {output:?} }}
-
-[target.second]
-{selection}
-runner = "command"
-parallel = false
-command = ["/bin/true"]
-
-[target.app-lint]{native}
-"#
-    );
-    crate::common::write_project(sample.dir.path().join("fastgate.toml"), config).unwrap();
+    sample.config(&[("boundaries/two.yaml", &text)]);
+    let home = "reserve:\n  disk-floor: 1KiB\n";
+    crate::common::write(sample.home.path(), "fastgate/fastgate.yaml", home);
+    sample.machine("cpu=1 memory=1GiB");
 }
 
 /// The test rung is answered before the gate asks the queue, so the gate's grant needs to fund the
@@ -95,13 +53,9 @@ fn a_whole_gate_runs_its_other_rungs_when_stored_passes_answer_its_tests() {
     let root = sample.dir.path();
     let report = r#"<testsuite name="s"><testcase name="one" time="0"><properties><property name="fastgate.retries" value="0"/></properties></testcase></testsuite>"#;
     fs::write(root.join("app/report.xml"), report).unwrap();
-    let command = "echo ran >> .git/tests; cp app/report.xml \\\"$FASTGATE_JUNIT\\\"";
-    let config = with_test_command(command).replacen(
-        "cache-inputs = \"declared\"\nboundary",
-        "cache-inputs = \"declared\"\njunit = true\nparallel = false\npath-independent = true\nboundary",
-        1,
-    );
-    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
+    let command = r#"echo ran >> .git/tests; cp app/report.xml "$FASTGATE_JUNIT""#;
+    let options = "    report: junit\n    parallel: false\n";
+    sample.write(APP, &(app_with(command) + options));
     commit(root, "a test rung that stores its pass");
     let ran = |log: &str| {
         let text = fs::read_to_string(root.join(".git").join(log)).unwrap();
@@ -116,7 +70,7 @@ fn a_whole_gate_runs_its_other_rungs_when_stored_passes_answer_its_tests() {
     assert_eq!(statuses(&second), ["passed"; 4], "{second}");
     conforms(&sample, &["gate"], &second);
     let tests = &second["rungs"][2]["details"];
-    assert_reused(tests, &["app-tests"]);
+    assert_reused(tests, &["app.tests"]);
     assert_eq!(tests["width"], 0, "{second}");
     assert_eq!(ran("tests"), 1, "{second}");
     assert!(ran("tsc.checks") >= checks, "{second}");
@@ -144,7 +98,7 @@ fn a_gate_runs_a_test_whose_files_another_rung_wrote_after_its_answer() {
     let tests = |report: &serde_json::Value| report["rungs"][2]["details"].clone();
     gate(&sample, &["--all"], 0);
     let report = gate(&sample, &["--all"], 0);
-    assert_reused(&tests(&report), &["app-tests"]);
+    assert_reused(&tests(&report), &["app.tests"]);
 
     fs::write(root.join(".git/writes"), "").unwrap();
     // The linter counts every file, so it runs, and nothing else reads this one.

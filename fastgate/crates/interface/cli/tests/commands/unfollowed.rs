@@ -82,23 +82,38 @@ fn a_run_names_the_unit_that_an_edit_in_its_own_boundary_leaves_out() {
     assert!(left_out(&doc).is_empty(), "the unit ran: {doc}");
 }
 
-/// A kept pass counts the files that a unit's commands name, so `follows` can't leave them out.
+/// A kept pass counts the files that a check's commands name, so a change of one brings the check
+/// back whichever boundary has the file.
 #[test]
-fn a_unit_runs_for_each_file_that_its_commands_name_whatever_it_follows() {
+fn a_check_runs_for_each_file_that_its_commands_name_whatever_boundary_has_it() {
+    let pages = "paths: [web/pages/**]\ncustom:\n  \
+                 style: { type: lint, run: [sh, tools/style], reads: [] }\n";
+    let tools = "paths: [tools/**]\ncustom:\n  \
+                 unit: { type: test, run: ['true'], reads: [] }\n";
     let edits: [(&str, Option<&str>); 3] = [
-        ("web/word", Some("good\n")),
-        ("web/style", Some("exit 1\n")),
-        ("web/style", None),
+        ("tools/word", Some("good\n")),
+        ("tools/style", Some("exit 1\n")),
+        ("tools/style", None),
     ];
     for (path, text) in edits {
-        let sample = project(r#"["api-tests"]"#);
+        let sample = Sample::with_config(&[
+            ("fastgate.yaml", "gate: { without: [typecheck] }\n"),
+            ("boundaries/pages.yaml", pages),
+            ("boundaries/tools.yaml", tools),
+        ]);
+        sample.write("tools/style", "! grep -rqf tools/word web/pages\n");
+        sample.write("tools/word", "bad\n");
+        sample.write("web/pages/one", "good\n");
+        commit(
+            sample.dir.path(),
+            "a check that names files of another boundary",
+        );
         match text {
             Some(text) => sample.write(path, text),
             None => std::fs::remove_file(sample.dir.path().join(path)).unwrap(),
         }
         let (doc, out) = sample.json_env(&["gate"], &[FIXED_QUEUE]);
         assert_eq!(code(&out), 1, "{path} {text:?}: {doc}");
-        assert!(left_out(&doc).is_empty(), "{path} {text:?}: {doc}");
     }
 }
 

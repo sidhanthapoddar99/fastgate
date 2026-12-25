@@ -4,14 +4,14 @@ use super::*;
 
 const PLATFORM: &str = r#""Microsoft.Testing.Platform/2.0.0":{}"#;
 
-fn project(target: &str, packages: &str) -> Project {
-    let project = Project::new(target);
+fn project(keys: &str, packages: &str) -> Project {
+    let project = Project::new(keys);
     project.sdk("10.0.100");
     let json = r#"{"test":{"runner":"Microsoft.Testing.Platform"}}"#;
     project.sample.write("global.json", json);
     let assets = format!(r#"{{"targets":{{"net10.0":{{{PLATFORM}{packages}}}}}}}"#);
     project.tool("assets", &assets);
-    crate::common::commit(project.sample.dir.path(), "the platform target");
+    crate::common::commit(project.sample.dir.path(), "the platform");
     project
 }
 
@@ -22,7 +22,7 @@ fn modules_that_can_write_a_report_are_asked_for_one() {
         ("Microsoft.Testing.Extensions.TrxReport", "--report-trx"),
     ] {
         let project = project(
-            "profile = 'Release'\nargs = ['--coverage']",
+            "build-type: Release, flags: ['--coverage']",
             &format!(r#","{package}/2.0.0":{{}}"#),
         );
         project.reports("one", A, &[("Adds", "Passed")]);
@@ -52,12 +52,8 @@ fn modules_that_can_write_a_report_are_asked_for_one() {
 #[test]
 fn modules_that_pick_one_file_name_keep_their_reports_apart() {
     let project = project("", r#","xunit.v3.core/2.0.0":{}"#);
-    let config = crate::common::project_text(project.sample.dir.path().join("fastgate.toml"));
-    let theirs = "env = { AfterMicrosoftNETSdkTargets = '/their.targets', ";
-    let config = config.unwrap().replace("env = { ", theirs);
-    project
-        .sample
-        .write("fastgate.toml", &crate::common::bounded(config));
+    let theirs = "env: { AfterMicrosoftNETSdkTargets: '/their.targets', ";
+    project.configure("env: { ", theirs);
     project.reports("A", A, &[("Adds", "Passed")]);
     project.reports("B", "/r/B/bin/Debug/net10.0/B.dll", &[("Adds", "Passed")]);
     project.ends(0, "Test run summary: Passed!\n  total: 2\n");
@@ -81,12 +77,13 @@ fn modules_that_pick_one_file_name_keep_their_reports_apart() {
 /// In strict mode the tests get none of fastgate's own variables, so no file that fastgate's own
 /// variable names joins the ones the SDK reads.
 #[test]
-fn a_strict_target_adds_no_file_that_fastgates_own_variable_names() {
+fn a_strict_check_adds_no_file_that_fastgates_own_variable_names() {
     let project = project("", r#","xunit.v3.core/2.0.0":{}"#);
-    project.configure("reuse = true\n", "reuse = true\nenv-mode = 'strict'\n");
+    let strict = "checks: { reuse: true, variables: { mode: strict } }\n";
+    project.sample.write(".fastgate/fastgate.yaml", strict);
     project.reports("A", A, &[("Adds", "Passed")]);
     project.ends(0, "Test run summary: Passed!\n  total: 1\n");
-    let args = ["run", "net", "--no-fail-fast"];
+    let args = ["run", "net.unit", "--no-fail-fast"];
     let (doc, out) = project
         .sample
         .json_env(&args, &[LIGHT_JOBS, (AFTER_SDK, "/their.targets")]);
@@ -106,7 +103,7 @@ fn a_report_with_fewer_tests_than_the_summary_is_a_fault() {
 }
 
 #[test]
-fn a_target_without_reports_is_one_case_by_its_exit() {
+fn a_project_without_reports_is_one_case_by_its_exit() {
     let project = project("", "");
     project.ends(0, "Test run summary: Passed!\n  total: 3\n");
     let (doc, exit) = project.run(&[]);

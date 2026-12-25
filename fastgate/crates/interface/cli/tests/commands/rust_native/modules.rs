@@ -1,6 +1,6 @@
 //! Clippy credits a changed file only when the crate's module tree reaches it.
 
-use super::{CONFIG, LIB, fs, git, project, report};
+use super::{LIB, NO_FORMAT, TYPES, UNIT, app, fs, git, project, report, set_app};
 use crate::common::Sample;
 use serde_json::Value;
 
@@ -9,8 +9,7 @@ use serde_json::Value;
 fn crate_with(lib: &str, deps: &[&str], files: &[(&str, &str)]) -> Sample {
     let sample = project();
     let root = sample.dir.path();
-    let (without_format, _) = CONFIG.split_once("[target.format]").unwrap();
-    crate::common::write_project(root.join("fastgate.toml"), without_format).unwrap();
+    set_app(&sample, &app(&[NO_FORMAT, TYPES, UNIT]));
     let marker = format!("// fixture-deps: {}\n", deps.join(" "));
     fs::write(root.join("src/lib.rs"), format!("{LIB}{lib}{marker}")).unwrap();
     edit(&sample, files);

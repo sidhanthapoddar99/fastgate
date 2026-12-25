@@ -2,7 +2,7 @@
 //! none of them its pass, also not the one that the step runs for. A later edit of it costs all,
 //! and so does a save of what the step had read by then.
 
-use super::{Checkout, ONE_THREAD, assert_no_stale_warning};
+use super::{Checkout, assert_no_stale_warning};
 use crate::common::busy::until_beside;
 use crate::common::{document, target, write};
 use serde_json::Value;
@@ -43,11 +43,12 @@ fn checkout(first: &str, parts: bool) -> Checkout {
         false => "",
     };
     let crates = NAMES.map(|name| (name, "", if name == "t1" { first } else { READS }));
-    let config = format!("{ONE_THREAD}{CONFIG}{targets}{all}");
-    Checkout::new(&config, &crates, |root| {
+    let config = format!("{CONFIG}{targets}{all}");
+    Checkout::stepped(&config, &crates, |root| {
         write(root, ".gitignore", "/target\n/gen/\n");
         write(root, "seed", "good");
     })
+    .one_thread()
 }
 
 /// The names that a run of the four selects.

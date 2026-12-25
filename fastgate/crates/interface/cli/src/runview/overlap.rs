@@ -144,55 +144,35 @@ pub(crate) fn text(cases: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fastgate_workspace::config::{Find, LoadOptions, Loaded, load};
+    use fastgate_workspace::config::{Find, LoadOptions, Loaded, load, test_project};
 
-    const CONFIG: &str = r#"
-[boundary.all]
-paths = ["**"]
-[target.here]
-boundary = "all"
-runner = "bun"
-cwd = "web"
-[target.again]
-boundary = "all"
-runner = "bun"
-cwd = "web"
-env = { MODE = "other" }
-[target.elsewhere]
-boundary = "all"
-runner = "bun"
-cwd = "admin"
-[target.part]
-boundary = "all"
-runner = "bun"
-cwd = "web"
-selection = "opt-in"
-[target.whole]
-boundary = "all"
-runner = "parts"
-parts = ["part"]
-[target.one]
-boundary = "all"
-runner = "command"
-command = ["make", "test"]
-[target.two]
-boundary = "all"
-runner = "command"
-command = ["make", "test"]
-[target.three]
-boundary = "all"
-runner = "command"
-command = ["make", "other"]
-"#;
+    const WEB: &str = "language: typescript\npaths: ['web/**']\nroot: web\n\
+        test:\n  here: {}\n  again: { env: { MODE: other } }\n\
+        custom:\n  one: { type: test, run: [make, test] }\n  \
+        two: { type: test, run: [make, test] }\n  \
+        three: { type: test, run: [make, other] }\n";
+    const ADMIN: &str = "language: typescript\npaths: ['admin/**']\nroot: admin\n\
+        test: { elsewhere: {} }\n";
+    /// One check with a part for each of the two folders.
+    const BOTH: &str = "language: typescript\npaths: ['web/**', 'admin/**']\n\
+        root: [web, admin]\ntest: { whole: {} }\n";
 
     fn loaded() -> (tempfile::TempDir, Loaded) {
         let dir = tempfile::tempdir().expect("temp");
         for folder in ["web", "admin"] {
-            std::fs::create_dir(dir.path().join(folder)).expect("folder");
+            let folder = dir.path().join(folder);
+            std::fs::create_dir(&folder).expect("folder");
+            std::fs::write(folder.join("a.test.ts"), "").expect("test file");
         }
-        let file = dir.path().join("fastgate.toml");
-        fastgate_workspace::config::migrate::write_test_project(&file, CONFIG).expect("config");
-        let loaded = load(&LoadOptions::files_only(Find::File(file))).expect("loads");
+        let files = [
+            ("languages/typescript.yaml", "tools: { test: bun }\n"),
+            ("boundaries/web.yaml", WEB),
+            ("boundaries/admin.yaml", ADMIN),
+            ("boundaries/both.yaml", BOTH),
+        ];
+        test_project::write(dir.path(), &files);
+        let find = Find::Upward(dir.path().to_owned());
+        let loaded = load(&LoadOptions::files_only(find)).expect("loads");
         (dir, loaded)
     }
 
@@ -216,43 +196,52 @@ command = ["make", "other"]
     #[test]
     fn a_case_counts_again_only_with_the_same_id_runner_and_folder() {
         let cases: &[&str] = &["a.test.ts x", "a.test.ts y"];
-        let first = ("here", Some(cases));
+        let first = ("web.here", Some(cases));
         assert_eq!(found(&[first]), []);
-        assert_eq!(found(&[first, ("elsewhere", Some(cases))]), []);
+        assert_eq!(found(&[first, ("admin.elsewhere", Some(cases))]), []);
         let fewer: &[&str] = &["a.test.ts y", "a.test.ts z"];
-        assert_eq!(found(&[first, ("again", Some(fewer))]), [some("again", 1)]);
+        assert_eq!(
+            found(&[first, ("web.again", Some(fewer))]),
+            [some("web.again", 1)]
+        );
     }
 
     #[test]
     fn a_part_shares_the_ids_of_the_same_tests_outside_its_parent() {
         let alone: &[&str] = &["a.test.ts x"];
-        let inside: &[&str] = &["part::a.test.ts x", "part::a.test.ts y"];
+        let inside: &[&str] = &["both.whole-web::a.test.ts x", "both.whole-web::a.test.ts y"];
         assert_eq!(
-            found(&[("part", Some(alone)), ("whole", Some(inside))]),
-            [some("whole", 1)]
+            found(&[("web.here", Some(alone)), ("both.whole", Some(inside))]),
+            [some("both.whole", 1)]
         );
     }
 
     #[test]
     fn a_whole_command_is_the_same_case_only_with_the_same_words() {
         let ran = [
-            ("one", Some(&["one"][..])),
-            ("two", Some(&["two"])),
-            ("three", Some(&["three"])),
+            ("web.one", Some(&["web.one"][..])),
+            ("web.two", Some(&["web.two"])),
+            ("web.three", Some(&["web.three"])),
         ];
-        assert_eq!(found(&ran), [some("two", 1)]);
+        assert_eq!(found(&ran), [some("web.two", 1)]);
     }
 
     #[test]
     fn unknown_ids_make_the_counts_that_need_them_unknown_and_no_other() {
         let cases: &[&str] = &["a.test.ts x"];
         let ran = [
-            ("here", None),
-            ("again", Some(cases)),
-            ("elsewhere", Some(cases)),
+            ("web.here", None),
+            ("web.again", Some(cases)),
+            ("admin.elsewhere", Some(cases)),
         ];
-        assert_eq!(found(&ran), [("again".into(), None), ("here".into(), None)]);
-        assert_eq!(found(&[("here", None), ("elsewhere", Some(cases))]), []);
+        assert_eq!(
+            found(&ran),
+            [("web.again".into(), None), ("web.here".into(), None)]
+        );
+        assert_eq!(
+            found(&[("web.here", None), ("admin.elsewhere", Some(cases))]),
+            []
+        );
     }
 
     #[test]

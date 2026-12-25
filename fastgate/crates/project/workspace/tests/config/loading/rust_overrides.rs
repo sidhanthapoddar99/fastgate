@@ -1,136 +1,97 @@
-//! Tests for Rust test-profile override tables, never-change enforcement (`FG2037`),
-//! project-only Clippy scope keys (`FG2018` / `FG2038`), wide-table contests, and `explain_target`.
+//! `languages/rust.yaml`: how the tests are compiled, which settings it never takes, and what a
+//! home may say of it.
 
-use crate::config::common::*;
-use fastgate_diag::codes::config as code;
-use fastgate_workspace::check::ClippyOptions;
-use fastgate_workspace::config::view::explain_target::explain_target;
-use fastgate_workspace::config::{
-    DebugInfo, FlagValue, OptLevel, ProfileValue, SplitDebuginfo, load,
-};
+use crate::config::common::rust_profile;
+use crate::config::form::{Project, texts};
+use fastgate_workspace::config::ShareBuilds::{Always, Auto, Never};
+use fastgate_workspace::config::{DebugInfo, Loaded, OptLevel, ProfileValue, SplitDebuginfo};
 use std::num::NonZeroU32;
 
-const RUST_TARGET: &str = "\
-[boundary.lane]
-paths=['**']
-[target.api]
-boundary = 'lane'
-runner = \"rust\"
-packages = [\"api\"]
-";
+const RUST: &str = ".fastgate/languages/rust.yaml";
 
-const CLIPPY_TARGETS: &str = "\
-[boundary.lintlane]
-paths=['**']
-[target.rust-lint]
-boundary = 'lintlane'
-rung = \"lint\"
-runner = \"clippy\"
-version = \"0.1.90\"
-reads = [\"**/*.rs\"]
+/// One package with tests, and `text` as the project's word on Rust.
+fn project(text: &str) -> Project {
+    Project::new(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"api\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        ),
+        ("src/lib.rs", "#[test]\nfn works() {}\n"),
+        (
+            ".fastgate/boundaries/api.yaml",
+            "language: rust\npaths: ['**']\nlint: false\nformat: false\ntypecheck: false\n\
+             test: { unit: {} }\n",
+        ),
+        (RUST, text),
+    ])
+}
 
-[target.rust-types]
-boundary = 'lintlane'
-rung = \"typecheck\"
-runner = \"clippy\"
-version = \"0.1.90\"
-reads = [\"**/*.rs\"]
-";
+fn level(opt: u8) -> Option<ProfileValue<OptLevel>> {
+    Some(ProfileValue::Value(OptLevel::Level(opt)))
+}
 
+/// Each could turn a red test green or change which code is compiled, so it belongs in Cargo.toml.
 #[test]
-fn forbidden_rust_settings_fail_with_fg2037_across_every_table_and_global() {
-    let cases = [
+fn a_setting_that_changes_what_is_tested_has_no_key() {
+    for (text, key) in [
+        ("debug-assertions: false", "profile.debug-assertions"),
+        ("overflow-checks: false", "profile.overflow-checks"),
+        ("panic: abort", "profile.panic"),
+        ("lto: true", "profile.lto"),
+        ("rpath: true", "profile.rpath"),
+        ("strip: symbols", "profile.strip"),
+        ("build-override: { opt-level: 2 }", "profile.build-override"),
         (
-            "[rust.test.profile]\ndebug-assertions = false\n",
-            "rust.test.profile.debug-assertions",
+            "dependencies: { overflow-checks: false }",
+            "profile.dependencies.overflow-checks",
         ),
         (
-            "[rust.test.profile]\noverflow-checks = false\n",
-            "rust.test.profile.overflow-checks",
+            "package: { api: { panic: abort } }",
+            "profile.package.api.panic",
         ),
-        (
-            "[rust.test.profile]\npanic = \"abort\"\n",
-            "rust.test.profile.panic",
-        ),
-        ("[rust.test.profile]\nlto = true\n", "rust.test.profile.lto"),
-        (
-            "[rust.test.profile]\nrpath = true\n",
-            "rust.test.profile.rpath",
-        ),
-        (
-            "[rust.test.profile]\nstrip = \"symbols\"\n",
-            "rust.test.profile.strip",
-        ),
-        (
-            "[rust.test.profile.build-override]\nopt-level = 2\n",
-            "rust.test.profile.build-override",
-        ),
-        (
-            "[rust.test.profile.dependencies]\noverflow-checks = false\n",
-            "rust.test.profile.dependencies.overflow-checks",
-        ),
-        (
-            "[rust.test.profile.package.api]\npanic = \"abort\"\n",
-            "rust.test.profile.package.api.panic",
-        ),
-        ("[rust]\nfeatures = [\"a\"]\n", "rust.features"),
-        ("[rust]\ncfg = [\"foo\"]\n", "rust.cfg"),
-        ("[rust]\nrustflags = [\"-C\", \"lto\"]\n", "rust.rustflags"),
-        (
-            "[rust.test]\nrun-ignored = \"all\"\n",
-            "rust.test.run-ignored",
-        ),
-        (
-            "[rust.test]\ncase-prefixes = ['api::']\n",
-            "rust.test.case-prefixes",
-        ),
-        ("[rust.lint]\ndeny = [\"warnings\"]\n", "rust.lint.deny"),
-        ("[rust.release]\nopt-level = 3\n", "rust.release"),
-    ];
-    for (snippet, expected_key) in cases {
-        let project = format!("{snippet}{RUST_TARGET}");
-        let s = Setup::new(&[("fastgate.toml", &project)], &[]);
-        let err = s.load(&[], &[]).expect_err(expected_key);
+        ("features: [a]", "features"),
+        ("cfg: [foo]", "cfg"),
+        ("rustflags: [-C, lto]", "rustflags"),
+        ("release: { opt-level: 3 }", "release"),
+        ("lint: { deny: [warnings] }", "lint.deny"),
+    ] {
+        let in_profile = key.starts_with("profile.");
+        let text = match in_profile {
+            true => format!("profile:\n  {text}\n"),
+            false => format!("{text}\n"),
+        };
+        let faults = project(&text).faults();
+        let line = text.lines().count();
+        let place = format!("{RUST}:{line}: unknown key `languages.rust.{key}`");
         assert!(
-            err.iter().any(|d| d.code.id == code::FORBIDDEN_SETTING.id
-                && d.location.as_ref().and_then(|l| l.key.as_deref()) == Some(expected_key)
-                && d.location.as_ref().and_then(|l| l.line).is_some()),
-            "expected FG2037 for {expected_key}, got: {err:#?}"
-        );
-        assert!(
-            !err.iter().any(|d| d.code.id == code::UNKNOWN_KEY.id),
-            "FG2037 must not also emit FG2010 for {expected_key}: {err:#?}"
+            faults.len() == 1 && faults[0].starts_with(&place),
+            "{key}: {faults:?}"
         );
     }
-
-    // Forbidden settings are hard errors in global config too (never downgraded to warnings).
-    let s = Setup::new(
-        &[("fastgate.toml", RUST_TARGET)],
-        &[(
-            "fastgate.toml",
-            "[rust.test.profile]\noverflow-checks = false\n",
-        )],
-    );
-    let err = s.load(&[], &[]).expect_err("global FG2037");
-    assert!(
-        err.iter().any(|d| d.code.id == code::FORBIDDEN_SETTING.id),
-        "{err:#?}"
-    );
 }
 
 #[test]
-fn crate_named_like_a_forbidden_key_is_allowed_under_package_table() {
-    let project = format!(
-        "[rust.test.profile.package.panic]\nopt-level = 0\n\
-         [rust.test.profile.package.strip]\ndebug = 0\n{RUST_TARGET}"
-    );
-    let s = Setup::new(&[("fastgate.toml", &project)], &[]);
-    let loaded = s.load(&[], &[]).expect("crate named panic or strip loads");
-    let prof = rust_profile(&loaded, "api");
-    assert_eq!(
-        prof.package["panic"].opt_level,
-        Some(ProfileValue::Value(OptLevel::Level(0)))
-    );
+fn a_home_says_nothing_of_how_a_projects_code_is_compiled_or_linted() {
+    for text in [
+        "profile: { opt-level: 1 }\n",
+        "profile: { overflow-checks: false }\n",
+        "all-targets: false\n",
+        "no-deps: false\n",
+    ] {
+        let faults = project("").home(&[("languages/rust.yaml", text)]).faults();
+        let key = text.split(':').next().expect("a key");
+        let says = format!(
+            "/languages/rust.yaml:1: `{key}` can change a result, so it belongs in the project: {RUST}"
+        );
+        assert!(faults.len() == 1 && faults[0].contains(&says), "{faults:?}");
+    }
+}
+
+#[test]
+fn crate_named_like_a_setting_that_has_no_key_is_allowed_under_the_packages() {
+    let text = "profile:\n  package:\n    panic: { opt-level: 0 }\n    strip: { debug: 0 }\n";
+    let prof = rust_profile(&project(text).loaded(), "api.unit");
+    assert_eq!(prof.package["panic"].opt_level, level(0));
     assert_eq!(
         prof.package["strip"].debug,
         Some(ProfileValue::Value(DebugInfo::Level(0)))
@@ -138,183 +99,82 @@ fn crate_named_like_a_forbidden_key_is_allowed_under_package_table() {
 }
 
 #[test]
-fn dependencies_debug_and_split_debuginfo_join_as_one_wide_table_contest() {
-    // Global sets .dependencies.debug = 2, project sets [rust.test.profile] debug = 0:
-    // higher file wins even through wider table, so dependencies get 0 (collapsed into base).
-    let global = "[rust.test.profile.dependencies]\ndebug = 2\nsplit-debuginfo = \"packed\"\n";
-    let project =
-        format!("[rust.test.profile]\ndebug = 0\nsplit-debuginfo = \"off\"\n{RUST_TARGET}");
-    let s = Setup::new(&[("fastgate.toml", &project)], &[("fastgate.toml", global)]);
-    let loaded = s.load(&[], &[]).expect("loads");
-    let prof = rust_profile(&loaded, "api");
+fn what_the_dependencies_say_wins_over_what_every_crate_has() {
+    let text = "profile: { debug: 0, dependencies: { debug: project } }\n";
+    let prof = rust_profile(&project(text).loaded(), "api.unit");
     assert_eq!(prof.debug, Some(DebugInfo::Level(0)));
-    assert_eq!(prof.split_debuginfo, Some(SplitDebuginfo::Off));
-    assert_eq!(prof.dependencies.debug, None);
-    assert_eq!(prof.dependencies.split_debuginfo, None);
-
-    let exp = explain_target(&loaded, "api", "rust.test.profile.dependencies.debug").unwrap();
-    assert_eq!(exp.value, Some(serde_json::json!(0)));
-    assert_eq!(exp.losers.len(), 1);
-    assert!(exp.losers[0].reason.contains("higher file"));
-
-    // Inside one file, narrower .dependencies beats [rust.test.profile].
-    let same_file = format!(
-        "[rust.test.profile]\ndebug = 0\n[rust.test.profile.dependencies]\ndebug = \"project\"\n{RUST_TARGET}"
-    );
-    let s2 = Setup::new(&[("fastgate.toml", &same_file)], &[]);
-    let l2 = s2.load(&[], &[]).expect("loads");
-    let p2 = rust_profile(&l2, "api");
-    assert_eq!(p2.debug, Some(DebugInfo::Level(0)));
-    assert_eq!(p2.dependencies.debug, Some(ProfileValue::Project));
+    assert_eq!(prof.dependencies.debug, Some(ProfileValue::Project));
 }
 
 #[test]
-fn clippy_scope_keys_resolve_in_project_and_include() {
-    let project = format!(
-        "[general]\ninclude = [\"extra-clippy.toml\"]\n\
-         [rust]\nall-targets = false\n\
-         [rust.lint]\nno-deps = false\nparallel = false\n{CLIPPY_TARGETS}"
-    );
-    let inc = "[rust.typecheck]\nall-targets = true\nparallel = true\n";
-    let s = Setup::new(
-        &[("fastgate.toml", &project), ("extra-clippy.toml", inc)],
-        &[],
-    );
-    let loaded = s.load(&[], &[]).expect("project + include loads");
-    let lint = &loaded.config.checks["rust-lint"];
-    let types = &loaded.config.checks["rust-types"];
-    assert_eq!(
-        lint.unit.clippy,
-        ClippyOptions {
-            all_targets: false,
-            no_deps: false,
-        }
-    );
-    assert!(!lint.parallel);
-    assert_eq!(
-        types.unit.clippy,
-        ClippyOptions {
-            all_targets: true,
-            no_deps: true,
-        }
-    );
-    assert!(types.parallel);
-
-    let exp_lint = explain_target(&loaded, "rust-lint", "rust.lint.all-targets").unwrap();
-    assert!(exp_lint.applies);
-    assert!(exp_lint.in_pass_key);
-    assert!(!exp_lint.in_group_key);
-    assert_eq!(exp_lint.value, Some(serde_json::json!(false)));
-
-    let exp_parallel = explain_target(&loaded, "rust-lint", "rust.lint.parallel").unwrap();
-    assert!(exp_parallel.applies);
-    assert!(!exp_parallel.in_pass_key);
-    assert_eq!(exp_parallel.value, Some(serde_json::json!(false)));
-}
-
-#[test]
-fn clippy_scope_keys_are_refused_in_global_local_extra_and_set() {
-    // Refused with FG2018 in global, local, and extra JSON.
-    for (file, is_global) in [
-        ("fastgate.toml", true),
-        ("fastgate.local.toml", false),
-        ("fastgate.extra.json", false),
+fn a_bad_value_of_the_profile_names_the_allowed_ones() {
+    for (line, found) in [
+        ("opt-level: 9", "found integer `9`"),
+        ("debug: bogus", "found the string `bogus`"),
+        ("incremental: 1", "found integer `1`"),
     ] {
-        let content = if file.ends_with(".json") {
-            r#"{"rust": {"lint": {"all-targets": false}}}"#
-        } else {
-            "[rust.lint]\nall-targets = false\n"
-        };
-        let s = if is_global {
-            Setup::new(&[("fastgate.toml", CLIPPY_TARGETS)], &[(file, content)])
-        } else {
-            Setup::new(&[("fastgate.toml", CLIPPY_TARGETS), (file, content)], &[])
-        };
-        let err = s.load(&[], &[]).expect_err(file);
+        let faults = project(&format!("profile:\n  {line}\n")).faults();
+        let key = line.split(':').next().expect("a key");
+        let place = format!("{RUST}:2: `languages.rust.profile.{key}`: expected \"project\"");
         assert!(
-            err.iter().any(|d| d.code.id == code::NOT_IN_INCLUDE.id),
-            "expected FG2018 for {file}, got: {err:#?}"
+            faults.len() == 1 && faults[0].starts_with(&place) && faults[0].contains(found),
+            "{line}: {faults:?}"
         );
     }
-
-    // Refused with FG2038 via --set.
-    let s = Setup::new(&[("fastgate.toml", CLIPPY_TARGETS)], &[]);
-    let mut opts = s.options(&[], &[]);
-    opts.flags = vec![FlagValue::set("rust.lint.all-targets=false")];
-    let err = load(&opts).expect_err("set scope key");
-    assert!(
-        err.iter().any(|d| d.code.id == code::BAD_SET.id),
-        "expected FG2038, got: {err:#?}"
-    );
 }
 
 #[test]
-fn set_supports_all_new_profile_and_clippy_thread_keys() {
-    let project = format!("{RUST_TARGET}{CLIPPY_TARGETS}");
-    let s = Setup::new(&[("fastgate.toml", &project)], &[]);
-    let mut opts = s.options(&[], &[]);
-    opts.flags = [
-        "rust.test.profile.codegen-units=8",
-        "rust.test.profile.split-debuginfo=unpacked",
-        "rust.test.profile.dependencies.opt-level=2",
-        "rust.test.profile.package.api.opt-level=1",
-        "rust.lint.parallel=false",
-    ]
-    .map(FlagValue::set)
-    .to_vec();
-    let loaded = load(&opts).expect("loads with --set");
-    let prof = rust_profile(&loaded, "api");
+fn set_reaches_every_part_of_the_profile() {
+    let loaded: Loaded = project("")
+        .set(&[
+            "languages.rust.profile.codegen-units=8",
+            "languages.rust.profile.split-debuginfo=unpacked",
+            "languages.rust.profile.dependencies.opt-level=2",
+            "languages.rust.profile.package.api.opt-level=1",
+        ])
+        .unwrap_or_else(|faults| panic!("{}", texts(&faults).join("\n")));
+    let prof = rust_profile(&loaded, "api.unit");
     assert_eq!(prof.codegen_units, NonZeroU32::new(8));
     assert_eq!(prof.split_debuginfo, Some(SplitDebuginfo::Unpacked));
-    assert_eq!(
-        prof.dependencies.opt_level,
-        Some(ProfileValue::Value(OptLevel::Level(2)))
-    );
-    assert_eq!(
-        prof.package["api"].opt_level,
-        Some(ProfileValue::Value(OptLevel::Level(1)))
-    );
-    assert!(!loaded.config.checks["rust-lint"].parallel);
+    assert_eq!(prof.dependencies.opt_level, level(2));
+    assert_eq!(prof.package["api"].opt_level, level(1));
 }
 
 #[test]
-fn versioned_package_keeps_project_escape_when_bare_package_sets_field() {
-    let project = format!(
-        "[rust.test.profile.package.dup]\nopt-level = 3\n\
-         [rust.test.profile.package.\"dup@0.1.0\"]\nopt-level = \"project\"\n\
-         {RUST_TARGET}"
-    );
-    let loaded = Setup::new(&[("fastgate.toml", &project)], &[])
-        .load(&[], &[])
-        .expect("loads");
-    let prof = rust_profile(&loaded, "api");
-    assert_eq!(
-        prof.package["dup"].opt_level,
-        Some(ProfileValue::Value(OptLevel::Level(3)))
-    );
-    assert_eq!(
-        prof.package["dup@0.1.0"].opt_level,
-        Some(ProfileValue::Project)
-    );
+fn a_narrower_version_of_a_package_keeps_the_projects_own_value() {
+    for (wide, narrow) in [("dup", "dup@0.1.0"), ("dup@0.2", "dup@0.2.0")] {
+        let text = format!(
+            "profile:\n  package:\n    \"{wide}\": {{ opt-level: 3 }}\n    \
+             \"{narrow}\": {{ opt-level: project }}\n"
+        );
+        let prof = rust_profile(&project(&text).loaded(), "api.unit");
+        assert_eq!(prof.package[wide].opt_level, level(3));
+        assert_eq!(prof.package[narrow].opt_level, Some(ProfileValue::Project));
+    }
 }
 
 #[test]
-fn narrower_versioned_package_keeps_project_escape_over_broader_version_prefix() {
-    let project = format!(
-        "[rust.test.profile.package.\"dup@0.2\"]\nopt-level = 3\n\
-         [rust.test.profile.package.\"dup@0.2.0\"]\nopt-level = \"project\"\n\
-         {RUST_TARGET}"
-    );
-    let loaded = Setup::new(&[("fastgate.toml", &project)], &[])
-        .load(&[], &[])
-        .expect("loads");
-    let prof = rust_profile(&loaded, "api");
-    assert_eq!(
-        prof.package["dup@0.2"].opt_level,
-        Some(ProfileValue::Value(OptLevel::Level(3)))
-    );
-    assert_eq!(
-        prof.package["dup@0.2.0"].opt_level,
-        Some(ProfileValue::Project)
-    );
+fn share_builds_takes_a_word_or_a_flag_and_is_auto_when_no_file_sets_it() {
+    for (line, want) in [
+        ("", Auto),
+        ("share-builds: auto", Auto),
+        ("share-builds: true", Always),
+        ("share-builds: false", Never),
+    ] {
+        let loaded = project(line).loaded();
+        assert_eq!(loaded.config.rust.share_builds, want, "{line}");
+        let home = project("").home(&[("languages/rust.yaml", line)]).loaded();
+        assert_eq!(home.config.rust.share_builds, want, "{line} at home");
+    }
+    for (line, code, found) in [
+        ("share-builds: always", "FG2013", "the string `always`"),
+        ("share-builds: 1", "FG2011", "integer `1`"),
+    ] {
+        let faults = project(line).load().map(|_| ()).expect_err("refused");
+        assert_eq!(faults.len(), 1, "{faults:#?}");
+        let want = format!(
+            "`languages.rust.share-builds`: expected \"auto\", true or false, found {found}"
+        );
+        assert_eq!((faults[0].code.id, &*faults[0].cause), (code, &*want));
+    }
 }

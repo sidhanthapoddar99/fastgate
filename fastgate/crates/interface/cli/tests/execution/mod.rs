@@ -28,3 +28,13 @@ mod terminal;
 mod time_cap;
 mod usual_time;
 mod verdict_cache;
+
+/// The line of a check, `api.unit`, that passes.
+const UNIT: &str = "  unit: { type: test, run: ['true'], reads: [] }\n";
+
+/// Gives the sample one boundary, `api`, with these checks, each a line of its `custom`.
+#[track_caller]
+fn checks(sample: &crate::common::Sample, lines: &str) {
+    let api = format!("paths: ['**']\ncustom:\n{lines}");
+    sample.config(&[("boundaries/api.yaml", &api)]);
+}

@@ -11,7 +11,17 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime};
 
-const ONE: &str = "[gate]\nwithout = ['lint', 'typecheck']\n[boundary.sources]\npaths = ['**/*.rs']\n[target.t]\nboundary = 'sources'\nrunner = 'rust'\nbudget = '30s'\n";
+/// The boundary of both packages, with one group of tests as its last part.
+const ONE: &str = "\
+language: rust
+paths: ['crates/**']
+lint: false
+format: false
+typecheck: false
+case-limit: 30s
+test:
+  t: {}
+";
 const RUN: [&str; 4] = ["run", "--json", "--changed", "HEAD"];
 
 /// `alpha` and `beta` below `crates`, which a member glob picks, and `outer` outside the checkout,
@@ -25,7 +35,7 @@ struct Project {
 }
 
 impl Project {
-    fn new(config: &str) -> Self {
+    fn new(sources: &str) -> Self {
         let tools = tempfile::tempdir().unwrap();
         let notes = tools.path().display();
         let body = format!(
@@ -39,7 +49,8 @@ impl Project {
             tools,
         };
         let root = project.root();
-        write(root, "fastgate.toml", config);
+        let boundary = [("boundaries/sources.yaml", sources)];
+        project.sample.config(&boundary);
         let ignored = "/target\n/Cargo.lock\n/.cargo/\nlocal*\n";
         write(root, ".gitignore", ignored);
         let workspace = "[workspace]\nresolver = '3'\nmembers = ['crates/*']\n";
@@ -63,8 +74,8 @@ impl Project {
     }
 
     /// [`Self::new`], once its files are old enough that no call could have missed a change.
-    fn quiet(config: &str) -> Self {
-        let project = Self::new(config);
+    fn quiet(sources: &str) -> Self {
+        let project = Self::new(sources);
         std::thread::sleep(Duration::from_millis(2100));
         project
     }
@@ -160,14 +171,12 @@ fn a_later_command_takes_each_answer_until_a_file_it_rests_on_changes() {
     write(project.root(), "crates/alpha/tests/new.rs", case);
     let (report, exit) = project.gate();
     let runner = project.runner_answers();
-    assert_eq!((exit, runner), (0, 3), "a new target: {report}");
+    assert_eq!((exit, runner), (0, 3), "a new test program: {report}");
 }
 
 #[test]
 fn every_worker_of_a_run_takes_the_answer() {
-    let other =
-        "[target.u]\nboundary = 'sources'\nrunner = 'rust'\nparallel = false\nbudget = '30s'\n";
-    let project = Project::quiet(&format!("{ONE}{other}"));
+    let project = Project::quiet(&format!("{ONE}  u: {{ parallel: false }}\n"));
     let (report, exit) = project.waits(&RUN, || {});
     assert_eq!((exit, project.full_answers()), (0, 1), "{report}");
     assert_eq!(project.noted("ran"), ["alpha", "alpha"], "{report}");

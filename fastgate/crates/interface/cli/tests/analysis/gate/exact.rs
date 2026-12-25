@@ -1,6 +1,6 @@
 //! `--exact <commit>`: the gate checks a checkout only while it is exactly that commit.
 
-use super::{fixture, gate, guard_off, statuses};
+use super::{APP, PASSES, app_with, fixture, gate, guard_off, statuses};
 use crate::common::{commit, git_command};
 use std::fs;
 use std::path::Path;
@@ -74,12 +74,8 @@ fn a_check_that_leaves_a_tracked_file_changed_is_no_exact_pass() {
     let sample = fixture();
     let root = sample.dir.path();
     crate::common::write(root, "notes.log", "no part of the gate reads it\n");
-    let touched = super::CONFIG.replace(
-        r#"test \"$(cat verdict.txt)\" = pass""#,
-        r#"test \"$(cat verdict.txt)\" = pass && echo again >> notes.log""#,
-    );
-    assert_ne!(super::CONFIG, touched, "the test command is in the fixture");
-    crate::common::write(root, "fastgate.toml", &touched);
+    let touches = format!("{PASSES} && echo again >> notes.log");
+    sample.write(APP, &app_with(&touches));
     commit(root, "a test that writes a tracked file");
     let doc = gate(&sample, &["--all", "--exact", &head(root)], 3);
     assert!(refused(&doc).contains("after the gate ran"), "{doc:#}");
@@ -88,7 +84,7 @@ fn a_check_that_leaves_a_tracked_file_changed_is_no_exact_pass() {
     git_command(root, &["checkout", "--", "notes.log"])
         .status()
         .unwrap();
-    crate::common::write(root, "fastgate.toml", super::CONFIG);
+    sample.write(APP, &app_with(PASSES));
     commit(root, "back to a test that only reads");
     let doc = gate(&sample, &["--all", "--exact", &head(root)], 0);
     assert_eq!(doc["exact"], head(root), "{doc:#}");

@@ -1,7 +1,7 @@
 //! What a project's configure call reads and CMake names to nobody. No build tool calls CMake for
 //! a change there, so each of these could be judged on values that are gone.
 
-use super::project::{CONFIG, CXX_LISTS, Project, passes};
+use super::project::{CXX_LISTS, Project, passes};
 use crate::common::commit;
 use std::fs;
 use std::path::Path;
@@ -13,6 +13,12 @@ fn project(read: &str) -> Option<Project> {
 
 fn project_in(parent: &Path, read: &str) -> Option<Project> {
     let project = Project::cxx_in(parent)?;
+    reads(&project, read);
+    Some(project)
+}
+
+/// Gives `project` a test program that holds the value which `read` gives `VALUE`.
+fn reads(project: &Project, read: &str) {
     let lists =
         format!(
         "{}{read}\nfile(WRITE \"${{CMAKE_BINARY_DIR}}/value.h\" \"#define VALUE ${{VALUE}}\\n\")
@@ -24,7 +30,6 @@ include_directories(\"${{CMAKE_BINARY_DIR}}\")\n{}",
     project.write(".gitignore", "*.local\nlocal/\n");
     let test = "#include \"value.h\"\nint main() { return VALUE == 10 ? 0 : 1; }\n";
     project.write("limit_test.cpp", test);
-    Some(project)
 }
 
 /// Runs with the file `name` as `good` and then as `bad`, which must be seen, and back.
@@ -32,17 +37,17 @@ include_directories(\"${{CMAKE_BINARY_DIR}}\")\n{}",
 fn sees(project: &Project, name: &str, good: &str, bad: &str) {
     project.write(name, good);
     commit(project.sample.dir.path(), "The values");
-    passes(&project.run(&["c"]));
+    passes(&project.run(&["c.unit"]));
     project.write(name, bad);
-    let (doc, exit) = project.run(&["c"]);
+    let (doc, exit) = project.run(&["c.unit"]);
     assert_eq!(exit, 1, "{name}: {doc:#}");
     project.write(name, good);
-    passes(&project.run(&["c", "--no-cache"]));
+    passes(&project.run(&["c.unit", "--no-cache"]));
     // Reading it makes no later run configure again.
     let check = project.folders()[0].join("build/CMakeFiles/cmake.check_cache");
     let written = || fs::metadata(&check).and_then(|file| file.modified()).ok();
     let before = written();
-    passes(&project.run(&["c", "--no-cache"]));
+    passes(&project.run(&["c.unit", "--no-cache"]));
     assert_eq!(written(), before, "{name}: configured again");
 }
 
@@ -108,9 +113,10 @@ fn a_file_that_a_started_program_reads_counts() {
 fn a_promise_of_what_a_started_program_reads_spares_the_configure_after_other_edits() {
     let started =
         "execute_process(COMMAND sh \"${CMAKE_SOURCE_DIR}/value.sh\" OUTPUT_VARIABLE VALUE)";
-    let Some(project) = project(started) else {
+    let Some(project) = Project::old_cxx() else {
         return;
     };
+    reads(&project, started);
     let table =
         "[cmake]\n\"(configure)\" = { reads = [\"value.local\"], looks = [\"more.local\"] }\n";
     spares(&project, "c", (".fastgate/reads.toml", table));
@@ -174,12 +180,12 @@ fn an_ignored_file_that_comes_or_goes_counts() {
         let Some(project) = project(read) else {
             return;
         };
-        passes(&project.run(&["c"]));
+        passes(&project.run(&["c.unit"]));
         project.write("more.local", "");
-        let (doc, exit) = project.run(&["c"]);
+        let (doc, exit) = project.run(&["c.unit"]);
         assert_eq!(exit, 1, "{read}: {doc:#}");
         fs::remove_file(project.sample.dir.path().join("more.local")).expect("removed");
-        passes(&project.run(&["c", "--no-cache"]));
+        passes(&project.run(&["c.unit", "--no-cache"]));
     }
 }
 
@@ -192,13 +198,9 @@ fn a_pass_rests_on_a_file_outside_the_checkout_that_the_project_reads() {
     let Some(project) = project(&read) else {
         return;
     };
-    project.write(
-        "fastgate.toml",
-        &crate::common::bounded(format!("{CONFIG}cache-inputs = 'declared'\n")),
-    );
     fs::write(&file, "10").expect("a value");
-    passes(&project.run(&["--cache", "c"]));
+    passes(&project.run(&["--cache", "c.unit"]));
     fs::write(&file, "11").expect("another value");
-    let (doc, exit) = project.run(&["--cache", "c"]);
+    let (doc, exit) = project.run(&["--cache", "c.unit"]);
     assert_eq!(exit, 1, "{doc:#}");
 }

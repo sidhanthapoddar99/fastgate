@@ -1,6 +1,5 @@
 //! Round-2 tests for empty old tables, duration/size equivalence in global collisions,
-//! global `[rust.test]` / `[cache]` env settings, `[rust.test.profile]` error messages and
-//! multi-fault reporting, and `explain_target` runner/pass-key parity.
+//! global `[rust.test]` / `[cache]` env settings and `explain_target` runner/pass-key parity.
 
 use crate::config::common::*;
 use fastgate_workspace::config::project::OneTarget;
@@ -72,55 +71,6 @@ fn global_rust_build_and_cache_env_settings_take_effect() {
     let l2 = s.load(&[], &[]).expect("legacy global rust loads");
     assert!(!l2.config.rust.build_once);
     assert_eq!(l2.config.rust.one_target, OneTarget::Group);
-}
-
-#[test]
-fn profile_faults_name_allowed_values_and_report_multiple_faults_in_one_table() {
-    let bad =
-        format!("[rust.test.profile]\nopt-level = 9\ndebug = \"bogus\"\nincremental = 1\n{TARGET}");
-    let s = Setup::new(&[("fastgate.toml", &bad)], &[]);
-    let err = s.load(&[], &[]).expect_err("all three profile faults");
-    assert_eq!(err.len(), 3, "{err:#?}");
-    for d in &err {
-        assert!(!d.cause.contains("untagged"), "{}", d.cause);
-        assert!(!d.cause.contains("Raw"), "{}", d.cause);
-        assert!(d.cause.contains("\"project\""), "{}", d.cause);
-    }
-    let keys: Vec<_> = err
-        .iter()
-        .filter_map(|d| d.location.as_ref().and_then(|l| l.key.as_deref()))
-        .collect();
-    assert!(keys.contains(&"rust.test.profile.opt-level"), "{keys:?}");
-    assert!(keys.contains(&"rust.test.profile.debug"), "{keys:?}");
-    assert!(keys.contains(&"rust.test.profile.incremental"), "{keys:?}");
-}
-
-#[test]
-fn share_builds_takes_a_word_or_a_flag_and_is_auto_when_no_file_sets_it() {
-    use fastgate_workspace::config::ShareBuilds::{Always, Auto, Never};
-    let load = |line: &str| {
-        let config = format!("[rust.test]\n{line}\n{TARGET}");
-        Setup::new(&[("fastgate.toml", &config)], &[]).load(&[], &[])
-    };
-    for (line, want) in [
-        ("", Auto),
-        ("share-builds = 'auto'", Auto),
-        ("share-builds = true", Always),
-        ("share-builds = false", Never),
-    ] {
-        let loaded = load(line).expect("loads");
-        assert_eq!(loaded.config.rust.share_builds, want, "{line}");
-    }
-    for (line, code, found) in [
-        ("share-builds = 'always'", "FG2013", "the string `always`"),
-        ("share-builds = 1", "FG2011", "integer `1`"),
-    ] {
-        let faults = load(line).expect_err("refused");
-        assert_eq!(faults.len(), 1, "{faults:#?}");
-        let want =
-            format!("`rust.test.share-builds`: expected \"auto\", true or false, found {found}");
-        assert_eq!((faults[0].code.id, &*faults[0].cause), (code, &*want));
-    }
 }
 
 const MULTI_RUNNER_CFG: &str = "\
@@ -306,81 +256,5 @@ fn an_old_key_in_a_file_that_never_took_it_is_told_its_name_of_today() {
         assert_eq!(faults[0].code.id, "FG2010", "{faults:?}");
         let notes = &faults[0].notes;
         assert!(notes.iter().any(|note| note == says), "{notes:?}");
-    }
-}
-
-#[test]
-fn the_cleanup_numbers_are_checked_against_their_ranges() {
-    let global = |text: &str| {
-        let s = Setup::new(&[("fastgate.toml", "")], &[("fastgate.toml", text)]);
-        fastgate_workspace::config::load_global(s.home.path())
-    };
-    let set =
-        global("[retention]\nold-builds-after-days = 30\nold-builds-keep = 1\n").expect("loads");
-    assert_eq!(set.global.retention.old_builds_after_days, 30);
-    assert_eq!(set.global.retention.old_builds_keep, 1);
-    for text in [
-        "[retention]\nold-builds-after-days = 31\n",
-        "[retention]\nold-builds-keep = 0\n",
-        "[retention]\nold-builds-keep = 33\n",
-    ] {
-        let err = global(text).expect_err(text);
-        assert!(err[0].cause.contains("is out of range"), "{err:?}");
-    }
-}
-
-#[test]
-fn the_listed_runs_default_to_a_thousand_and_are_checked_against_their_range() {
-    let global = |text: &str| {
-        let s = Setup::new(&[("fastgate.toml", "")], &[("fastgate.toml", text)]);
-        fastgate_workspace::config::load_global(s.home.path())
-    };
-    let set = global("").expect("loads");
-    assert_eq!(set.global.retention.listed_runs, 1_000);
-    let set = global("[retention]\nlisted-runs = 5000\n").expect("loads");
-    assert_eq!(set.global.retention.listed_runs, 5_000);
-    for text in [
-        "[retention]\nlisted-runs = 99\n",
-        "[retention]\nlisted-runs = 10001\n",
-    ] {
-        let err = global(text).expect_err(text);
-        assert!(err[0].cause.contains("is out of range"), "{err:?}");
-    }
-}
-
-#[test]
-fn the_days_of_the_history_and_of_the_passes_stay_in_their_ranges_and_only_this_machine_sets_them()
-{
-    let global = |text: &str| {
-        let s = Setup::new(&[("fastgate.toml", "")], &[("fastgate.toml", text)]);
-        fastgate_workspace::config::load_global(s.home.path())
-    };
-    let days = |text: &str| {
-        let set = global(text).expect(text).global.retention;
-        (set.history_days, set.cache_days)
-    };
-    assert_eq!(days(""), (90, 30));
-    let set = "[retention]\nhistory-days = 365\ncache-days = 1\n";
-    assert_eq!(days(set), (365, 1));
-    let refused = |text: &str| global(text).expect_err(text).remove(0);
-    for text in ["history-days = 6", "history-days = 366", "cache-days = 0"] {
-        let fault = refused(&format!("[retention]\n{text}\n"));
-        assert!(fault.cause.contains("is out of range"), "{fault:?}");
-    }
-    let fault = refused("[retention]\ncache-days = 31\n");
-    assert!(fault.cause.contains("use 1 to 30"), "{fault:?}");
-    let why = "answers for 30 days at most";
-    assert!(
-        fault.notes.iter().any(|note| note.contains(why)),
-        "{fault:?}"
-    );
-
-    for key in ["history-days", "cache-days"] {
-        let text = format!("[retention]\n{key} = 20\n");
-        let s = Setup::new(&[("fastgate.toml", &text)], &[]);
-        assert!(
-            s.load(&[], &[]).is_err(),
-            "a project file may not set `{key}`"
-        );
     }
 }

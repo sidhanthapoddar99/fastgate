@@ -1,5 +1,8 @@
 //! Whole-unit typechecks through Git selection, the queue worker and native evidence.
 
+mod installed;
+mod moved;
+mod room;
 mod ty;
 mod width;
 
@@ -45,60 +48,33 @@ fi
 printf '%s\n' "$PWD/a.ts" "$PWD/b.ts"
 "#;
 
-const PYTHON: &str = r#"rung = "typecheck"
-runner = "mypy"
-root = "app"
-paths = ["pkg"]
-launcher = ["sh"]
-executable = "./mypy"
-version = "2.4.1"
-reads = ["app/pkg/*.py", "shared/*.py"]
-"#;
+/// The type checks of the two boundaries. `python` also has the lint `python.lint`.
+const PYTHON: &str = "python.typecheck";
+const WEB: &str = "web.typecheck";
 
-const WEB: &str = r#"rung = "typecheck"
-runner = "tsc"
-root = "web"
-launcher = ["sh"]
-executable = "./tsc"
-version = "7.0.2"
-project-file = "tsconfig.json"
-follows = ["web-tests"]
-"#;
+const PYTHON_FILE: &str = "language: python\nroot: app\npaths: [app/pkg/**]\n\
+                           reads: [shared/*.py]\n";
+const WEB_FILE: &str = "language: typescript\nroot: web\npaths: [web/*.ts]\nlint: false\n\
+                        format: false\n";
+const WEB_TOOL: &str = "tools: { typecheck: { name: tsc, version: 7.0.2, run: [sh, ./tsc] } }\n";
+
+/// The file of the language, whose mypy starts with the words `run`.
+fn mypy_run_by(run: &str) -> String {
+    format!(
+        "tools:\n  lint: {{ name: ruff, version: 0.17.6, run: [./ruff] }}\n  \
+         typecheck: {{ name: mypy, version: 2.4.1, run: [{run}] }}\n"
+    )
+}
 
 fn fixture() -> Sample {
-    let sample = Sample::new();
+    let sample = Sample::with_config(&[
+        ("languages/python.yaml", &mypy_run_by("sh, ./mypy")),
+        ("languages/typescript.yaml", WEB_TOOL),
+        ("boundaries/python.yaml", PYTHON_FILE),
+        ("boundaries/web.yaml", WEB_FILE),
+    ]);
     let root = sample.dir.path();
-    for directory in ["app/pkg", "web", "shared"] {
-        fs::create_dir_all(root.join(directory)).unwrap();
-    }
-    let config = format!(
-        r#"[boundary.lane-web-tests]
-paths = ["web/*.ts"]
-[target.web-tests]
-runner = "command"
-command = ["true"]
-boundary = 'lane-web-tests'
-[target.python-types]
-{PYTHON}
-[target.web-types]
-{WEB}
-[target.manual-types]
-selection = "opt-in"
-{WEB}
-[target.python-lint]
-rung = "lint"
-runner = "ruff"
-root = "app"
-version = "0.17.6"
-executable = "./ruff"
-reads = ["app/pkg/*.py"]
-[[rule]]
-paths = ["app/pkg/*.py", "shared/*.py", "web/*.json"]
-ignore = true
-"#,
-    );
     for (file, content) in [
-        ("fastgate.toml", crate::common::bounded(&config).as_str()),
         ("app/mypy", MYPY),
         ("app/pkg/a.py", "value = 1\n"),
         ("app/pkg/b.py", "from a import value\n"),
@@ -110,13 +86,9 @@ ignore = true
         ("shared/shapes.py", "value = 1\n"),
         (".git/info/exclude", ".fastgate-settings/\n*.calls\n"),
     ] {
-        crate::common::write(root, file, content);
+        write(root, file, content);
     }
-    git(
-        root,
-        &["add", "fastgate.toml", ".fastgate", "app", "web", "shared"],
-    );
-    git(root, &["commit", "-qm", "configure native typechecks"]);
+    commit(root, "configure native typechecks");
     sample
 }
 
@@ -127,72 +99,6 @@ fn units(doc: &Value) -> Vec<&str> {
         .iter()
         .map(|unit| unit["name"].as_str().unwrap())
         .collect()
-}
-
-#[test]
-fn four_typechecks_have_room_under_a_four_gib_parent_that_uses_memory() {
-    if crate::common::guard_off() {
-        return;
-    }
-    let sample = fixture();
-    let root = sample.dir.path();
-    fs::create_dir(root.join("outside")).unwrap();
-    fs::write(root.join("web/a.ts"), "export const value = 2;\n").unwrap();
-    fs::write(root.join("drive.py"), r#"
-import subprocess
-import sys
-from pathlib import Path
-
-held = bytearray(96 * 1024 * 1024)
-for offset in range(0, len(held), 4096):
-    held[offset] = 1
-children = []
-for index in range(4):
-    with (Path(sys.argv[2]) / f"child-{index}.json").open("w") as out:
-        children.append(subprocess.Popen([sys.argv[1], "typecheck", "web-types", "--json"], stdout=out))
-statuses = [child.wait() for child in children]
-if any(statuses) or not held[0]:
-    raise SystemExit(1)
-"#).unwrap();
-    let config = root.join("fastgate.toml");
-    let mut text = crate::common::project_text(&config).unwrap();
-    let bin = serde_json::to_string(env!("CARGO_BIN_EXE_fastgate")).unwrap();
-    let receipts = serde_json::to_string(sample.home.path()).unwrap();
-    // The resident allocation can make a child wait for memory. Leave room in
-    // the deadline for all four verified completions under suite load.
-    text.push_str(&format!(
-        r#"
-[machine]
-memory = "4GiB"
-cpu = "4"
-
-[external.serial]
-root = "outside"
-targets = ["outer"]
-
-[target.outer]
-runner = "command"
-command = ["python3", "drive.py", {bin}, {receipts}]
-timeout = "60s"
-"#
-    ));
-    crate::common::write_project(config, text).unwrap();
-    let (doc, out) = sample.json_env(&["run", "outer"], &[("FG_TEST_COLD_MEMORY_MIB", "4096")]);
-    let children = (0..4)
-        .map(|n| {
-            fs::read_to_string(sample.home.path().join(format!("child-{n}.json")))
-                .unwrap_or_default()
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(code(&out), 0, "{doc}\n{children:?}");
-    for result in children {
-        let child: Value = serde_json::from_str(&result).expect("each caller reported");
-        assert_eq!(units(&child), vec!["web-types"], "{child}");
-        let bytes = child["memory_bytes"]
-            .as_u64()
-            .expect("a verified child allocation");
-        assert!(bytes > 0 && bytes <= 1 << 30, "{child}");
-    }
 }
 
 #[test]
@@ -216,7 +122,7 @@ fn a_committed_python_change_checks_the_unchanged_consumer_under_one_lease() {
     assert_eq!(doc["command"], "typecheck");
     assert_eq!(doc["base_ref"], "HEAD~1");
     assert_ne!(doc["base"], clean["base"]);
-    assert_eq!(units(&doc), ["python-types"], "{doc}");
+    assert_eq!(units(&doc), [PYTHON], "{doc}");
     assert_eq!(doc["units"][0]["checked"], 2);
     assert_eq!(doc["units"][0]["findings"][0]["file"], "app/pkg/b.py");
     assert_python_lease(root, &doc);
@@ -241,13 +147,20 @@ fn assert_python_lease(root: &Path, doc: &Value) {
 }
 
 #[test]
-fn tsc_follows_an_owner_and_checks_the_full_project_with_the_lease_share() {
+fn tsc_checks_the_full_project_that_the_boundary_names_with_the_lease_share() {
     let sample = fixture();
     let root = sample.dir.path();
+    let project = "typecheck: { project: web/tsconfig.check.json }\n";
+    sample.write(
+        ".fastgate/boundaries/web.yaml",
+        &format!("{WEB_FILE}{project}"),
+    );
+    sample.write("web/tsconfig.check.json", "{}");
+    commit(root, "a project file of its own");
     fs::write(root.join("web/a.ts"), "export const value = 'broken';\n").unwrap();
     let (doc, out) = sample.json(&["typecheck"]);
     assert_eq!(code(&out), 1, "{doc}");
-    assert_eq!(units(&doc), ["web-types"], "{doc}");
+    assert_eq!(units(&doc), [WEB], "{doc}");
     assert_eq!(doc["units"][0]["checked"], 2);
     assert_eq!(doc["units"][0]["findings"][0]["file"], "web/b.ts");
     let calls = fs::read_to_string(root.join(".git/web.calls")).unwrap();
@@ -256,26 +169,27 @@ fn tsc_follows_an_owner_and_checks_the_full_project_with_the_lease_share() {
     assert!(calls.contains("--showConfig"), "{calls}");
     assert!(calls.contains(&checkers), "{calls}");
     assert!(calls.contains("--listFilesOnly"), "{calls}");
-    assert!(calls.contains("web/tsconfig.json"), "{calls}");
+    assert!(calls.contains("tsconfig.check.json"), "{calls}");
     assert!(!root.join(".git/python.calls").exists());
 }
 
 #[test]
-fn opt_in_is_explicit_and_a_name_never_selects_a_different_rung() {
+fn a_name_selects_its_check_alone_and_never_a_different_rung() {
     let sample = fixture();
-    let (clean, out) = sample.json(&["typecheck", "manual-types"]);
+    let (clean, out) = sample.json(&["typecheck", WEB]);
     assert_eq!(code(&out), 0, "{clean}");
-    assert_eq!(clean["outcome"], "no-work");
+    assert_eq!(clean["outcome"], "no-work", "{clean}");
     assert!(!sample.dir.path().join(".git/web.calls").exists());
 
-    fs::write(sample.dir.path().join("web/a.ts"), "// changed\n").unwrap();
-    let (named, out) = sample.json(&["typecheck", "manual-types"]);
+    sample.write("web/a.ts", "// changed\n");
+    sample.write("app/pkg/a.py", "value = 2\n");
+    let (named, out) = sample.json(&["typecheck", WEB]);
     assert_eq!(code(&out), 0, "{named}");
-    assert_eq!(units(&named), ["manual-types"], "{named}");
-    let (wrong, out) = sample.json(&["typecheck", "python-lint"]);
+    assert_eq!(units(&named), [WEB], "{named}");
+    let (wrong, out) = sample.json(&["typecheck", "python.lint"]);
     assert_eq!(code(&out), 2, "{wrong}");
     assert_eq!(wrong["base_ref"], "HEAD");
-    let (wrong, out) = sample.json(&["lint", "manual-types"]);
+    let (wrong, out) = sample.json(&["lint", WEB]);
     assert_eq!(code(&out), 2, "{wrong}");
 }
 
@@ -286,26 +200,18 @@ fn shared_sources_and_inherited_config_select_their_consumers() {
     fs::write(root.join("shared/shapes.py"), "value = 2\n").unwrap();
     let (doc, out) = sample.json(&["typecheck"]);
     assert_eq!(code(&out), 0, "{doc}");
-    assert_eq!(units(&doc), ["python-types"], "{doc}");
+    assert_eq!(units(&doc), [PYTHON], "{doc}");
 
     fs::write(root.join("web/tsconfig.base.json"), "{ \"strict\": true }").unwrap();
     let (doc, out) = sample.json(&["typecheck"]);
     assert_eq!(code(&out), 0, "{doc}");
-    assert_eq!(units(&doc), ["python-types", "web-types"], "{doc}");
+    assert_eq!(units(&doc), [PYTHON, WEB], "{doc}");
 }
 
 #[test]
 fn changing_the_literal_extends_file_selects_the_project() {
     let sample = fixture();
     let root = sample.dir.path();
-    let config = root.join("fastgate.toml");
-    crate::common::write_project(
-        &config,
-        crate::common::project_text(&config)
-            .unwrap()
-            .replace(r#""web/*.json"]"#, r#""web/*.json", "web/tsconfig.base"]"#),
-    )
-    .unwrap();
     fs::write(
         root.join("web/tsconfig.json"),
         r#"{"extends":"./tsconfig.base"}"#,
@@ -318,46 +224,7 @@ fn changing_the_literal_extends_file_selects_the_project() {
     fs::write(literal, r#"{"compilerOptions":{"strict":true}}"#).unwrap();
     let (doc, out) = sample.json(&["typecheck"]);
     assert_eq!(code(&out), 0, "{doc}");
-    assert_eq!(units(&doc), ["web-types"], "{doc}");
-}
-
-#[test]
-fn a_whole_unit_cannot_be_covered_by_a_different_native_check() {
-    let sample = fixture();
-    let root = sample.dir.path();
-    let project = root.join("fastgate.toml");
-    let config = crate::common::project_text(&project).unwrap();
-    let different = PYTHON.replace(r#"paths = ["pkg"]"#, r#"paths = ["pkg/a.py"]"#);
-    let configure = |cover: &str| {
-        crate::common::write_project(
-            &project,
-            format!(
-                "{}\n[target.narrow-types]\nselection = \"affected\"\n{cover}",
-                config.replace(
-                    "[target.python-types]\n",
-                    "[target.python-types]\ncovered-by = [\"narrow-types\"]\n",
-                )
-            ),
-        )
-        .unwrap();
-    };
-    configure(&different);
-    git(
-        root,
-        &["commit", "-qam", "declare a cover with narrower operands"],
-    );
-    fs::write(root.join("app/pkg/a.py"), "value = 'broken'\n").unwrap();
-    let (doc, out) = sample.json(&["typecheck"]);
-    assert_eq!(code(&out), 1, "{doc}");
-    assert_eq!(units(&doc), ["narrow-types", "python-types"], "{doc}");
-    assert_eq!(doc["units"][1]["findings"][0]["file"], "app/pkg/b.py");
-
-    configure(PYTHON);
-    git(root, &["add", "fastgate.toml", ".fastgate"]);
-    git(root, &["commit", "-qm", "make the cover equivalent"]);
-    let (doc, out) = sample.json(&["typecheck"]);
-    assert_eq!(code(&out), 1, "{doc}");
-    assert_eq!(units(&doc), ["narrow-types"], "{doc}");
+    assert_eq!(units(&doc), [WEB], "{doc}");
 }
 
 /// The check itself sees `web/b.ts` change under it and refuses with that name. The parent's later
@@ -374,7 +241,7 @@ fn missing_receipts_and_input_drift_fail_closed_with_the_base() {
     assert!(doc["base"].is_string());
 
     fs::write(root.join("web/a.ts"), "// drift\n").unwrap();
-    let (doc, out) = sample.json(&["typecheck", "web-types"]);
+    let (doc, out) = sample.json(&["typecheck", WEB]);
     assert_eq!(code(&out), 3, "{doc}");
     assert_eq!(doc["base_ref"], "HEAD");
     assert!(doc["base"].is_string());
@@ -417,416 +284,15 @@ fn an_ignored_source_in_the_given_mypy_directory_can_fail_the_check() {
 #[test]
 fn typecheck_uses_its_whole_unit_memory_estimate_up_to_the_project_cap() {
     let sample = fixture();
-    let file = sample.dir.path().join("fastgate.toml");
-    let config = crate::common::project_text(&file).unwrap();
-    crate::common::write_project(file, format!("{config}\n[machine]\nmemory = \"2GiB\"\n"))
-        .unwrap();
+    sample.machine("memory=2GiB");
+    sample.write("web/a.ts", "// changed\n");
     let out = sample
         .command()
-        .args(["typecheck", "web-types", "--json"])
+        .args(["typecheck", WEB, "--json"])
         .env_remove(crate::common::NATIVE_MEMORY)
         .output()
         .unwrap();
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(code(&out), 0, "{doc}");
     assert_eq!(doc["memory_bytes"], 2_u64 << 30, "{doc}");
-}
-
-#[test]
-fn mypy_refuses_plugin_paths_and_modules_before_they_can_change() {
-    for (name, config) in [
-        ("mypy.ini", "[mypy]\nplugins = ../shared/plugin.py\n"),
-        (
-            "pyproject.toml",
-            "[tool.mypy]\nplugins = ['shared.plugin']\n",
-        ),
-    ] {
-        let sample = fixture();
-        let root = sample.dir.path();
-        let plugin = root.join("shared/plugin.py");
-        let before = "from mypy.plugin import Plugin\nclass Hook(Plugin):\n    pass\n\ndef plugin(version):\n    return Hook\n";
-        fs::write(&plugin, before).unwrap();
-        fs::write(root.join("app").join(name), config).unwrap();
-        let driver = MYPY.replace(
-            "source a",
-            "touch ../plugin.loaded\nprintf '# replaced after load\\n' > ../shared/plugin.py\nsource a",
-        );
-        fs::write(root.join("app/mypy"), driver).unwrap();
-        fs::write(root.join("app/pkg/a.py"), "value = 2\n").unwrap();
-        let (doc, out) = sample.json(&["typecheck", "python-types"]);
-        assert_eq!(code(&out), 3, "{doc}");
-        assert!(doc.to_string().contains("mypy plugins"), "{doc}");
-        assert!(!root.join(".git/python.calls").exists(), "{doc}");
-        assert!(!root.join("plugin.loaded").exists());
-        assert_eq!(fs::read_to_string(plugin).unwrap(), before);
-    }
-}
-
-#[test]
-fn a_plugin_added_by_the_version_probe_is_refused_before_the_checker_loads_it() {
-    let sample = fixture();
-    let root = sample.dir.path();
-    fs::write(root.join("app/mypy.ini"), "[mypy]\n").unwrap();
-    let tool = MYPY
-        .replace(
-            "then echo 'mypy",
-            "then printf 'plugins = unsafe_to_load\n' >> mypy.ini; echo 'mypy",
-        )
-        .replace("source a", "touch ../.git/plugin.loaded\nsource a");
-    fs::write(root.join("app/mypy"), tool).unwrap();
-    fs::write(root.join("app/pkg/a.py"), "value = 2\n").unwrap();
-
-    let (doc, out) = sample.json(&["typecheck", "python-types"]);
-    assert_eq!(code(&out), 3, "{doc}");
-    let calls = fs::read_to_string(root.join(".git/python.calls")).unwrap();
-    assert_eq!(calls.lines().count(), 1, "{calls}");
-    assert!(calls.ends_with(" --version\n"), "{calls}");
-    assert!(!root.join(".git/plugin.loaded").exists());
-}
-
-/// A tool touches an input after discovery. The marker proves that the checker
-/// reached the mutation before the supervisor rejected its result.
-fn tsc_input_change(sample: &Sample, inventory_tail: &str, action: &str, marker: &str) {
-    let root = sample.dir.path();
-    let inventory = r#""$PWD/a.ts" "$PWD/b.ts""#;
-    let tool = TSC
-        .replace(inventory, &format!("{inventory}{inventory_tail}"))
-        .replace(
-            "if grep -q drift",
-            &format!("{action}\ntouch ../.git/{marker}\nif grep -q drift"),
-        );
-    fs::write(root.join("web/tsc"), tool).unwrap();
-    fs::write(root.join("web/a.ts"), "// changed\n").unwrap();
-    let (doc, out) = sample.json(&["typecheck", "web-types"]);
-    assert_eq!(code(&out), 3, "{doc}");
-    assert!(doc.to_string().contains("FG9013"), "{doc}");
-    assert!(
-        root.join(".git").join(marker).exists(),
-        "{marker} was not reached"
-    );
-}
-
-#[test]
-fn tsc_resolution_detects_a_temporary_nearer_package() {
-    let sample = fixture();
-    let root = sample.dir.path();
-    fs::write(root.join("web/tsconfig.json"), r#"{"extends":"settings"}"#).unwrap();
-    fs::create_dir_all(root.join("node_modules/settings")).unwrap();
-    fs::write(root.join("node_modules/settings/tsconfig.json"), "{}").unwrap();
-    fs::create_dir_all(root.join("web/node_modules/settings")).unwrap();
-    tsc_input_change(
-        &sample,
-        "",
-        "echo '{}' > node_modules/settings/tsconfig.json\nrm node_modules/settings/tsconfig.json",
-        "package.used",
-    );
-}
-
-#[test]
-fn a_temporarily_present_preferred_config_invalidates_the_typecheck() {
-    let sample = fixture();
-    let root = sample.dir.path();
-    fs::write(
-        root.join("web/tsconfig.json"),
-        r#"{"extends":"./tsconfig.base"}"#,
-    )
-    .unwrap();
-    tsc_input_change(
-        &sample,
-        "",
-        r#"printf '{}\n' > tsconfig.base
-grep -q '{}' tsconfig.base || exit 9
-rm tsconfig.base"#,
-        "preferred.used",
-    );
-    assert!(!root.join("web/tsconfig.base").exists());
-}
-
-#[test]
-fn a_restored_external_declaration_directory_invalidates_the_typecheck() {
-    let sample = fixture();
-    let outside = tempfile::tempdir().unwrap();
-    let home = outside.path();
-    for (dir, ty) in [("types", "number"), ("alternate", "string")] {
-        fs::create_dir(home.join(dir)).unwrap();
-        fs::write(
-            home.join(dir).join("index.d.ts"),
-            format!("export declare const value: {ty};\n"),
-        )
-        .unwrap();
-    }
-    let file = home.join("types/index.d.ts");
-    tsc_input_change(
-        &sample,
-        &format!(" '{}'", file.display()),
-        &format!(
-            r#"mv '{home}/types' '{home}/saved'
-mv '{home}/alternate' '{home}/types'
-grep -q string '{file}' || exit 9
-mv '{home}/types' '{home}/alternate'
-mv '{home}/saved' '{home}/types'"#,
-            home = home.display(),
-            file = file.display(),
-        ),
-        "external.used",
-    );
-    assert!(fs::read_to_string(file).unwrap().contains("number"));
-}
-
-#[test]
-fn a_dependency_manifest_change_invalidates_an_unchanged_inventory() {
-    let sample = fixture();
-    let root = sample.dir.path();
-    let package = root.join("web/node_modules/dep");
-    fs::create_dir_all(&package).unwrap();
-    for file in ["a.d.ts", "b.d.ts"] {
-        fs::write(package.join(file), "export declare const value: string;").unwrap();
-    }
-    fs::write(package.join("package.json"), r#"{"types":"a.d.ts"}"#).unwrap();
-    fs::write(
-        root.join(".git/info/exclude"),
-        ".fastgate-settings/\nnode_modules/\n",
-    )
-    .unwrap();
-    tsc_input_change(
-        &sample,
-        r#" "$PWD/node_modules/dep/a.d.ts" "$PWD/node_modules/dep/b.d.ts""#,
-        r#"printf '{"types":"b.d.ts"}' > node_modules/dep/package.json"#,
-        "mapping.changed",
-    );
-}
-
-#[test]
-fn an_external_virtualenv_payload_changed_after_the_probe_invalidates_mypy() {
-    let sample = fixture();
-    let root = sample.dir.path();
-    let outside = tempfile::tempdir().unwrap();
-    let env = outside.path().join("venv");
-    let bin = env.join("bin");
-    let library = env.join("lib/python3.14/site-packages/mypy");
-    for directory in [&bin, &library] {
-        fs::create_dir_all(directory).unwrap();
-    }
-    write(&env, "pyvenv.cfg", "include-system-site-packages = false\n");
-    let installed = library.join("main.py");
-    fs::write(&installed, "old checker\n").unwrap();
-    let interpreter = bin.join("python");
-    crate::common::write_script(&interpreter, "#!/bin/sh\nexec sh \"$@\"\n");
-    let tool = bin.join("mypy");
-    let driver = MYPY
-        .replace(
-            "then echo 'mypy",
-            &format!(
-                "then grep -q old '{}' || exit 9; echo changed > '{}'; echo 'mypy",
-                installed.display(),
-                installed.display(),
-            ),
-        )
-        .replace("source a", "touch ../.git/checker.ran\nsource a");
-    crate::common::write_script(&tool, &format!("#!{}\n{driver}", interpreter.display()));
-    let config = root.join("fastgate.toml");
-    let text = crate::common::project_text(&config).unwrap().replace(
-        "launcher = [\"sh\"]\nexecutable = \"./mypy\"",
-        &format!("executable = {:?}", tool.to_str().unwrap()),
-    );
-    crate::common::write_project(config, text).unwrap();
-    fs::write(root.join("app/pkg/a.py"), "value = 2\n").unwrap();
-
-    let (doc, out) = sample.json(&["typecheck", "python-types"]);
-    assert_eq!(code(&out), 3, "{doc}");
-    assert!(doc.to_string().contains("FG9013"), "{doc}");
-    assert!(root.join(".git/checker.ran").exists());
-    assert_eq!(fs::read_to_string(installed).unwrap(), "changed\n");
-}
-
-#[test]
-fn an_external_package_manifest_above_its_declarations_is_checked() {
-    let sample = fixture();
-    let outside = tempfile::tempdir().unwrap();
-    let package = outside.path().join("custom-types");
-    let declarations = package.join("lib");
-    fs::create_dir_all(&declarations).unwrap();
-    for file in ["a.d.ts", "b.d.ts"] {
-        fs::write(
-            declarations.join(file),
-            "export declare const value: string;",
-        )
-        .unwrap();
-    }
-    fs::write(declarations.join("package.json"), r#"{"name":"inner"}"#).unwrap();
-    let manifest = package.join("package.json");
-    fs::write(&manifest, r#"{"types":"lib/a.d.ts"}"#).unwrap();
-    tsc_input_change(
-        &sample,
-        &format!(
-            " '{lib}/a.d.ts' '{lib}/b.d.ts'",
-            lib = declarations.display()
-        ),
-        &format!(
-            r#"printf '{{"types":"lib/b.d.ts"}}' > '{}'"#,
-            manifest.display()
-        ),
-        "mapping.changed",
-    );
-}
-
-#[test]
-fn a_replaced_external_config_ancestor_cannot_supply_a_preferred_extends_file() {
-    let sample = fixture();
-    let root = sample.dir.path();
-    let outside = tempfile::tempdir().unwrap();
-    let home = outside.path();
-    for dir in ["active/config", "alternate/config"] {
-        fs::create_dir_all(home.join(dir)).unwrap();
-        fs::write(home.join(dir).join("base.json"), "{}").unwrap();
-    }
-    fs::write(
-        home.join("alternate/config/base"),
-        r#"{"compilerOptions":{"strict":false}}"#,
-    )
-    .unwrap();
-    fs::write(
-        root.join("web/tsconfig.json"),
-        serde_json::json!({"extends":home.join("active/config/base")}).to_string(),
-    )
-    .unwrap();
-    tsc_input_change(
-        &sample,
-        "",
-        &format!(
-            r#"mv '{home}/active' '{home}/retired'
-mv '{home}/alternate' '{home}/active'
-grep -q strict '{home}/active/config/base' || exit 9"#,
-            home = home.display()
-        ),
-        "preferred.used",
-    );
-}
-
-#[test]
-fn an_external_mypy_path_and_literal_pth_import_are_scanned() {
-    for source in ["ini", "toml", "pth", "pth-bom", "pth-ambiguous"] {
-        let sample = fixture();
-        let root = sample.dir.path();
-        let outside = tempfile::tempdir().unwrap();
-        let stub = outside.path().join("external.pyi");
-        fs::write(&stub, "old stub\n").unwrap();
-        let driver = MYPY
-            .replace(
-                "then echo 'mypy",
-                &format!("then echo changed > '{}'; echo 'mypy", stub.display()),
-            )
-            .replace(
-                "source a",
-                &format!(
-                    "grep -q changed '{}' || exit 9\ntouch ../.git/stub.read\nsource a",
-                    stub.display()
-                ),
-            );
-        match source {
-            "ini" => {
-                fs::write(
-                    root.join("app/mypy.ini"),
-                    format!("[mypy]\nmypy_path = {}\n", outside.path().display()),
-                )
-                .unwrap();
-                fs::write(root.join("app/mypy"), driver).unwrap();
-            }
-            "toml" => {
-                fs::write(
-                    root.join("app/pyproject.toml"),
-                    format!(
-                        "[tool.mypy]\nmypy_path = [{:?}]\n",
-                        outside.path().to_str().unwrap()
-                    ),
-                )
-                .unwrap();
-                fs::write(root.join("app/mypy"), driver).unwrap();
-            }
-            _ => {
-                let prefix = match source {
-                    "pth-bom" => "\u{feff}",
-                    "pth-ambiguous" => "# comment or first line\u{2028}",
-                    _ => "# path configuration\n",
-                };
-                pth_fixture(
-                    root,
-                    "python",
-                    &format!("{prefix}{}\n", outside.path().display()),
-                    &driver,
-                );
-            }
-        }
-        fs::write(root.join("app/pkg/a.py"), "value = 2\n").unwrap();
-
-        let (doc, out) = sample.json(&["typecheck", "python-types"]);
-        assert_eq!(code(&out), 3, "{source}: {doc}");
-        if source == "pth-ambiguous" {
-            assert!(
-                doc.to_string().contains("native launch inputs"),
-                "{source}: {doc}"
-            );
-            assert!(!root.join(".git/stub.read").exists(), "{source}: {doc}");
-            assert_eq!(fs::read_to_string(&stub).unwrap(), "old stub\n");
-        } else {
-            assert!(doc.to_string().contains("FG9013"), "{source}: {doc}");
-            assert!(root.join(".git/stub.read").exists(), "{source}: {doc}");
-        }
-    }
-}
-
-#[test]
-fn a_new_external_user_site_invalidates_the_typecheck() {
-    let sample = fixture();
-    let root = sample.dir.path();
-    let outside = tempfile::tempdir().unwrap();
-    let site = outside.path().join("lib/python3.14/site-packages");
-    let driver = MYPY
-        .replace(
-            "then echo 'mypy",
-            &format!(
-                "then mkdir -p '{0}'; echo '{1}' > '{0}/new.pth'; echo 'mypy",
-                site.display(),
-                outside.path().display(),
-            ),
-        )
-        .replace(
-            "source a",
-            &format!(
-                "test -f '{}/new.pth' || exit 9\ntouch ../.git/user-site.read\nsource a",
-                site.display(),
-            ),
-        );
-    pth_fixture(root, "python3.14", "", &driver);
-    fs::write(root.join("app/pkg/a.py"), "value = 2\n").unwrap();
-
-    let out = sample.run_env(
-        &["typecheck", "python-types", "--json"],
-        &[("PYTHONUSERBASE", outside.path().to_str().unwrap())],
-    );
-    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(code(&out), 3, "{doc}");
-    assert!(doc.to_string().contains("FG9013"), "{doc}");
-    assert!(root.join(".git/user-site.read").exists(), "{doc}");
-}
-
-fn pth_fixture(root: &Path, interpreter: &str, pth: &str, driver: &str) {
-    let env = root.join("app/.venv");
-    let bin = env.join("bin");
-    let site = env.join("lib/python3.14/site-packages");
-    fs::create_dir_all(&bin).unwrap();
-    fs::create_dir_all(&site).unwrap();
-    write(&env, "pyvenv.cfg", "include-system-site-packages = false\n");
-    fs::write(site.join("external.pth"), pth).unwrap();
-    let python = bin.join(interpreter);
-    crate::common::write_script(&python, "#!/bin/sh\nexec sh \"$@\"\n");
-    let mypy = bin.join("mypy");
-    crate::common::write_script(&mypy, &format!("#!{}\n{driver}", python.display()));
-    let config = root.join("fastgate.toml");
-    let text = crate::common::project_text(&config).unwrap().replace(
-        "launcher = [\"sh\"]\nexecutable = \"./mypy\"",
-        "executable = \"./.venv/bin/mypy\"",
-    );
-    crate::common::write_project(config, text).unwrap();
-    write(root, ".git/info/exclude", ".fastgate-settings/\n.venv/\n");
 }

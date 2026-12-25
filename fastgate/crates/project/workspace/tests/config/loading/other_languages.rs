@@ -2,11 +2,10 @@
 //! `[format]` and `[typecheck]`, and the settings these tables refuse.
 
 use crate::config::common::Setup;
+use crate::config::form::Project;
 use fastgate_diag::codes::config as code;
 use fastgate_workspace::config::Loaded;
-use fastgate_workspace::config::show::effective;
 use fastgate_workspace::config::view::explain_target::explain_target;
-use serde_json::json;
 
 const UNITS: [(&str, &str, &str); 8] = [
     ("py-lint", "lint", "ruff"),
@@ -40,33 +39,29 @@ fn loaded(settings: &str) -> Loaded {
 }
 
 #[test]
-fn mypys_cache_is_off_by_default_and_changes_no_other_unit() {
-    let key = "python.typecheck.mypy.incremental";
-    let [plain, off, on] = [
-        String::new(),
-        format!("{key} = false\n"),
-        format!("{key} = true\n"),
-    ]
-    .map(|text| loaded(&text));
-    let rows = effective(&plain);
-    let shown = rows.iter().find(|row| row.key == key).expect(key);
-    assert_eq!(shown.value, json!(false));
-    for (name, _, runner) in UNITS {
+fn mypys_cache_is_off_by_default_and_changes_no_other_check() {
+    let api = "language: python\npaths: ['**']\nlint: true\ntypecheck: true\n";
+    let project = |python: &str| {
+        Project::new(&[
+            ("pyproject.toml", "[project]\nname = \"api\"\n"),
+            ("api/__init__.py", ""),
+            (".fastgate/boundaries/api.yaml", api),
+            (".fastgate/languages/python.yaml", python),
+        ])
+    };
+    let [plain, off, on] = ["", "mypy-incremental: false\n", "mypy-incremental: true\n"]
+        .map(|text| project(text).loaded());
+    for (name, mypy) in [("api.lint", false), ("api.typecheck", true)] {
         let [plain, off, on] = [&plain, &off, &on].map(|loaded| &loaded.config.checks[name].unit);
         assert!(plain.same_invocation(off) && !plain.incremental, "{name}");
-        assert_eq!(on.incremental, runner == "mypy", "{name}");
-        assert_eq!(plain.same_invocation(on), runner != "mypy", "{name}");
+        assert_eq!(on.incremental, mypy, "{name}");
+        assert_eq!(plain.same_invocation(on), !mypy, "{name}");
     }
-    let told = explain_target(&on, "py-mypy", key).expect("explain");
-    assert!(told.applies && !told.in_pass_key, "{told:?}");
-    assert_eq!(told.value, Some(json!(true)));
-    assert_eq!(told.built_in, Some(json!(false)));
-    assert!(!explain_target(&on, "py-ty", key).expect("explain").applies);
 
-    // `"project"` could put the cache in the checkout.
-    let faults = project(&format!("{key} = \"project\"\n")).load(&[], &[]);
-    let faults = faults.expect_err(key);
-    assert!(faults.iter().any(|d| d.cause.contains(key)), "{faults:#?}");
+    // `project` could put the cache in the checkout.
+    let faults = project("mypy-incremental: project\n").faults();
+    let key = "`languages.python.mypy-incremental`";
+    assert!(faults.len() == 1 && faults[0].contains(key), "{faults:?}");
 }
 
 #[test]

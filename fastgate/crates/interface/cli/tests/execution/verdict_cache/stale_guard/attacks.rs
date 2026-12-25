@@ -1,12 +1,12 @@
 //! Permanent proofs for stale-artifact attacks: `cp -r` target backup, `mv` directory swap,
 //! `rsync -a` checkout restore, `cp -a` checkout copy with `CARGO_MANIFEST_DIR` fixture, shared
-//! `CARGO_TARGET_DIR` across worktrees/moved checkouts, `fastgate.toml` `target-dir` +
+//! `CARGO_TARGET_DIR` across worktrees/moved checkouts, the config's `target-dir` +
 //! `.cargo/config.toml` `build.build-dir`, failed builds recording compiled dependencies, and an
 //! old-time copy between two targets of one serial run.
 
 use super::{
-    FAILING_LIB, PASSING_LIB, TARGETS, commit_workspace, plain_cargo_test, run_at_dir, workspace,
-    write_with_restored_mtime,
+    FAILING_LIB, LEAF, LEAF_TESTS, PASSING_LIB, commit_workspace, configure, plain_cargo_test,
+    run_at_dir, rust_tests, workspace, write_with_restored_mtime,
 };
 use crate::common::cargo::{write_crate, write_workspace};
 use crate::common::{self, Sample, target, write};
@@ -20,7 +20,7 @@ fn cp_r_target_backup_restored_after_edit_is_caught() {
     let project = workspace();
     let root = project.dir.path();
 
-    let (rc1, r1) = run_targets(&project, &[], &["leaf"], &[]);
+    let (rc1, r1) = run_targets(&project, &[], &[LEAF], &[]);
     assert_eq!(rc1, 0, "{r1}");
 
     let bak = tempfile::tempdir().unwrap();
@@ -47,10 +47,10 @@ fn cp_r_target_backup_restored_after_edit_is_caught() {
             .success()
     );
 
-    let (rc2, r2) = run_targets(&project, &[], &["leaf"], &[]);
+    let (rc2, r2) = run_targets(&project, &[], &[LEAF], &[]);
     assert_eq!(rc2, 1, "cp -r target restore must fail: {r2}");
     assert_eq!(
-        target(&r2, "leaf")["stale_build_guard"]["retried"],
+        target(&r2, LEAF)["stale_build_guard"]["retried"],
         Value::Bool(true),
         "{r2}"
     );
@@ -62,14 +62,16 @@ fn folder_moved_into_place_after_plain_cargo_is_caught() {
     let root = project.dir.path();
     // Use the project's Cargo profile so plain `cargo test` shares the exact same unit hash as
     // `fastgate run` (otherwise fastgate's default `debug = 0` uses a distinct unit hash).
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        format!("[rust.test.profile]\ndebug = \"project\"\n{TARGETS}"),
-    )
-    .unwrap();
+    project.config(&[
+        (
+            "boundaries/leaf.yaml",
+            &rust_tests(&format!("unit: {{ {LEAF_TESTS} }}")),
+        ),
+        ("languages/rust.yaml", "profile: { debug: project }\n"),
+    ]);
     commit_workspace(root);
 
-    let (rc1, r1) = run_targets(&project, &[], &["leaf"], &[]);
+    let (rc1, r1) = run_targets(&project, &[], &[LEAF], &[]);
     assert_eq!(rc1, 0, "{r1}");
 
     let staging = tempfile::tempdir().unwrap();
@@ -91,10 +93,10 @@ fn folder_moved_into_place_after_plain_cargo_is_caught() {
     fs::rename(root.join("mathlib/src"), staging.path().join("cur")).unwrap();
     fs::rename(staging.path().join("bak"), root.join("mathlib/src")).unwrap();
 
-    let (rc2, r2) = run_targets(&project, &[], &["leaf"], &[]);
+    let (rc2, r2) = run_targets(&project, &[], &[LEAF], &[]);
     assert_eq!(rc2, 1, "mv-swapped older folder must fail: {r2}");
     assert_eq!(
-        target(&r2, "leaf")["stale_build_guard"]["retried"],
+        target(&r2, LEAF)["stale_build_guard"]["retried"],
         Value::Bool(true),
         "{r2}"
     );
@@ -127,7 +129,7 @@ fn restored_checkout_with_rsync_a_is_caught() {
     );
     fs::write(root.join("mathlib/src/lib.rs"), PASSING_LIB).unwrap();
 
-    let (rc1, r1) = run_targets(&project, &[], &["leaf"], &[]);
+    let (rc1, r1) = run_targets(&project, &[], &[LEAF], &[]);
     assert_eq!(rc1, 0, "{r1}");
 
     // Restore the older failing checkout via rsync -a (preserving target).
@@ -145,10 +147,10 @@ fn restored_checkout_with_rsync_a_is_caught() {
         FAILING_LIB
     );
 
-    let (rc2, r2) = run_targets(&project, &[], &["leaf"], &[]);
+    let (rc2, r2) = run_targets(&project, &[], &[LEAF], &[]);
     assert_eq!(rc2, 1, "rsync -a checkout restore must fail: {r2}");
     assert_eq!(
-        target(&r2, "leaf")["stale_build_guard"]["retried"],
+        target(&r2, LEAF)["stale_build_guard"]["retried"],
         Value::Bool(true),
         "{r2}"
     );
@@ -158,7 +160,7 @@ fn restored_checkout_with_rsync_a_is_caught() {
 fn copied_checkout_with_cargo_manifest_dir_fixture_rebuilds_and_fails() {
     let project = Sample::new();
     let root = project.dir.path();
-    crate::common::write_project(root.join("fastgate.toml"), TARGETS).unwrap();
+    configure(&project, "leaf", LEAF_TESTS);
     fs::write(
         root.join("Cargo.toml"),
         "[workspace]\nresolver = '3'\nmembers = ['mathlib', 'leaf']\n",
@@ -180,7 +182,7 @@ fn copied_checkout_with_cargo_manifest_dir_fixture_rebuilds_and_fails() {
     );
     commit_workspace(root);
 
-    let (rc1, r1) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
+    let (rc1, r1) = run_targets(&project, &["--no-cache"], &[LEAF], &[]);
     assert_eq!(rc1, 0, "{r1}");
 
     // Copy the entire checkout including target, then change data.txt in the copy.
@@ -198,13 +200,13 @@ fn copied_checkout_with_cargo_manifest_dir_fixture_rebuilds_and_fails() {
     fs::write(copy_root.join("mathlib/data.txt"), "4\n").unwrap();
 
     let copy_home = copy_parent.path().join("home");
-    let (rc2, r2) = run_at_dir(&copy_root, &copy_home, &["--no-cache"], &["leaf"], &[]);
+    let (rc2, r2) = run_at_dir(&copy_root, &copy_home, &["--no-cache"], &[LEAF], &[]);
     assert_eq!(
         rc2, 1,
         "copied checkout must rebuild because package root changed (CARGO_MANIFEST_DIR): {r2}"
     );
     assert_eq!(
-        target(&r2, "leaf")["stale_build_guard"]["retried"],
+        target(&r2, LEAF)["stale_build_guard"]["retried"],
         Value::Bool(true),
         "{r2}"
     );
@@ -232,25 +234,25 @@ fn two_worktrees_on_one_cargo_target_dir_and_moved_checkout_are_caught() {
     std::thread::sleep(std::time::Duration::from_millis(50));
 
     let env = [("CARGO_TARGET_DIR", shared_target.to_str().unwrap())];
-    let (rc1, r1) = run_targets(&project, &[], &["leaf"], &env);
+    let (rc1, r1) = run_targets(&project, &[], &[LEAF], &env);
     assert_eq!(rc1, 0, "{r1}");
 
     // Second worktree has older failing source against the same shared CARGO_TARGET_DIR.
     let wt2_home = shared_parent.path().join("home-wt2");
-    let (rc2, r2) = run_at_dir(&wt2, &wt2_home, &[], &["leaf"], &env);
+    let (rc2, r2) = run_at_dir(&wt2, &wt2_home, &[], &[LEAF], &env);
     assert_eq!(rc2, 1, "second worktree on shared target must fail: {r2}");
     assert_eq!(
-        target(&r2, "leaf")["stale_build_guard"]["retried"],
+        target(&r2, LEAF)["stale_build_guard"]["retried"],
         Value::Bool(true),
         "{r2}"
     );
 
     // Deleting the guard state folder before returning to the original worktree still rebuilds.
     fs::remove_dir_all(shared_target.join(".fastgate-build-guard")).unwrap();
-    let (rc3, r3) = run_targets(&project, &["--no-cache"], &["leaf"], &env);
+    let (rc3, r3) = run_targets(&project, &["--no-cache"], &[LEAF], &env);
     assert_eq!(rc3, 0, "{r3}");
     assert_eq!(
-        target(&r3, "leaf")["stale_build_guard"]["retried"],
+        target(&r3, LEAF)["stale_build_guard"]["retried"],
         Value::Bool(true),
         "{r3}"
     );
@@ -260,11 +262,8 @@ fn two_worktrees_on_one_cargo_target_dir_and_moved_checkout_are_caught() {
 fn build_folder_set_in_fastgate_toml_and_cargo_config_build_dir_is_guarded() {
     let project = Sample::new();
     let root = project.dir.path();
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        format!("{TARGETS}target-dir = 'target/fg'\n"),
-    )
-    .unwrap();
+    let group = format!("{LEAF_TESTS}, target-dir: target/fg");
+    configure(&project, "leaf", &group);
     write(
         root,
         ".cargo/config.toml",
@@ -282,17 +281,17 @@ fn build_folder_set_in_fastgate_toml_and_cargo_config_build_dir_is_guarded() {
     write_workspace(root, &crates);
     commit_workspace(root);
 
-    let (rc1, r1) = run_targets(&project, &[], &["leaf"], &[]);
+    let (rc1, r1) = run_targets(&project, &[], &[LEAF], &[]);
     assert_eq!(rc1, 0, "{r1}");
 
     write_with_restored_mtime(&root.join("mathlib/src/lib.rs"), FAILING_LIB);
-    let (rc2, r2) = run_targets(&project, &[], &["leaf"], &[]);
+    let (rc2, r2) = run_targets(&project, &[], &[LEAF], &[]);
     assert_eq!(
         rc2, 1,
         "restored-mtime edit with target-dir + build.build-dir must fail: {r2}"
     );
     assert_eq!(
-        target(&r2, "leaf")["stale_build_guard"]["retried"],
+        target(&r2, LEAF)["stale_build_guard"]["retried"],
         Value::Bool(true),
         "{r2}"
     );
@@ -316,7 +315,7 @@ fn failed_build_still_records_compiled_dependency_so_mv_swap_is_caught() {
     fs::write(bak.path().join("bak/lib.rs"), FAILING_LIB).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(50));
 
-    let (rc1, r1) = run_targets(&project, &[], &["leaf"], &[]);
+    let (rc1, r1) = run_targets(&project, &[], &[LEAF], &[]);
     assert_eq!(rc1, 0, "{r1}");
 
     // Touch mathlib so it compiles, and break leaf so the Cargo call fails.
@@ -327,7 +326,7 @@ fn failed_build_still_records_compiled_dependency_so_mv_swap_is_caught() {
         format!("{orig_leaf}fn broken( {{\n"),
     )
     .unwrap();
-    let (rc2, r2) = run_targets(&project, &[], &["leaf"], &[]);
+    let (rc2, r2) = run_targets(&project, &[], &[LEAF], &[]);
     assert_eq!(rc2, 1, "broken leaf build must fail: {r2}");
 
     // Restore leaf and mv-swap the older failing mathlib/src in.
@@ -335,13 +334,13 @@ fn failed_build_still_records_compiled_dependency_so_mv_swap_is_caught() {
     fs::rename(root.join("mathlib/src"), bak.path().join("cur")).unwrap();
     fs::rename(bak.path().join("bak"), root.join("mathlib/src")).unwrap();
 
-    let (rc3, r3) = run_targets(&project, &[], &["leaf"], &[]);
+    let (rc3, r3) = run_targets(&project, &[], &[LEAF], &[]);
     assert_eq!(
         rc3, 1,
         "compiled dependency from failed build must catch subsequent mv-swap: {r3}"
     );
     assert_eq!(
-        target(&r3, "leaf")["stale_build_guard"]["retried"],
+        target(&r3, LEAF)["stale_build_guard"]["retried"],
         Value::Bool(true),
         "{r3}"
     );
@@ -413,18 +412,19 @@ fn an_edited_wrapper_behind_a_relative_path_entry_rebuilds() {
         common::write_script(&root.join(folder).join("wrap"), plain);
     }
     let search = format!("bin:{}", std::env::var("PATH").unwrap());
-    let config = format!(
-        "[target.leaf]\nrunner = 'rust'\npackages = ['leaf']\nlib = true\ncwd = 'leaf'\n\
-         env = {{ RUSTC_WRAPPER = 'wrap', PATH = {search:?} }}\n"
+    let env = format!("env: {{ RUSTC_WRAPPER: wrap, PATH: {search:?} }}");
+    configure(
+        &project,
+        "leaf",
+        &format!("{LEAF_TESTS}, root: leaf, {env}"),
     );
-    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
     write(root, ".gitignore", "/target\n");
     commit_workspace(root);
-    let (code, report) = run_targets(&project, &[], &["leaf"], &[]);
+    let (code, report) = run_targets(&project, &[], &[LEAF], &[]);
     assert_eq!(code, 0, "{report:#}");
     // The copy each compile starts now marks what it builds.
     let marking = "#!/bin/sh\nexec \"$@\" --cfg fg_wrapped\n";
     common::write_script(&root.join("bin/wrap"), marking);
-    let (code, report) = run_targets(&project, &[], &["leaf"], &[]);
+    let (code, report) = run_targets(&project, &[], &[LEAF], &[]);
     assert_eq!(code, 1, "the old build ran: {report:#}");
 }

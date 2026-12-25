@@ -1,4 +1,4 @@
-$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run pass --no-cache
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run app.pass --no-cache
 exit: Some(0)
 --- stdout
 fastgate run: 1 check · cases unknown · time unknown
@@ -6,7 +6,7 @@ fastgate run: green · 1 check · 1 case · <dur> · width <share> of 12 · idle
 log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
 --- stderr
 
-$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run pass --no-cache --json
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run app.pass --no-cache --json
 exit: Some(0)
 --- stdout
 {
@@ -41,7 +41,7 @@ exit: Some(0)
   },
   "targets": [
     {
-      "name": "pass",
+      "name": "app.pass",
       "status": "passed",
       "tool": null,
       "wall_ms": <live>,
@@ -52,7 +52,7 @@ exit: Some(0)
       "write_reason": null,
       "build_placement": "disk",
       "build_placement_reason": "this runner has no managed native Cargo entry",
-      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/pass.log",
+      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/app.pass.log",
       "cases": {
         "selected": 1,
         "passed": 1,
@@ -104,7 +104,7 @@ exit: Some(0)
   "steps": [],
   "left_out": [
     {
-      "target": "fail",
+      "target": "app.fail",
       "why": "not named"
     }
   ],
@@ -216,20 +216,20 @@ exit: Some(0)
 }
 --- stderr
 
-$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run fail --no-cache
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run app.fail --no-cache
 exit: Some(1)
 --- stdout
 fastgate run: 1 check · cases unknown · time unknown
 fastgate run: red · 1 of 1 check failed · 1 case, 1 failed · <dur> · width <share> of 12 · idle <share>% · in .<project-name> (main)
-✗ fail fail the command exited 1
+✗ app.fail app.fail the command exited 1
   out
   err
-  rerun: fastgate run fail
-next: rerun fastgate run fail
+  rerun: fastgate run app.fail
+next: rerun fastgate run app.fail
 log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
 --- stderr
 
-$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run fail --no-cache --json
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run app.fail --no-cache --json
 exit: Some(1)
 --- stdout
 {
@@ -243,8 +243,8 @@ exit: Some(1)
   "base": null,
   "no_work": null,
   "stopped": {
-    "target": "fail",
-    "first_case": "fail",
+    "target": "app.fail",
+    "first_case": "app.fail",
     "neighbourhood": [],
     "not_run": [],
     "untouched_targets": [],
@@ -271,7 +271,7 @@ exit: Some(1)
   },
   "targets": [
     {
-      "name": "fail",
+      "name": "app.fail",
       "status": "failed",
       "tool": null,
       "wall_ms": <live>,
@@ -282,7 +282,7 @@ exit: Some(1)
       "write_reason": null,
       "build_placement": "disk",
       "build_placement_reason": "this runner has no managed native Cargo entry",
-      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/fail.log",
+      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/app.fail.log",
       "cases": {
         "selected": 1,
         "passed": 0,
@@ -334,7 +334,7 @@ exit: Some(1)
   "steps": [],
   "left_out": [
     {
-      "target": "pass",
+      "target": "app.pass",
       "why": "not named"
     }
   ],
@@ -348,8 +348,8 @@ exit: Some(1)
   },
   "failures": [
     {
-      "target": "fail",
-      "case": "fail",
+      "target": "app.fail",
+      "case": "app.fail",
       "status": "failed",
       "why": "failed",
       "duration_ms": <live>,
@@ -362,16 +362,16 @@ exit: Some(1)
       "cause_cut": false,
       "same_cause": [],
       "same_cause_count": 0,
-      "rerun": "fastgate run fail",
-      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/fail.log"
+      "rerun": "fastgate run app.fail",
+      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/app.fail.log"
     }
   ],
   "truncated": false,
   "failure_output": {
     "cases": [
       {
-        "target": "fail",
-        "case": "fail",
+        "target": "app.fail",
+        "case": "app.fail",
         "text": "the command exited 1\nout\nerr\n"
       }
     ],
@@ -384,15 +384,15 @@ exit: Some(1)
       "severity": "error",
       "exit_class": "failed",
       "title": "a test case failed",
-      "cause": "target `fail`: 1 case(s) failed",
+      "cause": "target `app.fail`: 1 case(s) failed",
       "location": null,
       "next": "fastgate last",
       "notes": [],
-      "rendered": "error[FG6010]: target `fail`: 1 case(s) failed\n  hint: run fastgate last\n"
+      "rendered": "error[FG6010]: target `app.fail`: 1 case(s) failed\n  hint: run fastgate last\n"
     }
   ],
   "next": [
-    "fastgate run fail"
+    "fastgate run app.fail"
   ],
   "tmpfs": {
     "tmpdir_peak_bytes": <live>,
@@ -410,7 +410,7 @@ exit: Some(1)
   },
   "verdict": {
     "state": "red",
-    "reason": "fail / fail — the command exited 1",
+    "reason": "app.fail / app.fail — the command exited 1",
     "targets": {
       "selected": 1,
       "passed": 0,
@@ -421,8 +421,8 @@ exit: Some(1)
     },
     "elapsed_ms": <live>,
     "first_failure": {
-      "target": "fail",
-      "case": "fail",
+      "target": "app.fail",
+      "case": "app.fail",
       "status": "failed",
       "why": "failed",
       "duration_ms": <live>,
@@ -435,13 +435,13 @@ exit: Some(1)
       "cause_cut": false,
       "same_cause": [],
       "same_cause_count": 0,
-      "rerun": "fastgate run fail",
-      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/fail.log"
+      "rerun": "fastgate run app.fail",
+      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/app.fail.log"
     }
   },
   "next_action": {
     "kind": "rerun",
-    "command": "fastgate run fail"
+    "command": "fastgate run app.fail"
   },
   "estimate": {
     "targets": 1,
@@ -513,11 +513,11 @@ exit: Some(1)
 --- stdout
 fastgate run: 2 checks · about 2 cases · about <dur>
 fastgate run: red · 1 of 2 checks failed · 2 cases, 1 failed · <dur> · width <share> of 1 · idle <share>% · in .<project-name> (main)
-✗ fail fail the command exited 1
+✗ app.fail app.fail the command exited 1
   out
   err
-  rerun: fastgate run fail
-next: rerun fastgate run fail
+  rerun: fastgate run app.fail
+next: rerun fastgate run app.fail
 log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
 --- stderr
 
@@ -548,7 +548,7 @@ exit: Some(1)
   },
   "targets": [
     {
-      "name": "fail",
+      "name": "app.fail",
       "status": "failed",
       "tool": null,
       "wall_ms": <live>,
@@ -559,7 +559,7 @@ exit: Some(1)
       "write_reason": null,
       "build_placement": "disk",
       "build_placement_reason": "this runner has no managed native Cargo entry",
-      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/fail.log",
+      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/app.fail.log",
       "cases": {
         "selected": 1,
         "passed": 0,
@@ -608,7 +608,7 @@ exit: Some(1)
       }
     },
     {
-      "name": "pass",
+      "name": "app.pass",
       "status": "passed",
       "tool": null,
       "wall_ms": <live>,
@@ -619,7 +619,7 @@ exit: Some(1)
       "write_reason": null,
       "build_placement": "disk",
       "build_placement_reason": "this runner has no managed native Cargo entry",
-      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/pass.log",
+      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/app.pass.log",
       "cases": {
         "selected": 1,
         "passed": 1,
@@ -670,8 +670,8 @@ exit: Some(1)
   ],
   "failures": [
     {
-      "target": "fail",
-      "case": "fail",
+      "target": "app.fail",
+      "case": "app.fail",
       "status": "failed",
       "why": "failed",
       "duration_ms": <live>,
@@ -684,8 +684,8 @@ exit: Some(1)
       "cause_cut": false,
       "same_cause": [],
       "same_cause_count": 0,
-      "rerun": "fastgate run fail",
-      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/fail.log"
+      "rerun": "fastgate run app.fail",
+      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/app.fail.log"
     }
   ],
   "diagnostics": [
@@ -694,12 +694,12 @@ exit: Some(1)
       "severity": "error",
       "exit_class": "failed",
       "title": "a test case failed",
-      "cause": "target `fail`: 1 case(s) failed",
+      "cause": "target `app.fail`: 1 case(s) failed",
       "location": null,
       "next": "fastgate last",
       "notes": [],
-      "rendered": "error[FG6010]: target `fail`: 1 case(s) failed\n  hint: run fastgate last\n",
-      "target": "fail"
+      "rendered": "error[FG6010]: target `app.fail`: 1 case(s) failed\n  hint: run fastgate last\n",
+      "target": "app.fail"
     }
   ],
   "cases": {
@@ -714,7 +714,7 @@ exit: Some(1)
   "left_out": [],
   "stopped": null,
   "next": [
-    "fastgate run fail"
+    "fastgate run app.fail"
   ],
   "width": 1,
   "machine": {
@@ -727,8 +727,8 @@ exit: Some(1)
   "failure_output": {
     "cases": [
       {
-        "target": "fail",
-        "case": "fail",
+        "target": "app.fail",
+        "case": "app.fail",
         "text": "the command exited 1\nout\nerr\n"
       }
     ],
@@ -750,7 +750,7 @@ exit: Some(1)
   },
   "verdict": {
     "state": "red",
-    "reason": "fail / fail — the command exited 1",
+    "reason": "app.fail / app.fail — the command exited 1",
     "targets": {
       "selected": 2,
       "passed": 1,
@@ -761,8 +761,8 @@ exit: Some(1)
     },
     "elapsed_ms": <live>,
     "first_failure": {
-      "target": "fail",
-      "case": "fail",
+      "target": "app.fail",
+      "case": "app.fail",
       "status": "failed",
       "why": "failed",
       "duration_ms": <live>,
@@ -775,13 +775,13 @@ exit: Some(1)
       "cause_cut": false,
       "same_cause": [],
       "same_cause_count": 0,
-      "rerun": "fastgate run fail",
-      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/fail.log"
+      "rerun": "fastgate run app.fail",
+      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/app.fail.log"
     }
   },
   "next_action": {
     "kind": "rerun",
-    "command": "fastgate run fail"
+    "command": "fastgate run app.fail"
   },
   "estimate": {
     "targets": 2,
@@ -848,7 +848,7 @@ exit: Some(1)
 }
 --- stderr
 
-$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run pass
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run app.pass
 exit: Some(0)
 --- stdout
 fastgate run: 1 check · about 1 case · about <dur>
@@ -856,7 +856,7 @@ fastgate run: green · 1 check · 1 case · reused from the last pass, nothing r
 log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
 --- stderr
 
-$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run pass --json
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run app.pass --json
 exit: Some(0)
 --- stdout
 {
@@ -884,7 +884,7 @@ exit: Some(0)
   },
   "targets": [
     {
-      "name": "pass",
+      "name": "app.pass",
       "status": "passed",
       "tool": null,
       "wall_ms": <live>,
@@ -895,7 +895,7 @@ exit: Some(0)
       "write_reason": "reused verdict",
       "build_placement": "disk",
       "build_placement_reason": "reused verdict",
-      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/pass.log",
+      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/app.pass.log",
       "cases": {
         "selected": 1,
         "passed": 1,
@@ -959,7 +959,7 @@ exit: Some(0)
   "steps": [],
   "left_out": [
     {
-      "target": "fail",
+      "target": "app.fail",
       "why": "not named"
     }
   ],
@@ -1063,7 +1063,7 @@ fastgate run: could not run · no check is named `missing` · 0 checks · 0 case
 next: fastgate plan
 --- stderr
 error[FG6029]: no check is named `missing`
-  = note: the checks are: fail, pass
+  = note: the checks are: app.fail, app.pass
   hint: run fastgate plan
 
 $ fastgate run missing --json
@@ -1084,9 +1084,9 @@ exit: Some(2)
       "location": null,
       "next": "fastgate plan",
       "notes": [
-        "the checks are: fail, pass"
+        "the checks are: app.fail, app.pass"
       ],
-      "rendered": "error[FG6029]: no check is named `missing`\n  = note: the checks are: fail, pass\n  hint: run fastgate plan\n"
+      "rendered": "error[FG6029]: no check is named `missing`\n  = note: the checks are: app.fail, app.pass\n  hint: run fastgate plan\n"
     }
   ],
   "next": [],
@@ -1116,7 +1116,7 @@ exit: Some(2)
 }
 --- stderr
 
-$ FASTGATE_GUARD=bogus fastgate run pass
+$ FASTGATE_GUARD=bogus fastgate run app.pass
 exit: Some(2)
 --- stdout
 fastgate run: could not run · FASTGATE_GUARD="bogus": it takes `required` or `off` · 0 checks · 0 cases · <dur>
@@ -1125,7 +1125,7 @@ next: fastgate help run
 error[FG6032]: FASTGATE_GUARD="bogus": it takes `required` or `off`
   hint: run fastgate help run
 
-$ FASTGATE_GUARD=bogus fastgate run pass --json
+$ FASTGATE_GUARD=bogus fastgate run app.pass --json
 exit: Some(2)
 --- stdout
 {
@@ -1173,7 +1173,7 @@ exit: Some(2)
 }
 --- stderr
 
-$ FG_TEST_COLD_MEMORY_MIB=512 FASTGATE_GUARD=off fastgate run pass --no-cache
+$ FG_TEST_COLD_MEMORY_MIB=512 FASTGATE_GUARD=off fastgate run app.pass --no-cache
 exit: Some(0)
 --- stdout
 fastgate run: 1 check · about 1 case · about <dur>
@@ -1181,7 +1181,7 @@ fastgate run: green · 1 check · 1 case · <dur> · width unknown · in .<proje
 log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
 --- stderr
 
-$ FG_TEST_COLD_MEMORY_MIB=512 FASTGATE_GUARD=off fastgate run pass --no-cache --json
+$ FG_TEST_COLD_MEMORY_MIB=512 FASTGATE_GUARD=off fastgate run app.pass --no-cache --json
 exit: Some(0)
 --- stdout
 {
@@ -1216,7 +1216,7 @@ exit: Some(0)
   },
   "targets": [
     {
-      "name": "pass",
+      "name": "app.pass",
       "status": "passed",
       "tool": null,
       "wall_ms": <live>,
@@ -1227,7 +1227,7 @@ exit: Some(0)
       "write_reason": null,
       "build_placement": "disk",
       "build_placement_reason": "this runner has no managed native Cargo entry",
-      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/pass.log",
+      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/app.pass.log",
       "cases": {
         "selected": 1,
         "passed": 1,
@@ -1279,7 +1279,7 @@ exit: Some(0)
   "steps": [],
   "left_out": [
     {
-      "target": "fail",
+      "target": "app.fail",
       "why": "not named"
     }
   ],

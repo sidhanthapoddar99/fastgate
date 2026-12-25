@@ -1,0 +1,8 @@
+# The programs of the tests that start a real tool. Only `scripts/release/live-tests.sh` reads this file,
+# so nobody else has to install them. Rust and the rest come from `.mise.toml` above.
+# Never fill a version from memory: `mise ls-remote <tool> | tail -1` shows the newest.
+[tools]
+bun = "1.5.0"
+dotnet = "10.0.405"
+node = "24.24.0"
+python = "3.14.10"

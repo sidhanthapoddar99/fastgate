@@ -10,8 +10,7 @@ use std::path::PathBuf;
 
 /// The targets `names` behind the step `stage`. Each row writes its config and its files.
 fn behind_a_step(names: &[&str], config: &str, files: &[(&str, &str)]) -> Checkout {
-    let names = names.iter().map(|name| (*name).to_owned()).collect();
-    let mut c = Checkout::new(names, |_| "seed");
+    let mut c = Checkout::of_targets(names, "seed");
     // The looks start no program, so any file stands for the interpreter.
     let bin = c.dir.path().join("bin");
     let program = |name: &str| bin.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));

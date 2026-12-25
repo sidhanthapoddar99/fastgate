@@ -15,7 +15,7 @@ pub(super) fn names(key: &str, names: &[&str]) -> Vec<Name> {
         .enumerate()
         .map(|(i, n)| Name {
             name: (*n).into(),
-            source: Location::file("fastgate.toml").key(format!("{key}[{i}]")),
+            source: Location::file(".fastgate/fastgate.yaml").key(format!("{key}[{i}]")),
         })
         .collect()
 }
@@ -23,7 +23,7 @@ pub(super) fn names(key: &str, names: &[&str]) -> Vec<Name> {
 pub(super) fn pat(glob: &str) -> Pattern {
     Pattern {
         glob: glob.into(),
-        source: Location::file("fastgate.toml"),
+        source: Location::file(".fastgate/fastgate.yaml"),
     }
 }
 
@@ -42,7 +42,7 @@ impl M {
             except: except.iter().map(|g| pat(g)).collect(),
             action,
             origin: RuleOrigin::Explicit,
-            source: Location::file("fastgate.toml").at(line, 1),
+            source: Location::file(".fastgate/fastgate.yaml").at(line, 1),
         });
         self
     }
@@ -70,7 +70,7 @@ impl M {
                 include: vec![],
                 docs: fastgate_workspace::config::keys::boundaries::Docs::Exclude,
             },
-            source: Location::file("fastgate.toml"),
+            source: Location::file(".fastgate/fastgate.yaml"),
         });
         self
     }
@@ -100,7 +100,7 @@ impl M {
                 follows: Vec::new(),
                 made_from: Vec::new(),
                 description: None,
-                source: Location::file("fastgate.toml"),
+                source: Location::file(".fastgate/fastgate.yaml"),
             },
         );
         self
@@ -142,7 +142,7 @@ impl M {
             Group {
                 edges,
                 description: None,
-                source: Location::file("fastgate.toml"),
+                source: Location::file(".fastgate/fastgate.yaml"),
             },
         );
         self

@@ -1,8 +1,8 @@
 //! The files of a project's config, read through a whole load: `fastgate.toml`, one file for each
-//! boundary, the ignore list, and what is left of the old layout.
+//! boundary, and what is left of the old layout.
 
 use super::{Find, LoadOptions, Loaded, load};
-use crate::boundary::{Owners, Scope, Tracking::Tracked};
+use crate::boundary::Owners;
 use fastgate_diag::Diagnostic;
 use std::path::Path;
 use tempfile::TempDir;
@@ -127,48 +127,6 @@ fn a_file_whose_name_is_no_boundarys_and_a_stray_file_are_refused() {
     assert_eq!((code, file.as_str()), ("FG2053", stray));
     assert!(why.contains("read by nothing"), "{why}");
     loads(&[(API, &text), (".fastgate/boundaries/.api.toml.swp", "")]);
-}
-
-#[test]
-fn the_ignore_list_reads_like_a_gitignore_and_the_last_line_decides() {
-    let text = api("paths = ['**']\nignore = ['api/gen/**']\n");
-    let list = "# notes\n*.log\n!/api/keep.log\n/out/\n!/out/\n/out/*\n!/out/kept/\n/out/kept/big.bin\n/a/{b}/\n";
-    let loaded = loads(&[(API, &text), (".fastignore", list)]);
-    let scope = Scope::new(&loaded.project, "t").unwrap();
-    let counted = |path: &str| scope.matches(path, Tracked);
-    for path in [
-        "api/x.rs",
-        "api/keep.log",
-        "deep/out/x",
-        "out/kept/x",
-        "a/b/x",
-    ] {
-        assert!(counted(path), "{path}");
-    }
-    for path in [
-        "notes.log",
-        "api/b.log",
-        "out/x",
-        "out/kept/big.bin",
-        "api/gen/x",
-        "a/{b}/x",
-    ] {
-        assert!(!counted(path), "{path}");
-    }
-    let ignore = &loaded.project.ignore;
-    assert_eq!(ignore[0].source.location("").unwrap().line, Some(2));
-}
-
-#[test]
-fn a_line_that_cannot_be_kept_is_refused_at_its_place() {
-    let text = api("paths = ['api/**']\n");
-    let files = [(API, text.as_str()), (".fastignore", "ok\n\na\\\n")];
-    let (code, file, line, why) = one(&files);
-    assert_eq!(
-        (code, file.as_str(), line),
-        ("FG2054", ".fastignore", Some(3))
-    );
-    assert!(why.contains("escape") || why.contains("backslash"), "{why}");
 }
 
 #[test]

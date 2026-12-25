@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 fn marks(store: &Results) -> (BTreeSet<std::path::PathBuf>, Option<String>) {
     let marks = fs::read_dir(store.folder().join("marks")).unwrap();
     let marks = marks.map(|entry| entry.unwrap().path()).collect();
-    (marks, store.taken_back("t"))
+    (marks, store.taken_back("t.unit"))
 }
 
 #[test]
@@ -22,10 +22,10 @@ fn the_passes_are_ended_before_the_graph_is_told() {
     type Way = fn(&mut Run<'_>);
     let ways: [(&str, Way); 2] = [
         ("a red end over unknown files", |run| {
-            run.mark_red_unknown("t");
+            run.mark_red_unknown("t.unit");
         }),
         ("files that moved", |run| {
-            run.take_back("t", Why::Moved).unwrap();
+            run.take_back("t.unit", Why::Moved).unwrap();
         }),
     ];
     for (what, end) in ways {

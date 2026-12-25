@@ -38,10 +38,10 @@ fn a_green_answers_what_it_covers() {
     }
 }
 
-/// Makes `t` a target whose every file is a case, whose name says which cases a filter takes.
+/// Makes `t.unit` a target whose every file is a case, whose name says which cases a filter takes.
 fn one_file_each(case: &mut Case) {
     let runs = &mut case.checkout.loaded.config.runs;
-    runs.get_mut("t").unwrap().kind = RunKind::PerFile(PerFile {
+    runs.get_mut("t.unit").unwrap().kind = RunKind::PerFile(PerFile {
         files: vec!["read.txt".into()],
         argv: vec!["cat".into(), "{file}".into()],
         junit: false,
@@ -85,6 +85,6 @@ fn a_check_answers_with_the_files_that_it_covered() {
     let mut next = c.run(&c.home, &dir, &languages).with_checks(checks);
     next.part_of("two");
     let decided = next.decide_all(&c.asked(&c.names[..1]));
-    assert_eq!(decided.reused["t"].0.passed, 2);
-    assert_eq!(decided.cases["t"], r#"["read.txt","t/lib.rs"]"#);
+    assert_eq!(decided.reused["t.unit"].0.passed, 2);
+    assert_eq!(decided.cases["t.unit"], r#"["read.txt","t/lib.rs"]"#);
 }

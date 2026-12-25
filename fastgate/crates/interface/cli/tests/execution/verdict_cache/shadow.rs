@@ -5,7 +5,7 @@
 //! run never becomes that build and another build shape never reads as a changed one. Every
 //! target gets a shadow record, even one that can never reuse.
 
-use super::rust::{Compiler, count, project_with, run_exit, run_targets};
+use super::rust::{Compiler, checked, count, project_of, run_exit, run_targets};
 use crate::commands::schemas::{bundled, check, validator};
 use crate::common::{Sample, commit, write};
 use serde_json::Value;
@@ -30,8 +30,10 @@ fn counted() {
 }
 "#;
 
-const TARGET: &str = "[target.rust]\nrunner = 'rust'\nlib = true\nbudget = '30s'\n\
-cache-inputs = 'declared'\nreads = ['fixtures/**']\n";
+/// The boundary `app`, whose one check reads the fixture.
+fn app() -> String {
+    checked("    reads: ['fixtures/**']\n")
+}
 
 struct Shadowed {
     project: Sample,
@@ -41,7 +43,7 @@ struct Shadowed {
 
 impl Shadowed {
     fn new() -> Self {
-        let project = project_with(TARGET, SOURCE);
+        let project = project_of(&[("boundaries/app.yaml", &app())], SOURCE);
         let dir = project.dir.path();
         write(dir, "fixtures/data.txt", "one\n");
         commit(dir, "fixture");
@@ -181,11 +183,15 @@ fn a_would_reuse_whose_fresh_run_fails_disagrees_and_loses_its_pass() {
 
 #[test]
 fn a_target_that_can_never_reuse_still_gets_its_shadow_record() {
-    let config = format!(
-        "{TARGET}[target.cmd]\nrunner = 'command'\ncommand = ['true']\ncache-inputs = 'never'\n"
-    );
-    let project = project_with(&config, SOURCE);
-    let (exit, report) = run_targets(&project, &["--cache-shadow"], &["cmd"], &[]);
+    let script = "paths: ['**']\ncustom:\n  \
+                  unit: { type: test, run: ['true'], reuse: false }\n";
+    let app = app();
+    let config = [
+        ("boundaries/app.yaml", app.as_str()),
+        ("boundaries/script.yaml", script),
+    ];
+    let project = project_of(&config, SOURCE);
+    let (exit, report) = run_targets(&project, &["--cache-shadow"], &["script.unit"], &[]);
     assert_eq!(exit, 0, "{report}");
     check(&validator(&bundled("run.json")), &report, "shadow run");
     let shadow = &report["targets"][0]["shadow"];

@@ -58,6 +58,9 @@ The number in front is the format's. A change of the bytes takes the next number
 
 ```sh
 cargo test -p fastgate-graph                            # under the repository's memory guard, which AGENTS.md names
-FG_GRAPH_SEEDS=1000 cargo test -p fastgate-graph        # more of the random plays
+FG_GRAPH_SEEDS=all cargo test -p fastgate-graph         # every random play, as a release does
+FG_GRAPH_SEEDS=1000 cargo test -p fastgate-graph        # more of them
 FG_GRAPH_SEEDS=40..41 cargo test -p fastgate-graph      # one of them again
 ```
+
+Without the variable a third of the random plays run, because most runs come from an edit in a crate that this one uses. After a change of this crate, play all of them. `FG_GRAPH_SEEDS=all fastgate run data-tests` does the same through fastgate, with a pass of its own.

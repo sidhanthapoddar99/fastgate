@@ -2,7 +2,7 @@ use super::*;
 use crate::contract::{Runner, Schedule};
 use crate::verdict_cache::behind::checkout;
 use crate::verdict_cache::tests::committed_checkout;
-use fastgate_workspace::config::{Find, LoadOptions, Loaded, Run, load};
+use fastgate_workspace::config::{Find, LoadOptions, Loaded, Run, load, test_project};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Counts how often somebody reads the texts of its settings.
@@ -25,15 +25,13 @@ impl Language for Counting {
 }
 
 fn project(dir: &Path) -> Loaded {
-    let write = |file: &str, text: &str| std::fs::write(dir.join(file), text).expect("a file");
-    std::fs::create_dir_all(dir.join(".fastgate/boundaries")).expect("a folder");
-    write(".fastgate/boundaries/all.toml", "paths = ['**']\n");
-    for file in ["fastgate.toml", "own.config", "web.config"] {
-        write(file, "");
+    test_project::write(dir, &[("boundaries/all.yaml", "paths: ['**']\n")]);
+    for file in ["own.config", "web.config"] {
+        std::fs::write(dir.join(file), "").expect("a file");
     }
-    let main = dir.join("fastgate.toml");
     committed_checkout(dir);
-    load(&LoadOptions::files_only(Find::File(main))).unwrap_or_else(|why| panic!("{why:#?}"))
+    let find = Find::Upward(dir.into());
+    load(&LoadOptions::files_only(find)).unwrap_or_else(|why| panic!("{why:#?}"))
 }
 
 /// A run looks at the files at least twice, and settings can be hundreds of files.

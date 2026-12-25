@@ -1,5 +1,15 @@
 use super::*;
+use crate::config::load::boundary_file;
 use crate::config::{LoadOptions, load, load_global};
+
+/// The boundary of the project below as a file of its own.
+const SUITE: &str = "\
+paths = ['src/**']
+
+[target.t]
+runner = \"command\"
+command = [\"true\"]
+";
 
 #[test]
 fn migrates_project_includes_local_preserves_comments_and_is_idempotent() {
@@ -46,9 +56,14 @@ command = [\"true\"]
     fs::write(dir.path().join("fastgate.local.toml"), orig_local).unwrap();
     fs::write(dir.path().join("fastgate.extra.json"), orig_extra).unwrap();
 
-    // The loader reads only the new layout, so the values to keep come from a project whose old
-    // keys are still there.
-    write_test_project(dir.path().join("fastgate.toml"), orig_main).unwrap();
+    // The loader reads a boundary only from a file of its own, so the values to keep come from a
+    // project that has one, with every old key where it was.
+    let (above, _) = orig_main.split_once("[target.t]").unwrap();
+    let alone = above.replace("[boundary.suite]\npaths = ['src/**']\n", "");
+    let suite = dir.path().join(boundary_file::path_of("suite"));
+    fs::create_dir_all(suite.parent().unwrap()).unwrap();
+    fs::write(&suite, SUITE).unwrap();
+    fs::write(dir.path().join("fastgate.toml"), alone).unwrap();
     let before = load(&LoadOptions::files_only(Find::Upward(dir.path().into()))).unwrap();
     fs::remove_dir_all(dir.path().join(".fastgate")).unwrap();
     fs::write(dir.path().join("fastgate.toml"), orig_main).unwrap();
@@ -144,13 +159,15 @@ fn assert_equivalent_project_config(before: &crate::config::Loaded, after: &crat
         })
         .collect();
     assert!(toml_warnings.is_empty(), "{toml_warnings:#?}");
-    // The rewrite moves lines, so a target's place in the file is the one thing that may differ.
+    // The rewrite moves lines, so the place of a value in its file is the one thing that may differ.
     let placeless = |loaded: &crate::config::Loaded| {
         let mut config = loaded.config.clone();
         let model = std::sync::Arc::make_mut(&mut config.model);
         for target in model.targets.values_mut() {
             target.source.line = None;
         }
+        let paths = model.rules.iter_mut().flat_map(|rule| &mut rule.paths);
+        paths.for_each(|path| path.source.line = None);
         for group in model.groups.values_mut() {
             if let crate::select::GroupEdges::Reaches(users) = &mut group.edges {
                 for user in users {

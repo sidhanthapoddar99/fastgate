@@ -1,6 +1,50 @@
 //! One load reports the faults of every file: a bad file never hides another's.
 
 use crate::config::common::*;
+use crate::config::form::{MAIN, Project};
+use fastgate_diag::Diagnostic;
+use std::path::{Path, PathBuf};
+
+/// The code of each fault of a project that does not load, and the file where it stands.
+fn places(project: &Project) -> Vec<(&'static str, PathBuf)> {
+    let faults = project.load().expect_err("faults in every file");
+    let place = |fault: &Diagnostic| {
+        let file = fault.location.as_ref().map(|at| at.file.clone());
+        (fault.code.id, file.unwrap_or_default())
+    };
+    faults.iter().map(place).collect()
+}
+
+#[test]
+fn every_file_of_the_form_is_read_and_checked_whatever_another_holds() {
+    let project = Project::new(&[
+        (MAIN, "id: [5]\nbudgte: 1\nchecks: { limit: soon }\n"),
+        (".fastgate/boundaries/api.yaml", "paths: 3\nwarp: 1\n"),
+        (".fastgate/boundaries/broken.yaml", "paths: ['**'\n"),
+        (".fastgate/languages/go.yaml", "case-limit: later\n"),
+        (".fastgate/local/fastgate.yaml", "quiet: 3\n"),
+        (".fastgate/recipes/made.yaml", "rnu: [make]\n"),
+    ])
+    .home(&[("fastgate.yaml", "checks: { case-limit: soon }\n")]);
+    let got = places(&project);
+    let home = project.home.path().join("fastgate.yaml");
+    let home = home.to_str().expect("a plain path");
+    for (code, file) in [
+        ("FG2011", MAIN),                               // the ID is no text
+        ("FG2010", MAIN),                               // an unknown key
+        ("FG2014", MAIN),                               // no duration
+        ("FG2011", ".fastgate/boundaries/api.yaml"),    // the paths are no list
+        ("FG2010", ".fastgate/boundaries/api.yaml"),    // an unknown key
+        ("FG2013", ".fastgate/boundaries/broken.yaml"), // no YAML
+        ("FG2014", ".fastgate/languages/go.yaml"),      // no duration
+        ("FG2011", ".fastgate/local/fastgate.yaml"),    // no true or false
+        ("FG2010", ".fastgate/recipes/made.yaml"),      // an unknown key
+        ("FG2014", home),                               // no duration
+    ] {
+        let told = |(id, at): &(&str, PathBuf)| *id == code && at.as_path() == Path::new(file);
+        assert!(got.iter().any(told), "no {code} in {file}: {got:#?}");
+    }
+}
 
 #[test]
 fn every_file_is_read_and_checked_whatever_another_holds() {

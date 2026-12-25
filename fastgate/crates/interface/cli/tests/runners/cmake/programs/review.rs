@@ -2,7 +2,7 @@
 //! the libraries each set of variables loads, the files a flag names, the files outside the
 //! checkout, the files it requires, and a first attempt in a call with no second one.
 
-use super::super::project::SHARED;
+use super::super::project::OLD;
 use super::{CHANGED_A, EVERY, LISTS, Programs};
 
 /// `b` with a word before its own command's end.
@@ -15,7 +15,7 @@ fn a_source_file_that_a_shared_build_names_runs_the_program_after_an_edit() {
     let Some(programs) = Programs::new(Some(EVERY)) else {
         return;
     };
-    programs.config(SHARED, "");
+    programs.config(&OLD.replace("share-compiles = false\n", ""), "");
     programs.edit("fixture.txt", "1\n");
     programs.edit(
         "CMakeLists.txt",
