@@ -429,6 +429,9 @@ impl Run<'_> {
             if let Some(first) = first {
                 stamped.first = first;
             }
+            if let Some((first, recipe)) = self.forgets(&target.name, (root, &done.learned)) {
+                (stamped.first, stamped.recipe) = (first, Some(recipe));
+            }
             if stamped.count + stamped.private.len() + stamped.left_out > 0 {
                 self.warn_stamped(&target.name, stamped);
             }
