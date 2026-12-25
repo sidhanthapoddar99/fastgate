@@ -9,6 +9,7 @@ mod go;
 mod names;
 mod per_file;
 mod requests;
+mod rooted;
 mod suite;
 use super::paths::Paths;
 use super::resolve::location;
@@ -423,7 +424,7 @@ pub(super) fn run_of(
     let wrap = wrap_of(def.wrap.as_ref(), faults);
     let (requests, resource_env) = Requests::of(def);
     let run = Run {
-        kind: kind?,
+        kind: kind?.rooted(paths.root_text()),
         resources: def.resources.as_deref().map(strings).unwrap_or_default(),
         resource_env,
         requests,

@@ -157,6 +157,23 @@ fn the_settings_of_a_test_tool_have_an_owner() {
     }
 }
 
+/// Every target counts a lock file, so an edit of one brings all of them back, and what tells Git or
+/// an editor something counts for none.
+#[test]
+fn a_file_that_needs_no_boundary_is_not_named() {
+    let sample = project(STRICT);
+    let none = [".gitignore", ".gitattributes", ".editorconfig", "web2/.gitkeep", "LICENSE"];
+    for file in none.into_iter().chain([".mise.toml", "uv.lock", "tools/uv.lock"]) {
+        sample.write(file, "");
+    }
+    for args in [&["check"][..], &["gate", "--all"]] {
+        let doc = told(&sample, args).0;
+        let fault = fault(&doc).unwrap_or_else(|| panic!("{args:?}: {doc}"));
+        let named = "no boundary has `old/gone.csv`, `old/table.csv`, `tools/uv.lock`\"";
+        assert!(fault.contains(named), "{args:?}: {fault}");
+    }
+}
+
 #[test]
 fn without_the_word_the_gate_passes_the_same_change() {
     let sample = project("gate: { without: [lint, typecheck] }\n");

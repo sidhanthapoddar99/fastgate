@@ -137,6 +137,15 @@ pub fn is_doc(path: &str) -> bool {
             && !project_file(name))
 }
 
+/// Whether the file only tells Git or an editor something, and no program of the project reads it.
+pub fn is_for_editors(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or_default();
+    matches!(
+        name,
+        ".editorconfig" | ".gitkeep" | ".keep" | ".mailmap" | ".git-blame-ignore-revs"
+    )
+}
+
 /// Whether a language or its test tool takes the project, its settings or its packages from a file
 /// with this name.
 fn project_file(name: &str) -> bool {

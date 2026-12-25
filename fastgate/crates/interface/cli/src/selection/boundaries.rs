@@ -137,6 +137,9 @@ fn inventory(
             .visible_ignored(Path::new(path))
             .is_some()
     };
+    let alone = |path: &str, tracking| {
+        is_code(path) && !owners.owns(path) && unowned::counts(loaded, path, tracking)
+    };
     for path in tracked {
         if default_ignored_as(path, Tracking::Tracked) {
             if flags.tracked_ignored {
@@ -155,16 +158,12 @@ fn inventory(
                     }
                 }
             }
-        } else if flags.unowned_code && !owners.owns(path) && is_code(path) {
+        } else if flags.unowned_code && alone(path, Tracking::Tracked) {
             open.push(path.as_str());
         }
     }
-    let counts = |path: &&String| {
-        is_code(path)
-            && unowned::counts(loaded, path, Tracking::Untracked)
-            && !owners.owns(path)
-    };
-    open.extend(new.iter().filter(counts).map(String::as_str));
+    let new = new.iter().filter(|path| alone(path, Tracking::Untracked));
+    open.extend(new.map(String::as_str));
     let mut unowned = Examples::default();
     for path in unowned::no_settings(loaded, open) {
         unowned.add(path);

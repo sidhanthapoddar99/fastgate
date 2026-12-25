@@ -26,6 +26,14 @@ const OFF: (&str, &str) = (
     "language: python\npaths: [api/other/**]\nlint: false\nformat: false\ntypecheck: false\n\
      test: false\n",
 );
+const COMMAND: (&str, &str) = (
+    ".fastgate/boundaries/e2e.yaml",
+    "paths: ['**/test_b.py']\ncustom:\n  e2e: { type: test, when: asked, run: [make, e2e] }\n",
+);
+const CLOSER: (&str, &str) =
+    (".fastgate/boundaries/data.yaml", "paths: [api/other/**]\ncustom:\n  look: { type: check, run: [look] }\n");
+const WIDER: (&str, &str) =
+    (".fastgate/boundaries/data.yaml", "paths: ['**']\ncustom:\n  look: { type: check, run: [look] }\n");
 const OTHERS: (&str, &str) = (
     ".fastgate/boundaries/e2e.yaml",
     "language: python\npaths: [e2e/**]\nuses: [api]\nlint: false\nformat: false\n\
@@ -50,6 +58,9 @@ fn a_test_that_no_group_takes_is_named() {
         ),
         ("another boundary's group", UNIT, &[OTHERS], &[]),
         ("another boundary's `test: false`", UNIT, &[OFF], &[]),
+        ("another boundary's own command", UNIT, &[COMMAND], &[]),
+        ("a boundary that holds it more closely", UNIT, &[CLOSER], &[]),
+        ("a boundary that holds it less closely", UNIT, &[WIDER], &["api/other/test_b.py"]),
         (
             "a command of one's own",
             "test: { unit: { files: [api/unit] } }\ncustom: { all: { type: test, run: [make] } }\n",

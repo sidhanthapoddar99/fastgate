@@ -2,14 +2,15 @@
 //! words that it really starts with.
 
 use super::out::placed;
+use crate::config::ROOT_WORD;
 use crate::config::form::keys::words::{Args, Env, Text};
 use crate::config::keys::words::expand;
 use fastgate_diag::{Diagnostic, codes};
 use std::collections::BTreeSet;
 
-/// The checkout's own path in a value of the model's `env`. The engine puts it in at the start, so
-/// a pass counts for every worktree.
-const CHECKOUT: &str = "{root}";
+/// The checkout's own path in a word or a variable of the model. The engine puts it in at the start,
+/// so a pass counts for every worktree.
+const CHECKOUT: &str = ROOT_WORD;
 /// The name that stands for it in a config.
 const PROJECT: &str = "project";
 
@@ -23,12 +24,10 @@ pub(crate) struct Values<'a> {
 impl Values<'_> {
     /// One word of a command.
     pub(crate) fn word(&self, text: &str) -> Result<String, String> {
-        expand(text, |name| match self.args.get(name) {
-            Some(value) => Ok(value.value.clone()),
+        put(text, |name| match self.args.get(name) {
+            Some(value) => given(&value.value),
             None if self.later.contains(&name) => Ok(format!("{{{name}}}")),
-            None if name == PROJECT => {
-                Err("`{project}` works in `env` only; a command starts in the checkout".into())
-            }
+            None if name == PROJECT => Ok(CHECKOUT.to_owned()),
             None => Err(unknown(name)),
         })
     }
@@ -61,8 +60,8 @@ impl Values<'_> {
                 }
                 continue;
             }
-            let value = expand(&at.value, |name| match self.args.get(name) {
-                Some(value) => Ok(value.value.clone()),
+            let value = put(&at.value, |name| match self.args.get(name) {
+                Some(value) => given(&value.value),
                 None if name == PROJECT => Ok(CHECKOUT.to_owned()),
                 None => match env.get(name).filter(|_| name != key) {
                     Some(other) if !other.value.contains(['{', '}']) => Ok(other.value.clone()),
@@ -91,11 +90,35 @@ impl Values<'_> {
     /// `text` with its `args`, for the reading that puts in what the services give.
     fn after(&self, text: &str, served: &BTreeSet<&str>) -> Result<String, String> {
         expand(&doubled(text), |name| match self.args.get(name) {
-            Some(value) => Ok(doubled(&value.value)),
+            // The reading that comes then puts the checkout's path in here too.
+            Some(value) => given(&value.value).map(|_| value.value.clone()),
             None if served.contains(name) || name == PROJECT => Ok(format!("{{{name}}}")),
             None => Err(unknown(name)),
         })
     }
+}
+
+/// A value of `args`, which can name the checkout and nothing else.
+fn given(text: &str) -> Result<String, String> {
+    put(text, |name| match name {
+        PROJECT => Ok(CHECKOUT.to_owned()),
+        _ => Err(unknown(name)),
+    })
+}
+
+/// `text` with its names in place. Nobody could tell a plain `{root}` in it from the path of the
+/// checkout, so it is refused.
+fn put(
+    text: &str,
+    value: impl FnMut(&str) -> Result<String, String>,
+) -> Result<String, String> {
+    if text.contains(CHECKOUT) && expand(text, |_| Ok(String::new()))?.contains(CHECKOUT) {
+        return Err(format!(
+            "fastgate cannot tell the plain text `{CHECKOUT}` from the path of the checkout, so let \
+             a script write it"
+        ));
+    }
+    expand(text, value)
 }
 
 /// `text` with each brace that stands for itself written twice as often.

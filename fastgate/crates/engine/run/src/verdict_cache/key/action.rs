@@ -20,7 +20,9 @@ pub(in crate::verdict_cache) fn action(
     (steps, inherits): (&[(&str, &Step)], &Inherits),
     built: Built,
 ) -> Option<Vec<OsString>> {
-    let (kind, words) = match &run.kind {
+    let def = loaded.project.target.get(target);
+    let written = def.map(|def| run.kind.written(&def.value, &loaded.root));
+    let (kind, words) = match written.as_deref().unwrap_or(&run.kind) {
         RunKind::Command { argv, junit, .. } => {
             let kind = if *junit {
                 "test:command-junit"

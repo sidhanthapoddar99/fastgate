@@ -8,6 +8,7 @@ use crate::config::form::lower::Model;
 use crate::config::form::lower::lane::Lane;
 use crate::config::keys::target::Runner;
 use crate::config::tree::Node;
+use crate::init::tree::within;
 use fastgate_diag::{Diagnostic, codes::config::UNRUN_TESTS};
 
 /// As many names as a person reads at once.
@@ -22,20 +23,12 @@ pub(crate) fn tell(model: &mut Model<'_>, lanes: &[Lane<'_>]) {
 
 fn told(model: &Model<'_>, lanes: &[Lane<'_>], lane: &Lane<'_>) -> Option<Diagnostic> {
     let test = lane.boundary().test.as_ref()?;
-    // Whoever wrote a command for the tests has said how they run.
-    let mut custom = lane.boundary().custom.values();
-    let by_command = custom.any(|custom| custom.value.kind.value == Kind::Test);
-    if lane.boundary().groups().next().is_none() || by_command || runs_a_copy(model, lane) {
+    let groups = lane.boundary().groups().next().is_some();
+    if !groups || by_command(lane) || runs_a_copy(model, lane) {
         return None;
     }
-    let off = lanes.iter().filter(|lane| {
-        let test = lane.boundary().test.as_ref();
-        test.is_some_and(|test| matches!(test.value, Switch::Switch(false)))
-    });
-    let off: Vec<_> = off.collect();
     let mut left = left(model, lane);
-    // Another boundary has the file too, and says that nobody shall run it.
-    left.retain(|path| !off.iter().any(|lane| lane.globs.holds(path)));
+    left.retain(|path| !lanes.iter().any(|other| answers(other, lane, path)));
     let names: Vec<_> = left.iter().take(NAMED).map(|path| format!("`{path}`")).collect();
     let more = match left.len().saturating_sub(NAMED) {
         0 => String::new(),
@@ -49,6 +42,28 @@ fn told(model: &Model<'_>, lanes: &[Lane<'_>], lane: &Lane<'_>) -> Option<Diagno
     );
     let warning = Diagnostic::warning(&UNRUN_TESTS, why);
     (!left.is_empty()).then(|| test.source.place(warning, &test.key))
+}
+
+/// Whether whoever wrote the boundary has a command for its tests, and so has said how they run.
+fn by_command(lane: &Lane<'_>) -> bool {
+    let mut custom = lane.boundary().custom.values();
+    custom.any(|custom| custom.value.kind.value == Kind::Test)
+}
+
+/// Whether the boundary `other` has the file of `lane` too and says what happens with it: a command
+/// of its own runs its tests, nobody shall run them, or it holds the file more closely.
+fn answers(other: &Lane<'_>, lane: &Lane<'_>, path: &str) -> bool {
+    let test = other.boundary().test.as_ref();
+    let off = test.is_some_and(|test| matches!(test.value, Switch::Switch(false)));
+    other.globs.holds(path)
+        && (off || by_command(other) || closeness(other, path) > closeness(lane, path))
+}
+
+/// How deep the folder lies from which a glob of the boundary leads to the file.
+fn closeness(lane: &Lane<'_>, path: &str) -> usize {
+    let bases = lane.globs.bases.iter().map(|base| base.path.as_str());
+    let above = bases.filter(|base| within(path, base));
+    above.map(str::len).max().unwrap_or_default()
 }
 
 /// Whether a group runs in a folder that a recipe makes, where the files have other names.

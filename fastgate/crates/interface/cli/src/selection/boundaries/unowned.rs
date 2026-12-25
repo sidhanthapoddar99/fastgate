@@ -1,9 +1,10 @@
 //! The files that no boundary has, for a project whose `strict` refuses them. The gate asks for the
 //! files of its change, and `fastgate check` for all that Git tracks, so both follow one rule.
 
+use fastgate_cache::declared::of_every_target;
 use fastgate_diag::{Diagnostic, codes::config as code};
 use fastgate_lint::inputs::configs::shown;
-use fastgate_workspace::boundary::{Tracking, default_ignored_as};
+use fastgate_workspace::boundary::{Tracking, default_ignored_as, is_for_editors};
 use fastgate_run::verdict_cache::{self, Look};
 use fastgate_workspace::config::{Loaded, PROJECT_FOLDER};
 use fastgate_workspace::git::Repo;
@@ -56,12 +57,15 @@ pub(super) fn no_settings<'p>(loaded: &Loaded, paths: Vec<&'p str>) -> Vec<&'p s
     crate::languages::known(|languages| verdict_cache::no_settings(languages, (loaded, &look), paths))
 }
 
-/// Whether no boundary has the file and no rule leaves it out. A document counts nowhere, and
-/// fastgate's own files are no part of the project's code.
+/// Whether the file counts, no boundary has it and no rule leaves it out. A document counts nowhere,
+/// and fastgate's own files are no part of the project's code. One that every target counts, such as
+/// a lock file, belongs to them all.
 pub(super) fn counts(loaded: &Loaded, path: &str, tracking: Tracking) -> bool {
     let file = Path::new(path);
     let own = file.starts_with(PROJECT_FOLDER) || file.ends_with(".fastignore");
     !own && loaded.compiled.rules().hits(path).is_empty()
         && !default_ignored_as(path, tracking)
+        && !is_for_editors(path)
+        && !of_every_target(path)
         && !loaded.project.fastignore.skips(file, false)
 }
