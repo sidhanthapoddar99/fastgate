@@ -103,7 +103,7 @@ fn a_file_that_a_started_program_reads_counts() {
 }
 
 /// A program that the configure starts in the checkout may read any file there, so every edit
-/// configures again, unless the project promises in its reads table what such programs read.
+/// configures again, unless the project promises what such programs read.
 #[test]
 fn a_promise_of_what_a_started_program_reads_spares_the_configure_after_other_edits() {
     let started =
@@ -111,30 +111,57 @@ fn a_promise_of_what_a_started_program_reads_spares_the_configure_after_other_ed
     let Some(project) = project(started) else {
         return;
     };
+    let table =
+        "[cmake]\n\"(configure)\" = { reads = [\"value.local\"], looks = [\"more.local\"] }\n";
+    spares(&project, "c", (".fastgate/reads.toml", table));
+    let root = project.sample.dir.path();
+    fs::remove_dir_all(root.join(".fastgate")).expect("removed");
+    fs::remove_file(root.join("fastgate.toml")).expect("removed");
+    let quiet = "lint: false\nformat: false\ntypecheck: false\ncase-limit: 2m\n";
+    let own = format!("{quiet}language: c\npaths: [\"**\"]\n");
+    project.write(".fastgate/boundaries/c.yaml", &own);
+    project.write(".fastgate/fastgate.yaml", "");
+    let list = "configure: { reads: [value.local], looks: [more.local] }\n";
+    spares(&project, "c.unit", (".fastgate/languages/c.yaml", list));
+}
+
+/// `promise`, a file and its text, names `value.local`, and `more.local` as a file to look for.
+#[track_caller]
+fn spares(project: &Project, target: &str, promise: (&str, &str)) {
     project.write("value.sh", "cat \"$(dirname \"$0\")/value.local\"\n");
     project.write("value.local", "10");
-    passes(&project.run(&["c"]));
-    let check = project.folders()[0].join("build/CMakeFiles/cmake.check_cache");
-    let written = || fs::metadata(&check).and_then(|file| file.modified()).ok();
-    let configures = |edit: &str| {
-        project.write("notes.txt", edit);
+    passes(&project.run(&[target]));
+    let configures = |file: &str, edit: &str| {
+        project.write(file, edit);
+        let written = || {
+            let folders = project.folders().into_iter();
+            let checks = folders.map(|at| at.join("build/CMakeFiles/cmake.check_cache"));
+            let times = checks.map(|file| fs::metadata(file).and_then(|file| file.modified()).ok());
+            times.collect::<Vec<_>>()
+        };
         let before = written();
-        passes(&project.run(&["c", "--no-cache"]));
+        passes(&project.run(&[target, "--no-cache"]));
         written() != before
     };
-    assert!(configures("1"), "with no promise, any edit may matter");
-    project.write(
-        ".fastgate/reads.toml",
-        "[cmake]\n\"(configure)\" = [\"value.local\"]\n",
-    );
-    assert!(configures("22"), "a new promise is a new answer");
     assert!(
-        !configures("333"),
+        configures("notes.txt", "1"),
+        "with no promise, any edit may matter"
+    );
+    project.write(promise.0, promise.1);
+    assert!(
+        configures("notes.txt", "22"),
+        "a new promise is a new answer"
+    );
+    assert!(
+        !configures("notes.txt", "333"),
         "configured again for a file nothing promised reads"
     );
+    assert!(configures("more.local", "came"), "a path it looks for");
+    assert!(!configures("more.local", "edited"), "it looks for no text");
     project.write("value.local", "11");
-    let (doc, exit) = project.run(&["c"]);
+    let (doc, exit) = project.run(&[target]);
     assert_eq!(exit, 1, "{doc:#}");
+    fs::remove_file(project.sample.dir.path().join("more.local")).expect("removed");
 }
 
 #[test]

@@ -7,6 +7,7 @@ fn project(words: &[String]) -> Project<'_> {
         share: true,
         build_type: None,
         words,
+        promised: (&[], &[]),
     }
 }
 

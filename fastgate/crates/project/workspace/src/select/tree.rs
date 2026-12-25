@@ -1,6 +1,7 @@
 //! Compare selection declarations with the tracked tree. Multiple boundaries can claim the same files.
 
 use crate::select::compiled::Compiled;
+use crate::select::matcher::written;
 use crate::select::model::{Model, Pattern, RuleAction, RuleOrigin, SelectionKind};
 use crate::select::reach::reach;
 use fastgate_diag::{Diagnostic, codes};
@@ -106,7 +107,9 @@ fn unread_globs(
 
 fn rule_name(model: &Model, index: usize) -> String {
     let rule = &model.rules[index];
-    let globs: Vec<&str> = rule.paths.iter().map(|p| p.glob.as_str()).collect();
+    let paths = (0..rule.paths.len()).map(|at| &*written(&rule.paths, at).glob);
+    let mut globs: Vec<&str> = paths.collect();
+    globs.dedup();
     match &rule.origin {
         RuleOrigin::Explicit => format!("rule {index} ({})", globs.join(", ")),
         RuleOrigin::Boundary { name, .. } => {

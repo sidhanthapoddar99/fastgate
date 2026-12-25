@@ -1,9 +1,9 @@
-//! What a project promises that the programs its configure starts in the checkout read, in the
-//! `"(configure)"` entry of its reads table's `[cmake]` section. CMake's trace cannot say which
-//! files such a program reads, so without the promise every file of the checkout decides whether
-//! the project configures again, and a project that runs a script at configure time configures
-//! again after every edit. With it, only the files it names do, and whether something is at each
-//! path it looks for.
+//! What a project promises that the programs its configure starts in the checkout read: the
+//! `configure` of its C settings, or the `"(configure)"` entry of its reads table. CMake's trace
+//! cannot say which files such a program reads, so without the promise every file of the checkout
+//! decides whether the project configures again, and a project that runs a script at configure time
+//! configures again after every edit. With it, only the files it names do, and whether something is
+//! at each path it looks for.
 
 use super::{Tree, hash_tree};
 use fastgate_reuse::table::{Globs, Language, Table};
@@ -19,15 +19,17 @@ pub(crate) struct Promise {
     pub looks: Vec<String>,
 }
 
-/// The promise of the project at `root`. `None` when it makes none, or its table cannot be read,
-/// so the whole checkout counts.
-pub(crate) fn load(root: &Path) -> Option<Promise> {
-    let table = Table::load(root).ok()??;
-    let entry = table.section(Language::Cmake)?.configure()?;
-    Some(Promise {
-        reads: entry.reads.clone(),
-        looks: entry.looks.clone(),
-    })
+impl Promise {
+    /// The promise in the reads table of the project at `root`. `None` when it makes none there, or
+    /// its table cannot be read, so the whole checkout counts.
+    pub(crate) fn of_table(root: &Path) -> Option<Self> {
+        let table = Table::load(root).ok()??;
+        let entry = table.section(Language::Cmake)?.configure()?;
+        Some(Self {
+            reads: entry.reads.clone(),
+            looks: entry.looks.clone(),
+        })
+    }
 }
 
 /// What is at each path `promise` looks at, `None` when one cannot be told.

@@ -57,7 +57,7 @@ fn untested(draft: &Draft<'_>, facts: &Facts<'_>) -> BTreeMap<String, String> {
     let Ok(form) = typed::whole(&merged) else {
         return BTreeMap::new();
     };
-    lower::untested(&form, &merged, facts)
+    lower::untested(form, &merged, facts)
 }
 
 /// All new files as one.

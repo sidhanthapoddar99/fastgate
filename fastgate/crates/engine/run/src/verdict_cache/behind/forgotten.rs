@@ -4,7 +4,8 @@
 //!
 //! A refusal must be right. So a folder counts only in the command itself, because a script often
 //! holds the names of folders for others, and a variable counts for nothing, because it can be one of
-//! the whole boundary. What is there on the disk does not matter: a new checkout gets the same answer.
+//! the whole boundary. A name in a script that looks like a folder's counts once a file has it: before
+//! that there is no old one.
 
 use super::super::{Run, named, words::each};
 use super::{Look, commands, look, own_words};
@@ -64,8 +65,9 @@ pub(in crate::verdict_cache) fn forgotten(
         all.filter_map(|path| slashes(&path)).collect::<Vec<_>>()
     };
     let file = |path: &String| {
+        let recipe = others.maker(path)?;
         let is_file = Path::new(path).extension().is_some() || others.names(path);
-        others.maker(path).filter(|_| is_file)
+        (is_file || root.join(path).is_file()).then_some(recipe)
     };
     let any = |path: &String| others.maker(path).or_else(|| others.filler(path));
     let own = own_words(run);

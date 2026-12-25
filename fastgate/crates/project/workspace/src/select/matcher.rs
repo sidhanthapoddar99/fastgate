@@ -69,6 +69,17 @@ fn too_large<'a>(
     d
 }
 
+/// The entry of a list as its author wrote it. A folder's name in `paths` stands beside what lies
+/// below it, `web` beside `web/**`, and a person wrote only the name.
+pub(super) fn written(list: &[Pattern], at: usize) -> &Pattern {
+    let own = &list[at];
+    let name = own.glob.strip_suffix("/**");
+    let beside = [at.wrapping_sub(1), at + 1].into_iter();
+    let mut beside = beside.filter_map(|at| list.get(at));
+    let named = beside.find(|other| Some(&*other.glob) == name && other.source == own.source);
+    named.unwrap_or(own)
+}
+
 /// A list of globs compiled into one set. It keeps the patterns, so a match can name its glob.
 #[derive(Debug, Clone)]
 pub struct PatternSet {
@@ -116,7 +127,7 @@ impl PatternSet {
             .matches(path)
             .into_iter()
             .min()
-            .map(|i| &self.patterns[i])
+            .map(|i| written(&self.patterns, i))
     }
 
     /// The first glob, in written order, that matches the path or a folder above it, as a
@@ -178,11 +189,11 @@ impl RuleMatcher {
         let mut owners = Vec::new();
         let mut except = Vec::new();
         for (index, rule) in rules.iter().enumerate() {
-            for pattern in &rule.paths {
+            for (at, pattern) in rule.paths.iter().enumerate() {
                 match compile(pattern) {
                     Ok(glob) => {
                         builder.add(glob);
-                        owners.push((index, pattern.clone()));
+                        owners.push((index, written(&rule.paths, at).clone()));
                     }
                     Err(d) => faults.push(*d),
                 }
@@ -230,20 +241,6 @@ impl RuleMatcher {
             });
         }
         hits
-    }
-
-    /// Rules that would take this path before its actual owner but for their own exceptions.
-    pub(in crate::select) fn excluded_before(&self, path: &str, winner: usize) -> Vec<usize> {
-        let mut rules: Vec<_> = self
-            .paths
-            .matches(path)
-            .into_iter()
-            .map(|index| self.owners[index].0)
-            .filter(|&rule| rule < winner && self.except[rule].is_match(path))
-            .collect();
-        rules.sort_unstable();
-        rules.dedup();
-        rules
     }
 
     /// The rule that takes the path: the first that matches it.
@@ -299,6 +296,26 @@ mod tests {
             s.first_match("src/a.md").map(|p| p.glob.as_str()),
             Some("src/**")
         );
+    }
+
+    #[test]
+    fn a_folder_is_named_as_it_was_written() {
+        let at = |line, glob: &str| Pattern {
+            source: Location {
+                line: Some(line),
+                ..pat(glob).source
+            },
+            glob: glob.into(),
+        };
+        let list = [
+            at(1, "a/**"),
+            at(1, "a"),
+            at(2, "b/**"),
+            at(3, "b"),
+            at(4, "c/**"),
+        ];
+        let shown: Vec<_> = (0..list.len()).map(|i| &*written(&list, i).glob).collect();
+        assert_eq!(shown, ["a", "a", "b/**", "b", "c/**"]);
     }
 
     #[cfg(not(windows))]

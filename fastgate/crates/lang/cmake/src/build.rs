@@ -193,7 +193,8 @@ impl Builder<'_> {
         record.files = seen;
         let asked = match &record.asked {
             Some(asked) if configure != Configure::FreshCache => {
-                asked.configure(self.ctx.root, asked::promise(self.ctx.root).as_ref())
+                let promise = self.project.promise(self.ctx.root);
+                asked.configure(self.ctx.root, promise.as_ref())
             }
             _ => Ok(Configure::Again),
         };
@@ -238,7 +239,7 @@ impl Builder<'_> {
         let trace = folder.trace();
         argv.extend(asked::trace_to(&trace));
         let walk = self.span("cmake_configure_walk");
-        let promise = asked::promise(self.ctx.root);
+        let promise = self.project.promise(self.ctx.root);
         let before = asked::tree(self.ctx.root, promise.as_ref());
         let before = before.map_err(|why| self.fault(why))?;
         drop(walk);

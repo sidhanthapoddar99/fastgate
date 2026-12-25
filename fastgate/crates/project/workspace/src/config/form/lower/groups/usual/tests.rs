@@ -26,7 +26,7 @@ boundaries:
     let merged = yaml_doc::parse(text, Path::new("f.yaml")).expect("parses");
     let form = typed::whole(&merged).expect("reads");
     let facts = Facts::new(folder.path());
-    let untested = lower::untested(&form, &merged, &facts);
+    let untested = lower::untested(form, &merged, &facts);
     let named: Vec<_> = untested.iter().map(|(name, file)| (name.as_str(), file.as_str())).collect();
     assert_eq!(named, [("a", "a/x.test.ts"), ("b", "b/test_b.py")]);
 }

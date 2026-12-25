@@ -204,7 +204,8 @@ fn go_folders(at: &At<'_>) -> Vec<crate::config::form::keys::words::Text> {
     if bases.iter().any(|base| within(root, base)) {
         return Vec::new();
     }
-    let inside = bases.iter().filter(|base| within(base, root));
+    let outer = |base: &&&str| bases.iter().all(|other| other == *base || !within(base, other));
+    let inside = bases.iter().filter(|base| within(base, root)).filter(outer);
     let inside = inside.map(|base| {
         let below = base[root.len()..].trim_start_matches('/');
         placed(&at.place(), format!("./{below}/..."))
@@ -220,6 +221,8 @@ pub(crate) fn c(model: &mut Model<'_>, at: &At<'_>, out: &mut Out) -> bool {
     let c = &model.form.languages.c;
     out.set(&["preset"], c.preset.as_ref());
     out.list(&["configure"], &c.configure.flags);
+    out.list(&["configure-reads"], &c.configure.reads);
+    out.list(&["configure-looks"], &c.configure.looks);
     let build_type = first([&at.group.value.build_type, &c.build_type]);
     out.set(&["profile"], build_type);
     out.set(&["share-compiles"], c.share_compiles.as_ref());
