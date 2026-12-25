@@ -59,7 +59,7 @@ fn one(model: &mut Model<'_>, lane: &Lane<'_>, at: &Sourced<Custom>) -> Out {
         &["timeout"],
         first([&custom.limit, &boundary.limit, &checks.limit]),
     );
-    out.set(&["parallel"], custom.parallel.as_ref());
+    out.set(&["parallel"], first([&custom.parallel, &boundary.parallel]));
     out.set(
         &["wrap"],
         wrap([&custom.wrap, &boundary.wrap], &checks.wrap),

@@ -45,7 +45,7 @@ pub fn services(
         for (own, service) in resource.value.parts() {
             let def = placed(
                 &resource.value.services[own],
-                def(file, own, service, around, faults),
+                def(file, own, service, around),
             );
             made.defs.insert(full(file, own), def);
         }
@@ -209,17 +209,7 @@ impl Lines<'_> {
 }
 
 /// The service as it is.
-fn def(
-    file: &str,
-    own: &str,
-    service: Service,
-    around: Around<'_>,
-    faults: &mut Vec<Diagnostic>,
-) -> ResourceDef {
-    if let Some(root) = &service.root {
-        // The commands would start somewhere else than their author wrote.
-        faults.push(root.diagnostic(&BAD_VALUE, "`root` of a service is not built yet"));
-    }
+fn def(file: &str, own: &str, service: Service, around: Around<'_>) -> ResourceDef {
     let lines = Lines(around.wrap);
     let run = service.run.iter().flat_map(Sourced::launches);
     let run: Vec<_> = run.map(|line| lines.one(line)).collect();
@@ -256,12 +246,7 @@ fn def(
 }
 
 /// What only a service has.
-fn special(
-    file: &str,
-    own: &str,
-    service: Service,
-    around: Around<'_>,
-) -> ServiceDef {
+fn special(file: &str, own: &str, service: Service, around: Around<'_>) -> ServiceDef {
     // The reader of the file refused a limit that is no duration.
     let limit = service.limit.as_ref().and_then(|limit| {
         let time = fastgate_base::duration::parse(&limit.value);
@@ -287,7 +272,6 @@ fn special(
         depends_on: service.depends_on.into_iter().map(beside).collect(),
         has_reads: service.reads.is_some(),
         writes: service.writes,
-        root: None,
         keep: around.keep.iter().map(|name| name.value.clone()).collect(),
         limit_ms: limit,
     }

@@ -115,7 +115,7 @@ A list is replaced as a whole, and `env` and `args` are merged by their names. T
 | Key | Normal | Meaning |
 |---|---|---|
 | `limit`, `case-limit` | `60m`, `30s` | § `limit` and `case-limit` |
-| `parallel` | `true` | tests and tools may use several threads. `false` runs tests one after another |
+| `parallel` | `true` | tests and tools may use several threads. `false` runs tests one after another. A `custom` says it itself, or the top of its boundary does |
 | `fail-fast` | `true` | stop after the first red test |
 | `reuse` | `true` | § `reuse` |
 | `wrap` | none | words that go before every program, such as `[mise, exec, --]`. It reaches recipes and services too |

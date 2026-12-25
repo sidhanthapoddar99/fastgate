@@ -110,7 +110,10 @@ fn value(
         let mut holds = project.clone();
         // One group alone keeps its value, unless it has nothing else to say.
         let bare = |place: &usize| leaves[*place].map.is_empty() && !leaves[*place].custom;
+        // At the top it would also hold for a command that says nothing about its threads.
+        let silent = |leaf: &Leaf| leaf.at == at && leaf.custom && leaf.map.get(key).is_none();
         let wide = places.len() > 1 || places.iter().all(bare);
+        let wide = wide && !(key == "parallel" && leaves.iter().any(silent));
         if let Some(top) = tops[at].clone().filter(|top| wide && !top.same(project)) {
             pages[at].put(key, top.clone());
             holds = top;

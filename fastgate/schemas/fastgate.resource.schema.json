@@ -182,14 +182,6 @@
           "type": "boolean",
           "description": "`false`: a check that uses it runs every time. Normal: `true`.",
           "default": true
-        },
-        "root": {
-          "type": [
-            "string",
-            "number",
-            "boolean"
-          ],
-          "description": "The folder where the commands start. Normal: the project's main folder."
         }
       },
       "description": "One service. Tests that want the same service share it, also from several worktrees."
