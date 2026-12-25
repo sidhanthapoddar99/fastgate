@@ -27,19 +27,34 @@ impl Lease {
         lock(&self.raises).loan
     }
 
-    /// Takes back what a worker borrowed on this lease, the memory and the threads beyond the grant,
-    /// because the worker has ended and the lease goes on. The worker gives them back itself where it
-    /// can, but nobody can rely on one that was killed.
-    pub fn end_loans(&self) -> Result<()> {
+    /// Takes back what a worker borrowed on this lease — promised memory and threads beyond the
+    /// usual budget or confirmed memory — while keeping usual-budget growth for the steps that
+    /// follow. The worker gives loans back itself where it can, but nobody can rely on one that
+    /// was killed.
+    pub fn end_loans(&self, queue: &crate::Queue) -> Result<()> {
         let admission = self.store.admission()?;
         let mut record = self.store.registered_launch(&self.registration())?;
-        let loans = (record.promised_memory.take(), record.expanded_threads);
-        let held = (self.threads(), self.runner_memory());
-        record.set_width((None, record.remaining_threads), held, None);
-        match loans {
-            (None, None) => Ok(()),
-            _ => self.store.write_launch(&admission, self.run(), &record),
+        let promised = record.promised_memory.take();
+        let runner = record.runner_memory(&self.record)?;
+        self.runner_memory.store(runner, Ordering::Release);
+        let usual = queue.machine().map_or(self.granted_threads, |machine| {
+            self.record.ticket.policy.budget(&machine).threads
+        });
+        let most = usual.min(self.record.width_limit(runner));
+        let kept = record
+            .expanded_threads
+            .map(|width| width.min(most))
+            .filter(|width| *width > self.granted_threads);
+        let changed = kept != record.expanded_threads;
+        if changed {
+            let total = runner.saturating_add(self.external_memory);
+            let held = (self.granted_threads, total);
+            record.set_width((kept, record.remaining_threads), held, None);
         }
+        if promised.is_some() || changed {
+            self.store.write_launch(&admission, self.run(), &record)?;
+        }
+        Ok(())
     }
 }
 

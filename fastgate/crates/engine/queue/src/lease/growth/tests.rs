@@ -573,7 +573,10 @@ fn a_run_with_services_raises_runner_memory_while_keeping_service_memory_apart()
         .unwrap();
     admission.release().unwrap();
     let lease = Lease::held(&q, record.clone(), file, Duration::ZERO, GIB);
-    assert!(lease.raises(), "a run with services may still raise its runner memory");
+    assert!(
+        lease.raises(),
+        "a run with services may still raise its runner memory"
+    );
 
     launch.expanded_threads = Some(4);
     launch.expanded_memory = Some(10 * GIB);

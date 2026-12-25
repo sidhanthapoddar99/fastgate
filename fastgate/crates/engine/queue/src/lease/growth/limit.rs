@@ -71,7 +71,7 @@ impl CapacityEvents {
         let mut next = *raises;
         let mut now = record.clone();
         let charge = (lease.expansion(width), now.remaining_threads);
-        now.set_width(charge, (lease.threads(), own_total), None);
+        now.set_width(charge, (lease.granted_threads(), own_total), None);
         if let Some(arrived) = arrived {
             next.awaited = None;
             // What the run gets of its own it owes no more.

@@ -103,7 +103,7 @@ impl Lease {
 
     /// What the launch record says of a run that has `width` threads now.
     fn expansion(&self, width: u32) -> Option<u32> {
-        (width > self.threads()).then_some(width)
+        (width > self.granted_threads()).then_some(width)
     }
 
     fn subscribe(
@@ -243,9 +243,9 @@ impl CapacityEvents {
         let runner = total.saturating_sub(ext);
         let awaited = (runner > held).then_some(runner).or(raises.awaited);
         let more = Raises { awaited, ..*raises };
-        let charge = (Some(next), record.remaining_threads);
-        record.set_width(charge, (lease.threads(), total), Some(offer.saw));
-        record.borrowed |= self.lends() && next > lease.threads();
+        let charge = (lease.expansion(next), record.remaining_threads);
+        record.set_width(charge, (lease.granted_threads(), total), Some(offer.saw));
+        record.borrowed |= self.lends() && next > lease.granted_threads();
         record.promised_memory = more.promise(held).map(|r| r.saturating_add(ext));
         store.write_launch(&admission, lease.run(), &record)?;
         *raises = more;

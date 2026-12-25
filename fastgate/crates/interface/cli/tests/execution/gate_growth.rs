@@ -337,3 +337,74 @@ fn a_waiting_run_gets_its_place_before_a_gate_grows() {
         "expected growth after waiter ended: {entries:?}\n{doc}"
     );
 }
+
+#[test]
+fn a_later_gate_rung_keeps_the_growth_of_an_earlier_one() {
+    if guard_off() {
+        return;
+    }
+    let mut custom = String::new();
+    for name in NAMES {
+        custom.push_str(&format!(
+            "  {name}: {{ type: test, run: [sh, -c, 'touch {name}-started; while [ ! -e go ]; do sleep 0.02; done'], reads: [] }}\n"
+        ));
+    }
+    custom.push_str(
+        "  after: { type: check, run: [sh, -c, 'echo \"$FASTGATE_LEASE_THREADS $FASTGATE_LEASE_MEMORY\" > after-grant'], reads: [] }\n",
+    );
+    let api =
+        format!("paths: ['**']\nlint: false\nformat: false\ntypecheck: false\ncustom:\n{custom}");
+    let ignored = "/*-started\n/go\n/peer-*\n/after-grant\n";
+    let sample = Sample::with_config(&[
+        ("boundaries/api.yaml", api.as_str()),
+        (".fastignore", ignored),
+    ]);
+    sample.machine("cpu=8 memory=8192MiB");
+    sample.write(".gitignore", ignored);
+    commit(sample.dir.path(), "later rung keeps growth fixture");
+    let root = sample.dir.path();
+
+    let mut peer = hold_threads(&sample, "7", "peer");
+    until("peer holds seven threads", || {
+        peer.assert_alive("peer");
+        root.join("peer-up").exists()
+    });
+
+    let mut gate = Running::new(piped(
+        sample
+            .kept_command()
+            .args(["gate", "--all", "--json"])
+            .envs([COLD, PER_THREAD]),
+    ));
+    until("first target runs on one thread", || {
+        gate.assert_alive("gate");
+        started_count(root) == 1
+    });
+
+    sample.write("peer-done", "");
+    assert!(peer.wait().status.success());
+
+    until("gate grows to run all four targets side by side", || {
+        gate.assert_alive("gate");
+        started_count(root) == 4
+    });
+    sample.write("go", "");
+
+    let (doc, exit) = document(&gate.wait());
+    assert_eq!(exit, 0, "{doc}");
+    let after = std::fs::read_to_string(root.join("after-grant")).expect("check rung ran");
+    let (threads, memory) = after.trim().split_once(' ').expect("threads and memory");
+    let threads: u64 = threads.parse().expect("threads");
+    let memory: u64 = memory.parse().expect("memory");
+    let entries = widths(&doc);
+    let (first_threads, first_memory) = started_width(&entries);
+    assert_eq!(first_threads, 1, "{entries:?}: {doc}");
+    assert!(
+        threads >= 4 && memory > first_memory,
+        "later check rung lost earlier growth: threads={threads} memory={memory} first=({first_threads}, {first_memory}) entries={entries:?}"
+    );
+    assert!(
+        entries.last().is_some_and(|&(_, last, _)| last >= 4),
+        "gate dropped back to 1 after tests: {entries:?}"
+    );
+}

@@ -112,15 +112,48 @@ fn a_run_that_gave_threads_back_twice_in_one_window_counts_for_what_it_has_now()
     assert!((busy - 5.0).abs() < 0.1, "{busy} by all");
 }
 
-/// A gate takes back what a step that ended had borrowed on its grant.
+/// A gate keeps usual-budget growth across steps and takes back only threads borrowed from the
+/// reserve.
 #[test]
-fn a_gate_notes_the_threads_that_it_takes_back_from_a_step() {
+fn a_gate_keeps_usual_growth_and_takes_back_only_borrowed_reserve_threads() {
     let (_temp, store) = store();
     let (lease, q) = running(&store);
-    let events = lease.subscribe(q, 8, || {}).unwrap();
+    let events = lease.subscribe(q.clone(), 8, || {}).unwrap();
     assert_eq!(grow(&events, &lease, 1, 6), 6);
-    lease.end_loans().unwrap();
-    assert_eq!(changes(&lease), [(6, 1, Some(0.0)), (1, 1, None)]);
+    lease.end_loans(&q).unwrap();
+    assert_eq!(changes(&lease), [(6, 1, Some(0.0))]);
+
+    // With 2 kept reserve threads on 8 cores, usual budget is 6 threads; borrowing to 8 trims back to 6.
+    let (_temp2, store2) = self::store();
+    let limits = model::Limits::new(
+        fastgate_base::amount::Amount::Count(2),
+        None,
+        fastgate_base::amount::Amount::Count(GIB / 4),
+        fastgate_base::amount::Amount::Count(0),
+        Duration::from_secs(30),
+    )
+    .lending(true);
+    let mut q = Queue::new(store2.clone(), limits);
+    q.probe = Probe::Fixed(Machine::fixed(8, 64 * GIB, 64 * GIB));
+    let mut ticket = Ticket::fixture("run", 8, GIB);
+    ticket.ask.threads_min = 1;
+    ticket.policy.kept.threads = 2;
+    let record = model::Lease::fixture(ticket, 1);
+    let admission = store2.admission().unwrap();
+    let mut launch = LaunchRecord::for_ticket(&record.ticket);
+    launch.stage = Stage::Running;
+    let file = store2
+        .write_lease_with_launch(&admission, &record, &launch)
+        .unwrap();
+    admission.release().unwrap();
+    let lease = Lease::held(&q, record, file, Duration::ZERO, GIB);
+    let events = lease.subscribe(q.clone(), 8, || {}).unwrap();
+    assert_eq!(grow(&events, &lease, 1, 8), 8);
+    lease.end_loans(&q).unwrap();
+    assert_eq!(
+        changes(&lease),
+        [(6, 1, Some(0.0)), (8, 1, Some(0.0)), (6, 1, None)]
+    );
 }
 
 /// The record of a run that an older version started has no entries, and stays readable.

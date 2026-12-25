@@ -25,6 +25,8 @@ pub struct Lease {
     /// The destination whose ancestors were charged at admission.
     pub(crate) slice: Option<crate::scope::Slice>,
     record: model::Lease,
+    /// Original durable thread grant in `leases/<run>.json`, before any live growth.
+    granted_threads: u32,
     /// The verified slice ceiling. The durable grant includes any external services too.
     runner_memory: std::sync::atomic::AtomicU64,
     /// Bytes of the grant split off outside the runner's slice for independently capped services.
@@ -68,9 +70,12 @@ impl Lease {
         let registration = self.registration();
         let mut record = self.store.registered_launch(&registration)?;
         if record.registered == Some(registration.seq)
-            && remaining < record.charged_width(self.threads())
+            && remaining < record.charged_width(self.granted_threads)
         {
-            let held = (self.threads(), self.runner_memory());
+            let total = record
+                .total_memory(&self.record)
+                .unwrap_or_else(|_| self.memory());
+            let held = (self.granted_threads, total);
             record.set_width((record.expanded_threads, Some(remaining)), held, None);
             self.store.write_launch(&admission, self.run(), &record)?;
         }
@@ -88,11 +93,27 @@ impl Lease {
             .map_or(self.threads(), |left| left.min(self.threads()))
     }
 
+    /// Original durable thread grant in the lease file, before any live growth.
+    pub fn granted_threads(&self) -> u32 {
+        self.granted_threads
+    }
+
+    /// Reads confirmed live growth from the launch record, updates this handle's runner memory,
+    /// and returns the current funded thread width.
+    pub fn sync_growth(&self) -> fastgate_diag::Result<u32> {
+        let record = self.store.registered_launch(&self.registration())?;
+        let runner = record.runner_memory(&self.record)?;
+        self.runner_memory
+            .store(runner, std::sync::atomic::Ordering::Release);
+        let funded = self.record.width_limit(runner);
+        Ok(record.charged_width(self.granted_threads).min(funded))
+    }
+
     /// The threads of the grant, or `None` when the run went below them for another run or its
     /// record cannot tell.
     pub fn held_threads(&self) -> Option<u32> {
         let record = self.store.registered_launch(&self.registration()).ok()?;
-        (!record.gave_way).then_some(self.threads())
+        (!record.gave_way).then_some(self.granted_threads)
     }
 
     /// The most threads that the run had at once: its grant, and what it got beside that.
@@ -126,10 +147,12 @@ impl Lease {
             floor,
             meminfo: queue.meminfo.clone(),
         };
+        let granted_threads = record.grant.threads;
         Self {
             store: queue.store.clone(),
             launcher: queue.launcher.clone(),
             slice: None,
+            granted_threads,
             runner_memory: record.grant.memory.into(),
             external_memory: 0,
             raises: Default::default(),
@@ -522,6 +545,7 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fastgate_diag::Result<Option<Le
     let Some(mut record) = store.read_lease(&path)? else {
         return Ok(None);
     };
+    let granted_threads = record.grant.threads;
     let runner_memory = launch.runner_memory(&record)?;
     let remaining = launch.remaining_threads;
     // The queue counts more threads for the run as soon as it was promised their memory. Until the
@@ -537,6 +561,7 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fastgate_diag::Result<Option<Le
         store: store.clone(),
         launcher: queue.launcher.clone(),
         slice: None,
+        granted_threads,
         runner_memory: runner_memory.into(),
         external_memory,
         raises: Default::default(),

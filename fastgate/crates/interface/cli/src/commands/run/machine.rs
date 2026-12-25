@@ -698,7 +698,7 @@ pub(super) fn gate_launch(
     };
     let result = result.exit;
     // However the worker ended. A queue that cannot be told now starts no later rung either.
-    let _ = lease.end_loans();
+    let _ = lease.end_loans(queue);
     let mut warnings = Vec::new();
     if !matches!(result, Ok(ObservedExit::Exited(Some(0)))) {
         let lease = (lease, super::Stands::Inside);
