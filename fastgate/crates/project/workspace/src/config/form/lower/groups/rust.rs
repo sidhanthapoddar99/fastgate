@@ -64,7 +64,7 @@ fn programs(model: &mut Model<'_>, at: &At<'_>, out: &mut Out) {
     for program in programs {
         match program.value.as_str() {
             "doc" if programs.len() > 1 => {
-                model.later(program, "`doc` beside other programs; make a second group");
+                model.later(program, "`doc` in one group with other programs");
             }
             word @ ("lib" | "bins" | "tests" | "doc") => out.word(&[word], &place(program), true),
             _ => named.push(program.clone()),
