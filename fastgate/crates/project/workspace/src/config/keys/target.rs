@@ -305,6 +305,14 @@ definitions! {
     /// For CMake: extra words for the configure call, such as `-DBUILD_TESTING=ON`.
     #[serde(default)]
     pub configure: Vec<Sourced<String>>,
+    /// For CMake: globs of the files that a program reads while the project is configured.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub configure_reads: Vec<Sourced<String>>,
+    /// For CMake: the paths where such a program only looks whether something is there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub configure_looks: Vec<Sourced<String>>,
     /// For CMake: share compiled C and C++ files between the project's worktrees through
     /// fastgate's own store. Defaults to true. A compiler launcher of the project's own always
     /// wins.

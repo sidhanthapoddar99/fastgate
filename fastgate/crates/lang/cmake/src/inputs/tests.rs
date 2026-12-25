@@ -8,6 +8,8 @@ fn suite(configure: &[&str], build_type: Option<&str>) -> Suite {
             preset: None,
             build_type: build_type.map(str::to_owned),
             configure: configure.iter().map(|word| (*word).to_owned()).collect(),
+            reads: Vec::new(),
+            looks: Vec::new(),
             share_compiles: true,
         },
         paths: Vec::new(),

@@ -220,6 +220,8 @@ pub(crate) fn c(model: &mut Model<'_>, at: &At<'_>, out: &mut Out) -> bool {
     let c = &model.form.languages.c;
     out.set(&["preset"], c.preset.as_ref());
     out.list(&["configure"], &c.configure.flags);
+    out.list(&["configure-reads"], &c.configure.reads);
+    out.list(&["configure-looks"], &c.configure.looks);
     let build_type = first([&at.group.value.build_type, &c.build_type]);
     out.set(&["profile"], build_type);
     out.set(&["share-compiles"], c.share_compiles.as_ref());

@@ -159,17 +159,6 @@ asked` out of the groups that a full run needs.",
     next: Some("fastgate help selection"),
 };
 
-pub const EXCLUDED_CHECK_TRIGGER: Code = Code {
-    id: "FG4021",
-    exit: ExitClass::CouldNotRun,
-    title: "an owner exception kept a check unit out of the plan",
-    explain: "Only a config in the old form, `fastgate.toml`, can cause this. A changed path \
-matched an earlier owner rule that would reach a unit of this rung, but the rule's exception \
-excluded the path. That unit is neither selected nor covered. Check the exception and the rung's \
-follows list.",
-    next: Some("fastgate help selection"),
-};
-
 pub const TEST_INPUTS_UNKNOWN: Code = Code {
     id: "FG4022",
     exit: ExitClass::CouldNotRun,
@@ -249,7 +238,6 @@ pub const ALL: &[&Code] = &[
     &DATA_READER_MISSING,
     &READS_TABLE_BAD,
     &NO_DEFAULT_TARGETS,
-    &EXCLUDED_CHECK_TRIGGER,
     &TEST_INPUTS_UNKNOWN,
     &SAME_TESTS,
     &COMPUTED_PROGRAM,
