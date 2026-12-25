@@ -240,7 +240,7 @@ mod tests {
     fn blocked(target: &str, step: &str) -> Value {
         json!({
             "severity": "error", "code": code::STEP_FAILED.id, "target": target,
-            "cause": format!("target `{target}` did not run: step `{step}` failed; see /l/{target}.log"),
+            "cause": format!("target `{target}` did not run: recipe `{step}` failed; see /l/{target}.log"),
             "tool_error": null, "notes": [], "location": null,
         })
     }

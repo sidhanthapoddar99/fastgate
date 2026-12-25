@@ -95,10 +95,11 @@ fn command() -> Command {
             Command::new("init")
                 .about("Create the home with a settings file to fill in")
                 .long_about(
-                    "Create the home that FASTGATE_HOME names, or ~/.fastgate, with its folders and \
-                     a `fastgate.toml` for this machine's settings, in which every setting is a \
-                     comment. What is already there stays as it is, so it is safe to run again. The \
-                     installer runs it. On a terminal it also draws the logo, as large as fits.",
+                    "Create the home that FASTGATE_HOME names, or ~/.fastgate, with its folders \
+                     and a `fastgate.yaml` for this computer's settings, in which every setting is \
+                     a comment. What is already there stays as it is, so it is safe to run again. \
+                     The installer runs it. On a terminal it also draws the logo, as large as \
+                     fits.",
                 ),
         )
         .subcommand(

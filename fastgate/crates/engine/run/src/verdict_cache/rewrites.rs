@@ -1,4 +1,4 @@
-//! The `rewrites` line offered beside a refusal for files a run wrote again, so one run names
+//! The `writes` line offered beside a refusal for files a run wrote again, so one run names
 //! every such file at once. A few files are each named by their path. Past that, the files of a
 //! folder fold into a glob of it only where Git lists no other file in that folder, so the line
 //! never declares a file the run did not write again, and a file at the project's top is always
@@ -13,10 +13,10 @@ const EACH: usize = 8;
 /// How many entries the line names before it counts the rest.
 const ENTRIES: usize = 64;
 
-/// The line to commit, and a sentence that says a wider glob is accepted too.
+/// The list to commit, and a sentence that says a wider glob is accepted too.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Rewrites {
-    pub(super) line: String,
+    pub(super) list: String,
     pub(super) note: Option<String>,
 }
 
@@ -45,7 +45,7 @@ pub(super) fn rewrites<'a>(
     let entries = folders
         .iter()
         .flat_map(|folder| entries(folder, fold, others.as_ref()));
-    let line = line(&entries.collect::<Vec<_>>(), more);
+    let list = list(&entries.collect::<Vec<_>>(), more);
     // Only a folder below which Git lists nothing else can be offered whole.
     let whole = folders.keys().find(|folder| {
         !folder.is_empty()
@@ -54,7 +54,7 @@ pub(super) fn rewrites<'a>(
                 .is_some_and(|others| !others.below.contains(*folder))
     });
     let note = whole.map(|folder| format!("A glob such as `{folder}/**` is accepted too"));
-    Some(Rewrites { line, note })
+    Some(Rewrites { list, note })
 }
 
 fn by_folder<'a>(prefix: &Path, files: impl IntoIterator<Item = &'a Path>) -> Folders {
@@ -122,14 +122,14 @@ fn entries(
     files.iter().map(|file| (file.clone(), false)).collect()
 }
 
-/// The line that names the first entries and counts the folders and files past them.
-fn line(entries: &[(String, bool)], more: usize) -> String {
+/// The list that names the first entries and counts the folders and files past them.
+fn list(entries: &[(String, bool)], more: usize) -> String {
     let (named, hidden) = entries.split_at(entries.len().min(ENTRIES));
-    // A JSON string is a TOML basic string with the same escapes.
+    // A JSON string is one in YAML too, with the same escapes.
     let named = named
         .iter()
         .filter_map(|(entry, _)| serde_json::to_string(entry).ok());
-    let mut line = format!("rewrites = [{}]", named.collect::<Vec<_>>().join(", "));
+    let mut line = format!("[{}]", named.collect::<Vec<_>>().join(", "));
     let folders_left = hidden.iter().filter(|(_, folder)| *folder).count();
     let left = [
         (folders_left, "folder"),

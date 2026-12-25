@@ -1,8 +1,8 @@
 //! How many cores tests may use: a share of the machine, or a count set by hand. The file keeps
 //! the cores left free, `reserve.cpu`, so the page turns each count around.
 
-use super::{global, offer, text};
-use crate::commands::setup::choices::{Def, Machine, Offer, label};
+use super::{offer, text};
+use crate::commands::setup::choices::{Def, Machine, Offer, Spot, label};
 use fastgate_base::amount::{Amount, Unit, parse};
 use fastgate_tui::setup::{Meter, Row, Sketch};
 use fastgate_workspace::config::edit::Setting;
@@ -10,7 +10,7 @@ use fastgate_workspace::config::edit::Setting;
 pub(in crate::commands::setup) fn reserve(machine: &Machine) -> Def {
     let cores = machine.threads;
     Def {
-        spot: global("reserve", "cpu"),
+        spot: Spot::Home("reserve.cpu"),
         title: "Cores tests may use",
         short: "Cores",
         helps: "fastgate runs the tests of every project and every agent through one queue on \
@@ -45,7 +45,6 @@ pub(in crate::commands::setup) fn reserve(machine: &Machine) -> Def {
         .chain(cores.map(manual).into_iter().flatten())
         .collect(),
         recommended: 0,
-        also: None,
         names: |value, machine| {
             let used = written(value)
                 .zip(machine.threads)

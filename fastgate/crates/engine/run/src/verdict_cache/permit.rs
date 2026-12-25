@@ -20,7 +20,7 @@ impl From<&str> for Reason {
     }
 }
 
-const ALWAYS_RUNS: &str = "the target sets `cache-inputs = \"never\"`, so it always runs";
+const ALWAYS_RUNS: &str = "the target says `reuse: false`, so it always runs";
 
 /// Why `target` may reuse no pass in a run that reuses passes, or `None` when it may. Every runner asks here
 /// and nowhere else.
@@ -180,7 +180,7 @@ mod tests {
             (
                 format!("{COMMAND}cache-inputs = \"never\"\n"),
                 "",
-                "\"never\"",
+                "`reuse: false`",
             ),
             (COMMAND.to_owned(), external, "external tree"),
             (format!("{rust}case-wrap = [\"env\"]\n"), "", "`case-wrap`"),

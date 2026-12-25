@@ -95,7 +95,10 @@ fn claude_code_finds_its_user_and_project_skill_folders() {
         world.skill(folder);
         let got = nudge("Claude Code", &world.places());
         assert_eq!(got.state, Found::Installed, "{folder}");
-        assert!(got.line.contains("load it before you edit fastgate.toml"));
+        assert!(
+            got.line
+                .contains("load it before you edit a file in .fastgate/")
+        );
     }
 }
 

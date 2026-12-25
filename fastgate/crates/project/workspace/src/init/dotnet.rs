@@ -1,7 +1,8 @@
 //! .NET: the one solution in the highest folder that has any, when it holds a test project.
 
-use super::tree::{folder, name, within};
-use super::{Scan, text, unity};
+use super::tree::{name, within};
+use super::{Scan, Suite, unity};
+use crate::config::form::keys::words::Language;
 use crate::config::keys::target::Runner;
 
 /// What a project file of tests names: its own mark, the test host, or a test framework.
@@ -40,12 +41,7 @@ pub(super) fn find(scan: &mut Scan<'_>) {
             if !files.iter().filter(held).any(is_test) {
                 return scan.leave(solution, "no project in it names a test framework");
             }
-            let line = ["dotnet", "test", name(solution)];
-            let mut config = scan.suite(Runner::Dotnet, folder(solution), &line);
-            if config.runner == Runner::Dotnet {
-                config.project_file = Some(text(solution));
-            }
-            scan.add("dotnet", solution, config);
+            scan.suite(Language::CSharp, solution, Runner::Dotnet, Suite::default());
         }
         _ => scan.leave(
             solutions[0],

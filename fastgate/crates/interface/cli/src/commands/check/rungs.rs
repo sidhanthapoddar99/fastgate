@@ -2,13 +2,13 @@
 //! an edit to a file of that language.
 
 use crate::commands::native_check::Kind;
+use fastgate_base::config_files::PROJECT;
 use fastgate_diag::Diagnostic;
 use fastgate_diag::codes::lint::{ONE_RUNG, WAIVER_MATCHES_NOTHING};
 use fastgate_workspace::check::{Language, Tool, Unit};
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::config::keys::gate::GateRung;
 use fastgate_workspace::select::Rung;
-use std::fmt::Write as _;
 
 /// A native unit that covers its language's files on one gate rung.
 struct Covers<'a> {
@@ -79,7 +79,7 @@ pub(super) fn warnings(loaded: &Loaded, tracked: &[String]) -> Vec<Diagnostic> {
         .collect()
 }
 
-/// One warning per `[gate.without-paths]` glob that no tracked file matches, at the glob, because
+/// One warning per `except` glob of a lint or type check that no tracked file matches, at the glob, because
 /// such a glob is stale or misspelled and waives nothing it was meant to.
 pub(super) fn stale_waivers(loaded: &Loaded, tracked: &[String]) -> Vec<Diagnostic> {
     let without = &loaded.config.gate_without_paths;
@@ -100,7 +100,7 @@ pub(super) fn stale_waivers(loaded: &Loaded, tracked: &[String]) -> Vec<Diagnost
                 .filter(|(_, seen)| !seen)
                 .map(move |(pattern, _)| {
                     let why = format!(
-                        "the `gate.without-paths.{}` glob `{}` matches no tracked file",
+                        "the `except` below `{}` has the glob `{}`, which matches no tracked file",
                         rung.name(),
                         pattern.glob
                     );
@@ -134,58 +134,24 @@ fn warning(loaded: &Loaded, one: &Covers<'_>, missing: GateRung) -> Diagnostic {
     Diagnostic::warning(&ONE_RUNG, cause)
         .at(loaded.config.model.targets[one.name].source.clone())
         .note(format!(
-            "add this unit beside `{}`, or name the {} rung in `[gate] without`:\n{}",
-            one.name,
+            "{}, or name `{}` in `gate.without` in `{PROJECT}`",
+            advice(one.language, missing),
             missing.name(),
-            table(loaded, one, missing)
         ))
 }
 
-/// The unit to add beside the one-rung unit, in its boundary's file, which names no boundary: the
-/// unit's folder, launcher and follows, with the usual tool of the missing rung. The executable
-/// keeps its folder, and the version is copied only for the same tool.
-fn table(loaded: &Loaded, one: &Covers<'_>, missing: GateRung) -> String {
-    let (unit, rung) = (one.unit, missing.name());
-    let tool = Tool::usual(one.language, missing);
-    let same = tool == unit.tool;
-    let base = one.name.strip_suffix(unit.tool.name());
-    let new = match base.and_then(|base| base.strip_suffix('-')) {
-        Some(base) if !same => format!("{base}-{}", tool.name()),
-        _ => format!("{}-{rung}", one.name),
-    };
-    let mut out = format!("[target.{new}]\n");
-    let written = loaded
-        .project
-        .target
-        .get(one.name)
-        .map(|target| &target.value);
-    let _ = writeln!(out, "runner = {:?}\nrung = {rung:?}", tool.name());
-    if !unit.root.is_empty() {
-        let _ = writeln!(out, "root = {:?}", unit.root);
+/// What gives the language the missing rung: the usual tool in the language's file, or, for Rust,
+/// which has its tools always, the line that turned the check off.
+fn advice(language: Language, missing: GateRung) -> String {
+    let rung = missing.name();
+    if language == Language::Rust {
+        return format!("take `{rung}: false` out");
     }
-    if !unit.launcher.is_empty() {
-        let _ = writeln!(out, "launcher = {:?}", unit.launcher);
-    }
-    if let Some(executable) = &unit.executable {
-        let path = match executable.rsplit_once('/') {
-            _ if same => executable.clone(),
-            Some((folder, _)) => format!("{folder}/{}", tool.executable()),
-            None => tool.executable().to_owned(),
-        };
-        let _ = writeln!(out, "executable = {path:?}");
-    }
-    if same {
-        let _ = writeln!(out, "version = {:?}", unit.version);
-    } else {
-        let program = tool.executable();
-        let _ = writeln!(out, "version = \"…\"  # what `{program} --version` prints");
-    }
-    let follows = written.map_or(&[][..], |target| &target.follows[..]);
-    if !follows.is_empty() {
-        let names: Vec<_> = follows.iter().map(|name| &name.value).collect();
-        let _ = writeln!(out, "follows = {names:?}");
-    }
-    out
+    format!(
+        "write `tools: {{ {rung}: {} }}` in `.fastgate/languages/{}.yaml`",
+        Tool::usual(language, missing).name(),
+        language.name().to_lowercase()
+    )
 }
 
 #[cfg(test)]

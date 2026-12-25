@@ -206,12 +206,11 @@ fn bare_prose_names_are_distinguished_from_examples_and_mentions() {
 }
 
 #[test]
-fn the_selection_topic_applies_reads_and_rules_to_one_path() {
+fn the_selection_topic_applies_reads_and_boundaries_to_one_path() {
     let topic = crate::commands::help::topics::find("selection").expect("selection topic");
     let body = topic.body();
     for expected in [
-        "A target's reads can select it",
-        "the first [[rule]] that matches the path",
+        "The `reads` of a group select it",
         "Each boundary that counts the edited path",
         "fastgate plan --explain docs/api.md",
     ] {

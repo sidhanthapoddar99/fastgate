@@ -26,7 +26,7 @@ const SHOW: Doc = Doc {
         },
         Example {
             run: "fastgate config show --config-dir .fastgate-settings --tier heavy --budget 1m --set test.fail-fast=false",
-            does: "Read the machine settings from a named folder and override the tier and budget",
+            does: "Read the settings of this computer from a named folder and set two limits",
         },
     ],
     failing: &[
@@ -36,7 +36,7 @@ const SHOW: Doc = Doc {
         },
         Example {
             run: "fastgate config show --config-dir missing-dir",
-            does: "Exit 2: the named settings directory has no fastgate.toml",
+            does: "Exit 2: the named settings folder has no fastgate.yaml",
         },
     ],
     related: &["config schema", "check"],
@@ -51,15 +51,15 @@ const EXPLAIN: Doc = Doc {
     examples: &[
         Example {
             run: "fastgate config explain test.budget --config fastgate.toml --tier heavy --budget 1m --set test.fail-fast=false",
-            does: "What the time budget is and where the named project gets it with these flags",
+            does: "What the time limit of one test is, and where the named project gets it with these flags",
         },
         Example {
             run: "fastgate config explain target.web.covered-by",
-            does: "What a target's covered-by key does",
+            does: "What the `case-limit` of a group of tests does",
         },
         Example {
             run: "fastgate config explain t general.tier",
-            does: "Which file and table won a setting for one target, and what lost",
+            does: "Which file won a setting for one target, and what lost",
         },
     ],
     failing: &[Example {
@@ -78,15 +78,15 @@ const SCHEMA: Doc = Doc {
     examples: &[
         Example {
             run: "fastgate config schema",
-            does: "The JSON Schema of fastgate.toml, for an editor",
+            does: "The JSON Schema of .fastgate/fastgate.yaml, for an editor",
         },
         Example {
             run: "fastgate config schema --boundary",
-            does: "The JSON Schema of a boundary's file, .fastgate/boundaries/<name>.toml",
+            does: "The JSON Schema of a boundary's file, .fastgate/boundaries/<name>.yaml",
         },
         Example {
             run: "fastgate config schema --resource",
-            does: "The JSON Schema of one YAML resource file",
+            does: "The JSON Schema of a file of services, .fastgate/resources/<name>.yaml",
         },
     ],
     failing: &[Example {
@@ -150,11 +150,10 @@ fn show_command() -> Command {
     Command::new("show")
         .about("Every value set, with its source and what it overrides")
         .long_about(
-            "Every value some layer set, with the file, line and column, the variable or \
-             the flag it came from, and the lower layers it overrides. Layers, lowest \
-             first: built-in defaults, the global config, fastgate.toml with its includes \
-             and the .fastgate/ folder, fastgate.extra.json, fastgate.local.toml with \
-             .fastgate/local/*.toml, FASTGATE_* variables, flags.",
+            "Every value some layer set, with the file, line and column, the variable or the flag \
+             it came from, and the lower layers it overrides. Layers, lowest first: built-in \
+             defaults, ~/.fastgate/, .fastgate/fastgate.yaml with .fastgate/languages/, \
+             .fastgate/local/, the boundary, its group of tests, FASTGATE_* variables, flags.",
         )
         .arg(
             Arg::new("effective")
@@ -168,12 +167,12 @@ fn show_command() -> Command {
 
 fn explain_command() -> Command {
     Command::new("explain")
-        .about("What a config key does, or which file and table won a setting for one target")
+        .about("What a config key does, or which file won a setting for one target")
         .arg(
             Arg::new("first")
                 .value_name("KEY|TARGET")
                 .required(true)
-                .help("A dotted key (general.tier, target.<name>.reaches), or a target name followed by a key"),
+                .help("A dotted key (checks.case-limit, <boundary>.<test>.limit), or a target name followed by a key"),
         )
         .arg(
             Arg::new("key")
@@ -187,9 +186,7 @@ fn explain_command() -> Command {
 
 fn schema_command() -> Command {
     Command::new("schema")
-        .about(
-            "Print the JSON Schema of one of the project's config files, or of the global config",
-        )
+        .about("Print the JSON Schema of one of the project's config files, or of this computer's")
         .arg(
             Arg::new("resource")
                 .long("resource")
@@ -202,7 +199,7 @@ fn schema_command() -> Command {
                 .long("boundary")
                 .action(ArgAction::SetTrue)
                 .conflicts_with_all(["global", "fragment"])
-                .help("The schema of a boundary's file, .fastgate/boundaries/<name>.toml"),
+                .help("The schema of a boundary's file, .fastgate/boundaries/<name>.yaml"),
         )
         .arg(
             Arg::new("global")
@@ -295,7 +292,7 @@ fn show_config(
         .field("effective", is_effective)
         .field("values", &rows)
         .diagnostics(diagnostics)
-        .next("fastgate config explain general.tier"))
+        .next("fastgate config explain checks.case-limit"))
 }
 
 #[derive(Serialize)]

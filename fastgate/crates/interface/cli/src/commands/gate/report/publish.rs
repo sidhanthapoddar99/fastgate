@@ -252,7 +252,7 @@ impl Report {
         if !left_out.is_empty() {
             let _ = write!(
                 text,
-                ", without {}: `[gate] without` leaves it out",
+                ", without {}: `gate.without` leaves it out",
                 names(left_out)
             );
         }
@@ -306,7 +306,7 @@ mod tests {
     #[test]
     fn the_verdict_line_names_the_rungs_without_a_unit_and_why() {
         let missing = "the config has no unit there";
-        let left = "`[gate] without` leaves it out";
+        let left = "`gate.without` leaves it out";
         for (rungs, exit, said) in [
             (
                 [Some(false), Some(false)],

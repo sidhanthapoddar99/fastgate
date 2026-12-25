@@ -124,10 +124,7 @@ fn the_words_beside_a_bar_are_whole_and_the_bar_takes_the_rest() {
     }
     stage.press("?");
     let help = stage.screen(200, 60);
-    assert!(
-        help.contains("a smaller threads in [target.long]"),
-        "{help}"
-    );
+    assert!(help.contains("`parallel: false` for long"), "{help}");
 }
 
 /// A run that keeps more cores busy than its share beside one that uses little of a larger one.

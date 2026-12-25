@@ -534,7 +534,7 @@ impl<'a> Run<'a> {
             self.looked.insert(part.to_owned());
             self.refuse(
                 part,
-                "the selected targets run this part after different steps",
+                "the selected targets run this part after different recipes",
             );
         }
     }
@@ -1051,7 +1051,7 @@ impl<'a> Run<'a> {
         Ok("the report did not prove a complete zero-retry pass")
     }
 
-    /// The `rewrites` line that declares `files`, relative to the checkout's top, with `more`
+    /// The `writes` line that declares `files`, relative to the checkout's top, with `more`
     /// past them, for those in the project's folder, where the line's paths begin. What Git lists
     /// in the project is asked only when a folder is to be judged, and from the listing the
     /// process kept when there is one. A listing that cannot be had folds nothing.
@@ -1065,14 +1065,7 @@ impl<'a> Run<'a> {
         rewrites::rewrites(Path::new(&repo.prefix), files, more, listed)
     }
 
-    /// The file that defines `target`, where its new lines go.
-    fn config_of(&self, target: &str) -> String {
-        let found = self.loaded.config.model.targets.get(target);
-        let file = found.map(|target| target.source.file.display().to_string());
-        file.unwrap_or_else(|| "its config".to_owned())
-    }
-
-    /// `why` no pass of `target` is stored, with the `rewrites` line that settles it when the
+    /// `why` no pass of `target` is stored, with the `writes` line that settles it when the
     /// files it names were put back.
     fn offer_rewrites(
         &self,
@@ -1097,11 +1090,12 @@ impl<'a> Run<'a> {
         } else {
             "them"
         };
+        let spot = self.loaded.spot(target);
         let mut text = format!(
-            "{why_ends}. If `{target}` writes {it}, commit these lines in {}:\n[target.{target}]\n\
-             {}\nOnly add this if this target is the only writer of the file during its run",
-            self.config_of(target),
-            offer.line
+            "{why_ends}. If `{target}` writes {it}, commit these lines in {}:\n{}\nOnly add this \
+             if this target is the only writer of the file during its run",
+            spot.file.display(),
+            spot.lines("writes", &offer.list),
         );
         if let Some(note) = offer.note {
             text.push_str(&format!(". {note}"));

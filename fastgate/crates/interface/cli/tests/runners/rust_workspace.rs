@@ -89,7 +89,7 @@ fn native_cargo_uses_disk_when_the_ram_budget_is_zero() {
     assert_eq!(target["build_placement"], "disk", "{doc}");
     assert!(target["build_placement_reason"].is_string());
     if !common::guard_off() {
-        let reason = "the configured machine RAM build budget is zero";
+        let reason = "`ram.budget` in `~/.fastgate/fastgate.yaml` is zero";
         assert_eq!(target["build_placement_reason"], reason);
     }
     assert!(sample.dir.path().join("target/debug").is_dir());

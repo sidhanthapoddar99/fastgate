@@ -23,12 +23,12 @@ pub(super) fn args() -> [Arg; 5] {
         Arg::new("cache")
             .long("cache")
             .action(ArgAction::SetTrue)
-            .help("Reuse the last pass of each unchanged target, unless `[cache] reuse = false` [default]"),
+            .help("Reuse the last pass of each unchanged target, unless the config says `reuse: false` [default]"),
         Arg::new("no-cache")
             .long("no-cache")
             .action(ArgAction::SetTrue)
             .conflicts_with("cache")
-            .help("Run every target and chosen case fresh, such as to look for a flaky test. An unchanged one otherwise answers from its last pass and starts nothing. In a gate that is also a target with `cache-inputs = \"never\". It saves no pass, so the next run answers only from passes saved before"),
+            .help("Run every target and chosen case fresh, such as to look for a flaky test. An unchanged one otherwise answers from its last pass and starts nothing. In a gate that is also a target with `reuse: false`. It saves no pass, so the next run answers only from passes saved before"),
         Arg::new("cache-shadow")
             .long("cache-shadow")
             .action(ArgAction::SetTrue)

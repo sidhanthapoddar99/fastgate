@@ -93,37 +93,11 @@ fn check_names_a_language_that_only_one_gate_rung_checks() {
         "Python",
         "`api-ruff`",
         "the typecheck rung",
-        "rung = \\\"typecheck\\\"",
+        "`tools: { typecheck: mypy }` in `.fastgate/languages/python.yaml`",
+        "`gate.without` in `.fastgate/fastgate.yaml`",
     ] {
         assert!(text.contains(said), "{said}: {warning}");
     }
-    assert!(
-        text.contains("runner = \\\"mypy\\\""),
-        "the unit to add: {warning}"
-    );
-    assert!(text.contains("root = \\\"api\\\""), "its folder: {warning}");
-}
-
-/// A boundary's own file refuses a `boundary` key on its targets, so the unit to add names none.
-#[test]
-fn the_unit_to_add_in_a_boundary_file_names_no_boundary() {
-    let found = one_rung(CONFIG);
-    let text = found.first().expect("a warning").to_string();
-    assert!(!text.contains("boundary ="), "{text}");
-}
-
-#[test]
-fn the_unit_to_add_keeps_the_folder_of_the_units_executable() {
-    let config = CONFIG.replace(
-        "root = \"api\"\n",
-        "root = \"api\"\nexecutable = \".venv/bin/ruff\"\n",
-    );
-    let found = one_rung(&config);
-    let text = found.first().expect("a warning").to_string();
-    assert!(
-        text.contains("executable = \\\".venv/bin/mypy\\\""),
-        "{text}"
-    );
 }
 
 #[test]
@@ -186,8 +160,7 @@ fn a_typecheck_clippy_unit_still_needs_a_lint_unit() {
         "Rust",
         "`core-clippy`",
         "the lint rung",
-        "runner = \\\"clippy\\\"",
-        "version = \\\"0.1.100\\\"",
+        "take `lint: false` out",
     ] {
         assert!(text.contains(said), "{said}: {text}");
     }
@@ -232,7 +205,7 @@ fn check_warns_about_a_waiver_that_matches_no_tracked_file() {
     let text = stale[0].to_string();
     assert_eq!(stale[0]["severity"], "warning", "{text}");
     assert!(text.contains("`api/gone/**`"), "{text}");
-    assert!(text.contains("gate.without-paths.typecheck"), "{text}");
+    assert!(text.contains("the `except` below `typecheck`"), "{text}");
 }
 
 /// A waiver under one named folder loads, braces and wildcards after that folder included.

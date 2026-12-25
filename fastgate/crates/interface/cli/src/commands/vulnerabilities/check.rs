@@ -58,7 +58,7 @@ impl Project {
                 &policy,
                 About::Off,
                 "this machine checks no project".to_owned(),
-                "set `enabled = true` under `[vulnerabilities]` in fastgate's global config"
+                "write `vulnerabilities: { enabled: true }` in `~/.fastgate/fastgate.yaml`"
                     .to_owned(),
             ));
         }

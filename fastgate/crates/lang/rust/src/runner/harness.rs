@@ -80,7 +80,7 @@ pub(super) fn discover(
     if let Some(path) = modules.missing() {
         return Err(incomplete(
             ctx,
-            format!("no eligible native Rust case matches `case-prefixes` entry `{path}`"),
+            format!("no test matches `{path}`, which `only` names"),
         ));
     }
     Ok(inventory)

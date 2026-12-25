@@ -28,7 +28,7 @@ pub(crate) const SPEC: Spec = Spec {
         examples: &[
             Example {
                 run: "fastgate check",
-                does: "Check the config found from this folder, and its rules against the tracked files",
+                does: "Check the config found from this folder, and its paths against the tracked files",
             },
             Example {
                 run: "fastgate check --config fastgate.toml --tier heavy --budget 1m",
@@ -73,16 +73,15 @@ pub(crate) const SPEC: Spec = Spec {
 
 fn command() -> Command {
     Command::new("check")
-        .about("Check the config: every key, type, value, name and glob, and the rules against the tracked files")
+        .about("Check the config: every key, type, value, name and glob, and the paths against the tracked files")
         .long_about(
-            "Check the config: every key, type, value, name and glob, and the rules against the \
+            "Check the config: every key, type, value, name and glob, and the paths against the \
              tracked files. Name each project with tests that no target covers, and suggest a \
-             single integration harness for Rust crates with multiple tracked test binaries. \
-             With --reads TARGET, run that target once, fresh, under a watch of the whole \
-             checkout instead, and list each file it opened that its pass does not count, with \
-             the line to add: a file in the target's boundary or one it uses goes in that \
-             boundary's `include`, any other file in the target's `reads`. It stores no pass. \
-             Only Linux can watch, and a file another program reads meanwhile shows up too.",
+             single integration harness for Rust crates with multiple tracked test binaries. With \
+             --reads TARGET, run that target once, fresh, under a watch of the whole checkout \
+             instead, and list each file it opened that its pass does not count, with the lines to \
+             add to the `reads` of the target. It stores no pass. Only Linux can watch, and a file \
+             another program reads meanwhile shows up too.",
         )
         .args(load_args()).arg(crate::commands::load_args::set_arg())
         .arg(

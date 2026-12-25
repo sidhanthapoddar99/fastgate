@@ -1,7 +1,8 @@
 //! C and C++: each top `CMakeLists.txt` whose tree declares tests.
 
 use super::tree::{folder, join, within};
-use super::{Scan, blank, text};
+use super::{Scan, Suite};
+use crate::config::form::keys::words::Language;
 use crate::config::keys::target::Runner;
 
 const MANIFEST: &str = "CMakeLists.txt";
@@ -17,13 +18,6 @@ pub(super) fn find(scan: &mut Scan<'_>) {
         if !declares_tests(scan, at) {
             continue;
         }
-        if !(scan.built)(Runner::Cmake) {
-            scan.leave(
-                file,
-                "this version cannot run CTest; a `command` target can hold your line",
-            );
-            continue;
-        }
         let presets = scan
             .tree
             .read(&join(at, "CMakePresets.json"))
@@ -31,13 +25,11 @@ pub(super) fn find(scan: &mut Scan<'_>) {
         if presets.contains("\"testPresets\"") {
             scan.leave(
                 file,
-                "it has test presets; name one as `preset` on a `cmake` target",
+                "it has test presets; name one as `preset` in .fastgate/languages/c.yaml",
             );
             continue;
         }
-        let mut config = blank(Runner::Cmake);
-        config.source = (!at.is_empty()).then(|| text(at));
-        scan.add("cmake", file, config);
+        scan.suite(Language::C, file, Runner::Cmake, Suite::default());
     }
 }
 

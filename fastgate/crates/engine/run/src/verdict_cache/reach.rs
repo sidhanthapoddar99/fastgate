@@ -516,7 +516,9 @@ impl Reach {
     pub(super) fn data_note(&self) -> String {
         self.declarations
             .iter()
-            .map(|(source, name)| format!(". cache.data-names treats {name} in {source} as data"))
+            .map(|(source, name)| {
+                format!(". `checks.data-names` says that {name} in {source} is data")
+            })
             .collect()
     }
 

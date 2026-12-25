@@ -21,12 +21,12 @@ impl Project {
             return Self::only_one(&file);
         }
         if !file.is_file() {
-            return Err(format!("its `project-file` {} is no file", file.display()));
+            return Err(format!("its `project` {} is no file", file.display()));
         }
         let solution = is(&file, &SOLUTIONS) || is(&file, &["slnf"]);
         if !solution && !is(&file, &PROJECTS) {
             return Err(format!(
-                "its `project-file` {} is no solution and no project",
+                "its `project` {} is no solution and no project",
                 file.display()
             ));
         }
@@ -55,7 +55,7 @@ impl Project {
                     let names = found.iter().filter_map(|file| file.file_name());
                     let names: Vec<_> = names.map(|name| name.to_string_lossy()).collect();
                     return Err(format!(
-                        "{} holds {}: name one with `project-file`",
+                        "{} holds {}: name one with `project`",
                         folder.display(),
                         names.join(" and ")
                     ));
@@ -63,7 +63,7 @@ impl Project {
             }
         }
         Err(format!(
-            "{} holds no solution and no project: name one with `project-file`",
+            "{} holds no solution and no project: name one with `project`",
             folder.display()
         ))
     }

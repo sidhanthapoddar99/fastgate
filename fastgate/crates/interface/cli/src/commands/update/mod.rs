@@ -69,9 +69,9 @@ fn command() -> Command {
              that release, also an older one. --check only says what there is. It refuses while a \
              run holds or waits for a share of this machine. On a terminal, fastgate also looks \
              once a day beside a person's run and in the live view, and says when a newer release \
-             is out; `general.check-updates = false` in fastgate.toml in fastgate's home turns \
-             that off. On Windows it does not replace itself yet: it names the release's page \
-             and the file to download there.",
+             is out; `check-updates: false` in `~/.fastgate/fastgate.yaml` turns that off. On \
+             Windows it does not replace itself yet: it names the release's page and the file to \
+             download there.",
         )
         .arg(
             Arg::new("release")

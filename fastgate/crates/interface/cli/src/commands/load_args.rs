@@ -10,7 +10,7 @@ use std::{ffi::OsString, path::PathBuf};
 
 pub(crate) const HOME_VAR: EnvVar = EnvVar {
     name: fastgate_base::env::HOME_ENV,
-    meaning: "the home folder, which holds the global fastgate.toml",
+    meaning: "the home folder, which holds this computer's fastgate.yaml",
     default: Some(fastgate_store::DEFAULT_TEXT),
 };
 
@@ -114,7 +114,7 @@ pub(crate) fn config_file_arg() -> Arg {
             .long("config")
             .value_name("PATH")
             .value_parser(clap::value_parser!(PathBuf))
-            .help("The project file to read [default: the first fastgate.toml in this folder or above, up to the checkout root]")
+            .help("The project file to read [default: the first .fastgate/fastgate.yaml in this folder or above, up to the checkout root]")
 }
 
 pub(crate) fn config_dir_arg() -> Arg {
@@ -122,7 +122,7 @@ pub(crate) fn config_dir_arg() -> Arg {
         .long("config-dir")
         .global(true)
         .value_name("DIR")
-        .help("Read machine settings from DIR [default: the fastgate home]")
+        .help("Read this computer's settings from DIR [default: the fastgate home]")
 }
 
 /// Every `FASTGATE_*` variable some command declares, so a variable none reads gets a warning. And

@@ -29,7 +29,7 @@ fn hints(project: &Project, word: &str) -> Vec<String> {
 /// A target that counts every listed file misses no edit to what the step reads.
 #[test]
 fn check_names_a_step_without_inputs_before_a_narrow_boundary() {
-    let found = hints(&project(STEPPED), "the step `schema`");
+    let found = hints(&project(STEPPED), "the recipe `schema`");
     let [hint] = found.as_slice() else {
         panic!("one hint: {found:?}")
     };
@@ -39,5 +39,5 @@ fn check_names_a_step_without_inputs_before_a_narrow_boundary() {
     );
     assert!(hint.contains("fastgate check --reads ui"), "{hint}");
     let named = format!("{STEPPED}inputs = ['api/schema.sql']\n");
-    assert_eq!(hints(&project(&named), "the step `schema`"), [""; 0]);
+    assert_eq!(hints(&project(&named), "the recipe `schema`"), [""; 0]);
 }

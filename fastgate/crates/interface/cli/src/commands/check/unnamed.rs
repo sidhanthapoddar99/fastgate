@@ -33,9 +33,8 @@ fn text(names: &[String]) -> String {
     }
     format!(
         "the command and variables of the CMake test program(s) {} name no file, so a pass they \
-         keep rests on their `[cmake]` entry in .fastgate/reads.toml: list there each file they \
-         open outside their working folder, each program they start and each library they load \
-         by name",
+         keep rests on their `reads`: list there each file they open outside their working folder, \
+         each program they start and each library they load by name",
         shown.join(", ")
     )
 }

@@ -7,7 +7,7 @@ use std::fmt::{self, Display, Formatter};
 /// Between what failed and the path of its log.
 const LOG: &str = "; see ";
 
-/// A step that failed, as one sentence: ``step `gen` failed: <why>; see <log>``.
+/// A recipe that failed, as one sentence: ``recipe `gen` failed: <why>; see <log>``.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Failed<'a> {
     pub step: &'a str,
@@ -18,7 +18,7 @@ pub struct Failed<'a> {
 
 impl Display for Failed<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(f, "step `{}` failed", self.step)?;
+        write!(f, "recipe `{}` failed", self.step)?;
         self.rest(f)
     }
 }
@@ -31,9 +31,13 @@ impl<'a> Failed<'a> {
         self.log.map_or(Ok(()), |log| write!(f, "{LOG}{log}"))
     }
 
-    /// Reads the sentence back. `None` for any other text.
+    /// Reads the sentence back, also as a run of fastgate 0.8 kept it, which said `step`. `None`
+    /// for any other text.
     fn read(text: &'a str) -> Option<Self> {
-        let (step, rest) = text.strip_prefix("step `")?.split_once("` failed")?;
+        let named = ["recipe `", "step `"]
+            .iter()
+            .find_map(|word| text.strip_prefix(word))?;
+        let (step, rest) = named.split_once("` failed")?;
         let (why, log) = match rest.rsplit_once(LOG) {
             Some((why, log)) => (why, Some(log)),
             None => (rest, None),

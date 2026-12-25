@@ -13,11 +13,13 @@ pub mod build;
 pub mod catalogue;
 pub mod de;
 pub mod edit;
+pub mod form;
 pub mod keys;
 pub mod load;
 pub mod migrate;
 pub mod secret;
 pub mod session_environment;
+pub mod spot;
 pub mod tree;
 pub mod view;
 

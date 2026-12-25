@@ -1,9 +1,10 @@
 //! Python: each folder with pytest's own settings, or with pytest among its dependencies, and a
-//! test file.
+//! test file, and each other project that a tool of the repository checks.
 
-use super::Scan;
 use super::links::Project;
-use super::tree::{folder, join, upward, within};
+use super::tree::{folder, join, within};
+use super::{Scan, Suite};
+use crate::config::form::keys::words::Language;
 use crate::config::keys::target::Runner;
 use crate::imports::python::is_test_file;
 use std::collections::BTreeSet;
@@ -38,11 +39,19 @@ pub(super) fn find(scan: &mut Scan<'_>) {
         let source = join(at, file);
         if scan.tree.under(at).any(is_test_file) {
             taken.push(at);
-            let python = python(scan, at);
-            let config = scan.suite(Runner::Pytest, at, &[&python, "-m", "pytest"]);
-            scan.add("python", &source, config);
-        } else {
-            scan.leave(&source, "pytest, and no test file");
+            scan.suite(Language::Python, &source, Runner::Pytest, Suite::default());
+        }
+    }
+    let manifests = scan.tree.named("pyproject.toml");
+    for &file in &manifests {
+        let at = folder(file);
+        let text = scan.tree.read(file).unwrap_or_default();
+        // The packages of a workspace speak for themselves.
+        let others = manifests
+            .iter()
+            .any(|other| *other != file && within(other, at));
+        if !(others && text.contains("[tool.uv.workspace]")) {
+            scan.without_tests(Language::Python, file, &[".py"]);
         }
     }
 }
@@ -69,20 +78,6 @@ fn needs_pytest(scan: &mut Scan<'_>, at: &str) -> bool {
         paths: Vec::new(),
     });
     needed
-}
-
-/// The Python of uv's environment, which lies beside its lockfile. `uv run` may install packages,
-/// so that program starts by itself.
-fn python(scan: &Scan<'_>, at: &str) -> String {
-    let program = if cfg!(windows) {
-        "Scripts/python.exe"
-    } else {
-        "bin/python"
-    };
-    match upward(at).position(|dir| scan.tree.has(dir, "uv.lock")) {
-        Some(up) => format!("{}.venv/{program}", "../".repeat(up)),
-        None => "python".into(),
-    }
 }
 
 /// The names of every dependency of every group.

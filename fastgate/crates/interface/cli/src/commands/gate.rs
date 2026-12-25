@@ -77,7 +77,7 @@ pub(crate) const SPEC: Spec = Spec {
             (0, "all requested checks passed"),
             (
                 1,
-                "a rung failed and stopped the ladder, or a package has a vulnerability that `[vulnerabilities] fail-on` calls red",
+                "a rung failed and stopped the ladder, or a package has a vulnerability that `vulnerabilities.fail-on` calls red",
             ),
             (2, "the command line is invalid"),
             (
@@ -108,7 +108,7 @@ fn command() -> Command {
         .arg(toggle("all", "Check every default and affected target"))
         .arg(toggle(
             "cache",
-            "Reuse the last pass of each unchanged target, typecheck, Clippy and rustfmt unit, unless `[cache] reuse = false` [default]",
+            "Reuse the last pass of each unchanged target, typecheck, Clippy and rustfmt unit, unless the config says `reuse: false` [default]",
         ))
         .arg(
             toggle(

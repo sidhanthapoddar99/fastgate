@@ -81,12 +81,14 @@ pub fn warning(
         more => format!(" and {more} more, which `fastgate check` names"),
     };
     let shown = &paths[..paths.len().min(most)];
+    let file = loaded.spot(target).file;
+    let file = file.display();
     Some(Diagnostic::warning(
         &COMPILED_READ,
         format!(
             "the build of `{target}` reads files that its boundary and `reads` leave out: \
              {}{more}. An edit to one selects `{target}` only where fastgate has seen such a \
-             build. For every machine, add them to `reads` of [target.{target}], or a boundary \
+             build. For every machine, add them to `reads` of `{target}` in {file}, or a boundary \
              that holds them to `uses`",
             list(shown)
         ),

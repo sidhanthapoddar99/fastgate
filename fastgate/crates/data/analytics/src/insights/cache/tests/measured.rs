@@ -201,12 +201,12 @@ fn a_limit_that_the_project_set_far_too_high_has_the_one_that_would_do() {
     assert_eq!(
         said,
         [
-            "Set `timeout = \"15m\"` for t. It is 45m now, in `fastgate.toml` line 12, and the \
-             longest of 10 full runs over 9 days took 3m20s. So a target that hangs holds a run \
+            "Set `limit: 15m` for t. It is 45m now, in `fastgate.toml` line 12, and the longest \
+             of 10 full runs over 9 days took 3m20s. So a target that hangs holds a run \
              up for 45m00s.",
-            "Set `budget = \"10s\"` for t. It is 1m now, in `fastgate.toml` line 12, and the \
+            "Set `case-limit: 10s` for t. It is 1m now, in `fastgate.toml` line 12, and the \
              longest test of 10 full runs over 9 days took 2.0s. A test is stopped at three times \
-             the budget, so one that hangs holds a run up for 3m00s."
+             this limit, so one that hangs holds a run up for 3m00s."
         ]
     );
     assert_eq!(
@@ -262,7 +262,7 @@ fn a_target_that_was_never_red_is_named_with_its_cost_and_its_runs() {
         found.message,
         "Look at what t guards, and run it less often if that seldom changes. It was never red in \
          100 full runs over 7 days, and costs 10m00s a week. That does not show that it guards \
-         nothing. `selection = \"opt-in\"` leaves it out of a plain `fastgate run` and of the \
+         nothing. `when: asked` leaves it out of a plain `fastgate run` and of the \
          gate, and `fastgate run t` still runs it."
     );
     assert_eq!(most_wins(&found), None);

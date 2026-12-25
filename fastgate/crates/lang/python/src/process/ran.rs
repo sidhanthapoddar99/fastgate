@@ -238,7 +238,7 @@ impl Ran {
         let (reported, why) = match slow {
             Some(_) => (
                 Reported::TimedOut,
-                "the case ran longer than three times its budget".to_owned(),
+                "the case ran longer than three times its `case-limit`".to_owned(),
             ),
             None => (
                 Reported::Failed,

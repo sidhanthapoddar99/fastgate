@@ -57,7 +57,7 @@ impl PreparationChange {
     fn describe(&self, when: &str) -> String {
         let action = match self.outcome {
             PreparationOutcome::Blocked => "The consumer could not start.",
-            PreparationOutcome::Retried => "The steps ran again.",
+            PreparationOutcome::Retried => "The recipes ran again.",
             PreparationOutcome::Unproven => "The inputs could not be verified.",
         };
         let step = self.step.escape_debug();

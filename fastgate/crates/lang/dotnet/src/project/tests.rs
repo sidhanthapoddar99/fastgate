@@ -36,10 +36,7 @@ fn a_folder_with_several_names_them_all() {
         (&["x.cs"][..], "no solution and no project"),
     ] {
         let why = found(files, None).unwrap_err();
-        assert!(
-            why.contains(names) && why.contains("`project-file`"),
-            "{why}"
-        );
+        assert!(why.contains(names) && why.contains("`project`"), "{why}");
     }
 }
 

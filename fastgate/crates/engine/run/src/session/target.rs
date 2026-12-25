@@ -660,8 +660,8 @@ pub(super) fn start_folder<'a>(
     }
     let shown = cwd.strip_prefix(root).unwrap_or(cwd).display();
     let why = format!(
-        "target `{name}` cannot start in `{shown}`, its `cwd`, because no such folder exists. A step it \
-needs must make it, or `cwd` must name a folder that exists"
+        "target `{name}` cannot start in `{shown}`, its `root`, because no such folder exists. A \
+recipe it needs must make it, or `root` must name a folder that exists"
     );
     Err(Diagnostic::error(&code::CANNOT_START, why)
         .next("fastgate config show")

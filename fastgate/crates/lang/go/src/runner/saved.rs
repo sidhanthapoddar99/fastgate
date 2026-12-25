@@ -102,7 +102,7 @@ fn withdrawn(
                 Ok(wide) => match wide.why(package).filter(|_| !rests(wide, package)) {
                     Some(why) => format!("its tests can read what Go does not see: {why}"),
                     None if ctx.run.budget.is_some_and(|budget| slowest > budget) => {
-                        "its saved time is over the budget".to_owned()
+                        "its saved time is over its `case-limit`".to_owned()
                     }
                     None => return None,
                 },

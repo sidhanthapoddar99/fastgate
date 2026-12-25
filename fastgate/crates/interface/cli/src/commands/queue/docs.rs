@@ -4,7 +4,7 @@ use crate::frame::spec::{Doc, EnvVar, Example};
 
 const HOME: EnvVar = EnvVar {
     name: fastgate_base::env::HOME_ENV,
-    meaning: "the home folder, which holds the global fastgate.toml and the peaks and output runs leave",
+    meaning: "the home folder, which holds this computer's fastgate.yaml and the peaks and output runs leave",
     default: Some(fastgate_store::DEFAULT_TEXT),
 };
 

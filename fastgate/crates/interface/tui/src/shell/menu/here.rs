@@ -13,7 +13,7 @@ use ratatui::text::Line;
 pub(super) const ROWS: u16 = 3;
 
 const NONE: &str =
-    "Open fastgate tui in a project, a folder with a fastgate.toml that has run, to filter by it.";
+    "Open fastgate tui in a project, a folder with .fastgate/ that has run, to filter by it.";
 
 /// The blank line, the folder, then the switch.
 pub(super) fn lines(app: &App, cx: &Cx<'_>, width: u16) -> Vec<Shown> {

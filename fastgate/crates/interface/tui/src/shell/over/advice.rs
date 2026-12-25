@@ -9,7 +9,7 @@ use crate::widgets::popup::{self, Popup, rule};
 use crate::widgets::wrapped;
 use ratatui::text::{Line, Span};
 
-const SAID: &str = "Enter takes these settings out of the machine's fastgate.toml, so fastgate's \
+const SAID: &str = "Enter takes these settings out of ~/.fastgate/fastgate.yaml, so fastgate's \
                     defaults hold. Every other key and comment stays.";
 
 /// The lines over the list: what Enter does, on at most two, and a rule.

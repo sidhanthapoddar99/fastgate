@@ -24,7 +24,7 @@ const PLUGIN: &str = "fastgate@sids-plugin-marketplace";
 /// The install command for every other agent.
 pub(crate) const NPX: &str = "npx skills add sidhanthapoddar99/fastgate --skill fastgate";
 
-const LOAD: &str = "load it before you edit fastgate.toml or read a failed run";
+const LOAD: &str = "load it before you edit a file in .fastgate/ or read a failed run";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]

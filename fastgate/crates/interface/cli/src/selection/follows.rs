@@ -64,9 +64,9 @@ pub(crate) fn passed_over(loaded: &Loaded, plan: &Plan, rung: Rung) -> Vec<Diagn
             Some(Diagnostic::warning(
                 &UNIT_NOT_FOLLOWED,
                 redactor.apply(&format!(
-                    "`{name}` did not run for `{path}`, a file of its own boundary, because its \
-                     `follows` replaces the boundary. Add \"{boundary}\" to `follows` to run it \
-                     for such a change"
+                    "`{name}` did not run for `{path}`, a file of its own boundary, because the \
+                     old config key `follows` replaces the boundary. Add \"{boundary}\" to \
+                     `follows` to run it for such a change"
                 )),
             ))
         })

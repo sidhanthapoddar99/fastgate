@@ -54,9 +54,9 @@ fn hint(step: &str, targets: &BTreeSet<&str>) -> String {
     }
     let first = targets.first().copied().unwrap_or_default();
     format!(
-        "the step `{step}` names no `inputs`. If it reads a file that Git tracks outside the \
-         boundary of {}, an edit to that file starts nothing again. Name what the step reads in \
-         its `inputs`. On Linux, `fastgate check --reads {first}` lists what the step and the \
+        "the recipe `{step}` names no `reads`. If it reads a file that Git tracks outside the \
+         boundary of {}, an edit to that file starts nothing again. Name what the recipe reads in \
+         its `reads`. On Linux, `fastgate check --reads {first}` lists what the recipe and the \
          tests open there",
         named.join(", ")
     )

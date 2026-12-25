@@ -3,7 +3,7 @@
 use super::*;
 
 const PROGRAM: &str = "scratch/rust/debug/helper.wasm";
-const OWNER: &str = "declared as target-dir by `builder`";
+const OWNER: &str = "that `builder` names as `target-dir`";
 
 fn fixture(preparation: bool) -> Sample {
     let edit = format!("echo new >> {PROGRAM}");

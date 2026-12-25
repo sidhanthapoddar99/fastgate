@@ -101,11 +101,11 @@ pub(crate) const SPEC: Spec = Spec {
         exit_codes: &[
             (
                 0,
-                "every selected case passed within its budget, or every changed path is ignored",
+                "every selected case passed within its `case-limit`, or every changed path is ignored",
             ),
             (
                 1,
-                "a case failed, ran over its budget, or a target's build failed",
+                "a case failed, ran over its `case-limit`, or a target's build failed",
             ),
             (
                 2,
@@ -146,13 +146,14 @@ fn command() -> Command {
     Command::new("run")
         .about("Run the selected targets and judge every test case")
         .long_about(
-            "Run named boundaries or targets, the ones changes since a ref reach, or \
-             every default target. Every case is judged on its own time against its target's \
-             budget, and the results are reconciled with the cases the runner listed, so a case \
-             with no result is never a pass. Each case's time goes into the home's store for \
-             `plan`, `times` and slowest-first order. By default a failure stops new work and \
-             fastgate runs the unrun cases in its module. The full output of each target is in its log. \
-             --delta selects from the supplied base, like --changed. Use --why to see Cargo and Go build-cache details.",
+            "Run named boundaries or targets, the ones changes since a ref reach, or every default \
+             target. Every case is judged on its own time against its target's `case-limit`, and \
+             the results are reconciled with the cases the runner listed, so a case with no result \
+             is never a pass. Each case's time goes into the home's store for `plan`, `times` and \
+             slowest-first order. By default a failure stops new work and fastgate runs the unrun \
+             cases in its module. The full output of each target is in its log. --delta selects \
+             from the supplied base, like --changed. Use --why to see Cargo and Go build-cache \
+             details.",
         )
         .arg(
             Arg::new("targets")
@@ -948,7 +949,7 @@ fn no_memory_kill(report: &session::Report) -> Result<(), String> {
     let steps = report
         .steps
         .iter()
-        .filter_map(|step| Some(("step", &step.name, step.why.as_ref()?)));
+        .filter_map(|step| Some(("recipe", &step.name, step.why.as_ref()?)));
     match targets
         .chain(steps)
         .find(|(_, _, why)| fastgate_exec::isolation::killed_for_memory(why))

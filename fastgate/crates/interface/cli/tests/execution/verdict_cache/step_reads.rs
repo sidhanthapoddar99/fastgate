@@ -370,7 +370,7 @@ fn an_installed_package_out_of_the_checkout_costs_the_pass_and_not_the_run() {
                 let row = target(&report, name);
                 assert!(row["reused"].is_null(), "{report}");
                 let why = row["cache"]["why"].as_str().unwrap_or_default();
-                assert!(why.contains("`s` names no `inputs`"), "{why}");
+                assert!(why.contains("`s` names no `reads`"), "{why}");
                 assert!(why.contains("node_modules/linked"), "{why}");
             }
         }

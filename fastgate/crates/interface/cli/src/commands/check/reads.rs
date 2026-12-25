@@ -114,7 +114,7 @@ fn report(
             gaps.push(format!("could not audit `{}` because {why}", audit.target));
         } else {
             unclassified.extend(audit.unclassified.iter().cloned());
-            files.extend(lines::found(&loaded.project, &audit.target, &audit.files));
+            files.extend(lines::found(loaded, &audit.target, &audit.files));
         }
         gaps.extend(audit.gaps.iter().cloned());
         for (root, counts) in &audit.roots {
@@ -266,17 +266,13 @@ fn text(report: &Report<'_>) -> String {
                 line.file.display()
             ));
         }
-        let header = match &line.section {
-            Some(section) => format!("[{section}]"),
-            None => "# at the top of the file, above its first [table]".to_owned(),
-        };
-        text.push_str(&format!("\n{header}\n{}\n", line.line));
+        text.push_str(&format!("\n{}\n", line.lines()));
     }
     if !report.files.is_empty() && !report.unsaid.is_empty() {
         let steps: Vec<_> = report.unsaid.iter().map(|s| format!("`{s}`")).collect();
         text.push_str(&format!(
-            "\nthe watch began before the steps, and {} names no `inputs`. Name what a step reads \
-             in its `inputs` instead: they count for every target that needs it\n",
+            "\nthe watch began before the recipes, and {} names no `reads`. Name what a recipe \
+             reads in its own `reads` instead: they count for every target that needs it\n",
             steps.join(", ")
         ));
     }
@@ -290,7 +286,7 @@ fn text(report: &Report<'_>) -> String {
 /// What it means that nothing counts the `program`, which `target` opened.
 fn uncounted(target: &str, program: &Found) -> String {
     let (who, line) = match &program.place {
-        Some(place) => (place.name.as_str(), ". The `reads` line below counts it"),
+        Some(place) => (place.name.as_str(), ". The `reads` below count it"),
         None => (target, ""),
     };
     format!(
@@ -308,7 +304,7 @@ fn kind(file: &Found) -> &'static str {
         (Some(_), "ignored", true) => "ignored by Git, eligible for automatic tracking on Linux",
         (Some(_), "ignored", false) => "ignored by Git, and no run watches it",
         (Some(place), ..) if place.key == "include" => {
-            "listed by Git, in a boundary whose filters leave it out"
+            "listed by Git, in a boundary that leaves it out"
         }
         (Some(_), ..) => "listed by Git, outside the target's boundaries",
     }

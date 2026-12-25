@@ -2,8 +2,8 @@
 //! unused, how many make an old copy of a Rust build old, 0 for off, and how many copies of each crate
 //! always stay.
 
-use super::{global, no_sketch, offer};
-use crate::commands::setup::choices::{Def, Offer, plain};
+use super::{no_sketch, offer};
+use crate::commands::setup::choices::{Def, Offer, Spot, plain};
 use fastgate_tui::setup::{Meter, Row, Sketch};
 use fastgate_workspace::config::edit::Setting;
 use fastgate_workspace::config::keys::global::{CACHE_DAYS, HISTORY_DAYS};
@@ -24,7 +24,7 @@ pub(in crate::commands::setup) fn history_days() -> Def {
         ..option(days, "Set by hand, 7 to 365 days.")
     });
     Def {
-        spot: global("retention", "history-days"),
+        spot: Spot::Home("retention.history-days"),
         title: "Days the history of runs stays",
         short: "History",
         helps: "The history holds what each command ran, what failed and how long each part took. \
@@ -46,7 +46,6 @@ pub(in crate::commands::setup) fn history_days() -> Def {
         .chain(manual)
         .collect(),
         recommended: 1,
-        also: None,
         names: plain,
         own: no_sketch,
     }
@@ -63,7 +62,7 @@ pub(in crate::commands::setup) fn cache_days() -> Def {
         ..option(days, "Set by hand, 1 to 30 days.")
     });
     Def {
-        spot: global("retention", "cache-days"),
+        spot: Spot::Home("retention.cache-days"),
         title: "Days unused passes, logs and builds stay",
         short: "Unused",
         helps: "Stored passes, logs, and the builds in fastgate's own folders go once nobody used \
@@ -84,7 +83,6 @@ pub(in crate::commands::setup) fn cache_days() -> Def {
         .chain(manual)
         .collect(),
         recommended: 2,
-        also: None,
         names: plain,
         own: no_sketch,
     }
@@ -108,7 +106,7 @@ pub(in crate::commands::setup) fn old_builds_after() -> Def {
         ..option(days, "Set by hand, 1 to 30 days.")
     });
     Def {
-        spot: global("retention", "old-builds-after-days"),
+        spot: Spot::Home("retention.old-builds-after-days"),
         title: "Clean old Rust builds: after how many days",
         short: "Clean-up",
         helps: "For incremental builds, the Rust compiler keeps old copies of each crate, and \
@@ -134,7 +132,6 @@ pub(in crate::commands::setup) fn old_builds_after() -> Def {
         .chain(manual)
         .collect(),
         recommended: 2,
-        also: None,
         names: plain,
         own: no_sketch,
     }
@@ -154,7 +151,7 @@ pub(in crate::commands::setup) fn old_builds_keep() -> Def {
         ..option(kept, "Set by hand, 1 to 32 copies.")
     });
     Def {
-        spot: global("retention", "old-builds-keep"),
+        spot: Spot::Home("retention.old-builds-keep"),
         title: "Clean old Rust builds: copies of each crate always kept",
         short: "Kept",
         helps: "The cleanup never removes the newest copies of a crate, whatever their age. Each \
@@ -179,7 +176,6 @@ pub(in crate::commands::setup) fn old_builds_keep() -> Def {
         .chain(manual)
         .collect(),
         recommended: 2,
-        also: None,
         names: plain,
         own: no_sketch,
     }

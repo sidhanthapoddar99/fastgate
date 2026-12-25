@@ -323,7 +323,7 @@ pub(in crate::commands) fn no_unit(kind: Kind, loaded: &Loaded) -> Option<spec::
         return None;
     }
     let why = format!(
-        "the config has no {} unit, so nothing was checked; add one, or write `without = [\"{}\"]` under `[gate]` when the project has none on purpose",
+        "the config has no {} unit, so nothing was checked; add one, or write `gate: {{ without: [{}] }}` in `.fastgate/fastgate.yaml` when the project has none on purpose",
         kind.label(),
         rung.name()
     );
@@ -336,7 +336,7 @@ impl Pick {
     pub(in crate::commands) fn require_native(self, kind: Kind) -> Result<Self, Failure> {
         match self.commands.first() {
             Some(name) => Err(failure(format!(
-                "selected target `{name}` has no native {} runner; `fastgate gate` runs it, and `fastgate run {name}` runs it alone",
+                "selected target `{name}` is a command of the project, not a {} that fastgate knows; `fastgate gate` runs it, and `fastgate run {name}` runs it alone",
                 kind.label()
             ))),
             None => Ok(self),

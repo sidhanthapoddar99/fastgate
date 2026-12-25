@@ -121,8 +121,8 @@ fn replaced(aside: &Aside) -> Said {
         &OTHER_COMPILER,
         format!(
             "Rust {pinned}, which the project's rust-toolchain.toml pins, ran in place of {used}, \
-             which {chose} chose. To test with {used} on purpose, write \
-             `env = {{ {VARIABLE} = \"{name}\" }}` in the target"
+             which {chose} chose. To test with {used} on purpose, write `env: {{ {VARIABLE}: \
+             \"{name}\" }}` in the boundary's file"
         ),
     );
     Said {
@@ -144,7 +144,7 @@ fn wrapped_in(((pinned, chosen), targets): (&(String, String), &Vec<&str>)) -> S
         format!(
             "the `wrap` of {} names Rust {chosen}, and the project's rust-toolchain.toml pins \
              {pinned}. This result says nothing about {pinned}. To test with {chosen} on purpose, \
-             write `env = {{ {VARIABLE} = \"{chosen}\" }}` in the target",
+             write `env: {{ {VARIABLE}: \"{chosen}\" }}` in the boundary's file",
             names(targets)
         ),
     );

@@ -129,7 +129,7 @@ impl Contracts {
             }
             let why = || {
                 Unkeyable::new(
-                    "boundary paths, reads and rewrites must be committed in the project".into(),
+                    "`paths`, `reads` and `writes` must be committed in the project".into(),
                 )
             };
             let path = layer.file.as_ref().ok_or_else(why)?;
@@ -184,7 +184,7 @@ fn compiled(root: &Path, target: &TargetReport) -> Result<BTreeSet<PathBuf>, Str
 pub fn platform_warning(loaded: &Loaded) -> Option<Diagnostic> {
     (loaded.project.warnings.runtime_watch && !fastgate_reuse::observe::AVAILABLE).then(|| {
         Diagnostic::warning(&fastgate_diag::codes::config::NO_RUNTIME_WATCH,
-            "This host relies on committed boundaries and reads. Only Linux watches omitted inputs. Review paths, include and reads before relying on saved passes.")
+            "This computer relies on the committed boundaries and `reads`, because only Linux watches what they leave out. Look through `paths`, `reads` and `.fastignore` before you rely on saved passes.")
     })
 }
 
@@ -208,8 +208,9 @@ pub fn ctest_warning<'t>(
     let names = loaded.config.runs.keys().filter(blind);
     let names: Vec<_> = names.map(String::as_str).collect();
     let cause = format!(
-        "a `command` runs CTest in `{}`, so a pass there counts no header that the boundary and \
-         `reads` leave out. `runner = \"cmake\"` counts every header that the compiler read",
+        "a command runs CTest in `{}`, so a pass there counts no header that the boundary and \
+         `reads` leave out. The tests of a boundary with `language: c` count every header that the \
+         compiler read",
         names.join("`, `")
     );
     Some(Diagnostic::warning(&CTEST_READS, cause))

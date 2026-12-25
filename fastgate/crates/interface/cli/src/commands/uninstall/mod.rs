@@ -65,8 +65,8 @@ pub(crate) const SPEC: Spec = Spec {
 };
 
 /// What a project keeps of its own, which uninstall never touches.
-const PROJECTS: &str = "Each project keeps its own fastgate.toml and .fastgate/ folder; delete \
-                        them in a project that no longer uses fastgate.\n";
+const PROJECTS: &str = "Each project keeps its own .fastgate/ folder; delete it in a project that \
+                        no longer uses fastgate.\n";
 
 fn command() -> Command {
     Command::new("uninstall")
@@ -78,10 +78,10 @@ fn command() -> Command {
              each with its size first. On a terminal it asks before it removes anything; with no \
              terminal, or with --json, it removes only with --yes. It refuses while a run holds or \
              waits for a share of this machine, or while a service that a resource prepared is \
-             still up, because it would delete the only record of it. A project's own fastgate.toml and .fastgate/ folder \
-             stay, as do another fastgate on PATH, a test database container and a system file; \
-             the list says how to remove each. Windows cannot remove a running program, so there \
-             the list names it to delete afterwards.",
+             still up, because it would delete the only record of it. A project's own .fastgate/ \
+             folder stays, as do another fastgate on PATH, a test database container and a system \
+             file; the list says how to remove each. Windows cannot remove a running program, so \
+             there the list names it to delete afterwards.",
         )
         .arg(
             Arg::new("yes")

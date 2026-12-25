@@ -4,12 +4,15 @@
 //! goes in the target's `reads`, which counts it for that one target wherever it lies. So does a
 //! program in Cargo's build folder, because `include` would count it for the whole boundary. A line
 //! goes in the boundary's own file: `include` at its top, and `reads` under the target's table.
+//!
+//! That holds for a config in TOML. In YAML a boundary has no `include`, so every line is the
+//! `reads` of the target, which counts a file wherever it lies.
 
 use fastgate_run::verdict_cache::Unclaimed;
 use fastgate_workspace::boundary::{Owners, lanes};
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::config::load::boundary_file::path_of;
-use fastgate_workspace::config::project::ProjectFile;
+use fastgate_workspace::config::spot::nested;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -17,7 +20,8 @@ use std::path::PathBuf;
 /// A key in one table of the project's config.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(super) struct Place {
-    /// The table's name as its header writes it, such as `boundary.front`.
+    /// The keys that lead there, such as `test.unit`, or in TOML the table's name as its header
+    /// writes it, such as `boundary.front`.
     pub(super) table: String,
     pub(super) key: &'static str,
     /// The table's own name, the boundary's or the target's, to find where the config keeps it.
@@ -53,15 +57,40 @@ pub(super) struct Line {
     /// file, above its first header.
     pub(super) section: Option<String>,
     pub(super) paths: Vec<String>,
-    /// The key to add there, as TOML.
+    /// The key to add there, in the form of the file.
     pub(super) line: String,
 }
 
+impl Line {
+    /// The line with what stands above it in the file.
+    pub(super) fn lines(&self) -> String {
+        match &self.section {
+            Some(section) if self.file.extension().is_some_and(|end| end == "yaml") => {
+                nested(section, &self.line)
+            }
+            Some(section) => format!("[{section}]\n{}", self.line),
+            None => format!(
+                "# at the top of the file, above its first [table]\n{}",
+                self.line
+            ),
+        }
+    }
+}
+
 /// Where the line that counts each of `files`, which `target` opened, goes.
-pub(super) fn found(project: &ProjectFile, target: &str, files: &[Unclaimed]) -> Vec<Found> {
+pub(super) fn found(loaded: &Loaded, target: &str, files: &[Unclaimed]) -> Vec<Found> {
+    let project = &loaded.project;
+    let spot = loaded.in_yaml().then(|| loaded.spot(target).path);
     let lanes = lanes(project, target);
     let owners = Owners::new(project).ok();
     let place = |own: &str, program: bool| {
+        if let Some(keys) = &spot {
+            return Place {
+                table: keys.clone(),
+                key: "reads",
+                name: target.to_owned(),
+            };
+        }
         let owned = owners
             .as_ref()
             .map(|owners| owners.owners(own))
@@ -103,12 +132,15 @@ pub(super) fn lines(loaded: &Loaded, found: &[Found]) -> Vec<Line> {
         let quoted: Vec<String> = paths.iter().map(|path| quote(path)).collect();
         let (file, section) = match place.key {
             "include" => (path_of(&place.name), None),
-            _ => (target_file(loaded, place), Some(place.table.clone())),
+            _ => (loaded.spot(&place.name).file, Some(place.table.clone())),
         };
         Line {
             file,
             section,
-            line: format!("{} = [{}]", place.key, quoted.join(", ")),
+            line: match loaded.in_yaml() {
+                true => format!("{}: [{}]", place.key, quoted.join(", ")),
+                false => format!("{} = [{}]", place.key, quoted.join(", ")),
+            },
             place: place.clone(),
             paths,
         }
@@ -116,15 +148,6 @@ pub(super) fn lines(loaded: &Loaded, found: &[Found]) -> Vec<Line> {
     let mut lines: Vec<Line> = grouped.into_iter().map(line).collect();
     lines.sort_by(|a, b| a.file.cmp(&b.file).then_with(|| a.place.cmp(&b.place)));
     lines
-}
-
-/// The config file that holds the target's table, from the project's folder.
-fn target_file(loaded: &Loaded, place: &Place) -> PathBuf {
-    let table = loaded.tree.at(&["target", &place.name]);
-    let file = table.and_then(|table| table.source.file());
-    let file = file.unwrap_or(&loaded.file);
-    let own = file.strip_prefix(&loaded.root).unwrap_or(file);
-    own.to_owned()
 }
 
 /// `name` as a part of a table header: bare when TOML allows it, quoted otherwise.
@@ -136,7 +159,7 @@ fn key(name: &str) -> String {
     }
 }
 
-/// A TOML basic string, which JSON's string form always is.
+/// A string in TOML and in YAML, which JSON's form always is.
 fn quote(text: &str) -> String {
     serde_json::Value::from(text).to_string()
 }

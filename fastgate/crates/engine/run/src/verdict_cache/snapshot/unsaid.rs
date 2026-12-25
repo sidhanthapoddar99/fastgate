@@ -47,8 +47,8 @@ impl Unsaid {
         };
         Some(Self {
             advice: format!(
-                "The step `{step}` names no `inputs`, so any ignored file may be one that it \
-                 reads. List what it reads in `[step.{step}]`, as in `inputs = [\"path\"]`"
+                "The recipe `{step}` names no `reads`, so any ignored file may be one that it \
+                 reads. List what it reads, as in `reads: [path]`"
             ),
             found,
         })

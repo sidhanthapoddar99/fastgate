@@ -38,7 +38,7 @@ pub fn change(
         protected,
         removed,
         remedy:
-            "Leave already correct outputs untouched. Write temporary files under FASTGATE_RUN_DIR."
+            "Leave files that are already right untouched. Write temporary files under FASTGATE_RUN_DIR."
                 .into(),
         unverified: Vec::new(),
         unverified_count: 0,

@@ -1034,7 +1034,7 @@ fn scope(
             .iter()
             .any(|p| !outputs.prune_ignored(&listing.files().root().join(p)))
     {
-        return Err(Unkeyable::new("a computed program may read ignored inputs this host cannot observe. Declare its reads or use a literal command".into()));
+        return Err(Unkeyable::new("a program whose name is computed may read ignored files that this computer cannot see. Name them in `reads`, or write the program's name as it is".into()));
     }
     Ok(inputs)
 }
@@ -1059,7 +1059,7 @@ fn asked_from<'a>(cwd: &'a Path, root: &Path, prepared: bool) -> Result<&'a Path
     if !prepared && matches!(cwd.try_exists(), Ok(false)) {
         let shown = cwd.strip_prefix(root).unwrap_or(cwd).display();
         return Err(Unkeyable::new(format!(
-            "its `cwd`, `{shown}`, does not exist"
+            "its `root`, `{shown}`, does not exist"
         )));
     }
     Ok(super::tools::asked_from(cwd, prepared))

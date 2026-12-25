@@ -37,8 +37,8 @@ const MAX_SNAPSHOT_THREADS: usize = 8;
 const UNWATCHED: usize = 20;
 
 /// Why a target that always runs ran although a pass matches it.
-const ONLY_KEPT: &str = "a pass matches, but the target sets `cache-inputs = \"never\"`, and only a \
-                         gate with nothing else to run answers for such a target from one";
+const ONLY_KEPT: &str = "a pass matches, but the target says `reuse: false`, and only a gate with \
+                         nothing else to run answers for such a target from one";
 
 /// A reused pass and the cases its runner reported as skipped.
 pub type Reused = (ReusedPass, usize);
@@ -732,7 +732,7 @@ impl<'a> Run<'a> {
         }
         for site in computed {
             let cause = format!(
-                "{site} computes a program name, so inputs across the checkout count. Use a literal program name or set `cache-inputs = \"never\"` if the program reads external state."
+                "{site} computes a program name, so inputs across the checkout count. Write the program's name as it is, or `reuse: false` if the program reads something outside the project."
             );
             self.warn_once(&fastgate_diag::codes::select::COMPUTED_PROGRAM, &cause);
         }

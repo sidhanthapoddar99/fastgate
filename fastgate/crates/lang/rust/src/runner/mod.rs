@@ -96,8 +96,9 @@ fn had_room(
     {
         return Err(incomplete(
             ctx,
-            "the RAM build folder ran out of room, so the failed build says nothing about the \
-             code. Set `[ram] budget = \"0KiB\"` in the global config to build on disk",
+            "the build folder in memory ran out of room, so the failed build says nothing about \
+             the code. Write `ram: { budget: 0KiB }` in `~/.fastgate/fastgate.yaml` to build on \
+             disk",
         ));
     }
     Ok(())

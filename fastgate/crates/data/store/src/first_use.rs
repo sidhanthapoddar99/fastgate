@@ -1,6 +1,7 @@
 //! Whether a home with no `VERSION` is new. A new home is empty, or holds just a regular
-//! `fastgate.toml`, other processes' temporary files and the machine queue's `queue/` folder; a `VERSION` file another process is publishing
-//! at the same moment is fine too. Anything else is state in an unknown format, which no build may
+//! `fastgate.yaml` or the settings beside it, other processes' temporary files and the machine
+//! queue's `queue/` folder; a `VERSION` file another process is publishing at the same moment is
+//! fine too. Anything else is state in an unknown format, which no build may
 //! stamp with its own.
 
 use crate::layout::{Area, VERSION_FILE};
@@ -11,6 +12,11 @@ use std::path::Path;
 
 /// The most names a diagnostic lists; the scan stops after one more.
 const SHOWN: usize = 5;
+
+/// The settings file of fastgate 0.8, which a home keeps until it is migrated.
+const OLD_CONFIG: &str = "fastgate.toml";
+/// The folder of the settings of one language.
+const LANGUAGES: &str = "languages";
 
 /// The entries a new home may not hold: at most [`SHOWN`] names, and whether there are more.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -36,13 +42,14 @@ pub fn scan(root: &Path) -> Result<Scan> {
             .map_err(|e| io_fault(&entry.path(), "read", &e))?;
         let name = entry.file_name().to_string_lossy().into_owned();
         let may_hold = name == Area::Config.name()
+            || name == OLD_CONFIG
             || name == Area::Tui.name()
             || name == VERSION_FILE
             || name.starts_with(TEMP_PREFIX);
         // The machine queue lives in `queue/` under the default home whatever home a run uses, so
         // a run with another home may have made it before this home was first used.
-        let queue = name == Area::Queue.name() && kind.is_dir();
-        if (may_hold && kind.is_file()) || queue {
+        let folder = name == Area::Queue.name() || name == LANGUAGES;
+        if (may_hold && kind.is_file()) || (folder && kind.is_dir()) {
             continue;
         }
         if found.names.len() == SHOWN {
@@ -103,6 +110,16 @@ mod tests {
         std::fs::remove_dir(dir.path().join(Area::Queue.name())).expect("rmdir");
         std::fs::write(dir.path().join(Area::Queue.name()), "").expect("write");
         assert_eq!(scan(dir.path()).expect("scan").names, [Area::Queue.name()]);
+    }
+
+    #[test]
+    fn a_new_home_may_hold_settings_that_a_person_wrote() {
+        let dir = tempfile::tempdir().expect("temp");
+        for file in [Area::Config.name(), OLD_CONFIG] {
+            std::fs::write(dir.path().join(file), "").expect("write");
+        }
+        std::fs::create_dir(dir.path().join(LANGUAGES)).expect("mkdir");
+        assert!(scan(dir.path()).expect("scan").is_clean());
     }
 
     #[test]

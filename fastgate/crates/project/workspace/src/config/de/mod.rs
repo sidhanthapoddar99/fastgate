@@ -9,6 +9,7 @@
 
 mod error;
 mod node;
+mod shape;
 mod sourced;
 
 pub use error::{DeError, Kind};

@@ -68,8 +68,7 @@ pub(super) fn done(changes: &[Change], files: &Result<Vec<PathBuf>, Failure>) ->
         Section {
             title: "Start in a project".into(),
             lines: vec![
-                "`fastgate init` in a project writes its first `fastgate.toml` from its manifests."
-                    .into(),
+                "`fastgate init` in a project writes its config, the files in `.fastgate/`.".into(),
                 "`fastgate run` runs what a change needs; `fastgate tui` shows every run on this \
                  machine."
                     .into(),
@@ -122,8 +121,8 @@ pub(super) fn agent(name: &str) -> String {
          \n\
          Next steps:\n\
          1. {skill}\n\
-         2. In the project, run `fastgate init`, which writes its first fastgate.toml, then \
-         `fastgate run` after each change.\n\
+         2. In the project, run `fastgate init`, which writes its config in `.fastgate/`, \
+         then `fastgate run` after each change.\n\
          3. `fastgate --skill` prints a short guide to fastgate at any time.\n"
     )
 }

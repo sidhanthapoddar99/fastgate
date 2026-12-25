@@ -1,91 +1,141 @@
-//! The config's files.
+//! The files of the config. A value that is the normal one is not written, so most boundaries have
+//! two or three lines.
 
 use super::links::Lane;
 use super::project_folder::NewFile;
-use super::{Found, LeftOut, Target, blank};
-use crate::config::keys::target::TargetDef;
-use std::fmt::Write as _;
+use super::tools::{Kind, usual_tests};
+use super::{Found, Part, Scan, Suite, Tests};
+use crate::config::form::SINCE;
+use crate::config::form::facts::{Facts, Globs};
+use crate::config::form::keys::boundary::TestTool;
+use crate::config::form::yaml::{Comment, Map, Yaml, document};
+use crate::config::keys::target::Runner;
+use std::collections::BTreeSet;
 
-/// The keys a person reads first. Every other key follows by its name.
-const FIRST: [&str; 5] = ["runner", "cwd", "manifest", "source", "command"];
-
-/// The settings every boundary inherits, written out so a reader sees that docs do not count.
-const BOUNDARIES: &str = "\n# Settings every boundary inherits. Docs such as Markdown, docs/ and README do not count as inputs.\n[boundaries]\ndocs = \"exclude\"\n";
-
-impl Found {
-    /// The text of `fastgate.toml`: the settings of the whole project.
-    pub fn config(&self) -> String {
-        let mut out = String::from(
-            "# Written by `fastgate init`: the settings of the whole project. Each boundary and its targets\n# are in .fastgate/boundaries/<name>.toml. `fastgate check` measures them.\n",
-        );
-        out.push_str(BOUNDARIES);
-        for left in &self.left_out {
-            let _ = write!(out, "\n# Not covered: {}.\n", left.line());
-        }
-        out
+pub(super) fn found(scan: Scan<'_>, lanes: &[Lane]) -> Found {
+    let parts = scan.parts.iter().zip(lanes);
+    let boundaries = parts.map(|(part, lane)| {
+        let text = document(&[], &boundary(&scan.facts, part, lane).into());
+        NewFile::boundary(&part.name, text)
+    });
+    let boundaries = boundaries.collect();
+    let project = project(&scan);
+    Found {
+        parts: scan.parts,
+        left_out: scan.left_out,
+        project,
+        boundaries,
     }
+}
 
-    /// One file for each boundary, with the targets that test it.
-    pub fn boundary_files(&self) -> Vec<NewFile> {
-        let mut files: Vec<_> = self.lanes.iter().map(|lane| self.boundary(lane)).collect();
-        if files.is_empty() {
-            files.push(NewFile::boundary(
-                "project",
-                "paths = [\"**\"]\n".to_owned(),
-            ));
-        }
-        files
+/// The text of `fastgate.yaml`: what holds for the whole project, and what no boundary has.
+fn project(scan: &Scan<'_>) -> String {
+    let mut header = vec![
+        "The settings of the whole project. Each part of the code has a file of its own in boundaries/."
+            .to_owned(),
+        "`fastgate check` measures them.".to_owned(),
+    ];
+    for left in &scan.left_out {
+        header.extend([String::new(), format!("Not covered: {}.", left.line())]);
     }
+    let mut map = Map::open();
+    map.put("min-version", SINCE);
+    let none = |kind: Kind| {
+        let mut parts = scan.parts.iter();
+        !parts.any(|part| kind.comes(&scan.facts, part.language, part.at()))
+    };
+    let without = [(Kind::Lint, "lint"), (Kind::Typecheck, "typecheck")];
+    let without = without.into_iter().filter(|(kind, _)| none(*kind));
+    let without: Vec<String> = without.map(|(_, word)| word.to_owned()).collect();
+    if !without.is_empty() {
+        let mut gate = Map::lines();
+        let why = "the project has no tool for it; take a word out once it has one";
+        gate.put_with("without", without, beside(why));
+        map.put("gate", gate);
+    }
+    document(&header, &map.into())
+}
 
-    fn boundary(&self, lane: &Lane) -> NewFile {
-        let mut out = format!("paths = {}\n", list(&lane.paths));
-        if !lane.uses.is_empty() {
-            let _ = writeln!(out, "uses = {}", list(&lane.uses));
+fn boundary(facts: &Facts<'_>, part: &Part, lane: &Lane) -> Map {
+    let mut map = Map::open();
+    map.put("paths", words(&lane.paths));
+    map.put_full("uses", words(&lane.uses));
+    map.put("language", part.language.word());
+    let globs = Globs::new(lane.paths.iter().map(String::as_str));
+    if facts.roots(&globs, part.language) != [part.at()] {
+        let root = if part.at().is_empty() { "." } else { part.at() };
+        map.put("root", root);
+    }
+    tests(&mut map, facts, part);
+    map
+}
+
+/// What the reader of the config would not do by itself.
+fn tests(map: &mut Map, facts: &Facts<'_>, part: &Part) {
+    let usual = usual_tests(facts, part.language, part.at());
+    match &part.tests {
+        Tests::Suite(suite) => {
+            let unit = group(suite, usual == part.runner);
+            if !unit.is_empty() || usual.is_none() {
+                map.put("test", one("unit", unit));
+            }
         }
-        let tests = |target: &&Target| {
-            let of = target.config.boundary.as_ref();
-            of.is_some_and(|of| of.value == lane.name)
+        // A tool that finds its test files by their names finds none here, but Cargo starts anyway.
+        Tests::None if usual == Some(Runner::Rust) => {
+            let why = "it has no test yet; take this line out once it has one";
+            map.put_with("test", Map::default(), beside(why));
+        }
+        Tests::None => {}
+        Tests::Command(run) => {
+            if usual.is_some() {
+                let why = "the project's own command below runs them";
+                map.put_with("test", Map::default(), beside(why));
+            }
+            map.put("custom", one("test", command(part.at(), run)));
+        }
+    }
+}
+
+fn group(suite: &Suite, usual_tool: bool) -> Map {
+    let mut unit = Map::lines();
+    unit.put_full("files", suite.files.clone());
+    if let Some(tool) = suite.tool.filter(|_| !usual_tool) {
+        let word = match tool {
+            TestTool::Pytest => "pytest",
+            TestTool::Vitest => "vitest",
+            TestTool::Jest => "jest",
+            TestTool::Bun => "bun",
         };
-        for found in self.targets.iter().filter(tests) {
-            let _ = write!(out, "\n[target.{}]\n{}", found.name, keys(&found.config));
-        }
-        NewFile::boundary(&lane.name, out)
+        unit.put("tool", word);
     }
+    unit.put_full("flags", Yaml::Words(suite.flags.clone()));
+    unit
 }
 
-/// A list of text: several items stand one per line, because a person adds and removes lines.
-fn list<'a>(items: impl IntoIterator<Item = &'a String>) -> String {
-    let quoted = |item: &String| toml::Value::from(item.as_str()).to_string();
-    let items: Vec<_> = items.into_iter().map(quoted).collect();
-    match items.as_slice() {
-        [] => "[]".to_owned(),
-        [only] => format!("[{only}]"),
-        _ => format!("[\n    {},\n]", items.join(",\n    ")),
+/// The project's own command for its tests. What it opens is not known, so the file has the place
+/// for it.
+fn command(at: &str, run: &[String]) -> Map {
+    let mut test = Map::lines();
+    test.put("type", "test");
+    if !at.is_empty() {
+        test.put("root", at);
     }
+    test.put("run", Yaml::Words(run.to_vec()));
+    let why = "more files that the tests read, outside of paths";
+    test.put_with("reads", Vec::<String>::new(), beside(why));
+    test
 }
 
-impl LeftOut {
-    /// The entry on one line, so a name from the project can never end a comment.
-    pub fn line(&self) -> String {
-        format!("{}: {}", self.at, self.why).replace(char::is_control, " ")
-    }
+fn one(name: &str, value: Map) -> Map {
+    let mut map = Map::open();
+    map.put(name, value);
+    map
 }
 
-/// The keys that the target sets, and none that holds its default or that its file's name says.
-fn keys(config: &TargetDef) -> String {
-    let table = |def: &TargetDef| toml::Table::try_from(def).expect("a target is a TOML table");
-    let defaults = table(&blank(config.runner));
-    let mut set: Vec<_> = table(config).into_iter().collect();
-    set.retain(|(key, value)| {
-        key != "boundary" && (key == "runner" || defaults.get(key) != Some(value))
-    });
-    set.sort_by_key(|(key, _)| {
-        FIRST
-            .iter()
-            .position(|first| first == key)
-            .unwrap_or(FIRST.len())
-    });
-    set.iter()
-        .map(|(key, value)| format!("{key} = {value}\n"))
-        .collect()
+fn beside(why: &str) -> Comment {
+    Some(why.to_owned()).into()
+}
+
+fn words(list: &BTreeSet<String>) -> Vec<String> {
+    list.iter().cloned().collect()
 }

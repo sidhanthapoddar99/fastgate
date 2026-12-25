@@ -7,7 +7,7 @@ use crate::common::commit;
 use serde_json::Value;
 
 /// The rule that settles a file that a step writes, and the one for a file that the target writes.
-const STEP: &str = "If the step `make` writes it, name it in the `outputs` of that step";
+const STEP: &str = "If the recipe `make` writes it, name it in the `writes` of that recipe";
 const TARGET: &str = "[target.t]\nrewrites = [\"gen/made\"]";
 
 /// The times of the writes lie well apart from the start of the target, because the clock of a file
@@ -80,7 +80,7 @@ fn files_of_a_step_and_of_the_target_are_told_with_both_ways() {
     assert!(text.contains(both), "{text}");
     assert!(
         text.contains(
-            "If the step `make` writes them, name them in the `outputs` of that step instead"
+            "If the recipe `make` writes them, name them in the `writes` of that recipe instead"
         ),
         "{text}"
     );

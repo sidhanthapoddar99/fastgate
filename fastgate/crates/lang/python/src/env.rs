@@ -92,7 +92,12 @@ impl<'a> Search<'a> {
     /// The first Python that the project, then the shell, names.
     pub(crate) fn find(&self) -> Result<Python, String> {
         if let Some(program) = self.executable {
-            let none = || format!("`executable` names no program: {}", program.display());
+            let none = || {
+                format!(
+                    "the config names a program that is not there: {}",
+                    program.display()
+                )
+            };
             return Python::at(program.to_owned()).ok_or_else(none);
         }
         if let Some(python) = self.in_project() {
@@ -124,8 +129,9 @@ impl<'a> Search<'a> {
             }
         }
         Err(
-            "the project has no Python environment and PATH has no Python. Make one with \
-             `python3 -m venv .venv`, or name it with `executable`"
+            "the project has no Python environment and PATH has no Python. Make one with `python3 \
+             -m venv .venv`, or name pytest's command with `run` below `tools.test` in \
+             `.fastgate/languages/python.yaml`"
                 .to_owned(),
         )
     }

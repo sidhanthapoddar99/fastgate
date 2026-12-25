@@ -210,7 +210,7 @@ pub fn check_resource_inputs(loaded: &Loaded) -> Vec<Diagnostic> {
                 continue;
             };
             let why = format!(
-                "resource `{name}` runs repository script `{label}`. Move it to `{SCRIPTS}/` or list everything it reads in `inputs`"
+                "the service `{name}` runs the script `{label}`, and fastgate can't see what the script opens. List that in the service's `reads`"
             );
             warnings.push(Diagnostic::warning(&RESOURCE_INPUT, why).at(at));
         }
@@ -231,7 +231,7 @@ pub fn check_resource_inputs(loaded: &Loaded) -> Vec<Diagnostic> {
                 Diagnostic::warning(
                     &RESOURCE_INPUT,
                     format!(
-                        "resource `{name}` adds `{label}` to inputs because a command names it"
+                        "the service `{name}` counts `{label}` as read, because a command names it"
                     ),
                 )
                 .at(at),

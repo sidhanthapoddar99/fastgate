@@ -34,7 +34,11 @@ pub fn wants_migration(old: &Path) -> Diagnostic {
 pub fn checked(text: &str, file: &Path) -> Result<(), Vec<Diagnostic>> {
     let mut faults = faults(text, file);
     faults.retain(|fault| fault.code.id != code::UNKNOWN_KEY.id);
-    if faults.is_empty() { Ok(()) } else { Err(faults) }
+    if faults.is_empty() {
+        Ok(())
+    } else {
+        Err(faults)
+    }
 }
 
 /// Everything in `text` that this fastgate does not take as it stands there, unknown keys too.
@@ -71,7 +75,10 @@ mod tests {
     fn a_wrong_value_is_a_fault_and_a_key_of_another_version_is_not() {
         let check = |text: &str| checked(text, FILE.as_ref()).map_err(|faults| faults.len());
         assert_eq!(check("# nothing\n\n"), Ok(()));
-        assert_eq!(check("reserve:\n  cpu: 25%\n  later: 1\nlater: {}\n"), Ok(()));
+        assert_eq!(
+            check("reserve:\n  cpu: 25%\n  later: 1\nlater: {}\n"),
+            Ok(())
+        );
         assert_eq!(check("reserve:\n  cpu: [1]\n"), Err(1));
         assert_eq!(check("reserve: &x {}\n"), Err(1));
     }

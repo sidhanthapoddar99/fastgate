@@ -1,8 +1,8 @@
-//! How a test script becomes a target.
+//! How a test script becomes a boundary.
 
-use super::{all_built, left, targets};
+use super::{boundaries, given, left, parts};
 
-/// The targets of one package with this `test` script, without the first line.
+/// What the boundary of one package with this `test` script says below its paths and language.
 fn of(script: &str) -> String {
     let manifest = serde_json::json!({ "scripts": { "test": script } }).to_string();
     let files = [
@@ -10,35 +10,42 @@ fn of(script: &str) -> String {
         ("test/a.test.js", ""),
         ("jest.json", "{}"),
     ];
-    targets(&all_built(&files))
+    let text = boundaries(&given(&files));
+    let start = "== javascript\npaths: [\"**\"]\nlanguage: javascript\n";
+    text.strip_prefix(start).unwrap_or(&text).to_owned()
 }
 
-const WHOLE: &str = "[target.js]\nrunner = \"command\"\ncommand = [\"npm\", \"run\", \"test\"]";
+const WHOLE: &str = "
+custom:
+  test:
+    type: test
+    run: [npm, run, test]
+    reads: []  # more files that the tests read, outside of paths
+";
 
 #[test]
-fn a_plain_call_of_a_test_tool_is_its_target() {
+fn a_plain_call_of_a_test_tool_is_its_group() {
     for (line, want) in [
-        ("vitest", "runner = \"vitest\""),
+        ("vitest", "    tool: vitest\n"),
         ("vitest run --passWithNoTests test", WHOLE),
         (
             "vitest run test --passWithNoTests",
-            "runner = \"vitest\"\nargs = [\"--passWithNoTests\"]\npaths = [\"test\"]",
+            "    files: [test]\n    tool: vitest\n    flags: [--passWithNoTests]\n",
         ),
         (
             "jest --ci --config jest.json",
-            "runner = \"jest\"\nargs = [\"--ci\", \"--config\", \"jest.json\"]",
+            "    tool: jest\n    flags: [--ci, --config, jest.json]\n",
         ),
         (
             "jest --testTimeout=9 test",
-            "runner = \"jest\"\nargs = [\"--testTimeout=9\"]\npaths = [\"test\"]",
+            "    files: [test]\n    tool: jest\n    flags: [--testTimeout=9]\n",
         ),
-        ("bun test ./test", "runner = \"bun\"\npaths = [\"./test\"]"),
-        ("tsc --noEmit && eslint . && jest", "runner = \"jest\""),
+        ("bun test ./test", "    files: [test]\n    tool: bun\n"),
+        ("tsc --noEmit && eslint . && jest", "    tool: jest\n"),
     ] {
-        let want = if want == WHOLE {
-            want.to_owned()
-        } else {
-            format!("[target.js]\n{want}")
+        let want = match want {
+            WHOLE => WHOLE.to_owned(),
+            _ => format!("\ntest:\n  unit:\n{want}"),
         };
         assert_eq!(of(line), want, "{line}");
     }
@@ -82,27 +89,27 @@ fn every_other_script_stays_the_projects_command() {
 #[test]
 fn the_checks_before_the_tests_are_named() {
     let manifest = r#"{"scripts": {"test": "tsc --noEmit && oxlint && jest"}}"#;
-    let found = all_built(&[("package.json", manifest)]);
+    let found = given(&[("package.json", manifest)]);
     assert!(
-        left(&found)[0].contains("also runs `tsc --noEmit`, `oxlint`, and no target does"),
+        left(&found)[0].contains("also runs `tsc --noEmit`, `oxlint`, and no check here does"),
         "{:?}",
         left(&found)
     );
 }
 
 #[test]
-fn a_package_that_tests_nothing_gives_no_target() {
+fn a_package_that_tests_nothing_gives_no_boundary() {
     assert_eq!(of("echo \"Error: no test specified\" && exit 1"), "");
     assert_eq!(of(" "), "");
 }
 
 #[test]
 fn a_manifest_with_a_byte_order_mark_is_read() {
-    let found = all_built(&[(
+    let found = given(&[(
         "package.json",
         "\u{feff}{\"scripts\": {\"test\": \"jest\"}}",
     )]);
-    assert_eq!((found.targets.len(), left(&found).len()), (1, 0));
+    assert_eq!((found.parts.len(), left(&found).len()), (1, 0));
 }
 
 #[test]
@@ -115,29 +122,24 @@ fn the_script_of_a_workspace_stands_for_its_packages() {
             ("a/package.json", jest),
             ("b/package.json", jest),
         ];
-        let found = all_built(&files);
-        let names: Vec<_> = found
-            .targets
-            .iter()
-            .map(|target| target.name.clone())
-            .collect();
-        (names.join(" "), left(&found).join(" "))
+        let found = given(&files);
+        (parts(&found).join(" "), left(&found).join(" "))
     };
     let (names, left) = of(r#"{"workspaces": [], "scripts": {"test": "jest"}}"#, "x");
-    assert_eq!(names, "js");
+    assert_eq!(names, "javascript");
     assert!(left.contains("2 `test` scripts below it"), "{left}");
-    assert_eq!(of(jest, "pnpm-workspace.yaml").0, "js");
+    assert_eq!(of(jest, "pnpm-workspace.yaml").0, "javascript");
     // Without a script at its root, or without a workspace, each package speaks for itself.
-    assert_eq!(of(r#"{"workspaces": []}"#, "x").0, "js-a js-b");
-    assert_eq!(of(jest, "x").0, "js js-a js-b");
+    assert_eq!(of(r#"{"workspaces": []}"#, "x").0, "a b");
+    assert_eq!(of(jest, "x").0, "javascript a b");
 }
 
 #[test]
 fn several_lockfiles_give_no_guess() {
     let of = |manifest: &str| {
         let locks = [("package-lock.json", "{}"), ("bun.lock", "")];
-        let found = all_built(&[("package.json", manifest), locks[0], locks[1]]);
-        (targets(&found), left(&found).join(" "))
+        let found = given(&[("package.json", manifest), locks[0], locks[1]]);
+        (boundaries(&found), left(&found).join(" "))
     };
     let (none, left) = of(r#"{"scripts": {"test": "mocha"}}"#);
     assert!(
@@ -145,8 +147,5 @@ fn several_lockfiles_give_no_guess() {
         "{none} {left}"
     );
     let (named, _) = of(r#"{"packageManager": "bun@1.3.0", "scripts": {"test": "mocha"}}"#);
-    assert!(
-        named.ends_with("command = [\"bun\", \"run\", \"test\"]"),
-        "{named}"
-    );
+    assert!(named.contains("    run: [bun, run, test]\n"), "{named}");
 }

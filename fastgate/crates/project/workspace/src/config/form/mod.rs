@@ -3,6 +3,10 @@
 //!
 //! [`keys`] holds the types of the files, and [`yaml`] writes them.
 
+/// The release that brought this form, and the oldest one that reads it.
+pub const SINCE: &str = "0.9.0";
+
+pub(crate) mod facts;
 pub mod home;
 pub mod keys;
 #[cfg(test)]

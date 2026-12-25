@@ -19,7 +19,7 @@ use std::sync::atomic::Ordering;
 
 pub(super) type Done = Result<(prepare::Completed, After), Failure>;
 
-/// What the look after the shared steps found of the leaves that need them. It is empty when there
+/// What the look after the shared recipes found of the leaves that need them. It is empty when there
 /// was no such look, or it proves nothing.
 #[derive(Default)]
 pub(super) struct After {
@@ -122,7 +122,7 @@ impl Driver<'_, '_> {
             return Ok((first, after));
         };
         if let Some(why) = watch.unretired.take() {
-            return Err(fault(format!("the shared steps did not retire: {why}")));
+            return Err(fault(format!("the shared recipes did not retire: {why}")));
         }
         if note.outcome == PreparationOutcome::Unproven
             || watch.abort.load(Ordering::Acquire)

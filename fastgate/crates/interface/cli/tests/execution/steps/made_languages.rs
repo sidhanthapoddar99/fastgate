@@ -190,5 +190,5 @@ fn a_look_that_fails_after_the_steps_still_stops_the_consumers() {
     }
     let text = doc.to_string();
     assert!(text.contains("No evidence for `inview`"), "{doc}");
-    assert!(text.contains("after the steps: "), "{doc}");
+    assert!(text.contains("after the recipes: "), "{doc}");
 }

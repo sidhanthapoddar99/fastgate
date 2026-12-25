@@ -168,7 +168,7 @@ fn command() -> Command {
                 .about("Show or save the live view's colour theme")
                 .long_about(
                     "Show the live view's colour theme, or save one in `tui.toml` in fastgate's \
-                     home. The view's settings live there, not in fastgate.toml, so fastgate \
+                     home. The view's settings live there, not in `fastgate.yaml`, so fastgate \
                      versions without the view never read them. Saving keeps the file's comments \
                      and every other key. A saved name that is not a theme draws violet.",
                 )

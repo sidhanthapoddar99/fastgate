@@ -66,11 +66,11 @@ pub const NEVER_FITS: Code = Code {
     exit: ExitClass::Usage,
     title: "the run asks for more than fastgate may ever use",
     explain: "The run asks for more threads, memory or slots than fastgate's whole budget: the \
-machine minus the reserve that `[reserve]` in the global config keeps free. It would wait forever, \
-so it does not wait at all. For `fastgate queue exec`, ask for less with a smaller `--threads` or \
-`--memory`. For a test target, give its services less memory with `[db] memory` or `[resources] \
-container-memory` in the global config, or its resource file a lower `min` of `copies`. A smaller \
-`[reserve]` lets every run have more.",
+machine minus what `reserve` in `~/.fastgate/fastgate.yaml` keeps free. It would wait forever, so \
+it does not wait at all. For `fastgate queue exec`, ask for less with a smaller `--threads` or \
+`--memory`. For a test target, give its services less memory with `resources.container-memory` \
+there, or a lower `min` of `copies` in the file of the services. A smaller `reserve` lets every \
+run have more.",
     next: Some("fastgate queue"),
 };
 
@@ -139,11 +139,11 @@ pub const NO_BUDGET: Code = Code {
     id: "FG8014",
     exit: ExitClass::Usage,
     title: "the reserve leaves fastgate nothing to run with",
-    explain: "`[reserve]` in the global config keeps so much of the machine free that no thread or no \
-memory is left for fastgate's own runs, or gives the whole budget to the edit lane, so some run \
-would wait forever. Lower `reserve.cpu` or `reserve.memory`. A percentage \
-always leaves fastgate one thread and suites one thread; a count is taken as written. `fastgate \
-queue` shows the machine's size and the budget the reserve leaves.",
+    explain: "`reserve` in `~/.fastgate/fastgate.yaml` keeps so much of the machine free that no \
+thread or no memory is left for fastgate's own runs, or gives the whole budget to the edit lane, \
+so some run would wait forever. Lower `reserve.cpu` or `reserve.memory`. A percentage always \
+leaves fastgate one thread and suites one thread; a count is taken as written. `fastgate queue` \
+shows the machine's size and the budget the reserve leaves.",
     next: Some("fastgate queue"),
 };
 
@@ -286,8 +286,8 @@ pub const MEMORY_BUDGET_KILLED: Code = Code {
 and kills the largest target once the total passes the run's budget. The message names the \
 footprint it sampled and the budget it held. The run has no verdict. Run it again: the next run of \
 the same targets asks for more, or gets fewer threads when there is no more to have. A smaller \
-`[reserve] memory` in the global config lets a run have more. A command of `fastgate queue exec` \
-gets what `--memory` says.",
+`reserve.memory` in `~/.fastgate/fastgate.yaml` lets a run have more. A command of `fastgate queue \
+exec` gets what `--memory` says.",
     next: Some("fastgate queue"),
 };
 
@@ -309,10 +309,10 @@ pub const DISK_LOW: Code = Code {
     exit: ExitClass::CouldNotRun,
     title: "a disk fell below its floor while the run worked",
     explain: "fastgate starts no new run while a disk that it writes to has less free space than \
-`[reserve] disk-floor`. A run that has its share goes on, because its wait would free nothing. The \
-message names the disk, what was free when it first fell below the floor, and the floor. The \
-result holds. If a tool then says that no space is left, the disk is full: free some space and run \
-again.",
+`reserve.disk-floor` in `~/.fastgate/fastgate.yaml`. A run that has its share goes on, because its \
+wait would free nothing. The message names the disk, what was free when it first fell below the \
+floor, and the floor. The result holds. If a tool then says that no space is left, the disk is \
+full: free some space and run again.",
     next: Some("fastgate doctor"),
 };
 
@@ -320,11 +320,11 @@ pub const DISK_FULL: Code = Code {
     id: "FG8037",
     exit: ExitClass::CouldNotRun,
     title: "a command was not started, because a disk is full",
-    explain: "A run that has its share goes on below `[reserve] disk-floor`, but it starts no further \
-command on a disk with less free space than 1% of it or 512 MiB, whichever is less. The command \
-would run out of space, which looks like a fault of the code it checks. The message names the disk \
-and what is free. Nothing is known about what did not start: free some space and run again. A lower \
-`disk-floor` lowers this limit too, and `0` turns it off.",
+    explain: "A run that has its share goes on below `reserve.disk-floor`, but it starts no \
+further command on a disk with less free space than 1% of it or 512 MiB, whichever is less. The \
+command would run out of space, which looks like a fault of the code it checks. The message names \
+the disk and what is free. Nothing is known about what did not start: free some space and run \
+again. A lower `disk-floor` lowers this limit too, and `0` turns it off.",
     next: Some("fastgate doctor"),
 };
 
@@ -348,10 +348,11 @@ pub const FEWER_THREADS: Code = Code {
     exit: ExitClass::CouldNotRun,
     title: "the run gets fewer threads, because an earlier one was stopped for memory",
     explain: "An earlier run of the same targets was stopped at its memory limit, and it had about \
-all the memory that its limits allow. More was not to be had, so the next run gets half the threads. \
-What each thread of that run used then says how many threads the memory holds, with a quarter to \
-spare, so the number grows again by itself as far as the memory goes. More memory brings all threads \
-back: a smaller `[reserve] memory` in the global config, or tests that use less.",
+all the memory that its limits allow. More was not to be had, so the next run gets half the \
+threads. What each thread of that run used then says how many threads the memory holds, with a \
+quarter to spare, so the number grows again by itself as far as the memory goes. More memory \
+brings all threads back: a smaller `reserve.memory` in `~/.fastgate/fastgate.yaml`, or tests that \
+use less.",
     next: Some("fastgate queue"),
 };
 

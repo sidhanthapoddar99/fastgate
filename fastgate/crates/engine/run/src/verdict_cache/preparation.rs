@@ -43,7 +43,7 @@ pub fn lacking<'a>(before: &'a Revisions, after: &'a Revisions) -> Vec<(&'a str,
             .filter_map(|(name, row)| Some((name, row.as_ref().err()?.as_str())));
         for (name, why) in failed.chain(absent.map(|name| (name, NO_LOOK))) {
             let sides = found.entry(name.as_str()).or_default();
-            sides.push(format!("{when} the steps: {why}"));
+            sides.push(format!("{when} the recipes: {why}"));
         }
     }
     let joined = found
@@ -289,7 +289,7 @@ impl Run<'_> {
         if outcome == PreparationOutcome::Unproven {
             let why = match self.revisions.as_ref().and_then(|rows| rows.get(target)) {
                 Some(Err(why)) => why.as_str(),
-                Some(Ok(_)) => "the run's look after the steps gave no revision",
+                Some(Ok(_)) => "the run's look after the recipes gave no revision",
                 None => NO_LOOK,
             };
             let lacking = [(target, format!("before it started: {why}"))];

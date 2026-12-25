@@ -10,7 +10,7 @@ pub(super) fn says_so(doc: &Value, targets: [&str; 2], (step, limit): (&str, &st
         "a step's time limit is no internal error: {doc}"
     );
     let expected =
-        format!("step `{step}` failed: the step ran past its time limit of {limit}; see ");
+        format!("recipe `{step}` failed: the step ran past its time limit of {limit}; see ");
     for name in targets {
         let said = diagnostics.iter().find(|d| d["target"] == name);
         let said = said

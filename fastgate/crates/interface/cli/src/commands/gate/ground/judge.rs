@@ -94,7 +94,7 @@ impl Judge<'_> {
         let mut why = mixed(loaded, &file, &reader, self.stage);
         if self.stage.late() && self.own && !loaded.config.checks.contains_key(unit) {
             why = why.note(format!(
-                "if {reader} writes this file itself, name it in that target's `rewrites`"
+                "if {reader} writes this file itself, name it in that target's `writes`"
             ));
         }
         Mixture {

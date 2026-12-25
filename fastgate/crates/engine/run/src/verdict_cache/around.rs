@@ -175,12 +175,12 @@ impl Beside {
     ) -> Result<Self, Unkeyable> {
         let mut beside = Self::runner(&run.kind);
         for (name, step) in steps {
-            let refuse = |why: &str| Err(Unkeyable::new(format!("the step `{name}` {why}")));
+            let refuse = |why: &str| Err(Unkeyable::new(format!("the recipe `{name}` {why}")));
             if step.env.contains_key("PATH") {
                 return refuse("sets its own `PATH`");
             }
             if declares && step.inputs.is_empty() {
-                return refuse("names no `inputs`");
+                return refuse("names no `reads`");
             }
             let paths = step.inputs.iter().chain(&step.outputs);
             if paths

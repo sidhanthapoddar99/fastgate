@@ -95,7 +95,7 @@ fn command() -> Command {
                 .value_name("N")
                 .value_parser(clap::value_parser!(u64).range(1..=10_000))
                 .requires("machine")
-                .help(format!("List the newest N runs of every project; the live view lists `[retention] listed-runs` [default: {RUNS}]")),
+                .help(format!("List the newest N runs of every project; the live view lists `retention.listed-runs` [default: {RUNS}]")),
         )
         .arg(
             Arg::new("activity")
@@ -110,7 +110,7 @@ fn command() -> Command {
                 ])
                 .requires("machine")
                 .requires("json")
-                .help("Also add up the kept commands of the last DAYS days, or of all that `[retention] history-days` keeps, and as many before, by hour, day, starter and project, as the live view's Activity page shows them [default: not read]"),
+                .help("Also add up the kept commands of the last DAYS days, or of all that `retention.history-days` keeps, and as many before, by hour, day, starter and project, as the live view's Activity page shows them [default: not read]"),
         )
         .args(load_args())
 }

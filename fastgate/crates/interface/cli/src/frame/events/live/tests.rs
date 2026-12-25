@@ -236,7 +236,7 @@ fn the_summary_marks_each_target_and_ends_with_the_verdict_next_and_the_log() {
         "left 3, right 4\n     fastgate waited 10s for `sleep`, which the case left running, then stopped it\n",
         "waited: target `api`: fastgate waited 1m02s for room to start a command: memory is low\n",
         "waited: target `web`: fastgate waited 4.0s for `sleep`, which it left running\n",
-        "waited: step `gen`: fastgate waited 2.0s for room to start a command: memory is low\n",
+        "waited: recipe `gen`: fastgate waited 2.0s for room to start a command: memory is low\n",
     ] {
         assert!(left.contains(line), "{left}");
     }

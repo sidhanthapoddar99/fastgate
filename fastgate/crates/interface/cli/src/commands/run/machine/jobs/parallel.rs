@@ -118,7 +118,7 @@ struct Batch {
     capacity_changed: bool,
     graph: Graph<RunId>,
     steps: Vec<Value>,
-    /// What the shared steps' worker said.
+    /// What the shared recipes' worker said.
     steps_said: reports::Said,
     prepared: Option<fastgate_run::session::Prepared>,
     /// The threads the shared steps hold while they run, and the run of their worker. Only the
@@ -444,12 +444,12 @@ impl Driver<'_, '_> {
                                     self.checked_steps((job, steps), &watch, dir, check)
                                 }))
                                 .unwrap_or_else(|_| {
-                                    Err(fault("the shared steps' supervisor panicked"))
+                                    Err(fault("the shared recipes' supervisor panicked"))
                                 });
                             // Leaves that need them read their files, so their tree must be gone.
                             let done = match unretired.take() {
                                 Some(why) => Err(fault(format!(
-                                    "the shared steps' process tree did not retire: {why}"
+                                    "the shared recipes' process tree did not retire: {why}"
                                 ))),
                                 None => done,
                             };
