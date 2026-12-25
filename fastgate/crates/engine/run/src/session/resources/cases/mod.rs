@@ -130,17 +130,28 @@ impl<'a> Cases<'a> {
             workers: Some(workers),
             taken: Vec::new(),
         };
-        if let Err(why) = self.start(label, launcher, &mut instance) {
+        let started = self.copies(&mut instance).and_then(|()| {
+            let started = self.start(label, launcher, &mut instance);
+            started.map_err(|why| Some(why.within(|why| format!("resource for {label}: {why}"))))
+        });
+        if let Err(why) = started {
             // Only the target owner can append command output after
             // the runner closes its log. Keep the full, redacted fault.
-            let why = instance
-                .active()
-                .protect(why)
-                .within(|why| format!("resource for {label}: {why}"));
-            instance.finish(true, Some(why));
+            let why = why.map(|why| instance.active().protect(why));
+            instance.finish(true, why);
             return Err(failed("private setup failed".into()));
         }
         Ok(instance)
+    }
+
+    /// Takes a fresh copy of each service. An error without a reason is one that another test told.
+    fn copies(&self, instance: &mut Instance<'a>) -> Result<(), Option<ResourceFault>> {
+        for shelf in self.shelves {
+            let mut taken = shelf.take(&self.batch, !self.capture.can_overlap())?;
+            instance.active().exports.append(&mut taken.exports);
+            instance.taken.push((shelf, taken));
+        }
+        Ok(())
     }
 
     fn start(
@@ -151,11 +162,6 @@ impl<'a> Cases<'a> {
     ) -> Result<(), ResourceFault> {
         let workers = instance.workers.as_mut().expect("open case");
         self.batch.check_ready(workers)?;
-        for shelf in self.shelves {
-            let mut taken = shelf.take(&self.batch, !self.capture.can_overlap())?;
-            workers.exports.append(&mut taken.exports);
-            instance.taken.push((shelf, taken));
-        }
         for (name, proof) in self.deferred {
             self.batch
                 .start_private(name, label, proof.as_deref(), workers, None)?;

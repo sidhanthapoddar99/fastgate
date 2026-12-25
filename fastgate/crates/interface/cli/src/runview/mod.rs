@@ -84,6 +84,7 @@ impl Picked {
             if let Some(resource) = run.resources.first()
                 && let Err(reason) = loaded.resource_shape(run)
             {
+                let resource = loaded.shown(resource);
                 let why = format!("target `{name}` needs resource `{resource}`, but {reason}.");
                 return Err(Diagnostic::error(&code::CANNOT_START, why)
                     .next("fastgate config show --effective")

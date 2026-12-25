@@ -15,6 +15,7 @@ pub(crate) use file_launch::finish_case_group;
 pub use file_launch::{NativeCase, NativeRan};
 mod launch;
 mod on;
+pub(crate) mod quiet;
 use fastgate_base::sync::lock;
 use launch::ChildArgs;
 pub mod redact;
@@ -782,9 +783,13 @@ impl Launcher {
             return Retire::Clean;
         }
         let exited = std::mem::take(&mut *lock(&self.exited));
-        let settled = {
+        let settle = || {
             let charges = lock(&self.charges);
             self.home.settle(exited, self.sharing(), charges.window())
+        };
+        let settled = match self.sharing() {
+            Sharing::Exclusive => quiet::proof(settle),
+            Sharing::SeparateCase => settle(),
         };
         if let Some(note) = self.home.take_retirement_note() {
             self.note(&note);
