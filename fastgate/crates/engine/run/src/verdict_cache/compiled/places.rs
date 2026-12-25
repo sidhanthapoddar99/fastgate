@@ -1,22 +1,8 @@
-//! The folders and files that say whose a file is that a build read: a package's, the key's, or the
-//! toolchain's.
+//! The folders and files that say whose a file is that a build read: the key's, or the toolchain's.
 
 use fastgate_cache::input::{InputKind, InputStamp};
-use fastgate_reuse::compiled::CompiledInputs;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
-
-/// The folder of each manifest that the build read, without `..`.
-pub(super) fn packages(compiled: &CompiledInputs) -> HashSet<PathBuf> {
-    let manifests = compiled
-        .files
-        .keys()
-        .map(|path| fastgate_base::path::lexical(path));
-    let manifests = manifests.filter(|path| path.ends_with("Cargo.toml"));
-    manifests
-        .filter_map(|path| Some(path.parent()?.to_owned()))
-        .collect()
-}
 
 /// The regular files the declared inventory already holds, as absolute paths.
 pub(super) fn inventory_files(root: &Path, stamps: &[InputStamp]) -> HashSet<PathBuf> {

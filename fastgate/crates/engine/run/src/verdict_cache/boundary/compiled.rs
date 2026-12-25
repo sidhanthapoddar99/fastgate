@@ -4,7 +4,7 @@
 
 use crate::language::Languages;
 use crate::process::redact::Redactor;
-use crate::verdict_cache::{Run, settings::Place, snapshot::Snapshot};
+use crate::verdict_cache::{Run, compiled::Extras, settings::Place, snapshot::Snapshot};
 use fastgate_diag::{Diagnostic, codes::config::COMPILED_READ};
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::select::{Rung, SelectionKind, led_to};
@@ -15,14 +15,14 @@ use std::path::{Path, PathBuf};
 const SHOWN: usize = 5;
 
 impl Run<'_> {
-    /// Adds `named`, what a build of `target` read by name and no boundary leads to, to the
-    /// project's list, with what a type check says it read beside the config. Warns once of what is
-    /// new there. A run of `some_cases` of a target says nothing of the rest.
+    /// Adds what a build of `target` named to the project's list, with those of its strays and of
+    /// the files that a type check says it read that the config does not lead from. Warns once of
+    /// what is new there. A run of `some_cases` of a target says nothing of the rest.
     pub(in crate::verdict_cache) fn list_read(
         &mut self,
         (target, some_cases): (&str, bool),
         before: &Snapshot,
-        named: Option<&BTreeSet<PathBuf>>,
+        build: Option<&Extras>,
     ) {
         if some_cases {
             return;
@@ -34,25 +34,27 @@ impl Run<'_> {
             let path = path.strip_prefix(&real).or_else(|_| path.strip_prefix(top));
             fastgate_base::path::slashes(path.ok()?).filter(|path| !path.is_empty())
         };
-        let mut read: BTreeSet<String> = named
-            .into_iter()
-            .flatten()
-            .filter_map(|path| below(path))
-            .collect();
-        read.extend(self.types_read(target, before, &below));
+        let of = |paths: &BTreeSet<PathBuf>| -> Vec<String> {
+            paths.iter().filter_map(|path| below(path)).collect()
+        };
+        let mut beside = build.map_or_else(Vec::new, |build| of(&build.strays));
+        beside.extend(self.types_read(target, before, &below));
+        let prefix = self.place.repo.prefix.clone();
+        let mut read = beside_config(self.loaded, target, beside, &prefix);
+        read.extend(build.into_iter().flat_map(|build| of(&build.named)));
+        let read: BTreeSet<_> = read.into_iter().collect();
         if read.is_empty() {
             return;
         }
         let new = self.store.keep_compiled(target, &read);
-        let prefix = self.place.repo.prefix.clone();
         let known = (self.loaded, self.languages);
         let shown = warning(known, (target, &new), &prefix, self.redactor(), SHOWN);
         self.wrong.extend(shown);
     }
 
-    /// The files that Git lists and that the type check `name` says it read, less those that the
-    /// config leads from. Its key holds every file of the language, so a gate would else miss an
-    /// edit to one that the check imports from a boundary it does not use.
+    /// The files that Git lists and that the type check `name` says it read. Its key holds every
+    /// file of the language, so a gate would else miss an edit to one that the check imports from a
+    /// boundary it does not use.
     fn types_read(
         &self,
         name: &str,
@@ -67,8 +69,8 @@ impl Run<'_> {
         let covered = over.covered.iter().map(|path| self.loaded.root.join(path));
         let read = covered.chain(over.read.iter().map(PathBuf::from));
         let read = read.filter_map(|path| below(&path));
-        let listed = read.filter(|path| before.files.lists(Path::new(path)));
-        beside_config(self.loaded, name, listed.collect(), &self.place.repo.prefix)
+        read.filter(|path| before.files.lists(Path::new(path)))
+            .collect()
     }
 }
 

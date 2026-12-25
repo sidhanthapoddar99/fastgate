@@ -5,6 +5,7 @@
 //! only the disk can give it, the disk must still hold what was recorded. Anything else stores
 //! nothing.
 
+mod names;
 mod places;
 
 use fastgate_base::fs::file::is_absent;
@@ -13,7 +14,7 @@ use fastgate_cache::input::{
     InputKind, InputStamp, ResolvedCompiled, WatchedEntry, resolve_compiled_links,
 };
 use fastgate_reuse::compiled::{CompiledDigest, CompiledInputs};
-use places::{inventory_files, packages, registry_and_toolchain_dirs, with_canonical};
+use places::{inventory_files, registry_and_toolchain_dirs, with_canonical};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
@@ -23,9 +24,13 @@ use std::path::{Component, Path, PathBuf};
 pub(super) struct Extras {
     /// The stamps to store beside the inventory's own.
     pub stamps: Vec<InputStamp>,
-    /// The paths outside of the target's boundary and `reads` that the compiler or a build script
-    /// named, or that a named path led to. The rest are watched by default alone.
+    /// The paths that the compiler or a build script named, or that a named path led to, and from
+    /// which neither the key nor a dependency of a package leads. The rest are watched by default
+    /// alone.
     pub named: BTreeSet<PathBuf>,
+    /// The named paths that the key holds and that no package of the build has. The config can lead
+    /// from one.
+    pub strays: BTreeSet<PathBuf>,
 }
 
 /// The stamps to store beside the inventory's own, or why this pass cannot be stored.
@@ -68,8 +73,12 @@ fn stamp_all(
         linked: HashSet::new(),
         asked: HashSet::new(),
         folders: Vec::new(),
+        borrowed: HashSet::new(),
         named: BTreeSet::new(),
-        packages: packages(compiled),
+        strays: BTreeSet::new(),
+        packages: with_canonical(compiled.packages.iter().cloned())
+            .into_iter()
+            .collect(),
         extras: BTreeMap::new(),
     };
     stamps.take(compiled)?;
@@ -84,6 +93,7 @@ fn stamp_all(
     Ok(Extras {
         stamps: stamps.extras.into_values().collect(),
         named: stamps.named,
+        strays: stamps.strays,
     })
 }
 
@@ -101,8 +111,11 @@ struct Stamps<'a> {
     inputs: &'a RunInputs,
     /// The watched folders already stamped, as the build named them.
     folders: Vec<PathBuf>,
+    /// Those of `files` that a package named and that another one has.
+    borrowed: HashSet<PathBuf>,
     named: BTreeSet<PathBuf>,
-    /// The folders of the packages, for a build that says which manifests it read.
+    strays: BTreeSet<PathBuf>,
+    /// The folders of the packages, for a build that says them.
     packages: HashSet<PathBuf>,
     extras: BTreeMap<(PathBuf, InputKind), InputStamp>,
 }
@@ -134,6 +147,9 @@ impl<'a> Stamps<'a> {
             if asked {
                 self.asked.insert(plain.clone());
             }
+            if compiled.borrowed.contains(path) {
+                self.borrowed.insert(plain.clone());
+            }
             match self.files.insert(plain, digest) {
                 Some(other) if other != digest => return Err(changed(path)),
                 _ => {}
@@ -163,7 +179,7 @@ impl<'a> Stamps<'a> {
             // The folder's stamp holds the content. Its name stands for this one only if the
             // folder was named too.
             if asked && !self.asked.contains(folder) {
-                self.name(path);
+                self.name(path, path);
             }
             return Ok(());
         }
@@ -174,7 +190,7 @@ impl<'a> Stamps<'a> {
             return Ok(());
         }
         if asked {
-            self.name(&resolved.path);
+            self.name(path, &resolved.path);
         }
         // The run has checked that each file the inventory holds did not change. Behind a link, the
         // build may have read another file.
@@ -194,21 +210,6 @@ impl<'a> Stamps<'a> {
             CompiledDigest::File(bytes) => self.file(path, resolved.path, Some(*bytes)),
             CompiledDigest::Absent => self.file(path, resolved.path, None),
         }
-    }
-
-    /// Names a path the build asked for, unless the config leads to it. The key can hold more: a
-    /// file that a documentation test includes, and for a check each file of its language.
-    fn name(&mut self, path: &Path) {
-        if !self.inputs.lists(path) || self.is_stray(path) {
-            self.named.insert(path.to_path_buf());
-        }
-    }
-
-    /// Whether `path` lies in none of the packages that the build says it compiled. Cargo's own
-    /// graph leads from each of those.
-    fn is_stray(&self, path: &Path) -> bool {
-        let mut above = path.ancestors().skip(1);
-        !self.packages.is_empty() && !above.any(|dir| self.packages.contains(dir))
     }
 
     /// A file whose content is in the key already.
