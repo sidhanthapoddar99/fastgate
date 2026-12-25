@@ -104,6 +104,7 @@ const CASE_ENDED: Ask<'static> = Ask::CaseEnded {
         bytes: CASE,
         jobs: 0,
         again: 0,
+        guest: false,
     },
 };
 

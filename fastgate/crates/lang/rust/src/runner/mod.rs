@@ -426,7 +426,10 @@ impl RustRunner<'_> {
         if !matches!(self.schedule, Schedule::Around(_)) {
             run.rows.extend(inventory.skipped);
         }
-        result(ids, run.rows, run.faults)
+        Executed {
+            warnings: run.warnings,
+            ..result(ids, run.rows, run.faults)
+        }
     }
 }
 

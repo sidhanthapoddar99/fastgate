@@ -16,6 +16,7 @@ mod rust_beside;
 mod rust_docs;
 mod rust_docs_beside;
 mod rust_group;
+mod rust_guests;
 mod rust_held;
 mod rust_insta;
 mod rust_libraries;

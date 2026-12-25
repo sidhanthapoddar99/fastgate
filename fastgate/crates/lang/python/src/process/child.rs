@@ -91,6 +91,7 @@ impl Ready {
                 copy,
                 cap,
                 bytes: MAX_OUTPUT,
+                low: false,
                 stop: None,
                 pooled: false,
             })

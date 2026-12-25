@@ -5,6 +5,7 @@
 //! the cases run.
 
 pub(super) mod edited;
+mod guests;
 mod queue;
 pub(super) mod slots;
 mod workers;
@@ -17,6 +18,7 @@ use fastgate_run::case::{CaseId, CaseResult};
 use fastgate_run::contract::{ResultSink, RunCtx};
 use queue::Queue;
 use slots::Member;
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::Scope;
@@ -26,6 +28,7 @@ use std::time::{Duration, Instant};
 pub(super) struct Run {
     pub rows: Vec<CaseResult>,
     pub faults: Vec<Diagnostic>,
+    pub warnings: Vec<Diagnostic>,
     pub first_failure: Option<CaseId>,
 }
 
@@ -43,7 +46,7 @@ pub(super) struct Pool<'p, 'c> {
     /// The target's doctest call, when it may run beside the cases.
     pub doctests: Option<&'p Doctests<'p, 'c>>,
     /// The folders of the packages the run's change edits, whose cases start first.
-    pub edited: &'p std::collections::BTreeSet<std::path::PathBuf>,
+    pub edited: &'p BTreeSet<std::path::PathBuf>,
 }
 
 /// A case's end, and whether it was the target's first failure.
@@ -90,6 +93,8 @@ pub(super) fn execute(pool: &Pool<'_, '_>, jobs: Vec<Arc<Case>>, sink: &mut dyn 
     if counts.ran.load(Ordering::Acquire) > 0 {
         retire(pool, &mut run, &counts, began);
     }
+    let passed = guests::warning(pool.ctx.target, &lock(&counts.passed_alone));
+    run.warnings.extend(passed);
     run
 }
 
@@ -120,6 +125,8 @@ struct Counts {
     doctests: AtomicBool,
     /// Cases claimed at all.
     ran: AtomicUsize,
+    /// The cases that did not pass as guests, and did on a slot of their own.
+    passed_alone: Mutex<BTreeSet<CaseId>>,
     faults: Mutex<Vec<Diagnostic>>,
 }
 
