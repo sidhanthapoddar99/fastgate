@@ -130,7 +130,8 @@ fn args(def: &TargetDef) -> impl Iterator<Item = &str> {
 
 /// Whether the target's own arguments say anything of xdist's workers. They are the last words of
 /// the command line, so they would win over a number that fastgate sets.
-pub(super) fn sets_workers(def: &TargetDef) -> bool {
+#[cfg(test)]
+fn sets_workers(def: &TargetDef) -> bool {
     let said = Said::default().then(args(def));
     said.count.is_some() || said.most.is_some() || said.named || said.off
 }

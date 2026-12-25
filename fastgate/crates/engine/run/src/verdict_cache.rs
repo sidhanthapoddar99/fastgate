@@ -166,6 +166,8 @@ pub struct Run<'a> {
     /// The run that the marks of a start and of a red end name: that of a worker's coordinator, or
     /// this one.
     invocation: &'a str,
+    /// The recipes that the targets wait for which may run beside this worker's own.
+    beside: BTreeSet<String>,
     dir: &'a fastgate_base::fs::claimed::Claimed,
     store: Results,
     /// The checkout, opened once, and where its index and its hints are. Every snapshot looks
@@ -430,6 +432,7 @@ impl<'a> Run<'a> {
             reload,
             run_id: run.run_id,
             invocation: run.run_id,
+            beside: BTreeSet::new(),
             dir: run.dir,
             store,
             common_git_dir,
@@ -518,6 +521,11 @@ impl<'a> Run<'a> {
     /// Names the run that this worker does a part of, so that its workers know each other's red ends.
     pub fn part_of(&mut self, invocation: &'a str) {
         self.invocation = invocation;
+    }
+
+    /// Names the recipes that the targets wait for which may run beside this worker's own.
+    pub fn beside_recipes(&mut self, recipes: &BTreeSet<String>) {
+        self.beside.clone_from(recipes);
     }
 
     /// A parallel worker sees one parent, but the store has only one pass per part. So a part that

@@ -181,7 +181,11 @@ fn planned(kind: Kind, loaded: &Loaded, unit: Planned, global: &BTreeSet<String>
     let older = crate::selection::older::since(&unit.reasons);
     let mut pick = UnitPick::new(unit.name, full);
     pick.older = older;
-    let files: BTreeSet<_> = unit.reasons.into_iter().filter_map(not_green_over).collect();
+    let files: BTreeSet<_> = unit
+        .reasons
+        .into_iter()
+        .filter_map(not_green_over)
+        .collect();
     if !full && !files.is_empty() {
         pick.scope = UnitScope::With(files);
     }

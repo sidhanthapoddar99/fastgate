@@ -47,11 +47,7 @@ fn a_rung_with_only_command_units_runs_them_in_every_mode() {
     assert_eq!(commands(&doc, 0), ["style.ok"], "{doc:#}");
     fs::write(root.join("app/style.txt"), "ok\n").unwrap();
     let doc = gate(&sample, &["--changed"], 0);
-    assert_eq!(
-        commands(&doc, 0),
-        ["style.ok"],
-        "it was not green: {doc:#}"
-    );
+    assert_eq!(commands(&doc, 0), ["style.ok"], "it was not green: {doc:#}");
 
     fs::write(root.join("app/shapes.txt"), "bad\n").unwrap();
     commit(root, "a shape the typecheck command refuses");

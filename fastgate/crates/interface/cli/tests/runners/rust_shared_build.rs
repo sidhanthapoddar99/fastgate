@@ -20,14 +20,20 @@ struct Checkout {
 
 impl Checkout {
     fn new() -> Self {
+        Self::with_recipe("")
+    }
+
+    fn with_recipe(extra: &str) -> Self {
         let groups = CRATES.map(|name| {
             format!("{name}: {{ packages: [{name}], programs: [lib], recipes: [generate] }}\n")
         });
-        let generate = "run: [sh, -c, 'sleep 1; touch made']\nreads: [Cargo.lock]\n\
-                        writes: [made]\nlimit: 30s\n";
+        let generate = format!(
+            "run: [sh, -c, 'sleep 1; touch made']\nreads: [Cargo.lock]\n\
+             writes: [made]\nlimit: 30s\n{extra}"
+        );
         let sample = Sample::with_config(&[
             ("boundaries/rust.yaml", &boundary(&groups.concat())),
-            ("recipes/generate.yaml", generate),
+            ("recipes/generate.yaml", &generate),
         ]);
         let root = sample.dir.path();
         let test = "#[test]\nfn passes() {}\n";
@@ -140,7 +146,7 @@ fn a_run_keeps_the_build_that_its_checks_share_and_an_unchanged_one_keeps_nothin
 
 #[test]
 fn a_run_and_a_gate_name_what_set_their_end() {
-    let checkout = Checkout::new();
+    let checkout = Checkout::with_recipe("reuse: false\n");
     let said = |text: &str| {
         let mut lines = text.lines();
         let line = lines.find(|line| line.ends_with(" set the end of the run"));

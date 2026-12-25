@@ -536,6 +536,4 @@ pub struct LanguageTestSection {
     pub budget: Option<Sourced<String>>,
 }
 
-pub use super::target::{
-    BoundaryDef, RunIgnored, Rung, Runner, Selection, StepDef, TargetDef,
-};
+pub use super::target::{BoundaryDef, RunIgnored, Rung, Runner, Selection, StepDef, TargetDef};

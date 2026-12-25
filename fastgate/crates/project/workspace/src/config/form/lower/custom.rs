@@ -102,7 +102,9 @@ fn inputs(out: &mut Out, lane: &Lane<'_>, at: &Sourced<Custom>) {
         }
         out.word(&["cache-inputs"], &place(at), "never");
         let reads: Vec<_> = wide.cloned().collect();
-        out.list(&["reads"], &reads);
+        if !reads.is_empty() {
+            out.list(&["reads"], &reads);
+        }
         return;
     };
     out.word(&["says-reads"], &place(at), true);

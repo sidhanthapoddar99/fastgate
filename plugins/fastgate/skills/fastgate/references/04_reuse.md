@@ -68,6 +68,8 @@ fastgate can't know every file that a test opens. Three things help:
 
 The watch looks at ignored files only. So name a file that Git tracks yourself: a doc in `reads`, because `paths` and `uses` don't count docs, and a file of another boundary in `reads` for one group, or that boundary in `uses`.
 
+The watch sees that a file was opened, and not by which program. So while another group of the run waits for a recipe, the files of that recipe count only for the groups that name it, or whose own `paths` hold them. A group that opens such a file must name the recipe; `fastgate check --reads` runs each group alone and finds the ones that forgot it.
+
 macOS and Windows can't watch. There fastgate relies on the config alone, and FG2052 says so once.
 
 ## Files that a run writes

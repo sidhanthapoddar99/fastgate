@@ -150,7 +150,13 @@ pub fn with_unseen(
 
 const fn not_green(why: &Why) -> bool {
     use crate::select::plan::Unseen::NotGreen;
-    matches!(why, Why::Unseen { by: NotGreen { .. }, .. })
+    matches!(
+        why,
+        Why::Unseen {
+            by: NotGreen { .. },
+            ..
+        }
+    )
 }
 
 /// Whether the record of a target's last pass gave this reason, or the lack of a file in it.

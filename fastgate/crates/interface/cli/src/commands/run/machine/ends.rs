@@ -113,7 +113,8 @@ impl Work<'_> {
             _ => {}
         }
         let run = self.loaded.config.runs.get(leaf);
-        let cases = cases.filter(|_| run.is_some_and(|run| may_narrow(&self.loaded.config, leaf, run)));
+        let cases =
+            cases.filter(|_| run.is_some_and(|run| may_narrow(&self.loaded.config, leaf, run)));
         let packages = |cases: &BTreeSet<String>| {
             let packages = cases.iter().map(|case| package_of(case).to_owned());
             packages.collect::<BTreeSet<_>>()
@@ -134,7 +135,6 @@ impl Work<'_> {
         self.loaded
             .config
             .execution_names(name)
-            .into_iter()
             .map(|check| End::green(check, None))
             .collect()
     }

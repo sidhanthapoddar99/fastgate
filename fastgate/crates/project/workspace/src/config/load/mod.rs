@@ -88,7 +88,7 @@ fn load_found(
     };
     let gathered = gathered.map_err(|d| with_warnings(with_root(d, &root), &found.warnings))?;
     let Gathered {
-        mut layers,
+        layers,
         machine_folder,
         includes,
         mut made,

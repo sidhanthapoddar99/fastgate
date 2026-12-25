@@ -70,7 +70,6 @@ fn settled(project: &Project) {
     }
 }
 
-
 /// The checks Bun made, each `warm` or `cold`.
 fn calls(project: &Project) -> Vec<String> {
     let calls = fs::read_to_string(project.root().join(".git/bun.calls")).unwrap_or_default();

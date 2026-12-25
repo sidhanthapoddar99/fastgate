@@ -173,7 +173,11 @@ fn an_answer_that_was_refused_is_no_wrong_green() {
         targets: vec![case.red()],
         ..passing_report(&["t.unit"])
     };
-    let note = refused.finish(&report, Ok(())).notes.remove("t.unit").unwrap();
+    let note = refused
+        .finish(&report, Ok(()))
+        .notes
+        .remove("t.unit")
+        .unwrap();
     assert_eq!(note.state, VerdictState::Fresh);
     assert_eq!(alarms(&case), [""; 0]);
 }

@@ -21,7 +21,6 @@ use std::sync::{LazyLock, Mutex};
 /// The machine that the runs of a project see, by the project's folder.
 static MACHINES: LazyLock<Mutex<HashMap<PathBuf, String>>> = LazyLock::new(Mutex::default);
 
-
 /// Gives the runs in the project `root` this machine, such as `cpu=4 memory=16GiB`, all of it.
 fn set_machine(root: &Path, machine: &str) {
     let mut machines = MACHINES.lock().unwrap();

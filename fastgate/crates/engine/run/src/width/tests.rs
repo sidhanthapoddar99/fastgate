@@ -467,10 +467,7 @@ fn pytest(split: bool) -> SuiteTool {
 }
 
 fn with_workers(split: bool, workers: PytestWorkers) -> SuiteTool {
-    SuiteTool::Pytest {
-        split,
-        workers,
-    }
+    SuiteTool::Pytest { split, workers }
 }
 
 /// One pytest runs one test after another, so it holds one thread, and with workers of its own one for

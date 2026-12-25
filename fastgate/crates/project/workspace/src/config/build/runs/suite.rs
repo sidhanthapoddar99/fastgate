@@ -84,14 +84,6 @@ impl Suite {
     }
 }
 
-impl SuiteTool {
-    pub(in crate::config::build) fn sets_worker_count(
-        def: &crate::config::keys::target::TargetDef,
-    ) -> bool {
-        pytest::sets_workers(def)
-    }
-}
-
 /// The tool that runs a suite, with the settings no other tool has.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]

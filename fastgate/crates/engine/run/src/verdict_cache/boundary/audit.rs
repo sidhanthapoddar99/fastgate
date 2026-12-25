@@ -416,17 +416,33 @@ impl Run<'_> {
             &pending.before.outputs,
             std::mem::take(&mut observed.marked),
         );
-        // The steps and recipes make their outputs anew before each run, so nobody has to count
-        // one, and what a recipe declares in its own `reads` already counts for it.
+        // For recipes, `counts_made` returns the exact outputs counted for `name` (respecting
+        // narrowed `reads`), while each recipe's own `reads` and command scripts already count
+        // for its key.
         let config = &self.loaded.config;
         let above = self.above.get(name).map_or(&[][..], Vec::as_slice);
-        let prereq_reads: Vec<_> = config
-            .prerequisites_for(name, above)
-            .into_iter()
+        let prereqs = config.prerequisites_for(name, above);
+        let prereq_reads: Vec<_> = prereqs
+            .iter()
             .flat_map(|(_, prereq)| prereq.read_patterns())
             .collect();
         let reads_declared = fastgate_cache::declared::maker(&self.loaded.root, &prereq_reads).ok();
-        let makes = self.step_makes(name);
+        let mut prereq_scripts = BTreeSet::new();
+        for (_, prereq) in &prereqs {
+            let cwd = prereq.cwd(&self.loaded.root);
+            let writes =
+                fastgate_cache::declared::maker(&self.loaded.root, &prereq.made_patterns()).ok();
+            for text in prereq.arg_words().into_iter().chain(prereq.env_values()) {
+                for word in crate::verdict_cache::each_word(text) {
+                    for rel in crate::verdict_cache::named_paths(&self.loaded.root, &cwd, word) {
+                        let abs = self.loaded.root.join(rel);
+                        if !writes.as_ref().is_some_and(|writes| writes(&abs)) {
+                            prereq_scripts.insert(abs);
+                        }
+                    }
+                }
+            }
+        }
         let made = self.counts_made(name);
         // A build that says what it read answers for its own programs. Else the key does, as for a
         // command that calls Cargo or a step or recipe that may.
@@ -434,7 +450,13 @@ impl Run<'_> {
             !config.has_prerequisites_with_above(name, above) && !claims.compiled.is_empty();
         let source = |path: &Path| match alone {
             true => claims.compiled.contains(path),
-            false => claims.holds(path),
+            false => {
+                claims.holds(path)
+                    || prereq_scripts.contains(path)
+                    || reads_declared
+                        .as_ref()
+                        .is_some_and(|declared| declared(path))
+            }
         };
         let program = |path: &Path| cargo_left(path) && cargo_sources(path, source) == Some(false);
         let mut sorting = Sorting {
@@ -447,8 +469,8 @@ impl Run<'_> {
                 claims.holds(path)
                     || self.excluded_read(path) && !program(path)
                     || build_state(path)
-                    || makes(path)
                     || made(path)
+                    || prereq_scripts.contains(path)
                     || reads_declared
                         .as_ref()
                         .is_some_and(|declared| declared(path))

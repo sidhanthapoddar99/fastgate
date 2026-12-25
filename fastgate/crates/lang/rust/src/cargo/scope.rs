@@ -19,7 +19,7 @@ pub fn scope_changed(
     changes: &Changes,
     outside: &Path,
     unverified: &[UnverifiedInput],
-    mut plan: Plan,
+    plan: Plan,
 ) -> (Plan, Scopes) {
     let selected: BTreeSet<_> = plan
         .run
@@ -188,8 +188,10 @@ mod tests {
             "paths: ['**']\nlanguage: rust\nlint: false\nformat: false\ntypecheck: false\n\
              test:\n  stepped: { recipes: [gen] }\n  plain: {}\n",
         );
-        let loaded =
-            load(&LoadOptions::files_only(Find::Upward(dir.path().into()))).expect("config loads");
+        let loaded = load(&LoadOptions::files_only(Find::Upward(
+            dir.path().to_path_buf(),
+        )))
+        .expect("config loads");
         let stepped = &loaded.config.runs["rust.stepped"];
         let plain = &loaded.config.runs["rust.plain"];
         assert!(automatic_scope(&loaded.config, "rust.stepped", stepped).is_none());

@@ -673,6 +673,10 @@ impl Driver<'_, '_> {
             };
             reason(begins, waited.get(id).copied(), parallel)
         };
+        let beside = match parallel {
+            true => recipes::beside(&config.recipes, batch),
+            false => BTreeSet::new(),
+        };
         let initial_wave = batch.spans.is_empty() && batch.prepared.is_none();
         let early: BTreeSet<_> = ready
             .keys()
@@ -697,6 +701,7 @@ impl Driver<'_, '_> {
                 let mut leaf = LeafWork {
                     shared,
                     waited: batch.waited.clone(),
+                    beside: beside.clone(),
                     prepared: batch
                         .prepared
                         .as_ref()
