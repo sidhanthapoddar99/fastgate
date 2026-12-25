@@ -84,6 +84,10 @@ macro_rules! definitions {
             #[serde(default, skip_serializing_if = "Option::is_none")]
             #[cfg_attr(feature = "schema", schemars(skip))]
             pub no_deps: Option<Sourced<bool>>,
+            /// The words that pytest's own settings add to `args`, as the loader read them.
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            #[cfg_attr(feature = "schema", schemars(skip))]
+            pub settings_args: Vec<Sourced<String>>,
             $($settings)*
         }
 

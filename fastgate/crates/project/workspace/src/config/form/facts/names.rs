@@ -13,6 +13,8 @@ mod literal;
 mod pytest;
 mod script;
 
+pub(crate) use pytest::split as pytest_words;
+
 /// What the settings in one folder say about the names of tests.
 #[derive(Debug, Default)]
 struct Said {
@@ -21,6 +23,8 @@ struct Said {
     /// The project's own, for a path from the main folder.
     own: Vec<GlobMatcher>,
     unread: Option<Unread>,
+    /// The words that they add to every call of the tool.
+    added: Vec<String>,
 }
 
 /// Settings that name the tests in a way that only their tool can read.
@@ -40,6 +44,8 @@ pub(super) struct Names {
     usual: bool,
     own: Vec<Arc<GlobMatcher>>,
     unread: Option<Unread>,
+    /// Those of the nearest folder with settings alone, because the tool reads no other.
+    added: Arc<[String]>,
 }
 
 impl Names {
@@ -49,6 +55,7 @@ impl Names {
         all.silent = false;
         all.own.extend(said.own.into_iter().map(Arc::new));
         all.unread = said.unread.or(all.unread);
+        all.added = said.added.into();
         all
     }
 }
@@ -107,6 +114,11 @@ impl Facts<'_> {
         self.names(runner, folder(path)).unread.clone()
     }
 
+    /// The words that pytest's own settings add to a call for the tests in this folder.
+    pub(crate) fn pytest_adds(&self, at: &str) -> Arc<[String]> {
+        Arc::clone(&self.names(Runner::Pytest, at).added)
+    }
+
     fn names(&self, runner: Runner, at: &str) -> Arc<Names> {
         let key = (runner.name(), at.to_owned());
         if let Some(known) = self.names.borrow().get(&key) {
@@ -118,6 +130,7 @@ impl Facts<'_> {
                 usual: true,
                 own: Vec::new(),
                 unread: None,
+                added: Arc::default(),
             }),
             _ => self.names(runner, folder(at)),
         };

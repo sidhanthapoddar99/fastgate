@@ -56,7 +56,7 @@ Changed
 - A service gets 3 GiB of memory in the queue's plan, or `resources.container-memory`, and more the next time when it was seen to use more. Its commands find the number in `$FASTGATE_MEMORY`.
 - `fastgate init` writes the new files, a few lines for each part of the project.
 - `~/.fastgate/fastgate.yaml` takes the place of the global `fastgate.toml`, and `.fastgate/local/` that of `fastgate.local.toml`.
-- **One pytest (`split: false`) takes as many threads as it has workers:** one without `--numprocesses`, and with `flags: [--numprocesses=auto]` one worker for each thread that the check gets. fastgate sets `PYTEST_XDIST_AUTO_NUM_WORKERS` to that number. Before, a pytest without workers held every thread of the run and used one.
+- **One pytest (`split: false`) takes as many threads as it has workers:** one without `--numprocesses`, and with `flags: [--numprocesses=auto]` one worker for each thread that the check gets. The same words count in `addopts` of the project's pytest settings and in `PYTEST_ADDOPTS` of the group's `env`. fastgate sets `PYTEST_XDIST_AUTO_NUM_WORKERS` to that number. Before, a pytest without workers held every thread of the run and used one.
 - **A large suite leaves threads for the Rust tests that run beside it,** by how much work each has. Before, a suite that started first could take them all, and the Rust tests waited until it ended.
 
 Removed

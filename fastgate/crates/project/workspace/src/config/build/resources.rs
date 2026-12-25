@@ -90,13 +90,13 @@ pub(super) fn pytest_batch(
     if let RunKind::Suite(Suite { tool, .. }) = &mut run.kind
         && let SuiteTool::Pytest {
             split: false,
-            workers,
             batch,
             ..
         } = tool
         && let Some((binding, _)) = private().next()
     {
-        match workers {
+        // pytest itself says later whether its own settings change that number.
+        match SuiteTool::workers_of_args(target) {
             PytestWorkers::Fixed(count) => *batch = NonZeroU32::new(count.saturating_add(1)),
             _ => faults.push(binding.diagnostic(
                 &code::BAD_VALUE,

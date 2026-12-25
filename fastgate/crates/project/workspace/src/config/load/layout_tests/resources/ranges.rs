@@ -76,12 +76,14 @@ fn a_whole_pytest_suite_needs_a_copy_for_each_of_its_processes() {
         format!("{BOUND}[target.t]\nrunner='pytest'\nsplit=false\nthreads=1\nargs=[{args}]\n")
     };
     loads(&[(MAIL, SERVICE), (API, &suite(""))]);
+    let none = suite("'--numprocesses=1','--numprocesses=0'");
+    loads(&[(MAIL, SERVICE), (API, &none)]);
     let mut taken = Vec::new();
     for args in [
         "'-n','2'",
         "'-nauto'",
         "'--tx=popen'",
-        "'--numprocesses=1','--numprocesses=0'",
+        "'--numprocesses=0','--numprocesses=1'",
     ] {
         let (_dir, loaded) = project(&[(MAIL, SERVICE), (API, &suite(args))]);
         let told = |fault: &Diagnostic| fault.cause.contains("controller");

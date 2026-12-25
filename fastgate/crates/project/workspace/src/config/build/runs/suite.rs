@@ -186,7 +186,14 @@ impl SuiteTool {
     pub(in crate::config::build) fn sets_worker_count(
         def: &crate::config::keys::target::TargetDef,
     ) -> bool {
-        pytest::workers(def).is_some()
+        pytest::sets_workers(def)
+    }
+
+    /// The workers that a pytest target's own arguments ask for.
+    pub(in crate::config::build) fn workers_of_args(
+        def: &crate::config::keys::target::TargetDef,
+    ) -> PytestWorkers {
+        pytest::workers_of_args(def)
     }
 }
 
@@ -206,7 +213,7 @@ pub enum SuiteTool {
         split: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         database: Option<WorkerDatabase>,
-        /// What the arguments say, so it adds nothing to them.
+        /// What the arguments and pytest's own settings say, so it adds nothing to them.
         #[serde(skip)]
         workers: PytestWorkers,
         /// The controller and its workers, when each has a copy of its own of a resource.
