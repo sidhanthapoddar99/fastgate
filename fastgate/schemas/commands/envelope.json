@@ -624,13 +624,17 @@
     },
     "compared": {
       "type": "object",
-      "description": "What the project's run graph would have done, beside what the passes did. The passes alone decide. Absent where no graph was asked.",
+      "description": "What the project's run graph did or would have done, beside what the passes did. Absent where no graph was asked.",
       "required": ["result"],
       "additionalProperties": false,
       "properties": {
         "result": {
           "enum": ["both_reuse", "both_run", "only_passes_reuse", "only_graph_reuses", "not_compared"],
           "description": "A pass that is run to check it counts as one that the passes reuse."
+        },
+        "decided": {
+          "type": "boolean",
+          "description": "True when the run graph decided this target rather than only looking on beside the passes. Absent when false."
         },
         "why": { "type": "string", "description": "Why the graph would have run it, or why nobody can say what it would have done." },
         "origin": { "type": "string", "description": "The run whose result the graph would have given." },
