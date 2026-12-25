@@ -4,8 +4,8 @@
 use super::rust_pool::{log, workspace};
 use crate::common::{fixture, target};
 
-/// Four suites that hold the run's four threads and sleep until each file in `waits` is there. They
-/// fail without them, so they are red when no Rust test runs beside them.
+/// Four suites, of which those that run sleep until each file in `waits` is there. They fail without
+/// them, so they are red when no Rust test runs beside them.
 fn config(waits: &[&str]) -> String {
     let there: Vec<String> = waits.iter().map(|file| format!("[ -e {file} ]")).collect();
     let until = there.join(" && ");
@@ -22,7 +22,9 @@ fn config(waits: &[&str]) -> String {
 
 const SUITES: [&str; 4] = ["one", "two", "three", "four"];
 
-/// What a case knows of itself: its priority, and whether a suite has ended.
+/// What a case knows of itself: its priority, and whether a suite has ended. The one that got the
+/// thread which the suites leave to the Rust tests keeps it until each other case has begun, so those
+/// can only be guests.
 const HELPERS: &str = r#"
 fn file(name: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(name)
@@ -33,13 +35,20 @@ fn low() -> bool {
     String::from_utf8(ps.stdout).unwrap().trim() == "10"
 }
 fn beside(name: &str) {
-    assert!(low() && !file("ended").exists());
+    let guest = low();
+    assert!(!guest || !file("ended").exists());
     std::fs::write(file(name), "").unwrap();
+    let all = || ["a", "b", "picky", "y", "z"].iter().all(|name| file(name).exists());
+    for _ in 0..1200 {
+        if guest || all() { return; }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    panic!("no case ran beside this one");
 }
 "#;
 
 /// `picky` fails at a low priority, so it is red as a guest and green on a thread of its own, which it
-/// gets once a suite has ended. The others go on beside the suites meanwhile.
+/// gets once `a` or a suite has ended. The others go on beside the suites meanwhile.
 #[test]
 fn a_guest_that_does_not_pass_runs_again_on_a_thread_of_its_own() {
     let cases = format!(
@@ -48,7 +57,7 @@ fn a_guest_that_does_not_pass_runs_again_on_a_thread_of_its_own() {
 #[test] fn b() {{ beside(\"b\"); }}
 #[test] fn picky() {{
     std::fs::write(file(\"picky\"), \"\").unwrap();
-    assert!(!low() && file(\"ended\").exists());
+    assert!(!low());
 }}
 #[test] fn y() {{ beside(\"y\"); }}
 #[test] fn z() {{ beside(\"z\"); }}
