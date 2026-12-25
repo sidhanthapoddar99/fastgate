@@ -4,8 +4,9 @@
 
 use super::{Owned, Scopes, config_named, deciding, whole::unread};
 use crate::Unkeyable;
+use fastgate_base::config_files::OLD_MAIN;
 use fastgate_workspace::boundary::Tracking;
-use fastgate_workspace::config::{Loaded, PROJECT_FILE};
+use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::Unseen;
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,6 +17,12 @@ struct Leading<'a> {
     link: PathBuf,
     folder: bool,
     changed: &'a str,
+}
+
+/// Whether every target counts the file at `path`, from the project's folder, so that a change of it
+/// selects them all, whichever boundary has it.
+pub fn of_every_target(path: &str) -> bool {
+    super::listing::everywhere(Path::new(""), Path::new(path))
 }
 
 /// Each target that counts one of the paths `changed` in such a way, with the first such path and
@@ -34,7 +41,7 @@ pub fn unowned<'a>(
     let exclude = loaded.project.fastignore.prefixed(prefix);
     let config = (&loaded.compiled, &exclude);
     // The config answers for itself.
-    let itself = prefix.join(PROJECT_FILE);
+    let itself = prefix.join(OLD_MAIN);
     let rules = |name: &str| {
         let tracking = Tracking::of(untracked(name));
         deciding((&loaded.compiled, prefix), Path::new(name), tracking)

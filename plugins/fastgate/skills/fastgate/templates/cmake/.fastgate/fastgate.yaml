@@ -1,0 +1,18 @@
+# A C++ project built with CMake and tested with CTest, whose tests build only with an option on.
+# The tree:
+#   CMakeLists.txt        option(SHOP_BUILD_TESTS ... OFF); with it on, enable_testing() and
+#                         add_subdirectory(tests)
+#   cmake/                the project's own CMake modules
+#   src/, include/        the library
+#   tests/                CMakeLists.txt with add_test(); the slow tests carry the label `slow`
+#   tests/data/           files the tests read
+#   README.md             read by no test
+min-version: 0.9.0
+
+gate:
+  without: [lint, typecheck]        # nothing lints C++ here; the test build still compiles it
+
+# To lint C++, add a `custom` check of `type: lint` to the boundary and take `lint` out above.
+# clang-tidy needs a list of the compile commands, so let a script of the project make one first:
+#   custom:
+#     tidy: { type: lint, run: [sh, scripts/clang-tidy.sh], reads: [.clang-tidy] }

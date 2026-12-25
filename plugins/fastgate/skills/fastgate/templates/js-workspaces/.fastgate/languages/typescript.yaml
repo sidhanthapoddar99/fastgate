@@ -1,0 +1,2 @@
+tools:
+  test: vitest                      # the usual one; a group of tests can name another

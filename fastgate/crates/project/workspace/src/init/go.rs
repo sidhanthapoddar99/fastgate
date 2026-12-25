@@ -2,7 +2,8 @@
 
 use super::links::Project;
 use super::tree::{folder, within};
-use super::{Scan, in_folder};
+use super::{Scan, Suite};
+use crate::config::form::keys::words::Language;
 use crate::config::keys::target::Runner;
 
 pub(super) fn find(scan: &mut Scan<'_>) {
@@ -26,7 +27,7 @@ pub(super) fn find(scan: &mut Scan<'_>) {
         };
         let test = |file: &&str| file.ends_with("_test.go") && !nested(file) && seen(file);
         if scan.tree.under(at).any(|file| test(&file)) {
-            scan.add("go", file, in_folder(Runner::Go, at));
+            scan.suite(Language::Go, file, Runner::Go, Suite::default());
         }
     }
 }

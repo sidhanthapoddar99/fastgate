@@ -79,7 +79,7 @@ fn a_file_that_needs_two_others_gets_one_process() {
         ),
     );
     let first = suite.run(&[]);
-    first.cases(7, &[]).says("Set `split = false`");
+    first.cases(7, &[]).says("Write `split: false`");
     assert_eq!(first.exit, 0, "{:#}", first.doc);
     suite.run(&["--no-cache"]).is(0, 1).cases(7, &[]);
 }

@@ -51,6 +51,7 @@ pub fn read_project(root: &Node, sink: &Sink) -> ProjectFile {
         resource: each_in_table(top, "resource", sink),
         database: each_in_table(top, "database", sink),
         step: each_in_table(top, "step", sink),
+        recipe: each_in_table(top, "recipe", sink),
         skip: each_in_array(top, "skip", sink),
     }
 }
@@ -164,6 +165,8 @@ command = ["true"]
             .and_then(|p| p.as_object())
             .expect("properties");
         let mut keys: Vec<_> = props.keys().map(String::as_str).collect();
+        // The schema leaves it out, because no file has it.
+        keys.push("recipe");
         let mut listed = PROJECT_KEYS.to_vec();
         keys.sort_unstable();
         listed.sort_unstable();

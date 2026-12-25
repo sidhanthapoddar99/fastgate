@@ -125,6 +125,11 @@ impl Launch {
         self.job
     }
 
+    /// Whether it runs on a core that other work holds and leaves idle, so at a low priority.
+    pub(in crate::runner) fn is_guest(&self) -> bool {
+        self.grant.as_ref().is_some_and(Grant::is_guest)
+    }
+
     /// Hands it to the thread that will run it, which takes it with [`Launch::taken`].
     pub(in crate::runner) fn pass(&mut self) {
         self.grant.iter_mut().for_each(Grant::pass);
@@ -258,24 +263,32 @@ impl Asker<'_> {
         line.waiting += usize::from(waits);
     }
 
-    /// Waits for the slot of a listing, with `each` bytes. `None` when the target's deadline came
-    /// first or `stop` says so. Whatever holds them is the run's other work, or work of this target
-    /// that runs.
-    ///
-    /// A listing goes before the target's cases. It is short, and the order of the cases and
-    /// the doctests wait for it.
+    /// Waits for the slot of a listing, with `each` bytes, as [`Asker::wait`] does. A listing goes
+    /// before the target's cases. It is short, and the order of the cases and the doctests wait for
+    /// it.
     pub(in crate::runner) fn list(
         &self,
         each: u64,
         stop: &dyn Fn() -> bool,
     ) -> Result<Option<Launch>, String> {
         let _waits = Listing::waits(&self.member.listings);
+        self.wait(Next::Listing, each, stop)
+    }
+
+    /// Waits for a slot, with `each` bytes. `None` when the target's deadline came first or `stop`
+    /// says so. Whatever holds them is the run's other work, or work of this target that runs.
+    pub(in crate::runner) fn wait(
+        &self,
+        next: Next,
+        each: u64,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Option<Launch>, String> {
         loop {
             if stop() || clock::now() >= self.member.deadline {
                 self.rest()?;
                 return Ok(None);
             }
-            if let Some(launch) = self.ask(Next::Listing, each, None)? {
+            if let Some(launch) = self.ask(next, each, None)? {
                 return Ok(Some(launch));
             }
             fastgate_base::trace::record_poll_wakeup();

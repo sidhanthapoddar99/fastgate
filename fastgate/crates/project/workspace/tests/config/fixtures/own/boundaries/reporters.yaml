@@ -1,0 +1,2 @@
+# The reporter files that tests and crates of several groups read.
+paths: [fastgate/reporters/**]

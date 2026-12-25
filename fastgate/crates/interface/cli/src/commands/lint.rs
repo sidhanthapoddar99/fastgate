@@ -19,12 +19,12 @@ pub(crate) const SPEC: Spec = Spec {
                 does: "Lint and check formatting for the working tree changes since HEAD",
             },
             Example {
-                run: "fastgate lint --changed main python --config fastgate.toml --tier fast --budget 1m --set test.fail-fast=false",
-                does: "Check one unit using changes since the merge base with main",
+                run: "fastgate lint --changed main api.lint --config .fastgate/fastgate.yaml --case-limit 1m --limit 30m --set checks.fail-fast=false",
+                does: "Run one check on the files changed since the merge base with main",
             },
             Example {
                 run: "fastgate lint --no-cache",
-                does: "Run the units fresh, also a Clippy or rustfmt unit that its last pass would answer",
+                does: "Run the checks fresh, also Clippy or rustfmt when their last pass would answer",
             },
         ],
         failing: &[Example {
@@ -43,7 +43,7 @@ pub(crate) const SPEC: Spec = Spec {
 fn command() -> Command {
     native_check::command(Kind::Lint)
         .about("Lint changed files and check their formatting under a machine lease")
-        .long_about("Run the configured lint and format units without editing files. Files are counted from the merge base of the given ref and HEAD, including staged and working tree edits. Clippy checks selected packages in full, and its last pass answers while nothing its build read changed. A rustfmt unit checked in full answers from its last pass while none of its files, configs or manifests changed. A Rust formatter config change checks the files that use that config.")
+        .long_about("Run the linters and format checks of the project without editing files. Files are counted from the merge base of the given ref and HEAD, including staged and working tree edits. Clippy checks selected packages in full, and its last pass answers while nothing its build read changed. rustfmt over a whole package answers from its last pass while none of its files, configs or manifests changed. A Rust formatter config change checks the files that use that config.")
 }
 
 fn run(ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {

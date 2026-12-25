@@ -150,6 +150,38 @@ fn a_member_whose_parents_died_is_found_only_through_the_ledger() {
     ));
 }
 
+/// The second of two sweepers can look when the first one ended all and nobody collected the exits.
+#[test]
+fn a_group_that_holds_only_exits_needs_no_stop() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let sleep = |group: u32| {
+        let mut sleep = Command::new("sleep");
+        fastgate_base::reaper::spawn(sleep.arg("60").process_group(group as i32)).expect("sleep")
+    };
+    let mut leader = sleep(0);
+    let group = leader.id();
+    let start = task_of(group).expect("read").expect("it runs").started;
+    let mut member = sleep(group);
+    let ledger = dir.path().join("members.json");
+    write_ledger(&ledger, (group, start), &[member.id()]);
+    let _ = leader.kill();
+    let _ = leader.wait();
+    // Its parent is this process, which collects it only below.
+    let _ = member.kill();
+    assert!(crate::isolation::poll::wait(
+        Duration::from_secs(30),
+        || !runs(member.id())
+    ));
+    // Its room stays charged until somebody collects the exit.
+    assert_eq!(presence(group, start, Some(&ledger)), Presence::Present);
+    assert_eq!(sweep(group, start, Some(&ledger)), Ok(Swept::Sent));
+    let _ = member.wait();
+    assert!(matches!(
+        sweep(group, start, Some(&ledger)),
+        Ok(Swept::Gone(_))
+    ));
+}
+
 /// A ledger names a process only under the start it recorded: a process ID now held by another
 /// process is not the run's.
 #[test]

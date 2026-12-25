@@ -43,7 +43,7 @@ impl Run<'_> {
                     .rests((&name, &above[&name]), (&before, &now), true)
                     .map(|()| now),
                 (Some(Err(why)), _) | (_, Err(why)) => Err(why),
-                (None, Ok(_)) => Err("the run did not look at it before its step".into()),
+                (None, Ok(_)) => Err("the run did not look at it before its recipe".into()),
             };
             self.seen.insert(name, seen);
         }

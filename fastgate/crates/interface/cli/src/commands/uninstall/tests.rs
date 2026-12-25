@@ -302,7 +302,7 @@ fn a_removal_takes_every_item_and_leaves_the_project_files() {
     assert!(project.join(".fastgate/boundaries").exists());
     let shown = text(&plan, Done::Removed, Entries::default());
     assert!(shown.contains("fastgate is uninstalled."), "{shown}");
-    assert!(shown.contains("fastgate.toml and .fastgate/"), "{shown}");
+    assert!(shown.contains("its own .fastgate/ folder"), "{shown}");
 }
 
 /// Without the queue's record nothing stops a kept service, so it keeps uninstall from removing

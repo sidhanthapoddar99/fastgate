@@ -25,14 +25,14 @@ pub(crate) const SPEC: Spec = Spec {
         examples: &[
             Example {
                 run: "fastgate status",
-                does: "The last recorded result of each target in this worktree",
+                does: "The last recorded result of each check in this worktree",
             },
             Example {
                 run: "fastgate status --machine --json --runs 1000 --activity 7",
                 does: "The newest 1,000 runs, not 100, and the runs, tests, time and memory of the last 7 days by hour, day, starter and project",
             },
             Example {
-                run: "fastgate status --machine --disk --config fastgate.toml --tier fast --budget 1m",
+                run: "fastgate status --machine --disk --config .fastgate/fastgate.yaml --case-limit 1m --limit 30m",
                 does: "Include build folder sizes and read a named config",
             },
         ],
@@ -66,11 +66,11 @@ fn command() -> Command {
     Command::new("status")
         .about("Show this worktree's last results, or the machine's live status")
         .long_about(
-            "Show each configured target's last recorded result in this worktree, with its start \
+            "Show the last recorded result of each check in this worktree, with its start \
              time, filter and paths changed against the recorded Git commit. With --machine, \
              show the machine status document the live view draws: the queue's leases and waiting \
              runs with why each waits, the machine's CPU, memory, pressure and swap, fastgate's \
-             own share from its runs' slices, recent results and per-target times from the store, \
+             own share from its runs' slices, recent results and the times of each check from the store, \
              per-project numbers and cached suggestions, the config in force here, and what \
              fastgate can use on this machine. A part that could not be read says unknown and why, \
              never 0 or idle. It \
@@ -95,7 +95,7 @@ fn command() -> Command {
                 .value_name("N")
                 .value_parser(clap::value_parser!(u64).range(1..=10_000))
                 .requires("machine")
-                .help(format!("List the newest N runs of every project; the live view lists `[retention] listed-runs` [default: {RUNS}]")),
+                .help(format!("List the newest N runs of every project; the live view lists `retention.listed-runs` [default: {RUNS}]")),
         )
         .arg(
             Arg::new("activity")
@@ -110,7 +110,7 @@ fn command() -> Command {
                 ])
                 .requires("machine")
                 .requires("json")
-                .help("Also add up the kept commands of the last DAYS days, or of all that `[retention] history-days` keeps, and as many before, by hour, day, starter and project, as the live view's Activity page shows them [default: not read]"),
+                .help("Also add up the kept commands of the last DAYS days, or of all that `retention.history-days` keeps, and as many before, by hour, day, starter and project, as the live view's Activity page shows them [default: not read]"),
         )
         .args(load_args())
 }

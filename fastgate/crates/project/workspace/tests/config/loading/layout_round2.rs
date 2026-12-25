@@ -309,22 +309,6 @@ fn an_old_key_in_a_file_that_never_took_it_is_told_its_name_of_today() {
     }
 }
 
-#[cfg(feature = "schema")]
-#[test]
-fn explain_answers_an_old_key_with_the_key_that_took_its_place() {
-    use fastgate_workspace::config::explain::explain;
-    for (old, new) in [
-        (
-            "retention.clean-old-builds",
-            "retention.old-builds-after-days",
-        ),
-        ("cache.max-pass-bytes", "retention.max-pass-bytes"),
-        ("testing.budget", "test.budget"),
-    ] {
-        assert_eq!(explain(old).expect(old).key, new, "{old}");
-    }
-}
-
 #[test]
 fn the_cleanup_numbers_are_checked_against_their_ranges() {
     let global = |text: &str| {

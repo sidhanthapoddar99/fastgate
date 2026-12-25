@@ -1,0 +1,15 @@
+# To look things up, not to copy: every option of .fastgate/languages/typescript.yaml, once. It
+# holds for JavaScript too.
+tools:                              # normal: the tools that the project has
+  lint: oxlint@1.30.0               # with a version, another one stops the check
+  format: oxfmt
+  typecheck: tsc                    # tsc, bun
+  test: vitest                      # vitest, jest, bun
+case-limit: 30s                     # one test of this language; normal: from fastgate.yaml
+runtime: node                       # what runs Vitest: node, bun; normal: node
+bunfig: bunfig.toml                 # settings of `bun test`; normal: what Bun finds
+isolate: true                       # `bun test`: each file has globals of its own; normal: true
+
+lint: { except: ["**/generated/**"] }   # for every TypeScript boundary
+format: {}                          # `false` switches it off for all
+typecheck: {}

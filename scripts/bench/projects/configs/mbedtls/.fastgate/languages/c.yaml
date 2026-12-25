@@ -1,0 +1,15 @@
+build-type: Release
+
+configure:
+  # The project's configure runs scripts/config.py and the four framework/scripts/generate_*_tests.py
+  # --list-for-cmake in the checkout; strace of those programs showed these files read, and the absent
+  # project_name.txt and module paths looked for below framework/scripts and scripts, which the folder globs cover.
+  reads:
+    - framework/scripts/**
+    - scripts/**
+    - include/mbedtls/build_info.h
+    - include/mbedtls/mbedtls_config.h
+    - include/psa/crypto_config.h
+    - include/psa/crypto_extra.h
+    - include/psa/crypto_values.h
+    - tests/suites/test_suite_psa_crypto_metadata.data

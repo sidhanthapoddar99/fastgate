@@ -1,0 +1,10 @@
+paths: [jupiter-tests/**]
+uses: [modules]
+
+custom:
+  unit:
+    description: "The Jupiter API, engine and params tests"
+    type: test
+    run: [flock, ./gradlew, bash, -ec, 'rm -rf -- jupiter-tests/build/test-results/test; status=0; ./gradlew -I bench.init.gradle.kts -Pjunit.develocity.predictiveTestSelection.enabled=false --no-daemon -Pkotlin.compiler.execution.strategy=in-process :jupiter-tests:test --rerun --console=plain || status=$?; python3 -I ./junit-merge.py "$FASTGATE_JUNIT" "jupiter-tests/build/test-results/test/*.xml"; exit "$status"']
+    report: junit
+    reads: []

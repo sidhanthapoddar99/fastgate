@@ -88,7 +88,7 @@ fn the_program_of_another_package_is_named_and_no_file_that_cargo_keeps_for_itse
     let (found, text) = program(&s, "e2e");
     assert_eq!(found, "target/debug/app", "{text}");
     let says = "`e2e` opened the program `target/debug/app`, and nothing counts it: after a new \
-                build of the program, the old pass still answers. The `reads` line below counts it";
+                build of the program, the old pass still answers. The `reads` below count it";
     assert!(text.contains(says), "{text}");
     assert!(
         text.contains("[target.e2e]\nreads = [\"target/debug/app\"]"),

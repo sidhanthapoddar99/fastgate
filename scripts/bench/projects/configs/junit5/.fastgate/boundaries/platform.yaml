@@ -1,0 +1,10 @@
+paths: [platform-tests/**]
+uses: [modules]
+
+custom:
+  unit:
+    description: The JUnit Platform tests
+    type: test
+    run: [flock, ./gradlew, bash, -ec, 'rm -rf -- platform-tests/build/test-results/test; status=0; ./gradlew -I bench.init.gradle.kts -Pjunit.develocity.predictiveTestSelection.enabled=false --no-daemon -Pkotlin.compiler.execution.strategy=in-process :platform-tests:test --rerun --console=plain || status=$?; python3 -I ./junit-merge.py "$FASTGATE_JUNIT" "platform-tests/build/test-results/test/*.xml"; exit "$status"']
+    report: junit
+    reads: []

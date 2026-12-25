@@ -1,12 +1,18 @@
 //! JavaScript and TypeScript: each package that has a `test` script, which is the project's own
-//! word on how it is tested.
+//! word on how it is tested, and each other package that a tool of the project checks.
 
 use super::links::Project;
-use super::tree::{Tree, folder, resolve, upward, within};
-use super::{Scan, command_in, in_folder, text};
-use crate::config::keys::target::{Runner, TargetDef};
-use crate::config::suite_owns_flag;
+use super::script::{Call, call};
+use super::tools::usual_tests;
+use super::tree::{Tree, folder, upward, within};
+use super::{Scan, Tests};
+use crate::config::form::facts::is_test;
+use crate::config::form::keys::words::Language;
+use crate::config::keys::target::Runner;
 use serde_json::Value;
+
+/// The files with code, and among them the ones that make it TypeScript.
+const CODE: [&str; 8] = [".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"];
 
 const LOCKS: [(&str, &str); 5] = [
     ("bun.lock", "bun"),
@@ -32,7 +38,7 @@ pub(super) fn find(scan: &mut Scan<'_>) {
         else {
             continue;
         };
-        if manifest.get("workspaces").is_some() || scan.tree.has(at, "pnpm-workspace.yaml") {
+        if is_workspace(&scan.tree, at, manifest) {
             roots.push(at);
             let below = |(file, package): &&(&str, Value)| {
                 folder(file) != at && within(file, at) && tests(package).is_some()
@@ -44,6 +50,36 @@ pub(super) fn find(scan: &mut Scan<'_>) {
             }
         }
         package(scan, &packages, file, manifest, script);
+    }
+    for (file, manifest) in &packages {
+        let at = folder(file);
+        // The packages of a workspace speak for themselves.
+        let others = packages
+            .iter()
+            .any(|(other, _)| other != file && within(other, at));
+        if !(others && is_workspace(&scan.tree, at, manifest)) {
+            let language = language(&scan.tree, at);
+            let tool = usual_tests(&scan.facts, language, at);
+            scan.without_tests((language, tool), file, &CODE);
+        }
+    }
+}
+
+fn is_workspace(tree: &Tree<'_>, at: &str, manifest: &Value) -> bool {
+    manifest.get("workspaces").is_some() || tree.has(at, "pnpm-workspace.yaml")
+}
+
+/// TypeScript when a source file or a `tsconfig.json` says so.
+fn language(tree: &Tree<'_>, at: &str) -> Language {
+    let typed = |file: &str| {
+        let ends = CODE[4..].iter().any(|end| file.ends_with(end));
+        ends && ![".d.ts", ".d.mts", ".d.cts"]
+            .iter()
+            .any(|end| file.ends_with(end))
+    };
+    match tree.has(at, "tsconfig.json") || tree.under(at).any(typed) {
+        true => Language::TypeScript,
+        false => Language::JavaScript,
     }
 }
 
@@ -64,68 +100,34 @@ fn package(
     let around = ["pretest", "posttest"]
         .iter()
         .any(|name| manifest["scripts"][name].is_string());
+    let language = language(&scan.tree, at);
     let call = (!around).then(|| call(&scan.tree, at, script)).flatten();
-    if let Some((config, checks)) = call.filter(|(config, _)| (scan.built)(config.runner)) {
-        if !checks.is_empty() {
-            let checks = checks.join("`, `");
-            let why = format!("its `test` script also runs `{checks}`, and no target does");
+    if let Some(call) = call.filter(|call| has_tests(&scan.tree, at, call)) {
+        if !call.checks.is_empty() {
+            let checks = call.checks.join("`, `");
+            let why = format!("its `test` script also runs `{checks}`, and no check here does");
             scan.leave(file, why);
         }
-        return scan.add("js", file, config);
+        return scan.suite(language, file, call.runner, call.suite);
     }
     match manager(&scan.tree, packages, at) {
-        Some(manager) => scan.add("js", file, command_in(at, &[&manager, "run", "test"])),
+        Some(manager) => {
+            let run = [&manager, "run", "test"].map(str::to_owned).to_vec();
+            scan.add(language, file, Some(Runner::Command), Tests::Command(run));
+        }
         None => scan.leave(file, "several lockfiles; name one tool as `packageManager`"),
     }
 }
 
-/// The target of a script that only checks and then calls one test tool in plain words, with the
-/// checks. `None` for any other script: a step before the tests may make what they read, and a
-/// word that is not understood may choose other tests.
-fn call<'s>(tree: &Tree<'_>, at: &str, script: &'s str) -> Option<(TargetDef, Vec<&'s str>)> {
-    let plain = |c: char| c.is_ascii_alphanumeric() || " -_./=:,@".contains(c);
-    let mut steps: Vec<&str> = script.split("&&").map(str::trim).collect();
-    let last = steps.pop()?;
-    if !script.replace("&&", "").chars().all(plain) || !steps.iter().all(|step| is_check(step)) {
-        return None;
-    }
-    let words: Vec<&str> = last.split_whitespace().collect();
-    let (runner, words) = match words[..] {
-        ["vitest", "run", ..] => (Runner::Vitest, &words[2..]),
-        ["vitest", ..] => (Runner::Vitest, &words[1..]),
-        ["jest", ..] => (Runner::Jest, &words[1..]),
-        ["bun", "test", ..] => (Runner::Bun, &words[2..]),
-        _ => return None,
-    };
-    let mut config = in_folder(runner, at);
-    let mut before = "";
-    for &word in words {
-        let exists = || resolve(at, word).is_some_and(|path| tree.under(&path).next().is_some());
-        match word {
-            _ if word.starts_with('-') => {
-                (!suite_owns_flag(runner, word)).then(|| config.args.push(text(word)))?;
-            }
-            _ if ["-c", "--config"].contains(&before) => config.args.push(text(word)),
-            // After another flag, a word may be its value or a folder of tests.
-            _ if (!before.starts_with('-') || before.contains('=')) && exists() => {
-                config.paths.push(text(word));
-            }
-            _ => return None,
-        }
-        before = word;
-    }
-    Some((config, steps))
-}
-
-/// A lint, format or type check that leaves nothing behind for the tests.
-fn is_check(step: &str) -> bool {
-    let mut words = step.split(' ');
-    match words.next() {
-        Some("eslint" | "oxlint" | "biome" | "prettier") => true,
-        // Without the flag it builds.
-        Some("tsc") => words.any(|word| word == "--noEmit"),
-        _ => false,
-    }
+/// Whether fastgate finds a test file by its name. The tool's own settings may give others, and then
+/// the script runs as it is.
+fn has_tests(tree: &Tree<'_>, at: &str, call: &Call<'_>) -> bool {
+    let files = &call.suite.files;
+    let chosen = |path: &str| files.is_empty() || files.iter().any(|file| within(path, file));
+    let mut all = tree.under(at);
+    all.any(|path| {
+        (chosen(path) && is_test(call.runner, path)) || files.iter().any(|file| file == path)
+    })
 }
 
 /// The package manager of the nearest folder that names one or has a lockfile. `None` when it has

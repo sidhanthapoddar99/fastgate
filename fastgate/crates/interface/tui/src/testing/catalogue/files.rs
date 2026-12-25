@@ -1,138 +1,107 @@
-//! The story project's config files and their texts: the three a person edits by key, and the
-//! others the project reads with them.
+//! The story's config files and their texts: the main one of each layer, and the others beside
+//! them.
 
-use super::{ROOT, file};
+use super::{file, inside};
 use crate::catalogue::{Layer, Source};
 
 const PROJECT: &str = "\
-# fastgate's settings for this project; fastgate.local.toml beside it is yours alone.
-[boundaries]
-docs = \"exclude\"
+# This project, for everyone. .fastgate/local/fastgate.yaml is yours alone.
+min-version: 0.9.0
 
-[general]
-include = [\"ci/fastgate.ci.toml\"]
+checks:
+  limit: 6m
+  case-limit: 5s
+  parallel: false
+  reuse: whole
 
-[test]
-budget = \"6m\"
-
-[rust.test]
-doctests = false
-
-[[rule]]
-paths = [\"docs/**\"]
-targets = []
-
-[[rule]]
-paths = [\"web/**\"]
-targets = [\"web\"]
+vulnerabilities:
+  accept:
+    - id: RUSTSEC-2027-0001
+      reason: no fixed version yet
+      until: 2027-03-01
 ";
 
 const LOCAL: &str = "\
-[test]
-budget = \"4m\"
-
-[lint]
-fix = true
+checks:
+  limit: 4m
 ";
 
 const GLOBAL: &str = "\
-theme = \"dusk\"
-ram.budget = \"12GiB\"
+# This computer, for every project.
+show-insights: false
 
-[retention]
-clean-old-builds = 2
+reserve:
+  cpu: 90%
 
-[log]
-keep = 100
-";
-
-const INCLUDE: &str = "\
-# The CI machine's settings, which every checkout reads too.
-[test]
-retries = 1
-";
-
-const WEB: &str = "\
-paths = [
-    \"web/**\",
-    \"package.json\",
-]
-
-[target.web]
-runner = \"vitest\"
-";
-
-const SKIPS: &str = "\
-[[skip]]
-target = \"fastgate\"
-case = \"crates/exec tests::kill_on_drop\"
-reason = \"flaky on the CI machine\"
-until = 2027-03-01
+retention:
+  listed-runs: 2500
+  old-builds-after-days: 2
 ";
 
 const CORE: &str = "\
 # The crates everything else is built from.
-paths = [
-    \"crates/core/**\",
-    \"Cargo.toml\",
-]
-ignore = [\"src/gen/**\"]
+paths: [crates/**, Cargo.toml, Cargo.lock]
+language: rust
+";
 
-[target.fastgate]
-runner = \"cargo\"
+const WEB: &str = "\
+paths: [web/**, package.json]
+language: typescript
+";
+
+const RUST: &str = "\
+profile:
+  debug: line-tables-only
+";
+
+const SKIPS: &str = "\
+- case: crates/exec tests::kill_on_drop
+  reason: flaky on the CI machine
+  until: 2027-03-01
 ";
 
 const MINE: &str = "\
-[target.web]
-runner = \"jest\"
+test:
+  unit:
+    limit: 9m
 ";
 
-/// Each other file: its place under the root, role, layer, keys and text.
-const OTHERS: [(&str, &str, Layer, &[&str], &str); 5] = [
+/// Each other file: its layer, its place in the layer's folder, its role, keys and text.
+const OTHERS: [(Layer, &str, &str, &[&str], &str); 5] = [
     (
-        "ci/fastgate.ci.toml",
-        "include",
         Layer::Project,
-        &["test.retries"],
-        INCLUDE,
-    ),
-    (
-        ".fastgate/boundaries/web.toml",
+        "boundaries/core.yaml",
         "boundary",
-        Layer::Project,
-        &["boundary.web.paths", "target.web.runner"],
-        WEB,
-    ),
-    (
-        ".fastgate/skip.toml",
-        "skip list",
-        Layer::Project,
-        &["skip"],
-        SKIPS,
-    ),
-    (
-        ".fastgate/boundaries/core.toml",
-        "boundary",
-        Layer::Project,
-        &[
-            "boundary.core.paths",
-            "boundary.core.ignore",
-            "target.fastgate.runner",
-        ],
+        &["core.language", "core.paths"],
         CORE,
     ),
     (
-        ".fastgate/local/mine.toml",
-        "local file",
+        Layer::Project,
+        "boundaries/web.yaml",
+        "boundary",
+        &["web.language", "web.paths"],
+        WEB,
+    ),
+    (
+        Layer::Project,
+        "languages/rust.yaml",
+        "language",
+        &["languages.rust.profile.debug"],
+        RUST,
+    ),
+    (Layer::Project, "skip.yaml", "skip list", &["skip"], SKIPS),
+    (
         Layer::Local,
-        &["target.web.runner"],
+        "boundaries/web.yaml",
+        "boundary",
+        &["web.unit.limit"],
         MINE,
     ),
 ];
 
 pub(super) fn sources() -> Vec<Source> {
-    let each = OTHERS.iter().map(|(place, role, layer, keys, _)| Source {
-        file: format!("{ROOT}/{place}"),
+    let each = OTHERS.iter().map(|(layer, place, role, keys, _)| Source {
+        file: inside(*layer, place),
         role: (*role).to_owned(),
         layer: *layer,
         keys: keys.iter().map(|k| (*k).to_owned()).collect(),
@@ -143,26 +112,21 @@ pub(super) fn sources() -> Vec<Source> {
 /// The text of one of the story's config files; any other path is refused, as the program
 /// refuses a file that is not the project's.
 pub(crate) fn text(path: &str) -> Result<String, String> {
-    let own = [
+    let main = [
         (Layer::Global, GLOBAL),
         (Layer::Project, PROJECT),
         (Layer::Local, LOCAL),
     ];
-    let own = own
-        .into_iter()
-        .find(|(l, _)| file(*l) == path)
-        .map(|(_, t)| t);
-    let other = OTHERS
-        .iter()
-        .find(|o| format!("{ROOT}/{}", o.0) == path)
-        .map(|o| o.4);
-    own.or(other)
-        .map(str::to_owned)
+    let main = main.iter().find(|(layer, _)| file(*layer) == path);
+    let other = OTHERS.iter().find(|o| inside(o.0, o.1) == path);
+    let text = main.map(|(_, text)| *text).or(other.map(|o| o.4));
+    text.map(str::to_owned)
         .ok_or_else(|| format!("{path} is not one of this project's config files"))
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::story;
     use super::*;
 
     #[test]
@@ -172,7 +136,21 @@ mod tests {
         for path in listed.chain(own) {
             assert!(text(&path).is_ok_and(|t| !t.is_empty()), "{path}");
         }
-        let refused = text(&format!("{ROOT}/src/main.rs")).expect_err("not a config file");
-        assert!(refused.contains("is not one of"), "{refused}");
+        let refused = text(&format!("{}/src/main.rs", super::super::ROOT));
+        assert!(refused.is_err_and(|why| why.contains("is not one of")));
+    }
+
+    #[test]
+    fn each_value_of_the_story_stands_on_its_line_of_its_file() {
+        for entry in story().entries {
+            for held in entry.set.iter().filter(|held| !held.file.is_empty()) {
+                let (path, line) = held.file.rsplit_once(':').expect("a line");
+                let text = text(path).expect("a file of the story");
+                let line: usize = line.parse().expect("a number");
+                let line = text.lines().nth(line - 1).unwrap_or_default();
+                let name = entry.name.rsplit('.').next().expect("a name");
+                assert!(line.trim().starts_with(&format!("{name}:")), "{line}");
+            }
+        }
     }
 }

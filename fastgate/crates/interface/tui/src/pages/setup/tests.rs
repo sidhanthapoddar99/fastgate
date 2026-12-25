@@ -115,7 +115,7 @@ fn every_screen_is_as_committed() {
                 "A setting is open",
                 story(),
                 IN_FORCE,
-                "/ budget enter enter",
+                "/ checks.limit enter enter",
                 80,
                 24,
             ),
@@ -282,9 +282,9 @@ fn help_keeps_the_exact_words() {
 #[test]
 fn the_settings_say_why_they_are_not_there() {
     let cases = [(
-        crate::cx::Catalogued::Failed("fastgate.toml:4: expected `=`".into()),
+        crate::cx::Catalogued::Failed("fastgate.yaml:4: expected `:`".into()),
         IN_FORCE,
-        "! fastgate.toml:4: expected `=`",
+        "! fastgate.yaml:4: expected `:`",
     )];
     for (catalogued, page, said) in cases {
         let mut stage = Stage::new(story());
@@ -306,26 +306,26 @@ fn the_settings_say_why_they_are_not_there() {
         "{project}"
     );
     let global = on_with(outside, story(), GLOBAL, "", (120, 30)).screen(120, 30);
-    assert!(global.contains("tier"), "{global}");
+    assert!(global.contains("run-graph"), "{global}");
 }
 
 #[test]
 fn in_force_says_each_value_and_where_it_comes_from() {
     let screen = settings(story(), "", 200, 90).screen(200, 90);
     // Each group of settings is a box of its own.
-    for title in ["General", "Test", "Boundary core", "Target fastgate"] {
+    for title in ["General", "Boundary core", "Boundary web", "Checks"] {
         assert!(screen.contains(&format!("╭ {title} ")), "{title}\n{screen}");
     }
     // A variable wins over the project's file, and the mark says something else set it too.
-    let tier = line(&screen, "tier ");
+    let case = line(&screen, "│ case-limit ");
     assert!(
-        tier.contains("full") && tier.contains("FASTGATE_TIER") && tier.contains("+1"),
-        "{tier}"
+        case.contains("2s") && case.contains("FASTGATE_CASE_LIMIT") && case.contains("+1"),
+        "{case}"
     );
-    let budget = line(&screen, "budget ");
+    let limit = line(&screen, "│ limit ");
     assert!(
-        budget.contains("4m") && budget.contains("project local"),
-        "{budget}"
+        limit.contains("4m") && limit.contains("project local"),
+        "{limit}"
     );
     // A list reads with commas, and nobody's value reads as the default.
     assert!(
@@ -352,51 +352,51 @@ fn each_page_lists_what_its_file_may_hold_and_what_it_holds() {
     // The file's own value, or `·` where it sets none.
     assert!(line(&project, "parallel ").contains(" no "), "{project}");
     assert!(line(&local, "parallel ").contains(" · "), "{local}");
-    // The project's budget is in its file, but the person's own one wins.
-    let budget = line(&project, "budget ");
+    // The project's limit is in its file, but the person's own one wins.
+    let limit = line(&project, "│ limit ");
     assert!(
-        budget.contains("6m") && budget.contains("! 4m  project local"),
-        "{budget}"
+        limit.contains("6m") && limit.contains("! 4m  project local"),
+        "{limit}"
     );
     // What the view does not edit says where to.
     assert!(
-        line(&project, "rule").contains("edit in fastgate.toml"),
+        line(&project, "vulnerabilities.accept").contains("edit in .fastgate/fastgate.yaml"),
         "{project}"
     );
     // Each page says the file it writes.
     assert!(project.contains("Writes to") && project.contains("everyone, through git"));
-    assert!(local.contains("fastgate.local.toml"), "{local}");
+    assert!(local.contains("local/fastgate.yaml"), "{local}");
 }
 
 #[test]
 fn a_problem_with_a_file_stands_above_the_settings() {
     let mut catalogue = settings_story();
-    catalogue.problems = vec!["fastgate.local.toml:3: `test.budgett` is not known".into()];
+    catalogue.problems = vec!["fastgate.yaml:3: `checks.limitt` is not known".into()];
     let screen = on_with(catalogue, story(), IN_FORCE, "", (120, 40)).screen(120, 40);
     let at = |text: &str| screen.lines().position(|l| l.contains(text));
-    assert!(at("! fastgate.local.toml:3") < at("│ budget"), "{screen}");
+    assert!(at("! fastgate.yaml:3") < at("│ limit"), "{screen}");
     assert!(screen.contains("! 1 problem"), "{screen}");
 }
 
 #[test]
 fn a_setting_opens_in_a_pop_up_with_every_place_that_sets_it() {
-    let mut stage = settings(story(), "/ budget enter", 120, 40);
+    let mut stage = settings(story(), "/ checks.limit enter", 120, 40);
     let list = stage.screen(120, 40);
     stage.press("enter");
     let page = stage.screen(120, 40);
     // The pop-up names the key, says what it does and every place that sets it, the one in
     // force first, and that this page changes nothing.
-    assert!(line(&page, "test · budget").contains('╭'), "{page}");
+    assert!(line(&page, "checks · limit").contains('╭'), "{page}");
+    assert!(page.contains("How long one whole check may take"), "{page}");
     assert!(
-        page.contains("How long one run of the tests may take"),
+        line(&page, "● 4m").contains("local/fastgate.yaml:2"),
         "{page}"
     );
     assert!(
-        line(&page, "● 4m").contains("fastgate.local.toml:2"),
+        line(&page, "6m").contains(".fastgate/fastgate.yaml:5"),
         "{page}"
     );
-    assert!(line(&page, "6m").contains("fastgate.toml:9"), "{page}");
-    assert!(line(&page, "10m").contains("the default"), "{page}");
+    assert!(line(&page, "60m").contains("the default"), "{page}");
     assert!(page.contains("Change it on the Global, Project or Project local page."));
     stage.press("esc");
     assert_eq!(stage.screen(120, 40), list);
@@ -408,18 +408,18 @@ fn a_value_from_another_file_of_the_project_is_named_by_it() {
     let entry = catalogue
         .entries
         .iter_mut()
-        .find(|e| e.key == "test.parallel");
+        .find(|e| e.key == "checks.parallel");
     entry.expect("the story has it").set = vec![Held {
         value: "false".into(),
         from: From::Other,
         file: format!(
-            "{}/.fastgate/boundaries/web.toml:2",
+            "{}/.fastgate/boundaries/web.yaml:2",
             catalogue.root.clone().unwrap_or_default()
         ),
     }];
     let screen = on_with(catalogue, story(), IN_FORCE, "", (200, 50)).screen(200, 50);
     assert!(
-        line(&screen, "parallel ").contains(".fastgate/boundaries/web.to"),
+        line(&screen, "parallel ").contains(".fastgate/boundaries/web.ya"),
         "{screen}"
     );
 }

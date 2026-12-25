@@ -1,8 +1,11 @@
 //! Validate the config and measure its rules against the files Git tracks. Warnings allow
 //! exit 0. Configuration errors exit 2. A check that could not run exits 3.
 
+mod absent;
 mod compiled;
 mod declared;
+mod imports;
+mod old_files;
 mod reads;
 mod rungs;
 mod same;
@@ -11,9 +14,10 @@ mod unnamed;
 
 use super::load_args::{CONFIG_VARS, load_args, load_options};
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
-use crate::selection;
+use crate::selection::{self, boundaries::unowned};
 use clap::{Arg, ArgMatches, Command};
 use fastgate_diag::Diagnostic;
+use fastgate_workspace::boundary::Tracking;
 use serde::Serialize;
 use std::path::Path;
 
@@ -28,40 +32,40 @@ pub(crate) const SPEC: Spec = Spec {
         examples: &[
             Example {
                 run: "fastgate check",
-                does: "Check the config found from this folder, and its rules against the tracked files",
+                does: "Check the config found from this folder, and its paths against the tracked files",
             },
             Example {
-                run: "fastgate check --config fastgate.toml --tier heavy --budget 1m",
+                run: "fastgate check --config .fastgate/fastgate.yaml --case-limit 1m --limit 30m",
                 does: "Check one named project file, with options set over it",
             },
             Example {
-                run: "fastgate check --set reserve.cpu=25% --reads t",
-                does: "Run `t` once and name each file it opened that its pass does not count, with the line to add",
+                run: "fastgate check --set reserve.cpu=25% --reads api.unit",
+                does: "Run `api.unit` once and name each file it opened that its pass does not count, with the line to add",
             },
         ],
         failing: &[
             Example {
-                run: "fastgate check --config missing.toml",
+                run: "fastgate check --config missing.yaml",
                 does: "Exit 2: the named project file does not exist",
             },
             Example {
-                run: "fastgate check --reads no-such-target",
-                does: "Exit 2: no target has that name",
+                run: "fastgate check --reads no-such-check",
+                does: "Exit 2: no check has that name",
             },
         ],
         related: &["config show", "config schema"],
         exit_codes: &[
             (
                 0,
-                "no errors; warnings are allowed. With --reads, the target ran under the watch, whatever it found",
+                "no errors; warnings are allowed. With --reads, the check ran under the watch, whatever it found",
             ),
             (
                 2,
-                "a config error, a project outside a git work tree, or an unknown --reads target",
+                "a config error, a project outside a git work tree, or an unknown --reads check",
             ),
             (
                 3,
-                "a check could not run, such as git failing, or --reads could not watch the target",
+                "a check could not run, such as git failing, or --reads could not watch the check",
             ),
         ],
         schema: Some(include_str!("../../../../../schemas/commands/check.json")),
@@ -73,23 +77,24 @@ pub(crate) const SPEC: Spec = Spec {
 
 fn command() -> Command {
     Command::new("check")
-        .about("Check the config: every key, type, value, name and glob, and the rules against the tracked files")
+        .about("Check the config: every key, type, value, name and glob, and the paths against the tracked files")
         .long_about(
-            "Check the config: every key, type, value, name and glob, and the rules against the \
-             tracked files. Name each project with tests that no target covers, and suggest a \
-             single integration harness for Rust crates with multiple tracked test binaries. \
-             With --reads TARGET, run that target once, fresh, under a watch of the whole \
-             checkout instead, and list each file it opened that its pass does not count, with \
-             the line to add: a file in the target's boundary or one it uses goes in that \
-             boundary's `include`, any other file in the target's `reads`. It stores no pass. \
-             Only Linux can watch, and a file another program reads meanwhile shows up too.",
+            "Check the config: every key, type, value, name and glob, and the paths against the \
+             tracked files. Name each import by which Python, TypeScript and JavaScript tests reach \
+             a file that does not count for them, with the line to write. Name each project with \
+             tests that no boundary covers, and suggest a single integration harness for Rust crates \
+             with multiple tracked test binaries. With \
+             --reads CHECK, run that check once, fresh, under a watch of the whole checkout \
+             instead, and list each file it opened that its pass does not count, with the lines to \
+             add to the `reads` of the check. It stores no pass. Only Linux can watch, and a file \
+             another program reads meanwhile shows up too.",
         )
         .args(load_args()).arg(crate::commands::load_args::set_arg())
         .arg(
             Arg::new("reads")
                 .long("reads")
-                .value_name("TARGET")
-                .help("Run TARGET once and list the files it opened that its pass does not count [default: no run]"),
+                .value_name("CHECK")
+                .help("Run CHECK once and list the files it opened that its pass does not count [default: no run]"),
         )
 }
 
@@ -106,20 +111,51 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         }
     };
     let (tree, tracked) = selection::tree(&loaded, &loaded.compiled);
-    diagnostics.extend(selection::boundaries::warnings(
-        &loaded,
-        &[],
-        Some(&tracked),
-    )?);
+    let repo = || fastgate_workspace::git::Repo::open_kept(&loaded.root);
+    let mut around = selection::boundaries::warnings(&loaded, &[], Some(&tracked), repo)?;
+    let new = repo().and_then(|repo| repo.first_new()).unwrap_or_default();
+    let new = new.iter().map(|path| (path.as_str(), Tracking::Untracked));
+    let every = tracked
+        .iter()
+        .map(|path| (path.as_str(), Tracking::Tracked));
+    let every = every.chain(new);
+    if let Some(fault) = unowned::fault(&loaded, every) {
+        around.retain(|note| note.code != fault.code);
+        around.push(fault);
+    }
+    diagnostics.extend(around);
     diagnostics.extend(fastgate_run::verdict_cache::platform_warning(&loaded));
     let every = loaded.config.runs.keys();
     diagnostics.extend(fastgate_run::verdict_cache::ctest_warning(&loaded, every));
-    Ok(check_loaded(&loaded, diagnostics, tree, &tracked))
+    // It reads all code of a language. The gate asks for its check each time, so it goes without.
+    diagnostics.extend(imports::warnings(&loaded, &tracked));
+    diagnostics.extend(old_files::warning(&loaded));
+    let (diagnostics, hints) = all_findings(&loaded, diagnostics, tree, &tracked);
+    let told = diagnostics.into_iter().map(not_itself).collect();
+    Ok(report(&summary(&loaded), &versions(&loaded), told, &hints))
 }
 
-pub(super) fn gate(loaded: &fastgate_workspace::config::Loaded, tracked: &[String]) -> Outcome {
-    let diagnostics = selection::tree_with_tracked(loaded, &loaded.compiled, tracked);
-    check_loaded(loaded, Vec::new(), diagnostics, tracked)
+/// `note` with another next command where it names this one, which is just running.
+fn not_itself(note: Diagnostic) -> Diagnostic {
+    match note.next_command() {
+        Some("fastgate check") => {
+            let explain = format!("fastgate explain {}", note.code.id);
+            note.next(explain)
+        }
+        _ => note,
+    }
+}
+
+/// The gate's own check of its config against the tracked files. `changed` are the files that it
+/// answers for.
+pub(super) fn gate<'a>(
+    loaded: &fastgate_workspace::config::Loaded,
+    tracked: &[String],
+    changed: impl IntoIterator<Item = (&'a str, Tracking)>,
+) -> Outcome {
+    let tree = selection::tree_with_tracked(loaded, &loaded.compiled, tracked);
+    let unowned = unowned::fault(loaded, changed);
+    check_loaded(loaded, unowned.into_iter().collect(), tree, tracked)
 }
 
 fn check_loaded(
@@ -128,11 +164,22 @@ fn check_loaded(
     tree: Vec<Diagnostic>,
     tracked: &[String],
 ) -> Outcome {
+    let (diagnostics, hints) = all_findings(loaded, diagnostics, tree, tracked);
+    report(&summary(loaded), &versions(loaded), diagnostics, &hints)
+}
+
+/// The findings, with a hint for each project whose tests no boundary covers.
+fn all_findings(
+    loaded: &fastgate_workspace::config::Loaded,
+    diagnostics: Vec<Diagnostic>,
+    tree: Vec<Diagnostic>,
+    tracked: &[String],
+) -> (Vec<Diagnostic>, Vec<String>) {
     let found = fastgate_workspace::init::scan(&loaded.root, tracked);
     let uncovered = fastgate_workspace::init::uncovered(&found, loaded);
     let (diagnostics, mut hints) = findings(loaded, diagnostics, tree, tracked);
     hints.extend(uncovered);
-    report(&summary(loaded), &versions(loaded), diagnostics, &hints)
+    (diagnostics, hints)
 }
 
 /// The release the config was written for, this fastgate's and the oldest config it reads.
@@ -140,7 +187,7 @@ fn versions(loaded: &fastgate_workspace::config::Loaded) -> Versions<'_> {
     Versions {
         written_for: loaded.written_for(),
         running: crate::version::read(),
-        reads_from: fastgate_workspace::config::OLDEST_CONFIG,
+        reads_from: loaded.reads_from(),
     }
 }
 
@@ -149,6 +196,7 @@ fn summary(loaded: &fastgate_workspace::config::Loaded) -> Summary<'_> {
     let model = &loaded.config.model;
     Summary {
         file: &loaded.file,
+        boundaries: loaded.project.boundary.len(),
         targets: model.targets.len(),
         groups: model.groups.len(),
         rules: model.rules.len(),
@@ -172,6 +220,8 @@ pub(super) fn findings(
     }
     diagnostics.extend(fastgate_run::verdict_cache::check_data_names(loaded));
     diagnostics.extend(fastgate_run::verdict_cache::check_resource_inputs(loaded));
+    diagnostics.extend(fastgate_run::session::check_programs(loaded));
+    diagnostics.extend(fastgate_run::verdict_cache::check_scripts(loaded));
     reads_table(loaded, git_ok, tracked, &mut diagnostics);
     diagnostics.extend(same::warnings(loaded));
     diagnostics.extend(compiled::warnings(loaded));
@@ -182,9 +232,13 @@ pub(super) fn findings(
         &loaded.root,
         &loaded.config.runs,
     ));
+    hints.extend(absent::hints(loaded));
     hints.extend(retry_hints(&loaded.config.runs));
     declared::inspect(loaded, git_ok, &mut diagnostics, &mut hints);
     hints.extend(steps::hints(loaded, tracked));
+    let runs = loaded.config.runs.keys().map(String::as_str);
+    hints.extend(super::recipes::always(loaded, runs));
+    hints.extend(fastgate_run::verdict_cache::trusted_reads(loaded));
     hints.extend(unnamed::hint(loaded));
     (diagnostics, hints)
 }
@@ -251,7 +305,7 @@ fn retry_hints(
                 "Use retry-aware JUnit reporting to detect a case that passes on a retry."
             };
             Some(format!(
-                "target `{target}` enables retries with `{flag}`. {advice}"
+                "check `{target}` enables retries with `{flag}`. {advice}"
             ))
         })
         .collect()
@@ -283,11 +337,12 @@ fn report(
     diagnostics: Vec<Diagnostic>,
     hints: &[String],
 ) -> Outcome {
+    let count =
+        |n: usize, one: &str, more: &str| format!("{n} {}", if n == 1 { one } else { more });
     let mut text = format!(
-        "config read: {} targets, {} groups, {} rules, from {}\n",
-        summary.targets,
-        summary.groups,
-        summary.rules,
+        "config read: {}, {}, from {}\n",
+        count(summary.boundaries, "boundary", "boundaries"),
+        count(summary.targets, "check", "checks"),
         summary.file.display()
     );
     let written = versions
@@ -329,6 +384,8 @@ struct Versions<'a> {
 #[derive(Serialize)]
 struct Summary<'a> {
     file: &'a Path,
+    #[serde(skip)]
+    boundaries: usize,
     targets: usize,
     groups: usize,
     rules: usize,

@@ -9,9 +9,6 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The schemas whose keys a user writes: every project-side file, and the global config.
-const SCHEMAS: [&str; 2] = ["fastgate.merged.schema.json", "fastgate.global.schema.json"];
-
 #[test]
 fn the_skill_names_every_config_key_and_every_command() {
     let text = references();
@@ -40,14 +37,19 @@ fn a_name_counts_only_where_it_is_written_as_code() {
     let named = [
         ("`dir`", "dir"),
         ("`log.dir`", "dir"),
-        ("[log]\n  dir = \"x\"", "dir"),
-        ("`[log]`", "log"),
-        ("`[cache] env-mode = \"strict\"`", "env-mode"),
+        ("log:\n  dir: x", "dir"),
+        ("`log: { dir: x }`", "dir"),
     ];
     for (text, key) in named {
         assert!(names_key(text, key), "{text:?} names `{key}`");
     }
-    for unnamed in ["the dir it uses", "`directory`", "`dir-name`", "`sub_dir`"] {
+    for unnamed in [
+        "the dir it uses",
+        "One dir: the first",
+        "`directory`",
+        "`dir-name`",
+        "`sub_dir`",
+    ] {
         assert!(
             !names_key(unnamed, "dir"),
             "{unnamed:?} does not name `dir`"
@@ -71,8 +73,9 @@ fn names_command(text: &str, command: &str) -> bool {
     })
 }
 
-/// Whether `text` holds `key` as code: in a code span, as part of a dotted key or a table header,
-/// or as a key that a value follows, such as `[cache] env-mode = "strict"`. Plain prose that happens to use the word does not count.
+/// Whether `text` holds `key` as code: in a code span, as part of a dotted key,
+/// or as a key of a YAML file, such as `reuse: false`. Plain prose that happens to use the word does
+/// not count.
 fn names_key(text: &str, key: &str) -> bool {
     let word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
     text.match_indices(key).any(|(at, _)| {
@@ -82,21 +85,32 @@ fn names_key(text: &str, key: &str) -> bool {
         if before.is_some_and(word) || next.is_some_and(word) {
             return false;
         }
-        matches!(before, Some('`' | '.' | '['))
-            || matches!(next, Some('`' | '.' | ']'))
-            || after.trim_start_matches(' ').starts_with('=')
+        let line = text[..at].rsplit('\n').next().unwrap_or_default();
+        let opens = matches!(line.trim_start(), "" | "- ") || line.ends_with("{ ");
+        matches!(before, Some('`' | '.'))
+            || matches!(next, Some('`' | '.'))
+            || next == Some(':') && opens
     })
 }
 
-/// Every key the committed schemas name, at any depth.
+/// Every key that a schema of a config file names, at any depth. The folder holds one schema for
+/// each kind of file, so a new kind counts by itself.
 fn schema_keys() -> BTreeSet<String> {
+    let folder = schemas();
     let mut keys = BTreeSet::new();
-    for name in SCHEMAS {
-        let path = schemas().join(name);
+    for entry in fs::read_dir(&folder).unwrap_or_else(|e| panic!("{folder:?}: {e}")) {
+        let path = entry.expect("a schema").path();
+        if path.extension().is_none_or(|ending| ending != "json") {
+            continue;
+        }
         let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
         let schema: Value = serde_json::from_str(&text).expect("a committed schema is JSON");
         collect_keys(&schema, &mut keys);
     }
+    assert!(
+        keys.contains("paths") && keys.contains("case-limit"),
+        "{folder:?} holds the schemas of the config files: {keys:?}"
+    );
     keys
 }
 
@@ -154,22 +168,4 @@ fn skill() -> PathBuf {
 
 fn schemas() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../schemas")
-}
-
-#[test]
-fn skill_explains_the_shared_preparation_retry_and_its_limit() {
-    let page = references();
-    for phrase in [
-        "fresh staging",
-        "FG6025",
-        "unchanged outputs",
-        "runs at most twice",
-        "unverified-input",
-        "probable Cargo dep-info",
-        "declared as target-dir by",
-        "before lookup",
-        "published/helper",
-    ] {
-        assert!(page.contains(phrase), "step advice is missing {phrase}");
-    }
 }

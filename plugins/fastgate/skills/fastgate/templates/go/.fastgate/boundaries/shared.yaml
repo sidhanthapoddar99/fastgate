@@ -1,0 +1,7 @@
+paths: [shared/**]
+uses: [workspace]
+language: go
+env: { GOFLAGS: -race }             # Go's own flags go here; -race needs a C compiler
+
+custom:
+  vet: { type: lint, root: shared, run: [go, vet, ./...], reads: [] }

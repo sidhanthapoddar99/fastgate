@@ -23,59 +23,54 @@ gate of the merged tree.
 
 ## How it behaves
 
-[`plugins/fastgate/skills/fastgate/references/`](../plugins/fastgate/skills/fastgate/references/) says how to configure and use fastgate: targets, languages, selection, the gate, the queue, CPU widths and the cache. This section holds only what those pages leave out.
+[`plugins/fastgate/skills/fastgate/references/`](../plugins/fastgate/skills/fastgate/references/) says how to configure and use fastgate: boundaries, languages, recipes, resources, the gate, the queue and the cache. This section holds only what those pages leave out. Inside the program a group of tests and a `custom` are both a target, a lint, format or type check is a unit, and a block of a recipe is a step. Messages and `--json` use these words too.
 
 ### Languages and tools
 
-- A `ty` unit's native options go in `ty.toml` or in `[tool.ty]` in `pyproject.toml`.
+- The options of `ty` go in `ty.toml` or in `[tool.ty]` in `pyproject.toml`.
 
 ### Selecting Bun files and running Vitest under Bun
 
-A native Bun target can supply an exact set of files in place of `paths`.
+A group of Bun tests can name an exact set of files:
 
-```toml
-[target.browser]
-runner = "bun"
-cwd = "web"
-test-files = { patterns = ["src/**/*.test.ts", "!src/native/**", "src/native/layout.test.ts"] }
+```yaml
+# .fastgate/boundaries/web.yaml
+paths: [web/**]
+language: typescript
+
+test:
+  browser:
+    files: ["web/src/**/*.test.ts", "!web/src/native/**", web/src/native/layout.test.ts]
 ```
 
-Patterns apply in order. A leading `!` removes matches and a later pattern can bring one back. The last match wins. The runner selects regular files Git tracks or would add, skips deleted files and stops if nothing matches. It records the sorted filenames in the pass key and gives that list to Bun with `./` prefixes. Use `bunfig = "bunfig.unit.toml"` for a custom file under `cwd`. Its contents count in the pass and Bun runs without parallel workers loading the default config. A target using `test-files` with any extra `args` runs fresh with FG6044 because they can change the file list.
+Patterns apply in order. A leading `!` removes matches and a later pattern can bring one back. The last match wins. The runner selects regular files Git tracks or would add, skips deleted files and stops if nothing matches. It records the sorted filenames in the pass key and gives that list to Bun with `./` prefixes. Use `bunfig: bunfig.unit.toml` for a settings file of its own. Its contents count in the pass and Bun runs without parallel workers loading the default config. A group with `files` and extra `flags` runs fresh with FG6044, because they can change the file list.
 
-Patterns start at `cwd`. If a preparation step makes a copy, set `test-files.root` to the original folder relative to the project. The runner selects from there and requires matching copies at the same relative paths under `cwd`.
+`files` starts at the project's main folder, also when the group has a `root`. When a recipe makes a copy of the sources, set `root` to the copy: the runner selects from the real files and requires matching copies at the same relative paths below `root`.
 
-A Vitest target can set `runtime = "bun"` to start the installed Vitest script with Bun. The default runtime is Node. The pass counts the runtime and Vitest versions. Leave `launcher` and `executable` unset when choosing the runtime. A project driver ending in `{args}` selects its own inputs and runs fresh with FG6043.
+`runtime: bun` starts the installed Vitest script with Bun. The default runtime is Node. The pass counts the runtime and Vitest versions.
 
 ### Runs and the queue
 
 - Fastgate names a job's own hard memory cap when it verifies a cap hit. This includes kills that also take down the launcher.
 - Queue recovery releases abandoned charges when it can prove the work retired or the launch could never start.
 - A command with its own job starts with the standard cold memory request. Recent passing runs at the same width and tool-width settings can raise that request within the existing admission caps. Shared serial and enclosing leases keep their own memory budgets.
-- Targets and prepare steps cannot set environment names that begin with `FASTGATE_LEASE`, because the queue sets them.
+- A check or a recipe cannot set environment names that begin with `FASTGATE_LEASE`, because the queue sets them.
 
-### Shared preparation
+### Recipes
 
-When several targets need the same private setup, fastgate checks for stored
-passes first. A hit waits for a shared setup that a peer needs and is rechecked
-before it counts. If file or directory revisions change across successful setup,
-fastgate repeats the recipe once in fresh staging. After a second change the
-consumers run and store no pass, unless only ignored files moved that no step
-names in `inputs`. A lost proof blocks the consumers with FG6025. A failed
-command is never retried.
-Leave correct outputs untouched, since even replacing identical bytes changes a
-revision. Each parallel worker gets its own copy of the regular staged files
-and verifies the accepted snapshot again before it uses them. Runs without snapshots, including filtered and uncached runs,
-can use the staged files without that check and store no pass.
-Staging that contains links or special files such as pipes stays serial, as do
-shared outputs, external resources and ordered parts where required.
+Each block of a recipe is kept by itself. fastgate writes down what the block depended on and the
+content of the files that it made, never a copy of them. It runs again when one of these changed. When
+it makes the same content again, nothing behind it runs. When something that it reads changes while
+it runs, the checks go on with what it made, and the next run makes it again. When a block fails, the
+checks that need it can't run (FG6025).
 
 ### Scheduling
 
 Fastgate starts ready targets with the longest median full runs first.
 Ties and targets without timings keep their selection order. When other jobs
-need the cores, a database or container client first gets its measured CPU use,
+need the cores, a test that mostly waits for a service first gets its measured CPU use,
 rounded up to a whole thread within its ceiling. Unclaimed threads remain
-available to it. The database keeps its own connection and memory limits.
+available to it.
 
 ### The built-in Rust runner
 
@@ -87,9 +82,9 @@ the group. The runner applies the case timeout and records the result after clea
 The Rust runner starts ready cases that failed last time first. Within each group
 it starts the cases with the longest recorded p95 passing times first. Cases from
 edited packages take priority among equal or missing times.
-These priorities only change the order. With `database = "<name>"` each
-native case of a Rust target gets its own copy of the `[database.<name>]`. The target's worker opens one
-session for all of them, inside the run's own share of the machine.
+These priorities only change the order. With `refresh: each-test` each Rust test gets
+its own copy of a service's data. fastgate makes copies ahead of the tests, inside the
+run's own share of the machine.
 
 For a completed native Rust case, fastgate reads a verdict from libtest's
 deprecated `--logfile` flag. This file carries the case outcome separately
@@ -112,7 +107,7 @@ doctests off and says whose suite follows. A project that names its own
 not run, as with `cargo test`, and the target's log says so. Use a single-token
 `--filter` for a doctest name fragment.
 
-For compile-only WASM work, use a command target that passes
+For compile-only WASM work, use a `custom` that passes
 `--target wasm32-unknown-unknown` to Cargo. Cargo writes that build below its
 target triple, so the native profile retains its own artifacts.
 
@@ -141,10 +136,12 @@ left is the `fastgate db` refusal off Linux, listed with its reason in
 `scripts/config/platform-forks.txt`.
 
 The macOS and Windows backends are cross-checked from Linux. Native runtime
-verification remains open. On those platforms, `fastgate db` and
-`fastgate wrap-db` exit 3 with the unavailable broker capabilities. The Linux
-broker supports the DB commands. Default binary builds bundle SQLite on each
-platform.
+verification remains open. `fastgate db` and `fastgate wrap-db` belong to the
+built-in PostgreSQL of 0.8, which no config in `.fastgate/` can ask for: a
+database is a service in `.fastgate/resources/` now. So the help leaves them
+out, and in such a project they exit 2 and say so. `fastgate db gc` still takes
+away the servers that an older fastgate started. Default binary builds bundle
+SQLite on each platform.
 
 ### Drift
 
@@ -153,8 +150,7 @@ platform.
 and relaxed integer bounds with matching units. It also flags folders
 touched by five or more fix or revert commits in the last 24 hours when
 those commits did not reduce the net text line count. Use `--json` for
-structured diagnostics. `[beta.intelligence]` is a separate opt-in
-extension setting for future read-only analyzers.
+structured diagnostics.
 
 ### Reserve for one command
 
@@ -163,9 +159,9 @@ By default fastgate leaves 25% of CPU threads free. On a dedicated machine,
 width. Active grants, project limits and the process's own limits still apply.
 Use `--set reserve.memory=10%` or `--set reserve.memory-floor=1GiB` to
 change the memory reserve or minimum free memory for this invocation.
-These settings also work with gate, lint, typecheck, queue exec and db session.
+These settings also work with gate, lint, typecheck and queue exec.
 
-Only the home config can persist `[reserve]`. A project cannot set it.
+Only the home's `fastgate.yaml` can keep `reserve`. A project cannot set it.
 `fastgate config show --set reserve.cpu=0` identifies the flag. Both
 `run --json` and the saved report show configured settings in `reserve`.
 A null memory value uses the automatic reserve. The `admission` field gives
@@ -182,21 +178,21 @@ continue to describe the initial grant.
 
 ### A run that is alone, and the priority of runs
 
-Two keys of `[reserve]` in the home config change what fastgate leaves to other
+Two keys of `reserve` in the home's `fastgate.yaml` change what fastgate leaves to other
 programs. `fastgate setup` and the live view's Global page show both.
 
-- `idle-cores = "lend"` lets a run that is alone use the threads the reserve
+- `idle-cores: lend` lets a run that is alone use the threads the reserve
   keeps free, less what other programs use. When a second run comes, the first
   goes down to its even part as its running tests end. A run of a single target
   borrows only when that is a Rust target. The default is `keep`.
-- `priority = "low"` makes everything a run starts give way to other programs.
+- `priority: low` makes everything a run starts give way to other programs.
   The default is `normal`. Containers keep the priority Docker gives them.
 
 On a desktop, use `lend` only together with `low`.
 
 ### Disk reserve and temporary files
 
-Set `[reserve] disk-floor` in the fastgate home's `fastgate.toml` to a
+Set `reserve.disk-floor` in the home's `fastgate.yaml` to a
 byte amount or percentage. The default is `5%`. Before starting work,
 fastgate checks the filesystems that hold the checkout, its known outputs,
 and fastgate's files. If free space is still below the floor after any
@@ -228,7 +224,7 @@ without an available counter gives exit 3.
 ### Log limits and pruning
 
 New execution logs and reports live under `FASTGATE_HOME/logs`, which
-defaults to `~/.fastgate/logs`. `fastgate run --log` and `[log].dir` must
+defaults to `~/.fastgate/logs`. `fastgate run --log` must
 point into that directory. Each text log is capped at 4 MiB. When all log
 writers are idle, fastgate removes logs older than 30 days, or than `cache-days` says, and removes
 the oldest files until the directory has at most 256 MiB of logs and
@@ -262,23 +258,20 @@ Rust builds are one: the file `cleanup/last-look.json` says when it was, and a r
 today does nothing more. It takes two seconds at most, after the answer, and what it did not reach is
 for the next answer.
 
-Two settings in the global config say how many days fastgate keeps what it wrote:
+Two settings in the home's `fastgate.yaml` say how many days fastgate keeps what it wrote:
 
-- `[retention] history-days` (default 90, 7 to 365): what each command ran, what failed and why, the
+- `retention.history-days` (default 90, 7 to 365): what each command ran, what failed and why, the
   sums per day and the comparisons of the run graph. Only days with commands count, so a machine that
   was off keeps what it had. The newest 50 runs of each target stay.
-- `[retention] cache-days` (default 30, 1 to 30): passes, logs, reports and the build folders above
+- `retention.cache-days` (default 30, 1 to 30): passes, logs, reports and the build folders above
   that nobody used, and a day more for a run graph. The newest pass of each target stays until it is
   30 days old. It cannot be more than 30, because no pass answers for longer. The memory of a failure
   stays for 31 days whatever the settings say, because an older pass could answer again without it.
 
 `fastgate projects` shows beforehand what the next look takes of each project.
 
-Set `max-pass-bytes` under `[retention]` in the project's `fastgate.toml` to override
-the machine default of 512 MiB per project. A value in `fastgate.local.toml` wins
-over both. The last run across the project's worktrees records the override for
-pruning, even from outside a checkout. Run again after removing an override to
-follow the current machine default.
+`retention.max-pass-bytes` there sets how much each project's passes may take. The default is
+512 MiB.
 
 After reporting a result, fastgate checks the project's running byte count. If the
 store exceeds the limit, it removes the oldest passes until at most 90% of the
@@ -292,14 +285,14 @@ the build lanes and lint folders of every project. It removes a crate's version 
 days, the profile was built in on two later days, and eight newer versions of that crate are there.
 It starts after the answer is printed, takes Cargo's own locks without waiting, and stops
 after about two seconds. `fastgate cache prune --apply` does the checkout's at once, and
-`[retention] old-builds-after-days` sets how many days unused make a build old (default 2, up to 30; 0 turns off this cleanup and that of the build folders above, and then only `fastgate cache prune --apply` removes them), and `old-builds-keep` how many of each crate always stay (default 8, 1 to 32).
+`retention.old-builds-after-days` sets how many days unused make a build old (default 2, up to 30; 0 turns off this cleanup and that of the build folders above, and then only `fastgate cache prune --apply` removes them), and `old-builds-keep` how many of each crate always stay (default 8, 1 to 32).
 
 ### The run graph
 
 A run graph holds what each check of a project read, found and gave. fastgate writes it beside
-the kept passes, which still decide alone what a run answers and what it runs. `[cache] run-graph = "off"`
-in the global config turns it off for every project, and `"decide"` lets it say what runs; the default is
-`"beside"`.
+the kept passes, which still decide alone what a run answers and what it runs. `run-graph: off`
+in the global config turns it off for every project, and `decide` lets it say what runs; the default is
+`beside`.
 
 It lies at `run-graphs/<name>-<hash>` in fastgate's home. The hash is of Git's common folder and the
 project's path in the repository, never of the configured ID, so every worktree meets in one graph
@@ -364,7 +357,7 @@ line says so. It does that only while no run writes into the graph.
 
 ### Retry-aware JUnit reports
 
-For a command target with `junit = true`, fastgate fails the run as flaky
+For a `custom` with `report: junit`, fastgate fails the run as flaky
 if a case passes after a retry. A report that omits retry counts can still
 supply a verdict for the current run.
 
@@ -373,13 +366,13 @@ Its value is the number of retries that ran, including zero for a
 first-attempt pass. Fastgate also recognizes the `flakyFailure`,
 `flakyError`, `rerunFailure` and `rerunError` elements for retried cases.
 
-- For pytest, use `runner = "pytest"`, which needs no report and sees every retry itself.
+- pytest needs no report, because fastgate sees every retry itself.
 - For Vitest 5.1, copy [vitest-retries.mjs](reporters/vitest-retries.mjs)
   into the project. Pass `--reporter=./vitest-retries.mjs` to `vitest run`.
   It writes only when `FASTGATE_JUNIT` supplies a path.
 
-Fastgate runs each Rust case once. For command
-targets without JUnit, fastgate uses the whole command's exit status.
+Fastgate runs each Rust case once. For a `custom`
+without a report, fastgate uses the whole command's exit status.
 
 To run the live reporter fixtures, set `FG_RETRY_VITEST_MODULES` to the `node_modules` directory of a
 Vitest 5.1.2 npm install with its lockfile and put Node on PATH.

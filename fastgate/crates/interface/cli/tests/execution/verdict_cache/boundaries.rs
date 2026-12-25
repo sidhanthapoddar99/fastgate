@@ -354,18 +354,18 @@ fn an_ignored_file_in_the_lane_is_stamped_and_detects_restored_times() {
 }
 
 /// Only the target's reach is watched: its lane and the lanes it uses. A file outside it, an
-/// ignored one in another lane or a listed one in no lane, gets no stamp, so the pass is stored
-/// and an edit to it is reused.
+/// ignored one in another lane or a listed one in no lane, gets no stamp, so the pass is stored.
+/// An edit of the listed one counts, because the command names it.
 #[test]
 fn a_file_read_outside_the_reach_gets_no_stamp_and_keeps_the_pass() {
-    for path in ["api/unlisted/input", "notes.md"] {
+    for (path, edited) in [("api/unlisted/input", "reused"), ("notes.md", "fresh")] {
         let sample = ignored_input(path);
         let doc = run(&sample, "fresh");
         assert!(!warned(&doc, "FG2048", path), "{path}: {doc}");
         assert!(!warned(&doc, "FG6038", path), "{path}: {doc}");
         run(&sample, "reused");
         sample.write(path, "other");
-        run(&sample, "reused");
+        run(&sample, edited);
     }
 }
 

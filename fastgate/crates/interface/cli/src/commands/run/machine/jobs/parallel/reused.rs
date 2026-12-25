@@ -37,9 +37,9 @@ impl Driver<'_, '_> {
     /// only records starting digests and lets workers decide.
     pub(super) fn settle_reused(&self, batch: &mut Batch, dir: &Folder) -> Result<(), Failure> {
         let _span = fastgate_base::trace::span("coordinator_reuse");
-        let Some(args) = self.work.reuse else {
+        if self.work.reuse.is_none() {
             return Ok(());
-        };
+        }
         for name in self.work.answered.iter().flat_map(|a| a.passes.keys()) {
             let answered = self.work.answered.expect("it names the target");
             let (target, note) = super::super::super::look::settled(answered, name, dir)?;
@@ -50,6 +50,14 @@ impl Driver<'_, '_> {
         if self.interrupt.requested() {
             return Ok(());
         }
+        self.look_for_passes(batch, dir)
+    }
+
+    /// Settles each ready target that reuses a pass now, of those that do not wait for a recipe.
+    pub(super) fn look_for_passes(&self, batch: &mut Batch, dir: &Folder) -> Result<(), Failure> {
+        let Some(args) = self.work.reuse else {
+            return Ok(());
+        };
         let (home, looks_only) = (self.home, reuse::looks_only(args));
         type Verdicts<'a> = verdict_cache::Run<'a>;
         let decide = |verdicts: Option<Verdicts<'_>>,
@@ -107,7 +115,10 @@ impl Work<'_> {
         decide: impl FnOnce(Option<verdict_cache::Run<'_>>, &Config, &Languages<'_>) -> T,
     ) -> T {
         let running = held
-            .filter(|_| !self.loaded.project.resource.is_empty())
+            .filter(|_| {
+                let recipes = &self.loaded.config.recipes;
+                !self.loaded.project.resource.is_empty() || !recipes.blocks.is_empty()
+            })
             .map(|lease| crate::languages::Running {
                 shared: None,
                 lease,
@@ -115,6 +126,7 @@ impl Work<'_> {
                 only_go_source: false,
                 funding: None,
                 databases: None,
+                teller: None,
             });
         crate::languages::of_project((self.loaded, home, self.project), running, |languages| {
             let keyed = self.keyed((home, dir), self.selection, languages);
@@ -142,12 +154,14 @@ impl Driver<'_, '_> {
         if asked.is_empty() {
             return Ok(());
         }
-        if let Some(answered) = self.work.answered {
+        // What was known before a recipe ran says nothing now, and its workers look for themselves.
+        let first = !batch.recipes.looks_later();
+        if let Some(answered) = self.work.answered.filter(|_| first) {
             verdicts.goes_on_from(answered);
         }
         verdicts.draw_test_samples();
         let mut recipients = BTreeSet::new();
-        for (name, ..) in &asked {
+        for (name, ..) in asked.iter().filter(|_| first) {
             let id = JobId::Target(name.clone());
             if !multiple.contains(name)
                 && batch.graph.state(&id) == Some(State::Ready)
@@ -163,7 +177,7 @@ impl Driver<'_, '_> {
         }
         let look = Look::begins();
         let decided = verdicts.decide_leaves(asked, &multiple);
-        batch.sampled = decided.sampled;
+        batch.sampled.extend(decided.sampled);
         let starts = look.starts(decided.snapshots, &mut verdicts);
         batch.starts.extend(starts);
         verdicts.add_preparation(&mut batch.baseline);
@@ -173,9 +187,11 @@ impl Driver<'_, '_> {
         }
         // One that reuses its pass builds nothing.
         let settled: BTreeSet<_> = reports.iter().map(|(id, _)| id.run_name()).collect();
-        batch.writes = verdicts.builds(|name| !settled.contains(name));
-        batch.handoff = Handoff::export(self.lease, &verdicts, &recipients);
-        batch.waited = verdicts.waited();
+        if first {
+            batch.writes = verdicts.builds(|name| !settled.contains(name));
+            batch.handoff = Handoff::export(self.lease, &verdicts, &recipients);
+        }
+        batch.waited.learn(&verdicts.waited());
         let notes = verdicts.keep_reused();
         for (id, report) in reports {
             self.settle(batch, dir, id, report, &notes)?;
@@ -241,7 +257,7 @@ impl Driver<'_, '_> {
         for id in batch
             .graph
             .nodes()
-            .filter(|id| batch.graph.state(id) == Some(State::Ready))
+            .filter(|id| batch.graph.state(id) == Some(State::Ready) && batch.recipes.looks_at(id))
         {
             let (name, above) = again::leaf(config, id);
             // The recipe still needs a baseline even when the store cannot
@@ -347,10 +363,11 @@ impl Driver<'_, '_> {
         );
     }
 
-    /// Takes back each reused pass whose target's files a worker of the run changed, or that ended
+    /// Takes back each reused pass whose target's files a worker or a recipe of the run changed, or that ended
     /// while the run waited for its grant.
     pub(super) fn take_back_moved(&self, batch: &mut Batch, dir: &Folder) {
-        let idle = batch.spans.is_empty() && !self.work.waited_with_answers();
+        let ran = !batch.spans.is_empty() || batch.recipes.any();
+        let idle = !ran && !self.work.waited_with_answers();
         if idle || batch.interrupted {
             return;
         }

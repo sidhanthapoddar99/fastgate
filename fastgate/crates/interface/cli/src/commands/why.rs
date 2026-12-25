@@ -20,21 +20,21 @@ pub(crate) const SPEC: Spec = Spec {
         path: "why",
         examples: &[
             Example {
-                run: "fastgate why t --config fastgate.toml --tier heavy --budget 1m",
-                does: "Explain whether the default selection runs target t",
+                run: "fastgate why api.unit --config .fastgate/fastgate.yaml --case-limit 1m --limit 30m",
+                does: "Say whether a full run takes `api.unit`, and why it last ran or was reused",
             },
             Example {
-                run: "fastgate why t --changed HEAD",
-                does: "Show the changed path and rule that reach t, when one does",
+                run: "fastgate why api.unit --changed HEAD",
+                does: "Name the changed path that leads to `api.unit`, when one does",
             },
             Example {
-                run: "fastgate why t --run 4f2a9c01d7be",
-                does: "Explain t from what that run kept, or say that nothing is kept",
+                run: "fastgate why api.unit --run 4f2a9c01d7be",
+                does: "Explain `api.unit` from what that run kept, or say that nothing is kept",
             },
         ],
         failing: &[Example {
-            run: "fastgate why no-such-target",
-            does: "Exit 2: no target has that name",
+            run: "fastgate why no-such-check",
+            does: "Exit 2: no check has that name",
         }],
         related: &["run", "plan", "queue why"],
         schema: Some(include_str!("../../../../../schemas/commands/why.json")),
@@ -45,12 +45,12 @@ pub(crate) const SPEC: Spec = Spec {
 
 fn command() -> Command {
     Command::new("why")
-        .about("Explain a target's selection, execution, or recorded wait")
+        .about("Explain why a check was selected, ran, was reused, or waited")
         .arg(
             Arg::new("target")
-                .value_name("TARGET")
+                .value_name("CHECK")
                 .required(true)
-                .help("Target to explain"),
+                .help("The check to explain, such as `api.unit`"),
         )
         .arg(
             Arg::new("changed")
@@ -103,12 +103,15 @@ fn run(_ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
         }
     };
     let text = target.as_ref().map_or_else(
-        || format!("{name}: no explanation was recorded for this target in this checkout\n"),
+        || format!("{name}: no explanation was recorded for this check in this checkout\n"),
         |target| describe(name, target),
     );
     let mut warnings = loaded.warnings.clone();
     if target.as_ref().is_some_and(|target| target.cache.is_some()) {
         warnings.extend(fastgate_run::verdict_cache::platform_warning(&loaded));
+    }
+    if run.is_none() {
+        warnings.extend(fastgate_run::verdict_cache::hidden_by(&loaded, name));
     }
     Ok(Outcome::new()
         .text(text)
@@ -216,7 +219,7 @@ fn describe(name: &str, target: &explain::Target) -> String {
         let _ = writeln!(
             text,
             "  ignored folders and files that no change is looked for in: {}. If a test reads one, \
-             name it in the target's `reads`",
+             name it in the check's `reads`",
             names.join(", ")
         );
     }

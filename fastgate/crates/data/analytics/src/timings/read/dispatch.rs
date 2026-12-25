@@ -16,6 +16,8 @@ pub struct Dispatch {
     /// what its tests wait for, such as a service or a timer, and is about the same on any number of
     /// threads, so a run on few threads never makes the next one ask for few.
     pub work: Duration,
+    /// The times of its tests added up. No wait for a thread is in them.
+    pub tests: Option<Duration>,
     /// The times of the tests of each of its parts added up. A part that is one command is one test.
     pub parts: BTreeMap<String, Duration>,
     /// The most tests that one of these runs had. `None` when none of them kept a count.
@@ -74,6 +76,7 @@ pub fn dispatch_stats<'a>(
                 let read = added_up(reader, (&run, target), has_parts);
                 let (tests, parts) = read.unwrap_or_default();
                 hint.work = hint.work.max(tests);
+                hint.tests = (!tests.is_zero()).then_some(tests);
                 hint.parts = parts;
             }
             hints.insert(target.to_owned(), hint);
@@ -105,6 +108,7 @@ fn summarize(mut rows: rusqlite::Rows<'_>) -> rusqlite::Result<Option<(Dispatch,
     let hint = Dispatch {
         wall: percentile(&times, 50),
         work: percentile(&works, 50),
+        tests: None,
         parts: BTreeMap::new(),
         cases,
     };

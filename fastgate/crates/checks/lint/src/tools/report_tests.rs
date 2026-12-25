@@ -84,28 +84,6 @@ fn an_unreadable_report_is_quoted_short() {
 }
 
 #[test]
-fn every_tool_accounts_for_stderr_before_a_clean_exit_can_pass() {
-    let secret = "unexpected diagnostic with a private token";
-    for (tool, stdout) in [
-        (Tool::Ruff, "[]"),
-        (Tool::Mypy, ""),
-        (
-            Tool::Ty,
-            r#"{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"ty"}},"results":[]}]}"#,
-        ),
-        (Tool::Oxlint, r#"{"diagnostics":[],"number_of_files":1}"#),
-        (
-            Tool::Oxfmt,
-            include_str!("../../tests/fixtures/oxfmt-0.80.0-check-clean.txt"),
-        ),
-        (Tool::Tsc, ""),
-    ] {
-        let why = read(tool, &out(0, stdout, secret), place()).expect_err(tool.name());
-        assert!(!why.contains(secret), "{why}");
-    }
-}
-
-#[test]
 fn a_formatter_cannot_report_clean_and_no_target_together() {
     let stdout = include_str!("../../tests/fixtures/oxfmt-0.80.0-check-clean.txt");
     let no_target = "Expected at least one target file. All matched files may have been excluded by ignore rules.";
@@ -301,11 +279,16 @@ fn what_else_ruff_notes_is_no_evidence_and_no_fault() {
         "[ruff_new][DEBUG] a note of a later release",
     ] {
         let note = format!("[2026-12-23][15:46:28]{note}\n");
-        let report = check(&note).unwrap_or_else(|error| panic!("{note}: {error}"));
-        assert_eq!(report.sources.len(), 1);
-        assert!(check(&note.replace("[DEBUG]", "[WARN]")).is_err(), "{note}");
+        for note in [
+            note.replace("[DEBUG]", "[WARN]"),
+            note,
+            "warning: (D203) and (D211) are incompatible. Ignoring one.\n".to_owned(),
+            "warning: The settings are deprecated:\n  - 'select' -> 'lint.select'\n".to_owned(),
+        ] {
+            let report = check(&note).unwrap_or_else(|error| panic!("{note}: {error}"));
+            assert_eq!(report.sources.len(), 1);
+        }
     }
-    assert!(check("warning: a line without a stamp\n").is_err());
 }
 
 #[test]

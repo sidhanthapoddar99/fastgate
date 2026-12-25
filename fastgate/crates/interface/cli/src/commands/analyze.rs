@@ -125,21 +125,20 @@ fn command() -> Command {
     Command::new("analyze")
         .about("Show where the time of the kept runs went, or everything about one run")
         .long_about(
-            "Add up the kept runs, of this machine or of an export from another one: the \
-             processor time their targets used (core time), the time from each command to its \
-             verdict, and how much of the granted threads was used. Then where the time went, how \
-             the runs ended, what they waited for, and the targets and runs that took the most. \
-             `fastgate analyze run <ID>` tells everything about one run, `fastgate analyze \
-             compare` whether something got faster, `fastgate analyze trend <TARGET>` since \
-             when, and `fastgate analyze reuse` why targets ran again. `fastgate analyze time` \
-             splits the time by day, target, worktree or starter, `machine` tells whether the \
-             machine held the runs back, `failures` what went red, and `graph` how often the \
-             run graph would have answered as the kept passes did. It reads the records \
-             only, never a log, and changes nothing. A number that \
-             nobody measured reads unknown, never 0, and a sum says how many of its parts are \
-             unknown; with less than half of them recorded it reads unknown too. The store keeps \
-             the newest days with runs, 90 unless `[retention] history-days` in the global config \
-             says another number.",
+            "Add up the kept runs, of this machine or of an export from another one: the processor \
+             time their targets used (core time), the time from each command to its verdict, and \
+             how much of the granted threads was used. Then where the time went, how the runs \
+             ended, what they waited for, and the targets and runs that took the most. `fastgate \
+             analyze run <ID>` tells everything about one run, `fastgate analyze compare` whether \
+             something got faster, `fastgate analyze trend <TARGET>` since when, and `fastgate \
+             analyze reuse` why targets ran again. `fastgate analyze time` splits the time by day, \
+             target, worktree or starter, `machine` tells whether the machine held the runs back, \
+             `failures` what went red, and `graph` how often the run graph would have answered as \
+             the kept passes did. It reads the records only, never a log, and changes nothing. A \
+             number that nobody measured reads unknown, never 0, and a sum says how many of its \
+             parts are unknown; with less than half of them recorded it reads unknown too. The \
+             store keeps the newest days with runs, 90 unless `retention.history-days` in \
+             `~/.fastgate/fastgate.yaml` says another number.",
         )
         .args_conflicts_with_subcommands(true)
         .arg(source::from_arg())

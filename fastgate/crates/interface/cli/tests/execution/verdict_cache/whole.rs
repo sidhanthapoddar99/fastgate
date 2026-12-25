@@ -368,7 +368,7 @@ fn why_names_the_ignored_folders_and_files_that_a_rust_target_does_not_look_at()
     let out = project.sample.kept_command().args(["why", "t"]).output();
     let text = crate::common::stdout(&out.expect("the binary runs"));
     assert!(
-        text.contains("web. If a test reads one, name it in the target's `reads`"),
+        text.contains("web. If a test reads one, name it in the check's `reads`"),
         "{text}"
     );
 

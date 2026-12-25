@@ -16,9 +16,10 @@ enum Record<'a> {
 impl Phase {
     fn advance(self, record: Record<'_>) -> Result<Self, &'static str> {
         match (self, record) {
+            (_, Record::Note) => Ok(self),
             (Self::Completed(_), _) => Err("unexpected Ruff output after its check summary"),
             (Self::Checking, Record::Summary(count)) => Ok(Self::Completed(count)),
-            (Self::Checking, _) => Ok(Self::Checking),
+            (Self::Checking, Record::File(_)) => Ok(Self::Checking),
         }
     }
 }
@@ -40,11 +41,13 @@ pub(super) fn read(stderr: &str) -> Result<Vec<String>, String> {
 }
 
 /// Two records are evidence: the file Ruff checks, and how many it checked. A record with other words
-/// for either leaves the two without a match, so `read` refuses it. Every other debug note is Ruff's own
-/// matter: its words change with a release, and a project's settings decide which ones it writes. A
-/// warning or an error is no debug note, and stays unread output.
+/// for either leaves the two without a match, so `read` refuses it. Every other line is Ruff's own
+/// matter, a warning too: its words change with a release, and a project's rules and settings decide
+/// which ones it writes.
 fn record(line: &str) -> Result<Record<'_>, &'static str> {
-    let (target, message) = debug(line).ok_or("unexpected Ruff stderr output")?;
+    let Some((target, message)) = debug(line) else {
+        return Ok(Record::Note);
+    };
     let file = message.strip_prefix("Checking: ");
     match target {
         "ruff::diagnostics" if let Some(path) = file => path_value(path)
@@ -99,13 +102,16 @@ mod tests {
 
     #[test]
     fn a_ruff_check_summary_ends_the_progress_stream() {
-        for record in [Record::Note, Record::File("a.py"), Record::Summary(1)] {
+        for record in [Record::File("a.py"), Record::Summary(1)] {
             let next = match record {
                 Record::Summary(count) => Phase::Completed(count),
                 _ => Phase::Checking,
             };
             assert_eq!(Phase::Checking.advance(record), Ok(next));
             assert!(Phase::Completed(1).advance(record).is_err());
+        }
+        for phase in [Phase::Checking, Phase::Completed(1)] {
+            assert_eq!(phase.advance(Record::Note), Ok(phase));
         }
     }
 }

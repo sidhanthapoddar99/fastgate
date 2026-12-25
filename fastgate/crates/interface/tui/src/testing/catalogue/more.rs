@@ -1,267 +1,159 @@
-//! The story's other settings: the checks, the machine's room and storage, the languages, a
-//! second boundary and target, and the block every boundary shares. Nothing is experimental.
+//! The story's other settings: the machine's room and storage, the languages, and a second
+//! boundary, which a person's own file changes too.
 
-use super::{ROOT, duration, entry, held, size};
-use crate::catalogue::{Entry, From, Held, Kind, Layer};
+use super::{HERE, MACHINE, at, entry, offered, one_of, words};
+use crate::catalogue::{Entry, Kind, Layer};
 
-fn flag(key: &str, group: &str, about: &str, default: bool) -> Entry {
-    entry(key, group, about, Kind::Flag, Some(&default.to_string()))
-}
-
-fn one_of(key: &str, group: &str, about: &str, values: &[(&str, &str)], default: &str) -> Entry {
-    let values = values
-        .iter()
-        .map(|(v, m)| ((*v).to_owned(), (*m).to_owned()));
-    entry(
-        key,
-        group,
-        about,
-        Kind::OneOf(values.collect()),
-        Some(default),
-    )
-}
-
-/// Set in one layer's file, at that line.
-fn at(mut entry: Entry, value: &str, layer: Layer, line: u32) -> Entry {
-    entry.set.push(held(value, layer, line));
-    entry
-}
-
-/// Kept in this layer's file alone.
-fn only(mut entry: Entry, layers: &[Layer]) -> Entry {
-    entry.layers = layers.to_vec();
-    entry
-}
-
-/// Set in another of the project's files.
-fn other(mut entry: Entry, value: &str, file: &str) -> Entry {
-    entry.set.push(Held {
-        value: value.to_owned(),
-        from: From::Other,
-        file: format!("{ROOT}/{file}"),
-    });
-    entry
-}
-
-fn checks() -> Vec<Entry> {
-    vec![
-        at(
-            flag(
-                "lint.fix",
-                "lint",
-                "Whether lint fixes what it safely can before it reports.",
-                false,
-            ),
-            "true",
-            Layer::Local,
-            3,
-        ),
-        one_of(
-            "format.mode",
-            "format",
-            "Whether format rewrites files or only says which ones differ.",
-            &[
-                ("check", "says which files differ"),
-                ("write", "rewrites them in place"),
-            ],
-            "\"check\"",
-        ),
-        entry(
-            "typecheck.budget",
-            "typecheck",
-            "How long one typecheck may take.",
-            duration(),
-            Some("\"5m\""),
-        ),
-        flag(
-            "warnings.unowned-paths",
-            "warnings",
-            "Warn about a changed file no boundary owns.",
-            true,
-        ),
-    ]
+fn number(min: i64, max: Option<i64>) -> Kind {
+    Kind::Number {
+        min: Some(min),
+        max,
+    }
 }
 
 fn machine() -> Vec<Entry> {
-    let mut clean = entry(
-        "retention.clean-old-builds",
-        "retention",
-        "After how many days unused Rust build files are removed; 0 keeps them.",
-        Kind::Number {
-            min: Some(0),
-            max: Some(30),
-        },
+    let of = |place, about, kind, default| entry(MACHINE, place, about, kind, default);
+    let cpu = of(
+        ("reserve", "cpu"),
+        "The cores that stay free for other programs.",
+        words(Some("25%")),
+        Some("\"25%\""),
+    );
+    let memory = of(
+        ("reserve", "memory"),
+        "The memory that stays free for other programs.",
+        words(Some("8GiB")),
+        None,
+    );
+    let container = of(
+        ("resources", "container-memory"),
+        "The memory that one container of a test may use.",
+        words(Some("8GiB")),
+        None,
+    );
+    vec![
+        offered(at(cpu, "\"90%\"", Layer::Global, 5)),
+        memory,
+        container,
+    ]
+}
+
+fn storage() -> Vec<Entry> {
+    let of = |place, about, kind, default| entry(MACHINE, place, about, kind, default);
+    let passes = of(
+        ("retention", "max-pass-bytes"),
+        "The room of one project's stored passes, in bytes.",
+        number(0, None),
+        Some("536870912"),
+    );
+    let clean = of(
+        ("retention", "old-builds-after-days"),
+        "After how many days unused Rust build files are removed. 0 keeps them.",
+        number(0, None),
         Some("2"),
     );
-    clean = at(only(clean, &[Layer::Global]), "2", Layer::Global, 8);
-    clean.setup = Some("retention.clean-old-builds".into());
+    let listed = of(
+        ("retention", "listed-runs"),
+        "How many of the last runs the live view lists.",
+        number(100, Some(10_000)),
+        Some("1000"),
+    );
+    let dir = of(("log", "dir"), "The folder of the logs.", words(None), None);
     vec![
-        only(
-            entry(
-                "ram.budget",
-                "ram",
-                "The memory every run on this machine may use together.",
-                size(),
-                None,
-            ),
-            &[Layer::Global],
-        ),
-        clean,
-        entry(
-            "cache.env-mode",
-            "cache",
-            "Which environment variables a stored pass is keyed by.",
-            Kind::OneOf(vec![
-                ("strict".into(), "every variable a tool reads".into()),
-                ("named".into(), "only the ones a target names".into()),
-            ]),
-            Some("\"strict\""),
-        ),
-        at(
-            entry(
-                "log.keep",
-                "log",
-                "How many runs' logs are kept.",
-                Kind::Number {
-                    min: Some(1),
-                    max: None,
-                },
-                Some("50"),
-            ),
-            "100",
-            Layer::Global,
-            11,
-        ),
-        only(
-            entry(
-                "db.path",
-                "db",
-                "Where the store of runs and timings lives.",
-                Kind::Text {
-                    pattern: None,
-                    example: None,
-                },
-                None,
-            ),
-            &[Layer::Global],
-        ),
+        offered(passes),
+        offered(at(clean, "2", Layer::Global, 9)),
+        at(listed, "2500", Layer::Global, 8),
+        dir,
     ]
 }
 
 fn languages() -> Vec<Entry> {
-    let list = |key: &str, group: &str, about: &str| entry(key, group, about, Kind::List, None);
+    let rust = "language rust";
+    let debug = entry(
+        HERE,
+        (rust, "profile.debug"),
+        "How much a debugger can see of what the tests build.",
+        words(Some("line-tables-only")),
+        Some("0"),
+    );
+    let share = one_of(&[
+        ("auto", "where it is safe"),
+        ("true", "always"),
+        ("false", "never"),
+    ]);
     vec![
-        at(
-            flag(
-                "rust.test.doctests",
-                "rust test",
-                "Whether a Rust target's doctests run with its tests.",
-                true,
-            ),
-            "false",
-            Layer::Project,
-            22,
-        ),
-        flag(
-            "rust.no-deps",
-            "rust",
+        entry(
+            HERE,
+            (rust, "no-deps"),
             "Whether Clippy leaves dependencies out.",
-            true,
+            Kind::Flag,
+            Some("true"),
         ),
-        list(
-            "python.paths",
-            "python",
-            "Where Python's tests are, from the project's root.",
+        at(debug, "\"line-tables-only\"", Layer::Project, 2),
+        entry(
+            &Layer::ALL,
+            (rust, "target-dir"),
+            "The folder where Cargo builds.",
+            words(None),
+            None,
         ),
-        one_of(
-            "typescript.runner",
-            "typescript",
-            "What runs TypeScript's tests.",
-            &[("vitest", "Vitest"), ("jest", "Jest")],
-            "\"vitest\"",
+        entry(
+            &Layer::ALL,
+            (rust, "share-builds"),
+            "Whether the project's folders share what Cargo built.",
+            share,
+            Some("\"auto\""),
         ),
-        list("go.tags", "go", "Build tags every Go command takes."),
+        entry(
+            HERE,
+            ("language python", "split"),
+            "Run the test files in several groups side by side.",
+            Kind::Flag,
+            Some("true"),
+        ),
+        entry(
+            HERE,
+            ("language typescript", "runtime"),
+            "For Vitest: the program that runs it.",
+            one_of(&[("node", "Node.js"), ("bun", "Bun")]),
+            Some("\"node\""),
+        ),
+        entry(
+            HERE,
+            ("language go", "trimpath"),
+            "Leave the folder's path out of the build, so worktrees share it.",
+            Kind::Flag,
+            Some("true"),
+        ),
     ]
 }
 
-fn boundaries() -> Vec<Entry> {
-    let project = [Layer::Project];
-    let docs = one_of(
-        "boundaries.docs",
-        "boundaries",
-        "Whether the documents a test reads count toward every boundary.",
-        &[
-            ("exclude", "only those a boundary names"),
-            ("include", "every one a test opens"),
-        ],
-        "\"exclude\"",
-    );
-    let ignore = entry(
-        "boundary.core.ignore",
-        "boundary core",
-        "Files of the boundary that no test reads.",
+fn web() -> Vec<Entry> {
+    let web = "boundary web";
+    let paths = entry(
+        HERE,
+        (web, "paths"),
+        "The files that belong to this boundary, as globs from the project's root.",
         Kind::List,
         None,
     );
-    let web = entry(
-        "boundary.web.paths",
-        "boundary web",
-        "The files that belong to this boundary.",
-        Kind::List,
-        None,
-    );
-    let runner = entry(
-        "target.web.runner",
-        "target web",
-        "What runs this target's tests.",
-        Kind::Text {
-            pattern: None,
-            example: None,
-        },
-        None,
+    let limit = entry(
+        HERE,
+        (web, "unit.limit"),
+        "How long the whole group may take.",
+        words(Some("90s")),
+        Some("\"4m\""),
     );
     vec![
-        at(only(docs, &project), "\"exclude\"", Layer::Project, 2),
-        at(
-            only(ignore, &project),
-            "[\"src/gen/**\"]",
-            Layer::Project,
-            0,
-        )
-        .with_file(".fastgate/boundaries/core.toml:6"),
-        at(
-            only(web, &project),
-            "[\"web/**\", \"package.json\"]",
-            Layer::Project,
-            0,
-        )
-        .with_file(".fastgate/boundaries/web.toml:1"),
-        other(
-            only(runner, &[Layer::Project, Layer::Local]),
-            "\"vitest\"",
-            ".fastgate/boundaries/web.toml:7",
-        ),
+        at(paths, "[\"web/**\", \"package.json\"]", Layer::Project, 1),
+        at(limit, "\"9m\"", Layer::Local, 3),
     ]
-}
-
-/// The value's file, when it is not the layer's own.
-trait WithFile {
-    fn with_file(self, file: &str) -> Self;
-}
-
-impl WithFile for Entry {
-    fn with_file(mut self, file: &str) -> Self {
-        if let Some(held) = self.set.last_mut() {
-            held.file = format!("{ROOT}/{file}");
-        }
-        self
-    }
 }
 
 pub(super) fn entries() -> Vec<Entry> {
-    let mut all = checks();
-    all.extend(machine());
+    let mut all = machine();
+    all.extend(storage());
     all.extend(languages());
-    all.extend(boundaries());
+    all.extend(web());
     all
 }

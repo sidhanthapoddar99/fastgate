@@ -35,7 +35,7 @@ pub(crate) const SPEC: Spec = Spec {
                     does: "Also the suggestions that the last gate no longer found, and those with no measured gain",
                 },
                 Example {
-                    run: "fastgate improve --config fastgate.toml",
+                    run: "fastgate improve --config .fastgate/fastgate.yaml",
                     does: "The suggestions of the project a named project file belongs to",
                 },
             ],

@@ -1,0 +1,3 @@
+# Docs count for no check, but these do: `include_str!` puts them into a crate's docs, and the
+# examples in them run as tests.
+!/crates/*/README.md

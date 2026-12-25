@@ -160,7 +160,7 @@ fn a_test_that_hangs_is_named_by_the_run_the_queue_and_the_report_of_a_stopped_r
         let of_a_run = progress(&ended[1].0, "run").len();
         let own = progress(gate, "gate");
         assert!(own.len() <= of_a_run, "{own:#?}");
-        let begins = "fastgate gate: 2 targets · ";
+        let begins = "fastgate gate: 2 checks with tests · ";
         assert!(own[0].starts_with(begins), "{own:#?}");
     }
 }

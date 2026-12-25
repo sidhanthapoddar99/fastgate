@@ -21,18 +21,18 @@ pub(crate) const SPEC: Spec = Spec {
                 does: "The 20 slowest cases of the project, by their newest time",
             },
             Example {
-                run: "fastgate times t --slowest 5 --config fastgate.toml --tier fast --budget 30s",
-                does: "The 5 slowest cases of one target, from a named project file",
+                run: "fastgate times api.unit --slowest 5 --config .fastgate/fastgate.yaml --case-limit 30s --limit 30m",
+                does: "The 5 slowest cases of one check, from a named project file",
             },
         ],
         failing: &[Example {
-            run: "fastgate times no-such-target",
-            does: "Exit 2: no target has that name",
+            run: "fastgate times no-such-check",
+            does: "Exit 2: no check has that name",
         }],
         related: &["run", "plan"],
         exit_codes: &[
             (0, "the history was read; an empty history is not an error"),
-            (2, "a config error or an unknown target"),
+            (2, "a config error or an unknown check"),
             (3, "the store could not be read"),
         ],
         schema: Some(include_str!("../../../../../schemas/commands/times.json")),
@@ -48,12 +48,12 @@ fn command() -> Command {
         .long_about(
             "Show the slowest test cases from the times `fastgate run` keeps in the home's \
              store: each case's newest time, the one before it, the median and the 95th percentile \
-             over its kept runs. The store keeps each target's last 50 runs.",
+             over its kept runs. The store keeps the last 50 runs of each check.",
         )
         .arg(
             Arg::new("target")
-                .value_name("TARGET")
-                .help("Show only this target's cases [default: every target]"),
+                .value_name("CHECK")
+                .help("Show only the cases of this check [default: every check]"),
         )
         .arg(
             Arg::new("slowest")

@@ -1,0 +1,11 @@
+paths: [apps/web/**]
+uses: [ui]
+language: typescript
+
+test:
+  unit:
+    files: [apps/web/src]
+  fuzz:
+    description: Property tests with fast-check
+    files: [apps/web/tests/fuzz]
+    when: asked

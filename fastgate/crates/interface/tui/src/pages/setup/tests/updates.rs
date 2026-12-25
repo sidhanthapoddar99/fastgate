@@ -61,12 +61,12 @@ fn the_rows_stand_last_in_general_under_their_heading() {
     let shown = stage(story(), "", SIZE.0, SIZE.1).screen(SIZE.0, SIZE.1);
     let order = [
         "╭ General ",
-        "│ tier ",
+        "│ run-graph ",
         "│ Updates ",
         DAILY,
         LOOK,
         INSTALL,
-        "╭ Test ",
+        "╭ Checks ",
     ];
     let rows = rows_of(&shown, &order);
     assert!(rows.is_sorted(), "{rows:?}\n{shown}");
@@ -98,12 +98,12 @@ fn what_is_known_is_asked_for_once_after_the_first_document() {
 
 #[test]
 fn the_day_s_look_is_turned_off_in_the_global_file() {
-    let mut stage = at(current(), "setting:general.check-updates", SIZE);
+    let mut stage = at(current(), "setting:check-updates", SIZE);
     assert!(is_drawn_in(&stage, DAILY, "●", Role::Ok));
     stage.press("enter down enter");
     let saved = Effect::Work(Work::SaveSetting {
         layer: Layer::Global,
-        key: "general.check-updates".into(),
+        key: "check-updates".into(),
         change: Change::Set(Value::Flag(false)),
     });
     assert!(stage.did.contains(&saved), "{:?}", stage.did);

@@ -4,6 +4,7 @@ mod charge;
 mod launch;
 mod order;
 mod prepare;
+mod recipes;
 mod report;
 mod retry;
 mod reused;
@@ -17,6 +18,7 @@ use super::{
     Channel, Command, Driver, Failed, Failure, ObservedExit, ObservedRun, Recipe, Retired,
     TargetJob, WorkerPlan, capture_fault, code, fault, output_fault, reports,
 };
+use crate::commands::recipes::Due;
 use crate::commands::run::Stands;
 use crate::frame::LogDirectory;
 use crate::frame::worker::{BuildFolder, Coordinator, LeafWork, SharedSteps, Starts};
@@ -118,12 +120,14 @@ struct Batch {
     capacity_changed: bool,
     graph: Graph<RunId>,
     steps: Vec<Value>,
-    /// What the shared steps' worker said.
+    /// What the shared recipes' worker said.
     steps_said: reports::Said,
     prepared: Option<fastgate_run::session::Prepared>,
     /// The threads the shared steps hold while they run, and the run of their worker. Only the
     /// leaves that need no step start until they end.
     preparing: Option<(u32, RunId)>,
+    /// The leaves that wait for recipes, which run beside the others.
+    recipes: recipes::Awaited,
     /// The shared steps ended and no leaf that needs them has started yet, so those that start
     /// next waited for the run's setup.
     after_steps: bool,
@@ -139,6 +143,8 @@ struct Batch {
     turns: turns::Turns,
     /// Each leaf's place in the run's order, from 1. The shared steps go before them all.
     places: BTreeMap<JobId, u32>,
+    /// The Rust targets that build ahead of their turn. Their tests wait for the targets before them.
+    held: BTreeSet<JobId>,
     results: BTreeMap<JobId, Settled>,
     report_bytes: usize,
     timing_bytes: usize,
@@ -168,6 +174,8 @@ struct Batch {
     builds: BuildFolder,
     /// The memory that the run's builds and test processes share, once it is known.
     allowance: Option<Allowance>,
+    /// How often the run had met its hard memory cap before its first worker.
+    ooms: Option<u64>,
     /// What the run warns about its RAM build folder.
     warnings: Vec<Diagnostic>,
     /// Median full-run duration by selected target.
@@ -183,6 +191,10 @@ enum WorkerEvent {
     Finished(JobId, RunId, Settled, Option<String>),
     /// The shared steps ended.
     Prepared(Box<retry::Done>),
+    /// A recipe ended, or it stays as it is.
+    Made(String),
+    /// All recipes ended.
+    Cooked(Box<recipes::Cooked>),
 }
 
 /// Why a leaf starts only now. One that could have started before says what it `waited` for then,
@@ -275,6 +287,7 @@ impl Driver<'_, '_> {
             steps_said: reports::Said::default(),
             prepared: None,
             preparing: None,
+            recipes: Default::default(),
             after_steps: false,
             active: BTreeMap::new(),
             shares: BTreeMap::new(),
@@ -282,6 +295,7 @@ impl Driver<'_, '_> {
             suites: Default::default(),
             turns: Default::default(),
             places: BTreeMap::new(),
+            held: BTreeSet::new(),
             results: BTreeMap::new(),
             report_bytes: 0,
             timing_bytes: 0,
@@ -298,9 +312,11 @@ impl Driver<'_, '_> {
             unsettled: Unsettled::new(),
             builds: BuildFolder::Disk("no workload started".into()),
             allowance: None,
+            ooms: super::super::cap_ooms(self.lease),
             warnings: Vec::new(),
             times: BTreeMap::new(),
         };
+        let due = self.begin_recipes(&mut batch, &dir)?;
         self.settle_reused(&mut batch, &dir)?;
         batch.services = self.services(&batch.graph)?;
         let steps = self.shared_steps(&batch)?;
@@ -332,7 +348,7 @@ impl Driver<'_, '_> {
         let limits = self.owns_grant().then_some(self.limits);
         let table = || batch.suites.table();
         let looks = Looks::new((self.lease, limits), config, targets, table);
-        let driven = looks.during(|| self.drive(&mut batch, &dir, steps));
+        let driven = looks.during(|| self.drive(&mut batch, &dir, (steps, due)));
         let safe = batch.active.is_empty() && batch.stranded().is_none();
         let retired = if batch.services.active() {
             batch
@@ -406,7 +422,7 @@ impl Driver<'_, '_> {
         &self,
         batch: &mut Batch,
         dir: &fastgate_base::fs::claimed::Claimed,
-        steps: Option<(JobId, SharedSteps)>,
+        (steps, due): (Option<(JobId, SharedSteps)>, Option<Due>),
     ) -> Result<(), Failure> {
         let logs = LogDirectory::Invocation(dir.identity());
         let hand_over = || self.lease.hand_over();
@@ -444,12 +460,12 @@ impl Driver<'_, '_> {
                                     self.checked_steps((job, steps), &watch, dir, check)
                                 }))
                                 .unwrap_or_else(|_| {
-                                    Err(fault("the shared steps' supervisor panicked"))
+                                    Err(fault("the shared recipes' supervisor panicked"))
                                 });
                             // Leaves that need them read their files, so their tree must be gone.
                             let done = match unretired.take() {
                                 Some(why) => Err(fault(format!(
-                                    "the shared steps' process tree did not retire: {why}"
+                                    "the shared recipes' process tree did not retire: {why}"
                                 ))),
                                 None => done,
                             };
@@ -457,6 +473,9 @@ impl Driver<'_, '_> {
                         })
                         .map_err(output_fault)?;
                     batch.preparing = Some((width, run));
+                }
+                if let Some(due) = due {
+                    self.cook_beside(scope, batch, (due, dir), (send.clone(), &abort))?;
                 }
                 loop {
                     for event in receive.try_iter() {
@@ -473,6 +492,7 @@ impl Driver<'_, '_> {
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .is_none()
                     {
+                        self.settle_free(batch, dir)?;
                         charge.update(self, batch)?;
                         self.start_ready(batch, logs, &mut evidence, |id, job, demand, table| {
                             let (job, leaf) = job;
@@ -482,7 +502,8 @@ impl Driver<'_, '_> {
                                 .spawn_scoped(scope, move || {
                                     let unretired = std::cell::Cell::new(None);
                                     let serve = |request, reply| {
-                                        scope.spawn(move || self.serve(request, reply));
+                                        let job = job.clone();
+                                        scope.spawn(move || self.serve(&job, request, reply));
                                     };
                                     let watch = launch::Watch {
                                         demand: demand.map(|d| {
@@ -643,14 +664,22 @@ impl Driver<'_, '_> {
         let parallel = self.parallel_for(batch);
         let left = self.waits(batch, &ready);
         let waited = std::mem::replace(&mut batch.waits, left);
+        let late = ready.keys().filter(|id| batch.recipes.waited(id));
+        let late: BTreeSet<_> = late.cloned().collect();
         let why = |id: &JobId| {
-            let begins = match after_steps && prepare::needs_steps(config, id) {
+            let after_steps = after_steps && prepare::needs_steps(config, id);
+            let begins = match after_steps || late.contains(id) {
                 true => Some(WaitFor::Step),
                 false => first.then_some(WaitFor::Setup),
             };
             reason(begins, waited.get(id).copied(), parallel)
         };
-        let initial_wave = batch.spans.is_empty() && batch.steps.is_empty();
+        let initial_wave = batch.spans.is_empty() && batch.prepared.is_none();
+        let early: BTreeSet<_> = ready
+            .keys()
+            .filter(|id| batch.graph.waits(id))
+            .cloned()
+            .collect();
         let result = batch.graph.submit_ready_where(
             |id| ready.contains_key(id),
             |id| {
@@ -706,7 +735,7 @@ impl Driver<'_, '_> {
                         .and_then(|files| files.metadata.as_ref())
                         .map(|file| file.seal.clone()),
                     before_handoff: handoff
-                        .filter(|_| initial_wave)
+                        .filter(|_| initial_wave && !late.contains(id))
                         .and_then(|files| files.looks.as_ref())
                         .map(|file| file.seal.clone()),
                     start: batch.starts.get(id.run_name()).cloned(),
@@ -721,6 +750,10 @@ impl Driver<'_, '_> {
                 if let Some(build) = &leaf.build {
                     let told = batch.suites.starts(run.as_str(), build.place);
                     told.map_err(fault)?;
+                    if early.contains(id) {
+                        batch.suites.holds(run.as_str(), true).map_err(fault)?;
+                        batch.held.insert(id.clone());
+                    }
                 }
                 let funded = share(TargetShare::Ready, ShareMove::Fund(self.slots(id, threads)))?;
                 batch.shares.insert(id.clone(), funded.clone());
@@ -830,6 +863,7 @@ impl Driver<'_, '_> {
         });
         left.map(|id| {
             let why = match batch.suites.lacks(id) {
+                _ if graph.waits(id) => WaitFor::Serial,
                 _ if !batch.turns.free(id, &taken) => WaitFor::Build,
                 Some(Lack::Memory) => WaitFor::Memory,
                 _ if batch.services.allows(id, &allowed) => WaitFor::Threads,
@@ -880,7 +914,7 @@ impl Driver<'_, '_> {
     fn planned(&self, name: &str, threads: u32) -> Option<u32> {
         let kind = &self.work.loaded.config.runs[name].kind;
         let served = || {
-            kind.suite().filter(|suite| suite.runs_controller())?;
+            kind.suite()?.worker_database()?;
             let most = self.databases()?.served;
             (most > 0).then_some(most + 1)
         };
@@ -894,6 +928,7 @@ impl Driver<'_, '_> {
         let run = &loaded.config.runs[name];
         let suite = run.kind.suite();
         let fixed = Some(loaded.copy_width(run)).filter(|copies| *copies > 1);
+        let fixed = fixed.or_else(|| suite?.fixed_processes());
         super::suites::processes(
             threads,
             self.planned(name, threads).or(fixed),
@@ -906,8 +941,9 @@ impl Driver<'_, '_> {
     }
 
     /// The ready leaves that may start now, and each one's width. The suites and the shared steps
-    /// divide the run's threads. A Rust target takes no part in that: it starts at once, is told how
-    /// many cases it may run at once, and each of them takes a slot of its own.
+    /// divide the run's threads, and leave the Rust targets as many as their work asks for. A Rust
+    /// target itself starts at once, is told how many cases it may run at once, and each of them takes
+    /// a slot of its own.
     fn widths(&self, batch: &Batch) -> BTreeMap<JobId, u32> {
         let config = &self.work.loaded.config;
         // While the shared steps run, only the leaves that need none may start.
@@ -918,19 +954,25 @@ impl Driver<'_, '_> {
             .nodes()
             .filter(|id| batch.graph.state(id) == Some(State::Ready))
             .filter(|id| !prepare::waits_for_steps(config, batch, id))
+            .filter(|id| !batch.graph.waits(id) || self.starts_early(batch, id))
             .filter(|id| batch.services.allows(id, &allowed))
             .filter(|id| batch.turns.take(id, &mut taken))
             .peekable();
         if ready.peek().is_none() {
             return BTreeMap::new();
         }
-        let (held, parallel) = (order::held(batch), self.parallel_for(batch));
+        let parallel = self.parallel_for(batch);
+        // The tests of a target that comes after another one need no thread yet.
+        let by_test = |id: &JobId| parallel && self.is_rust(id) && !batch.graph.waits(id);
+        let held = order::held(batch, by_test);
         let is_rust = |id: &&JobId| self.is_rust(id);
         if !parallel && ready.peek().is_some_and(is_rust) {
             let first = ready.next().filter(|_| held.is_empty());
             return self.rust_widths(batch, first.into_iter());
         }
-        let (rust, suites): (Vec<_>, Vec<_>) = ready.partition(is_rust);
+        let (mut rust, suites): (Vec<_>, Vec<_>) = ready.partition(is_rust);
+        // A place of a worker goes first to a target that can run its tests.
+        rust.sort_by_key(|id| batch.graph.waits(id));
         let rust = rust.into_iter().filter(|_| parallel);
         let window = std::cell::OnceCell::new();
         let ends_first = |id: &JobId, beside: Option<&JobId>, times| {
@@ -955,6 +997,19 @@ impl Driver<'_, '_> {
         }
         widths.extend(self.rust_widths(batch, rust));
         widths
+    }
+
+    /// Whether the job starts before those that it comes after have ended. A Rust target builds and
+    /// lists its tests then, and the run's table keeps its cases back. One with a service or a step
+    /// waits, because others would have to give way to what it holds.
+    fn starts_early(&self, batch: &Batch, id: &JobId) -> bool {
+        let run = &self.work.loaded.config.runs[id.run_name()];
+        self.is_rust(id)
+            && self.parallel_for(batch)
+            && run.resources.is_empty()
+            && run.database.is_none()
+            && !prepare::needs_steps(&self.work.loaded.config, id)
+            && batch.graph.may_prepare(id)
     }
 
     fn is_rust(&self, id: &JobId) -> bool {
@@ -1041,6 +1096,8 @@ impl Driver<'_, '_> {
         match event {
             WorkerEvent::Capacity => batch.capacity_changed = true,
             WorkerEvent::Prepared(done) => self.steps_ended(batch, *done)?,
+            WorkerEvent::Made(recipe) => Self::recipe_ended(batch, &recipe),
+            WorkerEvent::Cooked(ended) => Self::recipes_ended(batch, *ended)?,
             WorkerEvent::Stopping(id) => {
                 batch.stopping.insert(id);
             }
@@ -1090,6 +1147,7 @@ impl Driver<'_, '_> {
                 if stopped.is_some() {
                     self.trigger(&run);
                 }
+                batch.release_held()?;
                 if let Some(span) = batch.spans.get_mut(&id) {
                     span.end = Some(Instant::now());
                     if let Some(lock) = span.probe.take().and_then(locks::Probe::into_report)
@@ -1106,9 +1164,26 @@ impl Driver<'_, '_> {
                     }
                 }
                 batch.results.insert(id, result);
+                self.still_counts(batch)?;
             }
         }
         Ok(())
+    }
+
+    /// Ends the run as soon as it ran out of memory under its hard cap, because its launcher then
+    /// gives no result of any target. A run inside another one's grant is not judged by that.
+    fn still_counts(&self, batch: &Batch) -> Result<(), Failure> {
+        let own =
+            self.lease.run().as_str() == self.work.run_id || super::super::is_gate(self.lease);
+        let ooms = batch.ooms.zip(super::super::cap_ooms(self.lease));
+        match ooms.filter(|(before, now)| own && now > before) {
+            Some(_) => Err(Diagnostic::error(
+                &code::FLOOR_BROKEN,
+                "the run ran out of memory under its hard memory cap, so it ended early",
+            )
+            .into()),
+            None => Ok(()),
+        }
     }
 }
 
@@ -1119,6 +1194,18 @@ fn share(from: TargetShare, step: ShareMove) -> Result<TargetShare, Failure> {
 }
 
 /// The targets whose leaves are still ready.
+impl Batch {
+    /// Lets the tests of each job start whose earlier jobs have all ended.
+    fn release_held(&mut self) -> Result<(), Failure> {
+        let (graph, active) = (&self.graph, &self.active);
+        let free = self.held.extract_if(.., |id| !graph.waits(id));
+        for run in free.filter_map(|id| active.get(&id)) {
+            self.suites.holds(run.as_str(), false).map_err(fault)?;
+        }
+        Ok(())
+    }
+}
+
 fn ready_targets(batch: &Batch) -> Vec<String> {
     let ready = |id: &&JobId| batch.graph.state(id) == Some(State::Ready);
     let left = batch.graph.nodes().filter(ready);

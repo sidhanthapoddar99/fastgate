@@ -39,11 +39,11 @@ pub const UNKNOWN_STATE: Code = Code {
     id: "FG5013",
     exit: ExitClass::CouldNotRun,
     title: "the home holds state but no VERSION",
-    explain: "A home with no `VERSION` is new only when it is empty or holds just `fastgate.toml`. This \
-one holds other entries, so it was written by something fastgate cannot identify, or its `VERSION` \
-was lost, and fastgate does not guess the format. It writes nothing there. To keep working, point \
-`FASTGATE_HOME` at a fresh folder; to repair the home, restore a `VERSION` that names the format it \
-was written in.",
+    explain: "A home with no `VERSION` is new only when it is empty or holds just `fastgate.yaml`. \
+This one holds other entries, so it was written by something fastgate cannot identify, or its \
+`VERSION` was lost, and fastgate does not guess the format. It writes nothing there. To keep \
+working, point `FASTGATE_HOME` at a fresh folder; to repair the home, restore a `VERSION` that \
+names the format it was written in.",
     next: Some("fastgate help home-folder"),
 };
 
@@ -131,9 +131,9 @@ pub const PROJECT_CLASH: Code = Code {
     exit: ExitClass::CouldNotRun,
     title: "two projects claim one folder in the home",
     explain: "Each project's folder in the home records the project ID that made it, in \
-`.project-id`. This folder records a different ID, so two projects would mix their cached results and \
-run records, and fastgate writes nothing there. Give one of the projects its own `general.id` in \
-its `fastgate.toml`, or move the folder aside if it is left from a project that is gone.",
+`.project-id`. This folder records a different ID, so two projects would mix their cached results \
+and run records, and fastgate writes nothing there. Give one of the projects an `id` of its own in \
+its `.fastgate/fastgate.yaml`, or move the folder aside if it is left from a project that is gone.",
     next: Some("fastgate help home-folder"),
 };
 
@@ -202,10 +202,10 @@ pub const TUI_SETTINGS: Code = Code {
     exit: ExitClass::Usage,
     title: "the live view's settings file cannot be used",
     explain: "The live view keeps its own settings, such as its colour theme, in `tui.toml` in \
-fastgate's home, apart from `fastgate.toml`, so fastgate versions without the view never read them. \
-This file is not a regular file, is too long, is not UTF-8, does not parse, or holds a theme that is \
-not a string. Nothing was changed, and the view draws its default theme. Fix the file, or move it \
-aside, then save a theme again.",
+fastgate's home, apart from `fastgate.yaml`, so fastgate versions without the view never read \
+them. This file is not a regular file, is too long, is not UTF-8, does not parse, or holds a theme \
+that is not a string. Nothing was changed, and the view draws its default theme. Fix the file, or \
+move it aside, then save a theme again.",
     next: Some("fastgate tui theme"),
 };
 
@@ -251,7 +251,7 @@ pub const VULNERABLE: Code = Code {
 of its lockfiles has a known vulnerability that is as bad or worse. Each line names the package, \
 the advisory and the first version without it. Move to that version and commit the lockfile. Where \
 that is not possible yet, accept the advisory for a time with a reason and an end date in \
-`[[vulnerabilities.accept]]`.",
+`vulnerabilities.accept` in `.fastgate/fastgate.yaml`.",
     next: Some("fastgate vulnerabilities"),
 };
 

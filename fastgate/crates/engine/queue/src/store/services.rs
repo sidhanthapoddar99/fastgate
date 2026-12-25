@@ -4,7 +4,7 @@ use super::{LaunchRecord, Liveness, Presence, Store, liveness, unknown};
 use crate::Lease;
 mod kept;
 mod recovery;
-pub use kept::KeptService;
+pub use kept::{Circles, KeptService};
 #[cfg(all(test, target_os = "linux"))]
 mod kept_tests;
 use fastgate_diag::Result;

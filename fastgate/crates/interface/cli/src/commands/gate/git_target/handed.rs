@@ -92,11 +92,11 @@ pub(crate) fn pinned_rust(find: impl FnOnce() -> Option<Pinned>) -> Option<&'sta
     RUST.get_or_init(|| handed().unwrap_or_else(find)).as_ref()
 }
 
-/// The handed answer, or `None` for a value [`rust_handoff_args`] did not write. The compilers that
-/// did not answer in time come with it, so this process does not wait for them again.
+/// The handed answer, or `None` for a value [`rust_handoff_args`] did not write. What is known of the
+/// compilers comes with it, so this process neither waits for one again nor asks it twice.
 fn take_rust(value: &OsStr) -> Option<Option<Pinned>> {
-    let (pinned, late) = serde_json::from_str(value.to_str()?).ok()?;
-    toolchain::know_late(late);
+    let (pinned, known) = serde_json::from_str(value.to_str()?).ok()?;
+    toolchain::know(known);
     Some(pinned)
 }
 
@@ -106,7 +106,7 @@ pub(crate) fn rust_handoff_args() -> Vec<OsString> {
     let Some(pinned) = RUST.get() else {
         return Vec::new();
     };
-    let known = serde_json::to_string(&(pinned, toolchain::late())).expect("it serializes");
+    let known = serde_json::to_string(&(pinned, toolchain::known())).expect("it serializes");
     vec![RUST_HANDOFF.into(), known.into()]
 }
 
@@ -218,10 +218,14 @@ mod tests {
     }
 
     #[test]
-    fn a_process_knows_the_compilers_another_one_waited_for_in_vain() {
-        let taken = take_rust(OsStr::new(r#"[null,["a question"]]"#));
+    fn a_process_knows_what_another_one_learned_of_the_compilers() {
+        let handed = r#"[null,{"late":["a question"],"homes":{"another":"/a/toolchain"}}]"#;
+        let taken = take_rust(OsStr::new(handed));
         assert_eq!(taken, Some(None));
-        assert!(fastgate_lang_rust::toolchain::late().contains("a question"));
+        let known = serde_json::to_string(&fastgate_lang_rust::toolchain::known()).unwrap();
+        for part in [r#""a question""#, r#""another":"/a/toolchain""#] {
+            assert!(known.contains(part), "{known}");
+        }
         assert_eq!(take_rust(OsStr::new("null")), None);
     }
 

@@ -71,7 +71,7 @@ pub(super) fn run(
 ) -> std::io::Result<Gated> {
     let file = checkout.join(&project.file);
     inside(&file, checkout)?;
-    let root = file.parent().unwrap_or(checkout).to_owned();
+    let root = fastgate_workspace::config::root_of(&file).to_owned();
     let mut gate = std::process::Command::new(fastgate_base::own_program::startable()?);
     gate.args(["gate", "--all", "--json", "--exact", commit, "--config"])
         .arg(&file)
@@ -149,6 +149,16 @@ pub(super) fn packages(document: &Value) -> Option<&str> {
 /// The gate's line about the targets that always run and that an earlier pass answered.
 pub(super) fn day_old(document: &Value) -> Option<&str> {
     document["always_run_reused"]["line"].as_str()
+}
+
+/// The gate's line about the checks that it left out because nobody asked for them.
+pub(super) fn not_asked(document: &Value) -> Option<&str> {
+    document["only_when_asked"]["line"].as_str()
+}
+
+/// The gate's line about the code that no tool looked at.
+pub(super) fn no_tool(document: &Value) -> Option<&str> {
+    document["without_tool"]["line"].as_str()
 }
 
 /// Refuses a receipt unless it is a passing `gate --all` of `commit` in the project at `root`.
@@ -254,11 +264,17 @@ mod tests {
     }
 
     #[test]
-    fn a_pass_that_answered_for_a_target_that_always_runs_is_told() {
+    fn what_the_gate_reused_or_left_out_is_told() {
         let mut doc = passing(Path::new("/p"));
         assert_eq!(day_old(&doc), None);
         doc["always_run_reused"] = json!({"targets": [], "line": "reused: scan (2h ago)"});
         assert_eq!(day_old(&doc), Some("reused: scan (2h ago)"));
+        assert_eq!(not_asked(&doc), None);
+        doc["only_when_asked"] = json!({"targets": ["a.slow"], "line": "not run: a.slow"});
+        assert_eq!(not_asked(&doc), Some("not run: a.slow"));
+        assert_eq!(no_tool(&doc), None);
+        doc["without_tool"] = json!({"checks": [], "line": "no tool in the project: lint of a"});
+        assert_eq!(no_tool(&doc), Some("no tool in the project: lint of a"));
     }
 
     #[test]

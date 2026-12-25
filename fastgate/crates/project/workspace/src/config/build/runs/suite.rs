@@ -3,6 +3,7 @@
 
 mod cmake;
 mod dotnet;
+pub(super) mod libtest;
 mod pytest;
 mod unity;
 mod web;
@@ -14,6 +15,8 @@ use crate::config::keys::target::{Runner, TargetDef, TestFiles, UnityMode, WebRu
 use fastgate_diag::{Diagnostic, codes::config as code};
 use std::num::NonZeroU32;
 use std::path::PathBuf;
+
+pub use pytest::PytestWorkers;
 
 /// The runners whose language crate cannot run a target yet. The change that gives a crate its
 /// runner deletes the runner's line here, and nothing else switches it on.
@@ -74,30 +77,67 @@ impl Suite {
         }
     }
 
-    /// Whether the tool is told how many threads it may use. Unity takes no such number, and a
-    /// pytest suite that is not split runs in one process, or in as many as its own arguments say.
+    /// Whether the tool starts as many tests at once as the threads it got when it started. Unity
+    /// takes no such number, and a pytest suite that is not split runs one test after another unless
+    /// its arguments ask for workers.
     pub fn reads_width(&self) -> bool {
         match self.tool {
             SuiteTool::Pytest {
                 split,
                 ref database,
-                batch,
-            } => split || database.is_some() || batch.is_some(),
+                workers,
+                ..
+            } => split || database.is_some() || workers != PytestWorkers::Fixed(0),
             SuiteTool::Unity { .. } => false,
             _ => true,
         }
     }
 
-    /// Whether the suite's workers report to a controller process of their own: pytest-xdist
-    /// starts one beside the workers that a database broker serves, even when it serves one.
-    pub fn runs_controller(&self) -> bool {
-        matches!(
-            self.tool,
+    /// The most tests that run at once when the tool's own words limit that, or `None` when they
+    /// are as many as the tool gets threads. Arguments that ask pytest for workers win over `split`.
+    pub fn own_width(&self) -> Option<u32> {
+        match self.tool {
             SuiteTool::Pytest {
-                database: Some(_),
+                split,
+                database: None,
+                workers,
                 ..
-            }
-        )
+            } => match workers {
+                PytestWorkers::Fixed(0) if split => None,
+                PytestWorkers::Fixed(count) => Some(count.max(1)),
+                PytestWorkers::Told(u32::MAX) | PytestWorkers::Open => None,
+                PytestWorkers::Told(most) => Some(most),
+            },
+            _ => None,
+        }
+    }
+
+    /// The processes that the suite starts on any number of threads, its controller included, when
+    /// its arguments give their number.
+    pub fn fixed_processes(&self) -> Option<u32> {
+        match self.tool {
+            SuiteTool::Pytest {
+                database: None,
+                workers: PytestWorkers::Fixed(count @ 1..),
+                ..
+            } => Some(count.saturating_add(1)),
+            _ => None,
+        }
+    }
+
+    /// The workers' servers that a run's database broker starts for pytest.
+    pub fn worker_database(&self) -> Option<&WorkerDatabase> {
+        match &self.tool {
+            SuiteTool::Pytest { database, .. } => database.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Whether the suite's workers report to a controller process of their own, as those of
+    /// pytest-xdist do, even when there is one worker.
+    pub fn runs_controller(&self) -> bool {
+        let workers = |tool: &SuiteTool| matches!(tool, SuiteTool::Pytest { workers, .. } if *workers != PytestWorkers::Fixed(0));
+        self.worker_database().is_some() || workers(&self.tool)
     }
 
     /// Extra Bun operands can change the set of files the runner selected.
@@ -146,13 +186,14 @@ impl SuiteTool {
     pub(in crate::config::build) fn sets_worker_count(
         def: &crate::config::keys::target::TargetDef,
     ) -> bool {
-        def.args.iter().any(|a| {
-            let arg = a.value.as_str();
-            arg.starts_with("-n")
-                || ["--numprocesses", "--tx", "--px", "--maxprocesses"]
-                    .iter()
-                    .any(|flag| is_flag(arg, flag))
-        })
+        pytest::sets_workers(def)
+    }
+
+    /// The workers that a pytest target's own arguments ask for.
+    pub(in crate::config::build) fn workers_of_args(
+        def: &crate::config::keys::target::TargetDef,
+    ) -> PytestWorkers {
+        pytest::workers_of_args(def)
     }
 }
 
@@ -172,6 +213,10 @@ pub enum SuiteTool {
         split: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         database: Option<WorkerDatabase>,
+        /// What the arguments and pytest's own settings say, so it adds nothing to them.
+        #[serde(skip)]
+        workers: PytestWorkers,
+        /// The controller and its workers, when each has a copy of its own of a resource.
         #[serde(skip_serializing_if = "Option::is_none")]
         batch: Option<NonZeroU32>,
     },

@@ -234,16 +234,30 @@ fn a_value_that_moves_at_each_start_counts_by_its_name() {
     assert_eq!(place.starts(), 6);
 }
 
+const HANGS: &str = "echo >> starts; exec sleep 1000";
+
+/// The reason after a `wrap` that hangs. Its time is over only after it started, which takes a busy
+/// machine longer, so a time that was too short for that does not count.
+fn late(place: &mut Place) -> String {
+    let before = place.starts();
+    for doubled in 0..10 {
+        place.answers.next_phase();
+        place.answers.limit = Duration::from_millis(100 << doubled);
+        let told = place.refused(HANGS);
+        if place.starts() > before {
+            place.answers.limit = LIMIT;
+            return told;
+        }
+    }
+    panic!("the shell did not start");
+}
+
 /// The coordinator tells its workers that a `wrap` did not answer in time, and none of them waits for
 /// it again before its commands. One that failed may do better the next time, so it is asked again.
 #[test]
 fn a_wrap_that_never_answers_is_waited_for_once_in_a_run() {
     let mut place = Place::new();
-    // Long enough for a busy machine to start a shell in it.
-    let limit = Duration::from_secs(1);
-    place.answers.limit = limit;
-    let hangs = "echo >> starts; sleep 30";
-    let told = place.refused(hangs);
+    let told = late(&mut place);
     assert!(told.contains("did not answer"), "{told}");
     place.refused("echo >> starts; exit 1");
     assert_eq!(place.starts(), 2);
@@ -251,22 +265,20 @@ fn a_wrap_that_never_answers_is_waited_for_once_in_a_run() {
 
     let home = Home::fixture(place.dir.path().join("home"));
     let mut worker = Answers::new(home.case_keys().unwrap());
-    worker.limit = limit;
     worker.waited_before(&serde_json::from_slice(&handed).unwrap());
     place.answers = worker;
-    assert_eq!(place.refused(hangs), told, "the same reason");
-    let wrap = ["sh", "-c", hangs, "sh"].map(str::to_owned);
+    assert_eq!(place.refused(HANGS), told, "the same reason");
+    let wrap = ["sh", "-c", HANGS, "sh"].map(str::to_owned);
     assert!(place.answers.refused_wrap(&wrap, place.dir.path()));
     assert_eq!(place.starts(), 2);
     place.refused("echo >> starts; exit 1");
     assert_eq!(place.starts(), 3);
     place.answers.begin_confirmation();
-    assert_eq!(place.refused(hangs), told);
+    assert_eq!(place.refused(HANGS), told);
     assert_eq!(place.starts(), 3);
 
-    // A command may have made what it waited for.
-    place.answers.next_phase();
-    place.refused(hangs);
+    // A command may have made what it waited for, so the next phase asks again.
+    late(&mut place);
     assert_eq!(place.starts(), 4);
 }
 
@@ -276,7 +288,7 @@ fn a_wrap_that_leads_to_another_folder_gives_no_key() {
     std::fs::create_dir(place.dir.path().join("sub")).unwrap();
     let told = place.refused("cd sub && \"$@\"");
     assert!(told.contains("in another folder"), "{told}");
-    assert!(told.contains("`cwd`"), "{told}");
+    assert!(told.contains("`root`"), "{told}");
 }
 
 /// Its own view of the mounts can put other files at every path.

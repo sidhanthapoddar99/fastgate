@@ -1,0 +1,4 @@
+paths: ["**"]
+language: c
+root: .
+env: { TZDIR: "{project}/absl/time/internal/cctz/testdata/zoneinfo" }   # as the project's CI sets it

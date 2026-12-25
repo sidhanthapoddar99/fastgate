@@ -225,7 +225,7 @@ fn a_gate_that_asks_once_more_says_why_and_counts_what_had_passed() {
         .filter_map(|line| line.strip_prefix("fastgate gate: "))
         .collect();
     assert_eq!(said.len(), 2, "{text}");
-    assert!(said[0].starts_with("2 targets · "), "{text}");
+    assert!(said[0].starts_with("2 checks with tests · "), "{text}");
     let again = "the gate was stopped at its memory limit of 768.0 MiB, so it asked once more, \
                  for at least 1.5 GiB";
     assert_eq!(said[1], again, "{text}");
@@ -263,7 +263,7 @@ fn a_gate_stopped_with_all_it_may_have_names_the_ways_out() {
     if guard_off() || fastgate_exec::outside::reran() {
         return;
     }
-    let (own, reserve) = ("larger `--max-memory`", "smaller `[reserve] memory`");
+    let (own, reserve) = ("larger `--max-memory`", "smaller `reserve.memory`");
     for (machine, args, named, other) in [
         ("512MiB", &[][..], reserve, own),
         ("4096MiB", &["--max-memory", "512MiB"][..], own, reserve),

@@ -2,7 +2,7 @@
 //! document at the end. Every number comes from one of the two, so the view shows nothing an
 //! agent cannot read in `--json`, and the texts are the agent mode's own words.
 
-use super::super::agent::{self, busy_text, cases, headline, place, skipped, targets};
+use super::super::agent::{self, busy_text, cases, checks, headline, place, skipped};
 use crate::runview::failures::{self, Failure};
 use crate::runview::model::human::{count, millis};
 use crate::runview::model::{QueueSnapshot, Snapshot, TargetSnapshot};
@@ -19,7 +19,7 @@ pub(crate) fn selected(n: usize, took: Duration, header: &str) -> Said {
         verb: "Selected".into(),
         tone: Tone::Accent,
         words: vec![
-            Fact::plain(targets(n)),
+            Fact::plain(checks(n)),
             Fact::dim(format!("in {}", format::duration(time::millis(took)))),
         ],
         details: vec![Fact::dim(single_line(header))],
@@ -154,10 +154,10 @@ fn running(snap: &Snapshot) -> Said {
         // A gate whose changes reach no test.
         ("Running", vec![Fact::plain("the checks")])
     } else if started {
-        let done = format!("{}/{}", snap.targets_ended, targets(snap.targets_total));
+        let done = format!("{}/{}", snap.targets_ended, checks(snap.targets_total));
         ("Running", vec![Fact::plain(done)])
     } else {
-        ("Starting", vec![Fact::plain(targets(snap.targets_total))])
+        ("Starting", vec![Fact::plain(checks(snap.targets_total))])
     };
     Said {
         verb: verb.into(),
@@ -222,6 +222,7 @@ pub(super) fn summary(doc: &Value, log: Option<&str>) -> Summary {
     let notes = notes.filter_map(|line| line.trim().strip_prefix("= ").map(str::to_owned));
     let mut tail: Vec<(String, String)> = notes
         .chain(crate::runview::skip_list::lines(doc))
+        .chain(crate::runview::untested::lines(doc))
         .filter_map(|line| {
             let (label, text) = line.split_once(": ")?;
             Some((label.to_owned(), text.to_owned()))
@@ -322,16 +323,16 @@ fn verdict(doc: &Value) -> Said {
         Some("green") => (
             "Passed",
             Tone::Ok,
-            vec![Fact::plain(targets(n("selected"))), took],
+            vec![Fact::plain(checks(n("selected"))), took],
         ),
         Some("red") if n("failed") > 0 => {
-            let what = format!("{} of {}", count(n("failed")), targets(n("selected")));
+            let what = format!("{} of {}", count(n("failed")), checks(n("selected")));
             ("Failed", Tone::Bad, vec![Fact::plain(what), took])
         }
         Some("red") => (
             "Failed",
             Tone::Bad,
-            vec![Fact::plain(targets(n("selected"))), took],
+            vec![Fact::plain(checks(n("selected"))), took],
         ),
         Some("no_work") => {
             details.push(took);

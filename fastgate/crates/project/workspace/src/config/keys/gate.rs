@@ -1,4 +1,4 @@
-//! `[gate]`: what `fastgate gate` may leave out on purpose.
+//! `gate`: what `fastgate gate` may leave out on purpose.
 
 use crate::config::de::Sourced;
 use crate::select::Rung;
@@ -6,7 +6,7 @@ use crate::select::Rung;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// `[gate]`: the gate's own settings.
+/// `gate`: the gate's own settings.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -25,6 +25,25 @@ pub struct GateSection {
         skip_serializing_if = "WithoutPathsSection::is_empty"
     )]
     pub without_paths: WithoutPathsSection,
+    /// The rungs that no boundary has a check for, although `without` doesn't name them. The files
+    /// of `.fastgate/` say it, so no file has this key.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub empty: Vec<Sourced<GateRung>>,
+    /// The paths that no check looks at, because their boundary has none of the kind or leaves
+    /// them out. The files of `.fastgate/` say it, so no file has this key.
+    #[serde(default, skip_serializing_if = "WithoutPathsSection::is_empty")]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub unchecked: WithoutPathsSection,
+    /// Whether a changed file that no boundary has makes the gate red. `strict` of
+    /// `.fastgate/fastgate.yaml` says it, so no file has this key.
+    #[serde(
+        default,
+        rename = "unowned-code",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub unowned_code: bool,
 }
 
 /// `[gate.without-paths]`: globs relative to the project root, per rung.

@@ -3,6 +3,7 @@
 use crate::commands::{
     native_check::{
         Kind,
+        no_tool::NoTool,
         pick::{self, ChangedConfigs},
     },
     plan,
@@ -14,6 +15,7 @@ use clap::ArgMatches;
 use fastgate_base::started::Mark;
 use fastgate_diag::Diagnostic;
 use fastgate_lint::inputs::snapshot::Snapshot;
+use fastgate_workspace::boundary::Tracking;
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::{Changed, Inventory, Repo};
 use fastgate_workspace::select::Rung;
@@ -22,6 +24,7 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+mod not_asked;
 #[cfg(test)]
 mod tests;
 
@@ -92,7 +95,11 @@ pub(super) struct Inputs {
 
 enum Scope {
     Changed(Box<Changed>, Inventory),
-    All { tracked: Vec<String> },
+    /// Every file that Git tracks, and those that are new.
+    All {
+        tracked: Vec<String>,
+        new: Vec<String>,
+    },
 }
 
 #[derive(serde::Serialize)]
@@ -179,10 +186,25 @@ impl Inputs {
 
     /// The check rung's own checks of the tree, against the tracked files still on disk.
     pub(super) fn check(&self) -> Result<crate::frame::spec::Outcome, Failure> {
+        let tracked = self.repo.tracked_on_disk()?;
         Ok(crate::commands::check::gate(
             &self.loaded,
-            &self.repo.tracked_on_disk()?,
+            &tracked,
+            self.files(),
         ))
+    }
+
+    /// The files that this gate answers for: those of the change, or every one.
+    fn files(&self) -> impl Iterator<Item = (&str, Tracking)> {
+        let (paths, untracked, new) = match &self.scope {
+            Scope::Changed(changed, _) => (&changed.paths, Some(&changed.untracked), &[][..]),
+            Scope::All { tracked, new } => (tracked, None, &new[..]),
+        };
+        let paths = paths.iter().map(move |path| {
+            let new = untracked.is_some_and(|files| files.contains(path));
+            (path.as_str(), Tracking::of(new))
+        });
+        paths.chain(new.iter().map(|path| (path.as_str(), Tracking::Untracked)))
     }
 
     fn sight(&self) -> Sight<'_> {
@@ -218,6 +240,7 @@ impl Inputs {
                 repo.listing()?;
                 Scope::All {
                     tracked: repo.tracked()?,
+                    new: repo.first_new()?,
                 }
             }
         };
@@ -265,7 +288,7 @@ impl Inputs {
                 pick::gate_pick(kind, self.place(), changed, inventory)
                     .and_then(|pick| pick.require_gate_coverage(&self.checked))
             }
-            Scope::All { tracked } => {
+            Scope::All { tracked, .. } => {
                 let files = self.repo.first_files()?;
                 Ok(pick::full(kind, &self.checked, &files, tracked))
             }
@@ -284,7 +307,7 @@ impl Inputs {
                     types.require_gate_coverage(&self.checked)?,
                 ])
             }
-            Scope::All { tracked } => {
+            Scope::All { tracked, .. } => {
                 let files = self.repo.first_files()?;
                 Ok([
                     pick::full(Kind::Lint, &self.checked, &files, tracked),
@@ -312,7 +335,7 @@ impl Inputs {
         let names: Vec<_> = runview::automatic_tests(loaded).cloned().collect();
         if names.is_empty() {
             return Err(super::supervisor::fault(
-                "the config declares no default or affected test target",
+                "the config has no test that runs without being asked for",
             ));
         }
         if let Scope::Changed(changed, inventory) = &self.scope {
@@ -328,7 +351,7 @@ impl Inputs {
             Ok(runview::from_changed(loaded, made))
         } else {
             let mut picked = runview::named(loaded, &names)?;
-            picked.header = "every default and affected target".into();
+            picked.header = "the whole project".into();
             runview::covered::leave_out(loaded, &mut picked, &[]);
             Ok(picked)
         }
@@ -408,6 +431,15 @@ impl Inputs {
         )
     }
 
+    /// The code of this gate that no tool looks at, although nobody wrote so.
+    pub(super) fn no_tool(&self, mode: &Mode<'_>) -> NoTool {
+        match &self.scope {
+            _ if mode.test_only() => NoTool::default(),
+            Scope::All { .. } => NoTool::everywhere(&self.loaded),
+            Scope::Changed(..) => NoTool::among(&self.loaded, self.files()),
+        }
+    }
+
     fn commands_on(
         &self,
         mode: &Mode<'_>,
@@ -451,7 +483,7 @@ impl Inputs {
     pub(super) fn tracked(&self) -> &[String] {
         match &self.scope {
             Scope::Changed(_, inventory) => &inventory.tracked,
-            Scope::All { tracked } => tracked,
+            Scope::All { tracked, .. } => tracked,
         }
     }
 

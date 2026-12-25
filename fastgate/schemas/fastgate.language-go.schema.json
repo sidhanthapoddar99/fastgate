@@ -1,0 +1,20 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "case-limit": {
+      "type": "string",
+      "description": "How long one single test of this language may take. Normal: `checks.case-limit`.",
+      "minLength": 1,
+      "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
+    },
+    "trimpath": {
+      "type": "boolean",
+      "description": "Leave the folder's path out of the build, so worktrees share it. Normal: `true`.",
+      "default": true
+    }
+  },
+  "title": ".fastgate/languages/go.yaml",
+  "description": "`.fastgate/languages/go.yaml`, for every Go boundary.",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

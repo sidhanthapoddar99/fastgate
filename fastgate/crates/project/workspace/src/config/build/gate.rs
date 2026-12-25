@@ -1,14 +1,14 @@
-//! `[gate] without` and `[gate.without-paths]`: the rungs and the paths a project leaves
+//! `gate.without` and `gate.without-paths`: the rungs and the paths a project leaves
 //! unchecked on purpose, checked against its units.
 
 use crate::config::de::Sourced;
-use crate::config::keys::gate::{GateRung, WithoutPathsSection};
+use crate::config::keys::gate::{GateRung, GateSection};
 use crate::select::braces::{MAX_ALTERNATIVES, alternatives};
 use crate::select::matcher::PatternSet;
-use crate::select::{Model, Pattern};
+use crate::select::{Model, Pattern, Rung};
 use fastgate_diag::{Diagnostic, codes};
 
-/// The rungs `[gate] without` names, each once. A listed rung that has a unit is a fault, because
+/// The rungs `gate.without` names, each once. A listed rung that has a unit is a fault, because
 /// the gate would then run a unit the project says it does not have.
 pub(super) fn without(
     listed: &[Sourced<GateRung>],
@@ -22,13 +22,17 @@ pub(super) fn without(
             .targets
             .iter()
             .find(|(_, target)| rung.units().contains(&target.rung));
-        if let Some((name, _)) = unit {
+        if let Some((name, target)) = unit {
+            let also = match target.rung {
+                Rung::Format => ", and a format check counts as lint",
+                _ => "",
+            };
             faults.push(entry.diagnostic(
                 &codes::config::BAD_VALUE,
                 format!(
-                    "`gate.without` names {}, but the target `{name}` is a {} unit; remove one of the two",
+                    "`gate.without` says that the project has no `{}`, but it has the check \
+                     `{name}`{also}; remove one of the two",
                     rung.name(),
-                    rung.name()
                 ),
             ));
         }
@@ -40,7 +44,7 @@ pub(super) fn without(
     rungs
 }
 
-/// `[gate.without-paths]` compiled: per rung, the globs whose changed sources need no pass there.
+/// `gate.without-paths` compiled: per rung, the globs whose changed sources need no pass there.
 #[derive(Debug, Clone, Default)]
 pub struct WithoutPaths {
     lint: Option<PatternSet>,
@@ -60,6 +64,16 @@ impl WithoutPaths {
         match rung {
             GateRung::Lint => self.lint.as_ref(),
             GateRung::Typecheck => self.typecheck.as_ref(),
+        }
+    }
+
+    fn compile(&mut self, rung: GateRung, globs: &[Sourced<String>], faults: &mut Vec<Diagnostic>) {
+        let patterns = super::rules::patterns(globs, faults);
+        let what = format!("the paths that {} leaves out", rung.name());
+        let set = PatternSet::new(&patterns, &what, faults);
+        match rung {
+            GateRung::Lint => self.lint = set,
+            GateRung::Typecheck => self.typecheck = set,
         }
     }
 
@@ -87,16 +101,21 @@ impl WithoutPaths {
 }
 
 /// Compiles each rung's globs with the selection glob rules, after [`waiver_fault`] has checked
-/// that each one names folders or files under one literal folder. A rung that `[gate] without`
+/// that each one names folders or files under one literal folder. A rung that `gate.without`
 /// already leaves out takes no paths, because the two would say the same thing twice.
 pub(super) fn without_paths(
-    section: &WithoutPathsSection,
+    section: &GateSection,
     without: &[GateRung],
     faults: &mut Vec<Diagnostic>,
 ) -> WithoutPaths {
     let mut compiled = WithoutPaths::default();
     for rung in GateRung::ALL {
-        let globs = section.of(rung);
+        let globs = section.unchecked.of(rung);
+        if !(globs.is_empty() || without.contains(&rung)) {
+            compiled.compile(rung, globs, faults);
+            continue;
+        }
+        let globs = section.without_paths.of(rung);
         let Some(first) = globs.first() else {
             continue;
         };
@@ -118,18 +137,9 @@ pub(super) fn without_paths(
                 Some(glob.diagnostic(&codes::config::BAD_VALUE, why))
             })
             .collect();
-        let ok = refused.is_empty();
-        faults.extend(refused);
-        let set = ok
-            .then(|| {
-                let patterns = super::rules::patterns(globs, faults);
-                let what = format!("`gate.without-paths.{}`", rung.name());
-                PatternSet::new(&patterns, &what, faults)
-            })
-            .flatten();
-        match rung {
-            GateRung::Lint => compiled.lint = set,
-            GateRung::Typecheck => compiled.typecheck = set,
+        match refused.is_empty() {
+            true => compiled.compile(rung, globs, faults),
+            false => faults.extend(refused),
         }
     }
     compiled
@@ -138,7 +148,7 @@ pub(super) fn without_paths(
 /// Why a waiver glob cannot stand, if it cannot. A waiver leaves named folders or files
 /// unchecked, so every brace alternative starts with a literal folder or file name, a component
 /// with no glob character, and `/` is its only separator. A glob that can match in every folder,
-/// such as `**/*.rs`, waives a whole language, and a whole rung is what `[gate] without` says.
+/// such as `**/*.rs`, waives a whole language, and a whole rung is what `gate.without` says.
 fn waiver_fault(glob: &str, rung: GateRung) -> Option<String> {
     if glob.is_empty() {
         return Some("the glob is empty; name the folders or files to leave unchecked".into());

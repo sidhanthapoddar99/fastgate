@@ -1,0 +1,2 @@
+paths: [regex-test/**, testdata/**]
+uses: [workspace]

@@ -1,6 +1,7 @@
 //! The public ladder verdict and the private report verified by the supervisor.
 
 use super::{plan::Mode, supervisor::fault};
+use crate::commands::native_check::no_tool::NoTool;
 use crate::commands::open_ends::failed::Failed;
 use crate::frame::render;
 use crate::frame::{
@@ -18,6 +19,7 @@ mod costs;
 mod day_old;
 mod insights;
 mod ladder;
+mod not_asked;
 mod publish;
 mod row;
 mod timing;
@@ -27,6 +29,7 @@ use ladder::Rungs;
 
 pub(super) use day_old::{Again, DayOld};
 pub(in crate::commands) use ladder::Step;
+pub(super) use not_asked::NotAsked;
 pub(super) use publish::Kept;
 pub(in crate::commands) use row::passing_status;
 pub(super) use row::{Row, Status};
@@ -49,6 +52,9 @@ pub(super) struct Report {
     pub(super) exact: Option<String>,
     pub(super) rungs: Rungs,
     failure: Option<u8>,
+    /// The exit code of a config that did not load.
+    #[serde(skip)]
+    pub(super) unread_config: Option<u8>,
     diagnostics: Vec<Value>,
     #[serde(skip)]
     insights: Option<fastgate_analytics::insights::Snapshot>,
@@ -85,11 +91,17 @@ pub(super) struct Report {
     /// What the gate answered from the passes of targets that always run.
     #[serde(skip)]
     pub(super) day_old: Option<DayOld>,
+    /// Which checks the gate left out because nobody asked for them.
+    #[serde(skip)]
+    pub(super) not_asked: Option<NotAsked>,
     /// Which targets that always run ran although a pass would answer for them.
     #[serde(skip)]
     pub(super) again: Option<Again>,
     #[serde(skip)]
     judged: Option<crate::commands::vulnerabilities::Judged>,
+    /// The code that no tool looked at, which a rung without a check can't tell.
+    #[serde(skip)]
+    pub(super) no_tool: NoTool,
     /// What the verdict line says of a Rust other than the pinned one.
     #[serde(skip)]
     pub(super) other_rust: Vec<String>,
@@ -122,6 +134,7 @@ impl Report {
             exact: None,
             rungs: Rungs::none_ran(),
             failure: None,
+            unread_config: None,
             diagnostics: Vec::new(),
             insights: None,
             insight_memory: Vec::new(),
@@ -137,8 +150,10 @@ impl Report {
             shown: None,
             packages: None,
             day_old: None,
+            not_asked: None,
             again: None,
             judged: None,
+            no_tool: NoTool::default(),
             other_rust: Vec::new(),
             show_insights: false,
             measured_insight_work: false,
@@ -185,7 +200,7 @@ impl Report {
     }
 
     pub(super) fn refused(mut self, error: Failure) -> Self {
-        self.failure = Some(3);
+        self.failure = Some(self.unread_config.unwrap_or(3));
         // The packages of a tree that is not the one asked for answer nothing.
         self.judged = None;
         self.add(error.0);

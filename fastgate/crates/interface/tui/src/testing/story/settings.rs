@@ -4,43 +4,39 @@ use super::{FASTGATE, HOME, NOW, tree};
 use fastgate_status::{Capability, ConfigRow, ConfigView, Switch};
 
 /// Set in a file: key, value, and the place.
-const CHANGED: [(&str, &str, &str); 7] = [
-    ("reserve.cpu", "8 threads", "GLOBAL:3:1"),
-    ("reserve.memory", "16 GiB", "GLOBAL:4:1"),
-    ("retention.max-trace-bytes", "268435456", "GLOBAL:9:1"),
-    ("general.id", "fastgate", "fastgate.toml:2:1"),
-    ("test.budget", "1s", "fastgate.toml:6:1"),
-    ("target.fastgate.runner", "rust", "fastgate.toml:11:1"),
+const CHANGED: [(&str, &str, &str); 8] = [
+    ("reserve.cpu", "90%", "GLOBAL:5:8"),
+    ("retention.listed-runs", "2500", "GLOBAL:8:16"),
+    ("show-insights", "false", "GLOBAL:2:16"),
+    ("id", "fastgate", ".fastgate/fastgate.yaml:2:5"),
+    ("checks.limit", "4m", ".fastgate/local/fastgate.yaml:2:10"),
     (
-        "database.main.build-env.API_TOKEN",
+        "checks.env.API_TOKEN",
         "[redacted]",
-        "fastgate.toml:31:1",
+        ".fastgate/fastgate.yaml:9:16",
+    ),
+    (
+        "fastgate.language",
+        "rust",
+        ".fastgate/boundaries/fastgate.yaml:3:11",
+    ),
+    (
+        "fastgate.reuse",
+        "false",
+        ".fastgate/boundaries/fastgate.yaml:7:12",
     ),
 ];
 
 /// Not set, so the built-in value holds.
 const DEFAULTS: &str = "\
-general.include=[]|general.show-insights=true|general.tier=fast|test.fail-fast=true|\
-selection.ignore-untracked=[]|cache.git-ignore=true|\
-cache.default-excludes=true|cache.strip-session-env=[]|cache.env-mode=inherit|\
-cache.pass-env=[]|log.enabled=true|beta.intelligence.enabled=false|rust.test.build-once=true|\
-rust.test.one-target=alone|reserve.memory-floor=1.5GiB|reserve.disk-floor=5%|\
-reserve.starve-after=10m|retention.max-pass-bytes=536870912|\
-db.memory=3g|db.tmpfs=2g|db.max-connections=400|db.idle-stop-minutes=30|\
-database.main.image=postgres:18|database.main.schemas=[]|database.main.settings=[]|\
-database.main.initdb-args=[]|database.main.shards=1|database.main.description=|\
-target.fastgate.root=fastgate|target.fastgate.paths=[]|target.fastgate.packages=[]|\
-target.fastgate.features=[]|target.fastgate.needs=[]|target.fastgate.bins=false|\
-target.fastgate.reaches=[]|target.fastgate.reads=[]|target.fastgate.wrap=[]|\
-target.fastgate.case-wrap=[]|target.fastgate.cache-inputs=auto|target.fastgate.doc=true|\
-target.fastgate.git-ignore=true|target.fastgate.tier=fast|\
-target.fastgate.selection=changed|target.fastgate.path-independent=false|\
-target.fastgate.run-ignored=false|target.fastgate.description=|target.lint.rung=lint|\
-target.lint.paths=[]|target.lint.needs=[]|target.lint.reads=[]|target.lint.tier=fast|\
-target.lint.cache-inputs=auto|target.lint.description=";
+checks.case-limit=30s|checks.fail-fast=true|checks.parallel=true|checks.reuse=true|\
+check-updates=true|run-graph=beside|log.enabled=true|reserve.memory-floor=1.5GiB|\
+reserve.disk-floor=5%|reserve.starve-after=10m|retention.max-pass-bytes=536870912|\
+fastgate.reads=[]|fastgate.when=always|fastgate.lint=true|languages.rust.no-deps=true|\
+languages.rust.share-builds=auto";
 
 pub(super) fn config() -> ConfigView {
-    let global = format!("{HOME}/.fastgate/fastgate.toml");
+    let global = format!("{HOME}/.fastgate/fastgate.yaml");
     let row = |key: &str, value: &str, source: String, overrides| ConfigRow {
         key: key.into(),
         value: value.into(),
@@ -48,7 +44,7 @@ pub(super) fn config() -> ConfigView {
         overrides,
     };
     let changed = CHANGED.map(|(key, value, source)| {
-        let overrides = u32::from(key == "test.budget");
+        let overrides = u32::from(key == "checks.limit");
         row(key, value, source.replace("GLOBAL", &global), overrides)
     });
     let defaults = DEFAULTS.split('|').map(|line| {
@@ -59,7 +55,7 @@ pub(super) fn config() -> ConfigView {
     rows.sort_by(|a, b| a.key.cmp(&b.key));
     let root = tree(FASTGATE, "slot-3");
     ConfigView {
-        file: format!("{root}/fastgate.toml").into(),
+        file: format!("{root}/.fastgate/fastgate.yaml").into(),
         root: root.into(),
         rows,
         warnings: Vec::new(),

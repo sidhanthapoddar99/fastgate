@@ -1,13 +1,15 @@
 //! `fastgate home init`: creates the home with a settings file to fill in, and replaces nothing.
 
 use crate::frame::spec::{Failure, Outcome};
+use fastgate_base::config_files::MAIN;
 use fastgate_base::fs::atomic;
 use fastgate_tui::logo::{Terminal, drawn};
+use fastgate_workspace::config::form::home::{old_alone, wants_migration};
 use serde::Serialize;
 use std::path::PathBuf;
 
 /// The settings file of a new home: comments only, so it changes no default.
-const STARTER: &str = include_str!("starter.toml");
+const STARTER: &str = include_str!("starter.yaml");
 
 #[derive(Serialize)]
 pub(crate) struct Made {
@@ -33,10 +35,20 @@ pub(crate) fn make() -> Result<(Made, Vec<fastgate_diag::Diagnostic>), Failure> 
     let located = fastgate_store::locate()?;
     let created = fastgate_store::Home::existing(&located)?.is_none();
     let home = fastgate_store::Home::open(&located)?;
-    let settings = home
-        .root()
-        .join(fastgate_workspace::config::global::GLOBAL_FILE);
-    let (settings_created, _) = atomic::create_new(&settings, STARTER.as_bytes())?;
+    let mut warnings = home.warnings().to_vec();
+    let old = old_alone(home.root());
+    // A new file beside the old one would stand in the way of the one that is made from it.
+    let (settings, settings_created) = match old {
+        Some(old) => {
+            warnings.push(wants_migration(&old));
+            (old, false)
+        }
+        None => {
+            let settings = home.root().join(MAIN);
+            let (created, _) = atomic::create_new(&settings, STARTER.as_bytes())?;
+            (settings, created)
+        }
+    };
     let made = Made {
         path: home.root().to_owned(),
         source: located.source,
@@ -44,7 +56,7 @@ pub(crate) fn make() -> Result<(Made, Vec<fastgate_diag::Diagnostic>), Failure> 
         settings,
         settings_created,
     };
-    Ok((made, home.warnings().to_vec()))
+    Ok((made, warnings))
 }
 
 fn text(made: &Made) -> String {
@@ -82,4 +94,32 @@ pub(crate) fn locale() -> String {
         .into_iter()
         .find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty()))
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fastgate_workspace::config::form::home::faults;
+
+    /// It changes nothing, and each setting in it works once its `#` is gone.
+    #[test]
+    fn every_setting_the_new_settings_file_offers_is_one_fastgate_reads() {
+        let setting = |line: &str| {
+            let line = line.strip_prefix("# ").unwrap_or(line);
+            let key = line.trim_start().split(':').next().unwrap_or_default();
+            let word = |c: char| c.is_ascii_lowercase() || c == '-';
+            (line.contains(':') && key.chars().all(word)).then(|| format!("{line}\n"))
+        };
+        let used: String = STARTER.lines().filter_map(setting).collect();
+        assert_eq!(used.lines().count(), 8, "{used}");
+        for text in [STARTER, &used] {
+            let faults = faults(text, MAIN.as_ref());
+            assert!(faults.is_empty(), "{text}: {faults:#?}");
+        }
+        assert!(
+            STARTER
+                .lines()
+                .all(|line| line.is_empty() || line.starts_with('#'))
+        );
+    }
 }

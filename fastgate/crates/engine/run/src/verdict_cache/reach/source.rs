@@ -1,8 +1,7 @@
 //! Keep syntax results for the lifetime of a run. Expansion, working
 //! directories and the choice of package scripts belong to each caller.
-use super::{Commands, javascript, shell};
+use super::{Checkout, Commands, javascript, shell};
 use fastgate_base::fs::regular;
-use fastgate_cache::files::Files;
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
@@ -66,8 +65,8 @@ impl Sources {
         Arc::clone(cell.get_or_init(|| Arc::new(shell::parse(text))))
     }
 
-    pub(super) fn get(&self, files: &Files, path: &Path) -> Option<Arc<Source>> {
-        let digest = files.file(path)?.digest;
+    pub(super) fn get(&self, files: &dyn Checkout, path: &Path) -> Option<Arc<Source>> {
+        let digest = files.digest(path)?;
         let key = (path.to_owned(), digest);
         let cell = {
             let mut entries = self.files.lock().unwrap_or_else(PoisonError::into_inner);

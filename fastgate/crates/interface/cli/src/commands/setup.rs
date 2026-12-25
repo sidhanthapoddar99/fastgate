@@ -19,8 +19,9 @@ use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_base::starter::Starter;
 use fastgate_diag::{Diagnostic, codes::cli as code};
 use fastgate_tui::setup::{Ended, Form};
+use fastgate_workspace::config::edit::Setting;
 use serde::Serialize;
-use write::{Change, Held, Now, changes, plan};
+use write::{Change, Now, changes, plan};
 
 pub(crate) const SPEC: Spec = Spec {
     name: "setup",
@@ -77,7 +78,7 @@ fn command() -> Command {
              machine, and the recommended option, fastgate's default, is picked already. The \
              up and down arrows pick, Enter goes on, the left arrow goes back, r picks the \
              recommended option and Esc leaves. The last page shows every pick and what saving \
-             would write. It writes only `fastgate.toml` and `tui.toml` in fastgate's home, \
+             would write. It writes only `fastgate.yaml` and `tui.toml` in fastgate's home, \
              keeps their comments and other keys, and writes a setting only when your pick \
              differs from the file. With no terminal, or when a coding agent runs it, it asks \
              nothing and changes nothing; an agent gets its next steps. With `--json` it lists \
@@ -180,7 +181,7 @@ struct Ground {
     now: Now,
     defs: Vec<Def>,
     /// What the files hold now, one for each choice.
-    set: Vec<Held>,
+    set: Vec<Option<Setting>>,
 }
 
 /// What the screen saved, once it saved: the changes and the files written.
@@ -244,15 +245,15 @@ pub(crate) fn offered() -> Result<Vec<fastgate_tui::setup::Choice>, Failure> {
     Ok(ground()?.1.choices)
 }
 
-/// The keys of the global `fastgate.toml` that `fastgate setup` offers on this machine, named as
+/// The keys of the home's `fastgate.yaml` that `fastgate setup` offers on this machine, named as
 /// [`offered`] names its choices, so the live view edits them with setup's own choices.
 #[cfg(feature = "schema")]
 pub(crate) fn offered_keys() -> Vec<String> {
-    let global = |def: &Def| match def.spot {
-        choices::Spot::Global(key) => Some(key.to_string()),
+    let home = |def: &Def| match def.spot {
+        choices::Spot::Home(key) => Some(key.to_owned()),
         choices::Spot::View => None,
     };
-    defs(&machine()).iter().filter_map(global).collect()
+    defs(&machine()).iter().filter_map(home).collect()
 }
 
 /// Saves one choice at option `picked`, as the setup screen would with every other choice left
@@ -263,8 +264,8 @@ pub(crate) fn save_one(key: &str, picked: usize) -> Result<Vec<std::path::PathBu
     save_in(ground, form, key, picked)
 }
 
-/// The keys to take out of the global file so that each of `keys` is on its recommended option: a
-/// choice of setup stands for every key it changes, any other key for itself.
+/// The keys to take out of the home's file so that each of `keys` is on its recommended option: a
+/// choice of setup only when the file sets it otherwise, any other key always.
 #[cfg(feature = "schema")]
 pub(crate) fn recommended(keys: &[String]) -> Result<Vec<String>, Failure> {
     let (ground, form) = ground()?;
@@ -312,7 +313,7 @@ fn ground_at(
     mut machine: Machine,
 ) -> Result<(Ground, Form), Failure> {
     let now = Now::read(&located.path)?;
-    machine.reserve_cpu = now.reserve_cpu().map_err(unreadable)?;
+    machine.reserve_cpu = now.reserve_cpu()?;
     let mut defs = defs(&machine);
     let (form, set) = form(&mut defs, &now, &machine)?;
     let ground = Ground {
@@ -325,18 +326,18 @@ fn ground_at(
 }
 
 /// The screen's form, each choice on what the files hold now, and what they hold.
-fn form(defs: &mut [Def], now: &Now, machine: &Machine) -> Result<(Form, Vec<Held>), Failure> {
+fn form(
+    defs: &mut [Def],
+    now: &Now,
+    machine: &Machine,
+) -> Result<(Form, Vec<Option<Setting>>), Failure> {
     let mut choices = Vec::new();
     let mut held = Vec::new();
     for def in defs.iter_mut() {
-        let value = now.value(def.spot).map_err(unreadable)?;
-        let also = match def.also {
-            Some(spot) => now.value(spot).map_err(unreadable)?,
-            None => None,
-        };
-        let picked = def.pick(value.as_ref(), also.as_ref(), machine);
+        let value = now.value(def.spot)?;
+        let picked = def.pick(value.as_ref(), machine);
         choices.push(def.choice(picked));
-        held.push(Held { value, also });
+        held.push(value);
     }
     Ok((Form::new(choices), held))
 }
@@ -348,7 +349,7 @@ fn unreadable(why: String) -> Diagnostic {
     )
 }
 
-fn picks_changes(defs: &[Def], form: &Form, held: &[Held]) -> Vec<Change> {
+fn picks_changes(defs: &[Def], form: &Form, held: &[Option<Setting>]) -> Vec<Change> {
     let picked: Vec<usize> = form.choices.iter().map(|c| c.picked).collect();
     changes(defs, &picked, held)
 }
@@ -400,18 +401,6 @@ fn listed(def: &Def) -> Vec<String> {
     out
 }
 
-/// What the files set for `def`, as a person reads it: the option a second key names, such as
-/// passes turned off, else the value; `None` when they set nothing.
-fn held_label(def: &Def, held: &Held) -> Option<String> {
-    let by_also = held.also.as_ref().and_then(|also| {
-        def.options
-            .iter()
-            .find(|o| o.also.as_ref() == Some(also))
-            .map(|o| o.label.clone())
-    });
-    by_also.or_else(|| held.value.as_ref().map(label))
-}
-
 /// Every choice as the JSON document lists it.
 fn shown(ground: &Ground, form: &Form) -> Vec<Shown> {
     ground
@@ -420,13 +409,13 @@ fn shown(ground: &Ground, form: &Form) -> Vec<Shown> {
         .zip(&form.choices)
         .zip(&ground.set)
         .map(|((def, choice), set)| Shown {
-            key: def.spot.name(),
+            key: def.spot.name().to_owned(),
             title: def.title,
             helps: def.helps.clone(),
             options: listed(def),
             recommended: choice.options[choice.recommended].label.clone(),
             picked: choice.picked_label().to_owned(),
-            set: held_label(def, set),
+            set: set.as_ref().map(label),
         })
         .collect()
 }

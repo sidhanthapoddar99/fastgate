@@ -31,8 +31,8 @@ enum Starts {
 /// A step without `inputs` may have looked for the new file at `path`.
 fn new(path: &str) -> Starts {
     let why = format!(
-        "`{path}` appeared after the steps it needs had run, and a step that names no `inputs` may \
-         have looked for it"
+        "`{path}` appeared after the recipes it needs had run, and a recipe that names no `reads` \
+         may have looked for it"
     );
     Starts::Unkept(why, false)
 }
@@ -40,7 +40,7 @@ fn new(path: &str) -> Starts {
 /// A step without `inputs` may have read the file at `path`.
 fn read(path: &str) -> Starts {
     let why = format!(
-        "`{path}` changed after the steps it needs had run, so no pass can say what they read"
+        "`{path}` changed after the recipes it needs had run, so no pass can say what they read"
     );
     Starts::Unkept(why, true)
 }
@@ -48,8 +48,8 @@ fn read(path: &str) -> Starts {
 /// A step without `outputs` may have made the file at `path`.
 fn made(path: &str) -> Starts {
     let why = format!(
-        "`{path}` changed after the steps it needs had run, and a step that names no `outputs` may \
-         have made it"
+        "`{path}` changed after the recipes it needs had run, and a recipe that names no `writes` \
+         may have made it"
     );
     Starts::Unkept(why, true)
 }

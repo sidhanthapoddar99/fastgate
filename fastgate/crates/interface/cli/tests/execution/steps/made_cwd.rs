@@ -149,11 +149,11 @@ fn incomplete_evidence_names_the_consumer_and_why() {
     assert_eq!(rows.len(), 1, "{note}");
     assert_eq!(rows[0]["target"], "inview", "{note}");
     let why = rows[0]["why"].as_str().unwrap();
-    assert!(why.starts_with("before the steps: "), "{note}");
-    assert!(why.contains("; after the steps: "), "{note}");
+    assert!(why.starts_with("before the recipes: "), "{note}");
+    assert!(why.contains("; after the recipes: "), "{note}");
     let text = doc.to_string();
     assert!(
-        text.contains("No evidence for `inview` before the steps: "),
+        text.contains("No evidence for `inview` before the recipes: "),
         "{doc}"
     );
 }

@@ -1,0 +1,6 @@
+paths:                              # the last line that matches a file decides
+  - services/api/**
+  - "!services/api/tests/recorded/**"          # no test reads these ...
+  - services/api/tests/recorded/schema.json    # ... but this one
+uses: [shared]
+language: python

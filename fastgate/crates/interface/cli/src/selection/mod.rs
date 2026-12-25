@@ -2,6 +2,7 @@
 //! and a plan as text and as JSON.
 
 pub(crate) mod boundaries;
+mod counted;
 pub(crate) mod follows;
 pub(crate) mod inputs;
 pub(crate) mod json;
@@ -20,19 +21,19 @@ use crate::commands::load_args::load_options;
 use crate::frame::spec::Failure;
 use clap::ArgMatches;
 use fastgate_diag::Diagnostic;
+use fastgate_workspace::config::load::Enter;
 use fastgate_workspace::config::{Config, Loaded, Reuse};
-use fastgate_workspace::select::{Compiled, check_tree};
-use std::path::Path;
+use fastgate_workspace::select::{Compiled, Pattern, check_tree};
 
 /// Loads the project's config with every warning, the environment's first, or the diagnostics that
 /// stop the command, warnings included.
 pub(crate) fn load(m: &ArgMatches) -> Result<Loaded, Failure> {
-    load_entering(m, |_, _| Ok(()))
+    load_entering(m, Enter::NOTHING)
 }
 
 pub(crate) fn load_entering(
     m: &ArgMatches,
-    enter: fn(&Path, &Config) -> Result<(), Vec<Diagnostic>>,
+    enter: Enter,
 ) -> Result<Loaded, Failure> {
     let (options, mut warnings) = load_options(m)?;
     match fastgate_workspace::config::load::after_environment(&options, enter) {
@@ -152,6 +153,8 @@ pub(crate) fn checkers(loaded: &mut Loaded, picked: &[String]) -> Result<Chosen,
 pub(crate) fn tree(loaded: &Loaded, compiled: &Compiled) -> (Vec<Diagnostic>, Vec<String>) {
     let read = || -> fastgate_diag::Result<_> {
         let repo = fastgate_workspace::git::Repo::open_kept(&loaded.root)?;
+        // The one listing that the note of a new file reads after this.
+        repo.listing()?;
         let files = repo.tracked_on_disk()?;
         let unignored = private::unignored(loaded, &repo, &files)?;
         Ok((files, unignored))
@@ -177,7 +180,9 @@ pub(crate) fn tree_with_tracked(
     compiled: &Compiled,
     files: &[String],
 ) -> Vec<Diagnostic> {
-    let mut diagnostics = check_tree(compiled, files);
+    let recipes = &loaded.config.recipes;
+    let made = |target: &str, glob: &Pattern| recipes.made(target).may_match(glob);
+    let mut diagnostics = check_tree(compiled, files, &made);
     diagnostics.extend(private::tracked(loaded, files));
     diagnostics
 }

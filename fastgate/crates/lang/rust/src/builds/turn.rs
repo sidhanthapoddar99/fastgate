@@ -143,6 +143,11 @@ impl Grant {
         matches!(self.held, Held::Launch(room) if room.jobs > 0)
     }
 
+    /// Whether it is a launch on a core that other work holds and leaves idle.
+    pub(crate) fn is_guest(&self) -> bool {
+        matches!(self.held, Held::Launch(room) if room.guest)
+    }
+
     /// Hands it to the thread that will use it, which takes it with [`Self::taken`].
     pub(crate) fn pass(&mut self) {
         self.holds.pass();
@@ -315,6 +320,12 @@ impl Turns {
     /// target's worker starts, so a later target's build sees it.
     pub fn starts(&self, member: &str, place: u32) -> Result<(), String> {
         self.ask(member, Ask::Starts { place }).map(drop)
+    }
+
+    /// Whether `member` must not run its tests yet. It is said before its worker starts, and taken
+    /// back by the coordinator, which knows when the targets before it ended.
+    pub fn holds(&self, member: &str, holds: bool) -> Result<(), String> {
+        self.ask(member, Ask::Holds(holds)).map(drop)
     }
 
     /// `member` waits for another target's build that it shares, so no build gives way to it. A

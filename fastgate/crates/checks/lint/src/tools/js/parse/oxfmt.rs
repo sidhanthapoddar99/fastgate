@@ -21,8 +21,8 @@
 //! ```
 //!
 //! When ignore rules exclude every file it was given, it says so and exits 2 with nothing checked.
-//! Every line of both outputs must be one of these kinds, and every error block must name its
-//! place, or the report is unreadable.
+//! Every line on stdout must be one of these kinds, and every error block must name its place, or the
+//! report is unreadable. Any other line on stderr is a remark.
 
 use crate::parse::Report;
 use crate::tool::Exit;
@@ -31,8 +31,6 @@ use fastgate_exec::process::capture::Output;
 
 const HEADER: &str = "Checking formatting...";
 const ALL_GOOD: &str = "All matched files use the correct format.";
-const NO_CONFIG: &str =
-    "No config found, using defaults. Please add a config file or try `oxfmt --init` if needed.";
 const NO_TARGET: &str =
     "Expected at least one target file. All matched files may have been excluded by ignore rules.";
 const BROKEN_TRAILER: &str = "Error occurred when checking code style in the above files.";
@@ -139,46 +137,38 @@ fn changed(lines: &[&str], place: Place<'_>) -> Result<Vec<Finding>, String> {
         .collect()
 }
 
+/// The errors on stderr. A line outside them is a remark, of Node too, which starts the formatter.
 fn errors(stderr: &str, place: Place<'_>) -> Result<Stderr, String> {
     let mut lines = stderr
         .lines()
         .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .peekable();
-    if lines.peek() == Some(&NO_CONFIG) {
-        lines.next();
-    }
-    match lines.peek().copied() {
-        None => return Ok(Stderr::Empty),
-        Some(NO_TARGET) => {
-            lines.next();
-            return if lines.next().is_none() {
-                Ok(Stderr::NoTarget)
-            } else {
-                Err("unexpected text after the no-target report".into())
-            };
-        }
-        _ => {}
-    }
+        .filter(|line| !line.is_empty());
     let mut broken = Vec::new();
     while let Some(line) = lines.next() {
-        if line == BROKEN_TRAILER && !broken.is_empty() && lines.peek().is_none() {
-            return Ok(Stderr::Broken(broken));
+        match line {
+            NO_TARGET if broken.is_empty() => return Ok(Stderr::NoTarget),
+            BROKEN_TRAILER if !broken.is_empty() => return Ok(Stderr::Broken(broken)),
+            NO_TARGET | BROKEN_TRAILER => {
+                return Err("the formatter's errors and their summary disagree".into());
+            }
+            _ => {}
         }
-        broken.push(error_block(line, &mut lines, place)?);
+        if let Some(message) = line.strip_prefix("x ").or_else(|| line.strip_prefix("× ")) {
+            broken.push(error_block(message, &mut lines, place)?);
+        }
     }
-    Err("missing formatter error summary".into())
+    if broken.is_empty() {
+        Ok(Stderr::Empty)
+    } else {
+        Err("missing formatter error summary".into())
+    }
 }
 
 fn error_block<'a>(
-    start: &'a str,
+    message: &str,
     lines: &mut impl Iterator<Item = &'a str>,
     place: Place<'_>,
 ) -> Result<Finding, String> {
-    let message = start
-        .strip_prefix("x ")
-        .or_else(|| start.strip_prefix("× "))
-        .ok_or("unexpected formatter stderr line")?;
     let at = lines
         .next()
         .and_then(|line| line.strip_prefix(",-["))

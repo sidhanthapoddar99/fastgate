@@ -191,6 +191,15 @@ impl Repo {
         }
     }
 
+    /// The new files under the project root, which Git does not track and would add, relative to it
+    /// and sorted, from the same one listing as [`Repo::first_candidates`].
+    pub fn first_new(&self) -> fastgate_diag::Result<Vec<String>> {
+        let listing = self.listing()?;
+        let names = records(&listing.untracked).filter_map(text);
+        let names = names.filter(|path| !own_output::is_at(&self.top, path));
+        Ok(self.below_root(names))
+    }
+
     /// As [`Repo::first_candidates`], without the tracked files that are gone from disk.
     pub fn first_files(&self) -> fastgate_diag::Result<Vec<String>> {
         self.on_disk(self.first_candidates()?)

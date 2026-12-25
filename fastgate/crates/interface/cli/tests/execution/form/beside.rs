@@ -1,0 +1,233 @@
+//! A check starts as soon as the recipes that it needs have ended, beside those that others need.
+
+use super::Project;
+use serde_json::Value;
+
+/// Notes its start and its end.
+const NOTE: &str = "echo \"start $1\" >> NOTES/log\necho \"end $1\" >> NOTES/log\n";
+/// Makes a file of `seed`. `slow` first waits for the end of the checks that do not need it, and
+/// `never` waits until somebody stops it.
+const MAKE: &str = r#"
+echo "make $1" >> NOTES/log
+[ "$1" != bad ] || exit 1
+[ "$1" != never ] || while :; do sleep 0.1; done
+if [ "$1" = slow ] && [ -e NOTES/waits ]; then
+    count=0
+    until grep -q "end alone" NOTES/log && grep -q "end quick" NOTES/log; do
+        count=$((count + 1))
+        [ "$count" -lt 300 ] || exit 1
+        sleep 0.1
+    done
+fi
+mkdir -p gen
+cut -c 1-3 tools/seed > "gen/$1"
+echo "made $1" >> NOTES/log
+"#;
+
+fn recipe(name: &str, more: &str) -> String {
+    format!(
+        "run: [sh, tools/make, {name}]\nreads: [tools/make, tools/seed]\nwrites: [gen/{name}]\n{more}"
+    )
+}
+
+fn check(name: &str, more: &str) -> String {
+    format!(
+        "paths: [data/{name}]\ncustom:\n  \
+         run: {{ type: test, run: [sh, tools/note, {name}], reads: [tools/note{more} }}\n"
+    )
+}
+
+/// A project of checks, each with the end of its line, and of recipes, each with more lines.
+fn project(checks: &[(&str, &str)], recipes: &[(&str, &str)]) -> Project {
+    let mut files = vec![
+        ("tools/note".to_owned(), NOTE.to_owned()),
+        ("tools/make".to_owned(), MAKE.to_owned()),
+        ("tools/seed".to_owned(), "one\n".to_owned()),
+        ("top".to_owned(), String::new()),
+        (".gitignore".to_owned(), "gen\n".to_owned()),
+        (
+            ".fastgate/fastgate.yaml".to_owned(),
+            "checks: { fail-fast: true }\n".to_owned(),
+        ),
+    ];
+    for (name, more) in checks {
+        files.push((format!("data/{name}"), String::new()));
+        let path = format!(".fastgate/boundaries/{name}.yaml");
+        files.push((path, check(name, more)));
+    }
+    for (name, more) in recipes {
+        files.push((format!(".fastgate/recipes/{name}.yaml"), recipe(name, more)));
+    }
+    let files = files.iter().map(|(path, text)| (&**path, &**text));
+    Project::new(&files.collect::<Vec<_>>())
+}
+
+/// Each check of the report with its state.
+fn states(report: &Value) -> Vec<String> {
+    let rows = report["targets"].as_array().into_iter().flatten();
+    let state = |row: &Value| {
+        let text = |at: &Value| at.as_str().unwrap_or("none").to_owned();
+        let cache = text(&row["cache"]["state"]);
+        format!("{} {} {cache}", text(&row["name"]), text(&row["status"]))
+    };
+    let mut all: Vec<_> = rows.map(state).collect();
+    all.sort();
+    all
+}
+
+#[test]
+fn a_check_waits_for_no_recipe_but_its_own() {
+    let checks = [
+        ("alone", "]"),
+        ("quick", "], recipes: [behind]"),
+        ("reads", ", 'gen/*']"),
+        ("slow", "], recipes: [slow]"),
+        // The first run makes the folder `gen` beside the file `top`: beside that, no pass would count.
+        ("top", ", top]"),
+    ];
+    let recipes = [
+        ("first", ""),
+        ("behind", "recipes: [first]\n"),
+        ("slow", ""),
+    ];
+    let project = project(&checks, &recipes);
+    let waits = project.notes.join("waits");
+    std::fs::write(&waits, "").expect("a file");
+    let (report, exit) = project.ask(&["run"]);
+    let noted = project.noted();
+    assert_eq!(exit, 0, "{noted:?} {report:#}");
+    let at = |line: &str| {
+        let place = noted.iter().position(|noted| noted == line);
+        place.unwrap_or_else(|| panic!("no `{line}` in {noted:?}: {report:#}"))
+    };
+    for (one, other) in [
+        ("end alone", "made slow"),
+        ("end quick", "made slow"),
+        ("made first", "make behind"),
+        ("made behind", "start quick"),
+        ("made slow", "start slow"),
+        ("made slow", "start reads"),
+        ("made slow", "start top"),
+    ] {
+        assert!(at(one) < at(other), "{one}, then {other}: {noted:?}");
+    }
+    // The recipes run again and make the same, so each check keeps its pass.
+    std::fs::remove_file(waits).expect("removed");
+    project.write("tools/seed", "one more\n");
+    let (report, exit) = project.ask(&["run"]);
+    assert_eq!(exit, 0, "{report:#}");
+    let mut noted = project.noted();
+    noted.retain(|line| !line.starts_with("made"));
+    noted.sort();
+    assert_eq!(noted, ["make behind", "make first", "make slow"]);
+    let kept =
+        ["alone", "quick", "reads", "slow", "top"].map(|name| format!("{name}.run passed reused"));
+    assert_eq!(states(&report), kept, "{report:#}");
+}
+
+#[test]
+fn a_recipe_that_fails_holds_back_only_the_checks_that_need_it() {
+    let project = project(
+        &[
+            ("alone", "]"),
+            ("good", "], recipes: [good]"),
+            ("wants", "], recipes: [behind]"),
+        ],
+        &[("bad", ""), ("behind", "recipes: [bad]\n"), ("good", "")],
+    );
+    let (report, exit) = project.ask(&["run", "--no-fail-fast"]);
+    assert_eq!(exit, 3, "{report:#}");
+    let noted = project.noted();
+    let has = |line: &str| noted.iter().any(|noted| noted == line);
+    assert!(has("end alone") && has("end good"), "{noted:?}");
+    assert!(!has("start wants") && !has("make behind"), "{noted:?}");
+}
+
+/// The first red ends the run, and the recipe that still runs with it. Nobody waits for its limit.
+#[test]
+fn a_red_check_stops_the_recipe_that_another_check_waits_for() {
+    let project = project(
+        &[("red", "]"), ("wants", "], recipes: [never]")],
+        &[("never", "")],
+    );
+    project.write(
+        "tools/note",
+        "until grep -q 'make never' NOTES/log; do sleep 0.1; done\nexit 1\n",
+    );
+    let (report, exit) = project.ask(&["run"]);
+    assert_eq!(exit, 1, "{report:#}");
+    assert_eq!(project.noted(), ["make never"], "{report:#}");
+}
+
+/// `late` rewrites and opens its files while `early` runs, which does not need them. `inside` does not
+/// name `late` either, but its key counts one of the files, so it waits.
+#[test]
+fn a_recipe_costs_no_check_beside_it_its_pass() {
+    let project = project(
+        &[
+            // With it, one check can start at once, so the recipes run beside the checks.
+            ("alone", "]"),
+            ("early", "], recipes: [first]"),
+            ("wants", "], recipes: [late]"),
+        ],
+        &[("first", "")],
+    );
+    // Each side waits for the other's mark. The log is no mark: a script that reads it has it as input.
+    let turn = |mark: &str| {
+        format!(
+            "count=0\nuntil [ ! -e NOTES/waits ] || [ -e NOTES/{mark} ]; do\n\
+             count=$((count + 1))\n[ $count -lt 300 ] || exit 1\nsleep 0.1\ndone\n"
+        )
+    };
+    let early = format!(
+        "[ $1 != early ] || {{ : > NOTES/began\n{}}}\n",
+        turn("made")
+    );
+    let start = "echo \"start $1\" >> NOTES/log\n";
+    let late = "for word in one two; do echo $word > gen/late; cat gen/late > lane/late; done\n";
+    for (path, text) in [
+        ("tools/note", format!("{start}{early}")),
+        (
+            "tools/late",
+            format!(
+                "{}{late}echo 'made late' >> NOTES/log\n: > NOTES/made\n",
+                turn("began")
+            ),
+        ),
+        (
+            ".fastgate/recipes/late.yaml",
+            "run: [sh, tools/late]\nreads: [tools/seed]\nwrites: [gen/late, lane/late]\n".into(),
+        ),
+        (
+            ".fastgate/boundaries/inside.yaml",
+            check("inside", "]").replace("data/inside", "lane/**"),
+        ),
+        (".gitignore", "gen\n/lane/late\n".into()),
+        ("lane/code", String::new()),
+    ] {
+        project.write(path, &text);
+    }
+    project.commit("a recipe beside a check");
+    // The watch on a check sees only files that were there when it began.
+    for path in ["gen/late", "lane/late"] {
+        project.write(path, "old\n");
+    }
+    let waits = project.notes.join("waits");
+    std::fs::write(&waits, "").expect("a file");
+    let (report, exit) = project.ask(&["run"]);
+    let noted = project.noted();
+    assert_eq!(exit, 0, "{noted:?} {report:#}");
+    let at = |line: &str| noted.iter().position(|noted| noted == line);
+    assert!(at("start early") < at("made late"), "{noted:?}");
+    assert!(at("made late") < at("start inside"), "{noted:?}");
+    std::fs::remove_file(waits).expect("removed");
+    // Once with nothing changed, and once while the recipe makes the same again.
+    for seed in ["one\n", "one more\n"] {
+        project.write("tools/seed", seed);
+        let (report, exit) = project.ask(&["run"]);
+        assert_eq!(exit, 0, "{report:#}");
+        let kept =
+            ["alone", "early", "inside", "wants"].map(|name| format!("{name}.run passed reused"));
+        assert_eq!(states(&report), kept, "{seed}: {report:#}");
+    }
+}

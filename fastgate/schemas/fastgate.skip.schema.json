@@ -1,0 +1,65 @@
+{
+  "type": "array",
+  "items": {
+    "$ref": "#/$defs/Skip"
+  },
+  "title": ".fastgate/skip.yaml",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Skip": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "case": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "The test's whole name, exactly as fastgate prints it. No part of a name and no pattern.",
+          "minLength": 1
+        },
+        "check": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "The group that the test is in, such as `api.unit`. Normal: the only one of the project."
+        },
+        "reason": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "Why it does not run. Every run prints it.",
+          "minLength": 1
+        },
+        "until": {
+          "$ref": "#/$defs/EndDate",
+          "description": "The day from which it runs again, such as `2027-03-01`. The day begins at 00:00 UTC."
+        },
+        "owner": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "Who brings it back. Normal: none."
+        }
+      },
+      "required": [
+        "case",
+        "reason",
+        "until"
+      ],
+      "description": "One test that is skipped until a date. Every run that would have run it says so."
+    },
+    "EndDate": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    }
+  }
+}

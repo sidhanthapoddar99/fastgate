@@ -174,6 +174,7 @@ fn backtrack_after_a_required_first_consumer() {
 
 mod room;
 mod start;
+mod threads;
 // A server kept between runs needs `release`, which only Linux takes.
 #[cfg(all(test, target_os = "linux"))]
 mod warm;
@@ -238,4 +239,30 @@ fn services_of_different_sizes_run_together_only_where_their_bytes_fit() {
         run.remove(&id);
     }
     assert!(Claims::new(jobs, 2047 * MIB, false).is_err());
+}
+
+/// The order that the memory of the services goes by keeps to `after`, although another order needs
+/// less, because a job that may not start would keep the room of the one that it waits for.
+#[test]
+fn the_order_of_the_services_keeps_the_order_of_the_checks() {
+    let behind = |mut claim: Claim, first: &str| {
+        claim.after.insert(job(first));
+        claim
+    };
+    let jobs = vec![
+        (job("a"), claim(&["x"], 0)),
+        (job("b"), behind(claim(&["y"], 0), "a")),
+        (job("c"), behind(claim(&["x"], 0), "b")),
+    ];
+    let order = Order::plan(jobs.clone(), false).unwrap();
+    assert_eq!(
+        (order.jobs, order.needed),
+        (vec![job("a"), job("b"), job("c")], 2)
+    );
+    assert!(Claims::new(jobs.clone(), 1, false).is_err());
+    let mut run = Claims::new(jobs, 2, false).unwrap();
+    for name in ["a", "b", "c"] {
+        run.begin(&job(name)).unwrap();
+        run.remove(&job(name));
+    }
 }

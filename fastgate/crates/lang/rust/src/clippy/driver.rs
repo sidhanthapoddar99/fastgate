@@ -144,6 +144,11 @@ pub(super) fn dispatch() -> Option<ExitCode> {
     };
     eprintln!("{TAKEN}");
     let cargo = driver.with_file_name(program_file("cargo"));
+    // A distribution can have Cargo in another folder, which is on the search path then.
+    let cargo = match cargo.is_file() {
+        true => cargo,
+        false => program_file("cargo").into(),
+    };
     let mut command = Command::new(&cargo);
     command
         .args(words)

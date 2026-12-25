@@ -103,7 +103,7 @@ fn the_pinned_compiler_wins_over_the_shells() {
     let unit = ["run", "unit"];
     let doc = run(&sample, &unit, &other);
     set_aside(&doc, "`RUSTUP_TOOLCHAIN=other`");
-    let line = "env = { RUSTUP_TOOLCHAIN = \"other\" }";
+    let line = "env: { RUSTUP_TOOLCHAIN: \"other\" }";
     assert!(told(&doc)[0].contains(line), "{doc}");
     for (env, reused, warns) in [
         (&other, true, true),
@@ -452,6 +452,25 @@ fn a_pinned_day_counts_like_a_pinned_release() {
     );
     let doc = run(&sample, &unit, &shell(rustup.path(), ""));
     assert!(told(&doc).is_empty(), "{doc}");
+}
+
+/// Each restart reads the project's files again, so the shell's own variables go in the same one as
+/// the Rust that it names.
+#[test]
+fn a_shell_that_names_another_compiler_costs_one_restart() {
+    let (sample, rustup) = (workspace(true, RUST, &[]), two_toolchains());
+    let root = sample.dir.path();
+    fs::remove_dir_all(root.join(".fastgate")).unwrap();
+    fs::remove_file(root.join("fastgate.toml")).unwrap();
+    sample.write(".fastgate/fastgate.yaml", "min-version: 0.9.0\n");
+    let sources = "language: rust\npaths: ['**', '!outside/**']\nlint: false\nformat: false\ntypecheck: false\n";
+    sample.write(".fastgate/boundaries/sources.yaml", sources);
+    for chosen in ["other", ""] {
+        let mut env = shell(rustup.path(), chosen).to_vec();
+        env.push(("SHLVL", "2"));
+        let doc = run(&sample, &["run"], &env);
+        assert_eq!(doc["counts"]["re_execs"], 1, "`{chosen}`: {doc}");
+    }
 }
 
 /// Every run pays for each question to a compiler. A pin costs an unchanged run one more than the

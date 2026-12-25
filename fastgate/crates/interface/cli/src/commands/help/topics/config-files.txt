@@ -1,183 +1,159 @@
-The config: fastgate.toml, and one file per boundary
+The config: small YAML files in .fastgate/
 
-fastgate.toml sits at the project root, which is the root of every path in it. fastgate finds it
-by walking up from the current folder.
+.fastgate/ sits in the project's main folder, and every path in the config starts there. fastgate
+finds it by walking up from the current folder. Commands for a project need it; commands for the
+computer run anywhere.
 
-Project commands require this file. Machine commands run anywhere. It holds the settings of the
-whole project. Each boundary has one TOML file in .fastgate/boundaries/, and the file's name is
-the boundary's name. Its own keys come first, then the targets that test it:
+  .fastgate/fastgate.yaml            the whole project, and the normal values of every check
+  .fastgate/languages/<name>.yaml    what holds for every boundary of one language
+  .fastgate/boundaries/<name>.yaml   one part of the code, with its checks and tests
+  .fastgate/recipes/<name>.yaml      how to make files that a check needs
+  .fastgate/resources/<name>.yaml    services that stay on while tests run
+  .fastgate/skip.yaml                tests that are skipped until a date
+  .fastgate/scripts/                 the project's own scripts for tests, never read as config
+  .fastgate/local/                   the same files once more, for this checkout alone, not in Git
+  .fastignore                        paths that no check reads, beside .fastgate/
+  ~/.fastgate/fastgate.yaml          this computer, for all projects, and ~/.fastgate/languages/
 
-  # .fastgate/boundaries/frontend.toml
-  paths = [
-      "apps/web/**",
-      "apps/admin/**",
-  ]
-  uses = ["shared"]
-  runner = "vitest"
-  ignore = ["**/generated/**"]
-  include = ["apps/web/docs/spec.md"]
+Only fastgate.yaml and one boundary are needed. Another file in one of these folders is an error,
+because a misspelled name would switch its checks off without a word.
 
-  [target.web]
-  cwd = "apps/web"
+  # .fastgate/boundaries/web.yaml
+  paths:
+    - apps/web/**
+    - "!apps/web/generated/**"
+  uses: [shared]
+  language: typescript
 
-Paths of boundaries can overlap. A target inherits settings from its boundary and overrides
-them with its own settings. General settings supply the remaining defaults.
+With `paths` and `language` alone, lint, format, type check and all tests come by themselves, each
+when the project has the tool. The languages are rust, python, typescript, javascript, go, c and
+csharp. `lint: false` switches a check off, and `flags` under it are more words for the tool.
 
-Put project ignore rules in .fastignore beside fastgate.toml or in a project subfolder.
-Each file uses .gitignore syntax relative to its folder. Keep them outside .fastgate/.
-These rules apply across boundaries, including to files Git tracks. In the root .fastignore:
+Groups of tests stand under `test`, and a check is called by its boundary and its own name:
+web.lint, web.format, web.typecheck, web.unit. Without `test` all tests are one group, `unit`.
+
+  test:
+    unit:
+      files: ["apps/web/**/*.test.ts"]   # Rust and Go take `packages`
+      env: { MODE: test }
+    browser:
+      when: asked                        # runs only when someone names it: always, change, asked
+      resources: [database.postgres]     # a service of .fastgate/resources/database.yaml
+      recipes: [engine]                  # .fastgate/recipes/engine.yaml runs first
+      limit: 20m                         # the whole group; `case-limit` is for one test
+
+`only` and `except` pick tests by module or name. `reads` names files that count although fastgate
+can't see that the tests open them, and `writes` names files that the tests write again. A command
+that fastgate does not know stands under `custom`, with its `type`:
+
+  custom:
+    shell-check:
+      type: lint                         # lint, format, typecheck, test or check
+      run: [shellcheck, "{file}"]
+      each: ["scripts/*.sh"]             # one run for each file
+      reads: []                          # nothing else counts; without `reads` it always runs
+
+The normal values stand under `checks` in fastgate.yaml, and a boundary or a group writes one again
+only for an exception:
+
+  checks:
+    limit: 60m                           # one whole check
+    case-limit: 30s                      # one single test
+    parallel: true                       # may tests run side by side?
+    fail-fast: false                     # stop after the first red test?
+    reuse: true                          # true, whole or false: which earlier passes count
+    wrap: [mise, exec, --]               # goes before every program
+    env: { APP_MODE: test }
+
+Which value wins, from weak to strong: built-in defaults, ~/.fastgate/, fastgate.yaml with
+languages/, local/, the boundary, its group of tests, FASTGATE_* variables, flags. A list is
+replaced as a whole, a table such as `env` name by name. `recipes`, `resources` and `reads` of a
+group are added to those of its boundary. `fastgate config show` gives every value with its file and
+line, and `config explain` with a key says what the key does. In ~/.fastgate/ a setting that can
+change a result, such as the version of a tool, is an error, because a check would then be green on
+one computer and red on another.
+
+.fastignore uses the syntax of .gitignore, in the main folder or in a subfolder. A name alone
+matches at any depth, a line that starts with / only from the file's own folder down, and the last
+matching line wins. A line with ! brings a file back that Git ignores or that fastgate leaves out by
+itself, such as docs:
 
   /logs/
   /reports/*
   !/reports/schema.json
+  !/docs/api/**
 
-The first line skips the root logs folder and keeps bench-data/logs available. The next
-two skip all of reports except schema.json. A bare name matches at any depth. The last matching
-line wins, and a deeper file takes precedence. A ! line can restore a built-in skip. To
-restore a child of an explicitly excluded folder, reopen each excluded parent first.
-A file inside a skipped directory cannot reopen it. A project exclusion also hides the
-path from check --reads, so verify that no check needs it before committing the rule.
+The rules hold for every boundary and also for files that Git tracks. To bring back a file in a
+folder that is left out, bring each folder above it back first.
 
-A boundary's ignore and include globs apply only there. A project ! rule leaves a local
-ignore in force. Put a target's required inputs in reads, including files Git ignores.
-Use general.include to merge TOML files. The project may have fastgate.extra.json for
-tool settings and a Git-ignored fastgate.local.toml for this checkout.
+Commit every file of the config but local/, which .fastgate/.gitignore names. FG2059 warns about a
+file that Git ignores. No pass is stored while a file that a check takes its values from differs
+from HEAD.
 
-Commit every shared config file, including .fastignore. An untracked .fastignore hidden
-by Git is inactive. FG2059 warns about known files only. One git check-ignore call covers
-the root config, boundary files and other paths fastgate already sees. It never searches
-ignored trees for hidden config files. Remove the Git ignore rule, or use
-`git add -f -- path/to/file` and commit the file. A tracked file applies even if the
-Git pattern still matches. Keep .fastgate/local/ ignored.
+.fastgate/skip.yaml leaves one test out until a day, for one that cannot pass for now:
 
-FG2057 means the project needs migration. Run `fastgate config migrate --dry-run`,
-review the diff, then run `fastgate config migrate` and `fastgate check`. Commit the
-changes together. Migration moves .fastgate/.fastignore to the project root and converts
-[cache] exclude and include-ignored to ignore and ! lines. Target and boundary
-include-ignored entries join reads after inheritance. It sets general.min-version and
-keeps a higher version. It also converts inline boundaries, settings and .fastgate/targets/
-from fastgate 0.3.2 and earlier.
+  - case: tests/test_pay.py test_refund  # the whole name, as fastgate prints it
+    check: api.unit                      # needed when the project has more than one group
+    reason: the bank's test server is down
+    until: 2027-03-01                    # it runs again from this day, which begins at 00:00 UTC
+    owner: payments                      # optional
 
-general.min-version names the release a config was written for. An older fastgate stops
-with FG2035. A fastgate that no longer reads configs written for that release stops with
-FG2060 before any other config error; `fastgate check` shows the oldest it reads. Run
-`fastgate config migrate`, which converts the config and raises min-version.
+Every run names the tests it left out and counts them as skipped. --case with the test's name still
+runs it. From the end day on it runs, and a warning says that the entry is over. The tests of Rust
+(without doctests), pytest and CMake take it, and a `custom` with `each`. The others cannot leave
+out exactly one test, so there the entry is an error.
 
-Each switch under [warnings] defaults to true. Set project-dir-check to false to turn off
-both starting-folder checks, or use outside-boundaries and other-boundary separately.
-The other switches are unowned-code, tracked-ignored, force-include, ignored-read,
-unwatched-folder and runtime-watch. On Linux, the ignored files a boundary's test may
-read are watched while it runs. Other platforms rely on the project's committed declarations.
-Silencing a warning never grants a pass.
+`quiet` in fastgate.yaml is a list of warnings to switch off: project-dir-check,
+outside-boundaries, other-boundary, unowned-code, tracked-ignored, force-include, ignored-read,
+unwatched-folder and runtime-watch. No warning that is switched off ever makes a check green.
 
-The .fastgate/ folder beside fastgate.toml needs no include:
+`min-version` in fastgate.yaml names the oldest fastgate that may read the config. An older one
+stops with FG2035. A config of fastgate 0.8, in fastgate.toml, gives one error. Run
+`fastgate config migrate`, read what it shows, run it with --write, then `fastgate check`. When all
+is right, `fastgate config migrate --remove-old` deletes the old files.
 
-  .fastgate/boundaries/*.toml  one boundary each, with the targets that test it
-  .fastgate/skip.toml          the skip list, and nothing else
-  .fastgate/reads.toml         inputs of single packages and test files
-  .fastgate/local/*.toml       one person's own files. Keep them out of Git with
-                               .fastgate/.gitignore. A target that only they define runs by name
-  .fastgate/scripts/           the project's own scripts. fastgate does nothing with them
+An unknown key, a wrong type, a missing key, a bad time, a bad glob and a name that refers to
+nothing stop every command that reads the config with exit 2 and the file, line and column.
+`fastgate check` also holds the paths against the files that Git tracks.
 
-fastgate never writes results there. They go to its home, ~/.fastgate by default, which is never
-read as a project's folder.
+The languages
 
-[[skip]] leaves one case out until a day, for a test that cannot pass for now:
+rust        The tests of the boundary's packages, each test in a process of its own, and its
+            doctests through Cargo. `packages`, `features` and `programs` pick what is built.
+            `platform` is the system that lint and type check look at. Clippy is lint and type
+            check in one. languages/rust.yaml holds `profile`, how the tests are compiled,
+            `build-type`, `target-dir` and `share-builds`, with which worktrees take turns on
+            build folders. `ram.budget` in ~/.fastgate/fastgate.yaml lets fastgate build in memory.
+python      pytest from the project's own environment (.venv, venv, Poetry) or the active one,
+            never installed by fastgate. The test files run in groups side by side when that is
+            faster; `split: false` keeps one process. A project that sets up pytest-xdist or a
+            coverage report itself gets one process with its own words.
+typescript  Vitest, Jest or Bun, as the project has it, started once and never installed.
+javascript  A missing snapshot fails and is not written. `tools: { test: bun }` in the language's
+            file chooses one.
+go          `go test` for the boundary's packages. Subtests count towards their parent's result.
+            Go keeps its own results for packages that did not change; --no-cache runs them fresh.
+            Source paths are left out of the build, so worktrees share it, unless
+            `trimpath: false` is set.
+c           C and C++ through CMake and CTest, built in a folder of fastgate's own in the home,
+            never in the source folder, with Ninja when it is installed. languages/c.yaml holds
+            `preset`, `configure`, `build-type` and `share-compiles`, with which worktrees share
+            compiled files.
+csharp      `dotnet test`, started once. `project` names the solution or project when there are
+            several, and `build-type` the configuration.
 
-  [[skip]]
-  case = "tests/test_pay.py test_refund"   the whole ID, as fastgate prints it
-  target = "py"                            optional when the project has one test target
-  reason = "the bank's sandbox is down"
-  until = 2027-03-01                       it runs again from this day, which begins at 00:00 UTC
-  owner = "payments"                       optional
+--filter takes a part of a test's name, --case the whole name as fastgate prints it.
 
-Every run of the target names the cases it left out, in text and JSON, and counts them as skipped.
---case with the case's ID still runs it. From the end day on it runs, and a warning says that the
-entry is over. The runners rust (without doctests), pytest and cmake take it, and command with
-per-file. The others cannot leave out exactly one case, so there the entry is an error.
+A pass counts the files of the boundary and of those in `uses`, the `reads`, what the build and the
+tools read, the settings and the tools' versions. `reuse: false` runs a check every time; only a
+gate that has nothing else to run then answers from its green result, for up to 24 hours, and says
+so. --no-cache does it for one run.
 
-Precedence, lowest first: built-in defaults, the global config ($FASTGATE_HOME/fastgate.toml), the
-project file with its includes and .fastgate/ files, the extra JSON, the local TOML with
-.fastgate/local/*.toml, FASTGATE_* variables, flags. Every value keeps its
-source: a file with line and column, a variable or a flag.
-
-The machine settings directory comes from --config-dir, FASTGATE_CONFIG_DIR, the local file, the
-project file, or the program's home, in that order. A file that sets config-dir gives a warning.
-The machine reserve still comes from the program's home.
-
-A Rust target declares `runner = "rust"` and runs with the built-in `fastgate` runner. Configure
-shared Rust test settings under `[rust]`, `[rust.test]`, and `[rust.test.profile]` in the global
-config, project file, or `fastgate.local.toml`. The built-in runner uses Cargo for doctests when
-the target takes Cargo's default test selection. A changed run can narrow a build to affected
-packages or a single integration test. `fastgate config show` gives each setting and its source,
-and `fastgate help config explain` documents how to inspect a target's winning setting.
-
-Cargo controls the output directory for a Rust target. A positive global
-`[ram] budget` lets fastgate place eligible Rust builds on an existing tmpfs.
-A target with its own output directory and a run borrowing a lease keep Cargo's placement.
-
-An unknown key, a wrong type, a missing required key, a bad include, a bad duration, a name that
-refers to nothing, a bad glob and a bad covered-by fail with exit 2 and the place of the bad value,
-in every command that reads the config. `fastgate check` also checks the paths against the files
-Git tracks. The init command writes the first config, with a file for each boundary.
+`retention.max-pass-bytes` in ~/.fastgate/fastgate.yaml sets how many bytes of passes are kept for
+each project, over all its worktrees: 512 MiB unless changed. A run over the limit removes the
+oldest passes until 90% of it is in use. Zero keeps none. `fastgate cache prune` shows what a
+clean-up by hand would take.
 
 Related:
-  fastgate help selection      how boundaries select targets for a change
-  fastgate help home-folder    where the global config lives
-
-For Go, declare runner = "go". Set cwd to a module or workspace subfolder when needed.
-The packages array accepts Go package patterns and defaults to ["./..."].
-fastgate inventories Go's top-level tests, examples and fuzz targets. Use --filter
-for a substring or --case with the import path, a space and the test name.
-Subtests count towards their parent's result. A selected case needs a passing result.
-The runner keeps Go's vet settings, and Go reuses its own results for packages that did not
-change. --no-cache runs them fresh. It trims source paths by default to share build artifacts across worktrees. Set trimpath = false to
-keep absolute source paths. A -trimpath flag in target or inherited GOFLAGS takes
-precedence. Set GOCACHE in the target or process environment to choose another build
-cache. Run with --why to see the build cache and trimpath decisions.
-
-For CMake, declare runner = "cmake". Set source when the top CMakeLists.txt is in a subfolder.
-preset, profile (the build type) and configure (more words) shape the configure call, and args are
-words for CTest, such as ["-LE", "slow"]. fastgate configures and builds in a folder of its own in
-the home, never in the source tree, with Ninja when it is installed. CTest schedules the tests, so
-every test property keeps its meaning. A case is named by its program, a space and the test's name,
-or by `ctest` and the name when its command is not a program of the build.
-The worktrees of a project share compiled C and C++ files and linked programs through a store of
-fastgate's own, so a second worktree mostly runs its tests. An object or a program is taken only
-when every file its call read still has the same bytes, and no header or library could now be
-found first in another folder. One whose files changed during its call is not kept, and a call
-the store does not understand runs as usual. Set share-compiles = false to turn the sharing off.
-A compiler or linker launcher of your own, in the project, a preset, a toolchain file or the
-environment, wins.
-
-For Vitest, Jest and Bun, declare runner = "vitest", "jest" or "bun". paths lists the files
-or folders to run and defaults to all. fastgate starts the project's own installed tool once
-and never installs it. --case takes the file's path, a space and the test's suites and name,
-joined by " > ". A missing snapshot fails and is not written.
-
-For pytest, declare runner = "pytest". fastgate uses the Python of executable, of the project's
-own environment (.venv, venv, Poetry), or of the active one, and never installs anything. It
-runs the test files in groups side by side when that is faster. A file that passes only after
-another one is run once more in the project's own order, with a warning. Set split = false for
-one process. A project that configures pytest-xdist itself, or a coverage report, gets one
-process with its own arguments. args passes options to pytest, and paths names what to collect.
-Use --filter for a substring of a case or --case with the file, a space and the test's name.
-
-For .NET, declare runner = "dotnet". project-file names the solution or project and defaults to
-the only one in cwd, and profile is the configuration. fastgate starts `dotnet test` once. A case
-is the project, a space, and the class and name of the test. The build writes bin and obj in the
-checkout, as it always does.
-
-A target with cache-inputs = "auto" counts its boundary and its dependencies, the target's
-reads, build inputs, settings and tools. Set cache-inputs = "never" to run it every time. Only a
-gate that has nothing else to run reuses its green result, for up to 24 hours, and says so.
-
-[cache] reuse = false turns reuse off for the project. --no-cache turns it off for one run.
-The default is true. To reuse only whole targets, set reuse = "whole".
-
-[retention] max-pass-bytes sets the total bytes of stored passes for this project across
-worktrees. A local setting wins over the project, which wins over the machine default
-(512 MiB unless changed). `fastgate config show --effective` names the source.
-After reporting a result, a run over the limit removes the oldest passes until at most
-90% of the limit remains in use. Zero clears the project's passes after each run.
-`fastgate cache prune` previews manual cleanup using the last recorded override.
+  fastgate help selection      how a change selects tests
+  fastgate help home-folder    where this computer's settings live

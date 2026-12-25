@@ -1,4 +1,4 @@
-use super::{Kind, pick::Pick};
+use super::{Kind, no_tool, pick::Pick};
 use crate::frame::spec::Failure;
 use fastgate_diag::findings::{Status, UnitResult};
 use fastgate_diag::{Diagnostic, codes::lint};
@@ -37,7 +37,7 @@ pub(super) fn required(
     Ok(required)
 }
 
-fn needs_check(kind: Kind, loaded: &Loaded, path: &str) -> Result<bool, Failure> {
+pub(super) fn needs_check(kind: Kind, loaded: &Loaded, path: &str) -> Result<bool, Failure> {
     match Language::of_path(path) {
         Some(Language::Rust | Language::Python) => Ok(true),
         Some(Language::TypeScript) => Ok(kind == Kind::Lint
@@ -77,7 +77,7 @@ pub(in crate::commands) fn lends(loaded: &Loaded, name: &str, kind: Kind) -> boo
         && check.unit.tool.answers(target.rung, kind.unit_rung())
 }
 
-/// Whether a rung of the gate that `[gate] without` keeps has a unit that lends to `kind`, so the
+/// Whether a rung of the gate that `gate.without` keeps has a unit that lends to `kind`, so the
 /// gate can plan `kind`'s rung with no unit of its own. A lone `fastgate lint` or `typecheck` never
 /// borrows, because no other rung runs before it.
 pub(in crate::commands) fn has_lender(kind: Kind, loaded: &Loaded) -> bool {
@@ -86,7 +86,7 @@ pub(in crate::commands) fn has_lender(kind: Kind, loaded: &Loaded) -> bool {
         let kept = [GateRung::Lint, GateRung::Typecheck]
             .into_iter()
             .find(|gate| gate.units().contains(&rung))
-            .is_some_and(|gate| !loaded.config.gate_without.contains(&gate));
+            .is_some_and(|gate| !loaded.config.leaves_out(gate));
         kept && lends(loaded, name, kind)
     })
 }
@@ -153,14 +153,14 @@ fn rule(kind: Kind, sources: &[String], claims: &[Claim<'_>]) -> Option<Diagnost
 
 /// What a rung's coverage came to: the diagnostic for what nothing proved, each borrowed unit
 /// with the changed sources that only it proved, and the changed sources no unit checked that
-/// `[gate.without-paths]` leaves unchecked on purpose.
+/// `gate.without-paths` leaves unchecked on purpose.
 pub(super) struct Decision {
     pub(super) uncovered: Option<Diagnostic>,
     pub(super) credited: BTreeMap<String, Vec<String>>,
     pub(super) waived: Vec<Waived>,
 }
 
-/// A changed source a rung left unchecked on purpose, and the glob that says so.
+/// A changed source that a person left out of the rung, and the glob that says so.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(in crate::commands) struct Waived {
     pub(in crate::commands) path: String,
@@ -197,10 +197,13 @@ pub(super) fn decide(
             .waives(pick.kind.gate_rung(), path)
             .filter(|_| !all.iter().any(|claim| claim.checked(pick.kind, path)))
         {
-            waived.push(Waived {
-                path: path.clone(),
-                rule: glob.glob.clone(),
-            });
+            // What nobody wrote is not on purpose. The gate and a lone check say it on their own.
+            if !no_tool::explains(loaded, pick.kind, path, glob) {
+                waived.push(Waived {
+                    path: path.clone(),
+                    rule: glob.glob.clone(),
+                });
+            }
         } else {
             owed.push(path.clone());
         }
@@ -248,6 +251,16 @@ pub(in crate::commands) fn waived_text(kind: &str, waived: &[Waived]) -> String 
         "  {kind} · intentionally unchecked {} ({what})\n",
         waived.len()
     )
+}
+
+/// One line per unit of another rung that a lone command ran, because it does this rung's work too.
+pub(super) fn stand_in_text(kind: Kind, loaded: &Loaded, results: &[UnitResult]) -> String {
+    use crate::runview::verdict::single_line;
+    let names = results.iter().map(UnitResult::name);
+    names
+        .filter(|name| lends(loaded, name, kind))
+        .map(|name| format!("  `{}` does the {} too\n", single_line(name), kind.name()))
+        .collect()
 }
 
 /// One line per borrowed unit: what the rung took from it. Names and paths print on one line.

@@ -1,0 +1,48 @@
+# To look things up, not to copy: every option of ~/.fastgate/fastgate.yaml, once. It holds what
+# belongs to this computer. An option that can change a result is an error here.
+checks:                             # for every project; the project's own value wins
+  limit: 60m
+  case-limit: 30s
+  parallel: true
+  fail-fast: true
+
+check-updates: true                 # look once a day for a newer fastgate
+show-insights: true                 # hints after a run, such as a test that got slower
+run-graph: beside                   # write down what each check read and gave: beside, off, or decide by it
+
+reserve:                            # what stays free for other programs
+  cpu: 4                            # cores
+  memory: 16GiB
+  memory-floor: 8GiB                # below this much free memory, nothing new starts
+  disk-floor: 10%
+  starve-after: 10m                 # who waited this long can't be overtaken any more
+  idle-cores: lend                  # lend, keep: may runs use the reserved cores while idle?
+  priority: low                     # low, normal
+
+ram:
+  budget: 8GiB                      # builds in memory may take this much
+
+retention:                          # how long the store keeps things
+  max-pass-bytes: 536870912         # stored passes, for each project
+  max-trace-bytes: 268435456        # old history, for each project
+  history-days: 90                  # runs and what failed, for `fastgate analyze`; 7 to 365
+  cache-days: 30                    # what a later run makes again, when nobody used it; 1 to 30
+  old-builds-after-days: 2          # old incremental Rust builds; 0 switches this off
+  old-builds-keep: 8                # so many of each crate always stay
+  listed-runs: 1000                 # runs that the live view reads at once
+
+log:                                # each run writes a log
+  enabled: true
+  dir: ~/.fastgate/logs/all          # below the home's logs/; normal: one folder for each project
+
+vulnerabilities:                    # the lists of known holes on this computer
+  enabled: true
+  refresh-days: 1
+  npm-malware: false
+
+resources:
+  container-memory: 3GiB            # kept free for each service that starts; its script gets it
+                                    # as $FASTGATE_MEMORY, in bytes
+
+# Two options of Rust may stand here too, in ~/.fastgate/languages/rust.yaml: `target-dir` and
+# `share-builds`.

@@ -1,10 +1,12 @@
 //! The worker can consume only the container share of its verified grant.
 
 use crate::frame::worker::DatabaseWork;
+use fastgate_exec::process::room::Told;
 use fastgate_queue::{CancelProbe, Lease};
 use fastgate_resources::{Entry, Journal, Owner};
 use fastgate_run::session::{GenerationGuard, ResourceGrant};
 pub(super) mod kept;
+mod older;
 use fastgate_store::Home;
 use fastgate_workspace::config::Loaded;
 
@@ -22,8 +24,13 @@ pub(crate) struct Grant<'a> {
     ordinary: u64,
     pools: Option<&'a DatabaseWork>,
     root: &'a std::path::Path,
+    loaded: &'a Loaded,
     repository: std::sync::OnceLock<Option<(std::path::PathBuf, String)>>,
+    /// Shows what a service waits for.
+    teller: Option<std::sync::Arc<Teller<'a>>>,
 }
+
+pub(crate) type Teller<'a> = dyn Fn(Told<'_>) + Send + Sync + 'a;
 
 impl<'a> Grant<'a> {
     pub(crate) fn new(
@@ -44,7 +51,9 @@ impl<'a> Grant<'a> {
                 ordinary: 0,
                 pools: None,
                 root: &loaded.root,
+                loaded,
                 repository: Default::default(),
+                teller: None,
             };
         };
         let total = if fastgate_exec::isolation::host::COPIES_SHARE_GRANT {
@@ -80,7 +89,9 @@ impl<'a> Grant<'a> {
             lease: Some(lease),
             cancel: Some(lease.cancel_probe()),
             repository: Default::default(),
+            teller: None,
             root: &loaded.root,
+            loaded,
             pools: db,
             funded: ordinary.map_or(0, |_| bytes),
             ordinary: ordinary.unwrap_or(0),
@@ -94,11 +105,31 @@ impl<'a> Grant<'a> {
         self
     }
 
+    pub(crate) fn telling(mut self, teller: Option<std::sync::Arc<Teller<'a>>>) -> Self {
+        self.teller = teller;
+        self
+    }
+
+    fn tells(&self, told: Told<'_>) {
+        if let Some(teller) = &self.teller {
+            teller(told);
+        }
+    }
+
     fn service_id(&self, name: &str, cost: u64) -> Result<String, String> {
         let (root, prefix) = self
             .repository(self.root)
             .map(|(dir, prefix)| (dir.as_path(), prefix.as_str()))
             .unwrap_or((self.root, ""));
+        if let Some(sharing) = super::funding::Sharing::of(self.loaded, name) {
+            let lease = self.lease()?;
+            let start = sharing?.start(lease.store(), self.project.as_str(), (root, prefix))?;
+            let asked = &lease.record().ticket.ask.shared_memory;
+            let mut own = asked.iter().filter(|(id, _)| id.starts_with(&start));
+            let own = own.find(|(_, bytes)| **bytes == cost);
+            let own = own.map(|(id, _)| id.clone());
+            return own.ok_or_else(|| "unfunded prepared service".to_owned());
+        }
         super::funding::service_id(
             self.lease()?.store(),
             self.project.as_str(),
@@ -144,8 +175,10 @@ impl Grant<'_> {
             }
         }
         if let Some(pin) = entry.pin {
+            // A service's receipt has the name that people read, which two definitions can share.
+            let named = self.loaded.project.resource.contains_key(&entry.name);
             if ask.shared_memory.get(&pin.service) != Some(&entry.memory)
-                || self.service_id(&entry.name, entry.memory)? != pin.service
+                || named && self.service_id(&entry.name, entry.memory)? != pin.service
             {
                 return Err("unfunded prepared service".into());
             }
@@ -206,6 +239,15 @@ impl ResourceGrant for Grant<'_> {
             |_| "could not wait for the prepared service".to_owned(),
         )
         .map(drop)
+    }
+
+    fn end_older(
+        &self,
+        name: &str,
+        capture: &std::sync::Arc<fastgate_exec::process::capture::Session>,
+        limits: (std::time::Instant, &dyn Fn() -> bool),
+    ) -> Result<std::time::Duration, fastgate_run::session::ResourceFault> {
+        older::end(self, name, capture, limits)
     }
 
     fn request(

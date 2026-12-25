@@ -253,8 +253,8 @@ fn remember(
             record.needs = Some(need);
         } else {
             let text = format!(
-                "{file} passes only in one process with the other test files, so the target runs in \
-                 one from now on. Set `split = false` to say so in the config"
+                "{file} passes only in one process with the other test files, so the target runs \
+                 in one from now on. Write `split: false` in its group of tests to say so"
             );
             warn(bench, tally, &text);
             records.clash = Some(format!("{file} passes only in one process"));

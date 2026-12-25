@@ -239,15 +239,20 @@ mod tests {
     }
 
     #[test]
-    fn ty_refuses_runtime_failures_and_stderr_warnings() {
+    fn ty_refuses_runtime_failures_and_passes_by_its_remarks() {
         for exit in [2, 101] {
             assert!(report(exit, "error", &inventory()).is_err());
         }
-        let stderr = format!(
-            "{}2026-01-01 12:00:00.000 WARN unexpected stderr\n",
-            inventory()
-        );
-        assert!(report(0, "note", &stderr).is_err());
+        let with = |line: &str| report(0, "note", &format!("{line}\n{}", inventory()));
+        let stamp = "2026-01-01 12:00:00.000";
+        assert!(with(&format!("{stamp} ERROR a failure")).is_err());
+        for remark in [
+            &format!("{stamp} WARN Ignoring the `tool.ty` section"),
+            "a line without a stamp",
+        ] {
+            assert!(with(remark).is_ok(), "{remark}");
+            assert!(report(0, "note", remark).is_err(), "no proof: {remark}");
+        }
     }
 
     #[test]

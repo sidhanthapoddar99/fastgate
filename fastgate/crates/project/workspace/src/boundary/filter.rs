@@ -4,6 +4,7 @@
 use super::ignored::{builtin_ignored, ignored_tree};
 use super::{Tracking, beside, dependencies};
 use crate::config::de::Sourced;
+use crate::config::form::files::is_config;
 use crate::config::keys::boundaries::Docs;
 use crate::config::project::{BoundaryDef, ProjectFile};
 use crate::select::matcher::project_glob;
@@ -43,8 +44,10 @@ impl Patterns {
             return Ok(found.clone());
         }
         let made = Arc::new(Self::new(&globs)?);
-        kept().get_or_insert_default().insert(globs, made.clone());
-        Ok(made)
+        // Another thread may have compiled the same list meanwhile. The first one stays.
+        let mut all = kept();
+        let place = all.get_or_insert_default().entry(globs);
+        Ok(place.or_insert(made).clone())
     }
 
     fn new(globs: &[String]) -> Result<Self, String> {
@@ -108,11 +111,22 @@ impl Patterns {
     /// folder's name at the same depth. A glob that ends above the folder keeps the prefix answer,
     /// because a folder it matches may select what lies below.
     fn below(&self, folder: &str, names: &[&str]) -> bool {
+        self.leads_below(folder, names, |_| true)
+    }
+
+    /// The same, asked only of the globs that begin with a name. One such as `**/x` could match below
+    /// every folder, so it says nothing about this one.
+    fn names_below(&self, folder: &str, names: &[&str]) -> bool {
+        self.leads_below(folder, names, |prefix| !prefix.is_empty())
+    }
+
+    fn leads_below(&self, folder: &str, names: &[&str], asked: impl Fn(&str) -> bool) -> bool {
         if self.taken_back(folder) {
             return false;
         }
         self.prefixes.iter().zip(&self.globs).any(|(prefix, glob)| {
-            (prefix.starts_with(folder) || folder.starts_with(prefix.as_str()))
+            asked(prefix)
+                && (prefix.starts_with(folder) || folder.starts_with(prefix.as_str()))
                 && reach(glob, names) != Reach::Never
         })
     }
@@ -238,7 +252,7 @@ impl Filter {
     }
 
     fn skips_tree(&self, path: &str) -> bool {
-        ignored_tree(path, self.docs)
+        ignored_tree(path)
             || (!self.subtrees.globs.is_empty()
                 && std::path::Path::new(path)
                     .ancestors()
@@ -255,7 +269,8 @@ impl Filter {
     /// built-in list applies as `tracking` and the boundary's `docs` say; the config's own lists
     /// apply to every file.
     pub fn ignored(&self, path: &str, tracking: Tracking) -> bool {
-        (builtin_ignored(path, tracking, self.docs)
+        (is_config(path)
+            || builtin_ignored(path, tracking, self.docs)
             || self.ignore.matches(path)
             || self.fastignore.skips(path.as_ref(), false))
             && !self.includes(path)
@@ -342,6 +357,14 @@ impl Scope {
             .any(|(paths, _)| paths.matches(path) || paths.holds_below(&folder))
     }
 
+    /// Whether a path of a boundary in scope that begins with a name could match below `path`.
+    pub fn names_below(&self, path: &str) -> bool {
+        let folder = format!("{}/", path.trim_end_matches('/'));
+        let names = names(&folder);
+        let mut scope = self.0.iter();
+        scope.any(|(paths, _)| paths.names_below(&folder, &names))
+    }
+
     /// Whether a boundary in scope owns and force-includes this file.
     pub fn explicitly_includes(&self, path: &str) -> bool {
         self.0
@@ -411,6 +434,21 @@ mod tests {
         assert!(!first.matches("src/gen/a.rs"));
         assert!(list(&["src/**"]).matches("src/gen/a.rs"));
         assert!(list(&["!src/gen/**", "src/**"]).matches("src/gen/a.rs"));
+    }
+
+    #[test]
+    fn threads_that_compile_one_list_at_once_share_it() {
+        let together = std::sync::Barrier::new(8);
+        let made: Vec<Arc<Patterns>> = std::thread::scope(|all| {
+            let compile = || {
+                together.wait();
+                list(&["at-once/**", "!at-once/gen/**"])
+            };
+            let threads: Vec<_> = (0..8).map(|_| all.spawn(compile)).collect();
+            let made = threads.into_iter().map(|one| one.join().expect("a list"));
+            made.collect()
+        });
+        assert!(made.iter().all(|one| Arc::ptr_eq(one, &made[0])));
     }
 
     /// The includes of the project stand before those of a boundary, so a plain entry can follow.

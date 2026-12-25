@@ -1,0 +1,11 @@
+# A Cargo workspace of many crates, with a nested workspace. The tree:
+#   Cargo.toml            the workspace: members = ["crates/*"], exclude = ["tools/bench"]
+#   Cargo.lock
+#   rust-toolchain.toml   one exact release, such as channel = "1.100.1"
+#   crates/model/         a library with a `simd` feature
+#   crates/parser/        a library; fixtures/ holds sample files
+#   crates/formatter/     tests/corpus.rs reads ../parser/fixtures
+#   crates/cli/           the binary; tests/e2e.rs is slow and its tests carry #[ignore]
+#   tools/bench/          a workspace of its own, with its own Cargo.lock
+#   docs/, README.md      read by no test. A crate's README counts, see .fastignore
+min-version: 0.9.0

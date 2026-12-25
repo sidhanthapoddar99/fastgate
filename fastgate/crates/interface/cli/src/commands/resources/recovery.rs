@@ -2,20 +2,23 @@
 //! a surviving helper from an interrupted collector.
 mod admission;
 mod helper;
+mod stuck;
 use super::fault;
 use crate::frame::spec::{Failure, Outcome};
 use crate::frame::usage_error::quote;
 pub(in crate::commands) use admission::for_admission;
 use fastgate_diag::{Diagnostic, codes::queue::COMMAND_NOT_RUN};
+use fastgate_exec::process::capture::Session;
 use fastgate_queue::{Lease, Store};
 use fastgate_resources::{Entry, Journal};
-use fastgate_run::session::ResourceFault;
+use fastgate_run::session::{ResourceFault, is_lost};
 use fastgate_schedule::model::Registration;
 use fastgate_store::Home;
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 struct Retired<'a> {
     store: &'a Store,
@@ -86,7 +89,9 @@ impl Elsewhere {
                 format!("to end it, run `fastgate resources gc` with FASTGATE_HOME={home}")
             }
             Some(home) => format!(
-                "its fastgate home {home} is gone, so no command can end it: end it yourself"
+                "its fastgate home {home} is gone, so no command can end it. End it yourself, then \
+                 `FASTGATE_HOME={} fastgate resources gc` gives its memory back",
+                quote(home)
             ),
             None => "to end it, run `fastgate resources gc` with FASTGATE_HOME set to the home of \
                      the run that started it"
@@ -95,33 +100,38 @@ impl Elsewhere {
     }
 }
 
+/// What a run pays with for a service that it ends itself.
+type Inside = (Arc<Session>, fastgate_run::machine::WorkCheck);
+
 #[derive(Default)]
 pub(super) struct Report {
     automatic: bool,
+    /// The run in which the services end. Without one each gets a grant of its own for it.
+    inside: Option<Inside>,
     awaiting: Option<String>,
     pressure: bool,
     returned: bool,
     rows: Vec<Row>,
     elsewhere: Vec<Elsewhere>,
     errors: Vec<Diagnostic>,
+    stuck: Vec<stuck::Stuck>,
 }
 
-fn root(home: &Home) -> Result<&str, Failure> {
-    home.root()
-        .to_str()
+pub(super) fn root(home: &Path) -> Result<&str, Failure> {
+    home.to_str()
         .ok_or_else(|| fault("cannot identify the resource home").into())
 }
 
 impl Report {
+    /// `root` is the caller's home, which can be gone.
     pub(super) fn collect(
         &mut self,
         store: &Store,
-        home: &Home,
+        root: &str,
         gc: bool,
         check: &dyn Fn() -> fastgate_diag::Result<()>,
     ) -> Result<(), Failure> {
         check()?;
-        let root = root(home)?;
         let records = if gc {
             store.abandoned_services_matching(&Entry::home_prefix(root))?
         } else {
@@ -131,13 +141,8 @@ impl Report {
         Ok(())
     }
 
-    /// Names what the other homes of this account left, for a caller whose own is `home`.
-    pub(super) fn look_elsewhere(
-        &mut self,
-        store: &Store,
-        home: Option<&Home>,
-    ) -> Result<(), Failure> {
-        let own = home.map(root).transpose()?.unwrap_or_default();
+    /// Names what the other homes of this account left, for a caller whose home is `own`.
+    pub(super) fn look_elsewhere(&mut self, store: &Store, own: &str) -> Result<(), Failure> {
         for (who, keys) in store.abandoned_elsewhere(&Entry::home_prefix(own))? {
             let services = keys.iter().filter_map(|key| Entry::stated(key));
             self.elsewhere
@@ -156,20 +161,34 @@ impl Report {
         &mut self,
         store: &Store,
         root: &str,
+        records: Vec<(Registration, BTreeSet<String>)>,
+        gc: bool,
+        check: &dyn Fn() -> fastgate_diag::Result<()>,
+    ) -> fastgate_diag::Result<()> {
+        let done = self.each(store, root, records, gc, check);
+        let stuck = std::mem::take(&mut self.stuck);
+        self.errors.extend(stuck.into_iter().map(|copy| copy.error));
+        done
+    }
+
+    fn each(
+        &mut self,
+        store: &Store,
+        root: &str,
         mut records: Vec<(Registration, BTreeSet<String>)>,
         gc: bool,
         check: &dyn Fn() -> fastgate_diag::Result<()>,
     ) -> fastgate_diag::Result<()> {
         if gc {
             // A dead borrower must drop its copies before the generation
-            // can be released in this same collection.
-            records.sort_by_key(|(reg, keys)| {
-                keys.iter().any(|key| {
-                    Entry::decode(key, root, reg.run.as_str(), reg.seq)
-                        .ok()
-                        .flatten()
-                        .is_some_and(|e| e.kept.is_some())
-                })
+            // can be released in this same collection. The newest generation goes first, because a
+            // service starts after the ones that it needs.
+            records.sort_by_cached_key(|(reg, keys)| {
+                let entries = keys
+                    .iter()
+                    .filter_map(|key| Entry::decode(key, root, reg.run.as_str(), reg.seq).ok()?);
+                let kept = entries.filter(|entry| entry.kept.is_some());
+                kept.map(|entry| std::cmp::Reverse(entry.issued_ms())).min()
             });
         }
         for (registration, keys) in records {
@@ -253,11 +272,16 @@ impl Report {
             if gc && !self.available(root, retired, &entry) {
                 continue;
             }
-            let state = if gc {
+            let state = if gc && self.forgets(root, &entry, retired) {
+                "retired"
+            } else if gc {
                 check()?;
                 match self.retire(root, &entry, retired) {
                     Ok(()) => {
                         self.returned = true;
+                        if entry.kept.is_some() {
+                            self.ended(root, retired.store, &entry);
+                        }
                         "retired"
                     }
                     Err(why) => {
@@ -269,10 +293,20 @@ impl Report {
                             self.errors.push(fault(why));
                             return Ok(());
                         }
+                        let ends =
+                            || fastgate_run::session::ends_with_its_service(root.as_ref(), &entry);
+                        if self.awaiting.is_none() && ends() {
+                            self.stuck.push(stuck::Stuck {
+                                owner: owner.clone(),
+                                entry: entry.clone(),
+                                row: self.rows.len(),
+                                error,
+                            });
+                        }
                         // The waiter scans its pins again after this batch.
                         // An unrelated failed stop stays visible in status
                         // and charged until gc succeeds.
-                        if !self.awaiting.as_ref().is_some_and(|prefix| {
+                        else if !self.awaiting.as_ref().is_some_and(|prefix| {
                             entry.encode().is_ok_and(|key| !key.starts_with(prefix))
                         }) {
                             self.errors.push(error);
@@ -298,13 +332,44 @@ impl Report {
         Ok(())
     }
 
+    /// Whether it gave back what nobody can end any more, because its folder is gone. A run that
+    /// needs the place of such a service does not do that, because it may still run there.
+    fn forgets(&mut self, root: &str, entry: &Entry, retired: &Retired<'_>) -> bool {
+        if self.inside.is_some() || !matches!(is_lost(root.as_ref(), entry), Ok(true)) {
+            return false;
+        }
+        let key = entry.encode();
+        if key
+            .and_then(|key| retired.change(Some(&key), None))
+            .is_err()
+        {
+            return false;
+        }
+        self.returned = true;
+        if entry.kept.is_some() {
+            let why = format!(
+                "the folder of the service {} is gone from the fastgate home {root}, so fastgate \
+                 could not end it. Its {} are free for other runs now. It may still run: end it \
+                 yourself",
+                entry.name,
+                fastgate_base::format::bytes(entry.memory)
+            );
+            self.errors.push(Diagnostic::warning(&COMMAND_NOT_RUN, why));
+        }
+        true
+    }
+
     fn available(&mut self, root: &str, retired: &Retired<'_>, entry: &Entry) -> bool {
         let Some(kept) = &entry.kept else {
             return true;
         };
+        let given_up = |who: &_, key: &_| self.is_stuck(root, who, key);
         let check = || {
-            if super::grant::kept::pinned(retired.store, &entry.owner)? {
+            if super::grant::kept::pinned(retired.store, &entry.owner, given_up)? {
                 return Ok(false);
+            }
+            if is_lost(root.as_ref(), entry)? {
+                return Ok(true);
             }
             if self.automatic && !self.pressure && kept.proof.is_some() {
                 let area = fastgate_store::Area::Resources.path(root.as_ref());
@@ -325,6 +390,14 @@ impl Report {
         entry: &Entry,
         retired: &Retired<'_>,
     ) -> Result<(), ResourceFault> {
+        if let Some((capture, check)) = self.inside.as_ref().filter(|_| entry.kept.is_some()) {
+            return fastgate_run::session::end_inside(
+                root.as_ref(),
+                entry,
+                retired,
+                (capture, check),
+            );
+        }
         helper::with_grant(root, entry, retired, self.automatic, |capture, funding| {
             fastgate_run::session::recover_resource(
                 std::path::Path::new(root),
@@ -395,6 +468,46 @@ impl Report {
             .field("elsewhere", &self.elsewhere)
             .diagnostics(self.errors)
     }
+}
+
+/// A registration and the receipts that it holds.
+pub(super) type Record = (Registration, BTreeSet<String>);
+pub(super) type Records = Vec<Record>;
+
+/// Ends the services in `records` from `inside` a run, else as `fastgate resources gc` does. Gives
+/// those that a run still uses, which then stay.
+pub(super) fn end_versions(
+    store: &Store,
+    root: &str,
+    records: Records,
+    inside: Inside,
+    stopped: &dyn Fn() -> bool,
+) -> Result<Vec<String>, ResourceFault> {
+    let kept = |(who, keys): &Record| {
+        let mut entries = keys
+            .iter()
+            .filter_map(|key| Entry::decode(key, root, who.run.as_str(), who.seq).ok()?);
+        entries.any(|entry| entry.kept.is_some())
+    };
+    let services = records.iter().filter(|record| kept(record));
+    let services: Vec<_> = services.map(|(who, _)| who.run.to_string()).collect();
+    let mut report = Report {
+        inside: Some(inside),
+        ..Default::default()
+    };
+    let check = || match stopped() {
+        true => Err(fault("the end of an older service was interrupted").boxed()),
+        false => Ok(()),
+    };
+    let done = report.process(store, root, records, true, &check);
+    done.map_err(|why| why.cause)?;
+    let left = |id: &String| {
+        let mut rows = report.rows.iter();
+        !rows.any(|row| row.run == *id && row.state == "retired")
+    };
+    let used = services.into_iter().filter(left).collect();
+    matching_stops(report.errors)?;
+    Ok(used)
 }
 
 /// A generation can start draining after the admission sweep, and its
@@ -500,7 +613,7 @@ pub(in crate::commands) fn finish(lease: &Lease) -> Result<(), Failure> {
         automatic: true,
         ..Default::default()
     };
-    report.inspect(root(&home)?, &retired, keys, true, &|| Ok(()))?;
+    report.inspect(root(home.root())?, &retired, keys, true, &|| Ok(()))?;
     report.checked()
 }
 
@@ -516,7 +629,7 @@ pub(in crate::commands) fn before_admission(
         automatic: true,
         ..Default::default()
     };
-    report.collect(store, home, true, check)?;
+    report.collect(store, root(home.root())?, true, check)?;
     for why in report.errors {
         warnings.push(Diagnostic {
             severity: fastgate_diag::Severity::Warning,

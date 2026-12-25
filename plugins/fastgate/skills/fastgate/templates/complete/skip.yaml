@@ -1,0 +1,7 @@
+# To look things up, not to copy: every option of .fastgate/skip.yaml, once. It lists tests that
+# are skipped until a date. Every run that leaves one out says so.
+- case: tests/test_pay.py test_refund    # the test's whole name, as fastgate prints it
+  check: api.unit                   # its group; normal: the only one of the project
+  reason: the bank's test server is down
+  until: 2027-03-01                 # from this day on it runs again
+  owner: payments                   # who brings it back; normal: none

@@ -34,8 +34,8 @@ pub(super) fn detect(target: &Target) -> Option<Insight> {
         format!(
             "Look at what {name} guards, and run it less often if that seldom changes. It was \
              never red in {} full runs over {} days, and costs {} a week. That does not show that \
-             it guards nothing. `selection = \"opt-in\"` leaves it out of a plain `fastgate run` \
-             and of the gate, and `fastgate run {name}` still runs it.",
+             it guards nothing. `when: asked` leaves it out of a plain `fastgate run` and of the \
+             gate, and `fastgate run {name}` still runs it.",
             record.passed,
             record.days,
             duration(week_ms),

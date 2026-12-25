@@ -1,9 +1,7 @@
-//! A config with the old `[share]`: it holds a run back no more, says so once, and `config migrate`
-//! takes it out.
+//! A config with the old `[share]`: it holds a run back no more, and says so once.
 
 use super::{Project, stderr};
 use crate::common;
-use serde_json::Value;
 
 const MAIN: &str = "[general]\nid = \"shares\"\n\n[share]\ncpu = \"1\"\nmemory = \"64MiB\"\n\n\
     [gate]\nwithout = [\"lint\", \"typecheck\"]\n";
@@ -37,20 +35,6 @@ fn a_run_and_a_gate_with_an_old_share_take_what_the_machine_has() {
     let said = format!("{}{}", String::from_utf8_lossy(&said.stdout), stderr(&said));
     assert_eq!(said.matches("FG2033").count(), 1, "{said}");
     assert!(said.contains("no longer read in 2 files"), "{said}");
-
-    let changed = project.run(&["config", "migrate"], &[]);
-    assert_eq!(changed.status.code(), Some(0), "{}", stderr(&changed));
-    let read = |file| std::fs::read_to_string(project.dir.path().join(file)).expect("read");
-    let left = MAIN.replace("[share]\ncpu = \"1\"\nmemory = \"64MiB\"\n\n", "");
-    let main = read("fastgate.toml");
-    let main: String = main
-        .split_inclusive('\n')
-        .filter(|line| !line.starts_with("min-version"))
-        .collect();
-    assert_eq!(main, left);
-    assert_eq!(read("fastgate.local.toml"), "");
-    let (doc, _) = project.json(&["run", "wide", "--json"], &fixed);
-    assert_eq!(doc["diagnostics"], Value::Array(Vec::new()), "{doc}");
 }
 
 /// The tests' configs name their machine in a table that is taken out before fastgate sees it. One

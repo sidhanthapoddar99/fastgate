@@ -169,6 +169,11 @@ fn valid_id(s: &str) -> bool {
 }
 
 impl Entry {
+    /// When it was made, before its commands started.
+    pub fn issued_ms(&self) -> u64 {
+        self.issued_ms
+    }
+
     pub const PREFIX: &'static str = "container/1/";
 
     pub fn change_receipt(

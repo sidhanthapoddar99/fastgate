@@ -61,7 +61,7 @@ fn a_run_stopped_with_all_it_may_have_names_the_ways_out() {
     let (stopped, out) = sample.json(&["run", "work"]);
     assert_eq!(code(&out), 3, "{stopped}");
     let notes = stop_notes(&stopped);
-    for part in ["already had 384.0 MiB", "smaller `[reserve] memory`"] {
+    for part in ["already had 384.0 MiB", "smaller `reserve.memory`"] {
         assert!(notes.contains(part), "{part}: {notes}");
     }
     assert!(!notes.contains("the next run"), "{notes}");

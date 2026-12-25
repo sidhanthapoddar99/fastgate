@@ -1,0 +1,18 @@
+paths: [api/**, testdata/**]
+uses: [shared]
+language: go
+env: { GOFLAGS: -race }
+
+test:
+  unit:
+    reads: [testdata/**]            # its store tests open these, outside their own package
+  integration:                      # fastgate run api.integration
+    description: All of api's tests, with those that start PostgreSQL
+    env: { GOFLAGS: "-race -tags=integration" }
+    reads: [testdata/**]
+    container-images: ["postgres:18"]
+    case-limit: 2m
+    when: asked
+
+custom:
+  vet: { type: lint, root: api, run: [go, vet, ./...], reads: [] }

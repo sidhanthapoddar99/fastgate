@@ -165,6 +165,8 @@ fn only_the_compilers_own_sources_need_no_stamp() {
     assert_eq!(stamped, ours.map(|name| prefix.join(name)));
 }
 
+mod packages;
+
 #[cfg(all(test, unix))]
 mod linked {
     use super::*;

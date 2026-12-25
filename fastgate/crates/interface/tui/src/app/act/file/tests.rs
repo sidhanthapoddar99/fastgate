@@ -97,7 +97,7 @@ fn a_file_row_opens_its_text_read_only_and_c_copies_its_path() {
     assert!(shown.contains(&format!("1  {line}")), "numbered: {shown}");
     // An answer for another file is not this box's.
     stage.send(Msg::ConfigFile {
-        path: "/elsewhere.toml".into(),
+        path: "/elsewhere.yaml".into(),
         read: Ok("other".into()),
     });
     assert!(!stage.screen(SIZE.0, SIZE.1).contains("other"));

@@ -22,12 +22,12 @@ impl Topic {
 pub(crate) const ALL: &[Topic] = &[
     Topic {
         name: "config-files",
-        summary: "fastgate.toml, its layers and where each value comes from",
+        summary: ".fastgate/, its files and where each value comes from",
         body: include_str!("topics/config-files.txt"),
     },
     Topic {
         name: "selection",
-        summary: "which targets a change reaches, and why",
+        summary: "which checks a change reaches, and why",
         body: include_str!("topics/selection.txt"),
     },
     Topic {

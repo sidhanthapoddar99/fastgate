@@ -432,7 +432,11 @@ impl Lease {
 
     /// The variables a run's tools read their width from, and the lease's own name.
     pub fn env(&self) -> Vec<(String, String)> {
-        let threads = self.threads();
+        self.env_on(self.threads())
+    }
+
+    /// The same for work that has only so many of its `threads`.
+    pub fn env_on(&self, threads: u32) -> Vec<(String, String)> {
         let mut slots = std::collections::BTreeMap::<&str, u32>::new();
         for (name, slot) in self.held_asks().flat_map(|a| &a.slots) {
             let count = slots.entry(name).or_default();

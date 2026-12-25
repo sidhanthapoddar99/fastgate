@@ -94,12 +94,18 @@ impl Batch<'_> {
             until: workers.until,
             server_until: workers.until,
         };
-        let env = crate::resource_command::environment();
-        let identity = worker.answer(spec, None, &env, &self.grant.probe_check()?)?;
-        if verified.is_some_and(|v| Some(v) != identity.as_deref())
+        let changed = if spec.service.is_some() {
+            super::service::service_content(self.loaded, name, self.grant.home())?
+                != exports.generation
+        } else {
+            let env = crate::resource_command::environment();
+            let identity = worker.answer(spec, None, &env, &self.grant.probe_check()?)?;
+            verified.is_some_and(|v| Some(v) != identity.as_deref())
+                || worker.generation(spec, identity.as_deref())? != exports.generation
+        };
+        if changed
             || exports.name != name
             || spec.share != fastgate_workspace::config::keys::resource::Share::Run
-            || worker.generation(spec, identity.as_deref())? != exports.generation
         {
             return Err("shared resource generation changed before launch".into());
         }
@@ -191,12 +197,23 @@ impl Workers {
         (ready, cancel): (Instant, &std::sync::atomic::AtomicBool),
     ) -> Result<SharedTicket, ResourceFault> {
         let spec = &loaded.project.resource[name].value;
+        let from = self.until;
+        let before = match (&spec.service, &spec.release) {
+            (Some(_), None) => super::service::before(
+                loaded,
+                grant,
+                name,
+                (ready, Some(cancel)),
+                (parent.into(), self),
+            )?,
+            _ => Default::default(),
+        };
         let warm = super::warm::acquire(
             loaded,
             grant,
             name,
             None,
-            ready,
+            ready + self.until.saturating_duration_since(from),
             Some(cancel),
             super::warm::Scope {
                 parent: parent.into(),
@@ -204,6 +221,8 @@ impl Workers {
                 borrower: self,
             },
         )?;
+        // The start's own time begins after the wait for another version's run.
+        let ready = ready + self.until.saturating_duration_since(from);
         let intent = (warm.is_some() || !spec.supervised())
             .then(|| cleanup::Intent::new(grant, loaded, name, order, warm.as_ref()))
             .transpose()?;
@@ -226,11 +245,22 @@ impl Workers {
             until: ready,
             server_until: self.until,
         };
-        let mut copies = super::copies::Copies::new(1, None, &mut self.exports)?;
-        copies.attach(warm);
-        let generation = worker
-            .start(intent, spec, None, &mut copies, grant.probe_check()?)?
-            .ok_or("expected a shared resource")?;
+        let generation = if spec.service.is_some() {
+            worker.serve(
+                (loaded, name),
+                intent,
+                warm.as_ref(),
+                before.given,
+                &mut self.exports,
+                &grant.probe_check()?,
+            )?
+        } else {
+            let mut copies = super::copies::Copies::new(1, None, &mut self.exports)?;
+            copies.attach(warm);
+            worker
+                .start(intent, spec, None, &mut copies, grant.probe_check()?)?
+                .ok_or("expected a shared resource")?
+        };
         let output = Exports {
             name: name.into(),
             generation,

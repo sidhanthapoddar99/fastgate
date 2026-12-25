@@ -3,8 +3,12 @@
 use super::{StopReason, parts::Selection};
 use crate::contract::Filter;
 use fastgate_diag::{Diagnostic, codes::queue::COMMAND_NOT_RUN};
-use fastgate_workspace::config::{JobId, RunGraph, build::graph::Leaf};
+use fastgate_workspace::config::{
+    JobId, RunGraph,
+    build::graph::{Leaf, in_turn},
+};
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 /// The terminal evidence a queue adapter may give the graph.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,7 +177,10 @@ fn selected_leaves<'a>(
 /// Owns the selected jobs and fail-fast policy. The queue owns resource admission.
 pub struct Graph<H> {
     jobs: BTreeMap<JobId, Phase<H>>,
+    /// Each job stands behind those it comes after.
     order: Vec<JobId>,
+    /// The jobs that end before the tests of another one start, by that one.
+    after: BTreeMap<JobId, Vec<JobId>>,
     admission: Admission,
     fail_fast: bool,
 }
@@ -197,9 +204,16 @@ impl<H: Eq> Graph<H> {
                 }
             }
         }
+        let earlier = |id| graph.earlier(id, &order).cloned().collect::<Vec<_>>();
+        let after = order.iter().map(|id| (id.clone(), earlier(id)));
+        let after: BTreeMap<_, _> = after.filter(|(_, first)| !first.is_empty()).collect();
+        let order = in_turn(order, |one, other| {
+            after.get(one).is_some_and(|first| first.contains(other))
+        });
         Ok(Self {
             jobs,
             order,
+            after,
             admission: Admission::Open,
             fail_fast,
         })
@@ -222,9 +236,37 @@ impl<H: Eq> Graph<H> {
 
     /// Use the same order when choosing widths and when publishing each
     /// admitted wave. Preserve selection order for ties and untimed leaves.
-    pub fn longest_first(&mut self, wall: impl Fn(&JobId) -> Option<std::time::Duration>) {
-        self.order
-            .sort_by_cached_key(|id| std::cmp::Reverse(wall(id)));
+    /// A job takes as long as all that waits for it too, so it never falls behind that.
+    pub fn longest_first(&mut self, wall: impl Fn(&JobId) -> Option<Duration>) {
+        let mut times = BTreeMap::new();
+        for id in self.order.iter().rev() {
+            let later = self.after.iter().filter(|(_, first)| first.contains(id));
+            let later = later.filter_map(|(later, _)| *times.get(later)?).max();
+            let time = match (wall(id), later) {
+                (None, None) => None,
+                (own, later) => Some(own.unwrap_or_default() + later.unwrap_or_default()),
+            };
+            times.insert(id.clone(), time);
+        }
+        self.order.sort_by_key(|id| std::cmp::Reverse(times[id]));
+    }
+
+    fn earlier(&self, id: &JobId) -> impl Iterator<Item = Option<State>> {
+        let first = self.after.get(id).into_iter().flatten();
+        first.map(|first| self.state(first))
+    }
+
+    /// Whether the tests of the job may not start yet: one that it comes after has not ended. A
+    /// job that never starts holds back nobody.
+    pub fn waits(&self, id: &JobId) -> bool {
+        self.earlier(id)
+            .any(|first| matches!(first, Some(State::Ready | State::Submitted)))
+    }
+
+    /// Whether all that the job comes after has at least started. Only then may the job itself start
+    /// ahead of its tests, because it could otherwise hold what one of those needs.
+    pub fn may_prepare(&self, id: &JobId) -> bool {
+        self.earlier(id).all(|first| first != Some(State::Ready))
     }
 
     pub fn nodes(&self) -> impl Iterator<Item = &JobId> {

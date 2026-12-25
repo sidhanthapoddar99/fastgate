@@ -16,7 +16,6 @@ mod verify;
 
 pub(super) use general::{older_than_read, raise_min_version};
 pub(super) use paths::{OnDisk, lines};
-pub(super) use text::{comments as comments_of, head as file_head};
 
 use crate::config::load::{FASTIGNORE, boundary_file};
 use moving::Moving;

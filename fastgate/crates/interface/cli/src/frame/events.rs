@@ -595,7 +595,7 @@ fn retain(
     mode: Mode,
 ) {
     if let Err(error) = retention.save(doc) {
-        let cause = format!("the target explanation could not be kept: {error}");
+        let cause = format!("the explanation of the checks could not be kept: {error}");
         log::warn(doc, printed, mode.json(), cause);
     }
 }

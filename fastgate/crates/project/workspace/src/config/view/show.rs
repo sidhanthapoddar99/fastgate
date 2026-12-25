@@ -1,21 +1,27 @@
 //! `config show`: every value in force, with its source and the values it overrides.
 
-use crate::config::keys::global::{MACHINE_KEYS, PASS_LIMIT, SHARED_SECTIONS};
-use crate::config::load::{LayerKind, Loaded, LoadedGlobal};
+mod global;
+mod written;
+
+pub use global::global;
+
+use crate::config::keys::global::{PASS_LIMIT, SHARED_SECTIONS};
+use crate::config::load::{LayerKind, Loaded};
 use crate::config::tree::source::Source;
 use crate::config::tree::{Node, Value, join_index, join_key};
+use crate::config::view::files::{hide, is_secret};
 use serde::Serialize;
 use serde_json::Value as Json;
 
 /// One leaf of the config.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Row {
-    /// The dotted key, such as `defaults.tier` or `rule[2].paths`.
+    /// The dotted key, such as `checks.limit` or `api.unit.reads`.
     pub key: String,
     pub value: Json,
     pub source: Source,
-    /// When the value is not set but taken from another key, that key, such as `defaults.tier`
-    /// for a target's tier.
+    /// When the value is not set but taken from another key, that key, such as `checks.limit` for
+    /// the `api.unit.limit` of a group of tests.
     pub from_key: Option<String>,
     /// Lower layers that set this key too, highest first. Each lost to `source`.
     pub overrides: Vec<Shadow>,
@@ -33,6 +39,9 @@ pub struct Shadow {
 
 /// Every value some layer set, with its source and what it overrides.
 pub fn set_values(loaded: &Loaded) -> Vec<Row> {
+    if loaded.written().is_some() {
+        return written::set_values(loaded);
+    }
     let mut rows = Vec::new();
     leaves(&loaded.tree, &mut Vec::new(), &mut |path, node| {
         rows.push(Row {
@@ -75,22 +84,20 @@ fn mask(rows: &mut [Row]) {
             std::iter::once(&mut row.value).chain(row.overrides.iter_mut().map(|s| &mut s.value));
         for v in values {
             if let Json::String(text) = v {
-                if secret_key {
-                    *text = fastgate_base::secret::MASK.to_owned();
-                } else {
-                    *text = crate::config::secret::mask_url_passwords(text);
-                }
+                hide(text, secret_key);
             }
         }
     }
 }
 
-/// The values a view hides as secrets: each `env` or `build-env` entry whose name marks one, in every layer,
-/// overridden or not. A text that holds the config files whole, such as an export, masks them.
+/// The values a view hides as secrets: each `env` or `build-env` entry whose name marks one, in
+/// every layer and every file, overridden or not. A text that holds the config files whole, such as
+/// an export, masks them.
 pub fn secret_values(loaded: &Loaded) -> Vec<String> {
     let mut values = Vec::new();
-    for layer in &loaded.layers {
-        leaves(&layer.tree, &mut Vec::new(), &mut |path, node| {
+    let layers = loaded.layers.iter().map(|layer| &layer.tree);
+    for tree in layers.chain(loaded.levels()).chain(loaded.written()) {
+        leaves(tree, &mut Vec::new(), &mut |path, node| {
             if let (true, Json::String(text)) = (secret_path(path), node.to_json()) {
                 values.push(text);
             }
@@ -99,9 +106,26 @@ pub fn secret_values(loaded: &Loaded) -> Vec<String> {
     values
 }
 
-/// Every key in force, set or not: a key no layer set shows its built-in default, and a
-/// target's tier shows the `general.tier` it takes.
+/// Every key in force, set or not: a key that no layer set shows its built-in default, or the value
+/// that it takes from a wider key. The schemas say which those are, so a build without the
+/// `schema` feature has only the values that something sets.
 pub fn effective(loaded: &Loaded) -> Vec<Row> {
+    if loaded.written().is_some() {
+        #[cfg(feature = "schema")]
+        return written::effective(loaded);
+        #[cfg(not(feature = "schema"))]
+        return written::set_values(loaded);
+    }
+    let mut rows = typed(loaded);
+    rows.extend(derived(loaded));
+    rows.sort_by(|a, b| a.key.cmp(&b.key));
+    reserve_flags(loaded, &mut rows);
+    mask(&mut rows);
+    rows
+}
+
+/// Every key of the typed project, with what set it.
+fn typed(loaded: &Loaded) -> Vec<Row> {
     let typed = serde_json::to_value(&loaded.project).unwrap_or(Json::Null);
     let mut rows = Vec::new();
     json_leaves(&typed, &mut Vec::new(), &mut |path, value| {
@@ -119,6 +143,12 @@ pub fn effective(loaded: &Loaded) -> Vec<Row> {
             secret: secret_path(path),
         });
     });
+    rows
+}
+
+/// The values that hold for a key that nobody set, and that the typed project has not.
+fn derived(loaded: &Loaded) -> Vec<Row> {
+    let mut rows = Vec::new();
     if loaded.project.rust.test.profile.debug.is_none() {
         rows.push(Row {
             key: "rust.test.profile.debug".into(),
@@ -142,49 +172,7 @@ pub fn effective(loaded: &Loaded) -> Vec<Row> {
             });
         }
     }
-    rows.sort_by(|a, b| a.key.cmp(&b.key));
-    reserve_flags(loaded, &mut rows);
-    mask(&mut rows);
     rows
-}
-
-/// The keys that hold for the whole machine, which no project can set: every one with a value, set
-/// or not. The keys that projects share are in [`effective`] already.
-pub fn global(loaded: &LoadedGlobal) -> Result<Vec<Row>, String> {
-    let mut typed = serde_json::to_value(&loaded.global).map_err(|e| e.to_string())?;
-    if let Json::Object(sections) = &mut typed {
-        sections.retain(|name, section| machine_part(name, section));
-        if let Some(Json::Object(retention)) = sections.get_mut(PASS_LIMIT[0]) {
-            retention.remove(PASS_LIMIT[1]);
-        }
-    }
-    let mut rows = Vec::new();
-    json_leaves(&typed, &mut Vec::new(), &mut |path, value| {
-        let set = node_at(&loaded.tree, path);
-        rows.push(Row {
-            key: dotted(path),
-            value: value.clone(),
-            source: set.map_or(Source::Default, |n| n.source.clone()),
-            from_key: None,
-            overrides: Vec::new(),
-            secret: secret_path(path),
-        });
-    });
-    mask(&mut rows);
-    Ok(rows)
-}
-
-/// Takes the keys that projects share out of a section of the global config, and says whether any
-/// key is left.
-fn machine_part(name: &str, section: &mut Json) -> bool {
-    if !SHARED_SECTIONS.contains(&name) {
-        return true;
-    }
-    let Json::Object(keys) = section else {
-        return false;
-    };
-    keys.retain(|key, _| MACHINE_KEYS.contains(&join_key(name, key).as_str()));
-    !keys.is_empty()
 }
 
 /// The same key in lower layers. Rules, skipped cases and accepted findings are entries, not settings: one layer's rule `[2]` is not
@@ -265,13 +253,9 @@ enum Step {
     Index(usize),
 }
 
-/// Whether `path` is an `env` entry whose name marks a secret.
-/// A variable whose name marks a secret, in any table of variables: a test's `env` or a
-/// database's `build-env`.
+/// Whether `path` is a variable whose name marks a secret.
 fn secret_path(path: &[Step]) -> bool {
-    matches!(path, [.., Step::Key(env), Step::Key(name)]
-        if matches!(env.as_str(), "env" | "build-env" | "build_env")
-            && fastgate_base::secret::is_secret_name(name))
+    matches!(path, [.., Step::Key(parent), Step::Key(name)] if is_secret(parent, name))
 }
 
 /// The node at a path in a tree.

@@ -158,6 +158,15 @@ enum Borrower {
     Abandoned(Registration),
 }
 
+/// What a wait does when it could be one of a circle of runs that each wait for the next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Circles {
+    /// It ends at once, so the others can go on.
+    Refused,
+    /// It goes on until its time is over.
+    Outwaited,
+}
+
 impl Store {
     /// The caller closed this generation before dropping the lock, so
     /// its pin set can only shrink. Subscribe before reading it.
@@ -167,7 +176,7 @@ impl Store {
         prefixes: (&str, &str),
         until: std::time::Instant,
         recover: &dyn Fn(&Registration) -> std::result::Result<(), E>,
-        cancelled: &dyn Fn() -> bool,
+        (cancelled, circles): (&dyn Fn() -> bool, Circles),
     ) -> std::result::Result<(), E> {
         use notify::{
             EventKind, Watcher,
@@ -184,7 +193,7 @@ impl Store {
             .watch(&self.dir("leases"), crate::machine::ENTRY_WATCH)
             .map_err(|_| "cannot watch service returns")?;
         loop {
-            match self.pending_copy(requester, prefixes)? {
+            match self.pending_copy(requester, prefixes, circles)? {
                 Borrower::Clear => return Ok(()),
                 Borrower::Live => {}
                 Borrower::Abandoned(owner) => {
@@ -213,6 +222,7 @@ impl Store {
         &self,
         requester: &Registration,
         (all, wanted): (&str, &str),
+        circles: Circles,
     ) -> std::result::Result<Borrower, String> {
         let lock = self.admission().map_err(|d| d.cause)?;
         let owners = self
@@ -233,7 +243,8 @@ impl Store {
             }
             // Runs holding copies can wait only for a later registration.
             // A cycle must have a last participant, which unwinds its pins.
-            if holding
+            if circles == Circles::Refused
+                && holding
                 && owner.seq <= requester.seq
                 && (owner == *requester
                     || self

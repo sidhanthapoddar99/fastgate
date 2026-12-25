@@ -157,6 +157,17 @@ fn path(t: &PathTrace) -> Value {
     })
 }
 
+/// The same fields for a full run of a rung that has nothing to check, which passes.
+pub(crate) fn nothing() -> Vec<(&'static str, Value)> {
+    vec![
+        ("outcome", json!(outcome(Outcome::FullRun))),
+        ("run_exit", json!(0)),
+        ("targets", json!([])),
+        ("covered", json!([])),
+        ("paths", json!([])),
+    ]
+}
+
 /// The plan's own fields of the document.
 pub(crate) fn plan(compiled: &Compiled, times: &Times, plan: &Plan) -> Vec<(&'static str, Value)> {
     let covered: Vec<Value> = plan

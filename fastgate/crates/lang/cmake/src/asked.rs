@@ -154,11 +154,9 @@ impl Asked {
         Ok(Configure::Keep)
     }
 
-    /// The files outside the checkout that the call read, which a pass rests on too.
-    pub(crate) fn outside(&self, root: &Path) -> impl Iterator<Item = &String> {
-        self.files
-            .keys()
-            .filter(move |path| !Path::new(path).starts_with(root) && Path::new(path).is_file())
+    /// The files that the call read, which a pass rests on too.
+    pub(crate) fn files_read(&self) -> impl Iterator<Item = &String> {
+        self.files.keys().filter(|path| Path::new(path).is_file())
     }
 }
 

@@ -1,0 +1,7 @@
+build-type: Release
+
+configure:
+  flags:
+    - -DABSL_BUILD_TESTING=ON
+    - -DCMAKE_CXX_STANDARD=17
+    - -DABSL_GOOGLETEST_DOWNLOAD_URL=https://github.com/google/googletest/releases/download/v1.18.0/googletest-1.18.0.tar.gz

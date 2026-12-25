@@ -105,7 +105,7 @@ fn told_by(header: &str, parallel: bool, results: &mut Results<'_>) {
     // Bun takes any flag it does not know without a word.
     if parallel && !header.ends_with("PARALLEL") {
         results.warning = Some(
-            "this Bun has no `--parallel`, so `threads` and `isolate` do nothing: its files ran \
+            "this Bun has no `--parallel`, so `parallel` and `isolate` do nothing: its files ran \
              one after another and shared their globals"
                 .to_owned(),
         );

@@ -43,7 +43,7 @@ const KEYS: &[(&str, &str)] = &[
     ("executable", "'a'"),
     ("version", "'1.0.0'"),
     ("project-file", "'a'"),
-    ("args", "['a']"),
+    ("args", "['--a']"),
     ("parts", "['a']"),
     ("trimpath", "true"),
     ("lib", "true"),
@@ -107,6 +107,7 @@ fn a_key_another_runner_reads_is_refused_by_name() {
                 "doc",
                 "case-wrap",
                 "profile",
+                "args",
             ],
         ),
     ];

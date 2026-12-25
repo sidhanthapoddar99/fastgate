@@ -122,6 +122,8 @@ fn a_project_without_a_table_has_none_and_an_unreadable_one_is_an_error() {
     assert!(Table::load(folder.path()).is_err());
     std::fs::write(folder.path().join(super::FILE), "[rust]\n\"a\" = [\"x\"]\n").expect("table");
     assert!(Table::load(folder.path()).expect("a table").is_some());
+    std::fs::write(folder.path().join(super::GROUPS_SAY), "").expect("the new form");
+    assert_eq!(Table::load(folder.path()).expect("a table left over"), None);
 }
 
 #[test]

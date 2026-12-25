@@ -7,7 +7,7 @@ use crate::session::{
 };
 use fastgate_diag::{Code, Diagnostic, codes::run::CANNOT_START};
 use fastgate_exec::isolation::{KILLED_FOR_MEMORY, killed_for_memory};
-use fastgate_exec::process::capture::Sink;
+use fastgate_exec::process::capture::{Failed, Sink};
 use serde::{Deserialize, Serialize};
 use std::{
     cell::OnceCell,
@@ -134,19 +134,18 @@ pub(super) fn secrets(command: &Command) -> Redactor {
     Redactor::from_process_and(given).with_arguments(&args)
 }
 
-/// Why the resource `name` no longer serves after a kill for memory, and the key to change. The
-/// memory that `command` was given is what the resource's file sets.
+/// Why the resource `name` no longer serves after a kill for memory, and the key to change.
 pub(super) fn killed(name: &str, command: &Command) -> String {
     let set = command
         .get_envs()
         .find(|(name, _)| *name == "FASTGATE_MEMORY")
         .and_then(|(_, value)| value?.to_str()?.parse().ok())
         .map(fastgate_base::format::bytes);
-    let key = match set {
-        Some(size) => format!("Its file sets `memory` to {size}, so raise it"),
-        None => "Set `memory` in its file to what the service needs".to_owned(),
-    };
-    format!("resource `{name}` was {KILLED_FOR_MEMORY}. {key}")
+    let had = set.map_or_else(String::new, |size| format!(", with {size} for it"));
+    format!(
+        "resource `{name}` was {KILLED_FOR_MEMORY}{had}. Raise `container-memory` under \
+         `resources` in ~/.fastgate/fastgate.yaml"
+    )
 }
 
 /// The fault for a kill that `said`, what `command` printed, reports. fastgate sees no kill in a
@@ -269,7 +268,15 @@ pub(super) fn diagnostic(
     t: &In<'_>,
     why: ResourceFault,
 ) -> (Diagnostic, String) {
-    let needs = t.run.resources.join(", ");
+    let loaded = req.languages.resources.map(|(loaded, _)| loaded);
+    let shown = |name: &'_ String| loaded.map_or(name.clone(), |all| all.shown(name).to_owned());
+    let needs = t
+        .run
+        .resources
+        .iter()
+        .map(shown)
+        .collect::<Vec<_>>()
+        .join(", ");
     let error = why.hide(&req.redactor).error(&CANNOT_START, |why| {
         format!("target {} needs resources {needs}: {why}", t.name)
     });
@@ -316,6 +323,10 @@ pub(super) fn add_kills(faults: &mut Vec<ResourceFault>, kills: Vec<ResourceFaul
 impl super::Workers {
     pub(in crate::session) fn close(self, req: &Request<'_>, t: &In<'_>, mut leaf: Leaf) -> Leaf {
         let mut faults = std::mem::take(&mut fastgate_base::sync::lock(&self.retirement).startup);
+        if !self.waits.is_empty() {
+            // A log that takes no more lines only says less.
+            let _ = append(&leaf.report.log, &format!("{}\n", self.waits.join("\n")));
+        }
         let ended = self.retire_for_run(req, req.languages.resources.map(|(_, g)| g), leaf.retired);
         if !ended.faults.is_empty() {
             leaf.retired = false;
@@ -343,6 +354,24 @@ impl super::Workers {
         }
         leaf
     }
+}
+
+/// `what`, with what kept the end of a command from being proved.
+pub(super) fn unproved<T>(what: &str, exit: std::result::Result<T, Failed>) -> String {
+    let why = match exit {
+        Ok(_) => return what.to_owned(),
+        Err(Failed::Start(why) | Failed::Incomplete(why)) => why,
+        Err(Failed::Refused(why) | Failed::NoRoom(why)) => why.cause.clone(),
+        Err(Failed::Timeout(limit)) => {
+            let limit = u64::try_from(limit.as_millis()).unwrap_or(u64::MAX);
+            format!(
+                "it did not start within {}",
+                fastgate_base::format::duration(limit)
+            )
+        }
+        Err(Failed::InvalidText) => "its output is no text".to_owned(),
+    };
+    format!("{what}: {why}")
 }
 
 #[cfg(test)]

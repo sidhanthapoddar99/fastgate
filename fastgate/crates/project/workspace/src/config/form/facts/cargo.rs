@@ -1,0 +1,145 @@
+//! The packages of a Cargo workspace, read from the manifests, as `cargo metadata` would name them.
+
+use super::{Base, Facts, Globs, Package};
+use crate::init::tree::{join, resolve, upward, within};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use toml::{Table, Value};
+
+const MANIFEST: &str = "Cargo.toml";
+
+impl Facts<'_> {
+    /// The folder of the workspace that holds the package in `folder`, or the folder itself.
+    pub(crate) fn cargo_workspace(&self, folder: &str) -> String {
+        let holds = |above: &&str| {
+            let manifest = self.toml(&join(above, MANIFEST));
+            let section = manifest.as_ref().and_then(|table| table.get("workspace"));
+            section.is_some_and(|section| {
+                let left_out = strings(section, "exclude");
+                *above == folder || !left_out.iter().any(|out| within(folder, &join(above, out)))
+            })
+        };
+        upward(folder).find(holds).unwrap_or(folder).to_owned()
+    }
+
+    /// The names of the workspace's packages that `paths` hold: those whose manifest they take, and the one
+    /// around a glob that starts inside it.
+    pub(crate) fn cargo_packages(&self, workspace: &str, paths: &Globs) -> Vec<String> {
+        let all = self.members(workspace);
+        let around = |base: &Base| {
+            let mut around = all
+                .iter()
+                .filter(|package| within(&base.path, &package.folder));
+            let first = around.next()?;
+            let nearest = around.fold(first, |a, b| match b.folder.len() > a.folder.len() {
+                true => b,
+                false => a,
+            });
+            Some(nearest.folder.clone())
+        };
+        let around: BTreeSet<_> = paths.bases.iter().filter_map(around).collect();
+        let held = |package: &&Package| {
+            paths.holds(&join(&package.folder, MANIFEST)) || around.contains(&package.folder)
+        };
+        let held = all.iter().filter(held);
+        held.map(|package| package.name.clone()).collect()
+    }
+
+    /// Every member: the ones that the workspace names, and each package inside it that one of
+    /// them depends on by its path, which Cargo takes in by itself.
+    fn members(&self, workspace: &str) -> Arc<Vec<Package>> {
+        if let Some(known) = self.packages.borrow().get(workspace) {
+            return Arc::clone(known);
+        }
+        let (mut found, mut open) = (BTreeMap::new(), self.named_members(workspace));
+        let mut seen = BTreeSet::new();
+        while !open.is_empty() {
+            open.retain(|folder| seen.insert(folder.clone()));
+            let manifests: Vec<_> = open.iter().map(|at| join(at, MANIFEST)).collect();
+            self.read_tables(&manifests);
+            for (folder, manifest) in std::mem::take(&mut open).into_iter().zip(&manifests) {
+                let Some(manifest) = self.toml(manifest) else {
+                    continue;
+                };
+                let mut paths = Vec::new();
+                local_paths(&manifest, &mut paths);
+                let near = paths.iter().filter_map(|path| resolve(&folder, path));
+                open.extend(near.filter(|at| within(at, workspace)));
+                let package = manifest.get("package");
+                let name = package.and_then(|package| package.get("name")?.as_str());
+                if let Some(name) = name {
+                    found.insert(folder, name.to_owned());
+                }
+            }
+        }
+        let packages = found.into_iter();
+        let packages = packages.map(|(folder, name)| Package { name, folder });
+        let packages = Arc::new(packages.collect());
+        self.packages
+            .borrow_mut()
+            .insert(workspace.to_owned(), Arc::clone(&packages));
+        packages
+    }
+
+    /// The workspace's own folder and each one that its manifest names.
+    fn named_members(&self, workspace: &str) -> Vec<String> {
+        let mut folders = vec![workspace.to_owned()];
+        if let Some(manifest) = self.toml(&join(workspace, MANIFEST))
+            && let Some(section) = manifest.get("workspace")
+        {
+            let left_out = strings(section, "exclude");
+            let named = strings(section, "members");
+            let named = named.iter().flat_map(|glob| self.expand(workspace, glob));
+            let out = |at: &String| left_out.iter().any(|out| within(at, &join(workspace, out)));
+            folders.extend(named.filter(|at| !out(at)));
+        }
+        folders
+    }
+
+    /// The folders that one entry of `members` names.
+    fn expand(&self, workspace: &str, glob: &str) -> Vec<String> {
+        let mut folders = vec![workspace.to_owned()];
+        for part in glob.split('/').filter(|part| !matches!(*part, "" | ".")) {
+            if !part.contains(['*', '?', '[']) {
+                folders = folders.iter().map(|folder| join(folder, part)).collect();
+                continue;
+            }
+            let Ok(matcher) = globset::Glob::new(part) else {
+                return Vec::new();
+            };
+            let matcher = matcher.compile_matcher();
+            let inside = |folder: &String| {
+                let names = self.folders(folder).into_iter();
+                let names = names.filter(|name| matcher.is_match(name));
+                names.map(|name| join(folder, &name)).collect::<Vec<_>>()
+            };
+            folders = folders.iter().flat_map(inside).collect();
+        }
+        folders
+    }
+}
+
+fn strings(section: &Value, key: &str) -> Vec<String> {
+    let list = section.get(key).and_then(Value::as_array);
+    let texts = list.into_iter().flatten().filter_map(Value::as_str);
+    texts.map(str::to_owned).collect()
+}
+
+/// The `path` of every dependency in a manifest, whichever table names it.
+fn local_paths(manifest: &Table, out: &mut Vec<String>) {
+    for (key, value) in manifest {
+        let Value::Table(table) = value else {
+            continue;
+        };
+        if key.ends_with("dependencies") {
+            let paths = table
+                .values()
+                .filter_map(|entry| entry.get("path")?.as_str());
+            out.extend(paths.map(str::to_owned));
+        } else if matches!(key.as_str(), "workspace" | "target")
+            || table.values().any(Value::is_table)
+        {
+            local_paths(table, out);
+        }
+    }
+}

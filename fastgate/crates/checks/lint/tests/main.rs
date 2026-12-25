@@ -13,6 +13,10 @@ mod evidence;
 #[cfg(unix)]
 mod inputs;
 #[cfg(unix)]
+mod program_above;
+#[cfg(unix)]
+mod remarks;
+#[cfg(unix)]
 mod report_limits;
 #[cfg(unix)]
 mod run;

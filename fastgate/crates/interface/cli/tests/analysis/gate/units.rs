@@ -56,7 +56,10 @@ fn a_gate_without_units_cannot_pass_and_names_the_missing_rungs() {
             (&"FG9014".into(), &"error".into())
         );
         assert!(
-            said["cause"].as_str().unwrap().contains("under `[gate]`"),
+            said["cause"]
+                .as_str()
+                .unwrap()
+                .contains("`gate: { without: ["),
             "{said}"
         );
     }
@@ -117,10 +120,10 @@ fn a_rung_left_out_must_have_no_unit() {
     let sample = leaving_out(&["app-lint"], r#"["lint"]"#);
     let out = sample.run(&["gate", "--all"]);
     let said = format!("{}{}", stdout(&out), stderr(&out));
-    assert_eq!(code(&out), 3, "{said}");
+    assert_eq!(code(&out), 2, "{said}");
     assert!(said.contains("FG2013"), "{said}");
     assert!(
-        said.contains("`gate.without` names lint, but the target `app-lint`"),
+        said.contains("has no `lint`, but it has the check `app-lint`"),
         "{said}"
     );
 }

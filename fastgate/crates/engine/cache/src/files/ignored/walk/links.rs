@@ -24,7 +24,8 @@ impl Walk<'_> {
     /// for folders that the config does not lift.
     pub(super) fn omit_listed(&mut self, path: &str, folder: bool) -> Result<(), Stop> {
         let rules = &self.look.exclude;
-        let excluded = || rules.skips(path.as_ref(), true) && !self.globs.lifts(path, true, rules);
+        let excluded =
+            || rules.skips(path.as_ref(), true) && !self.globs(path).lifts(path, true, rules);
         if !self.globs.scoped() || !folder && excluded() {
             return Ok(());
         }

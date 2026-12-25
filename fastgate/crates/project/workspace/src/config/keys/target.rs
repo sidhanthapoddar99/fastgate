@@ -76,6 +76,18 @@ macro_rules! definitions {
             /// Vitest, Jest and Bun: the test folders or files to run, as the tool takes them.
             #[serde(default)]
             pub paths: Vec<Sourced<String>>,
+            /// Clippy also checks tests, examples and benches.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[cfg_attr(feature = "schema", schemars(skip))]
+            pub all_targets: Option<Sourced<bool>>,
+            /// Clippy leaves out the packages of other people.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[cfg_attr(feature = "schema", schemars(skip))]
+            pub no_deps: Option<Sourced<bool>>,
+            /// The words that pytest's own settings add to `args`, as the loader read them.
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            #[cfg_attr(feature = "schema", schemars(skip))]
+            pub settings_args: Vec<Sourced<String>>,
             $($settings)*
         }
 
@@ -117,6 +129,10 @@ definitions! {
     /// Only a gate with nothing else to run reuses its green result, for up to 24 hours.
     #[serde(default)]
     pub cache_inputs: CacheInputs,
+    /// Which earlier passes it may reuse, where that is not what `cache.reuse` says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub reuse: Option<Sourced<super::reuse::Reuse>>,
     /// Whether a pass made in one checkout serves the others of the repository. Set `false` when
     /// the checkout's own path can change the result. Default `true`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -212,6 +228,14 @@ definitions! {
         "type": "string", "minLength": 3, "pattern": r"^([_\p{Alphabetic}][_\p{Alphabetic}\p{N}]*::)+$"
     })))]
     pub case_prefixes: Option<Sourced<Vec<String>>>,
+    /// For a Rust runner: parts of names. A test that holds one runs, beside `case-prefixes`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub only: Vec<Sourced<String>>,
+    /// For a Rust runner: modules and parts of names whose tests do not run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub except: Vec<Sourced<String>>,
     /// For a Rust runner: whether cases marked `#[ignore]` run.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run_ignored: Option<RunIgnored>,
@@ -330,6 +354,23 @@ definitions! {
     /// Steps, by name, that run before this target, once per run.
     #[serde(default)]
     pub needs: Vec<Sourced<String>>,
+    /// The blocks of recipes whose files it reads, by their full names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub recipes: Vec<Sourced<String>>,
+    /// The checks, by their full names, whose end its tests wait for when they are in the same run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub after: Vec<Sourced<String>>,
+    /// Variables of its tests whose text names a variable of its services, such as
+    /// `{DATABASE_URL}?schema=a`. Only the tests get them, with the values of their own copies.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub resource_env: BTreeMap<String, Sourced<String>>,
+    /// What each program that it starts gets for its own, by the variable that gets it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub request: BTreeMap<String, Sourced<super::recipe::Requested>>,
     /// Which runs include this target.
     #[serde(default)]
     pub selection: Selection,
@@ -342,6 +383,11 @@ definitions! {
     /// Globs of paths that select this target whatever their owner, even when a rule ignores them.
     #[serde(default)]
     pub reads: Vec<Sourced<String>>,
+    /// Whether a `custom` says what its command opens, also when that is nothing. Other checks have
+    /// no answer. A pass counts the files that follow from it, and not the answer.
+    #[serde(default, skip_serializing)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub says_reads: Option<bool>,
     /// Project-relative files or globs of files that the target writes again during its run,
     /// from its keyed inputs, such as a fixture that a test edits and puts back, or files a test
     /// generates again. Each file is an input, counted by its content at the start also where Git

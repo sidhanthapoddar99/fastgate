@@ -182,11 +182,12 @@ pub(crate) fn insights() -> ProjectInsights {
             ("longest_ms".into(), 152_000),
             ("runs".into(), 12),
         ]),
-        message: "Set `timeout = \"15m\"` for api. It is 2h now, in `fastgate.toml` line 31, and \
-                  the longest of 12 full runs over 4 days took 2m32s. So a target that hangs \
+        message:
+            "Set `limit: 15m` for api. It is 2h now, in `.fastgate/boundaries/api.yaml` line 6, \
+                  and the longest of 12 full runs over 4 days took 2m32s. So a target that hangs \
                   holds a run up for 2h00m."
-            .into(),
-        next: ["fastgate", "config", "explain", "--", "api", "timeout"]
+                .into(),
+        next: ["fastgate", "config", "explain", "--", "api", "limit"]
             .map(str::to_owned)
             .into(),
         strength: 7_200_000,

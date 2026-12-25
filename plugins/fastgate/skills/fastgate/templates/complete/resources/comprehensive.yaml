@@ -1,0 +1,77 @@
+# To look things up, not to copy: every option of a resource file, once. For a database, copy
+# templates/resources/database.yaml; for other services, start from services.yaml beside it.
+description: What the tests need running   # normal: none
+
+# ── FOR ALL SERVICES (a service's own value wins) ────────────
+args: { seed: small }               # values for "{seed}"; a boundary can give others
+env: { LOG_LEVEL: warn }            # variables of the commands
+
+services:
+  shop:                             # just a name: comprehensive.shop
+    description: The shop's own server   # normal: none
+
+    # ── WHAT IT WAITS FOR ────────────────────────────────────
+    depends-on: [worker]            # services of this file that start first and end last
+
+    # ── WHAT IT ASKS FOR ─────────────────────────────────────
+    request:                        # fastgate gives a value, and you name the variable
+      SHOP_PORT: port               # a free port
+      SHOP_NAME: name               # a name that nobody else uses
+      SHOP_DATA: folder             # an empty folder, deleted afterwards
+                                    # it keeps them for as long as it lives
+
+    # ── WHAT IT RUNS ─────────────────────────────────────────
+    run:                            # once, and again when something that it counts changes. Every
+                                    # command starts in the main folder; a script may leave it
+      - [go, build, -o, bin/shop, ./tools/shop]
+      - [sh, shop.sh, start]        # starts something that stays on
+      - [sh, shop.sh, fill, "{seed}"]
+    ready: [sh, shop.sh, ready]     # asked once in each run; when it fails, `cleanup` and `run`
+                                    # follow. Normal: a port of `request` answers
+    refresh:                        # makes the data new: in each run before the first use, and
+                                    # when a boundary asks. The short form is only the list
+      run:
+        - [sh, shop.sh, copy]
+      several: true                 # makes $FASTGATE_COPIES of them in one call, each with a
+                                    # file of its own, $FASTGATE_ENV.1, .2, ...; normal: false
+      cleanup:                      # ends one copy after its test; normal: none
+        - [sh, shop.sh, drop]
+    cleanup:                        # ends what `run` started: when nobody needs it, after a
+                                    # crash, and before it starts anew
+      - [sh, shop.sh, remove]       # must do no harm when it runs twice
+
+    # ── WHAT THE TESTS GET ───────────────────────────────────
+    env:                            # wins over the one at the top, name by name
+      SHOP_URL: "http://127.0.0.1:{SHOP_PORT}"
+    export: [SHOP_URL]              # only these names reach the tests
+
+    # ── WHAT IT USES ─────────────────────────────────────────
+    reads: [tools/shop/**, go.mod]  # the files that the commands open
+    writes: [bin/shop]              # what it makes in the project; normal: none
+    args: { seed: large }           # wins over the one at the top
+    at-once: 40                     # so many tests may use it at once; normal: no limit
+
+    # ── ONLY FOR AN EXCEPTION ────────────────────────────────
+    limit: 5m                       # for the commands; normal: 60m
+    reuse: false                    # a check that uses it runs every time; normal: true
+
+  worker:
+    run:
+      - run: [bin/worker]
+        background: true            # it keeps running: fastgate watches it and ends it, so it
+                                    # needs no `cleanup`. It lives for one run; normal: false
+
+  payments:                         # something that already runs elsewhere has no `run`
+    reads: []                       # its script opens nothing else
+    refresh:
+      - [sh, .fastgate/scripts/token.sh]
+    export: [PAYMENTS_URL, PAYMENTS_TOKEN]
+
+# ── GOOD TO KNOW ─────────────────────────────────────────────
+# A script sets a variable by adding NAME=value to the file $FASTGATE_ENV.
+# "{name}" is a value of `args`, `request` or `env`. Keep the quotes. {{ and }} are braces.
+# {project}, the full path of this checkout, and the values of `request` never count.
+# $FASTGATE_MEMORY is what fastgate keeps free for the service, in bytes.
+# Groups that want the same service share it, also from several worktrees: the same `reads`,
+# scripts, `args` and settings. One with `writes` or `background` is not shared.
+# A script that a command names counts by itself. What the script opens goes in `reads`.

@@ -1,0 +1,7 @@
+paths: [worker/**]
+uses: [shared]
+language: go
+env: { GOFLAGS: -race }
+
+custom:
+  vet: { type: lint, root: worker, run: [go, vet, ./...], reads: [] }

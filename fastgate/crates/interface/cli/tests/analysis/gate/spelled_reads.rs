@@ -121,7 +121,7 @@ fn edited_during_the_last_rung(ignored: bool) {
         let tests = &doc["rungs"][2]["details"]["targets"][0];
         assert_eq!(tests["reused"].is_object(), reused, "{doc:#}");
         assert_eq!(statuses(&doc), ["passed"; 4], "{doc:#}");
-        refused(&doc, SETTINGS, "check rung");
+        refused(&doc, SETTINGS, "checks after the tests");
     }
 }
 

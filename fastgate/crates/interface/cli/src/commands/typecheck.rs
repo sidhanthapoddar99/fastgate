@@ -16,15 +16,15 @@ pub(crate) const SPEC: Spec = Spec {
         examples: &[
             Example {
                 run: "fastgate typecheck --json",
-                does: "Typecheck the units reached by working tree changes since HEAD",
+                does: "Check the types of what the uncommitted changes reach",
             },
             Example {
-                run: "fastgate typecheck --changed main python-types --config fastgate.toml --tier fast --budget 1m --set test.fail-fast=false",
-                does: "Run one unit for changes since the merge base with main",
+                run: "fastgate typecheck --changed main api.typecheck --config .fastgate/fastgate.yaml --case-limit 1m --limit 30m --set checks.fail-fast=false",
+                does: "Run one type check, when the changes since the merge base with main reach it",
             },
             Example {
                 run: "fastgate typecheck --no-cache",
-                does: "Run the units fresh, also those that their last pass would answer",
+                does: "Run the type checks fresh, also those that their last pass would answer",
             },
         ],
         failing: &[Example {
@@ -44,8 +44,8 @@ pub(crate) const SPEC: Spec = Spec {
 
 fn command() -> Command {
     native_check::command(Kind::Typecheck)
-        .about("Typecheck affected units under a machine lease")
-        .long_about("Select units from changes since the merge base of the given ref and HEAD, including staged and working tree edits. Each selected checker runs its full unit under the machine budget. A tsc, mypy, ty or Clippy unit is answered from its last pass while nothing it can read changed.")
+        .about("Check the types of what the changes reach")
+        .long_about("Run the type checks that the changes reach. The changes are those since the merge base of the given ref and HEAD, committed or not. Each check reads its whole code and waits its turn in the queue. One of tsc, mypy, ty or Clippy answers from its last pass while nothing that it can read changed.")
 }
 
 fn run(ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {

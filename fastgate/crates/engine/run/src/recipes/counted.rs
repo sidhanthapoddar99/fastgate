@@ -1,0 +1,219 @@
+//! The files whose content counts for a block. Its key is made of them, and a change of one selects
+//! every check behind the block, by the same rule.
+
+use super::Blocks;
+use super::code::{Code, may_be_code};
+use super::files::{self, Caches};
+use super::moment::{Moment, Names};
+use super::record::Record;
+use crate::verdict_cache::{each_word, named_paths};
+use fastgate_base::path::{project_path, slashes};
+use fastgate_cache::input::{InputKind, recheck_input};
+use fastgate_workspace::config::{Block, Filled};
+use fastgate_workspace::select::Pattern;
+use fastgate_workspace::select::chosen::{Chosen, taken};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+/// What a block says of the files that it opens: its `reads`, and what its commands name.
+pub(super) struct Said {
+    reads: Option<Chosen>,
+    /// Files and folders.
+    named: BTreeSet<String>,
+}
+
+impl Said {
+    /// Whether a file that Git lists, or listed, counts.
+    fn holds(&self, path: &str) -> bool {
+        self.reads.as_ref().is_some_and(|reads| reads.holds(path))
+            || self.named.iter().any(|named| files::covers(named, path))
+    }
+}
+
+impl Blocks<'_> {
+    pub(super) fn said(&self, block: &Block, filled: &Filled) -> Said {
+        Said {
+            reads: chosen(&block.reads),
+            named: self.named_by(block, filled),
+        }
+    }
+
+    /// Every file whose content counts for the block: each that it says and Git lists, those that
+    /// `reads` name in full although Git ignores them, and its code.
+    pub(super) fn counted(
+        &self,
+        (block, filled): (&Block, &Filled),
+        code: &Code,
+        names: &Names,
+    ) -> Result<BTreeSet<PathBuf>, String> {
+        let said = self.said(block, filled);
+        let mut paths = self.unlisted(block, &said, names)?;
+        let is_file = |name: &&String| !names.leads_to_folder(self.root, name);
+        let listed = names.all.iter().filter(|name| said.holds(name));
+        paths.extend(listed.filter(is_file).cloned());
+        let makes = self.makes(block);
+        paths.retain(|path| !makes(path));
+        let paths = paths.iter().map(|path| self.root.join(path));
+        Ok(paths.chain(code.files.iter().cloned()).collect())
+    }
+
+    /// The files that the block says and that are in no list of Git: those behind a link to a
+    /// folder, because Git lists the link alone, and those that `reads` name in full.
+    pub(super) fn unlisted(
+        &self,
+        block: &Block,
+        said: &Said,
+        names: &Names,
+    ) -> Result<BTreeSet<String>, String> {
+        let folders = names.folders(self.root).filter(|name| said.holds(name));
+        let ignored = plain(block).filter(|name| !names.has_below(name));
+        let mut found = BTreeSet::new();
+        for name in folders.chain(ignored) {
+            found.extend(files::below(self.root, name, Caches::Pass)?);
+        }
+        let makes = self.makes(block);
+        found.retain(|path| !makes(path));
+        Ok(found)
+    }
+
+    /// The first of `changed`, paths from the project's main folder, that counts for the block, or
+    /// a file that Git ignores and that changed since the block ran here.
+    pub(super) fn moved_by(
+        &self,
+        name: &str,
+        changed: &[String],
+        moment: &Moment,
+    ) -> Option<String> {
+        let block = self.block(name);
+        let record = self.record(name, moment);
+        let makes = self.makes(block);
+        let changed: Vec<&String> = changed.iter().filter(|path| !makes(path)).collect();
+        if let Some(first) = changed.first() {
+            let moved = match block.reads_unknown() {
+                Some(_) => Some((*first).clone()),
+                // Without an answer of its tools nobody knows its inputs.
+                None => (self.first_of(block, &changed, record.as_deref(), moment))
+                    .unwrap_or_else(|_| Some((*first).clone())),
+            };
+            if moved.is_some() {
+                return moved;
+            }
+        }
+        self.ignored_moved(block, record.as_deref()?, moment)
+    }
+
+    fn first_of(
+        &self,
+        block: &Block,
+        changed: &[&String],
+        record: Option<&Record>,
+        moment: &Moment,
+    ) -> Result<Option<String>, String> {
+        let first = |counts: &dyn Fn(&str) -> bool| {
+            let first = changed.iter().find(|path| counts(path));
+            first.map(|path| (**path).clone())
+        };
+        let filled = self.filled(block)?;
+        let said = self.said(block, &filled);
+        let before = record.iter().flat_map(|record| &record.inputs);
+        let before: BTreeSet<&Path> = before.map(|stamp| stamp.key().0).collect();
+        // What is gone is in no list of today, so the names in the config say it.
+        let named = chosen(&block.selectors());
+        let gone = |path: &str| {
+            let named = named.as_ref().is_some_and(|named| named.holds(path));
+            named && !self.root.join(path).exists()
+        };
+        let known = |path: &str| said.holds(path) || before.contains(Path::new(path)) || gone(path);
+        if let Some(path) = first(&known) {
+            return Ok(Some(path));
+        }
+        let scripts = self.scripts_behind((block, &filled), moment)?;
+        let in_code = |code: &Code| first(&|path| code.files.contains(&self.root.join(path)));
+        let path = in_code(&scripts);
+        if path.is_some() || !changed.iter().any(|path| may_be_code(block, path)) {
+            return Ok(path);
+        }
+        let names = moment.names(self.loaded)?;
+        let standing = record.and_then(|record| self.standing(block, record, moment));
+        match standing {
+            Some(code) => Ok(in_code(code)),
+            None => Ok(in_code(&self.of_language((block, &filled), names)?)),
+        }
+    }
+
+    /// A file that Git ignores and `reads` name in full. No list of changes holds it.
+    fn ignored_moved(&self, block: &Block, record: &Record, moment: &Moment) -> Option<String> {
+        let kept = |name: &&String| {
+            let mut stamps = record.inputs.iter();
+            stamps.find(|stamp| stamp.key() == (Path::new(name.as_str()), InputKind::Content))
+        };
+        let mut moved = plain(block).filter(|name| {
+            kept(name).is_some_and(|stamp| {
+                let path = self.root.join(name);
+                let now = recheck_input(self.root, path, InputKind::Content, Some(stamp));
+                now.is_ok_and(|now| now.digest() != stamp.digest())
+            })
+        });
+        moved
+            .find(|name| {
+                let names = moment.names(self.loaded);
+                names.is_ok_and(|names| names.all.binary_search(name).is_err())
+            })
+            .cloned()
+    }
+
+    /// Whether the block writes a path itself, so it is no input of it.
+    pub(super) fn makes(&self, block: &Block) -> impl Fn(&str) -> bool + use<> {
+        let writes = chosen(&block.writes);
+        move |path| writes.as_ref().is_some_and(|writes| writes.holds(path))
+    }
+
+    /// The files of the project that the commands name.
+    pub(super) fn scripts(&self, block: &Block, filled: &Filled) -> BTreeSet<String> {
+        let mut named = self.named_by(block, filled);
+        named.retain(|path| self.root.join(path).is_file());
+        named
+    }
+
+    /// The files and folders of the project that the commands and the variables name, whether or not
+    /// they are there, but never the whole project.
+    fn named_by(&self, block: &Block, filled: &Filled) -> BTreeSet<String> {
+        let texts = filled.run.iter().flatten().chain(filled.env.values());
+        let mut found = BTreeSet::new();
+        let folder = self.root.join(&block.root);
+        for word in texts.flat_map(|text| each_word(text)) {
+            let paths = named_paths(self.root, &folder, word);
+            found.extend(paths.iter().filter_map(|path| slashes(path)));
+        }
+        found
+    }
+
+    /// `word` of a command as a file or folder of the project, when it is one.
+    pub(super) fn named(&self, block: &Block, word: &str) -> Option<String> {
+        if word.is_empty() || word.contains(['\0', '\n']) {
+            return None;
+        }
+        let word = match Path::new(word).is_absolute() {
+            true => word.to_owned(),
+            false => format!("{}/{word}", block.root),
+        };
+        let word = if Path::new(&word).starts_with(self.root) {
+            &word
+        } else {
+            word.trim_start_matches('/')
+        };
+        let path = project_path(self.root, word)?;
+        let named = !path.is_empty() && self.root.join(&path).exists();
+        named.then_some(path)
+    }
+}
+
+fn chosen(globs: &[Pattern]) -> Option<Chosen> {
+    Chosen::new(globs, "a recipe's files", &mut Vec::new())
+}
+
+/// The names in `reads` that are no patterns.
+fn plain(block: &Block) -> impl Iterator<Item = &String> {
+    let globs = taken(&block.reads).map(|glob| &glob.glob);
+    globs.filter(|glob| !files::is_glob(glob))
+}

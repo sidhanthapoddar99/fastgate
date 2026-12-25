@@ -1,0 +1,56 @@
+# To look things up, not to copy: every option of .fastgate/fastgate.yaml, once. A project's own
+# file holds only what differs from the normal values. An empty file is a good one.
+min-version: 0.9.0                  # the oldest fastgate that may read this config; normal: any
+id: shop                            # the project's name in fastgate's home; normal: its Git folder
+
+# ── THE NORMAL VALUES OF EVERY CHECK (a boundary writes only an exception) ──
+checks:
+  limit: 60m                        # one whole check; normal: 60m
+  case-limit: 30s                   # one single test; normal: 30s
+  parallel: true                    # may tests and tools use several threads? normal: true
+  fail-fast: true                   # stop after the first red test; normal: true
+  reuse: true                       # true, whole (only whole checks), false; normal: true
+  wrap: [mise, exec, --]            # goes before every program that fastgate starts; normal: none
+  env: { APP_MODE: test }           # every check gets these; recipes and services don't
+  variables:                        # what the checks see of your shell
+    mode: inherit                   # inherit, strict (only `keep`, `env` and what tools need)
+    keep: [PAYMENTS_KEY]            # always handed on, to recipes and services too
+    remove: [EDITOR_SESSION]        # never handed on
+  data-names:                       # words in a script that are data and no program
+    scripts/copy.ts: [build]
+
+# ── THE GATE AND THE MERGE ───────────────────────────────────
+gate:
+  without: [typecheck]              # this project has none, on purpose: lint, typecheck
+
+merge:                              # for `fastgate merge`
+  into: main                        # the branch that takes the work
+  version: [scripts/set-version.sh, "{base}"]     # raises the version, in the same merge
+  after: [scripts/after-merge.sh, "{commit}"]     # runs when the merge is done
+
+# ── KNOWN HOLES IN THE PACKAGES ──────────────────────────────
+vulnerabilities:
+  fail-on: high                     # stops the gate: none, low, medium, high, critical
+  exclude: [old/bun.lock]           # lock files that don't count
+  development: false                # do development packages count?
+  accept:                           # one hole that you live with, for a while
+    - id: CVE-2021-44906
+      package: minimist
+      reason: only a script of ours uses it, with fixed words
+      until: 2027-03-01
+
+# ── A WARNING THAT STOPS THE GATE ────────────────────────────
+strict: [unowned-code]              # a changed file that belongs to no boundary makes it red;
+                                    # documents and files in .fastignore don't count
+
+# ── WARNINGS TO SWITCH OFF ───────────────────────────────────
+quiet:
+  - project-dir-check               # any warning about the folder where fastgate was started
+  - outside-boundaries              # started in a folder that no boundary owns
+  - other-boundary                  # the run checks only other boundaries than this folder's
+  # - unowned-code                  # a code file belongs to no boundary; not with `strict`
+  - tracked-ignored                 # Git tracks a file that fastgate leaves out by itself
+  - force-include                   # .fastignore brings back a file that fastgate leaves out
+  - ignored-read                    # a test opened an ignored file that nothing names
+  - unwatched-folder                # some ignored files could not be watched
+  - runtime-watch                   # this computer can't show what a test opens

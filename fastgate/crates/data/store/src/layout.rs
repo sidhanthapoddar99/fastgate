@@ -4,6 +4,7 @@
 //! Checkout-bound build caches stay beside each project. Go's trimmed build cache is shared
 //! across worktrees, so it has its own share here.
 
+use fastgate_base::config_files::MAIN;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -67,7 +68,7 @@ impl Area {
     /// The entry's name inside the home.
     pub const fn name(self) -> &'static str {
         match self {
-            Self::Config => "fastgate.toml",
+            Self::Config => MAIN,
             Self::Store => "store-v2.sqlite",
             Self::Cache => "cache",
             Self::Queue => "queue",
@@ -142,7 +143,7 @@ impl Area {
             Self::Resources => "private external resource handles and verified stop commands",
             Self::Db => "each test database server's state, one folder per server",
             Self::Tui => {
-                "the live view's own settings, such as its colour theme, kept out of fastgate.toml \
+                "the live view's own settings, such as its colour theme, kept out of fastgate.yaml \
                  so fastgate versions without the view never read them"
             }
             Self::LastPage => {

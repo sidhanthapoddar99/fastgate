@@ -136,7 +136,8 @@ pub fn presence(pid: u32, start: u64, ledger: Option<&Path>) -> Presence {
 /// kills each member through its pidfd once it is read again alive under the start the pass
 /// found, so a reused process ID is never signalled. Passes run until the tree reads empty or
 /// the sweep's time is up. Gone means nothing was left to stop and the group is gone; a stop
-/// sent, or a group left holding only exits its reaper has not collected, is Sent.
+/// sent, or a group left holding only exits its reaper has not collected, is Sent. Another sweeper
+/// may have sent the stop that left those exits.
 pub fn sweep(leader: u32, start: u64, ledger: Option<&Path>) -> Result<Swept, String> {
     use crate::isolation::sweep::{PASS_EVERY, sweep_end};
     if start == 0 {
@@ -169,7 +170,7 @@ pub fn sweep(leader: u32, start: u64, ledger: Option<&Path>) -> Result<Swept, St
             return match group_presence(leader, start) {
                 Presence::Absent if !sent => Ok(Swept::Gone(crate::capabilities::Proof::Observed)),
                 Presence::Unknown(why) => Err(why),
-                Presence::Present if !sent => Err(format!(
+                Presence::Present if !sent && group_runs(leader)? => Err(format!(
                     "process group {leader} still holds processes, and nothing shows they are \
                      the run's: its leader is gone and its ledger names none of them"
                 )),
@@ -185,6 +186,13 @@ pub fn sweep(leader: u32, start: u64, ledger: Option<&Path>) -> Result<Swept, St
         }
         std::thread::sleep(PASS_EVERY);
     }
+}
+
+/// Whether a process of the group whose ID is `leader` still runs, whoever made the group.
+fn group_runs(leader: u32) -> Result<bool, String> {
+    let tasks = processes()?;
+    let mut members = tasks.values().filter(|task| task.group == leader as i32);
+    Ok(members.any(Task::runs))
 }
 
 /// Sends SIGKILL to `pid` through its pidfd, once it is read again alive under start `born`.

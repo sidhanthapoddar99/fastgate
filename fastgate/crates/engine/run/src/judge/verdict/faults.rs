@@ -34,7 +34,7 @@ const KINDS: &[Kind] = &[
         status: CaseStatus::Failed,
         whys: &[Why::OverBudget],
         code: &code::OVER_BUDGET,
-        what: "ran over their budget",
+        what: "ran over their `case-limit`",
     },
     Kind {
         status: CaseStatus::NotRun,
@@ -46,7 +46,7 @@ const KINDS: &[Kind] = &[
         status: CaseStatus::Unjudged,
         whys: &[Why::OverBudget],
         code: &code::UNJUDGED,
-        what: "ran over their budget on an over-full machine",
+        what: "ran over their `case-limit` on an over-full machine",
     },
     Kind {
         status: CaseStatus::Unjudged,
@@ -58,7 +58,7 @@ const KINDS: &[Kind] = &[
         status: CaseStatus::Unjudged,
         whys: &[Why::NoTime],
         code: &code::UNJUDGED,
-        what: "passed with no time in the report, so their budget could not be judged",
+        what: "passed with no time in the report, so their `case-limit` could not be judged",
     },
 ];
 

@@ -41,7 +41,7 @@ fn each_file_gets_the_line_of_the_lane_that_owns_it_or_the_targets_reads() {
         opened("elsewhere/x", None, true, false),
         opened("p/notes.md", Some("notes.md"), true, false),
     ];
-    let found = found(&loaded.project, "ui", &files);
+    let found = found(&loaded, "ui", &files);
     let places: Vec<Option<String>> = found
         .iter()
         .map(|file| {

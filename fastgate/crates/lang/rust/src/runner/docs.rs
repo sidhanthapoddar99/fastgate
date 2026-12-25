@@ -73,9 +73,11 @@ pub(super) fn run(
         }
         Some(Filter::Case(_)) => return result,
         Some(Filter::Holds(texts)) => texts.as_slice(),
-        None => settings.filter.as_slice(),
+        None if settings.filter.is_some() => settings.filter.as_slice(),
+        None => &settings.names.parts,
     };
-    if selection.iter().any(|text| spaced(text)) && !packages.is_empty() {
+    let mut words = selection.iter().chain(settings.names.parts_left_out());
+    if words.any(|text| spaced(text)) && !packages.is_empty() {
         return unsupported(ctx, "stable rustdoc splits doctest filters at whitespace");
     }
     if packages.is_empty() {
@@ -277,7 +279,7 @@ fn invocation(
             &call.build,
             settings.run_ignored,
             step.at_once(turn),
-            step.selection,
+            (&more(settings), step.selection),
         ),
         step.profile_config,
     );
@@ -480,7 +482,19 @@ fn unsupported(ctx: &RunCtx<'_>, why: &str) -> Executed {
     )
 }
 
-fn command(build: &RustBuild, policy: RunIgnored, width: u32, selection: &[String]) -> Vec<String> {
+/// The words that the config adds for libtest: its flags, and the parts of names it leaves out.
+fn more(settings: &RustTest) -> Vec<String> {
+    let except = settings.names.parts_left_out();
+    let except = except.flat_map(|part| ["--skip".to_owned(), part.clone()]);
+    settings.flags.iter().cloned().chain(except).collect()
+}
+
+fn command(
+    build: &RustBuild,
+    policy: RunIgnored,
+    width: u32,
+    (more, selection): (&[String], &[String]),
+) -> Vec<String> {
     let mut argv = [
         "cargo",
         "test",
@@ -504,6 +518,7 @@ fn command(build: &RustBuild, policy: RunIgnored, width: u32, selection: &[Strin
         RunIgnored::Only => argv.push("--ignored".into()),
         RunIgnored::All => argv.push("--include-ignored".into()),
     }
+    argv.extend_from_slice(more);
     // libtest runs a case whose name holds any of the texts after the `--`.
     if !selection.is_empty() {
         argv.push("--".into());
@@ -549,7 +564,7 @@ pub(super) fn append(ctx: &RunCtx<'_>, native: &mut Executed, mut docs: Executed
             Listing::Unknown(why) | Listing::Unbuilt(why) | Listing::Missed(why) => {
                 native.faults.push(why)
             }
-            Listing::Cases(_) => unreachable!(),
+            Listing::Cases(_) | Listing::Untested(_) => unreachable!(),
         }
         return;
     };

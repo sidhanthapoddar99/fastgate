@@ -97,6 +97,7 @@ fn the_tree_check_finds_dead_rules_shadowed_rules_and_unowned_files() {
     let found = check_tree(
         &c,
         &tracked(&["src/lib.rs", "src/main.rs", "README.md", "Makefile"]),
+        &|_, _| false,
     );
     assert_eq!(ids(&found), ["FG4011", "FG4010"]);
     assert!(found.iter().all(|d| d.exit_code() == 0), "only warnings");
@@ -112,7 +113,11 @@ fn overlap_keeps_both_boundaries_active() {
         .target("a")
         .target("b")
         .compile();
-    let found = check_tree(&c, &tracked(&["src/a.rs", "src/b/1.rs", "src/b/2.rs"]));
+    let found = check_tree(
+        &c,
+        &tracked(&["src/a.rs", "src/b/1.rs", "src/b/2.rs"]),
+        &|_, _| false,
+    );
     assert!(found.is_empty(), "{found:?}");
 }
 
@@ -127,7 +132,7 @@ fn overlap_works_even_with_an_explicit_rule() {
         .target("b")
         .target("c")
         .compile();
-    let found = check_tree(&c, &tracked(&["src/x.rs"]));
+    let found = check_tree(&c, &tracked(&["src/x.rs"]), &|_, _| false);
     assert!(found.is_empty(), "{found:?}");
 }
 
@@ -193,7 +198,7 @@ fn the_tree_check_names_an_owner_that_reaches_no_selectable_target() {
         .target("a")
         .target_with("canvas", SelectionKind::OptIn, &[], &[], &[]);
     let c = model.compile();
-    let found = check_tree(&c, &tracked(&["x/1", "y/1", "a/1"]));
+    let found = check_tree(&c, &tracked(&["x/1", "y/1", "a/1"]), &|_, _| false);
     let warned: Vec<(&str, String)> = found
         .iter()
         .filter(|d| d.code.id == "FG4013")
@@ -215,7 +220,7 @@ fn the_tree_check_names_a_reads_glob_that_matches_no_tracked_file() {
             &[],
         )
         .compile();
-    let found = check_tree(&c, &tracked(&["docs/api.md", "src/a.rs"]));
+    let found = check_tree(&c, &tracked(&["docs/api.md", "src/a.rs"]), &|_, _| false);
     let unread: Vec<String> = found
         .iter()
         .filter(|d| d.code.id == "FG4014")
@@ -229,12 +234,12 @@ fn the_tree_check_names_a_reads_glob_that_matches_no_tracked_file() {
 fn there_is_no_widening_advice_for_paths_in_other_areas() {
     let files = tracked(&["src/code", "vendor/a", "vendor/b", "web/a.js", "README.md"]);
     let model = M::new().target("a").boundary("a", &["src/**"]).compile();
-    assert!(check_tree(&model, &files).is_empty());
+    assert!(check_tree(&model, &files, &|_, _| false).is_empty());
 }
 
 #[test]
 fn unowned_paths_never_ask_for_a_default_run() {
     let files = tracked(&["Makefile", "docs/a.md", "src/a.rs", "tool/a.go"]);
     let lane = M::new().target("a").boundary("a", &["src/**"]).compile();
-    assert!(check_tree(&lane, &files).is_empty());
+    assert!(check_tree(&lane, &files, &|_, _| false).is_empty());
 }

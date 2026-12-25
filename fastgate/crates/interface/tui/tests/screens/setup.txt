@@ -3,24 +3,24 @@
  ╭───────╮  Global   What may fastgate…  ~/projects/fastgate/.worktrees/slot-3
  │ 1 ●3  │
  │ 2     │ ╭ Version ──╮ ╭ Abilities ─────╮ ╭ Settings ───╮ ╭ Machines ───────╮▐
- │ 3 ✗2  │ │ 0.1.230   │ │ 4 of 5 on      │ │ 2 set here  │ │ none            │▐
- │ 4     │ │ 1 older   │ │ ! 1 can be on  │ │ of 17       │ │ runs stay here  │▐
+ │ 3 ✗2  │ │ 0.1.230   │ │ 4 of 5 on      │ │ 1 set here  │ │ none            │▐
+ │ 4     │ │ 1 older   │ │ ! 1 can be on  │ │ of 11       │ │ runs stay here  │▐
  │ 5     │ ╰───────────╯ ╰────────────────╯ ╰─────────────╯ ╰─────────────────╯▐
  │ 6     │ ╭ General ─────────────────────────────────────────────────────────╮
  │ ·     │ │ SETTING                 HERE            RECOMMENDED    IN FORCE… │
  │ ·     │ │▌Colours of the live v…  violet          ✓ recommended            │
  │ 7     │ │ Tips after a run        on              ✓ recommended  …global   │
- │ · !2  │ │ tier                    ·               ✓ recommended  …ER  +1   │
+ │ · !2  │ │ run-graph               ·               ✓ recommended  …efault   │
  │ ·     │ │                                                                  │
  │ ·     │ │ Updates                                                          │
  │ 8     │ │ Check once a day        ● on            ✓ recommended  …efault   │
  │▌9 !1  │ │ Check for updates now   0.1.230                                  │
  │ ·     │ │ Install update          none found                               │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Test ────────────────────────────────────────────────────────────╮
- │ ?     │ │ budget                  ·               ✓ recommended  …al  +1   │
- │ ·     │ │ parallel                ·               up to project  …roject   │
- ╰───────╯ │ lint.fix                ·               ✓ recommended  … local   │
+ │ ·     │ ╭ Checks ──────────────────────────────────────────────────────────╮
+ │ ?     │ │ limit                   ·               ✓ recommended  …al  +1   │
+ │ ·     │ │ case-limit              ·               ✓ recommended  …IT  +1   │
+ ╰───────╯ │ parallel                ·               ✓ recommended  …roject   │
 
  ↑↓ select  Enter change  c copy  d recommended               ? explain  q quit
 === Global, 120 by 40 ===
@@ -28,40 +28,40 @@
  ╭────────────────────╮  Global   What may fastgate use on this machine?         ~/projects/fastgate/.worktrees/slot-3
  │ Now           ●3 1 │
  │ Runs             2 │ ╭ Version ─────────────╮ ╭ Abilities ──────────────╮ ╭ Settings ─────╮ ╭ Machines ────────────╮▐
- │ Errors        ✗2 3 │ │ 0.1.230              │ │ 4 of 5 on               │ │ 2 set here    │ │ none                 │▐
- │                    │ │ 1 older this week    │ │ ! 1 can be turned on    │ │ of 17         │ │ runs stay here       │▐
+ │ Errors        ✗2 3 │ │ 0.1.230              │ │ 4 of 5 on               │ │ 1 set here    │ │ none                 │▐
+ │                    │ │ 1 older this week    │ │ ! 1 can be turned on    │ │ of 11         │ │ runs stay here       │▐
  │ Resources          │ ╰──────────────────────╯ ╰─────────────────────────╯ ╰───────────────╯ ╰──────────────────────╯▐
  │ Speed            4 │ ╭ General ────────────────────────────────────────────────────────────────────────────────────╮▐
  │ Disk             5 │ │ SETTING                                        HERE              RECOMMENDED    IN FORCE, … │▐
  │ Activity         6 │ │▌Colours of the live view                       violet            ✓ recommended              │▐
  │ Remote CI        · │ │ Tips after a run                               on                ✓ recommended  …  global   │▐
- │                    │ │ tier                                           ·                 ✓ recommended  …TIER  +1   │▐
+ │                    │ │ run-graph                                      ·                 ✓ recommended  … default   │▐
  │ Analytics          │ │                                                                                             │▐
  │ Analytics        · │ │ Updates                                                                                     │▐
  │ Improve          7 │ │ Check once a day                               ● on              ✓ recommended  … default   │▐
  │ Vulnerable    !2 · │ │ Check for updates now                          you have 0.1.230                             │▐
- │ AI slop guard    · │ │ Install update                                 no update found                              │
- │ Code quality     · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │                    │ ╭ Test ───────────────────────────────────────────────────────────────────────────────────────╮
- │ Settings           │ │ budget                                         ·                 ✓ recommended  …ocal  +1   │
- │ In force         8 │ │ parallel                                       ·                 up to project  … project   │
- │▌Global        !1 9 │ │ lint.fix                                       ·                 ✓ recommended  …ct local   │
- │ Project          · │ │ format.mode                                    ·                 ✓ recommended  … default   │
- │ Project local    · │ │ typecheck.budget                               ·                 ✓ recommended  … default   │
- │ Export           · │ │ warnings.unowned-paths                         ·                 ✓ recommended  … default   │
- │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Help             ? │ ╭ Resources ──────────────────────────────────────────────────────────────────────────────────╮
- │ Integrations     · │ │ Cores tests may use                            24 cores (75%)    ✓ recommended  …  global   │
+ │ AI slop guard    · │ │ Install update                                 no update found                              │▐
+ │ Code quality     · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
+ │                    │ ╭ Checks ─────────────────────────────────────────────────────────────────────────────────────╮
+ │ Settings           │ │ limit                                          ·                 ✓ recommended  …ocal  +1   │
+ │ In force         8 │ │ case-limit                                     ·                 ✓ recommended  …IMIT  +1   │
+ │▌Global        !1 9 │ │ parallel                                       ·                 ✓ recommended  … project   │
+ │ Project          · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Project local    · │ ╭ Resources ──────────────────────────────────────────────────────────────────────────────────╮
+ │ Export           · │ │ Cores tests may use                            24 cores (75%)    ✓ recommended  …  global   │
  │                    │ │ The cores kept free, while one run is alone    keep              ✓ recommended              │
- │                    │ │ Priority of builds and tests                   normal            ✓ recommended              │
- │ Machine            │ │ Rust builds in memory                          off               ✓ recommended  unset       │
- │ Processor      72% │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Memory         65% │ ╭ Abilities ──────────────────────────────────────────────────────────────────────────────────╮
- │ Writes    212 MB/s │ │ ! off      Bytes a run is writing right now      [turn it on now] f  systemd does not shar… │
- │                    │ │ ✓ on       Stop and measure each run as a whole  systemd keeps each run's programs together │
- │ fastgate slot-3    │ │ ✓ on       Hold new runs when memory is short    Linux says when programs must wait for me… │
- │ ○ this project     │ │ ✓ on       Hold a run to its write limit         fastgate counts as it runs, and can miss … │
- ╰────────────────────╯ │ ✓ on       How worn the disk is                  the disk says so itself, and no password … │
+ │ Help             ? │ │ Priority of builds and tests                   normal            ✓ recommended              │
+ │ Integrations     · │ │ Rust builds in memory                          off               ✓ recommended              │
+ │                    │ │ memory                                         ·                 ✓ recommended  unset       │
+ │                    │ │ resources.container-memory                     ·                 ✓ recommended  unset       │
+ │ Machine            │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Processor      72% │ ╭ Abilities ──────────────────────────────────────────────────────────────────────────────────╮
+ │ Memory         65% │ │ ! off      Bytes a run is writing right now      [turn it on now] f  systemd does not shar… │
+ │ Writes    212 MB/s │ │ ✓ on       Stop and measure each run as a whole  systemd keeps each run's programs together │
+ │                    │ │ ✓ on       Hold new runs when memory is short    Linux says when programs must wait for me… │
+ │ fastgate slot-3    │ │ ✓ on       Hold a run to its write limit         fastgate counts as it runs, and can miss … │
+ │ ○ this project     │ │ ✓ on       How worn the disk is                  the disk says so itself, and no password … │
+ ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
 
  ↑↓ select  Enter change  / find  c copy  d recommended  D all of them                                ? explain  q quit
 === Global, 160 by 48 ===
@@ -69,88 +69,88 @@
  ╭────────────────────╮  Global   What may fastgate use on this machine?                                                 ~/projects/fastgate/.worktrees/slot-3
  │ Now           ●3 1 │
  │ Runs             2 │ ╭ Version ──────────────────────────╮ ╭ Abilities ───────────────────╮ ╭ Settings ────────────────╮ ╭ Other machines ─────────────────╮▐
- │ Errors        ✗2 3 │ │ 0.1.230                           │ │ 4 of 5 on                    │ │ 2 set here               │ │ none                            │▐
- │                    │ │ 1 older one ran this week         │ │ ! 1 can be turned on         │ │ of 17 it can set         │ │ runs stay on this one           │▐
+ │ Errors        ✗2 3 │ │ 0.1.230                           │ │ 4 of 5 on                    │ │ 1 set here               │ │ none                            │▐
+ │                    │ │ 1 older one ran this week         │ │ ! 1 can be turned on         │ │ of 11 it can set         │ │ runs stay on this one           │▐
  │ Resources          │ ╰───────────────────────────────────╯ ╰──────────────────────────────╯ ╰──────────────────────────╯ ╰─────────────────────────────────╯▐
  │ Speed            4 │ ╭ General ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮▐
  │ Disk             5 │ │ SETTING                                                  HERE              RECOMMENDED    IN FORCE, FROM                            │▐
  │ Activity         6 │ │▌Colours of the live view                                 violet            ✓ recommended                                            │▐
  │ Remote CI        · │ │ Tips after a run                                         on                ✓ recommended  no  global                                │▐
- │                    │ │ tier                                                     ·                 ✓ recommended  full  FASTGATE_TIER  +1                   │▐
+ │                    │ │ run-graph                                                ·                 ✓ recommended  beside  default                           │▐
  │ Analytics          │ │                                                                                                                                     │▐
  │ Analytics        · │ │ Updates                                                                                                                             │▐
  │ Improve          7 │ │ Check once a day                                         ● on              ✓ recommended  yes  default                              │▐
  │ Vulnerable    !2 · │ │ Check for updates now                                    you have 0.1.230                                                           │▐
  │ AI slop guard    · │ │ Install update                                           no update found                                                            │▐
  │ Code quality     · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯▐
- │                    │ ╭ Test ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮▐
- │ Settings           │ │ budget                                                   ·                 ✓ recommended  4m  project local  +1                     │▐
- │ In force         8 │ │ parallel                                                 ·                 up to project  no  project                               │▐
- │▌Global        !1 9 │ │ lint.fix                                                 ·                 ✓ recommended  yes  project local                        │▐
- │ Project          · │ │ format.mode                                              ·                 ✓ recommended  check  default                            │
- │ Project local    · │ │ typecheck.budget                                         ·                 ✓ recommended  5m  default                               │
- │ Export           · │ │ warnings.unowned-paths                                   ·                 ✓ recommended  yes  default                              │
- │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Help             ? │ ╭ Resources ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ Integrations     · │ │ Cores tests may use                                      24 cores (75%)    ✓ recommended  90%  global                               │
+ │                    │ ╭ Checks ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮▐
+ │ Settings           │ │ limit                                                    ·                 ✓ recommended  4m  project local  +1                     │▐
+ │ In force         8 │ │ case-limit                                               ·                 ✓ recommended  2s  FASTGATE_CASE_LIMIT  +1               │▐
+ │▌Global        !1 9 │ │ parallel                                                 ·                 ✓ recommended  no  project                               │▐
+ │ Project          · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯▐
+ │ Project local    · │ ╭ Resources ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮▐
+ │ Export           · │ │ Cores tests may use                                      24 cores (75%)    ✓ recommended  90%  global                               │▐
  │                    │ │ The cores kept free, while one run is alone              keep              ✓ recommended                                            │
- │                    │ │ Priority of builds and tests                             normal            ✓ recommended                                            │
- │                    │ │ Rust builds in memory                                    off               ✓ recommended  unset                                     │
+ │ Help             ? │ │ Priority of builds and tests                             normal            ✓ recommended                                            │
+ │ Integrations     · │ │ Rust builds in memory                                    off               ✓ recommended                                            │
+ │                    │ │ memory                                                   ·                 ✓ recommended  unset                                     │
+ │                    │ │ resources.container-memory                               ·                 ✓ recommended  unset                                     │
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Machine            │ ╭ Abilities ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ Processor      72% │ │ ! off      Bytes a run is writing right now      [turn it on now] f  systemd does not share the disk counter with your user         │
- │ ━━━━━━━━━━╸━━╸──── │ │ ✓ on       Stop and measure each run as a whole  systemd keeps each run's programs together                                         │
- │ 18.8/23.1/32       │ │ ✓ on       Hold new runs when memory is short    Linux says when programs must wait for memory                                      │
- │                    │ │ ✓ on       Hold a run to its write limit         fastgate counts as it runs, and can miss a very short program                      │
- │ Memory         65% │ │ ✓ on       How worn the disk is                  the disk says so itself, and no password is needed                                 │
- │ ━━━━━━━━━━━╸────── │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- │ 18.6/41.3/64.0 GiB │ ╭ Storage ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │                    │ │ Stored passes, and their room per project                512 MiB           ✓ recommended  512 MiB  default                          │
- │ Writes    212 MB/s │ │ Days the history of runs stays                           90 days           ✓ recommended                                            │
- │                    │ │ Days unused passes, logs and builds stay                 30 days           ✓ recommended                                            │
- │ fastgate slot-3    │ │ Clean old Rust builds: after how many days               2 days            ✓ recommended                                            │
- │ ○ this project     │ │ Clean old Rust builds: copies of each crate always kept  8 copies          ✓ recommended                                            │
- ╰────────────────────╯ │ clean-old-builds                                         2                 ✓ recommended  2  global                                 │
+ │                    │ ╭ Abilities ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ Machine            │ │ ! off      Bytes a run is writing right now      [turn it on now] f  systemd does not share the disk counter with your user         │
+ │ Processor      72% │ │ ✓ on       Stop and measure each run as a whole  systemd keeps each run's programs together                                         │
+ │ ━━━━━━━━━━╸━━╸──── │ │ ✓ on       Hold new runs when memory is short    Linux says when programs must wait for memory                                      │
+ │ 18.8/23.1/32       │ │ ✓ on       Hold a run to its write limit         fastgate counts as it runs, and can miss a very short program                      │
+ │                    │ │ ✓ on       How worn the disk is                  the disk says so itself, and no password is needed                                 │
+ │ Memory         65% │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ ━━━━━━━━━━━╸────── │ ╭ Storage ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ 18.6/41.3/64.0 GiB │ │ Stored passes, and their room per project                512 MiB           ✓ recommended  536870912  default                        │
+ │                    │ │ Days the history of runs stays                           90 days           ✓ recommended                                            │
+ │ Writes    212 MB/s │ │ Days unused passes, logs and builds stay                 30 days           ✓ recommended                                            │
+ │                    │ │ Clean old Rust builds: after how many days               2 days            ✓ recommended  2  global                                 │
+ │ fastgate slot-3    │ │ Clean old Rust builds: copies of each crate always kept  8 copies          ✓ recommended                                            │
+ │ ○ this project     │ │ listed-runs                                              2500              1000           2500  global                              │
+ ╰────────────────────╯ │ log.dir                                                  ·                 ✓ recommended  unset                                     │
 
  ↑↓ select  Enter change  / find  c copy  d recommended  D all of them                                                                        ? explain  q quit
 === Global, at its end, 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Global   What may fastgate use on this machine?         ~/projects/fastgate/.worktrees/slot-3
  │ Now           ●3 1 │
- │ Runs             2 │ │ [ ]  harbor         1,207  13:32       18.4 GB                   ~/projects/harbor          │
- │ Errors        ✗2 3 │ │ [ ]  notebook         311  11:32        2.1 GB                   ~/projects/notebook        │
- │                    │ │ [ ]  lumen            164  Fri 12:32    840 MB                   ~/projects/lumen           │
- │ Resources          │ │ [ ]  trial-01           4  Fri 11:32     41 MB  temporary        /tmp/fg-trials/01/shop     │
- │ Speed            4 │ │      trial-02           5  Fri 04:32     42 MB  active           a run of it is alive       │
- │ Disk             5 │ │ [ ]  trial-03           6  Thu 21:32     43 MB  temporary, gone  /tmp/fg-trials/03/shop     │
- │ Activity         6 │ │ [ ]  trial-04           7  Thu 14:32     44 MB  temporary        /tmp/fg-trials/04/shop     │
- │ Remote CI        · │ │ [ ]  trial-05           3  Thu 07:32     45 MB  temporary        /tmp/fg-trials/05/shop     │
- │                    │ │ [ ]  trial-06           4  Thu 00:32     46 MB  temporary, gone  /tmp/fg-trials/06/shop     │
- │ Analytics          │ │      17 projects    3,595              62.9 GB                                              │
- │ Analytics        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Improve          7 │ ╭ Clean up projects · nothing goes before you say yes ────────────────────────────────────────╮
- │ Vulnerable    !2 · │ │ Choose the temporary ones  a   11 projects                                                  │
- │ AI slop guard    · │ │ Remove the chosen ones     X   none is chosen                                               │
- │ Code quality     · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │                    │ ╭ Remote ─────────────────────────────────────────────────────────────────────────────────────╮
- │ Settings           │ │ Nothing to set yet: fastgate runs every check on this machine.                              │
- │ In force         8 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │▌Global        !1 9 │ ╭ Experimental ───────────────────────────────────────────────────────────────────────────────╮
- │ Project          · │ │ Nothing is experimental in this version.                                                    │
- │ Project local    · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Export           · │ ╭ Languages ──────────────────────────────────────────────────────────────────────────────────╮
+ │ Runs             2 │ │ Room left                     429 GB free on fastgate's disk                                │
+ │ Errors        ✗2 3 │ │ fastgate cache status         Shows the bytes each project keeps.                           │
+ │                    │ │ fastgate cache prune          Shows what the retention settings would remove, and removes … │
+ │ Resources          │ │ fastgate cache prune --apply  Removes it: old passes and old Rust build files past the ret… │
+ │ Speed            4 │ │ fastgate resources gc         Ends the services of test runs that are over.                 │
+ │ Disk             5 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Activity         6 │ ╭ Projects · Space or a click on [ ] chooses one ────────────────────────────────── 10 of 17 ─╮
+ │ Remote CI        · │ │      PROJECT         RUNS  LAST RUN       SIZE  MARK             FOLDER, OR WHY IT STAYS    │
+ │                    │ │      fastgate       1,842  14:32         41 GB  active           a run of it is alive       │
+ │ Analytics          │ │ [ ]  harbor         1,207  13:32       18.4 GB                   ~/projects/harbor          │
+ │ Analytics        · │ │ [ ]  notebook         311  11:32        2.1 GB                   ~/projects/notebook        │
+ │ Improve          7 │ │ [ ]  lumen            164  Fri 12:32    840 MB                   ~/projects/lumen           │
+ │ Vulnerable    !2 · │ │ [ ]  trial-01           4  Fri 11:32     41 MB  temporary        /tmp/fg-trials/01/shop     │
+ │ AI slop guard    · │ │      trial-02           5  Fri 04:32     42 MB  active           a run of it is alive       │
+ │ Code quality     · │ │ [ ]  trial-03           6  Thu 21:32     43 MB  temporary, gone  /tmp/fg-trials/03/shop     │
+ │                    │ │ [ ]  trial-04           7  Thu 14:32     44 MB  temporary        /tmp/fg-trials/04/shop     │
+ │ Settings           │ │ [ ]  trial-05           3  Thu 07:32     45 MB  temporary        /tmp/fg-trials/05/shop     │
+ │ In force         8 │ │ [ ]  trial-06           4  Thu 00:32     46 MB  temporary, gone  /tmp/fg-trials/06/shop     │
+ │▌Global        !1 9 │ │      17 projects    3,595              62.9 GB                                              │
+ │ Project          · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Project local    · │ ╭ Clean up projects · nothing goes before you say yes ────────────────────────────────────────╮▐
+ │ Export           · │ │ Choose the temporary ones  a   11 projects                                                  │▐
+ │                    │ │ Remove the chosen ones     X   none is chosen                                               │▐
+ │ Help             ? │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
+ │ Integrations     · │ ╭ Remote ─────────────────────────────────────────────────────────────────────────────────────╮▐
+ │                    │ │ Nothing to set yet: fastgate runs every check on this machine.                              │▐
+ │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
+ │ Machine            │ ╭ Experimental ───────────────────────────────────────────────────────────────────────────────╮▐
+ │ Processor      72% │ │ Nothing is experimental in this version.                                                    │▐
+ │ Memory         65% │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
+ │ Writes    212 MB/s │ ╭ Languages ──────────────────────────────────────────────────────────────────────────────────╮▐
  │                    │ │ Rust                                                                                        │▐
- │ Help             ? │ │ no-deps                                        ·                 ✓ recommended  … default   │▐
- │ Integrations     · │ │ test.doctests                                  ·                 ✓ recommended  … project   │▐
- │                    │ │                                                                                             │▐
- │                    │ │ Python                                                                                      │▐
- │ Machine            │ │ paths                                          ·                 up to project  unset       │▐
- │ Processor      72% │ │                                                                                             │▐
- │ Memory         65% │ │ TypeScript                                                                                  │▐
- │ Writes    212 MB/s │ │ runner                                         ·                 ✓ recommended  … default   │▐
- │                    │ │                                                                                             │▐
- │ fastgate slot-3    │ │ Go                                                                                          │▐
- │ ○ this project     │ │▌tags                                           ·                 up to project  unset       │▐
+ │ fastgate slot-3    │ │ target-dir                                     ·                 up to project  unset       │▐
+ │ ○ this project     │ │▌share-builds                                   ·                 ✓ recommended  … default   │▐
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
 
  ↑↓ select  Enter open  / find  c copy  d recommended  D all of them                                  ? explain  q quit
@@ -159,24 +159,24 @@
  ╭───────╮  Global   What may fastgate…  ~/projects/fastgate/.worktrees/slot-3
  │ 1 ?   │
  │ 2     │ ╭ Version ──╮ ╭ Abilities ──╮ ╭ Settings ───╮ ╭ Machines ──────────╮▐
- │ 3 ?   │ │ 0.1.230   │ │ unknown     │ │ 2 set here  │ │ none               │▐
- │ 4     │ │ unknown   │ │ unknown     │ │ of 17       │ │ runs stay here     │▐
- │ 5     │ ╰───────────╯ ╰─────────────╯ ╰─────────────╯ ╰────────────────────╯
+ │ 3 ?   │ │ 0.1.230   │ │ unknown     │ │ 1 set here  │ │ none               │▐
+ │ 4     │ │ unknown   │ │ unknown     │ │ of 11       │ │ runs stay here     │▐
+ │ 5     │ ╰───────────╯ ╰─────────────╯ ╰─────────────╯ ╰────────────────────╯▐
  │ 6     │ ╭ General ─────────────────────────────────────────────────────────╮
  │ ·     │ │ SETTING                 HERE            RECOMMENDED    IN FORCE… │
  │ ·     │ │▌Colours of the live v…  violet          ✓ recommended            │
  │ 7     │ │ Tips after a run        on              ✓ recommended  …global   │
- │ · ?   │ │ tier                    ·               ✓ recommended  …ER  +1   │
+ │ · ?   │ │ run-graph               ·               ✓ recommended  …efault   │
  │ ·     │ │                                                                  │
  │ ·     │ │ Updates                                                          │
  │ 8     │ │ Check once a day        ● on            ✓ recommended  …efault   │
  │▌9     │ │ Check for updates now   0.1.230                                  │
  │ ·     │ │ Install update          none found                               │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Test ────────────────────────────────────────────────────────────╮
- │ ?     │ │ budget                  ·               ✓ recommended  …al  +1   │
- │ ·     │ │ parallel                ·               up to project  …roject   │
- ╰───────╯ │ lint.fix                ·               ✓ recommended  … local   │
+ │ ·     │ ╭ Checks ──────────────────────────────────────────────────────────╮
+ │ ?     │ │ limit                   ·               ✓ recommended  …al  +1   │
+ │ ·     │ │ case-limit              ·               ✓ recommended  …IT  +1   │
+ ╰───────╯ │ parallel                ·               ✓ recommended  …roject   │
 
  ↑↓ select  Enter change  c copy  d recommended               ? explain  q quit
 === In force, 120 by 40 ===
@@ -184,40 +184,40 @@
  ╭────────────────────╮  In force   What is in force here, and who set it?       ~/projects/fastgate/.worktrees/slot-3
  │ Now           ●3 1 │
  │ Runs             2 │ ╭ Writes to ───────────────────────────────────────╮ ╭ Settings ──────────────────────────────╮▐
- │ Errors        ✗2 3 │ │ view only                                        │ │ 16 set                                 │▐
+ │ Errors        ✗2 3 │ │ view only                                        │ │ 15 set                                 │▐
  │                    │ │ change one on its own page                       │ │ of 28 it can set                       │▐
  │ Resources          │ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯▐
  │ Speed            4 │ ╭ General ────────────────────────────────────────────────────────────────────────────────────╮▐
- │ Disk             5 │ │ SETTING                 IN FORCE                               FROM                         │▐
- │ Activity         6 │ │▌tier                    full                                   FASTGATE_TIER  +1            │▐
- │ Remote CI        · │ │ show-insights           no                                     global                       │▐
- │                    │ │ check-updates           yes                                    default                      │▐
- │ Analytics          │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
- │ Analytics        · │ ╭ Boundary core ──────────────────────────────────────────────────────────────────────────────╮▐
- │ Improve          7 │ │ paths                   crates/**, Cargo.toml, Cargo.lock      project                      │▐
- │ Vulnerable    !2 · │ │ ignore                  src/gen/**                             .fastgate/boundaries/core.t… │▐
- │ AI slop guard    · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
- │ Code quality     · │ ╭ Boundaries ─────────────────────────────────────────────────────────────────────────────────╮▐
- │                    │ │ docs                    exclude                                project                      │▐
- │ Settings           │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
- │▌In force         8 │ ╭ Boundary web ───────────────────────────────────────────────────────────────────────────────╮
- │ Global        !1 9 │ │ paths                   web/**, package.json                   .fastgate/boundaries/web.to… │
+ │ Disk             5 │ │ SETTING                     IN FORCE                                FROM                    │▐
+ │ Activity         6 │ │▌show-insights               no                                      global                  │▐
+ │ Remote CI        · │ │ run-graph                   beside                                  default                 │▐
+ │                    │ │ check-updates               yes                                     default                 │▐
+ │ Analytics          │ │ min-version                 0.9.0                                   project                 │▐
+ │ Analytics        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
+ │ Improve          7 │ ╭ Boundary core ──────────────────────────────────────────────────────────────────────────────╮▐
+ │ Vulnerable    !2 · │ │ paths                       crates/**, Cargo.toml, Cargo.lock       project                 │▐
+ │ AI slop guard    · │ │ language                    rust                                    project                 │▐
+ │ Code quality     · │ │ unit.limit                  4m                                      default                 │▐
+ │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
+ │ Settings           │ ╭ Boundary web ───────────────────────────────────────────────────────────────────────────────╮▐
+ │▌In force         8 │ │ paths                       web/**, package.json                    project                 │▐
+ │ Global        !1 9 │ │ unit.limit                  9m                                      project local           │▐
  │ Project          · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Project local    · │ ╭ Target fastgate ────────────────────────────────────────────────────────────────────────────╮
- │ Export           · │ │ runner                  cargo                                  project                      │
+ │ Project local    · │ ╭ Checks ─────────────────────────────────────────────────────────────────────────────────────╮
+ │ Export           · │ │ limit                       4m                                      project local  +1       │
+ │                    │ │ case-limit                  2s                                      FASTGATE_CASE_LIMIT  +1 │
+ │ Help             ? │ │ parallel                    no                                      project                 │
+ │ Integrations     · │ │ reuse                       whole                                   project                 │
+ │                    │ │ vulnerabilities.accept      1 entry                                 project                 │
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Help             ? │ ╭ Target web ─────────────────────────────────────────────────────────────────────────────────╮
- │ Integrations     · │ │ runner                  vitest                                 .fastgate/boundaries/web.to… │
- │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │                    │ ╭ Rules ──────────────────────────────────────────────────────────────────────────────────────╮
- │ Machine            │ │ rule                    2 rules                                project                      │
- │ Processor      72% │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Memory         65% │ ╭ Test ───────────────────────────────────────────────────────────────────────────────────────╮
- │ Writes    212 MB/s │ │ budget                  4m                                     project local  +1            │
- │                    │ │ parallel                no                                     project                      │
- │ fastgate slot-3    │ │ lint.fix                yes                                    project local                │
- │ ○ this project     │ │ format.mode             check                                  default                      │
- ╰────────────────────╯ │ typecheck.budget        5m                                     default                      │
+ │ Machine            │ ╭ Languages ──────────────────────────────────────────────────────────────────────────────────╮
+ │ Processor      72% │ │ Rust                                                                                        │
+ │ Memory         65% │ │ no-deps                     yes                                     default                 │
+ │ Writes    212 MB/s │ │ target-dir                  unset                                   unset                   │
+ │                    │ │ share-builds                auto                                    default                 │
+ │ fastgate slot-3    │ │ profile.debug               line-tables-only                        project                 │
+ │ ○ this project     │ │                                                                                             │
+ ╰────────────────────╯ │ Python                                                                                      │
 
  ↑↓ select  Enter open  / find  c copy                                                                ? explain  q quit
 === In force, 80 by 24 ===
@@ -225,37 +225,37 @@
  ╭───────╮  In force   What is in forc…  ~/projects/fastgate/.worktrees/slot-3
  │ 1 ●3  │
  │ 2     │ ╭ Writes to ─────────────────────────╮ ╭ Settings ─────────────────╮▐
- │ 3 ✗2  │ │ view only                          │ │ 16 set                    │▐
+ │ 3 ✗2  │ │ view only                          │ │ 15 set                    │▐
  │ 4     │ │ change one on its own page         │ │ of 28 it can set          │▐
  │ 5     │ ╰────────────────────────────────────╯ ╰───────────────────────────╯▐
  │ 6     │ ╭ General ─────────────────────────────────────────────────────────╮▐
- │ ·     │ │ SETTING                 IN FORCE    FROM                         │
- │ ·     │ │▌tier                    full        FASTGATE_TIER  +1            │
- │ 7     │ │ show-insights           no          global                       │
- │ · !2  │ │ check-updates           yes         default                      │
+ │ ·     │ │ SETTING                     IN FORCE     FROM                    │
+ │ ·     │ │▌show-insights               no           global                  │
+ │ 7     │ │ run-graph                   beside       default                 │
+ │ · !2  │ │ check-updates               yes          default                 │
+ │ ·     │ │ min-version                 0.9.0        project                 │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Boundary core ───────────────────────────────────────────────────╮
- │▌8     │ │ paths                   crates/**…  project                      │
- │ 9 !1  │ │ ignore                  src/gen/**  .fastgate/boundaries/core.t… │
+ │▌8     │ ╭ Boundary core ───────────────────────────────────────────────────╮
+ │ 9 !1  │ │ paths                       crates/**,…  project                 │
+ │ ·     │ │ language                    rust         project                 │
+ │ ·     │ │ unit.limit                  4m           default                 │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Boundaries ──────────────────────────────────────────────────────╮
- │ ·     │ │ docs                    exclude     project                      │
- │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Boundary web ────────────────────────────────────────────────────╮
- ╰───────╯ │ paths                   web/**, p…  .fastgate/boundaries/web.to… │
+ │ ?     │ ╭ Boundary web ────────────────────────────────────────────────────╮
+ │ ·     │ │ paths                       web/**, pa…  project                 │
+ ╰───────╯ │ unit.limit                  9m           project local           │
 
  ↑↓ select  Enter open  / find  c copy                        ? explain  q quit
 === A setting is open, 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  In force   What is in forc…  ~/projects/fastgate/.worktrees/slot-3
  │ 1 ●3  │
- │ 2     │ ╭ test · budget  in force ─────────────────────────────────────────╮
- │ 3 ✗2  │ │ How long one run of the tests may take before fastgate stops it. │
+ │ 2     │ ╭ checks · limit  in force ────────────────────────────────────────╮
+ │ 3 ✗2  │ │ How long one whole check may take.                               │
  │ 4     │ │                                                                  │
  │ 5     │ │ Where it is set                                                  │
- │ 6     │ │   ● 4m                        fastgate.local.toml:2              │
- │ ·     │ │     6m                        fastgate.toml:9                    │
- │ ·     │ │     10m                       the default                        │
+ │ 6     │ │   ● 4m                        .fastgate/local/fastgate.yaml:2    │
+ │ ·     │ │     6m                        .fastgate/fastgate.yaml:5          │
+ │ ·     │ │     60m                       the default                        │
  │ 7     │ │                                                                  │
  │ · !2  │ │ Change it on the Global, Project or Project local page.          │
  │ ·     │ │                                                                  │
@@ -275,35 +275,35 @@
  ╭────────────────────╮  Global   What may fastgate use on this machine?         ~/projects/fastgate/.worktrees/slot-3
  │ Now           ●3 1 │
  │ Runs             2 │ ╭ Version ─────────────╮ ╭ Abilities ──────────────╮ ╭ Settings ─────╮ ╭ Machines ────────────╮
- │ Errors        ✗2 3 │ │ 0.1.230              │ │ 4 of 5 on               │ │ 2 set here    │ │ none                 │
- │                    │ │ 1 older this week    │ │ ! 1 can be turned on    │ │ of 17         │ │ runs stay here       │
+ │ Errors        ✗2 3 │ │ 0.1.230              │ │ 4 of 5 on               │ │ 1 set here    │ │ none                 │
+ │                    │ │ 1 older this week    │ │ ! 1 can be turned on    │ │ of 11         │ │ runs stay here       │
  │ Resources          │ ╰──────────────────────╯ ╰─────────────────────────╯ ╰───────────────╯ ╰──────────────────────╯
- │ Speed            4 │ ╭ St╭ Setup · Stored passes, and their room per project ──────────────────────────────────╮───╮
- │ Disk             5 │ │▌St│   When nothing a test reads has changed, fastgate answers with the pass it          │   │
- │ Activity         6 │ ╰───│   stored, in every worktree, instead of running the test again. Each project on     │───╯
- │ Remote CI        · │     │   this machine gets this much disk for its passes, and fastgate cache prune         │
- │                    │     │   --apply removes the oldest ones above it.                                         │
- │ Analytics          │     │                                                                                     │
- │ Analytics        · │     │     ○ off                   ⚠ Every run builds and tests again, as with             │
- │ Improve          7 │     │                             --no-cache, so fastgate saves no time. A project        │
- │ Vulnerable    !2 · │     │                             that sets its own reuse keeps it.                       │
- │ AI slop guard    · │     │     ○ 256 MiB               Keeps yesterday's branches.                             │
- │ Code quality     · │     │     ○ 512 MiB  recommended  Keeps a week of branches and worktrees.                 │
- │                    │     │     ○ 2 GiB                 Keeps a month of them; for a large project.             │
- │ Settings           │     │   › ● manual                ‹ 1.5 GiB › In steps of 128 MiB.                        │
- │ In force         8 │     │                             128 MiB  ━━━●─────────────────────────────────  16 GiB  │
- │▌Global        !1 9 │     │                                                                                     │
- │ Project          · │     │   How long a run takes, in an example project                                       │
- │ Project local    · │     │     First run            ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆  60 s                       │
- │ Export           · │     │     Nothing changed      ▆                               0.3 s                      │
- │                    │     │     Small edit           ▆▆▆                             5 s: what it reaches       │
- │ Help             ? │     │     Yesterday's branch   ▆                               0.3 s: still stored        │
- │ Integrations     · │     │     Last week's branch   ▆                               0.3 s: still stored        │
- │                    │     │     Last month's branch  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆  60 s: removed for room     │
+ │ Speed            4 │ ╭ Storage ────────────────────────────────────────────────────────────────────────────────────╮
+ │ Disk             5 │ │▌Stored passes, and their room per project      512 MiB           ✓ recommended  … default   │
+ │ Activity         6 │ ╰───╭ Setup · Stored passes, and their room per project ──────────────────────────────────╮───╯
+ │ Remote CI        · │     │   When nothing a test reads has changed, fastgate answers with the pass it          │
+ │                    │     │   stored, in every worktree, instead of running the test again. Each project on     │
+ │ Analytics          │     │   this machine gets this much disk for its passes, and fastgate cache prune         │
+ │ Analytics        · │     │   --apply removes the oldest ones above it.                                         │
+ │ Improve          7 │     │                                                                                     │
+ │ Vulnerable    !2 · │     │     ○ 256 MiB               Keeps yesterday's branches.                             │
+ │ AI slop guard    · │     │     ○ 512 MiB  recommended  Keeps a week of branches and worktrees.                 │
+ │ Code quality     · │     │     ○ 2 GiB                 Keeps a month of them; for a large project.             │
+ │                    │     │   › ● manual                ‹ 1.5 GiB › In steps of 128 MiB.                        │
+ │ Settings           │     │                             128 MiB  ━━━●─────────────────────────────────  16 GiB  │
+ │ In force         8 │     │                                                                                     │
+ │▌Global        !1 9 │     │   How long a run takes, in an example project                                       │
+ │ Project          · │     │     First run            ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆  60 s                       │
+ │ Project local    · │     │     Nothing changed      ▆                               0.3 s                      │
+ │ Export           · │     │     Small edit           ▆▆▆                             5 s: what it reaches       │
+ │                    │     │     Yesterday's branch   ▆                               0.3 s: still stored        │
+ │ Help             ? │     │     Last week's branch   ▆                               0.3 s: still stored        │
+ │ Integrations     · │     │     Last month's branch  ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆  60 s: removed for room     │
  │                    │     │                          ▆ build   ▆ tests                                          │
- │ Machine            │     │                                                                                     │
- │ Processor      72% │     │ ↑↓ select   ←→ change   PgUp/PgDn faster   Enter save   Esc close                   │
- │ Memory         65% │     ╰─────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │     │                                                                                     │
+ │ Machine            │     │ ↑↓ select   ←→ change   PgUp/PgDn faster   Enter save   Esc close                   │
+ │ Processor      72% │     ╰─────────────────────────────────────────────────────────────────────────────────────╯
+ │ Memory         65% │
  │ Writes    212 MB/s │
  │                    │
  │ fastgate slot-3    │
@@ -316,11 +316,11 @@
  ╭────────────────────╮  Global   What may fastgate use on this machine?                                                 ~/projects/fastgate/.worktrees/slot-3
  │ Now           ●3 1 │
  │ Runs             2 │ ╭ Version ──────────────────────────╮ ╭ Abilities ───────────────────╮ ╭ Settings ────────────────╮ ╭ Other machines ─────────────────╮
- │ Errors        ✗2 3 │ │ 0.1.230                           │ │ 4 of 5 on                    │ │ 2 set here               │ │ none                            │
- │                    │ │ 1 older one ran this week         │ │ ! 1 can be turned on         │ │ of 17 it can set         │ │ runs stay on this one           │
+ │ Errors        ✗2 3 │ │ 0.1.230                           │ │ 4 of 5 on                    │ │ 1 set here               │ │ none                            │
+ │                    │ │ 1 older one ran this week         │ │ ! 1 can be turned on         │ │ of 11 it can set         │ │ runs stay on this one           │
  │ Resources          │ ╰───────────────────────────────────╯ ╰──────────────────────────────╯ ╰──────────────────────────╯ ╰─────────────────────────────────╯
  │ Speed            4 │ ╭ Storage ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ Disk             5 │ │▌Clean old Rust builds: after how many days               2 days            ✓ recommended                                            │
+ │ Disk             5 │ │▌Clean old Rust builds: after how many days               2 days            ✓ recommended  2  global                                 │
  │ Activity         6 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Remote CI        · │
  │                    │
@@ -376,41 +376,41 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Project   What does this project set for e…  fastgate · ~/projects/fastgate/.worktrees/slot-3
  │ Now           ●3 1 │
- │ Runs             2 │ ╭ Writes to ────────────────────────────────────╮ ╭ Settings ─────────────────────────────────╮▐
- │ Errors        ✗2 3 │ │ fastgate.toml                                 │ │ 10 set here                               │▐
- │                    │ │ everyone, through git                         │ │ of 23 it can set                          │▐
- │ Resources          │ ╰───────────────────────────────────────────────╯ ╰───────────────────────────────────────────╯▐
+ │ Runs             2 │ ╭ Writes to ─────────────────────────────────────╮ ╭ Settings ────────────────────────────────╮▐
+ │ Errors        ✗2 3 │ │ .fastgate/fastgate.yaml                        │ │ 10 set here                              │▐
+ │                    │ │ everyone, through git                          │ │ of 18 it can set                         │▐
+ │ Resources          │ ╰────────────────────────────────────────────────╯ ╰──────────────────────────────────────────╯▐
  │ Speed            4 │ ╭ General ────────────────────────────────────────────────────────────────────────────────────╮▐
  │ Disk             5 │ │ SETTING                 HERE                            IN FORCE, FROM                      │▐
- │ Activity         6 │ │▌tier                    quick                           ! full  FASTGATE_TIER  +1           │▐
- │ Remote CI        · │ │ show-insights           ·                               no  global                          │▐
- │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
- │ Analytics          │ ╭ Boundary core ──────────────────────────────────────────────────────────────────────────────╮▐
- │ Analytics        · │ │ paths                   crates/**, Cargo.toml, Cargo.…  … Cargo.toml, Cargo.lock  project   │▐
- │ Improve          7 │ │ ignore                  src/gen/**                      …  .fastgate/boundaries/core.toml   │▐
+ │ Activity         6 │ │▌min-version             0.9.0                           0.9.0  project                      │▐
+ │ Remote CI        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
+ │                    │ ╭ Boundary core ──────────────────────────────────────────────────────────────────────────────╮▐
+ │ Analytics          │ │ paths                   crates/**, Cargo.toml, Cargo.…  … Cargo.toml, Cargo.lock  project   │▐
+ │ Analytics        · │ │ language                rust                            rust  project                       │▐
+ │ Improve          7 │ │ unit.limit              ·                               4m  default                         │▐
  │ Vulnerable    !2 · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
- │ AI slop guard    · │ ╭ Boundaries ─────────────────────────────────────────────────────────────────────────────────╮▐
- │ Code quality     · │ │ docs                    exclude                         exclude  project                    │▐
- │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
- │ Settings           │ ╭ Boundary web ───────────────────────────────────────────────────────────────────────────────╮▐
- │ In force         8 │ │ paths                   web/**, package.json            …n  .fastgate/boundaries/web.toml   │▐
- │ Global        !1 9 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
- │▌Project          · │ ╭ Target fastgate ────────────────────────────────────────────────────────────────────────────╮
- │ Project local    · │ │ runner                  cargo                           cargo  project                      │
- │ Export           · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │                    │ ╭ Target web ─────────────────────────────────────────────────────────────────────────────────╮
- │ Help             ? │ │ runner                  ·                               …t  .fastgate/boundaries/web.toml   │
- │ Integrations     · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │                    │ ╭ Rules ──────────────────────────────────────────────────────────────────────────────────────╮
- │                    │ │ rule                    2 rules, edit in fastgate.toml  2 rules  project                    │
- │ Machine            │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Processor      72% │ ╭ Test ───────────────────────────────────────────────────────────────────────────────────────╮
- │ Memory         65% │ │ budget                  6m                              ! 4m  project local  +1             │
- │ Writes    212 MB/s │ │ parallel                no                              no  project                         │
- │                    │ │ lint.fix                ·                               yes  project local                  │
- │ fastgate slot-3    │ │ format.mode             ·                               check  default                      │
- │ ○ this project     │ │ typecheck.budget        ·                               5m  default                         │
- ╰────────────────────╯ │ warnings.unowned-paths  ·                               yes  default                        │
+ │ AI slop guard    · │ ╭ Boundary web ───────────────────────────────────────────────────────────────────────────────╮▐
+ │ Code quality     · │ │ paths                   web/**, package.json            web/**, package.json  project       │▐
+ │                    │ │ unit.limit              ·                               9m  project local                   │▐
+ │ Settings           │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
+ │ In force         8 │ ╭ Checks ─────────────────────────────────────────────────────────────────────────────────────╮▐
+ │ Global        !1 9 │ │ limit                   6m                              ! 4m  project local  +1             │▐
+ │▌Project          · │ │ case-limit              5s                              ! 2s  FASTGATE_CASE_LIMIT  +1       │▐
+ │ Project local    · │ │ parallel                no                              no  project                         │▐
+ │ Export           · │ │ reuse                   whole                           whole  project                      │▐
+ │                    │ │ vulnerabilities.accept  1 entry, edit in .fastgate/fa…  1 entry  project                    │▐
+ │ Help             ? │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
+ │ Integrations     · │ ╭ Languages ──────────────────────────────────────────────────────────────────────────────────╮▐
+ │                    │ │ Rust                                                                                        │▐
+ │                    │ │ no-deps                 ·                               yes  default                        │
+ │ Machine            │ │ target-dir              ·                               unset                               │
+ │ Processor      72% │ │ share-builds            ·                               auto  default                       │
+ │ Memory         65% │ │ profile.debug           line-tables-only                line-tables-only  project           │
+ │ Writes    212 MB/s │ │                                                                                             │
+ │                    │ │ Python                                                                                      │
+ │ fastgate slot-3    │ │ split                   ·                               yes  default                        │
+ │ ○ this project     │ │                                                                                             │
+ ╰────────────────────╯ │ TypeScript                                                                                  │
 
  ↑↓ select  Enter open  / find  c copy                                                                ? explain  q quit
 === Your own, 120 by 40 ===
@@ -418,39 +418,39 @@
  ╭────────────────────╮  Project local   What do you set for yourse…  fastgate · ~/projects/fastgate/.worktrees/slot-3
  │ Now           ●3 1 │
  │ Runs             2 │ ╭ Writes to ────────────────────────────────────────╮ ╭ Settings ─────────────────────────────╮▐
- │ Errors        ✗2 3 │ │ fastgate.local.toml                               │ │ 2 set here                            │▐
- │                    │ │ you alone; keep it out of git                     │ │ of 19 it can set                      │▐
+ │ Errors        ✗2 3 │ │ .fastgate/local/fastgate.yaml                     │ │ 2 set here                            │▐
+ │                    │ │ you alone; keep it out of git                     │ │ of 17 it can set                      │▐
  │ Resources          │ ╰───────────────────────────────────────────────────╯ ╰───────────────────────────────────────╯▐
- │ Speed            4 │ ╭ General ────────────────────────────────────────────────────────────────────────────────────╮▐
- │ Disk             5 │ │ SETTING                 HERE    IN FORCE, FROM                                              │▐
- │ Activity         6 │ │▌tier                    ·       full  FASTGATE_TIER  +1                                     │▐
- │ Remote CI        · │ │ show-insights           ·       no  global                                                  │▐
- │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
- │ Analytics          │ ╭ Boundary core ──────────────────────────────────────────────────────────────────────────────╮▐
- │ Analytics        · │ │ paths                   ·       crates/**, Cargo.toml, Cargo.lock  project                  │▐
- │ Improve          7 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
- │ Vulnerable    !2 · │ ╭ Target fastgate ────────────────────────────────────────────────────────────────────────────╮▐
- │ AI slop guard    · │ │ runner                  ·       cargo  project                                              │▐
- │ Code quality     · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
- │                    │ ╭ Target web ─────────────────────────────────────────────────────────────────────────────────╮▐
- │ Settings           │ │ runner                  ·       vitest  .fastgate/boundaries/web.toml                       │▐
- │ In force         8 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
- │ Global        !1 9 │ ╭ Test ───────────────────────────────────────────────────────────────────────────────────────╮▐
- │ Project          · │ │ budget                  4m      4m  project local  +1                                       │▐
- │▌Project local    · │ │ parallel                ·       no  project                                                 │▐
- │ Export           · │ │ lint.fix                yes     yes  project local                                          │▐
- │                    │ │ format.mode             ·       check  default                                              │▐
- │ Help             ? │ │ typecheck.budget        ·       5m  default                                                 │▐
- │ Integrations     · │ │ warnings.unowned-paths  ·       yes  default                                                │▐
- │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │                    │ ╭ Languages ──────────────────────────────────────────────────────────────────────────────────╮
- │ Machine            │ │ Rust                                                                                        │
- │ Processor      72% │ │ no-deps                 ·       yes  default                                                │
- │ Memory         65% │ │ test.doctests           ·       no  project                                                 │
+ │ Speed            4 │ ╭ Boundary core ──────────────────────────────────────────────────────────────────────────────╮▐
+ │ Disk             5 │ │ SETTING                 HERE                            IN FORCE, FROM                      │▐
+ │ Activity         6 │ │▌paths                   ·                               … Cargo.toml, Cargo.lock  project   │▐
+ │ Remote CI        · │ │ language                ·                               rust  project                       │▐
+ │                    │ │ unit.limit              ·                               4m  default                         │▐
+ │ Analytics          │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
+ │ Analytics        · │ ╭ Boundary web ───────────────────────────────────────────────────────────────────────────────╮▐
+ │ Improve          7 │ │ paths                   ·                               web/**, package.json  project       │▐
+ │ Vulnerable    !2 · │ │ unit.limit              9m                              9m  project local                   │▐
+ │ AI slop guard    · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
+ │ Code quality     · │ ╭ Checks ─────────────────────────────────────────────────────────────────────────────────────╮▐
+ │                    │ │ limit                   4m                              4m  project local  +1               │▐
+ │ Settings           │ │ case-limit              ·                               2s  FASTGATE_CASE_LIMIT  +1         │▐
+ │ In force         8 │ │ parallel                ·                               no  project                         │▐
+ │ Global        !1 9 │ │ reuse                   ·                               whole  project                      │▐
+ │ Project          · │ │ vulnerabilities.accept  edit in .fastgate/local/fastg…  1 entry  project                    │▐
+ │▌Project local    · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
+ │ Export           · │ ╭ Languages ──────────────────────────────────────────────────────────────────────────────────╮▐
+ │                    │ │ Rust                                                                                        │▐
+ │ Help             ? │ │ no-deps                 ·                               yes  default                        │▐
+ │ Integrations     · │ │ target-dir              ·                               unset                               │▐
+ │                    │ │ share-builds            ·                               auto  default                       │▐
+ │                    │ │ profile.debug           ·                               line-tables-only  project           │▐
+ │ Machine            │ │                                                                                             │▐
+ │ Processor      72% │ │ Python                                                                                      │▐
+ │ Memory         65% │ │ split                   ·                               yes  default                        │
  │ Writes    212 MB/s │ │                                                                                             │
- │                    │ │ Python                                                                                      │
- │ fastgate slot-3    │ │ paths                   ·       unset                                                       │
+ │                    │ │ TypeScript                                                                                  │
+ │ fastgate slot-3    │ │ runtime                 ·                               node  default                       │
  │ ○ this project     │ │                                                                                             │
- ╰────────────────────╯ │ TypeScript                                                                                  │
+ ╰────────────────────╯ │ Go                                                                                          │
 
  ↑↓ select  Enter open  / find  c copy                                                                ? explain  q quit

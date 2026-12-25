@@ -1,0 +1,4 @@
+# Polly 8.9.1: the solution at the root, in the configuration of the own command.
+# What differs from what `fastgate init` writes: that build type, and `root`, because samples/ holds a solution of
+# its own.
+min-version: 0.9.0

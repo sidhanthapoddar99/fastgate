@@ -1,5 +1,86 @@
 # Changelog
 
+## 0.9.0
+
+A new config. It is YAML in one folder, `.fastgate/`, and most of what an old one said now comes by itself: a part of your code needs two lines, where it lies and its language, and gets lint, format, type check and tests. Generated files, services and your own commands have a file of their own each.
+
+**Before you update:** 0.9.0 reads only the new files, and 0.8.1 is the last version that reads `fastgate.toml`. A project that has not moved stops with one error (`FG2057`), and `fastgate config migrate` moves it:
+
+1. Keep 0.8.1 beside it for the projects that have not moved yet. Both share `~/.fastgate`:
+
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.sh \
+     | sh -s -- --version 0.8.1 --to ~/.local/share/fastgate-0.8.1 --yes
+   ```
+
+2. `fastgate config migrate` shows the new files and lists what it could not carry over. It also names each lint, format and type check that it switches off because 0.8 had none there. `fastgate config migrate --write` writes them. The old files stay.
+3. `fastgate check`, then `fastgate gate --all`. Compare the number of tests with your last run of 0.8.1.
+4. `fastgate config migrate --remove-old` takes the old files out, once Git holds them. Until then `fastgate check` names them. Commit both together.
+5. `fastgate config migrate --global` does the same for `~/.fastgate/fastgate.toml`. The one that 0.8 made, with only comments in it, can stay.
+
+**Checks have new names,** `<boundary>.<check>`, such as `api.unit` and `api.lint`. `fastgate run api` runs all tests of the boundary. Change the names in scripts, hooks and CI. Where a check has a new name, its passes, its usual times and its history begin anew, so the first run takes longer. The skill's page "From 0.8 to 0.9" has a table of every old key.
+
+Added
+
+- **Boundaries** (`.fastgate/boundaries/<name>.yaml`): `paths` and `language` are enough. fastgate finds each Cargo workspace, `pyproject.toml` and `package.json` below them. Without a `test`, all tests are one group, `unit`; write groups only where some tests need something of their own.
+- **Lint, format and type check come by themselves** when the project has the tool: always for Rust, else when the tool has settings in the project, stands in its packages or under `tools`. Python has no format check yet, and Go, C, C++ and C# have none of the three: a `custom` runs your own tool. Boundaries that share a root and settings are checked in one call. `lint: false` switches one off, `except` leaves files out, and `also` runs the same check once more, for example for Windows.
+- **Languages** (`.fastgate/languages/<language>.yaml`) hold what is the same for every boundary of a language: the tools and their versions, the build type, the time limit of one test.
+- **Recipes** (`.fastgate/recipes/<name>.yaml`) make files that a check needs, such as generated types or a WASM build. A recipe can have several blocks. Each one is kept by itself, and blocks that don't need each other run side by side.
+- **Resources** (`.fastgate/resources/<name>.yaml`) are services that stay on while tests run: a database, a Compose stack, a program in the background, an account elsewhere. You write the commands, `run`, `ready`, `refresh` and `cleanup`, and fastgate gives them free ports and names (`request`). Runs and worktrees that want the same share one service. A group of tests says what it needs: the service as it is, fresh for itself (`refresh: true`), or a copy for each test (`refresh: each-test`). Services need Linux with systemd; on macOS only a program in the background works.
+- **Fast copies for any service.** With `several: true` one call of your script makes many copies ahead of the tests.
+- **Each command of a service is a plain command,** also `cleanup`: `uv run`, `npx`, `env A=b` or a `wrap` before all of them need nothing special. `fastgate check` names a program that is not on this machine.
+- **PostgreSQL as a script of your own.** The skill has `pg.sh`: a server in memory, your migrations once, and copies of the result. The login of a copy owns the copy and may make no other database.
+- **Your own commands** (`custom`) stand in the gate beside the others, as lint, format, type check, test or check. `each` runs one for each file, and `report: junit` judges each test of it alone.
+- **A free port, name or folder for each test program:** `request` in a group of tests or in a `custom`, for tests that start a server of their own.
+- **A choice of Rust tests by name:** `only` picks modules or parts of names, `except` leaves some out, and both take several. So two groups can share a package.
+- `reuse` says which earlier passes count, `true`, `whole` or `false`, for the project, for a boundary or for one check.
+- **`fastgate check` names a forgotten `uses`** (`FG2068`): a Python, TypeScript or JavaScript test imports a file of a boundary that its own does not use, or a file that no boundary has. An edit to that file starts none of these tests, in 0.8.1 too, so write the line that the message names.
+- `strict: [unowned-code]` makes the gate red for a changed or new file that belongs to no boundary. Documents, files in `.fastignore` and files such as `.gitignore` don't count.
+- `fastgate config schema` has a schema for each kind of file: `--boundary`, `--language <name>`, `--recipe`, `--resource`, `--skip` and `--home`.
+- **The skill is written anew for this form,** with pages on boundaries, recipes and resources, a page on moving from 0.8, templates for twelve kinds of project, and files that show every option with its normal value.
+
+Changed
+
+- **A gate no longer stops because the project has no linter or type checker.** 0.8.1 ended with exit 3 (`FG9014`) when the config had none. Now the gate goes on and names in one line what no tool looked at, and `fastgate check` says for each boundary which tool is missing. `fastgate plan --rung lint` ends with exit 0 there too.
+- **A `tsconfig.json` that only names other projects is checked,** as in a new Vite project: each project that it names gets a type check of its own, such as `web.typecheck-app`. 0.8.1 stopped with exit 3 (`FG9007`) unless you wrote one for each. A project with `composite` is no longer red under tsc either (`TS6379`).
+- **Clippy and rustfmt no longer need an exact release in `rust-toolchain.toml`.** 0.8.1 refused to run them without one (`FG9008`). Now the toolchain runs that Cargo would take, and what is in it counts for the pass, so after `rustup update` the checks run again.
+- **A gate whose config does not load ends with exit 2,** as every other command does. 0.8.1 ended with exit 3.
+- **A test file that nothing would run is an error,** such as a Vitest file in a project that shows no test tool. fastgate also knows test names of your own, from `python_files` of pytest, `include` of Vitest or `testMatch` of Jest. `test: false` says that it should not run them. In a boundary with groups of its own, a test file that no group takes is a warning (`FG2069`).
+- **Words:** a time limit is `case-limit` for one test and `limit` for a whole check. The flags are `--case-limit` and `--limit`, and the variables `FASTGATE_CASE_LIMIT` and `FASTGATE_LIMIT`. `--budget`, `--timeout`, `FASTGATE_BUDGET` and `FASTGATE_TIMEOUT` still work.
+- `fastgate config show`, `fastgate config explain` and `--set` speak in the words of the files, with dots: `checks.case-limit`, `api.unit.limit`, `reserve.cpu`.
+- **An edit to a boundary, a recipe or a service asks only for the checks that use it.** After a change in `.fastgate/boundaries/web.yaml` the gate leaves `api` alone.
+- **The gate asks for each check whose kept pass counts a changed file,** also a file that only its `reads`, a recipe or a service names. So it asks for a type check or Clippy too when a file changes that it read outside its boundary, such as a type of another one.
+- **After an edit, a group of Rust tests runs only its packages that the edit reaches,** also when it lists its packages or sets `env`, `wrap` or a start folder. In 0.8.1 each of these ran the whole group.
+- **While a suite holds threads that it does not use,** such as one that waits for a server, a few Rust tests run beside it at a low priority. One that does not pass there runs again on a thread of its own, and only that result counts.
+- **A slow group has `when: asked`** and runs only by name or with `fastgate run --all`. A gate or a merge never starts one, also not with `gate --all`. It names those that the change reaches in one line: `not run: web.browser (when: asked). fastgate run web.browser`. This replaces the tiers: `--tier` and `FASTGATE_TIER` stop with an error that says so.
+- Commands of recipes and services see only `PATH`, `HOME` and a few more variables of your shell, those that you name in `checks.variables.keep`, and their own `env`. So a `DATABASE_URL` of yours never leads them to a real database.
+- A service gets 3 GiB of memory in the queue's plan, or `resources.container-memory`, and more the next time when it was seen to use more. Its commands find the number in `$FASTGATE_MEMORY`.
+- `fastgate init` writes the new files, a few lines for each part of the project.
+- `~/.fastgate/fastgate.yaml` takes the place of the global `fastgate.toml`, and `.fastgate/local/` that of `fastgate.local.toml`.
+- **One pytest (`split: false`) takes as many threads as it has workers:** one without `--numprocesses`, and with `flags: [--numprocesses=auto]` one worker for each thread that the check gets. The same words count in `addopts` of the project's pytest settings and in `PYTEST_ADDOPTS` of the group's `env`. fastgate sets `PYTEST_XDIST_AUTO_NUM_WORKERS` to that number. Before, a pytest without workers held every thread of the run and used one.
+- **A large suite leaves threads for the Rust tests that run beside it,** by how much work each has. Before, a suite that started first could take them all, and the Rust tests waited until it ended.
+
+Removed
+
+- `fastgate.toml` and TOML files in `.fastgate/`. Only `fastgate config migrate` still reads them.
+- `[database.<name>]`: a database is a service now, and `config migrate` writes it with `pg.sh`. `fastgate db` leaves the help with it; `fastgate db gc --stop` still takes away the servers of an older fastgate.
+- `[[rule]]`, `[group]`, `reaches`, `covered-by`, `follows`, tiers and included config files. A boundary owns its files, `uses` hands an edit on, and `reads` names the rest.
+- `needs`: write `recipes`, `resources` or, where only the order counts, `after`.
+
+Fixed
+
+- **A password in a service's file that is a plain word**, such as `test`, was hidden in all output, also inside the names of tests. It is now hidden only inside a URL. What only the running service knows, such as a token that its start writes, stays hidden everywhere.
+- **What a command names counts by itself.** After an edit to a file or a folder that only a command names, such as `sh tools/run.sh tools/words.txt`, 0.8.1 answered with the old pass, and for the script its gate did not ask for the check. Now each of them counts by its content, in a recipe, a service and a `custom`, and so does each script behind it. `fastgate check` names what it can't follow. What a program opens beyond that has to stand in `reads`.
+- **Code in a folder named `docs` counts.** 0.8.1 took a page such as `app/docs/page.tsx` for a document, so after an edit to it an old pass answered, and the gate said that there was nothing to do. Markdown, pictures and other files there still count only where `reads` names them.
+- **Tests run again after an edit of their tool's settings above the boundary,** such as `conftest.py`, `pytest.ini` or `vitest.config.ts` in the main folder. In 0.8.1 the old pass answered.
+- **A warning of a tool no longer ends its check.** 0.8.1 stopped with exit 3 and `FG9004` when ruff warned that two rules exclude each other (`select = ["D"]`), when `rustfmt.toml` had a setting that only the nightly rustfmt knows, and at such words of mypy, ty, oxlint, oxfmt, `tsc` and Node. Now the exit code and the report decide. A file that ruff can't read is a finding (`E902`), whatever rules you pick.
+- **A check keeps its pass when its `reads` cover a `.venv`.** With `reads: [apps/api/**]` and a Python environment in `apps/api/.venv`, 0.8.1 stored no pass for most checks, because the links in there lead out of the project. A glob now looks into no folder that a tool fills, such as `.venv`, `node_modules` or `target`. The installed packages and the programs that Cargo built count for it, and any other file in there counts when `reads` spells its folder out, as in `apps/api/target/schema.json`.
+- **A TypeScript type check no longer stops at a folder that you may not open** (`FG9004`), such as the data folder of a database. It leaves the folder out, as the other checks do.
+- **No more question whether `README.md` and `LICENSE` belong in Git.** `fastgate check` and `fastgate plan` asked it (`FG2049`) in nearly every project.
+- **A very busy computer no longer ends a run with exit 3 when fastgate asks the system many short questions at once.** They wait for their turn.
+- **`fastgate resources gc` ends a service on a busy computer too.** It needs no thread for that, and still ended with exit 3 while other runs had them all.
+- **A good pass stays when a test's name shows a pointer of Rust's,** such as `Py(0x000000003905c2c0)`, which is another number in each run. Now and then a run starts although a pass matches, to check the pass. With such a name it called the good pass wrong and deleted it, and after the second time the check reused no pass for 30 days.
+
 ## 0.8.1
 
 Less waiting: in the first gate of a new checkout, in the first run of a pytest suite, with a database on Linux, and when several worktrees test at once. fastgate also begins to keep a run graph of each project, which decides nothing yet.

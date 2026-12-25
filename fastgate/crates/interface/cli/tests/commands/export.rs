@@ -1,8 +1,52 @@
 //! `fastgate export` as a person runs it: one zip in the folder given, named in a document that
 //! passes its schema, with nothing else left beside it.
 
-use crate::common::{Sample, code, conforms, stderr};
+use crate::common::{Sample, code, conforms, stderr, write};
 use std::io::Read;
+
+fn files_of(zip: &std::path::Path) -> Vec<(String, String)> {
+    let file = std::fs::File::open(zip).expect("the zip");
+    let mut zip = zip::ZipArchive::new(file).expect("a zip");
+    let mut files = Vec::new();
+    for at in 0..zip.len() {
+        let mut part = zip.by_index(at).expect("a file");
+        let mut text = Vec::new();
+        part.read_to_end(&mut text).expect("its text");
+        files.push((
+            part.name().expect("a name").into_owned(),
+            String::from_utf8_lossy(&text).into_owned(),
+        ));
+    }
+    files
+}
+
+#[test]
+fn the_config_files_of_the_project_are_in_it_and_hold_no_secret() {
+    let s = Sample::of_the_examples();
+    let root = s.dir.path();
+    let web = "paths: [web/**]\nenv: { TOKEN: planted-secret }\nlimit: 5m\ntest: {}\n";
+    write(root, ".fastgate/boundaries/web.yaml", web);
+    write(root, "web/package.json", "{}");
+    let to = tempfile::tempdir().expect("a folder");
+    let folder = to.path().display().to_string();
+    let (doc, out) = s.json(&["export", "--to", &folder]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let files = files_of(std::path::Path::new(doc["path"].as_str().expect("a path")));
+    let text = |name: &str| {
+        let found = files.iter().find(|(file, _)| file.contains(name));
+        &found.unwrap_or_else(|| panic!("{name} in {files:?}")).1
+    };
+    assert!(
+        text(".fastgate/fastgate.yaml").contains("case-limit"),
+        "{files:?}"
+    );
+    text("boundaries/api.yaml");
+    assert!(text("boundaries/web.yaml").contains("limit"), "{files:?}");
+    let all = files
+        .iter()
+        .any(|(_, text)| text.contains("planted-secret"));
+    assert!(!all, "a value of `env` stays out: {files:?}");
+}
 
 #[test]
 fn the_command_writes_one_zip_and_its_document_names_it() {

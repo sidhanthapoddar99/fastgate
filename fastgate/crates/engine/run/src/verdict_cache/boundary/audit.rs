@@ -405,6 +405,7 @@ impl Run<'_> {
         let above = self.above.get(name).map_or(&[][..], Vec::as_slice);
         let steps = around::steps(config, above, &config.runs[name]);
         let makes = self.step_makes(name);
+        let made = self.counts_made(name);
         // A build that says what it read answers for its own programs. Else the key does, as for a
         // command that calls Cargo or a step that may.
         let alone = steps.is_empty() && !claims.compiled.is_empty();
@@ -424,6 +425,7 @@ impl Run<'_> {
                     || self.excluded_read(path) && !program(path)
                     || build_state(path)
                     || makes(path)
+                    || made(path)
                     || cargo_sources(path, source) == Some(true)
             },
             program: &program,

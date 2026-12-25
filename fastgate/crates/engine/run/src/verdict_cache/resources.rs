@@ -25,6 +25,8 @@ struct Proof {
     digest: String,
     identity: Option<String>,
     files: Vec<PathBuf>,
+    /// The services whose commands name a folder.
+    folders: Vec<Inputs>,
 }
 
 impl Run<'_> {
@@ -177,6 +179,56 @@ impl Run<'_> {
             .transpose()
     }
 
+    /// What a service counts for a pass: its lines, the files it reads and what its lines name, the
+    /// variables of the shell that it sees, and the same of the services it depends on. The ports,
+    /// names and folders that it got do not count, because each run has others.
+    fn observe_service(&self, name: &str, spec: &ResourceDef) -> Result<Proof, String> {
+        let loaded = self.loaded;
+        let mut files = Vec::new();
+        let mut before = vec![name];
+        let mut lives = Vec::new();
+        while let Some(name) = before.pop() {
+            let spec = &loaded.project.resource[name].value;
+            let service = spec
+                .service
+                .as_ref()
+                .ok_or("a service depends on no service")?;
+            let kept = service
+                .keep
+                .iter()
+                .map(|name| (name, std::env::var(name).ok()));
+            lives.push((spec, kept.collect::<Vec<_>>()));
+            before.extend(service.depends_on.iter().map(|other| other.value.as_str()));
+        }
+        let mut folders = Vec::new();
+        for (other, ..) in &lives {
+            let inputs = Inputs::new(&loaded.root, other);
+            files.extend(inputs.files(&loaded.root)?);
+            let until = super::snapshot::until();
+            let private = self.resources.private.as_deref();
+            let reads = fastgate_cache::declared::explicit_inputs(
+                &loaded.root,
+                &inputs.reads,
+                until,
+                private,
+            );
+            let reads = reads.map_err(|why| why.0)?;
+            files.extend(reads.into_iter().map(|path| loaded.root.join(path)));
+            if inputs.has_folders(&loaded.root) {
+                folders.push(inputs);
+            }
+        }
+        let state = (3u8, spec, lives);
+        let data = serde_json::to_vec(&state).map_err(|_| "cannot encode resource facts")?;
+        let digest = self.answers.keys().for_result(&Sha256::digest(data).into());
+        Ok(Proof {
+            digest: fastgate_base::hex::encode(digest),
+            identity: None,
+            files,
+            folders,
+        })
+    }
+
     fn observe_resource(
         &self,
         name: &str,
@@ -185,6 +237,9 @@ impl Run<'_> {
     ) -> Result<Proof, String> {
         if spec.cache.is_some() {
             return Err("cache: never".into());
+        }
+        if spec.service.is_some() {
+            return self.observe_service(name, spec);
         }
         if inputs.moving && spec.identity.is_none() {
             return Err("moving external input has no identity".into());
@@ -239,6 +294,7 @@ impl Run<'_> {
             digest,
             identity,
             files,
+            folders: Vec::new(),
         })
     }
 }
@@ -279,6 +335,45 @@ pub(crate) fn resource_names(
     inputs.names()
 }
 
+/// The files of the folders that the commands of a service name, from the project's main folder.
+pub(crate) fn service_folders(
+    loaded: &fastgate_workspace::config::Loaded,
+    spec: &ResourceDef,
+) -> Result<Vec<PathBuf>, String> {
+    let (root, inputs) = (&loaded.root, Inputs::new(&loaded.root, spec));
+    if !inputs.has_folders(root) {
+        return Ok(Vec::new());
+    }
+    let files = super::looked::files(loaded)?;
+    let found = inputs.within(root, &files).into_iter();
+    Ok(found
+        .filter_map(|path| Some(path.strip_prefix(root).ok()?.to_owned()))
+        .collect())
+}
+
+/// What the commands that end the service `name` or one of its copies open: the scripts behind them
+/// and the folders that they name, from the project's main folder. They run when the checkout may
+/// have changed, in a copy of these files.
+pub(crate) fn ending_files(
+    loaded: &fastgate_workspace::config::Loaded,
+    name: &str,
+) -> Result<Vec<PathBuf>, String> {
+    let mut spec = loaded.project.resource[name].value.clone();
+    let Some(service) = &mut spec.service else {
+        return Ok(Vec::new());
+    };
+    // A path in a variable stays the one in the checkout.
+    service.env.clear();
+    if spec.release.is_none() && spec.stop.is_empty() {
+        return Ok(Vec::new());
+    }
+    (spec.identity, spec.start) = (None, Default::default());
+    (spec.prepare, spec.ready) = Default::default();
+    let mut files = service_folders(loaded, &spec)?;
+    files.extend(super::behind::scripts(loaded, &spec)?);
+    Ok(files)
+}
+
 impl Batch {
     pub(super) fn new(loaded: &fastgate_workspace::config::Loaded, home: &std::path::Path) -> Self {
         let mut batch = Self::default();
@@ -292,7 +387,10 @@ impl Batch {
     pub(super) fn append(
         &self,
         bindings: &[String],
-        loaded: &fastgate_workspace::config::Loaded,
+        (loaded, seen): (
+            &fastgate_workspace::config::Loaded,
+            &fastgate_cache::files::Files,
+        ),
         files: &mut Vec<PathBuf>,
         facts: &mut Vec<(String, String)>,
         beside: &mut super::around::Beside,
@@ -312,8 +410,14 @@ impl Batch {
                     )));
                 }
             };
-            files.push(loaded.root.join(loaded.resource_path(name)));
+            // A comment in its file changes nothing that a service does, and its lines count above.
+            if loaded.service(name).is_none() {
+                files.push(loaded.root.join(loaded.resource_path(name)));
+            }
             files.extend(value.files.iter().cloned());
+            for inputs in &value.folders {
+                files.extend(inputs.within(&loaded.root, seen));
+            }
             if self.private.is_none() {
                 beside.reads.extend(self.inputs[name].reads.iter().cloned());
             }
@@ -392,7 +496,12 @@ impl Run<'_> {
         let name = name.strip_prefix("resource ")?;
         let proof = self.resources.facts.get(name)?.as_ref().ok()?;
         let spec = &self.loaded.project.resource.get(name)?.value;
-        let settings = serde_json::to_string(&(spec, self.loaded.resource_memory(name)));
+        // How much memory a service got says nothing of the tests, and it can be learned anew.
+        let memory = spec
+            .service
+            .is_none()
+            .then(|| self.loaded.resource_memory(name));
+        let settings = serde_json::to_string(&(spec, memory));
         let grant = self.languages.resources.map(|(_, grant)| grant);
         Some(KnownResource {
             identity: proof.identity.as_deref(),

@@ -21,9 +21,10 @@ use std::path::Path;
 pub(super) type Completed = (Prepared, Vec<Value>, reports::Said);
 pub(super) type Done = Result<Completed, Failure>;
 
-/// Whether the leaf `id` may not start while the shared steps of `batch` run: it needs one of them.
+/// Whether the leaf `id` may not start while the shared steps or the recipes of `batch` run: it
+/// needs one of them.
 pub(super) fn waits_for_steps(config: &Config, batch: &Batch, id: &JobId) -> bool {
-    batch.preparing.is_some() && needs_steps(config, id)
+    batch.recipes.holds(id) || (batch.preparing.is_some() && needs_steps(config, id))
 }
 
 /// Whether the leaf `id` needs a step, through its target or its part.
@@ -114,7 +115,7 @@ impl Driver<'_, '_> {
             passes: false,
         };
         let begun = batch.suites.begin(run, steps).map_err(fault)?;
-        let begun = begun.map_err(|_| fault("the shared steps found the run's threads in use"));
+        let begun = begun.map_err(|_| fault("the shared recipes found the run's threads in use"));
         begun.map(drop)
     }
 
@@ -179,7 +180,7 @@ impl Driver<'_, '_> {
 
 /// The steps' result in `packet`, from the worker of run `run` that exited with `exit`. It must
 /// name the staging folder the coordinator made, because every leaf that needs the steps takes its
-/// files from there. A worker that exits other than 0 though no step failed met a fault of its
+/// files from there. A worker that exits other than 0 though no recipe failed met a fault of its
 /// own, such as a tree not shown ended, so its files are not used and the run ends with its error.
 fn judged(packet: JobPacket, (run, staging): (&str, &Path), exit: i32) -> Done {
     let doc = &packet.document;
@@ -189,13 +190,13 @@ fn judged(packet: JobPacket, (run, staging): (&str, &Path), exit: i32) -> Done {
         Some(JobEvidence::Steps(prepared)) if ours && prepared.staging() == staging => prepared,
         _ => {
             return Err(fault(format!(
-                "the shared steps' worker exited {exit} without their result: {why}"
+                "the shared recipes' worker exited {exit} without their result: {why}"
             )));
         }
     };
     if exit != 0 && prepared.failed.is_none() {
         return Err(fault(format!(
-            "the shared steps' worker exited {exit} though no step failed: {why}"
+            "the shared recipes' worker exited {exit} though no recipe failed: {why}"
         )));
     }
     let steps = doc["steps"].as_array().cloned().unwrap_or_default();
@@ -221,7 +222,7 @@ fn panic_for_test() {
     if std::env::var_os("FG_TEST_RUNTIME").is_some()
         && std::env::var_os("FG_TEST_PANIC_IN_STEPS").is_some()
     {
-        panic!("the test asked the shared steps' supervisor to panic");
+        panic!("the test asked the shared recipes' supervisor to panic");
     }
 }
 

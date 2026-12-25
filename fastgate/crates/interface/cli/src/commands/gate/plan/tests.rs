@@ -197,7 +197,7 @@ fn an_all_gate_selects_every_tracked_file_and_no_base() {
         let root = dir.path();
         let (loaded, repo) = opened(root);
         let selection = Selection::make(loaded, repo, &Mode::All, Sight::Save(None)).unwrap();
-        let Scope::All { tracked } = &selection.inputs.scope else {
+        let Scope::All { tracked, .. } = &selection.inputs.scope else {
             panic!("an all gate lists the tracked files");
         };
         assert_eq!(tracked, &["inside"]);

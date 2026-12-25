@@ -1,0 +1,8 @@
+# A TypeScript app and a Python service that share data files. The tree:
+#   apps/web/        TypeScript, tested with `bun test`
+#   services/api/    Python managed with uv, tested with pytest; tests/recorded/ holds recorded
+#                    answers, of which the tests read only schema.json
+#   schema/          data files that both read
+#   .mise.toml       pins every tool, so each worktree checks with the same versions
+#   README.md        read by no test
+min-version: 0.9.0

@@ -4,8 +4,9 @@
 //! that converts it, and with nothing else, because every other fault would follow from it.
 
 use super::folder::{FASTIGNORE, OLD_FASTIGNORE, Part};
-use super::{Layer, LayerKind, PROJECT_FILE, boundary_file};
+use super::{Layer, LayerKind, boundary_file};
 use crate::config::tree::{Entry, Node, join_key};
+use fastgate_base::config_files::OLD_MAIN;
 use fastgate_diag::{Diagnostic, Location, codes};
 use std::path::Path;
 
@@ -147,7 +148,8 @@ fn folders(root: &Path, out: &mut Vec<Diagnostic>) {
         let at = format!("{}/{name}", boundary_file::FOLDER);
         out.push(refusal(why).at(Location::file(at)));
     }
-    let stray = |name: &str, is_dir: bool| !is_dir && !name.ends_with(".toml");
+    let stray =
+        |name: &str, is_dir: bool| !is_dir && !name.ends_with(".toml") && !name.ends_with(".yaml");
     if let Some(name) = first(&root.join(boundary_file::FOLDER), stray) {
         let at = format!("{}/{name}", boundary_file::FOLDER);
         let why = format!(
@@ -180,6 +182,6 @@ fn refusal(why: String) -> Diagnostic {
 pub(super) fn home_note() -> String {
     format!(
         "this folder's `.fastgate` is fastgate's own home, which holds no project's files; keep \
-         `{PROJECT_FILE}` in a folder of its own"
+         `{OLD_MAIN}` in a folder of its own"
     )
 }

@@ -1,7 +1,0 @@
-# A schema change reaches both applications. An edit in one application stays there.
-
-paths = [
-    "schema/**",
-    "fastgate.toml",
-    ".fastgate/**",
-]

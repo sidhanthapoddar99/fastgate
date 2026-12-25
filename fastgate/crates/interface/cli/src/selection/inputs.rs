@@ -16,7 +16,9 @@ pub(crate) fn unverified_with_tracked(
     candidates: &Candidates<'_>,
     base: Option<&str>,
 ) -> Vec<UnverifiedInput> {
+    let new_form = loaded.written().is_some();
     let bindings = base
+        .filter(|_| !new_form)
         .and_then(|base| super::resources::bindings(loaded, candidates.repo(), base, changes))
         .unwrap_or_default();
     let mut inputs = Inputs::new();
@@ -33,19 +35,15 @@ pub(crate) fn unverified_with_tracked(
             .extend(consumers.cloned());
     }
     runners(loaded, tracked, changes, candidates, &mut inputs);
-    if config_unknown(loaded, tracked, changes, &bindings) {
+    super::counted::add(loaded, candidates.repo(), (changes, tracked), &mut inputs);
+    if new_form {
+        config_files(loaded, tracked, changes, &mut inputs);
+    } else if config_unknown(loaded, tracked, changes, &bindings) {
+        let label = loaded.file.display().to_string();
         inputs
-            .entry(loaded.file.display().to_string())
+            .entry(label)
             .or_default()
-            .extend(
-                loaded
-                    .compiled
-                    .model()
-                    .targets
-                    .iter()
-                    .filter(|(_, target)| target.selection != SelectionKind::OptIn)
-                    .map(|(name, _)| name.clone()),
-            );
+            .extend(selectable(loaded).map(str::to_owned));
     }
     for (path, owners) in bindings {
         inputs.entry(path).or_default().extend(owners);
@@ -54,6 +52,44 @@ pub(crate) fn unverified_with_tracked(
         .into_iter()
         .map(|(label, targets)| UnverifiedInput { label, targets })
         .collect()
+}
+
+/// The targets that a change can select.
+fn selectable(loaded: &Loaded) -> impl Iterator<Item = &str> {
+    let targets = loaded.compiled.model().targets.iter();
+    targets
+        .filter(|(_, target)| target.selection != SelectionKind::OptIn)
+        .map(|(name, _)| name.as_str())
+}
+
+/// Each file of the config that changed, or that Git does not hold as it is here, with the targets
+/// that it can change. What this run says itself can change every target.
+fn config_files(
+    loaded: &Loaded,
+    tracked: Option<&[String]>,
+    changes: &Changes,
+    inputs: &mut Inputs,
+) {
+    let own = |file: &Path| repo_path(&loaded.root, file).map(str::to_owned);
+    let unheld = |file: &&Path| {
+        file.canonicalize()
+            .ok()
+            .is_none_or(|resolved| !accounted_for(&resolved, file, &loaded.root, tracked, changes))
+    };
+    let here = loaded.config_files().filter(unheld).filter_map(own);
+    // One that was deleted is no file of the config any more, so only the change still names it.
+    let changed = changes.paths.iter();
+    let changed = changed.filter(|path| loaded.folder_declares(Path::new(path)).unwrap_or(true));
+    let run = loaded.is_overridden().then(|| own(&loaded.file)).flatten();
+    let known = run.is_some();
+    let files: BTreeSet<String> = here.chain(changed.cloned()).chain(run).collect();
+    for file in files {
+        let users = loaded.users_of(Path::new(&file)).filter(|_| !known);
+        let users = selectable(loaded)
+            .filter(|name| users.as_ref().is_none_or(|users| users.contains(name)))
+            .map(str::to_owned);
+        inputs.entry(file).or_default().extend(users);
+    }
 }
 
 /// Only unchanged tracked config with fixed membership is known from Git. The effective config
@@ -250,7 +286,7 @@ fn external(path: &Path, root: &Path, target: &str, inputs: &mut Inputs) {
     }
 }
 
-fn add(inputs: &mut Inputs, target: &str, path: &Path) {
+pub(super) fn add(inputs: &mut Inputs, target: &str, path: &Path) {
     inputs
         .entry(path.display().to_string())
         .or_default()

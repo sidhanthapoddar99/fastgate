@@ -29,7 +29,7 @@ pub(crate) fn notes(start: &Path) -> Option<[String; 2]> {
     let root = Repo::open(start).ok()?.top;
     let found = init::scan(&root, &Repo::open(&root).ok()?.files().ok()?);
     let names: Vec<_> = found
-        .targets
+        .parts
         .iter()
         .map(|one| format!("{} ({})", one.name, one.source))
         .collect();

@@ -10,7 +10,14 @@ impl RunCtx<'_> {
     /// Fallback captures require exclusive ownership of the runner's children.
     pub fn exclusive_case_setup(&self) -> bool {
         self.cases
-            .is_some_and(|cases| !cases.deferred.is_empty() && !cases.capture.can_overlap())
+            .is_some_and(|cases| cases.own() && !cases.capture.can_overlap())
+    }
+
+    /// Says how many tests will run, so that no more copies are made for them than they take.
+    pub fn expect_cases(&self, tests: usize) {
+        if let Some(cases) = self.cases {
+            cases.expect(tests);
+        }
     }
 
     /// The number of private rows funded for concurrent cases of this target.

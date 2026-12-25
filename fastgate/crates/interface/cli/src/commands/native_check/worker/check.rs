@@ -3,7 +3,8 @@
 use super::open::Open;
 use super::retained::Retained;
 use super::reuse::{Ground, Scoped, Settled};
-use super::{fault, schedule};
+use super::unnamed::Makers;
+use super::{fault, recipes, schedule};
 use crate::commands::native_check::{check_context, outcome, pick::Pick, probe::Observation};
 use crate::frame::events::{
     seen::{Ended, Seen},
@@ -42,6 +43,9 @@ pub(in crate::commands::native_check) struct Borrowed<'a> {
     /// they checked and nothing else: every unit of this rung still runs. The rung reads them
     /// where the earlier rung keeps them, and copies none.
     pub credit: Vec<&'a UnitResult>,
+    /// Whether the gate's other native rung follows. Its recipes run first then, because this rung
+    /// may read what they make.
+    pub ahead: bool,
 }
 
 pub(in crate::commands::native_check) struct Checked {
@@ -87,6 +91,10 @@ pub(in crate::commands::native_check) fn check(
     let given =
         |units: &[UnitResult], job: &Job<'_>| units.iter().any(|unit| unit.name() == job.unit.name);
     let mut jobs = pick.jobs(loaded);
+    jobs.retain(|job| !given(&shared, job));
+    let made = recipes::make(loaded, &jobs, (scope, borrowed.ahead))?;
+    observed.with_made((loaded, repo, pick), (!made.steps.is_empty(), made.files))?;
+    let shared = joined([shared, made.blocked]);
     jobs.retain(|job| !given(&shared, job));
     // Another rung's passes may have answered every unit already. A look that cannot answer every
     // unit would only be made again under the grant.
@@ -138,7 +146,11 @@ pub(in crate::commands::native_check) fn check(
             skipped,
             &borrowed.credit,
         );
-        let report = lease_report(judged.outcome, scope.lease).diagnostics(settled.warnings);
+        let mut report = lease_report(judged.outcome, scope.lease).diagnostics(settled.warnings);
+        if !made.steps.is_empty() {
+            let steps = made.steps.iter().map(crate::runview::output::step);
+            report = report.field("steps", steps.collect::<Vec<_>>());
+        }
         (report, judged.credited)
     };
     let settle = |answers, ran: Vec<(String, Proved)>| {
@@ -182,6 +194,7 @@ pub(in crate::commands::native_check) fn check(
         ))
     })?;
     let build_reads = BuildReads::default();
+    let makers = Makers::of(loaded);
     let build_folders = clippy::of_tests(
         &loaded.root,
         jobs.iter().map(|job| job.unit),
@@ -262,7 +275,10 @@ pub(in crate::commands::native_check) fn check(
                     WorkPhase::Handoff | WorkPhase::Case => starts(phase, until, allow),
                 };
             job_ctx.control.before_child = Some(&check);
-            let run = || run_jobs(std::slice::from_ref(job), job_ctx, threads).remove(0);
+            let run = || {
+                let ended = run_jobs(std::slice::from_ref(job), job_ctx, threads).remove(0)?;
+                Some(makers.judged(ended, build_reads.of(&job.unit.name).as_ref()))
+            };
             let mut ended = told(scope.tells, &job.unit.name, run);
             if let Some(unit) = &mut ended {
                 unit.start_wait = waits.whole();
@@ -322,6 +338,8 @@ pub(in crate::commands::native_check) fn check(
     if let Some(ground) = ground.as_ref().filter(|_| !answered.is_empty()) {
         ground.look_again(&mut answered);
     }
+    let lacking = fresh.iter().filter_map(|unit| makers.lacking(unit));
+    let lacking: Vec<_> = lacking.collect();
     // Only a pass can answer for another rung, so only passes are copied for it.
     let kept = passes(&mut retained, &fresh);
     let carried = passes(&mut retained, &answered);
@@ -329,7 +347,8 @@ pub(in crate::commands::native_check) fn check(
     let units = joined([fresh, shared, answered]);
     let (outcome, credited) = report(units, &skipped, settled);
     let unkept = ground.iter().flat_map(|ground| ground.warnings());
-    let mut outcome = outcome.diagnostics(scheduled.warnings.into_iter().chain(unkept));
+    let warnings = scheduled.warnings.into_iter().chain(unkept).chain(lacking);
+    let mut outcome = outcome.diagnostics(warnings);
     if !twins.is_empty() {
         outcome = outcome.field("shared_units", twins);
     }

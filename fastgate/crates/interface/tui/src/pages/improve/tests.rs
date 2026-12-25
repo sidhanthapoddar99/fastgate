@@ -6,7 +6,7 @@ mod rows;
 mod status;
 
 use crate::testing::{Stage, blank, committed, fresh, story};
-use fastgate_status::{Commands, ConfigRow, ConfigView, Part, ProjectInsights, Status};
+use fastgate_status::{Commands, ConfigView, Part, ProjectInsights, Status};
 
 const FASTGATE: &str = "fastgate-77ab01cd23ef";
 const HARBOR: &str = "harbor-3c1d2e4f5a6b";
@@ -31,15 +31,6 @@ fn stored(doc: &mut Status) -> &mut ProjectInsights {
     match &mut doc.insights {
         Some(Part::Read(stored)) => stored,
         _ => panic!("the story has suggestions"),
-    }
-}
-
-fn set(key: &str, value: &str) -> ConfigRow {
-    ConfigRow {
-        key: key.into(),
-        value: value.into(),
-        source: "fastgate.toml:20:1".into(),
-        overrides: 0,
     }
 }
 

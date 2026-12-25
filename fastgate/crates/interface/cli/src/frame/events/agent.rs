@@ -20,7 +20,7 @@ use std::time::Instant;
 /// The cause lines one failure shows beside its first.
 const MORE_CAUSE: usize = 2;
 
-/// `fastgate run: 14 targets · about 1,203 cases · about 1m40s`, with the queue wait if any.
+/// `fastgate run: 14 checks · about 1,203 cases · about 1m40s`, with the queue wait if any.
 pub(super) fn start_line(command: &str, snap: &Snapshot) -> String {
     let expected = snap.cases.expected.map_or_else(
         || "cases unknown".to_owned(),
@@ -30,9 +30,14 @@ pub(super) fn start_line(command: &str, snap: &Snapshot) -> String {
         || "time unknown".to_owned(),
         |ms| format!("about {}", millis(Some(ms))),
     );
+    // A gate counts only its tests here, not its lint, format and type checks.
+    let kind = if command == "gate" { " with tests" } else { "" };
     let mut line = match snap.targets_total {
-        0 => format!("fastgate {command}: no test target · {time}"),
-        n => format!("fastgate {command}: {} · {expected} · {time}", targets(n)),
+        0 => format!("fastgate {command}: no tests · {time}"),
+        n => format!(
+            "fastgate {command}: {}{kind} · {expected} · {time}",
+            checks(n)
+        ),
     };
     if let Some(queue) = &snap.queue {
         line.push_str(&format!(" · {}", wait_text(&queue.wait, queue.start_ms)));
@@ -40,10 +45,10 @@ pub(super) fn start_line(command: &str, snap: &Snapshot) -> String {
     line
 }
 
-pub(super) fn targets(n: usize) -> String {
+pub(super) fn checks(n: usize) -> String {
     match n {
-        1 => "1 target".into(),
-        n => format!("{} targets", count(n)),
+        1 => "1 check".into(),
+        n => format!("{} checks", count(n)),
     }
 }
 
@@ -155,9 +160,9 @@ fn status(snap: &Snapshot) -> String {
         return format!("{spent}{more}");
     }
     format!(
-        "{spent} · {} of {} targets done · {} cases{expected}{failed} · {} left{more}",
+        "{spent} · {} of {} done · {} cases{expected}{failed} · {} left{more}",
         snap.targets_ended,
-        snap.targets_total,
+        checks(snap.targets_total),
         count(snap.cases.done),
         millis(snap.left_ms),
     )
@@ -198,8 +203,8 @@ pub(super) fn waits(snap: &Snapshot) -> Option<String> {
     let mut said = waits_for_room(name, why);
     match waiting.count() {
         0 => {}
-        1 => said.push_str(", and so does 1 more target"),
-        n => said.push_str(&format!(", and so do {} more targets", count(n))),
+        1 => said.push_str(", and so does 1 more check"),
+        n => said.push_str(&format!(", and so do {} more checks", count(n))),
     }
     Some(said)
 }
@@ -301,6 +306,7 @@ pub(crate) fn result(doc: &Value, max: usize, (kept, noted): (Option<&str>, bool
         lines.extend(crate::runview::faults::verdict_notes(doc));
     }
     lines.extend(crate::runview::skip_list::lines(doc));
+    lines.extend(crate::runview::untested::lines(doc));
     lines.extend(warning_lines(doc));
     lines.extend(cache_information(doc));
     lines.extend(crate::runview::faults::lines(doc, noted));
@@ -465,10 +471,10 @@ fn verdict_line(doc: &Value) -> String {
         parts.push(format!(
             "{} of {} failed",
             count(n("failed")),
-            targets(n("selected"))
+            checks(n("selected"))
         ));
     } else {
-        parts.push(targets(n("selected")));
+        parts.push(checks(n("selected")));
     }
     let failed = (failed_cases > 0).then(|| format!("{} failed", count(failed_cases)));
     let said = [cases(selected)].into_iter().chain(failed);

@@ -52,7 +52,8 @@ pub(in crate::verdict_cache) struct Plan {
 /// Where a target's tests may read a file nobody named: its boundary's paths and those of every
 /// other boundary whose files count for it, such as through `uses`, whatever their filters leave
 /// out. A target with no boundary reaches its whole project. An ignored file out of reach is not
-/// watched, like a listed one.
+/// watched, like a listed one. A recipe may write anywhere in the project, so a target that waits
+/// for one reaches all of it.
 pub(in crate::verdict_cache) struct Reach {
     /// The project's folder relative to the checkout's top, where the boundary paths begin.
     prefix: PathBuf,
@@ -79,7 +80,7 @@ impl Reach {
             .is_some_and(|t| t.value.boundary.is_some());
         Self {
             prefix: PathBuf::from(prefix),
-            scope: bounded
+            scope: (bounded && loaded.config.recipes.of(target).is_empty())
                 .then(|| Scope::counted(config, target, &[]).ok())
                 .flatten(),
         }

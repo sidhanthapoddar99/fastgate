@@ -1,0 +1,38 @@
+paths: [apps/api/**]
+uses: [schema]
+language: python
+
+test:
+  unit:
+    description: The tests against PostgreSQL
+    files: [apps/api/tests/suite]
+    resources: [database.postgres]
+    # pytest runs many tests in one program, so a fixture in conftest.py makes one database for each
+    # test: create database x template start_data owner tests. That needs the login that may do so.
+    env: { DATABASE_URL: "{ADMIN_URL}" }
+  fuzz:
+    description: Property tests with Hypothesis
+    files: [apps/api/tests/fuzz]
+    when: asked
+
+custom:
+  perf:                             # it prints numbers, and fails only when it can't run
+    type: test
+    root: apps/api
+    run: [.venv/bin/pytest, tests/perf, --benchmark-only]
+    when: asked
+    reuse: false                    # a time depends on the machine, not only on the files
+  deptry:
+    description: Packages that are unused or missing
+    type: check
+    root: apps/api
+    run: [.venv/bin/deptry, .]
+    reads: []
+    when: asked
+  bandit:
+    description: Risky patterns in the code
+    type: check
+    root: apps/api
+    run: [.venv/bin/bandit, -q, -r, app]
+    reads: []
+    when: asked

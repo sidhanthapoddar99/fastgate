@@ -1,0 +1,2 @@
+# What every package needs. An edit here reaches each boundary that names this one in `uses`.
+paths: [package.json, bun.lock, tsconfig.base.json, .oxlintrc.json]

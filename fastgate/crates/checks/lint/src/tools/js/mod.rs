@@ -24,6 +24,7 @@ pub(crate) fn command(tool: Tool) -> Option<(&'static [&'static str], &'static [
     Some(match tool {
         Tool::Oxlint => (&["-f", "json"], &[]),
         Tool::Oxfmt => (&[], &["--check"]),
+        // A project with `composite` gets a state file in place of `--incremental false`.
         Tool::Tsc => (
             &["--pretty", "false"],
             &[
@@ -163,7 +164,7 @@ pub(crate) fn warning_policy(
         .chain([fastgate_workspace::check::paths::word(sample)])
         .collect();
     let out = invoke::call(unit, ctx, &args, &argv.env)?;
-    if out.code != Some(0) || !out.stderr.is_empty() {
+    if out.code != Some(0) {
         return Err(invoke::unreadable(
             unit,
             "could not verify its effective warning policy",

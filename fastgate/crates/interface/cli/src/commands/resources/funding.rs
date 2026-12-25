@@ -12,6 +12,8 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 mod cases;
+mod shared;
+pub(super) use shared::Sharing;
 
 pub(super) fn repository(root: &Path) -> Option<(PathBuf, String)> {
     let repo = fastgate_workspace::git::Repo::open(root).ok()?;
@@ -91,7 +93,6 @@ pub(in crate::commands) struct Budget {
     /// Each kept service: its charge and the places for its copies, when they are limited.
     pools: BTreeMap<String, (u64, Option<Slot>)>,
     cases: cases::Cases,
-    root: PathBuf,
 }
 
 /// What a run's services take of its grant.
@@ -139,9 +140,6 @@ impl Budget {
         } else {
             Self::for_copies(claims.into_iter().map(|(_, claim)| claim.private))?
         };
-        if !pools.is_empty() {
-            budget.root = loaded.root.clone();
-        }
         budget.useful = useful;
         budget.cases = cases;
         budget.pools = pools;
@@ -267,22 +265,24 @@ impl Budget {
 
     pub(in crate::commands) fn require(
         &self,
+        loaded: &Loaded,
         request: &mut Request,
         queue: &Queue,
         minimum: u64,
     ) -> std::result::Result<(), Failure> {
         if !self.pools.is_empty() {
             let (dir, prefix) =
-                repository(&self.root).unwrap_or_else(|| (self.root.clone(), String::new()));
+                repository(&loaded.root).unwrap_or_else(|| (loaded.root.clone(), String::new()));
+            let scope = (dir.as_path(), prefix.as_str());
             for (name, (bytes, slot)) in &self.pools {
-                let id = service_id(
-                    &queue.store,
-                    &request.project,
-                    (&dir, &prefix),
-                    name,
-                    *bytes,
-                )
-                .map_err(fault)?;
+                let id = match Sharing::of(loaded, name) {
+                    Some(sharing) => {
+                        let sharing = sharing.map_err(fault)?;
+                        sharing.reserve(&queue.store, &request.project, scope, *bytes)
+                    }
+                    None => service_id(&queue.store, &request.project, scope, name, *bytes),
+                };
+                let id = id.map_err(fault)?;
                 if request
                     .ask
                     .shared_memory
@@ -309,10 +309,17 @@ impl Budget {
         }
         request.ask.add_memory(self.bytes, ceiling);
         if let Some(growth) = &mut request.ask.grow {
-            // The run waits for none of it.
+            // The run waits for no more copies than its first.
             let most = threads.min(request.ask.threads_max);
             let more = self.cases.bytes(most.saturating_sub(1));
-            growth.base = growth.base.saturating_add(more.min(ceiling / 2));
+            // What its threads bring is the runner's, so all that the services take comes on top.
+            // Worker pools counted the least of it already.
+            let counted = if minimum == 0 { 0 } else { self.minimum() };
+            let services = self.bytes.saturating_sub(counted);
+            growth.base = growth
+                .base
+                .saturating_add(services)
+                .saturating_add(more.min(ceiling / 2));
         }
         // Worker pools counted these services in their own numbers already, and an ask with a kept
         // service gets no less than it asks for.

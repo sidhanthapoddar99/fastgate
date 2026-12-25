@@ -1,0 +1,11 @@
+paths: [frontend/**]
+uses: [contract]
+language: typescript
+
+typecheck:
+  recipes: [types]                  # the lists below are for tests only
+
+test:
+  unit:
+    files: [frontend/src]
+    recipes: [types]

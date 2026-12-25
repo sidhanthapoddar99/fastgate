@@ -246,6 +246,37 @@ fn kept_generation_cleanup_can_free_the_memory_a_starved_waiter_needs() {
     );
 }
 
+/// Else a service stays for as long as others keep every thread busy.
+#[test]
+fn a_service_is_ended_on_a_machine_without_a_free_thread() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path()).unwrap();
+    let first = borrower(&store, "first");
+    let service = first.claim_kept_service(KEY).unwrap().unwrap();
+    service.change(None, Some("release")).unwrap();
+    let owner = service.registration().clone();
+    drop(service);
+    first.release().unwrap();
+    let mut queue = crate::Queue::new(store.clone(), model::Limits::fixture(1));
+    queue.scopes = false;
+    queue.cgroups.clear();
+    queue.probe = crate::Probe::Fixed(model::Machine::fixed(8, 8 * COST, 8 * COST));
+    let run = fastgate_base::RunId::new("busy").unwrap();
+    let all = crate::ticket::fixture(run, dir.path(), "p", "work", 8, COST);
+    let busy = queue.admit(all, fastgate_schedule::Wait::No, &mut |_| {});
+    let busy = busy.unwrap();
+    assert!(
+        busy.record().grant.threads >= 6,
+        "{:?}",
+        busy.record().grant
+    );
+    let (_lock, _) = store.claim_service_recovery(&owner).unwrap().unwrap();
+    let helper = queue
+        .admit_service_cleanup(&owner, COST / 4, "marker".into(), dir.path(), dir.path())
+        .unwrap();
+    helper.release().unwrap();
+}
+
 #[test]
 fn kept_generation_release_debits_the_capture_manager() {
     let dir = tempfile::tempdir().unwrap();

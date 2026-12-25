@@ -1,7 +1,7 @@
 //! Compare selection declarations with the tracked tree. Multiple boundaries can claim the same files.
 
 use crate::select::compiled::Compiled;
-use crate::select::model::{Model, RuleAction, RuleOrigin, SelectionKind};
+use crate::select::model::{Model, Pattern, RuleAction, RuleOrigin, SelectionKind};
 use crate::select::reach::reach;
 use fastgate_diag::{Diagnostic, codes};
 use std::collections::BTreeSet;
@@ -23,15 +23,19 @@ struct Seen<'a> {
 }
 
 /// Every warning and error the tracked files give. `tracked` holds paths relative to the project
-/// root.
-pub fn check_tree(compiled: &Compiled, tracked: &[String]) -> Vec<Diagnostic> {
+/// root. `made` says whether a glob of a target may match what is made for it before it runs.
+pub fn check_tree(
+    compiled: &Compiled,
+    tracked: &[String],
+    made: &dyn Fn(&str, &Pattern) -> bool,
+) -> Vec<Diagnostic> {
     let model = compiled.model();
     let seen = Seen::measure(compiled, tracked);
     let mut out = Vec::new();
     for (index, u) in seen.uses.iter().enumerate() {
         out.extend(rule_warning(model, index, u));
     }
-    out.extend(unread_globs(model, &seen.read));
+    out.extend(unread_globs(model, &seen.read, made));
     out.extend(owners_reaching_nothing(model));
     out
 }
@@ -74,12 +78,16 @@ impl<'a> Seen<'a> {
     }
 }
 
-/// One warning per `reads` glob no tracked file matched, at the glob.
-fn unread_globs(model: &Model, read: &BTreeSet<(&str, usize)>) -> Vec<Diagnostic> {
+/// One warning per `reads` glob no tracked file matched and nothing `made` can match, at the glob.
+fn unread_globs(
+    model: &Model,
+    read: &BTreeSet<(&str, usize)>,
+    made: &dyn Fn(&str, &Pattern) -> bool,
+) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     for (name, target) in &model.targets {
         for (i, pattern) in target.reads.iter().enumerate() {
-            if !read.contains(&(name.as_str(), i)) {
+            if !read.contains(&(name.as_str(), i)) && !made(name, pattern) {
                 out.push(
                     Diagnostic::warning(
                         &codes::select::READS_MATCHES_NOTHING,

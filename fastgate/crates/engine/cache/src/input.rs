@@ -29,6 +29,8 @@ pub enum InputKind {
     Content,
     /// A declared native input whose bytes matter even when installed outside the checkout.
     NativeContent,
+    /// A file of the project that a command names or that is one of its scripts, by its bytes.
+    Named,
     Executable,
     /// A compiled or build-script file (or absent path) stamped directly from the build record.
     CompiledBytes,
@@ -45,6 +47,7 @@ impl InputKind {
         match self {
             Self::Content => "Content",
             Self::NativeContent => "NativeContent",
+            Self::Named => "Named",
             Self::Executable => "Executable",
             Self::CompiledBytes => "CompiledBytes",
             Self::CompiledDir => "CompiledDir",
@@ -122,7 +125,8 @@ impl InputStamp {
         &self.digest
     }
 
-    pub(crate) fn same_observation(&self, other: &Self) -> bool {
+    /// Whether both looks of one run met the same entry on disk, with the same times and size.
+    pub fn same_observation(&self, other: &Self) -> bool {
         self.observed == other.observed
     }
 
@@ -146,6 +150,7 @@ impl InputStamp {
             InputKind::CompiledBytes => 7,
             InputKind::CompiledDir => 8,
             InputKind::CompiledLink => 9,
+            InputKind::Named => 10,
         };
         hash.update([kind]);
         hash.update(self.digest);
@@ -170,18 +175,23 @@ impl InputStamp {
         }
     }
 
+    /// The stamp of a file's content as someone wrote it down, with nothing that spares a read.
+    pub fn of_content(path: PathBuf, digest: [u8; 32]) -> Self {
+        Self::listed((path, InputKind::Content), digest, Vec::new())
+    }
+
     /// The same stamp under another spelling of its path.
     pub(crate) fn at(self, path: PathBuf) -> Self {
         Self { path, ..self }
     }
 
     /// The same content at the same revision.
-    pub(crate) fn same_file(&self, other: &Self) -> bool {
+    pub fn same_file(&self, other: &Self) -> bool {
         (self.digest, &self.memo) == (other.digest, &other.memo)
     }
 
     /// Whether the stamp can save reading the same file again.
-    pub(crate) fn vouches(&self) -> bool {
+    pub fn vouches(&self) -> bool {
         self.memo.is_some()
     }
 
@@ -298,6 +308,7 @@ mod tests {
         let kinds = [
             InputKind::Content,
             InputKind::NativeContent,
+            InputKind::Named,
             InputKind::Executable,
             InputKind::CompiledBytes,
             InputKind::CompiledDir,
@@ -309,6 +320,7 @@ mod tests {
             match kind {
                 InputKind::Content
                 | InputKind::NativeContent
+                | InputKind::Named
                 | InputKind::Executable
                 | InputKind::CompiledBytes
                 | InputKind::CompiledDir

@@ -20,9 +20,17 @@ const LEAST_CASE_MS: u64 = 10_000;
 /// The limit of a target counts its wait in the queue too, which no full run may have met yet.
 const LEAST_TARGET_MS: u64 = 10 * 60_000;
 
-/// The names of the settings, which are also the subjects of the suggestions.
+/// The subjects of the suggestions, which stay as they are: a kept answer names them.
 pub(super) const TIMEOUT: &str = "timeout";
 pub(super) const BUDGET: &str = "budget";
+/// The key of the config that a subject stands for.
+pub(super) fn key(subject: &str) -> &'static str {
+    match subject {
+        BUDGET => "case-limit",
+        _ => "limit",
+    }
+}
+
 /// Evidence: the limit now, and the proposed one.
 pub(super) const LIMIT: &str = "limit_ms";
 pub(super) const PROPOSED: &str = "proposed_ms";
@@ -66,10 +74,11 @@ fn far_above(
     let far = limit.ms >= longest.saturating_mul(FAR_ABOVE)
         && limit.ms >= proposed.saturating_mul(MIN_CUT)
         && limit.ms >= MIN_LIMIT_MS;
+    let word = key(setting);
     let (what, then) = match setting {
         BUDGET => (
             "the longest test",
-            "A test is stopped at three times the budget, so one that hangs holds a run up for",
+            "A test is stopped at three times this limit, so one that hangs holds a run up for",
         ),
         _ => ("the longest", "So a target that hangs holds a run up for"),
     };
@@ -87,7 +96,7 @@ fn far_above(
             ],
             limit.ms,
             format!(
-                "Set `{setting} = \"{}\"` for {}. It is {} now, in {}, and {what} of {} took {}. \
+                "Set `{word}: {}` for {}. It is {} now, in {}, and {what} of {} took {}. \
                  {then} {}.",
                 written(proposed),
                 printable(&target.name),

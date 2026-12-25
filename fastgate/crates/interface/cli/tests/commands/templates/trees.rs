@@ -19,14 +19,16 @@ pub(super) const TREES: &[(&str, &[(&str, &str)])] = &[
 const TOOLCHAIN: &str =
     "[toolchain]\nchannel = \"1.100.1\"\ncomponents = [\"clippy\", \"rustfmt\"]\n";
 
-/// The helper scripts a template's top comment says to copy from the skill's recipes.
-const POSTGRES_SH: (&str, &str) = (
-    ".fastgate/resources/scripts/postgres.sh",
-    include_str!("../../../../../../../plugins/fastgate/skills/fastgate/recipes/postgres.sh"),
+/// The files that a template's top comment says to copy from the skill's templates.
+const PG_SH: (&str, &str) = (
+    ".fastgate/scripts/pg.sh",
+    include_str!("../../../../../../../plugins/fastgate/skills/fastgate/templates/scripts/pg.sh"),
 );
-const DOCKER_SH: (&str, &str) = (
-    ".fastgate/resources/scripts/docker.sh",
-    include_str!("../../../../../../../plugins/fastgate/skills/fastgate/recipes/docker.sh"),
+const COMPOSE: (&str, &str) = (
+    "compose.test.yaml",
+    include_str!(
+        "../../../../../../../plugins/fastgate/skills/fastgate/templates/compose.test.yaml"
+    ),
 );
 
 const CMAKE: &[(&str, &str)] = &[
@@ -128,8 +130,10 @@ const FULLSTACK: &[(&str, &str)] = &[
         "backend/migrations/0001_orders.sql",
         "CREATE TABLE orders (id bigint PRIMARY KEY);\n",
     ),
-    POSTGRES_SH,
-    DOCKER_SH,
+    PG_SH,
+    COMPOSE,
+    ("scripts/make-types.ts", "export {};\n"),
+    ("frontend/e2e/shop.spec.ts", "export {};\n"),
     (
         "frontend/package.json",
         "{\"name\": \"web\", \"private\": true, \"scripts\": {\"test\": \"vitest run\"}}\n",
@@ -192,6 +196,7 @@ const GO: &[(&str, &str)] = &[
         "package money\n\nimport \"testing\"\n\nfunc TestCents(t *testing.T) {}\n",
     ),
     ("testdata/orders.json", "[]\n"),
+    ("go.work.sum", "\n"),
     ("docs/index.md", "# shop\n"),
     ("README.md", "# shop\n"),
     (".gitignore", "/bin/\n"),
@@ -258,10 +263,16 @@ const MONOREPO: &[(&str, &str)] = &[
     ("apps/web/bun.lock", "{}\n"),
     ("apps/web/src/index.ts", "export {};\n"),
     ("apps/web/src/index.test.ts", "export {};\n"),
-    ("services/api/pyproject.toml", "[project]\nname = \"api\"\n"),
+    (
+        "services/api/pyproject.toml",
+        "[project]\nname = \"api\"\nversion = \"0.1.0\"\n\n\
+         [dependency-groups]\ndev = [\"pytest\", \"ruff\", \"mypy\"]\n",
+    ),
     ("services/api/uv.lock", "version = 1\n"),
     ("services/api/src/api/__init__.py", "\n"),
     ("services/api/tests/test_api.py", "\n"),
+    ("services/api/tests/recorded/schema.json", "{}\n"),
+    ("services/api/tests/recorded/reply.json", "{}\n"),
     ("schema/user.json", "{}\n"),
     (".mise.toml", "[tools]\n"),
     ("README.md", "# mono\n"),
@@ -420,6 +431,7 @@ const BUN_WEB: &[(&str, &str)] = &[
     ("index.html", "<!doctype html>\n"),
     ("src/cart.ts", "export const cart = 0;\n"),
     ("src/cart.test.ts", "export {};\n"),
+    ("src/basket.test.tsx", "export {};\n"),
     ("tests/fixtures/cart.json", "[]\n"),
     ("public/favicon.svg", "<svg/>\n"),
     ("docs/index.md", "# shop\n"),
@@ -435,7 +447,7 @@ const APPS_STACK: &[(&str, &str)] = &[
         "apps/database/postgres/migrations/1_users.sql",
         "CREATE TABLE users (id bigint PRIMARY KEY);\n",
     ),
-    POSTGRES_SH,
+    PG_SH,
     (
         "apps/api/pyproject.toml",
         "[project]\nname = \"api\"\nversion = \"0.1.0\"\n\n\
@@ -490,6 +502,7 @@ const APPS_STACK: &[(&str, &str)] = &[
         "apps/packages/ui/tsconfig.json",
         "{\"compilerOptions\": {\"strict\": true}}\n",
     ),
+    ("apps/packages/ui/.oxlintrc.json", "{}\n"),
     ("apps/packages/ui/src/button.ts", "export {};\n"),
     ("apps/packages/ui/src/button.test.ts", "export {};\n"),
     ("docs/index.md", "# shop\n"),

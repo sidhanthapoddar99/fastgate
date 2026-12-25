@@ -20,7 +20,9 @@ pub(in crate::verdict_cache) fn action(
     (steps, inherits): (&[(&str, &Step)], &Inherits),
     built: Built,
 ) -> Option<Vec<OsString>> {
-    let (kind, words) = match &run.kind {
+    let def = loaded.project.target.get(target);
+    let written = def.map(|def| run.kind.written(&def.value, &loaded.root));
+    let (kind, words) = match written.as_deref().unwrap_or(&run.kind) {
         RunKind::Command { argv, junit, .. } => {
             let kind = if *junit {
                 "test:command-junit"
@@ -72,6 +74,10 @@ struct AroundAction<'a> {
     /// [`WATCHED`] for a target with resources.
     #[serde(skip_serializing_if = "Option::is_none")]
     watched: Option<u8>,
+    /// The texts that take values from the target's services. The values themselves are other ones
+    /// in each run, so only the texts count.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    served: &'a BTreeMap<String, String>,
 }
 
 #[derive(Serialize)]
@@ -127,6 +133,7 @@ impl<'a> AroundAction<'a> {
             left_out,
             database,
             watched,
+            served: &run.resource_env,
         })
     }
 }

@@ -1,5 +1,0 @@
-# The store tests read fixtures outside their own package. Name the package by its
-# import path from `go list`. The http boundary covers the same fixtures so that
-# a change to one of them selects the API tests.
-[go]
-"example.com/shop/api/store" = ["testdata/**"]

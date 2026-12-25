@@ -9,9 +9,10 @@
 | `runner.py`, `jobs.py` | the order of a plan's cells; one set-up, warm-up or sample, with its time limit |
 | `measure.py`, `sampler.py`, `sweep.py` | measure one command, sample the machine, find and end everything a sample started |
 | `adapter.py`, `checkouts.py`, `broken.py` | ask a project's adapter and prove its config; make the checkouts and worktrees; edit a checkout, and judge a broken edit |
+| `forms.py` | which form of config the measured fastgate reads, and the files of that form |
 | `preflight.py`, `check-sample.py`, `summarise.py`, `shadow-summary.py` | refuse a bad setup, check a sample, sum up a run |
 | `samples.py`, `counts.py`, `compare.py` | read a sample's reports, read the case counts an own command prints, compare fastgate with the own command |
-| `db-parity.py` | the `[database]` broker against the PostgreSQL resource recipe, on a made-up project: isolation, copies killed at random moments, and the time of each copy. It runs by itself, not in a plan |
+| `db-parity.py`, `db_sides.py`, `db_project.py`, `db_runs.py` | the ways to get a private PostgreSQL database, on a made-up project: isolation, copies killed at random moments, and the time of each copy. Below 0.9.0 it is the `[database]` broker, from 0.9.0 on the skill's `pg.sh` as a service. Two `--fastgate` set an older and a new one beside each other. It runs by itself, not in a plan |
 | `tests/` | the harness against a toy project and a fake fastgate: `python3 -I scripts/bench/tests/test_harness.py` and `test_reading.py` |
 | `server-setup.sh` | the server's boot script, sent as its user data: the packages and tools, and a shutdown timer after `HOURS` hours (24 without one) |
 | `lab.sh` | the commands on the server: `idle`, `has`, `push`, `start`, `script`, `stop` and `state` |
@@ -115,6 +116,15 @@ An adapter may also define these; the runner calls each one only when it exists.
 | `truth_env` | before the fresh run that a broken edit is judged by, to turn off a cache that the language's own tool keeps | nothing |
 | `worktree_cleanup <worktree>` | after each sample of a cell with worktrees | `git worktree remove --force` |
 
+## The two forms of a config
+
+A fastgate below 0.9.0 reads `fastgate.toml` with `.fastgate/boundaries/*.toml` and `.fastgate/reads.toml`. From 0.9.0 on it reads `.fastgate/fastgate.yaml` with the files in the folders beside it. Both lie in the same `configs/<name>/`, and the version of the fastgate on PATH picks one, so the same files measure an older fastgate and a new one. Each version gets a lab of its own on the server.
+
+- `config_form` and `config_files` in `_common.sh` decide it, for the adapters and for the Python scripts.
+- `.fastignore` holds for both forms. When the new form needs other lines, they lie in `.fastignore-0.9`, which is installed as `.fastignore`. The new form names the docs that count there, with `!`; the old one names them in a boundary.
+- A plan whose config lacks the form of the measured fastgate stops at `--check`. The `-long` configs, an older series, exist in the old form alone.
+- `metrics.json` keeps the form as `config_form`.
+
 ## fastgate's own tools
 
 Every adapter runs two fastgate tools from one config, each with its own checkout and home. `fastgate` reuses a verified pass. `fastgate-nocache` runs the same selection fresh. `projects/repos/_common.sh` gives the helpers: `is_fastgate`, `fastgate_run`, `install_config`, `config_name`, `no_tool`, and `phase build|test <command>`, which times the two halves of an own command.
@@ -124,12 +134,12 @@ A name after `fastgate-` picks a variant, each with its own config, checkout and
 | Name | What it does |
 |---|---|
 | `fastgate-<label>` | any other config, with reuse on |
-| `fastgate-long` | the hand-made config `<repo>-long/fastgate.toml`, with the reporter files it needs |
+| `fastgate-long` | the hand-made config `<repo>-long/`, with the reporter files it needs |
 | `fastgate-…-nocache` | every target fresh |
 | `fastgate-…-shadow` | `--cache-shadow`: every target runs, and the report says what would have been reused. `shadow-summary.py` sums it up |
-| `fastgate-arm-<x>` | a profile arm: the same target config as the other arms, and its own `[rust.test-profile]` from `configs/homes/<tool>.toml`. `preflight.py` refuses arms that differ in anything else |
+| `fastgate-arm-<x>` | a profile arm: the same target config as the other arms, and its own `[rust.test-profile]` from `configs/homes/<tool>.toml`. `preflight.py` refuses arms that differ in anything else. Only below 0.9.0: a newer home holds no build profile, so two profiles are two configs, each with its own `languages/rust.yaml` |
 
-The runner sets `CELL` to the scenario as a plain shell variable, and `fastgate_run` reads it to pass `--no-cache` in the cold cell. A block with `"as_user": true` runs the cold cell with `--cache` in its empty home, so fastgate pays for saving its passes as it does for a user, and its edits change code and not comments. An adapter that starts a new Bash must hand `CELL` on.
+The runner sets `CELL` to the scenario as a plain shell variable, and `fastgate_run` reads it to pass `--no-cache` in the cold cell. A block with `"as_user": true` runs the cold cell with `--cache` in its empty home, so fastgate pays for saving its passes as it does for a user, and its edits change code and not comments. An adapter that starts a new Bash must hand `CELL` and `CONFIG_FORM` on.
 
 ## Rules
 

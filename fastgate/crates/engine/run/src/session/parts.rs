@@ -417,6 +417,7 @@ fn merge(
     combined.peak_scope = super::peak_scope(combined.peak_bytes);
     combined.skipped += leaf.skipped;
     combined.skip_list.add(&leaf.name, leaf.skip_list);
+    combined.untested.extend(leaf.untested);
     combined.diagnostics.extend(leaf.diagnostics);
     combined
         .cases

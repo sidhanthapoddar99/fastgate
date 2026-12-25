@@ -84,7 +84,7 @@ impl DeError {
                 diag = diag.note(format!("`{}` is now `{new}`", self.key));
             }
             let field = self.key.rsplit('.').next().unwrap_or(&self.key);
-            if let Some(near) = closest(field, allowed) {
+            if let Some(near) = closest(field, allowed.iter().map(String::as_str)) {
                 diag = diag.note(format!("did you mean `{near}`?"));
             }
             diag = diag.note(format!("allowed here: {}", allowed.join(", ")));
@@ -211,13 +211,16 @@ fn quoted(names: &[&str]) -> String {
 }
 
 /// The allowed name closest to a misspelt one, when it is close enough to be a typo.
-fn closest<'a>(name: &str, allowed: &'a [String]) -> Option<&'a str> {
+pub(in crate::config) fn closest<'a>(
+    name: &str,
+    allowed: impl IntoIterator<Item = &'a str>,
+) -> Option<&'a str> {
     allowed
-        .iter()
+        .into_iter()
         .map(|a| (edit_distance(name, a), a))
         .filter(|(d, a)| *d <= (a.len() / 3).max(1))
         .min_by_key(|(d, _)| *d)
-        .map(|(_, a)| a.as_str())
+        .map(|(_, a)| a)
 }
 
 /// Edit distance where swapping two neighbouring letters counts as one edit, as in `lits` for `list`.

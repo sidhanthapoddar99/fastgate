@@ -4,7 +4,9 @@
 //! A pass of the whole target answers it, because that pass covers more than the run asks. Without
 //! one, a pass of exactly this part does. The key of such a pass names the part's packages or the
 //! filter, so it answers neither the whole target nor another part. The key of some packages names
-//! no build, because the part's own build and the whole target's each judge the part.
+//! no build, because the part's own build and the whole target's each judge the part. Where the whole
+//! target builds with other targets, whose features can differ, each of the two builds has a pass of
+//! its own, as it has for the whole target.
 //!
 //! Both rest on the files of the whole target. A test can read a file of a package that its own one
 //! does not depend on, and what the config says the target reads is said of the whole target.
@@ -160,10 +162,13 @@ impl Run<'_> {
         let filtered = self.filters.on(target).is_some();
         let narrowed = filtered || self.scoped.contains_key(target);
         let (mut refused, mut own) = (None, None);
+        let own_reuse = self.loaded.project.target.get(target);
+        let own_reuse = own_reuse.and_then(|at| at.value.reuse.as_ref());
+        let reuse = own_reuse.map_or(self.loaded.config.reuse, |at| at.value);
         let whole = keys.whole.iter().map(|builds| (builds, true));
         for (builds, whole) in whole.chain([(&keys.own, false)]) {
-            if !whole && narrowed && self.loaded.config.reuse == Reuse::Whole {
-                return Err("`[cache] reuse` is \"whole\", so no part keeps a pass".into());
+            if !whole && narrowed && reuse == Reuse::Whole {
+                return Err("`reuse` is `whole`, so no part keeps a pass".into());
             }
             for (key, grouped) in builds.each().zip([false, true]) {
                 let stands = keys.stands(grouped);

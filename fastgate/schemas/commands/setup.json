@@ -27,7 +27,7 @@
             "properties": {
               "key": {
                 "type": "string",
-                "description": "Where it is kept: `theme` in `tui.toml`, or a key of the global `fastgate.toml`, such as `reserve.cpu`."
+                "description": "Where it is kept: `theme` in `tui.toml`, or a key of the home's `fastgate.yaml`, such as `reserve.cpu`."
               },
               "title": {
                 "type": "string"
@@ -79,7 +79,7 @@
           "items": {
             "type": "string"
           },
-          "description": "One line for each setting written, such as `fastgate.toml: reserve.cpu = \"50%\"`; empty when nothing was."
+          "description": "One line for each setting written, such as `fastgate.yaml: reserve.cpu: 50%`; empty when nothing was."
         },
         "files": {
           "type": "array",
@@ -118,7 +118,7 @@
             },
             "settings": {
               "type": "string",
-              "description": "This machine's settings file."
+              "description": "This computer's settings file. An older fastgate's `fastgate.toml` stays, and a warning says how to turn it into `fastgate.yaml`."
             },
             "settings_created": {
               "type": "boolean",

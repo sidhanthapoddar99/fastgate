@@ -17,7 +17,8 @@ pub(super) enum Summary {
 }
 
 /// The summary in Bun's stderr, or why it proves nothing: a check that skipped, stopped or left
-/// files out, one over referenced projects, or a line this reader does not know.
+/// files out, or one over referenced projects. A line of another kind is a remark, because the count
+/// of the summary says whether Bun checked every file.
 pub(super) fn read(stderr: &str) -> Result<Summary, String> {
     let mut found = None;
     for line in stderr.lines() {
@@ -35,8 +36,10 @@ pub(super) fn read(stderr: &str) -> Result<Summary, String> {
         if line.starts_with("error: ") {
             return Err(format!("Bun could not check a file: {line}"));
         }
-        let summary = summary(line).ok_or_else(|| format!("an unknown summary line: {line}"))??;
-        if found.replace(summary).is_some() {
+        let Some(summary) = summary(line) else {
+            continue;
+        };
+        if found.replace(summary?).is_some() {
             return Err("two summary lines".to_owned());
         }
     }
@@ -131,6 +134,8 @@ mod tests {
         );
         let note = "note: 2 dependencies in package.json are not installed. Run: bun install\n✓ No type errors in 1 file [1ms]\n";
         assert_eq!(read(note), Ok(Summary::Clean { checked: 1 }));
+        let remark = "warn: an old option in bunfig.toml\n✓ No type errors in 1 file [1ms]\n";
+        assert_eq!(read(remark), Ok(Summary::Clean { checked: 1 }));
     }
 
     #[test]

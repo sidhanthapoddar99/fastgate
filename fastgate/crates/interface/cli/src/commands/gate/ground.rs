@@ -18,6 +18,7 @@
 //!   the files as they are now stands on them.
 
 mod judge;
+mod recipes;
 mod spelled;
 
 use super::plan::{Inputs, Mode};
@@ -71,9 +72,9 @@ impl Stage {
         match self {
             Self::Passes => "the gate read its stored passes".to_owned(),
             Self::Native => "the lint and typecheck tools ran".to_owned(),
-            Self::Commands(rung) => format!("the commands of the {} rung ran", rung.name()),
+            Self::Commands(rung) => format!("the {} commands ran", rung.name()),
             Self::Tests => "the tests ran".to_owned(),
-            Self::Check => "the check rung ran".to_owned(),
+            Self::Check => "the checks after the tests ran".to_owned(),
         }
     }
 }
@@ -95,6 +96,8 @@ pub(super) struct Ground {
     native: BTreeMap<String, BTreeSet<String>>,
     /// The tests and the command units that did, one selection for each rung.
     commands: Vec<Picked>,
+    /// Those that the gate will run and has not begun.
+    ahead: BTreeSet<String>,
 }
 
 /// What the parts of a gate did not all read alike.
@@ -163,6 +166,7 @@ impl Ground {
             beside: Snapshot::default(),
             native: BTreeMap::new(),
             commands: Vec::new(),
+            ahead: BTreeSet::new(),
         }
     }
 
@@ -217,8 +221,14 @@ impl Ground {
         self.beside.join(identities.only(|name| !lists(name)));
     }
 
+    /// Notes that the targets of `picked` run later in this gate.
+    pub(super) fn will_run(&mut self, picked: &Picked) {
+        self.ahead.extend(picked.targets.iter().cloned());
+    }
+
     /// Counts the targets of `picked` among the parts.
     pub(super) fn runs(&mut self, picked: &Picked) {
+        self.ahead.retain(|name| !picked.targets.contains(name));
         self.commands.push(picked.clone());
     }
 

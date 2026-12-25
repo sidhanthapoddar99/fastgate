@@ -1,0 +1,3 @@
+# To look things up, not to copy: every option of .fastgate/languages/csharp.yaml, once.
+case-limit: 30s                     # one test of this language; normal: from fastgate.yaml
+build-type: Debug                   # Debug, Release or your own; normal: what .NET picks

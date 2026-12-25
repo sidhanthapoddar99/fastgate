@@ -100,9 +100,25 @@ pub(super) fn passes(batch: &Batch, id: &JobId, active: &std::cell::OnceCell<Dur
 }
 
 /// The threads that the run's targets and its shared steps hold, and for how long they still do.
-/// A target that ended and whose processes did not has no work left.
-pub(super) fn held(batch: &Batch) -> Vec<Held> {
-    let shares = batch.shares.iter().filter_map(|(id, share)| {
+/// A target that ended and whose processes did not has no work left. One of `by_test` counts from the
+/// beginning, because its tests take each thread that the others leave.
+pub(super) fn held(batch: &Batch, by_test: impl Fn(&JobId) -> bool) -> Vec<Held> {
+    let left = |id: &JobId| {
+        let state = batch.graph.state(id);
+        matches!(state, Some(State::Ready | State::Submitted))
+    };
+    let tests = batch.graph.nodes().filter(|id| by_test(id) && left(id));
+    let tests = tests.map(|id| {
+        let ran = batch.spans.get(id).map(|span| span.start.elapsed());
+        let left = tests_left(&batch.times, id, ran.unwrap_or_default());
+        Held {
+            threads: 0,
+            left,
+            by_test: true,
+        }
+    });
+    let shares = batch.shares.iter().filter(|(id, _)| !by_test(id));
+    let shares = shares.filter_map(|(id, share)| {
         let threads = share.held()?;
         let works = threads > 0 && batch.active.contains_key(id);
         let left = if works {
@@ -110,13 +126,18 @@ pub(super) fn held(batch: &Batch) -> Vec<Held> {
         } else {
             Some(Duration::ZERO)
         };
-        Some(Held { threads, left })
+        Some(Held {
+            threads,
+            left,
+            by_test: false,
+        })
     });
     let steps = batch.preparing.iter().map(|(threads, _)| Held {
         threads: *threads,
         left: None,
+        by_test: false,
     });
-    shares.chain(steps).collect()
+    shares.chain(tests).chain(steps).collect()
 }
 
 /// How long a running job still takes when it takes its usual time, and `None` when nobody knows
@@ -132,12 +153,27 @@ fn rest(
     id: &JobId,
     (threads, ran): (u32, Duration),
 ) -> Option<Duration> {
-    let still = |usual: Duration| usual.saturating_sub(ran).max(usual / 10);
+    let still = |usual| still(usual, ran);
     match id {
         JobId::Target(_) => Some(still(wall(times, id)?).saturating_mul(threads)),
         // The times of its tests added up are its work on all of its threads.
         JobId::Part { .. } => work(times, id).map(still),
     }
+}
+
+/// What is left of `usual` after `ran`.
+fn still(usual: Duration, ran: Duration) -> Duration {
+    usual.saturating_sub(ran).max(usual / 10)
+}
+
+/// The work that the tests of a job still have when it `ran` for so long. How long the job itself
+/// takes says little here, because its tests wait for threads that others hold.
+fn tests_left(times: &BTreeMap<String, Dispatch>, id: &JobId, ran: Duration) -> Option<Duration> {
+    let tests = match id {
+        JobId::Target(name) => times.get(name)?.tests,
+        JobId::Part { .. } => None,
+    };
+    tests.or_else(|| work(times, id)).map(|all| still(all, ran))
 }
 
 /// The earliest expected release among the suites already running. Jobs chosen
@@ -167,6 +203,7 @@ fn a_running_part_counts_with_what_is_left_of_its_own_time() {
     let hint = Dispatch {
         wall: seconds(289),
         work: seconds(500),
+        tests: Some(seconds(500)),
         parts: parts
             .map(|(name, time)| (name.into(), seconds(time)))
             .into(),

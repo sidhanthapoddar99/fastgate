@@ -4,7 +4,14 @@ use crate::config::de::Sourced;
 use crate::select::model::DEFAULT_SET;
 use fastgate_diag::{Diagnostic, codes};
 
-/// A target or group name: ASCII letters, digits, `-` and `_`, starting with a letter or digit.
+/// A check's name: the name of its boundary and its own, with a dot between them, or one word.
+pub(super) fn check_target<T>(name: &str, at: &Sourced<T>, faults: &mut Vec<Diagnostic>) {
+    for part in name.split('.') {
+        check_name(part, at, "target", faults);
+    }
+}
+
+/// One word of a name: ASCII letters, digits, `-` and `_`, starting with a letter or digit.
 pub(super) fn check_name<T>(name: &str, at: &Sourced<T>, what: &str, faults: &mut Vec<Diagnostic>) {
     let first_ok = name
         .chars()

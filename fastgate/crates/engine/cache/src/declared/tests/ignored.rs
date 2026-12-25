@@ -120,3 +120,45 @@ fn an_ignored_file_that_a_suite_or_its_covered_target_names_counts() {
         assert_counts(&fixture, "app/build/suite/test.sh", counts);
     }
 }
+
+/// A wide read counts what Git ignores too, but a folder that a tool fills counts by what was
+/// installed or built there. Only a read that spells the folder out counts a single file of it.
+#[cfg(unix)]
+#[test]
+fn a_wide_read_opens_no_folder_that_a_tool_fills() {
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join("python"), "1").unwrap();
+    let rows = |tool: bool, built: bool| {
+        [
+            ("app/listed.txt", true),
+            ("app/local.txt", true),
+            ("app/made/deep/x.json", true),
+            (
+                "app/env/lib/python3.14/site-packages/a-1.0.dist-info/RECORD",
+                true,
+            ),
+            ("app/env/share/tool.json", tool),
+            ("app/env/share/other.json", false),
+            ("app/built/debug/x.wasm", true),
+            ("app/built/debug/x.json", built),
+            ("app/built/debug/x.d", false),
+        ]
+    };
+    for (reads, counts) in [
+        ("'app/**'", rows(false, false)),
+        ("'app/**', 'app/env/share/tool.json'", rows(true, false)),
+        ("'app/**', '**/built/*/*.json'", rows(false, true)),
+    ] {
+        let target = format!("reads = [{reads}]");
+        let ignored = "/app/local.txt\n/app/made/\n/app/env/\n/app/built/\n";
+        let fixture = project("paths = ['suite/**']", &target, ignored);
+        fixture.write("app/env/pyvenv.cfg", "version = 3.14.0\n");
+        fixture.write("app/built/.rustc_info.json", "{}");
+        let programs = fixture.project.root.join("app/env/bin");
+        fs::create_dir(&programs).unwrap();
+        std::os::unix::fs::symlink(outside.path().join("python"), programs.join("python")).unwrap();
+        for (path, counts) in counts {
+            assert_counts(&fixture, path, counts);
+        }
+    }
+}

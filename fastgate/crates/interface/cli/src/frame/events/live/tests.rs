@@ -62,7 +62,7 @@ fn the_phases_say_what_was_selected_and_how_long_the_run_waited() {
     ];
     assert_eq!(
         text(&lines),
-        "Selected 3 targets in 120ms · for the changes since HEAD~1\nWaited 35s for the queue\n"
+        "Selected 3 checks in 120ms · for the changes since HEAD~1\nWaited 35s for the queue\n"
     );
 }
 
@@ -94,7 +94,7 @@ fn the_board_draws_the_models_numbers_and_says_unknown_without_history() {
     );
     assert_eq!(
         text(&lines),
-        "⠋ Running 0/3 targets · 5 cases · 1 failed · 20s · time left unknown\n\
+        "⠋ Running 0/3 checks · 5 cases · 1 failed · 20s · time left unknown\n\
          \x20 api ━━━━━━━━━━━━━━━─────────────── 5/10 · 1 failed · 20s · ~40s left\n\
          \x20 web ────────────────────────────── building · 15s · left unknown\n\
          ✗ api grants::denies_expired src/grants.rs:88 left 3, right 4\n"
@@ -104,7 +104,7 @@ fn the_board_draws_the_models_numbers_and_says_unknown_without_history() {
     assert_eq!(snap.targets_ended, 1);
     let lines = run::board(&board(&snap, None), 0, 120, 24, &theme());
     assert!(
-        text(&lines).starts_with("⠋ Running 1/3 targets"),
+        text(&lines).starts_with("⠋ Running 1/3 checks"),
         "{}",
         text(&lines)
     );
@@ -133,7 +133,7 @@ fn a_unit_of_a_gate_has_a_line_with_its_time_and_leaves_the_tests_their_numbers(
     };
     assert_eq!(
         drawn(vec![planned("api", Some(60), Some(10))]),
-        "⠋ Running 0/1 target · 0/10 cases · 20s · time left unknown\n\
+        "⠋ Running 0/1 check · 0/10 cases · 20s · time left unknown\n\
          \x20 lint clippy ────────────────────────────── 12s\n"
     );
     assert_eq!(
@@ -176,7 +176,7 @@ fn a_queued_run_shows_its_place_its_needs_and_who_holds_the_machine() {
     let lines = run::board(&board(&starting.snapshot(t0), None), 0, 120, 24, &theme());
     assert_eq!(
         text(&lines),
-        "⠋ Starting 1 target · 0 cases · 0ms · time left unknown\n"
+        "⠋ Starting 1 check · 0 cases · 0ms · time left unknown\n"
     );
 }
 
@@ -220,7 +220,7 @@ fn the_summary_marks_each_target_and_ends_with_the_verdict_next_and_the_log() {
          \x20✓ web    400 cases · 41s\n\
          \x20✓ docs   3 cases\n\
          \x20! parity not run\n\
-         Failed 1 of 4 targets in 1m42s · 1,003 cases, 1 failed · 1 not run · width 1.4 of 32 · idle 35%\n\
+         Failed 1 of 4 checks in 1m42s · 1,003 cases, 1 failed · 1 not run · width 1.4 of 32 · idle 35%\n\
          next: fix src/grants.rs:88\n\
          log: /tmp/r/run.log\n"
     );
@@ -236,7 +236,7 @@ fn the_summary_marks_each_target_and_ends_with_the_verdict_next_and_the_log() {
         "left 3, right 4\n     fastgate waited 10s for `sleep`, which the case left running, then stopped it\n",
         "waited: target `api`: fastgate waited 1m02s for room to start a command: memory is low\n",
         "waited: target `web`: fastgate waited 4.0s for `sleep`, which it left running\n",
-        "waited: step `gen`: fastgate waited 2.0s for room to start a command: memory is low\n",
+        "waited: recipe `gen`: fastgate waited 2.0s for room to start a command: memory is low\n",
     ] {
         assert!(left.contains(line), "{left}");
     }
@@ -244,7 +244,7 @@ fn the_summary_marks_each_target_and_ends_with_the_verdict_next_and_the_log() {
     let lines = text(&run::summary(&green, 120, &theme()));
     assert!(
         lines.ends_with(
-            "Passed 4 targets in 1m42s · 1,003 cases · 1 not run · width 1.4 of 32 · idle 35%\n"
+            "Passed 4 checks in 1m42s · 1,003 cases · 1 not run · width 1.4 of 32 · idle 35%\n"
         ),
         "{lines}"
     );

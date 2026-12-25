@@ -133,10 +133,21 @@ impl Launcher {
     pub fn native_case(&self, case: NativeCase<'_>) -> NativeRan {
         use fastgate_base::env::{CASE_LEASE_ENV, LEASE_ENV, SLICE_ENV};
         use fastgate_exec::process::native_case;
-        // No other case has the variables of this one's own copy or resources.
-        let own = case.own_values || case.copy.is_some();
-        let args = crate::language::wrapped(&self.wrap, case.argv);
-        let (mut env, removed) = self.bound_env(case.extra_env, case.copy);
+        let given = match self.given(case.extra_env, case.copy) {
+            Ok(given) => given,
+            Err(why) => return NativeRan::unstarted(why),
+        };
+        // No other case has the variables of this one's own copy, resources or requests.
+        let own = case.own_values || case.copy.is_some() || given.is_some();
+        let filled = given.as_ref().map(|given| given.words(case.argv));
+        let mut args = match case.low {
+            true => fastgate_exec::producer::yielding(),
+            false => Vec::new(),
+        };
+        let wrap = args.len() + self.wrap.len();
+        let words = filled.as_deref().unwrap_or(case.argv);
+        args.extend(crate::language::wrapped(&self.wrap, words));
+        let (mut env, removed) = self.bound_env(case.extra_env, case.copy, given.as_ref());
         if let Err(why) = self.names_tmpdir(&mut env) {
             return NativeRan::unstarted(why);
         }
@@ -153,7 +164,7 @@ impl Launcher {
         self.work.case_started(super::clock::now());
         let ran = native_case::run_beside_siblings(native_case::Request {
             argv: &args,
-            wrap: if own { 0 } else { self.wrap.len() },
+            wrap: if own { 0 } else { wrap },
             environment: &env,
             cwd: case.cwd,
             evidence: case.folder.path(),
@@ -294,6 +305,8 @@ pub struct NativeCase<'a> {
     pub cap: std::time::Duration,
     /// How much of its output is kept.
     pub bytes: usize,
+    /// It runs at a low priority, beside work that may need the core at any time.
+    pub low: bool,
     /// The case is stopped once this answers true, and gives an error, never a result.
     pub stop: Option<&'a dyn Fn() -> bool>,
     /// The case belongs to a pool, which [`finish_case_group`] must end. It runs on a supervisor
@@ -316,7 +329,9 @@ fn retires_case_trees(kill: Reach, retirement: Proof) -> bool {
 
 /// Called only after every file launcher has joined and reaped its own child.
 pub(crate) fn finish_case_group() -> Settled {
-    fastgate_exec::process::native_case::finish_borrowers(super::launcher_grace())
+    super::quiet::proof(|| {
+        fastgate_exec::process::native_case::finish_borrowers(super::launcher_grace())
+    })
 }
 
 /// A lookup answers what the child processes get: the configured value, else fastgate's own, but

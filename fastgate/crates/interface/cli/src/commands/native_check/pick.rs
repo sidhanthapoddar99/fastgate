@@ -1,10 +1,11 @@
 //! Select native units and keep the exact Git scope the queue worker must verify.
 
-use super::{Kind, coverage};
+use super::{Kind, coverage, no_tool::NoTool};
 use crate::frame::spec::{self, Failure};
 use crate::selection::unseen::{Seen, Sight};
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_lint::{Job, Scope};
+use fastgate_workspace::boundary::Tracking;
 use fastgate_workspace::check::Tool;
 use fastgate_workspace::config::keys::target::CacheInputs;
 use fastgate_workspace::config::{EXTRA_FILE, Loaded};
@@ -16,7 +17,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 mod inventory;
+mod lone;
+mod same;
 mod selection;
+pub(in crate::commands) use lone::pick;
 use selection::{Selected, selected};
 
 #[cfg(test)]
@@ -48,6 +52,9 @@ pub(in crate::commands) struct Pick {
     pub(super) warnings: Vec<Diagnostic>,
     /// Each TypeScript type-check unit's checker, as `selection::checkers` chose it.
     pub(crate) checkers: std::collections::BTreeMap<String, String>,
+    /// Whether one command asked for this check alone. A gate says some things once for all of its.
+    #[serde(skip)]
+    pub(super) lone: bool,
     /// Whether the pick runs every unit, as `fastgate gate --all` does, rather than what a change
     /// reaches.
     whole: bool,
@@ -74,17 +81,6 @@ impl UnitPick {
         };
         Self { name, scope }
     }
-}
-
-pub(in crate::commands) fn pick(
-    kind: Kind,
-    place: (&Loaded, &Repo, Sight<'_>),
-    changed: &Changed,
-    inventory: &Inventory,
-    target: Option<&str>,
-) -> Result<(Pick, Option<Seen>), Failure> {
-    let ([pick], seen) = picks([kind], place, changed, inventory, target, false)?;
-    Ok((pick, seen))
 }
 
 /// The gate's pick of one rung, which may borrow: a rung with no unit of its own, whose coverage
@@ -238,6 +234,7 @@ fn picks<const N: usize>(
             gate_sources: Vec::new(),
             warnings: changed.hidden.iter().map(Hidden::warning).collect(),
             checkers: Default::default(),
+            lone: !borrow && target.is_none(),
             whole: false,
         }
         .project_inventory(loaded)
@@ -281,6 +278,7 @@ pub(in crate::commands) fn full(
         gate_sources: Vec::new(),
         warnings: Vec::new(),
         checkers: Default::default(),
+        lone: false,
         whole: true,
     }
     .project_inventory(loaded)
@@ -305,8 +303,9 @@ pub(in crate::commands) fn require_automatic(kind: Kind, loaded: &Loaded) -> Res
 
 /// The gate rung's answer when the config has no unit for it, or `None` when it has one, also one
 /// that only runs by name, or when a unit on another rung lends it coverage. A rung that
-/// `[gate] without` names checked nothing on purpose. Any other rung that checked nothing could not
-/// run, because a gate that passes with it would read as green for code no tool looked at.
+/// `gate.without` names checked nothing on purpose, and one that no boundary has a check for tells
+/// the code that no tool looked at. Any other rung that checked nothing could not run, because a
+/// gate that passes with it would read as green for that code.
 pub(in crate::commands) fn no_unit(kind: Kind, loaded: &Loaded) -> Option<spec::Outcome> {
     let mut targets = loaded.config.model.targets.values();
     if targets.any(|target| kind.rungs().contains(&target.rung)) {
@@ -319,11 +318,14 @@ pub(in crate::commands) fn no_unit(kind: Kind, loaded: &Loaded) -> Option<spec::
     if loaded.config.gate_without.contains(&rung) {
         return Some(outcome.field("left_out", true));
     }
+    if loaded.config.gate_empty.contains(&rung) {
+        return Some(outcome);
+    }
     if coverage::has_lender(kind, loaded) {
         return None;
     }
     let why = format!(
-        "the config has no {} unit, so nothing was checked; add one, or write `without = [\"{}\"]` under `[gate]` when the project has none on purpose",
+        "the config has no {} unit, so nothing was checked; add one, or write `gate: {{ without: [{}] }}` in `.fastgate/fastgate.yaml` when the project has none on purpose",
         kind.label(),
         rung.name()
     );
@@ -336,7 +338,7 @@ impl Pick {
     pub(in crate::commands) fn require_native(self, kind: Kind) -> Result<Self, Failure> {
         match self.commands.first() {
             Some(name) => Err(failure(format!(
-                "selected target `{name}` has no native {} runner; `fastgate gate` runs it, and `fastgate run {name}` runs it alone",
+                "selected target `{name}` is a command of the project, not a {} that fastgate knows; `fastgate gate` runs it, and `fastgate run {name}` runs it alone",
                 kind.label()
             ))),
             None => Ok(self),
@@ -349,6 +351,18 @@ impl Pick {
     ) -> Result<Self, Failure> {
         self.gate_sources = super::coverage::required(self.kind, loaded, &self.paths, &self.files)?;
         Ok(self)
+    }
+
+    /// The changed code that no tool looks at, for a command that asked for this check alone.
+    pub(super) fn no_tool(&self, loaded: &Loaded) -> NoTool {
+        if !self.lone {
+            return NoTool::default();
+        }
+        let files = self
+            .paths
+            .iter()
+            .map(|path| (path.as_str(), Tracking::Untracked));
+        NoTool::among(loaded, files).only(self.kind)
     }
 
     pub(in crate::commands) fn no_work(&self, loaded: &Loaded) -> bool {
@@ -459,7 +473,7 @@ fn named(
     if !on_rung(kind, loaded, target) || !loaded.config.checks.contains_key(target) {
         return Err(Diagnostic::error(
             &fastgate_diag::codes::run::UNKNOWN_TARGET,
-            format!("no native {} unit is named `{target}`", kind.label()),
+            format!("no {} check is named `{target}`", kind.label()),
         )
         .into());
     }
@@ -625,9 +639,9 @@ fn config_units<'a>(
 
 fn watched_configs(loaded: &Loaded) -> BTreeSet<String> {
     let extra = loaded.file.with_file_name(EXTRA_FILE);
-    [&loaded.file, &extra]
-        .into_iter()
-        .chain(loaded.layers.iter().filter_map(|layer| layer.file.as_ref()))
+    loaded
+        .config_files()
+        .chain([extra.as_path()])
         .map(|file| fastgate_lint::inputs::configs::shown(&loaded.root, file))
         .chain(loaded.project.fastignore.files().map(str::to_owned))
         .collect()

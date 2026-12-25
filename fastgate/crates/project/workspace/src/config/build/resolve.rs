@@ -5,7 +5,7 @@
 
 use super::graph::RunGraph;
 use super::join::{Place, Resolver};
-use super::names::check_name;
+use super::names::{check_name, check_target};
 use super::paths::{ExternalInput, Paths};
 use super::rules::{boundaries, explicit_rule, patterns};
 use super::runs::{Run, RunKind, Step, check_needs, run_of, step_of};
@@ -48,9 +48,11 @@ pub struct Config {
     pub fail_fast: bool,
     /// `[log]`: whether every run writes its log, and the folder that keeps it.
     pub log: Log,
-    /// `[gate] without`: the rungs the project leaves empty on purpose, each once, in order.
+    /// `gate.without`: the rungs the project leaves empty on purpose, each once, in order.
     pub gate_without: Vec<crate::config::keys::gate::GateRung>,
-    /// `[gate.without-paths]`: the changed sources each rung leaves unchecked on purpose.
+    /// The rungs that no boundary has a check for, although `gate.without` doesn't name them.
+    pub gate_empty: Vec<crate::config::keys::gate::GateRung>,
+    /// `gate.without-paths`: the changed sources each rung leaves unchecked on purpose.
     pub gate_without_paths: super::gate::WithoutPaths,
     /// `[merge]`: where `fastgate merge` lands branches and the commands around it.
     pub merge: Merge,
@@ -68,6 +70,11 @@ pub struct Config {
     pub checks: BTreeMap<String, super::checks::Check>,
     /// The steps targets share, by name.
     pub steps: BTreeMap<String, Step>,
+    /// The passwords and other secrets that the project's own service files show to everybody who
+    /// reads them, such as the `test` of a local database.
+    pub open_secrets: BTreeSet<String>,
+    /// The blocks that make files which targets read.
+    pub recipes: super::recipes::Recipes,
     pub external: Vec<ExternalInput>,
     /// `[rust]`: how the Rust test targets of one Cargo workspace build.
     pub rust: RustBuilds,
@@ -103,6 +110,12 @@ pub struct Log {
 }
 
 impl Config {
+    /// Whether the gate goes on with nothing on `rung`, because the project says so or has no such
+    /// check.
+    pub fn leaves_out(&self, rung: crate::config::keys::gate::GateRung) -> bool {
+        self.gate_without.contains(&rung) || self.gate_empty.contains(&rung)
+    }
+
     /// The chosen target and the leaves it executes.
     pub fn execution_names<'a>(&'a self, target: &'a str) -> impl Iterator<Item = &'a str> {
         let parts = match self.runs.get(target).map(|run| &run.kind) {
@@ -144,6 +157,29 @@ impl Merge {
             into: section.into.as_ref().map(|into| into.value.clone()),
             version: words(&section.version),
             after: words(&section.after),
+        }
+    }
+}
+
+/// Whether the target starts anew each time, or uses something that no file of the project shows.
+fn runs_fresh(target: &TargetDef) -> bool {
+    let services = target.resources.as_ref();
+    target.cache_inputs == CacheInputs::Never
+        || !target.container_images.is_empty()
+        || services.is_some_and(|list| !list.is_empty())
+}
+
+/// Tells each Rust target without a profile of its own about the manifests of all of them.
+fn share_manifests(runs: &mut BTreeMap<String, Run>) {
+    let manifests = runs.values().filter_map(|run| match &run.kind {
+        RunKind::Rust(test) => Some(PathBuf::from(&test.build.manifest)),
+        _ => None,
+    });
+    let manifests: BTreeSet<PathBuf> = manifests.collect();
+    let manifests: Vec<PathBuf> = manifests.into_iter().collect();
+    for run in runs.values_mut() {
+        if matches!(run.kind, RunKind::Rust(ref test) if test.build.profile.is_none()) {
+            run.rust_manifests.clone_from(&manifests);
         }
     }
 }
@@ -217,17 +253,10 @@ pub fn resolve(
     let strict_profile_packages = resolver.rust_test_profile_strict_packages();
     let mut fresh_results = BTreeSet::new();
     for (name, target) in &file.target {
-        if target.value.cache_inputs == CacheInputs::Never
-            || !target.value.container_images.is_empty()
-            || target
-                .value
-                .resources
-                .as_ref()
-                .is_some_and(|list| !list.is_empty())
-        {
+        if runs_fresh(&target.value) {
             fresh_results.insert(name.clone());
         }
-        check_name(name, target, "target", &mut faults);
+        check_target(name, target, &mut faults);
         check_lease_env(&target.value.env, &mut faults);
         super::resources::target(file, &target.value, &mut faults);
         let effective_tier = resolver.target_tier(name);
@@ -260,7 +289,7 @@ pub fn resolve(
                     &strict_profile_packages,
                     (target.value.runner, &mut run),
                 );
-                super::resources::pytest_batch(file, &target.value, &run, &mut faults);
+                super::resources::pytest_batch(file, &target.value, &mut run, &mut faults);
                 let (effective, sources) = resolve_target(&resolver, name, &target.value, &run);
                 run.settings = effective;
                 setting_sources.insert(name.clone(), sources);
@@ -269,20 +298,7 @@ pub fn resolve(
         }
         model.targets.insert(name.clone(), t);
     }
-    let rust_manifests: Vec<PathBuf> = runs
-        .values()
-        .filter_map(|run| match &run.kind {
-            RunKind::Rust(test) => Some(PathBuf::from(&test.build.manifest)),
-            _ => None,
-        })
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    for run in runs.values_mut() {
-        if matches!(run.kind, RunKind::Rust(ref test) if test.build.profile.is_none()) {
-            run.rust_manifests = rust_manifests.clone();
-        }
-    }
+    share_manifests(&mut runs);
     model.parts = parts_of(&runs);
     for def in file.database.values() {
         faults.extend(super::database::merged_faults(def));
@@ -296,9 +312,18 @@ pub fn resolve(
         super::vulnerabilities::resolve(&file.vulnerabilities, today, &mut faults);
     let steps = steps_of(file, &paths, &mut faults);
     made_from((file, root), &runs, &steps, &mut model);
+    let recipes = super::recipes::recipes_of(file, &paths, &mut faults);
+    let after = super::after::of(file, &mut faults);
+    for (name, target) in &mut model.targets {
+        target
+            .made_from
+            .extend(super::recipes::made_from(&recipes, name));
+    }
+    super::recipes::forgotten(&recipes, &model.targets, &mut faults);
     let gate_without = super::gate::without(&file.gate.without, &model, &mut faults);
-    let gate_without_paths =
-        super::gate::without_paths(&file.gate.without_paths, &gate_without, &mut faults);
+    let gate_empty: Vec<_> = file.gate.empty.iter().map(|rung| rung.value).collect();
+    let none = [&gate_without[..], &gate_empty[..]].concat();
+    let gate_without_paths = super::gate::without_paths(&file.gate, &none, &mut faults);
     if !faults.is_empty() {
         return Err(faults);
     }
@@ -316,15 +341,18 @@ pub fn resolve(
             fail_fast: resolver.fail_fast(),
             log,
             gate_without,
+            gate_empty,
             gate_without_paths,
             merge: Merge::of(&file.merge),
             vulnerabilities,
             model: model.into(),
             fresh_results,
-            graph: RunGraph::compile(&runs),
+            graph: RunGraph::compile(&runs, &after),
             runs,
             checks,
             steps,
+            open_secrets: super::resources::open_secrets(file),
+            recipes,
             external: paths.external,
             rust: RustBuilds {
                 build_once: resolver.rust_build_once(),
@@ -423,7 +451,10 @@ fn log_of(
     }
 }
 
-fn check_lease_env(env: &BTreeMap<String, Sourced<String>>, faults: &mut Vec<Diagnostic>) {
+pub(super) fn check_lease_env(
+    env: &BTreeMap<String, Sourced<String>>,
+    faults: &mut Vec<Diagnostic>,
+) {
     for (name, value) in env
         .iter()
         .filter(|(name, _)| name.starts_with(fastgate_base::env::LEASE_ENV))

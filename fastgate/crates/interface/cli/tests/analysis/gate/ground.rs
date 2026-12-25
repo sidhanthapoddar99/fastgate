@@ -151,7 +151,8 @@ fn an_edit_during_the_last_rung_matters_when_a_part_read_the_file() {
     let doc = paused(&sample, &["--all"], |root| {
         fs::write(root.join("verdict.txt"), "fail\n").unwrap();
     });
-    let want = "`verdict.txt`, which `app-tests` reads, changed while the check rung ran";
+    let want =
+        "`verdict.txt`, which `app-tests` reads, changed while the checks after the tests ran";
     assert!(cause(&doc).starts_with(want), "{doc:#}");
     assert_eq!(statuses(&doc), ["passed"; 4], "{doc:#}");
     assert_eq!(doc["ok"], false, "{doc:#}");

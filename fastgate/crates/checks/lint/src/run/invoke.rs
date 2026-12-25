@@ -18,7 +18,7 @@ use std::process::Command;
 
 pub type Result<T> = std::result::Result<T, Box<Diagnostic>>;
 
-/// The tool's version, which must be the one the unit pins. A unit takes the answer an earlier
+/// The tool's version, which must be the one the unit pins, if it pins one. A unit takes the answer an earlier
 /// unit of the same command got from the same launch, so one tool is asked once per command.
 pub(super) fn version(
     unit: &Unit,
@@ -32,7 +32,7 @@ pub(super) fn version(
     plain.control.front = &[];
     let command = command(unit, &plain, toolchain, None, &version_words(unit), &[])?;
     match found_version(unit, ctx, launch, &command)? {
-        Ok(v) if v == unit.version => Ok(v),
+        Ok(v) if unit.version.is_empty() || v == unit.version => Ok(v),
         Ok(_) => Err(error(
             &code::TOOL_VERSION,
             format!("{}: {tool} did not match the configured version", unit.name),
@@ -62,8 +62,7 @@ fn found_version(
     }
     let out = start(unit, ctx, command)?;
     let found = match out.code {
-        Some(0) if out.stderr.is_empty() => version_in(unit.tool, &out.stdout),
-        Some(0) => Err("unexpected version output on stderr".to_owned()),
+        Some(0) => version_in(unit.tool, &out.stdout),
         c => Err(format!("it exited {c:?}")),
     };
     if let (Ok(seen), Some(receipts)) = (&found, receipts) {
@@ -83,6 +82,10 @@ pub(super) fn version_words(unit: &Unit) -> Vec<String> {
 }
 
 /// The tool run over `paths` with `words` before them, and its output, unread.
+///
+/// The answer is the exit code and the records that the tool's reader knows. What else a tool, or the
+/// program that starts it, writes to stderr is its own remark, such as a warning about a setting. It
+/// ends no check, and it proves none.
 pub fn call(
     unit: &Unit,
     ctx: &Ctx<'_>,

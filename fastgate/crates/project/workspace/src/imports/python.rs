@@ -8,13 +8,16 @@
 //! - In test code, an import of a computed name and a walk through folders reach everything. In
 //!   the project's own code they do not: the modules that were loaded are compared after the run.
 
-use super::graph::{Graph, Reach, Why};
+use super::graph::{Graph, Reach, Why, follow};
 use super::{Paths, Sources, file_name, folder, lines, quoted, starts_word};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use text::wide;
 
+mod found;
 mod names;
 mod text;
+
+pub use found::is_found;
 
 /// The files that pytest takes its settings from in a folder, the first found first.
 pub const CONFIGS: [&str; 7] = [
@@ -25,6 +28,16 @@ pub const CONFIGS: [&str; 7] = [
     "pyproject.toml",
     "tox.ini",
     "setup.cfg",
+];
+
+/// The files that say which released packages a script gets, by their names.
+pub const PACKAGES: [&str; 6] = [
+    "pyproject.toml",
+    "uv.lock",
+    "poetry.lock",
+    "requirements.txt",
+    "setup.cfg",
+    ".python-version",
 ];
 
 const TEST_FOLDERS: [&str; 2] = ["test", "tests"];
@@ -42,6 +55,13 @@ fn is_config(path: &str) -> bool {
     ["pyproject.toml", "setup.cfg", "pytest.ini", "tox.ini"].contains(&file_name(path))
 }
 
+/// Whether the code imports a name that it computes. [`scan`] asks that only of code that tests
+/// alone load, because a test tool tells what the rest loaded. Nothing tells it of a script.
+pub fn computes(text: &str) -> bool {
+    let code = |line: &&str| !line.trim_start().starts_with('#');
+    text.lines().filter(code).any(text::computed)
+}
+
 pub fn scan(sources: &Sources<'_>) -> Reach {
     let paths = Paths::new(sources);
     let mut scan = Scan {
@@ -52,27 +72,17 @@ pub fn scan(sources: &Sources<'_>) -> Reach {
         paths,
     };
     let mut always = sources.always.clone();
-    for (path, bytes) in &sources.files {
-        if let Some(bytes) = bytes.filter(|_| is_config(path)) {
-            scan.config(&String::from_utf8_lossy(bytes), &mut always);
+    for path in sources.files.keys().filter(|path| is_config(path)) {
+        if let Some(bytes) = sources.bytes(path) {
+            scan.config(&String::from_utf8_lossy(&bytes), &mut always);
         }
     }
-    for (at, (path, bytes)) in sources.files.iter().enumerate() {
-        match bytes {
-            Some(bytes) if is_code(path) => {
-                scan.file(
-                    at,
-                    &String::from_utf8_lossy(bytes),
-                    sources.tests.contains(path),
-                );
-            }
-            None if is_code(path) => scan.graph.widen(at, 0, "the file was not read"),
-            _ => {}
-        }
-    }
-    for test in &sources.tests {
-        scan.conftests(test);
-    }
+    let starts = sources.tests.iter().chain(&always);
+    let starts = starts.filter_map(|path| scan.paths.at(path)).collect();
+    follow(starts, |at| {
+        scan.look(sources, at);
+        scan.graph.after(at)
+    });
     let code = scan.paths.names.iter().map(|path| is_code(path)).collect();
     Reach::new(&always, &sources.tests, scan.paths, scan.graph, code)
 }
@@ -89,6 +99,23 @@ struct Scan {
 }
 
 impl Scan {
+    /// Adds the edges of one node: what a file names, and each `conftest.py` above a test.
+    fn look(&mut self, sources: &Sources<'_>, at: usize) {
+        let Some(path) = self.paths.names.get(at).cloned() else {
+            return;
+        };
+        let test = sources.tests.contains(&path);
+        if is_code(&path) {
+            match sources.bytes(&path) {
+                Some(bytes) => self.file(at, &String::from_utf8_lossy(&bytes), test),
+                None => self.graph.widen(at, 0, "the file was not read"),
+            }
+        }
+        if test {
+            self.conftests(&path);
+        }
+    }
+
     /// Entry points (`name = "a.b:c"`) and plugins (`-p a.b`) from a config's text.
     fn config(&mut self, text: &str, always: &mut BTreeSet<String>) {
         let (mut entries, mut plugins) = (false, false);

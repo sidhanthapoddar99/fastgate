@@ -85,8 +85,8 @@ fn missing_project_stops_project_work_before_opening_the_home_and_names_init() {
         &["drift"],
         &["status"],
         &["config", "show"],
-        &["config", "explain", "browser", "test.budget"],
-        &["config", "migrate", "--dry-run"],
+        &["config", "explain", "browser", "case-limit"],
+        &["config", "migrate"],
     ] {
         let (doc, out) = sample.json(args);
         assert_eq!(code(&out), 2, "{args:?}: {doc}");
@@ -98,8 +98,8 @@ fn missing_project_stops_project_work_before_opening_the_home_and_names_init() {
 
 #[test]
 fn machine_and_reference_commands_work_outside_a_project() {
-    let sample = Sample::new();
-    fs::remove_file(sample.dir.path().join("fastgate.toml")).unwrap();
+    let sample = Sample::of_the_examples();
+    fs::remove_dir_all(sample.dir.path().join(".fastgate")).unwrap();
     for args in [
         &["help"][..],
         &["--version"],
@@ -111,7 +111,7 @@ fn machine_and_reference_commands_work_outside_a_project() {
         &["status", "--machine"],
         &["setup"],
         &["home", "status"],
-        &["config", "migrate", "--global", "--dry-run"],
+        &["config", "migrate", "--global"],
         &["db", "status"],
         &["doctor"],
         &["cache", "status"],
@@ -119,7 +119,7 @@ fn machine_and_reference_commands_work_outside_a_project() {
         #[cfg(feature = "schema")]
         &["config", "schema"],
         #[cfg(feature = "schema")]
-        &["config", "explain", "test.budget"],
+        &["config", "explain", "checks.case-limit"],
     ] {
         let (doc, out) = sample.json(args);
         assert_eq!(code(&out), 0, "{args:?}: {doc}");
@@ -228,10 +228,10 @@ fn boundary_warnings_can_be_suppressed_by_kind_or_by_directory() {
 #[test]
 fn overlapping_folders_match_either_boundary_and_force_include_has_its_own_warning() {
     let sample = sample("");
-    sample.write("apps/web/README.md", "a reference");
+    sample.write("apps/web/docs/api.json", "a reference");
     let config = CONFIG.replace(
         "paths = [\"svc/**\"]",
-        "paths = [\"svc/**\", \"apps/web/**\"]\ninclude = [\"apps/web/README.md\"]",
+        "paths = [\"svc/**\", \"apps/web/**\"]\ninclude = [\"apps/web/docs/api.json\"]",
     );
     sample.write("fastgate.toml", &config);
     commit(
@@ -241,7 +241,7 @@ fn overlapping_folders_match_either_boundary_and_force_include_has_its_own_warni
     let args = ["run", "api", "--dir", "apps/web"];
     let doc = selected(&sample, &args, &["api"]);
     assert!(warning(&doc, "FG2049") && warning(&doc, "FG2050"), "{doc}");
-    assert!(doc.to_string().contains("apps/web/README.md"), "{doc}");
+    assert!(doc.to_string().contains("apps/web/docs/api.json"), "{doc}");
     assert!(!warning(&doc, "FG2045"), "{doc}");
     sample.write(
         "fastgate.toml",
@@ -253,6 +253,33 @@ fn overlapping_folders_match_either_boundary_and_force_include_has_its_own_warni
         "{doc}"
     );
     assert!(warning(&doc, "FG2046"), "{doc}");
+}
+
+/// Nearly every project keeps such files in Git, and no test reads them.
+#[test]
+fn documents_that_every_project_has_get_no_warning() {
+    let sample = sample("");
+    let documents = ["README.md", "LICENSE", "CHANGELOG.md", "docs/guide.md"];
+    for name in documents {
+        sample.write(name, "a document");
+    }
+    commit(sample.dir.path(), "documents");
+    for command in ["check", "plan"] {
+        let (doc, out) = sample.json(&[command]);
+        assert_eq!(code(&out), 0, "{doc}");
+        assert!(!warning(&doc, "FG2049"), "{command}: {doc}");
+    }
+    sample.write("docs/api.json", "{}");
+    commit(sample.dir.path(), "data that a test may read");
+    let (doc, _) = sample.json(&["check"]);
+    let told = (doc["diagnostics"].as_array().unwrap().iter())
+        .find(|note| note["code"] == "FG2049")
+        .unwrap_or_else(|| panic!("no word of the data: {doc}"));
+    let cause = told["cause"].as_str().unwrap();
+    assert!(cause.contains("`docs/api.json`"), "{cause}");
+    for name in documents {
+        assert!(!cause.contains(name), "{cause}");
+    }
 }
 
 #[test]
@@ -416,7 +443,7 @@ fn check_names_two_targets_that_run_the_same_tests_until_one_covers_the_other() 
         said.contains("`small` runs the same tests as `again`"),
         "{said}"
     );
-    assert!(said.contains("covered-by"), "{said}");
+    assert!(said.contains("give each its own tests with"), "{said}");
     assert_eq!(found(&format!("{AGAIN}covered-by = [\"small\"]\n")), None);
     // A part runs inside its parent, so the parent is the one that can cover another target.
     let part = AGAIN.replace("lib/small.sh", "app/one.sh");
@@ -425,7 +452,7 @@ fn check_names_two_targets_that_run_the_same_tests_until_one_covers_the_other() 
         said.contains("`again` runs the same tests as `one`, a part of `whole`,"),
         "{said}"
     );
-    assert!(said.contains("covered-by = [\\\"whole\\\"]"), "{said}");
+    assert!(said.contains("a part of `whole`"), "{said}");
     assert_eq!(found(&format!("{part}covered-by = [\"whole\"]\n")), None);
     assert_eq!(found(&format!("{AGAIN}env = {{ MODE = \"b\" }}\n")), None);
 }
@@ -454,10 +481,10 @@ fn a_plan_names_every_boundary_that_owns_a_path() {
 fn protected_ignored_examples_are_counted_even_when_force_included() {
     let sample = sample("");
     let token = "private-doc-71";
-    sample.write("apps/web/private-doc-71.md", "fixture");
+    sample.write("apps/web/docs/private-doc-71.json", "fixture");
     let config = CONFIG.replace(
         "paths = [\"svc/**\"]",
-        "paths = [\"svc/**\",\"apps/web/**\"]\ninclude = [\"apps/web/*.md\"]",
+        "paths = [\"svc/**\",\"apps/web/**\"]\ninclude = [\"apps/web/docs/*.json\"]",
     );
     sample.write("fastgate.toml", &config);
     commit(sample.dir.path(), "tracked document");

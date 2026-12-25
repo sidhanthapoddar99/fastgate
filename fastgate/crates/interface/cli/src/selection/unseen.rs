@@ -17,6 +17,7 @@ use std::path::Path;
 use told::Found;
 pub(crate) use told::{Seen, Sight};
 
+mod built;
 mod told;
 
 /// Both declared reads and step inputs use the same Git listing, only when needed.
@@ -84,7 +85,7 @@ fn look(loaded: &Loaded, candidates: &Candidates<'_>, changes: &Changes, save: b
     };
     let from_top = from_top(repo, changes);
     if let Some(store) = store.as_ref().filter(|_| !from_top.is_empty()) {
-        let built = compiled(store, &from_top, &seen);
+        let built = built::on_list((loaded, repo), store, &from_top, &seen);
         seen.found.extend(built);
     }
     seen = seen.and(unowned(loaded, candidates, changes, &records));
@@ -138,7 +139,8 @@ pub(crate) fn listed(loaded: &Loaded, candidates: &Candidates<'_>, changes: &Cha
     let from_top = from_top(repo, changes);
     let store = crate::runview::kept_results(loaded, Some(repo));
     let built = store.as_ref();
-    let built = built.map(|store| compiled(store, &from_top, &Seen::default()));
+    let built =
+        built.map(|store| built::on_list((loaded, repo), store, &from_top, &Seen::default()));
     let mut seen = Seen {
         found: built.unwrap_or_default(),
         ..Seen::default()
@@ -204,22 +206,6 @@ fn unowned(
     }
 }
 
-/// The targets a build of which read a changed path that the config does not count for them, as the
-/// project's list has it, less those `found` already.
-fn compiled(store: &Results, changed: &[String], seen: &Seen) -> Vec<Found> {
-    let list = store.compiled();
-    let targets = list.iter().filter(|(target, _)| !seen.finds(target));
-    let picked = targets.filter_map(|(target, _)| {
-        Some(Found {
-            target: target.to_owned(),
-            path: Some(list.first(target, changed)?.to_owned()),
-            by: Unseen::Compiled,
-            kept_by: None,
-        })
-    });
-    picked.collect()
-}
-
 /// The targets whose config spells a path into ignored files, for themselves or for the whole
 /// project. A file that appears where Git ignores it, with no change Git sees, is no ordinary
 /// edit: a target is looked up for one only where a read or a boundary `include` names a path
@@ -231,7 +217,7 @@ fn declared(loaded: &Loaded, candidates: &Candidates<'_>, records: &Records<'_>)
     let spells = |name: &str| {
         let mut globs: Vec<_> = own(loaded, name).cloned().collect();
         if scope(loaded, name).is_some() {
-            let file = Path::new(fastgate_workspace::config::PROJECT_FILE);
+            let file = Path::new(fastgate_base::config_files::OLD_MAIN);
             let includes = includes(&loaded.project, &loaded.compiled, name).into_iter();
             globs.extend(includes.map(|glob| Pattern::in_file(glob, file)));
         }
@@ -315,7 +301,7 @@ fn records<'a>(loaded: &'a Loaded, store: Option<&Results>) -> Records<'a> {
 }
 
 /// The changed paths relative to the checkout's top, where a record's paths begin.
-fn from_top(repo: &Repo, changes: &Changes) -> Vec<String> {
+pub(super) fn from_top(repo: &Repo, changes: &Changes) -> Vec<String> {
     let inside = changes.paths.iter().filter_map(|path| {
         let path = Path::new(&repo.prefix).join(path);
         fastgate_base::path::slashes(&path)

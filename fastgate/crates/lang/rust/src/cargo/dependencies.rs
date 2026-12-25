@@ -100,6 +100,26 @@ impl<'a> Dependencies<'a> {
         self.entry_points.contains_key(path) || self.holder(path).is_some()
     }
 
+    /// The folders of the packages that the source `path` belongs to: the one it is in, and each
+    /// with a target that starts there. None for a file that Cargo knows nothing of.
+    pub(super) fn packages_of(&self, path: &Path) -> BTreeSet<&'a Path> {
+        if !self.maps(path) {
+            return BTreeSet::new();
+        }
+        let mut around = path.ancestors();
+        let owner = around.find_map(|dir| self.owners.get_key_value(dir));
+        let starts_there = self.entry_points.get(path).into_iter().flatten();
+        let owner = owner.map(|(dir, _)| *dir);
+        owner.into_iter().chain(starts_there.copied()).collect()
+    }
+
+    /// The folders of all that Cargo builds with the package in `folder`, that one included.
+    pub(super) fn built_with(&self, folder: &Path) -> BTreeSet<PathBuf> {
+        let mut reached = BTreeMap::new();
+        self.reach(folder, "", &mut reached);
+        reached.into_keys().collect()
+    }
+
     /// The folder of the package that `path` is in.
     pub(super) fn holder(&self, path: &Path) -> Option<&'a Path> {
         // Stop at a nested Cargo package absent from the metadata rather than credit its
@@ -116,7 +136,7 @@ impl<'a> Dependencies<'a> {
     pub(super) fn readers<'f>(
         &self,
         inventory: &Metadata,
-        data: &'f [ChangedPath<'_>],
+        data: &[&'f ChangedPath<'_>],
         readers: &DataReaders,
     ) -> Result<BTreeMap<PathBuf, Reach>, &'f str> {
         let mut reached = BTreeMap::new();
@@ -155,15 +175,9 @@ impl<'a> Dependencies<'a> {
         Ok(reached)
     }
 
-    pub(super) fn integration(
-        &self,
-        inventory: &Metadata,
-        changes: &[ChangedPath<'_>],
-    ) -> Option<Integration> {
-        let [path] = changes else {
-            return None;
-        };
-        let [dir] = self.entry_points.get(path.absolute.as_path())?.as_slice() else {
+    /// The integration test that starts in the source `path`, when nothing else does.
+    pub(super) fn integration(&self, inventory: &Metadata, path: &Path) -> Option<Integration> {
+        let [dir] = self.entry_points.get(path)?.as_slice() else {
             return None;
         };
         let package = inventory.packages.iter().find(|package| {
@@ -173,7 +187,7 @@ impl<'a> Dependencies<'a> {
         let target = package
             .targets
             .iter()
-            .find(|target| target.src_path == path.absolute)?;
+            .find(|target| target.src_path == path)?;
         if target.kind.as_slice() != ["test"] || !target.required_features.is_empty() {
             return None;
         }

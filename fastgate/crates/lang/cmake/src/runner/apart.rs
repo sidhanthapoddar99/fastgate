@@ -237,7 +237,7 @@ fn in_doubt<'t>(
     if doubt.len() > MOST {
         launcher.note(&format!(
             "{} tests failed beside others, too many to run each once more alone. If plain `ctest` \
-             passes them, set `parallel = false` in the target",
+             passes them, set `parallel: false` for that check",
             doubt.len()
         ));
         doubt.clear();

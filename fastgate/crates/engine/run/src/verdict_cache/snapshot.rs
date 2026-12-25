@@ -6,8 +6,11 @@ pub(super) use to_worker::SnapshotHandoff;
 
 use super::apart::{Apart, Before, Steps};
 use super::around::{self, Beside};
+use super::behind::Behind;
 use super::inside::{self, Launch, Under};
-use super::reach::{Allowed, Reach, reach};
+use super::reach::{Allowed, Reach, followed, reach};
+use super::settings::Place;
+use super::words::Named;
 use super::{Check, Run, containers, mise, outside, python, tools};
 use crate::language::{Ignored, Languages, PassInputs, TestsFrom, ToolQuery};
 use fastgate_cache::{
@@ -61,6 +64,7 @@ pub(super) struct Snapshot {
     /// When the look began, on the clock that a change time is told by.
     pub(super) looked: (i64, i64),
     pub(super) warning: Option<String>,
+    /// What a run says of each command that hides a name.
     pub(super) computed: BTreeSet<String>,
     /// What a run tells of the wrappers of mise that may stand before a program of the target.
     pub(super) wrapped: Option<String>,
@@ -186,7 +190,8 @@ impl Snapshot {
         if let Some((name, _)) = self
             .facts
             .iter()
-            .find(|fact| fact.0.starts_with("resource ") && !after.facts.contains(fact))
+            .filter(|(name, _)| name.starts_with("resource ") || name.starts_with("recipe "))
+            .find(|fact| !after.facts.contains(fact))
         {
             return Err(Unkeyable::new(format!("{name} changed during the command")));
         }
@@ -313,6 +318,8 @@ pub(super) struct Reader<'a> {
     pub(super) languages: &'a Languages<'a>,
     pub(super) answers: &'a tools::Answers,
     resources: &'a super::resources::Batch,
+    /// What the look saw of the files that recipes make.
+    recipes: &'a super::recipes::Contents,
     sources: &'a super::reach::Sources,
     configs: &'a [PathBuf],
     above: &'a BTreeMap<String, Vec<String>>,
@@ -337,6 +344,7 @@ impl<'a> Run<'a> {
             languages: self.languages,
             answers: &self.answers,
             resources: &self.resources,
+            recipes: &self.recipes.contents,
             sources: &self.sources,
             configs: &self.configs,
             above: &self.above,
@@ -493,15 +501,28 @@ impl Reader<'_> {
         // the moment after extends from, so Git is asked once for every target of the moment.
         let moment = Arc::clone(listing.files());
         facts.extend(self.database_fact(run, check.is_some(), &moment)?);
-        self.resources
-            .append(&run.resources, loaded, &mut files, &mut facts, &mut beside)?;
-        let words = |(_, step): &(_, &Step)| step.wrap.iter().chain(&step.argv).cloned().collect();
-        let mut beside_it: Vec<Vec<String>> = steps.iter().map(words).collect();
-        beside_it.extend(hooks(loaded, run));
+        self.resources.append(
+            &run.resources,
+            (loaded, listing.files()),
+            &mut files,
+            &mut facts,
+            &mut beside,
+        )?;
+        self.count_settings(target, listing.files(), (&mut files, &mut facts));
+        let (behind, hidden) = self.behind_services(&run.resources, listing)?;
+        if let Some(branch) = behind.git() {
+            let state = fastgate_base::hex::encode(listing.git_state(branch)?);
+            facts.push(("git behind its services".to_owned(), state));
+        }
+        let mut named =
+            Named::of(listing.files().root(), loaded, (target, run)).files(&**listing.files());
+        named.extend(behind.scripts.iter().cloned());
+        let made = (loaded, self.recipes);
+        super::recipes::append(target, made, &mut facts, &mut beside)?;
+        let beside_it = super::behind::beside(loaded, run, &steps);
         let images = definition.map_or(&[][..], |target| &target.value.container_images);
         let images: Vec<&str> = images.iter().map(|image| image.value.as_str()).collect();
-        let compiles = matches!(run.kind, RunKind::Rust(_) | RunKind::Go(_));
-        let inspect = !compiles || !beside_it.is_empty() || !run.wrap.is_empty();
+        let inspect = super::behind::inspected(run, &beside_it);
         let everything = check.is_none() && super::always_runs(loaded, target);
         let allowed = Allowed {
             containers: !images.is_empty(),
@@ -530,7 +551,7 @@ impl Reader<'_> {
                 .map(|(source, name)| (format!("cache.data-names:{source}"), name.clone())),
         );
         reach.count_data(listing.files().root(), &mut files, &mut facts)?;
-        let computed = !reach.computed.is_empty();
+        let computed = !reach.computed.is_empty() || !behind.computed.is_empty();
         beside.include_routes(loaded, target, computed);
         let roots = (listing.files().root(), &*loaded.root);
         beside.count_scripts(roots, &steps, &reach.unlisted)?;
@@ -591,6 +612,7 @@ impl Reader<'_> {
         let derived = Derived {
             folders: &folders,
             files: &files,
+            named: &named,
         };
         let mut inputs = declared::collect_shared_verdict(&request, &derived, listing, until())?;
         if inspect {
@@ -627,7 +649,8 @@ impl Reader<'_> {
         let outputs = listing.outputs(&request)?;
         let builds = super::built_beside::Builds::of(&run.kind, outputs.roots());
         let inputs = if check.is_none() {
-            scope(inputs, &request, target, listing, &outputs, &reach)?
+            let sources = (!computed).then_some(&reach.sources);
+            scope(inputs, &request, target, listing, &outputs, sources)?
         } else {
             fastgate_base::trace::record_input_snapshot();
             Arc::new(inputs)
@@ -642,7 +665,8 @@ impl Reader<'_> {
         snapshot.looked = listing.began();
         snapshot.data_note = data_note;
         snapshot.draft = draft;
-        snapshot.computed = reach.computed;
+        snapshot.computed = reach.computed.iter().map(super::behind::hidden).collect();
+        snapshot.computed.extend(hidden);
         snapshot.wrapped = by_mise.wrapped;
         snapshot.test_files = test_files;
         snapshot.leads_back = leads_back;
@@ -695,6 +719,66 @@ impl Reader<'_> {
         Ok(facts)
     }
 
+    /// Counts the settings of a test tool that its boundary leaves out. A lint or a type check has
+    /// none here, because it says itself which settings it reads.
+    fn count_settings(
+        &self,
+        target: &str,
+        listed: &Files,
+        (files, facts): (&mut Vec<PathBuf>, &mut Vec<(String, String)>),
+    ) {
+        let project = (self.loaded, &*self.repo.prefix);
+        let check = self.checked.contains_key(target);
+        let place = Place::of(self.languages, project, target);
+        if let Some(place) = place.filter(|_| !check) {
+            files.extend(place.counted(listed, &Path::is_file));
+            facts.extend(place.unopened(listed).into_iter().map(Into::into));
+        }
+    }
+
+    /// The scripts behind the commands of `services` and of those that they depend on, and what a
+    /// person hears of the names that these hide.
+    fn behind_services(
+        &self,
+        services: &[String],
+        listing: &Listing<'_>,
+    ) -> Result<(Behind, Vec<String>), Unkeyable> {
+        let (mut all, mut told) = (Behind::default(), Vec::new());
+        let env = crate::resource_command::environment();
+        for name in super::behind::with_depended(self.loaded, services) {
+            let behind = self.behind_service(&name, &env, listing)?;
+            let shown = self.loaded.shown(&name);
+            told.extend(behind.told(&format!("the service `{shown}`")));
+            all.join(behind);
+        }
+        Ok((all, told))
+    }
+
+    fn behind_service(
+        &self,
+        name: &str,
+        env: &BTreeMap<String, String>,
+        listing: &Listing<'_>,
+    ) -> Result<Behind, Unkeyable> {
+        let commands = || {
+            let commands = super::behind::of_resource(self.loaded, name).into_iter();
+            commands.map(|(folder, words)| (folder, words, env))
+        };
+        let said = self.loaded.project.resource[name].value.says_reads();
+        let files = listing.files();
+        let found = followed(self.sources, &**files, commands());
+        if found.needs_checkout
+            && let Some(all) = listing.checkout(until())?
+        {
+            let found = followed(self.sources, &**all.files(), commands());
+            let whole = |path: &Path| all.files().root().join(path);
+            return Ok(Behind::of(found.limited(said), whole));
+        }
+        Ok(Behind::of(found.limited(said), |path| {
+            files.root().join(path)
+        }))
+    }
+
     /// Find computed launches before deciding how much of the checkout to count.
     fn commands(
         &self,
@@ -705,11 +789,8 @@ impl Reader<'_> {
         mut preparation: Option<&mut Option<Unkeyable>>,
     ) -> Result<Reach, Unkeyable> {
         let run = &self.loaded.config.runs[target];
-        let mut own = run.wrap.clone();
-        // A Rust target's own words are a filter, which names tests and no program.
-        if !matches!(run.kind, RunKind::Rust(_)) {
-            own.extend(run.kind.arguments().cloned());
-        }
+        let said = super::behind::says_reads(self.loaded, target);
+        let mut own = super::behind::own_words(run);
         if let RunKind::PerFile(per_file) = &run.kind {
             let matcher = per_file.matcher().map_err(Unkeyable::new)?;
             own.extend(
@@ -735,7 +816,7 @@ impl Reader<'_> {
         let commands = beside_it.chain([(cwd, own, env)]);
         let found = reach(
             self.sources,
-            listing.files(),
+            &**listing.files(),
             allowed,
             commands.clone(),
             preparation.as_deref_mut(),
@@ -743,14 +824,14 @@ impl Reader<'_> {
         if found.needs_checkout
             && let Some(all) = listing.checkout(until())?
         {
-            let mut complete = reach(self.sources, all.files(), allowed, commands, preparation)?;
+            let mut complete = reach(self.sources, &**all.files(), allowed, commands, preparation)?;
             // The full scan revisits every command. Only it can tell an
             // omitted row from an unresolved launch. Use this same listing
             // for the key so the resolved sources keep their revisions.
             complete.needs_checkout = true;
-            return Ok(complete);
+            return Ok(complete.limited(said));
         }
-        Ok(found)
+        Ok(found.limited(said))
     }
 
     fn reached(
@@ -1015,16 +1096,16 @@ fn table_reads<'t>(
     fastgate_reuse::whole::reads(table, language)
 }
 
-/// One scope determines both pass content and the revisions checked during a run.
+/// One scope determines both pass content and the revisions checked during a run. `sources` are the
+/// scripts behind the target's commands, or `None` where any file of the checkout may be one.
 fn scope(
     inputs: RunInputs,
     request: &declared::Request<'_>,
     target: &str,
     listing: &Listing<'_>,
     outputs: &Outputs,
-    reach: &Reach,
+    sources: Option<&BTreeSet<PathBuf>>,
 ) -> Result<Arc<RunInputs>, Unkeyable> {
-    let sources = reach.computed.is_empty().then_some(&reach.sources);
     let inputs = listing.project_inputs(inputs, request, target, outputs, sources)?;
     if sources.is_none()
         && !fastgate_reuse::observe::AVAILABLE
@@ -1034,7 +1115,7 @@ fn scope(
             .iter()
             .any(|p| !outputs.prune_ignored(&listing.files().root().join(p)))
     {
-        return Err(Unkeyable::new("a computed program may read ignored inputs this host cannot observe. Declare its reads or use a literal command".into()));
+        return Err(Unkeyable::new("a program whose name is computed may read ignored files that this computer cannot see. Name them in `reads`, or write the program's name as it is".into()));
     }
     Ok(inputs)
 }
@@ -1059,7 +1140,7 @@ fn asked_from<'a>(cwd: &'a Path, root: &Path, prepared: bool) -> Result<&'a Path
     if !prepared && matches!(cwd.try_exists(), Ok(false)) {
         let shown = cwd.strip_prefix(root).unwrap_or(cwd).display();
         return Err(Unkeyable::new(format!(
-            "its `cwd`, `{shown}`, does not exist"
+            "its `root`, `{shown}`, does not exist"
         )));
     }
     Ok(super::tools::asked_from(cwd, prepared))

@@ -68,7 +68,10 @@ fn a_dangling_name_exits_2_as_the_config_topic_says() {
         .collect::<Vec<_>>()
         .join(" ");
     assert!(topic.contains("a name that refers to nothing"), "{topic}");
-    assert!(topic.contains("fail with exit 2"), "{topic}");
+    assert!(
+        topic.contains("nothing stop every command that reads the config with exit 2"),
+        "{topic}"
+    );
 }
 
 #[test]
@@ -79,7 +82,11 @@ fn check_exits_0_on_a_clean_config_and_2_on_errors() {
     )]);
     let out = p.run(&["check"], &[]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
-    assert!(String::from_utf8_lossy(&out.stdout).starts_with("config read: 1 targets"));
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        said.starts_with("config read: 1 boundary, 1 check, from "),
+        "{said}"
+    );
 
     let bad = Project::new(&[(
         "fastgate.toml",
@@ -114,8 +121,9 @@ fn a_long_list_of_session_variables_is_cut() {
     let text = String::from_utf8_lossy(&out.stdout);
     let hint = text.lines().find(|line| line.contains("session variables"));
     let hint = hint.unwrap_or_else(|| panic!("{text}"));
-    assert_eq!(hint.matches(", ").count(), 4, "{hint}");
-    assert!(hint.contains(" more)"), "{hint}");
+    let (_, names) = hint.split_once(" (").expect("the names");
+    assert_eq!(names.matches(", ").count(), 4, "{hint}");
+    assert!(names.contains(" more)"), "{hint}");
 }
 
 #[test]
@@ -124,7 +132,7 @@ fn an_unknown_target_is_answered_with_the_ones_there_are() {
     let out = p.run(&["run", "something-else"], &[]);
     assert_eq!(out.status.code(), Some(2));
     assert!(
-        stderr(&out).contains("the targets are: t"),
+        stderr(&out).contains("the checks are: t"),
         "{}",
         stderr(&out)
     );
@@ -254,11 +262,11 @@ fn config_show_names_the_source_of_every_value_in_every_layer() {
 #[test]
 fn config_explain_prints_the_key_and_fails_on_an_unknown_one() {
     let p = Project::new(&[]);
-    let (doc, out) = p.json(&["config", "explain", "defaults.budget", "--json"], &[]);
+    let (doc, out) = p.json(&["config", "explain", "checks.case-limit", "--json"], &[]);
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(doc["default"], "30s");
-    assert_eq!(doc["env"], "FASTGATE_BUDGET");
-    let out = p.run(&["config", "explain", "target.x.boundry"], &[]);
+    assert_eq!(doc["env"], "FASTGATE_CASE_LIMIT");
+    let out = p.run(&["config", "explain", "checks.case-limt"], &[]);
     assert_eq!(out.status.code(), Some(2));
     assert!(stderr(&out).contains("FG2030"));
 }
@@ -402,7 +410,7 @@ fn config_show_hides_secret_env_values_and_url_passwords_but_keeps_their_keys() 
 }
 
 #[test]
-fn show_and_explain_report_the_checkout_local_source() {
+fn show_reports_the_checkout_local_source() {
     let p = Project::new(&[
         ("fastgate.toml", TARGET),
         ("fastgate.local.toml", "[defaults]\nbudget = \"4s\"\n"),
@@ -416,10 +424,6 @@ fn show_and_explain_report_the_checkout_local_source() {
                 .unwrap()
                 .ends_with("fastgate.local.toml")
     }));
-    let (explain, out) = p.json(&["config", "explain", "defaults.budget", "--json"], &[]);
-    assert_eq!(common::code(&out), 0, "{explain:#}");
-    assert_eq!(explain["source"]["file"], "fastgate.local.toml");
-    assert_eq!(explain["source"]["line"], 2);
 }
 
 #[test]
@@ -542,11 +546,6 @@ fn rust_test_profile_fields_report_their_own_values_and_sources() {
             row["source"]["file"].as_str().unwrap().ends_with(file),
             "{row}"
         );
-        let (explain, output) = project.json(&["config", "explain", &key, "--json"], &env);
-        assert!(output.status.success(), "{explain}");
-        assert_eq!(explain["value"], row["value"]);
-        assert_eq!(explain["source"], row["source"]);
-        assert_eq!(explain["files"].as_array().unwrap().len(), 3);
         assert_eq!(row["overrides"].as_array().unwrap().len(), overrides);
     }
 }
@@ -757,126 +756,6 @@ fn a_set_override_reaches_a_runs_workers_and_its_report() {
     assert_eq!(run_doc["failures"][0]["why"], "timed_out", "{run_doc}");
 }
 
-const OLD_KEYS: &str = "# keep me\n[project]\nid = \"demo\"\n[defaults]\nbudget = \"15s\"\nfail_fast = false\n[boundary.fixture]\npaths = ['**']\n[target.t]\nboundary = 'fixture'\nrunner = \"command\"\ncommand = [\"true\"]\n";
-
-/// A project that still has its whole config in `fastgate.toml`.
-fn old_project() -> Project {
-    let project = Project::new(&[]);
-    std::fs::write(project.dir.path().join("fastgate.toml"), OLD_KEYS).expect("the old config");
-    project
-}
-
-/// Runs `config migrate` with `flags` and returns its document, its exit code and the file after it.
-fn migrate(project: &Project, flags: &[&str]) -> (serde_json::Value, Option<i32>, String) {
-    let args = [&["config", "migrate", "--json"], flags].concat();
-    let (doc, out) = project.json(&args, &[("FASTGATE_GUARD", "off")]);
-    let file = project.dir.path().join("fastgate.toml");
-    let text = std::fs::read_to_string(file).expect("config");
-    (doc, out.status.code(), text)
-}
-
-#[test]
-fn config_migrate_previews_one_ignore_file_and_keeps_the_source_until_apply() {
-    let project = old_project();
-    let root = project.dir.path();
-    let main = format!(
-        "{OLD_KEYS}\n[cache]\nexclude = ['logs']\ninclude-ignored = ['logs/report.json']\n"
-    );
-    std::fs::write(root.join("fastgate.toml"), &main).unwrap();
-    let (preview, code, text) = migrate(&project, &["--dry-run"]);
-    assert_eq!((code, text), (Some(0), main), "{preview}");
-    assert!(!root.join(".fastignore").exists());
-    assert!(
-        preview["files"].as_array().unwrap().iter().any(|file| {
-            file["diff"]
-                .as_str()
-                .is_some_and(|diff| diff.contains("+!/logs/report.json"))
-        }),
-        "{preview}"
-    );
-    let (applied, code, text) = migrate(&project, &[]);
-    assert_eq!(code, Some(0), "{applied}");
-    assert!(text.contains("min-version") && !text.contains("include-ignored"));
-    assert_eq!(
-        std::fs::read_to_string(root.join(".fastignore")).unwrap(),
-        "logs\n!/logs/\n/logs/*\n!/logs/report.json\n"
-    );
-    assert_eq!(migrate(&project, &["--check"]).1, Some(0));
-}
-
-#[test]
-fn config_migrate_preserves_tracked_files_under_an_old_cache_name() {
-    let project = old_project();
-    let root = project.dir.path();
-    write(root, "bench-data/logs/dev/test-build", "a tracked input");
-    project.git(&["add", "--", "bench-data"]);
-    std::fs::write(
-        root.join("fastgate.toml"),
-        format!("{OLD_KEYS}\n[cache]\nexclude = ['logs']\n"),
-    )
-    .unwrap();
-    let (report, code, _) = migrate(&project, &[]);
-    assert_eq!(code, Some(0), "{report}");
-    let lines = std::fs::read_to_string(root.join(".fastignore")).unwrap();
-    let rules =
-        fastgate_workspace::config::FastIgnore::parse([(".fastignore".into(), lines)].into())
-            .unwrap();
-    assert!(rules.keeps(Path::new("bench-data/logs/dev/test-build"), false));
-    assert!(rules.skips(Path::new("bench-data/logs/dev/debug"), false));
-    assert!(rules.skips(Path::new("logs/latest"), false));
-}
-
-#[test]
-fn config_migrate_shows_the_change_and_writes_nothing_when_asked_to() {
-    let project = old_project();
-    let (dry, code, text) = migrate(&project, &["--dry-run"]);
-    assert_eq!((code, text.as_str()), (Some(0), OLD_KEYS), "{dry}");
-    assert_eq!(
-        (&dry["changed"], &dry["dry_run"]),
-        (&true.into(), &true.into())
-    );
-    assert_eq!(dry["files"][0]["written"], false);
-
-    let (check, code, text) = migrate(&project, &["--check"]);
-    assert_eq!((code, text.as_str()), (Some(1), OLD_KEYS), "{check}");
-    assert_eq!(check["changed"], true);
-}
-
-#[test]
-fn config_migrate_rewrites_in_place_keeps_comments_and_then_has_nothing_to_do() {
-    let project = old_project();
-    let (applied, code, text) = migrate(&project, &[]);
-    assert_eq!(code, Some(0), "{applied}");
-    assert_eq!(applied["files"][0]["written"], true);
-    for kept in ["# keep me", "[general]", "[test]", "fail-fast = false"] {
-        assert!(text.contains(kept), "{kept}: {text}");
-    }
-
-    let (second, code, again) = migrate(&project, &["--check"]);
-    assert_eq!((code, again), (Some(0), text), "{second}");
-    assert_eq!(second["changed"], false);
-}
-
-#[test]
-fn config_migrate_warns_when_a_power_cut_may_undo_a_write_that_landed() {
-    use std::os::unix::fs::PermissionsExt;
-    let project = old_project();
-    let mode = |bits| {
-        let mode = std::fs::Permissions::from_mode(bits);
-        std::fs::set_permissions(project.dir.path(), mode).expect("chmod");
-    };
-    // A folder that cannot be opened takes new files, and cannot be flushed.
-    mode(0o300);
-    let (doc, code, text) = migrate(&project, &[]);
-    mode(0o700);
-    assert_eq!((code, text.contains("[general]")), (Some(0), true), "{doc}");
-    assert_eq!(doc["files"][0]["written"], true, "{doc}");
-    let warned = &doc["diagnostics"][0];
-    assert_eq!(warned["severity"], "warning", "{doc}");
-    let cause = warned["cause"].as_str().expect("cause");
-    assert!(cause.contains("a power cut may undo it"), "{cause}");
-}
-
 #[cfg(feature = "schema")]
 #[test]
 fn config_explain_shows_builtin_debug_zero_and_project_opt_back_in() {
@@ -884,10 +763,8 @@ fn config_explain_shows_builtin_debug_zero_and_project_opt_back_in() {
         "fastgate.toml",
         "[boundary.fixture]\npaths = ['**']\n[target.api]\nboundary = 'fixture'\nrunner = \"rust\"\npackages = [\"api\"]\n",
     )]);
-    let (key_doc, key_out) = project.json(
-        &["config", "explain", "rust.test.profile.debug", "--json"],
-        &[],
-    );
+    let key = "languages.rust.profile.debug";
+    let (key_doc, key_out) = project.json(&["config", "explain", key, "--json"], &[]);
     assert_eq!(key_out.status.code(), Some(0), "{key_doc}");
     assert_eq!(key_doc["default"], 0, "{key_doc}");
 
@@ -948,6 +825,8 @@ mod reserve;
 mod share;
 mod steps;
 mod versions;
+#[cfg(feature = "schema")]
+mod words;
 
 #[test]
 fn protected_ignored_glob_hints_do_not_repeat_secret_names() {

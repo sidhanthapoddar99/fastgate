@@ -3,7 +3,8 @@
 use serde::{Deserialize, Serialize};
 
 /// What one piece of work holds of the run: test slots, memory, and the compiler jobs of a build.
-/// `again` counts the cases that failed the last time.
+/// `again` counts the cases that failed the last time. A `guest` is a case that runs on a core which
+/// other work holds and leaves idle.
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
 )]
@@ -13,6 +14,7 @@ pub(crate) struct Room {
     pub(crate) bytes: u64,
     pub(crate) jobs: u32,
     pub(crate) again: u32,
+    pub(crate) guest: bool,
 }
 
 /// The cores that worked in the time since the last look, in hundredths of a core.
@@ -87,6 +89,9 @@ pub(crate) enum Ask<'a> {
     /// The coordinator starts the member, as number `place` of the run, and it may build. It is
     /// silent until it asks for anything.
     Starts { place: u32 },
+    /// Whether the member must not run its tests yet, because the config puts another target before
+    /// it. It may build and list them meanwhile.
+    Holds(bool),
     /// The member waits for another member's build, so it asks for none itself now.
     Quiet,
     /// The room for long work. The first ask puts it in line.

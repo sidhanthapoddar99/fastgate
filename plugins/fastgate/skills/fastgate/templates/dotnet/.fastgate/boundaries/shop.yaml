@@ -1,0 +1,17 @@
+paths: [Shop.sln, global.json, Directory.Build.props, src/**, tests/**]
+language: csharp
+
+test:
+  unit:
+    project: tests/Shop.UnitTests/Shop.UnitTests.csproj
+  integration:                      # fastgate run shop.integration
+    project: tests/Shop.IntegrationTests/Shop.IntegrationTests.csproj
+    container-images: ["postgres:18"]
+    case-limit: 2m
+    when: asked
+
+custom:
+  style:                            # fastgate has no lint for C# of its own yet
+    type: lint
+    run: [dotnet, format, Shop.sln, --verify-no-changes]
+    reads: []

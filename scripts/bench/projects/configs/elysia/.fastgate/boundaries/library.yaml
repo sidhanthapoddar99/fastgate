@@ -1,0 +1,7 @@
+paths: ["**"]
+language: typescript
+root: .
+
+test:
+  unit:
+    files: [test]

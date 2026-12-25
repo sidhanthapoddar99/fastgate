@@ -1,0 +1,19 @@
+paths: [src/**, tests/**, pyproject.toml, uv.lock, .python-version]
+language: python                    # brings lint and types; fastgate finds the tools
+
+test:
+  unit:
+    files: [tests/unit]
+  integration:                      # fastgate run shop.integration
+    description: The tests against a real PostgreSQL
+    files: [tests/integration]
+    split: false                    # one process: the tests share one container
+    container-images: ["postgres:18"]   # another image: the tests run again
+    case-limit: 2m
+    when: asked                     # slow, so only when someone names it
+
+custom:
+  ruff-format:                      # fastgate has no format check of its own for Python
+    type: format
+    run: [uv, run, --no-sync, ruff, format, --check, src, tests]
+    reads: []                       # it opens only what stands in the command

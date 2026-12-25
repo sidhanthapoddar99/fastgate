@@ -186,3 +186,40 @@ fn a_relative_search_path_keys_the_compiler_cmake_finds() {
     let (doc, _) = run();
     assert_ne!(doc["targets"][0]["cache"]["state"], "reused", "{doc:#}");
 }
+
+/// The boundary holds the sources alone, so only CMake says that it read these.
+#[test]
+fn a_pass_rests_on_what_cmake_read_above_the_boundary() {
+    let Some(project) = Project::cxx() else {
+        return;
+    };
+    let root = project.sample.dir.path();
+    let config = crate::common::project_text(root.join("fastgate.toml")).expect("a config");
+    let own = config.replace("paths = ['**']", "paths = ['*.cpp', '*.h']");
+    assert_ne!(own, config);
+    project.write("fastgate.toml", &own);
+    let include = "include(more.cmake)\nadd_library";
+    let lists = super::project::CXX_LISTS.replace("add_library", include);
+    project.write("CMakeLists.txt", &lists);
+    project.write("more.cmake", "add_compile_definitions(WANTED=10)\n");
+    let test = "#include \"limit.h\"\nint main() { return limit() == WANTED ? 0 : 1; }\n";
+    project.write("limit_test.cpp", test);
+    commit(root, "The sources alone");
+    passes(&project.run(&["c"]));
+    assert_reused(&project.run(&["c"]).0, &["c"]);
+    let bad = "add_compile_definitions(WANTED=11)\n";
+    for (name, text) in [
+        ("more.cmake", bad.to_owned()),
+        (
+            "CMakeLists.txt",
+            lists.replace(include, &format!("{bad}add_library")),
+        ),
+    ] {
+        let before = fs::read_to_string(root.join(name)).expect("a file");
+        project.write(name, &text);
+        let (doc, exit) = project.run(&["c"]);
+        assert_eq!(exit, 1, "{name}: {doc:#}");
+        project.write(name, &before);
+        passes(&project.run(&["c"]));
+    }
+}

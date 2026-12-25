@@ -307,7 +307,9 @@ fn claim_catalogue(
     owner: Option<(Registration, PathBuf)>,
 ) -> io::Result<Cache> {
     if budget == 0 {
-        return Err(io::Error::other("no machine RAM build budget is set"));
+        return Err(io::Error::other(
+            "`ram.budget` in `~/.fastgate/fastgate.yaml` is not set",
+        ));
     }
     let boot = crate::store::boot_id().map_err(|fault| diagnostic(*fault))?;
     let root = disk::root(store)?;
@@ -330,7 +332,7 @@ fn claim_catalogue(
         fits(&root, used, scan.pending, growth, budget)
     })? {
         return Err(io::Error::other(
-            "the RAM build budget or tmpfs has no room",
+            "`ram.budget` or the memory disk has no room",
         ));
     }
     let (mut entry, retained, pin) = match scan.ours {
@@ -378,7 +380,7 @@ fn expected_growth(ours: Option<&(Entry, u64)>, budget: u64) -> io::Result<u64> 
     let known = measured.map_or(size, |last| last.retained.max(size));
     if known > budget {
         return Err(io::Error::other(format!(
-            "this checkout's builds took {}, more than the RAM build budget",
+            "this checkout's builds took {}, more than `ram.budget`",
             fastgate_base::format::bytes(known)
         )));
     }
@@ -714,7 +716,7 @@ mod tests {
         assert!(!bucket.join("target/artifact").exists());
         let refused = claim(&store, 65536, 4096, temp.path(), None).err();
         let why = refused.expect("its builds do not fit").to_string();
-        assert!(why.contains("more than the RAM build budget"), "{why}");
+        assert!(why.contains("more than `ram.budget`"), "{why}");
         assert!(claim(&store, 1 << 20, 4096, temp.path(), None).is_ok());
     }
 

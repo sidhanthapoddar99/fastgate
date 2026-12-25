@@ -67,7 +67,8 @@ pub(crate) fn tool(root: &Path, cwd: &Path, name: &str, oldest: u32) -> Result<I
     if folders(root, cwd).any(|at| at.join(".pnp.cjs").exists()) {
         return Err(format!(
             "the project keeps its packages in Yarn's `.pnp.cjs`, where fastgate cannot find \
-             {name}. Set `nodeLinker: node-modules` for Yarn, or use `runner = \"command\"`"
+             {name}. Set `nodeLinker: node-modules` for Yarn, or write your own command under \
+             `custom`"
         ));
     }
     let install = installer(root, cwd);

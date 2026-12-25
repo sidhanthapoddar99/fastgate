@@ -1,0 +1,32 @@
+# To look things up, not to copy: every option of .fastgate/languages/rust.yaml, once. Clippy,
+# rustfmt and `cargo test` come by themselves, so most projects need no such file.
+case-limit: 60s                     # one test of this language; normal: from fastgate.yaml
+all-targets: true                   # clippy looks at tests, examples and benches; normal: true
+no-deps: true                       # clippy leaves out other people's packages; normal: true
+lint:                               # for every Rust boundary, with the words of a boundary:
+  also:                             # here one more run, on another system
+    wasm: { platform: wasm32-unknown-unknown }
+format: {}                          # `false` switches it off for all
+typecheck: {}
+
+target-dir: target                  # Cargo's build folder; normal: what Cargo picks
+build-type: dev                     # Cargo's profile: dev, release or your own; normal: dev
+share-builds: auto                  # worktrees take turns on build folders: true, false, auto
+
+profile:                            # how the tests are compiled; normal: Cargo's own values
+  opt-level: 1
+  debug: 0
+  incremental: true
+  codegen-units: 16
+  split-debuginfo: "off"
+  dependencies:                     # other people's packages
+    opt-level: 2
+    debug: 0
+    codegen-units: 16
+    split-debuginfo: "off"
+  package:                          # one package
+    image-tools:
+      opt-level: 3
+      debug: 1
+      codegen-units: 1
+      split-debuginfo: "off"

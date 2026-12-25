@@ -190,12 +190,16 @@ fn memo_for(
     let hashed = meta.is_file()
         && matches!(
             kind,
-            InputKind::Content | InputKind::Executable | InputKind::NativeContent
+            InputKind::Content
+                | InputKind::Executable
+                | InputKind::NativeContent
+                | InputKind::Named
         );
     if !hashed || !revision.quiet_at(now) {
         return None;
     }
-    let key = relative.or_else(|| (kind == InputKind::NativeContent).then_some(real));
+    let key = relative
+        .or_else(|| matches!(kind, InputKind::NativeContent | InputKind::Named).then_some(real));
     key.map(|relative| Memo {
         revision: revision.clone(),
         owner: owner(meta),
@@ -218,7 +222,7 @@ fn hash_present(
         (InputKind::Executable | InputKind::Content, true, _) if project => {
             content(&mut hash, real, revision)?;
         }
-        (InputKind::NativeContent, true, _) => {
+        (InputKind::NativeContent | InputKind::Named, true, _) => {
             hash.update(b"native content\0");
             hash.update(revision.size.to_le_bytes());
             read_content(real, revision, |bytes| hash.update(bytes))?;
@@ -227,7 +231,11 @@ fn hash_present(
         // another worktree matches; a test that branches on those without reading the file is
         // covered only by sampled reruns.
         (InputKind::Metadata, true, _) if project => hash.update(revision.size.to_le_bytes()),
-        (InputKind::Content | InputKind::NativeContent | InputKind::Metadata, _, true) => {}
+        (
+            InputKind::Content | InputKind::NativeContent | InputKind::Named | InputKind::Metadata,
+            _,
+            true,
+        ) => {}
         (_, true, _) => revision.add_identity(&mut hash),
         _ => return Err(io::ErrorKind::Unsupported.into()),
     }

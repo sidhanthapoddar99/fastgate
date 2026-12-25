@@ -1,0 +1,14 @@
+# The home's layout, the stored run records and what they say. `data/status` is a boundary of its own, because it
+# reads the queue while the queue reads `data/store`.
+paths:
+  - fastgate/crates/data/store/**
+  - fastgate/crates/data/analytics/**
+  - fastgate/crates/data/analyze/**
+  - fastgate/crates/data/graph/**
+uses: [shared]
+language: rust
+root: fastgate
+
+test:
+  unit:
+    packages: [fastgate-store, fastgate-analytics, fastgate-analyze, fastgate-graph]

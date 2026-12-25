@@ -55,31 +55,6 @@ pub(super) fn every_key_position(excerpt: &str, token: &str) -> (u32, u32) {
     )
 }
 
-/// The every-key sample as one document, the way the loader merges its files.
-pub(super) fn every_key_document() -> toml::Table {
-    let mut whole: toml::Table = EVERY_KEY[0].1.parse().expect("TOML");
-    let mut boundaries = toml::Table::new();
-    let mut targets = toml::Table::new();
-    for (file, text) in &EVERY_KEY[1..] {
-        let name = Path::new(file).file_stem().and_then(|name| name.to_str());
-        let name = name.expect("a boundary's name");
-        let mut boundary: toml::Table = text.parse().expect("TOML");
-        let own = boundary.remove("target").expect("targets");
-        for (target, mut keys) in own.as_table().expect("targets").clone() {
-            let keys_of = keys.as_table_mut().expect("a target");
-            keys_of.insert("boundary".into(), name.into());
-            targets.insert(target, keys);
-        }
-        boundaries.insert(name.into(), boundary.into());
-    }
-    whole.insert("boundary".into(), boundaries.into());
-    whole.insert("target".into(), targets.into());
-    let ignored = include_str!("../fixtures/every-key/.fastignore");
-    let lines = ignored.lines().filter(|line| !line.starts_with('#'));
-    whole.insert("ignore".into(), lines.collect::<Vec<_>>().into());
-    whole
-}
-
 pub(super) fn write(dir: &Path, files: &[(&str, &str)]) {
     for (name, text) in files {
         let path = dir.join(name);

@@ -27,19 +27,11 @@ fastgate update <version>   # installs that release, also an older one
 
 On Windows it installs nothing yet: it exits 0 and names the release's page and the file to download (`update.download` with `--json`). Elsewhere it makes the same checks as the install script, and a failed update leaves the program as it was. When the installed version is the newest, or newer, it exits 0 and changes nothing. It refuses while a run holds or waits for a share of the machine (exit 3). `FASTGATE_RELEASES` names a folder or an address laid out as GitHub's releases, such as a mirror. The update writes only over a file that answers `--version` as a fastgate, and compares the release with the version that file names. When another update replaced the program while this one ran, it says `fastgate at <path> is already <version>; restart it.` when that one is the newest, and refuses with `fastgate at <path> was replaced since this one started; restart it` when the file there is not a fastgate; `update.replaced` is then `true` with `--json`, and `update.have` names the version there.
 
-fastgate looks for a newer release by itself at most once a day, only beside a run that a person started on a terminal and in the live view. A live view notices another version put in its program's place, by its own Install or by `fastgate update` in another shell, and says so under the page's title. It then restarts into it by itself, once the user has pressed no key and moved no mouse for 10 seconds, no box or text field is open, and no export, install or save is under way. `R` restarts it at once, except while such an export, install or save still runs: the view then says which. The new program takes the place of the view with the same arguments, folder and terminal, and opens on the same page, row and run, so a view kept open in a tmux or herdr pane gets the new version without a new pane. On Windows it says to quit and open the view again. An agent's run never looks and never prints the line. `check-updates = false` under `[general]` in the home's `fastgate.toml` turns it off. A project's file cannot set it.
+fastgate looks for a newer release by itself at most once a day, only beside a run that a person started on a terminal and in the live view. A live view notices another version put in its program's place, by its own Install or by `fastgate update` in another shell, and says so under the page's title. It then restarts into it by itself, once the user has pressed no key and moved no mouse for 10 seconds, no box or text field is open, and no export, install or save is under way. `R` restarts it at once, except while such an export, install or save still runs: the view then says which. The new program takes the place of the view with the same arguments, folder and terminal, and opens on the same page, row and run, so a view kept open in a tmux or herdr pane gets the new version without a new pane. On Windows it says to quit and open the view again. An agent's run never looks and never prints the line. `check-updates: false` in `~/.fastgate/fastgate.yaml` turns it off. A project's file cannot set it.
 
-## Upgrade an older project
+## Move an older project
 
-fastgate reads a config written for 0.4.2 or later unchanged. An older one stops with FG2060 or FG2057 and exit 2, so convert it once:
-
-1. Update fastgate on every machine and CI job that tests the project first, because an older one cannot read the converted files.
-2. Run `fastgate config migrate --dry-run` and review the diff. Look at each bare name in a `.fastignore`, because it matches at any depth.
-3. Run `fastgate config migrate`, then `fastgate check`. Commit the changed and the removed files together. `02_config.md` § A project with the older layout says what it converts.
-4. When it stops because a target names no boundary, write the files yourself. Give each boundary a file, `.fastgate/boundaries/<name>.toml`, with its `paths` and the targets that test it, and take those targets out of `fastgate.toml`. `fastgate help config-files` shows the shape, and `02_config.md` § Boundaries, filters and warnings has the rules.
-5. When fastgate warns about an old key in the home's `fastgate.toml` (FG2033), run `fastgate config migrate --global`.
-
-A `[database.<name>]` table needs no conversion (`18_resources.md`).
+fastgate reads only the YAML files in `.fastgate/`. A project with a `fastgate.toml` stops with exit 2 and one error that names `fastgate config migrate`. `22_from-0.8.md` has the way, with 0.8.1 kept beside it for the projects that have not moved. Update fastgate on every machine and CI job that tests a project before you commit its new files, because 0.8 can't read them.
 
 ## Build it from a checkout
 
@@ -54,9 +46,7 @@ Put `target/release/fastgate` on `PATH`, or call it by its full path. Then run `
 
 ## Pin the version a project expects
 
-Set `min-version` under `[general]` to the release the project's config was written for: the newest release whose keys it uses. An older fastgate exits 2 with FG2035. The setting has no upper limit.
-
-A newer fastgate reads configs written for releases back to the oldest it still reads unchanged, which `fastgate check` shows (`reads configs from 0.4.2 on`). A config written for an older release stops with FG2060 and exit 2 until `fastgate config migrate` converts it and raises `min-version`. A config with no `min-version` gets one error per key that release no longer reads instead. `02_config.md` § Which version a key needs has the rule.
+`min-version` in `.fastgate/fastgate.yaml` names the oldest release that may read the config. An older fastgate exits 2 with FG2035 and names the version to install. Raise it when the config uses a key of a newer release. There is no upper limit.
 
 To hold one exact version, let the project's gate script check it, because a newer fastgate can select or judge differently:
 
@@ -72,15 +62,15 @@ have=$(fastgate --version --json | jq -r .version)
 
 | Need | Why | Without it |
 |---|---|---|
-| On Linux, a user systemd manager of systemd 254 or newer, such as Ubuntu 24.04 or newer, and `busctl` on `PATH` (`busctl --user status org.freedesktop.systemd1` works) | fastgate runs every target in a systemd user scope with swap off, so a build cannot exhaust the machine | exit 3, FG6031. On a CI container with no user systemd, follow `09_wiring.md` § In CI |
+| On Linux, a user systemd manager of systemd 254 or newer, such as Ubuntu 24.04 or newer, and `busctl` on `PATH` (`busctl --user status org.freedesktop.systemd1` works) | fastgate runs every check in a systemd user scope with swap off, so a build cannot exhaust the machine | exit 3, FG6031. On a CI container with no user systemd, follow `09_wiring.md` § In CI |
 | Git | selection reads the changed paths from Git | FG3001 outside a Git work tree, FG3004 when Git fails |
-| The project's own tools (cargo, go, bun, uv, the linters) on `PATH` or named by `executable` | fastgate's built-in Rust runner uses the project's Cargo and libtest | the target or unit cannot start: FG6024 or FG9002 |
+| The project's own tools (cargo, go, bun, uv, the linters) in `node_modules/.bin`, `.venv/bin` or on `PATH` | fastgate's built-in Rust runner uses the project's Cargo and libtest | the check cannot start: FG6024 or FG9002 |
 
 `fastgate doctor` inspects the machine's fastgate settings, and `fastgate status --machine` shows the `can use` lines for systemd scopes, write accounting and the memory-pressure stop.
 
 ## The home
 
-fastgate keeps its state in one folder per machine, `~/.fastgate`, readable by its owner only. Its machine settings file cannot stand in for the project’s `fastgate.toml`. Run `fastgate home init` to create the machine settings if needed. Without the installer, the first run creates the folder. `FASTGATE_HOME` moves it and must be an absolute path. Use one home on a local disk for all runs, because it holds the stored passes, the timings and the memory peaks that the queue plans with. The queue itself is one per account, so runs with two homes still share it. `fastgate help home-folder` lists what it holds, and `fastgate home status` shows its state.
+fastgate keeps its state in one folder per machine, `~/.fastgate`, readable by its owner only. Its settings, `fastgate.yaml` and `languages/`, are the computer's own (`02_config.md` § The computer's settings). Run `fastgate home init` to create them if needed. Without the installer, the first run creates the folder. `FASTGATE_HOME` moves it and must be an absolute path. Use one home on a local disk for all runs, because it holds the stored passes, the timings and the memory peaks that the queue plans with. The queue itself is one per account, so runs with two homes still share it. `fastgate help home-folder` lists what it holds, and `fastgate home status` shows its state.
 
 ## Uninstall
 
@@ -91,4 +81,4 @@ fastgate uninstall --dry-run     # what goes, with sizes; removes nothing
 fastgate uninstall --yes         # after the user said yes
 ```
 
-It removes the home, and `~/.fastgate` too when `FASTGATE_HOME` names another, then the machine queue, the scratch and RAM folders runs use, and last the program. `--keep-cache` keeps each home's `cache` folder, whose passes a later install there reuses. It refuses while a run holds or waits for a share of the machine, or while a prepared service of any project is still up (FG1025, exit 3). `fastgate resources gc` releases those services, and names each one that needs the command from another fastgate home. With no terminal it removes nothing without `--yes` (FG1024, exit 2). A project's own `fastgate.toml` and `.fastgate/` stay: delete them in each project that no longer uses fastgate. The list names what else stays, such as another fastgate on `PATH` or a test database container, with how to remove it. Windows cannot remove a running program, so there the list names it to delete afterwards.
+It removes the home, and `~/.fastgate` too when `FASTGATE_HOME` names another, then the machine queue, the scratch and RAM folders runs use, and last the program. `--keep-cache` keeps each home's `cache` folder, whose passes a later install there reuses. It refuses while a run holds or waits for a share of the machine, or while a prepared service of any project is still up (FG1025, exit 3). `fastgate resources gc` releases those services, and names each one that needs the command from another fastgate home. With no terminal it removes nothing without `--yes` (FG1024, exit 2). A project's own `.fastgate/` stays: delete it in each project that no longer uses fastgate. The list names what else stays, such as another fastgate on `PATH` or a test database container, with how to remove it. Windows cannot remove a running program, so there the list names it to delete afterwards.

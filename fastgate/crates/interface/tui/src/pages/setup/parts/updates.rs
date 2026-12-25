@@ -11,7 +11,7 @@ use ratatui::text::Line;
 
 pub(in crate::pages::setup) const HEADING: &str = "Updates";
 /// The setting of the first row.
-const KEY: &str = "general.check-updates";
+const KEY: &str = "check-updates";
 pub(in crate::pages::setup) const DAILY: &str = "Check once a day";
 const LOOK: &str = "Check for updates now";
 const INSTALL: &str = "Install update";

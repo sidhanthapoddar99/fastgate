@@ -79,9 +79,9 @@ pub fn may_not_fit(path: &str) -> Diagnostic {
     Diagnostic::warning(
         &MAY_NOT_FIT,
         format!(
-            "{path} changed after a step may have read it, so the results of the targets that \
-             need the step may not fit the files as they are now. If a step itself writes the file, \
-             name it in the `outputs` of that step"
+            "{path} changed after a recipe may have read it, so the results of the targets that \
+             need the recipe may not fit the files as they are now. If a recipe itself writes the \
+             file, name it in the `writes` of that recipe"
         ),
     )
 }
@@ -97,8 +97,8 @@ impl Run<'_> {
         between: bool,
     ) -> Result<(), Unrested> {
         let when = match between {
-            true => "while the steps it needs ran",
-            false => "after the steps it needs had run",
+            true => "while the recipes it needs ran",
+            false => "after the recipes it needs had run",
         };
         if was.facts != now.facts {
             return Err(format!("a tool or a package changed {when}").into());
@@ -127,7 +127,7 @@ impl Run<'_> {
         match was.inputs.moved_by_steps_alone(&now.inputs) {
             true => Ok(()),
             false => {
-                Err("more than the `outputs` of the steps it needs moved while they ran".into())
+                Err("more than the `writes` of the recipes it needs moved while they ran".into())
             }
         }
     }
@@ -184,7 +184,7 @@ impl Run<'_> {
                 }
                 _ => {
                     still = false;
-                    Err("its inputs could not be read before the steps it needs ran".into())
+                    Err("its inputs could not be read before the recipes it needs ran".into())
                 }
             };
             found.extend(rests.err().map(|why| (name.clone(), why)));
@@ -221,8 +221,8 @@ impl Run<'_> {
         let shown = self.visible_ignored(folder);
         let shown = shown.map_or_else(|| "a protected folder".into(), |path| format!("`{path}`"));
         Err(format!(
-            "a file came and went in {shown} while the steps it needs ran, so no pass can say what \
-             they read{NAME_IT}"
+            "a file came and went in {shown} while the recipes it needs ran, so no pass can say \
+             what they read{NAME_IT}"
         )
         .into())
     }
@@ -238,4 +238,4 @@ impl Run<'_> {
     }
 }
 
-const NAME_IT: &str = ". If a step writes it, name it in the `outputs` of that step";
+const NAME_IT: &str = ". If a recipe writes it, name it in the `writes` of that recipe";

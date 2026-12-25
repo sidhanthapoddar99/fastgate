@@ -1,6 +1,6 @@
 //! `d` and `D` on Global: the recommended option of the selected row, or of every row after a
-//! list of what would change. Both take the settings out of the machine's file in one write, so
-//! fastgate's defaults hold, and a better default of a later version arrives by itself.
+//! list of what would change. Both take the settings out of the home's files, so fastgate's
+//! defaults hold, and a better default of a later version arrives by itself.
 
 use crate::app::mode::{SettingPage, Step};
 use crate::app::{App, Effect, Need, Notice, Work};
@@ -77,7 +77,7 @@ impl App {
     pub(crate) fn advice_taken(
         &mut self,
         keys: &[String],
-        saved: Result<Option<String>, String>,
+        saved: Result<Vec<String>, String>,
     ) -> Vec<Effect> {
         let what = match keys {
             [one] => one.clone(),
@@ -85,11 +85,14 @@ impl App {
         };
         self.notice = Some(match saved {
             Err(why) => Notice::Failed(format!("{what}: nothing was saved: {why}")),
-            Ok(None) => Notice::Said(format!("{what}: recommended already. Nothing changed.")),
-            Ok(Some(file)) => Notice::Said(format!(
-                "{what}: the recommended value, saved in {}.",
-                self.short(&file)
-            )),
+            Ok(files) if files.is_empty() => {
+                Notice::Said(format!("{what}: recommended already. Nothing changed."))
+            }
+            Ok(files) => {
+                let files: Vec<_> = files.iter().map(|file| self.short(file)).collect();
+                let files = files.join(" and ");
+                Notice::Said(format!("{what}: the recommended value, saved in {files}."))
+            }
         });
         self.need = Need::Document;
         vec![

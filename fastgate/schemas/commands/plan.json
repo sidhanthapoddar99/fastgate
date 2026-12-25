@@ -17,9 +17,10 @@
             "test",
             "lint",
             "format",
-            "typecheck"
+            "typecheck",
+            "check"
           ],
-          "description": "The gate rung planned: the test targets, or the check units of one rung that follow what the changes select."
+          "description": "The part of the gate that was planned: the tests, or the checks of one part that the changes select."
         },
         "base": {
           "type": [
@@ -57,7 +58,7 @@
             3,
             null
           ],
-          "description": "The exit code a run takes before any target runs: 0 when every changed path is ignored, 3 when nothing changed. Null when targets run and their results decide."
+          "description": "The exit code a run takes before any check runs: 0 when every changed path is ignored or the project has no check of this kind, 3 when nothing changed. Null when checks run and their results decide."
         },
         "targets": {
           "type": "array",
@@ -285,7 +286,8 @@
             "lint",
             "format",
             "typecheck",
-            "test"
+            "test",
+            "check"
           ]
         },
         "selection": {

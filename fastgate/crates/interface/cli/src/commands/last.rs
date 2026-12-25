@@ -20,7 +20,7 @@ pub(crate) const SPEC: Spec = Spec {
                 does: "Read the latest retained run and show its log path",
             },
             Example {
-                run: "fastgate last --failed --config fastgate.toml --tier fast --budget 30s",
+                run: "fastgate last --failed --config .fastgate/fastgate.yaml --case-limit 30s --limit 30m",
                 does: "Find the latest retained run that failed a check",
             },
             Example {

@@ -3,8 +3,8 @@ use std::cell::Cell;
 use std::fs;
 
 thread_local! {
-    /// How many times a decision looked for a rule file in a folder.
-    pub(super) static PROBES: Cell<usize> = const { Cell::new(0) };
+    /// How many folders were decided, and not answered from an earlier question.
+    pub(super) static DECIDED: Cell<usize> = const { Cell::new(0) };
 }
 
 fn rules(text: &str) -> FastIgnore {
@@ -183,22 +183,37 @@ fn only_proven_blanket_exclusions_can_drop_a_parent_revision() {
     assert!(!own.excludes_new_children(dir, marker));
 }
 
-/// With an exception, a path is decided at each of its folders by the nearest rule file above
-/// that folder. The rule files above the path are found once, so a deeper path costs a probe per
-/// name, not one per name for each of its folders.
+/// A path is decided at each of its folders. A checkout asks for each of its files, so a folder that
+/// was decided for one file is not decided again for the next one.
 #[test]
-fn a_deep_path_looks_for_rule_files_once_per_name() {
-    let ignores = rules("/logs/*\n!/logs/keep\n");
-    let names: Vec<String> = (0..20).map(|at| format!("d{at}")).collect();
-    let deep = PathBuf::from(names.join("/")).join("file.rs");
-    PROBES.set(0);
-    assert!(!ignores.skips(&deep, false));
-    let probes = PROBES.get();
-    assert!(probes <= 2 * (names.len() + 1), "{probes} probes");
-    // The same answers as before, whatever the depth.
-    assert!(ignores.skips(Path::new("logs/a/b/c.txt"), false));
-    assert!(ignores.keeps(Path::new("logs/keep"), false));
-    assert!(!ignores.skips(Path::new("app/logs/x"), false));
+fn a_folder_is_decided_once_for_all_that_lies_in_it() {
+    for text in ["/logs/*\n!/logs/keep\n", "/logs/*\n"] {
+        let ignores = rules(text);
+        let names: Vec<String> = (0..20).map(|at| format!("d{at}")).collect();
+        let deep = PathBuf::from(names.join("/"));
+        DECIDED.set(0);
+        for file in 0..50 {
+            assert!(!ignores.skips(&deep.join(format!("{file}.rs")), false));
+        }
+        assert_eq!(DECIDED.get(), names.len() + 1);
+        assert!(ignores.skips(Path::new("logs/a/b/c.txt"), false));
+        assert_eq!(
+            ignores.keeps(Path::new("logs/keep"), false),
+            text.contains('!')
+        );
+        assert!(!ignores.skips(Path::new("app/logs/x"), false));
+    }
+}
+
+/// Every file of a checkout is asked for, so what no line can answer costs nothing.
+#[test]
+fn exceptions_alone_leave_nothing_out_and_decide_no_folder_for_it() {
+    let kept = rules("# Docs that the tests read\n!/docs/**\n");
+    DECIDED.set(0);
+    assert!(!kept.skips(Path::new("src/a/b.rs"), false));
+    assert_eq!(DECIDED.get(), 0);
+    assert!(kept.keeps(Path::new("docs/a.md"), false));
+    assert!(rules("!/docs/**\n/docs/old/\n").skips(Path::new("docs/old/a.md"), false));
 }
 
 /// Each `!` line that keeps one of Git's ignored paths, with its file, line and literal base.

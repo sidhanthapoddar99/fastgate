@@ -227,7 +227,7 @@ impl Reserved {
 }
 
 /// The worker's capture subtree as the unit its captures nest in.
-pub(super) fn worker_unit(
+pub(in crate::commands) fn worker_unit(
     lease: &Lease,
 ) -> Result<Option<fastgate_exec::isolation::Unit>, Failure> {
     Ok(worker_dirs(lease)?.and_then(|(root, dir)| lease_unit(lease, &root, dir)))
@@ -245,6 +245,14 @@ pub(in crate::commands) fn cap_clear(lease: &Lease) -> Result<(), String> {
     let held = lease.held_unit_handle().map_err(unread)?;
     let capped = held.filter(|_| kernel_cap(&fastgate_exec::isolation::host::declared(false)));
     held_clear(capped.as_ref())
+}
+
+/// How often the run of `lease` ran out of memory under its hard cap so far, where its host counts
+/// that. The launcher reads the same count at the run's end, and one alone leaves no result.
+fn cap_ooms(lease: &Lease) -> Option<u64> {
+    let slice = lease.enclosing_slice().ok()??;
+    let hits = fastgate_exec::isolation::slice_cap_hits(&slice).ok()?;
+    Some(hits.oom)
 }
 
 /// Whether the hard memory cap of `capped`, a run unit its launcher holds for life, refused
@@ -343,6 +351,10 @@ impl Reserved {
     pub(super) fn tells(&self, teller: Arc<Teller>) {
         let _ = self.tells.set(teller);
     }
+
+    pub(super) fn teller(&self) -> Option<Arc<Teller>> {
+        self.tells.get().cloned()
+    }
 }
 
 impl Machine for Reserved {
@@ -380,7 +392,7 @@ impl Share for ShareOf<'_> {
     }
 
     fn work_check(&self, tell: Tell) -> Option<fastgate_run::machine::WorkCheck> {
-        let teller = self.of.tells.get().cloned();
+        let teller = self.of.teller();
         let tell = move |told: Told<'_>| {
             tell(told);
             if let Some(teller) = &teller {
@@ -1014,7 +1026,7 @@ fn settle_report<'a>(
             for (target, peak) in peaks {
                 let peak =
                     peak.map_or_else(|| "unmeasured".to_owned(), fastgate_base::format::bytes);
-                d.notes.push(format!("target {target} peak {peak}"));
+                d.notes.push(format!("check {target} peak {peak}"));
             }
             if let Some(usage) = &finished.temp {
                 d.notes.push(usage.summary());

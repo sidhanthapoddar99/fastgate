@@ -43,8 +43,10 @@ pub(super) fn resolve(
     foreign_keys(at, faults);
     let clippy = if tool == Tool::Clippy {
         ClippyOptions {
-            all_targets: resolver.rust_clippy_all_targets(target.rung),
-            no_deps: resolver.rust_clippy_no_deps(target.rung),
+            all_targets: switch(&target.all_targets)
+                .unwrap_or_else(|| resolver.rust_clippy_all_targets(target.rung)),
+            no_deps: switch(&target.no_deps)
+                .unwrap_or_else(|| resolver.rust_clippy_no_deps(target.rung)),
         }
     } else {
         ClippyOptions::default()
@@ -92,6 +94,10 @@ pub(super) fn resolve(
 
 fn optional(value: &Option<Sourced<String>>) -> Option<String> {
     value.as_ref().map(|value| value.value.clone())
+}
+
+fn switch(value: &Option<Sourced<bool>>) -> Option<bool> {
+    value.as_ref().map(|value| value.value)
 }
 
 fn words(values: &[Sourced<String>]) -> Vec<String> {

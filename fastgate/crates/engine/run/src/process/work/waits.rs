@@ -191,6 +191,7 @@ fn a_native_case_is_time_of_the_target_while_a_start_waits() {
             copy: None,
             cap: LIMIT,
             bytes: 1024,
+            low: false,
             stop: None,
             pooled: false,
         });

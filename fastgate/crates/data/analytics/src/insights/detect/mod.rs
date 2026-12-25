@@ -289,7 +289,7 @@ impl Insight {
                 vec!["fastgate", "times", "--slowest", "20", "--", target]
             }
             (LIMITS, _) => {
-                let setting = subject.unwrap_or(limits::TIMEOUT);
+                let setting = limits::key(subject.unwrap_or(limits::TIMEOUT));
                 vec!["fastgate", "config", "explain", "--", target, setting]
             }
             (NEVER_RED, _) => vec!["fastgate", "analyze", "--since", "30d", "--target", target],

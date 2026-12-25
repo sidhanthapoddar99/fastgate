@@ -2,7 +2,7 @@
 pub(super) mod funding;
 mod grant;
 mod portable;
-pub(crate) use grant::Grant;
+pub(crate) use grant::{Grant, Teller};
 pub(super) mod recovery;
 
 use crate::frame::spec::{Ctx, Doc, EnvVar, Example, Failure, Group, Outcome, Project, Spec};
@@ -98,7 +98,7 @@ fn command() -> Command {
         .subcommand(Command::new("status").about("Show registered leases without starting any commands")
             .long_about("List this home's resource reservations from the queue without running any resource command. It also names each service that another fastgate home of this account left, with how to end it."))
         .subcommand(Command::new("gc").about("Reclaim resources of retired workers")
-            .long_about("Run recorded cleanup only after the worker retires and the original inputs and tools are verified. A failed cleanup keeps the reservation. It covers every project and checkout that uses this fastgate home, not only this one, and names each service that another home of this account left, with how to end it. Each release takes one free thread and does not wait for it: with none free the command exits 3 and that service stays, so run it again when `fastgate queue` shows a free thread."))
+            .long_about("Run recorded cleanup only after the worker retires and the original inputs and tools are verified. A failed cleanup keeps the reservation. It covers every project and checkout that uses this fastgate home, not only this one, and names each service that another home of this account left, with how to end it. A service whose folder in the home was deleted cannot be ended: its reservation is given back, and a warning names it, because it may still run. For a deleted home, name that home in FASTGATE_HOME. Each release takes one free thread and does not wait for it: with none free the command exits 3 and that service stays, so run it again when `fastgate queue` shows a free thread."))
 }
 
 fn fault(why: impl Into<String>) -> Diagnostic {
@@ -111,10 +111,9 @@ fn run(_: &Ctx, args: &ArgMatches) -> Result<Outcome, Failure> {
     let place = fastgate_store::locate()?;
     let home = Home::existing(&place)?;
     if let Some(queue) = Store::existing(&Area::Queue.path(&place.path))? {
-        if let Some(home) = &home {
-            report.collect(&queue, home, gc, &|| Ok(()))?;
-        }
-        report.look_elsewhere(&queue, home.as_ref())?;
+        let root = recovery::root(home.as_ref().map_or(place.path.as_path(), Home::root))?;
+        report.collect(&queue, root, gc, &|| Ok(()))?;
+        report.look_elsewhere(&queue, root)?;
     }
     Ok(report.outcome(gc))
 }

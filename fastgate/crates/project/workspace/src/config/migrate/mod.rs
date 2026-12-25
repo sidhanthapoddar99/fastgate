@@ -5,9 +5,9 @@
 //! files, and write atomically.
 
 mod cursor;
-mod databases;
 mod diff;
 mod emit;
+pub mod form;
 mod ignore;
 mod keys;
 mod layout;
@@ -19,7 +19,6 @@ mod texts;
 mod verify;
 
 use crate::config::de::{Sink, read};
-use crate::config::keys::global::GLOBAL_FILE;
 use crate::config::load::folder::{self, Part};
 use crate::config::load::include::Patterns;
 use crate::config::load::migrate::{RENAMES, normalize_standalone, parts, share};
@@ -27,6 +26,7 @@ use crate::config::load::{EXTRA_FILE, Find, LOCAL_FILE, config_text, find};
 #[cfg(any(test, feature = "test-project"))]
 use crate::config::load::{FASTIGNORE, boundary_file};
 use crate::config::tree::{json_doc, toml_doc};
+use fastgate_base::config_files::OLD_MAIN;
 use fastgate_base::fs::atomic::{self, Written};
 use fastgate_base::fs::file as fs_file;
 use fastgate_base::fs::regular::{self, Refused};
@@ -44,8 +44,6 @@ pub const GLOBAL_COEXISTENCE_NOTE: &str = "an older fastgate on this machine wil
 pub struct MigrateOptions {
     pub dry_run: bool,
     pub check: bool,
-    /// Show each `[database.<name>]` as a resource file, and write nothing.
-    pub databases: bool,
     /// The running version, which an older `min-version` becomes when the layout changes, because
     /// an older fastgate cannot read the new one.
     pub version: Option<&'static str>,
@@ -107,9 +105,6 @@ pub fn migrate_project(
     let extra_json_old_keys = inspect_extra_json(&root, &project_file.with_file_name(EXTRA_FILE))?;
     let renamed = plan_renames(&targets, &root, false)?;
     let folder = !folder::is_home(&root, home, user_home);
-    if opts.databases {
-        return preview_databases(&root, (&targets, renamed), home, folder);
-    }
     let mut planned = project::with_layout(&root, (&targets, renamed), folder, opts.version)?;
     let unbounded_targets = keys::numbers::plan(&root, &targets, &mut planned, folder)?;
     let planned = ignore::plan(&root, &targets, planned, folder, opts.version)?;
@@ -123,38 +118,9 @@ pub fn migrate_project(
     })
 }
 
-/// How every `[database.<name>]` would look as a resource file. It writes nothing, because this
-/// fastgate still runs a database from its table.
-fn preview_databases(
-    root: &Path,
-    (targets, renamed): (&[PathBuf], Vec<Planned>),
-    home: Option<&Path>,
-    in_folder: bool,
-) -> Result<MigrateReport, Vec<Diagnostic>> {
-    let older = !renamed.is_empty()
-        || !project::with_layout(root, (targets, renamed), in_folder, None)?.is_empty();
-    if older {
-        let why = "it still has an older layout or old keys; run `fastgate config migrate` first";
-        return Err(project::refused(root, why.to_owned()));
-    }
-    let planned = project::databases(root, targets, home, in_folder)?;
-    let preview = MigrateOptions {
-        dry_run: true,
-        ..MigrateOptions::default()
-    };
-    let (files, warnings) = apply(planned, preview, |_| {})?;
-    Ok(MigrateReport {
-        files,
-        extra_json_old_keys: Vec::new(),
-        unbounded_targets: Vec::new(),
-        global_note: None,
-        warnings,
-    })
-}
-
 /// Migrates the global `fastgate.toml` inside `dir` (if present).
 pub fn migrate_global(dir: &Path, opts: MigrateOptions) -> Result<MigrateReport, Vec<Diagnostic>> {
-    let file = dir.join(GLOBAL_FILE);
+    let file = dir.join(OLD_MAIN);
     let exists = match fs::symlink_metadata(&file) {
         Ok(_) => true,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,

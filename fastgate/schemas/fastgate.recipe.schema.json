@@ -1,0 +1,455 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "description": {
+      "type": [
+        "string",
+        "number",
+        "boolean"
+      ],
+      "description": "What the recipe makes. Normal: none."
+    },
+    "recipes": {
+      "type": "array",
+      "items": {
+        "type": [
+          "string",
+          "number",
+          "boolean"
+        ]
+      },
+      "description": "Other recipes that run first, whole or one block of them: `types`, `engine.data`. Normal:\nnone.",
+      "default": []
+    },
+    "blocks": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Block"
+      },
+      "description": "The parts of the recipe, each kept on its own. They run side by side, unless one depends on\nanother. A block is called `<file>.<block>`."
+    },
+    "language": {
+      "description": "The language of the code that it builds or runs, so fastgate finds that code itself.\nNormal: none.",
+      "$ref": "#/$defs/Language"
+    },
+    "platform": {
+      "type": [
+        "string",
+        "number",
+        "boolean"
+      ],
+      "description": "The system that it builds for, such as `wasm32-unknown-unknown`. Normal: this computer."
+    },
+    "args": {
+      "type": "object",
+      "additionalProperties": {
+        "type": [
+          "string",
+          "number",
+          "boolean"
+        ]
+      },
+      "description": "Values for `{name}` in the commands. Normal: none.",
+      "default": {}
+    },
+    "env": {
+      "type": "object",
+      "additionalProperties": {
+        "type": [
+          "string",
+          "number",
+          "boolean"
+        ]
+      },
+      "description": "Variables of the commands. Normal: none.",
+      "default": {}
+    },
+    "export": {
+      "type": "array",
+      "items": {
+        "type": [
+          "string",
+          "number",
+          "boolean"
+        ]
+      },
+      "description": "Names of `env` that each check gets which names this recipe in its `recipes`. The check's own\n`env` wins. Only without `blocks`. Normal: none.",
+      "default": []
+    },
+    "limit": {
+      "type": "string",
+      "description": "How long one block may take. Normal: `60m`.",
+      "minLength": 1,
+      "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$",
+      "default": "60m"
+    },
+    "root": {
+      "type": [
+        "string",
+        "number",
+        "boolean"
+      ],
+      "description": "The folder where the commands start. Normal: the project's main folder."
+    },
+    "run": {
+      "description": "The commands, in order. Only without `blocks`.",
+      "$ref": "#/$defs/Run"
+    },
+    "reads": {
+      "type": "array",
+      "items": {
+        "type": [
+          "string",
+          "number",
+          "boolean"
+        ]
+      },
+      "description": "Files that the commands open. Only without `blocks`. Normal: none."
+    },
+    "writes": {
+      "type": "array",
+      "items": {
+        "type": [
+          "string",
+          "number",
+          "boolean"
+        ]
+      },
+      "description": "Files that the commands make. Only without `blocks`. Normal: none.",
+      "default": []
+    },
+    "packages": {
+      "type": "array",
+      "items": {
+        "type": [
+          "string",
+          "number",
+          "boolean"
+        ]
+      },
+      "description": "Packages whose files count, for Rust and Go. Only without `blocks`. Normal: none.",
+      "default": []
+    },
+    "request": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Requested"
+      },
+      "description": "A free port, name or folder, by the variable that gets it. Only without `blocks`. Normal:\nnone.",
+      "default": {}
+    },
+    "cleanup": {
+      "description": "Commands at the end, also when one of `run` fails. Only without `blocks`. Normal: none.",
+      "$ref": "#/$defs/Commands"
+    },
+    "reuse": {
+      "type": "boolean",
+      "description": "`false`: runs every time. Only without `blocks`. Normal: `true`.",
+      "default": true
+    }
+  },
+  "title": ".fastgate/recipes/<name>.yaml",
+  "description": "`.fastgate/recipes/<name>.yaml`. With several blocks, the options at the top hold for each of\nthem. A recipe with one block leaves out `blocks` and writes the block's options at the top.",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Block": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "What the block makes. Normal: none."
+        },
+        "run": {
+          "description": "The commands, in order. When one fails, the block fails and the later ones do not run.",
+          "$ref": "#/$defs/Run"
+        },
+        "reads": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Files that the commands open, from the project's main folder. A script that a command names\ncounts by itself. Without `reads`, `packages` and a language the block runs every time.\nNormal: none."
+        },
+        "writes": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Files that the commands make, from the project's main folder. Without it the block runs every\ntime. Normal: none.",
+          "default": []
+        },
+        "packages": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Packages whose files count, with everything that they use, for Rust and Go. Normal: none.",
+          "default": []
+        },
+        "depends-on": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Blocks of this file that run first. This block may read what they wrote. Normal: none.",
+          "default": []
+        },
+        "language": {
+          "description": "The language of the code that it builds or runs. Normal: the recipe's.",
+          "$ref": "#/$defs/Language"
+        },
+        "platform": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "The system that it builds for. Normal: the recipe's."
+        },
+        "args": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Values for `{name}` in the commands. They win over the recipe's, name by name. Normal: none.",
+          "default": {}
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Variables of the commands. They win over the recipe's, name by name. Normal: none.",
+          "default": {}
+        },
+        "export": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Names of its `env` that each check gets which names this block in its `recipes`. The check's\nown `env` wins. Normal: none.",
+          "default": []
+        },
+        "limit": {
+          "type": "string",
+          "description": "How long the block may take. Normal: the recipe's.",
+          "minLength": 1,
+          "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
+        },
+        "root": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "The folder where the commands start. Normal: the recipe's."
+        },
+        "request": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Requested"
+          },
+          "description": "What must be different in each run, by the variable that gets it: `port`, `name` or\n`folder`. It lives as long as the block runs. Normal: none.",
+          "default": {}
+        },
+        "cleanup": {
+          "description": "Commands at the end of the block, also when one of `run` fails. They must do no harm when\nthey run twice. Normal: none.",
+          "$ref": "#/$defs/Commands"
+        },
+        "reuse": {
+          "type": "boolean",
+          "description": "`false`: the block runs every time. Normal: `true`.",
+          "default": true
+        }
+      },
+      "description": "One block of a recipe. It runs again when something that it reads changed, or when something\nthat it writes is missing."
+    },
+    "Run": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          }
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Line"
+          }
+        }
+      ],
+      "description": "One command, or a list of lines that run in order. When one fails, the later ones do not run."
+    },
+    "Line": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          }
+        },
+        {
+          "$ref": "#/$defs/Program"
+        }
+      ],
+      "description": "One line of `run`: a command, or a command with its options."
+    },
+    "Program": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "run": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "The command."
+        },
+        "background": {
+          "type": "boolean",
+          "description": "The program keeps running. fastgate watches it and ends it, so it needs no `cleanup`.\nNormal: `false`.",
+          "default": false
+        }
+      },
+      "required": [
+        "run"
+      ],
+      "description": "A command with its options."
+    },
+    "Language": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "rust",
+          "description": "Clippy, rustfmt and the tests of Cargo."
+        },
+        {
+          "type": "string",
+          "const": "python",
+          "description": "Ruff, mypy or ty, and pytest."
+        },
+        {
+          "type": "string",
+          "const": "typescript",
+          "description": "oxlint, oxfmt, `bun check` or tsc, and Vitest, Jest or Bun. JavaScript files may be among\nthem."
+        },
+        {
+          "type": "string",
+          "const": "javascript",
+          "description": "As TypeScript, without a type check."
+        },
+        {
+          "type": "string",
+          "const": "go",
+          "description": "The tests of `go test`."
+        },
+        {
+          "type": "string",
+          "const": "c",
+          "description": "C and C++, through CMake and CTest."
+        },
+        {
+          "type": "string",
+          "const": "csharp",
+          "description": "`dotnet test`."
+        }
+      ],
+      "description": "The language of the code. It brings its lint, format and type check and its tests."
+    },
+    "Requested": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "port",
+          "description": "A free port of this computer."
+        },
+        {
+          "type": "string",
+          "const": "name",
+          "description": "A name that nobody else on this computer uses, of letters, digits and hyphens."
+        },
+        {
+          "type": "string",
+          "const": "folder",
+          "description": "An empty folder, deleted afterwards."
+        }
+      ],
+      "description": "One thing that fastgate gives out so that no two runs share it."
+    },
+    "Commands": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          }
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
+          }
+        }
+      ],
+      "description": "One command, or a list of commands that run in order. When one fails, the later ones do not run."
+    }
+  }
+}

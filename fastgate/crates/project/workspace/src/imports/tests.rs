@@ -1,6 +1,7 @@
 use super::*;
 
 mod javascript;
+mod outward;
 mod py;
 mod pytest;
 mod workspace;
@@ -44,6 +45,7 @@ impl<'a> Tree<'a> {
                 .map(owned)
                 .collect(),
             always: self.always.iter().map(owned).collect(),
+            read: None,
         }
     }
 }
@@ -118,3 +120,47 @@ fn a_file_that_every_test_loads_belongs_to_all_tests() {
     assert_eq!(reach.everywhere().collect::<Vec<_>>(), ["a.py", "setup.py"]);
 }
 mod suite;
+
+/// A question about one script must not cost a look at the whole project.
+#[test]
+fn a_scan_asks_for_no_file_that_no_test_reaches() {
+    let web = [
+        ("package.json", "{}"),
+        ("one.test.ts", "import './near'"),
+        ("near.ts", "import './far'"),
+        ("far.ts", ""),
+        ("other.ts", "import './far'"),
+    ];
+    let python = [
+        ("test_one.py", "import near"),
+        ("near.py", "import far"),
+        ("far.py", ""),
+        ("other.py", "import far"),
+        ("conftest.py", ""),
+    ];
+    let js = |sources: &Sources<'_>| js::scan(sources, false);
+    for (files, scan, test) in [
+        (web, &js as &dyn Fn(&Sources<'_>) -> Reach, "one.test.ts"),
+        (python, &python::scan, "test_one.py"),
+    ] {
+        let given = tree(&files);
+        let asked = std::cell::RefCell::new(BTreeSet::new());
+        let read = |path: &str| {
+            assert!(asked.borrow_mut().insert(path.to_owned()), "{path} twice");
+            let (_, text) = files.iter().find(|(name, _)| *name == path)?;
+            Some(text.as_bytes().to_vec())
+        };
+        let mut sources = given.sources();
+        sources.files.values_mut().for_each(|bytes| *bytes = None);
+        sources.read = Some(&read);
+        let lazy = scan(&sources);
+        assert_eq!(reached(&lazy, test), reached(&scan(&given.sources()), test));
+        let mut rest: BTreeSet<_> = files.iter().map(|(name, _)| (*name).to_owned()).collect();
+        rest.retain(|name| !asked.borrow().contains(name));
+        assert_eq!(rest.len(), 1, "{rest:?}");
+        assert!(
+            rest.iter().all(|name| name.starts_with("other")),
+            "{rest:?}"
+        );
+    }
+}

@@ -53,6 +53,6 @@ fn a_case_with_no_time_of_its_own_is_held_to_its_wall_time() {
     assert!(!said.contains("with no time"), "{said}");
     // Its wall time is over the budget, so it is over budget, as a timed case would be; on a
     // machine that may be over-full it is left unjudged for that reason.
-    assert!(said.contains("ran over their budget"), "{said}");
+    assert!(said.contains("ran over their `case-limit`"), "{said}");
     assert_ne!(out.status.code(), Some(0), "{said}");
 }

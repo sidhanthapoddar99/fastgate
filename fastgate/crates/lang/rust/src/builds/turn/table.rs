@@ -19,8 +19,11 @@
 //!   whose launch does not fit now, such as a doctest call beside its last case, holds back nobody.
 //! - A case that waits for a timer or a server holds a slot and uses no core. So while the cores are
 //!   seen idle, one case at a time starts beyond the slots ([`Table::looked`]). It is charged its
-//!   whole memory, so the memory says how many there can be. It never starts beside work other than cases, which may have time limits or repeat a failed test by itself, and never
-//!   beside a case that failed the last time, because that one should meet less load, not more.
+//!   whole memory, so the memory says how many there can be. It never starts beside a case that failed
+//!   the last time, because that one should meet less load, not more.
+//! - Beside a suite, which may hold its slots and sleep, such a case is a guest: the suite can wake at
+//!   any time and has time limits of its own. So there are few guests at once ([`GUESTS`]), each runs
+//!   at a low priority, and one that does not pass runs again on a slot of its own.
 //! - Where the run's own memory is used up while a core is idle, the run can borrow what the next case
 //!   needs ([`Table::borrows`]). Only cases use a loan, because they end soon and it then goes back.
 //!
@@ -36,13 +39,18 @@ pub use ask::{Busy, Lack};
 use fastgate_run::machine::Allowance;
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Another version's table is a fault, never an empty one.
-pub(super) const VERSION: u32 = 5;
+pub(super) const VERSION: u32 = 6;
 
 /// A whole core, in the unit of [`Busy`].
 const CORE: u32 = 100;
+
+/// The guests that a run has at most, for so many of its slots. When the suites beside them wake and
+/// use every core, on that share of the cores a second process waits. From a half on, the machine
+/// counts as over-full, and a test over its time limit is then no failure. Guests alone stay below.
+const GUESTS: (u32, u32) = (3, 8);
 
 /// What one run's work holds and waits for.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -67,6 +75,10 @@ pub(super) struct Table {
     /// The targets that the run started and that have not asked for anything yet, by their place.
     /// Any of them may be about to build.
     silent: BTreeMap<u32, String>,
+    /// The targets that may not run a test yet. One of them stands in no line for a test, because it
+    /// could not use what it would keep from others.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    held: BTreeSet<String>,
     /// The targets that have a launch waiting, by their place, with what it is and the most bytes
     /// that it takes.
     waiting: BTreeMap<u32, (String, Next, u64)>,
@@ -123,6 +135,7 @@ impl Table {
             turn: None,
             line: BTreeMap::new(),
             silent: BTreeMap::new(),
+            held: BTreeSet::new(),
             waiting: BTreeMap::new(),
             more: None,
             beyond: 0,
@@ -162,7 +175,9 @@ impl Table {
     pub(super) fn next(&self, member: &str, ask: Ask<'_>) -> Result<(Self, Answer), String> {
         let mut next = self.clone();
         // Whatever it asks, it is silent no more.
-        next.silent.retain(|_, silent| silent != member);
+        if !matches!(ask, Ask::Holds(_)) {
+            next.silent.retain(|_, silent| silent != member);
+        }
         let nothing = Answer::Granted(Room::default());
         let mut answer = match ask {
             Ask::Starts { place } => {
@@ -170,6 +185,13 @@ impl Table {
                 nothing
             }
             Ask::Quiet => nothing,
+            Ask::Holds(holds) => {
+                match holds {
+                    true => next.held.insert(member.to_owned()),
+                    false => next.held.remove(member),
+                };
+                nothing
+            }
             Ask::LongEnded => Answer::Granted(next.long_ended(member)),
             Ask::CaseEnded { room } => {
                 next.case_ended(member, room)?;
@@ -231,6 +253,10 @@ impl Table {
     ) -> Result<Answer, String> {
         let asked = work;
         let work = self.fundable(member, work)?;
+        // A call that also runs what it builds, as one of doctests.
+        if matches!(work, Long::Build { slots: 1.., .. }) && self.held.contains(member) {
+            return Ok(Answer::Wait(Lack::Threads));
+        }
         let waits = self
             .line
             .entry(place)
@@ -413,7 +439,7 @@ impl Table {
                     slots: jobs,
                     bytes: u64::from(jobs) * each,
                     jobs,
-                    again: 0,
+                    ..Room::default()
                 }
             }
         };
@@ -543,6 +569,7 @@ impl Table {
             bytes: sum.bytes.saturating_add(room.bytes),
             jobs: sum.jobs.saturating_add(room.jobs),
             again: sum.again.saturating_add(room.again),
+            guest: false,
         })
     }
 
@@ -570,6 +597,9 @@ impl Table {
         }
         // Whoever gets a slot holds back nobody.
         self.waits_no_more(member, place);
+        if next != Next::Listing && self.held.contains(member) {
+            return Ok(Answer::Wait(Lack::Threads));
+        }
         let fits = |free: Room, bytes: u64| free.slots > 0 && free.bytes >= bytes;
         let mut now = self.free(true);
         now.bytes = self.allowance.memory.saturating_add(self.lent);
@@ -585,7 +615,8 @@ impl Table {
         let bytes = charge(each);
         let turn = self.turn_of(member, place, next);
         let first = !self.waiting.iter().any(|(place, (member, next, each))| {
-            self.turn_of(member, *place, *next) > turn && fits(now, charge(*each))
+            let earlier = self.turn_of(member, *place, *next) > turn;
+            earlier && fits(now, charge(*each)) && !(beyond && self.sits_out(*next))
         });
         if self.keeper().is_some() || !first || !fits(now, bytes) {
             self.waiting.insert(place, (member.to_owned(), next, each));
@@ -608,6 +639,7 @@ impl Table {
             bytes,
             jobs: job.is_some().into(),
             again,
+            guest: beyond && !self.only_cases(),
         }))
     }
 
@@ -617,7 +649,19 @@ impl Table {
         let held = self.held(true);
         let more = self.more.is_some_and(|more| held.slots < more.slots);
         let own = held.slots == self.slots.saturating_add(self.beyond);
-        more && own && self.only_cases() && held.again == 0 && !failed(next)
+        more && own && self.has_room_beyond() && held.again == 0 && !failed(next)
+    }
+
+    /// Whether one more case may run beyond the slots: beside other work than cases only a few.
+    fn has_room_beyond(&self) -> bool {
+        let (some, of) = GUESTS;
+        self.only_cases() || self.beyond < self.slots.saturating_mul(some) / of
+    }
+
+    /// Whether the waiting `next` keeps no guest back: it needs a slot of its own, and the end of no
+    /// case can give it one, because other work holds them all.
+    fn sits_out(&self, next: Next) -> bool {
+        failed(next) && self.free(false).slots == 0
     }
 
     /// Whether nothing but cases holds a slot.
@@ -638,7 +682,7 @@ impl Table {
             one_of(self.slots, busy.run) && one_of(shared, busy.machine)
         });
         let held = self.held(true).slots;
-        let waits = held >= self.slots && !self.waiting.is_empty() && self.only_cases();
+        let waits = held >= self.slots && !self.waiting.is_empty() && self.has_room_beyond();
         self.more = (idle && waits).then_some(More {
             slots: held + 1,
             until,
@@ -654,7 +698,9 @@ impl Table {
             self.turn_of(member, **place, *next)
         };
         let starts = idle && self.keeper().is_none();
-        let waits = self.waiting.iter().filter(|_| starts).max_by_key(first);
+        let could = |(_, (_, next, _)): &(&u32, &(String, Next, u64))| !self.sits_out(*next);
+        let waits = self.waiting.iter().filter(|waits| starts && could(waits));
+        let waits = waits.max_by_key(first);
         let next = waits.map_or(0, |(_, (_, next, each))| match held.slots < self.slots {
             true => self.allowance.charge(*each),
             false if self.may_go_beyond(*next) => *each,
@@ -731,6 +777,7 @@ impl Table {
         let turn = self.turn.take_if(|turn| turn.member == member);
         self.suites.remove(member);
         self.line.retain(|_, (who, ..)| who != member);
+        self.within();
         Room {
             jobs: turn.map_or(0, |turn| turn.most),
             ..Room::default()
@@ -738,9 +785,9 @@ impl Table {
     }
 
     fn gone(&mut self, member: &str) {
-        self.long_ended(member);
         self.cases.remove(member);
-        self.within();
+        self.long_ended(member);
+        self.held.remove(member);
         self.waiting.retain(|_, (who, ..)| who != member);
     }
 }

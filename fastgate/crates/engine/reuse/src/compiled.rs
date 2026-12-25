@@ -43,6 +43,14 @@ pub struct CompiledInputs {
     /// to one builds again, but nothing says that the build read it.
     #[serde(default)]
     pub by_default: BTreeSet<PathBuf>,
+    /// The folders of the packages that the build compiled, from a tool that knows them all. The
+    /// files say nothing of these: only some builds read the manifest of a package.
+    #[serde(skip)]
+    pub packages: BTreeSet<PathBuf>,
+    /// Those of `files` that a package named and that lie in another one, such as a module that two
+    /// packages share by its path. No dependency of a package says so.
+    #[serde(skip)]
+    pub borrowed: BTreeSet<PathBuf>,
     /// The folders Cargo writes the build into (`target_dir`, `build_dir`).
     pub output_dirs: BTreeSet<PathBuf>,
     /// Why no pass may rest on this build, when what it read is not known in full.
@@ -77,6 +85,8 @@ impl CompiledInputs {
             }
         }
         self.peer_files.extend(other.peer_files);
+        self.packages.extend(other.packages);
+        self.borrowed.extend(other.borrowed);
         self.output_dirs.extend(other.output_dirs);
         self.env_vars.extend(other.env_vars);
     }

@@ -215,8 +215,8 @@ impl Part {
     fn holds(self) -> &'static str {
         match self {
             Self::Settings => {
-                "the keys the home's fastgate.toml and tui.toml and every config file this project \
-                 reads set, with a value only where it cannot be a credential"
+                "the keys that `fastgate.yaml` and `tui.toml` in the home and every config file \
+                 this project reads set, with a value only where it cannot be a credential"
             }
             Self::Analytics => {
                 "every row of the store, one JSON object per line, a file per table, with stored \

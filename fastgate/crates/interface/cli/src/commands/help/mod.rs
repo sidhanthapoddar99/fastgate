@@ -21,7 +21,7 @@ pub(crate) const SPEC: Spec = Spec {
         examples: &[
             Example {
                 run: "fastgate help selection",
-                does: "Explain how a change selects targets",
+                does: "Explain how a change selects checks",
             },
             Example {
                 run: "fastgate help explain",

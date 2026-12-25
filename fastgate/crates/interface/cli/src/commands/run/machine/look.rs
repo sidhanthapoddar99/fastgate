@@ -216,7 +216,7 @@ pub(super) fn settled(
     let report = session::reused_report(dir, name, answer.pass.clone(), answer.skipped)
         .ok_or_else(|| {
             fault(format!(
-                "the log of the reused target `{name}` was not written"
+                "the log of the reused check `{name}` was not written"
             ))
         })?;
     Ok((report, Notes::from([(name.into(), answer.noted())])))

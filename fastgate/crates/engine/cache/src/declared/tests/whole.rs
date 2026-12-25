@@ -58,7 +58,7 @@ impl Checkout {
         request.around.made = &self.made;
         let derived = Derived {
             folders,
-            files: &[],
+            ..Derived::default()
         };
         verdict(&request, &derived)
     }

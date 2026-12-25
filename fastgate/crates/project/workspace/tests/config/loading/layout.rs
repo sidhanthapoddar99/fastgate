@@ -2,7 +2,7 @@
 //! `[testing]` alias, and per-key file-role (`FG2018`) tests.
 
 use crate::config::common::*;
-use fastgate_workspace::config::{OLDEST_CONFIG, load};
+use fastgate_workspace::config::{OLDEST_TOML, load};
 use std::time::Duration;
 
 const RUST_TARGET: &str = "[boundary.lane]\npaths=['**']\n[target.unit]\nboundary='lane'\nrunner = \"rust\"\npackages = [\"unit\"]\n";
@@ -176,7 +176,7 @@ fn a_config_written_for_a_release_older_than_the_oldest_read_stops_with_the_migr
         err[0].cause,
         format!(
             "this config was written for fastgate 0.4.1; fastgate 9.0.0 reads configs from \
-             {OLDEST_CONFIG} on; run fastgate config migrate"
+             {OLDEST_TOML} on; run fastgate config migrate"
         )
     );
     // A build that does not know its own version still knows what it reads.
@@ -195,7 +195,7 @@ fn a_config_migrated_to_the_oldest_read_loads_on_a_build_that_cannot_tell_its_ve
     let err = s.load(&[], &[]).expect_err("older than the oldest read");
     assert_eq!(err[0].code.id, "FG2060", "{err:?}");
     let options = fastgate_workspace::config::migrate::MigrateOptions {
-        version: Some(OLDEST_CONFIG),
+        version: Some(OLDEST_TOML),
         ..Default::default()
     };
     let find = fastgate_workspace::config::Find::File(s.project.path().join("fastgate.toml"));
@@ -208,7 +208,7 @@ fn a_config_migrated_to_the_oldest_read_loads_on_a_build_that_cannot_tell_its_ve
 #[test]
 fn a_config_written_for_the_oldest_read_or_with_no_min_version_loads() {
     for general in [
-        format!("[general]\nmin-version = \"{OLDEST_CONFIG}\"\n"),
+        format!("[general]\nmin-version = \"{OLDEST_TOML}\"\n"),
         String::new(),
     ] {
         let text = format!("{general}{TARGET}");

@@ -454,10 +454,10 @@ fn every_work() -> Vec<Work> {
             Work::TakeAdvice(_) => Work::ReadSettings,
             Work::ReadSettings => Work::ReadIntegrations,
             Work::ReadIntegrations => Work::ReadLists,
-            Work::ReadLists => Work::ReadConfigFile("/no/such.toml".into()),
+            Work::ReadLists => Work::ReadConfigFile("/no/such.yaml".into()),
             Work::ReadConfigFile(_) => Work::SaveSetting {
                 layer: crate::catalogue::Layer::Global,
-                key: "general.check-updates".into(),
+                key: "check-updates".into(),
                 change: crate::catalogue::Change::Remove,
             },
             Work::SaveSetting { .. } => Work::Mark {

@@ -58,7 +58,7 @@ fn complete(
         )));
     };
     let exit = status.code().and_then(|code| u8::try_from(code).ok());
-    let Some(exit @ (0 | 1 | 3 | 130)) = exit else {
+    let Some(exit @ (0..=3 | 130)) = exit else {
         return Err(fault(format!("the gate worker did not settle ({status})")));
     };
     report.complete_worker(captured.final_report()?, exit)?;

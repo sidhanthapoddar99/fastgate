@@ -67,10 +67,7 @@ fn a_step_that_writes_an_input_again_costs_the_pass_and_not_the_run() {
     assert_eq!(runs(&s, "attempts"), 4, "{doc}");
     let cache = &common::target(&doc, "a")["cache"];
     let why = cache["why"].as_str().unwrap();
-    assert!(
-        why.contains("`gen`") && why.contains("`outputs`"),
-        "{cache}"
-    );
+    assert!(why.contains("`gen`") && why.contains("`writes`"), "{cache}");
     assert_eq!(cache["preparation"]["outcome"], "retried", "{cache}");
 }
 
@@ -135,7 +132,7 @@ fn the_note_of_a_waiting_target_names_the_line_that_keeps_its_pass() {
     let s = stage("outputs=['made']", "/made\n", "cp seed gen; echo > made");
     let doc = twice(&s, false, "serial");
     let why = common::target(&doc, "b")["cache"]["why"].to_string();
-    assert!(why.contains("`gen`") && why.contains("`outputs`"), "{doc}");
+    assert!(why.contains("`gen`") && why.contains("`writes`"), "{doc}");
     let quiet = |d: &Value| d["code"] != "FG6046";
     assert!(
         doc["diagnostics"].as_array().unwrap().iter().all(quiet),

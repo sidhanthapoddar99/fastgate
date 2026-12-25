@@ -51,13 +51,17 @@ fn plain(line: &str, at: usize, name: &str) -> bool {
     })
 }
 
-/// What a line of test code does that names no file.
-pub(super) fn wide(line: &str) -> Option<&'static str> {
-    let computed = COMPUTED.iter().any(|name| {
+/// Whether the line imports a name that no text of it says.
+pub(super) fn computed(line: &str) -> bool {
+    COMPUTED.iter().any(|name| {
         line.match_indices(name)
             .any(|(at, _)| starts_word(line, at) && !plain(line, at, name))
-    });
-    if computed {
+    })
+}
+
+/// What a line of test code does that names no file.
+pub(super) fn wide(line: &str) -> Option<&'static str> {
+    if computed(line) {
         return Some("it imports a name that is computed");
     }
     // `ast.walk` walks no folder.

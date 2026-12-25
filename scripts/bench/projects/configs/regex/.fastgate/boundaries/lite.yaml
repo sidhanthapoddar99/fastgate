@@ -1,0 +1,9 @@
+paths: [regex-lite/**]
+uses: [harness]
+
+custom:
+  regex-lite:
+    type: test
+    run: [cargo, test, --target, wasm32-wasip1, --locked, --no-fail-fast, -p, regex-lite]
+    reads: []
+    parallel: true

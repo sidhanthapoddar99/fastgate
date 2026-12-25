@@ -46,6 +46,7 @@ mod own_output;
 mod owned;
 mod programs;
 mod reads_table;
+mod recipes;
 mod red_ends;
 mod rewrites;
 mod rooted;
@@ -63,6 +64,8 @@ mod step_context;
 mod step_reads;
 mod unseen;
 mod untold;
+#[cfg(unix)]
+mod values;
 mod waited;
 mod whole;
 #[cfg(unix)]

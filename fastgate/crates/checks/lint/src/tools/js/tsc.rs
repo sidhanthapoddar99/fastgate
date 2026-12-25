@@ -68,7 +68,7 @@ fn preflight(
     let throwaway = stateless(unit, &mut args)?;
     let out = invoke::call(unit, ctx, &args, &grant.env)?;
     drop(throwaway);
-    if out.code == Some(0) && out.stderr.is_empty() {
+    if out.code == Some(0) {
         let files = tsc_inventory(listed(&out.stdout), place)
             .map_err(|why| invoke::unreadable(unit, why))?;
         return Ok(Preflight::Program(Inventory {
@@ -232,11 +232,11 @@ fn proven(
 
 /// Makes a listing call stateless: its own empty state folder, held until the call ends.
 fn stateless(unit: &Unit, words: &mut Vec<String>) -> invoke::Result<Option<Throwaway>> {
-    if unit.tool != Tool::BunCheck {
+    if !words.iter().any(|word| word == "--tsBuildInfoFile") {
         return Ok(None);
     }
     let throwaway = Throwaway::new().map_err(|why| {
-        invoke::unreadable(unit, &format!("could not prepare Bun's state file: {why}"))
+        invoke::unreadable(unit, &format!("could not prepare a state file: {why}"))
     })?;
     bun_state::stateless(words, &throwaway).map_err(|why| invoke::unreadable(unit, why))?;
     Ok(Some(throwaway))

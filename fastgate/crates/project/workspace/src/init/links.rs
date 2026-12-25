@@ -1,7 +1,8 @@
-//! Which folder belongs to which target, and which targets a folder's change reaches.
+//! Which folder belongs to which part, and which parts a folder's change reaches.
 
+use super::Part;
 use super::tree::{Tree, resolve, within};
-use super::{Target, text};
+use crate::config::form::keys::words::Language;
 use std::collections::BTreeSet;
 
 /// One manifest and what it names of the same repository.
@@ -25,50 +26,65 @@ impl Project {
     }
 }
 
-#[derive(Debug)]
-pub(super) struct Lane {
-    pub name: String,
-    pub paths: BTreeSet<String>,
-    pub uses: BTreeSet<String>,
+/// The manifests that can need each other.
+pub(super) const fn family(language: Language) -> &'static str {
+    match language {
+        Language::Rust => "rust",
+        Language::Python => "python",
+        Language::TypeScript | Language::JavaScript => "js",
+        Language::Go => "go",
+        Language::C => "cmake",
+        Language::CSharp => "dotnet",
+    }
 }
 
-/// Keep a dependency-only project in the paths of every consumer. A cycle
-/// between two tested projects uses overlap instead of cyclic dependencies.
-pub(super) fn lanes(targets: &mut [Target], projects: &[Project], tree: &Tree<'_>) -> Vec<Lane> {
-    let mut lanes: Vec<_> = targets
+/// The files of one part, and the other parts whose files it needs.
+#[derive(Debug)]
+pub(super) struct Lane {
+    pub(super) paths: BTreeSet<String>,
+    pub(super) uses: BTreeSet<String>,
+}
+
+impl Lane {
+    /// Whether all files of the part are in its own folder.
+    pub(super) fn is_alone(&self, part: &Part) -> bool {
+        self.paths.iter().all(|path| within(path, part.at()))
+    }
+}
+
+/// One lane for each part, in their order. A project that only others need goes into the paths of
+/// each of them. Two parts that need each other share their paths, because `uses` has no cycle.
+pub(super) fn lanes(parts: &[Part], projects: &[Project], tree: &Tree<'_>) -> Vec<Lane> {
+    let users: Vec<_> = parts
         .iter()
-        .map(|target| Lane {
-            name: format!("scope-{}", target.name),
-            paths: owned(target, targets, tree),
+        .map(|part| readers(part, parts, projects))
+        .collect();
+    let own: Vec<_> = parts.iter().map(|part| owned(part, parts, tree)).collect();
+    let lane = |(i, part): (usize, &Part)| {
+        let mut lane = Lane {
+            paths: own[i].clone(),
             uses: BTreeSet::new(),
-        })
-        .collect();
-    let users: Vec<_> = targets
-        .iter()
-        .map(|t| readers(t, targets, projects))
-        .collect();
-    for (i, target) in targets.iter_mut().enumerate() {
-        target.config.boundary = Some(text(&lanes[i].name));
+        };
         for (j, used) in users.iter().enumerate() {
-            if used.contains(&target.name) {
-                if users[i].contains(&lanes[j].name["scope-".len()..]) {
-                    let shared = lanes[j].paths.clone();
-                    lanes[i].paths.extend(shared);
-                } else {
-                    let name = lanes[j].name.clone();
-                    lanes[i].uses.insert(name);
-                }
+            if !used.contains(&part.name) {
+                continue;
+            }
+            if users[i].contains(&parts[j].name) {
+                lane.paths.extend(own[j].iter().cloned());
+            } else {
+                lane.uses.insert(parts[j].name.clone());
             }
         }
-    }
-    lanes
+        lane
+    };
+    parts.iter().enumerate().map(lane).collect()
 }
 
 /// A root project owns root files and source folders not owned by a nested
 /// project. Nested workspaces get separate paths even with a module at root.
-fn owned(target: &Target, targets: &[Target], tree: &Tree<'_>) -> BTreeSet<String> {
-    let at = target.at();
-    let children: Vec<_> = targets
+fn owned(part: &Part, parts: &[Part], tree: &Tree<'_>) -> BTreeSet<String> {
+    let at = part.at();
+    let children: Vec<_> = parts
         .iter()
         .filter(|other| other.at() != at && within(other.at(), at))
         .collect();
@@ -82,7 +98,7 @@ fn owned(target: &Target, targets: &[Target], tree: &Tree<'_>) -> BTreeSet<Strin
     }
     let mut paths = BTreeSet::from([format!("{prefix}*")]);
     for nested in &children {
-        if reads(target, nested, tree) {
+        if reads(part, nested, tree) {
             paths.insert(format!("{}/**", nested.at()));
         }
     }
@@ -100,15 +116,15 @@ fn owned(target: &Target, targets: &[Target], tree: &Tree<'_>) -> BTreeSet<Strin
     paths
 }
 
-/// The targets that run a project which needs something in `target`'s folder, directly or through
-/// other projects, also through those that have no target.
-fn readers(target: &Target, targets: &[Target], projects: &[Project]) -> BTreeSet<String> {
+/// The parts that run a project which needs something in `part`'s folder, directly or through
+/// other projects, also through those that have no part.
+fn readers(part: &Part, parts: &[Part], projects: &[Project]) -> BTreeSet<String> {
     let inside = |one: &&Project| {
-        one.family == target.family
-            && within(&one.at, target.at())
-            && !targets.iter().any(|other| {
-                other.family == target.family
-                    && other.at().len() > target.at().len()
+        one.family == family(part.language)
+            && within(&one.at, part.at())
+            && !parts.iter().any(|other| {
+                family(other.language) == family(part.language)
+                    && other.at().len() > part.at().len()
                     && within(&one.at, other.at())
             })
     };
@@ -116,22 +132,23 @@ fn readers(target: &Target, targets: &[Target], projects: &[Project]) -> BTreeSe
     let mut seen: BTreeSet<&str> = next.iter().map(|one| one.at.as_str()).collect();
     let mut names = BTreeSet::new();
     while let Some(project) = next.pop() {
-        let runs = |one: &&Target| one.family == project.family && within(&project.at, one.at());
-        let nearest = targets.iter().filter(runs).max_by_key(|one| one.at().len());
+        let runs =
+            |one: &&Part| family(one.language) == project.family && within(&project.at, one.at());
+        let nearest = parts.iter().filter(runs).max_by_key(|one| one.at().len());
         names.extend(nearest.map(|one| one.name.clone()));
         let needing = projects.iter().filter(|other| other.needs(project));
         next.extend(needing.filter(|other| seen.insert(&other.at)));
     }
-    names.remove(&target.name);
+    names.remove(&part.name);
     names
 }
 
-/// Whether a target in a folder above `target` can read the sources in its folder. Go and Cargo stop
+/// Whether a part in a folder above `part` can read the sources in its folder. Go and Cargo stop
 /// at a module or a workspace of its own. The other tools look everywhere below them.
-fn reads(above: &Target, target: &Target, tree: &Tree<'_>) -> bool {
-    let at = target.at();
-    let sources = match above.family {
-        "rust" if target.family == "rust" => return false,
+fn reads(above: &Part, part: &Part, tree: &Tree<'_>) -> bool {
+    let at = part.at();
+    let sources = match family(above.language) {
+        "rust" if family(part.language) == "rust" => return false,
         "go" => "go",
         "rust" => "rs",
         "python" => "py",
@@ -140,7 +157,7 @@ fn reads(above: &Target, target: &Target, tree: &Tree<'_>) -> bool {
         _ => "cs fs vb",
     };
     let inner = |file: &str| {
-        above.family == "go"
+        family(above.language) == "go"
             && tree
                 .named("go.mod")
                 .iter()

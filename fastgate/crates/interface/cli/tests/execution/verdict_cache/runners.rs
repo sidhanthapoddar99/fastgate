@@ -144,7 +144,7 @@ fn a_step_that_does_not_say_what_it_reads_runs_every_time_with_its_reason() {
     let report = project.run(0);
     assert_eq!(project.ran("t"), 2);
     let why = report["targets"][0]["cache"]["why"].as_str().unwrap();
-    assert!(why.contains("the step `s` names no `inputs`"), "{report}");
+    assert!(why.contains("the recipe `s` names no `reads`"), "{report}");
 }
 
 #[test]
@@ -206,8 +206,8 @@ fn parts_that_run_side_by_side_reuse_their_passes_too() {
         assert!(mixed["effective_width"].is_number(), "{report}");
         assert!(report["effective_width"].is_number(), "{report}");
     }
-    let cache = &mixed["parts"][1]["cache"];
-    assert_eq!(cache["changed"], serde_json::json!(["files"]), "{report}");
+    let changed = &mixed["parts"][1]["cache"]["changed"];
+    assert_eq!(changed, &serde_json::json!(["files"]), "{report}");
 }
 
 #[test]
@@ -417,7 +417,7 @@ fn a_wrap_that_leads_to_another_folder_keeps_no_pass_and_is_named_once() {
         assert_eq!(told.len(), 1, "{report}");
         let cause = told[0]["cause"].as_str().expect("a cause");
         assert!(cause.contains("in another folder"), "{cause}");
-        assert!(cause.contains("name that folder with `cwd`"), "{cause}");
+        assert!(cause.contains("name that folder with `root`"), "{cause}");
         for name in ["t", "u"] {
             assert!(target(&report, name)["reused"].is_null(), "{report}");
         }

@@ -1,0 +1,140 @@
+//! What a checkout writes down of a block at its end: hashes, and never a copy of a file.
+
+pub(super) mod texts;
+
+use super::code::Code;
+use super::moment::Moment;
+use super::{Blocks, files};
+use fastgate_cache::input::InputStamp;
+use fastgate_workspace::select::chosen::taken;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// One block's last end in this checkout.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(super) struct Record {
+    /// The key of everything that it depended on. `None` when its inputs moved while it ran, or
+    /// when nobody can tell what they are.
+    pub(super) key: Option<String>,
+    /// Why nobody can tell what they are.
+    #[serde(default)]
+    pub(super) unknown: Option<String>,
+    /// The digest of what is no file in that key, such as its commands.
+    pub(super) settings: String,
+    /// The files in that key. Their times and sizes spare reading them again.
+    #[serde(with = "texts::stamps")]
+    pub(super) inputs: Vec<InputStamp>,
+    /// The code that its language found, and what says that it is still all of it.
+    pub(super) code: Option<Code>,
+    pub(super) made: Files,
+    /// The grant under which it ran.
+    pub(super) grant: Option<String>,
+    /// How its last run failed. Then nothing of it is kept.
+    pub(super) failed: Option<Failure>,
+    /// The values that a run has now, or had when it was gone before its cleanup.
+    #[serde(default)]
+    pub(super) open: Option<BTreeMap<String, String>>,
+}
+
+/// What a run of a block starts with.
+pub(super) struct Open {
+    /// The values of a run before that is gone and never cleaned up.
+    pub(super) left: Option<BTreeMap<String, String>>,
+    pub(super) given: Result<BTreeMap<String, String>, String>,
+}
+
+/// The files that a block made.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Files {
+    /// The digest of each one's content, by its path.
+    #[serde(with = "texts::digests")]
+    pub(super) each: BTreeMap<String, String>,
+    /// The digest of their names, sizes and times, unless one is too new to rest on them.
+    pub(super) seen: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Failure {
+    /// `None` when its log says it.
+    pub(super) why: Option<String>,
+    pub(super) log: PathBuf,
+}
+
+impl Blocks<'_> {
+    pub(super) fn record(&self, name: &str, moment: &Moment) -> Option<Arc<Record>> {
+        moment.record(name, || self.store.get(&selector(name)))
+    }
+
+    /// A record that cannot be written has the block run again.
+    pub(super) fn keep(&self, name: &str, record: Record, moment: &Moment) {
+        let _ = self.store.keep(&selector(name), &record);
+        moment.wrote(name, record);
+    }
+
+    /// Writes down that the block runs now, so that a run that is gone is cleaned up by the next
+    /// one, and gives the values that it runs with.
+    pub(super) fn begin(&self, name: &str, folder: &Path, moment: &Moment) -> Open {
+        let block = self.block(name);
+        let record = self.record(name, moment);
+        let left = record.and_then(|record| record.open.clone());
+        self.forget(name);
+        let given = crate::requested::values(&block.request, folder);
+        let open = given.clone().ok().filter(|_| !block.cleanup.is_empty());
+        self.keep(
+            name,
+            Record {
+                open,
+                ..Record::default()
+            },
+            moment,
+        );
+        Open { left, given }
+    }
+
+    /// The files that the block makes, with their content as it is now.
+    pub(super) fn made(&self, name: &str, moment: &Moment) -> Result<Files, String> {
+        moment.made(name, || {
+            let record = self.record(name, moment);
+            let prior = record.as_ref().map(|record| &record.made);
+            let (names, seen) = (self.written(name, moment)?, self.seen(name, moment)?);
+            files::look(self.root, (&names, seen), prior)
+        })
+    }
+
+    /// The digest of the names, sizes and times of these files, unless one is too new to rest on
+    /// them.
+    pub(super) fn seen(&self, name: &str, moment: &Moment) -> Result<Option<String>, String> {
+        moment.seen(name, || {
+            files::seen(self.root, &*self.written(name, moment)?)
+        })
+    }
+
+    /// The names of the files that the block makes, when all of them are there.
+    pub(super) fn written(
+        &self,
+        name: &str,
+        moment: &Moment,
+    ) -> Result<Arc<BTreeSet<String>>, String> {
+        moment.written(name, || self.list_written(name))
+    }
+
+    fn list_written(&self, name: &str) -> Result<BTreeSet<String>, String> {
+        let writes = &self.block(name).writes;
+        let found = files::list(self.root, writes, files::Caches::Count)?;
+        for glob in taken(writes).filter(|glob| !files::is_glob(&glob.glob)) {
+            if !found.iter().any(|path| files::covers(&glob.glob, path)) {
+                return Err(format!("`{}`, which it makes, is not there", glob.glob));
+            }
+        }
+        if found.is_empty() && !writes.is_empty() {
+            return Err("none of the files that it makes is there".into());
+        }
+        Ok(found)
+    }
+}
+
+fn selector(name: &str) -> String {
+    format!("recipe v1 {name}")
+}

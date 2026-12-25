@@ -29,7 +29,7 @@ mod work;
 pub use answer::{Answer, ReadFiles};
 pub(crate) use beside::may_answer;
 pub use beside::{Beside, Folder, Found, Masks, Opens, stopped_everywhere, withdraw_everywhere};
-pub(crate) use numbers::Role;
+pub(crate) use numbers::{NAMED, Role};
 pub use question::{Builds, Files, PassSide, Proved, Purpose, Question, Reply, Written};
 pub use row::{Asked, Built, End, Facts, Origin, Over, Row, RunFact, Things, Verdict};
 pub use work::{RunNumbers, Scope, Work, run_number};

@@ -33,18 +33,18 @@ pub fn check(loaded: &Loaded, tracked: &[String]) -> Vec<Diagnostic> {
             continue;
         };
         found.extend(unmatched(readers, tracked, &[]));
-        let Some(build) = automatic_scope(run) else {
+        let Some((build, from)) = automatic_scope(run) else {
             found.push(Diagnostic::warning(
                 &DATA_READER_MISSING,
                 format!(
                     "`target.{name}.data-readers` does nothing, because a run over a change runs \
-                     every package of a target that sets `packages`, `features`, `filter`, \
-                     `needs`, `env`, `wrap`, `cwd` or the tests to build"
+                     every package of a target that sets `features`, `filter`, `only`, `except`, \
+                     `needs` or the tests to build"
                 ),
             ));
             continue;
         };
-        match catalog.for_manifest(&build.manifest_declared, true).0 {
+        match catalog.for_manifest(&build.manifest_declared, from, true).0 {
             Some(graph) => found.extend(graph.missing(readers)),
             None => found.push(Diagnostic::warning(
                 &DATA_READER_MISSING,
@@ -68,7 +68,7 @@ pub fn check_table(loaded: &Loaded, section: &Section) -> Vec<Diagnostic> {
     let mut verdicts: Option<Vec<Option<String>>> = None;
     let mut promises = BTreeMap::new();
     for manifest in workspaces(loaded) {
-        let Some(graph) = catalog.for_manifest(manifest, true).0 else {
+        let Some(graph) = catalog.for_manifest(manifest, None, true).0 else {
             return vec![Diagnostic::warning(
                 &READS_TABLE_BAD,
                 format!(
@@ -155,7 +155,7 @@ pub(super) fn unmatched(
 /// The first of the changed `data` files when this change is one of those that run every package.
 /// The files alone decide, so a run and its worker agree, and the same change is always judged the
 /// same way.
-pub(super) fn drawn<'a>(data: &[ChangedPath<'a>]) -> Option<&'a str> {
+pub(super) fn drawn<'a>(data: &[&ChangedPath<'a>]) -> Option<&'a str> {
     let mut digest = Sha256::new();
     for file in data {
         digest.update((file.name.len() as u64).to_le_bytes());
@@ -185,7 +185,7 @@ mod tests {
         let names: Vec<_> = (0..20_000).map(|at| format!("a/data/{at}.txt")).collect();
         let draw = |name| {
             let absolute = PathBuf::from("/nowhere").join(name);
-            drawn(&[ChangedPath { name, absolute }])
+            drawn(&[&ChangedPath { name, absolute }])
         };
         let first: Vec<_> = names.iter().filter_map(|name| draw(name)).collect();
         let again: Vec<_> = names.iter().filter_map(|name| draw(name)).collect();

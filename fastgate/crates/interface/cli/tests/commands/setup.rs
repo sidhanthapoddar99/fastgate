@@ -16,6 +16,9 @@ fn an_agent_is_never_asked_and_gets_its_next_steps() {
     let agent = s.home.path().join("claude");
     write_script(&agent, "#!/bin/sh\n\"$@\"\nexit $?\n");
     let ours = s.kept_command();
+    // The settings that every fixture writes are those of an older fastgate.
+    let home = s.home.path().join("fastgate");
+    std::fs::remove_file(home.join("fastgate.toml")).expect("the fixture's settings");
     let mut command = std::process::Command::new(&agent);
     command.arg(ours.get_program()).args(["setup", "--welcome"]);
     for (name, value) in ours.get_envs() {
@@ -35,11 +38,7 @@ fn an_agent_is_never_asked_and_gets_its_next_steps() {
     assert!(text.contains("Next steps:\n1. "), "{text}");
     assert!(text.contains("`fastgate init`"), "{text}");
     assert!(
-        s.home
-            .path()
-            .join("fastgate")
-            .join("fastgate.toml")
-            .exists(),
+        home.join("fastgate.yaml").exists(),
         "--welcome makes the home"
     );
 }
@@ -107,8 +106,8 @@ fn yes_keeps_what_is_set_byte_for_byte_and_writes_no_default() {
     let s = Sample::without_home();
     let root = s.home.path().join("fastgate");
     std::fs::create_dir_all(&root).expect("home");
-    let seeded = "# my notes\n[reserve]\ncpu = \"3\"\n";
-    crate::common::write_test_project(root.join("fastgate.toml"), seeded).expect("seed");
+    let seeded = "# my notes\nreserve:\n  cpu: \"3\"\n";
+    std::fs::write(root.join("fastgate.yaml"), seeded).expect("seed");
     let (doc, out) = s.json(&["setup", "--yes"]);
     assert_eq!(code(&out), 0, "{}", crate::common::stderr(&out));
     assert_eq!(doc["asked"], "yes");
@@ -132,7 +131,7 @@ fn yes_keeps_what_is_set_byte_for_byte_and_writes_no_default() {
     };
     assert_eq!(picked, expected, "{cpu}");
     assert_eq!(
-        crate::common::project_text(root.join("fastgate.toml")).expect("read"),
+        std::fs::read_to_string(root.join("fastgate.yaml")).expect("read"),
         seeded
     );
     assert!(

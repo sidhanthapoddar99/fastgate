@@ -1,0 +1,20 @@
+paths:
+  - src/**
+  - tests/**
+  - index.html
+  - package.json
+  - bun.lock
+  - tsconfig.json
+  - .oxlintrc.json
+  - vite.config.ts
+language: typescript
+
+test:
+  unit:
+    files: ["src/**/*.test.ts", "src/**/*.test.tsx"]
+
+custom:
+  build:                            # an app with correct types can still fail to bundle
+    type: check                     # runs after the tests
+    run: [bun, run, build]
+    reads: []                       # nothing besides this boundary's files, so its pass is kept

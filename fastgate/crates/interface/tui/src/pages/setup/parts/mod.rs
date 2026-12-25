@@ -1,5 +1,5 @@
-//! Where each row stands on a settings page: the section a key's top table belongs to, and the
-//! boxes in the order each page shows them.
+//! Where each row stands on a settings page: the section its group belongs to, and the boxes in the
+//! order each page shows them.
 
 pub(super) mod files;
 mod items;
@@ -8,7 +8,7 @@ pub(super) mod projects;
 pub(super) mod storage;
 pub(super) mod updates;
 
-use super::{Place, Setup, Shelf, setting};
+use super::{Place, Setup, Shelf};
 use crate::catalogue::Entry;
 use crate::cx::Cx;
 use fastgate_status::Switch;
@@ -17,7 +17,7 @@ use fastgate_status::Switch;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Part {
     General,
-    Test,
+    Checks,
     Resources,
     Storage,
     /// Nothing to set yet; the machine's page says so.
@@ -27,62 +27,42 @@ pub(super) enum Part {
     Languages,
     /// A box for each boundary.
     Boundaries,
-    /// A box for each target.
-    Targets,
-    Rules,
+    /// A box for each recipe.
+    Recipes,
+    /// A box for each resource that the project starts for its tests.
+    Started,
     /// The project's other config files, each opening as text.
     Files,
 }
 
-/// Each top table of the config, and its section. A table this list does not name stands in
-/// General, so a new one is shown rather than lost.
-const TABLES: &[(&str, Part)] = &[
-    ("general", Part::General),
-    ("config-dir", Part::General),
-    ("external", Part::General),
-    ("theme", Part::General),
-    ("test", Part::Test),
-    ("lint", Part::Test),
-    ("format", Part::Test),
-    ("typecheck", Part::Test),
-    ("warnings", Part::Test),
-    ("database", Part::Test),
+/// The first word of a setting's group, and its section: a table of the main file, or what the
+/// file is that holds the setting. One that this list does not name stands in General, so a new
+/// one is shown rather than lost.
+const GROUPS: &[(&str, Part)] = &[
+    ("checks", Part::Checks),
+    ("vulnerabilities", Part::Checks),
+    ("gate", Part::Checks),
+    ("merge", Part::Checks),
     ("reserve", Part::Resources),
     ("ram", Part::Resources),
+    ("resources", Part::Resources),
     ("retention", Part::Storage),
-    ("cache", Part::Storage),
-    ("db", Part::Storage),
     ("log", Part::Storage),
-    ("share", Part::Storage),
-    ("beta", Part::Experimental),
-    ("rust", Part::Languages),
-    ("typescript", Part::Languages),
-    ("python", Part::Languages),
-    ("go", Part::Languages),
+    (languages::GROUP, Part::Languages),
     ("boundary", Part::Boundaries),
-    ("boundaries", Part::Boundaries),
-    ("target", Part::Targets),
-    ("rule", Part::Rules),
-    ("group", Part::Rules),
-    ("step", Part::Rules),
-    ("skip", Part::Rules),
-    ("ignore", Part::Rules),
-    ("include", Part::Rules),
-    ("selection", Part::Rules),
+    ("recipe", Part::Recipes),
+    ("resource", Part::Started),
 ];
 
 /// The machine's page: what a person sets once for every project first.
 const MACHINE: &[Part] = &[
     Part::General,
-    Part::Test,
+    Part::Checks,
     Part::Resources,
     Part::Storage,
     Part::Remote,
     Part::Experimental,
     Part::Languages,
-    Part::Boundaries,
-    Part::Targets,
-    Part::Rules,
     Part::Files,
 ];
 
@@ -90,25 +70,24 @@ const MACHINE: &[Part] = &[
 const PROJECT: &[Part] = &[
     Part::General,
     Part::Boundaries,
-    Part::Targets,
-    Part::Rules,
-    Part::Test,
+    Part::Recipes,
+    Part::Started,
+    Part::Checks,
     Part::Languages,
     Part::Resources,
     Part::Storage,
-    Part::Experimental,
     Part::Files,
 ];
 
 impl Part {
-    /// The section of a dotted key, by its top table.
-    pub(super) fn of(key: &str) -> Self {
-        let top = key.split('.').next().unwrap_or(key);
-        let found = TABLES.iter().find(|(table, _)| *table == top);
+    /// The section of a group, by its first word.
+    pub(super) fn of(group: &str) -> Self {
+        let first = group.split(' ').next().unwrap_or(group);
+        let found = GROUPS.iter().find(|(word, _)| *word == first);
         found.map_or(Self::General, |(_, part)| *part)
     }
 
-    /// The sections in the order the page shows them. Every section that holds keys is in each.
+    /// The sections in the order the page shows them.
     pub(super) fn order(shelf: Shelf) -> &'static [Self] {
         match shelf {
             Shelf::Machine => MACHINE,
@@ -119,48 +98,41 @@ impl Part {
     pub(super) fn name(self) -> &'static str {
         match self {
             Self::General => "General",
-            Self::Test => "Test",
+            Self::Checks => "Checks",
             Self::Resources => "Resources",
             Self::Storage => "Storage",
             Self::Remote => "Remote",
             Self::Experimental => "Experimental",
             Self::Languages => "Languages",
             Self::Boundaries => "Boundaries",
-            Self::Targets => "Targets",
-            Self::Rules => "Rules",
+            Self::Recipes => "Recipes",
+            Self::Started => "Started for tests",
             Self::Files => "Files",
         }
     }
 
-    /// Whether each group of the section has a box of its own: a boundary, a target.
+    /// Whether each group of the section has a box of its own: a boundary, a recipe.
     fn split(self) -> bool {
-        matches!(self, Self::Boundaries | Self::Targets)
+        matches!(self, Self::Boundaries | Self::Recipes | Self::Started)
     }
 
-    /// The table whose keys the section's one box names without it: `budget` for `test.budget`.
+    /// The group whose settings the section's one box names without it: `limit` for
+    /// `checks.limit`.
     fn home(self) -> Option<&'static str> {
-        TABLES
-            .iter()
-            .find(|(_, part)| *part == self)
-            .map(|(table, _)| *table)
+        let mut groups = GROUPS.iter();
+        let found = groups.find(|(_, part)| *part == self);
+        found.map(|(word, _)| *word)
     }
 }
 
 /// A setting's name in its box: without the table the box, or the heading in it, already names.
 pub(super) fn name(entry: &Entry) -> &str {
-    let part = Part::of(&entry.key);
-    if part.split() {
-        return setting::short(entry);
+    let part = Part::of(&entry.group);
+    let home = part.home() == Some(entry.group.as_str());
+    match part.split() || part == Part::Languages || home {
+        true => &entry.name,
+        false => &entry.key,
     }
-    if part == Part::Languages {
-        return languages::name(&entry.key);
-    }
-    let home = part.home().unwrap_or_default();
-    let rest = entry
-        .key
-        .strip_prefix(home)
-        .and_then(|r| r.strip_prefix('.'));
-    rest.filter(|r| !r.is_empty()).unwrap_or(&entry.key)
 }
 
 /// What a box holds, which decides its columns.
@@ -233,7 +205,7 @@ impl Setup {
                 };
                 laid.put(title, Look::Settings, places.iter().copied());
             }
-            self.after(cx, *part, &settings, &mut laid);
+            self.after(cx, *part, &mut laid);
         }
         (self.boxes, self.places) = (laid.boxes, laid.places);
     }
@@ -241,7 +213,7 @@ impl Setup {
     /// What follows a section's settings on its page: the machine's abilities after its
     /// resources, its disk and its projects after storage, the word that nothing is remote or experimental yet,
     /// and the files.
-    fn after(&self, cx: &Cx<'_>, part: Part, settings: &[Settings], laid: &mut Laid) {
+    fn after(&self, cx: &Cx<'_>, part: Part, laid: &mut Laid) {
         let machine = self.shelf == Shelf::Machine;
         match part {
             Part::Resources if machine => {
@@ -253,10 +225,8 @@ impl Setup {
                 laid.put(projects::TITLE, Look::Projects, projects::places(cx));
                 laid.put(projects::CLEAN, Look::Clean, projects::clean(cx));
             }
-            Part::Remote if machine => laid.put("Remote", Look::Note, [Place::Remote]),
-            Part::Experimental if machine && !settings.iter().any(|s| s.0 == part) => {
-                laid.put("Experimental", Look::Note, [Place::Quiet]);
-            }
+            Part::Remote => laid.put(part.name(), Look::Note, [Place::Remote]),
+            Part::Experimental => laid.put(part.name(), Look::Note, [Place::Quiet]),
             Part::Files => {
                 let title = "Files · Enter shows one's text";
                 laid.put(
@@ -272,8 +242,8 @@ impl Setup {
     /// The boxes of choices and settings, each section's in the order their first row stands.
     fn settings_boxes(&self) -> Vec<Settings> {
         let mut boxes: Vec<Settings> = Vec::new();
-        let mut put = |key: &str, group: &str, place: Place| {
-            let part = Part::of(key);
+        let mut put = |group: &str, place: Place| {
+            let part = Part::of(group);
             let group = part.split().then(|| group.to_owned());
             match boxes.iter_mut().find(|(p, g, _)| *p == part && *g == group) {
                 Some((_, _, places)) => places.push(place),
@@ -282,19 +252,19 @@ impl Setup {
         };
         // Until setup's choices are read, the theme's own row stands in for them.
         if self.shelf == Shelf::Machine && self.choices.is_empty() {
-            put("general", "", Place::Theme);
-            put("general", "", Place::Offer);
+            put("", Place::Theme);
+            put("", Place::Offer);
         }
         for (at, choice) in self.choices.iter().enumerate() {
             let top = choice.key.split('.').next().unwrap_or_default();
-            put(&choice.key, top, Place::Choice(at));
+            put(top, Place::Choice(at));
         }
         for (at, entry) in self.entries.iter().enumerate() {
-            put(&entry.key, &entry.group, Place::Entry(at));
+            put(&entry.group, Place::Entry(at));
         }
         if self.shelf == Shelf::Machine {
-            put("general", "", Place::Look);
-            put("general", "", Place::Install);
+            put("", Place::Look);
+            put("", Place::Install);
         }
         self.under_headings(&mut boxes);
         boxes
@@ -306,7 +276,7 @@ impl Setup {
             match part {
                 Part::General => places.sort_by_key(|place| updates::rank(self, *place)),
                 Part::Languages => places.sort_by_key(|place| match place {
-                    Place::Entry(at) => languages::rank(&self.entries[*at].key),
+                    Place::Entry(at) => languages::rank(&self.entries[*at]),
                     _ => (0, 0),
                 }),
                 _ => {}
@@ -336,23 +306,28 @@ impl Setup {
 
 #[cfg(test)]
 mod tests {
-    use super::{MACHINE, PROJECT, Part, TABLES};
+    use super::{GROUPS, PROJECT, Part};
 
     #[test]
-    fn every_section_that_holds_keys_is_on_every_page() {
-        for (table, part) in TABLES {
-            assert!(MACHINE.contains(part), "{table} on Global");
-            assert!(PROJECT.contains(part), "{table} on the project's pages");
+    fn every_section_that_holds_settings_is_on_the_project_s_pages() {
+        for (group, part) in GROUPS {
+            assert!(PROJECT.contains(part), "{group}");
         }
     }
 
     #[test]
-    fn a_key_stands_in_its_top_table_s_section_and_an_unknown_one_in_general() {
-        assert_eq!(Part::of("test.budget"), Part::Test);
-        assert_eq!(Part::of("lint"), Part::Test);
-        assert_eq!(Part::of("retention.old-builds-keep"), Part::Storage);
-        assert_eq!(Part::of("rust.features"), Part::Languages);
-        assert_eq!(Part::of("boundary.core.paths"), Part::Boundaries);
-        assert_eq!(Part::of("brand-new.key"), Part::General);
+    fn a_setting_stands_in_the_section_of_its_group_and_an_unknown_one_in_general() {
+        for (group, part) in [
+            ("checks", Part::Checks),
+            ("retention", Part::Storage),
+            ("language rust", Part::Languages),
+            ("boundary checks", Part::Boundaries),
+            ("resource main", Part::Started),
+            ("resources", Part::Resources),
+            ("top level", Part::General),
+            ("brand-new", Part::General),
+        ] {
+            assert_eq!(Part::of(group), part, "{group}");
+        }
     }
 }

@@ -1,5 +1,4 @@
 use super::*;
-use std::os::unix::fs::PermissionsExt;
 
 /// A program's place, and a log of every start of the programs put there.
 struct Place {
@@ -26,8 +25,14 @@ impl Place {
         let new = self.dir.path().join("new");
         let log = self.dir.path().join("starts");
         let script = format!("#!/bin/sh\necho . >> '{}'\n{does}\n", log.display());
-        std::fs::write(&new, script).expect("a program");
-        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).expect("runs");
+        // A shell writes the program, not this process: a child that another test starts during the
+        // write would hold the file open, and starting it would fail with "text file busy".
+        let wrote = std::process::Command::new("sh")
+            .args(["-c", "printf %s \"$2\" > \"$1\" && chmod 755 \"$1\"", "sh"])
+            .args([new.as_os_str(), script.as_ref()])
+            .status()
+            .expect("a shell writes the program");
+        assert!(wrote.success(), "{wrote}");
         std::fs::rename(&new, &self.path).expect("in place");
     }
 

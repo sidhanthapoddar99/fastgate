@@ -1,8 +1,8 @@
 $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run pass --no-cache
 exit: Some(0)
 --- stdout
-fastgate run: 1 target · cases unknown · time unknown
-fastgate run: green · 1 target · 1 case · <dur> · width <share> of 12 · idle <share>% · in .<project-name> (main)
+fastgate run: 1 check · cases unknown · time unknown
+fastgate run: green · 1 check · 1 case · <dur> · width <share> of 12 · idle <share>% · in .<project-name> (main)
 log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
 --- stderr
 
@@ -219,8 +219,8 @@ exit: Some(0)
 $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run fail --no-cache
 exit: Some(1)
 --- stdout
-fastgate run: 1 target · cases unknown · time unknown
-fastgate run: red · 1 of 1 target failed · 1 case, 1 failed · <dur> · width <share> of 12 · idle <share>% · in .<project-name> (main)
+fastgate run: 1 check · cases unknown · time unknown
+fastgate run: red · 1 of 1 check failed · 1 case, 1 failed · <dur> · width <share> of 12 · idle <share>% · in .<project-name> (main)
 ✗ fail fail the command exited 1
   out
   err
@@ -511,8 +511,8 @@ exit: Some(1)
 $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run --no-fail-fast --no-cache
 exit: Some(1)
 --- stdout
-fastgate run: 2 targets · about 2 cases · about <dur>
-fastgate run: red · 1 of 2 targets failed · 2 cases, 1 failed · <dur> · width <share> of 1 · idle <share>% · in .<project-name> (main)
+fastgate run: 2 checks · about 2 cases · about <dur>
+fastgate run: red · 1 of 2 checks failed · 2 cases, 1 failed · <dur> · width <share> of 1 · idle <share>% · in .<project-name> (main)
 ✗ fail fail the command exited 1
   out
   err
@@ -851,8 +851,8 @@ exit: Some(1)
 $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run pass
 exit: Some(0)
 --- stdout
-fastgate run: 1 target · about 1 case · about <dur>
-fastgate run: green · 1 target · 1 case · reused from the last pass, nothing ran, `--no-cache` runs fresh · <dur> · in .<project-name> (main)
+fastgate run: 1 check · about 1 case · about <dur>
+fastgate run: green · 1 check · 1 case · reused from the last pass, nothing ran, `--no-cache` runs fresh · <dur> · in .<project-name> (main)
 log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
 --- stderr
 
@@ -1059,11 +1059,11 @@ exit: Some(0)
 $ fastgate run missing
 exit: Some(2)
 --- stdout
-fastgate run: could not run · no target is named `missing` · 0 targets · 0 cases · <dur>
+fastgate run: could not run · no check is named `missing` · 0 checks · 0 cases · <dur>
 next: fastgate plan
 --- stderr
-error[FG6029]: no target is named `missing`
-  = note: the targets are: fail, pass
+error[FG6029]: no check is named `missing`
+  = note: the checks are: fail, pass
   hint: run fastgate plan
 
 $ fastgate run missing --json
@@ -1080,19 +1080,19 @@ exit: Some(2)
       "severity": "error",
       "exit_class": "usage",
       "title": "a named target is not in the config",
-      "cause": "no target is named `missing`",
+      "cause": "no check is named `missing`",
       "location": null,
       "next": "fastgate plan",
       "notes": [
-        "the targets are: fail, pass"
+        "the checks are: fail, pass"
       ],
-      "rendered": "error[FG6029]: no target is named `missing`\n  = note: the targets are: fail, pass\n  hint: run fastgate plan\n"
+      "rendered": "error[FG6029]: no check is named `missing`\n  = note: the checks are: fail, pass\n  hint: run fastgate plan\n"
     }
   ],
   "next": [],
   "verdict": {
     "state": "could_not_run",
-    "reason": "no target is named `missing`",
+    "reason": "no check is named `missing`",
     "targets": {
       "selected": 0,
       "passed": 0,
@@ -1106,7 +1106,7 @@ exit: Some(2)
   },
   "next_action": {
     "kind": "setup",
-    "reason": "no target is named `missing`",
+    "reason": "no check is named `missing`",
     "command": "fastgate plan"
   },
   "log": null,
@@ -1119,7 +1119,7 @@ exit: Some(2)
 $ FASTGATE_GUARD=bogus fastgate run pass
 exit: Some(2)
 --- stdout
-fastgate run: could not run · FASTGATE_GUARD="bogus": it takes `required` or `off` · 0 targets · 0 cases · <dur>
+fastgate run: could not run · FASTGATE_GUARD="bogus": it takes `required` or `off` · 0 checks · 0 cases · <dur>
 next: fastgate help run
 --- stderr
 error[FG6032]: FASTGATE_GUARD="bogus": it takes `required` or `off`
@@ -1176,8 +1176,8 @@ exit: Some(2)
 $ FG_TEST_COLD_MEMORY_MIB=512 FASTGATE_GUARD=off fastgate run pass --no-cache
 exit: Some(0)
 --- stdout
-fastgate run: 1 target · about 1 case · about <dur>
-fastgate run: green · 1 target · 1 case · <dur> · width unknown · in .<project-name> (main)
+fastgate run: 1 check · about 1 case · about <dur>
+fastgate run: green · 1 check · 1 case · <dur> · width unknown · in .<project-name> (main)
 log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
 --- stderr
 

@@ -430,14 +430,14 @@ fn debug_project_matches_native_cargo_and_shares_pass_and_build_group() {
         "{r1}"
     );
 
-    // Run 2 (same checkout): projects take another setting from the global config now, so its pass is
-    // a new one, although --set debug=project undoes global debug = 0. The next run reuses that pass.
+    // Run 2 (same checkout): the global config is another file now, so its pass is a new one,
+    // although --set debug=project undoes global debug = 0. The next run reuses that pass.
     ws.set_global("[rust.test.profile]\ndebug = 0\n");
     let setting = "rust.test.profile.debug=project";
     let r2 = ws.run_ok(&["--set", setting, "a", "b"], &[]);
     for name in ["a", "b"] {
         let changed = &target(&r2, name)["cache"]["changed"];
-        assert_eq!(*changed, serde_json::json!(["settings"]), "{r2}");
+        assert_eq!(*changed, serde_json::json!(["configuration"]), "{r2}");
     }
     ws.assert_reused_with(setting);
 

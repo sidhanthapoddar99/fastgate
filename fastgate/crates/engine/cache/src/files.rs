@@ -11,10 +11,12 @@ mod handoff;
 pub mod ignored;
 mod list;
 mod moves;
+mod named;
 mod opens;
 mod owners;
 mod pool;
 pub(crate) mod preparation;
+mod project;
 mod scan;
 mod seen;
 mod stamp;
@@ -96,6 +98,7 @@ pub struct Files {
     owners: OnceLock<Arc<Owners>>,
     links: OnceLock<Vec<(usize, Option<PathBuf>)>>,
     whole: OnceLock<[u8; 32]>,
+    named: named::Named,
     /// The look extended to each target's whole reach last made from this one, which the look
     /// of the moment after extends from.
     widened: Mutex<BTreeMap<String, Arc<Files>>>,
@@ -178,6 +181,7 @@ impl Files {
             owners,
             links: OnceLock::new(),
             whole: OnceLock::new(),
+            named: Default::default(),
             widened: Mutex::default(),
             kept,
             hashed,
@@ -370,6 +374,13 @@ impl Files {
         &paths[from..from + count]
     }
 
+    /// The whole paths of what Git lists below the folder at the whole path `folder`.
+    pub fn under(&self, folder: &Path) -> Vec<PathBuf> {
+        let own = folder.strip_prefix(&self.root);
+        let listed = own.map_or(&[][..], |folder| self.listed_under(folder));
+        listed.iter().map(|path| self.root.join(path)).collect()
+    }
+
     /// The scoped scan omits regular files but always identifies links.
     /// Index the link rows once for all the targets sharing this look.
     pub(crate) fn listed_links(&self) -> impl Iterator<Item = (&str, Option<&Path>)> {
@@ -441,12 +452,16 @@ impl Files {
         widened.insert(target.to_owned(), Arc::clone(wide));
     }
 
-    /// Whether Git listed this path only as a candidate to add.
+    pub(crate) fn repo(&self) -> &Repo {
+        &self.repo
+    }
+
     /// The project's folder, relative to the checkout's top.
     pub(crate) fn prefix(&self) -> &Path {
         Path::new(&self.repo.prefix)
     }
 
+    /// Whether Git listed this path only as a candidate to add.
     pub(crate) fn is_untracked(&self, name: &str) -> bool {
         self.trees[0].untracked.contains(name)
     }

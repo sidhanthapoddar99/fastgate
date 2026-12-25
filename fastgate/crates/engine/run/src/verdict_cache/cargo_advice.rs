@@ -45,7 +45,7 @@ pub(super) fn advise(
             .push_str(" A changed .d file is probable Cargo dep-info.");
     }
     note.remedy.push_str(&format!(
-        " Keep Cargo scratch in `{name}` separate from published inputs."
+        " Keep Cargo scratch in `{name}` separate from files that tests read."
     ));
     if let Some(hint) = loaded.project.fastignore.unused_folder_hint(root)
         && !consumed(loaded, &name)
@@ -240,7 +240,7 @@ pub(super) fn program(
     }
     let owner = redactor.apply(target);
     let mut text = format!(
-        "`{name}` is under the folder declared as target-dir by `{}`. If a test needs this program, publish it separately before lookup or through `needs`. Run the published file and declare that same file in `reads`.",
+        "`{name}` is under the folder that `{}` names as `target-dir`. If a test needs this program, copy it to another place, by hand or in a recipe that the test names in `recipes`. Run that copy and name it in `reads`.",
         owner.escape_debug()
     );
     let rules = &loaded.project.fastignore;

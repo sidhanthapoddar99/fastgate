@@ -1,6 +1,7 @@
 //! Compose and start one workload under the launcher’s guard.
 
 use super::{Launcher, Opening};
+use crate::requested::Given;
 use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::producer::{Composed, Gate, Producer, Spec, yielding};
@@ -45,11 +46,12 @@ impl Launcher {
     /// The settings of one launch on top of fastgate's own, with those of its database `copy`, and
     /// the inherited names it must not see: the launcher's own, and the copy's, which lead to
     /// another database. The copy's secrets are hidden from then on, as the run's own are, because
-    /// the launch may print them.
+    /// the launch may print them. What the launch was `given` for its own comes last.
     pub(super) fn bound_env<'c>(
         &'c self,
         extra: &[(String, String)],
         copy: Option<&'c crate::database::Copy>,
+        given: Option<&Given<'_>>,
     ) -> (Vec<(String, String)>, Vec<&'c str>) {
         let copy = copy.or(self.connections.as_deref());
         let mut extra = extra.to_vec();
@@ -67,8 +69,33 @@ impl Launcher {
         };
         let mut env = self.child_env(&extra);
         env.retain(|set| !own.contains(&set.0) || bound(set));
+        env.extend(given.into_iter().flat_map(Given::variables));
         let own = own.iter().map(String::as_str);
         (env, self.removed_env.iter().copied().chain(own).collect())
+    }
+
+    /// New values of what the target asks for, for one launch with these variables and this `copy`.
+    pub(super) fn given(
+        &self,
+        extra: &[(String, String)],
+        copy: Option<&crate::database::Copy>,
+    ) -> fastgate_diag::Result<Option<Given<'_>>> {
+        let Some(requests) = &self.requests else {
+            return Ok(None);
+        };
+        let copy = copy.or(self.connections.as_deref());
+        let served = |name: &str| {
+            let own = extra.iter().rev().find(|(key, _)| key == name);
+            let own = own.map(|(_, value)| value);
+            let own = own.or_else(|| self.exports.get(name));
+            own.or_else(|| copy?.set.get(name)).cloned()
+        };
+        let given = requests.draw(served);
+        let given = given.map_err(|why| Diagnostic::error(&code::CANNOT_START, why).boxed())?;
+        if !given.texts.is_empty() {
+            self.hide(&given.texts);
+        }
+        Ok(Some(given))
     }
 
     /// [`Self::bound_env`] of a build, whose `opening` sets some variables itself.
@@ -77,7 +104,7 @@ impl Launcher {
         extra: &[(String, String)],
         opening: Option<&'c Opening>,
     ) -> (Vec<(String, String)>, Vec<&'c str>) {
-        let (mut env, mut removed) = self.bound_env(extra, None);
+        let (mut env, mut removed) = self.bound_env(extra, None, None);
         let sets = opening.map_or(&[][..], |opening| opening.sets);
         env.retain(|(name, _)| !sets.contains(&name.as_str()));
         removed.extend(sets);
@@ -125,6 +152,16 @@ impl Launcher {
         self.work_check.is_some() && super::metered_tmpdir()
     }
 
+    /// The file that start `n` marks as begun. A target's name can hold dots, so nothing of it may
+    /// be taken for an extension: targets that run at once would share one marker.
+    fn marker(&self, n: u32) -> std::path::PathBuf {
+        let named = self.file_markers.clone();
+        let named = named.unwrap_or_else(|| self.log_path.with_extension(""));
+        let mut name = named.into_os_string();
+        name.push(format!(".guard{n}"));
+        name.into()
+    }
+
     /// The whole command line of `argv` behind the words of its `opening`, the guard's marker, and
     /// the settings to start it with. Under a guard, the settings are carried past the guard's own programs, which run with fastgate's
     /// environment alone, so a target's `PATH` or `LD_PRELOAD` cannot change the check.
@@ -137,11 +174,7 @@ impl Launcher {
     ) -> fastgate_diag::Result<ChildArgs> {
         self.names_tmpdir(&mut env)?;
         let n = self.starts.fetch_add(1, Ordering::Relaxed);
-        let marker = self
-            .file_markers
-            .as_ref()
-            .unwrap_or(&self.log_path)
-            .with_extension(format!("guard{n}"));
+        let marker = self.marker(n);
         let first = if low { yielding() } else { Vec::new() };
         let mut argv = crate::language::wrapped(&self.wrap, opening.iter().chain(argv));
         argv.splice(..0, first);
@@ -198,6 +231,23 @@ mod tests {
     use super::*;
     use fastgate_store::logs::TextLog;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn targets_of_one_boundary_never_share_a_marker() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let markers = ["store.unit", "store.database"].map(|target| {
+            let log = folder.path().join(format!("{target}.log"));
+            let file = std::fs::File::create(&log).expect("the log");
+            let (root, env) = (folder.path(), BTreeMap::new());
+            let mut launcher =
+                Launcher::with_log(root, &[], &env, log.clone(), TextLog::new(file), None);
+            let own = launcher.marker(0);
+            launcher.file_markers = Some(log.with_file_name(format!("{target}-1")));
+            [own, launcher.marker(0)]
+        });
+        let names: std::collections::BTreeSet<_> = markers.concat().into_iter().collect();
+        assert_eq!(names.len(), 4, "{names:?}");
+    }
 
     /// Every system starts a command through the same two calls, and only one of them counts it.
     #[test]

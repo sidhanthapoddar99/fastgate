@@ -9,17 +9,26 @@ use fastgate_base::env::{
 };
 use fastgate_workspace::config::keys::target::RunIgnored;
 use fastgate_workspace::config::{
-    Loaded, ROOT_WORD, Run, RunKind, RustBuild, RustGroup, RustShare, RustTargets, RustTest,
+    EffectiveSettings, Loaded, Names, ROOT_WORD, Run, RunKind, RunSettings, RustBuild, RustGroup,
+    RustShare, RustTargets, RustTest,
 };
 use serde::Serialize;
 use std::{collections::BTreeMap, ffi::OsString, path::Path};
 
-/// Canonical bytes of `run`'s effective settings for the verdict key's `settings` part, with what
-/// the project takes from the machine's config.
-pub(super) fn settings(loaded: &Loaded, run: &Run) -> Vec<u8> {
-    let mut bytes = run.settings.key_bytes();
+/// Canonical bytes of `run`'s effective settings for the verdict key's `settings` part. Where the
+/// config counts by its values, they hold every setting that `target` uses, and no limit, which can
+/// stop a check and never makes it pass.
+pub(super) fn settings(loaded: &Loaded, target: &str, run: &Run) -> Vec<u8> {
+    let Some(counted) = loaded.counted(target) else {
+        return run.settings.key_bytes();
+    };
+    let without_limits = EffectiveSettings {
+        run: RunSettings::default(),
+        ..run.settings.clone()
+    };
+    let mut bytes = without_limits.key_bytes();
     bytes.push(0);
-    bytes.extend_from_slice(loaded.from_machine().as_bytes());
+    bytes.extend_from_slice(counted.as_bytes());
     bytes
 }
 
@@ -66,8 +75,12 @@ struct RustAction<'a> {
     filter: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     group: Option<RustGroupAction<'a>>,
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    flags: &'a [String],
     manifest: &'a str,
     manifest_declared: &'a Path,
+    #[serde(skip_serializing_if = "Names::is_empty")]
+    names: &'a Names,
     packages: &'a [String],
     #[serde(skip_serializing_if = "Option::is_none")]
     profile: Option<&'a str>,
@@ -123,6 +136,8 @@ fn rust_action_json(rust: &RustTest, built: Built) -> String {
         case_wrap,
         filter,
         case_prefixes,
+        names,
+        flags,
         run_ignored,
         // In the key's `settings` part.
         parallel: _,
@@ -148,6 +163,8 @@ fn rust_action_json(rust: &RustTest, built: Built) -> String {
         doc_only: *doc_only,
         features,
         filter: filter.as_deref(),
+        flags,
+        names,
         group: group
             .as_deref()
             .filter(|group| match built {
@@ -290,7 +307,7 @@ mod tests {
             .iter()
             .map(|word| word.to_string_lossy().replace(&root, "<root>"))
             .collect();
-        (act, settings(loaded, run))
+        (act, settings(loaded, "t", run))
     }
 
     #[test]

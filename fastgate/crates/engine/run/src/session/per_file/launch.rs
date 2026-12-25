@@ -153,6 +153,9 @@ impl<'a, 'r> Group<'a, 'r> {
             return Batch::default();
         };
         let mut batch = Batch::default();
+        if let Some(cases) = self.cases {
+            cases.expect(files.len());
+        }
         let mut jobs = schedule(files, self.history()).into_iter();
         if self.parallel_cases() {
             self.parallel(&mut jobs, &mut batch, log, progress);
@@ -300,7 +303,8 @@ impl<'a, 'r> Group<'a, 'r> {
             share,
             (&self.t.run.env, self.t.run.timeout),
         )?
-        .with_lease_slice(self.req.queue_job.then(|| share.unit()).flatten());
+        .with_lease_slice(self.req.queue_job.then(|| share.unit()).flatten())
+        .asking(self.t.run, self.req.root);
         let launcher = match &self.home {
             Some(home) => {
                 let until = clock::real(self.deadline);

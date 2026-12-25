@@ -700,6 +700,7 @@ mod tests {
             steps_said: Default::default(),
             prepared: None,
             preparing: None,
+            recipes: Default::default(),
             after_steps: false,
             results: Default::default(),
             report_bytes: 0,
@@ -712,6 +713,7 @@ mod tests {
             suites: Default::default(),
             turns: Default::default(),
             places: BTreeMap::new(),
+            held: Default::default(),
             interrupted: false,
             stopping: Default::default(),
             sampled: Default::default(),
@@ -723,6 +725,7 @@ mod tests {
             unsettled: Default::default(),
             builds: crate::frame::worker::BuildFolder::Disk("no budget".into()),
             allowance: None,
+            ooms: None,
             warnings: Vec::new(),
             times: BTreeMap::new(),
         };
@@ -741,6 +744,7 @@ mod tests {
         let hint = Dispatch {
             wall: std::time::Duration::from_secs(wall),
             work: std::time::Duration::from_secs(wall),
+            tests: None,
             parts: BTreeMap::new(),
             cases: std::num::NonZeroU32::new(cases),
         };

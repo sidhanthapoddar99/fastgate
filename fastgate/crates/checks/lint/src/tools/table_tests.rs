@@ -24,6 +24,7 @@ fn a_checks_own_words_and_the_thread_limit_come_after_the_projects() {
             "--no-fix-only",
             "--no-cache",
             "--force-exclude",
+            "--extend-select=E902",
             "pkg"
         ])
     );
@@ -43,7 +44,8 @@ fn a_check_never_writes_and_mypys_cache_changes_only_its_own_words() {
     for (tool, line, env) in [
         (
             Tool::Ruff,
-            "check --output-format json --verbose --no-fix --no-fix-only --no-cache --force-exclude",
+            "check --output-format json --verbose --no-fix --no-fix-only --no-cache --force-exclude \
+             --extend-select=E902",
             pair("RAYON_NUM_THREADS"),
         ),
         (Tool::Mypy, MYPY, vec![]),

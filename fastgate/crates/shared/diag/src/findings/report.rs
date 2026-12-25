@@ -181,13 +181,13 @@ fn unit_line(r: &UnitResult) -> String {
 
 fn verdict(s: &Summary, verb: &str) -> String {
     let tail = format!(
-        "{} unit(s): {} passed, {} failed, {} not run; {} error(s), {} warning(s)",
+        "{} check(s): {} passed, {} failed, {} not run; {} error(s), {} warning(s)",
         s.units, s.passed, s.failed, s.not_run, s.errors, s.warnings
     );
     match s.exit() {
         None => format!("{verb} passed — {tail}"),
         Some(ExitClass::Failed) => format!("{verb} failed — {tail}"),
-        Some(_) => format!("{verb} could not run every unit — {tail}"),
+        Some(_) => format!("{verb} could not run every check — {tail}"),
     }
 }
 
@@ -262,7 +262,7 @@ mod tests {
         assert!(a < b && b < early && early < late, "{text}");
         assert!(text.contains("  1:1  error  early  (api-mypy)"), "{text}");
         assert!(text.contains("- web-tsc  tsc: not run"), "{text}");
-        assert!(text.ends_with("lint could not run every unit — 3 unit(s): 0 passed, 2 failed, 1 not run; 2 error(s), 1 warning(s)\n"), "{text}");
+        assert!(text.ends_with("lint could not run every check — 3 check(s): 0 passed, 2 failed, 1 not run; 2 error(s), 1 warning(s)\n"), "{text}");
     }
 
     #[test]

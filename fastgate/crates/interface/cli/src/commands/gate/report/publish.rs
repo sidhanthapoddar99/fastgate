@@ -137,12 +137,18 @@ impl Report {
         if let Some(day_old) = &self.day_old {
             document["always_run_reused"] = day_old.document();
         }
+        if let Some(not_asked) = &self.not_asked {
+            document["only_when_asked"] = not_asked.document();
+        }
         if let Some(again) = self.ran_again() {
             document["always_run_again"] = again.document();
         }
         let without_unit = self.without_unit();
         if !without_unit.is_empty() {
             document["rungs_without_unit"] = json!(without_unit);
+        }
+        if !self.no_tool.is_empty() {
+            document["without_tool"] = self.no_tool.document();
         }
         if let Some(suggestions) = self
             .insights
@@ -172,11 +178,15 @@ impl Report {
             timing::rung(&mut text, rung);
             text.push_str(&said_once(own, rung, &mut once));
         }
+        text.push_str(&self.no_tool.text());
         if let Some(line) = self.packages_line() {
             let _ = writeln!(text, "{line}");
         }
         if let Some(day_old) = &self.day_old {
             let _ = writeln!(text, "{}", day_old.text());
+        }
+        if let Some(not_asked) = &self.not_asked {
+            let _ = writeln!(text, "{}", not_asked.text());
         }
         if let Some(again) = self.ran_again() {
             let _ = writeln!(text, "{}", again.text());
@@ -188,6 +198,7 @@ impl Report {
         let verdict = match exit {
             0 => "passed",
             1 => "failed",
+            2 => "did not start, because its config does not load",
             130 => "was interrupted",
             _ => "could not run in full",
         };
@@ -231,11 +242,11 @@ impl Report {
         })
     }
 
-    /// The verdict line's part for the rungs that checked nothing: those `[gate] without` leaves
-    /// out, and those the config has no unit for, which keep the gate from passing.
+    /// The verdict line's part for the rungs that checked nothing: those `gate.without` leaves
+    /// out, and those that no boundary has a check for, unless a line of its own tells their code.
     fn without_unit_text(&self) -> String {
         let (left_out, missing): (Vec<_>, Vec<_>) = (self.rungs.iter())
-            .filter(|row| no_unit(row))
+            .filter(|row| no_unit(row) && !self.no_tool.names(row.step.name()))
             .partition(|row| row.details.as_ref().is_some_and(|d| d["left_out"] == true));
         let names = |rungs: Vec<&Row>| {
             let names = rungs.into_iter().map(|row| row.step.name());
@@ -243,16 +254,12 @@ impl Report {
         };
         let mut text = String::new();
         if !missing.is_empty() {
-            let _ = write!(
-                text,
-                ", without {}: the config has no unit there",
-                names(missing)
-            );
+            let _ = write!(text, ", without {}: no boundary has it", names(missing));
         }
         if !left_out.is_empty() {
             let _ = write!(
                 text,
-                ", without {}: `[gate] without` leaves it out",
+                ", without {}: `gate.without` leaves it out",
                 names(left_out)
             );
         }
@@ -305,8 +312,8 @@ mod tests {
     /// purpose from what the config lacks.
     #[test]
     fn the_verdict_line_names_the_rungs_without_a_unit_and_why() {
-        let missing = "the config has no unit there";
-        let left = "`[gate] without` leaves it out";
+        let missing = "no boundary has it";
+        let left = "`gate.without` leaves it out";
         for (rungs, exit, said) in [
             (
                 [Some(false), Some(false)],

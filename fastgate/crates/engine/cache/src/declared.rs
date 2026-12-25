@@ -76,7 +76,7 @@ pub(crate) use owned::{Owned, deciding};
 pub use programs::{program, program_in, search};
 pub use stamps::Stamps;
 pub(crate) use stamps::from_project;
-pub use unowned::unowned;
+pub use unowned::{of_every_target, unowned};
 pub use verdict_tools::{interpreter, interpreter_chain};
 pub use whole::{
     Created, FoundFiles, IgnoredChange, LeftOut, Outputs, Unlike, Whole, maker, makes, only_ignored,
@@ -358,6 +358,8 @@ pub struct Derived<'a> {
     /// Absolute files read whole wherever they live, such as Cargo's manifest, lockfile and
     /// configs. Each must exist; a language names an absent one in its facts instead.
     pub files: &'a [PathBuf],
+    /// Absolute files of the checkout that the words of a command name or that its scripts are.
+    pub named: &'a [PathBuf],
 }
 
 /// The inputs of a portable verdict, with what the language derived, as `listing` shows them.
@@ -389,7 +391,10 @@ pub fn collect_shared_verdict(
         .chain(derived.files.iter().cloned())
         .chain(beside.iter().map(|path| listing.files().root().join(path)))
         .map(|path| (path, InputKind::NativeContent));
-    let inputs = content.chain(exact).chain(tools).chain(programs);
+    let named = derived.named.iter().cloned();
+    let named = named.map(|path| (path, InputKind::Named));
+    let inputs = content.chain(exact).chain(named);
+    let inputs = inputs.chain(tools).chain(programs);
     let stamps = stamps::snapshot(inputs, request.root, listing, until)?;
     Ok(RunInputs {
         stamps,

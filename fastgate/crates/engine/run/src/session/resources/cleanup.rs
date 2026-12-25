@@ -1,11 +1,12 @@
 //! A detached service outlives a killed worker. The queue keeps a receipt
 //! until the pinned cleanup commands have proved retirement.
+mod copy;
+mod execute;
 mod plan;
-use super::{
-    ResourceGrant,
-    fault::{self, Output, ResourceFault},
-};
+use super::{ResourceGrant, fault::ResourceFault};
 use crate::machine::WorkCheck;
+pub use copy::{ends_with_its_service, forget_copy};
+use execute::{execute, sealed};
 use fastgate_base::fs::erase;
 use fastgate_base::fs::{
     atomic,
@@ -13,22 +14,24 @@ use fastgate_base::fs::{
     dir::Dir,
     flock::{self, FileLock},
 };
-use fastgate_exec::process::capture::{ObservedExit, Retired, Session};
+use fastgate_exec::process::capture::Session;
 use fastgate_resources::{Entry, Journal, Phase, Stop};
 use fastgate_store::Area;
 use fastgate_workspace::config::{Loaded, keys::resource::Bindings};
 use plan::Plan;
+pub use plan::check_programs;
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    time::{Duration, Instant},
 };
 
 const MAX: usize = 1024 * 1024;
 const RECORD: &str = "stop.json";
 /// Marks a resource that published a secret, whose value no record may hold.
 const SECRET: &str = "secret-published";
+const LOST: &str = "its folder in the fastgate home is gone, and with it the commands that end it. \
+End it yourself, then run `fastgate resources gc`";
 pub(super) const WITHHELD: &str = "what the command printed is not shown, because it may hold a secret that \
 this resource published. Run the command yourself to read it";
 
@@ -70,7 +73,8 @@ fn pending_output(parent: &Claimed) -> Result<bool, String> {
     };
     for file in files {
         let name = file.map_err(unread)?.file_name();
-        if name.to_string_lossy().starts_with(super::worker::OUTPUT) {
+        let name = name.to_string_lossy();
+        if name.starts_with(super::worker::OUTPUT) || name == super::service::COPIES {
             return Ok(true);
         }
     }
@@ -85,6 +89,8 @@ pub(super) struct Intent<'a> {
     grant: &'a dyn ResourceGrant,
     journal: &'a dyn Journal,
     pub(super) loaded: &'a Loaded,
+    /// The definition's name, which a service's receipt does not show.
+    name: String,
 }
 
 fn ensure_area(
@@ -109,25 +115,26 @@ impl<'a> Intent<'a> {
     ) -> Result<Self, String> {
         let mut entry = grant
             .owner("command/1")?
-            .intent(name, loaded.resource_memory(name));
+            .intent(loaded.shown(name), loaded.resource_memory(name));
         if let Some(warm) = warm {
             entry.pin = Some(warm.pin.clone());
         }
-        Self::claim(grant, loaded, entry, order, grant, warm)
+        Self::claim(grant, (loaded, name), entry, order, grant, warm)
     }
 
     pub(super) fn service(
         grant: &'a dyn ResourceGrant,
         loaded: &'a Loaded,
+        name: &str,
         entry: Entry,
         journal: &'a dyn Journal,
     ) -> Result<Self, String> {
-        Self::claim(grant, loaded, entry, 0, journal, None)
+        Self::claim(grant, (loaded, name), entry, 0, journal, None)
     }
 
     fn claim(
         grant: &'a dyn ResourceGrant,
-        loaded: &'a Loaded,
+        (loaded, name): (&'a Loaded, &str),
         mut entry: Entry,
         order: usize,
         journal: &'a dyn Journal,
@@ -167,6 +174,7 @@ impl<'a> Intent<'a> {
             entry,
             parent,
             loaded,
+            name: name.to_owned(),
         })
     }
 
@@ -180,7 +188,7 @@ impl<'a> Intent<'a> {
         let plan = Plan::pin(
             self.loaded,
             self.grant.home(),
-            &self.entry.name,
+            &self.name,
             dir,
             env,
             vars,
@@ -268,6 +276,27 @@ pub fn recover_resource(
     .map(drop)
 }
 
+/// Whether the folder of `entry` is gone, as after somebody deleted the fastgate home. Its commands
+/// were in there, so nobody can end it any more.
+pub fn is_lost(home: &Path, entry: &Entry) -> Result<bool, String> {
+    let there = path(home, entry).try_exists();
+    Ok(!there.map_err(|_| "cannot inspect cleanup folder")?)
+}
+
+/// Ends the service `entry` with the `capture` and the `check` of a run that starts its next
+/// version. The run's own grant pays, because it may have no room for another one below it.
+pub fn end_inside(
+    home: &Path,
+    entry: &Entry,
+    journal: &dyn Journal,
+    (capture, check): (&Session, &WorkCheck),
+) -> Result<(), ResourceFault> {
+    let ended = close(home, entry, journal, capture, Some(false), |_| {
+        Ok(check.clone())
+    });
+    ended.map(drop)
+}
+
 /// Gives back `entry`, and says whether its service was killed for memory.
 pub(super) fn retire(
     grant: &dyn ResourceGrant,
@@ -297,6 +326,9 @@ pub(super) fn close(
     {
         journal.change(Some(&key), None)?;
         return Ok(None);
+    }
+    if is_lost(home, entry)? {
+        return Err(LOST.into());
     }
     let parent = Claimed::reopen_claim(&path, stop.folder)?;
     let _guard = lock(&parent)?;
@@ -390,131 +422,5 @@ pub(super) fn close(
     Ok(killed)
 }
 
-/// Runs the pinned commands of `name`. A service that was killed for memory is given back all the
-/// same, and the fault for those it served is the answer.
-fn execute(
-    parent: &Claimed,
-    (name, expected): (&str, &str),
-    generation: Option<&Claimed>,
-    capture: &Session,
-    check: fastgate_exec::process::capture::WorkCheck<'_>,
-) -> Result<Option<ResourceFault>, ResourceFault> {
-    let bytes = parent
-        .read_bounded(RECORD, MAX)?
-        .ok_or("missing private stop plan")?;
-    if digest(&bytes) != expected {
-        return Err("resource stop plan changed".into());
-    }
-    let plan: Plan = serde_json::from_slice(&bytes).map_err(|_| "invalid stop record")?;
-    let until = Instant::now() + Duration::from_secs(60);
-    let (mut failed, mut said, mut killed) = (false, Vec::new(), None);
-    let copy = parent.claim_child(&format!("checkout-{}", fastgate_base::RunId::generate()))?;
-    for cmd in plan.commands(parent, &copy, generation) {
-        let cmd = match cmd {
-            Ok(cmd) => cmd,
-            Err(why) => {
-                let _ = erase::claimed(copy.path(), copy.identity());
-                return Err(ResourceFault::new(why, said));
-            }
-        };
-        let left = until
-            .checked_duration_since(Instant::now())
-            .ok_or("resource stop timed out")?;
-        let (output, sink) = Output::within(copy.path())?;
-        let out = capture
-            .run_redirected_observed(&cmd, left, sink, check, &mut |_| Instant::now() >= until);
-        if out.retired != Retired::Proved {
-            return Err("stop did not prove retirement".into());
-        }
-        if !matches!(out.exit, Ok(ObservedExit::Exited(Some(0)))) {
-            failed = true;
-            said.extend(output.last(&fault::secrets(&cmd)));
-        } else if killed.is_none() && !output.is_empty() {
-            killed = fault::kill(name, &cmd, output.last(&fault::secrets(&cmd))).err();
-        }
-    }
-    if failed {
-        let _ = erase::claimed(copy.path(), copy.identity());
-        let why = "resource stop failed. Check ownership and retry with fastgate resources gc";
-        return Err(ResourceFault::new(why, said));
-    }
-    Ok(killed)
-}
-
 #[cfg(all(test, target_os = "linux"))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_pending_output_can_become_a_marker_during_recovery() {
-        for remove in [false, true] {
-            let temp = tempfile::tempdir().unwrap();
-            let parent = Claimed::claim(&temp.path().join("resource")).unwrap();
-            let data = parent.claim_child("data").unwrap();
-            data.write_once("output-1", b"ADMIN_TOKEN=fixture").unwrap();
-            assert!(
-                published_or_pending(&parent, |parent| {
-                    parent.write_once(SECRET, b"")?;
-                    data.remove("output-1")?;
-                    if remove {
-                        std::fs::remove_dir(data.path()).unwrap();
-                    }
-                    pending_output(parent)
-                })
-                .unwrap()
-            );
-        }
-    }
-
-    #[test]
-    fn an_existing_recovery_area_still_needs_a_durable_parent() {
-        let home = tempfile::tempdir().unwrap();
-        let area = Area::Resources.path(home.path());
-        // A creator has made the directory but has not flushed its parent yet.
-        std::fs::create_dir(&area).unwrap();
-        let result = ensure_area(home.path(), |dir| {
-            assert_eq!(dir, home.path());
-            Err(std::io::Error::other("simulated flush failure"))
-        });
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn resource_staging_crash_only_erases_the_claimed_private_files() {
-        struct Record(std::cell::Cell<bool>);
-        impl Journal for Record {
-            fn change(&self, old: Option<&str>, new: Option<&str>) -> Result<(), String> {
-                assert!(old.is_some() && new.is_none());
-                self.0.set(true);
-                Ok(())
-            }
-        }
-        let home = tempfile::tempdir().unwrap();
-        std::fs::create_dir(Area::Resources.path(home.path())).unwrap();
-        let mut entry =
-            fastgate_resources::Owner::new("home", "commands", "test", 1).intent("service", 1);
-        let parent = Claimed::claim(&path(home.path(), &entry)).unwrap();
-        let data = parent.claim_child("data").unwrap();
-        entry.stop = Some(Stop {
-            folder: parent.identity(),
-            data: data.identity(),
-            order: 0,
-            runner_memory: 128 << 20,
-            cleanup_scope: None,
-            retried: false,
-            phase: Phase::Staging,
-        });
-        parent.write_once(RECORD, b"incomplete record").unwrap();
-        let journal = Record(std::cell::Cell::new(false));
-        recover_resource(
-            home.path(),
-            &entry,
-            &journal,
-            false,
-            &Session::new().unwrap(),
-            |_| panic!("staging ran a command"),
-        )
-        .unwrap();
-        assert!(journal.0.get() && !parent.path().exists());
-    }
-}
+mod tests;

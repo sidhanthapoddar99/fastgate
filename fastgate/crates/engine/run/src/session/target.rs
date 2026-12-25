@@ -383,6 +383,7 @@ pub(super) fn run(
         diagnostics: verdict.diagnostics,
         filter_missed: verdict.filter_missed,
         unmatched: verdict.unmatched,
+        untested: verdict.untested,
         tool: pass.tool,
         filterable: pass.filterable,
         build_mode: pass.built.mode,
@@ -451,7 +452,7 @@ fn whole(req: &Request<'_>, t: &In<'_>, verdict: &verdict::Verdict) -> bool {
         && !verdict.cases.iter().any(|case| case.result.rested)
 }
 
-fn part_case_order(
+pub(super) fn part_case_order(
     req: &Request<'_>,
     parent: &str,
     part: &str,
@@ -622,7 +623,8 @@ fn launcher(
         (&t.run.env, t.run.timeout),
     )?
     .in_unit(t.slice, t.index, t.part.map(|part| part.index))
-    .with_lease_slice(t.share.unit());
+    .with_lease_slice(t.share.unit())
+    .asking(t.run, req.root);
     let launcher = if let Some(workers) = workers {
         if workers
             .exports
@@ -661,8 +663,8 @@ pub(super) fn start_folder<'a>(
     }
     let shown = cwd.strip_prefix(root).unwrap_or(cwd).display();
     let why = format!(
-        "target `{name}` cannot start in `{shown}`, its `cwd`, because no such folder exists. A step it \
-needs must make it, or `cwd` must name a folder that exists"
+        "target `{name}` cannot start in `{shown}`, its `root`, because no such folder exists. A \
+recipe it needs must make it, or `root` must name a folder that exists"
     );
     Err(Diagnostic::error(&code::CANNOT_START, why)
         .next("fastgate config show")

@@ -3,6 +3,7 @@
 
 use fastgate_base::secret::url_passwords;
 use fastgate_workspace::config::secret::Secrets;
+use std::{collections::BTreeSet, sync::Arc};
 
 fn regex_escape(text: &str) -> String {
     text.chars()
@@ -17,9 +18,20 @@ fn regex_escape(text: &str) -> String {
 #[derive(Debug, Clone, Default)]
 pub struct Redactor {
     secrets: Secrets,
+    /// Values that are hidden only in a URL, though a name or a URL marks them as a secret.
+    open: Arc<BTreeSet<String>>,
 }
 
 impl Redactor {
+    /// Hides none of `values` from now on, but each password in a URL. They stand in the project's
+    /// own files, and often are ordinary words, such as `test`.
+    pub(crate) fn open_to(values: &BTreeSet<String>) -> Self {
+        Self {
+            open: Arc::new(values.clone()),
+            ..Self::default()
+        }
+    }
+
     /// The secrets among these variables, as [`Redactor::with_vars`] finds them.
     pub fn from_vars<'a>(vars: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
         Self::default().with_vars(vars)
@@ -34,7 +46,8 @@ impl Redactor {
     }
 
     pub(crate) fn with_values(self, values: impl IntoIterator<Item = String>) -> Self {
-        let shown = values.into_iter().filter(|v| !v.trim().is_empty());
+        let open = |v: &String| v.trim().is_empty() || self.open.contains(v);
+        let shown = values.into_iter().filter(|v| !open(v));
         let encoded = shown.flat_map(|value| {
             let json = serde_json::to_string(&value).expect("a string always serializes");
             [
@@ -50,8 +63,10 @@ impl Redactor {
                 value,
             ]
         });
+        let secrets = self.secrets.with(encoded);
         Self {
-            secrets: self.secrets.with(encoded),
+            secrets,
+            open: self.open,
         }
     }
 
@@ -69,6 +84,14 @@ impl Redactor {
     /// strings, because a variable that is not UTF-8 is legal; such a value is matched in its lossy
     /// form, which is how it would show in text.
     pub fn from_process_and<'a>(extra: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
+        Self::default().with_process_and(extra)
+    }
+
+    /// `self` that also hides what [`Self::from_process_and`] finds.
+    pub(crate) fn with_process_and<'a>(
+        self,
+        extra: impl IntoIterator<Item = (&'a str, &'a str)>,
+    ) -> Self {
         let env: Vec<(String, String)> = std::env::vars_os()
             .map(|(k, v)| {
                 (
@@ -81,7 +104,7 @@ impl Redactor {
             .into_iter()
             .map(|(k, v)| (k.to_owned(), v.to_owned()))
             .collect();
-        Self::from_vars(
+        self.with_vars(
             env.iter()
                 .chain(&extra)
                 .map(|(k, v)| (k.as_str(), v.as_str())),

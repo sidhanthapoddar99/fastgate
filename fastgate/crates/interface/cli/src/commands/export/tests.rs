@@ -33,8 +33,8 @@ pub(super) fn made_up(dir: &Path) -> Source {
     let store = fastgate_store::Home::fixture(&home);
     keep_a_command(&store);
     put(
-        &home.join("fastgate.toml"),
-        "[retention]\nlisted-runs = 200\n",
+        &home.join("fastgate.yaml"),
+        "retention:\n  listed-runs: 200\n",
     );
     put(&home.join("tui.toml"), "theme = 'onyx'\n");
     let kept = home.join("logs/acme-shop-1a2b3c4d5e6f-0f0f0f0f0f0f");
@@ -241,7 +241,7 @@ fn manifest_of(files: &[(String, String)]) -> serde_json::Value {
 fn holds_each_part(files: &[(String, String)]) {
     let names: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
     for part in [
-        "settings/home/fastgate.toml.txt",
+        "settings/home/fastgate.yaml.txt",
         "settings/home/tui.toml.txt",
         "settings/project/fastgate.toml.txt",
         "settings/project/.fastgate/boundaries/api.toml.txt",
@@ -412,7 +412,7 @@ fn one_zip_holds_each_part_and_none_of_the_planted_secrets() {
     holds_nothing_planted(&files, &dir.path().display().to_string());
     every_json_member_parses(&files);
     let settings = |name: &str| &files.iter().find(|(n, _)| n == name).expect(name).1;
-    let home = settings("settings/home/fastgate.toml.txt");
+    let home = settings("settings/home/fastgate.yaml.txt");
     assert!(home.contains("retention.listed-runs = 200"), "{home}");
     let boundary = settings("settings/project/.fastgate/boundaries/api.toml.txt");
     assert!(
@@ -455,6 +455,14 @@ fn settings_that_do_not_load_show_their_keys_and_no_value() {
         "[boundary.api]\nenv = { API_TOKEN = 'TEST_ONLY_LOCAL' }\n\n[tyop]\nx = 1\n\n\
          [database.test.build-env]\nAPI_TOKEN = 'TEST_ONLY_BUILD'\n",
     );
+    put(
+        &source.home.join("fastgate.toml"),
+        "[reserve]\nmemory = '8GiB'\n",
+    );
+    put(
+        &source.home.join("languages/rust.yaml"),
+        "share-builds: false\n",
+    );
     put(&source.home.join("tui.toml"), "TEST_ONLY_BROKEN = = \n");
     let exported = export(
         &source,
@@ -475,6 +483,11 @@ fn settings_that_do_not_load_show_their_keys_and_no_value() {
         "{local}"
     );
     let manifest = manifest_of(&files);
+    // What an older fastgate read is in it too, because nothing loads until it is turned into YAML.
+    for file in ["fastgate.toml", "languages/rust.yaml"] {
+        let name = format!("settings/home/{file}.txt");
+        assert!(files.iter().any(|(n, _)| *n == name), "{name}: {manifest}");
+    }
     let left = manifest["left_out"].to_string();
     assert!(left.contains("settings/home/tui.toml"), "{manifest}");
 }

@@ -1,5 +1,5 @@
-//! The question to a compiler what it is: how long it may take, that a stalled one is asked once,
-//! and that no toolchain is installed for it.
+//! The questions to a compiler, what it is and where its toolchain lies: how long one may take, that
+//! a run asks each once where it can, and that no toolchain is installed for it.
 
 use super::{home_of_rustup, names_a_day, pin};
 use fastgate_base::executable::{candidates, is_executable, which};
@@ -7,11 +7,12 @@ use fastgate_base::launch::{Unanswered, bounded};
 use fastgate_base::started::asking;
 use fastgate_base::sync::lock;
 use fastgate_workspace::config::session_environment;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::io::ErrorKind;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -27,7 +28,7 @@ pub(crate) type Get<'a> = dyn Fn(&str) -> Option<OsString> + 'a;
 /// What came of the question.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Answer {
-    /// The whole output of `-vV`.
+    /// The whole output, such as that of `-vV`.
     Version(String),
     /// There is no compiler: the program itself failed or printed nothing, or rustup has no
     /// toolchain for it.
@@ -45,18 +46,31 @@ impl Answer {
     }
 }
 
-/// The questions that got no answer in time, which nobody asks again. Each is a digest, because it
-/// goes to other processes of the run on their command lines, and a variable can hold a secret.
-static LATE: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
-
-/// The questions that got no answer in time so far, for another process of the same run.
-pub fn late() -> BTreeSet<String> {
-    lock(&LATE).clone()
+/// What this run knows of its compilers. Each question is a digest, because it goes to other
+/// processes of the run on their command lines, and a variable can hold a secret.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Known {
+    /// The questions that got no answer in time, which nobody asks again.
+    late: BTreeSet<String>,
+    /// The folder of the toolchain that each question for one named.
+    homes: BTreeMap<String, Option<PathBuf>>,
 }
 
-/// Takes what [`late`] gave in another process of the same run.
-pub fn know_late(questions: BTreeSet<String>) {
-    lock(&LATE).extend(questions);
+static KNOWN: Mutex<Known> = Mutex::new(Known {
+    late: BTreeSet::new(),
+    homes: BTreeMap::new(),
+});
+
+/// What is known so far, for another process of the same run.
+pub fn known() -> Known {
+    lock(&KNOWN).clone()
+}
+
+/// Takes what [`known`] gave in another process of the same run.
+pub fn know(other: Known) {
+    let mut known = lock(&KNOWN);
+    known.late.extend(other.late);
+    known.homes.extend(other.homes);
 }
 
 /// Whether the variable `name` can choose which compiler starts.
@@ -75,10 +89,10 @@ pub(crate) fn chooses_compiler(name: &str) -> bool {
     STARTS.iter().any(|start| name.starts_with(start))
 }
 
-/// The digest of a question: the program, the folder, and each variable that can choose a compiler,
+/// The digest of a question: the program, its words, the folder, and each variable that can choose a compiler,
 /// where an empty one counts as none. A mark of the session, such as `MISE_SHELL`, chooses none, and
 /// fastgate's restart drops it.
-fn question(cwd: &Path, program: &OsStr, set: &[(String, String)]) -> String {
+fn question(cwd: &Path, (program, words): (&OsStr, &[&str]), set: &[(String, String)]) -> String {
     let mut variables: BTreeMap<OsString, OsString> = std::env::vars_os().collect();
     variables.extend(set.iter().map(|(name, value)| (name.into(), value.into())));
     variables.retain(|name, value| {
@@ -88,8 +102,10 @@ fn question(cwd: &Path, program: &OsStr, set: &[(String, String)]) -> String {
     });
     let variables = variables.iter().flat_map(|(name, value)| [name, value]);
     let mut key = Sha256::new();
+    let words = words.iter().map(OsStr::new);
     for part in [cwd.as_os_str(), program]
         .into_iter()
+        .chain(words)
         .chain(variables.map(OsString::as_os_str))
     {
         let part = part.as_encoded_bytes();
@@ -99,25 +115,35 @@ fn question(cwd: &Path, program: &OsStr, set: &[(String, String)]) -> String {
     fastgate_base::hex::encode(&key.finalize()[..16])
 }
 
+/// What makes a compiler say what it is.
+const VERSION: &[&str] = &["-vV"];
+/// What makes a compiler name the folder of its toolchain.
+const HOME: &[&str] = &["--print", "sysroot"];
+
 /// What `program -vV` prints in `cwd` with the variables `set` over this process's own.
 pub(crate) fn ask(cwd: &Path, program: &OsStr, set: &[(String, String)]) -> Answer {
-    ask_within(cwd, program, set, LIMIT)
+    ask_within(cwd, (program, VERSION), set, LIMIT)
 }
 
-fn ask_within(cwd: &Path, program: &OsStr, set: &[(String, String)], limit: Duration) -> Answer {
+fn ask_within(
+    cwd: &Path,
+    (program, words): (&OsStr, &[&str]),
+    set: &[(String, String)],
+    limit: Duration,
+) -> Answer {
     /// The most of an answer that is read. A compiler prints a few hundred bytes.
     const MOST: u64 = 64 << 10;
-    let question = || question(cwd, program, set);
+    let question = || question(cwd, (program, words), set);
     let was_late = {
-        let late = lock(&LATE);
-        !late.is_empty() && late.contains(&question())
+        let known = lock(&KNOWN);
+        !known.late.is_empty() && known.late.contains(&question())
     };
     if was_late {
         return Answer::Unknown;
     }
     let mut command = Command::new(program);
     command
-        .arg("-vV")
+        .args(words)
         .current_dir(cwd)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -128,7 +154,7 @@ fn ask_within(cwd: &Path, program: &OsStr, set: &[(String, String)], limit: Dura
         Ok(_) | Err(Unanswered::NotStarted) => None,
         Err(why) => {
             if why == Unanswered::Late {
-                lock(&LATE).insert(question());
+                lock(&KNOWN).late.insert(question());
             }
             return Answer::Unknown;
         }
@@ -146,13 +172,41 @@ pub(super) fn ask_of_cargo(
     get: &Get<'_>,
     set: &[(String, String)],
 ) -> Answer {
+    ask_words((cwd, rustc, VERSION), get, set)
+}
+
+fn ask_words(
+    (cwd, rustc, words): (&Path, &str, &[&str]),
+    get: &Get<'_>,
+    set: &[(String, String)],
+) -> Answer {
     if would_install(cwd, rustc, get) {
         return Answer::Nothing;
     }
-    match ask(cwd, rustc.as_ref(), set) {
+    match ask_within(cwd, (rustc.as_ref(), words), set, LIMIT) {
         Answer::Nothing if !starts_rustup(cwd, rustc, get) => Answer::Unknown,
         answer => answer,
     }
+}
+
+/// The folder of the toolchain whose `rustc` starts in `cwd` with the variables `get`. A run asks
+/// once for each folder, also when several checks need it at the same time.
+pub(super) fn home(cwd: &Path, get: &Get<'_>) -> Option<PathBuf> {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _turn = lock(&ONE_AT_A_TIME);
+    let set: Vec<_> = ["PATH", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN"]
+        .into_iter()
+        .filter_map(|name| Some((name.to_owned(), get(name)?.into_string().ok()?)))
+        .collect();
+    let question = question(cwd, ("rustc".as_ref(), HOME), &set);
+    if let Some(home) = lock(&KNOWN).homes.get(&question) {
+        return home.clone();
+    }
+    let said = ask_words((cwd, "rustc", HOME), get, &set).version();
+    let home = said.map(|said| PathBuf::from(said.trim_end()));
+    let home = home.filter(|home| home.is_absolute());
+    lock(&KNOWN).homes.insert(question, home.clone());
+    home
 }
 
 /// Whether `program`, started in `cwd` with the variables `get`, is rustup's own and rustup lacks the
@@ -266,8 +320,9 @@ mod tests {
         let ask = |set: &[(&str, &str)]| {
             let set: Vec<_> = (set.iter().map(|(a, b)| (a.to_string(), b.to_string()))).collect();
             let limit = Duration::from_secs(1);
+            let asked_for = (shim.as_os_str(), VERSION);
             assert_eq!(
-                ask_within(dir.path(), shim.as_os_str(), &set, limit),
+                ask_within(dir.path(), asked_for, &set, limit),
                 Answer::Unknown
             );
             std::fs::read_to_string(&asked).unwrap().lines().count()
@@ -278,10 +333,10 @@ mod tests {
         assert_eq!(ask(&[unnamed, ("OF_A_TEST", "1")]), 1);
         assert_eq!(ask(&[("RUSTUP_TOOLCHAIN", "1.2.3")]), 2);
         assert!(began.elapsed() < Duration::from_secs(12));
-        let known = late();
-        assert_eq!(known.len(), 2);
-        lock(&LATE).clear();
-        know_late(known);
+        let known = known();
+        assert_eq!(known.late.len(), 2);
+        lock(&KNOWN).late.clear();
+        know(known);
         assert_eq!(ask(&[unnamed]), 2, "a process that was told of it");
     }
 
@@ -290,7 +345,7 @@ mod tests {
     fn the_marks_of_a_session_make_no_other_question() {
         let digest = |name: &str| {
             let set = [(name.to_owned(), "1".to_owned())];
-            question(Path::new("/a"), OsStr::new("rustc"), &set)
+            question(Path::new("/a"), (OsStr::new("rustc"), VERSION), &set)
         };
         let plain = digest("OF_A_TEST");
         for name in ["MISE_SHELL", "XDG_SESSION_ID", "XDG_SEAT"] {

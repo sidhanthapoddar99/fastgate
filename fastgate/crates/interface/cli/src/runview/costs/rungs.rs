@@ -44,7 +44,7 @@ fn cost(rung: &Rung<'_>, stages: &Stages) -> TargetCost {
         wall: rung.elapsed,
         cases: None,
         writes: rung.writes.clone(),
-        cpu: Err("fastgate counts processor time for test targets only".into()),
+        cpu: Err("fastgate counts processor time for tests only".into()),
         phases: Ok(Phases {
             test: Some(rung.elapsed),
             ..Phases::default()

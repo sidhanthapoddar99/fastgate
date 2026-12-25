@@ -171,7 +171,9 @@ fn rust(packages: &[&str]) -> Run {
         skips: Vec::new(),
         database: None,
         resources: Vec::new(),
+        requests: Default::default(),
         connections_per_case: None,
+        resource_env: Default::default(),
         kind: RunKind::Rust(RustTest {
             build: RustBuild {
                 manifest: "Cargo.toml".into(),
@@ -188,6 +190,8 @@ fn rust(packages: &[&str]) -> Run {
             case_wrap: Vec::new(),
             filter: None,
             case_prefixes: Vec::new(),
+            names: Default::default(),
+            flags: Vec::new(),
             run_ignored: RunIgnored::Default,
             parallel: true,
             data_readers: None,

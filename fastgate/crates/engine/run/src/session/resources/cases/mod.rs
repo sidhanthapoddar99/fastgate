@@ -1,5 +1,8 @@
 //! A listing, build or omitted case never borrows the case's private state.
-use super::{Batch, In, Request, ResourceFault, ResourceGrant, Workers};
+use super::{
+    Batch, In, Request, ResourceFault, ResourceGrant, Workers,
+    service::{self, Shelf, Taken},
+};
 mod native;
 use crate::process::Launcher;
 use fastgate_base::sync::lock;
@@ -59,6 +62,7 @@ pub(crate) struct Cases<'a> {
     // Borrow the handoff only. The owner keeps the process handles.
     capture: &'a Arc<super::Session>,
     deferred: &'a [(String, Option<String>)],
+    shelves: &'a [Arc<Shelf>],
     retirement: &'a Mutex<Retirement>,
     exports: &'a BTreeMap<String, String>,
     loss: &'a [Arc<AtomicBool>],
@@ -76,6 +80,7 @@ impl<'a> Cases<'a> {
         Self {
             capture: &parent.capture,
             deferred: &parent.deferred,
+            shelves: &parent.shelves,
             retirement: &parent.retirement,
             exports: &parent.exports,
             loss: &parent.loss,
@@ -85,6 +90,18 @@ impl<'a> Cases<'a> {
             width: loaded.case_limit(t.run, grant.case_copies()),
         }
     }
+    /// Says how many tests will run, so that no more copies are made for them than they take.
+    pub(crate) fn expect(&self, tests: usize) {
+        for shelf in self.shelves {
+            shelf.expect(tests);
+        }
+    }
+
+    /// Whether each test gets something of its own.
+    fn own(&self) -> bool {
+        !self.deferred.is_empty() || !self.shelves.is_empty()
+    }
+
     pub(crate) fn width(&self) -> u32 {
         self.width
     }
@@ -111,26 +128,39 @@ impl<'a> Cases<'a> {
             grant: self.batch.grant,
             retirement: self.retirement,
             workers: Some(workers),
+            taken: Vec::new(),
         };
-        if let Err(why) = self.start(label, launcher, instance.active()) {
+        let started = self.copies(&mut instance).and_then(|()| {
+            let started = self.start(label, launcher, &mut instance);
+            started.map_err(|why| Some(why.within(|why| format!("resource for {label}: {why}"))))
+        });
+        if let Err(why) = started {
             // Only the target owner can append command output after
             // the runner closes its log. Keep the full, redacted fault.
-            let why = instance
-                .active()
-                .protect(why)
-                .within(|why| format!("resource for {label}: {why}"));
-            instance.finish(true, Some(why));
+            let why = why.map(|why| instance.active().protect(why));
+            instance.finish(true, why);
             return Err(failed("private setup failed".into()));
         }
         Ok(instance)
+    }
+
+    /// Takes a fresh copy of each service. An error without a reason is one that another test told.
+    fn copies(&self, instance: &mut Instance<'a>) -> Result<(), Option<ResourceFault>> {
+        for shelf in self.shelves {
+            let mut taken = shelf.take(&self.batch, !self.capture.can_overlap())?;
+            instance.active().exports.append(&mut taken.exports);
+            instance.taken.push((shelf, taken));
+        }
+        Ok(())
     }
 
     fn start(
         &self,
         label: &str,
         launcher: &Launcher,
-        workers: &mut Workers,
+        instance: &mut Instance<'a>,
     ) -> Result<(), ResourceFault> {
+        let workers = instance.workers.as_mut().expect("open case");
         self.batch.check_ready(workers)?;
         for (name, proof) in self.deferred {
             self.batch
@@ -139,6 +169,7 @@ impl<'a> Cases<'a> {
         if !workers.folders.is_empty() && matches!(self.run.kind, super::RunKind::Rust(_)) {
             self.batch.scratch.native_borrower()?;
         }
+        service::fill(self.batch.loaded, self.run, &mut workers.exports)?;
         self.batch.check_bindings(self.target, self.run, workers)?;
         self.batch.check_ready(workers)?;
         workers
@@ -160,6 +191,8 @@ pub(crate) struct Instance<'a> {
     grant: &'a dyn ResourceGrant,
     retirement: &'a Mutex<Retirement>,
     workers: Option<Workers>,
+    /// The fresh copies of this test, each with where it goes back to.
+    taken: Vec<(&'a Shelf, Taken)>,
 }
 
 impl Instance<'_> {
@@ -183,6 +216,12 @@ impl Instance<'_> {
         let Some(workers) = self.workers.take() else {
             return;
         };
+        for (shelf, taken) in self.taken.drain(..) {
+            // A process that may still run can still use its copy, which then stays.
+            if gone {
+                shelf.back(taken);
+            }
+        }
         Retirement::end(self.retirement, workers, Some(self.grant), gone, startup);
     }
 }

@@ -57,6 +57,11 @@ fn a_suite_that_writes_an_undeclared_file_again_stores_no_pass_on_any_run() {
 fn a_suite_that_writes_a_declared_file_again_keeps_its_pass_from_the_first_run() {
     let declared = [
         format!("{COMMAND}rewrites = ['data/input.txt']\n"),
+        // The command names the file, so it counts by that too.
+        format!(
+            "{}rewrites = ['data/input.txt']\n",
+            COMMAND.replace("'note'", "'note', 'data/input.txt'")
+        ),
         format!(
             "[boundary.fixture]\npaths = ['**']\nrewrites = ['data/input.txt']\n{}",
             COMMAND.replace("[target.t]\n", "[target.t]\nboundary = 'fixture'\n")

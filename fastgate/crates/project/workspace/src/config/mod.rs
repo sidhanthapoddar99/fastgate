@@ -9,15 +9,16 @@
 // costs nothing that matters.
 
 pub mod build;
-#[cfg(feature = "schema")]
-pub mod catalogue;
 pub mod de;
 pub mod edit;
+pub mod form;
 pub mod keys;
 pub mod load;
 pub mod migrate;
+pub mod plain;
 pub mod secret;
 pub mod session_environment;
+pub mod spot;
 pub mod tree;
 pub mod view;
 
@@ -26,21 +27,25 @@ pub use build::checks::Check;
 pub use build::gate::WithoutPaths;
 pub use build::graph::{JobId, RunGraph};
 pub use build::join::Place;
+pub use build::recipes::{Block, Filled, Recipes, follows_scripts};
 pub use build::resolve::{Config, Log, RustBuilds};
+pub(crate) use build::runs::suite_owns_flag;
 pub use build::runs::{
-    DEFAULT_TIMEOUT, DataReaders, GoTest, PerFile, Reader, Run, RunKind, RustBuild, RustGroup,
-    RustScope, RustShare, RustTargets, RustTest, Step, StepPath, Suite, SuiteTool, WorkerDatabase,
+    DEFAULT_TIMEOUT, DataReaders, GoTest, Names, PerFile, PytestWorkers, Reader, Requests, Run,
+    RunKind, RustBuild, RustGroup, RustScope, RustShare, RustTargets, RustTest, Step, StepPath,
+    Suite, SuiteTool, WorkerDatabase,
 };
-pub(crate) use build::runs::{runner_is_built, suite_owns_flag};
 pub use build::settings::{
     BuildSettings, EffectiveSettings, KeyParticipation, RunSettings, SETTINGS_SCHEMA,
     TargetSetting, TargetSettingsReport, stores_verdict_pass,
 };
 pub use build::skips::{Skip, SkipEntry};
 pub use build::vulnerabilities::{Accepted, Vulnerabilities};
+pub use form::lower::{Absent, Lack};
 pub use keys::database;
 pub use keys::options::{CONFIG_DIR, FlagValue, OPTIONS, OptionDef};
 pub use keys::project::CacheSection;
+pub use keys::recipe::{Language as CodeLanguage, Requested};
 pub use keys::reuse::Reuse;
 pub use keys::share_builds::ShareBuilds;
 pub use keys::test_profile::{
@@ -51,13 +56,13 @@ pub use keys::{global, options, project};
 pub use load::process::env_vars;
 pub use load::{
     ConfigFile, EXTRA_FILE, Find, IncludeGlobs, LOCAL_FILE, LOCAL_FOLDER, Layer, LayerKind,
-    LoadOptions, Loaded, LoadedGlobal, MachineFolder, OLDEST_CONFIG, PROJECT_FILE, PROJECT_FOLDER,
-    check_updates, find, folder_is_home, in_project_folder, load, load_global, run_graph,
+    LoadOptions, Loaded, LoadedGlobal, MachineFolder, OLDEST_CONFIG, OLDEST_TOML, PROJECT_FOLDER,
+    check_updates, find, folder_is_home, in_project_folder, load, load_global, root_of, run_graph,
 };
 pub use tree::source::Source;
 pub use view::show;
 #[cfg(feature = "schema")]
-pub use view::{explain, schema};
+pub use view::{catalogue, explain, schema};
 
 mod fast_ignore;
 pub use fast_ignore::{FastIgnore, IgnoreDecision, Reopens};

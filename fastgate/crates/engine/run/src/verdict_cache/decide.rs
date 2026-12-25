@@ -37,8 +37,8 @@ const MAX_SNAPSHOT_THREADS: usize = 8;
 const UNWATCHED: usize = 20;
 
 /// Why a target that always runs ran although a pass matches it.
-const ONLY_KEPT: &str = "a pass matches, but the target sets `cache-inputs = \"never\"`, and only a \
-                         gate with nothing else to run answers for such a target from one";
+const ONLY_KEPT: &str = "a pass matches, but the target says `reuse: false`, and only a gate with \
+                         nothing else to run answers for such a target from one";
 
 /// A reused pass and the cases its runner reported as skipped.
 pub type Reused = (ReusedPass, usize);
@@ -324,6 +324,7 @@ impl<'a> Run<'a> {
         with_steps: bool,
     ) -> Vec<Result<Snapshot, Unkeyable>> {
         self.observe_resources(jobs.iter().map(|j| j.target.as_str()));
+        self.observe_recipes(jobs.iter().map(|j| j.target.as_str()));
         let mut reader = self.reader();
         reader.after_steps = with_steps.then_some(&self.after_steps);
         let preparing = self.revisions.is_some();
@@ -411,6 +412,7 @@ impl<'a> Run<'a> {
             }
         };
         self.observe_resources(matched.iter().map(|m| m.looked.target.as_str()));
+        self.observe_recipes(matched.iter().map(|m| m.looked.target.as_str()));
         let reader = self.reader();
         let redactor = self.redactor();
         let outcomes = run_parallel(&matched, self.snapshot_width(), |found| {
@@ -559,12 +561,11 @@ impl<'a> Run<'a> {
         let hashed = self.store.keyed_inputs(self.scope(), shared);
         let keyed = |run, built, chosen: &[u8]| {
             let action = action(self.loaded, (target, run), (&steps, &inherits), built)?;
-            Some(hashed.key(target, &action, &settings(self.loaded, run), chosen))
+            Some(hashed.key(target, &action, &settings(self.loaded, target, run), chosen))
         };
         let part = self.scoped.get(target);
-        let either = part.is_none() && Built::either(run);
         let builds = |run, chosen: &[u8]| {
-            let grouped = either.then(|| keyed(run, Built::Group, chosen));
+            let grouped = Built::either(run).then(|| keyed(run, Built::Group, chosen));
             Some(Builds {
                 alone: keyed(run, Built::Alone, chosen)?,
                 grouped: grouped.flatten(),
@@ -751,11 +752,8 @@ impl<'a> Run<'a> {
         if self.always_runs(target) {
             return;
         }
-        for site in computed {
-            let cause = format!(
-                "{site} computes a program name, so inputs across the checkout count. Use a literal program name or set `cache-inputs = \"never\"` if the program reads external state."
-            );
-            self.warn_once(&fastgate_diag::codes::select::COMPUTED_PROGRAM, &cause);
+        for cause in computed {
+            self.warn_once(&fastgate_diag::codes::select::COMPUTED_PROGRAM, cause);
         }
     }
 

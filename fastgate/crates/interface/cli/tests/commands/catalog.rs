@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 #[test]
 fn every_error_code_has_a_title_a_long_form_and_a_next_step_that_runs() {
-    let s = Sample::new();
+    let s = Sample::of_the_examples();
     let (doc, _) = s.json(&["explain"]);
     check(&validator(&bundled("explain.json")), &doc, "explain");
     let codes = doc["codes"].as_array().expect("codes");
@@ -47,7 +47,7 @@ fn every_error_code_has_a_title_a_long_form_and_a_next_step_that_runs() {
 
 #[test]
 fn a_retired_code_still_explains_but_is_not_listed() {
-    let s = Sample::new();
+    let s = Sample::of_the_examples();
     let (list, _) = s.json(&["explain"]);
     let listed: Vec<&str> = list["codes"]
         .as_array()
@@ -75,9 +75,42 @@ fn a_retired_code_still_explains_but_is_not_listed() {
     }
 }
 
+/// The words of the config before 0.9.0, for a check, its kind and when it runs.
+const OLD_WORDS: [&str; 9] = [
+    "target", "targets", "rung", "rungs", "tier", "tiers", "opt-in", "rule", "rules",
+];
+
+/// Flags such as `--test-target` keep their names, so only whole words count.
+#[test]
+fn the_help_of_the_main_commands_speaks_in_the_words_of_the_config() {
+    let s = Sample::of_the_examples();
+    let guide = ["--skill"].as_slice();
+    let helps = [
+        "run",
+        "plan",
+        "why",
+        "check",
+        "gate",
+        "lint",
+        "typecheck",
+        "times",
+        "status",
+    ];
+    let helps = helps.map(|command| [command, "--help"]);
+    let topic = ["help", "selection"].as_slice();
+    let all = helps.iter().map(|args| args.as_slice());
+    for args in all.chain([guide, topic, &["--help"]]) {
+        let text = common::stdout(&s.run(args));
+        assert!(!text.is_empty(), "{args:?}");
+        let mut words = text.split(|c: char| !c.is_alphanumeric() && !"-_./".contains(c));
+        let old = words.find(|word| OLD_WORDS.contains(&word.to_lowercase().trim_matches('.')));
+        assert_eq!(old, None, "{args:?}: {text}");
+    }
+}
+
 #[test]
 fn every_related_command_runs() {
-    let s = Sample::new();
+    let s = Sample::of_the_examples();
     let catalog = common::catalog();
     let mut checked = HashSet::new();
     for command in catalog["commands"].as_array().expect("commands") {
@@ -95,7 +128,7 @@ fn every_related_command_runs() {
 
 #[test]
 fn every_command_line_in_a_topic_runs() {
-    let s = Sample::new();
+    let s = Sample::of_the_examples();
     let catalog = common::catalog();
     let mut checked = HashSet::new();
     for t in catalog["topics"].as_array().expect("topics") {

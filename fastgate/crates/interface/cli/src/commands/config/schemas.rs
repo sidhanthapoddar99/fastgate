@@ -1,76 +1,97 @@
 //! `config schema` and `config explain`, which read the JSON Schemas the config types generate.
 
-use super::load_options;
+use super::LANGUAGE;
+use crate::commands::load_args::load_options;
 use crate::frame::spec::{Failure, Outcome};
 use clap::ArgMatches;
+use fastgate_diag::{Diagnostic, codes};
 use fastgate_workspace::config::build::join::Place;
-use fastgate_workspace::config::explain::{Explanation, explain};
-use fastgate_workspace::config::load;
-use fastgate_workspace::config::show::effective;
+use fastgate_workspace::config::explain::{Explanation, Held, Values, explain};
+use fastgate_workspace::config::form::keys::words::Language;
+use fastgate_workspace::config::schema::{self, File};
 use fastgate_workspace::config::view::explain_target::{TargetExplanation, explain_target};
+use fastgate_workspace::config::{Find, Loaded, load, load_global};
 use serde_json::Value;
 
-pub(super) fn schema(m: &ArgMatches) -> Outcome {
-    let schema = if m.get_flag("global") {
-        fastgate_workspace::config::schema::global()
-    } else if m.get_flag("fragment") {
-        fastgate_workspace::config::schema::fragment()
-    } else if m.get_flag("resource") {
-        fastgate_workspace::config::schema::resource()
-    } else if m.get_flag("boundary") {
-        fastgate_workspace::config::schema::boundary()
-    } else {
-        fastgate_workspace::config::schema::project()
-    };
-    Outcome::new()
-        .text(format!("{}\n", pretty(&schema)))
-        .field("schema", &schema)
+/// The kinds of file with a flag of their own.
+const KINDS: [(&str, File); 5] = [
+    ("boundary", File::Boundary),
+    ("recipe", File::Recipe),
+    ("resource", File::Resource),
+    ("skip", File::Skip),
+    ("home", File::Home),
+];
+
+pub(super) fn schema(m: &ArgMatches) -> Result<Outcome, Failure> {
+    let schema = schema::of(file(m)?);
+    Ok(Outcome::new()
+        .text(format!("{}\n", pretty(schema)))
+        .field("schema", schema))
+}
+
+/// The kind of file that the flags name. Without one it is the project's own file.
+fn file(m: &ArgMatches) -> Result<File, Failure> {
+    let named = KINDS.into_iter().find(|(flag, _)| m.get_flag(flag));
+    let language = m.get_one::<String>(LANGUAGE);
+    let language = language.and_then(|word| Language::of_word(word));
+    match (named, language) {
+        (None, None) => Ok(File::Project),
+        (Some((_, file)), None) => Ok(file),
+        (None, Some(language)) => Ok(File::Language(language)),
+        (Some(_), Some(Language::Rust)) => Ok(File::HomeRust),
+        (Some(_), Some(language)) => {
+            let why = format!("the home has no file for `{}`", language.word());
+            let how = "it takes `fastgate config schema --home --language rust` alone";
+            Err(Diagnostic::error(&codes::cli::USAGE, why).note(how).into())
+        }
+    }
 }
 
 pub(super) fn explain_key(m: &ArgMatches) -> Result<Outcome, Failure> {
     let first = m.get_one::<String>("first").map_or("", String::as_str);
-    if let Some(key) = m.get_one::<String>("key").map(String::as_str) {
-        return explain_for_target(m, first, key);
-    }
-    explain_schema_key(m, first)
-}
-
-fn explain_schema_key(m: &ArgMatches, key: &str) -> Result<Outcome, Failure> {
-    let e = explain(key)?;
-    let mut text = explanation_text(&e);
+    let rest = m.get_one::<String>("key").map(String::as_str);
     let (options, mut diagnostics) = load_options(m)?;
-    let effective = match load(&options) {
-        Ok(loaded) => {
-            diagnostics.extend(loaded.warnings.iter().cloned());
-            effective(&loaded).into_iter().find(|row| row.key == e.key)
-        }
-        Err(faults) if matches!(&options.find, fastgate_workspace::config::Find::File(_)) => {
-            return Err(Failure(faults));
-        }
-        // The schema remains available when there is no valid project to describe.
-        Err(_) => None,
-    };
-    if let Some(row) = &effective {
-        text.push_str(&format!("value: {}\nsource: {}\n", row.value, row.source));
+    let loaded = load(&options);
+    if let Ok(loaded) = &loaded {
+        diagnostics.extend(loaded.warnings.iter().cloned());
     }
-    let mut out = Outcome::new().text(text).diagnostics(diagnostics);
-    if let Some(row) = effective {
-        out = out.field("value", &row.value).field("source", &row.source);
-    }
-    Ok(add_json_fields(out, &e))
-}
-
-fn explain_for_target(m: &ArgMatches, target: &str, key: &str) -> Result<Outcome, Failure> {
-    let (options, mut diagnostics) = load_options(m)?;
-    let loaded = match load(&options) {
-        Ok(l) => l,
-        Err(faults) => {
-            diagnostics.extend(faults);
+    let explained = match (&loaded, rest) {
+        (Ok(loaded), Some(key)) if loaded.written().is_none() => {
+            return explain_for_target(loaded, first, key, diagnostics);
+        }
+        (Ok(loaded), _) => explain(&key(first, rest), &Values::from(loaded))?,
+        (Err(faults), rest) if rest.is_some() || matches!(options.find, Find::File(_)) => {
+            diagnostics.extend(faults.iter().cloned());
             return Err(Failure(diagnostics));
         }
+        // What a key means is the same without a project, and so are the settings of the computer.
+        (Err(_), _) => {
+            let home = options.home.as_deref().map(load_global);
+            let home = home.and_then(Result::ok);
+            let values = home.as_ref().map(Values::from).unwrap_or_default();
+            explain(first, &values)?
+        }
     };
-    diagnostics.extend(loaded.warnings.iter().cloned());
-    let e = explain_target(&loaded, target, key)?;
+    let text = explanation_text(&explained);
+    let out = Outcome::new().text(text).diagnostics(diagnostics);
+    Ok(add_json_fields(out, &explained))
+}
+
+/// The key of a check, which may come as two words: `api.unit limit`.
+fn key(first: &str, rest: Option<&str>) -> String {
+    match rest {
+        Some(rest) => format!("{first}.{rest}"),
+        None => first.to_owned(),
+    }
+}
+
+fn explain_for_target(
+    loaded: &Loaded,
+    target: &str,
+    key: &str,
+    diagnostics: Vec<Diagnostic>,
+) -> Result<Outcome, Failure> {
+    let e = explain_target(loaded, target, key)?;
     let text = target_explanation_text(&e);
     let out = Outcome::new().text(text).diagnostics(diagnostics);
     Ok(add_json_fields(out, &e))
@@ -166,13 +187,29 @@ fn explanation_text(e: &Explanation) -> String {
         out.push_str(&format!("  pattern: {p}\n"));
     }
     if let Some(d) = &e.default {
-        out.push_str(&format!("  default: {d}\n"));
+        out.push_str(&format!("  normal: {d}\n"));
     }
     if !e.keys.is_empty() {
         out.push_str(&format!("  keys: {}\n", e.keys.join(", ")));
     }
     if let (Some(env), Some(flag)) = (e.env, e.flag) {
         out.push_str(&format!("  set by: {env}, {flag}\n"));
+    }
+    if let Some(held) = &e.held {
+        out.push_str(&held_text(held));
+    }
+    out
+}
+
+/// The value in force and where it stands, then every other place that says something.
+fn held_text(held: &Held) -> String {
+    let from = held.from_key.as_ref();
+    let from = from.map_or_else(String::new, |key| format!("{key}, "));
+    let mut out = format!("value: {}\nsource: {from}{}\n", held.value, held.source);
+    for other in &held.others {
+        let label = if other.counts { "also" } else { "lost" };
+        let (value, key, source) = (&other.value, &other.key, &other.source);
+        out.push_str(&format!("  {label}: {value}  {key}, {source}\n"));
     }
     out
 }

@@ -24,7 +24,11 @@ impl crate::Queue {
             worktree: who.worktree,
             target: "release prepared service".into(),
             class: Class::Edit,
-            ask: Ask::resources(1, memory),
+            // Its end gives back more than it takes, so it waits for no thread of a busy machine.
+            ask: Ask {
+                threads_min: 0,
+                ..Ask::resources(1, memory)
+            },
             cap: service.ticket.cap,
             checkout_cap: service.ticket.checkout_cap,
             expected_ms: None,

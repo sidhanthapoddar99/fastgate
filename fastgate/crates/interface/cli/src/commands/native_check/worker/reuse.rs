@@ -194,7 +194,8 @@ impl<'a> Ground<'a> {
             builds: BTreeSet::new(),
             unseen: BTreeMap::new(),
             environment: environment.unwrap_or_default(),
-            languages: Languages::new(),
+            languages: Languages::new()
+                .under(scope.lease.map(|lease| lease.run().as_str().to_owned())),
             dir: Folder::open_private(&scope.home.project_dir(Area::Logs, scope.project).ok()?.0)
                 .ok()?,
             scope,
@@ -318,6 +319,9 @@ impl<'a> Ground<'a> {
             // Its absence counts too, so one that appears during the check keeps no pass.
             basis.files.push(self.exclude.clone());
         }
+        // Git may not list one of these, and then nothing else holds what it says.
+        let made = observed.made_for(name);
+        basis.files.extend(made.map(|file| root.join(file)));
         let own_files = basis.reads.own_files.then(|| {
             let prefix = Path::new(&self.repo.prefix);
             let files = observed.baseline().units.get(name).into_iter().flatten();
@@ -386,7 +390,7 @@ impl<'a> Ground<'a> {
                     let unit = &self.loaded.config.checks[name].unit;
                     let result = UnitResult::new(name, unit.tool.name());
                     let mut result = result.from_pass(&pass.origin, covered);
-                    result.version = Some(unit.version.clone());
+                    result.version = Some(unit.version.clone()).filter(|pin| !pin.is_empty());
                     units.push(result);
                 }
                 None => verdicts.forget(name),
@@ -488,6 +492,8 @@ fn keyed(basis: Basis, cwd: PathBuf, own_files: Option<HashSet<PathBuf>>) -> (Ru
         parallel: None,
     };
     let run = Run {
+        resource_env: Default::default(),
+        requests: Default::default(),
         kind,
         cwd: Some(cwd),
         wrap: Vec::new(),

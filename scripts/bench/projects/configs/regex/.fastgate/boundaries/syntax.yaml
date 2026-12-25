@@ -1,0 +1,9 @@
+paths: [regex-syntax/**]
+uses: [workspace]
+
+custom:
+  regex-syntax:
+    type: test
+    run: [cargo, test, --target, wasm32-wasip1, --locked, --no-fail-fast, -p, regex-syntax]
+    reads: []
+    parallel: true

@@ -185,6 +185,8 @@ impl Row {
                 }
             }
             text.push_str(&ran_text(&details));
+            let untested = crate::runview::untested::lines(&details);
+            text.extend(untested.iter().map(|line| format!("  {line}\n")));
             let credited = details.get("lint_credit").cloned();
             if let Some(credited) = credited.and_then(|said| serde_json::from_value(said).ok()) {
                 let said = crate::commands::native_check::coverage::credit_text(name, &credited);
@@ -307,7 +309,7 @@ fn details(name: &str, outcome: Result<Outcome, Failure>) -> (u8, Value) {
     });
     parsed.unwrap_or_else(|error| {
         let why = fault(format!(
-            "the {name} rung's report could not be read ({error})"
+            "the report of the gate's {name} part could not be read ({error})"
         ));
         let (diagnostics, exit) = (why.diagnostics(), why.exit_code());
         (3, emit::diagnostics_envelope(name, &diagnostics, exit))

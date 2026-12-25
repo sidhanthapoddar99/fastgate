@@ -134,6 +134,8 @@ pub struct Verdict {
     pub filter_missed: bool,
     /// The texts of a filter of several that took none of the target's cases.
     pub unmatched: Vec<String>,
+    /// The packages that the change reaches, when no test does. The target passes on their build.
+    pub untested: Vec<String>,
 }
 
 /// The one place a target's verdict is decided. A target passes only on positive evidence: its run
@@ -150,6 +152,7 @@ pub fn decide(e: &Evidence) -> Verdict {
     }
     let (cases, skipped) = match &e.selection {
         Listing::Cases(selected) => selected_cases(e, selected, &mut diags),
+        Listing::Untested(_) => selected_cases(e, &[], &mut diags),
         Listing::Missed(why) | Listing::Unbuilt(why) => {
             diags.push(why.clone());
             no_rows(e, &mut diags);
@@ -172,6 +175,10 @@ pub fn decide(e: &Evidence) -> Verdict {
         diagnostics: diags,
         filter_missed,
         unmatched: e.unmatched.clone(),
+        untested: match &e.selection {
+            Listing::Untested(packages) => packages.clone(),
+            _ => Vec::new(),
+        },
     }
 }
 
@@ -321,8 +328,9 @@ fn no_rows(e: &Evidence, diags: &mut Vec<Diagnostic>) {
 }
 
 /// The target's status from its cases and diagnostics. Only a run with no error, an end, and every
-/// one of its selected cases passed is a pass; a run that has no error but lacks that is given a
-/// fault, because a pass is never the default.
+/// one of its selected cases passed is a pass, and so is a build of all that a change reaches when no
+/// test does; a run that has no error but lacks that is given a fault, because a pass is never the
+/// default.
 fn status(e: &Evidence, cases: &[Judged], diags: &mut Vec<Diagnostic>) -> TargetStatus {
     if matches!(&e.selection, Listing::Cases(s) if s.is_empty()) && errors(diags) == 0 {
         diags.push(Diagnostic::error(
@@ -334,7 +342,7 @@ fn status(e: &Evidence, cases: &[Judged], diags: &mut Vec<Diagnostic>) -> Target
     match fastgate_diag::exit_code(diags) {
         0 => {
             let shown = e.end.is_some()
-                && !cases.is_empty()
+                && (!cases.is_empty() || matches!(e.selection, Listing::Untested(_)))
                 && cases.iter().all(|c| c.status == CaseStatus::Passed);
             if shown {
                 return TargetStatus::Passed;

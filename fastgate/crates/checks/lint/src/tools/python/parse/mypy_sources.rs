@@ -1,5 +1,6 @@
-//! Mypy's pinned verbose protocol names the source roots it discovered. Other recognized lines
-//! describe its configuration and import graph. They stay out of fastgate's diagnostics.
+//! Mypy's pinned verbose protocol names the source roots it discovered. Other recognized records
+//! describe its configuration and import graph. They stay out of fastgate's diagnostics. A line that is
+//! no record, such as a warning about an option in `mypy.ini`, says nothing of what mypy checked.
 
 #[derive(Default)]
 pub(super) struct Inventory {
@@ -27,10 +28,10 @@ pub(super) fn read(
     let mut modules_seen = BTreeMap::new();
     let mut phase = Phase::Reading;
     let mut graph = None;
-    for line in stderr.lines().filter(|line| !line.is_empty()) {
-        let words = line
-            .strip_prefix("LOG:  ")
-            .ok_or("unexpected mypy stderr output")?;
+    for words in stderr
+        .lines()
+        .filter_map(|line| line.strip_prefix("LOG:  "))
+    {
         let mut record = Record::read(words)?;
         // With a cache, the summary counts only the modules mypy loaded and the errors it found in
         // this run, and it prints the cached ones beside them. Every module of the graph was then
@@ -64,7 +65,8 @@ pub(super) fn read(
             Record::Stopped => {}
         }
     }
-    if !inventory.sources.is_empty() && phase != Phase::Finished {
+    let unproven = !stderr.is_empty() && exit == 0;
+    if (unproven || !inventory.sources.is_empty()) && phase != Phase::Finished {
         return Err("mypy’s source inventory has no final build summary".into());
     }
     Ok(inventory)

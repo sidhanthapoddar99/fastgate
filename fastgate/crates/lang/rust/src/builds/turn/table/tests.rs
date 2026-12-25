@@ -104,6 +104,7 @@ const CASE_ENDED: Ask<'static> = Ask::CaseEnded {
         bytes: CASE,
         jobs: 0,
         again: 0,
+        guest: false,
     },
 };
 
@@ -758,4 +759,29 @@ fn a_run_that_grows_runs_more_cases_once_it_has_the_memory_for_them_too() {
     assert!(start(&mut table) && start(&mut table));
     assert!(!start(&mut table), "no thread");
     assert_eq!(table.raised(gate(CASE)), table, "it never shrinks");
+}
+
+/// A target that comes after another one builds and lists its tests ahead of its turn. It keeps no
+/// slot from the others meanwhile.
+#[test]
+fn a_held_target_builds_and_lists_but_runs_no_test() {
+    let mut table = table(64 * JOB, 1);
+    let list = Ask::Case {
+        place: 0,
+        next: Next::Listing,
+        each: CASE,
+        job: None,
+    };
+    granted(&mut table, "later", Ask::Starts { place: 0 });
+    granted(&mut table, "later", Ask::Holds(true));
+    assert_eq!(jobs(&mut table, "later", build(0, 1)), Some(1));
+    granted(&mut table, "later", Ask::LongEnded);
+    assert!(starts(&mut table, "later", list));
+    granted(&mut table, "later", CASE_ENDED);
+    assert!(!starts(&mut table, "later", case(0)));
+    assert!(!starts(&mut table, "later", doctests(0, 1, 1)));
+    assert!(starts(&mut table, "first", case(1)), "it stands in no line");
+    granted(&mut table, "first", CASE_ENDED);
+    granted(&mut table, "later", Ask::Holds(false));
+    assert!(starts(&mut table, "later", case(0)));
 }

@@ -4,12 +4,12 @@ use super::discover::{present, unreadable};
 use super::folder::Part;
 use super::migrate;
 use super::roles;
-use super::{
-    ConfigFile, EXTRA_FILE, LOCAL_FILE, Layer, LayerKind, PROJECT_FILE, boundary_file, include,
-};
+use super::versions::OLDEST_TOML;
+use super::{ConfigFile, EXTRA_FILE, LOCAL_FILE, Layer, LayerKind, boundary_file, include};
 use crate::config::de::{Sink, Sourced, read};
 use crate::config::tree::source::Source;
 use crate::config::tree::{Entry, Node, Value, json_doc, toml_doc, yaml_doc};
+use fastgate_base::config_files::OLD_MAIN;
 use fastgate_base::fs::regular::{self, Refused};
 use fastgate_diag::{Diagnostic, Severity, codes};
 use std::collections::BTreeMap;
@@ -37,6 +37,8 @@ pub(super) struct Found {
     /// Files' text given in place of what the disk holds, present or not, so a writer can load
     /// what it would write before it writes it.
     pub instead: Vec<(PathBuf, String)>,
+    /// Whether the form of fastgate 0.8 is wanted, which only the migration reads.
+    pub old_form: bool,
 }
 
 impl Found {
@@ -44,6 +46,12 @@ impl Found {
     fn given(&self, file: &Path) -> Option<&str> {
         let given = self.instead.iter().find(|(path, _)| path == file);
         given.map(|(_, text)| text.as_str())
+    }
+
+    /// The files that are given and not on the disk yet.
+    pub(super) fn unwritten(&self) -> Vec<PathBuf> {
+        let new = self.instead.iter().map(|(file, _)| file);
+        new.filter(|file| !file.exists()).cloned().collect()
     }
 
     /// Sorts diagnostics by severity.
@@ -67,7 +75,7 @@ impl Found {
         files.sort();
     }
 
-    fn optional_present(&mut self, file: &Path) -> Option<bool> {
+    pub(super) fn optional_present(&mut self, file: &Path) -> Option<bool> {
         self.files.insert(file.to_owned(), ConfigFile::Optional);
         if self.given(file).is_some() {
             return Some(true);
@@ -129,9 +137,7 @@ pub(super) enum MachineRole {
 
 /// Read the chosen settings or the home reserve, dropping a moved file's reserve.
 pub(super) fn global_layer(file: &Path, role: MachineRole, found: &mut Found) -> Option<Layer> {
-    let present = found.optional_present(file);
-    found.files.insert(file.to_owned(), ConfigFile::Machine);
-    if !present? {
+    if !found.optional_present(file)? {
         return None;
     }
     let mut tree = read_toml(Path::new(""), file, found)?;
@@ -196,11 +202,11 @@ pub(super) fn project_layer(
     let Some(mut tree) = read_toml(root, file, found) else {
         return Ok(None);
     };
-    if let Some(diag) = super::versions::check(&tree, running_version) {
+    if let Some(diag) = super::versions::check(&tree, running_version, Some(OLDEST_TOML)) {
         return Err(diag.into());
     }
     migrate::normalize_layer(&mut tree, &LayerKind::Project, found);
-    roles::enforce(&mut tree, &LayerKind::Project, PROJECT_FILE, found);
+    roles::enforce(&mut tree, &LayerKind::Project, OLD_MAIN, found);
     Ok(Some(file_layer(LayerKind::Project, file, tree)))
 }
 
@@ -257,6 +263,12 @@ fn main_and_includes(
             Some(Part::Ignored) => read_ignored(root, &inc, found),
             _ => read_toml(root, &inc, found),
         };
+        // A half-made migration has files of the new form beside the old ones.
+        let new_form =
+            |tree: &Node| part == Some(Part::Resource) && tree.at(&["services"]).is_some();
+        if tree.as_ref().is_some_and(new_form) {
+            continue;
+        }
         let tree = tree.and_then(|t| part_root(t, &mut found.faults));
         let tree = match part {
             Some(Part::Boundary) => tree.and_then(|tree| {
@@ -292,7 +304,7 @@ fn main_and_includes(
 
 /// The lines of `.fastignore` as the project's ignore list, each glob with the place of its
 /// line. A line that cannot be kept is refused, because leaving it out would count its files.
-fn read_ignored(root: &Path, file: &Path, found: &mut Found) -> Option<Node> {
+pub(super) fn read_ignored(root: &Path, file: &Path, found: &mut Found) -> Option<Node> {
     found
         .files
         .entry(file.to_owned())

@@ -59,7 +59,6 @@ command = [\"true\"]
         None,
         None,
         MigrateOptions {
-            databases: false,
             dry_run: true,
             check: false,
             version: None,
@@ -413,7 +412,7 @@ fn moves_fastignore_and_materializes_inherited_reads_once() {
 #[test]
 fn the_old_cleanup_switch_goes_and_the_load_warns_no_more() {
     let home = tempfile::tempdir().unwrap();
-    let file = home.path().join(GLOBAL_FILE);
+    let file = home.path().join(OLD_MAIN);
     for (old, new) in [
         (
             "[retention]\n# mine\nclean-old-builds = false # why\nlisted-runs = 200\n",

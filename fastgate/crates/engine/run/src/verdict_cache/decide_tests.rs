@@ -339,8 +339,8 @@ fn bytes(key: &VerdictKey) -> Bytes {
 
 /// The key that the store makes by itself for each build of `t`, from one look at its inputs.
 struct EachBuild {
-    /// Of the part that the run narrows `t` to, built alone.
-    part: Option<Bytes>,
+    /// Of the part that the run narrows `t` to, built alone and with the group.
+    part: Option<[Bytes; 2]>,
     alone: Bytes,
     group: Bytes,
     any: Bytes,
@@ -381,7 +381,7 @@ fn keys_and_each_build(
             action(loaded, (target, of), (&steps, &none), built).expect("a Rust target's action");
         let keyed = KeyedRun {
             action: &action,
-            settings: &settings(loaded, of),
+            settings: &settings(loaded, target, of),
             environment: &environment,
             configs: &run.configs,
             inputs: before.inputs().stamps(),
@@ -391,7 +391,10 @@ fn keys_and_each_build(
         bytes(&run.store.verdict_key(scope, target, keyed))
     };
     let each = EachBuild {
-        part: run.scoped.get(target).map(|part| alone(part, Built::Alone)),
+        part: run
+            .scoped
+            .get(target)
+            .map(|part| [Built::Alone, Built::Group].map(|built| alone(part, built))),
         alone: alone(whole, Built::Alone),
         group: alone(whole, Built::Group),
         any: alone(whole, Built::Any),
@@ -488,7 +491,7 @@ fn a_pass_answers_only_a_run_that_makes_its_build() {
 
 /// Every key of a target is hashed from one look at its inputs, and each is the key that the store
 /// makes for that build by itself: for the part of a target that a run narrows to, and for a target
-/// whose build folder decides whether it takes its group's build.
+/// and a part whose build folder decides whether they take the tests from their group's build.
 #[test]
 fn keys_equal_one_verdict_key_per_build() {
     let names = ["t", "u"].map(str::to_owned).to_vec();
@@ -502,11 +505,21 @@ fn keys_equal_one_verdict_key_per_build() {
         let mut run = checkout.run_of(&scoped, &checkout.home, &dir, &languages);
         keys_and_each_build(&mut run, &asked)
     };
-    let part = each.part.expect("the run narrows `t`");
+    let [part, _] = each.part.expect("the run narrows `t`");
     assert_ne!(part, each.alone, "a part and its whole target key apart");
     assert_eq!(made, [Some(part), None, Some(each.alone), Some(each.any)]);
 
     share_a_build(&mut checkout.loaded);
+    {
+        let (scoped, dir) = (narrowed(&checkout), checkout.claim("keys-part-held"));
+        let mut run = checkout.run_of(&scoped, &checkout.home, &dir, &languages);
+        let (made, each) = keys_and_each_build(&mut run, &asked);
+        let [part, grouped] = each.part.expect("the run narrows `t`");
+        assert_ne!(part, grouped, "`u` can turn on features for the part too");
+        let own = [Some(part), Some(grouped)];
+        assert_eq!(made[..2], own);
+        assert_eq!(made[2..], [Some(each.alone), Some(each.any)]);
+    }
     let dir = checkout.claim("keys-held");
     let mut run = checkout.run(&checkout.home, &dir, &languages);
     let (made, each) = keys_and_each_build(&mut run, &asked);

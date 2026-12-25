@@ -3,7 +3,6 @@
 
 use super::{GLOBAL, LOCAL, PROJECT, line, on_with, rows_of};
 use crate::app::Msg;
-use crate::catalogue::{Catalogue, Entry, From, Held, Kind, Layer};
 use crate::cx::Offered;
 use crate::testing::catalogue::story as settings_story;
 use crate::testing::{Stage, story};
@@ -23,7 +22,7 @@ fn global_shows_its_sections_in_order_with_storage_remote_and_experimental() {
     let screen = on_with(settings_story(), story(), GLOBAL, "", (200, 200)).screen(200, 200);
     let boxes = [
         "│ ╭ General ",
-        "│ ╭ Test ",
+        "│ ╭ Checks ",
         "│ ╭ Resources ",
         "│ ╭ Abilities ",
         "│ ╭ Storage ",
@@ -34,18 +33,18 @@ fn global_shows_its_sections_in_order_with_storage_remote_and_experimental() {
     assert!(rows.is_sorted(), "{rows:?}\n{screen}");
     // Setup's choices stand in their sections, with no box of their own.
     assert!(!screen.contains("╭ Setup"), "{screen}");
-    let [general, test, resources] = [rows[0], rows[1], rows[2]];
+    let [general, checks, resources] = [rows[0], rows[1], rows[2]];
     let [theme, cores] = [
         rows_of(&screen, &["Colours of the live view"])[0],
         rows_of(&screen, &["Cores tests may use"])[0],
     ];
-    assert!(general < theme && theme < test, "{screen}");
+    assert!(general < theme && theme < checks, "{screen}");
     assert!(resources < cores && cores < rows[3], "{screen}");
     for said in [
         "Build folders",
         "Room left",
         "fastgate cache prune --apply",
-        "fastgate db gc",
+        "fastgate resources gc",
         "Nothing to set yet",
         "Nothing is experimental in this version.",
     ] {
@@ -114,73 +113,40 @@ fn a_pick_off_the_recommended_one_shows_that_one_dim_in_the_same_column() {
     );
 }
 
-/// The story's settings with a boundary's file of the project, a person's own file, a value set
-/// in the boundary's file and a language's setting.
-fn with_files() -> Catalogue {
-    let mut catalogue = settings_story();
-    let root = catalogue.root.clone().unwrap_or_default();
-    let web = format!("{root}/.fastgate/boundaries/web.toml");
-    let parallel = catalogue
-        .entries
-        .iter_mut()
-        .find(|e| e.key == "test.parallel");
-    parallel.expect("the story has it").set = vec![Held {
-        value: "false".into(),
-        from: From::Layer(Layer::Project),
-        file: format!("{web}:3"),
-    }];
-    catalogue.entries.push(Entry {
-        key: "rust.features".into(),
-        group: "rust".into(),
-        about: "The Cargo features the checks build with.".into(),
-        kind: Kind::List,
-        default: None,
-        layers: vec![Layer::Project, Layer::Local],
-        set: Vec::new(),
-        note: None,
-        setup: None,
-    });
-    catalogue
-}
-
 #[test]
-fn the_project_s_other_files_are_rows_and_a_value_set_there_names_its_file() {
-    let page = |keys: &str| on_with(with_files(), story(), keys, "", (200, 90)).screen(200, 90);
+fn the_project_s_other_files_are_rows_and_a_value_set_there_is_the_project_s() {
+    let page = |keys: &str| on_with(settings_story(), story(), keys, "", (200, 90)).screen(200, 90);
     let (project, local) = (page(PROJECT), page(LOCAL));
-    let files = |page: &str, file: &str| {
+    let file = |page: &str, file: &str| {
         let at = rows_of(page, &["╭ Files"])[0];
-        page.lines().skip(at).any(|row| row.contains(file))
+        let row = page.lines().skip(at).find(|row| row.contains(file));
+        row.map(str::to_owned)
     };
-    assert!(
-        files(&project, ".fastgate/boundaries/web.toml"),
-        "{project}"
-    );
+    let core = ".fastgate/boundaries/core.yaml";
+    let row = file(&project, core).expect("the project's page lists it");
+    assert!(row.contains("boundary") && row.contains("2 settings"));
     // A person's own page lists only their own files.
-    assert!(!files(&local, "boundaries/web.toml"), "{local}");
-    assert!(
-        line(&local, ".fastgate/local/mine.toml").contains("1 setting"),
-        "{local}"
-    );
-    assert!(
-        line(&project, "parallel ").contains(".fastgate/boundaries/web.toml"),
-        "{project}"
-    );
+    assert_eq!(file(&local, core), None, "{local}");
+    let own = file(&local, ".fastgate/local/boundaries/web.yaml");
+    assert!(own.is_some_and(|row| row.contains("1 setting")), "{local}");
+    let language = line(&project, "│ language ");
+    assert!(language.contains("rust  project"), "{language}");
     // The project's own shape comes first, and its files last.
-    let rows = rows_of(
-        &project,
-        &["╭ General", "╭ Boundary core", "╭ Rules", "╭ Test"],
-    );
-    assert!(rows.is_sorted(), "{rows:?}\n{project}");
-    let [languages, files] = [
-        rows_of(&project, &["╭ Languages "])[0],
-        rows_of(&project, &["╭ Files"])[0],
+    let boxes = [
+        "╭ General",
+        "╭ Boundary core",
+        "╭ Boundary web",
+        "╭ Checks",
+        "╭ Languages ",
+        "╭ Files",
     ];
-    assert!(rows[3] < languages && languages < files, "{project}");
+    let rows = rows_of(&project, &boxes);
+    assert!(rows.is_sorted(), "{rows:?}\n{project}");
 }
 
 #[test]
 fn the_languages_are_one_box_with_a_heading_for_each_and_every_rust_setting_under_rust() {
-    let screen = on_with(with_files(), story(), GLOBAL, "", (200, 200)).screen(200, 200);
+    let screen = on_with(settings_story(), story(), PROJECT, "", (200, 200)).screen(200, 200);
     assert_eq!(screen.matches("╭ Languages").count(), 1, "{screen}");
     let start = rows_of(&screen, &["╭ Languages "])[0];
     let names: Vec<String> = screen
@@ -193,44 +159,46 @@ fn the_languages_are_one_box_with_a_heading_for_each_and_every_rust_setting_unde
     let wanted = [
         "Rust",
         "no-deps",
-        "test.doctests",
+        "target-dir",
+        "share-builds",
+        "profile.debug",
         "",
         "Python",
-        "paths",
+        "split",
         "",
         "TypeScript",
-        "runner",
+        "runtime",
         "",
         "Go",
-        "tags",
+        "trimpath",
     ];
     assert_eq!(names[..wanted.len().min(names.len())], wanted, "{screen}");
 }
 
 #[test]
 fn a_heading_comes_into_view_with_its_first_row_and_is_no_row_itself() {
-    let mut stage = on_with(with_files(), story(), GLOBAL, "", (120, 30));
-    let before = super::to(&mut stage, "setting:python.paths");
+    let mut stage = on_with(settings_story(), story(), PROJECT, "", (120, 30));
+    let before = super::to(&mut stage, "setting:languages.python.split");
     let before = before.split_whitespace().count();
     let all = stage.app().shown.as_ref().expect("rows").rows.len();
     // From the page's end up to it, so the row comes in at the top of the window.
     let up = vec!["up"; all - 1 - before].join(" ");
     stage.press(&format!("G {up}"));
     let screen = stage.screen(120, 30);
-    assert!(screen.contains("▌paths"), "{screen}");
-    let rows = rows_of(&screen, &["Python ", "▌paths"]);
+    assert!(screen.contains("▌split"), "{screen}");
+    let rows = rows_of(&screen, &["Python ", "▌split"]);
     assert_eq!(rows[1], rows[0] + 1, "{screen}");
 }
 
 #[test]
 fn a_file_s_row_copies_its_path() {
-    let mut stage = on_with(with_files(), story(), PROJECT, "", (200, 90));
+    let mut stage = on_with(settings_story(), story(), PROJECT, "", (200, 90));
     let down = super::to(&mut stage, "file:");
     stage.press(&format!("{down} c"));
     let sent = format!("{:?}", stage.did);
     assert!(
         sent.contains(
-            "Copy(\"/home/dev/projects/fastgate/.worktrees/slot-3/ci/fastgate.ci.toml\")"
+            "Copy(\"/home/dev/projects/fastgate/.worktrees/slot-3/.fastgate/boundaries/core.yaml\")"
         ),
         "{sent}"
     );

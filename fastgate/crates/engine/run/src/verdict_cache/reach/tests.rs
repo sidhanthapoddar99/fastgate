@@ -1,6 +1,7 @@
 mod built;
 mod commands;
 mod evidence;
+mod modules;
 mod routes;
 
 use super::{Allowed, Reach, reach};

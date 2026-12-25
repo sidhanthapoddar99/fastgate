@@ -1,8 +1,6 @@
 # Set fastgate up in a real project
 
-`fastgate init` writes the smallest config that runs the tests its manifests prove. A real project needs more: a workspace of many crates, several languages, a backend with a database and services, a frontend, shared data, slow suites and a CI to match. This page is the whole procedure. Follow its steps in order, because each one feeds the next.
-
-The facts about each key live in `02_config.md` and `04_reuse.md`. This page says when you need a key and points there.
+`fastgate init` writes the smallest config that runs the tests it finds. A real project needs more: several languages, a database, shared files, generated code, slow suites and a CI to match. Follow these steps in order, because each one feeds the next. The facts about each key stand in `02_config.md`, `20_boundaries.md`, `21_recipes.md` and `18_resources.md`.
 
 ## Contents
 
@@ -14,7 +12,7 @@ The facts about each key live in `02_config.md` and `04_reuse.md`. This page say
 
 ## 1. Survey the project
 
-Read the project before you write any config, because a target that misses what CI runs, or a boundary that misses what a test reads, gives a green that proves nothing. Work from the files Git tracks, because `fastgate check` reads only those.
+Read the project before you write any config, because a boundary that misses what a test reads gives a green that proves nothing. Work from the files Git tracks, because `fastgate check` reads only those.
 
 ```sh
 git ls-files | grep -E '(^|/)(Cargo\.toml|package\.json|pnpm-workspace\.yaml|pyproject\.toml|go\.(mod|work)|CMakeLists\.txt|CMakePresets\.json)$|\.(sln|slnx|csproj|fsproj)$'
@@ -24,144 +22,82 @@ git ls-files '*compose*.y*ml' '*Dockerfile*' '.devcontainer/*'
 
 | Look at | What to find | What it decides |
 |---|---|---|
-| Manifests and workspaces | Cargo's `[workspace]` `members` and `exclude`, and a `[workspace]` below the top one; `workspaces` in `package.json` and `pnpm-workspace.yaml`; `[tool.uv.workspace]`; the `use` lines of `go.work`; the solutions and test projects of .NET | the boundaries, targets and shared dependencies |
-| Lockfiles | `Cargo.lock`, `bun.lock`, `pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `uv.lock`, `poetry.lock`, `go.sum`, `packages.lock.json` | each must be tracked. Rust builds with `--locked` (FG6020), and .NET keeps no pass without its lockfile when a version floats |
-| Toolchain pins | `rust-toolchain.toml`, `.mise.toml`, `.tool-versions`, `.python-version`, `.nvmrc`, `global.json`, `toolchain` in `go.mod` | Clippy and rustfmt units need one exact Rust release (FG9004). An unpinned tool gives another pass on another machine |
-| CI | every step that tests, lints or typechecks: its command, flags, features, variables and `services:` | the targets and units, with their `features`, `args`, `env` and `run-ignored` |
-| Task runners | `Makefile`, `justfile`, `Taskfile.yml`, the `scripts` of `package.json`, `scripts/`, `cargo xtask` | the project's own test entry: the variables it sets, the services it starts, the steps before the tests |
-| Services | Compose files, Dockerfiles, `.devcontainer`, `services:` in CI, Testcontainers in the dependencies | a resource file (`18_resources.md`), `database`, a `[step.<name>]`, `container-images` |
-| Databases | `migrations/`, `db/migrate/`, `alembic/`, `prisma/`, `.sqlx/`, `DATABASE_URL` in test code, database tests that carry `#[ignore]` | a resource file for Rust cases, a whole pytest suite and `command` targets (`18_resources.md`), containers for the rest |
-| Data and fixtures | `fixtures/`, `testdata/`, snapshots, golden files; in tests, paths that leave their own folder: `../`, `CARGO_MANIFEST_DIR`, `include_str!`, `__file__`, `__dirname` | `paths`, `uses`, `reads`, `data-readers` and the reads table |
-| Generated files | `build.rs`, `.proto` and OpenAPI generators, `*.gen.*`, `generated/`: tracked, or written by a build or a test | which boundaries need them and whether they need an explicit `include` |
-| What tests read at run time | variables, the network, the home folder, the clock, the checkout's own path | `env`, `[cache] pass-env`, `path-independent`, `cache-inputs = "never"` |
-| Slow or special suites | `#[ignore]`, pytest markers, Go build tags, CTest labels, separate test projects, browser suites | targets with `selection = "opt-in"`, `tier`, `budget` |
+| Manifests and workspaces | Cargo's `[workspace]` with `members` and `exclude`, and one below the top; `workspaces` in `package.json`; `[tool.uv.workspace]`; the `use` lines of `go.work`; the solutions of .NET | the boundaries and their `uses` |
+| Lockfiles | `Cargo.lock`, `bun.lock`, `package-lock.json`, `uv.lock`, `go.sum`, `packages.lock.json` and the like | each must be in Git |
+| Pins | `rust-toolchain.toml`, `.mise.toml`, `.tool-versions`, `.python-version`, `global.json` | a tool without a pin, also Rust without an exact release, can find other things on another computer |
+| CI | every step that tests, lints or checks types: its command, flags, features, variables and `services:` | the groups of tests, with `features`, `flags`, `env`, `ignored` |
+| Task runners | `Makefile`, `justfile`, the `scripts` of `package.json`, `scripts/` | the variables it sets, what it builds first, the services it starts |
+| Services | Compose files, Dockerfiles, `services:` in CI, Testcontainers in the packages | a file in `resources/`, or `container-images` |
+| Databases | `migrations/`, `alembic/`, `prisma/`, `.sqlx/`, `DATABASE_URL` in test code, tests with `#[ignore]` | `resources/database.yaml` with `scripts/pg.sh` |
+| Data | `fixtures/`, `testdata/`, snapshots; in tests, paths that leave their own folder: `../`, `CARGO_MANIFEST_DIR`, `include_str!`, `__file__`, `__dirname` | `paths`, `uses`, `reads` |
+| Generated files | `build.rs`, generators for `.proto` or OpenAPI, `generated/`: in Git, or written before the tests | a recipe, or a line in `.fastignore` |
+| What tests read while they run | variables, the network, the clock, the home folder | `env`, `checks.variables`, `reuse: false` |
+| Slow or special tests | `#[ignore]`, pytest markers, Go build tags, CTest labels, browser tests | a group with `when: asked`, `limit`, `case-limit` |
 
-Write down every test, lint and typecheck command that CI runs. Step 4 checks the config against that list.
+Write down every test, lint and type check that CI runs. Step 4 compares the config with that list.
 
 ## 2. Run `fastgate init`
 
-1. Run `fastgate --version`. If it is missing, read `01_install.md` and ask the user before you install it.
-2. Run `fastgate init` in the repository's top folder. In a project that already has a `fastgate.toml`, run `fastgate init --print` instead and compare, because `init` replaces no file. FG2057 or FG2060 means the config is older than this fastgate reads: follow `01_install.md` § Upgrade an older project first. `02_config.md` § `fastgate init` says what it writes and what it leaves to you.
-3. Read every `# Not covered:` line in `fastgate.toml` and in its output. Each one is a decision: add a target, or leave the project out and say why in your reply.
-4. Look at each `command` target that `init` made from a JS `test` script. When the script runs one test tool after steps that build or generate, put those steps in a `[step.<name>]` and run the tool's own runner, because a `command` target judges the whole script as one case.
-5. When `init` gave a JS workspace root one target, decide whether one target per package serves better, in place of the root's. One per package lets a change run only the packages it reaches.
+1. `fastgate --version`. When it is missing, read `01_install.md` and ask the user before you install it.
+2. `fastgate init` in the repository's top folder. When the project has a `fastgate.toml`, follow `22_from-0.8.md` in place of this step. When it has `.fastgate/fastgate.yaml`, run `fastgate init --print` and compare.
+3. Read what it left out and why. Each one is a decision: add it, or say in your reply why not.
+4. Look at a `test` script in `package.json` that builds or generates before it tests. Make a recipe of the first part, and let the group run the tool itself.
 
 ## 3. Complete the config
 
-Compare the nearest template in `SKILL.md` § Before you act with the survey. Its top comment names the tree it fits. Assign every test target and check unit to a boundary. Include the opt-in suites in this review.
+Compare the nearest template in `SKILL.md` with the survey. The comment at the top of its `fastgate.yaml` names the tree that it fits. Then go through this table. Write only what differs from the normal value.
 
-Map each source tree, lockfile, shared fixture and toolchain file to its consumers. Check the generated paths against that map. An ordinary unclaimed edit selects nothing. See `02_config.md` § Boundaries, filters and warnings for a complete example.
+| The project has | Write |
+|---|---|
+| **several parts or languages** | one boundary for each, one language in each, and `uses` for what it imports |
+| a file that all parts read, such as a lockfile, `.mise.toml` or a schema | a boundary with only `paths`, named in `uses` |
+| a Cargo workspace of many crates | one boundary for all of it. A change then runs only the crates that it reaches |
+| a second Cargo workspace inside | a boundary of its own |
+| tests that need other features, variables, a server or `#[ignore]` | a group for them under `test`, beside `unit` |
+| a test that opens files outside its own package, or a doc anywhere | `reads` in the group, or `reads` at the top |
+| pytest, Vitest, Jest or Bun | nothing more. Install the packages first, because fastgate installs nothing. With a choice, `tools: { test: bun }` in the language's file |
+| Go with build tags or `-race` | `env: { GOFLAGS: "-race" }` |
+| CMake whose tests need an option | `configure: { flags: [-DBUILD_TESTING=ON] }` in `languages/c.yaml` |
+| **files that a tool makes before the tests** | a recipe, `21_recipes.md` |
+| files that a build or a test writes into the project | write them outside, or name them in `.fastignore` when no test reads them |
+| **a database, a container, a server** | a service from a template, `18_resources.md`, and `refresh` where tests write |
+| tests that start their own containers, as with Testcontainers | `container-images` in the group |
+| a variable that a test needs and fastgate takes away, such as `SSH_AUTH_SOCK` | `checks.variables.keep` |
+| **slow tests, a browser suite, a real service** | a group with `when: asked` and its own `limit` and `case-limit` |
+| groups that must run in an order | `after` |
+| a result that no file shows, such as the network or the clock | `reuse: false` |
+| **a linter or a check that fastgate does not know**: ESLint, `go vet`, golangci-lint, clang-tidy, a licence check, the project's own check script | a `custom` with its `type`, and `reads` |
+| code that no linter should see, such as generated files | `except` under `lint` and `typecheck` |
+| no lint or no type check at all, on purpose | `gate: { without: [typecheck] }` |
+| tools from a version manager | `checks: { wrap: [mise, exec, --] }`, when they are not on `PATH` |
 
-### Rust
-
-| When | Write | Read |
-|---|---|---|
-| a workspace of many crates | one target for the whole workspace, with no `packages`. A run over a change then runs only the crates the edit reaches, from Cargo's own graph. Put the workspace manifests, crates and toolchain in its boundary | `04_reuse.md` § Runs over a change: Rust and Go packages |
-| crates that need other settings: features, cases marked `#[ignore]`, a database, variables | one more target for each, with `packages` and those keys. When only some modules of a crate need them, select those modules with `case-prefixes` (`02_config.md` § Rust targets). Assign it to the workspace boundary or a narrower boundary that includes its dependencies. Keep such keys off the whole-workspace target, because most of them make a run over a change run every crate | `02_config.md` § Targets, § Rust targets; `04_reuse.md` § Runs over a change: Rust and Go packages |
-| data files that tests of another crate read | `data-readers` on the whole-workspace target | `02_config.md` § Which packages a changed data file runs |
-| a nested workspace, or a package the top workspace excludes | a target with `manifest` and a separate boundary for its folder. Its Clippy unit takes that folder as `root` | `02_config.md` § Targets, § Clippy and rustfmt |
-| doctests | keep the default test kinds. Include any Markdown file that feeds a doctest. An uncertain doctest scan can prevent reuse | `04_reuse.md` § The reads table |
-
-### Other languages
-
-| When | Write | Read |
-|---|---|---|
-| several projects in one repository | one boundary per project with a target for each suite. Put `uses` on the consumer to track the projects it imports | `02_config.md` § Selection: from changed paths to targets |
-| Python with uv or Poetry | a `pytest` target with `cwd` at the folder of its settings. Run `uv sync` or `poetry install` first: fastgate finds `.venv` or `venv` from `cwd` up, asks Poetry for its own, and installs nothing. A venv named `.env` stops the run, because fastgate never opens that name: rename it to `.venv`. `paths` runs one part of the suite, `args` takes markers such as `["-m", "not slow"]`, and `split = false` keeps every file in one process | `02_config.md` § Targets, § pytest |
-| JS or TS workspaces | one `vitest`, `jest` or `bun` target per package with tests, with `cwd` at the package. Install the packages first | `02_config.md` § Vitest, Jest and Bun |
-| a JS package whose own test script must pick the files or load its own config | a `launcher` that ends in `{args}`, such as `["bun", "run", "test:unit", "{args}"]`. The script gets the paths, the reporter and the flags, and the target always runs fresh | `02_config.md` § Vitest, Jest and Bun |
-| Go modules and `go.work` | one `go` target per module, with `cwd` at its folder. Give the boundary of each module `uses` for the modules it imports. Build tags and `-race` go in `GOFLAGS` in `env` | `02_config.md` § TypeScript, Python and Go settings |
-| CMake | a `cmake` target. `configure` turns the tests on, `preset` starts from a configure preset, and `args` passes CTest words such as labels | `02_config.md` § CMake |
-| .NET | a `dotnet` target whose `project-file` names the solution or one test project | `02_config.md` § .NET |
-| any other test command, such as a browser suite or a script | a `command` target, with `junit = true` when it writes a JUnit report, or `per-file` for files that run on their own | `02_config.md` § Commands |
-
-Unity targets are refused for now (FG2040). Leave a Unity project out and say so.
-
-### Databases and services
-
-| When | Write | Read |
-|---|---|---|
-| Rust cases, a `command` target or a whole pytest suite that need a database, a container, a Compose stack or a local server | a resource file in `.fastgate/resources/`, from the nearest recipe, and `resources` on the target. Each test gets its own copy, and an unchanged test starts none. Mark such Rust cases `#[ignore]` and set `run-ignored = "only"`, so that the plain target skips them. Give the pytest target `split = false` | `18_resources.md` |
-| a service for a runner that takes no resource, such as Vitest, Jest, Bun, Go or split pytest | let the tests start their containers, as Testcontainers does, or start them in a `[step.<name>]` with `inputs`, and `needs` on each target that uses it. Name every image in `container-images` | `04_reuse.md` § Containers |
-| a `[database.<name>]` table that the project already has | leave it. It gives Rust cases, command targets and pytest-xdist workers a fresh database (Linux with Docker) | `02_config.md` § A fresh database for each case |
-| a path in the checkout that a test needs in a variable | `env = { NAME = "{root}/path" }` | `02_config.md` § Targets |
-| a variable that the `[env]` table of `.cargo/config.toml` sets for Rust tests | nothing, because the Rust runner gives it to the tests | `02_config.md` § The variables a test sees |
-| a variable that fastgate removes and a test needs, such as `SSH_AUTH_SOCK` | `[cache] pass-env` | `02_config.md` § The variables a test sees |
-
-Let each test set up the data it reads, because a step's containers stay up between runs. `04_reuse.md` § Containers says how a step must start them, and when naming the images is safe.
-
-### Shared files and selection
-
-| When | Write | Read |
-|---|---|---|
-| a folder that several projects read, such as a schema or protos | list the folder under each consumer’s `paths`, or give it a boundary and add that name to each consumer’s `uses` | `02_config.md` § Selection: from changed paths to targets |
-| files that every target reads, such as a top lockfile, `.mise.toml` or `fastgate.toml` | a shared boundary that each consumer lists under `uses` | `02_config.md` § Selection: from changed paths to targets |
-| files that no test reads: docs, READMEs, CI files | leave unread files outside the boundaries or add narrow `ignore` globs. Markdown and `docs/` are skipped by default. Add a README used by a doctest to `include` | `04_reuse.md` § What counts as a change |
-| a target that needs a specific input, even one outside its boundary | `reads` on the target | `02_config.md` § Targets |
-| a target whose work another target does too | `covered-by` | `02_config.md` § Targets |
-| generated files that Git tracks | give them to the target of the code that uses them, and to the target of their source too when it checks them | `02_config.md` § Selection: from changed paths to targets |
-| files that a build or a test writes into the checkout | write them outside it. Else, when no test reads one, git-ignore it and name it in `.fastignore` | `04_reuse.md` § A target runs every time? |
-| untracked files that a tool leaves and that are no change | `[selection] ignore-untracked` | `02_config.md` § Other sections |
-| a Go or Rust program that reads files outside its package | target `reads` for paths that must select the target. Use `.fastgate/reads.toml` for additional program inputs | `04_reuse.md` § The reads table |
-
-### Slow suites and limits
-
-| When | Write | Read |
-|---|---|---|
-| a slow or by-name suite: browser, soak, integration against real services | a target with `selection = "opt-in"` in its boundary's file. An explicit boundary or `run --all` includes it. Give it `tier = "heavy"` and a `budget` | `02_config.md` § The project's `.fastgate/` folder |
-| a suite that should run on a change but not in the full run | `selection = "affected"` | `02_config.md` § Targets |
-| a case slower than 30 s that cannot be made faster | `budget` on the target | `02_config.md` § Time limits; `07_flaky-and-slow.md` |
-| a target that can hang outside a case | `timeout` | `02_config.md` § Time limits |
-| opt-in suites that must run in a fixed order | a `parts` target | `02_config.md` § Targets |
-| a case that cannot pass for now | `.fastgate/skip.toml`, with the user's yes | `02_config.md` § Skip one case until a day |
-
-### Reuse
-
-| When | Write | Read |
-|---|---|---|
-| a result that depends on the checkout's own path, such as absolute paths in snapshots | `path-independent = false` | `04_reuse.md` § What the worktrees of one repository share |
-| a result that depends on what no file shows: the network, a live service, the clock | `cache-inputs = "never"` | `04_reuse.md` § What fastgate does not see |
-| a target that can name every file it reads | `cache-inputs = "declared"`, which is a promise | `04_reuse.md` § Declared inputs |
-
-### Lint, format and typecheck
-
-| When | Write | Read |
-|---|---|---|
-| the project uses Ruff, oxlint, oxfmt, Clippy, rustfmt, mypy, ty or tsc | one unit per tool and scope, with `version`, `follows`, `root` for its folder, and `executable` for the tool. A tool above `root`, as in a workspace, needs a `launcher` instead | `02_config.md` § Lint, format and typecheck units |
-| TypeScript | Check the selected compiler with `fastgate why <unit>`. A `tsc` unit can use Bun 1.5 or newer. To require tsc, set `checker = "tsc"` under `[typescript.typecheck]` | `02_config.md` § TypeScript: bun check or tsc |
-| tsc over a `tsconfig.json` with `references` | a unit whose `project-file` names a config without them, because one with them is refused | `02_config.md` § Lint, format and typecheck units |
-| any other linter, formatter or check: ESLint, Prettier, `ruff format --check`, `go vet`, golangci-lint, clang-tidy, `dotnet format --verify-no-changes`, a licence or generated-file check | a command unit: a `runner = "command"` target with `rung = "lint"`, `"format"`, `"typecheck"` or `"check"`. `fastgate gate` runs it and reuses its pass. It does not replace a native unit for a source file FG9016 covers (`03_commands.md` § `fastgate gate`) | `02_config.md` § Lint, format and typecheck units; `12_worked-examples.md` § Command units on the gate's rungs |
-| a rung that no unit checks on purpose, such as typecheck in a Go project | `without = ["typecheck"]` under `[gate]`, because `fastgate gate` cannot pass while a rung has no unit (FG9014). A rung that holds any unit, a command unit included, cannot be listed there (FG2013) | `02_config.md` § Lint, format and typecheck units |
+A test that fails for now goes in `.fastgate/skip.yaml`, with the user's yes. Unity projects are not supported; leave one out and say so.
 
 ## 4. Verify
 
-1. Check the config, its project fragments and the lockfiles against Git's tracked files. `fastgate check` uses the index to find missing paths. Confirm Git tracks every shared config and `.fastignore` file (`02_config.md` § The project's `.fastgate/` folder).
-2. Run `fastgate check`. Fix errors before relying on selection. Inspect each warning. A tracked README may be intentional, while a tracked source file outside every boundary may reveal a missing path.
-3. Run `fastgate plan` to see the default targets. Use `fastgate plan --explain <path>` for a source file from each project, a shared input, an ignored doc and a forced include. Compare the result with the map from the survey.
-4. Compare each CI command with the target or unit that runs it. Match its features, flags and variables. Report any command that stays in CI.
-5. Run `fastgate run` to check the default targets. If a failure also occurs under the project's own command, report it as a project failure. Check dependencies and side effects before running opt-in suites, because `fastgate run --all` includes them.
-6. Check whether the reviewed declarations match the commit at `HEAD`. Staging alone does not establish reuse. For an uncommitted setup, report the fresh run and leave reuse unverified until the files land.
-7. Once committed, repeat the same run to verify reuse. A pytest or CTest suite whose tests disturb each other can need one run more, because fastgate learns which ones collide. For a target that runs again, inspect `fastgate why <target>`. See `04_reuse.md` § A target runs every time? for the checks to make.
-8. Use `fastgate run --changed HEAD` on a known edit to confirm which boundaries it reaches. Compare with `fastgate run <boundary> --changed HEAD` to verify the narrower selection. An ignored-only change can run zero tests.
-9. Run `fastgate gate --all` to check the automatic test targets and the configured check units. A lint or typecheck rung with no unit makes it exit 3 (FG9014) until `[gate] without` names that rung.
-10. For a large project, try `fastgate run --cache-shadow` to compare fresh results with eligible passes (`04_reuse.md` § How fastgate checks itself).
+1. `git add` the new files. `fastgate check`, and read each warning. A file in FG2049 is mostly fine, a code file outside every boundary is not.
+2. `fastgate plan` lists the checks. `fastgate plan --explain <path>` for one source file of each part, a shared file and a doc. Compare with the survey.
+3. Compare each CI command with the check that runs it: features, flags, variables. Name every command that stays in CI.
+4. `fastgate run`. When a test also fails under the project's own command, report it as a fault of the project. Look at what `when: asked` groups do before you start one, because they can reach real services.
+5. `fastgate check --reads <group>` for a group that opens files at run time, on Linux.
+6. Commit, and run the same again: everything answers from its pass. For a check that runs again, `fastgate why <check>` says why (`04_reuse.md`).
+7. Change one file, and `fastgate run --changed HEAD` runs what you expect.
+8. `fastgate gate --all`.
 
 Report the setup as working only when `fastgate gate --all` exits 0, and name the command.
 
 ## 5. Decide, record and ask
 
-`SKILL.md` § When you run this skill says what to decide alone, what to name in your reply and what to ask. A setup adds these.
+`SKILL.md` § What you decide says what to decide alone, what to name and what to ask. A setup adds these.
 
-Choose the workspace split, units for tools the project already pins and which suites to make opt-in.
+Name in your reply:
 
-Name these in your reply too, because each one leaves a check out of the usual run:
-
-- every suite that CI runs on each change and that you made opt-in or `affected`;
-- every CI command that no target runs.
+- every suite that CI runs on each change and that you gave `when: asked` or `change`, because no gate runs one with `asked`;
+- every CI command that no check runs.
 
 Ask the user before you:
 
-- change the project's own code, tests, CI or toolchain pins, such as marking tests `#[ignore]` or pinning an exact Rust release, because that changes how the project works without fastgate;
-- add an entry to `.fastgate/skip.toml`.
+- change the project's own code, tests, CI or pins, such as marking tests `#[ignore]` or pinning a Rust release;
+- add an entry to `.fastgate/skip.yaml`.
 
-End the reply with the targets and the boundaries each one covers, every choice you named, every warning that stays with its reason, and the verify commands with their results.
+End the reply with the boundaries and their checks, every choice that you named, every warning that stays with its reason, and the verify commands with their results.

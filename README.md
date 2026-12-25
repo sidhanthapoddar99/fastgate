@@ -40,10 +40,10 @@ A person may doubt a pass that looks odd and run it again. An agent takes the gr
 - **Everything counts:** your files, the tools and their versions, the settings and the environment.
 - **It looks twice.** The inputs are checked again after the run. If a file changed meanwhile, no pass is kept.
 - **It checks itself.** About one run in a hundred runs a skipped test anyway and compares.
-- **Unsure means run.** A target whose command uses SSH always runs. So does one whose command starts Docker, until you name the images it uses. fastgate does not see what a test reaches from its own code, such as a web service, so mark such a target with `cache-inputs = "never"`. It then runs every time, but for one case: a gate with nothing else to run answers for it from its last green run in a gate, for at most 24 hours, and says so.
+- **Unsure means run.** A check whose command uses SSH always runs. So does one whose command starts Docker, until you name the images it uses. fastgate does not see what a test reaches from its own code, such as a web service, so write `reuse: false` for such tests. They then run every time, but for one case: a gate with nothing else to run answers for them from their last green run in a gate, for at most 24 hours, and says so.
 - **"Could not run" is never green.** It has its own exit code, 3.
 
-`fastgate why <target>` says why something ran or was skipped, and `--no-cache` runs everything.
+`fastgate why <check>` says why something ran or was skipped, and `--no-cache` runs everything.
 
 ### When a test misbehaves
 
@@ -72,7 +72,7 @@ The price is small: about 2 seconds for ruff's 10,000 tests. Two tests that use 
   <img src="https://img.shields.io/badge/C%23-512BD4?style=flat-square&logo=dotnet&logoColor=white" alt="C#">
 </p>
 
-Anything else runs as a plain command, such as a shell script or another test tool.
+Anything else runs as a command of your own, such as a shell script or another test tool.
 
 ## Install
 
@@ -84,14 +84,14 @@ It picks the file for your system, shows the download as it comes, checks its SH
 
 A coding agent can install it too. Ask yours: *"Install fastgate with `curl -fsSL https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.sh | sh`, then set it up in this project."* The installer sees that an agent runs it, asks nothing, keeps the recommended settings, and tells the agent its next steps: the fastgate skill and `fastgate init`.
 
-To update it, run `fastgate update`. On Windows it installs nothing yet and names the file to download instead. fastgate looks for a newer release at most once a day, beside a run you start on a terminal and in `fastgate tui`, and tells you in one line; `general.check-updates = false` in `~/.fastgate/fastgate.toml` turns that off.
+To update it, run `fastgate update`. On Windows it installs nothing yet and names the file to download instead. fastgate looks for a newer release at most once a day, beside a run you start on a terminal and in `fastgate tui`, and tells you in one line; `check-updates: false` in `~/.fastgate/fastgate.yaml` turns that off.
 
-To remove it, run `fastgate uninstall`: it lists what goes, with sizes, and asks first. Each project's own `fastgate.toml` and `.fastgate/` stay.
+To remove it, run `fastgate uninstall`: it lists what goes, with sizes, and asks first. Each project's own `.fastgate/` stays.
 
 Then, in your project:
 
 ```sh
-fastgate init     # finds your tests and writes fastgate.toml and .fastgate/
+fastgate init     # finds your code and writes .fastgate/, a few lines of YAML
 fastgate run      # runs them
 fastgate run      # nothing changed, so it answers at once
 ```
@@ -100,7 +100,7 @@ The second run looks like this:
 
 ```console
 $ fastgate run
-fastgate run: green · 3 targets · 3 cases · reused from the last pass, nothing ran, `--no-cache` runs fresh · 85ms
+fastgate run: green · 3 checks · 3 cases · reused from the last pass, nothing ran, `--no-cache` runs fresh · 85ms · in shop (main)
 ```
 
 ### Teach your coding agent
@@ -198,24 +198,24 @@ The scripts are in [`scripts/bench/`](scripts/bench/).
 ### Where it does not help
 
 - **The first run** builds and tests everything, so it often takes about as long as your own command. In C and C++ it also fills the compile cache that fastgate's worktrees share, which makes abseil's next worktree 6.6× faster.
-- **After an edit, only Rust, Go, C and C++ run just what the edit can reach.** The other languages run the whole target again. pytest and Bun still finish sooner, because fastgate spreads their files over the cores. vite and metro do not: after an edit metro takes as long as its own command, and vite 15 to 18% longer. In Go, a small edit in prometheus takes 8.7 s against 7.5 s. If your tool can pick the related tests itself, as `vitest --changed` does, that is faster there today.
+- **After an edit, only Rust, Go, C and C++ run just what the edit can reach.** The other languages run the whole group of tests again. pytest and Bun still finish sooner, because fastgate spreads their files over the cores. vite and metro do not: after an edit metro takes as long as its own command, and vite 15 to 18% longer. In Go, a small edit in prometheus takes 8.7 s against 7.5 s. If your tool can pick the related tests itself, as `vitest --changed` does, that is faster there today.
 - **C# is not in the table.** Up to 0.7.0 a run with .NET's new test platform could end with exit 3 and `FG6021` on Linux, because the path of the temporary folder was too long for a socket. 0.7.1 repairs that, and Polly, a C# project, is measured with a later release.
-- **`__FILE__` in a C or C++ header names a relative path** in a CMake build, such as `../fastgate-checkout/include/log.h`, because that is how worktrees share their compiled files. A test that opens a file through a header's `__FILE__` may not find it, and then fails. Set `share-compiles = false` on such a target. A source file that names `__FILE__` itself keeps its whole path.
+- **`__FILE__` in a C or C++ header names a relative path** in a CMake build, such as `../fastgate-checkout/include/log.h`, because that is how worktrees share their compiled files. A test that opens a file through a header's `__FILE__` may not find it, and then fails. Set `share-compiles: false` in `.fastgate/languages/c.yaml` then. A source file that names `__FILE__` itself keeps its whole path.
 - **Four worktrees at once** share the machine's cores and memory, so some of them wait for others. metro's own command finishes sooner when four of it simply run side by side.
 
 ## Output written for agents, not eyes
 
 When no person sits at the terminal, tens of thousands of characters of passing lines only crowd the agent's context. When fastgate's output goes through a pipe, which is how coding agents read a command, it turns short by itself. You can ask for the same format by name with `--agent`, or get one document with `--json` on any command. The full log is always written to a file, so nothing is lost.
 
-Here is the real output for one broken test in [ruff](https://github.com/astral-sh/ruff):
+Here is the output for one broken test in [ruff](https://github.com/astral-sh/ruff):
 
 ```text
-fastgate run: 1 target · about 853 cases · about 1.2s
-fastgate run: red · 1 of 1 target failed · 853 cases, 1 failed · 2.7s · width 1.5 of 24 · idle 6%
-✗ source ruff_source_file line_index::tests::ascii_index crates/ruff_source_file/src/line_index.rs:754:9 assertion `left != right` failed
+fastgate run: 1 check · about 853 cases · about 1.2s
+fastgate run: red · 1 of 1 check failed · 853 cases, 1 failed · 2.7s · width 1.5 of 24 · idle 6% · in ruff (main)
+✗ source.unit ruff_source_file line_index::tests::ascii_index crates/ruff_source_file/src/line_index.rs:754:9 assertion: left [0], right [0]
   left: [0]
   right: [0]
-  rerun: fastgate run --no-fail-fast source --case 'ruff_source_file line_index::tests::ascii_index'
+  rerun: fastgate run --no-fail-fast source.unit --case 'ruff_source_file line_index::tests::ascii_index'
 next: fix crates/ruff_source_file/src/line_index.rs:754:9
 log: ~/.fastgate/logs/ruff-92baf5516513-8c61474c9a1a/logs/1797274407740-1319992/run.log
 ```
@@ -240,17 +240,17 @@ An agent does not work alone in one checkout anymore. Several share one machine,
 
 - **Reruns that cost almost nothing, even in a new worktree.** Passes travel across checkouts, branches and reverted changes, so every new worktree starts from what already passed. In ruff, that means 0.31 s instead of 46.1 s when nothing changed, 1.7 s instead of 46.2 s after a small edit, and 8 s instead of 298 s in a new worktree.
 - **One queue for every agent.** Ten agents can start tests at the same time. One queue shares the machine's cores and memory between all runs, so none of them crashes the others. `fastgate queue why` says what a waiting run waits for.
-- **Suites by name and dated skips.** Slow suites that agents should run only when asked, such as an end-to-end suite, are marked opt-in. `.fastgate/skip.toml` leaves one test out until a date, with a reason, and every run says so (Rust, pytest, CMake and per-file commands).
-- **Tests, lint, type checks and clean databases.** fastgate runs each language with your project's own tool. `fastgate gate` runs lint (rustfmt, Clippy, Ruff, Oxlint), type checks (tsc, mypy and more) and tests for your uncommitted changes in one go. One shared PostgreSQL server gives every test case a clean copy.
-- **Containers and servers for a test.** Describe a container, a Compose stack or a local server once, as [plain commands in a file](plugins/fastgate/skills/fastgate/references/18_resources.md). fastgate starts a private copy for each test that must run and removes it afterwards. An unchanged test starts nothing.
+- **Suites by name and dated skips.** Slow suites that agents should run only when asked, such as an end-to-end suite, carry `when: asked`. `.fastgate/skip.yaml` leaves one test out until a date, with a reason, and every run says so (Rust, pytest, CTest and commands that run once for each file).
+- **Tests, lint, type checks and clean databases.** fastgate runs each language with your project's own tool. `fastgate gate` runs lint (rustfmt, Clippy, Ruff, Oxlint), type checks (tsc, mypy and more) and tests for your uncommitted changes in one go, and your own commands beside them. One shared PostgreSQL server gives every test a clean copy.
+- **Databases, containers and servers for a test.** Describe a database, a Compose stack or a local server once, as [plain commands in a file](plugins/fastgate/skills/fastgate/references/18_resources.md). fastgate starts it when a test must run, shares it between runs and worktrees that want the same, gives each test fresh data where you ask for it, and ends it when nobody uses it. An unchanged test starts nothing.
 - **Old projects leave no trace.** `fastgate projects` lists what fastgate keeps of each project on your machine, its run graph included. `fastgate projects remove` shows what a removal would take, and takes it with `--apply`. It never touches the project's own folder. A project in a temporary folder goes by itself a week after its last run.
-- **Old Rust builds clean themselves up.** Cargo never removes the old incremental builds in `target/`. Once a day, after a run has given its answer, fastgate removes those that no build has used for at least two days, and it always keeps the newest eight of each crate (Linux). The builds that it keeps in its own folder for a checkout go when that checkout is gone. In the global config, `[retention] old-builds-after-days` sets the days (0 turns both cleanups off) and `old-builds-keep` the copies kept.
+- **Old Rust builds clean themselves up.** Cargo never removes the old incremental builds in `target/`. Once a day, after a run has given its answer, fastgate removes those that no build has used for at least two days, and it always keeps the newest eight of each crate (Linux). The builds that it keeps in its own folder for a checkout go when that checkout is gone. In `~/.fastgate/fastgate.yaml`, `retention.old-builds-after-days` sets the days (0 turns both cleanups off) and `retention.old-builds-keep` the copies kept.
 
 ## Known vulnerabilities, checked on your machine
 
-Every run and every gate compares the exact versions in your lockfiles with the public lists of known vulnerabilities, for Rust, npm, Bun, pnpm, yarn, Python, Go and .NET. There is nothing to set up, and it adds no visible time to an unchanged run. When it finds something, or could not check something, the answer ends with one line, and `fastgate vulnerabilities` gives each package, the version that fixes it and the advisory. A finding only warns, until the project sets `fail-on` under `[vulnerabilities]` in `fastgate.toml`. What could not be checked is called unknown, never safe.
+Every run and every gate compares the exact versions in your lockfiles with the public lists of known vulnerabilities, for Rust, npm, Bun, pnpm, yarn, Python, Go and .NET. There is nothing to set up, and it adds no visible time to an unchanged run. When it finds something, or could not check something, the answer ends with one line, and `fastgate vulnerabilities` gives each package, the version that fixes it and the advisory. A finding only warns, until the project writes `vulnerabilities: { fail-on: high }` in `.fastgate/fastgate.yaml`. What could not be checked is called unknown, never safe.
 
-**What it downloads.** No package name, project name or path leaves your machine. fastgate copies whole lists from [OSV](https://osv.dev) (`osv-vulnerabilities.storage.googleapis.com`), only for the languages your projects use: 3 to 39 MB for each language the first time. After that it fetches what changed, at most once a day, in a process of its own after a run's answer, and never in CI. The global config turns the download off with `refresh-days = 0`, and the whole check with `enabled = false`, both under `[vulnerabilities]`. Not checked: Go's standard library, packages from Git or a private registry, and npm's long history of malicious packages, which `npm-malware = true` adds.
+**What it downloads.** No package name, project name or path leaves your machine. fastgate copies whole lists from [OSV](https://osv.dev) (`osv-vulnerabilities.storage.googleapis.com`), only for the languages your projects use: 3 to 39 MB for each language the first time. After that it fetches what changed, at most once a day, in a process of its own after a run's answer, and never in CI. Under `vulnerabilities` in `~/.fastgate/fastgate.yaml`, `refresh-days: 0` turns the download off, and `enabled: false` the whole check. Not checked: Go's standard library, packages from Git or a private registry, and npm's long history of malicious packages, which `npm-malware: true` adds.
 
 ## One screen for the person watching over them
 
@@ -270,7 +270,7 @@ When agents run the tests on their own, you still need to see what the whole mac
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/tui-runs-dark.svg">
-    <img src="assets/tui-runs-light.svg" width="880" alt="fastgate's live view, page Runs: the runs of the last week with their result, project, what ran and how long it took. The detail of the selected run ends with its time line: a bar for the whole run and for each target, split into waiting, building and testing, which targets were reused, and a table with each one's threads, memory and disk writes.">
+    <img src="assets/tui-runs-light.svg" width="880" alt="fastgate's live view, page Runs: the runs of the last week with their result, project, what ran and how long it took. The detail of the selected run ends with its time line: a bar for the whole run and for each check, split into waiting, building and testing, which targets were reused, and a table with each one's threads, memory and disk writes.">
   </picture>
 </p>
 
@@ -297,14 +297,14 @@ The commands you and your agents use most:
 
 | Command | What it does |
 |---|---|
-| `fastgate init` | Writes `fastgate.toml` from your project, and one file for each group of paths with the tests it runs, in `.fastgate/boundaries/` |
-| `fastgate run` | Runs the default test targets that need a fresh pass |
-| `fastgate run --all` | Checks all boundaries, including targets normally run by name |
-| `fastgate run frontend api` | Checks only the named boundaries or targets |
+| `fastgate init` | Looks through your project and writes `.fastgate/`: one small file for each part of the code |
+| `fastgate run` | Runs the tests that need a fresh pass |
+| `fastgate run --all` | Runs every test, also those that normally run only by name |
+| `fastgate run web api.unit` | Runs only the tests of the part `web`, and the group `unit` of `api` |
 | `fastgate run --changed main` | Runs only what your branch can affect |
-| `fastgate gate` | Lint, type checks and tests for your uncommitted changes |
+| `fastgate gate` | Lint, format, type checks, tests and your own commands, for your uncommitted changes |
 | `fastgate run --dir <folder>` | Runs in another folder, as if you had gone there first. `--worktree <name>` does the same for a worktree. Both work on every command |
-| `fastgate why <target>` | Says why something ran or was skipped |
+| `fastgate why <check>` | Says why something ran or was skipped |
 | `fastgate queue why` | Says what a waiting run waits for |
 | `fastgate analyze` | Says where the time of the last seven days went, and what is worth doing about it. `analyze compare --fastgate 0.7.0 0.7.1` sets two versions side by side, and `analyze run <id>` explains one run |
 | `fastgate projects` | Lists every project with its runs and disk use. `projects remove` cleans up old and temporary ones; it shows what would go and deletes only with `--apply` |
@@ -313,51 +313,60 @@ The commands you and your agents use most:
 
 `fastgate report send` is the only command that sends a report anywhere, and it sends only through your own logged-in `gh`, so fastgate stores no token. Without `gh` it prints a new-issue link and the file to paste. A draft sends nothing about you or your project: with `gh` logged in, only the run's FG codes go out, to find open issues that may be the same. [The report guide](plugins/fastgate/skills/fastgate/references/11_report.md) says when an agent should report.
 
-Every project needs a `fastgate.toml`. Run `fastgate init` to generate a starting point, then review and commit the paths and inputs. Commands that check a project require this file. Machine commands such as `fastgate setup`, `fastgate queue`, `fastgate status --machine`, `fastgate update` and `fastgate uninstall` work anywhere.
+### The config
 
-### Project boundaries
+A project's config is a folder of small YAML files, `.fastgate/`. `fastgate init` writes the first ones, and for many projects they are all:
 
-A boundary groups paths and supplies settings to its targets. A target belongs to one boundary. Its own settings override the boundary, which overrides the project defaults. Overlapping paths belong to all matching boundaries. Use `uses` for a one-way dependency. Here an edit to packages/ui selects the browser tests. An edit to apps/web leaves the API alone.
-
-Each boundary is one file in `.fastgate/boundaries/`, named after it, with the targets that test it:
-
-```toml
-# .fastgate/boundaries/ui.toml
-paths = ["packages/ui/**"]
+```yaml
+# .fastgate/boundaries/api.yaml
+paths: [services/api/**]
+language: rust
 ```
 
-```toml
-# .fastgate/boundaries/frontend.toml
-paths = [
-    "apps/web/**",
-    "apps/admin/**",
-]
-uses = ["ui"]
-runner = "bun"
-budget = "30s"
+A **boundary** is one part of your code. These two lines give it lint, format, type check and tests, with the tools that the project already has, and every check is kept by itself. Write more only where the project differs. Here an edit in `packages/ui` also runs the tests of `web`, and a second group of tests gets a database:
 
-[target.browser]
-cwd = "apps/web"
+```yaml
+# .fastgate/boundaries/web.yaml
+paths: [apps/web/**]
+uses: [ui]                          # the files of another boundary count too
+language: typescript
+recipes: [types]                    # made first, when its schema changed
 ```
 
-```toml
-# .fastgate/boundaries/backend.toml
-paths = ["services/api/**"]
-include = ["services/api/docs/examples.md"]
+```yaml
+# .fastgate/boundaries/backend.yaml
+paths: [backend/**]
+language: rust
 
-[target.api]
-runner = "go"
-cwd = "services/api"
-reads = ["testdata/rates.json"]
+test:
+  unit: {}
+  database:
+    packages: [store]
+    ignored: only                   # the tests marked #[ignore]
+    resources:
+      - database.postgres: { refresh: each-test }    # a clean copy for each test
+
+custom:
+  licences:                         # a command of your own, in the same gate
+    type: check
+    run: [cargo, deny, check, licenses]
+    reads: [deny.toml, Cargo.lock]
 ```
 
-Use `fastgate run --changed main` to check affected boundaries. An unrelated change outside all boundaries adds nothing. By default, documentation, licences and changelogs do not count. Dependency directories, build output, editor files, caches and logs do not count either when Git does not track them; a tracked file counts unless a project rule excludes it. Set `docs = "include"` under `[boundaries]` in `fastgate.toml`, or in one boundary's file, to count documentation too. Put `.fastignore` at the project root or in a subfolder. Each file follows Git ignore rules in its own folder. Only exclude paths that no test reads. A boundary can add its own `ignore`. Run `fastgate config migrate` to move older settings and commit the result. Use `include` to bring an ignored input back. Lockfiles, installed dependency records, programs, settings, compiler inputs and explicit `reads` still count.
+| File | Holds |
+|---|---|
+| `.fastgate/fastgate.yaml` | the project's own settings, such as time limits. It may be empty |
+| `.fastgate/boundaries/<name>.yaml` | one part of the code: its files, its language, its checks |
+| `.fastgate/languages/<language>.yaml` | what is the same for every boundary of a language, such as the test tool |
+| `.fastgate/recipes/<name>.yaml` | how to make files that a check needs, such as generated types |
+| `.fastgate/resources/<name>.yaml` | a service that stays on while tests run, such as a database |
+| `.fastignore` | paths that no check reads |
 
-A project set up with 0.3.2 or older keeps these in `fastgate.toml`. Run `fastgate config migrate` once to convert it.
+`~/.fastgate/fastgate.yaml` holds the settings of your machine, such as how much of it stays free. `fastgate check` finds mistakes in all of them, and `fastgate config explain <key>` says what a key does and which file won. [The config guide](plugins/fastgate/skills/fastgate/references/02_config.md) has the rest, and [the templates](plugins/fastgate/skills/fastgate/templates/) are whole configs for common shapes of project.
 
-**Only declare a file irrelevant when the build and tests never depend on it.** Fastgate checks the project declaration against Git HEAD. A pass rests on two looks at the files a target counts, one before its run and one after, and a counted file that changed in between stores no pass. On Linux, while a test runs fresh, fastgate also watches the files Git ignores that the target does not already count. One that a test opened and that did not change counts by its content from then on, and FG2048 names it. One that a test read and that changed during the run stores no pass, and FG6038 names it. Declare such a file in `include` or `reads`, so that it counts on every system. Files Git tracks are not watched: a test that reads a tracked file outside its boundary, or a tracked doc, names it in `paths`, `include` or `reads`. What could not be watched gives one FG2051 warning, and the pass is still stored. On macOS and Windows the committed declaration stands alone, and FG2052 says so once per project. Rust doctest scans retain known file inputs and warn once with FG4022 if other inputs are uncertain. See [reuse and its limits](plugins/fastgate/skills/fastgate/references/04_reuse.md).
+**Name what fastgate can't see.** A pass counts every file of its boundary, what the compiler read, the tools and the settings. Caches, build output and documents such as Markdown and `docs/` don't count, unless `reads` names them: a test that opens `docs/guide.md` needs `reads: [docs/**]`. On Linux, fastgate also watches which ignored files a test opens. A file that a test opens somewhere else belongs in `reads`, and `fastgate check --reads <check>` finds it for you. See [reuse and its limits](plugins/fastgate/skills/fastgate/references/04_reuse.md).
 
-Fastgate warns about starting outside every boundary or selecting only other boundaries. Set `project-dir-check = false` under `[warnings]` to silence those two warnings. Separate switches cover code with no owner, tracked ignored paths, forced includes and unexpected reads. See [the configuration guide](plugins/fastgate/skills/fastgate/references/02_config.md).
+**From 0.8 or older:** the config was TOML then. Install 0.9 beside the old version, run `fastgate config migrate`, read what it would write, then run it with `--write`. [Moving a project](plugins/fastgate/skills/fastgate/references/22_from-0.8.md) has the steps.
 
 ## Other ways to install
 

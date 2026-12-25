@@ -66,7 +66,7 @@ pub(super) fn command() -> Command {
         }
     }
     Command::new("time")
-        .about("Show where the time went, by project, target, starter, day or hour")
+        .about("Show where the time went, by project, check, starter, day or hour")
         .long_about(
             "Split the time of the kept runs into rows by one thing: project, target, command, \
              worktree, starter, one session of an agent, day, or hour of the day. Each row tells \

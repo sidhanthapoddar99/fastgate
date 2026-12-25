@@ -107,7 +107,7 @@ fn into(request: &Request, main: &Path) -> fastgate_diag::Result<String> {
     let Some(into) = named else {
         return Err(refuse(
             &code::MERGE_NO_TARGET,
-            "no branch to land on: pass `--into <branch>`, or write `into = \"<branch>\"` under `[merge]`, or set `origin/HEAD`".into(),
+            "no branch to land on: pass `--into <branch>`, or write `merge: { into: <branch> }` in `.fastgate/fastgate.yaml`, or set `origin/HEAD`".into(),
         ));
     };
     if into == request.branch {

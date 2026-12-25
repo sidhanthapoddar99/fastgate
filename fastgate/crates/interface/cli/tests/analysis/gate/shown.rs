@@ -105,7 +105,7 @@ fn a_gate_that_stored_passes_answer_prints_no_progress() {
     };
     let first = run();
     assert_eq!(first.len(), 1, "{first:?}");
-    let begins = "fastgate gate: 1 target · ";
+    let begins = "fastgate gate: 1 check with tests · ";
     assert!(first[0].starts_with(begins), "{first:?}");
     assert_eq!(run(), [""; 0]);
 }

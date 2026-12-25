@@ -94,6 +94,12 @@ fn passes(config: &Config) -> bool {
     config.pass_env.iter().any(|name| name == VARIABLE)
 }
 
+/// Whether [`settle`] can change what this shell says of Rust, as far as the main folder tells
+/// without the config.
+pub fn may_replace(root: &Path) -> bool {
+    std::env::var_os(VARIABLE).is_some() && toolchain::pin(root).is_some()
+}
+
 /// What makes the project's pinned release the one of every Cargo that starts from this process.
 /// `None` when no release is pinned, when the folders of the Rust targets do not share one pin, when
 /// the project passes the shell's choice on, and when no variable makes the pinned one the compiler,

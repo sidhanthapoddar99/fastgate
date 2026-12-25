@@ -1,12 +1,16 @@
 //! Load only the rule files Git names. Its index supplies all tracked names, even below a
 //! Git-ignored folder. A hidden, untracked file can never narrow an input set.
-use super::{ConfigFile, FASTIGNORE, Found, PROJECT_FILE};
-use crate::{config::FastIgnore, git::Repo};
+use super::{ConfigFile, FASTIGNORE, Found, LOCAL_FOLDER, PROJECT_FOLDER};
+use crate::{
+    config::{FastIgnore, form::files},
+    git::Repo,
+};
+use fastgate_base::config_files::OLD_MAIN;
 use fastgate_base::fs::inspect::{self, Identity};
 use fastgate_diag::{Diagnostic, codes};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 pub(super) struct LoadedRules {
@@ -27,14 +31,16 @@ pub(super) fn load(root: &Path, found: &mut Found) -> fastgate_diag::Result<Load
     {
         let index = repo.index_identity();
         let mut paths = BTreeSet::from([
-            PROJECT_FILE.to_owned(),
+            OLD_MAIN.to_owned(),
             FASTIGNORE.to_owned(),
             ".fastgate/boundaries/".into(),
         ]);
-        for path in found.files.keys().filter_map(|p| p.strip_prefix(root).ok()) {
-            if (path.starts_with(".fastgate/boundaries") || path.starts_with(".fastgate/resources"))
-                && let Some(name) = fastgate_base::path::slashes(path)
-            {
+        // A check that starts one of them stops in a checkout where Git left it out.
+        let scripts = files::scripts(root);
+        let consulted = found.files.keys().filter_map(|p| p.strip_prefix(root).ok());
+        for path in consulted.chain(scripts.iter().map(PathBuf::as_path)) {
+            let own = path.starts_with(PROJECT_FOLDER) && !path.starts_with(LOCAL_FOLDER);
+            if own && let Some(name) = fastgate_base::path::slashes(path) {
                 paths.insert(name);
             }
         }

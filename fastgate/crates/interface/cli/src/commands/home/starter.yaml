@@ -1,0 +1,17 @@
+# fastgate on this computer, for every project. Nothing is set until you remove a `#`; the values
+# shown are the normal ones. `fastgate setup` sets the most used ones, and `fastgate help home-folder`
+# describes this folder.
+
+# What stays free for other programs. No run starts below the free disk space of disk-floor.
+# reserve:
+#   cpu: 25%
+#   disk-floor: 5%
+
+# How long one check and one single test may take. A project's own value wins.
+# checks:
+#   limit: 60m
+#   case-limit: 30s
+
+# Look once a day for a newer fastgate, and show hints after a run.
+# check-updates: true
+# show-insights: true

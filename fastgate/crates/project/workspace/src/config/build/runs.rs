@@ -6,7 +6,10 @@ use super::duration;
 mod case_prefixes;
 pub(in crate::config) mod data_readers;
 mod go;
+mod names;
 mod per_file;
+mod requests;
+mod rooted;
 mod suite;
 use super::paths::Paths;
 use super::resolve::location;
@@ -21,13 +24,15 @@ use crate::select::matcher::PatternSet;
 pub use data_readers::{DataReaders, Reader};
 use fastgate_base::env::RETIRED_SEED_ENV;
 use fastgate_diag::{Diagnostic, codes};
+pub use names::Names;
 pub use per_file::PerFile;
+pub use requests::Requests;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::Duration;
 pub(super) use suite::not_built;
-pub use suite::{Suite, SuiteTool, WorkerDatabase};
-pub(crate) use suite::{runner_is_built, suite_owns_flag};
+pub(crate) use suite::suite_owns_flag;
+pub use suite::{PytestWorkers, Suite, SuiteTool, WorkerDatabase};
 
 /// What one target runs, and how.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +40,10 @@ pub struct Run {
     pub kind: RunKind,
     /// Effective requirements of this test launch.
     pub resources: Vec<String>,
+    /// Variables of the tests whose text takes values from its services.
+    pub resource_env: BTreeMap<String, String>,
+    /// What each program of it gets for its own.
+    pub requests: Requests,
     pub cwd: Option<PathBuf>,
     /// A prefix every child runs under, such as a memory guard. Empty for none.
     pub wrap: Vec<String>,
@@ -184,12 +193,12 @@ impl RunKind {
     }
 
     /// The words the config gives the runner, which can hold credentials: a command's argv, the
-    /// Rust runner's filter and case wrapper, or a suite's launcher and tool arguments.
+    /// Rust runner's filter, case wrapper and flags, or a suite's launcher and tool arguments.
     pub fn arguments(&self) -> impl Iterator<Item = &String> {
         let words: [&[String]; 3] = match self {
             Self::Command { argv, .. } => [argv, &[], &[]],
             Self::PerFile(command) => [&command.argv, &[], &[]],
-            Self::Rust(rust) => [rust.filter.as_slice(), &rust.case_wrap, &[]],
+            Self::Rust(rust) => [rust.filter.as_slice(), &rust.case_wrap, &rust.flags],
             Self::Suite(suite) => [&suite.launcher, &suite.args, suite.tool.arguments()],
             Self::Go(_) | Self::Parts(_) => [&[], &[], &[]],
         };
@@ -250,6 +259,12 @@ impl RustGroup {
     pub fn either(&self) -> bool {
         self.only_held || self.guest
     }
+
+    /// Whether other targets have a share in this build, whose features can then reach the tests of
+    /// this one.
+    pub fn is_shared(&self) -> bool {
+        self.guest || self.members.len() + self.guests.len() > 1
+    }
 }
 
 /// What one member of a group asks of the group's build.
@@ -289,6 +304,9 @@ pub struct RustTest {
     pub filter: Option<String>,
     /// Sorted, disjoint module paths with their trailing `::`. Empty selects all modules.
     pub case_prefixes: Vec<String>,
+    pub names: Names,
+    /// More words for each of its test programs.
+    pub flags: Vec<String>,
     pub run_ignored: target::RunIgnored,
     /// Whether its tests may run side by side.
     pub parallel: bool,
@@ -410,9 +428,12 @@ pub(super) fn run_of(
     );
     let budget = budget_of(target, heavy, per_case, fast_budget, faults);
     let wrap = wrap_of(def.wrap.as_ref(), faults);
+    let (requests, resource_env) = Requests::of(def);
     let run = Run {
-        kind: kind?,
+        kind: kind?.rooted(paths.root_text()),
         resources: def.resources.as_deref().map(strings).unwrap_or_default(),
+        resource_env,
+        requests,
         cwd,
         wrap,
         env: paths.rooted(&def.env),
@@ -734,6 +755,8 @@ fn rust_kind(
         group: None,
     };
     let case_prefixes = case_prefixes::read(def, &build.targets, faults);
+    let names = names::read(def, &build.targets, faults);
+    faults.extend(suite::libtest::check(&def.args));
     let doc_only = def.doc.as_ref().is_some_and(|doc| doc.value);
     if let Some(doc) = def
         .doc
@@ -757,6 +780,8 @@ fn rust_kind(
         case_wrap: wrap_of(def.case_wrap.as_ref(), faults),
         filter: def.filter.as_ref().map(|f| f.value.clone()),
         case_prefixes,
+        names,
+        flags: strings(&def.args),
         run_ignored: def.run_ignored.unwrap_or_default(),
         parallel: side_by_side(def),
         data_readers: def
@@ -844,6 +869,7 @@ pub(super) fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnos
     let (command, rust) = (runner == Runner::Command, runner == Runner::Rust);
     let (go, parts) = (runner == Runner::Go, runner == Runner::Parts);
     let tool = runner.tool().is_some();
+    let clippy = runner == Runner::Clippy;
     let tests = command || rust || go;
     // Each key, whether the target sets it, and whether its runner reads it. A tool reads no `cwd`,
     // and is not refused one. What a suite's tool reads stands beside that tool.
@@ -872,7 +898,10 @@ pub(super) fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnos
         ("executable", def.executable.is_some(), tool),
         ("version", def.version.is_some(), tool),
         ("project-file", def.project_file.is_some(), tool),
-        ("args", !def.args.is_empty(), tool),
+        ("args", !def.args.is_empty(), tool || rust),
+        ("settings-args", !def.settings_args.is_empty(), false),
+        ("all-targets", def.all_targets.is_some(), clippy),
+        ("no-deps", def.no_deps.is_some(), clippy),
         ("parts", def.parts.is_some(), parts),
         ("per-file", def.per_file.is_some(), command),
         ("trimpath", def.trimpath.is_some(), go),

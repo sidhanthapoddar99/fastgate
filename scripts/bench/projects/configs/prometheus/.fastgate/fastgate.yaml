@@ -1,0 +1,10 @@
+# prometheus 2498042078: the main module, as `go test ./...` runs it. The two other modules with tests, compliance/
+# and documentation/examples/remote_storage/, are not part of that command.
+# What differs from what `fastgate init` writes:
+# - One boundary with every file, and `root` names the main module. init adds boundaries for the two other modules and
+#   for web/ui, which the own command does not run.
+# - One test takes longer than 30 s. .fastignore names what the tests leave behind, and the docs that they read.
+min-version: 0.9.0
+
+checks:
+  case-limit: 2m

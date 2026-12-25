@@ -9,6 +9,7 @@ TOOLS=(cargo-wasm fastgate)
 LEAF=regex-lite/src/lib.rs          # regex-lite is standalone: no other crate depends on it
 SHARED=regex-syntax/src/lib.rs      # the parser that regex-automata and regex are built on
 COMMENT='//'
+CODE_EDIT='#[doc(hidden)] pub const FASTGATE_BENCH: &str = "{note}";'   # the crate denies an item without docs
 # regex-cli and regex-capi are left out: the CLI needs processes and files, and capi is a C library.
 PACKAGES=(-p regex -p regex-syntax -p regex-automata -p regex-lite)
 # wasm32-wasip1 has no threads: these tests spawn them, and the abort ends their whole test binary.

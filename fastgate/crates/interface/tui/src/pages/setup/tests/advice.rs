@@ -21,13 +21,12 @@ fn taken(stage: &Stage) -> Vec<Vec<String>> {
 fn every_setting_says_its_recommended_value_or_who_decides() {
     let shown = stage(story(), "", WIDE.0, WIDE.1).screen(WIDE.0, WIDE.1);
     for (setting, says) in [
-        // Set to something else, not set, without a default, a list, and one that only the
-        // machine has and fastgate works out while it is unset.
-        ("log.keep", "50"),
-        ("│ budget ", "✓ recommended"),
-        ("parallel ", "up to project"),
-        ("│ tags ", "up to project"),
-        ("db.path", "✓ recommended"),
+        // Set to something else, not set, without a default, and one that only the machine has
+        // and fastgate works out while it is unset.
+        ("listed-runs", "1000"),
+        ("│ limit ", "✓ recommended"),
+        ("target-dir ", "up to project"),
+        ("log.dir", "✓ recommended"),
     ] {
         let row = line(&shown, setting);
         assert!(row.contains(says), "{setting}: {says}\n{row}");
@@ -36,13 +35,13 @@ fn every_setting_says_its_recommended_value_or_who_decides() {
 
 #[test]
 fn d_takes_the_recommended_value_of_one_setting_and_says_where() {
-    let mut stage = at_row(story(), "setting:log.keep", "d", WIDE);
-    assert_eq!(taken(&stage), [["log.keep".to_owned()]]);
+    let mut stage = at_row(story(), "setting:retention.listed-runs", "d", WIDE);
+    assert_eq!(taken(&stage), [["retention.listed-runs".to_owned()]]);
     let shown = stage.screen(WIDE.0, WIDE.1);
-    let said = "log.keep: the recommended value, saved in ~/.fastgate/fastgate.toml.";
+    let said = "retention.listed-runs: the recommended value, saved in ~/.fastgate/fastgate.yaml.";
     assert!(shown.contains(said), "{shown}");
     assert!(
-        line(&shown, "log.keep ").contains("✓ recommended"),
+        line(&shown, "listed-runs ").contains("✓ recommended"),
         "{shown}"
     );
     stage.press("d");
@@ -60,7 +59,7 @@ fn d_on_a_choice_of_setup_takes_its_recommended_option() {
 
 #[test]
 fn a_row_that_the_project_decides_takes_nothing() {
-    let stage = at_row(story(), "setting:test.parallel", "d", WIDE);
+    let stage = at_row(story(), "setting:languages.rust.target-dir", "d", WIDE);
     assert!(taken(&stage).is_empty());
     let shown = stage.screen(WIDE.0, WIDE.1);
     let said = "Nothing is recommended here (up to project).";
@@ -77,12 +76,15 @@ fn all_of_them_are_listed_first_and_esc_changes_nothing() {
         "{open}"
     );
     assert!(open.contains("16 cores (50%) → 24 cores (75%)"), "{open}");
-    assert!(line(&open, "100 → 50").contains("log.keep"), "{open}");
+    assert!(
+        line(&open, "2500 → 1000").contains("retention.listed-runs"),
+        "{open}"
+    );
     stage.press("esc");
     assert!(taken(&stage).is_empty(), "{:?}", stage.did);
     stage.press("D enter");
     assert!(matches!(stage.app().mode, Mode::Page));
-    let one_write = [["reserve.cpu".to_owned(), "log.keep".to_owned()]];
+    let one_write = [["reserve.cpu", "retention.listed-runs"].map(str::to_owned)];
     assert_eq!(taken(&stage), one_write);
     stage.press("D");
     assert!(matches!(stage.app().mode, Mode::Page), "nothing is left");

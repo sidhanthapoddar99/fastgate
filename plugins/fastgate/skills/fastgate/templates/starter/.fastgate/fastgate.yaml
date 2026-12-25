@@ -1,0 +1,19 @@
+# The first config of a repository that has no app yet, only its own scripts and the check that one
+# of them makes of the whole tree. The tree:
+#   scripts/check.sh   the repository's own check of its layout and settings. If yours has another
+#                      name, change `run` in boundaries/repo.yaml
+#   scripts/           the repository's other scripts
+#   AGENTS.md, README.md   read by no test
+# When the first app arrives, copy its boundary file from the template of its kind, such as
+# `python` or `bun-web`, take `gate` out of this file, and give the check in repo.yaml
+# `type: check`.
+min-version: 0.9.0
+
+gate:
+  without: [lint, typecheck]        # no app yet, so there is nothing to lint
+
+# A repository that lands work with `fastgate merge` names the branch that receives it:
+# merge:
+#   into: main
+#   version: [scripts/set-version.sh, "{base}"]     # {base}: the commit of `main` before the merge
+#   after: [scripts/after-merge.sh, "{commit}"]     # {commit}: the merge itself

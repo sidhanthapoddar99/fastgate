@@ -28,7 +28,7 @@ pub(crate) fn lines(doc: &Value) -> Vec<String> {
         let said = left.said(whose.as_deref().unwrap_or("it"));
         (!told).then(|| (left.waited_ms, format!("target `{name}`: {said}")))
     });
-    let room = [("target", "targets"), ("step", "steps")]
+    let room = [("target", "targets"), ("recipe", "steps")]
         .into_iter()
         .flat_map(|(kind, table)| rows(doc, table).map(move |row| (kind, row)))
         .filter_map(|(kind, row)| {

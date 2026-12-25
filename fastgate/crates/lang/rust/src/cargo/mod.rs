@@ -114,8 +114,8 @@ fn impact(
     packages: &[String],
     workspace: bool,
 ) -> Option<Reason> {
-    let (Some(graph), manifest) = catalog.for_manifest(manifest, packages.is_empty() && !workspace)
-    else {
+    let defaults = packages.is_empty() && !workspace;
+    let (Some(graph), manifest) = catalog.for_manifest(manifest, None, defaults) else {
         return Some(Reason {
             path: None,
             why: Why::CargoGraphUnavailable,

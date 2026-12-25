@@ -1,0 +1,16 @@
+# Makes the folder .sqlx/, with which SQLx checks its queries while there is no database. For the
+# short time that it runs, it starts a PostgreSQL with .fastgate/scripts/pg.sh. A group of tests
+# that builds the code waits for it with `recipes: [sqlx-prepare]`.
+request: { DB_PORT: port, DB_NAME: name }
+env:
+  DATABASE_URL: "postgres://postgres:test@127.0.0.1:{DB_PORT}/app"
+run:
+  - [sh, .fastgate/scripts/pg.sh, start]
+  - [sh, .fastgate/scripts/pg.sh, migrate, migrations]
+  - [cargo, sqlx, prepare, --workspace]
+cleanup:                            # also when a command failed
+  - [sh, .fastgate/scripts/pg.sh, remove]
+reads: [migrations/**]
+language: rust
+packages: [api]                     # the crates that hold the queries
+writes: [.sqlx/**]

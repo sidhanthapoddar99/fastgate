@@ -1,7 +1,7 @@
 //! A passing lint Clippy unit also proves that the modules it checked type-check, so the gate's
 //! typecheck rung credits those exact paths without a second Clippy unit.
 
-use super::{CONFIG, fs, git, project, report_with_env};
+use super::{CONFIG, LIB, fs, git, project, report, report_with_env};
 use crate::common::Sample;
 use serde_json::Value;
 
@@ -223,8 +223,41 @@ fn withdrawn(sample: &Sample) {
     let diagnostics = rung["details"]["diagnostics"].to_string();
     assert!(diagnostics.contains("FG9013"), "{rung}");
     assert!(
-        diagnostics.contains("changed before the typecheck rung ended: ")
+        diagnostics.contains("changed before typecheck ended: ")
             && diagnostics.contains("src/child.rs"),
         "{rung}"
     );
+}
+
+/// Clippy's lint checks the types, so a project of `.fastgate/` has no type check beside it. The
+/// command and the boundary's own words find the lint.
+#[test]
+fn typecheck_is_answered_by_the_lint_that_does_it() {
+    let sample = project();
+    let root = sample.dir.path();
+    fs::remove_file(root.join("fastgate.toml")).unwrap();
+    fs::remove_dir_all(root.join(".fastgate")).unwrap();
+    fs::create_dir_all(root.join(".fastgate/boundaries")).unwrap();
+    sample.write(".fastgate/fastgate.yaml", "checks: { limit: 15s }\n");
+    let boundary = "language: rust\npaths: [src/**, 'Cargo*', rust-toolchain.toml]\n";
+    sample.write(".fastgate/boundaries/api.yaml", boundary);
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-qm", "the new form"]);
+    let lint = |args: &[&str], exit| {
+        let doc = report(&sample, args, exit);
+        let units = doc["units"].as_array().unwrap();
+        assert_eq!(units.len(), 1, "{doc:#}");
+        assert_eq!(units[0]["name"], "api.lint", "{doc:#}");
+    };
+    sample.write("src/lib.rs", &format!("{LIB}// edit\n"));
+    lint(&["typecheck"], 0);
+    lint(&["typecheck", "api"], 0);
+    let out = sample.run_env(&["typecheck"], &[crate::common::LIGHT_JOBS]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("`api.lint` does the typecheck too"), "{text}");
+    let doc = report(&sample, &["lint", "api"], 0);
+    assert_eq!(doc["units"].as_array().unwrap().len(), 2, "{doc:#}");
+    sample.write("src/lib.rs", &format!("{LIB}// bad-type\n"));
+    lint(&["typecheck", "api"], 1);
+    report(&sample, &["typecheck", "web"], 2);
 }

@@ -145,6 +145,10 @@ pub struct ProjectFile {
     #[serde(default)]
     #[cfg_attr(feature = "schema", schemars(extend("propertyNames" = {"pattern": NAME_PATTERN})))]
     pub step: BTreeMap<String, Sourced<StepDef>>,
+    /// The blocks of the recipes, by their full names, such as `engine.wasm`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub recipe: BTreeMap<String, Sourced<super::recipe::BlockDef>>,
     /// Single cases that do not run until a day the project names. Every run that would have run
     /// one says so.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -228,6 +232,7 @@ pub const PROJECT_KEYS: &[&str] = &[
     "resource",
     "database",
     "step",
+    "recipe",
     "skip",
 ];
 

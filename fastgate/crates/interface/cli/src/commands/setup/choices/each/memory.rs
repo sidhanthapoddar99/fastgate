@@ -1,8 +1,8 @@
 //! Rust builds on the memory disk: off, the suggested room, or whole GiB set by hand, drawn
 //! against the machine's memory and what is in use now.
 
-use super::{global, no_sketch, offer, text};
-use crate::commands::setup::choices::{Def, Machine, Offer, plain};
+use super::{no_sketch, offer, text};
+use crate::commands::setup::choices::{Def, Machine, Offer, Spot, plain};
 use fastgate_tui::setup::{Meter, Row, Sketch};
 
 pub(in crate::commands::setup) fn ram(gib: u64, machine: &Machine) -> Def {
@@ -38,7 +38,7 @@ pub(in crate::commands::setup) fn ram(gib: u64, machine: &Machine) -> Def {
         )
     });
     Def {
-        spot: global("ram", "budget"),
+        spot: Spot::Home("ram.budget"),
         title: "Rust builds in memory",
         short: "Memory",
         helps: "Rust build output can live on the memory disk instead of your drive. It is only \
@@ -50,7 +50,6 @@ pub(in crate::commands::setup) fn ram(gib: u64, machine: &Machine) -> Def {
         shows: shows(gib, machine),
         options: [off, suggested].into_iter().chain(manual).collect(),
         recommended: 0,
-        also: None,
         names: plain,
         own: no_sketch,
     }

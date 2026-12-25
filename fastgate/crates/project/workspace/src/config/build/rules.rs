@@ -3,7 +3,7 @@
 use super::names::check_name;
 use super::resolve::location;
 use crate::boundary::Filter;
-use crate::config::de::Sourced;
+use crate::config::de::{Sourced, closest};
 use crate::config::keys::project::{ProjectFile, RuleDef};
 use crate::select::model::{Group, Name};
 use crate::select::{GroupEdges, Model, Pattern, Rule, RuleAction, RuleOrigin, Rung};
@@ -39,31 +39,20 @@ pub(super) fn boundaries(file: &ProjectFile, model: &mut Model, faults: &mut Vec
         }
         let source = location(boundary, faults);
         let (ignore, include) = Filter::globs(file, &boundary.value);
-        let (taken_back, paths): (Vec<_>, Vec<_>) = boundary
-            .value
-            .paths
-            .iter()
-            .cloned()
-            .partition(|path| path.value.starts_with('!'));
-        let taken_back: Vec<_> = taken_back
-            .into_iter()
-            .map(|mut path| {
-                path.value.remove(0);
-                path
-            })
-            .collect();
-        model.rules.push(Rule {
-            paths: patterns(&paths, faults),
-            except: patterns(&taken_back, faults),
-            action: RuleAction::Owner(name.clone()),
-            origin: RuleOrigin::Boundary {
-                name: name.clone(),
-                ignore,
-                include,
-                docs: Filter::docs(file, &boundary.value),
-            },
-            source: source.clone(),
-        });
+        for (paths, taken_back) in ordered(&boundary.value.paths) {
+            model.rules.push(Rule {
+                paths: patterns(&paths, faults),
+                except: patterns(&taken_back, faults),
+                action: RuleAction::Owner(name.clone()),
+                origin: RuleOrigin::Boundary {
+                    name: name.clone(),
+                    ignore: ignore.clone(),
+                    include: include.clone(),
+                    docs: Filter::docs(file, &boundary.value),
+                },
+                source: source.clone(),
+            });
+        }
         let edges = GroupEdges::Reaches(users.remove(name).unwrap_or_default());
         model.groups.insert(
             name.clone(),
@@ -76,16 +65,47 @@ pub(super) fn boundaries(file: &ProjectFile, model: &mut Model, faults: &mut Vec
     }
 }
 
+type Globs = Vec<Sourced<String>>;
+
+/// A list where the last entry that matches a file decides, as lists without an order: each run of
+/// plain globs with every `!` entry behind it. A file is in the list when it is in one of them.
+fn ordered(entries: &[Sourced<String>]) -> Vec<(Globs, Globs)> {
+    let taken = |entry: &Sourced<String>| {
+        let glob = entry.value.strip_prefix('!')?;
+        Some(Sourced {
+            value: glob.to_owned(),
+            ..entry.clone()
+        })
+    };
+    let runs = entries.chunk_by(|a, b| taken(a).is_some() == taken(b).is_some());
+    let mut at = 0;
+    let mut lists = Vec::new();
+    for run in runs {
+        at += run.len();
+        if run.first().and_then(taken).is_none() {
+            lists.push((
+                run.to_vec(),
+                entries[at..].iter().filter_map(taken).collect(),
+            ));
+        }
+    }
+    lists
+}
+
 fn dependents(file: &ProjectFile, faults: &mut Vec<Diagnostic>) -> BTreeMap<String, Vec<Name>> {
     let mut users: BTreeMap<String, Vec<Name>> = BTreeMap::new();
     for (name, boundary) in &file.boundary {
         let mut seen = BTreeSet::new();
         for used in &boundary.value.uses {
             if !file.boundary.contains_key(&used.value) {
-                faults.push(used.diagnostic(
-                    &BOUNDARY_BAD,
-                    format!("no boundary is called `{}`", used.value),
-                ));
+                let near = closest(&used.value, file.boundary.keys().map(String::as_str));
+                let near = near.map(|near| format!("; did you mean `{near}`?"));
+                let why = format!(
+                    "no boundary is called `{}`{}",
+                    used.value,
+                    near.unwrap_or_default()
+                );
+                faults.push(used.diagnostic(&BOUNDARY_BAD, why));
             } else if !seen.insert(&used.value) {
                 faults.push(used.diagnostic(
                     &BOUNDARY_BAD,
@@ -99,7 +119,7 @@ fn dependents(file: &ProjectFile, faults: &mut Vec<Diagnostic>) -> BTreeMap<Stri
             }
         }
     }
-    check_cycles(file, &users, faults);
+    check_cycles(file, faults);
     users
 }
 
@@ -131,36 +151,15 @@ fn add_targets(
     }
 }
 
-/// Remove dependency-free boundaries until none are left. A remaining edge leads to a cycle.
-fn check_cycles(
-    file: &ProjectFile,
-    users: &BTreeMap<String, Vec<Name>>,
-    faults: &mut Vec<Diagnostic>,
-) {
+fn check_cycles(file: &ProjectFile, faults: &mut Vec<Diagnostic>) {
     if !faults.is_empty() {
         return;
     }
-    let mut counts: BTreeMap<_, _> = file
-        .boundary
-        .iter()
-        .map(|(k, v)| (k.as_str(), v.value.uses.len()))
-        .collect();
-    let mut free: Vec<_> = counts
-        .iter()
-        .filter_map(|(&name, &n)| (n == 0).then_some(name))
-        .collect();
-    while let Some(name) = free.pop() {
-        for user in users.get(name).into_iter().flatten() {
-            let n = counts.get_mut(user.name.as_str()).expect("known boundary");
-            *n -= 1;
-            if *n == 0 {
-                free.push(user.name.as_str());
-            }
-        }
-    }
-    if let Some((&name, _)) = counts.iter().find(|(_, n)| **n > 0) {
-        let why = format!("the dependencies of `{name}` contain a cycle");
-        faults.push(file.boundary[name].child_diagnostic("uses", &BOUNDARY_BAD, why));
+    let names = file.boundary.keys().map(String::as_str);
+    let uses = |name: &str| file.boundary.get(name).map_or(&[][..], |at| &at.value.uses);
+    if let Some((circle, at)) = super::circle::circle(names, uses) {
+        let why = format!("these boundaries use each other in a circle: {circle}");
+        faults.push(at.diagnostic(&BOUNDARY_BAD, why));
     }
 }
 

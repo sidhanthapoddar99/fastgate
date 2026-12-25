@@ -125,8 +125,8 @@ fn spare(r: &Running) -> Option<String> {
     // A label with a space is no target, so it has no setting of its own.
     (r.charged && little && !r.target.contains(' ')).then(|| {
         format!(
-            "It holds {} threads and uses {}. If that is usual, a smaller threads in \
-             [target.{}] of its boundary's file lets other runs start sooner.",
+            "It holds {} threads and uses {}. If that is usual, `parallel: false` for {} in its \
+             boundary's file lets other runs start sooner.",
             r.threads,
             fmt::threads(used),
             r.target

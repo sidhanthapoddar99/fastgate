@@ -11,6 +11,7 @@ pub mod ids;
 mod lock_wait;
 pub(crate) use lock_wait::blocked;
 mod native;
+mod part;
 mod pool;
 mod pretty;
 pub(crate) mod shared;
@@ -96,8 +97,9 @@ fn had_room(
     {
         return Err(incomplete(
             ctx,
-            "the RAM build folder ran out of room, so the failed build says nothing about the \
-             code. Set `[ram] budget = \"0KiB\"` in the global config to build on disk",
+            "the build folder in memory ran out of room, so the failed build says nothing about \
+             the code. Write `ram: { budget: 0KiB }` in `~/.fastgate/fastgate.yaml` to build on \
+             disk",
         ));
     }
     Ok(())
@@ -168,7 +170,7 @@ impl Runner for RustRunner<'_> {
         sink: &mut dyn ResultSink,
     ) -> Executed {
         match self.run(ctx, filter, phase, sink) {
-            Ok(executed) => executed,
+            Ok(found) => part::reached(&self.settings.build, ctx.target, found),
             Err(why) => Executed::stopped(*why),
         }
     }
@@ -329,6 +331,7 @@ impl RustRunner<'_> {
         harness::Choice {
             mode: self.settings.run_ignored,
             prefixes: &self.settings.case_prefixes,
+            names: &self.settings.names,
             configured_filter,
             filter,
             left_out,
@@ -401,7 +404,10 @@ impl RustRunner<'_> {
         if !matches!(self.schedule, Schedule::Around(_)) {
             run.rows.extend(inventory.skipped);
         }
-        result(ids, run.rows, run.faults)
+        Executed {
+            warnings: run.warnings,
+            ..result(ids, run.rows, run.faults)
+        }
     }
 }
 

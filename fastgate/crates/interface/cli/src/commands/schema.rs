@@ -195,6 +195,10 @@ mod tests {
             .into_iter()
             .map(|path| format!("{}.json", path.replace(' ', "-")))
             .collect();
+        // A command that the help leaves out keeps its schema for as long as it runs.
+        let docs = crate::commands::ALL.iter().flat_map(|spec| spec.docs);
+        let docs = docs.filter(|doc| doc.schema.is_some());
+        names.extend(docs.map(|doc| format!("{}.json", doc.path.replace(' ', "-"))));
         names.insert("envelope.json".to_owned());
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../schemas/commands");
         let mut found = BTreeSet::new();

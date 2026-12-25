@@ -179,14 +179,14 @@ pub(super) fn gather(
     root: Option<&Path>,
 ) -> Found {
     let mut found = Found::default();
-    for area in [Area::Config, Area::Tui] {
-        let inside = PathBuf::from(area.name());
-        found.one(
-            home,
-            Part::Settings,
-            format!("home/{}", area.name()),
-            &inside,
-        );
+    let always = [Area::Config, Area::Tui].map(|area| PathBuf::from(area.name()));
+    let of_home = config
+        .iter()
+        .filter_map(|file| file.strip_prefix(&home.root).ok());
+    let others = of_home.filter(|inside| always.iter().all(|known| known != inside));
+    for inside in always.iter().map(PathBuf::as_path).chain(others) {
+        let name = format!("home/{}", slashed(inside));
+        found.one(home, Part::Settings, name, inside);
     }
     for file in config {
         if file.starts_with(&home.root) {

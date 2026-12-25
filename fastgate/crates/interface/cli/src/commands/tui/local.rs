@@ -81,7 +81,7 @@ impl fastgate_tui::Actions for Local {
         Ok(files.iter().map(|f| f.display().to_string()).collect())
     }
 
-    fn take_advice(&self, keys: &[String]) -> Result<Option<String>, String> {
+    fn take_advice(&self, keys: &[String]) -> Result<Vec<String>, String> {
         let located = self.located.as_ref().map_err(Clone::clone)?;
         super::catalogue::take_advice(&located.path, keys)
     }
