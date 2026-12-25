@@ -85,13 +85,13 @@ Runs four rungs in order, under one share of the machine:
 | A rung ends as | Meaning | The gate |
 |---|---|---|
 | `passed` | everything passed | goes on |
-| `no-work` | the changes reached nothing here, or `gate.without` leaves it out | goes on |
+| `no-work` | the changes reached nothing here, or the project has no such check | goes on |
 | `failed` | a check failed | stops with exit 1 |
 | `could-not-run` | a check has no result | runs the later rungs, then exits 3 |
 | `interrupted` | you stopped it | stops with exit 130 |
 | `not-run` | an earlier rung stopped the gate | |
 
-- **A rung that checked nothing must not read as green.** When the project has no lint or no type check at all, the rung is `could-not-run` and the gate exits 3 (FG9014). When that is on purpose, write `gate: { without: [lint] }`, and the verdict line names it.
+- **Code that no tool looked at has a line of its own**, such as `no tool in the project: lint of web`. The gate goes on, and the code is as good as unchecked. So tell the user, and propose the tool. When it is on purpose, write `lint: false` in the boundary, or `gate: { without: [lint] }` for the project.
 - **Every changed source file needs a built-in tool that looked at it** (FG9016): Rust, Python and TypeScript files in lint and type check, JavaScript in lint, and in type check when the `tsconfig.json` checks JavaScript. That holds for a tool that the project has. A `custom` does not count for it. A passing Clippy counts for both rungs. A Rust file that no `mod` line reaches is never covered: delete it or wire it in. For a gap that the project accepts, use `lint.except` or `typecheck.except` in the boundary. The rung then says `intentionally unchecked` with each file.
 - **All parts must read the same files.** When a file that a part read changes before the end, the gate exits 3 with FG9013, and names the file, the part and the time. Stop the edits and run it again: what still holds is reused. A file that no part reads may change. What to do when a test writes the file: `04_reuse.md` § Files that a run writes.
 - `--max-threads <n>` and `--max-memory <size>`, such as `8GiB`, keep one gate smaller than the queue would. Use them on a shared machine in place of `reserve`, which needs the user's yes.

@@ -4,63 +4,70 @@
 
 A new config. It is YAML in one folder, `.fastgate/`, and most of what an old one said now comes by itself: a part of your code needs two lines, where it lies and its language, and gets lint, format, type check and tests. Generated files, services and your own commands have a file of their own each.
 
-**Before you update:** 0.9.0 reads only the new files, and 0.8.1 is the last version that reads `fastgate.toml`. A project that has not moved stops with one error (`FG2057`) that names the way:
+**Before you update:** 0.9.0 reads only the new files, and 0.8.1 is the last version that reads `fastgate.toml`. A project that has not moved stops with one error (`FG2057`), and `fastgate config migrate` moves it:
 
-1. Keep 0.8.1 beside it for the projects that have not moved yet: `install.sh --version 0.8.1 --to ~/.local/share/fastgate-0.8.1`. Both share `~/.fastgate`.
+1. Keep 0.8.1 beside it for the projects that have not moved yet. Both share `~/.fastgate`:
+
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.sh \
+     | sh -s -- --version 0.8.1 --to ~/.local/share/fastgate-0.8.1 --yes
+   ```
+
 2. `fastgate config migrate` shows the new files and lists what it could not carry over. `fastgate config migrate --write` writes them. The old files stay.
 3. `fastgate check`, then `fastgate gate --all`. Compare the number of tests with your last run of 0.8.1.
-4. `fastgate config migrate --remove-old` takes the old files out. Commit both together.
+4. `fastgate config migrate --remove-old` takes the old files out, once Git holds them. Commit both together.
 5. `fastgate config migrate --global` does the same for `~/.fastgate/fastgate.toml`.
 
-Checks have new names, `<boundary>.<check>`, such as `api.unit` and `api.lint`. Change them in scripts, hooks and CI. Where a check has a new name, its passes, its usual times and its history begin anew, so the first run takes longer. The skill's page "From 0.8 to 0.9" has a table of every old key.
+**Checks have new names,** `<boundary>.<check>`, such as `api.unit` and `api.lint`. `fastgate run api` runs all tests of the boundary. Change the names in scripts, hooks and CI. Where a check has a new name, its passes, its usual times and its history begin anew, so the first run takes longer. The skill's page "From 0.8 to 0.9" has a table of every old key.
 
 Added
 
 - **Boundaries** (`.fastgate/boundaries/<name>.yaml`): `paths` and `language` are enough. fastgate finds each Cargo workspace, `pyproject.toml` and `package.json` below them. Without a `test`, all tests are one group, `unit`; write groups only where some tests need something of their own.
-- **Lint, format and type check come by themselves** when the project has the tool: always for Rust, else when the tool has settings in the project, stands in its packages or under `tools`. `fastgate check` names the ones that are missing. Python has no format check yet, and Go, C, C++ and C# have none of the three: a `custom` runs your own tool. Boundaries that share a root and settings are checked in one call. `lint: false` switches one off, `except` leaves files out, and `also` runs the same check once more, for example for Windows.
+- **Lint, format and type check come by themselves** when the project has the tool: always for Rust, else when the tool has settings in the project, stands in its packages or under `tools`. Python has no format check yet, and Go, C, C++ and C# have none of the three: a `custom` runs your own tool. Boundaries that share a root and settings are checked in one call. `lint: false` switches one off, `except` leaves files out, and `also` runs the same check once more, for example for Windows.
 - **Languages** (`.fastgate/languages/<language>.yaml`) hold what is the same for every boundary of a language: the tools and their versions, the build type, the time limit of one test.
 - **Recipes** (`.fastgate/recipes/<name>.yaml`) make files that a check needs, such as generated types or a WASM build. A recipe can have several blocks. Each one is kept by itself, and blocks that don't need each other run side by side.
-- **What a command names counts by itself.** Each file and folder in a command of a recipe, a service or a `custom` counts by its content, and so does each script behind it. `fastgate check` names what it can't follow. What a program opens beyond that has to stand in `reads`.
-- **Resources** (`.fastgate/resources/<name>.yaml`) are services that stay on while tests run: a database, a Compose stack, a program in the background, an account elsewhere. You write the commands, `run`, `ready`, `refresh` and `cleanup`, and fastgate gives them free ports and names (`request`). Runs and worktrees that want the same share one service. A group of tests says what it needs: the service as it is, fresh for itself (`refresh: true`), or a copy for each test (`refresh: each-test`).
+- **Resources** (`.fastgate/resources/<name>.yaml`) are services that stay on while tests run: a database, a Compose stack, a program in the background, an account elsewhere. You write the commands, `run`, `ready`, `refresh` and `cleanup`, and fastgate gives them free ports and names (`request`). Runs and worktrees that want the same share one service. A group of tests says what it needs: the service as it is, fresh for itself (`refresh: true`), or a copy for each test (`refresh: each-test`). Services need Linux with systemd; on macOS only a program in the background works.
 - **Fast copies for any service.** With `several: true` one call of your script makes many copies ahead of the tests.
-- **PostgreSQL as a script of your own.** The skill has `pg.sh`: a server in memory, your migrations once, and a copy of the result for each test. The login of a copy owns the copy and may make no other database.
-- **Your own commands** (`custom`) stand in the gate beside the others, as lint, type check, test or check. `each` runs one for each file, and `report: junit` judges each test of it alone.
-- **A free port, name or folder for each test program:** `request` in a group of tests or in a `custom`, for tests that start a server of their own. `after` names the groups that run first.
+- **PostgreSQL as a script of your own.** The skill has `pg.sh`: a server in memory, your migrations once, and copies of the result. The login of a copy owns the copy and may make no other database.
+- **Your own commands** (`custom`) stand in the gate beside the others, as lint, format, type check, test or check. `each` runs one for each file, and `report: junit` judges each test of it alone.
+- **A free port, name or folder for each test program:** `request` in a group of tests or in a `custom`, for tests that start a server of their own.
 - **A choice of Rust tests by name:** `only` picks modules or parts of names, `except` leaves some out, and both take several. So two groups can share a package.
 - `reuse` says which earlier passes count, `true`, `whole` or `false`, for the project, for a boundary or for one check.
 - **`fastgate check` names a forgotten `uses`** (`FG2068`): a Python, TypeScript or JavaScript test imports a file of a boundary that its own does not use, or a file that no boundary has. An edit to that file starts none of these tests, in 0.8.1 too, so write the line that the message names.
-- **A test file that nothing would run is an error**, such as a Vitest file in a project that shows no test tool. `test: false` says that fastgate should not run it. Names of your own, from `python_files` of pytest, `include` of Vitest or `testMatch` of Jest, count as well.
 - `strict: [unowned-code]` makes the gate red for a changed or new file that belongs to no boundary. Documents and files in `.fastignore` don't count.
 - `fastgate config schema` has a schema for each kind of file: `--boundary`, `--language <name>`, `--recipe`, `--resource`, `--skip` and `--home`.
 - **The skill is written anew for this form,** with pages on boundaries, recipes and resources, a page on moving from 0.8, templates for twelve kinds of project, and files that show every option with its normal value.
 
 Changed
 
+- **A gate no longer stops because the project has no linter or type checker.** 0.8.1 ended with exit 3 (`FG9014`) when the config had none. Now the gate goes on and names in one line what no tool looked at, and `fastgate check` says for each boundary which tool is missing.
+- **Clippy and rustfmt no longer need an exact release in `rust-toolchain.toml`.** 0.8.1 refused to run them without one (`FG9008`). Now the toolchain runs that Cargo would take, and what is in it counts for the pass, so after `rustup update` the checks run again.
+- **A test file that nothing would run is an error,** such as a Vitest file in a project that shows no test tool. fastgate also knows test names of your own, from `python_files` of pytest, `include` of Vitest or `testMatch` of Jest. `test: false` says that it should not run them.
 - **Words:** a time limit is `case-limit` for one test and `limit` for a whole check. The flags are `--case-limit` and `--limit`, and the variables `FASTGATE_CASE_LIMIT` and `FASTGATE_LIMIT`. `--budget`, `--timeout`, `FASTGATE_BUDGET` and `FASTGATE_TIMEOUT` still work.
 - `fastgate config show`, `fastgate config explain` and `--set` speak in the words of the files, with dots: `checks.case-limit`, `api.unit.limit`, `reserve.cpu`.
 - **An edit to a boundary, a recipe or a service asks only for the checks that use it.** After a change in `.fastgate/boundaries/web.yaml` the gate leaves `api` alone.
 - **The gate asks for each check whose kept pass counts a changed file,** also a file that only its `reads`, a recipe or a service names.
 - **A slow group has `when: asked`** and runs only by name or with `fastgate run --all`. A gate or a merge never starts one, also not with `gate --all`. It names those that the change reaches in one line: `not run: web.browser (when: asked). fastgate run web.browser`. This replaces the tiers: `--tier` and `FASTGATE_TIER` stop with an error that says so.
-- Commands of recipes and services see only `PATH`, `HOME` and a few more variables of your shell, those that you name in `checks.variables.keep`, and their own `env`. So a `DATABASE_URL` of yours never leads a test to a real database.
-- A service gets 3 GiB of memory in the queue's plan, or `resources.container-memory`, and what it was seen to use the next time. Its commands find the number in `$FASTGATE_MEMORY`.
+- Commands of recipes and services see only `PATH`, `HOME` and a few more variables of your shell, those that you name in `checks.variables.keep`, and their own `env`. So a `DATABASE_URL` of yours never leads them to a real database.
+- A service gets 3 GiB of memory in the queue's plan, or `resources.container-memory`, and more the next time when it was seen to use more. Its commands find the number in `$FASTGATE_MEMORY`.
 - `fastgate init` writes the new files, a few lines for each part of the project.
 - `~/.fastgate/fastgate.yaml` takes the place of the global `fastgate.toml`, and `.fastgate/local/` that of `fastgate.local.toml`.
 
 Removed
 
-- `fastgate.toml` and TOML files in `.fastgate/`. `fastgate config migrate` still reads them.
+- `fastgate.toml` and TOML files in `.fastgate/`. Only `fastgate config migrate` still reads them.
 - `[database.<name>]`: a database is a service now, and `config migrate` writes it with `pg.sh`. `fastgate db` leaves the help with it; `fastgate db gc --stop` still takes away the servers of an older fastgate.
 - `[[rule]]`, `[group]`, `reaches`, `covered-by`, `follows`, tiers and included config files. A boundary owns its files, `uses` hands an edit on, and `reads` names the rest.
+- `needs`: write `recipes`, `resources` or, where only the order counts, `after`.
 
 Fixed
 
+- **What a command names counts by itself.** After an edit to a file or a folder that only a command names, such as `sh tools/run.sh tools/words.txt`, 0.8.1 answered with the old pass, and for the script its gate did not ask for the check. Now each of them counts by its content, in a recipe, a service and a `custom`, and so does each script behind it. `fastgate check` names what it can't follow. What a program opens beyond that has to stand in `reads`.
 - **Code in a folder named `docs` counts.** 0.8.1 took a page such as `app/docs/page.tsx` for a document, so after an edit to it an old pass answered, and the gate said that there was nothing to do. Markdown, pictures and other files there still count only where `reads` names them.
-- **A warning of a tool no longer ends its check.** 0.8.1 stopped with exit 3 and `FG9004` when ruff warned that two rules exclude each other (`select = ["D"]`), when `rustfmt.toml` had a setting that only the nightly rustfmt knows, and at such words of mypy, ty, oxlint, oxfmt, `tsc` and Node. Now the exit code and the report decide. A file that ruff can't read is a finding (`E902`), whatever rules you pick.
-- **A Rust toolchain that changes behind the same name gives no old pass.** After `rustup update` moves `stable` to a newer release, the checks run again.
-- **A script or a folder that only a command of yours names counts for its check.** Before, an edit of it outside the boundary's paths could leave an old pass standing, and the gate did not ask for the check.
 - **Tests run again after an edit of their tool's settings above the boundary,** such as `conftest.py`, `pytest.ini` or `vitest.config.ts` in the main folder. In 0.8.1 the old pass answered.
-- **A TypeScript type check no longer stops at a folder that you may not open,** such as the data folder of a database (`FG9004`). It passes by the folder, as the other checks do.
-- **Many short calls to the system at once wait for their turn.** On a very busy computer a run could end with exit 3, although each of its tests was green.
+- **A warning of a tool no longer ends its check.** 0.8.1 stopped with exit 3 and `FG9004` when ruff warned that two rules exclude each other (`select = ["D"]`), when `rustfmt.toml` had a setting that only the nightly rustfmt knows, and at such words of mypy, ty, oxlint, oxfmt, `tsc` and Node. Now the exit code and the report decide. A file that ruff can't read is a finding (`E902`), whatever rules you pick.
+- **A TypeScript type check no longer stops at a folder that you may not open** (`FG9004`), such as the data folder of a database. It leaves the folder out, as the other checks do.
+- **A very busy computer no longer ends a run with exit 3 when fastgate asks the system many short questions at once.** They wait for their turn.
 
 ## 0.8.1
 

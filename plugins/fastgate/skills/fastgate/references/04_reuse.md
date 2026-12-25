@@ -52,7 +52,7 @@ A check that writes into a shared folder makes every check that reads the folder
 - **The tools:** the version of the runner, of each program that a command names, and what a version manager such as mise picks. A file, folder or script that a command names counts by its content.
 - **The packages:** `node_modules`, `vendor` and a Python environment by the record of the package manager.
 - **The variables** that the check sees (`02_config.md` § The variables that a check sees).
-- **Every lockfile, tool pin and Git settings file** of the main folder.
+- **The files that count for every check,** such as lockfiles and tool pins: `02_config.md` § What counts for a pass, and `.fastignore`.
 
 A lint, format or type check counts all files that its tool may open: its code, its settings files, and the name of every other file, because an import may lead to a new one. A warning is a finding, so a check that always prints one keeps no pass.
 
@@ -66,7 +66,7 @@ fastgate can't know every file that a test opens. Three things help:
 - `fastgate check --reads api.unit` lists every file that the group opens and that does not count, with the line to add. Run it for a group that opens files at run time.
 - Where neither helps, `reuse: false` runs the group each time.
 
-A file that Git tracks and that lies in another boundary is not watched, and neither is a doc, wherever it lies. Name a doc in `reads`, because `paths` and `uses` don't count docs. Name another file: in `reads` for one group, in `paths` or `uses` for the whole boundary.
+The watch looks at ignored files only. So name a file that Git tracks yourself: a doc in `reads`, because `paths` and `uses` don't count docs, and a file of another boundary in `reads` for one group, or that boundary in `uses`.
 
 macOS and Windows can't watch. There fastgate relies on the config alone, and FG2052 says so once.
 
@@ -165,7 +165,7 @@ In about one run in a hundred it runs one reused check again and compares. When 
 | FG6036 | a file of a reused check changed while the others ran. The run started the check once at the end; with exit 3 it could not | nothing, or name the file in `.fastignore` when no test reads it. After exit 3 run again |
 | FG6037 | a fresh run gave another result than the pass | trust the fresh one. Correct the flaky test, or find the cause under § What fastgate does not see |
 | FG6038 | an ignored file changed while a test could read it | § Files that a run writes |
-| FG2048 | a test opened an ignored file that nobody named | a `!` line in `.fastignore` when tests need it |
+| FG2048 | a test opened an ignored file that nobody named | name it in `reads` when tests need it. When it is a cache, name its folder in `.fastignore` |
 | FG2051 | some ignored files could not be watched | name the files that tests read in `reads`. The pass is stored all the same |
 
 ## Cargo's blind spots

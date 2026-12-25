@@ -82,7 +82,7 @@ A service with `run` stays on between runs, so the next run does not wait for it
 - Write a `cleanup` for everything that `run` starts, else nothing ends it.
 - Find what you end by the `name` of `request`. A fixed name such as `test-db` can belong to somebody else.
 - `fastgate resources status` lists what is on, `fastgate resources gc` ends what nobody uses.
-- Services need Linux with systemd. On macOS only a program with `background: true` works.
+- Services need Linux with systemd. On macOS only a program with `background: true` works, without a `cleanup` under `refresh`. On Windows none does.
 
 ## What a group of tests asks for: `refresh`
 
@@ -140,7 +140,11 @@ What the service counts, its tests count too. So an edit to a migration in `read
 
 ## Who shares a service
 
-Groups, runs and worktrees use one and the same service when they want the same: the same `reads`, scripts, commands, `env`, `args` and services before it. Four worktrees with the same migrations share one server, and one with a new migration gets its own, with its own port and name. A group with `refresh: true` gets one that nobody else holds, a second one if need be. A service with `writes` stays in its worktree, and one with `background: true` in its run.
+Groups, runs and worktrees use one and the same service when they want the same: the same `reads`, scripts, commands, `env`, `args` and services before it. Four worktrees with the same migrations share one server, and one with a new migration gets its own, with its own port and name.
+
+**Without `request` there is only one place for it,** so two versions can't run side by side. A new version ends the old one first, and waits while a run still uses that. Write `request`, and nobody waits.
+
+A group with `refresh: true` gets one that nobody else holds, a second one if need be. A service with `writes` stays in its worktree, and one with `background: true` in its run.
 
 ## Memory
 
@@ -158,7 +162,7 @@ When Linux kills a server for memory, a test is red for no fault of its own. A s
 - **`up --detach --wait`**, with a `healthcheck` in the file, waits until the service works. A short `start_interval` makes this fast.
 - **`COMPOSE_DISABLE_ENV_FILE: "1"`** in `env`, else Compose reads the `.env` beside the file.
 - **Data in `tmpfs`**, so nothing waits for a disk and no volume is left behind. End it with `down --volumes`, or `docker rm --force --volumes`.
-- **Name every file in `reads`**: the Compose file, each file that it includes or mounts, a Dockerfile.
+- **Name in `reads` what the Compose file leads to:** each file that it includes or mounts, a Dockerfile. The file itself counts when a command names it with `-f`.
 - **Pin the image**, such as `redis:8.6.10-alpine`. A tag such as `redis:8` is another image after the next pull, and fastgate does not see that.
 - Start a container without `--rm`, so that a server that died can still be asked why.
 

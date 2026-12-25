@@ -70,7 +70,7 @@ language: typescript
 | Go, C, C++, C# | none yet, use `custom` | none yet | none; the test build compiles the code |
 
 - **They come when the project has the tool:** its settings (`ruff.toml`, `[tool.ruff]`, `.oxlintrc.json`, `[tool.mypy]`, `tsconfig.json`), an entry in its packages, or a name under `tools` in the language's file. Rust always has them. `fastgate check` names the ones that are missing. fastgate installs nothing.
-- **The rules stay in the tool's own settings**, such as `ruff.toml`. fastgate has no key for them (FG2037).
+- **The rules stay in the tool's own settings**, such as `ruff.toml`. fastgate has no key for them.
 - **A tool is looked for** in `node_modules/.bin` and `.venv/bin` at the code's root and above it, then on `PATH`.
 - **Boundaries share one run.** Those of one language with the same root, `flags` and `platform` are checked in one call, which names the packages of these boundaries. It is then called `lint.<root>`, such as `lint.backend`; `lint.rust` when the root is the main folder; `lint.web-python` when two languages share a root. `api.lint` finds it all the same.
 - Lint and format wait for nothing, so they take no `recipes`.
@@ -129,8 +129,8 @@ fastgate does not leave a test out of one group because another one has it, so s
 
 | The boundary has | What happens |
 |---|---|
-| Python: a file `test_*.py` or `*_test.py` | `unit` runs it with pytest, also when the project names pytest nowhere. Without pytest the run fails and says how to install it |
-| TypeScript, JavaScript: a test file (`.test.`, `.spec.`, `_test`, `_spec`, `__tests__/`), and the project shows no test tool | FG2013. Name the tool in the language's file: `tools: { test: vitest }` |
+| Python: a file `test_*.py` or `*_test.py`, or one that `python_files` of pytest names | `unit` runs it with pytest, also when the project names pytest nowhere. Without pytest the run fails and says how to install it |
+| TypeScript, JavaScript: a test file (`.test.`, `.spec.`, `_test`, `_spec`, `__tests__/`, or a name from `include` of Vitest or `testMatch` of Jest), and the project shows no test tool | FG2013. Name the tool in the language's file: `tools: { test: vitest }` |
 | Python, TypeScript, JavaScript: a test file outside the folders of its projects | FG2013. Name the folder where it runs in `root`, beside the others |
 | Rust: `.rs` files, and no `Cargo.toml` of a package | FG2013. Add the package's `Cargo.toml` to `paths` |
 
@@ -144,9 +144,9 @@ fastgate does not leave a test out of one group because another one has it, so s
 |---|---|---|
 | `packages` | Rust, Go | normal: every package of the boundary |
 | `files` | Python, TypeScript, JavaScript | test files, or a folder with them, from the project's main folder. They belong to this boundary or to one that it `uses`, also through others. Any other is an error, because a pass would not count it |
-| `programs` | Rust | `lib`, `bins`, `tests` (all test files), `doc`, or the name of one test file |
+| `programs` | Rust | `lib`, `bins`, `tests` (all test files) or the name of one test file. `doc` needs a group of its own |
 | `features` | Rust | Cargo features |
-| `only`, `except` | Rust | modules such as `login::`, or parts of names. Elsewhere use `flags` of the tool, such as `flags: [-k, smoke]` for pytest |
+| `only`, `except` | Rust | modules such as `login::`, or parts of names. Elsewhere use `flags` of the tool, such as `flags: [-k, smoke]` for pytest. Go: § Go |
 | `ignored` | Rust | tests marked `#[ignore]`: `skip` (normal), `only`, `all` |
 | `project` | C# | the solution or project to test |
 | `tool` | TypeScript, JavaScript | `vitest`, `jest` or `bun`, when this group has another one than the language's file says |
@@ -161,22 +161,22 @@ fastgate does not leave a test out of one group because another one has it, so s
 | `reads`, `looks`, `writes` | § Files that a test reads |
 | `request` | a free `port`, a `name` that nobody else uses, or an empty `folder`, by the variable that gets it: `request: { API_PORT: port }`. Each program that fastgate starts gets its own. A Rust test is a program; pytest, Vitest and Jest run many tests in one |
 | `env`, `args` | variables, and values for `{name}`. `env: { TEST_DATABASE_URL: "{DATABASE_URL}" }` gives an exported variable another name, and `"{DATABASE_URL}?sslmode=disable"` adds to it. At the top of the boundary it holds for all groups |
-| `flags` | more words for the test program, but none that fastgate sets itself, such as `--nocapture` or `--test-threads` |
+| `flags` | more words for the test program, but none that fastgate sets itself, such as `--nocapture` or `--test-threads`. Not for Go |
 | `container-images` | images that the tests' own code starts, such as `["redis:8"]`. Without it such tests keep no pass (`04_reuse.md` § Containers) |
 
-**Only for an exception:** `description`, `root` (where the tests run; `files` still starts at the main folder), `limit`, `case-limit`, `parallel`, `reuse`, `wrap`, `build-type` (Rust, C, C#), `target-dir` (Rust), `runtime` (Vitest), `bunfig` and `isolate` (Bun), `split` (pytest), and `when`:
+**Only for an exception:** `description`, `root` (where the tests run; `files` still starts at the main folder; not for C), `limit`, `case-limit`, `parallel`, `reuse`, `wrap`, `build-type` (Rust, C, C#), `target-dir` (Rust), `runtime` (Vitest), `bunfig` and `isolate` (Bun), `split` (pytest), and `when`:
 
 | `when` | The group runs |
 |---|---|
 | `always` | in every run and gate that a change reaches, and in a run of everything |
 | `change` | only when a file that it reads changed |
-| `asked` | only when someone names it, `fastgate run web.browser`, or with `fastgate run --all`. For slow tests, and ones that reach a real service. A gate that a change of its files reaches says `not run: web.browser (when: asked)` |
+| `asked` | only when someone names it, `fastgate run web.browser`, or with `fastgate run --all`. For slow tests, and ones that reach a real service. No gate starts it. A gate that its change reaches says `not run: web.browser (when: asked)` |
 
 ## Files that a test reads
 
 fastgate sees by itself the files of the boundary and of `uses`, what a Rust or C build read, and on Linux many files that a test opens. Name the rest, because an edit to a file that nobody counts leaves an old pass standing:
 
-- `reads: [docs/**, testdata/orders.json]`: the content of these files counts, docs too, also with a glob. **`paths` never counts a doc** (Markdown, README, LICENSE, CHANGELOG, and what is no code in a folder `docs`), so a test that opens one needs this line, also when the doc lies in its own boundary. Else an edit to the doc leaves the old pass standing. A file that Git ignores needs its full name. `fastgate check --reads api.unit` finds what is missing (`02_config.md`).
+- `reads: [docs/**, testdata/orders.json]`: the content of these files counts. **A doc counts only here, never through `paths`,** also when it lies in the own boundary. `02_config.md` § What counts for a pass, and `.fastignore` says what a doc is. A file that Git ignores needs its full name. `fastgate check --reads api.unit` finds what is missing.
 - `looks: [.insta.yaml]`: only whether something is there counts.
 - `writes: [api/snapshots/**]`: files of the project that the tests write again. Without it a test that changes a counted file loses its pass (FG6038).
 
@@ -226,12 +226,12 @@ It takes these of a group of tests too, with the same meaning: `description`, `w
 A run over a change, such as `fastgate run --changed main`, takes these:
 
 1. Every check whose boundary holds a changed file, and those of the boundaries that use it, at any distance.
-2. Every check with the file in its `reads`, and those behind a recipe or a service that counts it.
+2. Every check that counts the file in another way: by its `reads`, by a command that names it, as settings of its test tool, or through a recipe or a service.
 3. Everything with `when: always`, when a lockfile or a toolchain file of the main folder changed.
 4. Within a group of Rust or Go tests, only the packages that the change reaches.
 5. For a file of the config: the checks that use the boundary, the recipe or the service in it. For any other file in `.fastgate/`, every check. Those whose settings are still the same answer from their pass.
 
-`fastgate plan --explain <path>` says what one path runs, and `fastgate why api.unit --changed main` says why. A file that belongs to no boundary and no `reads` runs nothing.
+`fastgate plan --explain <path>` says what one path runs, and `fastgate why api.unit --changed main` says why. A file that no check counts runs nothing.
 
 ## Languages
 
@@ -246,7 +246,7 @@ tools:
   test: bun                 # vitest, jest, bun
 ```
 
-Without a version any one runs, and its version counts for the pass. A tool that lies in another package, where fastgate does not look, is a `custom`.
+Without a version any one runs, and its version counts for the pass. The test tool takes no version here: pin it in the project's packages. A tool that lies in another package, where fastgate does not look, is a `custom`.
 
 `case-limit` stands in each of them: how long one test of this language may take.
 
@@ -260,7 +260,7 @@ Without a version any one runs, and its version counts for the pass. A tool that
 | `share-builds` | `auto`: worktrees take turns on build folders in fastgate's home, so a new one does not compile the outside packages again. `true`, `false` |
 | `profile` | how tests are compiled: `opt-level`, `debug` (normal `0`), `incremental`, `codegen-units`, `split-debuginfo`, and the same under `dependencies` and `package.<name>`. `debug: project` takes the value of `Cargo.toml` |
 
-- Commit `Cargo.lock` (FG6020), and pin one exact release with clippy and rustfmt in `rust-toolchain.toml` (FG9004).
+- Commit `Cargo.lock` (FG6020), and pin one exact release with clippy and rustfmt in `rust-toolchain.toml` (`02_config.md` § Which Rust a run uses).
 - A warning of clippy is red. One clippy run answers lint and type check, so Rust needs no `typecheck` of its own. Another system does: `lint: { also: { wasm: { platform: wasm32-unknown-unknown } } }`, with its standard library installed (`rustup target add`).
 - A snapshot or fixture is counted for the package that it lies in, and for those built from it. When another package reads it, write `reads` in the group.
 - Groups with the same settings share one build. A group with other `features` builds alone.
@@ -298,7 +298,7 @@ A JavaScript boundary takes these too. `javascript.yaml` holds only what differs
 
 `go.yaml` has `trimpath`: leave the folder's path out of the build, so that worktrees share it. Normal `true`. Write `false` when tests find their files through `runtime.Caller`.
 
-- Go's flags go in `env`: `GOFLAGS: "-race -tags=integration"`. `-run` and `-skip` there do nothing; use `only`.
+- Go's flags go in `env`: `GOFLAGS: "-race -tags=integration"`. A group takes `packages`, and no `flags`, `only` or `except` yet; `-run` and `-skip` in `GOFLAGS` do nothing. To run some tests by name, write a `custom`.
 - For lint write a `custom` with `go vet`, as the template `go` does.
 
 ### C and C++
