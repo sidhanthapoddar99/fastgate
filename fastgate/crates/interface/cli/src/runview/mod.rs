@@ -128,7 +128,7 @@ const MOST_NAMED: usize = 10;
 
 /// Resolves `asked` against `known` check names: an exact match wins, or a short name without `.`
 /// when exactly one `<boundary>.<name>` ends with it.
-pub(crate) fn resolve_name(asked: &str, known: &[String]) -> Result<String, Diagnostic> {
+pub(crate) fn resolve_name(asked: &str, known: &[String]) -> fastgate_diag::Result<String> {
     if known.iter().any(|k| k == asked) {
         return Ok(asked.to_owned());
     }
@@ -146,7 +146,8 @@ pub(crate) fn resolve_name(asked: &str, known: &[String]) -> Result<String, Diag
                 &code::UNKNOWN_TARGET,
                 format!("more than one check is named `{asked}`"),
             )
-            .note(format!("name one of: {}", matches.join(", "))));
+            .note(format!("name one of: {}", matches.join(", ")))
+            .boxed());
         }
     }
     let mut d = Diagnostic::error(&code::UNKNOWN_TARGET, format!("no check is named `{asked}`"));
@@ -155,7 +156,7 @@ pub(crate) fn resolve_name(asked: &str, known: &[String]) -> Result<String, Diag
     } else if known.len() <= MOST_NAMED {
         d = d.note(format!("the checks are: {}", known.join(", ")));
     }
-    Err(d)
+    Err(d.boxed())
 }
 
 /// The targets named on the command line, each checked against the config.
@@ -165,7 +166,7 @@ pub(crate) fn named(loaded: &Loaded, names: &[String]) -> Result<Picked, Failure
     for n in names {
         match resolve_name(n, &known) {
             Ok(name) => resolved.push(name),
-            Err(d) => faults.push(d),
+            Err(d) => faults.push(*d),
         }
     }
     if !faults.is_empty() {

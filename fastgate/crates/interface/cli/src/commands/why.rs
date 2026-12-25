@@ -145,7 +145,7 @@ fn resolve_why_target(
     match runview::resolve_name(asked, &known) {
         Ok(name) => Ok(name),
         Err(_) if recorded => Ok(asked.to_owned()),
-        Err(fault) => Err(fault.into()),
+        Err(fault) => Err((*fault).into()),
     }
 }
 
