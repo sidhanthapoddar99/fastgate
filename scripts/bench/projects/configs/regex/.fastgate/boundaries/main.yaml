@@ -1,0 +1,9 @@
+paths: [src/**, tests/**, build.rs]
+uses: [automata]
+
+custom:
+  regex:
+    type: test
+    run: [cargo, test, --target, wasm32-wasip1, --locked, --no-fail-fast, -p, regex]
+    reads: []
+    parallel: true

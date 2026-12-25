@@ -1,0 +1,5 @@
+# elysia 1.4.32: the folder that the project's test script names.
+# What differs from what `fastgate init` writes:
+# - One boundary with every file, and `root` names the package. init adds one for test/cloudflare.
+# - The own command is `bun test ./test`, so the group names that folder.
+min-version: 0.9.0

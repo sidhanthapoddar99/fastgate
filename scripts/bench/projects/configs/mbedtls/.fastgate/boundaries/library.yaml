@@ -1,0 +1,17 @@
+paths: ["**"]
+language: c
+root: .
+
+test:
+  unit:
+    # Every test program keeps a pass of its own. Besides its program, the libraries it loads, its working folder
+    # build/tests and the paths its command names, which fastgate counts itself, each suite opens
+    # ../framework/data_files/... through the build's link to that folder of the submodule; no suite opens another
+    # file by a name of its own (grep of tests/suites/*.data and *.function).
+    reads: [framework/data_files/**]
+    # The ctr_drbg, hmac_drbg and bignum suites each write one of these Git-ignored files and read it back, with the
+    # same bytes on every run. Each stays counted by its content.
+    writes:
+      - framework/data_files/ctr_drbg_seed
+      - framework/data_files/hmac_drbg_seed
+      - framework/data_files/mpi_write

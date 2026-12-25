@@ -11,6 +11,7 @@ PROJECTS = Path(__file__).resolve().parents[1] / "projects"
 
 
 class Gradle(unittest.TestCase):
+    # Each command names the config's form, as the harness does, so that no test needs a fastgate on PATH.
     def test_home_belongs_to_the_tool(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -18,6 +19,7 @@ class Gradle(unittest.TestCase):
             tool.mkdir(parents=True)
             command = r"""
 set -euo pipefail
+CONFIG_FORM=toml
 mise() { if [[ $1 == where ]]; then echo /fixture/java; fi; }
 source "$1/repos/junit5.sh"
 tool_env gradle "$2"
@@ -32,6 +34,7 @@ printf '%s\n' "$HOME" "${GRADLE_USER_HOME-}"
         with tempfile.TemporaryDirectory() as tmp:
             command = r"""
 set -euo pipefail
+CONFIG_FORM=toml
 original=$HOME
 mise() {
     [[ $HOME == "$original" ]] || return 99
@@ -52,7 +55,8 @@ tool_env fastgate "$2"
             subprocess.run(["git", "init", "-q", root], check=True)
             probe = r"""
 from pathlib import Path
-import adapter, sys
+import adapter, forms, sys
+forms.current = lambda: "toml"
 root = Path(sys.argv[1])
 (root / ".git/fastgate-bench-config").write_text("junit5\n")
 assert adapter.config_state("junit5", "fastgate", root)["config_reinstalled"]

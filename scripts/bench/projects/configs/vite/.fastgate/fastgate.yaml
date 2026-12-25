@@ -1,0 +1,7 @@
+# vite 1bec96efa: the unit suite. The end-to-end suite, which has a Vitest config of its own, is not part of the
+# comparison.
+# What differs from what `fastgate init` writes:
+# - One boundary with every file, and `root` names the folder of the unit suite's Vitest config, because the own
+#   command is one Vitest call there.
+# - `writes` names the files that the suite writes.
+min-version: 0.9.0

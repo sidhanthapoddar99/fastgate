@@ -1,0 +1,14 @@
+# Four Gradle test tasks. The reference arm excludes platform-tooling-support-tests
+# too, because it leaves nested builds running beyond the test command.
+# The checkout lock covers removing old reports, running one task and collecting
+# its XML. Worktrees have separate lock files. A thread count cannot provide that lock.
+# The adapter supplies a private Gradle home to both tools. Both use the tracked
+# init script and disable predictive selection. The supervised tasks run with
+# a single-use daemon and the Kotlin compiler in-process so their trees retire.
+# Main module edits select all four tasks. Test edits select their own task.
+
+min-version: 0.9.0
+id: junit5
+
+checks:
+  case-limit: 10m

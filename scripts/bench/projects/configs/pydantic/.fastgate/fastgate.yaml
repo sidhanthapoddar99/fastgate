@@ -1,0 +1,10 @@
+# pydantic 25159a9291: the root's pytest suite, as `pytest` runs it. pydantic-core/ has a suite of its own, which
+# that command does not run.
+# What differs from what `fastgate init` writes:
+# - One boundary with every file, and `root` names the project. init adds one for pydantic-core/.
+# - One test takes longer than 30 s, `writes` names the files that the tests write, and .fastignore counts the docs
+#   that the tests read: tests/test_docs.py runs the examples under docs/.
+min-version: 0.9.0
+
+checks:
+  case-limit: 1m

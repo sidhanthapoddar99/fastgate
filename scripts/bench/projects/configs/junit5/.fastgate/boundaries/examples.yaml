@@ -1,0 +1,10 @@
+paths: [documentation/**]
+uses: [modules]
+
+custom:
+  documentation:
+    description: "The user guide's example tests"
+    type: test
+    run: [flock, ./gradlew, bash, -ec, 'rm -rf -- documentation/build/test-results/test; status=0; ./gradlew -I bench.init.gradle.kts -Pjunit.develocity.predictiveTestSelection.enabled=false --no-daemon -Pkotlin.compiler.execution.strategy=in-process :documentation:test --rerun --console=plain || status=$?; python3 -I ./junit-merge.py "$FASTGATE_JUNIT" "documentation/build/test-results/test/*.xml"; exit "$status"']
+    report: junit
+    reads: []
