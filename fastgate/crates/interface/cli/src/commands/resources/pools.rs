@@ -274,5 +274,37 @@ pub(in crate::commands) fn reserve(
     }))
 }
 
+/// Whether `lease` and `databases` already cover every service and copy pool that `targets` need.
+pub(in crate::commands) fn covers_targets(
+    loaded: &Loaded,
+    home: &fastgate_store::Home,
+    project: &fastgate_store::ProjectId,
+    targets: &[String],
+    lease: &Lease,
+    databases: Option<&DatabaseWork>,
+) -> Result<bool, Failure> {
+    if loaded.project.resource.is_empty() || targets.is_empty() {
+        return Ok(true);
+    }
+    let budget = Budget::selected(loaded, targets, None)?;
+    let pool = pools(loaded, targets, false, None, 0);
+    if budget.bytes == 0 && !budget.has_pools() && pool.is_none() {
+        return Ok(true);
+    }
+    let grant = super::Grant::new(loaded, home, project, Some((lease, databases)));
+    if !budget.covered_by(loaded, project, lease, fastgate_run::session::ResourceGrant::memory(&grant))? {
+        return Ok(false);
+    }
+    if let Some(pool) = pool {
+        let Some(db) = databases else {
+            return Ok(false);
+        };
+        if !pool.groups.iter().all(|g| db.copies.contains_key(&g.target)) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests;

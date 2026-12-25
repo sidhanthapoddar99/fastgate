@@ -100,6 +100,8 @@ struct Earlier {
     waited: Waited,
     /// Why the gate begins again, for the one who watches it.
     why: String,
+    /// How many times the gate restarted to reserve services for late-starting checks.
+    service_retries: u8,
 }
 
 /// Selects the gate's work from the files as they are now, and supervises it.
@@ -356,7 +358,12 @@ impl Coordinator<'_, '_> {
         report: &mut Report,
         warnings: &mut Vec<Diagnostic>,
     ) -> Result<Option<Earlier>, Failure> {
-        let Earlier { held, stopped, .. } = earlier;
+        let Earlier {
+            held,
+            stopped,
+            service_retries,
+            ..
+        } = earlier;
         let in_vain = RefCell::new(earlier.waited);
         let loaded = &self.inputs.loaded;
         let queue = &self.queue;
@@ -437,6 +444,7 @@ impl Coordinator<'_, '_> {
                 stopped,
                 waited: in_vain.take(),
                 why: format!("{changed} while the gate waited, so it chose its work again"),
+                service_retries,
             }));
         }
         let databases = crate::commands::resources::pools::reserve(
@@ -471,6 +479,7 @@ impl Coordinator<'_, '_> {
             width: run::gate_width(loaded, &left, admission.test_only),
             targets: left.targets,
             before: stopped,
+            service_retries,
         };
         let ran = self.launch_worker(
             (&mut lease, &plan),
@@ -483,11 +492,23 @@ impl Coordinator<'_, '_> {
             open_ends::end_lost(place, id.as_str(), interrupt.requested());
         }
         in_vain.borrow_mut().reopen();
-        Ok(ran?.map(|stopped| Earlier {
-            held: None,
-            waited: in_vain.take(),
-            why: stopped.said().cause,
-            stopped: Some(stopped),
+        Ok(ran?.map(|retry| match retry {
+            worker::Retry::Memory(stopped) => Earlier {
+                held: None,
+                waited: in_vain.take(),
+                why: stopped.said().cause,
+                stopped: Some(stopped),
+                service_retries,
+            },
+            worker::Retry::ServiceReservation => Earlier {
+                held: None,
+                waited: in_vain.take(),
+                why: "a check with a service had to run after a file changed, so the gate \
+                      reserved its service"
+                    .into(),
+                stopped: None,
+                service_retries: service_retries + 1,
+            },
         }))
     }
 }

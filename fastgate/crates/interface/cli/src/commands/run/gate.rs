@@ -179,7 +179,16 @@ impl Tests<'_> {
         });
         moved.is_empty()
     }
+}
 
+/// Result of running a gate rung under the current lease.
+pub(in crate::commands) enum GateRun {
+    Done(Outcome),
+    /// A check that started late needs a service whose memory is not reserved on the current lease.
+    ReserveServices,
+}
+
+impl Tests<'_> {
     /// Runs what `answered` leaves of the rung inside the gate's `lease`. `looked` was taken before
     /// `answered` was settled.
     pub(in crate::commands) fn run(
@@ -187,13 +196,21 @@ impl Tests<'_> {
         ctx: &Ctx<'_>,
         (queue, lease): (&Queue, &Lease),
         (answered, looked): (&Answered, Mark),
-    ) -> Result<Outcome, Failure> {
+    ) -> Result<GateRun, Failure> {
         if !self.left(answered).targets.is_empty() {
-            let outcome = self.round(ctx, (queue, lease), answered)?;
+            let GateRun::Done(outcome) = self.round(ctx, (queue, lease), answered)? else {
+                return Ok(GateRun::ReserveServices);
+            };
             let look = || self.look(queue, &BTreeSet::new());
-            let again = |answered: Answered| self.round(ctx, (queue, lease), &answered);
+            let again = |answered: Answered| match self.round(ctx, (queue, lease), &answered)? {
+                GateRun::Done(outcome) => Ok(Some(outcome)),
+                GateRun::ReserveServices => Ok(None),
+            };
             let ctx = coordinator(ctx);
-            return last_round::after(&ctx, outcome, &self.picked.targets, look, again);
+            return match last_round::after_or(&ctx, outcome, &self.picked.targets, look, again)? {
+                Some(outcome) => Ok(GateRun::Done(outcome)),
+                None => Ok(GateRun::ReserveServices),
+            };
         }
         // `answered` speaks for the checkout as it was looked at, so it is looked at again only
         // after a process ran that may have written a file.
@@ -205,13 +222,15 @@ impl Tests<'_> {
             })
         };
         if moved.is_empty() {
-            return self.reused(ctx, answered);
+            return self.reused(ctx, answered).map(GateRun::Done);
         }
         let mut answered = answered.clone();
         answered.passes.retain(|name, _| !moved.contains_key(name));
-        let outcome = self.round(ctx, (queue, lease), &answered)?;
+        let GateRun::Done(outcome) = self.round(ctx, (queue, lease), &answered)? else {
+            return Ok(GateRun::ReserveServices);
+        };
         let left = answered.left(&self.picked.targets);
-        last_round::ended(&coordinator(ctx), outcome, &left, |_| ())
+        last_round::ended(&coordinator(ctx), outcome, &left, |_| ()).map(GateRun::Done)
     }
 
     /// Runs once what `answered` leaves of the rung.
@@ -220,18 +239,29 @@ impl Tests<'_> {
         ctx: &Ctx<'_>,
         (queue, lease): (&Queue, &Lease),
         answered: &Answered,
-    ) -> Result<Outcome, Failure> {
+    ) -> Result<GateRun, Failure> {
         let mut answered = answered.clone();
         let mut waited = self.waited.borrow().clone();
         waited.learn(&answered.waited);
         answered.waited = waited;
         let answered = &answered;
-        let outcome = self.with(&self.left(answered), Some(answered), |work| {
-            let databases = ctx
-                .run_worker
-                .as_ref()
-                .and_then(|plan| plan.databases())
-                .cloned();
+        let left = self.left(answered);
+        let databases = ctx
+            .run_worker
+            .as_ref()
+            .and_then(|plan| plan.databases())
+            .cloned();
+        if !crate::commands::resources::pools::covers_targets(
+            self.loaded,
+            self.home,
+            self.project,
+            &left.targets,
+            lease,
+            databases.as_ref(),
+        )? {
+            return Ok(GateRun::ReserveServices);
+        }
+        let outcome = self.with(&left, Some(answered), |work| {
             if let Some(tells) = self.tells {
                 tells.answered(answered.passes.keys());
                 tells.left(work.picked.targets.iter().map(String::as_str));
@@ -241,7 +271,7 @@ impl Tests<'_> {
         });
         // A target may have made what a tool waited for.
         self.waited.borrow_mut().reopen();
-        outcome
+        outcome.map(GateRun::Done)
     }
 
     /// What `answered` leaves of the rung.

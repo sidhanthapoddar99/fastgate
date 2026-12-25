@@ -133,7 +133,13 @@ impl Work<'_, '_> {
                 if step == Step::Test {
                     self.stands(&mut ladder)?;
                 }
-                self.rung(&mut ladder, step, &mut report.leaf_insight_memory)?
+                match self.rung(&mut ladder, step, &mut report.leaf_insight_memory)? {
+                    Some(row) => row,
+                    None => {
+                        report.needs_service_reservation = true;
+                        return Ok(());
+                    }
+                }
             };
             row.write_bytes = fastgate_exec::process::writes::by_ended_children()
                 .zip(written)
@@ -215,7 +221,7 @@ impl Work<'_, '_> {
         ladder: &mut Ladder<'_, '_>,
         step: Step,
         memory: &mut Vec<fastgate_analytics::insights::MemorySample>,
-    ) -> Result<Row, Failure> {
+    ) -> Result<Option<Row>, Failure> {
         let start = Instant::now();
         // The tests time their own stages.
         let _check = (step != Step::Test)
@@ -231,36 +237,46 @@ impl Work<'_, '_> {
                     ladder.ground.runs(picked);
                     ladder.stage = Some(Stage::Tests);
                 }
-                let outcome = self.test(ladder.lease, picked, memory);
+                let outcome = match self.test(ladder.lease, picked, memory) {
+                    Ok(run::GateRun::Done(outcome)) => Ok(outcome),
+                    Ok(run::GateRun::ReserveServices) => return Ok(None),
+                    Err(failure) => Err(failure),
+                };
                 let row = Row::outcome(step, outcome, start.elapsed());
-                Ok(row.telling(&older))
+                Ok(Some(row.telling(&older)))
             }
-            _ => Ok(self.check_rung(ladder, start)),
+            _ => self.check_rung(ladder, start),
         }
     }
 
     /// The row of the check rung, selected from the tree as this rung finds it, which is the tree
     /// the worker selected from while no process ran since and no file moved.
-    fn check_rung(&self, ladder: &mut Ladder<'_, '_>, start: Instant) -> Row {
+    fn check_rung(&self, ladder: &mut Ladder<'_, '_>, start: Instant) -> Result<Option<Row>, Failure> {
         ladder.stage = Some(Stage::Check);
         if self.inputs.mark.quiet() && ladder.ground.still() {
             return self.check_row(ladder, self.inputs, start);
         }
         match self.inputs.current(self.args, self.mode) {
             Ok(current) => self.check_row(ladder, &current, start),
-            Err(failure) => Row::outcome(Step::Check, Err(failure), start.elapsed()),
+            Err(failure) => Ok(Some(Row::outcome(Step::Check, Err(failure), start.elapsed()))),
         }
     }
 
     /// The row of the check rung, with its command units, selected from `inputs`.
-    fn check_row(&self, ladder: &mut Ladder<'_, '_>, inputs: &Inputs, start: Instant) -> Row {
+    fn check_row(
+        &self,
+        ladder: &mut Ladder<'_, '_>,
+        inputs: &Inputs,
+        start: Instant,
+    ) -> Result<Option<Row>, Failure> {
         let row = Row::outcome(Step::Check, inputs.check(), start.elapsed());
         let commands = inputs.commands(self.mode, Step::Check.units(), None);
         match commands.transpose() {
-            Some(picked) => {
-                row.with_commands(self.commands_row(ladder, Step::Check, (inputs, picked), start))
-            }
-            None => row,
+            Some(picked) => match self.commands_row(ladder, Step::Check, (inputs, picked), start) {
+                Some(cmd_row) => Ok(Some(row.with_commands(cmd_row))),
+                None => Ok(None),
+            },
+            None => Ok(Some(row)),
         }
     }
 
@@ -270,7 +286,7 @@ impl Work<'_, '_> {
         ladder: &mut Ladder<'_, '_>,
         (step, kind): (Step, Kind),
         start: Instant,
-    ) -> Result<Row, Failure> {
+    ) -> Result<Option<Row>, Failure> {
         let prepared = ladder.picks.map(|picks| kind.of(picks));
         let given = (ladder.clippy.as_mut(), &mut ladder.ground);
         let (outcome, reached) = self
@@ -291,7 +307,10 @@ impl Work<'_, '_> {
                     self.stands(ladder)?;
                 }
                 ladder.stage = Some(Stage::Commands(step));
-                Some(self.commands_row(ladder, step, (self.inputs, picked), start))
+                match self.commands_row(ladder, step, (self.inputs, picked), start) {
+                    Some(cmd_row) => Some(cmd_row),
+                    None => return Ok(None),
+                }
             }
             None => None,
         };
@@ -301,10 +320,10 @@ impl Work<'_, '_> {
             }
             _ => native,
         };
-        Ok(match commands {
+        Ok(Some(match commands {
             Some(commands) => native.with_commands(commands),
             None => native,
-        })
+        }))
     }
 
     /// The row of the command units of `step`, run by the test runner inside the gate's lease.
@@ -314,10 +333,10 @@ impl Work<'_, '_> {
         step: Step,
         (inputs, picked): (&Inputs, Result<Picked, Failure>),
         start: Instant,
-    ) -> Row {
+    ) -> Option<Row> {
         inputs.repo.offer_listing();
         let older = older_of(&picked);
-        let outcome = picked.and_then(|picked| {
+        let outcome = match picked.and_then(|picked| {
             ladder.ground.runs(&picked);
             let tests = run::Tests {
                 borrows: false,
@@ -327,8 +346,12 @@ impl Work<'_, '_> {
             let looked = Mark::now();
             let answered = tests.look(self.queue, self.drawn);
             tests.run(self.ctx, (self.queue, ladder.lease), (&answered, looked))
-        });
-        Row::commands(step, outcome, start.elapsed()).telling(&older)
+        }) {
+            Ok(run::GateRun::Done(outcome)) => Ok(outcome),
+            Ok(run::GateRun::ReserveServices) => return None,
+            Err(failure) => Err(failure),
+        };
+        Some(Row::commands(step, outcome, start.elapsed()).telling(&older))
     }
 
     /// The run of `picked`, test targets or the command units of a rung, selected from `inputs`.
@@ -438,9 +461,10 @@ impl Work<'_, '_> {
         lease: &Lease,
         picked: Result<Picked, Failure>,
         memory: &mut Vec<fastgate_analytics::insights::MemorySample>,
-    ) -> Result<Outcome, Failure> {
+    ) -> Result<run::GateRun, Failure> {
         let picked = picked?;
-        run_selected_tests(&picked, || {
+        let mut reserve = false;
+        let outcome = run_selected_tests(&picked, || {
             let before = self.ctx.gate_times.map_or(0, |times| lock(times).len());
             let tests = self.tests(self.inputs, &picked);
             let looked = Mark::now();
@@ -450,14 +474,25 @@ impl Work<'_, '_> {
                 Some(answered) => (answered, looked),
                 None => (self.answered, self.inputs.mark),
             };
-            let outcome = tests.run(self.ctx, (self.queue, lease), given)?;
+            let outcome = match tests.run(self.ctx, (self.queue, lease), given)? {
+                run::GateRun::Done(outcome) => outcome,
+                run::GateRun::ReserveServices => {
+                    reserve = true;
+                    return Ok(Outcome::new());
+                }
+            };
             if let Some(times) = self.ctx.gate_times {
                 let times = lock(times);
                 let own = times[before..].iter();
                 memory.extend(own.filter_map(|run| run.memory.clone()).take(128));
             }
             Ok(outcome)
-        })
+        })?;
+        if reserve {
+            Ok(run::GateRun::ReserveServices)
+        } else {
+            Ok(run::GateRun::Done(outcome))
+        }
     }
 }
 

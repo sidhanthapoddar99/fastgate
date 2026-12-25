@@ -83,20 +83,35 @@ pub(in crate::commands::run) fn after(
     look: impl FnOnce() -> Answered,
     again: impl FnOnce(Answered) -> Result<Outcome, Failure>,
 ) -> Result<Outcome, Failure> {
+    let outcome = after_or(ctx, outcome, targets, look, |answered| again(answered).map(Some))?;
+    Ok(outcome.expect("again always returns Some"))
+}
+
+/// As [`after`], letting `again` return `Ok(None)` to stop and ask the supervisor for a fresh
+/// reservation (e.g., when a late-starting check needs a service not covered by the current lease).
+pub(in crate::commands::run) fn after_or(
+    ctx: &Ctx<'_>,
+    outcome: Outcome,
+    targets: &[String],
+    look: impl FnOnce() -> Answered,
+    again: impl FnOnce(Answered) -> Result<Option<Outcome>, Failure>,
+) -> Result<Option<Outcome>, Failure> {
     if outcome.exit_code(ctx.json) != 3 {
-        return Ok(outcome);
+        return Ok(Some(outcome));
     }
     let printed = emit::result(ctx.json, &ctx.path[0], Ok(outcome));
     let Some(first) = First::of(&document(ctx, &printed)?) else {
-        return Ok(Outcome::supervised(printed));
+        return Ok(Some(Outcome::supervised(printed)));
     };
     let answered = look();
     let left = answered.left(targets);
     if left.is_empty() || !left.iter().all(|name| first.moved.contains(name)) {
-        return Ok(Outcome::supervised(printed));
+        return Ok(Some(Outcome::supervised(printed)));
     }
-    let last = again(answered)?;
-    ended(ctx, last, &left, |document| first.complete(document))
+    let Some(last) = again(answered)? else {
+        return Ok(None);
+    };
+    ended(ctx, last, &left, |document| first.complete(document)).map(Some)
 }
 
 /// The `outcome` of the last round, which started `left` once more, with what `complete` adds.

@@ -332,6 +332,73 @@ impl Budget {
         Ok(())
     }
 
+    pub(in crate::commands) fn has_pools(&self) -> bool {
+        !self.pools.is_empty()
+    }
+
+    /// Whether `lease` and `ordinary` already reserve every service and pool this budget needs.
+    pub(in crate::commands) fn covered_by(
+        &self,
+        loaded: &Loaded,
+        project: &fastgate_store::ProjectId,
+        lease: &Lease,
+        ordinary: u64,
+    ) -> std::result::Result<bool, Failure> {
+        if self.bytes == 0 && self.pools.is_empty() {
+            return Ok(true);
+        }
+        if !fastgate_exec::isolation::host::COPIES_SHARE_GRANT && lease.external_memory() == 0 {
+            return Ok(false);
+        }
+        if ordinary < self.minimum() {
+            return Ok(false);
+        }
+        if self.pools.is_empty() {
+            return Ok(true);
+        }
+        self.pools_covered(loaded, project, lease)
+    }
+
+    fn pools_covered(
+        &self,
+        loaded: &Loaded,
+        project: &fastgate_store::ProjectId,
+        lease: &Lease,
+    ) -> std::result::Result<bool, Failure> {
+        let ask = &lease.record().ticket.ask;
+        let (dir, prefix) =
+            repository(&loaded.root).unwrap_or_else(|| (loaded.root.clone(), String::new()));
+        let scope = (dir.as_path(), prefix.as_str());
+        for (name, (bytes, slot)) in &self.pools {
+            let reserved = match Sharing::of(loaded, name) {
+                Some(sharing) => {
+                    let start = sharing
+                        .map_err(fault)?
+                        .start(lease.store(), project.as_str(), scope)
+                        .map_err(fault)?;
+                    ask.shared_memory
+                        .iter()
+                        .find(|(id, _)| id.starts_with(&start))
+                        .map(|(id, b)| (id.clone(), *b))
+                }
+                None => {
+                    let id = service_id(lease.store(), project.as_str(), scope, name, *bytes)
+                        .map_err(fault)?;
+                    ask.shared_memory.get(&id).map(|b| (id, *b))
+                }
+            };
+            let Some((id, _)) = reserved.filter(|(_, b)| *b >= *bytes) else {
+                return Ok(false);
+            };
+            if let Some(slot) = slot
+                && ask.slots.get(&pool(name, &id)).is_none_or(|g| g.count < slot.count)
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// The least the run can do anything with. The queue may start an ask it sized itself on less
     /// than the ask, but no container shrinks with it.
     fn least(&self, ceiling: u64) -> u64 {

@@ -100,6 +100,10 @@ pub(super) struct Report {
     /// What the verdict line says of a Rust other than the pinned one.
     #[serde(skip)]
     pub(super) other_rust: Vec<String>,
+    /// Set by a gate worker when a check with a service started late and needs a fresh lease
+    /// that reserves its service's memory.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) needs_service_reservation: bool,
     #[serde(skip)]
     measured_insight_work: bool,
 }
@@ -144,6 +148,7 @@ impl Report {
             judged: None,
             no_tool: NoTool::default(),
             other_rust: Vec::new(),
+            needs_service_reservation: false,
             measured_insight_work: false,
         }
     }
@@ -157,6 +162,7 @@ impl Report {
         self.rungs = Rungs::none_ran();
         self.lease = None;
         self.lost_stages = None;
+        self.needs_service_reservation = false;
     }
 
     /// Tells what `failed` on its rung in a worker that was stopped before it told. How the rest of
@@ -284,6 +290,7 @@ impl Report {
         self.insight_memory
             .extend(worker.leaf_insight_memory.into_iter().take(128));
         self.failure = worker.failure;
+        self.needs_service_reservation = worker.needs_service_reservation;
         self.pending_timings.extend(worker.pending_timings);
         match worker.trace {
             Some(trace) => {
@@ -310,7 +317,10 @@ impl Report {
         let stopped = self.rungs.iter().any(|row| row.status.stops());
         self.rungs.whole()
             && Step::ALL.iter().all(could)
-            && (stopped || self.failure.is_some() || self.asked().iter().copied().all(ran))
+            && (stopped
+                || self.failure.is_some()
+                || self.needs_service_reservation
+                || self.asked().iter().copied().all(ran))
     }
 
     pub(super) fn add(&mut self, diagnostics: impl IntoIterator<Item = Diagnostic>) {
