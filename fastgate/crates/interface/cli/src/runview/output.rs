@@ -215,6 +215,9 @@ fn fields(
         ),
     ];
     fields.extend(run_graph.map(|counts| ("run_graph", counts)));
+    if let Some(not_asked) = super::not_asked::NotAsked::of(s.picked.asked.clone()) {
+        fields.push(("only_when_asked", not_asked.document()));
+    }
     if !s.set_overrides.is_empty() {
         fields.push(("set", json!(s.set_overrides)));
     }

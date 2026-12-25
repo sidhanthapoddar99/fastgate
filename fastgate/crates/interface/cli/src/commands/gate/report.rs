@@ -21,7 +21,6 @@ mod costs;
 mod day_old;
 mod insights;
 mod ladder;
-mod not_asked;
 mod older;
 mod publish;
 mod row;
@@ -30,9 +29,9 @@ mod vulnerabilities;
 
 use ladder::Rungs;
 
+pub(super) use crate::runview::not_asked::NotAsked;
 pub(super) use day_old::{Again, DayOld};
 pub(in crate::commands) use ladder::Step;
-pub(super) use not_asked::NotAsked;
 pub(super) use publish::Kept;
 pub(in crate::commands) use row::passing_status;
 pub(super) use row::{Row, Status};

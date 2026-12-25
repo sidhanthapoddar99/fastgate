@@ -2,7 +2,7 @@
 
 Project commands look for `.fastgate/fastgate.yaml` from the current folder upward. `fastgate <command> --help` lists every flag and exit code. `fastgate help --json` prints every command, flag, default, example, exit code and variable of the installed version, and `fastgate help <command> --json` those of one. Look a flag up there before you use one that this skill does not name, because the program describes its own version.
 
-- **Names.** A check is called `<boundary>.<check>`: `api.unit`, `api.lint`, `web.typecheck`. A boundary's name alone means all its tests, and a short name such as `unit` works on its own when only one check in the project has it. Boundaries of one language that share a root share one lint, called `lint.<root>`, such as `lint.crates`; `api.lint` finds it too. In messages and in `--json`, a *target* is a group of tests or a `custom`, and a *unit* a lint, format or type check.
+- **Names.** A check is called `<boundary>.<check>`: `api.unit`, `api.lint`, `web.typecheck`. A boundary's name alone means its tests that run without being asked (leaving out `when: asked` groups and naming them in one line), and a short name such as `unit` works on its own when only one check in the project has it. Boundaries of one language that share a root share one lint, called `lint.<root>`, such as `lint.crates`; `api.lint` finds it too. In messages and in `--json`, a *target* is a group of tests or a `custom`, and a *unit* a lint, format or type check.
 - **`--set key=value`** changes one setting for one run, in the words of the files: `--set checks.case-limit=5s`, `--set api.unit.limit=20m`. `--case-limit 5s` and `--limit 20m` are short for the whole run.
 - **`--config <path>`** names another `.fastgate/fastgate.yaml`.
 - **Variables of the shell** change commands without a flag: `FASTGATE_CASE_LIMIT`, `FASTGATE_LIMIT`, `FASTGATE_CONFIG`, and `FASTGATE_HOME`, the folder in place of `~/.fastgate`. Look with `env | grep FASTGATE_` when a command does not do what this skill says.
@@ -49,7 +49,7 @@ Runs tests, and judges each one against its time limit. A test with no result is
 | To | Use |
 |---|---|
 | run one group, also one with `when: asked` | `fastgate run web.browser` |
-| run all tests of a boundary, and one more group | `fastgate run web api.unit` |
+| run the automatic tests of a boundary (leaving out `when: asked`), and one more group | `fastgate run web api.unit` |
 | run what a change reaches | `--changed main` |
 | keep that to one boundary | `fastgate run web --changed main` |
 | run every test of the project, also `change` and `asked` | `fastgate run --all`, or `fastgate --all` |

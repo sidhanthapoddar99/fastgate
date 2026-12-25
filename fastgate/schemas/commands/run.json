@@ -188,6 +188,16 @@
           "items": { "type": "string" },
           "description": "The `--set <key>=<value>` overrides passed to this run, in command-line order."
         },
+        "only_when_asked": {
+          "description": "The checks with `when: asked` that a named boundary or change reached and that this run left out. Absent when there are none.",
+          "type": "object",
+          "properties": {
+            "targets": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+            "line": { "type": "string", "description": "The same in words, as the run prints it." }
+          },
+          "required": ["targets", "line"],
+          "additionalProperties": false
+        },
         "truncated": {
           "type": "boolean",
           "description": "Some failure details exceed the output limits. The logs hold the rest."

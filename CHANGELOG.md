@@ -10,6 +10,7 @@ Fixed
 - A non-Rust data file inside another Cargo crate listed in a boundary's `paths` no longer pulls that crate into the boundary's Cargo packages, while editing the file still selects the boundary's checks.
 - `fastgate check` now reports a missing `bunfig` file relative to the folder where the tests run (skipping files made by a recipe), and the skill template and docs match that path.
 - `except` covering a whole Cargo package now removes that package from Clippy's lint and type check calls.
+- `fastgate run <boundary>` now leaves out groups with `when: asked`, naming them in one line as `fastgate gate` does, and exits 2 naming them when every group in the boundary has `when: asked` (start them by full name or with `fastgate run --all`).
 
 ## 0.9.1
 

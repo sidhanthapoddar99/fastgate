@@ -171,7 +171,7 @@ fastgate does not leave a test out of one group because another one has it, so s
 |---|---|
 | `always` | in every run and gate that a change reaches, and in a run of everything |
 | `change` | only when a file that it reads changed |
-| `asked` | only when someone names it, `fastgate run web.browser`, or with `fastgate run --all`. For slow tests, and ones that reach a real service. No gate starts it. A gate that its change reaches says `not run: web.browser (when: asked)` |
+| `asked` | only when someone names it, `fastgate run web.browser`, or with `fastgate run --all`. For slow tests, and ones that reach a real service. Neither `fastgate gate` nor `fastgate run <boundary>` starts it, and both say `not run: web.browser (when: asked)`; a boundary with only `when: asked` groups is an error naming them |
 
 ## Files that a test reads
 
