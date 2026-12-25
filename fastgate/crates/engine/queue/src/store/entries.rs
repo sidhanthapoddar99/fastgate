@@ -16,7 +16,10 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
+
+/// Poll interval while waiting for retiring entries to clear.
+const RETIRE_POLL: Duration = Duration::from_millis(50);
 
 /// A waiting run touches its ticket at every check. One untouched this long is stopped or stuck:
 /// it keeps its place, but the plan keeps no room for it until it checks again.
@@ -135,6 +138,33 @@ impl Scan {
             .count()
     }
 
+    /// Whether every live entry that blocks `update` or `uninstall` is retiring.
+    pub(crate) fn only_retiring(&self) -> bool {
+        if self.retiring.is_empty()
+            || !self.tickets.is_empty()
+            || !self.stalled.is_empty()
+            || !self.damaged.is_empty()
+        {
+            return false;
+        }
+        let retiring: BTreeSet<_> = self
+            .retiring
+            .iter()
+            .filter_map(|path| super::run_of(path))
+            .collect();
+        let mut active = false;
+        for live in &self.leases {
+            if live.lease.kept_service() {
+                continue;
+            }
+            if !retiring.contains(live.lease.run()) {
+                return false;
+            }
+            active = true;
+        }
+        active
+    }
+
     pub(crate) fn registered(&self, id: &fastgate_schedule::model::Registration) -> Option<&Live> {
         self.leases
             .iter()
@@ -214,6 +244,15 @@ impl Store {
         }
         scan.cancels = self.cancels()?;
         Ok(scan)
+    }
+
+    /// Like [`Self::scan`], waiting up to the retirement grace when only retiring entries remain.
+    pub fn scan_settled(&self) -> fastgate_diag::Result<Scan> {
+        settle_retiring(
+            fastgate_exec::isolation::job::presence::GRACE,
+            RETIRE_POLL,
+            || self.scan(),
+        )
     }
 
     /// Reads every lease, and neither the tickets nor the cancels, for a decision about running
@@ -369,6 +408,33 @@ impl Store {
             }
         }
         Ok(out)
+    }
+}
+
+/// Waits up to `grace` when only retiring entries remain in the queue, returning immediately as
+/// soon as nothing is retiring or anything else is live or unreadable.
+pub(crate) fn settle_retiring(
+    grace: Duration,
+    poll: Duration,
+    mut scan: impl FnMut() -> fastgate_diag::Result<Scan>,
+) -> fastgate_diag::Result<Scan> {
+    let mut current = scan()?;
+    if !current.only_retiring() {
+        return Ok(current);
+    }
+    // Count the grace from after the first scan so a job whose retirement clock started during
+    // that scan has reached its full grace by the final scan.
+    let deadline = Instant::now() + grace;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Ok(current);
+        }
+        std::thread::sleep(poll.min(left));
+        current = scan()?;
+        if !current.only_retiring() {
+            return Ok(current);
+        }
     }
 }
 
