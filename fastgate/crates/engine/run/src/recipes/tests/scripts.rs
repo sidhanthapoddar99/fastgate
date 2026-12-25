@@ -165,7 +165,7 @@ fn an_ignored_script_named_by_a_recipe_selects_and_reruns_it() {
         ("build/gen.sh", "echo gen >> \"$1\"\necho one > gen.out\n"),
     ];
     let project = reading(
-        "reads = ['in']",
+        "reads: [in]",
         "['sh', 'build/gen.sh', 'RAN']",
         "echo one > gen.out",
         &files,

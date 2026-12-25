@@ -47,7 +47,7 @@ fn an_edit_of_what_a_block_made_is_seen_however_writes_name_it() {
         let (name, path) = (format!("way{at:02}"), format!("way{at:02}/{file}"));
         blocks += &format!(
             "  {name}:\n\
-             \x20   run: [sh, -c, 'echo {name} >> RAN; mkdir -p $(dirname {path}); cp in {path}']\n\
+             \x20   run: [sh, -c, 'echo ways.{name} >> RAN; mkdir -p $(dirname {path}); cp in {path}']\n\
              \x20   reads: [in]\n\
              \x20   writes: ['{name}/{way}']\n"
         );

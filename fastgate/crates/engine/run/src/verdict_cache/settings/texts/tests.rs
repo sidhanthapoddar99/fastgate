@@ -27,11 +27,11 @@ impl Language for Counting {
 fn project(dir: &Path) -> Loaded {
     let write = |file: &str, text: &str| std::fs::write(dir.join(file), text).expect("a file");
     std::fs::create_dir_all(dir.join(".fastgate/boundaries")).expect("a folder");
-    write(".fastgate/boundaries/all.toml", "paths = ['**']\n");
-    for file in ["fastgate.toml", "own.config", "web.config"] {
+    write(".fastgate/boundaries/all.yaml", "paths: ['**']\n");
+    for file in [".fastgate/fastgate.yaml", "own.config", "web.config"] {
         write(file, "");
     }
-    let main = dir.join("fastgate.toml");
+    let main = dir.join(".fastgate/fastgate.yaml");
     committed_checkout(dir);
     load(&LoadOptions::files_only(Find::File(main))).unwrap_or_else(|why| panic!("{why:#?}"))
 }

@@ -48,7 +48,7 @@ fn a_record_that_is_too_large_costs_only_its_own_recipe() {
                  for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17; do mkdir -p large/$d; \
                  cd large/$d; done 2>/dev/null; touch $(seq 5200)']\n\
                  reads: [in]\nwrites: ['large/**']\n";
-    let small = "depends-on: [large]\nrun:\n  - [sh, -c, 'echo small >> RAN; cp in small']\n\
+    let small = "recipes: [large]\nrun:\n  - [sh, -c, 'echo small >> RAN; cp in small']\n\
                  reads: [in]\nwrites: [small]\n";
     let files = [("in", "1\n"), ("beside", "1\n")];
     let project = Project::new(
