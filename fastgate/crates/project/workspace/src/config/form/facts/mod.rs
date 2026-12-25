@@ -22,6 +22,8 @@ use std::sync::Arc;
 
 /// As many folders are listed in the time that a thread takes to start.
 const FOLDERS_FOR_A_THREAD: usize = 12;
+/// As many files are read and parsed in the time that a thread takes to start.
+const TABLES_FOR_A_THREAD: usize = 4;
 const MOST_THREADS: usize = 8;
 
 /// Paths that several questions share.
@@ -113,7 +115,9 @@ impl<'a> Facts<'a> {
     /// system, and a large project has a thousand.
     fn list_all(&self, folders: &[String]) {
         let mut seen = self.seen.borrow_mut();
-        let new = folders.iter().filter(|folder| !seen.folders.contains_key(*folder));
+        let new = folders
+            .iter()
+            .filter(|folder| !seen.folders.contains_key(*folder));
         let new: Vec<&String> = new.collect();
         let threads = new.len().div_ceil(FOLDERS_FOR_A_THREAD).min(MOST_THREADS);
         let listings = ordered(&new, threads, |folder| list(&self.root.join(folder)));
@@ -125,8 +129,28 @@ impl<'a> Facts<'a> {
     }
 
     fn toml(&self, path: &str) -> Option<Arc<toml::Table>> {
-        let table = || self.text(path)?.parse().ok().map(Arc::new);
+        let table = || table(&self.text(path)?);
         known(&mut self.tables.borrow_mut(), path, table)
+    }
+
+    /// Reads and parses these files, several at once where they are many. A Cargo workspace can have
+    /// hundreds of manifests.
+    fn read_tables(&self, paths: &[String]) {
+        let (mut seen, mut tables) = (self.seen.borrow_mut(), self.tables.borrow_mut());
+        let new = paths.iter().filter(|path| !seen.texts.contains_key(*path));
+        let new: Vec<&String> = new.collect();
+        let threads = new.len().div_ceil(TABLES_FOR_A_THREAD).min(MOST_THREADS);
+        let held = ordered(&new, threads, |path| {
+            let text = read(&self.root.join(path));
+            let table = text.as_deref().and_then(table);
+            (text, table)
+        });
+        for (path, held) in new.into_iter().zip(held) {
+            if let Some((text, table)) = held {
+                seen.texts.insert(path.clone(), text);
+                tables.insert(path.clone(), table);
+            }
+        }
     }
 
     fn json(&self, path: &str) -> Option<Arc<serde_json::Value>> {
@@ -149,9 +173,17 @@ impl Seen {
     /// Whether a load would find the same in the code now.
     pub(crate) fn unchanged(&self) -> bool {
         let at = |path: &String| self.root.join(path);
-        self.texts.iter().all(|(path, text)| read(&at(path)) == *text)
-            && self.files.iter().all(|(path, there)| at(path).is_file() == *there)
-            && self.folders.iter().all(|(path, held)| list(&at(path)) == **held)
+        self.texts
+            .iter()
+            .all(|(path, text)| read(&at(path)) == *text)
+            && self
+                .files
+                .iter()
+                .all(|(path, there)| at(path).is_file() == *there)
+            && self
+                .folders
+                .iter()
+                .all(|(path, held)| list(&at(path)) == **held)
     }
 }
 
@@ -160,6 +192,10 @@ impl Listing {
         let same = |held: &String| held.as_str().cmp(name);
         self.files.binary_search_by(same).is_ok()
     }
+}
+
+fn table(text: &str) -> Option<Arc<toml::Table>> {
+    text.parse().ok().map(Arc::new)
 }
 
 fn read(path: &Path) -> Option<Arc<str>> {

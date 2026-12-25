@@ -27,7 +27,9 @@ impl Facts<'_> {
     pub(crate) fn cargo_packages(&self, workspace: &str, paths: &Globs) -> Vec<String> {
         let all = self.members(workspace);
         let around = |base: &Base| {
-            let mut around = all.iter().filter(|package| within(&base.path, &package.folder));
+            let mut around = all
+                .iter()
+                .filter(|package| within(&base.path, &package.folder));
             let first = around.next()?;
             let nearest = around.fold(first, |a, b| match b.folder.len() > a.folder.len() {
                 true => b,
@@ -49,35 +51,25 @@ impl Facts<'_> {
         if let Some(known) = self.packages.borrow().get(workspace) {
             return Arc::clone(known);
         }
-        let mut found = BTreeMap::new();
-        let mut open = vec![workspace.to_owned()];
-        if let Some(manifest) = self.toml(&join(workspace, MANIFEST))
-            && let Some(section) = manifest.get("workspace")
-        {
-            let left_out = strings(section, "exclude");
-            let named = strings(section, "members");
-            let named = named.iter().flat_map(|glob| self.expand(workspace, glob));
-            let out = |at: &String| left_out.iter().any(|out| within(at, &join(workspace, out)));
-            open.extend(named.filter(|at| !out(at)));
-        }
+        let (mut found, mut open) = (BTreeMap::new(), self.named_members(workspace));
         let mut seen = BTreeSet::new();
-        while let Some(folder) = open.pop() {
-            if !seen.insert(folder.clone()) {
-                continue;
-            }
-            let Some(manifest) = self.toml(&join(&folder, MANIFEST)) else {
-                continue;
-            };
-            let mut paths = Vec::new();
-            local_paths(&manifest, &mut paths);
-            let near = paths.iter().filter_map(|path| resolve(&folder, path));
-            open.extend(near.filter(|at| within(at, workspace)));
-            if let Some(name) = manifest
-                .get("package")
-                .and_then(|package| package.get("name"))
-                && let Some(name) = name.as_str()
-            {
-                found.insert(folder, name.to_owned());
+        while !open.is_empty() {
+            open.retain(|folder| seen.insert(folder.clone()));
+            let manifests: Vec<_> = open.iter().map(|at| join(at, MANIFEST)).collect();
+            self.read_tables(&manifests);
+            for (folder, manifest) in std::mem::take(&mut open).into_iter().zip(&manifests) {
+                let Some(manifest) = self.toml(manifest) else {
+                    continue;
+                };
+                let mut paths = Vec::new();
+                local_paths(&manifest, &mut paths);
+                let near = paths.iter().filter_map(|path| resolve(&folder, path));
+                open.extend(near.filter(|at| within(at, workspace)));
+                let package = manifest.get("package");
+                let name = package.and_then(|package| package.get("name")?.as_str());
+                if let Some(name) = name {
+                    found.insert(folder, name.to_owned());
+                }
             }
         }
         let packages = found.into_iter();
@@ -87,6 +79,21 @@ impl Facts<'_> {
             .borrow_mut()
             .insert(workspace.to_owned(), Arc::clone(&packages));
         packages
+    }
+
+    /// The workspace's own folder and each one that its manifest names.
+    fn named_members(&self, workspace: &str) -> Vec<String> {
+        let mut folders = vec![workspace.to_owned()];
+        if let Some(manifest) = self.toml(&join(workspace, MANIFEST))
+            && let Some(section) = manifest.get("workspace")
+        {
+            let left_out = strings(section, "exclude");
+            let named = strings(section, "members");
+            let named = named.iter().flat_map(|glob| self.expand(workspace, glob));
+            let out = |at: &String| left_out.iter().any(|out| within(at, &join(workspace, out)));
+            folders.extend(named.filter(|at| !out(at)));
+        }
+        folders
     }
 
     /// The folders that one entry of `members` names.

@@ -4,17 +4,21 @@
 
 use std::borrow::Cow;
 
-/// What stands before an address where Python shows an object, as in `<Foo object at 0x7f1c…>`. A
-/// number anywhere else is a value of the case.
+/// What stands before an address where Python shows an object, as in `<Foo object at 0x7f1c…>`.
 const AT: &str = " at 0x";
 
-/// How many digits make a number an address.
+/// How many digits make a number behind [`AT`] an address.
 const ADDRESS: usize = 8;
+
+/// How an address starts where Rust shows a pointer, as in `Py(0x000000003905c2c0)`: with all of its
+/// [`POINTER`] digits, and the first four are never used. Any other number is a value of the case.
+const PADDED: &str = "0x0000";
+const POINTER: usize = 16;
 
 /// `name` without its addresses, and with the members of each `{…}` in one order. Borrowed when it
 /// holds nothing that can move. A set that stands in order already can still move.
 pub(super) fn steady_name(name: &str) -> Cow<'_, str> {
-    if !name.contains(AT) && !name.contains('{') {
+    if !name.contains(AT) && !name.contains(PADDED) && !name.contains('{') {
         return Cow::Borrowed(name);
     }
     let steady = ordered(&without_addresses(name));
@@ -25,17 +29,18 @@ pub(super) fn steady_name(name: &str) -> Cow<'_, str> {
 }
 
 fn without_addresses(name: &str) -> String {
-    let mut parts = name.split(AT);
-    let mut out = parts.next().unwrap_or_default().to_owned();
-    for part in parts {
-        let digits = part.bytes().take_while(u8::is_ascii_hexdigit).count();
-        out.push_str(AT);
-        out.push_str(if digits < ADDRESS {
-            part
-        } else {
-            &part[digits..]
-        });
+    let (mut out, mut rest) = (String::new(), name);
+    while let Some(at) = rest.find("0x") {
+        let (before, number) = rest.split_at(at + "0x".len());
+        let count = number.bytes().take_while(u8::is_ascii_hexdigit).count();
+        let (digits, after) = number.split_at(count);
+        let is_address = before.ends_with(AT) && count >= ADDRESS
+            || rest[at..].starts_with(PADDED) && count == POINTER;
+        out.push_str(before);
+        out.push_str(if is_address { "" } else { digits });
+        rest = after;
     }
+    out.push_str(rest);
     out
 }
 
@@ -149,6 +154,17 @@ mod tests {
             "t.py::test_a[{'2', 1, b'3'}-({'a': 1}, None, {'b', 'c'})]",
             true,
         );
+        // Pydantic shows a serializer of Rust's in a name, where `\n` stands as two letters.
+        let shown = |address: &str, fields: &str| {
+            format!(
+                r"test_any.py test_any_python[MyModel({{'a': 1, 's': Serializer(Model {{\n    class: Py(\n        {address},\n    ),\n    by_name: {{{fields}\n    }},\n}})}})-{{'a': 1}}]"
+            )
+        };
+        same(
+            &shown("0x000000003905c2c0", r#"\n "a": 0,\n "b": 1,"#),
+            &shown("0x00007d9a2ea546b0", r#"\n "b": 1,\n "a": 0,"#),
+            true,
+        );
         same("test[{(1, {3, 4}), 2}]", "test[{2, (1, {4, 3})}]", true);
         same("test[{'a, b', \"it's\"}]", "test[{\"it's\", 'a, b'}]", true);
         same("test[{f(x, y), [1, 2]}]", "test[{[1, 2], f(x, y)}]", true);
@@ -159,6 +175,8 @@ mod tests {
             ),
             ("test[0x10]", "test[0x20]"),
             ("test[0xdeadbeef]", "test[0xcafebabe]"),
+            ("test[0x0000beef]", "test[0x0000babe]"),
+            ("test[0xdeadbeefdeadbeef]", "test[0xcafebabecafebabe]"),
             ("test[format 0xdeadbeef]", "test[format 0xcafebabe]"),
             ("test[{(1, 2), (3, 4)}]", "test[{(1, 4), (3, 2)}]"),
             ("test[{[1, 2], [3, 4]}]", "test[{[1, 4], [3, 2]}]"),

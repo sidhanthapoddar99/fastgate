@@ -69,6 +69,7 @@ Fixed
 - **A warning of a tool no longer ends its check.** 0.8.1 stopped with exit 3 and `FG9004` when ruff warned that two rules exclude each other (`select = ["D"]`), when `rustfmt.toml` had a setting that only the nightly rustfmt knows, and at such words of mypy, ty, oxlint, oxfmt, `tsc` and Node. Now the exit code and the report decide. A file that ruff can't read is a finding (`E902`), whatever rules you pick.
 - **A TypeScript type check no longer stops at a folder that you may not open** (`FG9004`), such as the data folder of a database. It leaves the folder out, as the other checks do.
 - **A very busy computer no longer ends a run with exit 3 when fastgate asks the system many short questions at once.** They wait for their turn.
+- **A good pass stays when a test's name shows a pointer of Rust's,** such as `Py(0x000000003905c2c0)`, which is another number in each run. Now and then a run starts although a pass matches, to check the pass. With such a name it called the good pass wrong and deleted it, and after the second time the check reused no pass for 30 days.
 
 ## 0.8.1
 
