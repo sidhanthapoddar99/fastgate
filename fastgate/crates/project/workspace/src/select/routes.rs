@@ -110,7 +110,8 @@ reads = ["data/*.json"]
         let loaded = load(&options).expect("a valid config");
         let routes = Routes::new(&loaded.compiled);
         let led = |path: &str| {
-            let of = ["api-tests", "web-tests"].map(|name| routes.lead(path, &BTreeSet::from([name])));
+            let of =
+                ["api-tests", "web-tests"].map(|name| routes.lead(path, &BTreeSet::from([name])));
             of.map(|led| led.expect("an answer"))
         };
         for at in 0..50 {

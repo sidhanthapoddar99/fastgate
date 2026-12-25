@@ -58,7 +58,11 @@ pub(crate) fn of(
         };
         let folder = if within(root, base) { root } else { base };
         if facts.any_file_of((folder, *depth), &|path| checked(path) && own.holds(path)) {
-            entries.extend(below(&at.value, root).into_iter().map(|glob| placed(at, glob)));
+            entries.extend(
+                below(&at.value, root)
+                    .into_iter()
+                    .map(|glob| placed(at, glob)),
+            );
         }
     }
     if entries.iter().all(|at| at.value.starts_with('!')) {

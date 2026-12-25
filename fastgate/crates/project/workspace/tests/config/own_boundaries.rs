@@ -1,12 +1,11 @@
-//! This repository's own config against Cargo's graph, in the form that the installed fastgate reads
-//! and in the new one, which `fixtures/own/` holds until then. A boundary that leaves out one its
-//! crates are built from would let an edit there keep an old pass, and a package no target names
-//! would never be tested.
+//! This repository's own config against Cargo's graph. A boundary that leaves out one its crates are
+//! built from would let an edit there keep an old pass, and a package that no group names would never
+//! be tested.
 
 use fastgate_workspace::config::de::Sourced;
-use fastgate_workspace::config::project::BoundaryDef;
-use fastgate_workspace::config::{Find, LoadOptions, Loaded, RunKind, load};
 use fastgate_workspace::config::load::load_given;
+use fastgate_workspace::config::project::BoundaryDef;
+use fastgate_workspace::config::{Find, LoadOptions, Loaded, RunKind};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -68,51 +67,26 @@ fn crates(root: &Path) -> BTreeMap<String, Krate> {
     all
 }
 
-/// The project's own files as fastgate reads them, with no global config and without one person's
-/// own files, so a copy is loaded.
+/// The project's own files as fastgate reads them, over the real tree, with no global config and
+/// without one person's own files.
 fn config(root: &Path) -> Loaded {
-    let copy = tempfile::tempdir().expect("a folder");
-    let file = copy.path().join("fastgate.toml");
-    std::fs::copy(root.join("fastgate.toml"), &file).expect("fastgate.toml");
-    let folder = Path::new(".fastgate");
-    copy_tree(&root.join(folder), &copy.path().join(folder));
-    load(&LoadOptions::files_only(Find::File(file))).expect("this repository's config")
-}
-
-/// The same project in the form of `.fastgate/`, over the real tree: what a check does depends on
-/// the files that are there.
-fn new_form(root: &Path) -> Loaded {
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/config/fixtures/own");
     let mut files = Vec::new();
-    texts(&fixture, &root.join(".fastgate"), &mut files);
+    texts(&root.join(".fastgate"), &mut files);
     let main = root.join(".fastgate/fastgate.yaml");
-    load_given(&LoadOptions::files_only(Find::File(main)), files).expect("the new config")
+    load_given(&LoadOptions::files_only(Find::File(main)), files).expect("this repository's config")
 }
 
-fn texts(from: &Path, to: &Path, files: &mut Vec<(PathBuf, String)>) {
-    for entry in std::fs::read_dir(from).expect("the fixture") {
-        let from = entry.expect("an entry").path();
-        let to = to.join(from.file_name().expect("a name"));
-        if from.is_dir() {
-            texts(&from, &to, files);
-        } else {
-            let text = std::fs::read_to_string(&from).expect("a config file");
-            // The version of this build may still be the one before.
-            files.push((to, text.replace("min-version: 0.9.0", "min-version: 0.8.0")));
-        }
-    }
-}
-
-/// Copies a config folder, without one person's own files.
-fn copy_tree(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).expect("a folder");
+fn texts(from: &Path, files: &mut Vec<(PathBuf, String)>) {
     for entry in std::fs::read_dir(from).expect("the config folder") {
         let entry = entry.expect("an entry");
-        let to = to.join(entry.file_name());
-        match entry.path().is_dir() {
-            true if entry.file_name() == "local" => {}
-            true => copy_tree(&entry.path(), &to),
-            false => drop(std::fs::copy(entry.path(), to).expect("a config file")),
+        let path = entry.path();
+        if path.is_dir() {
+            if entry.file_name() != "local" {
+                texts(&path, files);
+            }
+        } else if path.extension().is_some_and(|kind| kind == "yaml") {
+            let text = std::fs::read_to_string(&path).expect("a config file");
+            files.push((path, text));
         }
     }
 }
@@ -133,18 +107,9 @@ fn reach(boundaries: &BTreeMap<String, Sourced<BoundaryDef>>, from: &str) -> BTr
 #[test]
 fn our_own_boundaries_follow_the_crates_they_hold() {
     let root = root();
-    follow_the_crates(&root, &config(&root));
-}
-
-#[test]
-fn our_own_boundaries_in_the_new_form_follow_the_crates_they_hold() {
-    let root = root();
-    follow_the_crates(&root, &new_form(&root));
-}
-
-fn follow_the_crates(root: &Path, config: &Loaded) {
+    let config = config(&root);
     let boundaries = &config.project.boundary;
-    let all = crates(root);
+    let all = crates(&root);
     let mut home: BTreeMap<String, String> = BTreeMap::new();
     for (target, keys) in &config.project.target {
         // A lint or typecheck unit is no run, and only a Rust run tests crates.
@@ -196,52 +161,4 @@ fn follow_the_crates(root: &Path, config: &Loaded) {
         "the boundaries in .fastgate/:\n{}",
         faults.join("\n")
     );
-}
-
-/// What a check does, in words that say nothing of the folder it lies in.
-fn does(config: &Loaded, name: &str) -> String {
-    let target = &config.project.target[name].value;
-    let words: Vec<&str> = target.args.iter().map(|word| word.value.as_str()).collect();
-    let root = target.root.as_ref().map(|root| root.value.as_str());
-    let run = config.config.runs.get(name).map(|run| {
-        // The new form gives it to every check. Only Rust tests read it.
-        let mut env = run.env.clone();
-        if !matches!(run.kind, RunKind::Rust(_)) {
-            env.remove("FG_TEST_RUNTIME");
-        }
-        let limits = (run.budget, run.timeout);
-        (&run.kind, &run.wrap, env, limits, &run.needs, &run.cwd)
-    });
-    let all = (target.runner, target.rung, target.selection, words, root);
-    format!("{all:?} {run:?}").replace(&*config.root.to_string_lossy(), "{project}")
-}
-
-/// Nothing is lost on the way to the new form. A type check with Clippy says nothing that its lint
-/// does not, so one run answers both.
-#[test]
-fn the_new_form_asks_for_the_same_checks() {
-    let root = root();
-    let (old, new) = (config(&root), new_form(&root));
-    let name = |old: &str| match old {
-        "clippy" | "clippy-types" => "lint.fastgate".to_owned(),
-        "clippy-macos" => "typecheck.fastgate-macos".to_owned(),
-        "clippy-windows" => "typecheck.fastgate-windows".to_owned(),
-        "rustfmt" => "format.fastgate".to_owned(),
-        "script-tests" => "scripts.script".to_owned(),
-        "repo-contract" => "tree.repo-contract".to_owned(),
-        tests => tests.replace("-tests", ".unit"),
-    };
-    let mut met = BTreeSet::new();
-    for target in old.project.target.keys() {
-        let now = name(target);
-        if target != "clippy-types" {
-            assert_eq!(does(&old, target), does(&new, &now), "{target}");
-        }
-        met.insert(now);
-    }
-    assert_eq!(met, new.project.target.keys().cloned().collect());
-    let boundaries = |config: &Loaded| -> BTreeSet<String> {
-        config.project.boundary.keys().cloned().collect()
-    };
-    assert_eq!(boundaries(&old), boundaries(&new));
 }

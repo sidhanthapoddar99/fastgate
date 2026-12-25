@@ -132,7 +132,10 @@ fn a_gate_without_a_kind_that_the_project_has_names_the_check() {
 /// What the language's file turns off, one boundary turns on again. One without a word has none.
 #[test]
 fn a_boundary_turns_on_what_its_language_turns_off() {
-    let rust = (".fastgate/languages/rust.yaml", "lint: false\nformat: false\ntypecheck: false\n");
+    let rust = (
+        ".fastgate/languages/rust.yaml",
+        "lint: false\nformat: false\ntypecheck: false\n",
+    );
     let off = "language: rust\npaths: [api/**]\ntest: false\n";
     let on = "language: rust\npaths: [core/**]\ntest: false\nlint: true\n";
     let changed = "language: rust\npaths: [tools/**]\ntest: false\nlint: { flags: [--no-default-features] }\n";
@@ -144,7 +147,14 @@ fn a_boundary_turns_on_what_its_language_turns_off() {
     ])
     .loaded();
     for (boundary, checks) in [("a", 0), ("b", 1), ("c", 1)] {
-        assert_eq!(loaded.checks_for("lint", Some(boundary)).len(), checks, "{boundary}");
-        assert!(loaded.checks_for("format", Some(boundary)).is_empty(), "{boundary}");
+        assert_eq!(
+            loaded.checks_for("lint", Some(boundary)).len(),
+            checks,
+            "{boundary}"
+        );
+        assert!(
+            loaded.checks_for("format", Some(boundary)).is_empty(),
+            "{boundary}"
+        );
     }
 }

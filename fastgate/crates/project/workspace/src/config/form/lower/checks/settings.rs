@@ -21,7 +21,9 @@ pub(super) struct Settings {
 impl Settings {
     /// The first of the settings that only Rust's tools have.
     pub(super) fn of_rust(&self) -> Option<Place> {
-        let runs = [&self.more].into_iter().chain(self.also.values().map(|at| &at.value));
+        let runs = [&self.more]
+            .into_iter()
+            .chain(self.also.values().map(|at| &at.value));
         let mut named = runs.filter_map(|more| more.features.first().or(more.platform.as_ref()));
         let switch = self.all_targets.as_ref().or(self.no_deps.as_ref());
         named.next().map(place).or(switch.map(place))

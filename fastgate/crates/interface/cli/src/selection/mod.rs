@@ -31,10 +31,7 @@ pub(crate) fn load(m: &ArgMatches) -> Result<Loaded, Failure> {
     load_entering(m, Enter::NOTHING)
 }
 
-pub(crate) fn load_entering(
-    m: &ArgMatches,
-    enter: Enter,
-) -> Result<Loaded, Failure> {
+pub(crate) fn load_entering(m: &ArgMatches, enter: Enter) -> Result<Loaded, Failure> {
     let (options, mut warnings) = load_options(m)?;
     match fastgate_workspace::config::load::after_environment(&options, enter) {
         Ok(mut loaded) => {

@@ -30,7 +30,9 @@ impl<'a> Scope<'a> {
             }
             if let Some(boundary) = model.form.boundaries.get(name) {
                 let boundary = &boundary.value;
-                used.push(Globs::new(boundary.paths.iter().map(|glob| glob.value.as_str())));
+                used.push(Globs::new(
+                    boundary.paths.iter().map(|glob| glob.value.as_str()),
+                ));
                 open.extend(boundary.uses.iter().map(|name| name.value.as_str()));
             }
         }
@@ -49,7 +51,10 @@ impl<'a> Scope<'a> {
         if model.facts.is_file(glob) {
             return self.holds(glob);
         }
-        let mut bases = [self.own].into_iter().chain(&self.used).flat_map(|globs| &globs.bases);
+        let mut bases = [self.own]
+            .into_iter()
+            .chain(&self.used)
+            .flat_map(|globs| &globs.bases);
         bases.any(|own| reaches(own, &base.path) || reaches(base, &own.path))
     }
 }

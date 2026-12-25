@@ -55,7 +55,10 @@ pub(in crate::commands) fn enter(root: &Path, config: &Config) -> Result<(), Fai
         crate::commands::gate::pinned_rust(|| fastgate_lang_rust::pinned::settle(root, config));
     let mut rust = pinned.map_or_else(Default::default, |pinned| pinned.variables.clone());
     rust.retain(|name, value| std::env::var_os(name) != wanted(value));
-    restart(&Change::of(&config.pass_env, &config.strip_session_env), &rust)
+    restart(
+        &Change::of(&config.pass_env, &config.strip_session_env),
+        &rust,
+    )
 }
 
 /// The same without the pinned Rust, which only the whole config tells. A shell that names a Rust of
