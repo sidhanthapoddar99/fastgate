@@ -109,6 +109,31 @@ fn an_attempt_that_is_not_over_stops_a_new_answer_and_not_one_from_before() {
     assert!(ask(Purpose::Confirms).is_err());
 }
 
+/// A run asks once for all that it is about to rest on.
+#[test]
+fn a_run_hears_of_each_of_its_answers_at_one_moment_whether_it_still_counts() {
+    let case = Case::new();
+    let answers = ["one", "two", "three"].map(|text| {
+        case.keep(1, case.told(text));
+        let question = Question {
+            purpose: Purpose::Decides,
+            ..case.question(text)
+        };
+        let answer = case.answer(question, &ReadFiles::default());
+        answer.unwrap_or_else(|why| panic!("{why:?}"))
+    });
+    let all: Vec<_> = answers.iter().collect();
+    let run = case.run(2);
+    assert_eq!(run.accept(&all), [true; 3]);
+    let other = case.run(3);
+    other.start(&case.work("one").0);
+    assert_eq!(run.accept(&all), [true; 3], "nobody saw a failure yet");
+    other.red(&case.work("two").0.scope);
+    assert_eq!(run.accept(&all), [true, false, true]);
+    other.withdraw(false, "t");
+    assert_eq!(run.accept(&all), [false; 3]);
+}
+
 #[test]
 fn a_graph_that_does_not_answer_in_time_answers_nothing() {
     let case = Case::new();

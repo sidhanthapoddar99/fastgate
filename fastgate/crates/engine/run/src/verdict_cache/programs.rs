@@ -155,7 +155,7 @@ impl Run<'_> {
         };
         let keyed = KeyedRun {
             action: &action,
-            settings: &settings(run),
+            settings: &settings(self.loaded, run),
             environment: &written_environment(self.loaded, target, &effective),
             configs: &self.configs,
             inputs: &[],

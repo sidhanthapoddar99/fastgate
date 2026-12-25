@@ -11,7 +11,7 @@ use super::row::Verdict;
 use crate::declared::Hints;
 use crate::input::InputStamp;
 use crate::ordinary::{CaseNames, Results, verify_artifacts};
-use fastgate_graph::Print;
+use fastgate_graph::Chosen;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
@@ -22,13 +22,13 @@ pub struct Answer {
     pub proved: Proved,
     pub verdict: Verdict,
     pub artifacts: Vec<InputStamp>,
-    print: Print,
+    chosen: Chosen,
 }
 
 impl Answer {
     /// Whether both are one result, and so name the same cases.
     pub fn is(&self, other: &Self) -> bool {
-        self.print == other.print
+        self.chosen == other.chosen
     }
 }
 
@@ -130,6 +130,16 @@ impl Beside {
         Err(Reply::Unproved(why))
     }
 
+    /// Whether each of `answers` still counts, all from one moment in which nobody writes. So no
+    /// failure that came between the looks at two of them is missed.
+    pub fn accept(&self, answers: &[&Answer]) -> Vec<bool> {
+        let chosen = answers.iter().map(|answer| answer.chosen).collect();
+        match self.ask(Step::Accept(chosen)) {
+            Some(Said::Accepted(accepted)) if accepted.len() == answers.len() => accepted,
+            _ => vec![false; answers.len()],
+        }
+    }
+
     /// The names of the cases in the result `proved`. `None` when one of them is masked.
     pub fn cases_of(&self, proved: &Proved) -> Option<CaseNames> {
         let mut names = CaseNames::default();
@@ -169,7 +179,7 @@ fn stands(
         proved,
         rests,
         verdict,
-        print,
+        chosen,
     } = candidate;
     let verdict = verdict.ok_or("its result does not say how it ended")?;
     let artifacts = known.stamps(store, files, &rests).ok_or(UNNAMED)?;
@@ -181,6 +191,6 @@ fn stands(
         proved,
         verdict,
         artifacts,
-        print,
+        chosen,
     })
 }

@@ -111,7 +111,8 @@ impl Disk {
         write_at(&self.file, bytes, at).map_err(trouble(&self.path, "written"))
     }
 
-    /// Returns when the bytes would survive a power cut.
+    /// Returns when the bytes would survive a power cut. On a Mac Rust has the drive itself write them
+    /// down, here as for `sync_all`.
     pub(crate) fn sync(&self) -> Answer<()> {
         #[cfg(test)]
         touched(&Touch::Sync(&self.path)).map_err(trouble(&self.path, "synced"))?;

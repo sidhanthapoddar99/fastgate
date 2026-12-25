@@ -1,6 +1,7 @@
 //! What a run starts where the machine lets the run graph decide.
 
 mod covers;
+mod order;
 
 use super::compared::{alarms, lose_the_passes, run};
 use super::told::{Asks, Case};

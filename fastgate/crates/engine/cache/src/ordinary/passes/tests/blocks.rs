@@ -259,7 +259,21 @@ fn a_mark_goes_once_no_pass_and_no_attempt_from_before_it_is_left() {
     set(marks.join(".last-look"), 2);
     set(mark, 32);
     clean();
+    assert_eq!(
+        there(),
+        1,
+        "one that nobody needs costs less than a new era"
+    );
+    for nth in 0..super::super::upkeep::MAY_STAY {
+        fs::write(marks.join(format!("pass-{nth}.json")), "").unwrap();
+        set(marks.join(format!("pass-{nth}.json")), 32);
+    }
+    set(marks.join(".last-look"), 2);
+    let era = v.fixture.store.era();
+    clean();
     assert_eq!(there(), 0);
+    let now = v.fixture.store.begin_era();
+    assert!(era.is_some() && now.is_some() && now != era);
 }
 
 /// A checkout that is gone leaves the record of each of its targets, which can be large.

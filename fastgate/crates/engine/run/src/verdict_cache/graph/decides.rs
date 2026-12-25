@@ -8,10 +8,11 @@
 //! The passes still decide for a target that always runs, because its key names no file, and in a run
 //! that checks the passes themselves or that starts nothing.
 
-use super::super::decide::Looked;
+use super::super::decide::{Looked, run_parallel};
 use super::super::narrowed::{Builds, Place};
 use super::super::{Pending, Run};
 use super::compared::key_of;
+use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::Stamps;
 use fastgate_cache::graph::{Answer, Asked, Beside, Files, Purpose, Question, ReadFiles, Reply};
 use fastgate_cache::input::InputStamp;
@@ -218,6 +219,7 @@ impl Run<'_> {
 
 const TO_CHECK: &str = "it runs to check a result, and the one in the run graph is of more than this \
                         run can repeat";
+const ENDED: &str = "its result in the run graph was ended during the lookup";
 const NOT_LOOKED_AT: &str = "nobody looked at the files of the result";
 
 /// The second look at the results of the graph.
@@ -230,12 +232,10 @@ pub(in crate::verdict_cache) struct Confirms<'r> {
 }
 
 impl Confirms<'_> {
-    /// Whether the result `by`, which the first look found, answers the target of `pending` at the
-    /// end: the graph still gives that very result, each file that it rests on is the same on this
-    /// look, and nothing ended it meanwhile. Gives those files.
-    pub(in crate::verdict_cache) fn accept(
+    /// Whether the graph still gives the result `by`, which the first look found, for the target of
+    /// `pending`, and each file that it rests on is the same on this look. Gives those files.
+    pub(in crate::verdict_cache) fn look(
         &self,
-        passes: Passes<'_>,
         pending: &Pending,
         by: &ByGraph,
     ) -> Result<Vec<InputStamp>, String> {
@@ -258,12 +258,34 @@ impl Confirms<'_> {
         if !answer.is(&by.answer) {
             return Err("another run ended with another result during the lookup".to_owned());
         }
-        // Whoever ends a result tells the store of passes first, so nothing comes between.
-        let keys = PassKeys {
-            pass: &choice.key,
-            failed: &choice.failed,
-        };
-        passes.may_answer(&pending.attempt, keys)?;
         Ok(answer.artifacts)
+    }
+
+    /// Whether each of `taken`, whose files are the same, answers its target at the end. The graph says
+    /// so of all of them at one moment. Whoever ends a result tells the store of passes first, so its
+    /// marks are read last.
+    pub(in crate::verdict_cache) fn accept(
+        &self,
+        passes: Passes<'_>,
+        taken: &[(&Pending, &ByGraph)],
+        width: usize,
+    ) -> Vec<Result<(), Unkeyable>> {
+        let answers: Vec<_> = taken.iter().map(|(_, by)| &by.answer).collect();
+        let count = match self.beside.filter(|_| !answers.is_empty()) {
+            Some(beside) => beside.accept(&answers),
+            None => vec![false; answers.len()],
+        };
+        let taken: Vec<_> = taken.iter().zip(count).collect();
+        run_parallel(&taken, width, |((pending, _), counts)| {
+            if !counts {
+                return Err(Unkeyable::new(ENDED.to_owned()));
+            }
+            let keys = PassKeys {
+                pass: &pending.choice.key,
+                failed: &pending.choice.failed,
+            };
+            let last = passes.may_answer(&pending.attempt, keys);
+            last.map_err(|why| Unkeyable::new(why.to_owned()))
+        })
     }
 }

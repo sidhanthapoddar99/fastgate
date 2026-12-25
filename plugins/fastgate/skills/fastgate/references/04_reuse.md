@@ -657,7 +657,7 @@ From 0.8.1, fastgate keeps a run graph of each project: what each check read, fo
 
 `[cache] run-graph = "decide"` in the global `fastgate.toml` is for trying it out, from 0.9.1 on. Then only a green result in the graph answers a target, and `cache.why` says "the run graph decides, and …" where a kept pass would have answered and the graph did not.
 
-- The kept passes are still written and looked up, so the way back is to set the key to `"beside"`. The machine's config counts in every key, so the first run after either change starts everything once.
+- The kept passes are still written and looked up, so the way back is to set the key to `"beside"`. Either change starts nothing by itself, and a failure that a run saw before it counts after it. From 0.9.1 that holds for every setting that only says how the machine works, such as `[reserve]`, `[retention]` and `general.check-updates`: no kept pass counts it.
 - It answers more: the graph keeps older results of a target too, so going back to files that were green within 30 days answers at once. The clean-up of passes and `[retention] max-pass-bytes` do not take these results away.
 - It is stricter in three cases, which cost time and never a wrong answer. A target runs while another run of the same work has not ended. A Rust target that you run alone takes the result of its group's build only while the build folder still holds that build, where a kept pass answers in that checkout either way. And all runs once when its graph was damaged.
 - A result answers only when it says how many cases it had. One that 0.8.1 or 0.9.0 wrote does not, so its target runs once.

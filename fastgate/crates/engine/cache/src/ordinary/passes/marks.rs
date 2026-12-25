@@ -44,6 +44,9 @@ impl Passes<'_> {
         self.store.settle_blocks();
         self.store.restore(&failed.target, self.run);
         self.store.begin_era();
+        for mark in [self.store.failure(failed), self.store.ended(&failed.target)] {
+            self.store.adopt(&mark, self.run);
+        }
         // Without the lock, a block that another run is only just making looks like one that was left.
         let any = self.store.failure(failed);
         let marks = with_ordinary(&any, LockMode::Shared, |_| self.marks(failed));
@@ -215,13 +218,45 @@ impl Results {
     /// What the mark at `path`, beside the passes, and that of the same name in the marks' own folder
     /// say.
     fn ids(&self, path: &Path) -> Vec<String> {
-        let name = path.file_name().expect("a mark has a name");
-        let own = self.folder.join(MARKS).join(name);
-        [mark_id(path), mark_id(&own)]
+        [mark_id(path), mark_id(&own(path))]
             .into_iter()
             .flatten()
             .collect()
     }
+
+    /// Gives the mark at `path`, which an older version of fastgate wrote, a place among our own.
+    /// That version takes its marks away together with its passes, and a result that lies somewhere
+    /// else, such as one of the run graph, would answer again.
+    ///
+    /// The place can hold another mark, and nobody knows which of the two is the last. So a new one
+    /// takes the place of both.
+    fn adopt(&self, path: &Path, run: &str) {
+        if !self.writable || foreign(path).is_none() {
+            return;
+        }
+        // Where that does not work, the key holds what it finds, as before.
+        let _ = with_ordinary(path, LockMode::Exclusive, |path| match foreign(path) {
+            Some((id, None)) => {
+                atomic::write_unflushed(&own(path), &text(&id)?).map_err(io::Error::other)
+            }
+            Some((_, Some(_))) => write(path, &unique(run)).map(drop),
+            None => Ok(()),
+        });
+    }
+}
+
+/// The place in the marks' own folder of the mark at `path`, beside the passes.
+fn own(path: &Path) -> PathBuf {
+    let name = path.file_name().expect("a mark has a name");
+    path.with_file_name(MARKS).join(name)
+}
+
+/// The mark at `path`, beside the passes, when our own folder does not hold the same one, with what
+/// it holds.
+fn foreign(path: &Path) -> Option<(String, Option<String>)> {
+    let id = mark_id(path).filter(|id| !id.is_empty())?;
+    let own = mark_id(&own(path));
+    (own.as_ref() != Some(&id)).then_some((id, own))
 }
 
 impl VerdictKey {
@@ -265,9 +300,7 @@ pub(super) fn write(path: &Path, id: &str) -> io::Result<(Landed, bool)> {
     #[cfg(test)]
     crate::maintenance::full::refuse()?;
     let bytes = text(id)?;
-    let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
-    let own = path.with_file_name(MARKS).join(name);
-    let own = step("mark", || atomic::land(&own, &bytes));
+    let own = step("mark", || atomic::land(&own(path), &bytes));
     let beside = automatic::write(path, &bytes).is_ok();
     Ok((own.map_err(io::Error::other)?, beside))
 }

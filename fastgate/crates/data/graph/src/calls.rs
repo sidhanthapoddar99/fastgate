@@ -92,8 +92,10 @@ pub trait RunGraph {
     /// What is known of each of `works`, all from one moment.
     fn find(&mut self, works: &[Print]) -> Answer<Vec<Option<Work>>>;
 
-    /// Whether each proof still answers, all from one moment in which nobody writes. A run asks at
-    /// its end and for all its proofs together, because a red may have come since it looked.
+    /// Whether each proof still counts, all from one moment in which nobody writes. A run asks for
+    /// all its proofs together before it acts on them, because a red may have come since it looked.
+    /// An attempt that is not over says nothing against a proof that a run already has: its red is
+    /// written before anybody hears of it.
     fn accept(&mut self, chosen: &[Chosen]) -> Answer<Vec<bool>>;
 
     /// What a set holds, by role and then by name.
@@ -151,7 +153,7 @@ pub(crate) fn still(chosen: &[Chosen], found: &[Option<Work>]) -> Vec<bool> {
     let holds = |(c, work): (&Chosen, &Option<Work>)| {
         let same = |p: &Proof| p.outcome.proof == c.proof && p.outcome.asked == c.asked;
         work.as_ref()
-            .is_some_and(|work| work.answers(c.mine).iter().any(same))
+            .is_some_and(|work| work.proofs.iter().any(same))
     };
     chosen.iter().zip(found).map(holds).collect()
 }

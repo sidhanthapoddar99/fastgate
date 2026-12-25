@@ -200,15 +200,18 @@ impl Run<'_> {
     /// Remembers a red end of `target` over files that nobody knows any more, which ends every pass
     /// of it, and says whether that worked.
     pub(super) fn mark_red_unknown(&mut self, target: &str) -> bool {
-        self.graph_withdraw(target);
+        // The mark comes first, here and below: with it alone no result from before answers, also
+        // none in the graph.
         let ended = self.store.end_all(target, self.invocation);
+        self.graph_withdraw(target);
         self.tell_end(target, ended)
     }
 
     /// Ends every pass of `target`.
     pub(super) fn take_back(&self, target: &str, why: Why<'_>) -> Result<Distrust, Unkeyable> {
+        let taken = self.store.take_back(target, why);
         self.graph_withdraw(target);
-        self.store.take_back(target, why)
+        taken
     }
 
     /// The start of a target ends the pass that this run found and does not reuse. One that found

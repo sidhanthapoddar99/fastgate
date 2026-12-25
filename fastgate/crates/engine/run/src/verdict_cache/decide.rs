@@ -454,8 +454,7 @@ impl<'a> Run<'a> {
             }
             let pending = &found.looked.pending;
             if let Some(by) = &found.place.by_graph {
-                let accepted = by_graph.accept(passes, pending, by);
-                return accepted.map_err(Unkeyable::new);
+                return by_graph.look(pending, by).map_err(Unkeyable::new);
             }
             let keys = PassKeys {
                 pass: &found.place.key,
@@ -465,7 +464,22 @@ impl<'a> Run<'a> {
                 .accept(&pending.attempt, keys, made, confirmations.stamps())
                 .map_err(Unkeyable::new)
         });
+        let taken = confirmed
+            .iter()
+            .zip(&outcomes)
+            .filter_map(|(found, outcome)| {
+                let by = found.place.by_graph.as_deref()?;
+                outcome.is_ok().then_some((&found.looked.pending, by))
+            });
+        let taken: Vec<_> = taken.collect();
+        let mut accepted = by_graph
+            .accept(passes, &taken, self.snapshot_width())
+            .into_iter();
         for (found, outcome) in confirmed.into_iter().zip(outcomes) {
+            let outcome = outcome.and_then(|artifacts| match found.place.by_graph {
+                Some(_) => accepted.next().expect("one for each").map(|()| artifacts),
+                None => Ok(artifacts),
+            });
             let artifacts = match outcome {
                 Ok(artifacts) => artifacts,
                 Err(why) => {
@@ -542,14 +556,10 @@ impl<'a> Run<'a> {
         };
         // Every key below differs only in its action, its settings and the filter, so the rest is
         // hashed once.
-        let hashed = self.store.keyed_inputs_with_global(
-            self.scope(),
-            shared,
-            self.resources.common.as_ref(),
-        );
+        let hashed = self.store.keyed_inputs(self.scope(), shared);
         let keyed = |run, built, chosen: &[u8]| {
             let action = action(self.loaded, (target, run), (&steps, &inherits), built)?;
-            Some(hashed.key(target, &action, &settings(run), chosen))
+            Some(hashed.key(target, &action, &settings(self.loaded, run), chosen))
         };
         let part = self.scoped.get(target);
         let either = part.is_none() && Built::either(run);

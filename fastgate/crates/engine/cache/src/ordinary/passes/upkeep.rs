@@ -2,13 +2,19 @@
 //! back a pass that it ended, so it goes only once no pass from before it answers any more, and no
 //! attempt from before it lives. A record is of no use once its pass is too old to answer. The next
 //! pass writes it again, so only the records of checkouts that are gone stay away.
+//!
+//! A clock that was wrong for a while makes a mark look older than the green that it ended, such as
+//! one in the run graph. So the era ends whenever marks go. That costs every green of the graph, so
+//! old marks stay until they are many.
 
 use super::super::{MAX_AGE, Stored, read};
 use super::blocks;
 use super::marks::MARKS;
+use super::withdraw::ERA;
+use crate::maintenance::{LockMode, with_ordinary};
 use crate::ordinary::counted;
-use fastgate_base::fs::atomic;
-use std::path::Path;
+use fastgate_base::fs::{atomic, era};
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use std::{fs, io};
 
@@ -17,6 +23,8 @@ const DAY: Duration = Duration::from_hours(24);
 const LAST_LOOK: &str = ".last-look";
 /// No pass from before this answers. The day more is for a clock that ticks between two looks.
 const NO_PASS: Duration = Duration::from_secs(MAX_AGE.as_secs() + DAY.as_secs());
+/// So many marks that nobody needs any more stay, each a file of some bytes.
+pub(super) const MAY_STAY: usize = 4096;
 
 /// Removes the marks and the records in the store `folder` that nobody needs, once a day.
 pub(crate) fn clean(folder: &Path) -> io::Result<()> {
@@ -27,12 +35,20 @@ pub(crate) fn clean(folder: &Path) -> io::Result<()> {
     }
     atomic::write_unflushed(&last, b"").map_err(io::Error::other)?;
     let attempt = blocks::oldest(folder)?;
-    for entry in fs::read_dir(&marks)? {
-        let path = entry?.path();
-        let old = older(&path, NO_PASS);
-        if old && attempt.is_none_or(|attempt| written(&path).is_some_and(|at| at < attempt)) {
-            fs::remove_file(path)?;
-        }
+    let no_use = |path: &PathBuf| {
+        older(path, NO_PASS)
+            && attempt.is_none_or(|attempt| written(path).is_some_and(|at| at < attempt))
+    };
+    let all = fs::read_dir(&marks)?.map(|entry| Ok(entry?.path()));
+    let mut old = all.collect::<io::Result<Vec<_>>>()?;
+    old.retain(no_use);
+    if old.len() > MAY_STAY {
+        with_ordinary(&folder.join(ERA), LockMode::Exclusive, |era| {
+            era::end(era)?;
+            // Another run can have written one of them anew.
+            let mut gone = old.iter().filter(|path| no_use(path));
+            gone.try_for_each(fs::remove_file)
+        })??;
     }
     for entry in fs::read_dir(folder)? {
         let entry = entry?;

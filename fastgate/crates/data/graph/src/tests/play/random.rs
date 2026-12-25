@@ -11,18 +11,16 @@ use crate::tests::judge::Judge;
 use crate::{Folded, Graph, RunGraph};
 
 /// The answers for some works, and whether some proofs still count.
-pub(in crate::tests) fn compare_works(graph: &mut impl RunGraph, dice: &mut Dice, works: &[Print]) {
+pub(in crate::tests) fn compare_works(graph: &mut impl RunGraph, works: &[Print]) {
     let found = graph.find(works).expect("an answer");
     let mut chosen = Vec::new();
     for (&work, known) in works.iter().zip(found) {
         let Some(known) = known else { continue };
-        let mine = known.open.first().map(|open| open.started);
         for proof in known.proofs.iter().chain(&known.last) {
             chosen.push(Chosen {
                 work,
                 proof: proof.outcome.proof,
                 asked: proof.outcome.asked,
-                mine: if dice.one_in(2) { mine } else { None },
             });
         }
     }
@@ -32,7 +30,7 @@ pub(in crate::tests) fn compare_works(graph: &mut impl RunGraph, dice: &mut Dice
 /// Every question about everything.
 fn compare_all(both: &mut Both, world: &World, dice: &mut Dice) {
     let works: Vec<Print> = (0..WORKS + 2).map(work).collect();
-    compare_works(both, dice, &works);
+    compare_works(both, &works);
     for &set in &world.sets {
         both.entries(set).expect("a set");
     }
@@ -89,13 +87,9 @@ fn play(seed: u64, steps: u32, seen: &mut Seen) {
         seen.waited += piece.waited.iter().filter(late).count();
         world.learn(added);
         let works: Vec<Print> = (0..6).map(|_| work(dice.low(WORKS + 2))).collect();
-        compare_works(&mut both, &mut dice, &works);
+        compare_works(&mut both, &works);
         if dice.one_in(15) {
-            compare_works(
-                &mut Seconded(&mut other, &mut both.judge),
-                &mut dice,
-                &works,
-            );
+            compare_works(&mut Seconded(&mut other, &mut both.judge), &works);
         }
         if dice.one_in(20) {
             let mut left = dice.below(6);

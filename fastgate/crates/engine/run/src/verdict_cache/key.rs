@@ -14,9 +14,13 @@ use fastgate_workspace::config::{
 use serde::Serialize;
 use std::{collections::BTreeMap, ffi::OsString, path::Path};
 
-/// Canonical bytes of `run`'s effective settings for the verdict key's `settings` part.
-pub(super) fn settings(run: &Run) -> Vec<u8> {
-    run.settings.key_bytes()
+/// Canonical bytes of `run`'s effective settings for the verdict key's `settings` part, with what
+/// the project takes from the machine's config.
+pub(super) fn settings(loaded: &Loaded, run: &Run) -> Vec<u8> {
+    let mut bytes = run.settings.key_bytes();
+    bytes.push(0);
+    bytes.extend_from_slice(loaded.from_machine().as_bytes());
+    bytes
 }
 
 /// Which build a key names for a target that takes its group's build only when the folder holds it.
@@ -286,7 +290,7 @@ mod tests {
             .iter()
             .map(|word| word.to_string_lossy().replace(&root, "<root>"))
             .collect();
-        (act, settings(run))
+        (act, settings(loaded, run))
     }
 
     #[test]

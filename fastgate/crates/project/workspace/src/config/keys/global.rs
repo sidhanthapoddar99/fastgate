@@ -418,5 +418,9 @@ pub const SHARED_SECTIONS: &[&str] = &[
 /// holds one, so none can change what a project resolves to.
 pub const MACHINE_KEYS: &[&str] = &["general.check-updates", "cache.run-graph"];
 
+/// The sections of a merged config that say what is printed and kept, and nothing about what a
+/// single check finds, so no pass counts them from the machine's file.
+pub const PRINTED_SECTIONS: &[&str] = &["general", "log", "retention"];
+
 /// The file's name inside fastgate's home.
 pub const GLOBAL_FILE: &str = "fastgate.toml";

@@ -16,7 +16,6 @@ use std::sync::{Mutex, PoisonError};
 #[derive(Default)]
 pub(super) struct Batch {
     pub(super) deferred: Option<DeferredPass>,
-    pub(super) common: Option<(PathBuf, [u8; 32])>,
     private: Option<PathBuf>,
     facts: BTreeMap<String, Result<Proof, String>>,
     inputs: BTreeMap<String, Inputs>,
@@ -282,27 +281,11 @@ pub(crate) fn resource_names(
 
 impl Batch {
     pub(super) fn new(loaded: &fastgate_workspace::config::Loaded, home: &std::path::Path) -> Self {
-        use fastgate_workspace::config::LayerKind;
         let mut batch = Self::default();
         if loaded.project.resource.is_empty() {
             return batch;
         }
         batch.private = crate::resource_command::private_area(&loaded.root, home);
-        let global = loaded
-            .layers
-            .iter()
-            .find(|layer| layer.kind == LayerKind::Global);
-        if let Some(layer) = global
-            && let Some(file) = &layer.file
-            && !file.starts_with(&loaded.root)
-            && layer.tree.at(&["resources"]).is_some()
-        {
-            let mut settings = layer.tree.clone();
-            settings.take(&["resources"]);
-            let mut hash = Sha256::new_with_prefix(b"machine settings v1\0");
-            hash.update(settings.to_json().to_string());
-            batch.common = Some((file.clone(), hash.finalize().into()));
-        }
         batch
     }
 

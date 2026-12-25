@@ -129,7 +129,9 @@ pub(super) enum MachineRole {
 
 /// Read the chosen settings or the home reserve, dropping a moved file's reserve.
 pub(super) fn global_layer(file: &Path, role: MachineRole, found: &mut Found) -> Option<Layer> {
-    if !found.optional_present(file)? {
+    let present = found.optional_present(file);
+    found.files.insert(file.to_owned(), ConfigFile::Machine);
+    if !present? {
         return None;
     }
     let mut tree = read_toml(Path::new(""), file, found)?;

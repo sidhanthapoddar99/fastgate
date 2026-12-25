@@ -7,7 +7,7 @@ use super::rust::run_targets;
 use super::shared_part;
 use super::untold::home;
 use super::whole::{COMMAND, Project};
-use crate::common::{Sample, assert_reused, target};
+use crate::common::{Sample, assert_reused, commit, target};
 use std::fs;
 use std::path::Path;
 
@@ -63,6 +63,55 @@ fn a_red_under_one_rule_ends_the_green_under_every_other() {
         project.sample.run_graph(after);
         project.fresh_once(&format!("red under {before}, then {after}"));
     }
+}
+
+/// The rule is no part of a key, so a red that a run saw under another one still counts when the
+/// machine comes back to the first. The project has a service, whose keys take the machine's file
+/// apart.
+#[test]
+fn a_red_under_another_rule_still_counts_on_the_way_back() {
+    let project = red_ends::project(COMMAND);
+    project.write(
+        ".fastgate/resources/mail.yaml",
+        "inputs: []\nstart: [{run: [mail, serve]}]\nstop: []\n",
+    );
+    commit(project.root(), "a service");
+    let machine = home(&project).join("fastgate.toml");
+    let before = fs::read_to_string(&machine).expect("the config");
+    let limit = format!("{before}\n[resources]\ncontainer-memory = '64MiB'\n");
+    fs::write(&machine, limit).expect("the config");
+    for between in ["off", "beside"] {
+        project.sample.run_graph("decide");
+        project.write("data/input.txt", &format!("red under {between}"));
+        project.fresh_once("decide");
+        project.sample.run_graph(between);
+        red_ends::run(&project, &["--no-cache", "t"], &["fail"], 1);
+        project.sample.run_graph("decide");
+        project.fresh_once(&format!("red under {between}, then decide"));
+    }
+}
+
+/// What the machine says about itself is no part of what a test proved, so an edit of it starts
+/// nothing. A setting that projects take from there is.
+#[test]
+fn an_edit_of_the_machine_s_file_starts_only_what_takes_a_setting_from_it() {
+    let project = Project::command(COMMAND);
+    let machine = home(&project).join("fastgate.toml");
+    let before = fs::read_to_string(&machine).expect("the config");
+    let set = |text: &str| fs::write(&machine, format!("{before}\n{text}")).expect("the config");
+    project.fresh_once("the first run");
+    for own in [
+        "# a word\n",
+        "[general]\ncheck-updates = false\n",
+        "[retention]\nhistory-days = 9\n",
+        "[cache]\nrun-graph = 'off'\n",
+        "[cache]\nrun-graph = 'decide'\n",
+    ] {
+        set(own);
+        project.reused(own);
+    }
+    set("[cache]\npass-env = ['OTHER']\n");
+    project.fresh_once("a setting that every project takes");
 }
 
 /// One target of two was red over the same files in the same run, so the green of the other one is

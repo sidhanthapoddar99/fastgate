@@ -11,7 +11,7 @@ use super::work::Work;
 use crate::ordinary::may_answer;
 use fastgate_base::secret::MASK;
 use fastgate_graph::{
-    Answer, Attempt, End, How, Open, Outcome, Piece, Print, Proof, RunGraph, Seq, State,
+    Answer, Attempt, Chosen, End, How, Open, Outcome, Piece, Print, Proof, RunGraph, Seq, State,
     Work as Known,
 };
 use serde::de::DeserializeOwned;
@@ -97,6 +97,10 @@ impl Keeper {
         }
     }
 
+    pub(super) fn accept(&mut self, chosen: &[Chosen]) -> Answer<Vec<bool>> {
+        self.graph.accept(chosen)
+    }
+
     /// What `known`, from the graph's life `life`, says to `question`.
     pub(super) fn look(
         &mut self,
@@ -145,7 +149,7 @@ impl Keeper {
                 why.get_or_insert(TOLD_LESS);
                 continue;
             }
-            let candidate = self.candidate(outcome, fits.proved)?;
+            let candidate = self.candidate(question, outcome, fits.proved)?;
             candidates.push(Candidate {
                 verdict,
                 ..candidate
@@ -237,7 +241,12 @@ impl Keeper {
     }
 
     /// `proved` with its keys and the files that it rests on beside its work.
-    fn candidate(&mut self, outcome: &Outcome, mut proved: Proved) -> Answer<Candidate> {
+    fn candidate(
+        &mut self,
+        question: &Question,
+        outcome: &Outcome,
+        mut proved: Proved,
+    ) -> Answer<Candidate> {
         proved.parts = self.said(outcome, Says::Key)?.unwrap_or_default();
         proved.pass = self.said::<PassSide>(outcome, Says::Pass)?;
         let rests = self.bytes(outcome, Says::Rests)?.unwrap_or_default();
@@ -246,7 +255,11 @@ impl Keeper {
             proved,
             rests,
             verdict: None,
-            print: outcome.proof,
+            chosen: Chosen {
+                work: question.work.print(),
+                proof: outcome.proof,
+                asked: outcome.asked,
+            },
         })
     }
 
