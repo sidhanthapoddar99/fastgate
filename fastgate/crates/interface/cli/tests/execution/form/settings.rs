@@ -2,6 +2,8 @@
 //! answer that their keys count.
 
 use super::Project;
+use crate::limits::RUN_MEMORY;
+use std::path::Path;
 
 const VITEST: &str = "import { it } from './shared.mjs';\n\
                       export default { test: { setupFiles: ['./set-up.mjs'] } };\n";
@@ -116,4 +118,53 @@ fn the_gate_asks_for_the_tests_whose_tool_reads_a_changed_setting() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// pytest takes `-n auto` from its own settings. Beside another group it gets the threads that this
+/// one cannot use, and starts a worker for each. The words of the group win, as on pytest's command
+/// line.
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn a_pytest_whose_own_settings_ask_for_workers_gets_threads_for_them() {
+    let python = std::env::var("FG_PYTEST_PYTHON").expect("a Python with pytest");
+    let programs = Path::new(&python).parent().and_then(Path::parent);
+    let programs = programs.expect("a virtual environment");
+    let auto = (
+        "pyproject.toml",
+        "[tool.pytest.ini_options]\naddopts = \"-n auto\"\n",
+    );
+    for (settings, group, workers) in [
+        (auto, "", 3),
+        (("tox.ini", "[pytest]\naddopts = -n 2\n"), "", 2),
+        (auto, ", flags: [-n2]", 2),
+        (auto, ", env: { PYTEST_ADDOPTS: '-n 2' }", 2),
+    ] {
+        let test = format!(
+            "import os\n\n\ndef test_a():\n    \
+             assert os.environ[\"PYTEST_XDIST_WORKER_COUNT\"] == \"{workers}\"\n"
+        );
+        let of = |paths: &str, more: &str| {
+            boundary("python", paths) + &format!("test: {{ unit: {{ split: false{more} }} }}\n")
+        };
+        let mut project = Project::new(&[
+            (".fastgate/fastgate.yaml", ""),
+            (".fastgate/boundaries/api.yaml", &of("api/**", group)),
+            (
+                ".fastgate/boundaries/one.yaml",
+                &of("one/**", ", flags: [-n0]"),
+            ),
+            (".gitignore", ".venv\n__pycache__\n.pytest_cache\n"),
+            settings,
+            ("api/test_a.py", &test),
+            ("one/test_b.py", "def test_b():\n    pass\n"),
+        ]);
+        project
+            .env
+            .push((fastgate_queue::TEST_MACHINE_ENV, "cpu=4"));
+        project.env.push(RUN_MEMORY);
+        let venv = project.root().join(".venv");
+        std::os::unix::fs::symlink(programs, venv).expect("a link");
+        let (report, exit) = project.ask(&["gate", "--all"]);
+        assert_eq!(exit, 0, "{settings:?} {group}: {report:#}");
+    }
 }

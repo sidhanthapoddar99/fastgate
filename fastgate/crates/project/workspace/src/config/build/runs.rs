@@ -899,6 +899,7 @@ pub(super) fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnos
         ("version", def.version.is_some(), tool),
         ("project-file", def.project_file.is_some(), tool),
         ("args", !def.args.is_empty(), tool || rust),
+        ("settings-args", !def.settings_args.is_empty(), false),
         ("all-targets", def.all_targets.is_some(), clippy),
         ("no-deps", def.no_deps.is_some(), clippy),
         ("parts", def.parts.is_some(), parts),

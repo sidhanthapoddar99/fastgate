@@ -2,6 +2,7 @@
 //! would not know is a test that nobody runs.
 
 use super::Project;
+use fastgate_workspace::config::{PytestWorkers, RunKind, SuiteTool};
 
 /// The files that the boundary `a` hands to its tool, in a project with these settings. An error
 /// is its text.
@@ -94,4 +95,112 @@ fn a_group_gets_the_files_that_its_own_glob_names() {
     let paths = loaded.project.target["a.unit"].value.paths.iter();
     let paths: Vec<_> = paths.map(|at| at.value.as_str()).collect();
     assert_eq!(paths, ["a/check_b.py", "a/sub/test_c.py"]);
+}
+
+/// pytest puts the words of its settings before those of its command line, and it reads one file:
+/// that of the nearest folder with settings, from the one that holds all its tests upward.
+#[test]
+fn pytests_own_settings_say_how_many_workers_it_starts() {
+    let auto = PytestWorkers::Told(u32::MAX);
+    let four = PytestWorkers::Fixed(4);
+    let none = PytestWorkers::Fixed(0);
+    let project = "[tool.pytest.ini_options]\naddopts = \"-q -n auto\"\n";
+    let list = "[tool.pytest.ini_options]\naddopts = [\"-q\", \"-n\", \"auto\"]\n";
+    let ini = "[pytest]\naddopts =\n    -q\n    -n 4\n";
+    let quiet = "[pytest]\naddopts = -q\n";
+    let flags = |words: &str| format!("test: {{ unit: {{ flags: [{words}] }} }}\n");
+    let variable = |words: &str| format!("env: {{ PYTEST_ADDOPTS: \"{words}\" }}\n");
+    type Files<'a> = &'a [(&'a str, &'a str)];
+    let cases: [(Files<'_>, String, PytestWorkers); 14] = [
+        (&[], String::new(), none),
+        (&[("pyproject.toml", project)], String::new(), auto),
+        (&[("pyproject.toml", list)], String::new(), auto),
+        (&[("pytest.ini", ini)], String::new(), four),
+        (&[("tox.ini", ini)], String::new(), four),
+        (
+            &[("setup.cfg", "[tool:pytest]\naddopts = -n 4\n")],
+            String::new(),
+            four,
+        ),
+        // The one of two files in a folder that pytest takes.
+        (
+            &[("pyproject.toml", project), ("pytest.ini", ini)],
+            String::new(),
+            four,
+        ),
+        (
+            &[("pyproject.toml", project), ("tox.ini", ini)],
+            String::new(),
+            auto,
+        ),
+        // The nearest folder alone, also when it says nothing of workers.
+        (
+            &[("pyproject.toml", project), ("a/pytest.ini", ini)],
+            String::new(),
+            four,
+        ),
+        (
+            &[("pyproject.toml", project), ("a/pytest.ini", quiet)],
+            String::new(),
+            none,
+        ),
+        // One below the folder that holds all the tests is not looked at.
+        (
+            &[("pyproject.toml", project), ("a/sub/tox.ini", ini)],
+            String::new(),
+            auto,
+        ),
+        (&[("pytest.ini", ini)], flags("-n0"), none),
+        (&[("pytest.ini", ini)], variable("-n auto"), auto),
+        (
+            &[("pytest.ini", quiet)],
+            variable("-n auto") + &flags("--numprocesses=4"),
+            four,
+        ),
+    ];
+    for (settings, more, expected) in cases {
+        let text = format!(
+            "language: python\npaths: [a/**]\nlint: false\nformat: false\ntypecheck: false\n{more}"
+        );
+        let mut files = vec![("a/test_a.py", ""), ("a/sub/test_b.py", "")];
+        files.extend(settings);
+        files.push((".fastgate/boundaries/a.yaml", &text));
+        let run = &Project::new(&files).loaded().config.runs["a.unit"];
+        let RunKind::Suite(suite) = &run.kind else {
+            panic!("{run:?}");
+        };
+        let SuiteTool::Pytest { workers, .. } = suite.tool else {
+            panic!("{suite:?}");
+        };
+        assert_eq!(workers, expected, "{settings:?} {more}");
+    }
+}
+
+/// A list of files has its settings where all of them lie together.
+#[test]
+fn pytest_looks_for_its_settings_from_the_folder_that_holds_all_its_files() {
+    let ini = "[pytest]\naddopts = -n 4\n";
+    for (files, settings, expected) in [
+        ("[a/one/test_a.py]", "a/one/tox.ini", 4),
+        ("[a/one/test_a.py, a/two/test_b.py]", "a/one/tox.ini", 0),
+        ("[a/one/test_a.py, a/two/test_b.py]", "a/tox.ini", 4),
+        ("[a/one/**, a/one/sub/**]", "a/one/tox.ini", 4),
+    ] {
+        let text = format!(
+            "language: python\npaths: {files}\nlint: false\nformat: false\ntypecheck: false\n"
+        );
+        let all = [
+            ("a/one/test_a.py", ""),
+            ("a/one/sub/test_c.py", ""),
+            ("a/two/test_b.py", ""),
+            (settings, ini),
+            (".fastgate/boundaries/a.yaml", &text),
+        ];
+        let run = &Project::new(&all).loaded().config.runs["a.unit"];
+        let workers = match &run.kind {
+            RunKind::Suite(suite) => suite.own_width().unwrap_or_default(),
+            _ => panic!("{run:?}"),
+        };
+        assert_eq!(workers, expected, "{files} {settings}");
+    }
 }

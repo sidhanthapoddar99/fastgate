@@ -8,13 +8,13 @@ use crate::config::de::Sourced;
 use crate::config::form::facts::{Brings, Unread};
 use crate::config::form::keys::boundary::TestTool;
 use crate::config::form::keys::language::Tool;
-use crate::config::form::keys::words::{Language, Text};
+use crate::config::form::keys::words::{Language, Text, Texts};
 use crate::config::form::lower::Model;
 use crate::config::form::lower::groups::first;
 use crate::config::form::lower::lane::{Lane, Usual};
 use crate::config::form::lower::out::{Out, place, placed};
 use crate::config::keys::target::Runner;
-use crate::init::tree::within;
+use crate::init::tree::{folder, join, upward, within};
 
 const WEB: [Runner; 3] = [Runner::Vitest, Runner::Jest, Runner::Bun];
 
@@ -31,13 +31,17 @@ pub(super) fn has_tool(model: &Model<'_>, lane: &Lane<'_>, language: Language, r
     }
 }
 
-/// The tool's tests under `at.root`, or whether there are none.
-fn files(model: &mut Model<'_>, at: &At<'_>, runner: Runner, out: &mut Out) -> bool {
+/// The tool's tests under `at.root`, by the names that it gets, or `None` when there are none. The
+/// list is empty for all that the tool finds itself.
+fn files(model: &mut Model<'_>, at: &At<'_>, runner: Runner, out: &mut Out) -> Option<Texts> {
     scope::strays(model, at);
     match files::of(model.facts, at, runner) {
-        Files::None => return false,
+        Files::None => return None,
         Files::Whole => {}
-        Files::Named(names) => out.list(&["paths"], &names),
+        Files::Named(names) => {
+            out.list(&["paths"], &names);
+            return Some(names);
+        }
         Files::Unread(glob, Unread { file, key, plain }) => {
             let why = format!(
                 "`{}` asks for a list of the test files, and only the test tool can read their \
@@ -48,7 +52,28 @@ fn files(model: &mut Model<'_>, at: &At<'_>, runner: Runner, out: &mut Out) -> b
             model.fault(&glob, why);
         }
     }
-    true
+    Some(Vec::new())
+}
+
+/// Where pytest begins to look for its settings: the folder that holds all the files and folders
+/// that it gets, or the one where it starts.
+fn first_folder(at: &At<'_>, names: &[Text]) -> String {
+    let start = &at.folder().value;
+    let named = names.iter().map(|name| {
+        let path = join(start, &name.value);
+        match path.ends_with(".py") {
+            true => folder(&path).to_owned(),
+            false => path,
+        }
+    });
+    let shared = |one: String, next: String| {
+        let mut above = upward(&one);
+        above
+            .find(|above| within(&next, above))
+            .unwrap_or_default()
+            .to_owned()
+    };
+    named.reduce(shared).unwrap_or_else(|| start.clone())
 }
 
 /// What the tests of every one of these tools have.
@@ -64,9 +89,12 @@ fn suite(model: &mut Model<'_>, at: &At<'_>, runner: Runner, out: &mut Out) {
 /// pytest is the one tool of the language, so a test file is enough, wherever the project names it.
 pub(crate) fn python(model: &mut Model<'_>, at: &At<'_>, out: &mut Out) -> bool {
     let usual = Usual::of(&model.form.languages, Language::Python);
-    if !files(model, at, Runner::Pytest, out) {
+    let Some(names) = files(model, at, Runner::Pytest, out) else {
         return false;
-    }
+    };
+    let added = model.facts.pytest_adds(&first_folder(at, &names));
+    let added = added.iter().map(|word| placed(&at.place(), word.clone()));
+    out.list(&["settings-args"], &added.collect::<Vec<_>>());
     suite(model, at, Runner::Pytest, out);
     at.cwd(out);
     let split = &model.form.languages.python.split;
@@ -108,7 +136,7 @@ pub(crate) fn web(model: &mut Model<'_>, at: &At<'_>, language: Language, out: &
         }
         return true;
     };
-    if !files(model, at, runner, out) {
+    if files(model, at, runner, out).is_none() {
         return false;
     }
     suite(model, at, runner, out);

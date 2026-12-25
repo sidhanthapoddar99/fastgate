@@ -51,6 +51,7 @@ fn said(options: &Options) -> Said {
         // A name without a folder is the file's, and one with folders is the end of its path.
         own: names.iter().filter_map(|name| ending(name, name.contains('/'))).collect(),
         unread: None,
+        added: of(FLAGS).map(str::to_owned).collect(),
     }
 }
 
@@ -96,7 +97,8 @@ fn of_ini(text: &str, section: &str) -> Option<Options> {
     Some(options)
 }
 
-fn split(words: &str) -> Vec<String> {
+/// The words of a line, as pytest takes them from its settings and from `PYTEST_ADDOPTS`.
+pub(crate) fn split(words: &str) -> Vec<String> {
     let words = words.split_whitespace();
     words.map(|word| word.trim_matches(['"', '\'']).to_owned()).collect()
 }
