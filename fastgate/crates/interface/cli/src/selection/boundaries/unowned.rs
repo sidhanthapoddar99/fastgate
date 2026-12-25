@@ -67,17 +67,11 @@ pub(super) fn no_settings_with_look<'p>(
     if paths.is_empty() {
         return paths;
     }
-    let owned;
-    let look = match look {
-        Some(look) => look,
-        None => {
-            let names = Repo::open_kept(&loaded.root).and_then(|repo| repo.first_candidates());
-            owned = Look::of_names(loaded, names.unwrap_or_default());
-            &owned
-        }
-    };
     crate::languages::known(|languages| {
-        verdict_cache::no_settings(languages, (loaded, look), paths)
+        verdict_cache::no_settings(languages, loaded, paths, look, || {
+            let names = Repo::open_kept(&loaded.root).and_then(|repo| repo.first_candidates());
+            Look::of_names(loaded, names.unwrap_or_default())
+        })
     })
 }
 
