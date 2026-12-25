@@ -55,6 +55,10 @@ pub struct LaunchRecord {
     /// The unique acknowledgement reserved by the starter before spawning the launcher.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ack: Option<String>,
+    /// The enclosing run's acknowledgement whose witness ledger proves whether the shared unit
+    /// has emptied. Set only on supplemental claims so `ack` stays reserved for a real launch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) witness_ack: Option<String>,
     /// The run's slice, its unit name, and its cgroup folder.
     #[serde(default)]
     pub slice: Option<String>,
@@ -136,6 +140,7 @@ impl LaunchRecord {
             boot_id: None,
             registered: None,
             ack: None,
+            witness_ack: None,
             slice: None,
             slice_dir: None,
             scope: None,
@@ -173,7 +178,8 @@ impl LaunchRecord {
             stage,
             boot_id,
             registered: _,
-            ack: _,
+            ack,
+            witness_ack,
             slice,
             slice_dir,
             scope,
@@ -199,6 +205,7 @@ impl LaunchRecord {
             boot_id,
             registered: Some(seq),
             ack: None,
+            witness_ack: ack.or(witness_ack),
             slice,
             slice_dir,
             scope,
@@ -218,6 +225,12 @@ impl LaunchRecord {
             external_memory: None,
             external_services: Default::default(),
         }
+    }
+
+    /// The acknowledgement that names this run's witness ledger: its own launch, or the enclosing
+    /// run's launch on a supplemental claim.
+    pub(crate) fn witness_ack(&self) -> Option<&str> {
+        self.ack.as_deref().or(self.witness_ack.as_deref())
     }
 
     pub(crate) fn before_launch(&self) -> bool {
@@ -327,7 +340,7 @@ impl Store {
 
     /// The ledger the launcher of `record`'s run kept of its tree's members, where it has one.
     pub(crate) fn ledger_of(&self, record: &LaunchRecord) -> Option<PathBuf> {
-        let ack = record.ack.as_deref()?;
+        let ack = record.witness_ack()?;
         Some(crate::machine::witness::witness_file(
             &self.dir("launch").join(ack),
         ))

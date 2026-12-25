@@ -37,6 +37,7 @@ Fixed
 - A check with a service that enters a gate late after a file change reserves its service memory cleanly instead of failing with `FG6024`.
 - When Clippy is missing or does not pass on the lint rung, the gate's typecheck rung explains that it could not borrow a pass from that lint check instead of emitting `FG9014`, and automatic-check selection messages say `check` and name opt-in checks accurately.
 - **A cacheable green group that kept no pass in the first round now joins the last round** beside groups whose reused passes were taken back (`FG6036`), instead of ending the run in exit 3. If files keep moving during the last round, the run still refuses green and ends in exit 3.
+- **Supplemental claim leases on Windows now inherit their run's emptied proof**, and `fastgate update` and `fastgate uninstall` wait up to the retirement grace for retiring queue entries to clear instead of refusing immediately with `FG1030`.
 
 ## 0.9.0
 

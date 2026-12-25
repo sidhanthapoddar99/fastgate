@@ -120,13 +120,16 @@ impl Store {
     /// mistaken for a dead one.
     pub fn reclaim(&self, _: &Admission, dead: &[PathBuf]) -> fastgate_diag::Result<()> {
         let leases = self.dir("leases");
+        let mut witnesses = std::collections::BTreeSet::new();
         for path in dead {
             let lease = path.parent() == Some(leases.as_path()) && is_json(path);
             let Some(name) = path.file_name().filter(|_| lease) else {
                 remove(path)?;
                 continue;
             };
-            let witness = self.pend_launch(path)?;
+            if let Some(ack) = self.pend_launch(path)? {
+                witnesses.insert(ack);
+            }
             // A child's CPU stays in its parent's count, and a service that holds no threads was
             // never counted as a lease, so neither spoils a reading when it ends.
             let uncounted = |lease: fastgate_schedule::model::Lease| {
@@ -139,17 +142,48 @@ impl Store {
             std::fs::rename(path, &to).map_err(|e| io(path, "retired", &e))?;
             // Nobody reads how far the command of an ended run got.
             let _ = std::fs::remove_file(path.with_extension("run"));
-            // Nothing reads the presence of a lease set aside, so its launcher's witness goes too.
-            if let Some(witness) = witness {
-                let _ = std::fs::remove_dir_all(witness);
-            }
             self.drop_handed(&path.with_extension(""));
             let _ = std::fs::File::options()
                 .write(true)
                 .open(&to)
                 .and_then(|f| f.set_modified(std::time::SystemTime::now()));
         }
+        self.drop_unused_witnesses(witnesses);
         Ok(())
+    }
+
+    /// Removes each witness folder in `acks` that no remaining lease's launch record still names.
+    /// A parent lease and its supplemental claims share one witness folder, so reclaiming the
+    /// parent first keeps the witness in place until its claims are also retired.
+    fn drop_unused_witnesses(&self, acks: std::collections::BTreeSet<String>) {
+        if acks.is_empty() {
+            return;
+        }
+        let mut referenced = std::collections::BTreeSet::new();
+        let entries = std::fs::read_dir(self.dir("leases")).into_iter().flatten();
+        for path in entries.flatten().map(|entry| entry.path()) {
+            if path.extension().is_none_or(|ext| ext != "run") {
+                continue;
+            }
+            let Some(run) = super::run_of(&path) else {
+                continue;
+            };
+            match self.launch_record(&run) {
+                Ok(Some(record)) => {
+                    if let Some(ack) = record.witness_ack() {
+                        referenced.insert(ack.to_owned());
+                    }
+                }
+                Ok(None) => {}
+                Err(_) => return,
+            }
+        }
+        for ack in acks {
+            if !referenced.contains(&ack) {
+                let witness = crate::machine::witness::witness_dir(&self.dir("launch").join(&ack));
+                let _ = std::fs::remove_dir_all(witness);
+            }
+        }
     }
 
     /// Removes what the starter of the run at `lease`, its file's path without the ending, handed
@@ -215,9 +249,9 @@ impl Store {
         Ok(())
     }
 
-    /// Schedules the cleanup of the unit `path`'s launch record names, and gives the folder of
-    /// its launcher's witness, when the record names an acknowledgement.
-    fn pend_launch(&self, path: &Path) -> fastgate_diag::Result<Option<PathBuf>> {
+    /// Schedules the cleanup of the unit `path`'s launch record names, and gives the
+    /// acknowledgement of its witness folder when the record names one.
+    fn pend_launch(&self, path: &Path) -> fastgate_diag::Result<Option<String>> {
         let run = super::run_of(path).ok_or_else(|| {
             io(
                 path,
@@ -228,10 +262,7 @@ impl Store {
         let record = self
             .launch_record(&run)?
             .ok_or_else(|| super::unknown(&run, "the launch record disappeared before cleanup"))?;
-        let witness = record
-            .ack
-            .as_deref()
-            .map(|ack| crate::machine::witness::witness_dir(&self.dir("launch").join(ack)));
+        let witness = record.witness_ack().map(str::to_owned);
         self.pend_record(record)?;
         Ok(witness)
     }

@@ -107,8 +107,7 @@ impl Backend {
         supervisor: &Identity,
         ledger: Option<&Path>,
     ) -> Result<Swept, String> {
-        let _ = (supervisor, ledger);
-        self.presence(handle, None)
+        self.presence_in(handle, Some(supervisor), ledger)
             .gone("the kernel is still ending the run Job's processes")
             .map(|()| Swept::Gone(self.kind().retirement()))
     }
