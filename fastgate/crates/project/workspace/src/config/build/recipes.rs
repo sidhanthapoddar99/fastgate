@@ -97,6 +97,7 @@ pub(super) fn recipes_of(
     faults::waits(file, faults);
     faults::circle(file, faults);
     faults::written_twice(file, &blocks, faults);
+    faults::service_overlap(file, &blocks, faults);
     let recipes = Recipes {
         blocks,
         used: used(file),

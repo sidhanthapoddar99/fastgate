@@ -139,6 +139,92 @@ pub(super) fn sources(file: &ProjectFile, recipes: &Recipes, faults: &mut Vec<Di
     }
 }
 
+/// A recipe and a service that write the same file, or a recipe that reads what a service writes,
+/// can never run cleanly because recipes do not wait for services.
+pub(super) fn service_overlap(
+    file: &ProjectFile,
+    blocks: &BTreeMap<String, Block>,
+    faults: &mut Vec<Diagnostic>,
+) {
+    if blocks.is_empty() {
+        return;
+    }
+    let mut unused = Vec::new();
+    let block_sets: Vec<_> = blocks
+        .iter()
+        .map(|(name, block)| {
+            let writes = Chosen::new(&block.writes, name, &mut unused);
+            let reads = Chosen::new(&block.reads, name, &mut unused);
+            (name.as_str(), block, writes, reads)
+        })
+        .collect();
+    for (key, res) in &file.resource {
+        if key.contains(' ') {
+            continue;
+        }
+        let Some(service) = &res.value.service else {
+            continue;
+        };
+        if service.writes.is_empty() {
+            continue;
+        }
+        let sw_patterns = super::patterns(&service.writes, &service.name, &mut unused);
+        let Some(sw_set) = Chosen::new(&sw_patterns, &service.name, &mut unused) else {
+            continue;
+        };
+        let sw_placed = placed(&service.writes, &sw_patterns);
+        for &(block_name, block, ref bw, ref br) in &block_sets {
+            check_service_block(
+                file,
+                (&service.name, &sw_set, &sw_placed),
+                (block_name, block, bw.as_ref(), br.as_ref()),
+                faults,
+            );
+        }
+    }
+}
+
+fn check_service_block(
+    file: &ProjectFile,
+    (service, sw_set, sw_placed): (&str, &Chosen, &[(&Sourced<String>, &Pattern)]),
+    (block_name, block, bw, br): (&str, &Block, Option<&Chosen>, Option<&Chosen>),
+    faults: &mut Vec<Diagnostic>,
+) {
+    let bw_placed = placed(&file.recipe[block_name].value.writes, &block.writes);
+    let both_write = sw_placed
+        .iter()
+        .copied()
+        .find(|(_, g)| bw.is_some_and(|set| set.holds(&g.glob)))
+        .or_else(|| bw_placed.into_iter().find(|(_, g)| sw_set.holds(&g.glob)));
+    if let Some((at, glob)) = both_write {
+        let why = format!(
+            "recipe `{block_name}` and service `{service}` both write `{}`; a recipe and a service cannot write the same file",
+            glob.glob
+        );
+        faults.push(at.diagnostic(&codes::config::BAD_VALUE, why));
+    }
+    let br_placed = placed(
+        file.recipe[block_name].value.reads.as_deref().unwrap_or_default(),
+        &block.reads,
+    );
+    let reads_written = br_placed
+        .into_iter()
+        .find(|(_, g)| sw_set.holds(&g.glob))
+        .or_else(|| {
+            sw_placed
+                .iter()
+                .copied()
+                .find(|(_, g)| br.is_some_and(|set| set.holds(&g.glob)))
+        });
+    if let Some((at, glob)) = reads_written {
+        let why = format!(
+            "recipe `{block_name}` reads `{}`, which service `{service}` writes; recipes do not wait for services",
+            glob.glob
+        );
+        faults.push(at.diagnostic(&codes::config::BAD_VALUE, why));
+    }
+}
+
 /// Each line of a list that takes files in, with its place in the project's files.
 fn placed<'a>(
     lines: &'a [Sourced<String>],
