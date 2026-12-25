@@ -327,3 +327,19 @@ fn a_reason_is_named_by_the_word_serde_writes() {
         assert_eq!(written, why.name(), "{why:?}");
     }
 }
+
+#[test]
+fn a_part_without_a_test_passes_on_its_build_alone() {
+    let part = |end: Option<RunEnd>| {
+        let selection = Listing::Untested(vec!["p".into()]);
+        let v = decide(&Evidence::new("t", selection, end));
+        (v.status, v.skipped.len(), v.untested.len())
+    };
+    let ignored = vec![r("a", Reported::Skipped, 0)];
+    let passed = part(Some(end(0, Some(ignored))));
+    assert_eq!(passed, (TargetStatus::Passed, 1, 1));
+    let ran = vec![r("a", Reported::Passed, 1)];
+    for end in [None, Some(end(0, Some(ran))), Some(end(0, None))] {
+        assert_eq!(part(end).0, TargetStatus::NotRun);
+    }
+}

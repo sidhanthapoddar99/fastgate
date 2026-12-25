@@ -564,7 +564,7 @@ pub(super) fn append(ctx: &RunCtx<'_>, native: &mut Executed, mut docs: Executed
             Listing::Unknown(why) | Listing::Unbuilt(why) | Listing::Missed(why) => {
                 native.faults.push(why)
             }
-            Listing::Cases(_) => unreachable!(),
+            Listing::Cases(_) | Listing::Untested(_) => unreachable!(),
         }
         return;
     };

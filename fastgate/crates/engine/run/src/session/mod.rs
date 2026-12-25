@@ -125,6 +125,8 @@ pub struct TargetReport {
     /// The texts of a filter of several that took none of the target's cases, which another target
     /// of the run may still take.
     pub unmatched: Vec<String>,
+    /// The packages that the change reaches, when they built and none of them has a test to run.
+    pub untested: Vec<String>,
     pub tool: Option<String>,
     /// The runner can run one chosen case, so a failure's rerun names it; else a rerun runs the
     /// whole target.
@@ -236,6 +238,7 @@ impl TargetReport {
             diagnostics: Vec::new(),
             filter_missed: false,
             unmatched: Vec::new(),
+            untested: Vec::new(),
             tool: None,
             filterable: false,
             build_mode: None,

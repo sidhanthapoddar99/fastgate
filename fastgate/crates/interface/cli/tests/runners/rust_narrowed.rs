@@ -85,6 +85,16 @@ impl Project {
         assert_eq!(names, fresh, "{words:?}: {report:#}");
         report
     }
+
+    /// What `fastgate` with `words` prints when it ends with `exit`.
+    #[track_caller]
+    fn ended(&self, words: &[&str], exit: i32) -> String {
+        let out = self.sample.kept_command().args(words).output();
+        let out = out.expect("the binary runs");
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert_eq!(out.status.code(), Some(exit), "{words:?}: {text}");
+        text
+    }
 }
 
 fn built(report: &Value, name: &str) -> String {
@@ -152,16 +162,51 @@ fn the_list_counts_and_not_what_cargo_takes_by_default() {
     }
 }
 
-/// An edit there reaches no test, which is no fault, so the others show that the code is good.
+/// An edit there reaches no test, so its build is all that can be red, and it says nothing of the
+/// others.
 #[test]
-fn an_edit_of_a_package_without_a_test_runs_the_whole_list() {
-    let project = Project::new(MEMBERS, &[("rust", RUST)]);
+fn an_edit_of_a_package_without_a_test_only_builds_it() {
+    let project = Project::new(MEMBERS, &[("docs", DOCS), ("rust", RUST)]);
+    let bare = |text: &str| project.sample.write("rust/apart/src/lib.rs", text);
+    bare("pub fn first() {}\n");
+    commit(project.root(), "no test in `apart`");
+    let whole = ["run", "rust.unit"];
+    let all = ["high", "high/tests/it", "low"];
+    project.ran(&whole, &all);
+    bare("pub fn second() {}\n");
+    // Nothing is kept of it, for the part or for the whole. The second one has a check beside it.
+    for text in ["first", "second"] {
+        project.sample.write("docs/text", text);
+        let part = project.ran(&CHANGED, &[]);
+        let row = target(&part, "rust.unit");
+        assert_eq!(row["status"], "passed", "{part:#}");
+        assert_eq!(row["untested"], serde_json::json!(["apart"]), "{part:#}");
+        assert!(row["reused"].is_null(), "{part:#}");
+    }
+    for words in [&CHANGED[..], &["gate", "--max-memory", "4GiB"]] {
+        let text = project.ended(words, 0);
+        let line = "untested: rust.unit: no test reaches this change; built apart\n";
+        assert!(text.contains(line), "{text}");
+    }
+    project.ended(&[&CHANGED[..], &["--filter", "absent"]].concat(), 2);
+    project.ran(&whole, &all);
+    bare("pub fn third( {}\n");
+    project.ended(&CHANGED, 1);
+    bare("pub fn first() {}\n");
+    assert_reused(&project.ran(&whole, &[]), &["rust.unit"]);
+}
+
+/// Nothing there was left out for the edit, so what is wrong is the list.
+#[test]
+fn a_list_without_any_test_stays_red() {
+    let own = "language: rust\npaths: [rust/apart/**, rust/Cargo.*]\n";
+    let project = Project::new(MEMBERS, &[("own", own)]);
     let bare = |text: &str| project.sample.write("rust/apart/src/lib.rs", text);
     bare("pub fn first() {}\n");
     commit(project.root(), "no test in `apart`");
     bare("pub fn second() {}\n");
-    project.ran(&CHANGED, &["high", "high/tests/it", "low"]);
-    assert_reused(&project.ran(&CHANGED, &[]), &["rust.unit"]);
+    let text = project.ended(&CHANGED, 1);
+    assert!(text.contains("it selected no test case"), "{text}");
 }
 
 /// Cargo reads its settings from the folder that it starts in. Here only those in `rust/` say where
