@@ -68,6 +68,9 @@ pub struct Config {
     pub checks: BTreeMap<String, super::checks::Check>,
     /// The steps targets share, by name.
     pub steps: BTreeMap<String, Step>,
+    /// The passwords and other secrets that the project's own service files show to everybody who
+    /// reads them, such as the `test` of a local database.
+    pub open_secrets: BTreeSet<String>,
     /// The blocks that make files which targets read.
     pub recipes: super::recipes::Recipes,
     pub external: Vec<ExternalInput>,
@@ -337,6 +340,7 @@ pub fn resolve(
             runs,
             checks,
             steps,
+            open_secrets: super::resources::open_secrets(file),
             recipes,
             external: paths.external,
             rust: RustBuilds {

@@ -108,13 +108,13 @@ mod tests {
     #[test]
     fn no_two_that_ask_get_the_same() {
         let at = tempfile::tempdir().unwrap();
-        for asked in [Requested::Port, Requested::Name] {
-            let one = draw(asked, at.path()).unwrap();
-            let port = TcpListener::bind(format!("127.0.0.1:{one}")).ok();
-            assert_eq!(port.is_some(), asked == Requested::Port);
+        // The socket stays open, else another program could take the port in between.
+        let (_held, port) = port().unwrap();
+        let name = draw(Requested::Name, at.path()).unwrap();
+        for (asked, one) in [(Requested::Port, port), (Requested::Name, name)] {
             assert_ne!(one, draw(asked, at.path()).unwrap(), "{asked:?}");
-            assert_eq!(taken(&one), port.is_some());
-            assert_eq!(answers(&one), port.is_some());
+            assert_eq!(taken(&one), asked == Requested::Port);
+            assert_eq!(answers(&one), asked == Requested::Port);
         }
         let folder = at.path().join("own");
         assert_eq!(
