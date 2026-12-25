@@ -103,5 +103,8 @@ fn doubled(text: &str) -> String {
 }
 
 fn unknown(name: &str) -> String {
-    format!("nothing gives `{{{name}}}` a value; `args` can. A brace itself is `{{{{` or `}}}}`")
+    format!(
+        "nothing gives `{{{name}}}` a value; `args`, `request` and the `export` of a service that \
+         the check uses can. A brace itself is `{{{{` or `}}}}`"
+    )
 }

@@ -176,7 +176,7 @@ impl InputStamp {
     }
 
     /// The same content at the same revision.
-    pub(crate) fn same_file(&self, other: &Self) -> bool {
+    pub fn same_file(&self, other: &Self) -> bool {
         (self.digest, &self.memo) == (other.digest, &other.memo)
     }
 

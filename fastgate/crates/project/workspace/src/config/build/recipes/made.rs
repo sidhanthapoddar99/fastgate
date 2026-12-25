@@ -4,6 +4,7 @@ use super::{Block, Recipes};
 use crate::config::keys::recipe::Language;
 use crate::config::load::path::is_glob;
 use crate::select::Pattern;
+use crate::select::chosen::taken;
 
 /// Everything that a change of selects the targets behind these blocks: what they read, the
 /// scripts that their commands name, and the code of their language. The last is wider than what a
@@ -21,9 +22,8 @@ fn of(block: &Block) -> Vec<Pattern> {
     };
     let scripts = named(block).map(pattern);
     let code = code(block).iter().map(|glob| pattern((*glob).to_owned()));
-    block
-        .reads
-        .iter()
+    // A file that a block leaves out may still select its targets. The pass answers exactly.
+    taken(&block.reads)
         .cloned()
         .chain(scripts)
         .chain(code)
@@ -49,6 +49,8 @@ fn code(block: &Block) -> &'static [&'static str] {
     match block.language {
         // A package may hold any file, and only the tool knows the packages' folders.
         Some(Language::Rust | Language::Go) if !block.packages.is_empty() => &["**"],
+        // Any file may be the data of a script whose block names none.
+        Some(_) if block.packages.is_empty() && block.reads.is_empty() => &["**"],
         Some(Language::Python) => &["**/*.py", "**/*.pyi"],
         Some(Language::TypeScript | Language::JavaScript) => &[
             "**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,json}",

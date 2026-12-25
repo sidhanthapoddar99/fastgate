@@ -6,6 +6,7 @@
 //! files. Nothing here does I/O, so every rule is testable with plain data.
 
 pub mod braces;
+pub mod chosen;
 pub mod compiled;
 mod hand;
 pub mod leads;

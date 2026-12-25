@@ -43,7 +43,10 @@ fn boundary_paths(tree: &Node, faults: &mut Vec<Diagnostic>) {
                         .place(Diagnostic::error(&codes::config::BOUNDARY_BAD, why), &key),
                 );
             }
-            taken_back_last(node, &key, faults);
+            // In `paths` the last entry that matches a file decides, wherever it stands.
+            if field != "paths" {
+                taken_back_last(node, &key, faults);
+            }
             list(node, &key, Kind::Glob, faults);
         }
     }
@@ -67,7 +70,7 @@ fn no_taking_back(node: &Node, key: &str, faults: &mut Vec<Diagnostic>) {
     );
 }
 
-/// A `!` entry takes back what the entries before it matched, and the lists keep no order, so
+/// A `!` entry takes back what the entries before it matched, and these lists keep no order, so
 /// every `!` entry must come after the plain ones.
 fn taken_back_last(node: &Node, key: &str, faults: &mut Vec<Diagnostic>) {
     let mut seen = false;

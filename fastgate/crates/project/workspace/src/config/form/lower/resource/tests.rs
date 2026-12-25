@@ -66,7 +66,10 @@ fn a_service_gets_the_words_of_its_file_and_of_the_project() {
     assert_eq!(words(&server.stop[0]), "mise -- sh db.sh drop");
     let end = server.release.as_ref().unwrap();
     assert_eq!(words(&end.value[0]), "mise -- sh db.sh remove");
-    assert_eq!((own.env["MODE"].value.as_str(), own.keep[0].as_str()), ("test", "HOME"));
+    assert_eq!(
+        (own.env["MODE"].value.as_str(), own.keep[0].as_str()),
+        ("test", "HOME")
+    );
     assert_eq!((own.several, own.limit_ms), (true, Some(120_000)));
     assert!(server.cache.is_some());
 
@@ -84,7 +87,10 @@ fn each_way_to_use_a_service_is_a_definition_of_the_same_service() {
          database.server: { refresh: true }, database.server: { args: { seed: large } }]",
     );
     assert!(faults.is_empty(), "{faults:#?}");
-    let names: Vec<_> = made.of["check"].iter().map(|name| name.value.as_str()).collect();
+    let names: Vec<_> = made.of["check"]
+        .iter()
+        .map(|name| name.value.as_str())
+        .collect();
     assert_eq!(
         names,
         [
@@ -98,20 +104,39 @@ fn each_way_to_use_a_service_is_a_definition_of_the_same_service() {
     let def = |at: usize| &made.defs[names[at]].value;
     let refresh = |at: usize| def(at).service.as_ref().unwrap().refresh;
     assert_eq!((def(0).share, refresh(0)), (Share::Run, Refresh::Run));
-    assert_eq!((def(2).share, refresh(2)), (Share::PerWorker, Refresh::EachTest));
-    assert_eq!((def(3).share, refresh(3)), (Share::PerWorker, Refresh::Group));
+    assert_eq!(
+        (def(2).share, refresh(2)),
+        (Share::PerWorker, Refresh::EachTest)
+    );
+    assert_eq!(
+        (def(3).share, refresh(3)),
+        (Share::PerWorker, Refresh::Group)
+    );
     assert_eq!(def(0).made(), def(2).made());
     assert_eq!(def(0).made(), def(3).made());
-    assert_ne!(def(0).made(), def(4).made(), "other values make another service");
+    assert_ne!(
+        def(0).made(),
+        def(4).made(),
+        "other values make another service"
+    );
 }
 
 #[test]
 fn an_entry_that_names_nothing_is_told_at_its_place() {
     for (uses, why) in [
         ("[storage]", "there is no .fastgate/resources/storage.yaml"),
-        ("[database.other]", "only `database.server`, `database.watcher`"),
-        ("[database.server: { args: { size: big } }]", "no `args` called `size`"),
-        ("[{ database.server: {}, database.watcher: {} }]", "a line of its own"),
+        (
+            "[database.other]",
+            "only `database.server`, `database.watcher`",
+        ),
+        (
+            "[database.server: { args: { size: big } }]",
+            "no `args` called `size`",
+        ),
+        (
+            "[{ database.server: {}, database.watcher: {} }]",
+            "a line of its own",
+        ),
     ] {
         let (_, faults) = lowered(uses);
         assert_eq!(faults.len(), 1, "{uses}: {faults:#?}");

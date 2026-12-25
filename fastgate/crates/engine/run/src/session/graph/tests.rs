@@ -37,12 +37,13 @@ command = ['true']
 "#;
 
 fn project() -> (Config, [String; 3]) {
+    project_of(PROJECT)
+}
+
+fn project_of(text: &str) -> (Config, [String; 3]) {
     let dir = tempfile::tempdir().unwrap();
-    fastgate_workspace::config::migrate::write_test_project(
-        dir.path().join("fastgate.toml"),
-        PROJECT,
-    )
-    .unwrap();
+    fastgate_workspace::config::migrate::write_test_project(dir.path().join("fastgate.toml"), text)
+        .unwrap();
     let options = LoadOptions::files_only(Find::Upward(dir.path().into()));
     let loaded = fastgate_workspace::config::load(&options).expect("the fixture config is valid");
     let chosen = ["assemble", "consumer", "peer"].map(str::to_owned);
@@ -415,4 +416,54 @@ fn measured_dispatch_publishes_longest_first_and_keeps_untimed_order() {
             part("second")
         ]
     );
+}
+
+#[test]
+fn a_job_waits_for_the_earlier_ones_of_its_run_until_they_end() {
+    let after = |text: &str, name: &str, first: &str| {
+        let head = format!("[target.{name}]\n");
+        text.replace(&head, &format!("{head}after = ['{first}']\n"))
+    };
+    let text = after(&after(PROJECT, "consumer", "peer"), "peer", "assemble");
+    let (config, chosen) = project_of(&text);
+    let select =
+        |targets: &[String]| Graph::<u32>::select(&config.graph, targets, None, false).unwrap();
+    let order = |graph: &Graph<u32>| {
+        let names = graph.nodes().map(|id| id.run_name().to_owned());
+        names.collect::<Vec<_>>()
+    };
+    let turn = ["first", "second", "peer", "consumer"];
+    let mut graph = select(&chosen);
+    assert_eq!(order(&graph), turn);
+    let targets = config.graph.in_turn(&chosen);
+    assert_eq!(targets, ["assemble", "peer", "consumer"]);
+    // What waits for a job counts for it, so a long one never stands before what it waits for.
+    graph.longest_first(|id| {
+        let seconds = [("first", 5), ("second", 1), ("peer", 2), ("consumer", 9)];
+        let found = seconds.iter().find(|(name, _)| *name == id.run_name());
+        found.map(|(_, seconds)| Duration::from_secs(*seconds))
+    });
+    assert_eq!(order(&graph), turn);
+    let waits = |graph: &Graph<u32>, name: &str| {
+        let id = target(name);
+        (graph.waits(&id), graph.may_prepare(&id))
+    };
+    assert_eq!(waits(&graph, "peer"), (true, false), "nothing has started");
+    let mut queue = Queue::default();
+    queue.publish_where(&mut graph, |id| id.names().0 == "assemble");
+    assert_eq!(waits(&graph, "peer"), (true, true), "both parts run");
+    assert_eq!(waits(&graph, "consumer"), (true, false));
+    queue.retired(&mut graph, &part("first"), Completion::Passed);
+    assert_eq!(waits(&graph, "peer"), (true, true), "one part still runs");
+    let red = Completion::Failed(StopReason::CaseFailure);
+    queue.retired(&mut graph, &part("second"), red);
+    assert_eq!(
+        waits(&graph, "peer"),
+        (false, true),
+        "a red one has ended too"
+    );
+    graph.reuse(&target("peer")).unwrap();
+    assert_eq!(waits(&graph, "consumer"), (false, true), "a pass is an end");
+    // Nobody waits for a target that is not part of the run.
+    assert!(!select(&chosen[1..2]).waits(&target("consumer")));
 }

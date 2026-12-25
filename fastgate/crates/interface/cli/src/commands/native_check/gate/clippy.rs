@@ -169,7 +169,11 @@ impl<'a> SharedClippy<'a> {
         } else {
             Vec::new()
         };
-        Borrowed { aliases, credit }
+        Borrowed {
+            aliases,
+            credit,
+            ..Borrowed::default()
+        }
     }
 
     fn aliased<'e>(

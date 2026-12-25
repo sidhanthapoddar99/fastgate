@@ -2,10 +2,13 @@
 //! this checkout alone, and the variables and flags above them. Each level is one tree. The merged
 //! tree becomes the model, which stands as one layer beside the machine's own.
 
+mod counted;
 mod home;
 mod over;
+mod spots;
 
 pub(super) use home::{HomeFiles, file as home_file, read as read_home};
+pub(super) use spots::written;
 
 use super::layers::{Found, read_ignored, shown};
 use super::{
@@ -51,9 +54,27 @@ pub(crate) struct Sources {
     pub(crate) levels: Vec<Node>,
     listings: Listings,
     code: Seen,
+    names: lower::Names,
 }
 
 impl Sources {
+    /// The checks that lint, format or type-check a boundary's code, for each that `wanted` takes
+    /// by the boundary's name and the kind.
+    pub(super) fn checks<'a>(
+        &'a self,
+        wanted: impl Fn(&str, &str) -> bool + 'a,
+    ) -> impl Iterator<Item = &'a str> {
+        let named = self.names.iter().filter(move |(own, _)| {
+            let Some((boundary, own)) = own.split_once('.') else {
+                return false;
+            };
+            // One more run of a check has its name behind the kind.
+            let kind = own.split_once('-').map_or(own, |(kind, _)| kind);
+            wanted(boundary, kind)
+        });
+        named.flat_map(|(_, names)| names).map(String::as_str)
+    }
+
     /// Whether another load would list the same files and find the same code.
     pub(super) fn unchanged(&self) -> bool {
         self.listings.unchanged() && self.code.unchanged()
@@ -136,6 +157,7 @@ pub(super) fn gather(
                 ],
                 listings: levels.listings,
                 code: facts.into_seen(),
+                names: lowered.names,
             }),
         },
     })

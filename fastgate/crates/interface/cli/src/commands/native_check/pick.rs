@@ -16,7 +16,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 mod inventory;
+mod lone;
+mod same;
 mod selection;
+pub(in crate::commands) use lone::pick;
 use selection::{Selected, selected};
 
 #[cfg(test)]
@@ -74,17 +77,6 @@ impl UnitPick {
         };
         Self { name, scope }
     }
-}
-
-pub(in crate::commands) fn pick(
-    kind: Kind,
-    place: (&Loaded, &Repo, Sight<'_>),
-    changed: &Changed,
-    inventory: &Inventory,
-    target: Option<&str>,
-) -> Result<(Pick, Option<Seen>), Failure> {
-    let ([pick], seen) = picks([kind], place, changed, inventory, target, false)?;
-    Ok((pick, seen))
 }
 
 /// The gate's pick of one rung, which may borrow: a rung with no unit of its own, whose coverage
@@ -625,9 +617,9 @@ fn config_units<'a>(
 
 fn watched_configs(loaded: &Loaded) -> BTreeSet<String> {
     let extra = loaded.file.with_file_name(EXTRA_FILE);
-    [&loaded.file, &extra]
-        .into_iter()
-        .chain(loaded.layers.iter().filter_map(|layer| layer.file.as_ref()))
+    loaded
+        .config_files()
+        .chain([extra.as_path()])
         .map(|file| fastgate_lint::inputs::configs::shown(&loaded.root, file))
         .chain(loaded.project.fastignore.files().map(str::to_owned))
         .collect()

@@ -4,6 +4,7 @@ use crate::frame::spec::Failure;
 use crate::frame::worker::TargetJob;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_workspace::config::{Loaded, Run, RunKind};
+use fastgate_workspace::select::chosen::taken;
 use std::path::{Path, PathBuf};
 
 pub(super) fn logs<'a>(
@@ -31,8 +32,12 @@ fn add_selection(
     names: &[String],
     paths: &mut Vec<PathBuf>,
 ) -> Result<(), Failure> {
-    for run in names.iter().filter_map(|name| loaded.config.runs.get(name)) {
+    for (name, run) in names
+        .iter()
+        .filter_map(|name| loaded.config.runs.get_key_value(name))
+    {
         add_run(loaded, run, paths)?;
+        add_recipes(loaded, name, paths);
         add_steps(loaded, &run.needs, paths);
         if let RunKind::Parts(parts) = &run.kind {
             add_selection(loaded, parts, paths)?;
@@ -49,6 +54,7 @@ pub(super) fn job(loaded: &Loaded, job: &TargetJob) -> Result<Vec<PathBuf>, Fail
     })?;
     add_run(loaded, run, &mut paths)?;
     add_steps(loaded, &run.needs, &mut paths);
+    add_recipes(loaded, name, &mut paths);
     if job.part.is_some()
         && let Some(parent) = loaded.config.runs.get(&job.target)
     {
@@ -73,6 +79,15 @@ fn add_run(loaded: &Loaded, run: &Run, paths: &mut Vec<PathBuf>) -> Result<(), F
         paths.extend(fastgate_lang_go::cache::Source::disk_path(cwd, &run.env));
     }
     Ok(())
+}
+
+/// Where the recipes behind `target` write.
+fn add_recipes(loaded: &Loaded, target: &str, paths: &mut Vec<PathBuf>) {
+    let recipes = &loaded.config.recipes;
+    for name in recipes.needed([target]) {
+        let writes = taken(&recipes.blocks[name].writes);
+        paths.extend(writes.map(|output| loaded.root.join(&output.glob)));
+    }
 }
 
 fn add_steps(loaded: &Loaded, names: &[String], paths: &mut Vec<PathBuf>) {

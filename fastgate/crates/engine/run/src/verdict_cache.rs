@@ -35,6 +35,7 @@ mod programs;
 mod proof;
 mod python;
 mod reach;
+mod recipes;
 mod resources;
 pub use reach::built_in;
 pub(crate) use reach::{inner_tools, resource_calls, resource_scripts, shell_source};
@@ -144,6 +145,7 @@ pub struct Run<'a> {
     languages: &'a Languages<'a>,
     answers: tools::Answers,
     resources: resources::Batch,
+    recipes: recipes::Batch<'a>,
     selecting: bool,
     sources: reach::Sources,
     redactor: std::sync::OnceLock<crate::process::redact::Redactor>,
@@ -400,6 +402,7 @@ impl<'a> Run<'a> {
             hints: store.hints(&run.loaded.root),
             repo,
         };
+        let blocks = crate::recipes::Blocks::over(run.loaded, (&store, run.home), run.languages);
         let common_git_dir = place.repo.common_dir().ok()?;
         let checkout_id = CheckoutIdentity::of(&run.loaded.root, &place.repo.top, &common_git_dir)?;
         Some(Self {
@@ -413,6 +416,10 @@ impl<'a> Run<'a> {
                 answers
             },
             resources: resources::Batch::new(run.loaded, run.home.root()),
+            recipes: recipes::Batch {
+                blocks,
+                ..recipes::Batch::default()
+            },
             selecting,
             redactor: std::sync::OnceLock::new(),
             step_environments: Default::default(),
@@ -707,7 +714,9 @@ impl<'a> Run<'a> {
             skipped.extend(held.map(|held| (index, held)));
         }
         let ended = self.ended(jobs.iter().map(|(_, pending)| &pending.before.files));
-        self.observe_resources(jobs.iter().map(|(i, _)| ended_targets[*i].name.as_str()));
+        let looked = || jobs.iter().map(|(i, _)| ended_targets[*i].name.as_str());
+        self.observe_resources(looked());
+        self.observe_recipes(looked());
         let reader = self.reader();
         let afters = decide::run_parallel(&jobs, self.snapshot_width(), |(index, pending)| {
             let name = &ended_targets[*index].name;

@@ -194,7 +194,8 @@ impl<'a> Ground<'a> {
             builds: BTreeSet::new(),
             unseen: BTreeMap::new(),
             environment: environment.unwrap_or_default(),
-            languages: Languages::new(),
+            languages: Languages::new()
+                .under(scope.lease.map(|lease| lease.run().as_str().to_owned())),
             dir: Folder::open_private(&scope.home.project_dir(Area::Logs, scope.project).ok()?.0)
                 .ok()?,
             scope,

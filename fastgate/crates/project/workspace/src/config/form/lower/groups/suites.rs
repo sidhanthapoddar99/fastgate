@@ -98,7 +98,10 @@ fn web_tool(model: &mut Model<'_>, at: &At<'_>, usual: &Usual) -> Option<Runner>
             TestTool::Jest => Some(Runner::Jest),
             TestTool::Bun => Some(Runner::Bun),
             TestTool::Pytest => {
-                model.fault(tool, "pytest runs Python; here it is `vitest`, `jest` or `bun`");
+                model.fault(
+                    tool,
+                    "pytest runs Python; here it is `vitest`, `jest` or `bun`",
+                );
                 None
             }
         };

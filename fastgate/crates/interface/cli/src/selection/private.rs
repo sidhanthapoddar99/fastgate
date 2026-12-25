@@ -1,7 +1,7 @@
 //! Config files that belong to one person, which Git must not hold.
 
 use fastgate_diag::{Diagnostic, Location, codes};
-use fastgate_workspace::config::{LOCAL_FILE, LOCAL_FOLDER, Loaded};
+use fastgate_workspace::config::{LOCAL_FILE, Loaded};
 use fastgate_workspace::git::Repo;
 use std::path::Path;
 
@@ -35,10 +35,7 @@ pub(super) fn unignored(
 }
 
 fn is_private(loaded: &Loaded, path: &str) -> bool {
-    let path = Path::new(path);
-    path == Path::new(LOCAL_FILE)
-        || (path.parent() == Some(Path::new(LOCAL_FOLDER))
-            && loaded.folder_declares(path).unwrap_or(true))
+    loaded.is_private(Path::new(path))
 }
 
 fn warning(loaded: &Loaded, path: &str, what: &str, fix: &str) -> Diagnostic {

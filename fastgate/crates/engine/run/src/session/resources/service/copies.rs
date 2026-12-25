@@ -246,14 +246,13 @@ impl Shelf {
 
     /// Gives `workers` what the group still holds and what went wrong, and tells how long its
     /// tests waited.
-    pub(in crate::session::resources) fn settle(
-        &self,
-        workers: &mut Workers,
-    ) -> Duration {
+    pub(in crate::session::resources) fn settle(&self, workers: &mut Workers) -> Duration {
         let mut state = lock(&self.state);
         workers.held.append(&mut state.before);
         let open = state.open.take();
-        workers.held.extend(open.map(|open| open.hold.entry.clone()));
+        workers
+            .held
+            .extend(open.map(|open| open.hold.entry.clone()));
         workers.uncertain.fetch_or(state.unsure, Ordering::AcqRel);
         lock(&workers.retirement).startup.append(&mut state.late);
         state.waited
@@ -370,8 +369,18 @@ impl<'a> Hand<'a> {
         let calm = lock(&self.shelf.state).waiting == 0;
         own.held.push(open.hold.entry.clone());
         let mut worker = self.worker(own, &open.hold.dir);
-        let check = self.batch.check.as_ref().ok_or("no leave to start a service's command")?;
-        let made = worker.fresh(self.spec, self.service, &open.hold.told, (count, calm), check)?;
+        let check = self
+            .batch
+            .check
+            .as_ref()
+            .ok_or("no leave to start a service's command")?;
+        let made = worker.fresh(
+            self.spec,
+            self.service,
+            &open.hold.told,
+            (count, calm),
+            check,
+        )?;
         // A name that no command set is the same for every copy, so it is told before a test runs.
         for copy in &made {
             open.hold.told.exports(self.service, &copy.written)?;
@@ -383,9 +392,11 @@ impl<'a> Hand<'a> {
         let open = self.opened()?;
         let check = self.batch.grant.stop_check()?;
         let mut worker = self.worker(own, &open.hold.dir);
-        worker.end(self.spec, &open.hold.told, copy, &check).map_err(|why| {
-            why.within(|why| format!("a copy of `{}` did not end: {why}", self.service.name))
-        })
+        worker
+            .end(self.spec, &open.hold.told, copy, &check)
+            .map_err(|why| {
+                why.within(|why| format!("a copy of `{}` did not end: {why}", self.service.name))
+            })
     }
 
     fn worker<'w>(&'w self, own: &'w mut Workers, dir: &'w Claimed) -> Worker<'w> {

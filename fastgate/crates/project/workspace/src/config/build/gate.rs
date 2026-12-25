@@ -2,7 +2,7 @@
 //! unchecked on purpose, checked against its units.
 
 use crate::config::de::Sourced;
-use crate::config::keys::gate::{GateRung, WithoutPathsSection};
+use crate::config::keys::gate::{GateRung, GateSection};
 use crate::select::braces::{MAX_ALTERNATIVES, alternatives};
 use crate::select::matcher::PatternSet;
 use crate::select::{Model, Pattern};
@@ -63,6 +63,16 @@ impl WithoutPaths {
         }
     }
 
+    fn compile(&mut self, rung: GateRung, globs: &[Sourced<String>], faults: &mut Vec<Diagnostic>) {
+        let patterns = super::rules::patterns(globs, faults);
+        let what = format!("the paths that {} leaves out", rung.name());
+        let set = PatternSet::new(&patterns, &what, faults);
+        match rung {
+            GateRung::Lint => self.lint = set,
+            GateRung::Typecheck => self.typecheck = set,
+        }
+    }
+
     /// The globs for `rung`, in written order.
     pub fn patterns(&self, rung: GateRung) -> &[Pattern] {
         self.set(rung).map_or(&[], PatternSet::patterns)
@@ -90,13 +100,18 @@ impl WithoutPaths {
 /// that each one names folders or files under one literal folder. A rung that `[gate] without`
 /// already leaves out takes no paths, because the two would say the same thing twice.
 pub(super) fn without_paths(
-    section: &WithoutPathsSection,
+    section: &GateSection,
     without: &[GateRung],
     faults: &mut Vec<Diagnostic>,
 ) -> WithoutPaths {
     let mut compiled = WithoutPaths::default();
     for rung in GateRung::ALL {
-        let globs = section.of(rung);
+        let globs = section.unchecked.of(rung);
+        if !(globs.is_empty() || without.contains(&rung)) {
+            compiled.compile(rung, globs, faults);
+            continue;
+        }
+        let globs = section.without_paths.of(rung);
         let Some(first) = globs.first() else {
             continue;
         };
@@ -118,18 +133,9 @@ pub(super) fn without_paths(
                 Some(glob.diagnostic(&codes::config::BAD_VALUE, why))
             })
             .collect();
-        let ok = refused.is_empty();
-        faults.extend(refused);
-        let set = ok
-            .then(|| {
-                let patterns = super::rules::patterns(globs, faults);
-                let what = format!("`gate.without-paths.{}`", rung.name());
-                PatternSet::new(&patterns, &what, faults)
-            })
-            .flatten();
-        match rung {
-            GateRung::Lint => compiled.lint = set,
-            GateRung::Typecheck => compiled.typecheck = set,
+        match refused.is_empty() {
+            true => compiled.compile(rung, globs, faults),
+            false => faults.extend(refused),
         }
     }
     compiled

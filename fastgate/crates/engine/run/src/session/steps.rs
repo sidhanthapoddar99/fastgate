@@ -465,6 +465,22 @@ pub(super) fn blocked(
     faulted(name, log, d)
 }
 
+/// The result of a target whose recipe failed.
+pub(super) fn behind_recipe(name: &str, by: crate::recipes::Blocked) -> TargetReport {
+    let log = by.log.to_string_lossy();
+    let failed = Failed {
+        step: &by.block,
+        why: by.why.as_deref(),
+        log: Some(&log),
+    };
+    let blocked = Blocked {
+        target: name,
+        by: failed,
+    };
+    let d = Diagnostic::error(&code::STEP_FAILED, blocked.to_string());
+    faulted(name, by.log.clone(), d)
+}
+
 /// The error of the shared steps' own run when a step in `prepared` failed: the step, why, and the
 /// log in `steps`. Each target the step blocks says the same, so the run that ran them never ends
 /// failed without an error that says why.

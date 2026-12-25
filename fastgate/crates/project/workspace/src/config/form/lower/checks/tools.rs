@@ -36,12 +36,8 @@ fn known(language: Language, kind: Kind) -> &'static [(&'static str, Runner)] {
         (Language::Rust, Kind::Format) => &[("rustfmt", Runner::Rustfmt)],
         (Language::Python, Kind::Lint) => &[("ruff", Runner::Ruff)],
         (Language::Python, Kind::Typecheck) => &[("mypy", Runner::Mypy), ("ty", Runner::Ty)],
-        (Language::TypeScript | Language::JavaScript, Kind::Lint) => {
-            &[("oxlint", Runner::Oxlint)]
-        }
-        (Language::TypeScript | Language::JavaScript, Kind::Format) => {
-            &[("oxfmt", Runner::Oxfmt)]
-        }
+        (Language::TypeScript | Language::JavaScript, Kind::Lint) => &[("oxlint", Runner::Oxlint)],
+        (Language::TypeScript | Language::JavaScript, Kind::Format) => &[("oxfmt", Runner::Oxfmt)],
         (Language::TypeScript, Kind::Typecheck) => {
             &[("tsc", Runner::Tsc), ("bun", Runner::BunCheck)]
         }
@@ -65,9 +61,8 @@ pub(crate) fn choose(
         Kind::Typecheck => &usual.tools.typecheck,
     };
     let Some(tool) = tool else {
-        let has = |(_, runner): &&(&str, Runner)| {
-            model.facts.brings(&root.value, *runner) == Brings::Yes
-        };
+        let has =
+            |(_, runner): &&(&str, Runner)| model.facts.brings(&root.value, *runner) == Brings::Yes;
         let found = known.iter().find(has);
         // Someone who writes the check down wants it, so a missing tool is told when it runs.
         let found = found.or_else(|| known.first().filter(|_| said.is_some()));

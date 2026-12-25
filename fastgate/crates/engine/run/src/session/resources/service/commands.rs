@@ -51,7 +51,9 @@ impl Worker<'_> {
         check: &WorkCheck,
     ) -> Result<()> {
         let whole = self.until;
-        let own = told.limit.and_then(|limit| Instant::now().checked_add(limit));
+        let own = told
+            .limit
+            .and_then(|limit| Instant::now().checked_add(limit));
         self.until = own.map_or(whole, |own| own.min(whole));
         let done = self.each(lines, told, out, check);
         self.until = whole;
@@ -68,7 +70,10 @@ impl Worker<'_> {
         let owner = Identity::this().map_err(|_| "cannot tell this process")?;
         let mut env = told.env.clone();
         env.insert("FASTGATE_OWNER_PID".into(), owner.pid.to_string());
-        env.insert("FASTGATE_OWNER_BIRTH".into(), owner.birth.number().to_string());
+        env.insert(
+            "FASTGATE_OWNER_BIRTH".into(),
+            owner.birth.number().to_string(),
+        );
         if let Out::Each(_, copies) = out {
             env.insert("FASTGATE_COPIES".into(), copies.to_string());
         }
@@ -122,9 +127,9 @@ impl Worker<'_> {
         let text = std::str::from_utf8(&bytes).map_err(|_| "`$FASTGATE_ENV` holds no text")?;
         let mut env = Env::new();
         for line in text.lines().filter(|line| !line.is_empty()) {
-            let (name, value) = line.split_once('=').ok_or_else(|| {
-                format!("`{line}` in `$FASTGATE_ENV` is no NAME=value")
-            })?;
+            let (name, value) = line
+                .split_once('=')
+                .ok_or_else(|| format!("`{line}` in `$FASTGATE_ENV` is no NAME=value"))?;
             if !fastgate_base::env::resource_output_name(name) || value.contains(['\0', '\r']) {
                 return Err(format!("`{name}` in `$FASTGATE_ENV` cannot be set for a test").into());
             }
@@ -257,7 +262,9 @@ impl Worker<'_> {
 fn silent(service: &ServiceDef, values: &super::Values) -> Result<()> {
     let mut ports = values.ports(service);
     match ports.find(|port| !requested::answers(port)) {
-        Some(port) => Err(ResourceFault::from(format!("Nothing answers at port {port}"))),
+        Some(port) => Err(ResourceFault::from(format!(
+            "Nothing answers at port {port}"
+        ))),
         None => Ok(()),
     }
 }
@@ -269,7 +276,9 @@ fn yielding(command: Command) -> Command {
         return command;
     };
     let mut calm = Command::new(first);
-    calm.args(rest).arg(command.get_program()).args(command.get_args());
+    calm.args(rest)
+        .arg(command.get_program())
+        .args(command.get_args());
     for (name, value) in command.get_envs() {
         match value {
             Some(value) => calm.env(name, value),

@@ -521,6 +521,10 @@ fn outcome(loaded: &Loaded, made: &Made, rung: Rung, word: &str) -> Outcome {
     }
     let left_out = opt_in::left_out(loaded, &made.plan, rung);
     body.push_str(&opt_in::text(&left_out, word));
+    let runs = made.plan.run.iter().map(|planned| planned.name.as_str());
+    for told in super::recipes::always(loaded, runs) {
+        body.push_str(&format!("\n{told}\n"));
+    }
     let mut o = Outcome::new().text(body).diagnostics(warnings);
     for (key, value) in json::plan(compiled, &times, &made.plan) {
         o = o.field(key, value);

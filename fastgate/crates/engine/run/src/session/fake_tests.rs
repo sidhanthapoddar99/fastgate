@@ -163,6 +163,7 @@ fn run_with(
         prepared: None,
         shares_passes: false,
         hears: &|_| {},
+        recipes: None,
     };
     let mut told = |event: Event<'_>| {
         if let Event::Step(name, Some(passed)) = event {

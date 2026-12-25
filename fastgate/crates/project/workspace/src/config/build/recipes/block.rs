@@ -94,12 +94,8 @@ impl Block {
         };
         let wrapped = |list: &[Vec<String>]| {
             let prefix: Vec<String> = commands(std::slice::from_ref(&self.wrap))?.remove(0);
-            let commands = commands(list)?.into_iter();
-            Ok::<_, String>(
-                commands
-                    .map(|words| [prefix.clone(), words].concat())
-                    .collect(),
-            )
+            let with = |words: Vec<String>| [prefix.clone(), words].concat();
+            Ok::<_, String>(commands(list)?.into_iter().map(with).collect())
         };
         Ok(Filled {
             run: wrapped(&self.run)?,

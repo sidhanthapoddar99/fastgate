@@ -12,7 +12,6 @@ mod node;
 mod shape;
 mod sourced;
 
-#[cfg(feature = "schema")]
 pub(in crate::config) use error::closest;
 pub use error::{DeError, Kind};
 pub(in crate::config) use sourced::DATE;
@@ -29,9 +28,19 @@ use std::cell::RefCell;
 #[derive(Debug, Default)]
 pub struct Sink {
     errors: RefCell<Vec<DeError>>,
+    /// Whether each value keeps the key that its file has, not the one of the tree it stands in.
+    written: bool,
 }
 
 impl Sink {
+    /// For a tree that was made from files with keys of their own.
+    pub(in crate::config) fn of_files() -> Self {
+        Self {
+            written: true,
+            ..Self::default()
+        }
+    }
+
     pub fn push(&self, e: DeError) {
         self.errors.borrow_mut().push(e);
     }

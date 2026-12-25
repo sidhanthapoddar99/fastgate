@@ -1,0 +1,101 @@
+//! What a recipe makes before the tests: its blocks run only when a test that must run needs them,
+//! and a test counts the content of the files, never that a block ran.
+
+mod packages;
+
+use super::whole::Project;
+use crate::common::{commit, document, target};
+use serde_json::Value;
+use std::fs;
+use std::path::Path;
+
+const CONFIG: &str = "[gate]\nwithout = ['lint', 'typecheck']\n\
+                      [recipe.types]\nrun = [['sh', 'seed/types']]\nreads = ['seed/input.txt']\n\
+                      writes = ['made/types']\n\
+                      [boundary.fixture]\npaths = ['note', 'data/**']\n\
+                      [target.t]\nboundary = 'fixture'\nrunner = 'command'\ncommand = ['sh', 'note']\nrecipes = ['types']\n\
+                      [target.u]\nboundary = 'fixture'\nrunner = 'command'\ncommand = ['sh', 'note']\nrecipes = ['types']\n";
+const MAKES: &str =
+    "echo made >> 'GIT/made'\nmkdir -p made\nhead -n 1 seed/input.txt > made/types\n";
+const READS: &str = "echo run >> 'GIT/ran'\ngrep -q good made/types\n";
+
+fn project() -> Project {
+    let project = Project::command(CONFIG);
+    project.write(".gitignore", "/target\n/made\n");
+    project.write("seed/input.txt", "good\n");
+    project.write("seed/types", MAKES);
+    project.write("note", READS);
+    commit(project.root(), "a recipe before the tests");
+    project
+}
+
+/// How often the block ran since the last question.
+fn made(root: &Path) -> usize {
+    let notes = root.join(".git/made");
+    let text = fs::read_to_string(&notes).unwrap_or_default();
+    let _ = fs::remove_file(notes);
+    text.lines().count()
+}
+
+/// How often the block ran, how many of `names` reused a pass, and the exit.
+fn asked(project: &Project, words: &[&str], names: &[&str]) -> ((usize, usize, i32), Value) {
+    let mut command = project.sample.kept_command();
+    let out = command.args(words).arg("--json").args(names).output();
+    let (report, exit) = document(&out.expect("the binary runs"));
+    let reused = |name: &&&str| !target(&report, name)["reused"].is_null();
+    let count = names.iter().filter(reused).count();
+    ((made(project.root()), count, exit), report)
+}
+
+#[test]
+fn a_block_runs_for_the_tests_that_must_run_and_its_content_decides_the_rest() {
+    for names in [&["t"][..], &["t", "u"]] {
+        let project = project();
+        let all = names.len();
+        let run = |words: &[&str]| {
+            let words = [&["run", "--no-fail-fast"][..], words].concat();
+            asked(&project, &words, names)
+        };
+        let check = |want: (usize, usize, i32), what: &str| {
+            let (got, report) = run(&[]);
+            assert_eq!(got, want, "{what}: {report:#}");
+            report
+        };
+        let report = check((1, 0, 0), "nothing is there yet");
+        assert_eq!(report["steps"][0]["name"], "types", "{report}");
+        check((0, all, 0), "nothing changed");
+        project.write("seed/input.txt", "good\nmore\n");
+        check((1, all, 0), "the block makes the same again");
+        fs::remove_dir_all(project.root().join("made")).expect("removed");
+        check((1, all, 0), "what it made was gone");
+        project.write("made/types", "bad\n");
+        check((1, all, 0), "somebody wrote its file");
+        project.write("seed/input.txt", "good, and new\n");
+        check((1, 0, 0), "the block makes something else");
+        assert_eq!(run(&["--no-cache"]).0, (1, 0, 0), "one run makes it once");
+
+        project.write("seed/types", "echo no such type\nexit 3\n");
+        let report = check((0, 0, 3), "the block fails");
+        for name in names {
+            let said = report["diagnostics"].to_string();
+            let why = format!("target `{name}` did not run: recipe `types` failed");
+            assert!(said.contains("FG6025") && said.contains(&why), "{report:#}");
+        }
+        assert_eq!(report["steps"][0]["passed"], false, "{report:#}");
+        project.write("seed/types", MAKES);
+        check((1, all, 0), "the block works again");
+    }
+}
+
+#[test]
+fn a_gate_runs_the_block_once_and_then_keeps_it() {
+    let project = project();
+    let gate = || asked(&project, &["gate", "--all"], &[]);
+    let (got, report) = gate();
+    assert_eq!(got, (1, 0, 0), "{report:#}");
+    let (got, report) = gate();
+    assert_eq!(got, (0, 0, 0), "{report:#}");
+    project.write("seed/types", "exit 3\n");
+    let (got, report) = gate();
+    assert_eq!((got.0, got.2), (0, 3), "{report:#}");
+}

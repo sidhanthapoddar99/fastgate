@@ -54,12 +54,18 @@ pub(super) struct Values {
 
 impl Values {
     pub(super) fn draw(service: &ServiceDef, dir: &Claimed, given: Env) -> Result<Self, String> {
-        let one = |(name, asked): (&String, &fastgate_workspace::config::de::Sourced<Requested>)| {
-            let value = requested::draw(asked.value, &dir.path().join(format!("asked-{name}")))?;
-            Ok((name.clone(), value))
-        };
+        let one =
+            |(name, asked): (&String, &fastgate_workspace::config::de::Sourced<Requested>)| {
+                let value =
+                    requested::draw(asked.value, &dir.path().join(format!("asked-{name}")))?;
+                Ok((name.clone(), value))
+            };
         Ok(Self {
-            asked: service.request.iter().map(one).collect::<Result<_, String>>()?,
+            asked: service
+                .request
+                .iter()
+                .map(one)
+                .collect::<Result<_, String>>()?,
             given,
             said: Env::new(),
         })
@@ -98,7 +104,10 @@ pub(super) struct Told {
 impl Told {
     pub(super) fn new(loaded: &Loaded, name: &str, values: &Values) -> Result<Self, String> {
         let service = definition(loaded, name)?;
-        let root = loaded.root.to_str().ok_or("the project's path is no text")?;
+        let root = loaded
+            .root
+            .to_str()
+            .ok_or("the project's path is no text")?;
         let mut given = values.asked.clone();
         given.insert(PROJECT.into(), root.into());
         let names = service
@@ -108,7 +117,12 @@ impl Told {
         env.extend(kept(service));
         env.extend(values.given.clone());
         env.extend(values.asked.clone());
-        env.extend(service.env.keys().map(|name| (name.clone(), names[name].clone())));
+        env.extend(
+            service
+                .env
+                .keys()
+                .map(|name| (name.clone(), names[name].clone())),
+        );
         env.extend(values.said.clone());
         Ok(Self {
             names,
@@ -134,7 +148,10 @@ impl Told {
             let name = &name.value;
             let value = written.get(name).or_else(|| self.env.get(name));
             let value = value.ok_or_else(|| {
-                format!("`{name}` stands in `export` of `{}`, and no command set it", service.name)
+                format!(
+                    "`{name}` stands in `export` of `{}`, and no command set it",
+                    service.name
+                )
             })?;
             Ok((name.clone(), value.clone()))
         };
@@ -143,7 +160,9 @@ impl Told {
 }
 
 pub(super) fn definition<'a>(loaded: &'a Loaded, name: &str) -> Result<&'a ServiceDef, String> {
-    loaded.service(name).ok_or_else(|| format!("`{name}` is no service"))
+    loaded
+        .service(name)
+        .ok_or_else(|| format!("`{name}` is no service"))
 }
 
 /// A service that runs, held for whoever asked, until its receipt is given back.
@@ -204,7 +223,10 @@ pub(super) fn before(
         };
         let locked = warm::acquire(loaded, grant, name, None, until, cancelled, scope)?;
         let locked = locked.ok_or_else(|| {
-            format!("`{}` lives for one run only, so nothing can depend on it", loaded.shown(name))
+            format!(
+                "`{}` lives for one run only, so nothing can depend on it",
+                loaded.shown(name)
+            )
         })?;
         let held = hold(loaded, grant, name, &locked, &borrower.capture)?;
         let given = held.told.exports(definition(loaded, name)?, &Env::new())?;
@@ -218,7 +240,8 @@ pub(super) fn before(
 /// The variables of this shell that the project lets through.
 fn kept(service: &ServiceDef) -> Env {
     let kept = service.keep.iter();
-    kept.filter_map(|name| Some((name.clone(), std::env::var(name).ok()?))).collect()
+    kept.filter_map(|name| Some((name.clone(), std::env::var(name).ok()?)))
+        .collect()
 }
 
 /// Everything that a running service was made of, as one digest: its lines, the files they read, the
@@ -254,7 +277,11 @@ fn content(
         private.as_deref(),
     );
     let mut files = read.map_err(|why| why.0)?;
-    files.extend(crate::verdict_cache::resource_names(root, spec, &spec.bindings()));
+    files.extend(crate::verdict_cache::resource_names(
+        root,
+        spec,
+        &spec.bindings(),
+    ));
     let files = super::proof::fingerprint(root, files, until, None)?;
     let place = (!service.writes.is_empty()).then_some(root);
     let all = (

@@ -52,7 +52,9 @@ fn copies(folder: &Path) -> Result<Vec<Env>, String> {
         let pairs = text.lines().filter_map(|line| line.split_once('='));
         // A killed command can leave half a line. What it says of a program's search never counts.
         let pairs = pairs.filter(|(name, _)| fastgate_base::env::resource_output_name(name));
-        Ok(pairs.map(|(name, value)| (name.into(), value.into())).collect())
+        Ok(pairs
+            .map(|(name, value)| (name.into(), value.into()))
+            .collect())
     };
     let all = files.map(one).collect::<Result<Vec<Env>, String>>()?;
     // A file that names nothing stands for no copy.

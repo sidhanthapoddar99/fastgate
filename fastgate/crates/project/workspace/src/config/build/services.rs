@@ -57,7 +57,10 @@ fn background(line: &ResourceCommand) -> bool {
 fn command(line: &ResourceCommand, service: &ServiceDef, faults: &mut Vec<Diagnostic>) {
     faults.extend(values::command_fault(&line.run));
     let words = &line.run.value;
-    if words.first().is_some_and(|tool| tool.contains(['{', '}', '\0'])) {
+    if words
+        .first()
+        .is_some_and(|tool| tool.contains(['{', '}', '\0']))
+    {
         let why = "a line starts with the name of a program, not with a value";
         faults.push(line.run.diagnostic(&code::BAD_VALUE, why));
     }
@@ -95,7 +98,9 @@ fn variables(service: &ServiceDef, faults: &mut Vec<Diagnostic>) {
         }
     }
     let given = service.request.keys().map(String::as_str).chain([PROJECT]);
-    let given: BTreeMap<_, _> = given.map(|name| (name.to_owned(), "1".to_owned())).collect();
+    let given: BTreeMap<_, _> = given
+        .map(|name| (name.to_owned(), "1".to_owned()))
+        .collect();
     // A name without a value was told above.
     if faults.is_empty()
         && let Err((name, why)) = service.values(&given)
@@ -113,14 +118,26 @@ fn variables(service: &ServiceDef, faults: &mut Vec<Diagnostic>) {
             faults.push(at.diagnostic(&code::BAD_VALUE, why));
         }
     }
-    for name in service.export.iter().filter(|n| !resource_output_name(&n.value)) {
-        let why = format!("`{}` cannot reach a test: the name has another use", name.value);
+    for name in service
+        .export
+        .iter()
+        .filter(|n| !resource_output_name(&n.value))
+    {
+        let why = format!(
+            "`{}` cannot reach a test: the name has another use",
+            name.value
+        );
         faults.push(name.diagnostic(&code::BAD_VALUE, why));
     }
 }
 
 fn circle(file: &ProjectFile, service: &ServiceDef, faults: &mut Vec<Diagnostic>) {
-    fn meets(file: &ProjectFile, from: &ServiceDef, wanted: &str, seen: &mut BTreeSet<String>) -> bool {
+    fn meets(
+        file: &ProjectFile,
+        from: &ServiceDef,
+        wanted: &str,
+        seen: &mut BTreeSet<String>,
+    ) -> bool {
         from.depends_on.iter().any(|next| {
             let def = file.resource.get(&next.value);
             let next = def.and_then(|def| def.value.service.as_ref());
@@ -177,9 +194,11 @@ pub(super) fn group(
 /// Each `{NAME}` of the group's variables is one that a service gives its tests.
 fn taken(target: &TargetDef, exported: &BTreeMap<&str, &str>, faults: &mut Vec<Diagnostic>) {
     for text in target.resource_env.values() {
-        let given = expand(&text.value, |name| match name == PROJECT || exported.contains_key(name) {
-            true => Ok(String::new()),
-            false => Err(format!("no service of this group exports `{name}`")),
+        let given = expand(&text.value, |name| {
+            match name == PROJECT || exported.contains_key(name) {
+                true => Ok(String::new()),
+                false => Err(format!("no service of this group exports `{name}`")),
+            }
         });
         if let Err(why) = given {
             faults.push(text.diagnostic(&code::BAD_VALUE, why));
@@ -207,18 +226,25 @@ pub(super) fn surprises(def: &Sourced<ResourceDef>, service: &ServiceDef) -> Vec
     let (name, spec) = (&service.name, &def.value);
     let mut told = Vec::new();
     let mut say = |why: String| {
-        told.push(def.source.place(
-            Diagnostic::warning(&code::RESOURCE_INPUT, why),
-            &def.key,
-        ));
+        told.push(
+            def.source
+                .place(Diagnostic::warning(&code::RESOURCE_INPUT, why), &def.key),
+        );
     };
-    let ends = spec.release.as_ref().is_some_and(|lines| !lines.value.is_empty());
+    let ends = spec
+        .release
+        .as_ref()
+        .is_some_and(|lines| !lines.value.is_empty());
     let stays = !spec.prepare.is_empty() && !spec.prepare.iter().any(background);
     if stays && !ends {
-        say(format!("nothing ends what `run` of `{name}` started: give it a `cleanup`"));
+        say(format!(
+            "nothing ends what `run` of `{name}` started: give it a `cleanup`"
+        ));
     }
     if service.export.is_empty() {
-        say(format!("`{name}` has no `export`, so the tests get no variable of it"));
+        say(format!(
+            "`{name}` has no `export`, so the tests get no variable of it"
+        ));
     }
     if service.refresh == Refresh::EachTest && spec.stop.is_empty() {
         say(format!(

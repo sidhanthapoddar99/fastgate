@@ -1,0 +1,62 @@
+//! What a target's key holds of the recipes that it names: the content of the files that each block
+//! made, and never the run that made them. A block that must run first leaves no key, because
+//! nobody knows yet what it will make.
+
+use super::Run;
+use super::around::Beside;
+use crate::recipes::{Blocks, Files, Moment};
+use fastgate_cache::Unkeyable;
+use fastgate_workspace::config::Loaded;
+use fastgate_workspace::select::chosen::taken;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The files of each block at the last look, or why the block must run first.
+pub(super) type Contents = BTreeMap<String, Result<Files, String>>;
+
+/// The blocks of the project, and what the last look saw of them.
+#[derive(Default)]
+pub(super) struct Batch<'a> {
+    pub(super) blocks: Option<Blocks<'a>>,
+    pub(super) contents: Contents,
+}
+
+impl Run<'_> {
+    /// Looks at the files of every block that one of `targets` names. A file can move between two
+    /// looks, so each look asks again.
+    pub(super) fn observe_recipes<'t>(&mut self, targets: impl Iterator<Item = &'t str>) {
+        let Some(blocks) = &self.recipes.blocks else {
+            return;
+        };
+        let recipes = &self.loaded.config.recipes;
+        let moment = Moment::default();
+        let names: BTreeSet<_> = targets.flat_map(|target| recipes.of(target)).collect();
+        let seen = names
+            .into_iter()
+            .map(|name| (name.clone(), blocks.files(name, &moment)));
+        self.recipes.contents.extend(seen);
+    }
+}
+
+/// Adds what the blocks of `target` made to its key. Its files count by that alone.
+pub(super) fn append(
+    target: &str,
+    (loaded, contents): (&Loaded, &Contents),
+    facts: &mut Vec<(String, String)>,
+    beside: &mut Beside,
+) -> Result<(), Unkeyable> {
+    let recipes = &loaded.config.recipes;
+    let own = loaded.compiled.model().targets.get(target);
+    let reads = own.map_or(&[][..], |target| &target.reads);
+    for name in recipes.of(target) {
+        let files = match contents.get(name) {
+            Some(files) => files.as_ref().map_err(Clone::clone),
+            None => Err(format!("the recipe `{name}` could not be looked at")),
+        };
+        let files = files.map_err(Unkeyable::new)?;
+        facts.push((format!("recipe {name}"), files.content(reads)));
+        beside
+            .made
+            .extend(taken(&recipes.blocks[name].writes).cloned());
+    }
+    Ok(())
+}

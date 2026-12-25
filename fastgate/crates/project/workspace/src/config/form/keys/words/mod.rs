@@ -4,7 +4,7 @@ mod command;
 mod need;
 mod refresh;
 
-pub use command::{Commands, CommandLine, Launch, Line, Program, Run};
+pub use command::{CommandLine, Commands, Launch, Line, Program, Run};
 pub use need::{ResourceOptions, ResourceUse, Several};
 pub use refresh::{Fresh, FreshWord, Refresh, RefreshSteps};
 
@@ -99,7 +99,9 @@ impl Language {
     }
 
     pub fn of_word(word: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|language| language.word() == word)
+        Self::ALL
+            .into_iter()
+            .find(|language| language.word() == word)
     }
 }
 
@@ -116,4 +118,3 @@ pub enum When {
     /// Only when someone names it.
     Asked,
 }
-

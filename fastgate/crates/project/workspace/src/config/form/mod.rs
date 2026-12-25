@@ -9,7 +9,7 @@
 pub const SINCE: &str = "0.9.0";
 
 pub(crate) mod facts;
-pub(in crate::config) mod files;
+pub(crate) mod files;
 mod hints;
 pub mod home;
 pub mod keys;

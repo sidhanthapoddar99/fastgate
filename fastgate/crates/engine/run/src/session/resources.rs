@@ -14,8 +14,8 @@ mod shared;
 pub use cleanup::recover_resource;
 pub use copies::copies_on;
 pub use fault::ResourceFault;
-pub use service::service_content;
 pub(super) use fault::blocked;
+pub use service::service_content;
 
 pub(super) use shared::Serial;
 pub use shared::{RunServices, SharedRequest, SharedTicket, order as resource_order};
@@ -582,7 +582,14 @@ impl<'a> Batch<'a> {
         };
         let service = (self.loaded, name);
         let given = Default::default();
-        worker.serve(service, intent, Some(&warm), given, &mut workers.exports, check)?;
+        worker.serve(
+            service,
+            intent,
+            Some(&warm),
+            given,
+            &mut workers.exports,
+            check,
+        )?;
         Ok(())
     }
 

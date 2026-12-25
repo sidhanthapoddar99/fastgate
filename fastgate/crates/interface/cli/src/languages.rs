@@ -85,6 +85,7 @@ pub(crate) fn of_project<T>(
     if !loaded.project.resource.is_empty() {
         languages = languages.with_resources(loaded, &grant);
     }
+    languages = languages.under(lease.map(|(lease, _)| lease.run().as_str().to_owned()));
     languages.go_flags = FLAGS.clone();
     use_languages(&languages)
 }

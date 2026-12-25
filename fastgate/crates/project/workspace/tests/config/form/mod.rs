@@ -3,6 +3,10 @@
 mod boundary;
 #[cfg(feature = "schema")]
 mod explain;
+mod order;
+mod checks;
+mod groups;
+mod passes;
 #[cfg(feature = "schema")]
 mod schemas;
 #[cfg(feature = "schema")]

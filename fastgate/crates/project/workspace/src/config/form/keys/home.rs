@@ -64,7 +64,10 @@ pub struct HomeChecks {
 /// `~/.fastgate/languages/rust.yaml`: where this computer builds.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(title = "~/.fastgate/languages/rust.yaml"))]
+#[cfg_attr(
+    feature = "schema",
+    schemars(title = "~/.fastgate/languages/rust.yaml")
+)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct HomeRust {
     /// Cargo's build folder. Normal: what Cargo picks.

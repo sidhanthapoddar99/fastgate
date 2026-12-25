@@ -13,7 +13,10 @@ use std::num::NonZeroU32;
 /// alone means all of them. The options at the top hold for each service.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(title = ".fastgate/resources/<name>.yaml"))]
+#[cfg_attr(
+    feature = "schema",
+    schemars(title = ".fastgate/resources/<name>.yaml")
+)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Resource {
     /// What the services are for. Normal: none.

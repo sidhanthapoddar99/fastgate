@@ -6,11 +6,7 @@ use crate::config::form::keys::words::{Language, Text};
 use crate::config::form::lower::Model;
 use crate::config::form::lower::out::{Place, place};
 
-const SCRIPTS: &[Language] = &[
-    Language::Python,
-    Language::TypeScript,
-    Language::JavaScript,
-];
+const SCRIPTS: &[Language] = &[Language::Python, Language::TypeScript, Language::JavaScript];
 const WEB: &[Language] = &[Language::TypeScript, Language::JavaScript];
 const RUST: &[Language] = &[Language::Rust];
 
@@ -55,14 +51,19 @@ pub(crate) fn check(model: &mut Model<'_>, group: &Sourced<Group>, language: Lan
         let names = names.join(", ");
         let better = matches!(
             (option, language),
-            ("packages", Language::Python | Language::TypeScript | Language::JavaScript)
-                | ("files", Language::Rust | Language::Go)
+            (
+                "packages",
+                Language::Python | Language::TypeScript | Language::JavaScript
+            ) | ("files", Language::Rust | Language::Go)
         );
         let instead = match better {
             true => format!("; {instead}"),
             false => String::new(),
         };
         let word = language.word();
-        model.fault(&at, format!("`{option}` is for {names}, not for {word}{instead}"));
+        model.fault(
+            &at,
+            format!("`{option}` is for {names}, not for {word}{instead}"),
+        );
     }
 }

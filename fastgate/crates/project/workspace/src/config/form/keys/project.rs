@@ -89,11 +89,17 @@ pub struct Variables {
     pub mode: Option<Sourced<EnvMode>>,
     /// Names that always reach the checks, the recipes and the services. Normal: none.
     #[serde(default)]
-    #[cfg_attr(feature = "schema", schemars(schema_with = "crate::config::session_environment::pass_env_schema"))]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "crate::config::session_environment::pass_env_schema")
+    )]
     pub keep: Texts,
     /// Names that never reach them. Normal: none.
     #[serde(default)]
-    #[cfg_attr(feature = "schema", schemars(schema_with = "crate::config::session_environment::schema"))]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "crate::config::session_environment::schema")
+    )]
     pub remove: Texts,
 }
 

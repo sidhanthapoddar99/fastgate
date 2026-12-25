@@ -65,7 +65,9 @@ pub fn exported<'a>(
     files: &'a Files,
     uses: impl IntoIterator<Item = &'a Sourced<ResourceUse>>,
 ) -> BTreeSet<&'a str> {
-    let names = uses.into_iter().filter_map(|at| Some(at.value.parts().ok()?.0));
+    let names = uses
+        .into_iter()
+        .filter_map(|at| Some(at.value.parts().ok()?.0));
     let services = names.filter_map(|name| behind(files, name).ok()).flatten();
     let services = services.filter_map(|name| {
         let (file, own) = name.split_once('.')?;
@@ -133,7 +135,10 @@ fn behind(files: &Files, name: &str) -> Result<Vec<String>, String> {
         return Ok(vec![name.to_owned()]);
     }
     let known = all().map(|name| format!("`{name}`")).collect::<Vec<_>>();
-    Err(format!("no service is called `{name}`, only {}", known.join(", ")))
+    Err(format!(
+        "no service is called `{name}`, only {}",
+        known.join(", ")
+    ))
 }
 
 /// Makes `def` what `options` ask for, and tells how its name ends then.
@@ -190,7 +195,10 @@ impl Lines<'_> {
             words,
             background: false,
         };
-        lines.into_iter().map(|words| self.one(front(words))).collect()
+        lines
+            .into_iter()
+            .map(|words| self.one(front(words)))
+            .collect()
     }
 }
 
@@ -226,7 +234,11 @@ fn def(
         prepare: run,
         release: (!watched).then_some(release),
         ready: lines.all(service.ready.clone()),
-        start: service.refresh.as_ref().map(|at| placed(at, start)).unwrap_or_default(),
+        start: service
+            .refresh
+            .as_ref()
+            .map(|at| placed(at, start))
+            .unwrap_or_default(),
         stop: lines.all(end),
         copies: None,
         max_copies: None,
@@ -258,7 +270,9 @@ fn special(
     ServiceDef {
         name: full(file, own),
         refresh: Refresh::Run,
-        several: service.refresh.is_some_and(|refresh| refresh.steps().several.value),
+        several: service
+            .refresh
+            .is_some_and(|refresh| refresh.steps().several.value),
         request: service.request,
         env: service.env,
         args: args.map(|(name, at)| (name, at.value)).collect(),

@@ -114,6 +114,35 @@ pub(crate) fn declares(path: &Path) -> bool {
         .is_ok_and(|inside| !inside.starts_with(SCRIPTS) && !left_alone(inside))
 }
 
+/// Every file of the project's own programs in `.fastgate/scripts/`, from the main folder.
+pub(crate) fn scripts(root: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut open = vec![Path::new(PROJECT_FOLDER).join(SCRIPTS)];
+    while let Some(folder) = open.pop() {
+        let entries = std::fs::read_dir(root.join(&folder));
+        for entry in entries.into_iter().flatten().flatten() {
+            let path = folder.join(entry.file_name());
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => open.push(path),
+                _ => found.push(path),
+            }
+        }
+    }
+    found
+}
+
+/// Whether `path`, from the main folder, has the place and the name of a config file. The checks
+/// count its values, so its text is no input of a boundary that has the whole project.
+pub(crate) fn is_config(path: &str) -> bool {
+    path.starts_with(PROJECT_FOLDER) && of(Path::new(PROJECT_FOLDER), Path::new(path)).is_some()
+}
+
+/// Whether `path`, from the main folder, is a config file for one checkout alone, which Git must
+/// not hold.
+pub(crate) fn is_private(path: &Path) -> bool {
+    declares(path) && path.starts_with(Path::new(PROJECT_FOLDER).join(LOCAL))
+}
+
 fn left_alone(inside: &Path) -> bool {
     LEFT_ALONE.iter().any(|name| inside.ends_with(name))
 }
@@ -140,7 +169,9 @@ pub(crate) fn of(folder: &Path, path: &Path) -> Option<Found> {
         None => return None,
         Some((shelf, name)) => {
             let shelf = Shelf::ALL.into_iter().find(|one| one.name() == shelf)?;
-            let stem = name.strip_suffix(".yaml").filter(|stem| !stem.contains('/'))?;
+            let stem = name
+                .strip_suffix(".yaml")
+                .filter(|stem| !stem.contains('/'))?;
             Kind::Named(shelf, stem.to_owned())
         }
     };
@@ -155,7 +186,9 @@ fn level(folder: &Path, local: bool, listed: &mut Listed) -> io::Result<()> {
             continue;
         }
         let Some(text) = name.to_str() else {
-            listed.strays.push((path, "its name is no valid text".into()));
+            listed
+                .strays
+                .push((path, "its name is no valid text".into()));
             continue;
         };
         if let Some(shelf) = Shelf::ALL.into_iter().find(|shelf| shelf.name() == text) {

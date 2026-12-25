@@ -141,9 +141,9 @@ mod tests {
         }
         for other in [
             "target `api` did not run: its folder is gone",
-            "target `api` did not run: step `gen` failed over there",
+            "target `api` did not run: recipe `gen` failed over there",
             "target `api`: Cargo failed to build the tests",
-            "step `gen` failed; see /h/logs/step.gen.log",
+            "recipe `gen` failed; see /h/logs/step.gen.log",
             "",
         ] {
             assert_eq!(Blocked::read(other), None, "{other}");
@@ -153,7 +153,7 @@ mod tests {
     #[test]
     fn a_step_is_said_once_with_the_number_of_its_targets() {
         let cause = |target: &str, step: &str, log: &str| {
-            format!("target `{target}` did not run: step `{step}` failed; see {log}")
+            format!("target `{target}` did not run: recipe `{step}` failed; see {log}")
         };
         let causes = [
             cause("api", "gen", "/a.log"),

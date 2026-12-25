@@ -211,7 +211,8 @@ pub(super) fn demand(
             let ceiling = fastgate_run::width::useful_width(kind, copies, cases);
             demand = demand.saturating_add(ceiling);
             if state == Some(State::Ready) {
-                pending = match batch.turns.take(id, &mut taken) {
+                let starts = !batch.graph.waits(id) && batch.turns.take(id, &mut taken);
+                pending = match starts {
                     true => pending.saturating_add(ceiling),
                     // It starts once another one ends, whose threads it then has.
                     false => pending.max(ceiling),

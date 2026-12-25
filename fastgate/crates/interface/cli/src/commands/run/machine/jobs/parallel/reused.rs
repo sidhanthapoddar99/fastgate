@@ -107,7 +107,10 @@ impl Work<'_> {
         decide: impl FnOnce(Option<verdict_cache::Run<'_>>, &Config, &Languages<'_>) -> T,
     ) -> T {
         let running = held
-            .filter(|_| !self.loaded.project.resource.is_empty())
+            .filter(|_| {
+                let recipes = &self.loaded.config.recipes;
+                !self.loaded.project.resource.is_empty() || !recipes.blocks.is_empty()
+            })
             .map(|lease| crate::languages::Running {
                 shared: None,
                 lease,

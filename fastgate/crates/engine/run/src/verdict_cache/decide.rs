@@ -323,6 +323,7 @@ impl<'a> Run<'a> {
         with_steps: bool,
     ) -> Vec<Result<Snapshot, Unkeyable>> {
         self.observe_resources(jobs.iter().map(|j| j.target.as_str()));
+        self.observe_recipes(jobs.iter().map(|j| j.target.as_str()));
         let mut reader = self.reader();
         reader.after_steps = with_steps.then_some(&self.after_steps);
         let preparing = self.revisions.is_some();
@@ -410,6 +411,7 @@ impl<'a> Run<'a> {
             }
         };
         self.observe_resources(matched.iter().map(|m| m.looked.target.as_str()));
+        self.observe_recipes(matched.iter().map(|m| m.looked.target.as_str()));
         let reader = self.reader();
         let redactor = self.redactor();
         let outcomes = run_parallel(&matched, self.snapshot_width(), |found| {
@@ -543,7 +545,7 @@ impl<'a> Run<'a> {
         );
         let keyed = |run, built, chosen: &[u8]| {
             let action = action(self.loaded, (target, run), (&steps, &inherits), built)?;
-            Some(hashed.key(target, &action, &settings(run), chosen))
+            Some(hashed.key(target, &action, &settings(self.loaded, target, run), chosen))
         };
         let part = self.scoped.get(target);
         let either = part.is_none() && Built::either(run);

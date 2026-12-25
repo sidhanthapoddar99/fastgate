@@ -17,7 +17,10 @@ use std::collections::BTreeMap;
 /// and all tests come by themselves. A group of tests is called `<file>.<group>`.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(title = ".fastgate/boundaries/<name>.yaml"))]
+#[cfg_attr(
+    feature = "schema",
+    schemars(title = ".fastgate/boundaries/<name>.yaml")
+)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Boundary {
     /// What this part of the code is. Normal: none.
@@ -51,8 +54,7 @@ pub struct Boundary {
     /// none.
     #[serde(default)]
     pub env: Env,
-    /// Words that go before every program of its tests and `custom`. Normal: `checks.wrap`.
-    #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
+    /// Words that go before every program of its tests and `custom`. `[]` is none. Normal: `checks.wrap`.
     pub wrap: Option<Sourced<Vec<String>>>,
     /// Which runs include its tests and `custom`: `always`, `change` or `asked`. Normal: `always`.
     pub when: Option<Sourced<When>>,

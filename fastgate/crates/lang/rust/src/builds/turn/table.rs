@@ -36,7 +36,7 @@ pub use ask::{Busy, Lack};
 use fastgate_run::machine::Allowance;
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Another version's table is a fault, never an empty one.
 pub(super) const VERSION: u32 = 5;
@@ -67,6 +67,10 @@ pub(super) struct Table {
     /// The targets that the run started and that have not asked for anything yet, by their place.
     /// Any of them may be about to build.
     silent: BTreeMap<u32, String>,
+    /// The targets that may not run a test yet. One of them stands in no line for a test, because it
+    /// could not use what it would keep from others.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    held: BTreeSet<String>,
     /// The targets that have a launch waiting, by their place, with what it is and the most bytes
     /// that it takes.
     waiting: BTreeMap<u32, (String, Next, u64)>,
@@ -123,6 +127,7 @@ impl Table {
             turn: None,
             line: BTreeMap::new(),
             silent: BTreeMap::new(),
+            held: BTreeSet::new(),
             waiting: BTreeMap::new(),
             more: None,
             beyond: 0,
@@ -162,7 +167,9 @@ impl Table {
     pub(super) fn next(&self, member: &str, ask: Ask<'_>) -> Result<(Self, Answer), String> {
         let mut next = self.clone();
         // Whatever it asks, it is silent no more.
-        next.silent.retain(|_, silent| silent != member);
+        if !matches!(ask, Ask::Holds(_)) {
+            next.silent.retain(|_, silent| silent != member);
+        }
         let nothing = Answer::Granted(Room::default());
         let mut answer = match ask {
             Ask::Starts { place } => {
@@ -170,6 +177,13 @@ impl Table {
                 nothing
             }
             Ask::Quiet => nothing,
+            Ask::Holds(holds) => {
+                match holds {
+                    true => next.held.insert(member.to_owned()),
+                    false => next.held.remove(member),
+                };
+                nothing
+            }
             Ask::LongEnded => Answer::Granted(next.long_ended(member)),
             Ask::CaseEnded { room } => {
                 next.case_ended(member, room)?;
@@ -231,6 +245,10 @@ impl Table {
     ) -> Result<Answer, String> {
         let asked = work;
         let work = self.fundable(member, work)?;
+        // A call that also runs what it builds, as one of doctests.
+        if matches!(work, Long::Build { slots: 1.., .. }) && self.held.contains(member) {
+            return Ok(Answer::Wait(Lack::Threads));
+        }
         let waits = self
             .line
             .entry(place)
@@ -570,6 +588,9 @@ impl Table {
         }
         // Whoever gets a slot holds back nobody.
         self.waits_no_more(member, place);
+        if next != Next::Listing && self.held.contains(member) {
+            return Ok(Answer::Wait(Lack::Threads));
+        }
         let fits = |free: Room, bytes: u64| free.slots > 0 && free.bytes >= bytes;
         let mut now = self.free(true);
         now.bytes = self.allowance.memory.saturating_add(self.lent);
@@ -741,6 +762,7 @@ impl Table {
         self.long_ended(member);
         self.cases.remove(member);
         self.within();
+        self.held.remove(member);
         self.waiting.retain(|_, (who, ..)| who != member);
     }
 }

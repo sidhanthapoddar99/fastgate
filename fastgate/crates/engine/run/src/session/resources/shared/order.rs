@@ -29,6 +29,8 @@ pub struct Claim {
     pub warm: Sizes,
     /// Places required by this job and capacity of each named service.
     pub limited: BTreeMap<String, (u32, u32)>,
+    /// The jobs that end before this one starts, and those that end before them.
+    pub after: BTreeSet<JobId>,
 }
 
 /// More places than tests of one computer could take at a service.
@@ -225,6 +227,7 @@ impl Order {
         }
         if let Some(room) = limit.checked_sub(sum(&self.warm))
             && let Some(jobs) = search::fitting(&self.alternatives, room)?
+            && in_turn(&self.alternatives, &jobs)
         {
             return Ok(Some(jobs));
         }
@@ -244,31 +247,47 @@ fn largest(jobs: &Requests) -> Option<u64> {
     jobs.iter().map(|(_, claim)| claim.bytes()).max()
 }
 
+/// Whether none of `jobs` stands before one that it comes after.
+fn in_turn(claims: &Requests, jobs: &[JobId]) -> bool {
+    let after: BTreeMap<_, _> = claims
+        .iter()
+        .map(|(id, claim)| (id, &claim.after))
+        .collect();
+    let mut left = jobs.iter();
+    std::iter::from_fn(|| left.next().map(|id| (id, left.as_slice())))
+        .all(|(id, later)| later.iter().all(|other| !after[id].contains(other)))
+}
+
 /// Preserve an imposed order. Otherwise prefer clients of live services
-/// and avoid opening more before their last use.
+/// and avoid opening more before their last use. A job that comes after
+/// another one of them stands behind it either way.
 fn next(pending: &mut Requests, live: &BTreeMap<String, String>, fixed: bool) -> (JobId, Claim) {
-    if !fixed && !live.is_empty() {
-        let index = pending
-            .iter()
-            .enumerate()
-            .rev()
-            .min_by_key(|(_, (_, claim))| {
-                let held = claim
-                    .shared
-                    .keys()
-                    .filter(|n| live.contains_key(*n))
-                    .count();
-                (
-                    held == 0,
-                    claim.shared.len() - held,
-                    std::cmp::Reverse(held),
-                )
-            })
-            .map(|(i, _)| i)
-            .expect("nonempty pending");
-        let last = pending.len() - 1;
-        pending.swap(index, last);
-    }
+    let waits = |claim: &Claim| pending.iter().any(|(id, _)| claim.after.contains(id));
+    let mut free = pending
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, (_, claim))| claim.after.is_empty() || !waits(claim));
+    let index = match fixed || live.is_empty() {
+        true => free.next(),
+        false => free.min_by_key(|(_, (_, claim))| {
+            let held = claim
+                .shared
+                .keys()
+                .filter(|n| live.contains_key(*n))
+                .count();
+            (
+                held == 0,
+                claim.shared.len() - held,
+                std::cmp::Reverse(held),
+            )
+        }),
+    };
+    let index = index
+        .map(|(index, _)| index)
+        .expect("the first of a circle-free order");
+    let last = pending.len() - 1;
+    pending.swap(index, last);
     pending.pop().expect("nonempty pending")
 }
 
@@ -424,44 +443,63 @@ pub fn requests(
     filter: Option<&Filter>,
     copies: u32,
 ) -> Vec<(JobId, Claim)> {
-    jobs.filter_map(|id| {
-        if !selected(loaded, &id, filter) {
-            return None;
-        }
-        let run = &loaded.config.runs[id.run_name()];
-        let names = &run.resources;
-        if names.is_empty() {
-            return None;
-        }
-        // The places on a kept service are claimed before anyone knows `copies`.
-        let cases = |copies| (run.kind.case_resources()).then(|| loaded.case_limit(run, copies));
-        let (places, copies) = (cases(u32::MAX), cases(copies));
-        let mut claim = Claim::default();
-        for name in names {
-            let spec = &loaded.project.resource[name].value;
-            let bytes = loaded.resource_memory(name);
-            if spec.service.is_some() {
-                claim.of_service(loaded, name);
-                continue;
-            }
-            if spec.release.is_some() {
-                claim.warm.insert(name.clone(), bytes);
-            }
-            if spec.share == Share::Run {
-                claim.shared.insert(name.clone(), bytes);
-            } else if spec.release.is_none() {
-                // The queue reserves a ranged pool apart from the fixed services.
-                let count = copies.or_else(|| spec.fixed_copies()).unwrap_or(0);
-                claim.private = bytes
-                    .saturating_mul(count.into())
-                    .saturating_add(claim.private);
-            } else if let Some(max) = &spec.max_copies
-                && let Some(count) = places.or_else(|| spec.fixed_copies())
-            {
-                claim.limited.insert(name.clone(), (count, max.value.get()));
+    let jobs: Vec<_> = jobs.filter(|id| selected(loaded, id, filter)).collect();
+    let claim = |id: &JobId| {
+        let mut claim = claim(loaded, id, copies)?;
+        claim.after = earlier(loaded, id, &jobs);
+        Some((id.clone(), claim))
+    };
+    jobs.iter().filter_map(claim).collect()
+}
+
+/// Those of `jobs` that the job `id` comes after, and all that these come after, also through a job
+/// that needs no service.
+fn earlier(loaded: &Loaded, id: &JobId, jobs: &[JobId]) -> BTreeSet<JobId> {
+    let mut all = BTreeSet::new();
+    let mut left = vec![id];
+    while let Some(id) = left.pop() {
+        for first in loaded.config.graph.earlier(id, jobs) {
+            if all.insert(first.clone()) {
+                left.push(first);
             }
         }
-        Some((id, claim))
-    })
-    .collect()
+    }
+    all
+}
+
+fn claim(loaded: &Loaded, id: &JobId, copies: u32) -> Option<Claim> {
+    let run = &loaded.config.runs[id.run_name()];
+    let names = &run.resources;
+    if names.is_empty() {
+        return None;
+    }
+    // The places on a kept service are claimed before anyone knows `copies`.
+    let cases = |copies| (run.kind.case_resources()).then(|| loaded.case_limit(run, copies));
+    let (places, copies) = (cases(u32::MAX), cases(copies));
+    let mut claim = Claim::default();
+    for name in names {
+        let spec = &loaded.project.resource[name].value;
+        let bytes = loaded.resource_memory(name);
+        if spec.service.is_some() {
+            claim.of_service(loaded, name);
+            continue;
+        }
+        if spec.release.is_some() {
+            claim.warm.insert(name.clone(), bytes);
+        }
+        if spec.share == Share::Run {
+            claim.shared.insert(name.clone(), bytes);
+        } else if spec.release.is_none() {
+            // The queue reserves a ranged pool apart from the fixed services.
+            let count = copies.or_else(|| spec.fixed_copies()).unwrap_or(0);
+            claim.private = bytes
+                .saturating_mul(count.into())
+                .saturating_add(claim.private);
+        } else if let Some(max) = &spec.max_copies
+            && let Some(count) = places.or_else(|| spec.fixed_copies())
+        {
+            claim.limited.insert(name.clone(), (count, max.value.get()));
+        }
+    }
+    Some(claim)
 }

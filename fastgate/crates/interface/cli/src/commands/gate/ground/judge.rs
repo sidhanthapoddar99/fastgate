@@ -24,7 +24,7 @@ pub(super) struct Judge<'g> {
 
 /// A file that moved, as the config names it: from the project's folder, or from the checkout's top
 /// when it lies outside the project.
-struct Named<'m> {
+pub(super) struct Named<'m> {
     name: String,
     outside: bool,
     file: &'m Move,
@@ -124,7 +124,12 @@ impl Judge<'_> {
         }
         if !self.stage.late() && !self.whose.mode.test_only() {
             // Another unit joins the gate by such an edit, so what it planned is no more.
-            return Ok(Meets::Another);
+            return Ok(
+                match self.own && self.read_after_its_recipe(&parts, named)? {
+                    true => Meets::Nothing,
+                    false => Meets::Another,
+                },
+            );
         }
         let config = &self.whose.inputs.loaded.config;
         if parts.is_empty() {
@@ -154,6 +159,7 @@ impl Judge<'_> {
         let is_part = |name: &String| {
             let mut commands = self.ground.commands.iter();
             self.ground.native.contains_key(name)
+                || self.ground.ahead.contains(name)
                 || commands.any(|picked| picked.targets.contains(name))
         };
         let (mut known, mut next) = (BTreeSet::new(), vec![unit.to_owned()]);
@@ -205,16 +211,19 @@ impl Judge<'_> {
                 source: path.source.clone(),
             }));
         }
-        Ok(self.within(&globs)?(&self.path(named)))
+        Ok(self.within(&globs)?(&self.path(named)) || self.comes_from_a_recipe(named)?)
     }
 
     /// Whether a path is one that `globs` name from the project's folder.
-    fn within(&self, globs: &[Pattern]) -> Result<impl Fn(&Path) -> bool + use<>, Failure> {
+    pub(super) fn within(
+        &self,
+        globs: &[Pattern],
+    ) -> Result<impl Fn(&Path) -> bool + use<>, Failure> {
         let root = &self.whose.inputs.loaded.root;
         maker(root, globs).map_err(|why| super::unseen(&why.0))
     }
 
-    fn path(&self, named: &Named<'_>) -> PathBuf {
+    pub(super) fn path(&self, named: &Named<'_>) -> PathBuf {
         match named.outside {
             true => self.whose.inputs.repo.top.join(&named.name),
             false => self.whose.inputs.loaded.root.join(&named.name),
