@@ -141,7 +141,7 @@ fn owned(sample: &Sample) {
             .output()
             .unwrap(),
     );
-    assert!(why.contains("settings/x.txt: rule"), "{why}");
+    assert!(why.contains("settings/x.txt: `settings/**`"), "{why}");
 }
 
 #[test]
