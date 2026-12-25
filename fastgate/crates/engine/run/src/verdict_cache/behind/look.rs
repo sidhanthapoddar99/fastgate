@@ -149,8 +149,8 @@ impl Look {
         {
             return cached.1.clone();
         }
-        let mut reach = self.follow_to_doubt(commands.iter().cloned(), env);
-        reach.computed.pop_first()
+        self.follow_to_doubt(commands.iter().cloned(), env)
+            .first_computed
     }
 
     /// Each command in its real folder, reusing the already-resolved project root.

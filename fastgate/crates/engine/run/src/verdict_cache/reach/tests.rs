@@ -220,3 +220,139 @@ fn a_mention_of_git_and_what_cannot_be_followed_ask_for_gits_state() {
         assert!(!asks(script), "{script}");
     }
 }
+
+#[test]
+fn facts_and_pass_decisions_agree_with_and_without_reasons() {
+    let dir = checkout(&[
+        ("plain.sh", "true\n"),
+        ("docker.sh", "docker ps\n"),
+        (
+            "docker_host.sh",
+            "docker --host unix:///var/run/docker.sock ps\n",
+        ),
+        ("podman.sh", "podman images\n"),
+        ("git.sh", "git describe --tags\n"),
+        ("eval.sh", "eval \"$1\"\n"),
+        ("ssh.sh", "ssh box true\n"),
+        ("kube.sh", "kubectl get pods\n"),
+        ("choose.sh", "pytest --lf\n"),
+        ("combo.sh", "sh docker.sh\nsh git.sh\nsh docker_host.sh\n"),
+        (
+            "py_docker.py",
+            "import subprocess\nsubprocess.run(['docker', 'ps'])\n",
+        ),
+        (
+            "py_host.py",
+            "import subprocess\nsubprocess.run(['docker', '--host', 'unix:///var/run/docker.sock', 'ps'])\n",
+        ),
+    ]);
+    let repo = Repo::open(dir.path()).expect("a checkout");
+    let until = Instant::now() + Duration::from_secs(60);
+    let files = Files::look(
+        &repo,
+        &dir.path().join(".git/index-of-files"),
+        &Default::default(),
+        until,
+    )
+    .expect("a look");
+    let env = std::collections::BTreeMap::new();
+    let cases: &[&[&str]] = &[
+        &["true"],
+        &["docker", "ps"],
+        &["docker", "--host", "tcp://remote:2375", "ps"],
+        &["podman", "ps"],
+        &["git", "status"],
+        &["ssh", "box", "true"],
+        &["pytest", "--lf"],
+        &["sh", "plain.sh"],
+        &["sh", "docker.sh"],
+        &["sh", "docker_host.sh"],
+        &["sh", "podman.sh"],
+        &["sh", "git.sh"],
+        &["sh", "eval.sh"],
+        &["sh", "ssh.sh"],
+        &["sh", "kube.sh"],
+        &["sh", "choose.sh"],
+        &["sh", "combo.sh"],
+        &["python3", "py_docker.py"],
+        &["python3", "py_host.py"],
+    ];
+    for containers in [false, true] {
+        for everything in [false, true] {
+            let allowed = Allowed {
+                containers,
+                everything,
+            };
+            for &argv in cases {
+                let words: Vec<String> = argv.iter().map(|&w| w.to_owned()).collect();
+                let sources = super::Sources::default();
+                let full = super::walk(
+                    &sources,
+                    &files,
+                    allowed,
+                    true,
+                    [(files.root().to_path_buf(), words.clone(), &env)],
+                );
+                let light = super::walk(
+                    &sources,
+                    &files,
+                    allowed,
+                    false,
+                    [(files.root().to_path_buf(), words, &env)],
+                );
+                assert_eq!(full.found, light.found, "allowed={allowed:?} argv={argv:?}");
+                // When containers are disallowed, neither path may record an engine.
+                if !containers {
+                    assert!(
+                        full.found.engines.is_empty() && full.found.script_engines.is_empty(),
+                        "allowed={allowed:?} argv={argv:?}: {:?}",
+                        full.found
+                    );
+                }
+                // Pass-keeping decision based on script_engines matches in both paths.
+                let full_keeps_without_images = full.found.script_engines.is_empty();
+                let light_keeps_without_images = light.found.script_engines.is_empty();
+                assert_eq!(
+                    full_keeps_without_images, light_keeps_without_images,
+                    "allowed={allowed:?} argv={argv:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn first_computed_agrees_between_full_follow_and_follow_to_doubt() {
+    let dir = checkout(&[
+        (
+            "multi.sh",
+            "#!/bin/sh\n\"$FIRST\"\n:\n:\n:\n:\n:\n:\n:\n\"$TENTH\"\nsh a.sh\n",
+        ),
+        ("a.sh", "\"$LATER\"\n"),
+    ]);
+    let repo = Repo::open(dir.path()).expect("a checkout");
+    let until = Instant::now() + Duration::from_secs(60);
+    let files = Files::look(
+        &repo,
+        &dir.path().join(".git/index-of-files"),
+        &Default::default(),
+        until,
+    )
+    .expect("a look");
+    let env = std::collections::BTreeMap::new();
+    let words: Vec<String> = ["sh", "multi.sh"].into_iter().map(str::to_owned).collect();
+    let sources = super::Sources::default();
+    let full = super::followed(
+        &sources,
+        &files,
+        [(files.root().to_path_buf(), words.clone(), &env)],
+    );
+    let mut doubt = super::followed_to_doubt(
+        &sources,
+        &files,
+        [(files.root().to_path_buf(), words, &env)],
+    );
+    assert!(full.first_computed.is_some());
+    assert_eq!(full.first_computed, doubt.first_computed);
+    assert_eq!(full.first_computed, doubt.computed.pop_first());
+}

@@ -34,7 +34,37 @@ impl Refusals {
 }
 
 impl Reader<'_> {
-    fn judge_light(&mut self, line: &Line) {
+    pub(super) fn judge(&mut self, line: &Line) {
+        let mut add = |reason| {
+            self.reasons
+                .record(line.caller(), reason, line.proof.as_ref());
+        };
+        let place = || {
+            line.from
+                .as_ref()
+                .map(|from| format!(" in `{from}`"))
+                .unwrap_or_default()
+        };
+        let everything = self.allowed.everything;
+        if self.record_reasons {
+            let words: Vec<&str> = line.words.iter().map(String::as_str).collect();
+            let mut choices = self_selecting::choices(&words, line.certain);
+            if (line.origin != Origin::Call || words[0].is_empty())
+                && let Some(choice) = self_selecting::possible_comparison(&words)
+                && !choices.contains(&choice)
+            {
+                choices.push(choice);
+            }
+            for choice in choices {
+                if everything && !self_selecting::follows_last_run(&choice, &words) {
+                    continue;
+                }
+                add(format!(
+                    "`{choice}`{} chooses its tests by Git's history or the last run",
+                    place()
+                ));
+            }
+        }
         let programs = if line.origin != Origin::Call {
             &line.words[..]
         } else {
@@ -43,82 +73,35 @@ impl Reader<'_> {
         for word in programs {
             let program = base(word);
             self.found.git |= matches!(program, "eval" | "git");
+            if self.record_reasons && !everything && ELSEWHERE.contains(&program) {
+                add(format!(
+                    "`{program}`{} has a state that no file shows",
+                    place()
+                ));
+            }
             if let Some(engine) = containers::engine(word) {
+                if !self.allowed.containers {
+                    if self.record_reasons && !everything {
+                        add(format!(
+                            "`{program}`{} has a state that no file shows. `container-images` can name what its containers start from",
+                            place()
+                        ));
+                    }
+                    continue;
+                }
                 let all: Vec<&str> = line
                     .words
                     .iter()
                     .chain(&line.settings)
                     .map(String::as_str)
                     .collect();
-                if containers::elsewhere(&all).is_none() {
-                    self.found.engines.insert(engine);
-                    if line.from.is_some() {
-                        self.found.script_engines.insert(engine);
+                if let Some(option) = containers::elsewhere(&all) {
+                    if self.record_reasons && !everything {
+                        add(format!(
+                            "`{option}`{} sends `{program}` to another engine, whose images are not asked for",
+                            place()
+                        ));
                     }
-                }
-            }
-        }
-    }
-
-    pub(super) fn judge(&mut self, line: &Line) {
-        if !self.record_reasons {
-            self.judge_light(line);
-            return;
-        }
-        let words: Vec<&str> = line.words.iter().map(String::as_str).collect();
-        let place = line
-            .from
-            .as_ref()
-            .map(|from| format!(" in `{from}`"))
-            .unwrap_or_default();
-        let mut add = |reason| {
-            self.reasons
-                .record(line.caller(), reason, line.proof.as_ref());
-        };
-        let operands = &words[..];
-        let mut choices = self_selecting::choices(operands, line.certain);
-        if (line.origin != Origin::Call || operands[0].is_empty())
-            && let Some(choice) = self_selecting::possible_comparison(operands)
-            && !choices.contains(&choice)
-        {
-            choices.push(choice);
-        }
-        let everything = self.allowed.everything;
-        for choice in choices {
-            if everything && !self_selecting::follows_last_run(&choice, operands) {
-                continue;
-            }
-            add(format!(
-                "`{choice}`{place} chooses its tests by Git's history or the last run"
-            ));
-        }
-        let mut unseen = |reason| {
-            if !everything {
-                add(reason);
-            }
-        };
-        let programs = if line.origin != Origin::Call {
-            &words[..]
-        } else {
-            &words[..1]
-        };
-        for &word in programs {
-            let program = base(word);
-            self.found.git |= matches!(program, "eval" | "git");
-            if ELSEWHERE.contains(&program) {
-                unseen(format!("`{program}`{place} has a state that no file shows"));
-            }
-            if let Some(engine) = containers::engine(word) {
-                let mut all = words.clone();
-                all.extend(line.settings.iter().map(String::as_str));
-                if !self.allowed.containers {
-                    unseen(format!(
-                        "`{program}`{place} has a state that no file shows. `container-images` can name what its containers start from"
-                    ));
-                } else if let Some(option) = containers::elsewhere(&all) {
-                    unseen(format!(
-                        "`{option}`{place} sends `{program}` to another engine, whose images are not asked for"
-                    ));
                 } else {
                     self.found.engines.insert(engine);
                     if line.from.is_some() {

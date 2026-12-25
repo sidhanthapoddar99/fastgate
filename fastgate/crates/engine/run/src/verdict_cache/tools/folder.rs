@@ -89,7 +89,7 @@ impl Places {
         let Some(stop) = self.stop_for(cwd) else {
             return cwd.to_owned();
         };
-        let extra = config_filenames(env);
+        let extra = mise_config_env_key(env);
         for dir in cwd.ancestors() {
             match self.dir_stops_mise(dir, &extra, env) {
                 None => return cwd.to_owned(),
@@ -322,12 +322,17 @@ fn mise_env_unsure(env: &BTreeMap<String, String>) -> bool {
     false
 }
 
-fn config_filenames(env: &BTreeMap<String, String>) -> Vec<String> {
+fn mise_config_env_key(env: &BTreeMap<String, String>) -> Vec<String> {
     let mut out = Vec::new();
     for (name, value) in env {
         let upper = name.to_ascii_uppercase();
-        if upper.starts_with("MISE_") && upper.ends_with("CONFIG_FILENAMES") && !value.is_empty() {
-            out.push(format!("{upper}={value}"));
+        if upper.starts_with("MISE_")
+            && (upper.ends_with("CONFIG_FILENAMES")
+                || upper.ends_with("CONFIG_FILE")
+                || upper.ends_with("CONFIG_DIR"))
+            && !value.is_empty()
+        {
+            out.push(format!("{name}={value}"));
         }
     }
     out
@@ -343,4 +348,43 @@ fn rustup_home(env: &BTreeMap<String, String>) -> Option<PathBuf> {
                 .filter(|v| !v.is_empty())
                 .map(|home| PathBuf::from(home).join(".rustup"))
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Places;
+    use std::collections::BTreeMap;
+    use std::fs;
+
+    #[test]
+    fn mise_dir_cache_keys_on_config_file_and_config_dir_env_vars() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("repo");
+        let sub = root.join("sub");
+        let custom_dir = sub.join("custom");
+        fs::create_dir_all(&custom_dir).unwrap();
+        fs::create_dir_all(root.join(".git")).unwrap();
+        let custom_file = sub.join("extra.toml");
+        fs::write(&custom_file, "[tools]\nnode = '22'\n").unwrap();
+        fs::write(custom_dir.join("config.toml"), "[tools]\nnode = '22'\n").unwrap();
+
+        let mut places = Places::default();
+        places.set_root(root.clone());
+
+        let plain = BTreeMap::new();
+        assert_eq!(places.mise_anchor(&sub, &plain), root);
+
+        let with_file = BTreeMap::from([(
+            "MISE_GLOBAL_CONFIG_FILE".to_owned(),
+            custom_file.to_string_lossy().into_owned(),
+        )]);
+        assert_eq!(places.mise_anchor(&sub, &with_file), sub);
+
+        assert_eq!(places.mise_anchor(&custom_dir, &plain), root);
+        let with_dir = BTreeMap::from([(
+            "MISE_CONFIG_DIR".to_owned(),
+            custom_dir.to_string_lossy().into_owned(),
+        )]);
+        assert_eq!(places.mise_anchor(&custom_dir, &with_dir), custom_dir);
+    }
 }

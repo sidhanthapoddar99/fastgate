@@ -5,6 +5,7 @@ use super::{DEEPEST, Line, Origin, Reader, argv, base, expand, python, script, s
 
 use super::Checkout;
 use fastgate_base::path::canonical;
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 mod package;
 use std::path::{Component, Path, PathBuf};
@@ -144,17 +145,11 @@ impl Reader<'_> {
     fn unlisted(&self, line: &Line, word: &str) -> Option<PathBuf> {
         let path = joined(self.files, line.folders.first()?, word)?;
         let here = || self.files.root().join(&path).is_file();
-        (!self.lists(&path) && !fastgate_base::forbidden(&path) && here()).then_some(path)
+        (!self.lists(&path) && !fastgate_base::forbidden(&path) && here())
+            .then(|| path.into_owned())
     }
 
     fn script_in(&mut self, folder: &Path, word: &str, line: &Line) {
-        if folder.as_os_str().is_empty() && !word.starts_with('.') && is_plain_relative(word) {
-            let path = Path::new(word);
-            if self.lists(path) && self.is_script(path) {
-                self.read(path, line, Mode::Script);
-            }
-            return;
-        }
         // `$TOP/lib.sh` is `/lib.sh` here when only the run knows `TOP`.
         let path = joined(self.files, folder, word)
             .or_else(|| joined(self.files, folder, word.trim_start_matches('/')));
@@ -184,21 +179,13 @@ impl Reader<'_> {
     fn folders(&self, line: &Line, words: &BTreeSet<&str>) -> Vec<PathBuf> {
         let mut folders = line.folders.clone();
         for own in &line.folders {
-            let at_root = own.as_os_str().is_empty();
             for word in words {
                 let word = word.rsplit('=').next().unwrap_or(word);
-                if at_root && is_plain_relative(word) {
-                    let path = Path::new(word);
-                    if self.files.holds_folder(path) && !folders.iter().any(|f| f == path) {
-                        folders.push(path.to_owned());
-                    }
-                    continue;
-                }
                 if let Some(path) = joined(self.files, own, word)
-                    && !folders.contains(&path)
+                    && !folders.iter().any(|known| known == path.as_ref())
                     && self.files.holds_folder(&path)
                 {
-                    folders.push(path);
+                    folders.push(path.into_owned());
                 }
             }
         }
@@ -369,11 +356,12 @@ fn includes_a_variable(text: &str) -> bool {
         .any(|line| takes(line) && line.contains('$'))
 }
 
-/// Whether `word` is already a normalized relative path with no `.`, `..`, `\\`, `//`, or edge `/`.
+/// Whether `word` is already a normalized relative path with no `.`, `..`, `:`, `\\`, `//`, or edge `/`.
 fn is_plain_relative(word: &str) -> bool {
     !word.is_empty()
         && !word.starts_with('/')
         && !word.ends_with('/')
+        && !word.contains(':')
         && !word.contains('\\')
         && !word.contains("//")
         && word != "."
@@ -388,9 +376,16 @@ fn is_plain_relative(word: &str) -> bool {
 
 /// `word` as a path from `folder`, or from the checkout's top for the whole path of something in it,
 /// without `.` and `..`. `None` when it leaves the checkout.
-pub(super) fn joined(files: &dyn Checkout, folder: &Path, word: &str) -> Option<PathBuf> {
+pub(super) fn joined<'a>(
+    files: &dyn Checkout,
+    folder: &Path,
+    word: &'a str,
+) -> Option<Cow<'a, Path>> {
     if word.is_empty() {
         return None;
+    }
+    if folder.as_os_str().is_empty() && is_plain_relative(word) {
+        return Some(Cow::Borrowed(Path::new(word)));
     }
     let word_path = Path::new(word);
     let of_top = |path: &Path| Some(path.strip_prefix(files.root()).ok()?.to_owned());
@@ -412,5 +407,5 @@ pub(super) fn joined(files: &dyn Checkout, folder: &Path, word: &str) -> Option<
             _ => return None,
         }
     }
-    (out != folder).then_some(out)
+    (out != folder).then_some(Cow::Owned(out))
 }

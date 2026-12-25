@@ -5,7 +5,6 @@ use super::source::LARGEST;
 use fastgate_base::fs::regular;
 use fastgate_cache::files::{Files, Kind};
 use sha2::{Digest, Sha256};
-use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -112,7 +111,7 @@ impl Names {
     }
 
     fn below(&self, folder: &Path) -> &[String] {
-        let Some(folder) = fastgate_base::path::slashes(folder) else {
+        let Some(folder) = fastgate_base::path::slashes_cow(folder) else {
             return &[];
         };
         let folder = format!("{folder}/");
@@ -120,18 +119,6 @@ impl Names {
         let count = self.all[from..].partition_point(|name| name.starts_with(&folder));
         &self.all[from..from + count]
     }
-}
-
-fn borrow_slashes(path: &Path) -> Option<Cow<'_, str>> {
-    if let Some(s) = path.to_str()
-        && !s.contains('\\')
-        && !s.starts_with("./")
-        && !s.contains("//")
-        && !s.ends_with('/')
-    {
-        return Some(Cow::Borrowed(s));
-    }
-    fastgate_base::path::slashes(path).map(Cow::Owned)
 }
 
 /// A look that others hold too.
@@ -175,7 +162,7 @@ impl Checkout for Names {
     }
 
     fn lists(&self, path: &Path) -> bool {
-        let Some(name) = borrow_slashes(path) else {
+        let Some(name) = fastgate_base::path::slashes_cow(path) else {
             return false;
         };
         if !self.holds(&name) || fastgate_base::forbidden(path) {
@@ -199,7 +186,8 @@ impl Checkout for Names {
     }
 
     fn holds_folder(&self, path: &Path) -> bool {
-        borrow_slashes(path).is_some_and(|name| self.folders.contains(name.as_ref()))
+        fastgate_base::path::slashes_cow(path)
+            .is_some_and(|name| self.folders.contains(name.as_ref()))
     }
 
     fn under(&self, path: &Path) -> Vec<PathBuf> {

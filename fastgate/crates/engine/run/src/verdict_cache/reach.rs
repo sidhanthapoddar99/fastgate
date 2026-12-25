@@ -314,6 +314,9 @@ impl Reader<'_> {
         }
         self.judge(&line);
         self.follow(&line);
+        if self.found.first_computed.is_none() && !self.found.computed.is_empty() {
+            self.found.first_computed = self.found.computed.first().cloned();
+        }
         self.found.words.extend(line.words);
         true
     }
@@ -353,9 +356,6 @@ impl Reader<'_> {
         }
         self.found.git = true;
         let site = format!("{}:{at}", line.from.as_deref().unwrap_or("command"));
-        if self.found.first_computed.is_none() {
-            self.found.first_computed = Some(site.clone());
-        }
         self.found.computed.insert(site);
     }
 
@@ -512,11 +512,11 @@ impl Reader<'_> {
             {
                 for folder in &parent.folders {
                     if let Some(next) = follow::joined(self.files, folder, dir)
-                        && !folders.contains(&next)
+                        && !folders.iter().any(|known| known == next.as_ref())
                     {
                         self.found.data_in(&next, &commands.declared);
                         if self.files.holds_folder(&next) {
-                            folders.push(next);
+                            folders.push(next.into_owned());
                         }
                     }
                 }
@@ -528,7 +528,7 @@ impl Reader<'_> {
                     .filter_map(|dir| follow::joined(self.files, dir, cwd))
                 {
                     self.found.data_in(&next, &commands.declared);
-                    at.push(next);
+                    at.push(next.into_owned());
                 }
             }
             self.enqueue(Line {

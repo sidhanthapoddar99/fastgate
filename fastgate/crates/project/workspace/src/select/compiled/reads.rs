@@ -179,3 +179,57 @@ fn build_fallback(
     }
     sets
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::select::model::{Model, Pattern, Rung, SelectionKind, Target};
+    use fastgate_diag::Location;
+
+    #[test]
+    fn combined_and_fallback_reads_indexes_agree_on_readers_and_hits() {
+        let pat = |glob: &str| Pattern {
+            glob: glob.to_owned(),
+            source: Location::file("test.yaml"),
+        };
+        let mut model = Model::default();
+        for (name, reads) in [
+            ("a.t", vec![pat("shared"), pat("docs/**")]),
+            ("b.t", vec![pat("shared/sub/a.txt"), pat("docs/*.md")]),
+            ("c.t", vec![pat("shared/**")]),
+        ] {
+            let target = Target {
+                rung: Rung::Test,
+                selection: SelectionKind::Default,
+                reads,
+                rewrites: Vec::new(),
+                follows: Vec::new(),
+                made_from: Vec::new(),
+                description: None,
+                source: Location::file("test.yaml"),
+            };
+            model.targets.insert(name.to_owned(), target);
+        }
+        let mut faults = Vec::new();
+        let combined = ReadsIndex::new(&model, &mut faults);
+        assert!(faults.is_empty() && combined.combined.is_some());
+        let targets = collect_targets(&model);
+        let fallback = ReadsIndex {
+            fallback: build_fallback(&targets, &mut faults),
+            targets,
+            combined: None,
+        };
+        assert!(faults.is_empty());
+        for path in [
+            "shared",
+            "shared/sub/a.txt",
+            "shared/other/b.txt",
+            "docs/guide.md",
+            "docs/deep/guide.md",
+            "elsewhere.txt",
+        ] {
+            assert_eq!(combined.readers(path), fallback.readers(path), "{path}");
+            assert_eq!(combined.read_hits(path), fallback.read_hits(path), "{path}");
+        }
+    }
+}
