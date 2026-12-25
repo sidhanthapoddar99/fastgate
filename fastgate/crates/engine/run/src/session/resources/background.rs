@@ -42,8 +42,7 @@ impl Server {
         until: Instant,
         uncertain: Arc<AtomicBool>,
         shared: bool,
-        (name, source): (&str, String),
-        grant: Option<&dyn super::ResourceGrant>,
+        (name, source, grant): (&str, String, Option<&dyn super::ResourceGrant>),
     ) -> Result<Self, ResourceFault> {
         let secrets = fault::secrets(&command);
         let memory = fault::memory_of(&command);
@@ -220,8 +219,7 @@ mod tests {
             until,
             Default::default(),
             false,
-            ("web", "web.yaml:1:1".into()),
-            None,
+            ("web", "web.yaml:1:1".into(), None),
         )
         .unwrap();
         // The stop still finds the server alive, but its borrower retired only at the deadline.

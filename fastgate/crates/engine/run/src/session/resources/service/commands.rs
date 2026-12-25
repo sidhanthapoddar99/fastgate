@@ -118,8 +118,7 @@ impl Worker<'_> {
             self.server_until,
             self.uncertain.clone(),
             true,
-            (self.name, line.run.source.to_string()),
-            Some(self.grant),
+            (self.name, line.run.source.to_string(), Some(self.grant)),
         )?);
         Ok(())
     }
