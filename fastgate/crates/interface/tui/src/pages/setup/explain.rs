@@ -19,7 +19,7 @@ pub(super) const WORDS: &[(&str, &str)] = &[
     (
         "From",
         "Where the value in force comes from: global, project, project local, a variable such \
-         as FASTGATE_TIER, a flag, or `default` when nobody set it.",
+         as FASTGATE_LIMIT, a flag, or `default` when nobody set it.",
     ),
     (
         "Here",

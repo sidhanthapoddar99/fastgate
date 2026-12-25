@@ -4,8 +4,9 @@
 //! that converts it, and with nothing else, because every other fault would follow from it.
 
 use super::folder::{FASTIGNORE, OLD_FASTIGNORE, Part};
-use super::{Layer, LayerKind, PROJECT_FILE, boundary_file};
+use super::{Layer, LayerKind, boundary_file};
 use crate::config::tree::{Entry, Node, join_key};
+use fastgate_base::config_files::OLD_MAIN;
 use fastgate_diag::{Diagnostic, Location, codes};
 use std::path::Path;
 
@@ -181,6 +182,6 @@ fn refusal(why: String) -> Diagnostic {
 pub(super) fn home_note() -> String {
     format!(
         "this folder's `.fastgate` is fastgate's own home, which holds no project's files; keep \
-         `{PROJECT_FILE}` in a folder of its own"
+         `{OLD_MAIN}` in a folder of its own"
     )
 }

@@ -1,9 +1,10 @@
 //! `fastgate home init`: creates the home with a settings file to fill in, and replaces nothing.
 
 use crate::frame::spec::{Failure, Outcome};
+use fastgate_base::config_files::MAIN;
 use fastgate_base::fs::atomic;
 use fastgate_tui::logo::{Terminal, drawn};
-use fastgate_workspace::config::form::home::{FILE, old_alone, wants_migration};
+use fastgate_workspace::config::form::home::{old_alone, wants_migration};
 use serde::Serialize;
 use std::path::PathBuf;
 
@@ -43,7 +44,7 @@ pub(crate) fn make() -> Result<(Made, Vec<fastgate_diag::Diagnostic>), Failure> 
             (old, false)
         }
         None => {
-            let settings = home.root().join(FILE);
+            let settings = home.root().join(MAIN);
             let (created, _) = atomic::create_new(&settings, STARTER.as_bytes())?;
             (settings, created)
         }
@@ -112,7 +113,7 @@ mod tests {
         let used: String = STARTER.lines().filter_map(setting).collect();
         assert_eq!(used.lines().count(), 8, "{used}");
         for text in [STARTER, &used] {
-            let faults = faults(text, FILE.as_ref());
+            let faults = faults(text, MAIN.as_ref());
             assert!(faults.is_empty(), "{text}: {faults:#?}");
         }
         assert!(

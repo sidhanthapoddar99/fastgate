@@ -53,8 +53,7 @@ impl Shelf {
 
     /// Whether the page lists this setting.
     fn holds(self, entry: &Entry) -> bool {
-        self.layer()
-            .is_none_or(|layer| entry.file(layer).is_some())
+        self.layer().is_none_or(|layer| entry.file(layer).is_some())
     }
 }
 
@@ -136,8 +135,6 @@ struct Setup {
     sources: Vec<Source>,
     /// How each project is called, on the machine's page.
     projects: Vec<String>,
-    /// Every other config file of the project, which names a value it sets.
-    others: Vec<String>,
     /// The project's root, which names its files shortly.
     root: Option<String>,
     problems: Vec<String>,
@@ -163,7 +160,6 @@ pub(crate) fn model(cx: &Cx<'_>, shelf: Shelf) -> (Fixed, Box<dyn PageModel>) {
             Shelf::Machine => projects::names(cx),
             _ => Vec::new(),
         },
-        others: Vec::new(),
         root: None,
         problems: Vec::new(),
         said: None,
@@ -217,17 +213,12 @@ impl Setup {
         let sources = catalogue.sources.iter();
         let own = sources.filter(|s| layer.is_none_or(|l| s.layer == l));
         self.sources = own.cloned().collect();
-        self.others = catalogue.sources.iter().map(|s| s.file.clone()).collect();
     }
 
-    /// Where a value comes from, with a file other than a layer's main one named by its path, so a
-    /// value set there says where to look.
+    /// Where a value comes from. A layer is enough, because the box names the boundary or the
+    /// language whose file it is, and the setting's own pop-up says the file and the line.
     fn from(&self, cx: &Cx<'_>, held: &Held) -> String {
-        let file = crate::catalogue::without_line(&held.file);
-        match self.others.iter().any(|other| other == file) {
-            true => setting::file(cx, self.root.as_deref(), file),
-            false => setting::from(cx, self.root.as_deref(), held),
-        }
+        setting::from(cx, self.root.as_deref(), held)
     }
 
     fn place(&self, at: usize) -> Option<Place> {

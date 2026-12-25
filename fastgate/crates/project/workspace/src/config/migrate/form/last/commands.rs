@@ -1,12 +1,11 @@
 //! `checks.wrap` stands in front of every command now, also of a recipe and a service. So it is
 //! taken out where an old step had written it itself.
 
-use super::draft::Draft;
-use super::note::NoteKind;
 use crate::config::form::yaml::{Map, Yaml};
+use crate::config::migrate::form::draft::Draft;
+use crate::config::migrate::form::note::NoteKind;
 use crate::config::tree::source::Source;
-
-const PROJECT: &str = ".fastgate/fastgate.yaml";
+use fastgate_base::config_files::PROJECT;
 
 pub(super) fn unwrap(draft: &mut Draft<'_>) {
     let Some(wrap) = project_wrap(draft) else {

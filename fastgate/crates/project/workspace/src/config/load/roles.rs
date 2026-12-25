@@ -4,10 +4,11 @@
 //! that global, include, extra JSON, or local files may set. Each key carries its own allowed file
 //! roles, enforced before lenient filtering and before merging.
 
-use super::{FASTIGNORE, Found, LOCAL_FILE, LayerKind, PROJECT_FILE};
+use super::{FASTIGNORE, Found, LOCAL_FILE, LayerKind};
 use crate::config::keys::global::{GLOBAL_KEYS, MACHINE_KEYS};
 use crate::config::keys::project::PROJECT_KEYS;
 use crate::config::tree::Node;
+use fastgate_base::config_files::OLD_MAIN;
 use fastgate_diag::{Diagnostic, codes};
 
 /// Keys of the sections that project files do not share, beside [`MACHINE_KEYS`] of those they do.
@@ -60,7 +61,7 @@ pub(super) fn enforce(tree: &mut Node, kind: &LayerKind, what: &str, found: &mut
     if matches!(kind, LayerKind::Local | LayerKind::Extra) {
         reject_bindings(tree, found);
     }
-    let shared = format!("{PROJECT_FILE} or {LOCAL_FILE}");
+    let shared = format!("{OLD_MAIN} or {LOCAL_FILE}");
     let mut refuse = |dotted: &str, place: &str| refuse(tree, dotted, what, place, found);
     match kind {
         LayerKind::Env | LayerKind::Flags => return,
@@ -69,7 +70,7 @@ pub(super) fn enforce(tree: &mut Node, kind: &LayerKind, what: &str, found: &mut
             for key in project.chain(PROJECT_ONLY_VULNERABILITY_KEYS) {
                 let place = match *key {
                     "config-dir" => &shared,
-                    _ => PROJECT_FILE,
+                    _ => OLD_MAIN,
                 };
                 refuse(key, place);
             }
@@ -83,12 +84,12 @@ pub(super) fn enforce(tree: &mut Node, kind: &LayerKind, what: &str, found: &mut
     if *kind == LayerKind::Project {
         return;
     }
-    refuse("project", PROJECT_FILE);
+    refuse("project", OLD_MAIN);
     if matches!(kind, LayerKind::Include | LayerKind::Extra) {
         refuse("config-dir", &shared);
     }
     for key in MAIN_ONLY_GENERAL_KEYS {
-        refuse(key, PROJECT_FILE);
+        refuse(key, OLD_MAIN);
     }
     if matches!(kind, LayerKind::Extra | LayerKind::Local) {
         refuse("ignore", FASTIGNORE);
@@ -96,7 +97,7 @@ pub(super) fn enforce(tree: &mut Node, kind: &LayerKind, what: &str, found: &mut
     }
     if *kind != LayerKind::Include {
         for key in PROJECT_ONLY_RUST_KEYS {
-            refuse(key, PROJECT_FILE);
+            refuse(key, OLD_MAIN);
         }
     }
 }
@@ -104,7 +105,7 @@ pub(super) fn enforce(tree: &mut Node, kind: &LayerKind, what: &str, found: &mut
 /// Refuses what lets a change or a known vulnerability pass unchecked. It comes only from the files
 /// the project commits, never from one person's file that a merge does not see.
 fn refuse_waivers(mut refuse: impl FnMut(&str, &str)) {
-    let committed = format!("{PROJECT_FILE} or a file it includes");
+    let committed = format!("{OLD_MAIN} or a file it includes");
     refuse("gate.without-paths", &committed);
     for key in PROJECT_ONLY_VULNERABILITY_KEYS {
         refuse(key, &committed);

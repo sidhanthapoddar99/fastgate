@@ -6,12 +6,12 @@
 
 mod braces;
 mod checks;
-mod commands;
 mod comments;
 mod draft;
 mod groups;
 mod home;
 mod languages;
+mod last;
 mod note;
 mod old;
 mod own;
@@ -27,6 +27,7 @@ mod tests;
 
 use crate::config::form::yaml::Map;
 use draft::Draft;
+use fastgate_base::config_files::OLD_MAIN;
 use fastgate_diag::Diagnostic;
 use languages::Languages;
 pub use note::{Note, NoteKind};
@@ -119,7 +120,7 @@ fn finished(draft: Draft<'_>) -> NewForm {
 fn convert(draft: &mut Draft<'_>, version: &str) {
     let old = draft.old;
     let plan = plan::plan(old);
-    let header = draft.comments.header(Path::new("fastgate.toml"));
+    let header = draft.comments.header(Path::new(OLD_MAIN));
     let mut waits = groups::Waits::default();
     recipes::write(draft, &mut waits);
     services::write(draft, &mut waits);
@@ -134,7 +135,7 @@ fn convert(draft: &mut Draft<'_>, version: &str) {
         .iter()
         .map(|boundary| groups::boundary(draft, &plan, boundary));
     let mut pages: Vec<Map> = tops.collect();
-    checks::write(draft, &plan, &waits, (&mut pages, &mut languages));
+    checks::write(draft, &plan, (&mut pages, &mut languages));
     let checks = groups::write(draft, &plan, &waits, &mut pages, &mut languages);
     project::languages(draft, &mut languages);
     let mut project = project::write(draft, checks, version);
@@ -149,5 +150,5 @@ fn convert(draft: &mut Draft<'_>, version: &str) {
         draft.page(boundary.path(), header, page);
     }
     paths::skips(draft);
-    commands::unwrap(draft);
+    last::write(draft);
 }

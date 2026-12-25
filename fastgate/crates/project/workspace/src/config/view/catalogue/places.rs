@@ -1,11 +1,11 @@
 //! The files of each layer, and which one of them holds a key.
 
 use super::Layer;
-use crate::config::form::files::PROJECT_FILE;
 use crate::config::load::{self, FASTIGNORE, LOCAL_FOLDER, LoadOptions, PROJECT_FOLDER};
 use crate::config::view::files::address::Address;
 use crate::config::view::files::shape;
 use crate::config::view::schema::{self, File};
+use fastgate_base::config_files::{MAIN, OLD_MAIN};
 use std::path::{Path, PathBuf};
 
 /// What a schema calls the part of a path that the author of a file picks.
@@ -38,14 +38,16 @@ impl Places {
 
     /// The file of each layer for the settings of the whole project.
     pub(super) fn files(&self) -> Vec<(Layer, PathBuf)> {
-        let file = |layer| Some((layer, self.folder(layer)?.join(PROJECT_FILE)));
+        let file = |layer| Some((layer, self.folder(layer)?.join(MAIN)));
         Layer::ALL.into_iter().filter_map(file).collect()
     }
 
-    /// Every file that the home takes.
+    /// Every file that the home takes, and the one that an older fastgate read there.
     pub(super) fn home_files(&self) -> Vec<PathBuf> {
         let kinds = File::ALL.into_iter().filter(|kind| of_home(*kind));
-        let files = kinds.filter_map(|kind| Some(self.home.as_ref()?.join(inside(kind, ""))));
+        let names = kinds.map(|kind| inside(kind, ""));
+        let names = names.chain([OLD_MAIN.to_owned()]);
+        let files = names.filter_map(|name| Some(self.home.as_ref()?.join(name)));
         files.collect()
     }
 

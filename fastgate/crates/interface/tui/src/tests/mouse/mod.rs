@@ -132,7 +132,7 @@ fn outside_a_project_the_switch_only_says_why() {
     let mut doc = story();
     doc.folder = "/tmp/no-project-here".into();
     doc.config = fastgate_status::Part::Unknown {
-        why: "no fastgate.toml".into(),
+        why: "no .fastgate/fastgate.yaml".into(),
     };
     let mut s = Stage::new(doc);
     let switch = entry(&mut s, "this project");

@@ -45,6 +45,13 @@ pub(super) struct Lane {
     pub(super) uses: BTreeSet<String>,
 }
 
+impl Lane {
+    /// Whether all files of the part are in its own folder.
+    pub(super) fn is_alone(&self, part: &Part) -> bool {
+        self.paths.iter().all(|path| within(path, part.at()))
+    }
+}
+
 /// One lane for each part, in their order. A project that only others need goes into the paths of
 /// each of them. Two parts that need each other share their paths, because `uses` has no cycle.
 pub(super) fn lanes(parts: &[Part], projects: &[Project], tree: &Tree<'_>) -> Vec<Lane> {

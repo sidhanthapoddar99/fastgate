@@ -38,7 +38,6 @@ pub use pages::Page;
 pub use screen::give_back_modes;
 // For the test that gives every suggested line to the program's own config reader.
 #[doc(hidden)]
-pub use pages::improve::suggested_config;
 pub use theme::{Scheme, Theme};
 
 use fastgate_base::env::VIEW_ENV;

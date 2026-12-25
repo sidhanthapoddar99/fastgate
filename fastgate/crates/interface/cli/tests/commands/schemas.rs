@@ -226,16 +226,9 @@ every_example_exits_as_it_says_and_passes_its_commands_schema! {
     cache_prune: "cache prune";
     projects: "projects";
     projects_remove: "projects remove";
-    db: "db";
-    db_status: "db status";
-    db_gc: "db gc";
-    db_session: "db session";
-    db_copy: "db copy";
-    db_drop: "db drop";
     resources: "resources";
     resources_status: "resources status";
     resources_gc: "resources gc";
-    wrap_db: "wrap-db";
     queue: "queue";
     queue_why: "queue why";
     queue_cancel: "queue cancel";

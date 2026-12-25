@@ -3,16 +3,18 @@
 
 mod compare;
 mod facts;
+mod files;
 mod old_files;
+mod packages;
 mod secrets;
 mod write;
 
 use super::note::Note;
 use super::{NewForm, new_form, new_home};
 use crate::config::form::SINCE;
-use crate::config::form::home::FILE as HOME;
-use crate::config::load::{Find, LoadOptions, MAIN_FILE, load_given, load_global_instead};
+use crate::config::load::{Find, LoadOptions, load_given, load_global_instead};
 pub use compare::{Compared, Outcome};
+use fastgate_base::config_files::{MAIN, PROJECT};
 use fastgate_diag::{Diagnostic, Location, Severity, codes};
 pub use old_files::{leftovers, old_root};
 use std::path::{Path, PathBuf};
@@ -141,7 +143,7 @@ impl Moved {
         let given = given
             .map(|file| (self.root.join(&file.path), file.text.clone()))
             .collect();
-        let options = LoadOptions::files_only(Find::File(self.root.join(MAIN_FILE)));
+        let options = LoadOptions::files_only(Find::File(self.root.join(PROJECT)));
         match load_given(&options, given) {
             Ok(new) => {
                 self.faults.clear();
@@ -182,7 +184,7 @@ fn remove_old(mut moved: Moved, form: &NewForm) -> Result<Moved, Vec<Diagnostic>
 pub fn home(home: &Path, step: Step) -> Result<Moved, Vec<Diagnostic>> {
     let form = new_home(home)?;
     let files = write::states(home, &form)?;
-    let text = |file: &&NewFile| file.path == Path::new(HOME);
+    let text = |file: &&NewFile| file.path == Path::new(MAIN);
     let main = files
         .iter()
         .find(text)

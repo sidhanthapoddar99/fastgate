@@ -8,7 +8,7 @@ It is a binary, so it has no library API. Its interface is the command line: the
 
 | Module | What it holds |
 |---|---|
-| `commands` | One module per command, each exporting `SPEC`. `ALL` registers them and sets their order in `fastgate --help`: `plan`, `run`, `gate`, `times`, `status`, `last`, `tui`, `why`, `help`, `explain`, `schema`, `check`, `drift`, `lint`, `typecheck`, `init`, `config`, `doctor`, `home`, `cache`, `db`, `wrap-db`, `queue`. A command never prints; it returns an `Outcome` or a `Failure`, and lints in the module enforce that |
+| `commands` | One module per command, each exporting `SPEC`. `ALL` registers them and sets their order in `fastgate --help`: `plan`, `run`, `gate`, `times`, `status`, `last`, `tui`, `why`, `help`, `explain`, `schema`, `check`, `drift`, `lint`, `typecheck`, `init`, `config`, `doctor`, `home`, `cache`, `queue`. A command with `hide`, such as `db` and `wrap-db` of the built-in PostgreSQL of 0.8, runs and stands in no help. A command never prints; it returns an `Outcome` or a `Failure`, and lints in the module enforce that |
 | `frame` | What every command runs in: the parser built from each `Spec`, printing (`emit`, `render`), the exit codes (`exits`), the command catalog behind `--help` and `help --json`, the agent guide (`skill`), the run's events and live view (`events`), queue admission evidence, the worker replay of an admitted plan (`worker`), suggestions for a mistyped name, and the panic and crash handlers |
 | `selection` | What `plan` and `check` share: the config loaded and compiled, the tree check, and a plan as text and as JSON |
 | `runview` | What `run` and `times` share: which targets a run takes and which it leaves out, the slow-first order from history, the timings a run records, its failures, verdict and output |
@@ -35,7 +35,7 @@ The CLI may depend on any workspace crate. It takes these:
 - `fastgate-cache`, for cache maintenance, pass records and the declared inventory's default excludes.
 - `fastgate-lint`, for the `lint` and `typecheck` engine.
 - `fastgate-lang-rust` and `fastgate-lang-go`, registered in `languages` so the run and lint reach each language through its hooks.
-- `fastgate-db`, for the `db` and `wrap-db` commands and a run's test databases.
+- `fastgate-db`, for the hidden `db` and `wrap-db` commands and the built-in PostgreSQL behind them.
 - `fastgate-slop`, for the findings `drift` prints.
 - `fastgate-status`, for the status document behind `status` and the live view.
 - `fastgate-tui`, for the live view, the run's terminal lines and `tui.toml`.

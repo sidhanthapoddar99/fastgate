@@ -93,7 +93,7 @@ A warning never changes the exit code. `fastgate explain` may print exit 2 or 3 
 | FG2026 | Git tracks a file in `.fastgate/local/` | `git rm --cached` it, and write `local/` into `.fastgate/.gitignore` |
 | FG2042 | a line of `.fastgate/skip.yaml` is over, so its test runs again | Remove the line, or ask the user for a later day |
 | FG2044, FG2045 | you stand outside every boundary, or the run went to another one | Check the folder and the names before you trust the result |
-| FG2046 | tracked source belongs to no boundary | Add its folder to `paths` of the right one |
+| FG2046 | tracked source belongs to no boundary. An error with `strict: [unowned-code]`, and then for any file but a document | Add its folder to `paths` of the right one. With `strict`, a line in `.fastignore` will do too |
 | FG2049, FG2050 | a doc is left out, or a line brings back what fastgate leaves out | `02_config.md` § Warnings |
 | FG2052 | macOS and Windows can't watch which files a test opens | Look through `paths` and `reads` once. `warnings: { runtime-watch: false }` hides it |
 | FG2055, FG2056 | `fastgate check --reads` could not watch, or not everything | Only Linux can. Else the cause says why |

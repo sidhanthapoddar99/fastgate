@@ -10,6 +10,8 @@ use crate::config::form::keys::skip::Skip;
 use crate::config::form::testing::read;
 use std::path::{Path, PathBuf};
 
+mod work;
+
 /// Prints the new form of the config in `$FASTGATE_SHOW`, for a person who looks at it.
 #[test]
 #[ignore = "prints the config that FASTGATE_SHOW names"]
@@ -80,15 +82,20 @@ fn print(form: &NewForm) {
 
 /// The new form of a project with these files, its main file first.
 fn of(files: &[(&str, &str)]) -> NewForm {
+    let folder = project(files);
+    let form = migrated(folder.path());
+    read_back(&form);
+    form
+}
+
+fn project(files: &[(&str, &str)]) -> tempfile::TempDir {
     let folder = tempfile::tempdir().expect("a folder");
     for (path, text) in files {
         let path = folder.path().join(path);
         std::fs::create_dir_all(path.parent().expect("a parent")).expect("its folder");
         std::fs::write(path, text).expect("the file");
     }
-    let form = migrated(folder.path());
-    read_back(&form);
-    form
+    folder
 }
 
 fn text<'a>(form: &'a NewForm, path: &str) -> &'a str {
@@ -219,27 +226,4 @@ fn tests_that_lie_or_run_elsewhere_keep_their_place() {
     let lib = text(&form, ".fastgate/boundaries/lib.yaml");
     let (paths, _) = lib.split_once("language:").expect("a language");
     assert!(paths.contains("tools/a.test.ts"), "{lib}");
-}
-
-/// A type check that reads made files is red without them, so it keeps what it waited for.
-#[test]
-fn a_type_check_waits_for_the_recipe_that_makes_its_types() {
-    let web = "paths = [\"web/**\"]\n\n[target.types]\nrunner = \"tsc\"\nrung = \"typecheck\"\n\
-               version = \"5.9.2\"\nexecutable = \"node_modules/.bin/tsc\"\nroot = \"web\"\n\
-               needs = [\"client\"]\n\n[target.unit]\nrunner = \"bun\"\ncwd = \"web\"\n";
-    let form = of(&[
-        (
-            "fastgate.toml",
-            "[step.client]\ncommand = [\"sh\", \"client.sh\"]\n",
-        ),
-        (".fastgate/boundaries/web.toml", web),
-        ("web/package.json", "{}"),
-        ("web/tsconfig.json", "{}"),
-        ("web/a.test.ts", ""),
-    ]);
-    let page = text(&form, ".fastgate/boundaries/web.yaml");
-    let language = text(&form, ".fastgate/languages/typescript.yaml");
-    let said = format!("{page}{language}");
-    let (_, check) = said.split_once("typecheck:").expect("a type check");
-    assert!(check.contains("recipes: [client]"), "{said}");
 }

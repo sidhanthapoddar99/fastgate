@@ -1,12 +1,10 @@
 //! Finds the project file: named outright, or walked up to from a folder, never past the
 //! checkout root.
 
-use super::{Find, PROJECT_FILE};
+use super::Find;
+use fastgate_base::config_files::{OLD_MAIN, PROJECT};
 use fastgate_diag::{Diagnostic, codes};
 use std::path::{Path, PathBuf};
-
-/// The project's own file, from its main folder.
-pub(in crate::config) const MAIN_FILE: &str = ".fastgate/fastgate.yaml";
 
 pub(super) const LEGACY_PROJECT_FILE: &str = "fast-gate.toml";
 
@@ -90,12 +88,12 @@ fn upward(
     mut missing: impl FnMut(&Path, Absent),
 ) -> fastgate_diag::Result<(PathBuf, PathBuf)> {
     for dir in start.ancestors() {
-        let main = dir.join(MAIN_FILE);
+        let main = dir.join(PROJECT);
         if present(&main)? && !is_home(dir) {
             return Ok((dir.to_path_buf(), main));
         }
         missing(&main, Absent::Config);
-        let file = dir.join(PROJECT_FILE);
+        let file = dir.join(OLD_MAIN);
         if present(&file)? {
             return Ok((dir.to_path_buf(), file));
         }
@@ -111,7 +109,7 @@ fn upward(
             return Err(Diagnostic::error(
                 &codes::config::NOT_FOUND,
                 format!(
-                    "no {MAIN_FILE} between {} and its checkout root {}",
+                    "no {PROJECT} between {} and its checkout root {}",
                     start.display(),
                     dir.display()
                 ),
@@ -122,10 +120,7 @@ fn upward(
     }
     Err(Diagnostic::error(
         &codes::config::NOT_FOUND,
-        format!(
-            "no {MAIN_FILE} in {} or any folder above it",
-            start.display()
-        ),
+        format!("no {PROJECT} in {} or any folder above it", start.display()),
     )
     .into())
 }
@@ -140,7 +135,7 @@ fn stale_project_config(file: &Path) -> Box<Diagnostic> {
     Diagnostic::error(
         &codes::config::UNREADABLE,
         format!(
-            "{} uses the old project filename. Rename it to `{PROJECT_FILE}`",
+            "{} uses the old project filename. Rename it to `{OLD_MAIN}`",
             file.display()
         ),
     )

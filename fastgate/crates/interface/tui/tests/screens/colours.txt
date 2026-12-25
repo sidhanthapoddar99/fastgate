@@ -23,9 +23,9 @@ a3ede851cb9d8c29
 === 7, 120 by 40 ===
 5ee90d325fd4faa8
 === 8, 80 by 24 ===
-7b6ee57fa420bdd6
+40336ad12324b33b
 === 8, 120 by 40 ===
-3927a23016f6b2d7
+9e8372c7cebf104d
 === 2 enter, 80 by 24 ===
 06e1475ec59aaa55
 === 2 enter, 120 by 40 ===

@@ -4,9 +4,9 @@ use super::super::NewForm;
 use super::super::paths::IGNORE;
 use super::old_files::committed;
 use super::{NewFile, State, refused};
-use crate::config::load::MAIN_FILE;
 use crate::config::migrate::project::{existing, folder_for};
 use crate::config::migrate::{atomic_write, not_durable};
+use fastgate_base::config_files::PROJECT;
 use fastgate_base::fs::atomic::Written;
 use fastgate_diag::Diagnostic;
 use std::path::Path;
@@ -65,7 +65,7 @@ pub(super) fn write(root: &Path, files: &[NewFile]) -> Result<Vec<Diagnostic>, V
         .filter(|file| file.state != State::There)
         .collect();
     wanted.sort_by_key(|file| {
-        let main = file.path == Path::new(MAIN_FILE);
+        let main = file.path == Path::new(PROJECT);
         (main, file.state == State::Replaces, &file.path)
     });
     let mut warnings = Vec::new();

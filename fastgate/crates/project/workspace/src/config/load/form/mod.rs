@@ -16,17 +16,18 @@ use super::{
     ConfigFile, FASTIGNORE, Gathered, Layer, LayerKind, LoadOptions, Made, PROJECT_FOLDER,
 };
 use crate::config::form::facts::{Facts, Seen};
-use crate::config::form::files::{self, Listings, PROJECT_FILE};
+use crate::config::form::files::{self, Listings};
 use crate::config::form::{lower, tree, typed};
 use crate::config::tree::merge::{Policy, merge};
 use crate::config::tree::source::Source;
 use crate::config::tree::{Node, yaml_doc};
+use fastgate_base::config_files::MAIN;
 use fastgate_diag::{Diagnostic, Location, codes};
 use std::path::{Path, PathBuf};
 
 /// Whether `file` is the main file of the new form.
 pub(super) fn is_main(file: &Path) -> bool {
-    file.ends_with(Path::new(PROJECT_FOLDER).join(PROJECT_FILE))
+    file.ends_with(Path::new(PROJECT_FOLDER).join(MAIN))
 }
 
 /// Whether this program still reads the form of fastgate 0.8. Only a debug build does, for the

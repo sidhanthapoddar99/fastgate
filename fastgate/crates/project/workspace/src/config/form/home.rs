@@ -3,27 +3,25 @@
 
 use super::keys::home::Home;
 use crate::config::de::{Sink, read};
-use crate::config::keys::global::GLOBAL_FILE as OLD_FILE;
 use crate::config::tree::yaml_doc;
+use fastgate_base::config_files::{MAIN, OLD_MAIN};
 use fastgate_diag::{Diagnostic, Location, codes::config as code};
 use std::path::{Path, PathBuf};
 
-/// The file's name inside fastgate's home.
-pub const FILE: &str = "fastgate.yaml";
 /// What turns the old file into the new one.
 const MIGRATE: &str = "fastgate config migrate --global";
 
 /// The settings file that an older fastgate read in `home`, when no new one stands beside it.
 pub fn old_alone(home: &Path) -> Option<PathBuf> {
-    let old = home.join(OLD_FILE);
-    (!home.join(FILE).exists() && old.exists()).then_some(old)
+    let old = home.join(OLD_MAIN);
+    (!home.join(MAIN).exists() && old.exists()).then_some(old)
 }
 
 /// Says that `old` waits to be turned into the new form, and with what.
 pub fn wants_migration(old: &Path) -> Diagnostic {
     let cause = format!(
         "this file holds the settings of this computer in the form of fastgate 0.8; `{MIGRATE}` \
-         shows them as {FILE}, and with `--write` it writes them"
+         shows them as {MAIN}, and with `--write` it writes them"
     );
     let at = Location::file(old.to_owned());
     Diagnostic::warning(&code::OLD_CONFIG, cause)
@@ -66,16 +64,16 @@ mod tests {
     fn an_old_file_counts_only_while_no_new_one_stands_beside_it() {
         let home = tempfile::tempdir().expect("temp");
         assert_eq!(old_alone(home.path()), None);
-        let old = home.path().join(OLD_FILE);
+        let old = home.path().join(OLD_MAIN);
         std::fs::write(&old, "").expect("write");
         assert_eq!(old_alone(home.path()), Some(old));
-        std::fs::write(home.path().join(FILE), "").expect("write");
+        std::fs::write(home.path().join(MAIN), "").expect("write");
         assert_eq!(old_alone(home.path()), None);
     }
 
     #[test]
     fn a_wrong_value_is_a_fault_and_a_key_of_another_version_is_not() {
-        let check = |text: &str| checked(text, FILE.as_ref()).map_err(|faults| faults.len());
+        let check = |text: &str| checked(text, MAIN.as_ref()).map_err(|faults| faults.len());
         assert_eq!(check("# nothing\n\n"), Ok(()));
         assert_eq!(
             check("reserve:\n  cpu: 25%\n  later: 1\nlater: {}\n"),

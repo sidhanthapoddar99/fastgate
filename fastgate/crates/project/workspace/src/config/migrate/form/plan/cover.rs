@@ -2,8 +2,7 @@
 //! files, such as a config on its own, the fixed first part of each glob decides.
 
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
-use std::cell::RefCell;
-use std::collections::HashMap;
+use std::cell::OnceCell;
 
 /// The globs of one list, in order. The last one that matches wins.
 #[derive(Debug, Default)]
@@ -12,8 +11,8 @@ pub(in crate::config::migrate::form) struct Globs {
     /// Whether each glob of the set takes a file or leaves it out.
     takes: Vec<bool>,
     fixed: Vec<String>,
-    /// What was answered already: each check of each boundary asks for the same files.
-    known: RefCell<HashMap<String, bool>>,
+    /// The project's files that the list names, by their place there.
+    mine: OnceCell<Vec<usize>>,
 }
 
 impl Globs {
@@ -26,7 +25,13 @@ impl Globs {
                 None => (true, glob),
             };
             let glob = glob.trim_start_matches("./").trim_end_matches('/');
-            for glob in [glob.to_owned(), format!("{glob}/**")] {
+            // The main folder holds every file.
+            let below = if glob.is_empty() {
+                "**".to_owned()
+            } else {
+                format!("{glob}/**")
+            };
+            for glob in [glob.to_owned(), below] {
                 if let Ok(glob) = GlobBuilder::new(&glob).literal_separator(true).build() {
                     set.add(glob);
                     all.takes.push(takes);
@@ -41,13 +46,28 @@ impl Globs {
     }
 
     pub(crate) fn holds(&self, path: &str) -> bool {
-        if let Some(known) = self.known.borrow().get(path) {
-            return *known;
-        }
         let last = self.set.matches(path).into_iter().max();
-        let holds = last.is_some_and(|last| self.takes[last]);
-        self.known.borrow_mut().insert(path.to_owned(), holds);
-        holds
+        last.is_some_and(|last| self.takes[last])
+    }
+
+    /// The files of the project that the list names, by their place in `paths`. Each check of each
+    /// boundary asks for the same files, so they are looked for once.
+    pub(crate) fn among(&self, paths: &[String]) -> &[usize] {
+        self.mine.get_or_init(|| {
+            let places = paths
+                .iter()
+                .enumerate()
+                .filter(|(_, path)| self.holds(path));
+            places.map(|(at, _)| at).collect()
+        })
+    }
+
+    /// Whether both lists name one file of the project.
+    pub(crate) fn meets(&self, other: &Self, paths: &[String]) -> bool {
+        let theirs = other.among(paths);
+        self.among(paths)
+            .iter()
+            .any(|at| theirs.binary_search(at).is_ok())
     }
 
     /// Whether both lists can name the same file, judged by their fixed parts.
@@ -76,6 +96,21 @@ pub(in crate::config::migrate::form) fn inside(path: &str, folder: &str) -> bool
         || path
             .strip_prefix(folder)
             .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// The folder of the project that `copy` is a copy of: no file of the project lies in `copy`, and
+/// the end of its name is a folder with files.
+pub(in crate::config::migrate::form) fn original(paths: &[String], copy: &str) -> Option<String> {
+    let there = |folder: &str| {
+        paths
+            .iter()
+            .any(|path| path != folder && inside(path, folder))
+    };
+    if there(copy) {
+        return None;
+    }
+    let ends = copy.match_indices('/').map(|(at, _)| &copy[at + 1..]);
+    ends.into_iter().find(|end| there(end)).map(str::to_owned)
 }
 
 fn related(one: &str, other: &str) -> bool {

@@ -53,7 +53,7 @@ A check that reads what Git does not track, such as an ignored `.env`, asks a da
 
 | Language | Tools | In fastgate |
 |---|---|---|
-| Python | Ruff, for lint and format; mypy or ty | they come by themselves |
+| Python | Ruff, for lint and format; mypy or ty | lint and types come by themselves. The format is a `custom` (`20_boundaries.md` § Python) |
 | Rust | rustfmt, Clippy | they come by themselves |
 | TypeScript | Oxlint, oxfmt, tsc | they come by themselves; `bun check` can stand in for tsc |
 | Go | gofmt, golangci-lint (with `go vet` and gocyclo) | a `custom` each: `run: 'test -z "$(gofmt -l .)"'` with `type: format`, because `gofmt -l` exits 0 even when it lists files, and `run: [golangci-lint, run, ./...]` with `type: lint` |

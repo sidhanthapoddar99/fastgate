@@ -59,7 +59,7 @@ typecheck:                          # `typecheck: false`
     mac: { platform: aarch64-apple-darwin }
 
 # ── TESTS (without `test`, all tests are one group, `unit`) ──
-test:                               # `test: {}` says that there are none
+test:                               # `test: false`: fastgate runs none of its tests
   unit:                             # just a name: comprehensive.unit
     description: Fast tests of the API
     when: change                    # always
@@ -70,8 +70,8 @@ test:                               # `test: {}` says that there are none
     packages: [api]                 # Rust, Go; normal: all of the boundary
     features: [metrics]             # Rust: Cargo features
     programs: [lib, http]           # Rust: lib, bins, tests, doc or a test file; normal: all
-    only: ["login::", refund]       # modules, or parts of names; normal: all
-    except: ["login::slow"]         # modules, or parts of names, that it leaves out
+    only: ["login::", refund]       # Rust: modules, or parts of names; normal: all
+    except: ["login::slow"]         # Rust: modules, or parts of names, that it leaves out
     ignored: skip                   # Rust, tests marked #[ignore]: skip, only, all
 
     # ── WHAT IT WAITS FOR ────────────────────────────────────
@@ -93,7 +93,7 @@ test:                               # `test: {}` says that there are none
     args: { level: info }           # values for "{level}"
     env:                            # {NAME} may be a name that a service exports
       TEST_DATABASE_URL: "{DATABASE_URL}"
-    flags: [--nocapture, "--log={level}"]   # more words for the test program
+    flags: ["--log={level}"]        # more words for the test program
     container-images: ["redis:8"]   # images that the tests' own code starts
 
     # ── ONLY FOR AN EXCEPTION ────────────────────────────────

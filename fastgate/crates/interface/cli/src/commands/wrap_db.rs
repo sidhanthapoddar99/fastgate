@@ -51,6 +51,7 @@ pub(crate) const SPEC: Spec = Spec {
 
 fn command() -> Command {
     Command::new("wrap-db")
+        .hide(true)
         .about("Run one test case on a fresh database copy; a test runner calls it")
         .long_about(
             "Inside `fastgate db session`, make a fresh copy of the run's template for one case, run the \
@@ -81,7 +82,7 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         .expect("required")
         .cloned()
         .collect();
-    let run_file = super::db::run_file()?;
+    let run_file = super::db::run_file("wrap-db", m)?;
     let (program, args) = words.split_first().expect("one word at least");
     let ended = fastgate_db::cli::wrap(&run_file, program, args)?;
     Ok(Outcome::new()

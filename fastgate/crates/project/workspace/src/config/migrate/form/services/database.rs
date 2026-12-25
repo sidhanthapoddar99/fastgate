@@ -11,6 +11,9 @@ use crate::config::migrate::form::groups::{Served, Waits};
 use crate::config::migrate::form::note::NoteKind;
 use std::collections::BTreeSet;
 
+#[cfg(test)]
+mod tests;
+
 /// The connections of a server beside the ones of the tests.
 const SPARE: u32 = 20;
 /// The connections that PostgreSQL keeps for itself when nobody says how many.
@@ -202,7 +205,7 @@ fn env(draft: &mut Draft<'_>, set: &[Table<'_>]) -> Map {
     if schemas.len() == 1 && asks_old_name(draft, def) {
         env.put("FASTGATE_DB_URL", named("{url}", schemas, 0));
     }
-    // `pg.sh` reads the server's own address, and sets the schema's one itself.
+    // `pg.sh` reads the server's own address, and the command of a schema gets the schema's.
     if let Some(field) = env
         .fields
         .iter_mut()
@@ -233,25 +236,16 @@ fn run(def: &DatabaseDef, connections: u32) -> Yaml {
     let mut lines = vec![pg(&refs(&start))];
     let schemas = &def.schemas.value;
     for (at, schema) in schemas.iter().enumerate() {
-        let mut words = vec!["in".to_owned(), schema.clone()];
-        let own = def
-            .build_env
-            .iter()
-            .filter(|(_, value)| schemas.len() > 1 && by_schema(value));
-        let own: Vec<_> = own
-            .map(|(key, value)| format!("{key}={}", named(value, schemas, at)))
-            .collect();
-        if !own.is_empty() {
-            words.push("env".to_owned());
-            words.extend(own);
-        }
-        words.extend(
-            def.build_template
-                .value
-                .iter()
-                .map(|word| named(word, schemas, at)),
-        );
-        lines.push(pg(&refs(&words)));
+        lines.push(pg(&["schema", schema]));
+        let set = |key: &str, value| format!("{key}={}", named(value, schemas, at));
+        let own = def.build_env.iter();
+        let own = own.filter(|(_, value)| schemas.len() > 1 && by_schema(value));
+        // The command stands here by its name, so that fastgate can see what it starts.
+        let mut words = vec!["env".to_owned(), set("DATABASE_URL", "{url}")];
+        words.extend(own.map(|(key, value)| set(key, value)));
+        let command = def.build_template.value.iter();
+        words.extend(command.map(|word| named(word, schemas, at)));
+        lines.push(Yaml::Words(words));
     }
     lines.push(pg(&["seed"]));
     commands(lines)

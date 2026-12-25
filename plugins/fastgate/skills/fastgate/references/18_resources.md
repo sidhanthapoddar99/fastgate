@@ -60,7 +60,7 @@ At the top of the file `description`, `args` and `env` hold for all of its `serv
 | `request` | a free `port`, a `name` that nobody else uses, or an empty `folder`, by the variable that gets it |
 | `env`, `args` | variables for the commands, and values for `{name}` |
 | `export` | the names that reach the tests: from `env`, `request` or `$FASTGATE_ENV`. The rest stays inside |
-| `reads` | the files that the commands open, docs too. A script that a command names counts by itself. When it opens nothing else, write `reads: []`: without `reads`, `fastgate check` warns (FG2062) |
+| `reads` | the files that the commands open and don't name, docs too. A file, folder or script that a command names counts by itself (`21_recipes.md` § What you have to name in `reads`). `reads: []` says that they open nothing else. Without `reads`, `fastgate check` warns when it can't see what a command opens (FG2062) |
 | `writes` | files that the commands make in the project. Then other worktrees can't share the service |
 | `depends-on` | services of the same file that start first and end last |
 | `at-once` | so many tests may use it at the same time, over all runs |
@@ -167,7 +167,7 @@ When Linux kills a server for memory, a test is red for no fault of its own. A s
 `templates/scripts/pg.sh` holds what PostgreSQL needs in tests: data in memory, no waiting for a disk, and fresh databases as copies of a migrated one, which takes milliseconds. It is faster with `psql` on the computer, because the one in the container starts slower. The comment at its top names its words and settings.
 
 1. Copy `database.yaml` and `pg.sh`. Set `PG_IMAGE` to the image that production runs.
-2. Put your migrations in place of `migrations`, in `run` and in `reads`. Another tool than plain `.sql` files works too: `[sqlx, migrate, run]`, with `DATABASE_URL` in its environment. `pg.sh in <schema> <command>` runs one for a schema.
+2. Put your migrations in place of `migrations`, in `run` and in `reads`. Another tool than plain `.sql` files works too: `[sqlx, migrate, run]`, with `DATABASE_URL` in its environment. For a schema, write two commands: `[sh, .fastgate/scripts/pg.sh, schema, app]`, then `[env, "DATABASE_URL={DATABASE_URL}?options=-c%20search_path%3Dapp", sqlx, migrate, run]`.
 3. `seed` ends the preparation: the data as it is then goes into every copy. Name files after it to load them first.
 4. A Rust group writes `refresh: each-test`, and each test gets its own `DATABASE_URL`.
 

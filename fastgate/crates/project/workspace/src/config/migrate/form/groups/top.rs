@@ -1,9 +1,11 @@
 //! The top of a boundary: what it is, which files it owns, and where its code lies.
 
-use crate::config::form::yaml::Comment;
-use crate::config::form::yaml::{Item, Map, Yaml};
+use crate::config::form::keys::words::Language;
+use crate::config::form::yaml::{Comment, Item, Map, Yaml};
+use crate::config::keys::target::TargetDef;
 use crate::config::migrate::form::draft::Draft;
 use crate::config::migrate::form::note::NoteKind;
+use crate::config::migrate::form::old::Old;
 use crate::config::migrate::form::plan::cover::{Globs, folder};
 use crate::config::migrate::form::plan::role::{Role, language, role};
 use crate::config::migrate::form::plan::{Plan, Planned};
@@ -33,7 +35,7 @@ pub(in crate::config::migrate::form) fn boundary(
     if let Some(language) = boundary.language {
         map.put("language", language.word());
     }
-    let roots = roots(plan, boundary);
+    let roots = roots(draft.old, plan, boundary);
     match roots.as_slice() {
         [] => {}
         [root] if root.is_empty() => {
@@ -122,16 +124,22 @@ fn add(items: &mut Vec<Item>, mut more: Vec<Item>, comment: &mut Comment) {
 
 /// The folders where the boundary's code is built and its tests start, `""` for the main folder.
 pub(in crate::config::migrate::form) fn roots(
+    old: &Old,
     plan: &Plan<'_>,
     boundary: &Planned<'_>,
 ) -> Vec<String> {
     let suites = boundary.members.iter().filter(|member| !member.custom);
-    let mut roots: Vec<String> = suites.map(|member| code(&member.target.value)).collect();
+    let suites = suites.map(|member| code(old, &member.target.value));
+    let mut roots: Vec<String> = suites.collect();
     if roots.is_empty() {
         let own = |unit: &&crate::config::migrate::form::plan::units::Unit<'_>| {
             Some(unit.language) == boundary.language && unit.files.may_meet(&boundary.files)
         };
-        roots.extend(plan.units.iter().filter(own).map(|unit| unit.root.clone()));
+        let units = plan.units.iter().filter(own);
+        roots.extend(units.map(|unit| match unit.language {
+            Language::Rust => old.workspace(&unit.root),
+            _ => unit.root.clone(),
+        }));
     }
     roots.sort();
     roots.dedup();
@@ -140,7 +148,6 @@ pub(in crate::config::migrate::form) fn roots(
 
 /// Whether the boundary holds a project of its language below the main folder.
 fn others(draft: &Draft<'_>, boundary: &Planned<'_>) -> bool {
-    use crate::config::form::keys::words::Language;
     let files: &[&str] = match boundary.language {
         Some(Language::Rust) => &["Cargo.toml"],
         Some(Language::Python) => &[
@@ -165,14 +172,14 @@ fn others(draft: &Draft<'_>, boundary: &Planned<'_>) -> bool {
     draft.old.paths.iter().any(|path| below(&path))
 }
 
-/// The folder where a suite runs: that of its `Cargo.toml`, `CMakeLists.txt` or `package.json`.
-pub(super) fn root(def: &crate::config::keys::target::TargetDef) -> String {
-    use crate::config::form::keys::words::Language;
+/// The folder where a suite runs: that of its Cargo workspace, `CMakeLists.txt` or `package.json`.
+pub(super) fn root(old: &Old, def: &TargetDef) -> String {
     let cwd = def.cwd.as_ref().map_or("", |cwd| &cwd.value);
     match language(def.runner) {
         Some(Language::Rust) => {
             let manifest = def.manifest.as_ref().map_or("Cargo.toml", |m| &m.value);
-            folder(manifest.rsplit_once('/').map_or("", |(folder, _)| folder))
+            let package = manifest.rsplit_once('/').map_or("", |(folder, _)| folder);
+            old.workspace(&folder(package))
         }
         Some(Language::C) => folder(def.source.as_ref().map_or("", |source| &source.value)),
         _ => folder(cwd),
@@ -180,10 +187,10 @@ pub(super) fn root(def: &crate::config::keys::target::TargetDef) -> String {
 }
 
 /// The folder where the code lies. A suite that runs in a copy names the real files by it.
-pub(super) fn code(def: &crate::config::keys::target::TargetDef) -> String {
+pub(super) fn code(old: &Old, def: &TargetDef) -> String {
     let files = def
         .test_files
         .as_ref()
         .and_then(|files| files.value.root.as_ref());
-    files.map_or_else(|| root(def), |code| folder(code))
+    files.map_or_else(|| root(old, def), |code| folder(code))
 }

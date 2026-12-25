@@ -5,7 +5,7 @@
 #![allow(dead_code)]
 
 mod boundaries;
-pub(crate) use boundaries::{bounded, project_text, write_project, write_test_project};
+pub(crate) use boundaries::{bounded, machine_of, project_text, write_project, write_test_project};
 pub(crate) mod build_notes;
 pub(crate) mod busy;
 pub(crate) mod cargo;

@@ -414,6 +414,3 @@ pub const SHARED_SECTIONS: &[&str] = &[
 /// whole machine. A project or local file that sets one is refused, and no project's merged config
 /// holds one, so none can change what a project resolves to.
 pub const MACHINE_KEYS: &[&str] = &["general.check-updates", "cache.run-graph"];
-
-/// The file's name inside fastgate's home.
-pub const GLOBAL_FILE: &str = "fastgate.toml";

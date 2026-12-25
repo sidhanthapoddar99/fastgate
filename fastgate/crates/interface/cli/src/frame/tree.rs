@@ -66,30 +66,26 @@ pub(crate) fn tree() -> Command {
 
 /// The commands in their groups, one line each.
 fn groups(long: bool) -> String {
-    let width = commands::ALL
+    let shown: Vec<(&Spec, Command)> = commands::ALL
         .iter()
-        .map(|s| s.name.len())
-        .max()
-        .unwrap_or(0);
+        .map(|spec| (*spec, (spec.command)()))
+        .filter(|(_, command)| !command.is_hide_set())
+        .collect();
+    let names = shown.iter().map(|(spec, _)| spec.name.len());
+    let width = names.max().unwrap_or(0);
     let mut out = String::new();
     for group in Group::ALL {
         if !long && !group.in_short_help() {
             continue;
         }
-        let members: Vec<&Spec> = commands::ALL
-            .iter()
-            .copied()
-            .filter(|s| s.group == group)
-            .collect();
-        if members.is_empty() {
+        let mut members = shown.iter().filter(|(s, _)| s.group == group).peekable();
+        if members.peek().is_none() {
             continue;
         }
         let _ = writeln!(out, "{}:", group.title());
-        for spec in members {
-            let about = (spec.command)()
-                .get_about()
-                .map(|a| a.to_string())
-                .unwrap_or_default();
+        for (spec, command) in members {
+            let about = command.get_about().map(|a| a.to_string());
+            let about = about.unwrap_or_default();
             let _ = writeln!(out, "  {:<width$}  {about}", spec.name);
         }
         if long {

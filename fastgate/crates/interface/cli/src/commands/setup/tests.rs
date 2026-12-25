@@ -1,11 +1,12 @@
 use super::choices::{Machine, Spot, defs, ram_gib};
 use super::write::{Now, changes, plan, write};
 use super::*;
+use fastgate_base::config_files::MAIN;
 use fastgate_store::{Located, Source};
 use fastgate_tui::Scheme;
 use fastgate_tui::setup::Move;
 use fastgate_workspace::config::edit::{Edit, Setting, edited};
-use fastgate_workspace::config::form::home::{FILE, faults};
+use fastgate_workspace::config::form::home::faults;
 
 mod sample;
 
@@ -358,7 +359,7 @@ fn every_option_is_a_value_the_homes_file_takes() {
         let options = def.options.iter().filter_map(|o| o.value.clone());
         for to in options.map(Some) {
             let text = edited("", &[Edit { key, to }]).expect("written");
-            let read = faults(&text, FILE.as_ref());
+            let read = faults(&text, MAIN.as_ref());
             assert!(read.is_empty(), "{text}: {read:#?}");
         }
     }

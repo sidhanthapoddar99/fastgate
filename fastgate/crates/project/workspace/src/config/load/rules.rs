@@ -1,10 +1,11 @@
 //! Load only the rule files Git names. Its index supplies all tracked names, even below a
 //! Git-ignored folder. A hidden, untracked file can never narrow an input set.
-use super::{ConfigFile, FASTIGNORE, Found, LOCAL_FOLDER, PROJECT_FILE, PROJECT_FOLDER};
+use super::{ConfigFile, FASTIGNORE, Found, LOCAL_FOLDER, PROJECT_FOLDER};
 use crate::{
     config::{FastIgnore, form::files},
     git::Repo,
 };
+use fastgate_base::config_files::OLD_MAIN;
 use fastgate_base::fs::inspect::{self, Identity};
 use fastgate_diag::{Diagnostic, codes};
 use std::{
@@ -30,7 +31,7 @@ pub(super) fn load(root: &Path, found: &mut Found) -> fastgate_diag::Result<Load
     {
         let index = repo.index_identity();
         let mut paths = BTreeSet::from([
-            PROJECT_FILE.to_owned(),
+            OLD_MAIN.to_owned(),
             FASTIGNORE.to_owned(),
             ".fastgate/boundaries/".into(),
         ]);

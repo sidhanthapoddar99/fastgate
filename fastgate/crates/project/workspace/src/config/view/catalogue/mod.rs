@@ -17,6 +17,7 @@ pub use sources::Source;
 use super::files::Values;
 use crate::config::form::files;
 use crate::config::load::{self, FASTIGNORE, LoadOptions, Loaded, LoadedGlobal, PROJECT_FOLDER};
+use crate::config::migrate::form::steps::leftovers;
 use places::Places;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -189,7 +190,8 @@ pub fn config_file(options: &LoadOptions, path: &Path) -> Result<String, String>
 }
 
 /// Every config file there is for the project `options` finds, each once: the home's first, then
-/// the project's own, whether they load or not. With no project, the home's alone.
+/// the project's own, whether they load or not, and the ones of an older fastgate that nobody
+/// turned into the new form yet. With no project, the home's alone.
 pub fn config_files(options: &LoadOptions) -> Vec<PathBuf> {
     let places = Places::new(options);
     let mut files = places.home_files();
@@ -198,6 +200,7 @@ pub fn config_files(options: &LoadOptions) -> Vec<PathBuf> {
         files.extend(places.files().into_iter().map(|(_, file)| file));
         files.extend(listed.files.into_iter().map(|file| file.path));
         files.push(root.join(FASTIGNORE));
+        files.extend(leftovers(root).iter().map(|file| root.join(file)));
         if let Ok(loaded) = load::load(options) {
             files.extend(loaded.config_files().map(Path::to_owned));
         }

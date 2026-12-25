@@ -3,215 +3,244 @@
 
 mod files;
 mod more;
+mod save;
 
 pub(crate) use files::text;
+pub(crate) use save::save;
 
-use crate::catalogue::{
-    Catalogue, Change, Entry, From, Held, Integration, Kind, Layer, Saved, Value,
-};
+use crate::catalogue::{Catalogue, Entry, From, Held, Integration, Kind, Layer};
 
 pub(super) const ROOT: &str = "/home/dev/projects/fastgate/.worktrees/slot-3";
-const HOME_FILE: &str = "/home/dev/.fastgate/fastgate.toml";
+const HOME: &str = "/home/dev/.fastgate";
+const MAIN: &str = "fastgate.yaml";
 
+/// What holds every setting that no file of its own holds.
+const HERE: &[Layer] = &[Layer::Project, Layer::Local];
+const MACHINE: &[Layer] = &[Layer::Global];
+
+/// A layer's main file.
 pub(super) fn file(layer: Layer) -> String {
+    inside(layer, MAIN)
+}
+
+/// A file of the layer, by its path in the layer's folder.
+pub(super) fn inside(layer: Layer, name: &str) -> String {
     match layer {
-        Layer::Global => HOME_FILE.to_owned(),
-        Layer::Project => format!("{ROOT}/fastgate.toml"),
-        Layer::Local => format!("{ROOT}/fastgate.local.toml"),
+        Layer::Global => format!("{HOME}/{name}"),
+        Layer::Project => format!("{ROOT}/.fastgate/{name}"),
+        Layer::Local => format!("{ROOT}/.fastgate/local/{name}"),
     }
 }
 
-/// The main file of each of these layers.
-pub(super) fn main_files(layers: &[Layer]) -> Vec<(Layer, String)> {
-    layers.iter().map(|layer| (*layer, file(*layer))).collect()
-}
-
-pub(super) fn held(value: &str, layer: Layer, line: u32) -> Held {
-    Held {
-        value: value.to_owned(),
-        from: From::Layer(layer),
-        file: format!("{}:{line}", file(layer)),
+/// The file that holds the settings of a group, and what their keys start with.
+fn place(group: &str) -> (String, String) {
+    match group.split_once(' ') {
+        Some(("boundary", name)) => (format!("boundaries/{name}.yaml"), format!("{name}.")),
+        Some(("language", name)) => (
+            format!("languages/{name}.yaml"),
+            format!("languages.{name}."),
+        ),
+        Some(_) => (MAIN.to_owned(), String::new()),
+        None => (MAIN.to_owned(), format!("{group}.")),
     }
 }
 
+/// The setting `name` of a group, which these layers may hold.
 pub(super) fn entry(
-    key: &str,
-    group: &str,
+    layers: &[Layer],
+    (group, name): (&str, &str),
     about: &str,
     kind: Kind,
     default: Option<&str>,
 ) -> Entry {
+    let (file, before) = place(group);
+    let files = layers.iter().map(|layer| (*layer, inside(*layer, &file)));
     Entry {
-        key: key.to_owned(),
+        key: format!("{before}{name}"),
         group: group.to_owned(),
+        name: name.to_owned(),
         about: about.to_owned(),
         kind,
         default: default.map(str::to_owned),
-        name: key.split_once('.').map_or(key, |(_, name)| name).to_owned(),
-        files: main_files(&Layer::ALL),
+        files: files.collect(),
         set: Vec::new(),
         note: None,
         setup: None,
     }
 }
 
-pub(super) fn size() -> Kind {
-    Kind::Text {
-        pattern: Some(r"^[0-9]+(\.[0-9]+)? ?(B|KiB|MiB|GiB|TiB|KB|MB|GB|TB)$".to_owned()),
-        example: Some("2 GiB".to_owned()),
-    }
+/// Set in one layer's file, at that line. The one in force is set first.
+pub(super) fn at(mut entry: Entry, value: &str, layer: Layer, line: u32) -> Entry {
+    let file = entry.file(layer).expect("the layer may hold it");
+    let file = format!("{file}:{line}");
+    entry.set.push(Held {
+        value: value.to_owned(),
+        from: From::Layer(layer),
+        file,
+    });
+    entry
 }
 
-pub(super) fn duration() -> Kind {
+/// Offered by setup under its own key.
+fn offered(mut entry: Entry) -> Entry {
+    entry.setup = Some(entry.key.clone());
+    entry
+}
+
+pub(super) fn one_of(values: &[(&str, &str)]) -> Kind {
+    let values = values.iter();
+    Kind::OneOf(
+        values
+            .map(|(value, says)| ((*value).to_owned(), (*says).to_owned()))
+            .collect(),
+    )
+}
+
+pub(super) fn words(example: Option<&str>) -> Kind {
     Kind::Text {
-        pattern: Some(r"^[0-9]+(ms|s|m|h)$".to_owned()),
-        example: Some("90s".to_owned()),
+        pattern: None,
+        example: example.map(str::to_owned),
     }
 }
 
 fn general() -> Vec<Entry> {
-    let mut tier = entry(
-        "general.tier",
-        "general",
-        "Which checks a run picks when it is not told: the quick ones, or every one.",
-        Kind::OneOf(vec![
-            (
-                "quick".into(),
-                "lint, format and the tests the change reaches".into(),
+    let top = "top level";
+    let insights = entry(
+        MACHINE,
+        (top, "show-insights"),
+        "Show hints after a run, such as a test that got slower.",
+        Kind::Flag,
+        Some("true"),
+    );
+    vec![
+        offered(at(insights, "false", Layer::Global, 2)),
+        entry(
+            MACHINE,
+            (top, "run-graph"),
+            "Whether each run writes down what its checks read and gave, beside the passes.",
+            one_of(&[
+                ("beside", "it is kept with the passes"),
+                ("off", "nothing is written"),
+            ]),
+            Some("\"beside\""),
+        ),
+        entry(
+            MACHINE,
+            (top, "check-updates"),
+            "Look once a day for a newer fastgate.",
+            Kind::Flag,
+            Some("true"),
+        ),
+        at(
+            entry(
+                &[Layer::Project],
+                (top, "min-version"),
+                "The oldest fastgate that may run this project.",
+                words(Some("0.9.0")),
+                None,
             ),
-            ("full".into(), "every check of every target".into()),
+            "\"0.9.0\"",
+            Layer::Project,
+            2,
+        ),
+    ]
+}
+
+fn checks() -> Vec<Entry> {
+    let everywhere = &Layer::ALL;
+    let limit = entry(
+        everywhere,
+        ("checks", "limit"),
+        "How long one whole check may take.",
+        words(Some("90s")),
+        Some("\"60m\""),
+    );
+    let limit = at(limit, "\"4m\"", Layer::Local, 2);
+    let mut case = entry(
+        everywhere,
+        ("checks", "case-limit"),
+        "How long one single test may take.",
+        words(Some("90s")),
+        Some("\"30s\""),
+    );
+    case.set.push(Held {
+        value: "\"2s\"".into(),
+        from: From::Env("FASTGATE_CASE_LIMIT".into()),
+        file: String::new(),
+    });
+    let parallel = entry(
+        everywhere,
+        ("checks", "parallel"),
+        "Whether tests and tools may use more than one thread at once.",
+        Kind::Flag,
+        Some("true"),
+    );
+    let reuse = entry(
+        HERE,
+        ("checks", "reuse"),
+        "Which earlier passes count.",
+        one_of(&[
+            ("true", "the pass of every single test"),
+            ("whole", "the pass of a whole check only"),
+            ("false", "none"),
         ]),
-        Some("\"quick\""),
-    );
-    tier.set = vec![
-        Held {
-            value: "\"full\"".into(),
-            from: From::Env("FASTGATE_TIER".into()),
-            file: String::new(),
-        },
-        held("\"quick\"", Layer::Project, 4),
-    ];
-    let mut insights = entry(
-        "show-insights",
-        "general",
-        "Whether a run ends with a tip about what would make it faster.",
-        Kind::Flag,
         Some("true"),
     );
-    insights.files = main_files(&[Layer::Global, Layer::Project, Layer::Local]);
-    insights.set = vec![held("false", Layer::Global, 3)];
-    insights.setup = Some("show-insights".into());
-    let mut updates = entry(
-        "general.check-updates",
-        "general",
-        "Whether fastgate looks for a newer release once a day, while a person uses it.",
-        Kind::Flag,
-        Some("true"),
-    );
-    updates.files = main_files(&[Layer::Global]);
-    vec![tier, insights, updates]
-}
-
-fn test() -> Vec<Entry> {
-    let mut budget = entry(
-        "test.budget",
-        "test",
-        "How long one run of the tests may take before fastgate stops it.",
-        duration(),
-        Some("\"10m\""),
-    );
-    budget.set = vec![
-        held("\"4m\"", Layer::Local, 2),
-        held("\"6m\"", Layer::Project, 9),
-    ];
-    let mut parallel = entry(
-        "test.parallel",
-        "test",
-        "Whether tests may run side by side. Unset: they may.",
-        Kind::Flag,
-        None,
-    );
-    parallel.set = vec![held("false", Layer::Project, 10)];
-    vec![budget, parallel]
-}
-
-fn machine() -> Vec<Entry> {
-    let mut reserve = entry(
-        "reserve.cpu",
-        "reserve",
-        "The cores tests may use on this machine.",
-        Kind::Text {
-            pattern: Some(r"^[0-9]+%?$".to_owned()),
-            example: Some("75%".to_owned()),
-        },
-        Some("\"75%\""),
-    );
-    reserve.files = main_files(&[Layer::Global]);
-    reserve.set = vec![held("\"90%\"", Layer::Global, 6)];
-    reserve.setup = Some("reserve.cpu".into());
-    let mut passes = entry(
-        "retention.max-pass-bytes",
-        "retention",
-        "How much room the passes kept for reuse may take, across every project.",
-        size(),
-        Some("\"512 MiB\""),
-    );
-    passes.files = main_files(&[Layer::Global, Layer::Project, Layer::Local]);
-    passes.setup = Some("retention.max-pass-bytes".into());
-    vec![reserve, passes]
+    vec![
+        at(limit, "\"6m\"", Layer::Project, 5),
+        at(case, "\"5s\"", Layer::Project, 6),
+        at(parallel, "false", Layer::Project, 7),
+        at(reuse, "\"whole\"", Layer::Project, 8),
+    ]
 }
 
 fn boundary() -> Vec<Entry> {
-    let mut paths = entry(
-        "boundary.core.paths",
-        "boundary core",
+    let core = "boundary core";
+    let paths = entry(
+        HERE,
+        (core, "paths"),
         "The files that belong to this boundary, as globs from the project's root.",
         Kind::List,
         None,
     );
-    paths.files = main_files(&[Layer::Project, Layer::Local]);
-    paths.set = vec![held(
-        "[\"crates/**\", \"Cargo.toml\", \"Cargo.lock\"]",
-        Layer::Project,
-        14,
-    )];
-    paths.note = Some(
-        "fastgate keeps passes only while the boundary's file is committed; a local value keeps \
-         none."
-            .into(),
-    );
-    let mut runner = entry(
-        "target.fastgate.runner",
-        "target fastgate",
-        "What runs this target's tests.",
-        Kind::OneOf(vec![
-            (
-                "cargo".into(),
-                "Cargo builds and lists the test harnesses".into(),
-            ),
-            ("nextest".into(), "cargo-nextest runs the tests".into()),
+    let globs = "[\"crates/**\", \"Cargo.toml\", \"Cargo.lock\"]";
+    let language = entry(
+        HERE,
+        (core, "language"),
+        "The language of its files, which decides its tools.",
+        one_of(&[
+            ("rust", "Clippy, rustfmt and the tests of Cargo"),
+            ("go", "go test"),
         ]),
         None,
     );
-    runner.files = main_files(&[Layer::Project, Layer::Local]);
-    runner.set = vec![held("\"cargo\"", Layer::Project, 20)];
-    let mut rules = entry(
-        "rule",
-        "rules",
-        "Which targets a changed path reaches, in order.",
+    let mut limit = entry(
+        HERE,
+        (core, "unit.limit"),
+        "How long the whole group may take.",
+        words(Some("90s")),
+        Some("\"4m\""),
+    );
+    limit.note = Some("Nothing sets it here, so it has the value of `checks.limit`.".into());
+    let accept = entry(
+        HERE,
+        ("vulnerabilities", "accept"),
+        "Known vulnerabilities that do not fail the gate until a day.",
         Kind::Other,
         None,
     );
-    rules.files = main_files(&[Layer::Project]);
-    rules.set = vec![held("2 rules", Layer::Project, 30)];
-    vec![paths, runner, rules]
+    vec![
+        at(paths, globs, Layer::Project, 2),
+        at(language, "\"rust\"", Layer::Project, 3),
+        limit,
+        at(accept, "1 entry", Layer::Project, 11),
+    ]
 }
 
 /// Every setting the story shows.
 pub(crate) fn story() -> Catalogue {
     let mut entries = general();
-    entries.extend(test());
-    entries.extend(machine());
+    entries.extend(checks());
     entries.extend(boundary());
     entries.extend(more::entries());
     Catalogue {
@@ -221,57 +250,6 @@ pub(crate) fn story() -> Catalogue {
         sources: files::sources(),
         problems: Vec::new(),
     }
-}
-
-/// The value as TOML writes it.
-fn written(value: &Value) -> String {
-    match value {
-        Value::Flag(on) => on.to_string(),
-        Value::Number(n) => n.to_string(),
-        Value::Text(text) => format!("{text:?}"),
-        Value::List(items) => {
-            let items: Vec<String> = items.iter().map(|i| format!("{i:?}")).collect();
-            format!("[{}]", items.join(", "))
-        }
-    }
-}
-
-/// Saves into the story's settings as the program would: refused where the layer may not hold
-/// the key, a no-op where the file already says so.
-pub(crate) fn save(
-    catalogue: &mut Catalogue,
-    layer: Layer,
-    key: &str,
-    change: Change,
-) -> Result<Saved, String> {
-    let entry = catalogue.entries.iter_mut().find(|e| e.key == key);
-    let entry = entry.ok_or_else(|| format!("fastgate has no setting {key}"))?;
-    if entry.file(layer).is_none() {
-        return Err(format!("{key} cannot be set in the {} file", layer.name()));
-    }
-    let was = entry.set.iter().position(|h| h.from == From::Layer(layer));
-    let now = match change {
-        Change::Set(value) => Some(held(&written(&value), layer, 1)),
-        Change::Remove => None,
-    };
-    let changed = was.map(|at| &entry.set[at]).map(|h| &h.value) != now.as_ref().map(|h| &h.value);
-    if let Some(at) = was {
-        entry.set.remove(at);
-    }
-    if let Some(now) = now {
-        // Env and flags stand above every file; a file's place among the others is its layer's.
-        let above = entry.set.iter().take_while(|h| match &h.from {
-            From::Layer(other) => *other > layer,
-            _ => true,
-        });
-        let at = above.count();
-        entry.set.insert(at, now);
-    }
-    Ok(Saved {
-        file: file(layer),
-        changed,
-        in_force: entry.in_force(),
-    })
 }
 
 /// The agents the story's skill can be added to.

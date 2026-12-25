@@ -4,6 +4,7 @@
 use super::draft::Draft;
 use super::note::NoteKind;
 use crate::config::form::yaml::Map;
+use fastgate_base::config_files::{MAIN, OLD_MAIN};
 
 const ORDER: [&str; 11] = [
     "checks",
@@ -20,7 +21,7 @@ const ORDER: [&str; 11] = [
 ];
 
 pub(super) fn write(draft: &mut Draft<'_>) {
-    let header = draft.comments.header(std::path::Path::new("fastgate.toml"));
+    let header = draft.comments.header(std::path::Path::new(OLD_MAIN));
     let mut map = Map::open();
     let mut checks = Map::open();
     draft.copy(&mut checks, "case-limit", &["test", "budget"]);
@@ -44,7 +45,7 @@ pub(super) fn write(draft: &mut Draft<'_>) {
         }
     }
     map.sort(&ORDER);
-    draft.page("fastgate.yaml", header, map);
+    draft.page(MAIN, header, map);
     let mut rust = Map::open();
     draft.copy(&mut rust, "share-builds", &["rust", "test", "share-builds"]);
     draft.page("languages/rust.yaml", Vec::new(), rust);

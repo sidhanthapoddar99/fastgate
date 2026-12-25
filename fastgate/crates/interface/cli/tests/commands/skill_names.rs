@@ -9,10 +9,6 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The commands of the old built-in PostgreSQL. No config of today's form reaches it, so the skill
-/// does not speak of them. They go together with it.
-const OLD_DATABASE: [&str; 2] = ["db", "wrap-db"];
-
 #[test]
 fn the_skill_names_every_config_key_and_every_command() {
     let text = references();
@@ -23,11 +19,7 @@ fn the_skill_names_every_config_key_and_every_command() {
         }
     }
     for command in commands() {
-        let left_out = command
-            .split(' ')
-            .next()
-            .is_some_and(|c| OLD_DATABASE.contains(&c));
-        if !left_out && !names_command(&text, &command) {
+        if !names_command(&text, &command) {
             missing.push(format!("command `fastgate {command}`"));
         }
     }

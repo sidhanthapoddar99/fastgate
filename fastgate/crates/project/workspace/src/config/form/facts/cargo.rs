@@ -10,7 +10,7 @@ const MANIFEST: &str = "Cargo.toml";
 
 impl Facts<'_> {
     /// The folder of the workspace that holds the package in `folder`, or the folder itself.
-    pub(super) fn cargo_workspace(&self, folder: &str) -> String {
+    pub(crate) fn cargo_workspace(&self, folder: &str) -> String {
         let holds = |above: &&str| {
             let manifest = self.toml(&join(above, MANIFEST));
             let section = manifest.as_ref().and_then(|table| table.get("workspace"));

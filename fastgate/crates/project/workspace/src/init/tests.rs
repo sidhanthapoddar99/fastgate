@@ -5,6 +5,7 @@ mod links;
 mod own_folder;
 mod parts;
 mod scripts;
+mod untold;
 
 use super::{Found, LeftOut, scan};
 use crate::config::form::keys::boundary::Boundary;
@@ -115,7 +116,7 @@ fn a_tree_like_vite_keeps_its_own_script() {
 == typescript
 paths: [\"**\"]
 language: typescript
-test: {}  # the project's own command below runs them
+test: false  # the project's own command below runs them
 
 custom:
   test:

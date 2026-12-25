@@ -17,19 +17,13 @@ pub(super) fn comes(old: &Old, plan: &Plan<'_>, language: Language, kind: CheckK
         return true;
     }
     let tool = |unit: &&super::Unit<'_>| speaks(language, unit.language) && unit.kind == kind;
-    if plan.units.iter().any(|unit| tool(&unit)) {
-        return true;
-    }
-    // Ruff formats as well as it lints, so a project that lints with it has the formatter.
-    let linted = |unit: &super::Unit<'_>| speaks(language, unit.language);
-    let ruff = language == Language::Python && kind == CheckKind::Format;
-    (ruff && plan.units.iter().any(linted)) || settings(old, language, kind)
+    plan.units.iter().any(|unit| tool(&unit)) || settings(old, language, kind)
 }
 
 /// Whether the project holds settings of the check's tool.
 fn settings(old: &Old, language: Language, kind: CheckKind) -> bool {
     let (files, words): (&[&str], &[&str]) = match (language, kind) {
-        (Language::Python, CheckKind::Lint | CheckKind::Format) => (
+        (Language::Python, CheckKind::Lint) => (
             &["ruff.toml", ".ruff.toml"],
             &["[tool.ruff", "\"ruff", "ruff="],
         ),

@@ -136,10 +136,12 @@ left is the `fastgate db` refusal off Linux, listed with its reason in
 `scripts/config/platform-forks.txt`.
 
 The macOS and Windows backends are cross-checked from Linux. Native runtime
-verification remains open. On those platforms, `fastgate db` and
-`fastgate wrap-db` exit 3 with the unavailable broker capabilities. The Linux
-broker supports the DB commands. Default binary builds bundle SQLite on each
-platform.
+verification remains open. `fastgate db` and `fastgate wrap-db` belong to the
+built-in PostgreSQL of 0.8, which no config in `.fastgate/` can ask for: a
+database is a service in `.fastgate/resources/` now. So the help leaves them
+out, and in such a project they exit 2 and say so. `fastgate db gc` still takes
+away the servers that an older fastgate started. Default binary builds bundle
+SQLite on each platform.
 
 ### Drift
 

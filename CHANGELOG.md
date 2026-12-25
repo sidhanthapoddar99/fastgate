@@ -17,14 +17,18 @@ Checks have new names, `<boundary>.<check>`, such as `api.unit` and `api.lint`. 
 Added
 
 - **Boundaries** (`.fastgate/boundaries/<name>.yaml`): `paths` and `language` are enough. fastgate finds each Cargo workspace, `pyproject.toml` and `package.json` below them. Without a `test`, all tests are one group, `unit`; write groups only where some tests need something of their own.
-- **Lint, format and type check come by themselves** when the project has the tool: always for Rust, else when the tool has settings in the project, stands in its packages or under `tools`. `fastgate check` names the ones that are missing. Boundaries that share a root and settings are checked in one call. `lint: false` switches one off, `except` leaves files out, and `also` runs the same check once more, for example for Windows.
+- **Lint, format and type check come by themselves** when the project has the tool: always for Rust, else when the tool has settings in the project, stands in its packages or under `tools`. `fastgate check` names the ones that are missing. Python has no format check yet, and Go, C, C++ and C# have none of the three: a `custom` runs your own tool. Boundaries that share a root and settings are checked in one call. `lint: false` switches one off, `except` leaves files out, and `also` runs the same check once more, for example for Windows.
 - **Languages** (`.fastgate/languages/<language>.yaml`) hold what is the same for every boundary of a language: the tools and their versions, the build type, the time limit of one test.
 - **Recipes** (`.fastgate/recipes/<name>.yaml`) make files that a check needs, such as generated types or a WASM build. A recipe can have several blocks. Each one is kept by itself, and blocks that don't need each other run side by side.
-- **A forgotten input of a recipe fails at once.** On Linux a block may open only the project files that it names in `reads`, its code, and what the blocks before it wrote. Before, such a file left an old result standing. `sandbox: false` is for a command that this stops.
+- **What a command names counts by itself.** Each file and folder in a command of a recipe, a service or a `custom` counts by its content, and so does each script behind it. `fastgate check` names what it can't follow. What a program opens beyond that has to stand in `reads`.
 - **Resources** (`.fastgate/resources/<name>.yaml`) are services that stay on while tests run: a database, a Compose stack, a program in the background, an account elsewhere. You write the commands, `run`, `ready`, `refresh` and `cleanup`, and fastgate gives them free ports and names (`request`). Runs and worktrees that want the same share one service. A group of tests says what it needs: the service as it is, fresh for itself (`refresh: true`), or a copy for each test (`refresh: each-test`).
 - **Fast copies for any service.** With `several: true` one call of your script makes many copies ahead of the tests.
 - **PostgreSQL as a script of your own.** The skill has `pg.sh`: a server in memory, your migrations once, and a copy of the result for each test. The login of a copy owns the copy and may make no other database.
 - **Your own commands** (`custom`) stand in the gate beside the others, as lint, type check, test or check. `each` runs one for each file, and `report: junit` judges each test of it alone.
+- **A free port, name or folder for each test program:** `request` in a group of tests or in a `custom`, for tests that start a server of their own. `after` names the groups that run first.
+- **A choice of Rust tests by name:** `only` picks modules or parts of names, `except` leaves some out, and both take several. So two groups can share a package.
+- `reuse` says which earlier passes count, `true`, `whole` or `false`, for the project, for a boundary or for one check.
+- **A test file that nothing would run is an error**, such as a Vitest file in a project that shows no test tool. `test: false` says that fastgate should not run it.
 - `strict: [unowned-code]` makes the gate red for a changed file that belongs to no boundary. Documents and files in `.fastignore` don't count.
 - `fastgate config schema` has a schema for each kind of file: `--boundary`, `--language <name>`, `--recipe`, `--resource`, `--skip` and `--home`.
 - **The skill is written anew for this form,** with pages on boundaries, recipes and resources, a page on moving from 0.8, templates for twelve kinds of project, and files that show every option with its normal value.
@@ -32,7 +36,9 @@ Added
 Changed
 
 - **Words:** a time limit is `case-limit` for one test and `limit` for a whole check. The flags are `--case-limit` and `--limit`, and the variables `FASTGATE_CASE_LIMIT` and `FASTGATE_LIMIT`. `--budget`, `--timeout`, `FASTGATE_BUDGET` and `FASTGATE_TIMEOUT` still work.
-- `--set` and `fastgate config explain` take the words of the files, with dots: `checks.case-limit`, `api.unit.limit`, `reserve.cpu`.
+- `fastgate config show`, `fastgate config explain` and `--set` speak in the words of the files, with dots: `checks.case-limit`, `api.unit.limit`, `reserve.cpu`.
+- **An edit to a boundary, a recipe or a service asks only for the checks that use it.** After a change in `.fastgate/boundaries/web.yaml` the gate leaves `api` alone.
+- **The gate asks for each check whose kept pass counts a changed file,** also a file that only its `reads`, a recipe or a service names.
 - **A slow group has `when: asked`** and runs only by name or with `--all`. It replaces the tiers: `--tier` and `FASTGATE_TIER` stop with an error that says so.
 - Commands of recipes and services see only `PATH`, `HOME` and a few more variables of your shell, those that you name in `checks.variables.keep`, and their own `env`. So a `DATABASE_URL` of yours never leads a test to a real database.
 - A service gets 3 GiB of memory in the queue's plan, or `resources.container-memory`, and what it was seen to use the next time. Its commands find the number in `$FASTGATE_MEMORY`.
@@ -42,8 +48,12 @@ Changed
 Removed
 
 - `fastgate.toml` and TOML files in `.fastgate/`. `fastgate config migrate` still reads them.
-- `[database.<name>]`: a database is a service now, and `config migrate` writes it with `pg.sh`.
+- `[database.<name>]`: a database is a service now, and `config migrate` writes it with `pg.sh`. `fastgate db` leaves the help with it; `fastgate db gc --stop` still takes away the servers of an older fastgate.
 - `[[rule]]`, `[group]`, `reaches`, `covered-by`, `follows`, tiers and included config files. A boundary owns its files, `uses` hands an edit on, and `reads` names the rest.
+
+Fixed
+
+- **A Rust toolchain that changes behind the same name gives no old pass.** After `rustup update` moves `stable` to a newer release, the checks run again.
 
 ## 0.8.1
 

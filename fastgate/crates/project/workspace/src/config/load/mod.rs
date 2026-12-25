@@ -23,8 +23,8 @@ pub(in crate::config) mod roles;
 mod rules;
 mod versions;
 
-pub(in crate::config) use discover::MAIN_FILE;
 pub use discover::{find, root_of};
+use fastgate_base::config_files::{MAIN, OLD_MAIN};
 pub use folder::{
     FASTIGNORE, LOCAL_FOLDER, PROJECT_FOLDER, in_project_folder, is_home as folder_is_home,
 };
@@ -56,9 +56,6 @@ use fastgate_diag::Diagnostic;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-
-/// The project file's name.
-pub const PROJECT_FILE: &str = "fastgate.toml";
 
 /// The extra JSON's name, beside the project file.
 pub const EXTRA_FILE: &str = "fastgate.extra.json";
@@ -309,7 +306,7 @@ impl Loaded {
     pub fn keyed_configs(&self) -> impl Iterator<Item = &PathBuf> {
         let passed = |path: &Path| {
             let name = path.file_name().and_then(|name| name.to_str());
-            let old = matches!(name, Some(PROJECT_FILE | discover::LEGACY_PROJECT_FILE));
+            let old = matches!(name, Some(OLD_MAIN | discover::LEGACY_PROJECT_FILE));
             let main = form::is_main(path);
             let folder = path.ancestors().nth(if main { 2 } else { 1 });
             (old || main)
@@ -606,10 +603,10 @@ pub fn run_graph(home: &Path) -> RunGraph {
     load_global(home).map_or(RunGraph::Off, |loaded| loaded.global.cache.run_graph.value)
 }
 
-/// The global config in the home at `home`, with `text` read as its file whatever the disk
+/// The global config in the home at `home`, with `text` read as its `fastgate.yaml` whatever the disk
 /// holds.
 pub fn load_global_instead(home: &Path, text: &str) -> Result<LoadedGlobal, Vec<Diagnostic>> {
-    load_global_given(home, vec![(form::home_file(home), text.to_owned())])
+    load_global_given(home, vec![(home.join(MAIN), text.to_owned())])
 }
 
 /// The global config in the home at `home`, with each file's text given in place of the disk's.
@@ -635,7 +632,7 @@ pub(in crate::config) fn load_old_global(home: &Path) -> Result<LoadedGlobal, Ve
 
 fn load_global_found(home: &Path, mut found: Found) -> Result<LoadedGlobal, Vec<Diagnostic>> {
     let (file, layer, base) = if found.old_form {
-        let file = home.join(crate::config::keys::global::GLOBAL_FILE);
+        let file = home.join(OLD_MAIN);
         let layer = layers::global_layer(&file, MachineRole::Home, &mut found);
         (file, layer, Node::empty_table())
     } else {

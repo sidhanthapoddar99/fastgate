@@ -29,8 +29,8 @@ pub(super) const MIGRATE: Doc = Doc {
     ],
     failing: &[
         Example {
-            run: "fastgate config migrate --check",
-            does: "Exit 1: old files are there",
+            run: "fastgate config migrate --global --check",
+            does: "Exit 1: this computer's old settings file is still there",
         },
         Example {
             run: "fastgate config migrate --config missing.toml",
@@ -103,7 +103,7 @@ pub(super) fn run(m: &ArgMatches) -> Result<Outcome, Failure> {
         false => of_project(m)?,
     };
     if m.get_flag("check") {
-        return Ok(checked(&root, &old));
+        return Ok(checked(&root, &old, global));
     }
     if !old.has_main {
         let moved = Moved {
@@ -176,7 +176,7 @@ fn global_dir(m: &ArgMatches) -> Result<PathBuf, Failure> {
     Ok(fastgate_store::locate()?.path)
 }
 
-fn checked(root: &Path, old: &OldFiles) -> Outcome {
+fn checked(root: &Path, old: &OldFiles, global: bool) -> Outcome {
     let moved = Moved {
         root: root.to_owned(),
         old: old.files.clone(),
@@ -186,14 +186,15 @@ fn checked(root: &Path, old: &OldFiles) -> Outcome {
     if old.files.is_empty() {
         return out.text("no old config file is there\n");
     }
+    let next = match (old.has_main, global) {
+        (true, true) => "fastgate config migrate --global",
+        (true, false) => "fastgate config migrate",
+        (false, _) => "fastgate help config-files",
+    };
     let why = format!(
-        "{} old config file(s) are still there; `fastgate config migrate` says what to do",
+        "{} old config file(s) are still there; `{next}` says what to do",
         old.files.len()
     );
-    let next = match old.has_main {
-        true => "fastgate config migrate",
-        false => "fastgate help config-files",
-    };
     let fault = Diagnostic::error(&codes::config::OLD_FILES, why).next(next);
     out.text(text::list("old files:", &moved.old))
         .diagnostics(vec![fault])

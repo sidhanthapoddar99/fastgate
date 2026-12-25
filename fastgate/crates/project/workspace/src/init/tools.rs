@@ -38,11 +38,11 @@ impl Kind {
     }
 }
 
-/// The tool that runs the tests in `at` when the config names none.
+/// The tool that runs the tests in `at` when the config names none. Python has only one.
 pub(super) fn usual_tests(facts: &Facts<'_>, language: Language, at: &str) -> Option<Runner> {
     let choice: &[Runner] = match language {
         Language::Rust => &[Runner::Rust],
-        Language::Python => &[Runner::Pytest],
+        Language::Python => return Some(Runner::Pytest),
         Language::TypeScript | Language::JavaScript => &[Runner::Vitest, Runner::Jest, Runner::Bun],
         Language::Go => &[Runner::Go],
         Language::C => &[Runner::Cmake],

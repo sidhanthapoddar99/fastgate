@@ -74,6 +74,15 @@ pub(in crate::config::migrate::form) fn language(runner: Runner) -> Option<Langu
     })
 }
 
+/// Whether the runner's tests are files that it knows by their names. The tests of other languages
+/// stand in the code.
+pub(in crate::config::migrate::form) fn by_name(runner: Runner) -> bool {
+    matches!(
+        language(runner),
+        Some(Language::Python | Language::TypeScript)
+    )
+}
+
 /// The tool's word under `tools:`.
 pub(in crate::config::migrate::form) fn tool(
     runner: Runner,

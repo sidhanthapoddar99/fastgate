@@ -115,8 +115,8 @@ fn command() -> Command {
                     "A temporary project goes by itself seven days after its last run. Of any \
                      other one the runs, passes, logs and builds go by the days below `retention` \
                      in `~/.fastgate/fastgate.yaml`. The sums of a day by who started the runs \
-                     name no project, so a removed one keeps its share there. Test databases stay \
-                     until `fastgate db gc`.",
+                     name no project, so a removed one keeps its share there. A service that is \
+                     still up stays until `fastgate resources gc`.",
                 )
                 .arg(
                     Arg::new(PROJECT)

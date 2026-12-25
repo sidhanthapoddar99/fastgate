@@ -20,20 +20,19 @@ fn with_command() -> crate::catalogue::Catalogue {
         "4",
     ];
     let items: Vec<String> = words.iter().map(|w| format!("{w:?}")).collect();
+    let core = "/home/dev/projects/fastgate/.worktrees/slot-3/.fastgate/boundaries/core.yaml";
     catalogue.entries.push(Entry {
-        key: "target.api.command".into(),
-        group: "target api".into(),
-        about: "The command that runs this target's tests.".into(),
+        key: "core.smoke.run".into(),
+        group: "boundary core".into(),
+        name: "smoke.run".into(),
+        about: "The command.".into(),
         kind: Kind::List,
         default: None,
-        name: "command".into(),
-        files: [Layer::Project, Layer::Local]
-            .map(|layer| (layer, "fastgate.yaml".into()))
-            .into(),
+        files: vec![(Layer::Project, core.into())],
         set: vec![Held {
             value: format!("[{}]", items.join(", ")),
             from: From::Layer(Layer::Project),
-            file: "/home/dev/projects/fastgate/.worktrees/slot-3/fastgate.toml:40".into(),
+            file: format!("{core}:7"),
         }],
         note: None,
         setup: None,
@@ -44,21 +43,20 @@ fn with_command() -> crate::catalogue::Catalogue {
 #[test]
 fn a_list_is_one_setting_and_a_command_reads_as_typed() {
     let all = on_with(with_command(), story(), IN_FORCE, "", (200, 50)).screen(200, 50);
-    assert_eq!(all.matches("command ").count(), 1, "{all}");
+    assert_eq!(all.matches("smoke.run ").count(), 1, "{all}");
     let command = "cargo nextest run --profile ci -E 'not slow' --jobs 4";
-    assert!(line(&all, "command ").contains(command), "{all}");
+    assert!(line(&all, "smoke.run ").contains(command), "{all}");
     let open = on_with(
         with_command(),
         story(),
         IN_FORCE,
-        "/ command enter enter",
+        "/ smoke enter enter",
         (80, 50),
     );
     let open = open.screen(80, 50);
-    assert!(open.contains("fastgate.toml"), "{open}");
-    // The pop-up shows the command as typed, not as TOML writes it.
+    // The pop-up shows the command as typed, not as its file writes it.
     assert!(
-        line(&open, "● cargo nextest run").contains("fastgate.toml:40"),
+        line(&open, "● cargo nextest run").contains("core.yaml:7"),
         "{open}"
     );
 }

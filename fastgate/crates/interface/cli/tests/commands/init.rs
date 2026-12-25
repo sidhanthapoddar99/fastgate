@@ -4,8 +4,7 @@
 mod works;
 
 use crate::common::{Sample, code, conforms, git, stderr, stdout, write};
-use fastgate_base::config_files::PROJECT;
-use fastgate_workspace::config::PROJECT_FILE as OLD;
+use fastgate_base::config_files::{OLD_MAIN as OLD, PROJECT};
 use rustix::fs::{CWD, Mode, mkfifoat};
 use serde_json::{Value, json};
 use std::fs;

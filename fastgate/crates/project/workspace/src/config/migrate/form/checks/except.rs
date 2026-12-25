@@ -3,6 +3,7 @@
 
 use crate::config::form::yaml::{Item, Map, Yaml};
 use crate::config::migrate::form::draft::Draft;
+use crate::config::migrate::form::note::NoteKind;
 use crate::config::migrate::form::plan::cover::{Globs, joined};
 use crate::config::migrate::form::plan::role::CheckKind;
 use crate::config::migrate::form::plan::{Plan, Planned};
@@ -81,17 +82,37 @@ fn left_out(
     left
 }
 
+/// Names the globs that no check takes any more, because no boundary has both the files and the
+/// check.
+pub(super) fn unused(draft: &mut Draft<'_>, plan: &Plan<'_>) {
+    let without = &draft.old.project.gate.without_paths;
+    let lists: [(&[CheckKind], _); 2] = [
+        (&[CheckKind::Lint, CheckKind::Format], &without.lint),
+        (&[CheckKind::Typecheck], &without.typecheck),
+    ];
+    for (of, globs) in lists {
+        for glob in globs {
+            let takes = |boundary: &&Planned<'_>| {
+                let brings = boundary.language.map_or(&[][..], super::kinds);
+                brings.iter().any(|kind| of.contains(kind)) && meets(draft, &glob.value, boundary)
+            };
+            if !plan.boundaries.iter().any(|boundary| takes(&boundary)) {
+                let text = format!(
+                    "`{}` goes, because no such check reads its files",
+                    glob.value
+                );
+                draft.note(NoteKind::Dropped, &glob.source, text);
+            }
+        }
+    }
+}
+
 /// Whether the glob names a file of the boundary, asked of the files when they are there.
 fn meets(draft: &Draft<'_>, glob: &str, boundary: &Planned<'_>) -> bool {
     let glob = Globs::new([glob]);
-    let mut mine = draft
-        .old
-        .paths
-        .iter()
-        .filter(|path| boundary.files.holds(path))
-        .peekable();
-    if mine.peek().is_some() {
-        return mine.any(|path| glob.holds(path));
+    let mine = boundary.files.among(&draft.old.paths);
+    if !mine.is_empty() {
+        return mine.iter().any(|at| glob.holds(&draft.old.paths[*at]));
     }
     glob.may_meet(&boundary.files)
 }

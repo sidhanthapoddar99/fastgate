@@ -20,7 +20,6 @@ pub(crate) mod schemas;
 mod scratch;
 mod setup;
 mod skill_names;
-mod suggested;
 mod templates;
 mod unfollowed;
 mod update;

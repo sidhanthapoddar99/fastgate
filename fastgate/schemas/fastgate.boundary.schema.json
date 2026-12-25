@@ -781,7 +781,7 @@
           "additionalProperties": {
             "$ref": "#/$defs/Requested"
           },
-          "description": "What must be different in each run, by the variable that gets it: `port`, `name` or\n`folder`. Each program that fastgate starts gets its own. Normal: none.",
+          "description": "What must be different in each run, by the variable that gets it: `port`, `name` or\n`folder`. Each program that fastgate starts gets its own, so each Rust test does, and all\ntests of one pytest or Vitest process share theirs. The doctests of a group share one set\ntoo, so two of them that take the port would meet. Normal: none.",
           "default": {}
         },
         "env": {

@@ -2,6 +2,7 @@
 //! it is resolved.
 
 use crate::config::Config;
+use crate::config::form::facts::Facts;
 use crate::config::keys::project::ProjectFile;
 use crate::config::keys::resource::SCRIPTS;
 use crate::config::load::{Find, LoadOptions, Loaded, load_old, load_old_global};
@@ -116,6 +117,11 @@ impl Old {
             files,
             outside,
         })
+    }
+
+    /// The folder of the Cargo workspace that holds the package in `folder`, or the folder itself.
+    pub(crate) fn workspace(&self, folder: &str) -> String {
+        Facts::new(&self.root).cargo_workspace(folder)
     }
 
     /// The home file in `home`. It has no boundaries, so only its tree counts.

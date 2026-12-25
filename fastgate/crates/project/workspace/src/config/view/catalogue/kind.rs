@@ -71,7 +71,8 @@ impl Takes {
                 let bound = |key: &str| form.get(key).and_then(Json::as_i64);
                 let pattern = form.get("pattern").and_then(Json::as_str);
                 self.pattern = self.pattern.take().or(pattern.map(str::to_owned));
-                (self.min, self.max) = (self.min.or(bound("minimum")), self.max.or(bound("maximum")));
+                (self.min, self.max) =
+                    (self.min.or(bound("minimum")), self.max.or(bound("maximum")));
             }
         }
     }
@@ -104,8 +105,13 @@ impl Takes {
     /// Every fixed value, with both words of a yes or no that the key takes too.
     fn choices(&self) -> Vec<(String, String)> {
         let words = self.words.iter();
-        let mut choices: Vec<_> = words.map(|(value, says)| (word(value), says.clone())).collect();
-        for flag in ["true", "false"].into_iter().filter(|_| self.has("boolean")) {
+        let mut choices: Vec<_> = words
+            .map(|(value, says)| (word(value), says.clone()))
+            .collect();
+        for flag in ["true", "false"]
+            .into_iter()
+            .filter(|_| self.has("boolean"))
+        {
             if !choices.iter().any(|(value, _)| value == flag) {
                 choices.push((flag.to_owned(), String::new()));
             }
@@ -133,8 +139,8 @@ impl Takes {
                 known.then_some(on)
             }
             Value::Number(number) => self.is_number().then(|| Json::from(*number)),
-            Value::Text(text) => self.from_text(text),
-            Value::List(items) => self.list.then(|| self.from_items(items, was)),
+            Value::Text(text) => self.written_text(text),
+            Value::List(items) => self.list.then(|| self.written_list(items, was)),
         };
         fitted.ok_or_else(|| self.refused(value))
     }
@@ -144,7 +150,7 @@ impl Takes {
     }
 
     /// One text for one item, where the key takes that and no list stands there yet.
-    fn from_items(&self, items: &[String], was: Option<&Json>) -> Json {
+    fn written_list(&self, items: &[String], was: Option<&Json>) -> Json {
         match items {
             [one] if self.has("string") && !was.is_some_and(Json::is_array) => {
                 Json::from(one.as_str())
@@ -155,9 +161,9 @@ impl Takes {
 
     /// A word that names a fixed value is that value, whatever its type; else a whole number or a
     /// yes or no where the key takes one; else text where it takes text.
-    fn from_text(&self, text: &str) -> Option<Json> {
-        let named = self.words.iter().map(|(value, _)| value);
-        let named = named.filter(|value| word(value) == text).cloned().next();
+    fn written_text(&self, text: &str) -> Option<Json> {
+        let mut named = self.words.iter().map(|(value, _)| value);
+        let named = named.find(|value| word(value) == text).cloned();
         // `007` stays the text that it is.
         let number = text.parse::<i64>().ok();
         let number = number.filter(|number| self.is_number() && number.to_string() == text);
@@ -170,7 +176,11 @@ impl Takes {
 
     fn refused(&self, value: &Value) -> String {
         let mut words: Vec<String> = Vec::new();
-        words.extend(self.words.iter().map(|(value, _)| format!("`{}`", word(value))));
+        words.extend(
+            self.words
+                .iter()
+                .map(|(value, _)| format!("`{}`", word(value))),
+        );
         let types = self.types.iter().map(|one| match one.as_str() {
             "string" => "a text",
             "boolean" => "`true` or `false`",

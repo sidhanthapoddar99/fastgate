@@ -2,7 +2,6 @@
 //! side, so none waits for another.
 
 use super::Leaf;
-use crate::config::de::Sourced;
 use crate::config::form::yaml::{Comment, Field, Map, Yaml};
 use crate::config::keys::target::Runner;
 use crate::config::migrate::form::draft::Draft;
@@ -63,30 +62,18 @@ fn recipes(draft: &mut Draft<'_>, waits: &Waits, member: &Member<'_>) -> Vec<Str
     let wide = parents
         .iter()
         .flat_map(|parent| &old.project.target[*parent].value.needs);
-    let needs = member.target.value.needs.iter().chain(wide);
-    waits.recipes(draft, needs)
-}
-
-impl Waits {
-    /// The recipes that took the place of these steps.
-    pub(in crate::config::migrate::form) fn recipes<'a>(
-        &self,
-        draft: &mut Draft<'_>,
-        steps: impl Iterator<Item = &'a Sourced<String>>,
-    ) -> Vec<String> {
-        let mut names: Vec<String> = Vec::new();
-        for step in steps {
-            match self.steps.get(&step.value) {
-                Some(new) if names.contains(new) => {}
-                Some(new) => names.push(new.clone()),
-                None => {
-                    let text = "no `[step]` has this name; write it in `recipes`";
-                    draft.note(NoteKind::ByHand, &step.source, text);
-                }
+    let mut names: Vec<String> = Vec::new();
+    for step in member.target.value.needs.iter().chain(wide) {
+        match waits.steps.get(&step.value) {
+            Some(new) if names.contains(new) => {}
+            Some(new) => names.push(new.clone()),
+            None => {
+                let text = "no `[step]` has this name; write it in `recipes`";
+                draft.note(NoteKind::ByHand, &step.source, text);
             }
         }
-        whole(&names, &self.blocks)
     }
+    whole(&names, &waits.blocks)
 }
 
 /// `engine` in place of all of its blocks.

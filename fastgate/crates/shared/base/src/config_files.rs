@@ -1,6 +1,12 @@
 //! The names of the config's files as a message gives them to a person, in one place, so that every
 //! message names the same file.
 
+/// The main file of each folder of settings: the project's `.fastgate/`, a person's
+/// `.fastgate/local/` and the home.
+pub const MAIN: &str = "fastgate.yaml";
+/// The main file of the form before 0.9.0, which only `fastgate config migrate` reads.
+pub const OLD_MAIN: &str = "fastgate.toml";
+
 /// The project's own settings, and the normal values of every check.
 pub const PROJECT: &str = ".fastgate/fastgate.yaml";
 /// The settings of this computer, for all projects.

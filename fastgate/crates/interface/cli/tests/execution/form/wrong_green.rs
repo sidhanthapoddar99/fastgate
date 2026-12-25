@@ -5,9 +5,9 @@ use super::Project;
 use serde_json::Value;
 
 /// What was edited, the file, its new text, and the checks that are red then.
-type Edit<'a> = (&'a str, &'a str, &'a str, &'a [&'a str]);
+pub(super) type Edit<'a> = (&'a str, &'a str, &'a str, &'a [&'a str]);
 
-const ALL: &str = "checks: { fail-fast: false }\n";
+pub(super) const ALL: &str = "checks: { fail-fast: false }\n";
 
 /// The checks of a report that failed.
 fn failed(report: &Value) -> Vec<String> {
@@ -21,7 +21,7 @@ fn failed(report: &Value) -> Vec<String> {
 
 /// Makes each edit alone and says which of them the gate or a run answered with something else than
 /// the red checks.
-fn each_edit_is_seen(project: &Project, edits: &[Edit<'_>]) {
+pub(super) fn each_edit_is_seen(project: &Project, edits: &[Edit<'_>]) {
     let (report, exit) = project.ask(&["gate", "--all"]);
     assert_eq!(exit, 0, "the start: {report:#}");
     let mut wrong = Vec::new();
@@ -117,6 +117,50 @@ fn an_edit_of_what_a_command_names_brings_its_check_back() {
 }
 
 #[test]
+fn an_edit_of_a_file_that_a_command_names_brings_its_check_back() {
+    let project = Project::new(&[
+        (".fastgate/fastgate.yaml", ALL),
+        (
+            ".fastgate/boundaries/api.yaml",
+            "paths: [api/**]\ncustom:\n  \
+             file: { type: test, run: [grep, -q, ok, conf/file.txt], reads: [] }\n  \
+             option: { type: test, run: [sh, tools/run.sh, --with=conf/option.txt], reads: [] }\n  \
+             folder: { type: test, run: [grep, -rq, ok, conf/folder], reads: [] }\n  \
+             env: { type: test, run: [sh, tools/run.sh], env: { WITH: '{project}/conf/env.txt' }, \
+             reads: [] }\n  \
+             text: { type: test, run: [sh, -c, 'grep -q ok < conf/text.txt'], reads: [] }\n",
+        ),
+        ("api/code", "1"),
+        ("tools/run.sh", "grep -q ok \"${WITH:-${1#--with=}}\"\n"),
+        ("conf/file.txt", "ok"),
+        ("conf/option.txt", "ok"),
+        ("conf/folder/file.txt", "ok"),
+        ("conf/env.txt", "ok"),
+        ("conf/text.txt", "ok"),
+    ]);
+    each_edit_is_seen(
+        &project,
+        &[
+            ("a file", "conf/file.txt", "bad", &["api.file"]),
+            (
+                "a file in an option",
+                "conf/option.txt",
+                "bad",
+                &["api.option"],
+            ),
+            ("a folder", "conf/folder/file.txt", "bad", &["api.folder"]),
+            ("a file in `env`", "conf/env.txt", "bad", &["api.env"]),
+            (
+                "a file in a shell's text",
+                "conf/text.txt",
+                "bad",
+                &["api.text"],
+            ),
+        ],
+    );
+}
+
+#[test]
 fn an_edit_of_what_a_service_uses_brings_its_checks_back() {
     let service = |start: &str, more: &str| {
         format!(
@@ -175,99 +219,4 @@ fn an_edit_of_what_a_service_uses_brings_its_checks_back() {
             ),
         ],
     );
-}
-
-/// pytest reads its settings and each `conftest.py` from the folder of the tests up to the main
-/// folder, and a file that is new there counts as much as one that is edited.
-#[cfg(unix)]
-mod unix {
-    use super::{ALL, Project, each_edit_is_seen};
-    use std::path::Path;
-
-    /// The project on a computer where a run gets the memory that pytest or Vitest needs.
-    fn roomy(files: &[(&str, &str)]) -> Project {
-        let project = Project::new(files);
-        // Only the test queue reads this text, by the project's folder.
-        let machine = project.root().join("fastgate.toml");
-        crate::common::write_test_project(&machine, "[machine]\ncpu = '3'\nmemory = '8GiB'\n").expect("written");
-        std::fs::remove_file(machine).expect("removed");
-        project
-    }
-
-    #[test]
-    #[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
-    fn an_edit_of_pytests_settings_above_the_tests_brings_them_back() {
-        let python = std::env::var("FG_PYTEST_PYTHON").expect("a Python with pytest");
-        let tests = "import os\nimport warnings\n\n\ndef test_a():\n    \
-                     warnings.warn(\"old\")\n    assert \"BAD\" not in os.environ\n";
-        let project = roomy(&[
-            (".fastgate/fastgate.yaml", ALL),
-            (
-                ".fastgate/boundaries/api.yaml",
-                "paths: [api/**]\nlanguage: python\nlint: false\nformat: false\n",
-            ),
-            (".gitignore", ".venv\n__pycache__\n.pytest_cache\n"),
-            (
-                "pyproject.toml",
-                "[tool.pytest.ini_options]\naddopts = \"-q\"\n",
-            ),
-            ("conftest.py", "\n"),
-            ("api/tests/test_a.py", tests),
-        ]);
-        let programs = Path::new(&python).parent().and_then(Path::parent);
-        let venv = project.root().join(".venv");
-        std::os::unix::fs::symlink(programs.expect("a virtual environment"), venv).expect("a link");
-        let strict = "[tool.pytest.ini_options]\nfilterwarnings = [\"error\"]\n";
-        let bad = "import os\n\nos.environ[\"BAD\"] = \"1\"\n";
-        let new = "[pytest]\nfilterwarnings = error\n";
-        let red: &[&str] = &["api.unit"];
-        each_edit_is_seen(
-            &project,
-            &[
-                ("the settings", "pyproject.toml", strict, red),
-                ("a conftest", "conftest.py", bad, red),
-                ("new settings", "pytest.ini", new, red),
-            ],
-        );
-    }
-
-    #[test]
-    #[ignore = "requires node and FG_WEB_VITEST, a node_modules folder with Vitest 3 or newer"]
-    fn an_edit_of_vitests_settings_above_the_tests_brings_them_back() {
-        let packages = std::env::var("FG_WEB_VITEST").expect("a node_modules folder with Vitest");
-        let tests = "import { expect, test } from \"vitest\"\n\ntest(\"a\", () => {\n  \
-                     expect(process.env.BAD).toBeUndefined()\n})\n";
-        let config = "export default { test: { setupFiles: [\"./set-up.mjs\"] } }\n";
-        let project = roomy(&[
-            (".fastgate/fastgate.yaml", ALL),
-            (
-                ".fastgate/boundaries/web.yaml",
-                "paths: [web/**]\nlanguage: javascript\nlint: false\nformat: false\n",
-            ),
-            (".gitignore", "node_modules\n"),
-            (
-                "package.json",
-                "{ \"devDependencies\": { \"vitest\": \"*\" } }\n",
-            ),
-            ("vitest.config.mjs", config),
-            ("set-up.mjs", "export {}\n"),
-            ("web/a.test.mjs", tests),
-        ]);
-        let link = project.root().join("node_modules");
-        std::os::unix::fs::symlink(packages, link).expect("a link");
-        let bad = "export default { test: { env: { BAD: \"1\" } } }\n";
-        let red: &[&str] = &["web.unit"];
-        each_edit_is_seen(
-            &project,
-            &[
-                ("the settings", "vitest.config.mjs", bad, red),
-                (
-                    "a file that they name",
-                    "set-up.mjs",
-                    "process.env.BAD = \"1\"\n",
-                    red,
-                ),
-            ],
-        );
-    }
 }

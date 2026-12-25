@@ -105,14 +105,14 @@ fn the_wheel_turns_the_page_and_the_selection_stays_on_the_screen() {
 fn a_click_on_a_scrolled_page_meets_the_row_that_is_drawn_there() {
     let mut stage = stage(story(), "end", SIZE.0, SIZE.1);
     let screen = stage.screen(SIZE.0, SIZE.1);
-    let y = u16::try_from(rows_of(&screen, &["no-deps"])[0]).expect("fits");
+    let y = u16::try_from(rows_of(&screen, &["target-dir"])[0]).expect("fits");
     let before = top(&mut stage);
     assert!(before > 0);
     let x = middle().0;
     stage.mouse(MouseEventKind::Down(MouseButton::Left), (x, y));
     let selected = stage.app().position().expect("a row");
     let key = stage.app().shown.as_ref().and_then(|s| s.item(selected));
-    assert!(key.is_some_and(|i| i.key.0.ends_with("no-deps")));
+    assert!(key.is_some_and(|i| i.key.0.ends_with("target-dir")));
     // The page stays where it is, so a second click meets the same row.
     assert_eq!(top(&mut stage), before);
     // The line over the page is no part of it.

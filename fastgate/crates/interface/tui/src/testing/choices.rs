@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::sync::LazyLock;
 
 /// Where the story says a pick of setup is saved.
-pub(crate) const FILE: &str = "/home/dev/.fastgate/fastgate.toml";
+pub(crate) const FILE: &str = "/home/dev/.fastgate/fastgate.yaml";
 
 const OFFERED: &str = include_str!("choices.json");
 

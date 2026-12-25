@@ -87,7 +87,7 @@
         },
         "reuse": {
           "default": true,
-          "description": "Which earlier passes count: `true`, `whole` for whole checks only, or `false` for none.\nNormal: `true`.",
+          "description": "Which earlier passes count: `true`, `whole` for whole checks only, or `false` for none. A\nboundary or a check can have another value, but none reuses a pass after `false` here.\nNormal: `true`.",
           "$ref": "#/$defs/Reuse"
         },
         "wrap": {

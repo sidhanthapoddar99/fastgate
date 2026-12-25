@@ -39,7 +39,8 @@ pub(super) fn find(scan: &mut Scan<'_>) {
         if members.iter().any(|member| tested(scan, member)) {
             scan.suite(Language::Rust, file, Runner::Rust, Suite::default());
         } else {
-            scan.add(Language::Rust, file, None, Tests::None);
+            let why = "it has no test yet; take this line out once it has one";
+            scan.add(Language::Rust, file, None, Tests::Off(why.to_owned()));
         }
     }
 }

@@ -176,21 +176,15 @@ fn a_copy_holds_the_data_and_belongs_to_a_plain_login() {
         "more.sql",
         "INSERT INTO orders VALUES (3);",
     );
-    let note = "echo $DATABASE_URL > address";
     for words in [
         &["start", "max_connections=30"][..],
         &["migrate", "migrations"],
         &["migrate", "migrations", "app_a"],
-        &["in", "app_b", "sh", "-c", note],
+        &["schema", "app_b"],
         &["seed", "more.sql"],
     ] {
         run(&mut server.word(words));
     }
-    let own = fs::read_to_string(server.dir.path().join("address")).unwrap();
-    assert!(
-        own.trim()
-            .ends_with("/app?options=-c%20search_path%3Dapp_b")
-    );
     let said = refused(&mut server.word(&["migrate", "migrations", "app.b"]));
     assert!(said.contains("app.b"), "{said}");
     assert_eq!(server.admin("SHOW max_connections"), "30");
@@ -206,7 +200,8 @@ fn a_copy_holds_the_data_and_belongs_to_a_plain_login() {
 
     let [one, two, _] = &copies;
     let change = "INSERT INTO orders VALUES (4); ALTER TABLE orders ADD note text;
-        ALTER TYPE size ADD VALUE 'large'; CREATE TABLE app_a.own (); SELECT total()";
+        ALTER TYPE size ADD VALUE 'large'; CREATE TABLE app_a.own (); CREATE TABLE app_b.own ();
+        SELECT total()";
     assert_eq!(server.ask(one, change).unwrap(), "4");
     assert_eq!(server.ask(two, "SELECT total()").unwrap(), "3");
     let rights = "SELECT rolsuper OR rolcreatedb OR rolcreaterole FROM pg_roles

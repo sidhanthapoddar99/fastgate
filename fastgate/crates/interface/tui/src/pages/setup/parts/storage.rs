@@ -25,8 +25,8 @@ pub(in crate::pages::setup) const COMMANDS: [(&str, &str); 4] = [
         "Removes it: old passes and old Rust build files past the retention settings.",
     ),
     (
-        "fastgate db gc",
-        "Drops what ended test runs left in their databases, and stops idle test servers.",
+        "fastgate resources gc",
+        "Ends the services of test runs that are over.",
     ),
 ];
 

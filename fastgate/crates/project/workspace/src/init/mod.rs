@@ -18,6 +18,7 @@ mod tests;
 mod tools;
 pub(crate) mod tree;
 mod unity;
+mod untold;
 
 pub use cover::uncovered;
 
@@ -64,12 +65,14 @@ impl Part {
 /// What the manifests say about the tests of a part.
 #[derive(Debug)]
 enum Tests {
-    /// There is none yet.
-    None,
+    /// Nothing. Tests that are there all the same run with this tool, when the project has one.
+    Unnamed(Option<Runner>),
     /// One tool runs them, with these settings where they are not the normal ones.
     Suite(Suite),
     /// Only the project's own command is known.
     Command(Vec<String>),
+    /// Its boundary runs none, for this reason.
+    Off(String),
 }
 
 #[derive(Debug, Default)]
@@ -111,6 +114,7 @@ pub fn scan(root: &Path, files: &[String]) -> Found {
     dotnet::find(&mut scan);
     unity::find(&mut scan);
     let lanes = links::lanes(&scan.parts, &scan.projects, &scan.tree);
+    untold::settle(&mut scan, &lanes);
     render::found(scan, &lanes)
 }
 
@@ -143,12 +147,17 @@ impl Scan<'_> {
     }
 
     /// Adds the project of the manifest `source` for its lint, format and type check, when a tool
-    /// of the project does one of them and no other part has the code.
-    fn without_tests(&mut self, language: Language, source: &str, ends: &[&str]) {
+    /// of the project does one of them and no other part has the code. `tool` would run its tests.
+    fn without_tests(
+        &mut self,
+        (language, tool): (Language, Option<Runner>),
+        source: &str,
+        ends: &[&str],
+    ) {
         let at = folder(source);
         let left_out = self.left_out.iter().any(|left| left.at == source);
         if !left_out && self.has_own_code(language, at, ends) && self.has_a_check(language, at) {
-            self.add(language, source, None, Tests::None);
+            self.add(language, source, None, Tests::Unnamed(tool));
         }
     }
 

@@ -4,7 +4,7 @@
 #
 #   start [setting...]          start the server. A setting is PostgreSQL's own: work_mem=64MB
 #   migrate <folder> [schema]   run each .sql file of the folder, in the order of the names
-#   in <schema> <command...>    make the schema, and run a command whose DATABASE_URL uses it
+#   schema <schema>             make the schema, for a tool of your own that fills it
 #   seed [file...]              run these .sql files, then keep the data for the copies
 #   ready                       does this server still answer?
 #   copy                        make a new database with that data, or $FASTGATE_COPIES of them. Its
@@ -41,12 +41,11 @@ database=${DATABASE_URL##*/}
 # The `psql` of this computer starts faster than one in the container. Debian's is a script that looks
 # for the newest one first, so it is passed by.
 first=pgsh
+[ "$(command -v psql)" != /usr/bin/psql ] ||
+  for own in /usr/lib/postgresql/??/bin; do [ ! -x "$own/psql" ] || PATH=$own:$PATH; done
 sql() {
-  client=$(command -v psql) || client=
-  [ "$client" != /usr/bin/psql ] ||
-    for own in /usr/lib/postgresql/??/bin/psql; do [ ! -x "$own" ] || client=$own; done
-  if [ -n "$client" ]; then
-    PGPASSWORD=$password "$client" -XAtq -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$port" -U "${2:-$first}" -d "$1"
+  if command -v psql > /dev/null; then
+    PGPASSWORD=$password psql -XAtq -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$port" -U "${2:-$first}" -d "$1"
   else
     docker exec -i "$DB_NAME" psql -XAtq -v ON_ERROR_STOP=1 -U "${2:-$first}" -d "$1"
   fi
@@ -100,9 +99,8 @@ SQL
     [ "$now" != "$last" ] || kill -INT 1; last=$now; done'
 }
 
-# Text for a schema, and DATABASE_URL for it.
 schema() {
-  case $1 in ''|*[!A-Za-z0-9_]*) fail "\`$1\` is no plain name for a schema" ;; esac
+  case ${1:-} in ''|*[!A-Za-z0-9_]*) fail "\`${1:-}\` is no plain name for a schema" ;; esac
   echo "create schema if not exists \"$1\";" | sql "$database" "$user"
 }
 
@@ -114,13 +112,6 @@ migrate() {
     case $file in *.down.sql) continue ;; esac
     { [ -z "${2:-}" ] || echo "set search_path to \"$2\";"; cat "$file"; } | sql "$database" "$user" || fail "$file failed"
   done
-}
-
-in_schema() {
-  schema "$1"
-  DATABASE_URL="$DATABASE_URL?options=-c%20search_path%3D$1"; export DATABASE_URL
-  shift
-  "$@"
 }
 
 seed() {
@@ -205,9 +196,16 @@ killed() {
 # A command that failed says so too when that is why.
 trap 'code=$?; [ "$code" = 0 ] || killed >&2 || true; exit "$code"' EXIT
 
+# Each word stands here by its name, so that fastgate can see what this script starts.
 word=${1:-}; [ $# = 0 ] || shift
 case $word in
-  start|migrate|seed|ready|copy|drop|remove) "$word" "$@" ;;
-  in) in_schema "$@" ;;
+  start) start "$@" ;;
+  schema) schema "$@" ;;
+  migrate) migrate "$@" ;;
+  seed) seed "$@" ;;
+  ready) ready ;;
+  copy) copy ;;
+  drop) drop ;;
+  remove) remove ;;
   *) fail "unknown word \`$word\`" ;;
 esac

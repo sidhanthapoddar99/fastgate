@@ -3,13 +3,11 @@
 
 use super::keys::words::Language;
 use crate::config::load::PROJECT_FOLDER;
+use fastgate_base::config_files::MAIN;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
-
-/// The project's own file, which marks its main folder.
-pub(crate) const PROJECT_FILE: &str = "fastgate.yaml";
 
 /// The part for this checkout alone, which Git leaves out.
 const LOCAL: &str = "local";
@@ -172,7 +170,7 @@ pub(crate) fn of(folder: &Path, path: &Path) -> Option<Found> {
     let local = inside.starts_with(LOCAL);
     let inside = inside.strip_prefix(LOCAL).unwrap_or(inside).to_str()?;
     let kind = match inside.split_once('/') {
-        None if inside == PROJECT_FILE => Kind::Project,
+        None if inside == MAIN => Kind::Project,
         None if inside == SKIPS => Kind::Skips,
         None => return None,
         Some((shelf, name)) => {
@@ -204,7 +202,7 @@ fn level(folder: &Path, local: bool, listed: &mut Listed) -> io::Result<()> {
             continue;
         }
         let kind = match text {
-            PROJECT_FILE => Kind::Project,
+            MAIN => Kind::Project,
             SKIPS => Kind::Skips,
             _ if is_left_alone(text) => continue,
             LOCAL | SCRIPTS if !local => continue,
@@ -263,9 +261,9 @@ fn stray(name: &str, folder: bool) -> String {
     if folder {
         format!("a folder here is one of {known}, {LOCAL} and {SCRIPTS}")
     } else if name.ends_with(".yaml") || name.ends_with(".yml") {
-        format!("a file here is {PROJECT_FILE} or {SKIPS}; the others stand in {known}")
+        format!("a file here is {MAIN} or {SKIPS}; the others stand in {known}")
     } else {
-        format!("a file here is {PROJECT_FILE} or {SKIPS}; put a program in {SCRIPTS}/")
+        format!("a file here is {MAIN} or {SKIPS}; put a program in {SCRIPTS}/")
     }
 }
 
@@ -278,7 +276,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let shelf = dir.path().join(Shelf::Boundaries.name());
         std::fs::create_dir(&shelf).unwrap();
-        for name in [".tmpAb12", ".api.yaml.swp", ".#api.yaml", "api.yaml~", "api.yml"] {
+        for name in [
+            ".tmpAb12",
+            ".api.yaml.swp",
+            ".#api.yaml",
+            "api.yaml~",
+            "api.yml",
+        ] {
             std::fs::write(shelf.join(name), "").unwrap();
             std::fs::write(dir.path().join(name), "").unwrap();
         }
@@ -286,6 +290,9 @@ mod tests {
         assert_eq!(listed.files, []);
         let strays = listed.strays.iter().map(|(path, _)| path.clone());
         let typo = "api.yml";
-        assert_eq!(strays.collect::<Vec<_>>(), [dir.path().join(typo), shelf.join(typo)]);
+        assert_eq!(
+            strays.collect::<Vec<_>>(),
+            [dir.path().join(typo), shelf.join(typo)]
+        );
     }
 }

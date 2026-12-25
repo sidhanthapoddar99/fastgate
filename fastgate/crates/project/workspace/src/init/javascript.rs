@@ -3,6 +3,7 @@
 
 use super::links::Project;
 use super::script::{Call, call};
+use super::tools::usual_tests;
 use super::tree::{Tree, folder, upward, within};
 use super::{Scan, Tests};
 use crate::config::form::facts::is_test;
@@ -57,7 +58,9 @@ pub(super) fn find(scan: &mut Scan<'_>) {
             .iter()
             .any(|(other, _)| other != file && within(other, at));
         if !(others && is_workspace(&scan.tree, at, manifest)) {
-            scan.without_tests(language(&scan.tree, at), file, &CODE);
+            let language = language(&scan.tree, at);
+            let tool = usual_tests(&scan.facts, language, at);
+            scan.without_tests((language, tool), file, &CODE);
         }
     }
 }

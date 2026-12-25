@@ -231,7 +231,7 @@ fn declared(loaded: &Loaded, candidates: &Candidates<'_>, records: &Records<'_>)
     let spells = |name: &str| {
         let mut globs: Vec<_> = own(loaded, name).cloned().collect();
         if scope(loaded, name).is_some() {
-            let file = Path::new(fastgate_workspace::config::PROJECT_FILE);
+            let file = Path::new(fastgate_base::config_files::OLD_MAIN);
             let includes = includes(&loaded.project, &loaded.compiled, name).into_iter();
             globs.extend(includes.map(|glob| Pattern::in_file(glob, file)));
         }

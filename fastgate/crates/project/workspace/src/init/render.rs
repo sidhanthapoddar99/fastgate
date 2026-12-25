@@ -9,7 +9,6 @@ use crate::config::form::SINCE;
 use crate::config::form::facts::{Facts, Globs};
 use crate::config::form::keys::boundary::TestTool;
 use crate::config::form::yaml::{Comment, Map, Yaml, document};
-use crate::config::keys::target::Runner;
 use std::collections::BTreeSet;
 
 pub(super) fn found(scan: Scan<'_>, lanes: &[Lane]) -> Found {
@@ -66,30 +65,28 @@ fn boundary(facts: &Facts<'_>, part: &Part, lane: &Lane) -> Map {
         let root = if part.at().is_empty() { "." } else { part.at() };
         map.put("root", root);
     }
-    tests(&mut map, facts, part);
+    tests(&mut map, facts, part, lane);
     map
 }
 
 /// What the reader of the config would not do by itself.
-fn tests(map: &mut Map, facts: &Facts<'_>, part: &Part) {
+fn tests(map: &mut Map, facts: &Facts<'_>, part: &Part, lane: &Lane) {
     let usual = usual_tests(facts, part.language, part.at());
     match &part.tests {
         Tests::Suite(suite) => {
             let unit = group(suite, usual == part.runner);
-            if !unit.is_empty() || usual.is_none() {
+            // The usual group looks in the part's own folder only.
+            if !unit.is_empty() || usual.is_none() || !lane.is_alone(part) {
                 map.put("test", one("unit", unit));
             }
         }
-        // A tool that finds its test files by their names finds none here, but Cargo starts anyway.
-        Tests::None if usual == Some(Runner::Rust) => {
-            let why = "it has no test yet; take this line out once it has one";
-            map.put_with("test", Map::default(), beside(why));
-        }
-        Tests::None => {}
+        // A tool that finds its test files by their names finds none here.
+        Tests::Unnamed(_) => {}
+        Tests::Off(why) => map.put_with("test", false, beside(why)),
         Tests::Command(run) => {
             if usual.is_some() {
                 let why = "the project's own command below runs them";
-                map.put_with("test", Map::default(), beside(why));
+                map.put_with("test", false, beside(why));
             }
             map.put("custom", one("test", command(part.at(), run)));
         }

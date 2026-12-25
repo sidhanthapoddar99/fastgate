@@ -6,12 +6,13 @@
 use super::choices::{Def, Spot, label};
 use crate::commands::tui::settings;
 use crate::frame::spec::Failure;
+use fastgate_base::config_files::MAIN;
 use fastgate_base::fs::atomic;
 use fastgate_base::fs::regular::{self, Refused};
 use fastgate_diag::{Diagnostic, Location, Severity, codes::config as code};
 use fastgate_store::{Home, Located};
 use fastgate_workspace::config::edit::{self, ByHand, Edit, Setting};
-use fastgate_workspace::config::form::home::{FILE, checked, old_alone, wants_migration};
+use fastgate_workspace::config::form::home::{checked, old_alone, wants_migration};
 use std::path::{Path, PathBuf};
 
 /// The longest settings file read; one that a person writes is far shorter.
@@ -37,7 +38,7 @@ impl Now {
             return Err(why.into());
         }
         let theme = settings::saved_theme(root)?;
-        let path = root.join(FILE);
+        let path = root.join(MAIN);
         let text = match regular::read(&path, MAX_BYTES) {
             Ok(bytes) => String::from_utf8(bytes.unwrap_or_default())
                 .map_err(|_| unusable(&path, "it is not UTF-8"))?,
@@ -83,8 +84,8 @@ impl Change {
         match (self.spot, &self.to) {
             (Spot::View, Some(to)) => format!("tui.toml: {name} = \"{}\"", label(to)),
             (Spot::View, None) => format!("tui.toml: remove {name}, so the default holds"),
-            (Spot::Home(_), Some(to)) => format!("{FILE}: {name}: {to}"),
-            (Spot::Home(_), None) => format!("{FILE}: remove {name}, so the default holds"),
+            (Spot::Home(_), Some(to)) => format!("{MAIN}: {name}: {to}"),
+            (Spot::Home(_), None) => format!("{MAIN}: remove {name}, so the default holds"),
         }
     }
 }
@@ -155,7 +156,7 @@ pub(super) fn write(
     });
     let edits: Vec<Edit<'_>> = edits.collect();
     if !edits.is_empty() {
-        let path = home.root().join(FILE);
+        let path = home.root().join(MAIN);
         let text = edit::edited(&now.text, &edits).map_err(|why| by_hand(&path, &why))?;
         checked(&text, &path).map_err(Failure)?;
         // The write has landed even when its folder flush failed; a setting lost to a power cut

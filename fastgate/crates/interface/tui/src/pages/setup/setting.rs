@@ -2,18 +2,9 @@
 
 use crate::catalogue::{Entry, From, Held, Kind, Layer};
 use crate::cx::Cx;
-use fastgate_status::ConfigRow;
-
-/// The source the status document gives a value that nobody set.
-const BUILT_IN: &str = "built-in default";
-
-/// Whether someone set a row of the status document's settings.
-pub(crate) fn changed(row: &ConfigRow) -> bool {
-    row.source != BUILT_IN
-}
 
 /// Where a value comes from, in a word or two: `global`, `project local`, `default`,
-/// `FASTGATE_TIER`, `--set`, or another file of the project by its name.
+/// `FASTGATE_LIMIT`, `--set`, or another file of the project by its name.
 pub(super) fn from(cx: &Cx<'_>, root: Option<&str>, held: &Held) -> String {
     match &held.from {
         From::Default => "default".to_owned(),

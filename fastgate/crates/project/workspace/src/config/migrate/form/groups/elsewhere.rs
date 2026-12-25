@@ -1,11 +1,14 @@
 //! Tests that lie or run outside their boundary. An old target could test any file from any folder.
 //! In the new form a boundary owns its tests, and its `root` is a folder of the project.
 
+use super::top::code;
+use crate::config::form::facts::is_test;
 use crate::config::form::yaml::{Comment, Item, Map, Yaml};
 use crate::config::migrate::form::draft::Draft;
 use crate::config::migrate::form::note::NoteKind;
-use crate::config::migrate::form::plan::cover::{Globs, inside};
-use crate::config::migrate::form::plan::{Plan, Planned};
+use crate::config::migrate::form::plan::cover::{Globs, original};
+use crate::config::migrate::form::plan::role::by_name;
+use crate::config::migrate::form::plan::{Member, Plan, Planned};
 use std::collections::BTreeSet;
 
 pub(super) fn write(draft: &mut Draft<'_>, plan: &Plan<'_>, pages: &mut [Map]) {
@@ -62,60 +65,26 @@ fn copies(draft: &mut Draft<'_>, boundary: &Planned<'_>, page: &mut Map) {
     draft.note(NoteKind::Changed, &member.target.source, text);
 }
 
-/// The folder of the project that `copy` is a copy of: no file of the project lies in `copy`, and
-/// the end of its name is a folder with files.
-fn original(paths: &[String], copy: &str) -> Option<String> {
-    let there = |folder: &str| {
-        paths
-            .iter()
-            .any(|path| path != folder && inside(path, folder))
-    };
-    if there(copy) {
-        return None;
-    }
-    let ends = copy.match_indices('/').map(|(at, _)| &copy[at + 1..]);
-    ends.into_iter().find(|end| there(end)).map(str::to_owned)
-}
-
 /// A boundary's group takes only files that the boundary owns, so it owns its tests from now on.
 /// Another boundary may own the same files.
 fn tests(draft: &mut Draft<'_>, boundary: &Planned<'_>, page: &mut Map) {
-    let Some(Yaml::Map(groups)) = page.get("test") else {
+    let Some(Yaml::List(mut own)) = page.get("paths").cloned() else {
         return;
     };
-    let lists = groups.fields.iter().filter_map(|group| match &group.value {
-        Yaml::Map(map) => match map.get("files") {
-            Some(Yaml::List(files)) => Some((group.key.clone(), words(files))),
-            _ => None,
-        },
-        _ => None,
-    });
-    let lists: Vec<_> = lists.collect();
-    let Some(Yaml::List(own)) = page.get("paths") else {
-        return;
-    };
-    let mut own = own.clone();
-    for (group, files) in lists {
-        let chosen = Globs::new(files.iter().map(String::as_str));
-        let owned = words(&own);
-        let owned = Globs::new(owned.iter().map(String::as_str));
-        let mut foreign = BTreeSet::new();
-        for path in draft
-            .old
-            .paths
-            .iter()
-            .filter(|path| chosen.holds(path) && !owned.holds(path))
-        {
-            let by = files
-                .iter()
-                .find(|glob| Globs::new([glob.as_str()]).holds(path));
-            foreign.extend(by.cloned());
-        }
+    for member in boundary.members.iter().filter(|member| !member.custom) {
+        let group = page
+            .map_mut("test")
+            .and_then(|groups| groups.map_mut(&member.name));
+        let files = match group.and_then(|group| group.get("files").cloned()) {
+            Some(Yaml::List(files)) => words(&files),
+            _ => Vec::new(),
+        };
+        let foreign = foreign(draft, member, &files, &words(&own));
         if foreign.is_empty() {
             continue;
         }
         let mut comment = Comment {
-            above: vec![format!("Tests of the group `{group}`")],
+            above: vec![format!("Tests of the group `{}`", member.name)],
             beside: None,
         };
         for glob in &foreign {
@@ -130,11 +99,41 @@ fn tests(draft: &mut Draft<'_>, boundary: &Planned<'_>, page: &mut Map) {
             named.join(", "),
             boundary.name
         );
-        let member = boundary.members.iter().find(|member| member.name == group);
-        let source = member.map_or(&boundary.def.source, |member| &member.target.source);
-        draft.note(NoteKind::Changed, source, text);
+        draft.note(NoteKind::Changed, &member.target.source, text);
     }
     page.put("paths", Yaml::List(own));
+}
+
+/// What the group tests beyond the boundary's files: its own globs that reach other files, or the
+/// tests that the tool found by itself in the folder where it started.
+fn foreign(
+    draft: &Draft<'_>,
+    member: &Member<'_>,
+    files: &[String],
+    own: &[String],
+) -> BTreeSet<String> {
+    let def = &member.target.value;
+    let start = code(draft.old, def);
+    let start = original(&draft.old.paths, &start).unwrap_or(start);
+    let chosen = match files {
+        [] => Globs::new([start.as_str()]),
+        files => Globs::new(files.iter().map(String::as_str)),
+    };
+    let owned = Globs::new(own.iter().map(String::as_str));
+    let paths = draft.old.paths.iter();
+    let paths = paths.filter(|path| chosen.holds(path) && !owned.holds(path));
+    if files.is_empty() {
+        return paths
+            .filter(|path| by_name(def.runner) && is_test(def.runner, path))
+            .cloned()
+            .collect();
+    }
+    let each: Vec<_> = files
+        .iter()
+        .map(|glob| (glob, Globs::new([glob.as_str()])))
+        .collect();
+    let by = paths.filter_map(|path| each.iter().find(|(_, one)| one.holds(path)));
+    by.map(|(glob, _)| (*glob).clone()).collect()
 }
 
 fn words(items: &[Item]) -> Vec<String> {

@@ -69,7 +69,7 @@ language: rust
 == shell
 paths: [shell/**]
 language: rust
-test: {}  # it has no test yet; take this line out once it has one
+test: false  # it has no test yet; take this line out once it has one
 ";
     assert_eq!(boundaries(&found), want);
 }

@@ -1,9 +1,11 @@
 //! Python: each folder with pytest's own settings, or with pytest among its dependencies, and a
-//! test file, and each other project that a tool of the repository checks.
+//! test file, and each other project that a tool of the repository checks. A `conftest.py` and a list
+//! of requirements show pytest too.
 
 use super::links::Project;
-use super::tree::{folder, join, within};
+use super::tree::{Tree, folder, join, name, within};
 use super::{Scan, Suite};
+use crate::config::form::facts::Brings;
 use crate::config::form::keys::words::Language;
 use crate::config::keys::target::Runner;
 use crate::imports::python::is_test_file;
@@ -23,9 +25,10 @@ pub(super) fn find(scan: &mut Scan<'_>) {
     for (file, _) in SETTINGS {
         dirs.extend(scan.tree.named(file).into_iter().map(folder));
     }
+    let lists = lists(&scan.tree);
     let mut taken: Vec<&str> = Vec::new();
     for at in dirs {
-        let needed = needs_pytest(scan, at);
+        let needed = needs_pytest(scan, at) || shows_pytest(scan, &lists, at);
         let settings = SETTINGS.iter().find(|(file, start)| {
             let text = scan.tree.read(&join(at, file)).unwrap_or_default();
             let says = |line: &str| line.trim().starts_with(start);
@@ -42,6 +45,14 @@ pub(super) fn find(scan: &mut Scan<'_>) {
             scan.suite(Language::Python, &source, Runner::Pytest, Suite::default());
         }
     }
+    for &file in lists.iter().filter(|file| project_of(file) == folder(file)) {
+        let at = folder(file);
+        let own = |file: &str| is_test_file(file) && !taken.iter().any(|above| within(file, above));
+        if scan.tree.under(at).any(own) {
+            taken.push(at);
+            scan.suite(Language::Python, file, Runner::Pytest, Suite::default());
+        }
+    }
     let manifests = scan.tree.named("pyproject.toml");
     for &file in &manifests {
         let at = folder(file);
@@ -51,9 +62,45 @@ pub(super) fn find(scan: &mut Scan<'_>) {
             .iter()
             .any(|other| *other != file && within(other, at));
         if !(others && text.contains("[tool.uv.workspace]")) {
-            scan.without_tests(Language::Python, file, &[".py"]);
+            let tool = shows_pytest(scan, &lists, at).then_some(Runner::Pytest);
+            scan.without_tests((Language::Python, tool), file, &[".py"]);
         }
     }
+}
+
+/// Whether pytest shows in the folder's project without being one of its dependencies.
+fn shows_pytest(scan: &Scan<'_>, lists: &[&str], at: &str) -> bool {
+    let listed = |file: &&str| within(project_of(file), at) || within(at, project_of(file));
+    scan.facts.brings(at, Runner::Pytest) == Brings::Yes
+        || lists.iter().any(listed)
+        || scan.tree.under(at).any(|file| name(file) == "conftest.py")
+}
+
+/// Whether a file or a folder with this name holds requirements.
+fn is_list(name: &str) -> bool {
+    name.contains("requirements")
+}
+
+/// The folder of the project that a list of requirements is for.
+fn project_of(list: &str) -> &str {
+    let at = folder(list);
+    if is_list(name(at)) { folder(at) } else { at }
+}
+
+/// The lists of requirements that name pytest, such as `requirements-dev.txt` or
+/// `requirements/dev.txt`, the highest folder first.
+fn lists<'a>(tree: &Tree<'a>) -> Vec<&'a str> {
+    let named = |file: &&str| {
+        let known = is_list(name(file)) || is_list(name(folder(file)));
+        known && file.ends_with(".txt")
+    };
+    let asks = |file: &&str| {
+        let text = tree.read(file).unwrap_or_default();
+        text.lines().any(|line| package(line) == "pytest")
+    };
+    let mut lists: Vec<_> = tree.under("").filter(named).filter(asks).collect();
+    lists.sort_by_key(|file| file.matches('/').count());
+    lists
 }
 
 /// Whether the folder's project depends on pytest. The project is kept for the links.

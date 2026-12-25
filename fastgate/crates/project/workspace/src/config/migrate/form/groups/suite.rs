@@ -2,12 +2,14 @@
 
 use super::{Leaf, top};
 use crate::config::de::Sourced;
+use crate::config::form::facts::{Facts, Globs};
 use crate::config::form::keys::words::Language;
 use crate::config::form::yaml::{Map, Yaml};
 use crate::config::keys::target::{RunIgnored, Runner, TargetDef, WebRuntime};
 use crate::config::migrate::form::braces;
 use crate::config::migrate::form::draft::Draft;
 use crate::config::migrate::form::note::NoteKind;
+use crate::config::migrate::form::old::Old;
 use crate::config::migrate::form::plan::cover::{folder, joined};
 use crate::config::migrate::form::plan::role::language;
 use crate::config::migrate::form::plan::{Member, Planned};
@@ -23,6 +25,10 @@ pub(super) fn write(
     for (key, list) in [("packages", &def.packages), ("features", &def.features)] {
         let list = draft.list(list);
         draft.put(&mut leaf.map, key, list, &at(key));
+    }
+    // The old check stood in the folder of one package, and the new one starts at the workspace.
+    if let Some(name) = package(draft.old, def).filter(|_| def.packages.is_empty()) {
+        leaf.map.put("packages", vec![name]);
     }
     let flags = draft.list_as(&def.args, |word| braces::word(word));
     draft.put(&mut leaf.map, "flags", flags, &at("args"));
@@ -42,8 +48,8 @@ pub(super) fn write(
             &at("project-file"),
         );
     }
-    let root = top::root(def);
-    if own_root(boundary, member) || root != top::code(def) {
+    let root = top::root(draft.old, def);
+    if own_root(draft.old, boundary, member) || root != top::code(draft.old, def) {
         let root = if root.is_empty() {
             ".".to_owned()
         } else {
@@ -55,12 +61,23 @@ pub(super) fn write(
     lost(draft, member, leaf);
 }
 
+/// The package that a Rust target named by its `Cargo.toml` alone.
+fn package(old: &Old, def: &TargetDef) -> Option<String> {
+    let (folder, _) = def.manifest.as_ref()?.value.rsplit_once('/')?;
+    let tree = Facts::new(&old.root);
+    let workspace = tree.cargo_workspace(folder);
+    let manifest = format!("{folder}/Cargo.toml");
+    let one = Globs::new(std::iter::once(manifest.as_str()));
+    let mut names = tree.cargo_packages(&workspace, &one).into_iter();
+    names.next().filter(|_| workspace != folder)
+}
+
 /// Whether the boundary's tests start in several folders, so each group names its own.
-fn own_root(boundary: &Planned<'_>, member: &Member<'_>) -> bool {
-    let mine = top::code(&member.target.value);
+fn own_root(old: &Old, boundary: &Planned<'_>, member: &Member<'_>) -> bool {
+    let mine = top::code(old, &member.target.value);
     let suites = boundary.members.iter().filter(|other| !other.custom);
     suites
-        .map(|other| top::code(&other.target.value))
+        .map(|other| top::code(old, &other.target.value))
         .any(|root| root != mine)
 }
 
@@ -203,8 +220,8 @@ fn lost(draft: &mut Draft<'_>, member: &Member<'_>, leaf: &mut Leaf) {
         let text = "stands under `reads` now, for the whole group and not for some of its tests";
         draft.note_at(NoteKind::Changed, &at("data-readers"), text);
     }
-    let text = "fastgate gives one address, not one for each pytest worker: let a fixture make a \
-                database for each worker with the login in `ADMIN_URL`";
+    let text = "the group gets one database for the whole program; `ADMIN_URL` lets the tests make \
+                one for each worker";
     draft.note_at(NoteKind::ByHand, &at("worker-urls-env"), text);
     draft.note_at(
         NoteKind::Dropped,

@@ -153,7 +153,9 @@ fn held(places: &Places, node: &Node, names: &[&str], kind: &Kind) -> Held {
 pub(super) fn in_force(values: &Values<'_>, places: &Places, at: &Address) -> Option<Held> {
     let names = at.names();
     let set = values.set(&names);
-    let layer = Layer::ALL.into_iter().find(|l| places::kind(*l, at).is_some())?;
+    let layer = Layer::ALL
+        .into_iter()
+        .find(|l| places::kind(*l, at).is_some())?;
     let kind = kind(layer, at, &set)?;
     if let Some(node) = set.first() {
         return Some(held(places, node, &names, &kind));
@@ -172,7 +174,8 @@ pub(super) fn in_force(values: &Values<'_>, places: &Places, at: &Address) -> Op
 fn line(value: &Json, kind: &Kind) -> String {
     match value {
         Json::Array(items) if *kind == Kind::Other && items.iter().any(Json::is_object) => {
-            format!("{} entries", items.len())
+            let word = if items.len() == 1 { "entry" } else { "entries" };
+            format!("{} {word}", items.len())
         }
         Json::Array(items) => {
             let items: Vec<String> = items.iter().map(|item| line(item, kind)).collect();
