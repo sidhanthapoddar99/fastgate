@@ -183,7 +183,7 @@ test:
 ```
 
 - Write `reads` when some checks open the doc. Write a `!` line in `.fastignore` when it shall count wherever `paths` holds it.
-- A file that Git ignores needs its full name in `reads`. A glob does not reach it.
+- Write the full name of a file that Git ignores into `reads`. A glob reaches no such file for a recipe or a service, and for a check none in a folder that a tool fills, such as `.venv`, `node_modules` or `target`.
 
 `.fastignore` changes what counts for every check. It has Git's own syntax: a line leaves files out, and a line with `!` takes some in, also docs:
 

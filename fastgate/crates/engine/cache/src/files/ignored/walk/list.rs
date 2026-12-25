@@ -224,11 +224,13 @@ impl Walk<'_> {
         let at = format!("{path}/{}", child.name);
         let rules = &self.look.exclude;
         if rules.skips(at.as_ref(), child.folder)
-            && !self.globs.lifts(&at, child.folder || child.link, rules)
+            && !self
+                .globs(&at)
+                .lifts(&at, child.folder || child.link, rules)
         {
             return Ok(false);
         }
-        let declared = child.link && self.globs.declared(&at, true);
+        let declared = child.link && self.globs(&at).declared(&at, true);
         if child.link {
             child.folder_link = match fs::metadata(self.look.root.join(&at)) {
                 Ok(target) => target.is_dir(),
