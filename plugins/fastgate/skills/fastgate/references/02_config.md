@@ -57,7 +57,7 @@ That is enough for lint, format, type check and all tests of `services/api`. Add
 
 ### `{name}` in a text
 
-`{NAME}` takes a value of `args`, `request` or `env` of the same file, and in a group of tests also a name that one of its services exports. `{project}` is the full path of the checkout. It never counts for a pass, so all worktrees share passes.
+`{NAME}` takes a value of `args`, `request` or `env` of the same file, and in a group of tests also a name that one of its services exports. `{project}` is the full path of the checkout, in `env`, `args`, `run` and the `flags` of tests. It never counts for a pass, so all worktrees share passes.
 
 - **Write quotes around it:** `env: { URL: "http://127.0.0.1:{PORT}" }`. Without them, `{seed}` alone is a map in YAML, and the error says so.
 - `{{` and `}}` are braces. Docker's `{{.Id}}` is `"{{{{.Id}}}}"`.
@@ -108,7 +108,7 @@ A list is replaced as a whole, and `env` and `args` are merged by their names. T
 | `merge` | for `fastgate merge`: `into`, the branch that takes the work; `version`, a command that sets the versions; `after`, a command once the merge landed. `03_commands.md` § `fastgate merge` |
 | `vulnerabilities` | § Known vulnerabilities |
 | `quiet` | warnings to switch off, § Warnings |
-| `strict` | `[unowned-code]`: a changed or new file that belongs to no boundary makes the gate red, and the gate names it. Put it in a boundary, or in `.fastignore`. Documents don't count |
+| `strict` | `[unowned-code]`: a changed or new file that belongs to no boundary makes the gate red, and the gate names it. Put it in a boundary, or in `.fastignore`. Documents don't count, nor does a file only for Git or an editor, such as `.editorconfig`. A file that every test counts, such as `.gitignore` or a lock file at the top, needs no boundary |
 
 `checks` holds for lint, format, type check, every test and `custom`. A boundary or a group writes one of these again only for an exception:
 

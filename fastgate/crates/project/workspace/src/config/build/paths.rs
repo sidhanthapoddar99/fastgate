@@ -45,14 +45,19 @@ impl<'a> Paths<'a> {
         }
     }
 
+    /// What stands for `{root}`. A checkout whose path is not valid text keeps the word, because no
+    /// other text names it.
+    pub(super) fn root_text(&self) -> &str {
+        self.root.to_str().unwrap_or(ROOT_WORD)
+    }
+
     /// `env` as a child gets it, with `{root}` replaced by the checkout's own path. Every reader of
-    /// a target's or a step's variables gets them from here, so none can meet the word itself. A
-    /// checkout whose path is not valid text keeps the word, because no other text names it.
+    /// a target's or a step's variables gets them from here, so none can meet the word itself.
     pub(super) fn rooted(
         &self,
         env: &BTreeMap<String, Sourced<String>>,
     ) -> BTreeMap<String, String> {
-        let root = self.root.to_str().unwrap_or(ROOT_WORD);
+        let root = self.root_text();
         env.iter()
             .map(|(name, text)| (name.clone(), text.value.replace(ROOT_WORD, root)))
             .collect()

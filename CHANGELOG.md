@@ -34,7 +34,7 @@ Added
 - **A choice of Rust tests by name:** `only` picks modules or parts of names, `except` leaves some out, and both take several. So two groups can share a package.
 - `reuse` says which earlier passes count, `true`, `whole` or `false`, for the project, for a boundary or for one check.
 - **`fastgate check` names a forgotten `uses`** (`FG2068`): a Python, TypeScript or JavaScript test imports a file of a boundary that its own does not use, or a file that no boundary has. An edit to that file starts none of these tests, in 0.8.1 too, so write the line that the message names.
-- `strict: [unowned-code]` makes the gate red for a changed or new file that belongs to no boundary. Documents and files in `.fastignore` don't count.
+- `strict: [unowned-code]` makes the gate red for a changed or new file that belongs to no boundary. Documents, files in `.fastignore` and files such as `.gitignore` don't count.
 - `fastgate config schema` has a schema for each kind of file: `--boundary`, `--language <name>`, `--recipe`, `--resource`, `--skip` and `--home`.
 - **The skill is written anew for this form,** with pages on boundaries, recipes and resources, a page on moving from 0.8, templates for twelve kinds of project, and files that show every option with its normal value.
 

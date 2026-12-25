@@ -1,6 +1,7 @@
 //! Projects in the form of `.fastgate/`: what their files say, and which checks come out.
 
 mod boundary;
+mod checkout;
 mod checks;
 mod counts;
 #[cfg(feature = "schema")]

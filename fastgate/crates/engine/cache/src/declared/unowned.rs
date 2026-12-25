@@ -19,6 +19,12 @@ struct Leading<'a> {
     changed: &'a str,
 }
 
+/// Whether every target counts the file at `path`, from the project's folder, so that a change of it
+/// selects them all, whichever boundary has it.
+pub fn of_every_target(path: &str) -> bool {
+    super::listing::everywhere(Path::new(""), Path::new(path))
+}
+
 /// Each target that counts one of the paths `changed` in such a way, with the first such path and
 /// how it counts. `links` are the listed links that are no change, and every path is relative to
 /// the checkout's top. A path in `untracked` is one that Git would add. `whole` says whether the

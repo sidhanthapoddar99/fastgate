@@ -13,7 +13,7 @@
 mod filter;
 mod ignored;
 pub use filter::{Filter, Scope};
-pub use ignored::{Tracking, default_ignored, default_ignored_as, is_code, is_doc};
+pub use ignored::{Tracking, default_ignored, default_ignored_as, is_code, is_doc, is_for_editors};
 
 use crate::config::project::{BoundaryDef, ProjectFile};
 use crate::select::Compiled;
