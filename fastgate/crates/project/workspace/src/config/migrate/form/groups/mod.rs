@@ -79,7 +79,7 @@ pub(super) fn write(
     }
     reads::add(draft, plan, &mut leaves, languages);
     choice::write(draft, plan, &mut leaves, languages);
-    let checks = wide::write(draft, plan, &mut leaves, pages);
+    let checks = wide::write(draft, plan, &mut leaves, pages, languages);
     for leaf in leaves {
         put(plan, pages, leaf);
     }

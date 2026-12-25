@@ -33,7 +33,7 @@ struct Lines {
 }
 
 impl Comments {
-    pub fn add(&mut self, file: &Path, text: &str) {
+    pub(crate) fn add(&mut self, file: &Path, text: &str) {
         let yaml = file.extension().is_some_and(|e| e == "yaml" || e == "yml");
         let found = if yaml { in_yaml(text) } else { in_toml(text) };
         let mut lines = Lines::default();
@@ -51,7 +51,7 @@ impl Comments {
 
     /// The first comment of a file, when an empty line parts it from the first setting: it is
     /// about the file.
-    pub fn header(&mut self, file: &Path) -> Vec<String> {
+    pub(crate) fn header(&mut self, file: &Path) -> Vec<String> {
         let Some(lines) = self.files.get_mut(file) else {
             return Vec::new();
         };
@@ -70,7 +70,7 @@ impl Comments {
     }
 
     /// The comment above and beside the line of `source`, once.
-    pub fn take(&mut self, source: &Source) -> Comment {
+    pub(crate) fn take(&mut self, source: &Source) -> Comment {
         let Source::File { file, line, .. } = source else {
             return Comment::default();
         };
@@ -90,7 +90,7 @@ impl Comments {
     }
 
     /// The comment of `source` for a line that is written more than once. It counts as taken.
-    pub fn copy(&mut self, source: &Source) -> Comment {
+    pub(crate) fn copy(&mut self, source: &Source) -> Comment {
         let comment = self.take(source);
         let place = format!("{source}");
         if !comment.is_empty() {
@@ -101,7 +101,7 @@ impl Comments {
     }
 
     /// What nobody took, one entry for each group of lines.
-    pub fn left(&self) -> Vec<Left> {
+    pub(crate) fn left(&self) -> Vec<Left> {
         let mut left: Vec<Left> = Vec::new();
         for (file, lines) in &self.files {
             let mut all: Vec<_> = lines.alone.iter().chain(&lines.beside).collect();
@@ -199,7 +199,7 @@ mod tests {
 
     #[test]
     fn a_yaml_comment_starts_outside_quotes() {
-        assert_eq!(yaml_comment("run: [sh, \"# no\"]  # yes"), Some(20));
+        assert_eq!(yaml_comment("run: [sh, \"# no\"]  # yes"), Some(19));
         assert_eq!(yaml_comment("url: a#b"), None);
         assert_eq!(yaml_comment("- don't # yes"), Some(8));
     }

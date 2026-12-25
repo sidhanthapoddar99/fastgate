@@ -6,9 +6,10 @@ use super::note::NoteKind;
 use super::plan::cover::Globs;
 use crate::config::de::Sourced;
 use crate::config::form::yaml::{Item, Map, Yaml};
+use crate::boundary::is_doc;
 use crate::config::keys::boundaries::Docs;
 
-const IGNORE: &str = ".fastignore";
+pub(super) const IGNORE: &str = ".fastignore";
 
 /// The new `.fastignore`, when it changes. Its own lines stay as they are.
 pub(super) fn ignore(draft: &mut Draft<'_>) {
@@ -26,21 +27,28 @@ pub(super) fn ignore(draft: &mut Draft<'_>) {
     parts.push(("Never counts", never));
     let new = project.selection.ignore_untracked.iter().map(line).collect();
     parts.push(("New files that never count", new));
-    let mut counts: Vec<String> = project.include.iter().map(back).collect();
-    for def in project.boundary.values() {
-        let own = Globs::new(def.value.paths.iter().map(|glob| glob.value.as_str()));
-        let outside = def.value.include.iter();
-        let outside = outside.filter(|glob| !Globs::new([glob.value.as_str()]).may_meet(&own));
-        counts.extend(outside.map(back));
-    }
-    parts.push(("Counts, although Git ignores it", counts));
-    parts.push(("These docs count", docs(draft)));
+    let of_boundaries = project.boundary.values().flat_map(|def| {
+        let own: Vec<&str> = def.value.ignore.iter().map(|glob| glob.value.as_str()).collect();
+        def.value.include.iter().filter(move |glob| !only_own(&glob.value, &own))
+    });
+    let counts: Vec<_> = project.include.iter().chain(of_boundaries).collect();
+    let (of_docs, others): (Vec<_>, Vec<_>) =
+        counts.into_iter().partition(|glob| is_doc(&sample(&glob.value)));
+    parts.push(("Counts, although Git ignores it", others.into_iter().map(back).collect()));
+    let mut of_docs: Vec<String> = of_docs.into_iter().map(back).collect();
+    of_docs.extend(docs(draft));
+    parts.push(("These docs count, because tests read them", of_docs));
     let mut text = old.files.get(std::path::Path::new(IGNORE)).cloned().unwrap_or_default();
     let known: Vec<String> = text.lines().map(|line| line.trim().to_owned()).collect();
     let before = text.len();
     for (title, lines) in parts {
-        let mut lines: Vec<String> = lines.into_iter().filter(|line| !known.contains(line)).collect();
-        lines.dedup();
+        let mut new: Vec<String> = Vec::new();
+        for line in lines {
+            if !known.contains(&line) && !new.contains(&line) {
+                new.push(line);
+            }
+        }
+        let lines = new;
         if lines.is_empty() {
             continue;
         }
@@ -52,6 +60,20 @@ pub(super) fn ignore(draft: &mut Draft<'_>) {
     if text.len() != before {
         draft.plain.insert(IGNORE.to_owned(), text);
     }
+}
+
+/// Whether a boundary's `include` only took back what its own `ignore` left out. Then its `paths`
+/// say it all. Every other one names files that Git or the rule for docs leaves out.
+fn only_own(glob: &str, ignored: &[&str]) -> bool {
+    let name = glob.rsplit('/').next().unwrap_or_default();
+    let named = name.rsplit_once('.').is_some_and(|(_, extension)| !extension.contains(['*', '?', '{', '[']));
+    let own = Globs::new(ignored.iter().copied());
+    named && !is_doc(&sample(glob)) && Globs::new([glob]).may_meet(&own)
+}
+
+/// A path that the glob names.
+fn sample(glob: &str) -> String {
+    glob.replace(['*', '?'], "x")
 }
 
 /// Lines that count documentation again, for the project or below the paths of one boundary.

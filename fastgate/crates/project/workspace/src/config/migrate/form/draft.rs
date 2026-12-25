@@ -19,7 +19,7 @@ pub(super) struct Page {
 }
 
 impl Page {
-    pub fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         document(&self.header, &self.body)
     }
 }
@@ -37,7 +37,7 @@ pub(super) struct Draft<'a> {
 }
 
 impl<'a> Draft<'a> {
-    pub fn new(old: &'a Old) -> Self {
+    pub(crate) fn new(old: &'a Old) -> Self {
         Self {
             old,
             comments: old.comments(),
@@ -48,7 +48,7 @@ impl<'a> Draft<'a> {
         }
     }
 
-    pub fn page(&mut self, path: impl Into<String>, header: Vec<String>, body: impl Into<Yaml>) {
+    pub(crate) fn page(&mut self, path: impl Into<String>, header: Vec<String>, body: impl Into<Yaml>) {
         let body = body.into();
         if !body.is_empty() {
             self.pages.insert(path.into(), Page { header, body });
@@ -56,7 +56,7 @@ impl<'a> Draft<'a> {
     }
 
     /// Names an old setting by its place.
-    pub fn note(&mut self, kind: NoteKind, source: &Source, text: impl Into<String>) {
+    pub(crate) fn note(&mut self, kind: NoteKind, source: &Source, text: impl Into<String>) {
         let (file, line) = match source {
             Source::File { file, line, .. } => (Some(file.clone()), Some(*line)),
             _ => (None, None),
@@ -74,18 +74,18 @@ impl<'a> Draft<'a> {
     }
 
     /// Names the old setting at `path`, when a file set it.
-    pub fn note_at(&mut self, kind: NoteKind, path: &[&str], text: impl Into<String>) {
+    pub(crate) fn note_at(&mut self, kind: NoteKind, path: &[&str], text: impl Into<String>) {
         if let Some(source) = self.entry(path).map(|entry| entry.key_source.clone()) {
             self.note(kind, &source, text);
         }
     }
 
-    pub fn entry(&self, path: &[&str]) -> Option<&'a Entry> {
+    pub(crate) fn entry(&self, path: &[&str]) -> Option<&'a Entry> {
         self.old.tree.entry(path)
     }
 
     /// The comments above and beside the old setting at `path`.
-    pub fn comment(&mut self, path: &[&str]) -> Comment {
+    pub(crate) fn comment(&mut self, path: &[&str]) -> Comment {
         let Some(entry) = self.entry(path) else {
             return Comment::default();
         };
@@ -100,7 +100,7 @@ impl<'a> Draft<'a> {
 
     /// `key` with `value`, and the comments of the old setting at `path`. An empty list or map is
     /// left out.
-    pub fn put(&mut self, map: &mut Map, key: &str, value: impl Into<Yaml>, path: &[&str]) {
+    pub(crate) fn put(&mut self, map: &mut Map, key: &str, value: impl Into<Yaml>, path: &[&str]) {
         let value = value.into();
         if !value.is_empty() {
             self.put_any(map, key, value, path);
@@ -108,13 +108,13 @@ impl<'a> Draft<'a> {
     }
 
     /// The same, where an empty list says something too.
-    pub fn put_any(&mut self, map: &mut Map, key: &str, value: Yaml, path: &[&str]) {
+    pub(crate) fn put_any(&mut self, map: &mut Map, key: &str, value: Yaml, path: &[&str]) {
         let comment = self.comment(path);
         map.put_with(key, value, comment);
     }
 
     /// `key` with the old value at `path` as it is, when a file set it.
-    pub fn copy(&mut self, map: &mut Map, key: &str, path: &[&str]) {
+    pub(crate) fn copy(&mut self, map: &mut Map, key: &str, path: &[&str]) {
         if let Some(entry) = self.entry(path) {
             let comment = self.comment_of(entry);
             let value = self.value(&entry.node);
@@ -125,11 +125,11 @@ impl<'a> Draft<'a> {
     }
 
     /// A list of words, each with the comment of its own line.
-    pub fn list(&mut self, texts: &[Sourced<String>]) -> Yaml {
+    pub(crate) fn list(&mut self, texts: &[Sourced<String>]) -> Yaml {
         self.list_as(texts, Clone::clone)
     }
 
-    pub fn list_as(&mut self, texts: &[Sourced<String>], new: impl Fn(&String) -> String) -> Yaml {
+    pub(crate) fn list_as(&mut self, texts: &[Sourced<String>], new: impl Fn(&String) -> String) -> Yaml {
         let items = texts.iter().map(|text| Item {
             value: Yaml::Text(new(&text.value)),
             comment: self.comments.take(&text.source),
@@ -138,7 +138,7 @@ impl<'a> Draft<'a> {
     }
 
     /// An old value as it stands, its settings in the order of the file.
-    pub fn value(&mut self, node: &Node) -> Yaml {
+    pub(crate) fn value(&mut self, node: &Node) -> Yaml {
         match &node.value {
             Value::Table(table) => {
                 let mut entries: Vec<_> = table.entries.iter().collect();

@@ -5,10 +5,12 @@ use super::Leaf;
 use super::common::NORMAL;
 use crate::config::form::yaml::{Field, Map, Yaml};
 use crate::config::migrate::form::draft::Draft;
-use crate::config::migrate::form::languages::most;
+use crate::config::form::keys::words::Language;
+use crate::config::migrate::form::languages::{Languages, most};
 use crate::config::migrate::form::note::NoteKind;
 use crate::config::migrate::form::plan::Plan;
 use crate::config::tree::source::Source;
+use std::collections::BTreeMap;
 
 /// Each value with the old key that it had.
 const KEYS: [(&str, &str); 6] = [
@@ -25,10 +27,11 @@ pub(super) fn write(
     plan: &Plan<'_>,
     leaves: &mut [Leaf],
     pages: &mut [Map],
+    languages: &mut Languages,
 ) -> Map {
     let mut checks = Map::lines();
     for key in KEYS {
-        value(draft, leaves, pages, &mut checks, key);
+        value(draft, plan, leaves, (pages, &mut checks, languages), key);
     }
     let env = env(draft, plan, leaves, pages);
     checks.put_full("env", env);
@@ -56,9 +59,9 @@ fn by_boundary(leaves: &[Leaf], boundaries: usize, key: &str) -> Vec<Vec<usize>>
 
 fn value(
     draft: &mut Draft<'_>,
+    plan: &Plan<'_>,
     leaves: &mut [Leaf],
-    pages: &mut [Map],
-    checks: &mut Map,
+    (pages, checks, languages): (&mut [Map], &mut Map, &mut Languages),
     (key, old): (&'static str, &str),
 ) {
     let mine = by_boundary(leaves, pages.len(), key);
@@ -71,16 +74,31 @@ fn value(
     };
     let tops: Vec<Option<Yaml>> = mine.iter().map(|places| common(&values(places))).collect();
     let known: Vec<Yaml> = tops.iter().flatten().cloned().collect();
-    let project = most(&known).filter(|_| key != "when").unwrap_or_else(|| normal(key));
+    let mut project = most(&known).filter(|_| key != "when").unwrap_or_else(|| normal(key));
+    let mut of_language = BTreeMap::new();
+    if key == "case-limit" {
+        of_language = case_limits(plan, &tops);
+        project = match of_language.values().next().cloned() {
+            Some(first) if of_language.values().all(|other| other.same(&first)) => first,
+            _ => normal(key),
+        };
+        of_language.retain(|_, limit| !limit.same(&project));
+        for (language, limit) in &of_language {
+            languages.named(language).put(key, limit.clone());
+        }
+    }
     if !project.same(&normal(key)) {
         checks.put(key, project.clone());
     }
     for (at, places) in mine.iter().enumerate() {
+        let language = plan.boundaries[at].language.map(Language::word);
+        let of_language = language.and_then(|language| of_language.get(language));
+        let project = of_language.unwrap_or(&project);
         let mut holds = project.clone();
         // One group alone keeps its value, unless it has nothing else to say.
         let bare = |place: &usize| leaves[*place].map.is_empty() && !leaves[*place].custom;
         let wide = places.len() > 1 || places.iter().all(bare);
-        if let Some(top) = tops[at].clone().filter(|top| wide && !top.same(&project)) {
+        if let Some(top) = tops[at].clone().filter(|top| wide && !top.same(project)) {
             pages[at].put(key, top.clone());
             holds = top;
         }
@@ -92,6 +110,21 @@ fn value(
             }
         }
     }
+}
+
+/// How long one test of each language may take: what most of its boundaries say, or the one there is.
+fn case_limits(plan: &Plan<'_>, tops: &[Option<Yaml>]) -> BTreeMap<&'static str, Yaml> {
+    let mut all: BTreeMap<&'static str, Vec<Yaml>> = BTreeMap::new();
+    for (boundary, top) in plan.boundaries.iter().zip(tops) {
+        if let (Some(language), Some(top)) = (boundary.language, top) {
+            all.entry(language.word()).or_default().push(top.clone());
+        }
+    }
+    let common = |values: &[Yaml]| match values {
+        [one] => one.clone(),
+        values => most(values).unwrap_or_else(|| normal("case-limit")),
+    };
+    all.into_iter().map(|(language, values)| (language, common(&values))).collect()
 }
 
 /// `env` of the project, of each boundary and of each leaf. Gives back the project's.

@@ -14,10 +14,10 @@ pub(in crate::config::migrate::form) enum CheckKind {
 }
 
 impl CheckKind {
-    pub const ALL: [Self; 3] = [Self::Lint, Self::Format, Self::Typecheck];
+    pub(crate) const ALL: [Self; 3] = [Self::Lint, Self::Format, Self::Typecheck];
 
     /// The key in a boundary and in a language's file.
-    pub const fn key(self) -> &'static str {
+    pub(crate) const fn key(self) -> &'static str {
         match self {
             Self::Lint => "lint",
             Self::Format => "format",

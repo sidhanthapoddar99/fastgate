@@ -6,7 +6,7 @@ use crate::config::form::keys::words::Language;
 use std::collections::BTreeMap;
 
 /// The keys of the language files in the order of the samples.
-const ORDER: [&str; 20] = [
+const ORDER: [&str; 21] = [
     "tools",
     "all-targets",
     "no-deps",
@@ -18,6 +18,7 @@ const ORDER: [&str; 20] = [
     "isolate",
     "mypy-incremental",
     "split",
+    "case-limit",
     "trimpath",
     "preset",
     "configure",
@@ -35,12 +36,16 @@ pub(super) struct Languages {
 }
 
 impl Languages {
-    pub fn of(&mut self, language: Language) -> &mut Map {
-        self.files.entry(language.word()).or_default()
+    pub(crate) fn of(&mut self, language: Language) -> &mut Map {
+        self.named(language.word())
+    }
+
+    pub(crate) fn named(&mut self, language: &'static str) -> &mut Map {
+        self.files.entry(language).or_default()
     }
 
     /// A tool under `tools:`.
-    pub fn tool(&mut self, language: Language, key: &str, tool: Yaml) {
+    pub(crate) fn tool(&mut self, language: Language, key: &str, tool: Yaml) {
         let file = self.of(language);
         if file.get("tools").is_none() {
             file.put("tools", Map::lines());
@@ -51,7 +56,7 @@ impl Languages {
     }
 
     /// Each file by its path in the project.
-    pub fn pages(self) -> impl Iterator<Item = (String, Map)> {
+    pub(crate) fn pages(self) -> impl Iterator<Item = (String, Map)> {
         self.files.into_iter().map(|(name, mut map)| {
             map.sort(&ORDER);
             (format!(".fastgate/languages/{name}.yaml"), map)

@@ -7,7 +7,7 @@ use super::note::NoteKind;
 use crate::config::form::keys::words::Language;
 use crate::config::form::yaml::{Map, Yaml};
 
-const ORDER: [&str; 7] = ["min-version", "id", "checks", "gate", "merge", "vulnerabilities", "quiet"];
+pub(super) const ORDER: [&str; 8] = ["min-version", "id", "checks", "gate", "merge", "vulnerabilities", "quiet", "strict"];
 const CHECKS: [&str; 10] = [
     "limit", "case-limit", "parallel", "fail-fast", "reuse", "wrap", "env", "variables",
     "data-names", "run",

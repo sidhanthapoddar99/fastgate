@@ -1,51 +1,63 @@
 //! Which files a list of globs names, asked of the files that are there. In a project without its
 //! files, such as a config on its own, the fixed first part of each glob decides.
 
-use globset::{Glob, GlobMatcher};
+use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
+use std::cell::RefCell;
+use std::collections::HashMap;
 
 /// The globs of one list, in order. The last one that matches wins.
 #[derive(Debug, Default)]
 pub(in crate::config::migrate::form) struct Globs {
-    lines: Vec<(bool, Vec<GlobMatcher>)>,
+    set: GlobSet,
+    /// Whether each glob of the set takes a file or leaves it out.
+    takes: Vec<bool>,
     fixed: Vec<String>,
+    /// What was answered already: each check of each boundary asks for the same files.
+    known: RefCell<HashMap<String, bool>>,
 }
 
 impl Globs {
-    pub fn new<'a>(globs: impl IntoIterator<Item = &'a str>) -> Self {
+    pub(crate) fn new<'a>(globs: impl IntoIterator<Item = &'a str>) -> Self {
         let mut all = Self::default();
+        let mut set = GlobSetBuilder::new();
         for glob in globs {
             let (takes, glob) = match glob.strip_prefix('!') {
                 Some(glob) => (false, glob),
                 None => (true, glob),
             };
             let glob = glob.trim_start_matches("./").trim_end_matches('/');
-            let whole = [glob.to_owned(), format!("{glob}/**")];
-            let matchers = whole.iter().filter_map(|glob| {
-                let glob = globset::GlobBuilder::new(glob).literal_separator(true).build();
-                glob.ok().as_ref().map(Glob::compile_matcher)
-            });
-            all.lines.push((takes, matchers.collect()));
+            for glob in [glob.to_owned(), format!("{glob}/**")] {
+                if let Ok(glob) = GlobBuilder::new(&glob).literal_separator(true).build() {
+                    set.add(glob);
+                    all.takes.push(takes);
+                }
+            }
             if takes {
                 all.fixed.push(fixed(glob));
             }
         }
+        all.set = set.build().unwrap_or_default();
         all
     }
 
-    pub fn holds(&self, path: &str) -> bool {
-        let hit = |(_, globs): &&(bool, Vec<GlobMatcher>)| globs.iter().any(|g| g.is_match(path));
-        let last = self.lines.iter().rev().find(hit);
-        last.is_some_and(|(takes, _)| *takes)
+    pub(crate) fn holds(&self, path: &str) -> bool {
+        if let Some(known) = self.known.borrow().get(path) {
+            return *known;
+        }
+        let last = self.set.matches(path).into_iter().max();
+        let holds = last.is_some_and(|last| self.takes[last]);
+        self.known.borrow_mut().insert(path.to_owned(), holds);
+        holds
     }
 
     /// Whether both lists can name the same file, judged by their fixed parts.
-    pub fn may_meet(&self, other: &Self) -> bool {
+    pub(crate) fn may_meet(&self, other: &Self) -> bool {
         let one = |mine: &String| other.fixed.iter().any(|theirs| related(mine, theirs));
         self.fixed.iter().any(one)
     }
 
     /// Whether every glob of `other` lies below one of these, judged by the fixed parts.
-    pub fn spans(&self, other: &Self) -> bool {
+    pub(crate) fn spans(&self, other: &Self) -> bool {
         let below = |theirs: &String| self.fixed.iter().any(|mine| inside(theirs, mine));
         !other.fixed.is_empty() && other.fixed.iter().all(below)
     }

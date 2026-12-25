@@ -36,11 +36,11 @@ pub(super) struct Planned<'a> {
 }
 
 impl Planned<'_> {
-    pub fn path(&self) -> String {
+    pub(crate) fn path(&self) -> String {
         format!(".fastgate/boundaries/{}.yaml", self.name)
     }
 
-    pub fn has_tests(&self) -> bool {
+    pub(crate) fn has_tests(&self) -> bool {
         self.members.iter().any(|member| !member.custom)
     }
 }

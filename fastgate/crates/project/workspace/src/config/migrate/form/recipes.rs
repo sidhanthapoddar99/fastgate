@@ -7,8 +7,9 @@ use super::draft::Draft;
 use super::groups::Waits;
 use super::note::NoteKind;
 use super::plan::cover::Globs;
-use crate::config::form::yaml::{Map, Yaml, commands};
+use crate::config::form::yaml::{Field, Map, Yaml, commands};
 use crate::config::keys::target::StepDef;
+use crate::config::tree::source::Source;
 use std::collections::{BTreeMap, BTreeSet};
 
 const BLOCK: [&str; 7] = ["description", "depends-on", "run", "reads", "writes", "env", "limit"];
@@ -37,9 +38,97 @@ pub(super) fn write(draft: &mut Draft<'_>, waits: &mut Waits) {
         }
         waits.blocks.insert(file.clone(), steps.len());
         let mut page = Map::open();
+        shared(draft, &file, &mut page, &mut blocks);
         page.put("blocks", blocks);
         draft.page(path(&file), Vec::new(), page);
     }
+}
+
+/// Moves up what more than half of the blocks have: `env` name by name, and `limit` when all have
+/// the same.
+fn shared(draft: &mut Draft<'_>, file: &str, page: &mut Map, blocks: &mut Map) {
+    let wide = common_env(blocks);
+    for wanted in &wide.fields {
+        let new = lifted(blocks, wanted);
+        if !new.is_empty() {
+            let new: Vec<_> = new.iter().map(|block| format!("`{file}.{block}`")).collect();
+            let text = format!(
+                "`{}` stands at the top of `{file}` now, because most of its blocks have it. So it \
+                 reaches these too: {}",
+                wanted.key,
+                new.join(", ")
+            );
+            draft.note(NoteKind::Changed, &Source::Default, text);
+        }
+    }
+    page.put_full("env", wide);
+    let limits: Vec<Option<Yaml>> = values(blocks, "limit");
+    if let Some(Some(first)) = limits.first()
+        && limits.iter().all(|limit| limit.as_ref().is_some_and(|limit| limit.same(first)))
+    {
+        page.put("limit", first.clone());
+        for block in maps(blocks) {
+            block.1.take("limit");
+        }
+    }
+}
+
+fn maps(blocks: &mut Map) -> impl Iterator<Item = (&String, &mut Map)> {
+    blocks.fields.iter_mut().filter_map(|field| match &mut field.value {
+        Yaml::Map(map) => Some((&field.key, map)),
+        _ => None,
+    })
+}
+
+/// What each block says for `key`.
+fn values(blocks: &Map, key: &str) -> Vec<Option<Yaml>> {
+    let of = |field: &Field| match &field.value {
+        Yaml::Map(block) => block.get(key).cloned(),
+        _ => None,
+    };
+    blocks.fields.iter().map(of).collect()
+}
+
+/// The variables that more than half of the blocks have with one value.
+fn common_env(blocks: &Map) -> Map {
+    let envs = values(blocks, "env");
+    let mut wide = Map::default();
+    for env in envs.iter().flatten() {
+        let Yaml::Map(env) = env else { continue };
+        for field in &env.fields {
+            let has = |other: &&Option<Yaml>| match other {
+                Some(Yaml::Map(other)) => other.get(&field.key).is_some_and(|v| v.same(&field.value)),
+                _ => false,
+            };
+            let count = envs.iter().filter(has).count();
+            if 2 * count > envs.len() && wide.get(&field.key).is_none() {
+                wide.put(&field.key, field.value.clone());
+            }
+        }
+    }
+    wide
+}
+
+/// Takes the variable out of each block that has it. Gives back the blocks that it now reaches
+/// for the first time.
+fn lifted(blocks: &mut Map, wanted: &Field) -> Vec<String> {
+    let mut new = Vec::new();
+    for (name, block) in maps(blocks) {
+        let own = block.map_mut("env").and_then(|env| env.get(&wanted.key).cloned());
+        match own {
+            None => new.push(name.clone()),
+            Some(own) if own.same(&wanted.value) => {
+                if let Some(env) = block.map_mut("env") {
+                    env.take(&wanted.key);
+                }
+            }
+            Some(_) => {}
+        }
+        if block.map_mut("env").is_some_and(|env| env.fields.is_empty()) {
+            block.take("env");
+        }
+    }
+    new
 }
 
 fn path(name: &str) -> String {

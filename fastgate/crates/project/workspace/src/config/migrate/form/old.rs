@@ -2,7 +2,7 @@
 //! it is resolved.
 
 use crate::config::keys::project::ProjectFile;
-use crate::config::load::{EXTRA_FILE, Find, LOCAL_FILE, LoadOptions, Loaded, load, load_given, load_global};
+use crate::config::load::{EXTRA_FILE, Find, LOCAL_FILE, LoadOptions, Loaded, load_given, load_global};
 use crate::config::migrate::form::comments::Comments;
 use crate::config::tree::source::Source;
 use crate::config::tree::{Node, toml_doc};
@@ -28,22 +28,12 @@ pub(super) struct Old {
     pub paths: Vec<String>,
 }
 
-/// Whether the files that a person keeps for themselves count.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Own {
-    With,
-    Without,
-}
-
 impl Old {
-    /// Reads the project whose `fastgate.toml` lies in `root`.
-    pub fn read(root: &Path, own: Own) -> Result<Self, Vec<Diagnostic>> {
+    /// Reads the project whose `fastgate.toml` lies in `root`, without the files that a person keeps
+    /// for themselves.
+    pub(crate) fn read(root: &Path) -> Result<Self, Vec<Diagnostic>> {
         let options = LoadOptions::files_only(Find::File(root.join("fastgate.toml")));
-        let loaded = match own {
-            Own::With => load(&options)?,
-            Own::Without => load_given(&options, blank(root))?,
-        };
-        Self::of(loaded)
+        Self::of(load_given(&options, blank(root))?)
     }
 
     fn of(loaded: Loaded) -> Result<Self, Vec<Diagnostic>> {
@@ -80,7 +70,7 @@ impl Old {
     }
 
     /// The home file in `home`. It has no boundaries, so only its tree counts.
-    pub fn home(home: &Path) -> Result<Self, Vec<Diagnostic>> {
+    pub(crate) fn home(home: &Path) -> Result<Self, Vec<Diagnostic>> {
         let loaded = load_global(home)?;
         let mut files = BTreeMap::new();
         if let Ok(text) = std::fs::read_to_string(&loaded.file) {
@@ -99,7 +89,7 @@ impl Old {
         })
     }
 
-    pub fn comments(&self) -> Comments {
+    pub(crate) fn comments(&self) -> Comments {
         let mut comments = Comments::default();
         for (file, text) in &self.files {
             if file.extension().is_some_and(|e| e == "toml" || e == "yaml") {
@@ -110,7 +100,7 @@ impl Old {
     }
 
     /// The line of the file that `source` names, without the space around it.
-    pub fn line(&self, source: &Source) -> String {
+    pub(crate) fn line(&self, source: &Source) -> String {
         let Source::File { file, line, .. } = source else {
             return String::new();
         };
@@ -120,7 +110,7 @@ impl Old {
     }
 
     /// Whether some file set the value at `path`, so it is no default.
-    pub fn sets(&self, path: &[&str]) -> bool {
+    pub(crate) fn sets(&self, path: &[&str]) -> bool {
         self.tree.at(path).is_some()
     }
 }

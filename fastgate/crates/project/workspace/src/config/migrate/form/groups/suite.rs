@@ -37,8 +37,8 @@ pub(super) fn write(
     if let Some(file) = &def.project_file {
         draft.put(&mut leaf.map, "project", folder(&file.value), &at("project-file"));
     }
-    if own_root(boundary, member) {
-        let root = top::root(def);
+    let root = top::root(def);
+    if own_root(boundary, member) || root != top::code(def) {
         let root = if root.is_empty() { ".".to_owned() } else { root };
         leaf.map.put("root", root);
     }
@@ -48,9 +48,9 @@ pub(super) fn write(
 
 /// Whether the boundary's tests start in several folders, so each group names its own.
 fn own_root(boundary: &Planned<'_>, member: &Member<'_>) -> bool {
-    let mine = top::root(&member.target.value);
+    let mine = top::code(&member.target.value);
     let suites = boundary.members.iter().filter(|other| !other.custom);
-    suites.map(|other| top::root(&other.target.value)).any(|root| root != mine)
+    suites.map(|other| top::code(&other.target.value)).any(|root| root != mine)
 }
 
 /// Which of Cargo's programs run: the chosen ones, or all but the ones that are off.
@@ -95,13 +95,6 @@ fn files(draft: &mut Draft<'_>, member: &Member<'_>, map: &mut Map) {
         let patterns = files.value.patterns.iter().map(|glob| joined(&root, glob));
         let patterns: Vec<_> = patterns.collect();
         draft.put(map, "files", patterns, &at("test-files"));
-        if root != start {
-            let text = format!(
-                "the files are listed in `{root}` and the tests start in `{start}`. When the \
-                 second folder is a copy that a step makes, `files` must name the tests in it"
-            );
-            draft.note_at(NoteKind::ByHand, &at("test-files"), text);
-        }
         return;
     }
     if matches!(language(def.runner), Some(Language::Python | Language::TypeScript)) {

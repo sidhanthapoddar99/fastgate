@@ -6,6 +6,7 @@
 
 mod braces;
 mod checks;
+mod commands;
 mod comments;
 mod draft;
 mod groups;
@@ -18,6 +19,7 @@ mod plan;
 mod project;
 mod recipes;
 mod services;
+mod strict;
 #[cfg(test)]
 mod tests;
 
@@ -26,7 +28,7 @@ use draft::Draft;
 use fastgate_diag::Diagnostic;
 use languages::Languages;
 pub use note::{Note, NoteKind};
-use old::{Old, Own};
+use old::Old;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -44,7 +46,7 @@ pub struct NewForm {
 
 /// The new form of the old config in `root`, for fastgate `version`. It writes nothing.
 pub fn new_form(root: &Path, version: &str) -> Result<NewForm, Vec<Diagnostic>> {
-    let old = Old::read(root, Own::Without)?;
+    let old = Old::read(root)?;
     let mut draft = Draft::new(&old);
     convert(&mut draft, version);
     Ok(finished(draft))
@@ -99,7 +101,9 @@ fn convert(draft: &mut Draft<'_>, version: &str) {
     checks::write(draft, &plan, &mut pages, &mut languages);
     let checks = groups::write(draft, &plan, &waits, &mut pages, &mut languages);
     project::languages(draft, &mut languages);
-    let project = project::write(draft, checks, version);
+    let mut project = project::write(draft, checks, version);
+    paths::ignore(draft);
+    strict::write(draft, &plan, &mut project);
     draft.page(".fastgate/fastgate.yaml", header, project);
     for (path, map) in languages.pages() {
         draft.page(path, Vec::new(), map);
@@ -108,6 +112,6 @@ fn convert(draft: &mut Draft<'_>, version: &str) {
         page.sort(&groups::BOUNDARY);
         draft.page(boundary.path(), header, page);
     }
-    paths::ignore(draft);
     paths::skips(draft);
+    commands::unwrap(draft);
 }

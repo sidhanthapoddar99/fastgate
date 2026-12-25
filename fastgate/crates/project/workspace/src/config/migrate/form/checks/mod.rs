@@ -15,6 +15,7 @@ use super::plan::units::{self, Unit};
 use super::plan::{Plan, Planned, names};
 use crate::config::form::yaml::{Map, Yaml};
 use crate::config::form::keys::words::Language;
+use crate::config::keys::target::Selection;
 
 /// The languages that bring checks, with the kinds they bring.
 fn kinds(language: Language) -> &'static [CheckKind] {
@@ -206,8 +207,9 @@ fn lost(draft: &mut Draft<'_>, unit: &Unit<'_>) {
           the call under `custom` with `when: asked` to keep it apart"),
         ("tier", "goes, because `limit` is enough"),
     ];
+    let affected = unit.target.value.selection != Selection::OptIn;
     for (key, text) in gone {
-        if key == "needs" && unit.kind == CheckKind::Typecheck {
+        if (key == "needs" && unit.kind == CheckKind::Typecheck) || (key == "selection" && affected) {
             continue;
         }
         let kind = if key == "tier" { NoteKind::Dropped } else { NoteKind::ByHand };

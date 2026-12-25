@@ -1,5 +1,4 @@
-//! `reads` and `looks` from `.fastgate/reads.toml` and from `[[rule]] owner`. The table named the
-//! files of one test program; a group names them for all of its tests, so a change can run more
+//! `reads` and `looks` from `.fastgate/reads.toml`. The table named the files of one test program; a group names them for all of its tests, so a change can run more
 //! tests than before, never fewer.
 
 use super::Leaf;
@@ -34,7 +33,6 @@ pub(super) fn add(
             }
         }
     }
-    owners(draft, leaves);
 }
 
 fn ordered(table: &Table) -> Vec<(&String, &Entry)> {
@@ -148,36 +146,4 @@ fn may_run(leaf: &Leaf, program: &str) -> bool {
         return true;
     };
     packages.iter().any(|own| own.value.same(&package.into()))
-}
-
-/// The files of a rule count for the target that it named.
-fn owners(draft: &mut Draft<'_>, leaves: &mut [Leaf]) {
-    let old = draft.old;
-    for rule in &old.project.rule {
-        let Some(owner) = &rule.value.owner else {
-            continue;
-        };
-        let mut globs = rule.value.paths.clone();
-        globs.extend(rule.value.except.iter().map(|glob| {
-            let mut glob = glob.clone();
-            glob.value = format!("!{}", glob.value);
-            glob
-        }));
-        let mine = leaves.iter_mut().find(|leaf| leaf.old == owner.value);
-        let text = match mine {
-            Some(leaf) => {
-                if let Yaml::List(items) = draft.list(&globs) {
-                    append(&mut leaf.map, "reads", items);
-                }
-                format!(
-                    "these files stand under `reads` of `{}` now. The old rule gave them to it \
-                     only when no boundary owned them, so it runs more often; better give them to \
-                     a boundary",
-                    owner.value
-                )
-            }
-            None => format!("give these files to a boundary; `{}` got them so far", owner.value),
-        };
-        draft.note(NoteKind::ByHand, &rule.source, text);
-    }
 }

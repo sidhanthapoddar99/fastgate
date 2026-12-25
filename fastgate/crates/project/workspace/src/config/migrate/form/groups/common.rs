@@ -3,7 +3,7 @@
 
 use super::Leaf;
 use crate::config::keys::reuse::Reuse;
-use crate::config::keys::target::{CacheInputs, Runner, Selection};
+use crate::config::keys::target::{CacheInputs, Runner, Selection, TargetDef};
 use crate::config::migrate::form::braces;
 use crate::config::migrate::form::draft::Draft;
 use crate::config::migrate::form::note::NoteKind;
@@ -72,11 +72,25 @@ fn values(draft: &mut Draft<'_>, member: &Member<'_>, leaf: &mut Leaf) {
         leaf.values.insert("case-limit", same(budget.as_deref(), "30s").into());
     }
     let parallel = def.parallel.as_ref().map(|on| on.value);
-    let wide = || wide(draft, def.runner, "parallel").map(|on| on != "false");
-    leaf.values.insert("parallel", parallel.or_else(wide).unwrap_or(true).into());
+    if member.custom {
+        if parallel.is_some_and(|on| on || names_threads(def)) {
+            draft.copy(&mut leaf.map, "parallel", &["target", member.old, "parallel"]);
+        }
+    } else {
+        let wide = || wide(draft, def.runner, "parallel").map(|on| on != "false");
+        leaf.values.insert("parallel", parallel.or_else(wide).unwrap_or(true).into());
+    }
     leaf.values.insert("reuse", reuse(draft, member));
     let wrap = def.wrap.as_ref().map(|wrap| wrap.value.clone()).unwrap_or_default();
     leaf.values.insert("wrap", Yaml::Words(wrap));
+}
+
+/// Whether the command says itself that it uses the threads that fastgate gives it. Then `true` is
+/// the normal value, else `false`.
+fn names_threads(def: &TargetDef) -> bool {
+    let words = def.command.iter().chain(&def.wrap).flat_map(|words| &words.value);
+    let mut words = words.chain(def.env.values().map(|value| &value.value));
+    words.any(|word| word.contains("FASTGATE_LEASE_THREADS"))
 }
 
 /// The parts of a `parts` target ran whenever that target did.

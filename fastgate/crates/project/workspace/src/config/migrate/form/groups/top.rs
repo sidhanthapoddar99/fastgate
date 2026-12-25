@@ -75,8 +75,8 @@ fn paths(draft: &mut Draft<'_>, boundary: &Planned<'_>) -> Yaml {
         return Yaml::List(items);
     };
     add(&mut items, ignored, &mut comment);
-    // A file that lies outside `paths` counts for the whole project, in `.fastignore`.
-    let own = Globs::new(def.paths.iter().map(|glob| glob.value.as_str()));
+    // What `ignore` did not leave out counts again by a line in `.fastignore`, and only by that.
+    let own = Globs::new(def.ignore.iter().map(|glob| glob.value.as_str()));
     let back = def.include.iter().filter(|glob| Globs::new([glob.value.as_str()]).may_meet(&own));
     let back: Vec<_> = back.cloned().collect();
     let mut comment = draft.comment(&["boundary", boundary.old, "include"]).all_above();
@@ -98,7 +98,7 @@ fn add(items: &mut Vec<Item>, mut more: Vec<Item>, comment: &mut Comment) {
 /// The folders where the boundary's code is built and its tests start, `""` for the main folder.
 pub(in crate::config::migrate::form) fn roots(plan: &Plan<'_>, boundary: &Planned<'_>) -> Vec<String> {
     let suites = boundary.members.iter().filter(|member| !member.custom);
-    let mut roots: Vec<String> = suites.map(|member| root(&member.target.value)).collect();
+    let mut roots: Vec<String> = suites.map(|member| code(&member.target.value)).collect();
     if roots.is_empty() {
         let own = |unit: &&crate::config::migrate::form::plan::units::Unit<'_>| {
             Some(unit.language) == boundary.language && unit.files.may_meet(&boundary.files)
@@ -110,7 +110,7 @@ pub(in crate::config::migrate::form) fn roots(plan: &Plan<'_>, boundary: &Planne
     roots
 }
 
-/// The folder of one suite's `Cargo.toml`, `CMakeLists.txt` or `package.json`.
+/// The folder where a suite runs: that of its `Cargo.toml`, `CMakeLists.txt` or `package.json`.
 pub(super) fn root(def: &crate::config::keys::target::TargetDef) -> String {
     use crate::config::form::keys::words::Language;
     let cwd = def.cwd.as_ref().map_or("", |cwd| &cwd.value);
@@ -122,4 +122,10 @@ pub(super) fn root(def: &crate::config::keys::target::TargetDef) -> String {
         Some(Language::C) => folder(def.source.as_ref().map_or("", |source| &source.value)),
         _ => folder(cwd),
     }
+}
+
+/// The folder where the code lies. A suite that runs in a copy names the real files by it.
+pub(super) fn code(def: &crate::config::keys::target::TargetDef) -> String {
+    let files = def.test_files.as_ref().and_then(|files| files.value.root.as_ref());
+    files.map_or_else(|| root(def), |code| folder(code))
 }
