@@ -620,7 +620,41 @@
           "items": { "type": "string" },
           "description": "The first folders that Git ignores and whose files are not in the key of a target that declares no inputs."
         },
-        "graph": { "$ref": "#/$defs/compared" }
+        "graph": { "$ref": "#/$defs/compared" },
+        "rerun_cause": { "$ref": "#/$defs/rerun_cause" }
+      }
+    },
+    "rerun_cause": {
+      "type": "object",
+      "description": "Compact observation of recipe output changes versus files opened when a recipe caused a target to run again.",
+      "additionalProperties": false,
+      "properties": {
+        "recipes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["recipe"],
+            "additionalProperties": false,
+            "properties": {
+              "recipe": { "type": "string" },
+              "changed": { "type": "array", "items": { "type": "string" }, "maxItems": 20 },
+              "changed_count": { "type": "integer", "minimum": 0 },
+              "added_or_removed": { "type": "integer", "minimum": 0 },
+              "opened_dirs": { "type": "array", "items": { "type": "string" } },
+              "opened_root_files": { "type": "array", "items": { "type": "string" } },
+              "listed_dirs": { "type": "array", "items": { "type": "string" } },
+              "built_dirs": { "type": "array", "items": { "type": "string" } },
+              "built_root_files": { "type": "array", "items": { "type": "string" } },
+              "unopened_proven": { "type": "boolean" },
+              "top_folder_listed": { "type": "boolean" },
+              "build_known": { "type": "boolean" },
+              "service_reads_made": { "type": "boolean" },
+              "only_recipe_changed": { "type": "boolean" },
+              "watch_complete": { "type": "boolean" },
+              "has_reads": { "type": "boolean" }
+            }
+          }
+        }
       }
     },
     "compared": {

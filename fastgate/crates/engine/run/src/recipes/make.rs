@@ -1,7 +1,7 @@
 //! Runs the blocks that must run: each behind what it waits for, and side by side otherwise.
 
 use super::evidence::Evidence;
-use super::record::{Failure, Files, Open, Record};
+use super::record::{Failure, Files, MadeDiff, Open, Record};
 use super::run::{Ended, Runner};
 use super::{Blocks, Moment};
 use crate::process::redact::Redactor;
@@ -65,6 +65,7 @@ impl Progress {
 struct Done {
     name: String,
     before: Result<Arc<Evidence>, String>,
+    prior_made: Option<Files>,
     ended: Ended,
 }
 
@@ -104,7 +105,8 @@ impl Blocks<'_> {
                     && let Some(name) = self.next(&progress)
                 {
                     progress.waiting.remove(&name);
-                    let Some((before, open)) = self.start(&name, (making, moment), &mut progress)
+                    let Some((before, prior_made, open)) =
+                        self.start(&name, (making, moment), &mut progress)
                     else {
                         tells(&name, Told::Stays);
                         continue;
@@ -118,6 +120,7 @@ impl Blocks<'_> {
                         let done = Done {
                             name,
                             before,
+                            prior_made,
                             ended,
                         };
                         self.end(done, (making, moment), &mut progress);
@@ -132,6 +135,7 @@ impl Blocks<'_> {
                         let done = Done {
                             name,
                             before,
+                            prior_made,
                             ended,
                         };
                         let _ = send.send(done);
@@ -158,7 +162,7 @@ impl Blocks<'_> {
         name: &str,
         (making, moment): (&Making<'_>, &Moment),
         progress: &mut Progress,
-    ) -> Option<(Result<Arc<Evidence>, String>, Open)> {
+    ) -> Option<(Result<Arc<Evidence>, String>, Option<Files>, Open)> {
         let record = self.record(name, moment);
         let failed = self.behind(name, progress);
         if let Some(failure) = failed.or_else(|| self.failed(record.as_deref())) {
@@ -166,9 +170,13 @@ impl Blocks<'_> {
             return None;
         }
         self.why_due(name, (making.fresh, moment))?;
+        let prior_made = record
+            .as_deref()
+            .filter(|rec| rec.failed.is_none() && !rec.made.each.is_empty())
+            .map(|rec| rec.made.clone());
         let before = self.before(name, record.as_deref(), moment);
         let open = self.begin(name, making.dir.path(), moment);
-        Some((before, open))
+        Some((before, prior_made, open))
     }
 
     /// A block that waits for nothing that is still to come.
@@ -204,6 +212,7 @@ impl Blocks<'_> {
         let Done {
             name,
             before,
+            prior_made,
             ended,
         } = done;
         let made = match ended.why {
@@ -221,7 +230,7 @@ impl Blocks<'_> {
             start_wait: None,
         };
         match made {
-            Ok(made) => report.unkept = self.good(&name, before, (made, moment)),
+            Ok(made) => report.unkept = self.good(&name, before, prior_made, (made, moment)),
             Err(why) => {
                 let why = why.map(|why| making.redactor.apply(&why));
                 report.why = why.clone();
@@ -244,10 +253,15 @@ impl Blocks<'_> {
         &self,
         name: &str,
         before: Result<Arc<Evidence>, String>,
+        prior_made: Option<Files>,
         (made, moment): (Files, &Moment),
     ) -> Option<String> {
+        let last_diff = prior_made
+            .as_ref()
+            .and_then(|prior| MadeDiff::between(prior, &made));
         let mut record = Record {
             made,
+            last_diff,
             grant: self.grant.clone(),
             ..Record::default()
         };

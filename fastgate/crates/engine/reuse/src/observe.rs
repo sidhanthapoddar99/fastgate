@@ -59,6 +59,12 @@ pub struct Observed {
     /// Absolute paths. New files and folders of the watched folders, still there at the end. Who
     /// opened one is not seen. An audit and a watch on a single file tell none.
     pub came: BTreeSet<PathBuf>,
+    /// Absolute paths. Watched folders that existed at arming and were opened as directories
+    /// (e.g. `read_dir`) during the run.
+    pub listed: BTreeSet<PathBuf>,
+    /// Absolute paths. Folders that had a full directory watch installed at arming (not single-file
+    /// watches). Used to confirm whether a file's folder was watched.
+    pub watched_dirs: BTreeSet<PathBuf>,
     /// A file counts as unchanged only when its change time is before this moment (Unix seconds,
     /// nanoseconds). The caller hashes the stable files and must check the same bound around its
     /// read.

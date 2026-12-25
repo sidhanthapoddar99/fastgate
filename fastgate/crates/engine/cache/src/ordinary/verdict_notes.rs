@@ -56,6 +56,9 @@ pub struct VerdictNote {
     /// What the run graph would have done. `None` where nobody asked it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub graph: Option<compared::Compared>,
+    /// Compact record of recipe output changes vs opened files when a recipe changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rerun_cause: Option<fastgate_base::rerun_cause::RerunCause>,
     /// For a later look at the runs. A report shows it as the target's `proof`, and no note keeps
     /// it.
     #[serde(skip)]
@@ -344,6 +347,7 @@ mod tests {
                     unwatched: Vec::new(),
                     protected_unwatched: 0,
                     graph: None,
+                    rerun_cause: None,
                     told: Told::default(),
                 },
             )
@@ -414,6 +418,7 @@ mod tests {
             unwatched: Vec::new(),
             protected_unwatched: 0,
             graph: None,
+            rerun_cause: None,
             told: Told::default(),
         };
         let doc = serde_json::to_value(&unchanged).unwrap();
@@ -434,6 +439,7 @@ mod tests {
             unwatched: Vec::new(),
             protected_unwatched: 0,
             graph: None,
+            rerun_cause: None,
             told: Told::default(),
         };
         let doc = serde_json::to_value(&unknown).unwrap();
@@ -457,6 +463,7 @@ mod tests {
             unwatched: Vec::new(),
             protected_unwatched: 0,
             graph: None,
+            rerun_cause: None,
             told: Told::default(),
         };
         let doc = serde_json::to_value(&named).unwrap();

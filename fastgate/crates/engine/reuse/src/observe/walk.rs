@@ -48,6 +48,7 @@ pub(super) fn walk(
 ) {
     let mut queued: HashSet<PathBuf> = HashSet::new();
     let mut queue = VecDeque::new();
+    let mut pending = Vec::new();
     let mut found = |folders: Vec<PathBuf>, queue: &mut VecDeque<PathBuf>| {
         for folder in folders {
             if queued.insert(folder.clone()) {
@@ -56,18 +57,23 @@ pub(super) fn walk(
         }
     };
     found(watched.roots.to_vec(), &mut queue);
+    // Finish listing every folder before installing watches so our own `read_dir` calls never
+    // queue directory-open events on an already-watched parent folder.
     while let Some(path) = queue.pop_front() {
-        if table.folders.len() == bound {
+        if pending.len() == bound {
             gaps.push(Gap::TooMany {
                 bound,
                 more: queue.len() + 1,
             });
-            return;
+            break;
         }
         let Some((folder, folders)) = visit(path, watched, gaps, None) else {
             continue;
         };
         found(folders, &mut queue);
+        pending.push(folder);
+    }
+    for folder in pending {
         register(&inotify, folder, table, gaps);
     }
 }
@@ -83,9 +89,23 @@ fn visit(
     if ordinary && marked(&path, &files, watched.cache) {
         return None;
     }
+    let dirs: HashSet<OsString> = children
+        .iter()
+        .filter_map(|sub| sub.file_name().map(OsStr::to_owned))
+        .collect();
     children.retain(|sub| !(watched.prune)(sub));
     let came = Some(BTreeSet::new());
-    Some((Folder { path, files, came }, children))
+    Some((
+        Folder {
+            path,
+            files,
+            dirs,
+            came,
+            listed: false,
+            listed_children: BTreeSet::new(),
+        },
+        children,
+    ))
 }
 
 fn register(inotify: impl AsFd, folder: Folder, table: &mut Table, gaps: &mut Vec<Gap>) -> bool {
@@ -147,7 +167,10 @@ pub(super) fn files(
                 let seen = table.folders.entry(wd).or_insert_with(|| Folder {
                     path: folder.to_path_buf(),
                     files: HashMap::new(),
+                    dirs: HashSet::new(),
                     came: None,
+                    listed: false,
+                    listed_children: BTreeSet::new(),
                 });
                 seen.files.entry(name.to_owned()).or_default();
             }

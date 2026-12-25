@@ -220,6 +220,8 @@ pub struct Run<'a> {
     unkeyed: BTreeMap<String, boundary::Watch>,
     /// What a read audit sees of the recipes of its target.
     stepped: boundary::Steps,
+    /// Recipe-made file opens and listed dirs captured during `conclude_watch`.
+    made_watch: BTreeMap<String, boundary::MadeWatch>,
     above: BTreeMap<String, Vec<String>>,
     /// Pre-run `before`-snapshot bundle handed off by the coordinator for this worker's initial
     /// lookup.
@@ -434,6 +436,7 @@ impl<'a> Run<'a> {
             always: Always::Runs,
             unkeyed: BTreeMap::new(),
             stepped: boundary::Steps::default(),
+            made_watch: BTreeMap::new(),
             handoff: None,
             tells_tools: None,
             #[cfg(test)]

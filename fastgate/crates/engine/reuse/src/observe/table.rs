@@ -1,7 +1,7 @@
 //! The names that existed at arming, what was seen on each, and the verdict at the end.
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, HashSet},
     ffi::{CStr, OsStr, OsString},
     fs,
     os::unix::{ffi::OsStrExt, fs::MetadataExt},
@@ -24,8 +24,14 @@ pub(super) struct Seen {
 pub(super) struct Folder {
     pub(super) path: PathBuf,
     pub(super) files: HashMap<OsString, Seen>,
+    /// Direct child directory names that existed at arming.
+    pub(super) dirs: HashSet<OsString>,
     /// The names that came and did not go again, `None` where only single files are watched.
     pub(super) came: Option<BTreeSet<OsString>>,
+    /// Whether this folder itself was opened as a directory during the run.
+    pub(super) listed: bool,
+    /// Direct existing child directories opened as directories during the run.
+    pub(super) listed_children: BTreeSet<OsString>,
 }
 
 /// Watched folders by watch descriptor.
@@ -61,10 +67,24 @@ impl Table {
             self.broken.get_or_insert(wd);
             return;
         }
-        let (Some(name), Some(folder)) = (name, self.folders.get_mut(&wd)) else {
+        let Some(folder) = self.folders.get_mut(&wd) else {
+            return;
+        };
+        let dir_read = mask.contains(ReadFlags::ISDIR)
+            && mask.intersects(ReadFlags::OPEN | ReadFlags::ACCESS | ReadFlags::CLOSE_NOWRITE);
+        let Some(name) = name else {
+            if dir_read && folder.came.is_some() {
+                folder.listed = true;
+            }
             return;
         };
         let name = OsStr::from_bytes(name.to_bytes());
+        if dir_read {
+            if folder.came.is_some() && folder.dirs.contains(name) {
+                folder.listed_children.insert(name.to_owned());
+            }
+            return;
+        }
         let Some(seen) = folder.files.get_mut(name) else {
             let came = folder.came.as_mut();
             if mask.intersects(ReadFlags::CREATE | ReadFlags::MOVED_TO) {
@@ -101,6 +121,15 @@ impl Table {
             });
         }
         for folder in self.folders.into_values() {
+            if folder.came.is_some() {
+                observed.watched_dirs.insert(folder.path.clone());
+            }
+            if folder.listed {
+                observed.listed.insert(folder.path.clone());
+            }
+            for child in folder.listed_children {
+                observed.listed.insert(folder.path.join(child));
+            }
             let came = folder.came.into_iter().flatten();
             observed
                 .came

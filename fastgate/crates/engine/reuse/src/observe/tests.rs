@@ -332,3 +332,38 @@ fn bound_precedes_arming_and_a_later_change_is_never_stable() {
     assert_eq!(observed.changed, set(&[&read_one]));
     assert!(observed.stable.is_empty());
 }
+
+#[test]
+fn listed_folders_are_seen_without_marking_file_opens_or_scratch() {
+    let (_dir, root) = root();
+    let (sub, other) = (root.join("sub"), root.join("other"));
+    let file = other.join("a.txt");
+    fs::create_dir(&sub).unwrap();
+    put(&file, "a");
+    settle(&[&file]);
+
+    let observer = arm(&root);
+    // Reading a file inside `other` must not mark `root` or `other` as listed.
+    read(&file);
+    // Listing `sub` must mark `sub` as listed, not `root` or `other`.
+    let _ = fs::read_dir(&sub).unwrap().count();
+    // Creating and listing a scratch folder during the run must not appear in `listed`.
+    let scratch = root.join("scratch");
+    fs::create_dir(&scratch).unwrap();
+    let _ = fs::read_dir(&scratch).unwrap().count();
+    let observed = observer.finish();
+
+    assert_eq!(observed.stable, set(&[&file]));
+    assert_eq!(observed.listed, set(&[&sub]));
+    assert!(observed.watched_dirs.contains(&root));
+    assert!(observed.watched_dirs.contains(&sub));
+    assert!(observed.watched_dirs.contains(&other));
+    quiet(&observed);
+
+    // Listing the root folder itself marks `root`.
+    let observer = arm(&root);
+    let _ = fs::read_dir(&root).unwrap().count();
+    let observed = observer.finish();
+    assert!(observed.listed.contains(&root));
+    quiet(&observed);
+}

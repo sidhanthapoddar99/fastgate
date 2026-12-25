@@ -213,6 +213,21 @@ pub fn ctest_warning<'t>(
     Some(Diagnostic::warning(&CTEST_READS, cause))
 }
 
+/// Recipe-made file opens and listed folders captured from the runtime watch
+/// before `conclude_watch` drops recipe outputs from `observed.stable`.
+#[derive(Debug, Default)]
+#[allow(dead_code)]
+pub(super) struct MadeWatch {
+    /// Relative paths (from project root) of recipe-made files opened during the run.
+    pub(super) opened: BTreeSet<String>,
+    /// Relative paths (from project root, `""` for root) of folders listed during the run.
+    pub(super) listed: BTreeSet<String>,
+    /// Relative paths (from project root, `""` for root) of folders that had a full directory watch.
+    pub(super) watched_dirs: BTreeSet<String>,
+    /// True when the watch ran on a supported host and had zero gaps.
+    pub(super) complete: bool,
+}
+
 /// Why a run stores no pass of a target that passed.
 pub(super) struct Withheld {
     pub(super) why: String,
@@ -384,6 +399,40 @@ impl Run<'_> {
         observed.stable.retain(|path| !theirs(path) || named(path));
     }
 
+    fn build_made_watch(
+        &self,
+        target: &str,
+        observed: &Observed,
+        made: &dyn Fn(&Path) -> bool,
+    ) -> Option<MadeWatch> {
+        if self.loaded.config.recipes.needed([target]).is_empty() {
+            return None;
+        }
+        let opened = observed
+            .stable
+            .iter()
+            .chain(&observed.changed)
+            .filter(|path| made(path))
+            .filter_map(|path| self.own(path))
+            .collect();
+        let listed = observed
+            .listed
+            .iter()
+            .filter_map(|path| self.own(path))
+            .collect();
+        let watched_dirs = observed
+            .watched_dirs
+            .iter()
+            .filter_map(|path| self.own(path))
+            .collect();
+        Some(MadeWatch {
+            opened,
+            listed,
+            watched_dirs,
+            complete: fastgate_reuse::observe::AVAILABLE && observed.gaps.is_empty(),
+        })
+    }
+
     /// What the watch on `target` adds to its pass, and why the run stores none, if so. Only a
     /// passing target can store a pass, so only its watch costs a stamp or a warning.
     fn conclude_watch(&mut self, target: &TargetReport, pending: &mut Pending) -> Option<Withheld> {
@@ -391,9 +440,14 @@ impl Run<'_> {
         self.leave_to_others(&target.name, pending, &mut observed);
         // A recipe output is already counted by the recipe's fact when read unchanged;
         // if modified during the test itself, it stays in `observed.changed` so FG6038 names it.
-        {
+        let captured = {
             let made = self.counts_made(&target.name);
+            let captured = self.build_made_watch(&target.name, &observed, &made);
             observed.stable.retain(|path| !made(path));
+            captured
+        };
+        if let Some(captured) = captured {
+            self.made_watch.insert(target.name.clone(), captured);
         }
         if target.status != TargetStatus::Passed {
             let opened = observed.stable.iter().chain(&observed.changed);
