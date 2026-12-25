@@ -146,7 +146,7 @@ Every error code, its exit code and its title:
   FG2043  2  this command requires a project with .fastgate/fastgate.yaml
   FG2044  2  the starting folder is outside every boundary
   FG2045  2  the run selected only other boundaries
-  FG2046  2  tracked code lies outside every boundary
+  FG2046  2  code lies outside every boundary
   FG2047  2  the project boundaries are invalid
   FG2048  2  a test opened an ignored file that the config does not name
   FG2049  2  Git tracks files that fastgate ignores by default

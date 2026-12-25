@@ -241,20 +241,21 @@ fn an_edit_of_a_file_that_a_command_names_brings_its_check_back() {
 
 #[test]
 fn an_edit_of_what_a_service_uses_brings_its_checks_back() {
+    // Each start gets a folder of its own, because the one before may still be there.
     let service = |start: &str, more: &str| {
         format!(
-            "    run: {start}\n    cleanup: [sh, -c, 'true']\n    env: {{ SEEN: 'NOTES' }}\n    \
-             export: [SEEN]\n{more}"
+            "    run: {start}\n    cleanup: [sh, -c, 'true']\n    request: {{ HERE: folder }}\n    \
+             export: [HERE]\n{more}"
         )
     };
     let services = format!(
         "services:\n  script:\n{}  folder:\n{}",
-        service("[sh, tools/start.sh]", "    reads: [data/**]\n"),
-        service("[cp, -r, image/., NOTES/image]", ""),
+        service("[sh, tools/start.sh, '{HERE}']", "    reads: [data/**]\n"),
+        service("[cp, -r, image, '{HERE}/image']", ""),
     );
     let check = |name: &str, file: &str| {
         format!(
-            "  {name}: {{ type: test, run: [grep, -qx, ok1, NOTES/{file}], reads: [], \
+            "  {name}: {{ type: test, run: [sh, -c, 'grep -qx ok1 \"$HERE/{file}\"'], reads: [], \
              resources: [db.{name}] }}\n"
         )
     };
@@ -274,7 +275,7 @@ fn an_edit_of_what_a_service_uses_brings_its_checks_back() {
         ("image/word", "ok1"),
         (
             "tools/start.sh",
-            ". tools/part.sh\necho \"$(cat data/word)$PART\" > NOTES/made\n",
+            ". tools/part.sh\necho \"$(cat data/word)$PART\" > \"$1/made\"\n",
         ),
         ("tools/part.sh", "PART=1\n"),
     ]);
@@ -286,7 +287,7 @@ fn an_edit_of_what_a_service_uses_brings_its_checks_back() {
             (
                 "its script",
                 "tools/start.sh",
-                "echo bad > NOTES/made\n",
+                "echo bad > \"$1/made\"\n",
                 red,
             ),
             ("a script behind it", "tools/part.sh", "PART=2\n", red),

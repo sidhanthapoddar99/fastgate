@@ -11,6 +11,7 @@ mod handoff;
 pub mod ignored;
 mod list;
 mod moves;
+mod named;
 mod opens;
 mod owners;
 mod pool;
@@ -96,6 +97,7 @@ pub struct Files {
     owners: OnceLock<Arc<Owners>>,
     links: OnceLock<Vec<(usize, Option<PathBuf>)>>,
     whole: OnceLock<[u8; 32]>,
+    named: named::Named,
     /// The look extended to each target's whole reach last made from this one, which the look
     /// of the moment after extends from.
     widened: Mutex<BTreeMap<String, Arc<Files>>>,
@@ -178,6 +180,7 @@ impl Files {
             owners,
             links: OnceLock::new(),
             whole: OnceLock::new(),
+            named: Default::default(),
             widened: Mutex::default(),
             kept,
             hashed,

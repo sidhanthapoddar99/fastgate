@@ -1,4 +1,4 @@
-//! `[gate] without` and `[gate.without-paths]`: the rungs and the paths a project leaves
+//! `gate.without` and `gate.without-paths`: the rungs and the paths a project leaves
 //! unchecked on purpose, checked against its units.
 
 use crate::config::de::Sourced;
@@ -8,7 +8,7 @@ use crate::select::matcher::PatternSet;
 use crate::select::{Model, Pattern, Rung};
 use fastgate_diag::{Diagnostic, codes};
 
-/// The rungs `[gate] without` names, each once. A listed rung that has a unit is a fault, because
+/// The rungs `gate.without` names, each once. A listed rung that has a unit is a fault, because
 /// the gate would then run a unit the project says it does not have.
 pub(super) fn without(
     listed: &[Sourced<GateRung>],
@@ -44,7 +44,7 @@ pub(super) fn without(
     rungs
 }
 
-/// `[gate.without-paths]` compiled: per rung, the globs whose changed sources need no pass there.
+/// `gate.without-paths` compiled: per rung, the globs whose changed sources need no pass there.
 #[derive(Debug, Clone, Default)]
 pub struct WithoutPaths {
     lint: Option<PatternSet>,
@@ -101,7 +101,7 @@ impl WithoutPaths {
 }
 
 /// Compiles each rung's globs with the selection glob rules, after [`waiver_fault`] has checked
-/// that each one names folders or files under one literal folder. A rung that `[gate] without`
+/// that each one names folders or files under one literal folder. A rung that `gate.without`
 /// already leaves out takes no paths, because the two would say the same thing twice.
 pub(super) fn without_paths(
     section: &GateSection,
@@ -148,7 +148,7 @@ pub(super) fn without_paths(
 /// Why a waiver glob cannot stand, if it cannot. A waiver leaves named folders or files
 /// unchecked, so every brace alternative starts with a literal folder or file name, a component
 /// with no glob character, and `/` is its only separator. A glob that can match in every folder,
-/// such as `**/*.rs`, waives a whole language, and a whole rung is what `[gate] without` says.
+/// such as `**/*.rs`, waives a whole language, and a whole rung is what `gate.without` says.
 fn waiver_fault(glob: &str, rung: GateRung) -> Option<String> {
     if glob.is_empty() {
         return Some("the glob is empty; name the folders or files to leave unchecked".into());

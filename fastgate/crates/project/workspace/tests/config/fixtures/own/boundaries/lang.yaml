@@ -1,0 +1,16 @@
+# The runners, one crate per language.
+paths: [fastgate/crates/lang/**]
+uses: [shared, project, machine, engine, checks, reporters]
+language: rust
+root: fastgate
+
+test:
+  unit:
+    packages:
+      - fastgate-lang-cmake
+      - fastgate-lang-dotnet
+      - fastgate-lang-go
+      - fastgate-lang-python
+      - fastgate-lang-rust
+      - fastgate-lang-unity
+      - fastgate-lang-web

@@ -306,10 +306,7 @@ fn run_warnings(
     if ctx.run_worker.is_some() {
         return Ok(Vec::new());
     }
-    crate::selection::boundaries::warnings_with(loaded, &picked.targets, tracked, || {
-        // The package check lists the checkout beside this.
-        opened.repo()?.first_tracked()
-    })
+    crate::selection::boundaries::warnings(loaded, &picked.targets, tracked, || opened.repo())
 }
 
 /// Counts what the run left in its own folder toward the log area's next prune. Only the run that

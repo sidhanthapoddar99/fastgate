@@ -55,7 +55,7 @@ pub(super) fn read(
 }
 
 /// The files that CMake itself read to configure the build in `dir` and that lie in no folder of
-/// `known`, such as an `include()` of a file beside the checkout.
+/// `known`, such as a `CMakeLists.txt` and what it takes in by `include()`.
 pub(super) fn configured(dir: &Path, known: &[&Path]) -> BTreeSet<String> {
     let mut read = BTreeSet::new();
     for rule in rules(dir) {

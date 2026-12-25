@@ -1100,6 +1100,7 @@ version = "0.0.0"
 dependencies = [
  "fastgate-base",
  "fastgate-diag",
+ "fastgate-lint",
  "fastgate-run",
  "fastgate-workspace",
  "serde",

@@ -37,12 +37,22 @@ fn told(sample: &Sample, args: &[&str]) -> (Value, i32) {
 
 /// The fault of the files that no boundary has, wherever the report holds it.
 fn fault(doc: &Value) -> Option<String> {
+    unowned(doc, "error")
+}
+
+/// The same as a word that turns nothing red.
+fn noted(doc: &Value) -> Option<String> {
+    unowned(doc, "warning")
+}
+
+fn unowned(doc: &Value, severity: &str) -> Option<String> {
     match doc {
         Value::Object(fields) => {
-            let own = doc["code"] == "FG2046" && doc["severity"] == "error";
-            own.then(|| doc.to_string()).or_else(|| fields.values().find_map(fault))
+            let own = doc["code"] == "FG2046" && doc["severity"] == severity;
+            let inside = || fields.values().find_map(|at| unowned(at, severity));
+            own.then(|| doc.to_string()).or_else(inside)
         }
-        Value::Array(items) => items.iter().find_map(fault),
+        Value::Array(items) => items.iter().find_map(|at| unowned(at, severity)),
         _ => None,
     }
 }
@@ -94,6 +104,57 @@ fn a_file_from_before_the_change_is_told_by_check_and_by_a_gate_of_all_files() {
     sample.write("old/table.csv", "second");
     let (doc, _) = told(&sample, &["gate"]);
     assert!(fault(&doc).is_some_and(|text| text.contains("`old/9.csv`, and 1 more")), "{doc}");
+}
+
+/// A new file is just when a person forgets the boundary, so it counts before Git tracks it. One
+/// that Git or a rule leaves out does not.
+#[test]
+fn a_new_code_file_counts_like_a_tracked_one() {
+    let sample = project(STRICT);
+    for file in [".gitignore", "tools/new.py", "scratch/b.py", "made/c.py"] {
+        sample.write(file, if file == ".gitignore" { "made\n" } else { "second" });
+    }
+    let only_new = |text: &str| {
+        text.contains("tools/new.py") && !text.contains("scratch/") && !text.contains("made/")
+    };
+    for args in [&["check"][..], &["gate"], &["gate", "--all"]] {
+        let (doc, exit) = told(&sample, args);
+        let fault = fault(&doc).unwrap_or_else(|| panic!("{args:?}: {doc}"));
+        assert!(exit != 0 && only_new(&fault), "{args:?}: {fault}");
+    }
+    sample.write(MAIN, "gate: { without: [lint, typecheck] }\n");
+    for args in [&["check"][..], &["gate"], &["run"], &["plan"]] {
+        let (doc, exit) = told(&sample, args);
+        let note = noted(&doc).unwrap_or_else(|| panic!("{args:?}: {doc}"));
+        assert!(exit == 0 && only_new(&note), "{args:?}: {note}");
+    }
+}
+
+/// An edit of a test tool's settings brings its tests back, so they have an owner. The same names
+/// beside no test of the tool are files like any other.
+#[test]
+fn the_settings_of_a_test_tool_have_an_owner() {
+    let sample = project(STRICT);
+    for (file, text) in [
+        ("api/tests/test_a.py", ""),
+        (
+            ".fastgate/boundaries/api.yaml",
+            "paths: [api/**]\nlanguage: python\nlint: false\nformat: false\n",
+        ),
+        ("conftest.py", ""),
+        ("pytest.ini", "[pytest]\n"),
+        ("tools/conftest.py", ""),
+    ] {
+        sample.write(file, text);
+    }
+    let strict = told(&sample, &["check"]).0;
+    sample.write(MAIN, "gate: { without: [lint, typecheck] }\n");
+    let quiet = told(&sample, &["check"]).0;
+    for named in [fault(&strict), noted(&quiet)] {
+        let named = named.unwrap_or_else(|| panic!("nothing is named: {strict} {quiet}"));
+        assert!(named.contains("`tools/conftest.py`"), "{named}");
+        assert!(!named.contains("`conftest.py`") && !named.contains("pytest.ini"), "{named}");
+    }
 }
 
 #[test]

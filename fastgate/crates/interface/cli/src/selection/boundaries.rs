@@ -10,6 +10,7 @@ use fastgate_workspace::boundary::{
 };
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::{Repo, in_a_checkout};
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -27,21 +28,13 @@ pub(crate) fn of<'a>(loaded: &'a Loaded, name: &str) -> Option<&'a str> {
     )
 }
 
-pub(crate) fn warnings(
+/// `tracked` are the files that Git tracks, for a caller that knows them. `repo` is asked for the
+/// others, which it takes from the one listing of this process.
+pub(crate) fn warnings<R: Borrow<Repo>>(
     loaded: &Loaded,
     targets: &[String],
     tracked: Option<&[String]>,
-) -> Result<Vec<Diagnostic>, Failure> {
-    warnings_with(loaded, targets, tracked, || {
-        Repo::open_kept(&loaded.root)?.tracked()
-    })
-}
-
-pub(crate) fn warnings_with(
-    loaded: &Loaded,
-    targets: &[String],
-    tracked: Option<&[String]>,
-    list: impl FnOnce() -> fastgate_diag::Result<Vec<String>>,
+    repo: impl FnOnce() -> fastgate_diag::Result<R>,
 ) -> Result<Vec<Diagnostic>, Failure> {
     let project = &loaded.project;
     let flags = project.warnings;
@@ -60,19 +53,23 @@ pub(crate) fn warnings_with(
     if flags.project_dir_check {
         notes.extend(directory(loaded, targets, &owners)?);
     }
-    if files {
-        let listed;
-        let names = match tracked {
-            Some(paths) => paths,
-            None if !in_a_checkout(&loaded.root) => &[][..],
-            None => {
-                listed = list()?;
-                &listed
-            }
+    let ask = tracked.is_none() || flags.unowned_code;
+    if files && (!ask || in_a_checkout(&loaded.root)) {
+        let (listed, new) = match ask.then(repo).transpose()? {
+            Some(repo) => list(repo.borrow(), tracked.is_none(), flags.unowned_code)?,
+            None => Default::default(),
         };
+        let names = (tracked.unwrap_or(&listed), &new[..]);
         notes.extend(inventory(loaded, names, &owners, includes)?);
     }
     Ok(notes)
+}
+
+/// The files that Git tracks and those that are new, each where it is asked for.
+fn list(repo: &Repo, tracked: bool, new: bool) -> fastgate_diag::Result<(Vec<String>, Vec<String>)> {
+    let tracked = tracked.then(|| repo.first_tracked()).transpose()?;
+    let new = new.then(|| repo.first_new()).transpose()?;
+    Ok((tracked.unwrap_or_default(), new.unwrap_or_default()))
 }
 
 fn invalid(why: impl ToString) -> Failure {
@@ -125,16 +122,13 @@ fn directory(
 
 fn inventory(
     loaded: &Loaded,
-    tracked: &[String],
+    (tracked, new): (&[String], &[String]),
     owners: &Owners,
     includes: bool,
 ) -> Result<Vec<Diagnostic>, Failure> {
     let flags = &loaded.project.warnings;
-    let (mut unowned, mut ignored, mut forced) = (
-        Examples::default(),
-        Examples::default(),
-        Examples::default(),
-    );
+    let (mut ignored, mut forced) = (Examples::default(), Examples::default());
+    let mut open = Vec::new();
     let mut filters = BTreeMap::new();
     let redactor = std::cell::OnceCell::new();
     let visible = |path: &str| {
@@ -162,8 +156,18 @@ fn inventory(
                 }
             }
         } else if flags.unowned_code && !owners.owns(path) && is_code(path) {
-            unowned.add(path);
+            open.push(path.as_str());
         }
+    }
+    let counts = |path: &&String| {
+        is_code(path)
+            && unowned::counts(loaded, path, Tracking::Untracked)
+            && !owners.owns(path)
+    };
+    open.extend(new.iter().filter(counts).map(String::as_str));
+    let mut unowned = Examples::default();
+    for path in unowned::no_settings(loaded, open) {
+        unowned.add(path);
     }
     if includes {
         literal_includes(loaded, tracked, owners, &mut forced, &visible);

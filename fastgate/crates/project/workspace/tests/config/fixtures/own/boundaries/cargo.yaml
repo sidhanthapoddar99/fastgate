@@ -1,0 +1,11 @@
+# What every crate is built from. Two tests read the manifest of every crate, so those count here.
+# `fastgate/VERSION` is left out on purpose: no result depends on which version it holds.
+paths:
+  - .mise.toml
+  - fastgate/.cargo/**
+  - fastgate/Cargo.lock
+  - fastgate/Cargo.toml
+  - fastgate/clippy.toml
+  - fastgate/crates/*/*/Cargo.toml
+  - fastgate/crates/*/*/Cargo.toml/**
+  - fastgate/rust-toolchain.toml

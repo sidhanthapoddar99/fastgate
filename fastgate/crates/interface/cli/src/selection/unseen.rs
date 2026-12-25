@@ -315,7 +315,7 @@ fn records<'a>(loaded: &'a Loaded, store: Option<&Results>) -> Records<'a> {
 }
 
 /// The changed paths relative to the checkout's top, where a record's paths begin.
-fn from_top(repo: &Repo, changes: &Changes) -> Vec<String> {
+pub(super) fn from_top(repo: &Repo, changes: &Changes) -> Vec<String> {
     let inside = changes.paths.iter().filter_map(|path| {
         let path = Path::new(&repo.prefix).join(path);
         fastgate_base::path::slashes(&path)

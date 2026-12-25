@@ -23,7 +23,7 @@ pub fn stand_in() -> Option<std::process::ExitCode> {
 }
 
 use fastgate_run::contract::{Runner, Schedule};
-use fastgate_run::language::{Ask, Language, PassInputs};
+use fastgate_run::language::{Ask, Language, PassInputs, Setting};
 use fastgate_workspace::config::{Run, SuiteTool};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -70,6 +70,10 @@ impl Language for Cmake<'_> {
         env: &dyn Fn() -> Option<BTreeMap<String, String>>,
     ) -> Option<PathBuf> {
         self.runner_of(run)?.folder(root, run, &env()?).ok()
+    }
+
+    fn setting(&self, name: &str) -> Option<Setting> {
+        project::SETTINGS.contains(&name).then_some(Setting::Found)
     }
 
     fn pass_inputs(

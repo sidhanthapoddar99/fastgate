@@ -1,0 +1,10 @@
+# The repository's contract: layout, environment, briefs, source budgets and crate layering. It reads
+# Git, so its pass holds for one commit and it runs again after the next.
+paths: [ctl]
+
+custom:
+  repo-contract:
+    type: check
+    run: [./ctl, check]
+    reads: ["**"]
+    wrap: []  # `ctl` finds its own tools

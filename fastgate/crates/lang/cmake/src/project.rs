@@ -9,6 +9,11 @@ use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
+/// The files that hold a project's presets, beside its top `CMakeLists.txt`.
+const PRESETS: [&str; 2] = ["CMakePresets.json", "CMakeUserPresets.json"];
+/// The names by which CMake finds a project's description.
+pub(crate) const SETTINGS: [&str; 3] = ["CMakeLists.txt", PRESETS[0], PRESETS[1]];
+
 /// The C and C++ compilers: CMake's name for the language, the variable that names its compiler,
 /// and the programs CMake looks for without one, in CMake's order.
 pub(crate) const COMPILERS: [(&str, &str, &[&str]); 2] = [
@@ -153,7 +158,7 @@ impl<'a> Project<'a> {
             files.push(file.ok_or_else(|| format!("the settings file {name} was not found"))?);
         }
         if self.preset.is_some() {
-            for name in ["CMakePresets.json", "CMakeUserPresets.json"] {
+            for name in PRESETS {
                 presets(&source.join(name), &mut files)?;
             }
         }

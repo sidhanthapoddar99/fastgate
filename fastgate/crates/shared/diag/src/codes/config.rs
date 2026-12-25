@@ -444,8 +444,8 @@ pub const OTHER_BOUNDARY: Code = Code {
 pub const UNOWNED_CODE: Code = Code {
     id: "FG2046",
     exit: ExitClass::Usage,
-    title: "tracked code lies outside every boundary",
-    explain: "A warning. Git tracks a source file that no boundary's paths hold, so no boundary owns it. Add the missing path to `paths` of the boundary that owns this code. Add `unowned-code` to `quiet` in `.fastgate/fastgate.yaml` if this project leaves code outside its boundaries on purpose. With `strict: [unowned-code]` it is an error: `fastgate gate` is red when a change has a file that no boundary has, of any kind but a document. Then put the file in a boundary or in `.fastignore`.",
+    title: "code lies outside every boundary",
+    explain: "A warning. No boundary's paths hold a source file that Git tracks or that is new, so no boundary owns it. A new file that Git ignores does not count. Add the missing path to `paths` of the boundary that owns this code. Add `unowned-code` to `quiet` in `.fastgate/fastgate.yaml` if this project leaves code outside its boundaries on purpose. With `strict: [unowned-code]` it is an error: `fastgate gate` is red when a change has a file that no boundary has, of any kind but a document. Then put the file in a boundary or in `.fastignore`.",
     next: Some("fastgate config show"),
 };
 

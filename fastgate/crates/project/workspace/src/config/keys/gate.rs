@@ -1,4 +1,4 @@
-//! `[gate]`: what `fastgate gate` may leave out on purpose.
+//! `gate`: what `fastgate gate` may leave out on purpose.
 
 use crate::config::de::Sourced;
 use crate::select::Rung;
@@ -6,7 +6,7 @@ use crate::select::Rung;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// `[gate]`: the gate's own settings.
+/// `gate`: the gate's own settings.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]

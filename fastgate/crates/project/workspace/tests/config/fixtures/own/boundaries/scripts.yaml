@@ -1,0 +1,14 @@
+# The repository's own scripts: the bench harness, the release checks, ctl's source checks and the
+# installer. Their Bun tests read them and the release workflow, so an edit to any runs them again, and a
+# change to a script can no longer leave its test failing unseen.
+paths: [scripts/**, .github/workflows/**, install.sh]
+language: typescript
+
+test:
+  # `--no-env-file`, because Bun loads the root `.env` by default and the tests must neither read the
+  # repository's settings nor depend on them.
+  script:
+    description: "The Bun tests of scripts/: bench, release and source checks"
+    files: [scripts/tests]
+    flags: [--no-env-file]
+    wrap: []  # Bun comes from PATH, as in `ctl`

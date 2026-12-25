@@ -1,0 +1,25 @@
+# The command. Its own tests drive the whole program, so an edit to any crate reaches them.
+paths:
+  - fastgate/crates/interface/ci/**
+  - fastgate/crates/interface/cli/**
+  - fastgate/crates/interface/hooks/**
+uses:
+  - shared
+  - project
+  - data
+  - machine
+  - engine
+  - status
+  - checks
+  - services
+  - lang
+  - tui
+  - schemas
+  - reporters
+language: rust
+root: fastgate
+
+test:
+  unit:
+    packages: [fastgate, fastgate-ci, fastgate-hooks]
+    case-limit: 3m  # one case sweeps every event size, and many build a small project with its own tool

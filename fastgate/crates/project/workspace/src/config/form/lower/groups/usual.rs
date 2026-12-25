@@ -4,7 +4,7 @@
 use super::made::Made;
 use super::{Asked, one, project_of, suites};
 use crate::config::de::Sourced;
-use crate::config::form::facts::{is_test, shows_test};
+use crate::config::form::facts::Facts;
 use crate::config::form::keys::boundary::{Group, Kind};
 use crate::config::form::keys::words::{Language, Text};
 use crate::config::form::lower::Model;
@@ -108,7 +108,7 @@ impl<'a> Silent<'a> {
         }
         for base in lane.globs.bases.iter().filter(|base| !within_known(&base.path)) {
             model.facts.each_file(base, &mut |path| {
-                if shows_test(language, path) && !within_known(path) && lane.globs.holds(path) {
+                if model.facts.shows_test(language, path) && !within_known(path) && lane.globs.holds(path) {
                     let root = project_of(&lane.roots, path).map(|root| root.value.as_str());
                     open.entry(root).or_default().push(path.to_owned());
                 }
@@ -153,15 +153,15 @@ impl<'a> Silent<'a> {
 fn runs_elsewhere(model: &Model<'_>, lane: &Lane<'_>, test: &str) -> bool {
     let targets = model.out.node.at(&["target"]).and_then(Node::table);
     let mut targets = targets.into_iter().flat_map(|table| table.entries.values());
-    targets.any(|entry| word(&entry.node, "boundary") != lane.name && runs(&entry.node, test))
+    targets.any(|entry| word(&entry.node, "boundary") != lane.name && runs(model.facts, &entry.node, test))
 }
 
 /// Whether the check of `target` hands the file to its test tool.
-fn runs(target: &Node, test: &str) -> bool {
+fn runs(facts: &Facts<'_>, target: &Node, test: &str) -> bool {
     let tools = [Runner::Pytest, Runner::Vitest, Runner::Jest, Runner::Bun];
     let tool = tools.into_iter().find(|tool| tool.name() == word(target, "runner"));
     let cwd = word(target, "cwd");
-    if !within(test, cwd) || !tool.is_some_and(|tool| is_test(tool, test)) {
+    if !within(test, cwd) || !tool.is_some_and(|tool| facts.takes(tool, test)) {
         return false;
     }
     match target.at(&["paths"]).map(|node| &node.value) {

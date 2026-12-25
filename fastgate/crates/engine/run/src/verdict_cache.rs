@@ -49,6 +49,7 @@ pub(crate) use resources::{
 };
 mod rewrites;
 mod self_selecting;
+mod settings;
 mod shadow;
 mod snapshot;
 mod suites;
@@ -80,6 +81,7 @@ pub use permit::fresh_steps;
 pub(crate) use permit::tool_replay;
 pub use reach::check_data_names;
 pub use resources::{DeferredPass, check_resource_inputs, resource_changes};
+pub use settings::{moved as moved_settings, no_settings};
 pub use shadow::{Agreement, Binary, LastPass, Shadow};
 pub use suites::check_suite_reads;
 pub(crate) use tools::Probes;

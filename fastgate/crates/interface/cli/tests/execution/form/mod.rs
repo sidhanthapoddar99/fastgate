@@ -4,9 +4,11 @@
 mod after;
 mod hidden;
 mod names;
+mod passes;
 mod request;
 mod unnamed;
 mod reuse;
+mod settings;
 mod wrong_green;
 #[cfg(target_os = "linux")]
 mod wrong_green_settings;

@@ -5,7 +5,7 @@ use super::At;
 use super::files::{self, Files};
 use super::scope;
 use crate::config::de::Sourced;
-use crate::config::form::facts::Brings;
+use crate::config::form::facts::{Brings, Unread};
 use crate::config::form::keys::boundary::TestTool;
 use crate::config::form::keys::language::Tool;
 use crate::config::form::keys::words::{Language, Text};
@@ -38,6 +38,15 @@ fn files(model: &mut Model<'_>, at: &At<'_>, runner: Runner, out: &mut Out) -> b
         Files::None => return false,
         Files::Whole => {}
         Files::Named(names) => out.list(&["paths"], &names),
+        Files::Unread(glob, Unread { file, key, plain }) => {
+            let why = format!(
+                "`{}` asks for a list of the test files, and only the test tool can read their \
+                 names in `{key}` of `{file}`. Write `{plain}` there as a plain list of globs, \
+                 or only folders here",
+                glob.value
+            );
+            model.fault(&glob, why);
+        }
     }
     true
 }

@@ -5,7 +5,7 @@ use crate::{builds, jobs, runner};
 use fastgate_run::CaseId;
 use fastgate_run::contract::{Runner, Schedule};
 use fastgate_run::database::Databases;
-use fastgate_run::language::{Ask, Builds, CaseMemory, Language, PassInputs, ToolStart};
+use fastgate_run::language::{Ask, Builds, CaseMemory, Language, PassInputs, Setting, ToolStart};
 use fastgate_run::machine::Share;
 use fastgate_run::placement::Placement;
 use fastgate_workspace::config::{Run, RunKind};
@@ -102,6 +102,11 @@ impl Language for Rust<'_> {
             installs: false,
             ..ToolStart::default()
         }
+    }
+
+    fn setting(&self, name: &str) -> Option<Setting> {
+        let manifest = ["Cargo.toml", "Cargo.lock"].contains(&name);
+        (manifest || crate::pass::TOOLCHAIN_FILES.contains(&name)).then_some(Setting::Found)
     }
 
     fn pass_inputs(

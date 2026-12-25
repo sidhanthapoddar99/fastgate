@@ -221,6 +221,7 @@ fn load_pick(
             &loaded,
             &names,
             Some(&inventory.tracked),
+            || Ok(&repo),
         )?);
         notices.extend(super::plan::passed_over(
             (&loaded, &repo),

@@ -382,14 +382,16 @@ pub(crate) fn settled_answer(
     })
 }
 
+/// The files that say what a module and a workspace are made of.
+pub(crate) const MANIFESTS: [&str; 4] = ["go.mod", "go.sum", "go.work", "go.work.sum"];
+
 /// Whether a checkout path that no `//go:embed` pattern can match affects `go list`: Go module /
 /// workspace / vendor / PGO manifests and the exact source extensions recognized by `go/build`.
 fn is_go_build_input(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
-    if matches!(
-        name,
-        "go.mod" | "go.sum" | "go.work" | "go.work.sum" | "default.pgo"
-    ) || path == "vendor/modules.txt"
+    if MANIFESTS.contains(&name)
+        || name == "default.pgo"
+        || path == "vendor/modules.txt"
         || path.ends_with("/vendor/modules.txt")
     {
         return true;

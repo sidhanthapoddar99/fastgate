@@ -8,9 +8,11 @@ use crate::machine::Share;
 use crate::placement::Placement;
 use fastgate_workspace::config::Run;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
+use std::fs::Metadata;
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 /// A folder of the project in fastgate's home, made when first asked for.
 pub type Folder<'a> = &'a (dyn Fn() -> fastgate_diag::Result<PathBuf> + Sync);
@@ -243,6 +245,13 @@ impl Fact {
         Self::plain(name, fastgate_cache::ordinary::text_digest(value, root))
     }
 
+    /// The size and the time of a file that may hold a credential, so nobody opens it. `None` when
+    /// there is none.
+    pub fn unopened(name: impl Into<String>, file: &Path) -> Option<Self> {
+        let meta = file.metadata().ok()?;
+        Some(Self::plain(name, size_and_time(&meta)))
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -251,6 +260,13 @@ impl Fact {
     pub fn value(&self) -> &str {
         &self.value
     }
+}
+
+/// What tells a file from an edited one without a look inside.
+pub fn size_and_time(meta: &Metadata) -> String {
+    let time = meta.modified().ok();
+    let time = time.and_then(|time| time.duration_since(UNIX_EPOCH).ok());
+    format!("{} {}", meta.len(), time.unwrap_or_default().as_nanos())
 }
 
 impl From<Fact> for (String, String) {
@@ -269,6 +285,29 @@ pub enum Ignored {
     /// Only those in [`PassInputs::folders`], because the language's tool reads the others from
     /// nowhere. So an install for another language costs the target no pass.
     OwnPackages,
+}
+
+/// How a test tool uses a file above its tests, by the file's name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Setting {
+    /// It may read each one, so the key counts each one.
+    Read,
+    /// The same, for a file that may hold a credential: it counts by its size and time.
+    Unopened,
+    /// [`Language::pass_inputs`] or the build finds those that it reads. An edit to another one asks
+    /// for the key again, and the key is the same.
+    Found,
+}
+
+/// The settings files that count for one target, to ask where they lead.
+pub struct Settings<'a> {
+    pub files: &'a BTreeSet<PathBuf>,
+    /// The folder where the tool starts.
+    pub cwd: &'a Path,
+    /// Whether the target's boundary holds a file.
+    pub held: &'a dyn Fn(&Path) -> bool,
+    /// Which files exist.
+    pub there: &'a dyn Fn(&Path) -> bool,
 }
 
 /// One language's runner and the session hooks for the targets it runs.
@@ -290,6 +329,18 @@ pub trait Language: Sync {
         _env: &dyn Fn() -> Option<BTreeMap<String, String>>,
     ) -> Option<PathBuf> {
         None
+    }
+
+    /// How the test tool uses a file named `name` in the folder where it starts, in one of its
+    /// tests, or in any folder above those. `None` for a file that is no setting of it.
+    fn setting(&self, _name: &str) -> Option<Setting> {
+        None
+    }
+
+    /// The files that `settings` name and that the target's boundary does not hold, such as a
+    /// set-up file.
+    fn led_to(&self, _settings: &Settings<'_>) -> BTreeSet<PathBuf> {
+        BTreeSet::new()
     }
 
     /// The memory one test process needs, when the target's width is sized by memory rather

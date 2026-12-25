@@ -16,7 +16,9 @@ mod wide;
 
 use cache::Source;
 use fastgate_run::contract::{Runner, Schedule};
-use fastgate_run::language::{Ask, Language, PassInputs, SettledAnswer, Settles, ToolQuery};
+use fastgate_run::language::{
+    Ask, Language, PassInputs, Setting, SettledAnswer, Settles, ToolQuery,
+};
 use fastgate_workspace::config::{Config, Run, RunKind};
 use fastgate_workspace::select::Changes;
 use runner::GoRunner;
@@ -93,6 +95,10 @@ impl Language for Go<'_> {
 
     /// The variables that `prepare_env` sets name folders of the project in fastgate's home, where
     /// its passes are too, so no pass sees another value.
+    fn setting(&self, name: &str) -> Option<Setting> {
+        pass::MANIFESTS.contains(&name).then_some(Setting::Found)
+    }
+
     fn pass_inputs(
         &self,
         root: &Path,

@@ -117,6 +117,7 @@ fn effective_adds_the_normal_values_and_the_ones_from_wider_keys() {
         "api.unit.limit = \"20m\" from api.limit, .fastgate/boundaries/api.yaml:2:8",
         "api.unit.reuse = true from checks.reuse, built-in default",
         "recipes.types.limit = \"60m\" built-in default",
+        "recipes.types.reuse = true built-in default",
         "check-updates = true built-in default",
     ] {
         assert!(

@@ -1,0 +1,10 @@
+# The terminal view.
+paths: [fastgate/crates/interface/tui/**]
+uses: [shared, status, schemas]
+language: rust
+root: fastgate
+
+test:
+  unit:
+    packages: [fastgate-tui]
+    case-limit: 3m  # one case draws every page in each size and theme

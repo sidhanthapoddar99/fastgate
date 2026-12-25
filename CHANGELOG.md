@@ -28,8 +28,8 @@ Added
 - **A free port, name or folder for each test program:** `request` in a group of tests or in a `custom`, for tests that start a server of their own. `after` names the groups that run first.
 - **A choice of Rust tests by name:** `only` picks modules or parts of names, `except` leaves some out, and both take several. So two groups can share a package.
 - `reuse` says which earlier passes count, `true`, `whole` or `false`, for the project, for a boundary or for one check.
-- **A test file that nothing would run is an error**, such as a Vitest file in a project that shows no test tool. `test: false` says that fastgate should not run it.
-- `strict: [unowned-code]` makes the gate red for a changed file that belongs to no boundary. Documents and files in `.fastignore` don't count.
+- **A test file that nothing would run is an error**, such as a Vitest file in a project that shows no test tool. `test: false` says that fastgate should not run it. Names of your own, from `python_files` of pytest, `include` of Vitest or `testMatch` of Jest, count as well.
+- `strict: [unowned-code]` makes the gate red for a changed or new file that belongs to no boundary. Documents and files in `.fastignore` don't count.
 - `fastgate config schema` has a schema for each kind of file: `--boundary`, `--language <name>`, `--recipe`, `--resource`, `--skip` and `--home`.
 - **The skill is written anew for this form,** with pages on boundaries, recipes and resources, a page on moving from 0.8, templates for twelve kinds of project, and files that show every option with its normal value.
 
@@ -57,6 +57,7 @@ Fixed
 - **A warning of a tool no longer ends its check.** 0.8.1 stopped with exit 3 and `FG9004` when ruff warned that two rules exclude each other (`select = ["D"]`), when `rustfmt.toml` had a setting that only the nightly rustfmt knows, and at such words of mypy, ty, oxlint, oxfmt, `tsc` and Node. Now the exit code and the report decide. A file that ruff can't read is a finding (`E902`), whatever rules you pick.
 - **A Rust toolchain that changes behind the same name gives no old pass.** After `rustup update` moves `stable` to a newer release, the checks run again.
 - **A script or a folder that only a command of yours names counts for its check.** Before, an edit of it outside the boundary's paths could leave an old pass standing, and the gate did not ask for the check.
+- **Tests run again after an edit of their tool's settings above the boundary,** such as `conftest.py`, `pytest.ini` or `vitest.config.ts` in the main folder. In 0.8.1 the old pass answered.
 - **A TypeScript type check no longer stops at a folder that you may not open,** such as the data folder of a database (`FG9004`). It passes by the folder, as the other checks do.
 - **Many short calls to the system at once wait for their turn.** On a very busy computer a run could end with exit 3, although each of its tests was green.
 

@@ -8,7 +8,7 @@ mod runner;
 mod sdk;
 
 use fastgate_run::contract::{Runner, Schedule};
-use fastgate_run::language::{Ask, Language, PassInputs};
+use fastgate_run::language::{Ask, Language, PassInputs, Setting};
 use fastgate_workspace::config::{Run, Suite, SuiteTool};
 use runner::DotnetRunner;
 use std::collections::BTreeMap;
@@ -28,6 +28,12 @@ impl Language for Dotnet {
     fn runner<'a>(&'a self, run: &'a Run, _schedule: Schedule<'a>) -> Option<Box<dyn Runner + 'a>> {
         let suite = suite(run)?;
         Some(Box::new(DotnetRunner { suite }))
+    }
+
+    fn setting(&self, name: &str) -> Option<Setting> {
+        let unopened = pass::NUGET_ABOVE.contains(&name);
+        let read = pass::ABOVE.contains(&name).then_some(Setting::Read);
+        read.or(unopened.then_some(Setting::Unopened))
     }
 
     fn pass_inputs(
