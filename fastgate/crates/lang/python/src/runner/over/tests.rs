@@ -157,3 +157,24 @@ fn a_file_that_no_process_ran_is_named() {
     many.planned = (0..8).map(|n| format!("b{n}")).collect();
     assert_eq!(lost(&[done(many)]), said("b0, b1, b2, b3, b4 and 3 more"));
 }
+
+#[test]
+fn a_tied_process_without_claims_is_skipped_for_work_stealing() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let mut tied = running(folder.path(), ["t1", "t2", "t3", "t4"], 1, 60);
+    tied.claims = None;
+    let mut shareable = running(folder.path(), ["s1", "s2", "s3", "s4"], 1, 5);
+    let times = [
+        ("t2", 30_000.0),
+        ("t3", 30_000.0),
+        ("t4", 30_000.0),
+        ("s2", 3_000.0),
+        ("s3", 3_000.0),
+        ("s4", 3_000.0),
+    ];
+    let mut all = [&mut tied, &mut shareable];
+    let (place, files) = super::next(&mut all, &known(&times), &mut || true)
+        .expect("skips tied process and takes from shareable");
+    assert_eq!(place, 1);
+    assert_eq!(files, ["s3", "s4"]);
+}

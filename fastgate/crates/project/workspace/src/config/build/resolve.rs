@@ -300,7 +300,7 @@ pub fn resolve(
     let vulnerabilities =
         super::vulnerabilities::resolve(&file.vulnerabilities, today, &mut faults);
     let steps = steps_of(file, &paths, &mut faults);
-    made_from((file, root), &runs, &steps, &mut model);
+    made_from((file, root), &runs, &mut model);
     let recipes = super::recipes::recipes_of(file, &paths, &mut faults);
     let after = super::after::of(file, &mut faults);
     for (name, target) in &mut model.targets {
@@ -353,11 +353,10 @@ pub fn resolve(
     ))
 }
 
-/// Says for each target what its steps and resources are made from, inside the checkout.
+/// Says for each target what its resources are made from, inside the checkout.
 fn made_from(
     (file, root): (&ProjectFile, &Path),
     runs: &BTreeMap<String, Run>,
-    steps: &BTreeMap<String, Step>,
     model: &mut Model,
 ) {
     for (name, run) in runs {
@@ -366,9 +365,9 @@ fn made_from(
         };
         let resources = run.resources.iter();
         let resources = resources.filter_map(|name| file.resource.get(name));
-        let made = resources.flat_map(|resource| super::resources::inputs(resource, root));
-        target.made_from = super::runs::inputs(steps, &run.needs);
-        target.made_from.extend(made);
+        target.made_from = resources
+            .flat_map(|resource| super::resources::inputs(resource, root))
+            .collect();
     }
 }
 

@@ -5,9 +5,7 @@ use super::graph::{Graph, Scoped, Selects};
 use super::{ChangedPath, all_paths, cargo_input, readers};
 use fastgate_diag::Diagnostic;
 use fastgate_workspace::config::{DataReaders, Loaded, Run, RunKind, RustBuild, RustScope};
-use fastgate_workspace::select::{
-    Changes, Plan, Planned, Reason, SelectionKind, UnverifiedInput, Why, matcher::PatternSet,
-};
+use fastgate_workspace::select::{Changes, Plan, Planned, Reason, SelectionKind, UnverifiedInput, Why};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -88,6 +86,9 @@ fn candidates<'c>(
     data: &'c [ChangedPath<'c>],
 ) -> Vec<Candidate<'c>> {
     let candidate = |(name, run): (&'c String, &'c Run)| {
+        if !loaded.config.recipes.needed([name.as_str()]).is_empty() {
+            return None;
+        }
         let (build, from) = automatic_scope(run)?;
         let data = data.iter().filter(|file| counts(plan, name, file.name));
         let candidate = Candidate {
@@ -154,18 +155,18 @@ fn counts(plan: &Plan, target: &str, path: &str) -> bool {
 
 const SERVICE: &str = "a service that any of its tests may use is made from it";
 
-/// A changed path that a service of the target is made from. Any case of any package may use the
-/// service, so the change narrows the target to no package.
+/// A changed path that a service of the target (or one it depends on) is made from, via `reads`,
+/// its resource file, or a command-named file. Any case of any package may use the service, so the
+/// change narrows the target to no package.
 fn service_path(loaded: &Loaded, plan: &Plan, target: &str) -> Option<String> {
-    let services = loaded.config.runs.get(target)?.resources.iter();
-    let services = services.filter_map(|name| loaded.project.resource.get(name));
-    let inputs = services.flat_map(|service| service.value.input_patterns(&loaded.root));
-    let inputs: Vec<_> = inputs.collect();
-    let inputs = PatternSet::new(&inputs, "the `reads` of a service", &mut Vec::new())?;
-    let changed = |path: &&fastgate_workspace::select::PathTrace| {
-        inputs.first_covering(&path.path).is_some()
-    };
-    plan.paths.iter().find(changed).map(|path| path.path.clone())
+    let resources = &loaded.config.runs.get(target)?.resources;
+    if resources.is_empty() {
+        return None;
+    }
+    let services = fastgate_run::verdict_cache::with_depended(loaded, resources);
+    let paths: Vec<String> = plan.paths.iter().map(|path| path.path.clone()).collect();
+    let changed = fastgate_run::verdict_cache::resource_changes(loaded, &paths);
+    services.iter().find_map(|name| changed.get(name).cloned())
 }
 
 /// What a target runs when `readers` says who reads its `data` files.
@@ -280,3 +281,6 @@ pub fn scoped_runs(runs: &BTreeMap<String, Run>, scopes: &Scopes) -> BTreeMap<St
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests;

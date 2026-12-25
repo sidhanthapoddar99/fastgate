@@ -692,6 +692,11 @@ impl Driver<'_, '_> {
             let ends = |times| order::ends_first(batch, (id, beside), times, &window);
             let free = load.free(batch.suites.held());
             let slots = load.number(leaf, &ready[at + 1..], free, ends);
+            if slots > free && slots <= free + load.kept() {
+                batch.suites.leave(|other| other != id).map_err(fault)?;
+                waits = true;
+                continue;
+            }
             match self.ask(batch, id, (slots, passes))? {
                 Some(got) => {
                     wave.push(id);

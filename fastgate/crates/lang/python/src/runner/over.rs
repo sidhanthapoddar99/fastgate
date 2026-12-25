@@ -26,7 +26,7 @@ impl Left {
     /// Of a process that has begun a file. A file takes as long as in the last run. Of one without a
     /// past the present file is taken to need as long again, and one that waits to need the `mean`.
     fn of(ran: &Ran, records: &Records, mean: f64) -> Option<Self> {
-        let since = ran.since.filter(|_| !ran.is_over())?;
+        let since = ran.since.filter(|_| !ran.is_over() && ran.claims.is_some())?;
         let present = since.elapsed().as_secs_f64() * 1000.0;
         let usual = |file: &String| records.files.get(file).map(|known| known.ms);
         let now = ran.order.last().and_then(usual);

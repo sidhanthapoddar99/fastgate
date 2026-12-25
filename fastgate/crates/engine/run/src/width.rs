@@ -85,7 +85,8 @@ impl Load {
         self.width.saturating_sub(taken.saturating_add(self.kept()))
     }
 
-    fn kept(&self) -> u32 {
+    /// The thread kept free for tests that take one each when there is more than one thread.
+    pub fn kept(&self) -> u32 {
         u32::from(self.by_test > 0 && self.width > 1)
     }
 
@@ -106,7 +107,7 @@ impl Load {
         if free < least {
             return match free > 0 && ends_first(ceiling.div_ceil(free)) {
                 true => free,
-                false => least + self.kept(),
+                false => least,
             };
         }
         let threads = match self.by_test {

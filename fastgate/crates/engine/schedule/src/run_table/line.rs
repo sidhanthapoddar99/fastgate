@@ -194,7 +194,11 @@ impl Table {
             }
         };
         let some = !matches!(work, Long::Build { .. }) || room.jobs > 0;
-        (some && room.slots <= free.slots && room.bytes <= free.bytes).then_some(room)
+        let slots = match work {
+            Long::Suite { .. } => free.slots.saturating_sub(self.rust_kept()),
+            Long::Build { .. } => free.slots,
+        };
+        (some && room.slots <= slots && room.bytes <= free.bytes).then_some(room)
     }
 
     /// The memory of `processes` that take at most `each` bytes, or all the run has.

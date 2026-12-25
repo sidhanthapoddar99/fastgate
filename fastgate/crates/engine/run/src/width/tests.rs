@@ -89,8 +89,13 @@ fn starts<'a>(
         let last = got.last().map(|(name, _)| *name);
         let first = got.first().map(|(name, _)| *name);
         let ends = |times| ends_first(name, last, times);
-        let slots = load.number(leaf, &ready[at + 1..], load.free(taken), ends);
+        let free = load.free(taken);
+        let slots = load.number(leaf, &ready[at + 1..], free, ends);
         let passes = waits && ends_first(name, first, 1);
+        if slots > free && slots <= free + load.kept() {
+            waits = true;
+            continue;
+        }
         match ask(name, at + 1, slots, passes) {
             true => {
                 taken += slots;
@@ -587,4 +592,28 @@ fn a_tool_that_takes_no_width_starts_on_any_free_thread() {
         assert_eq!(widths(8, &[7], &[("a", one)]), BTreeMap::from([("a", 1)]));
     }
     assert!(widths(8, &[7], &[("a", suite(pytest(true), true))]).is_empty());
+}
+
+#[test]
+fn a_capped_suite_never_exceeds_its_ceiling_or_steals_the_rust_slot() {
+    let serial = suite(SuiteTool::Jest, false);
+    let leaf = sized("b", &serial, 10);
+    let rust = || Held {
+        left: Some(Duration::from_secs(60)),
+        by_test: true,
+    };
+    let load = Load::of(8, &[rust()], &[leaf.1]);
+    assert_eq!(load.free(7), 0);
+    let ready = sized("b", &serial, 10);
+    let asked = load.number(&ready.1, &[], load.free(7), |_| false);
+    assert_eq!(asked, 1, "parallel: false ceiling is 1, never 2");
+    assert!(
+        starts(8, (7, &[rust()]), [sized("b", &serial, 10)], |_, _, _| false).is_empty(),
+        "must not steal the 8th slot kept for Rust"
+    );
+    assert_eq!(
+        starts(8, (6, &[rust()]), [sized("b", &serial, 10)], |_, _, _| false),
+        BTreeMap::from([("b", 1)]),
+        "gets 1 slot once 6 are held, leaving 1 for Rust"
+    );
 }

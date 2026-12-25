@@ -55,4 +55,12 @@ impl Table {
         let slots = self.held(true).slots.saturating_sub(self.beyond);
         slots.saturating_add(jobs)
     }
+
+    /// One slot kept free for Rust tests while a build compiles or a Rust target is starting and
+    /// holds no test slot yet.
+    pub(super) fn rust_kept(&self) -> u32 {
+        let waiting = self.turn.as_ref().is_some_and(|turn| turn.room.slots == 0)
+            || !self.silent.is_empty();
+        u32::from(self.slots > 1 && self.cases.is_empty() && waiting)
+    }
 }

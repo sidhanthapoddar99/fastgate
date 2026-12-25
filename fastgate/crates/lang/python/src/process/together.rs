@@ -211,16 +211,18 @@ impl<'a> Start<'a> {
         }
         let runs = children.iter().filter(|child| child.goes_on()).count();
         let mut asked = false;
+        let mut granted = false;
         let mut room = || {
             asked = true;
-            self.room(runs + 1) > runs
+            granted = self.room(runs + 1) > runs;
+            granted
         };
         let mut all: Vec<_> = children.iter_mut().map(|child| &mut child.ran).collect();
         let more = watch.more(&mut all, &mut room);
         if let Some(job) = more {
             // No other process has its files any more, so without it the run is broken.
             children.push(self.child(self.bench.ready(&job)?));
-        } else if !asked {
+        } else if !asked || granted {
             self.room(runs);
         }
         Ok(())

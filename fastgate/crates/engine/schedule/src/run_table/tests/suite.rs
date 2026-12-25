@@ -73,3 +73,25 @@ fn a_process_starts_only_with_its_memory() {
     assert_eq!(goes_on(&mut table, "suite", 1), 1);
     assert!(starts(&mut table, "other", split(2, 1)), "it is free again");
 }
+
+#[test]
+fn split_suite_leaves_one_slot_free_while_rust_compiles_or_starts() {
+    let mut table = table(16 * EACH, 8);
+    assert!(starts(&mut table, "pytest", split(1, 7)));
+    granted(&mut table, "rust", Ask::Starts { place: 2 });
+    assert_eq!(goes_on(&mut table, "pytest", 8), 7, "silent Rust keeps one");
+    assert!(!starts(&mut table, "serial", split(3, 1)), "serial suite cannot steal it");
+    let compile = Long::Build {
+        width: 8,
+        slots: 0,
+        each: EACH,
+        beside: EACH,
+        yields: false,
+        grows: true,
+    };
+    assert!(starts(&mut table, "rust", long(2, compile)));
+    assert_eq!(goes_on(&mut table, "pytest", 8), 7, "compiling Rust keeps one");
+    assert!(!starts(&mut table, "serial", split(3, 1)));
+    granted(&mut table, "rust", Ask::LongEnded);
+    assert!(starts(&mut table, "serial", split(3, 1)), "free once Rust ended");
+}

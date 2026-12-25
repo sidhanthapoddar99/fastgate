@@ -191,7 +191,7 @@ fn after_a_panic_nothing_starts_and_the_fault_reaches_the_caller() {
 }
 
 /// Only a run in a slice of its own keeps its containers outside its limit.
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 mod beside_containers {
     use super::*;
     use fastgate_queue::{Probe, Queue, Store};

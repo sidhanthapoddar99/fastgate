@@ -38,7 +38,7 @@ fn all_ended(ended: bool) -> Result<(), Failure> {
     }
     let why = "the external services belong to a different home";
     Err(Diagnostic::error(&BAD_STATE, why)
-        .note("External memory is still charged. Resolve ownership or Docker availability and run fastgate db gc --stop.")
+        .note("External memory is still charged. Resolve ownership or Docker availability and run fastgate resources gc.")
         .into())
 }
 
@@ -71,5 +71,13 @@ mod tests {
         assert!(all_ended(true).is_ok());
         let failure = all_ended(false).expect_err("a service is still charged");
         assert!(failure.0[0].cause.contains("different home"));
+        assert!(
+            failure.0[0]
+                .notes
+                .iter()
+                .any(|note| note.contains("fastgate resources gc")),
+            "{:?}",
+            failure.0[0].notes
+        );
     }
 }

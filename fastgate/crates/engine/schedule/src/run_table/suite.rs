@@ -40,8 +40,9 @@ impl Table {
             return 0;
         }
         let free = self.free(true);
+        let slots = free.slots.saturating_sub(self.rust_kept());
         let fit = free.bytes.checked_div(each).unwrap_or(u64::MAX);
-        free.slots.min(u32::try_from(fit).unwrap_or(u32::MAX))
+        slots.min(u32::try_from(fit).unwrap_or(u32::MAX))
     }
 
     /// The slots that each suite holds.
