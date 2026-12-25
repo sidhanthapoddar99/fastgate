@@ -55,7 +55,7 @@ pub use keys::{global, options, project};
 pub use load::process::env_vars;
 pub use load::{
     ConfigFile, EXTRA_FILE, Find, IncludeGlobs, LOCAL_FILE, LOCAL_FOLDER, Layer, LayerKind,
-    LoadOptions, Loaded, LoadedGlobal, MachineFolder, OLDEST_CONFIG, PROJECT_FOLDER, check_updates,
+    LoadOptions, Loaded, LoadedGlobal, MachineFolder, OLDEST_CONFIG, OLDEST_TOML, PROJECT_FOLDER, check_updates,
     find, folder_is_home, in_project_folder, load, load_global, root_of, run_graph,
 };
 pub use tree::source::Source;

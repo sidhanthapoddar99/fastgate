@@ -254,5 +254,7 @@ fn needs_newer(project: &Node, options: &LoadOptions) -> Option<Diagnostic> {
     let entry = project.entry(&["min-version"])?;
     let mut general = Node::empty_table();
     general.put(&["general", "min-version"], entry.clone());
-    super::versions::check(&general, options.running_version.as_deref())
+    // No file of this form is too old yet, so a number from before the form asks nothing. The release
+    // that stops reading one of its keys names `OLDEST_CONFIG` here.
+    super::versions::check(&general, options.running_version.as_deref(), None)
 }

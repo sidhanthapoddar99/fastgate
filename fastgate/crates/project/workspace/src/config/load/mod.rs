@@ -34,7 +34,7 @@ pub(in crate::config) use layers::config_text;
 pub(in crate::config) use layers::read_regular;
 use layers::{Found, MachineRole, project_layers};
 pub use machine::MachineFolder;
-pub use versions::OLDEST_CONFIG;
+pub use versions::{OLDEST_CONFIG, OLDEST_TOML};
 
 use crate::config::build::check;
 use crate::config::build::join::Place;

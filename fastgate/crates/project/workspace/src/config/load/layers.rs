@@ -4,6 +4,7 @@ use super::discover::{present, unreadable};
 use super::folder::Part;
 use super::migrate;
 use super::roles;
+use super::versions::OLDEST_TOML;
 use super::{ConfigFile, EXTRA_FILE, LOCAL_FILE, Layer, LayerKind, boundary_file, include};
 use crate::config::de::{Sink, Sourced, read};
 use crate::config::tree::source::Source;
@@ -201,7 +202,7 @@ pub(super) fn project_layer(
     let Some(mut tree) = read_toml(root, file, found) else {
         return Ok(None);
     };
-    if let Some(diag) = super::versions::check(&tree, running_version) {
+    if let Some(diag) = super::versions::check(&tree, running_version, Some(OLDEST_TOML)) {
         return Err(diag.into());
     }
     migrate::normalize_layer(&mut tree, &LayerKind::Project, found);

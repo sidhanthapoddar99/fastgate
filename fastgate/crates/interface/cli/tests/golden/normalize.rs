@@ -5,6 +5,7 @@
 //! and stable value, stays as the command printed it.
 
 use crate::common::Sample;
+use fastgate_workspace::config::{OLDEST_CONFIG, OLDEST_TOML};
 use regex::{Captures, Regex};
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -311,11 +312,13 @@ impl Masks {
 /// The oldest config a build reads is a constant of its code, not its version, so it stays as
 /// printed even when it equals the running version, which `mask` hides.
 fn with_oldest_kept(text: &str, mask: impl FnOnce(&str) -> String) -> String {
-    let oldest = fastgate_workspace::config::OLDEST_CONFIG;
-    let kept = [
-        format!("\"reads_from\": \"{oldest}\""),
-        format!("reads configs from {oldest} on"),
-    ];
+    let kept = [OLDEST_CONFIG, OLDEST_TOML].map(|oldest| {
+        [
+            format!("\"reads_from\": \"{oldest}\""),
+            format!("reads configs from {oldest} on"),
+        ]
+    });
+    let kept = kept.concat();
     let held = |at: usize| format!("\u{0}kept-{at}\u{0}");
     let mut out = text.to_owned();
     for (at, printed) in kept.iter().enumerate() {
@@ -330,7 +333,7 @@ fn with_oldest_kept(text: &str, mask: impl FnOnce(&str) -> String) -> String {
 
 #[test]
 fn the_oldest_config_read_stays_when_it_equals_the_running_version() {
-    let oldest = fastgate_workspace::config::OLDEST_CONFIG;
+    let oldest = OLDEST_CONFIG;
     let printed = format!(
         "\"running\": \"{oldest}\",\n\"reads_from\": \"{oldest}\"\nthis is fastgate {oldest}, \
          which reads configs from {oldest} on"

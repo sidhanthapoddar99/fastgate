@@ -158,7 +158,7 @@ fn versions(loaded: &fastgate_workspace::config::Loaded) -> Versions<'_> {
     Versions {
         written_for: loaded.written_for(),
         running: crate::version::read(),
-        reads_from: fastgate_workspace::config::OLDEST_CONFIG,
+        reads_from: loaded.reads_from(),
     }
 }
 
