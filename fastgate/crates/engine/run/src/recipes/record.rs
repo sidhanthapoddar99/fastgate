@@ -15,6 +15,9 @@ pub(super) struct Record {
     /// The key of everything that it depended on. `None` when its inputs moved while it ran, or
     /// when nobody can tell what they are.
     pub(super) key: Option<String>,
+    /// Why nobody can tell what they are.
+    #[serde(default)]
+    pub(super) unknown: Option<String>,
     /// The digest of what is no file in that key, such as its commands.
     pub(super) settings: String,
     /// The files in that key. Their times and sizes spare reading them again.
@@ -97,6 +100,7 @@ impl Blocks<'_> {
             name,
             &Record {
                 key: Some(evidence.key),
+                unknown: None,
                 settings: evidence.settings,
                 inputs: evidence.inputs,
                 code: evidence.code,

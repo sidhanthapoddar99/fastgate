@@ -14,6 +14,7 @@ use clap::ArgMatches;
 use fastgate_base::started::Mark;
 use fastgate_diag::Diagnostic;
 use fastgate_lint::inputs::snapshot::Snapshot;
+use fastgate_workspace::boundary::Tracking;
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::{Changed, Inventory, Repo};
 use fastgate_workspace::select::Rung;
@@ -179,10 +180,20 @@ impl Inputs {
 
     /// The check rung's own checks of the tree, against the tracked files still on disk.
     pub(super) fn check(&self) -> Result<crate::frame::spec::Outcome, Failure> {
-        Ok(crate::commands::check::gate(
-            &self.loaded,
-            &self.repo.tracked_on_disk()?,
-        ))
+        let tracked = self.repo.tracked_on_disk()?;
+        Ok(crate::commands::check::gate(&self.loaded, &tracked, self.files()))
+    }
+
+    /// The files that this gate answers for: those of the change, or every tracked one.
+    fn files(&self) -> impl Iterator<Item = (&str, Tracking)> {
+        let (paths, untracked) = match &self.scope {
+            Scope::Changed(changed, _) => (&changed.paths, Some(&changed.untracked)),
+            Scope::All { tracked } => (tracked, None),
+        };
+        paths.iter().map(move |path| {
+            let new = untracked.is_some_and(|files| files.contains(path));
+            (path.as_str(), Tracking::of(new))
+        })
     }
 
     fn sight(&self) -> Sight<'_> {

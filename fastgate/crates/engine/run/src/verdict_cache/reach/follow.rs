@@ -3,8 +3,8 @@
 use super::recipes::reached;
 use super::{DEEPEST, Line, Origin, Reader, argv, base, expand, script, source::Source};
 
+use super::Checkout;
 use fastgate_base::path::canonical;
-use fastgate_cache::files::{Files, Kind};
 use std::collections::BTreeSet;
 mod package;
 use std::path::{Component, Path, PathBuf};
@@ -184,17 +184,12 @@ impl Reader<'_> {
     }
 
     fn lists(&self, path: &Path) -> bool {
-        let file = self.files.file(path);
-        match file {
-            Some(file) => matches!(file.kind, Kind::File | Kind::Link),
-            None => self.files.lists(path) && !fastgate_base::forbidden(path),
-        }
+        self.files.lists(path)
     }
 
     fn is_script(&self, path: &Path) -> bool {
         let ending = path.extension().and_then(|ending| ending.to_str());
-        let executable = self.files.file(path).is_some_and(|file| file.executable);
-        executable || ending.is_none_or(|ending| SCRIPTS.contains(&ending))
+        self.files.executable(path) || ending.is_none_or(|ending| SCRIPTS.contains(&ending))
     }
 
     fn read(&mut self, path: &Path, parent: &Line, mode: Mode) {
@@ -206,7 +201,7 @@ impl Reader<'_> {
             return;
         }
         let Some(source) = self.sources.get(self.files, path) else {
-            if self.files.is_scoped() && self.files.file(path).is_none() {
+            if self.files.omits(path) {
                 self.found.needs_checkout = true;
             } else {
                 self.uncertain(parent, 1);
@@ -354,7 +349,7 @@ fn includes_a_variable(text: &str) -> bool {
 
 /// `word` as a path from `folder`, or from the checkout's top for the whole path of something in it,
 /// without `.` and `..`. `None` when it leaves the checkout.
-pub(super) fn joined(files: &Files, folder: &Path, word: &str) -> Option<PathBuf> {
+pub(super) fn joined(files: &dyn Checkout, folder: &Path, word: &str) -> Option<PathBuf> {
     let word = Path::new(word);
     let of_top = |path: &Path| Some(path.strip_prefix(files.root()).ok()?.to_owned());
     let (mut out, own) = if word.is_absolute() {

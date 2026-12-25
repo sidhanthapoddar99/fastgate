@@ -64,8 +64,6 @@ pub struct Recipe {
     pub cleanup: Option<Sourced<Commands>>,
     /// `false`: runs every time. Only without `blocks`. Normal: `true`.
     pub reuse: Option<Sourced<bool>>,
-    /// `false`: no sandbox on Linux. Only without `blocks`. Normal: `true`.
-    pub sandbox: Option<Sourced<bool>>,
 }
 
 /// One block of a recipe. It runs again when something that it reads changed, or when something
@@ -121,10 +119,6 @@ pub struct Block {
     pub cleanup: Option<Sourced<Commands>>,
     /// `false`: the block runs every time. Normal: `true`.
     pub reuse: Option<Sourced<bool>>,
-    /// On Linux a block runs in a sandbox, where a project file outside its `reads` can't be
-    /// opened. `false` switches that off, for a command that the sandbox stops. A block with
-    /// `request` has none. Normal: `true`.
-    pub sandbox: Option<Sourced<bool>>,
 }
 
 impl Recipe {
@@ -159,7 +153,6 @@ impl Recipe {
             request: self.request.clone(),
             cleanup: self.cleanup.clone(),
             reuse: self.reuse.clone(),
-            sandbox: self.sandbox.clone(),
         }
     }
 
@@ -189,7 +182,6 @@ impl Recipe {
             ("request", !self.request.is_empty()),
             ("cleanup", self.cleanup.is_some()),
             ("reuse", self.reuse.is_some()),
-            ("sandbox", self.sandbox.is_some()),
         ]
         .into_iter()
         .filter_map(|(name, there)| there.then_some(name))

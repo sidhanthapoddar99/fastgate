@@ -30,6 +30,11 @@ pub struct GateSection {
     #[serde(default, skip_serializing_if = "WithoutPathsSection::is_empty")]
     #[cfg_attr(feature = "schema", schemars(skip))]
     pub unchecked: WithoutPathsSection,
+    /// Whether a changed file that no boundary has makes the gate red. `strict` of
+    /// `.fastgate/fastgate.yaml` says it, so no file has this key.
+    #[serde(default, rename = "unowned-code", skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub unowned_code: bool,
 }
 
 /// `[gate.without-paths]`: globs relative to the project root, per rung.

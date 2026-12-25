@@ -9,6 +9,7 @@ mod out;
 mod project;
 pub mod recipe;
 pub mod resource;
+mod unused;
 mod values;
 
 use super::facts::Facts;
@@ -44,35 +45,36 @@ pub(crate) fn lower(
     facts: &Facts<'_>,
     faults: &mut Vec<Diagnostic>,
 ) -> Lowered {
-    let top = Sourced {
-        value: (),
-        source: merged.source.clone(),
-        key: String::new(),
-    };
-    let blocks = recipe::blocks(&form.recipes, faults);
-    let mut model = Model {
-        form,
-        blocks,
-        facts,
-        out: Out::at(&top),
-        uses: BTreeMap::new(),
-        waived: BTreeMap::new(),
-        names: Names::new(),
-        faults: std::mem::take(faults),
-    };
-    project::lower(&mut model.out, form, merged);
-    let lanes: Vec<Lane<'_>> = form
-        .boundaries
-        .iter()
-        .map(|(name, at)| Lane::new(name, at, facts))
-        .collect();
+    let mut model = Model::new(form, merged, facts, faults);
+    project::lower(&mut model, merged);
+    unused::check(&mut model);
+    let lanes = lanes(form, facts);
+    let mut silent = Vec::new();
     for lane in &lanes {
         lane.lower(&mut model);
-        groups::lower(&mut model, lane);
+        silent.extend(groups::lower(&mut model, lane));
         custom::lower(&mut model, lane);
     }
+    groups::settle(&mut model, &silent);
     checks::lower(&mut model, &lanes);
     model.finish(faults)
+}
+
+/// Every boundary of `form` that says nothing about its tests and has some that no other group
+/// runs, with the first such file.
+#[cfg_attr(not(test), expect(dead_code, reason = "only the migration asks"))]
+pub(crate) fn untested(form: &Form, merged: &Node, facts: &Facts<'_>) -> BTreeMap<String, String> {
+    let mut model = Model::new(form, merged, facts, &mut Vec::new());
+    let lanes = lanes(form, facts);
+    let silent = lanes.iter().filter_map(|lane| groups::lower(&mut model, lane));
+    let silent: Vec<_> = silent.collect();
+    groups::untested(&model, &silent)
+}
+
+fn lanes<'a>(form: &'a Form, facts: &Facts<'_>) -> Vec<Lane<'a>> {
+    let boundaries = form.boundaries.iter();
+    let lanes = boundaries.map(|(name, at)| Lane::new(name, at, facts));
+    lanes.collect()
 }
 
 /// The model while it is made.
@@ -90,7 +92,30 @@ struct Model<'a> {
     faults: Vec<Diagnostic>,
 }
 
-impl Model<'_> {
+impl<'a> Model<'a> {
+    fn new(
+        form: &'a Form,
+        merged: &Node,
+        facts: &'a Facts<'a>,
+        faults: &mut Vec<Diagnostic>,
+    ) -> Self {
+        let top = Sourced {
+            value: (),
+            source: merged.source.clone(),
+            key: String::new(),
+        };
+        Self {
+            form,
+            blocks: recipe::blocks(&form.recipes, faults),
+            facts,
+            out: Out::at(&top),
+            uses: BTreeMap::new(),
+            waived: BTreeMap::new(),
+            names: Names::new(),
+            faults: std::mem::take(faults),
+        }
+    }
+
     fn fault<T>(&mut self, at: &Sourced<T>, why: impl std::fmt::Display) {
         let fault = at.diagnostic(&codes::config::BAD_VALUE, why);
         if !self.faults.contains(&fault) {
@@ -134,7 +159,12 @@ impl Model<'_> {
         for (check, names) in &services.of {
             self.out.list(&["target", check, "resources"], names);
         }
-        *faults = self.faults;
+        // A service that a boundary names is read once for the boundary and once for each check.
+        for fault in self.faults {
+            if !faults.contains(&fault) {
+                faults.push(fault);
+            }
+        }
         Lowered {
             tree: self.out.node,
             recipes: with_wrap(self.blocks, self.form),

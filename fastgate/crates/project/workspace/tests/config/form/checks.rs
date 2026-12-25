@@ -59,6 +59,20 @@ fn boundaries_of_one_workspace_share_a_lint_of_their_packages() {
     }
 }
 
+/// Clippy's lint builds the code, so it reads what a recipe makes for the type check.
+#[test]
+fn a_lint_that_checks_the_types_waits_for_the_recipes_of_the_type_check() {
+    let recipe = |name| (name, "run: [sh, make.sh]\nwrites: [api/src/made.rs]\n");
+    let api = (
+        ".fastgate/boundaries/api.yaml",
+        "language: rust\npaths: [api/**]\ntypecheck: { recipes: [made] }\n",
+    );
+    let loaded = workspace(&[api, CORE, recipe(".fastgate/recipes/made.yaml")]).loaded();
+    assert!(!loaded.config.checks.contains_key("api.typecheck"));
+    assert_eq!(loaded.config.recipes.of("lint.rust"), ["made"]);
+    assert_eq!(loaded.config.recipes.of("format.rust"), [""; 0]);
+}
+
 #[test]
 fn an_option_of_a_kind_stays_with_its_first_run_and_one_of_the_language_reaches_all() {
     let rust = (
@@ -113,4 +127,24 @@ fn a_gate_without_a_kind_that_the_project_has_names_the_check() {
     let faults = without("lint: false\ntypecheck: true\n", "typecheck");
     assert_eq!(faults.len(), 1, "{faults:?}");
     says(&faults[0], "; remove one of the two");
+}
+
+/// What the language's file turns off, one boundary turns on again. One without a word has none.
+#[test]
+fn a_boundary_turns_on_what_its_language_turns_off() {
+    let rust = (".fastgate/languages/rust.yaml", "lint: false\nformat: false\ntypecheck: false\n");
+    let off = "language: rust\npaths: [api/**]\ntest: false\n";
+    let on = "language: rust\npaths: [core/**]\ntest: false\nlint: true\n";
+    let changed = "language: rust\npaths: [tools/**]\ntest: false\nlint: { flags: [--no-default-features] }\n";
+    let loaded = workspace(&[
+        rust,
+        (".fastgate/boundaries/a.yaml", off),
+        (".fastgate/boundaries/b.yaml", on),
+        (".fastgate/boundaries/c.yaml", changed),
+    ])
+    .loaded();
+    for (boundary, checks) in [("a", 0), ("b", 1), ("c", 1)] {
+        assert_eq!(loaded.checks_for("lint", Some(boundary)).len(), checks, "{boundary}");
+        assert!(loaded.checks_for("format", Some(boundary)).is_empty(), "{boundary}");
+    }
 }

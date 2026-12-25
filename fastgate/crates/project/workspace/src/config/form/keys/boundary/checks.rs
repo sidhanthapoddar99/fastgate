@@ -29,7 +29,8 @@ impl<T: Default + Clone> Switch<T> {
     }
 }
 
-/// The lint of the code. It waits for nothing.
+/// The lint of the code. It waits for nothing. Only clippy, which checks the types on its way,
+/// waits for the recipes of `typecheck`.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]

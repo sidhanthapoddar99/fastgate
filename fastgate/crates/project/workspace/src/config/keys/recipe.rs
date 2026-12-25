@@ -16,8 +16,10 @@ pub struct BlockDef {
     /// The folder where its commands start, below the project's main folder.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub root: Option<Sourced<String>>,
-    /// Globs of the files it reads, from the project's main folder.
-    pub reads: Vec<Sourced<String>>,
+    /// Globs of the files it reads, from the project's main folder. `None` says nothing, and an
+    /// empty list says that it opens none beside those that its commands name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reads: Option<Vec<Sourced<String>>>,
     /// Globs of the files it makes, from the project's main folder.
     pub writes: Vec<Sourced<String>>,
     /// The packages whose code it builds, with all that they use.
@@ -43,9 +45,6 @@ pub struct BlockDef {
     /// `false` runs it each time a check needs it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reuse: Option<Sourced<bool>>,
-    /// `false` runs it without the kernel's sandbox.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub sandbox: Option<Sourced<bool>>,
     /// A prefix that its commands run under.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wrap: Option<Sourced<Vec<String>>>,

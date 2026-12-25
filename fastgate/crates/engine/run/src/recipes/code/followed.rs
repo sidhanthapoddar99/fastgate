@@ -2,9 +2,9 @@
 
 use super::{Code, Names};
 use crate::recipes::Blocks;
-use crate::recipes::files::{self, Caches};
 use fastgate_workspace::config::{Block, CodeLanguage, Filled};
 use fastgate_workspace::imports::{Sources, js, python};
+use fastgate_workspace::select::chosen::Chosen;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -50,7 +50,7 @@ impl Blocks<'_> {
         scripts.retain(|path| reads(path));
         let mut found = match self.imported(is_python, &scripts, names)? {
             Some(found) => found,
-            None if self.names_code(block, reads)? => scripts,
+            None if names_code(block, reads, names) => scripts,
             None => {
                 let all = names.all.iter().filter(|path| reads(path));
                 all.cloned().collect()
@@ -61,14 +61,15 @@ impl Blocks<'_> {
         let above = found.iter().flat_map(|path| above(path, settings));
         let above: Vec<String> = above.filter(|path| known.contains(path.as_str())).collect();
         found.extend(above);
-        found.retain(|path| !self.makes(block, path));
+        let makes = self.makes(block);
+        found.retain(|path| !makes(path));
         let mut code = Code::default();
         found.iter().for_each(|name| code.take(self.root, name));
         code.from.clone_from(&code.files);
         // Imports name no data. Without `reads`, all that is not this language's code may be some.
-        if block.reads.is_empty() {
+        if !block.has_reads {
             let data = names.all.iter().filter(|path| !reads(path));
-            for name in data.filter(|path| !self.makes(block, path)) {
+            for name in data.filter(|path| !makes(path)) {
                 code.take(self.root, name);
             }
         }
@@ -116,11 +117,6 @@ impl Blocks<'_> {
         Ok((!is_python || !found.iter().any(computes)).then_some(found))
     }
 
-    fn names_code(&self, block: &Block, reads: fn(&str) -> bool) -> Result<bool, String> {
-        let named = files::list(self.root, &block.reads, Caches::Pass)?;
-        Ok(named.iter().any(|path| reads(path)))
-    }
-
     /// The bytes of each file that the scan reads, or `None` when there are too many.
     fn contents<'n>(
         &self,
@@ -154,6 +150,13 @@ impl Blocks<'_> {
         }
         found
     }
+}
+
+/// Whether the block's `reads` name some of its language's code.
+fn names_code(block: &Block, reads: fn(&str) -> bool, names: &Names) -> bool {
+    let said = Chosen::new(&block.reads, "reads", &mut Vec::new());
+    let mut code = names.all.iter().filter(|path| reads(path));
+    said.is_some_and(|said| code.any(|path| said.holds(path)))
 }
 
 /// Each of `settings` in the folder of `path` and in every one above it.

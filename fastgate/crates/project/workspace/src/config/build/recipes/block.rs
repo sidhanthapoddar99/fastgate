@@ -20,6 +20,9 @@ pub struct Block {
     /// The folder where its commands start, relative to the project. Empty is its main folder.
     pub root: String,
     pub reads: Vec<Pattern>,
+    /// Whether its file has the line `reads`, also with an empty list. Then the project has said
+    /// what its commands open beside the files that they name.
+    pub has_reads: bool,
     pub writes: Vec<Pattern>,
     pub packages: Vec<String>,
     pub language: Option<Language>,
@@ -33,7 +36,6 @@ pub struct Block {
     pub wrap: Vec<String>,
     /// Whether an earlier good end can stand for a run.
     pub reuse: bool,
-    pub sandbox: bool,
     pub source: Location,
 }
 
@@ -72,7 +74,7 @@ impl Block {
             Some(language) if has_packages(language) => {
                 Some("it names no `packages`, so its code is not known")
             }
-            _ if !self.reads.is_empty() => None,
+            _ if self.has_reads => None,
             Some(language) if follows_scripts(language) => None,
             _ => Some("it has no `reads`, so nobody can tell whether its inputs changed"),
         }

@@ -70,19 +70,34 @@ pub(crate) fn choose(
         let at = said.clone().unwrap_or_else(|| place(root));
         return Some((*runner, found_at(model, &at, root, *runner)));
     };
+    let runner = named(model, language, kind, tool)?;
+    Some((runner, started(model, tool, root, runner)))
+}
+
+/// The tool that a language's file names for `kind`. A name that can't do it is a fault.
+pub(crate) fn named(
+    model: &mut Model<'_>,
+    language: Language,
+    kind: Kind,
+    tool: &Sourced<Tool>,
+) -> Option<Runner> {
+    let known = known(language, kind);
     let name = tool.value.name();
-    let Some((_, runner)) = known.iter().find(|(word, _)| *word == name) else {
+    let found = known.iter().find(|(word, _)| *word == name);
+    if found.is_none() {
         let words: Vec<_> = known.iter().map(|(word, _)| *word).collect();
-        let why = format!(
-            "{name} can't {} {}; it uses {}",
-            verb(kind),
-            language.word(),
-            words.join(" or ")
-        );
+        let why = match words.is_empty() {
+            true => super::wish::not_built(language, kind),
+            false => format!(
+                "{name} can't {} {}; it uses {}",
+                verb(kind),
+                language.word(),
+                words.join(" or ")
+            ),
+        };
         model.fault(tool, why);
-        return None;
-    };
-    Some((*runner, started(model, tool, root, *runner)))
+    }
+    found.map(|(_, runner)| *runner)
 }
 
 const fn verb(kind: Kind) -> &'static str {

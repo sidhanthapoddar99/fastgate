@@ -6,18 +6,20 @@
 //! as it was.
 
 mod code;
+mod counted;
 mod environment;
 mod evidence;
 mod files;
 mod make;
+mod programs;
 mod record;
 mod run;
 #[cfg(all(test, unix))]
 mod tests;
 
 use crate::language::Languages;
+use crate::verdict_cache::Look;
 pub(crate) use code::Moment;
-use fastgate_cache::files::Files as Checkout;
 use fastgate_cache::ordinary::{Records, Results};
 use fastgate_store::{CaseKeys, Home, ProjectId};
 use fastgate_workspace::config::{Block, Config, Loaded};
@@ -122,9 +124,8 @@ impl<'a> Blocks<'a> {
             return Some(why.to_owned());
         }
         if record.key.is_none() {
-            let unknown = self.evidence(name, None, moment).err();
             let written = || "a file that it depends on was written while it last ran".into();
-            return Some(unknown.unwrap_or_else(written));
+            return Some(record.unknown.clone().unwrap_or_else(written));
         }
         match self.made(name, Some(record)) {
             Ok(made) if made.each == record.made.each => {}
@@ -158,20 +159,12 @@ impl<'a> Blocks<'a> {
         made.flat_map(|files| files.each.into_keys()).collect()
     }
 
-    /// Each block that a change of one of `changed`, paths from the project's main folder, has run
-    /// again, with that path. One that an ignored file or a variable brings back is there too, with
-    /// the reason, once this checkout has made it.
-    pub fn moved(&self, changed: &[String], files: &Arc<Checkout>) -> BTreeMap<String, String> {
-        let moment = Moment::at(files);
-        let blocks = &self.config.recipes.blocks;
-        let why = |(name, block): (&String, &Block)| {
-            let path = self.moved_by(name, changed, &moment).cloned();
-            let due = || {
-                let record = self.record(name).filter(|_| block.always().is_none())?;
-                self.why_due(name, Some(&record), (false, &moment))
-            };
-            Some((name.clone(), path.or_else(due)?))
-        };
-        blocks.iter().filter_map(why).collect()
+    /// Each block that must run again because of one of `changed`, paths from the project's main
+    /// folder, or of a file that Git ignores, with that path.
+    pub fn moved(&self, changed: &[String], look: Option<&Arc<Look>>) -> BTreeMap<String, String> {
+        let moment = Moment::at(look);
+        let names = self.config.recipes.blocks.keys();
+        let moved = |name: &String| Some((name.clone(), self.moved_by(name, changed, &moment)?));
+        names.filter_map(moved).collect()
     }
 }

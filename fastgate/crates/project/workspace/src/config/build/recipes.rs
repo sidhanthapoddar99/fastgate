@@ -169,7 +169,12 @@ fn block_of(
         run: words(&at.run),
         cleanup: words(&at.cleanup),
         root: root_of(at.root.as_ref(), paths, faults),
-        reads: patterns(&at.reads, &format!("the `reads` of {name}"), faults),
+        has_reads: at.reads.is_some(),
+        reads: patterns(
+            at.reads.as_deref().unwrap_or_default(),
+            &format!("the `reads` of {name}"),
+            faults,
+        ),
         writes: patterns(&at.writes, &format!("the `writes` of {name}"), faults),
         packages: at.packages.iter().map(own).collect(),
         language: at.language.as_ref().map(|language| language.value),
@@ -188,7 +193,6 @@ fn block_of(
             .as_ref()
             .map_or_else(Vec::new, |wrap| wrap.value.clone()),
         reuse: at.reuse.as_ref().is_none_or(|reuse| reuse.value),
-        sandbox: at.sandbox.as_ref().is_none_or(|sandbox| sandbox.value),
         source: location(def, faults),
     };
     faults::shape(def, &block, faults);

@@ -35,7 +35,7 @@ pub(crate) fn unverified_with_tracked(
             .extend(consumers.cloned());
     }
     runners(loaded, tracked, changes, candidates, &mut inputs);
-    super::counted::add(loaded, candidates.repo(), changes, &mut inputs);
+    super::counted::add(loaded, candidates.repo(), (changes, tracked), &mut inputs);
     if new_form {
         config_files(loaded, tracked, changes, &mut inputs);
     } else if config_unknown(loaded, tracked, changes, &bindings) {

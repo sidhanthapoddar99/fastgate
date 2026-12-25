@@ -127,7 +127,7 @@ pub(super) fn gather(
         Err(more) => {
             let mut faults = std::mem::take(&mut found.faults);
             let fresh = more.into_iter().filter(|d| !super::follows(d, &faults));
-            let fresh = fresh.collect();
+            let fresh = fresh.filter(|d| !misspelt(d, &faults)).collect();
             super::add_new(&mut faults, fresh);
             return Err(faults);
         }
@@ -157,6 +157,17 @@ pub(super) fn gather(
             }),
         },
     })
+}
+
+/// Whether `fault` misses a key beside one that nobody knows, which is most likely the same key.
+fn misspelt(fault: &Diagnostic, faults: &[Diagnostic]) -> bool {
+    let table = |fault: &Diagnostic| {
+        let key = fault.location.as_ref()?.key.as_ref()?;
+        Some(key.rsplit_once('.')?.0.to_owned())
+    };
+    let unknown = |other: &&Diagnostic| *other.code == codes::config::UNKNOWN_KEY;
+    *fault.code == codes::config::MISSING_KEY
+        && faults.iter().filter(unknown).any(|other| table(other) == table(fault))
 }
 
 /// The lines of `.fastignore`, as a layer of their own.

@@ -7,8 +7,7 @@ mod followed;
 
 use super::Blocks;
 use super::record::Record;
-use crate::verdict_cache::{Behind, checkout, git_state};
-use fastgate_cache::files::Files;
+use crate::verdict_cache::{Behind, Look, git_state, look};
 use fastgate_cache::input::{InputKind, InputStamp};
 use fastgate_cache::outputs::cache_name;
 use fastgate_workspace::config::{Block, CodeLanguage, Filled, Loaded};
@@ -29,6 +28,8 @@ pub(super) struct Code {
     pub(super) from: BTreeSet<PathBuf>,
     /// All of its files, those of `from` too.
     pub(super) files: BTreeSet<PathBuf>,
+    /// The places in its scripts that hide a name, so that every file counts.
+    pub(super) hidden: BTreeSet<String>,
     /// The programs that its scripts call.
     pub(super) calls: BTreeSet<String>,
     /// What no file holds, such as the compiler's version.
@@ -54,21 +55,27 @@ impl Code {
 #[derive(Default)]
 pub(crate) struct Moment {
     names: OnceCell<Result<Names, String>>,
-    files: OnceCell<Result<Arc<Files>, String>>,
+    look: OnceCell<Result<Arc<Look>, String>>,
 }
 
 /// Every file that Git tracks or would add, from the project's main folder.
-struct Names {
-    all: Vec<String>,
+pub(super) struct Names {
+    pub(super) all: Vec<String>,
     digest: String,
 }
 
 impl Moment {
-    fn names(&self, root: &Path) -> Result<&Names, String> {
+    pub(super) fn names(&self, root: &Path) -> Result<&Names, String> {
         let ask = || {
-            let repo = fastgate_workspace::git::Repo::open(root);
-            let all = repo.and_then(|repo| repo.files());
-            let mut all = all.map_err(|why| why.cause)?;
+            let known = self.look.get().and_then(|look| look.as_ref().ok()?.names());
+            let mut all = match known {
+                Some(known) => known.to_vec(),
+                None => {
+                    let repo = fastgate_workspace::git::Repo::open(root);
+                    let all = repo.and_then(|repo| repo.files());
+                    all.map_err(|why| why.cause)?
+                }
+            };
             // A project may not ignore what its tools leave, such as Python's compiled files.
             all.retain(|name| !name.split('/').any(cache_name));
             let mut hash = Sha256::new();
@@ -82,18 +89,18 @@ impl Moment {
         self.names.get_or_init(ask).as_ref().map_err(Clone::clone)
     }
 
-    /// The moment at which someone looked at the checkout already.
-    pub(super) fn at(files: &Arc<Files>) -> Self {
+    /// The moment at which someone looked at the checkout already, when there is one.
+    pub(super) fn at(look: Option<&Arc<Look>>) -> Self {
+        let known = look.map(|look| OnceCell::from(Ok(Arc::clone(look))));
         Self {
             names: OnceCell::new(),
-            files: Ok(Arc::clone(files)).into(),
+            look: known.unwrap_or_default(),
         }
     }
 
-    fn files(&self, loaded: &Loaded, index: &Path) -> Result<&Files, String> {
-        let look = || checkout(loaded, index).map(Arc::new);
-        let files = self.files.get_or_init(look).as_ref();
-        files.map(|files| &**files).map_err(Clone::clone)
+    fn look(&self, loaded: &Loaded) -> Result<&Look, String> {
+        let look = self.look.get_or_init(|| look(loaded).map(Arc::new));
+        look.as_deref().map_err(Clone::clone)
     }
 }
 
@@ -121,45 +128,57 @@ impl Blocks<'_> {
             None => Code::default(),
         };
         found.names.clone_from(&names.digest);
-        self.scripted((block, filled), (names, moment), &mut found)?;
+        self.scripted((block, filled), moment, &mut found)?;
         Ok(found)
     }
 
     /// Adds each script that a command names or that such a script starts. Where one builds a name
-    /// only when it runs, any file may be it.
+    /// only when it runs, any file may be it, unless `reads` says what the block opens.
     fn scripted(
         &self,
         (block, filled): (&Block, &Filled),
-        (names, moment): (&Names, &Moment),
+        moment: &Moment,
         code: &mut Code,
     ) -> Result<(), String> {
-        let files = moment.files(self.loaded, &self.index)?;
         let folder = self.root.join(&block.root);
-        let commands = filled
-            .run
-            .iter()
-            .map(|words| (folder.clone(), words.clone()));
+        let commands = filled.run.iter();
+        let commands = commands.map(|words| (folder.clone(), words.clone()));
         let env = self.environment(filled);
-        let behind = Behind::look((self.loaded, files), commands, &env);
+        let look = moment.look(self.loaded)?;
+        let behind = Behind::look(look, commands, &env, block.has_reads);
+        let makes = self.makes(block);
         let made = |path: &Path| {
             let own = path.strip_prefix(self.root).ok().and_then(Path::to_str);
-            own.is_some_and(|own| self.makes(block, own))
+            own.is_some_and(&makes)
         };
-        for script in behind.scripts.into_iter().filter(|path| !made(path)) {
+        for script in behind.scripts.iter().filter(|path| !made(path)) {
             code.from.insert(script.clone());
-            code.files.insert(script);
+            code.files.insert(script.clone());
         }
         if !behind.computed.is_empty() {
-            let all = names.all.iter().filter(|name| !self.makes(block, name));
-            all.for_each(|name| code.take(self.root, name));
+            let all = moment.names(self.root)?.all.iter();
+            all.filter(|name| !makes(name))
+                .for_each(|name| code.take(self.root, name));
         }
-        if let Some(branch) = behind.git {
+        if let Some(branch) = behind.git() {
             let state = git_state(self.loaded, &self.index, branch)?;
             code.facts.push(("git".to_owned(), state));
             code.names.clear();
         }
         code.calls = behind.programs;
+        code.hidden = behind.computed;
         Ok(())
+    }
+
+    /// The code of a block without a language: the scripts alone.
+    pub(super) fn scripts_behind(
+        &self,
+        block: (&Block, &Filled),
+        moment: &Moment,
+    ) -> Result<Code, String> {
+        let mut found = Code::default();
+        self.scripted(block, moment, &mut found)?;
+        Ok(found)
     }
 }
 

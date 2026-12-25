@@ -84,7 +84,7 @@ fn step(file: &ProjectFile, name: &str) -> Option<Rung> {
 
 fn unknown(name: &str, checks: &Checks<'_>) -> String {
     let known: Vec<String> = checks.keys().map(|&name| name.to_owned()).collect();
-    let hint = match closest(name, &known) {
+    let hint = match closest(name, known.iter().map(String::as_str)) {
         Some(near) => format!("did you mean `{near}`?"),
         None if known.len() > MOST_NAMED => {
             format!("there is: {}, …", known[..MOST_NAMED].join(", "))

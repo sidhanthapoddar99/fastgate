@@ -49,16 +49,23 @@ fn walk(
     files: &mut BTreeSet<String>,
     includes: impl Fn(&str) -> bool,
 ) -> Result<(), String> {
+    let given = pending.clone();
     let mut visited = BTreeSet::new();
     while let Some(dir) = pending.pop() {
         if !visited.insert(dir.clone()) {
             continue;
         }
-        let entries = dir
-            .read_dir()
-            .map_err(|_| "could not inspect a native input directory")?;
+        let entries = match dir.read_dir() {
+            // No tool of this user reads what lies in it. One that the unit names must open.
+            Err(why) if fastgate_base::fs::file::shut(&dir, &why) && !given.contains(&dir) => {
+                continue;
+            }
+            entries => entries
+                .map_err(|why| unread("inspect a native input directory", root, &dir, &why))?,
+        };
         for entry in entries {
-            let entry = entry.map_err(|_| "could not enumerate a native input directory")?;
+            let entry = entry
+                .map_err(|why| unread("enumerate a native input directory", root, &dir, &why))?;
             let name = entry.file_name();
             if name == ".git"
                 || (discovery == Discovery::ProjectFile && name == "node_modules")
@@ -72,7 +79,7 @@ fn walk(
             let path = entry.path();
             let kind = entry
                 .file_type()
-                .map_err(|_| "could not inspect a native input candidate")?;
+                .map_err(|why| unread("inspect a native input candidate", root, &path, &why))?;
             if kind.is_dir() {
                 pending.push(path);
             } else if kind.is_file() && crate::tools::walk_source(discovery, &path) {
@@ -80,7 +87,10 @@ fn walk(
                     .strip_prefix(root)
                     .ok()
                     .filter(|relative| relative.to_str().is_some())
-                    .ok_or("could not represent a native input candidate")?;
+                    .ok_or_else(|| {
+                        let shown = path.display();
+                        format!("could not represent the native input candidate `{shown}`")
+                    })?;
                 let relative = fastgate_diag::findings::finding::slashed(relative);
                 if includes(&relative) {
                     files.insert(relative);
@@ -89,6 +99,17 @@ fn walk(
         }
     }
     Ok(())
+}
+
+/// What could not be done at `path`, and why.
+fn unread(what: &str, root: &Path, path: &Path, why: &std::io::Error) -> String {
+    let shown = path.strip_prefix(root).unwrap_or(path);
+    let shown = if shown.as_os_str().is_empty() {
+        path
+    } else {
+        shown
+    };
+    format!("could not {what}: `{}`: {why}", shown.display())
 }
 
 fn listing_inputs(
@@ -146,7 +167,7 @@ fn directory_operands(unit: &Unit, root: &Path, paths: &Paths) -> Result<Vec<Pat
         let path = cwd.join(word);
         let info = path
             .symlink_metadata()
-            .map_err(|_| "could not inspect a directory operand")?;
+            .map_err(|why| unread("inspect a directory operand", root, &path, &why))?;
         if info.is_dir() {
             dirs.push(path);
         }
@@ -180,6 +201,54 @@ mod tests {
         assert_eq!(
             error,
             "native directory membership changed during input verification"
+        );
+    }
+}
+
+#[cfg(all(test, unix))]
+mod shut_folder_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn mode(folder: &Path, bits: u32) {
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(bits)).expect("mode");
+    }
+
+    #[test]
+    fn a_folder_that_this_user_may_not_open_is_passed_by_unless_the_unit_names_it() {
+        let temp = tempfile::tempdir().expect("fixture");
+        let root = temp.path();
+        let shut = root.join("data/db");
+        std::fs::create_dir_all(&shut).expect("folder");
+        std::fs::write(shut.join("b.ts"), "").expect("shut file");
+        std::fs::write(root.join("a.ts"), "").expect("open file");
+        mode(&shut, 0o000);
+        if shut.read_dir().is_ok() {
+            // This user reads through the closed mode, so no lookup there can fail.
+            return mode(&shut, 0o700);
+        }
+        let found = project_candidates(root);
+        let mut files = BTreeSet::new();
+        let named = walk(
+            Discovery::Walks,
+            root,
+            vec![shut.clone()],
+            &mut files,
+            |_| true,
+        );
+        // It lists nothing, but it lets a file through whose name is known.
+        mode(&shut, 0o100);
+        let entered = project_candidates(root);
+        mode(&shut, 0o700);
+        assert_eq!(found, Ok(BTreeSet::from(["a.ts".to_owned()])));
+        for refused in [named, entered.map(drop)] {
+            let why = refused.expect_err("a folder that could hold inputs");
+            assert!(why.contains("`data/db`"), "{why}");
+        }
+        assert!(
+            project_candidates(root)
+                .expect("open")
+                .contains("data/db/b.ts")
         );
     }
 }

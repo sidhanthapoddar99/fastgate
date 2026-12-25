@@ -3,7 +3,11 @@
 use super::{NONE, Project, target};
 
 fn project(command: &str, script: &str, more: &[(&str, &str)]) -> Project {
-    let recipe = format!("[recipe.gen]\nrun = [{command}]\nreads = ['in']\nwrites = ['gen.out']\n");
+    reading("reads = ['in']", command, script, more)
+}
+
+fn reading(reads: &str, command: &str, script: &str, more: &[(&str, &str)]) -> Project {
+    let recipe = format!("[recipe.gen]\nrun = [{command}]\n{reads}\nwrites = ['gen.out']\n");
     let boundary = format!("paths = ['**']\n{}", target("['gen']"));
     let script = format!("echo gen >> $1\n{script}\n");
     let mut files = vec![
@@ -61,18 +65,64 @@ fn a_folder_that_a_command_names_counts_but_never_the_whole_project() {
     each_counts(&project, &["image/a", "image/deep/b"]);
 }
 
+/// `reads` says what the commands open, so a name that nobody can follow adds nothing. A language
+/// lets a block go without `reads`.
 #[test]
-fn a_script_that_builds_a_name_counts_every_file_and_check_says_so() {
+fn a_script_that_builds_a_name_counts_every_file_only_without_reads() {
     if crate::test_process::reran() {
         return;
     }
-    let script = "tool=$(cat in).sh\nsh s/$tool > gen.out";
-    let project = project(RUN, script, &[("s/one.sh", "echo 1\n")]);
-    assert_eq!(project.make(), ["gen"]);
-    project.write("s/one.sh", "echo 2\n");
-    assert_eq!(project.due()[0].1, "`s/one.sh` changed");
-    let told = crate::verdict_cache::check_scripts(&project.loaded);
+    let edited = |reads: &str| {
+        let script = "tool=$(cat in).sh\nsh s/$tool > gen.out";
+        let project = reading(reads, RUN, script, &[("s/one.sh", "echo 1\n")]);
+        assert_eq!(project.make(), ["gen"], "{reads}");
+        project.write("s/one.sh", "echo 2\n");
+        let due = project.due().first().map(|(_, why)| why.clone());
+        let told = crate::verdict_cache::check_scripts(&project.loaded);
+        let told: Vec<_> = told.into_iter().map(|told| told.cause).collect();
+        (due, told)
+    };
+    for reads in ["reads = ['in']", "reads = []"] {
+        assert_eq!(edited(reads), (None, Vec::new()), "{reads}");
+    }
+    let (due, told) = edited("language = 'python'");
+    let due = due.unwrap();
+    assert!(
+        due.starts_with("`s/one.sh` changed. Every file counts, because `s/gen.sh:"),
+        "{due}"
+    );
+    assert!(due.ends_with("in `reads`"), "{due}");
     assert_eq!(told.len(), 1, "{told:#?}");
-    let said = &told[0].cause;
-    assert!(said.contains("the recipe `gen` runs `s/gen.sh:"), "{said}");
+    assert!(
+        told[0].contains("the recipe `gen` runs `s/gen.sh:"),
+        "{told:#?}"
+    );
+    assert!(told[0].ends_with("in `reads`"), "{told:#?}");
+}
+
+/// A glob means what Git lists, so that it never takes in what another recipe or a tool leaves.
+#[test]
+fn a_file_that_git_ignores_counts_only_by_its_full_name() {
+    if crate::test_process::reran() {
+        return;
+    }
+    let moved = |reads: &str| {
+        let ignored = [(".gitignore", "gen.out\n*.log\n"), ("run.log", "one\n")];
+        let project = reading(
+            reads,
+            "['sh', 's/gen.sh', 'RAN']",
+            "echo > gen.out",
+            &ignored,
+        );
+        assert_eq!(project.make(), ["gen"], "{reads}");
+        assert_eq!(project.make(), NONE, "{reads}");
+        project.write("run.log", "two\n");
+        let selected = project.with(None, |blocks| blocks.moved(&[], None));
+        let due = project.due().first().map(|(_, why)| why.clone());
+        (due, selected.get("gen").cloned())
+    };
+    assert_eq!(moved("reads = ['**']"), (None, None));
+    let due = Some("`run.log` changed".to_owned());
+    let named = moved("reads = ['**', 'run.log']");
+    assert_eq!(named, (due, Some("run.log".to_owned())));
 }

@@ -37,8 +37,9 @@ follows = {follows}
 "#
     );
     sample.write("fastgate.toml", &config);
-    sample.write("web/style", "! grep bad web/page\n");
-    sample.write("web/page", "good\n");
+    sample.write("web/style", "! grep -rqf web/word web/pages\n");
+    sample.write("web/word", "bad\n");
+    sample.write("web/pages/one", "good\n");
     sample.write("api/app", "one\n");
     commit(sample.dir.path(), "a unit that follows another boundary");
     sample
@@ -59,7 +60,7 @@ fn left_out(doc: &Value) -> Vec<&str> {
 #[test]
 fn a_run_names_the_unit_that_an_edit_in_its_own_boundary_leaves_out() {
     let sample = project(r#"["api-tests"]"#);
-    sample.write("web/page", "bad\n");
+    sample.write("web/pages/one", "bad\n");
     let commands: [&[&str]; 3] = [
         &["gate"],
         &["lint"],
@@ -70,22 +71,42 @@ fn a_run_names_the_unit_that_an_edit_in_its_own_boundary_leaves_out() {
         assert_eq!(code(&out), 0, "{command:?}: {doc}");
         let found = left_out(&doc);
         assert_eq!(found.len(), 1, "{command:?}: {doc}");
-        for said in ["`style`", "`web/page`", "Add \"web\" to `follows`"] {
+        for said in ["`style`", "`web/pages/one`", "Add \"web\" to `follows`"] {
             assert!(found[0].contains(said), "{said}: {}", found[0]);
         }
     }
-    sample.write("web/page", "good\n");
+    sample.write("web/pages/one", "good\n");
     sample.write("api/app", "two\n");
     let (doc, out) = sample.json_env(&["gate"], &[FIXED_QUEUE]);
     assert_eq!(code(&out), 0, "{doc}");
     assert!(left_out(&doc).is_empty(), "the unit ran: {doc}");
 }
 
+/// A kept pass counts the files that a unit's commands name, so `follows` can't leave them out.
+#[test]
+fn a_unit_runs_for_each_file_that_its_commands_name_whatever_it_follows() {
+    let edits: [(&str, Option<&str>); 3] = [
+        ("web/word", Some("good\n")),
+        ("web/style", Some("exit 1\n")),
+        ("web/style", None),
+    ];
+    for (path, text) in edits {
+        let sample = project(r#"["api-tests"]"#);
+        match text {
+            Some(text) => sample.write(path, text),
+            None => std::fs::remove_file(sample.dir.path().join(path)).unwrap(),
+        }
+        let (doc, out) = sample.json_env(&["gate"], &[FIXED_QUEUE]);
+        assert_eq!(code(&out), 1, "{path} {text:?}: {doc}");
+        assert!(left_out(&doc).is_empty(), "{path} {text:?}: {doc}");
+    }
+}
+
 #[test]
 fn a_unit_that_its_boundary_reaches_is_run_without_a_word() {
     for follows in [r#"["api-tests", "web"]"#, "[]"] {
         let sample = project(follows);
-        sample.write("web/page", "bad\n");
+        sample.write("web/pages/one", "bad\n");
         let (doc, out) = sample.json_env(&["gate"], &[FIXED_QUEUE]);
         assert_eq!(code(&out), 1, "{follows}: {doc}");
         assert!(left_out(&doc).is_empty(), "{follows}: {doc}");

@@ -62,6 +62,7 @@ pub(super) struct Snapshot {
     /// When the look began, on the clock that a change time is told by.
     pub(super) looked: (i64, i64),
     pub(super) warning: Option<String>,
+    /// What a run says of each command that hides a name.
     pub(super) computed: BTreeSet<String>,
     /// What a run tells of the wrappers of mise that may stand before a program of the target.
     pub(super) wrapped: Option<String>,
@@ -505,9 +506,9 @@ impl Reader<'_> {
             &mut facts,
             &mut beside,
         )?;
-        let behind = self.behind_services(&run.resources, listing)?;
-        files.extend(behind.scripts);
-        if let Some(branch) = behind.git {
+        let (behind, hidden) = self.behind_services(&run.resources, listing)?;
+        files.extend(behind.scripts.iter().cloned());
+        if let Some(branch) = behind.git() {
             let state = fastgate_base::hex::encode(listing.git_state(branch)?);
             facts.push(("git behind its services".to_owned(), state));
         }
@@ -642,7 +643,8 @@ impl Reader<'_> {
         let outputs = listing.outputs(&request)?;
         let builds = super::built_beside::Builds::of(&run.kind, outputs.roots());
         let inputs = if check.is_none() {
-            scope(inputs, &request, target, listing, &outputs, &reach)?
+            let sources = (!computed).then_some(&reach.sources);
+            scope(inputs, &request, target, listing, &outputs, sources)?
         } else {
             fastgate_base::trace::record_input_snapshot();
             Arc::new(inputs)
@@ -657,8 +659,8 @@ impl Reader<'_> {
         snapshot.looked = listing.began();
         snapshot.data_note = data_note;
         snapshot.draft = draft;
-        snapshot.computed = reach.computed;
-        snapshot.computed.extend(behind.computed);
+        snapshot.computed = reach.computed.iter().map(super::behind::hidden).collect();
+        snapshot.computed.extend(hidden);
         snapshot.wrapped = by_mise.wrapped;
         snapshot.test_files = test_files;
         snapshot.leads_back = leads_back;
@@ -711,32 +713,44 @@ impl Reader<'_> {
         Ok(facts)
     }
 
-    /// The scripts behind the commands of `services` and of those that they depend on.
+    /// The scripts behind the commands of `services` and of those that they depend on, and what a
+    /// person hears of the names that these hide.
     fn behind_services(
         &self,
         services: &[String],
         listing: &Listing<'_>,
-    ) -> Result<Behind, Unkeyable> {
-        if services.is_empty() {
-            return Ok(Behind::default());
-        }
+    ) -> Result<(Behind, Vec<String>), Unkeyable> {
+        let (mut all, mut told) = (Behind::default(), Vec::new());
         let env = crate::resource_command::environment();
-        let all = super::behind::with_depended(self.loaded, services);
+        for name in super::behind::with_depended(self.loaded, services) {
+            let behind = self.behind_service(&name, &env, listing)?;
+            told.extend(behind.told(&format!("the service `{name}`")));
+            all.join(behind);
+        }
+        Ok((all, told))
+    }
+
+    fn behind_service(
+        &self,
+        name: &str,
+        env: &BTreeMap<String, String>,
+        listing: &Listing<'_>,
+    ) -> Result<Behind, Unkeyable> {
         let commands = || {
-            let commands = all
-                .iter()
-                .flat_map(|name| super::behind::of_resource(self.loaded, name));
-            commands.map(|(folder, words)| (folder, words, &env))
+            let commands = super::behind::of_resource(self.loaded, name).into_iter();
+            commands.map(|(folder, words)| (folder, words, env))
         };
-        let mut found = followed(self.sources, listing.files(), commands());
-        let mut root = listing.files().root().to_owned();
+        let said = self.loaded.project.resource[name].value.says_reads();
+        let files = listing.files();
+        let found = followed(self.sources, &**files, commands());
         if found.needs_checkout
             && let Some(all) = listing.checkout(until())?
         {
-            found = followed(self.sources, all.files(), commands());
-            all.files().root().clone_into(&mut root);
+            let found = followed(self.sources, &**all.files(), commands());
+            let whole = |path: &Path| all.files().root().join(path);
+            return Ok(Behind::of(found, whole).limited(said));
         }
-        Ok(Behind::of(found, &root))
+        Ok(Behind::of(found, |path| files.root().join(path)).limited(said))
     }
 
     /// Find computed launches before deciding how much of the checkout to count.
@@ -775,7 +789,7 @@ impl Reader<'_> {
         let commands = beside_it.chain([(cwd, own, env)]);
         let found = reach(
             self.sources,
-            listing.files(),
+            &**listing.files(),
             allowed,
             commands.clone(),
             preparation.as_deref_mut(),
@@ -783,7 +797,7 @@ impl Reader<'_> {
         if found.needs_checkout
             && let Some(all) = listing.checkout(until())?
         {
-            let mut complete = reach(self.sources, all.files(), allowed, commands, preparation)?;
+            let mut complete = reach(self.sources, &**all.files(), allowed, commands, preparation)?;
             // The full scan revisits every command. Only it can tell an
             // omitted row from an unresolved launch. Use this same listing
             // for the key so the resolved sources keep their revisions.
@@ -1055,16 +1069,16 @@ fn table_reads<'t>(
     fastgate_reuse::whole::reads(table, language)
 }
 
-/// One scope determines both pass content and the revisions checked during a run.
+/// One scope determines both pass content and the revisions checked during a run. `sources` are the
+/// scripts behind the target's commands, or `None` where any file of the checkout may be one.
 fn scope(
     inputs: RunInputs,
     request: &declared::Request<'_>,
     target: &str,
     listing: &Listing<'_>,
     outputs: &Outputs,
-    reach: &Reach,
+    sources: Option<&BTreeSet<PathBuf>>,
 ) -> Result<Arc<RunInputs>, Unkeyable> {
-    let sources = reach.computed.is_empty().then_some(&reach.sources);
     let inputs = listing.project_inputs(inputs, request, target, outputs, sources)?;
     if sources.is_none()
         && !fastgate_reuse::observe::AVAILABLE

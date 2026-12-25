@@ -54,6 +54,9 @@ Removed
 Fixed
 
 - **A Rust toolchain that changes behind the same name gives no old pass.** After `rustup update` moves `stable` to a newer release, the checks run again.
+- **A script or a folder that only a command of yours names counts for its check.** Before, an edit of it outside the boundary's paths could leave an old pass standing, and the gate did not ask for the check.
+- **A TypeScript type check no longer stops at a folder that you may not open,** such as the data folder of a database (`FG9004`). It passes by the folder, as the other checks do.
+- **Many short calls to the system at once wait for their turn.** On a very busy computer a run could end with exit 3, although each of its tests was green.
 
 ## 0.8.1
 

@@ -50,6 +50,7 @@ impl Blocks<'_> {
             ..Code::default()
         };
         found.files.clone_from(&found.from);
+        let makes = self.makes(block);
         // A package that names no file for some of what it reads may read all of them.
         let whole = inputs.whole_reach.then_some(root.clone());
         for folder in inputs.folders.iter().chain(&whole) {
@@ -59,7 +60,7 @@ impl Blocks<'_> {
             })?;
             let inside = |name: &&String| Path::new(name).starts_with(below);
             for name in names.all.iter().filter(inside) {
-                if !self.makes(block, name) {
+                if !makes(name) {
                     found.take(self.root, name);
                 }
             }
