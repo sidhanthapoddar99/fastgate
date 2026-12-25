@@ -159,6 +159,8 @@ const NONE: [&str; 0] = [];
 
 mod code;
 mod looked;
+#[cfg(all(test, unix))]
+mod made;
 mod moments;
 mod parts;
 mod requested;

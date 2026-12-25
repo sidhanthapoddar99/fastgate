@@ -23,17 +23,14 @@ pub struct Routes<'c> {
 struct Kind {
     rules: Vec<usize>,
     readers: Vec<String>,
-    databases: Vec<String>,
 }
 
 impl Kind {
     fn of(compiled: &Compiled, path: &str) -> Self {
         let readers = compiled.readers(path).map(|(name, _)| name.to_owned());
-        let databases = compiled.database_readers(path);
         Self {
             rules: deciding_rules(compiled, path, Tracking::of(false)),
             readers: readers.collect(),
-            databases: databases.map(|(name, ..)| name.to_owned()).collect(),
         }
     }
 }
