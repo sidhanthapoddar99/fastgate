@@ -449,3 +449,43 @@ fn the_sql_goes_through_this_computers_psql() {
     let own = format!("{debian}; cp fake /usr/local/bin/psql");
     assert_eq!(used(&own), "/usr/local/bin/psql");
 }
+
+/// When `/data` runs out of space, `pg.sh` names `PG_DATA_SIZE` and `at-once`, once per fill, and
+/// an unrelated error after it does not repeat it.
+#[test]
+fn a_full_data_folder_names_pg_data_size_and_at_once() {
+    let tiny = Server::new();
+    let said = refused(tiny.word(&["start"]).env("PG_DATA_SIZE", "4m"));
+    for word in ["PG_DATA_SIZE", "at-once"] {
+        assert!(said.contains(word), "start missing {word}: {said}");
+    }
+
+    let server = Server::new();
+    write(
+        server.dir.path(),
+        "big.sql",
+        "CREATE TABLE blob (d text);\n\
+         ALTER TABLE blob ALTER COLUMN d SET STORAGE EXTERNAL;\n\
+         INSERT INTO blob SELECT repeat('x', 1000000) FROM generate_series(1, 12);\n",
+    );
+    for words in [
+        &["start"][..],
+        &["migrate", "migrations"],
+        &["seed", "big.sql"],
+    ] {
+        run(server.word(words).env("PG_DATA_SIZE", "120m"));
+    }
+    let said = refused(server.copy("full", 6).env("PG_DATA_SIZE", "120m"));
+    for word in ["PG_DATA_SIZE", "at-once"] {
+        assert!(said.contains(word), "copy missing {word}: {said}");
+    }
+    let unrelated = refused(
+        server
+            .word(&["migrate", "nowhere"])
+            .env("PG_DATA_SIZE", "120m"),
+    );
+    assert!(
+        !unrelated.contains("PG_DATA_SIZE"),
+        "unrelated failure should not blame full data folder: {unrelated}"
+    );
+}
