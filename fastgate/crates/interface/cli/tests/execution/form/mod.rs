@@ -11,6 +11,7 @@ mod reuse;
 mod settings;
 mod unnamed;
 mod wrong_green;
+mod wrong_green_ignored;
 mod wrong_green_imports;
 #[cfg(target_os = "linux")]
 mod wrong_green_rust;
