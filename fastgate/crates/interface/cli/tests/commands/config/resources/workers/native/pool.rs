@@ -10,15 +10,16 @@ fn shell(name: &str, threads: u32, script: &str) -> String {
     )
 }
 
-/// `fill` holds every slot of the run until the build of `a` runs, so `a` starts while none is free.
+/// `fill` holds the one slot of the run until the build of `a` runs, so `a` starts while none is free.
+/// On more threads one stays free for the tests of `a`.
 #[test]
 fn a_capped_target_with_a_resource_starts_while_no_slot_is_free() {
     fixture(RUST, 2, |p, log, env| {
         let root = p.dir.path();
         let [filled, building] = ["filled", "building"].map(|name| log.with_extension(name));
-        common::write(root, "fastgate.toml", "[machine]\ncpu='4'\n");
+        common::write(root, "fastgate.toml", "[machine]\ncpu='1'\n");
         let fill = format!(
-            "test $FASTGATE_LEASE_THREADS = 4 || exit 1; touch {}; \
+            "test $FASTGATE_LEASE_THREADS = 1 || exit 1; touch {}; \
              until [ -e {} ]; do sleep 0.05; done",
             filled.display(),
             building.display()
@@ -29,7 +30,7 @@ fn a_capped_target_with_a_resource_starts_while_no_slot_is_free() {
         let own = own
             .replace("resources=['web']\n", "")
             .replace("[target.a]\n", "[target.a]\nresources=['web']\n");
-        fs::write(&file, format!("{own}{}", shell("fill", 4, &fill))).unwrap();
+        fs::write(&file, format!("{own}{}", shell("fill", 1, &fill))).unwrap();
         common::write(
             root,
             "build.rs",
