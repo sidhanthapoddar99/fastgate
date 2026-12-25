@@ -484,3 +484,188 @@ fn a_waiting_run_starts_between_gate_steps_when_the_first_step_grew() {
     let after = std::fs::read_to_string(root.join("after-threads")).expect("check rung ran");
     assert_eq!(after.trim(), "1", "second step returned to initial grant");
 }
+
+fn python_native_project(machine: &str) -> Sample {
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    let ruff_path = root.join("tools/ruff");
+    let mypy_path = root.join("tools/mypy");
+    let ruff = format!(
+        r#"
+case "$1" in --version) echo 'ruff 0.17.6'; exit 0 ;; esac
+checked=$(for path in "$@"; do [ -e "$path" ] && find "$path" -name '*.py'; done)
+case "$*" in *--show-files*) echo "$checked"; exit 0 ;; esac
+name=$(basename "$(pwd)")
+touch {root:?}/lint-$name-started
+while [ ! -e {root:?}/lint-go ]; do sleep 0.02; done
+for file in $checked; do
+    echo "[2026-11-29][00:00:00][ruff::diagnostics][DEBUG] Checking: $file" >&2
+done
+set -- $checked
+echo "[2026-11-29][00:00:00][ruff::commands::check][DEBUG] Checked $# files in: 1ms" >&2
+echo '[]'
+"#
+    );
+    let mypy = format!(
+        r#"
+case "$1" in --version) echo 'mypy 2.4.0 (compiled: yes)'; exit 0 ;; esac
+name=$(basename "$(pwd)")
+touch {root:?}/tc-$name-started
+while [ ! -e {root:?}/tc-go ]; do sleep 0.02; done
+echo "LOG:  Found source: BuildSource(path='app.py', module='app', has_text=False, base_dir=None, followed=False)" >&2
+echo "LOG:  Loaded graph with 1 nodes (0.01 sec)" >&2
+echo "LOG:  Build finished in 0.01 seconds with 1 modules, and 0 errors" >&2
+exit 0
+"#
+    );
+    let languages = format!(
+        "\
+tools:
+  lint: {{ name: ruff, version: 0.17.6, run: [sh, {ruff_path:?}] }}
+  typecheck: {{ name: mypy, version: 2.4.0, run: [sh, {mypy_path:?}] }}
+"
+    );
+    let ignored = "/lint-*\n/tc-*\n/peer-*\n";
+    let mut files: Vec<(String, String)> = vec![
+        ("languages/python.yaml".into(), languages),
+        (".fastignore".into(), ignored.into()),
+    ];
+    for name in NAMES {
+        let extra = if name == "a" {
+            "custom:\n  ok: { type: test, run: ['true'], reads: [] }\n"
+        } else {
+            ""
+        };
+        files.push((
+            format!("boundaries/{name}.yaml"),
+            format!("language: python\npaths: ['{name}/**']\nformat: false\ntest: false\n{extra}"),
+        ));
+    }
+    let refs: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, body)| (path.as_str(), body.as_str()))
+        .collect();
+    sample.config(&refs);
+    sample.write("tools/ruff", &ruff);
+    sample.write("tools/mypy", &mypy);
+    for name in NAMES {
+        sample.write(
+            &format!("{name}/pyproject.toml"),
+            "[tool.ruff]\n[tool.mypy]\n",
+        );
+        sample.write(&format!("{name}/app.py"), "x: int = 1\n");
+    }
+    sample.write(".gitignore", ignored);
+    sample.machine(machine);
+    commit(sample.dir.path(), "python native growth fixture");
+    sample
+}
+
+fn prefixed_started_count(root: &Path, prefix: &str) -> usize {
+    NAMES
+        .iter()
+        .filter(|name| root.join(format!("{prefix}-{name}-started")).exists())
+        .count()
+}
+
+#[test]
+fn a_gate_lint_and_typecheck_grow_in_cores_and_memory() {
+    if guard_off() {
+        return;
+    }
+    let sample = python_native_project("cpu=8 memory=32768MiB");
+    for name in NAMES {
+        sample.write(&format!("{name}/app.py"), "x: int = 2\n");
+    }
+    let root = sample.dir.path();
+    let cold = ("FG_TEST_COLD_MEMORY_MIB", "4096");
+    let each = ("FG_TEST_THREAD_MEMORY_MIB", "4096");
+    let mut peer = hold_threads(&sample, "7", "peer");
+    until("peer holds seven threads", || {
+        peer.assert_alive("peer");
+        root.join("peer-up").exists()
+    });
+
+    let mut gate = Running::new(piped(
+        sample
+            .kept_command()
+            .args(["gate", "--all", "--json"])
+            .envs([cold, each]),
+    ));
+    until("first lint unit runs on one thread", || {
+        gate.assert_alive("gate");
+        prefixed_started_count(root, "lint") == 1
+    });
+
+    sample.write("peer-done", "");
+    assert!(peer.wait().status.success());
+
+    until("lint rung grows to start another unit side by side", || {
+        gate.assert_alive("gate");
+        prefixed_started_count(root, "lint") >= 2
+    });
+    sample.write("lint-go", "");
+
+    until("typecheck rung runs all four units side by side", || {
+        gate.assert_alive("gate");
+        prefixed_started_count(root, "tc") == 4
+    });
+    sample.write("tc-go", "");
+
+    let (doc, exit) = document(&gate.wait());
+    assert_eq!(exit, 0, "{doc}");
+    let entries = widths(&doc);
+    let (first_threads, first_memory) = started_width(&entries);
+    assert_eq!(first_threads, 1, "{entries:?}: {doc}");
+    assert!(
+        entries
+            .iter()
+            .any(|&(kind, threads, memory)| kind == "changed"
+                && threads >= 4
+                && memory > first_memory),
+        "expected growth during native rungs: {entries:?}\n{doc}"
+    );
+}
+
+#[test]
+fn a_standalone_typecheck_grows_in_cores_and_memory() {
+    if guard_off() {
+        return;
+    }
+    let sample = python_native_project("cpu=8 memory=32768MiB");
+    for name in NAMES {
+        sample.write(&format!("{name}/app.py"), "x: int = 2\n");
+    }
+    let root = sample.dir.path();
+    let mut peer = hold_threads(&sample, "7", "peer");
+    until("peer holds seven threads", || {
+        peer.assert_alive("peer");
+        root.join("peer-up").exists()
+    });
+
+    let mut check = Running::new(piped(
+        sample
+            .kept_command()
+            .env_remove("FG_TEST_NATIVE_MEMORY_MIB")
+            .args(["typecheck", "--json"]),
+    ));
+    until("first typecheck unit runs on one thread", || {
+        check.assert_alive("typecheck");
+        prefixed_started_count(root, "tc") == 1
+    });
+
+    sample.write("peer-done", "");
+    assert!(peer.wait().status.success());
+
+    until("typecheck grows to run all four units side by side", || {
+        check.assert_alive("typecheck");
+        prefixed_started_count(root, "tc") == 4
+    });
+    sample.write("tc-go", "");
+
+    let (doc, exit) = document(&check.wait());
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(doc["outcome"], "checked", "{doc}");
+    assert_eq!(doc["threads"], 4, "{doc}");
+    assert_eq!(doc["memory_bytes"], 16 * (1u64 << 30), "{doc}");
+}

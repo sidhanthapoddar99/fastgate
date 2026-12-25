@@ -7,6 +7,8 @@ use fastgate_base::sync::lock;
 use fastgate_diag::Diagnostic;
 use fastgate_diag::findings::UnitResult;
 use fastgate_lint::Job;
+use fastgate_queue::Lease;
+use fastgate_schedule::Limits;
 use fastgate_store::{Home, ProjectId};
 use shares::{Need, Share, Shared};
 use std::cmp::Reverse;
@@ -28,7 +30,7 @@ pub(super) fn run(
     jobs: &[Job<'_>],
     (home, project, step): (&Home, &ProjectId, &str),
     retained: &mut Retained,
-    (needs, shared): (&[Need], Shared),
+    (needs, shared, grow): (&[Need], Shared, Option<(&Lease, Limits)>),
     check: impl Fn(&Job<'_>, Share) -> Option<UnitResult> + Sync,
 ) -> Scheduled {
     let mut warnings = Vec::new();
@@ -40,7 +42,7 @@ pub(super) fn run(
         vec![None; jobs.len()]
     });
     let kept = Mutex::new((retained, vec![None; jobs.len()], 0));
-    shares::run(order(&history), needs, shared, |index, share| {
+    shares::run(order(&history), needs, shared, grow, |index, share| {
         let job = &jobs[index];
         let result = check(job, share);
         let (retained, outcomes, ran) = &mut *lock(&kept);
@@ -176,7 +178,7 @@ mod tests {
             &jobs,
             (&home, &project, "lint"),
             &mut retained,
-            (&needs, shared),
+            (&needs, shared, None),
             |job, _| Some(failed(job, 10_000)),
         );
         let kept: usize = scheduled

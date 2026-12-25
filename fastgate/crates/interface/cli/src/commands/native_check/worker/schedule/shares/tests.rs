@@ -151,7 +151,7 @@ fn a_run_that_cannot_tell_processes_apart_runs_one_check_at_a_time_in_order() {
         ..shared(8, 32)
     };
     let (alone, seen) = (Mutex::new(()), Mutex::new(Vec::new()));
-    run(vec![1, 2, 0], &checks, shared, |unit, _| {
+    run(vec![1, 2, 0], &checks, shared, None, |unit, _| {
         let _alone = alone.try_lock().expect("nothing runs beside it");
         lock(&seen).push(unit);
     });
@@ -162,7 +162,7 @@ fn a_run_that_cannot_tell_processes_apart_runs_one_check_at_a_time_in_order() {
 fn each_check_runs_once_and_two_are_there_at_the_same_time() {
     let checks = [Tool::Mypy, Tool::Mypy, Tool::Ruff, Tool::Tsc].map(|tool| need(tool, ""));
     let (both, seen) = (Barrier::new(2), Mutex::new(Vec::new()));
-    run(vec![0, 1, 2, 3], &checks, shared(2, 32), |unit, _| {
+    run(vec![0, 1, 2, 3], &checks, shared(2, 32), None, |unit, _| {
         if unit < 2 {
             both.wait();
         }
@@ -178,7 +178,7 @@ fn after_a_panic_nothing_starts_and_the_fault_reaches_the_caller() {
     let checks = [Tool::Mypy, Tool::Mypy, Tool::Mypy].map(|tool| need(tool, ""));
     let (both, seen) = (Barrier::new(2), Mutex::new(Vec::new()));
     let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        run(vec![0, 1, 2], &checks, shared(2, 32), |unit, _| {
+        run(vec![0, 1, 2], &checks, shared(2, 32), None, |unit, _| {
             lock(&seen).push(unit);
             both.wait();
             panic!("a fault in a check");
