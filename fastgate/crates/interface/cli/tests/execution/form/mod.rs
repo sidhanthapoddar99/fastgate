@@ -33,8 +33,10 @@ mod variables;
 #[cfg(unix)]
 mod wide_reads;
 mod wrong_green;
+mod wrong_green_form;
 mod wrong_green_ignored;
 mod wrong_green_imports;
+mod wrong_green_recipes;
 #[cfg(target_os = "linux")]
 mod wrong_green_rust;
 #[cfg(target_os = "linux")]

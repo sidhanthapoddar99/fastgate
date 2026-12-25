@@ -175,6 +175,7 @@ fn put(
         out.word(&["runner"], &at, Runner::Parts.name());
         out.list(&["parts"], &parts);
         out.word(&["selection"], &at, selection(when(lane, group)));
+        out.set(&["description"], group.value.description.as_ref());
         out.list(&["after"], &earlier(lane, &group.value.after));
         model.target(full, out);
     }

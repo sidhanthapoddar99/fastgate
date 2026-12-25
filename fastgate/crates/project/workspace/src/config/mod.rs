@@ -23,6 +23,7 @@ pub mod tree;
 pub mod view;
 
 pub use build::ROOT_WORD;
+pub use build::before::{Prerequisite, PrerequisiteId};
 pub use build::checks::Check;
 pub use build::gate::WithoutPaths;
 pub use build::graph::{JobId, RunGraph};

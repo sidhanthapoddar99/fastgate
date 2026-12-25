@@ -18,7 +18,7 @@ pub(super) use learned::Recorded;
 pub(super) use notice::gap_text;
 pub(super) use watch::Watch;
 
-use super::{Pending, Run, always_runs, around, reach::starts};
+use super::{Pending, Run, always_runs, reach::starts};
 use crate::session::TargetReport;
 use crate::verdict::TargetStatus;
 use fastgate_cache::Unkeyable;
@@ -212,8 +212,11 @@ pub fn ctest_warning<'t>(
         let RunKind::Command { argv, .. } = &run.kind else {
             return false;
         };
-        let steps = run.needs.iter().filter_map(|s| loaded.config.steps.get(s));
-        let mut calls = steps.map(|step| &step.argv).chain([argv]);
+        let prereqs = loaded.config.prerequisites(name);
+        let mut calls = prereqs
+            .into_iter()
+            .flat_map(|(_, prereq)| prereq.run_commands())
+            .chain([argv.as_slice()]);
         let keeps = loaded.config.reuse != Reuse::Nothing && !always_runs(loaded, name);
         keeps && calls.any(|words| starts(words, "ctest"))
     };
@@ -260,12 +263,11 @@ impl Run<'_> {
         pending.watch = Watch::plan(root, whole.uncovered(), (&start.outputs, makes), &reach);
     }
 
-    /// Whether a step before `target` says that it makes the file at an absolute path.
+    /// Whether a step or recipe before `target` says that it makes the file at an absolute path.
     pub(super) fn step_makes(&self, target: &str) -> impl Fn(&Path) -> bool + use<> {
         let config = &self.loaded.config;
         let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
-        let steps = (config.runs.get(target)).map(|run| around::steps(config, above, run));
-        let made = around::made(&steps.unwrap_or_default());
+        let made = config.made_patterns(target, above);
         let makes = fastgate_cache::declared::maker(&self.loaded.root, &made).ok();
         move |path| makes.as_ref().is_some_and(|makes| makes(path))
     }
@@ -411,18 +413,22 @@ impl Run<'_> {
             Err(why) => return Some(Withheld::new(format!("{why}, so no pass is stored"))),
         };
         let root = pending.before.files.root();
-        let view = observed::View {
-            redactor: self.redactor(),
-            root,
-            claims: &|path| {
-                let listed = |own| pending.before.files.lists(own);
-                claims.holds(path)
-                    || self.excluded_read(path)
-                    || fastgate_base::ignored::build_state(path)
-                    || path.strip_prefix(root).is_ok_and(listed)
-            },
+        let mut done = {
+            let made = self.counts_made(&target.name);
+            let view = observed::View {
+                redactor: self.redactor(),
+                root,
+                claims: &|path| {
+                    let listed = |own| pending.before.files.lists(own);
+                    claims.holds(path)
+                        || made(path)
+                        || self.excluded_read(path)
+                        || fastgate_base::ignored::build_state(path)
+                        || path.strip_prefix(root).is_ok_and(listed)
+                },
+            };
+            observed::conclude(observed, &view, observed::BOUND)
         };
-        let mut done = observed::conclude(observed, &view, observed::BOUND);
         if let Some(stamped) = &mut done.stamped {
             let (count, first) = self.unnamed(&target.name, (root, &done.learned));
             stamped.count = count;

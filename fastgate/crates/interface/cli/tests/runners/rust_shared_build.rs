@@ -166,3 +166,50 @@ fn a_run_and_a_gate_name_what_set_their_end() {
         assert!((1_000..60_000).contains(&ms(&held["queued_ms"])), "{kept}");
     }
 }
+
+/// Task E1 (new form): when every selected check waits on a synchronous recipe, waiting time
+/// before the checks start is recorded as `"step"` (never `"setup"`) and the recipe appears first
+/// in `end_set_by`.
+#[test]
+fn a_run_with_a_sync_recipe_names_step_and_end_set_by() {
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    let _ = std::fs::remove_dir_all(root.join(".fastgate"));
+    let _ = std::fs::remove_file(root.join("fastgate.toml"));
+    sample.write(".fastgate/fastgate.yaml", "checks: { fail-fast: false }\n");
+    sample.write(
+        ".fastgate/recipes/generate.yaml",
+        "run: [sh, -c, 'sleep 1; touch made']\nreads: [Cargo.lock]\nwrites: [made]\nlimit: 30s\n",
+    );
+    sample.write(
+        ".fastgate/boundaries/rust.yaml",
+        "paths: ['**']\nlanguage: rust\nlint: false\nformat: false\ntypecheck: false\n\
+         test:\n  alpha: { packages: [alpha], programs: [lib], recipes: [generate] }\n  \
+         beta: { packages: [beta], programs: [lib], recipes: [generate] }\n",
+    );
+    let test = "#[test]\nfn passes() {}\n";
+    write_workspace(root, &TARGETS.map(|name| (name, "", test)));
+    generate_lockfile(root);
+    sample.write(".gitignore", "/target\n/made\n");
+    commit(root, "new-form sync recipe crates");
+    let tools = tempfile::tempdir().expect("tools");
+    let slow = "case \"$*\" in *--no-run*) sleep 5 ;; esac\n";
+    let path = fixture::cargo_shim(tools.path(), slow);
+    let mut command = sample.kept_command();
+    command
+        .env("PATH", &path)
+        .args(["run", "rust.alpha", "rust.beta", "--json"]);
+    let out = command
+        .envs([FIXED_QUEUE, RUN_MEMORY])
+        .output()
+        .expect("fastgate runs");
+    let (doc, exit) = document(&out);
+    assert_eq!(exit, 0, "{doc}");
+    let queued =
+        ["rust.alpha", "rust.beta"].map(|name| target(&doc, name)["in_run_queue_reason"].clone());
+    assert_eq!(queued, ["step", "step"], "{doc}");
+    let works = doc["end_set_by"]["works"].as_array().expect("the works");
+    let kinds: Vec<_> = works.iter().map(|work| &work["kind"]).collect();
+    assert_eq!(kinds, ["step", "build", "target"], "{works:?}");
+    assert_eq!(works[0]["name"], "generate", "{works:?}");
+}

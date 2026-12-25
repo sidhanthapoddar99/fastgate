@@ -36,8 +36,8 @@
 
 use fastgate_workspace::config::project::OneTarget;
 use fastgate_workspace::config::{
-    BuildSettings, Config, Loaded, Run, RunKind, RustBuild, RustGroup, RustShare, RustTargets,
-    RustTest,
+    BuildSettings, Config, Loaded, PrerequisiteId, Run, RunKind, RustBuild, RustGroup, RustShare,
+    RustTargets, RustTest,
 };
 use guests::Declared;
 use std::borrow::Cow;
@@ -108,9 +108,9 @@ fn chosen(config: &Config, selection: &[String]) -> Vec<(Vec<String>, RustGroup)
     chosen
 }
 
-/// Whether every one of `names` waits for the same steps before it builds.
+/// Whether every one of `names` waits for the same prerequisites before it builds.
 fn wait_alike<'n>(
-    waits: &BTreeMap<&str, BTreeSet<BTreeSet<&str>>>,
+    waits: &BTreeMap<&str, BTreeSet<BTreeSet<PrerequisiteId<'_>>>>,
     names: impl IntoIterator<Item = &'n String>,
 ) -> bool {
     let steps = names
@@ -119,43 +119,41 @@ fn wait_alike<'n>(
     steps.flatten().collect::<BTreeSet<_>>().len() <= 1
 }
 
-/// The steps each run of `selection` waits for before it builds, once for each of its leaves: its
-/// own, and those of the target that selects it as a part. A group's call builds every member, so
-/// its selected members must all wait for the same steps, or the call of one that waits for fewer
-/// builds the others before their steps ran, and they read that build.
+/// The prerequisites each run of `selection` waits for before it builds, once for each of its
+/// leaves: its own, and those of the target that selects it as a part. A group's call builds every
+/// member, so its selected members must all wait for the same prerequisites, or the call of one
+/// that waits for fewer builds the others before their steps or recipes ran, and they read that
+/// build.
 fn waits_in<'c>(
     config: &'c Config,
     selection: &[String],
-) -> BTreeMap<&'c str, BTreeSet<BTreeSet<&'c str>>> {
-    let mut waits: BTreeMap<&str, BTreeSet<BTreeSet<&str>>> = BTreeMap::new();
+) -> BTreeMap<&'c str, BTreeSet<BTreeSet<PrerequisiteId<'c>>>> {
+    let mut waits: BTreeMap<&str, BTreeSet<BTreeSet<PrerequisiteId<'c>>>> = BTreeMap::new();
     for (name, run) in selection
         .iter()
         .filter_map(|t| config.runs.get_key_value(t.as_str()))
     {
-        let own = |run: &'c Run| run.needs.iter().map(String::as_str);
         match &run.kind {
             RunKind::Parts(parts) => {
-                for (part, leaf) in parts
+                for (part, _) in parts
                     .iter()
                     .filter_map(|p| config.runs.get_key_value(p.as_str()))
                 {
-                    let steps = own(run).chain(own(leaf)).collect();
-                    waits.entry(part.as_str()).or_default().insert(steps);
+                    let prereqs = config.prerequisite_ids_for(part.as_str(), [name.as_str()]);
+                    waits.entry(part.as_str()).or_default().insert(prereqs);
                 }
             }
             _ => {
-                waits
-                    .entry(name.as_str())
-                    .or_default()
-                    .insert(own(run).collect());
+                let prereqs = config.prerequisite_ids_for(name.as_str(), []);
+                waits.entry(name.as_str()).or_default().insert(prereqs);
             }
         }
     }
     waits
 }
 
-/// The first run of a group that agrees, and the steps its parents wait for.
-type Agreement<'c> = (&'c Run, BTreeSet<&'c str>);
+/// The first run of a group that agrees, and the prerequisites it and its parents wait for.
+type Agreement<'c> = (&'c Run, BTreeSet<PrerequisiteId<'c>>);
 
 /// Every declared group of two or more targets, its guests included.
 pub fn declared(config: &Config) -> Vec<RustGroup> {
@@ -167,7 +165,7 @@ pub fn declared(config: &Config) -> Vec<RustGroup> {
         let Some(share) = share(name, test) else {
             continue;
         };
-        let waits = parents_wait_for(config, name);
+        let waits = waits_for(config, name);
         let joins =
             |((first, theirs), _): &&mut (Agreement<'_>, _)| *theirs == waits && agree(first, run);
         match agreeing.iter_mut().find(joins) {
@@ -356,17 +354,15 @@ fn plain_feature(feature: &str) -> bool {
     !feature.is_empty() && !feature.contains(['/', ':', '?'])
 }
 
-/// The steps every target that runs `name` as a part waits for. A part's leaf waits for them
-/// beside its own, so a Cargo call that builds it with a run whose parents wait for other steps
-/// could build it before its steps made what it reads.
-fn parents_wait_for<'c>(config: &'c Config, name: &str) -> BTreeSet<&'c str> {
-    let parents = config.runs.values().filter(
-        |run| matches!(&run.kind, RunKind::Parts(parts) if parts.iter().any(|part| part == name)),
-    );
-    parents
-        .flat_map(|run| &run.needs)
-        .map(String::as_str)
-        .collect()
+/// The prerequisites `name` and every target that runs `name` as a part wait for. A part's leaf
+/// waits for its parents' prerequisites beside its own, so a Cargo call that builds it with a run
+/// whose prerequisites differ could build it before its steps or recipes made what it reads.
+fn waits_for<'c>(config: &'c Config, name: &'c str) -> BTreeSet<PrerequisiteId<'c>> {
+    let parents = config.runs.iter().filter_map(|(parent, run)| {
+        matches!(&run.kind, RunKind::Parts(parts) if parts.iter().any(|part| part == name))
+            .then_some(parent.as_str())
+    });
+    config.prerequisite_ids_for(name, parents)
 }
 
 /// Whether two Rust runs build the same way apart from their packages, features and kinds.
@@ -377,7 +373,6 @@ fn agree(a: &Run, b: &Run) -> bool {
     a.cwd == b.cwd
         && a.wrap == b.wrap
         && a.env == b.env
-        && a.needs == b.needs
         && x.build.manifest == y.build.manifest
         && x.build.target_dir == y.build.target_dir
         && x.build.profile == y.build.profile

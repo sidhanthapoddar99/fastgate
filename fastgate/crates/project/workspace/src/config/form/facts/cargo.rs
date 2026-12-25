@@ -46,12 +46,15 @@ impl Facts<'_> {
     }
 
     /// Every member: the ones that the workspace names, and each package inside it that one of
-    /// them depends on by its path, which Cargo takes in by itself.
+    /// them depends on by its path, which Cargo takes in by itself. Packages listed in
+    /// `workspace.exclude` or nested workspaces are left out, as Cargo does.
     fn members(&self, workspace: &str) -> Arc<Vec<Package>> {
         if let Some(known) = self.packages.borrow().get(workspace) {
             return Arc::clone(known);
         }
-        let (mut found, mut open) = (BTreeMap::new(), self.named_members(workspace));
+        let excluded = self.excluded_folders(workspace);
+        let is_excluded = |at: &str| excluded.iter().any(|out| within(at, out));
+        let (mut found, mut open) = (BTreeMap::new(), self.named_members(workspace, &excluded));
         let mut seen = BTreeSet::new();
         while !open.is_empty() {
             open.retain(|folder| seen.insert(folder.clone()));
@@ -61,10 +64,13 @@ impl Facts<'_> {
                 let Some(manifest) = self.toml(manifest) else {
                     continue;
                 };
+                if folder != workspace && manifest.get("workspace").is_some() {
+                    continue;
+                }
                 let mut paths = Vec::new();
                 local_paths(&manifest, &mut paths);
                 let near = paths.iter().filter_map(|path| resolve(&folder, path));
-                open.extend(near.filter(|at| within(at, workspace)));
+                open.extend(near.filter(|at| within(at, workspace) && !is_excluded(at)));
                 let package = manifest.get("package");
                 let name = package.and_then(|package| package.get("name")?.as_str());
                 if let Some(name) = name {
@@ -81,16 +87,31 @@ impl Facts<'_> {
         packages
     }
 
+    fn excluded_folders(&self, workspace: &str) -> Vec<String> {
+        let Some(manifest) = self.toml(&join(workspace, MANIFEST)) else {
+            return Vec::new();
+        };
+        let Some(section) = manifest.get("workspace") else {
+            return Vec::new();
+        };
+        strings(section, "exclude")
+            .into_iter()
+            .flat_map(|entry| match entry.contains(['*', '?', '[']) {
+                true => self.expand(workspace, &entry),
+                false => vec![join(workspace, &entry)],
+            })
+            .collect()
+    }
+
     /// The workspace's own folder and each one that its manifest names.
-    fn named_members(&self, workspace: &str) -> Vec<String> {
+    fn named_members(&self, workspace: &str, excluded: &[String]) -> Vec<String> {
         let mut folders = vec![workspace.to_owned()];
         if let Some(manifest) = self.toml(&join(workspace, MANIFEST))
             && let Some(section) = manifest.get("workspace")
         {
-            let left_out = strings(section, "exclude");
             let named = strings(section, "members");
             let named = named.iter().flat_map(|glob| self.expand(workspace, glob));
-            let out = |at: &String| left_out.iter().any(|out| within(at, &join(workspace, out)));
+            let out = |at: &String| excluded.iter().any(|out| within(at, out));
             folders.extend(named.filter(|at| !out(at)));
         }
         folders
@@ -141,5 +162,43 @@ fn local_paths(manifest: &Table, out: &mut Vec<String>) {
         {
             local_paths(table, out);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn workspace_exclude_and_nested_workspaces_are_left_out_of_cargo_packages() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let write = |rel: &str, text: &str| {
+            let path = dir.path().join(rel);
+            fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            fs::write(path, text).expect("write");
+        };
+        write(
+            "Cargo.toml",
+            "[workspace]\nmembers = ['crates/*']\nexclude = ['crates/excluded', 'crates/glob-*']\n",
+        );
+        write(
+            "crates/kept/Cargo.toml",
+            "[package]\nname = 'kept'\nversion = '0.1.0'\n",
+        );
+        write(
+            "crates/excluded/Cargo.toml",
+            "[package]\nname = 'excluded'\nversion = '0.1.0'\n",
+        );
+        write(
+            "crates/glob-out/Cargo.toml",
+            "[package]\nname = 'glob-out'\nversion = '0.1.0'\n",
+        );
+        write(
+            "crates/nested/Cargo.toml",
+            "[workspace]\n[package]\nname = 'nested'\nversion = '0.1.0'\n",
+        );
+        let facts = Facts::new(dir.path());
+        assert_eq!(facts.cargo_packages("", &Globs::all()), vec!["kept"]);
     }
 }

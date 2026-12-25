@@ -72,7 +72,8 @@ Ask the user before you install 0.9, because every project on the computer then 
 ## Other places
 
 - **Names on the command line:** `fastgate run api` runs the whole boundary, `fastgate run api.unit` one group, `api.lint` one lint.
-- **Flags:** `--budget` and `--timeout` are called `--case-limit` and `--limit`, and the old names still work, as do `FASTGATE_BUDGET` and `FASTGATE_TIMEOUT`. `--tier` stops with an error: name the group, because `when: asked` runs only then.
+- **Flags:** `--budget` and `--timeout` are called `--case-limit` and `--limit`, and the old names still work, as do `FASTGATE_BUDGET` and `FASTGATE_TIMEOUT`. `--tier` and `FASTGATE_TIER` stop with an error: name the group, because `when: asked` runs only then.
 - **`--set`** takes the new words: `--set checks.case-limit=5s`.
 - **`fastgate config schema`** has `--home` in place of `--global`, and no `--fragment`.
+- **`fastgate db`:** out of the help; `db status`, `session`, `copy`, `drop` and `wrap-db` stop with FG1001 in a new-form project. `fastgate db gc` still runs everywhere to remove databases an older fastgate left behind.
 - **CI:** cache the same folders, and look for the new names in the scripts that read `--json`.

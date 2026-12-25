@@ -83,10 +83,9 @@ pub(crate) fn tool_replay(
         return replay;
     }
     let run = &config.runs[target];
-    if !run.needs.is_empty()
+    if config.has_prerequisites_for_leaf(target, parent)
         || !run.wrap.is_empty()
         || run.kind.arguments().next().is_some()
-        || parent.is_some_and(|name| !config.runs[name].needs.is_empty())
         || reads_external(config, target)
         || in_database_session()
     {
@@ -253,5 +252,32 @@ mod resource_replay {
         assert!(tool_replay(cfg, "plain", None, None) == ToolReplay::Allow);
         assert!(tool_replay(cfg, "t", None, None) == ToolReplay::Off);
         assert!(fresh_steps(cfg, &["c".into()], &["pre".into()], |_| true));
+    }
+
+    #[test]
+    fn a_recipe_disables_inner_replay_without_a_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let put = |name: &str, text: &str| {
+            let path = root.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        put(".fastgate/fastgate.yaml", "checks: { fail-fast: false }\n");
+        put(
+            ".fastgate/recipes/gen.yaml",
+            "run: ['true']\nreuse: false\n",
+        );
+        put(
+            ".fastgate/boundaries/go.yaml",
+            "paths: ['**']\nlanguage: go\nlint: false\nformat: false\ntypecheck: false\n\
+             test:\n  stepped: { packages: ['./a'], recipes: [gen] }\n  \
+             plain: { packages: ['./b'] }\n",
+        );
+        put("go.mod", "module example.com/t\ngo 1.22\n");
+        let loaded = load(&LoadOptions::files_only(Find::Upward(root.into()))).unwrap();
+        let cfg = &loaded.config;
+        assert!(tool_replay(cfg, "go.stepped", None, None) == ToolReplay::Off);
+        assert!(tool_replay(cfg, "go.plain", None, None) == ToolReplay::Allow);
     }
 }

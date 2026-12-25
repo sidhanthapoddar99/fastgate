@@ -77,13 +77,23 @@ impl Kitchen<'_> {
         targets: impl IntoIterator<Item = &'t str>,
         tells: Tells<'_>,
     ) -> Result<Made, Failure> {
+        self.make_watching(targets, tells, None)
+    }
+
+    /// As [`Self::make`], passing `watch` around each block's commands when auditing reads.
+    pub(in crate::commands) fn make_watching<'t>(
+        &self,
+        targets: impl IntoIterator<Item = &'t str>,
+        tells: Tells<'_>,
+        watch: Option<&mut dyn FnMut(bool)>,
+    ) -> Result<Made, Failure> {
         let targets = self.behind(targets);
         if targets.is_empty() {
             return Ok(Made::default());
         }
         self.with_blocks(|blocks| {
             let mut due = self.due(blocks, &targets);
-            let steps = self.run(blocks, &mut due, tells)?;
+            let steps = self.run_watching(blocks, &mut due, tells, watch)?;
             let blocked = targets.iter().filter_map(|target| {
                 let blocked = blocks.blocked(target, &due.moment)?;
                 Some(((*target).to_owned(), blocked))
@@ -169,6 +179,16 @@ impl Kitchen<'_> {
         due: &mut Due,
         tells: Tells<'_>,
     ) -> Result<Vec<StepReport>, Failure> {
+        self.run_watching(blocks, due, tells, None)
+    }
+
+    fn run_watching(
+        &self,
+        blocks: &Blocks<'_>,
+        due: &mut Due,
+        tells: Tells<'_>,
+        watch: Option<&mut dyn FnMut(bool)>,
+    ) -> Result<Vec<StepReport>, Failure> {
         if due.is_empty() {
             return Ok(Vec::new());
         }
@@ -199,7 +219,7 @@ impl Kitchen<'_> {
             fresh: self.fresh,
             stopped: self.stopped,
         };
-        Ok(blocks.make(&due.blocks, &making, (tells, &mut due.moment)))
+        Ok(blocks.make_watching(&due.blocks, &making, (tells, &mut due.moment), watch))
     }
 }
 

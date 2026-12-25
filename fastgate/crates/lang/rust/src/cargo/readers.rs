@@ -33,7 +33,7 @@ pub fn check(loaded: &Loaded, tracked: &[String]) -> Vec<Diagnostic> {
             continue;
         };
         found.extend(unmatched(readers, tracked, &[]));
-        let Some((build, from)) = automatic_scope(run) else {
+        let Some((build, from)) = automatic_scope(&loaded.config, name, run) else {
             found.push(Diagnostic::warning(
                 &DATA_READER_MISSING,
                 format!(

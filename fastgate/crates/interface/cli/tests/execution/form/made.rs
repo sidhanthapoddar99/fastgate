@@ -188,3 +188,16 @@ fn a_recipe_whose_record_is_too_large_says_so_once() {
     let named = "the record of the recipe `large` could not be kept: it takes 17.";
     assert!(told.contains(named), "{report:#}");
 }
+
+/// Many Linux systems export a shell function for everybody, and no shell can unset such a name.
+#[test]
+fn names_that_no_shell_knows_stop_no_recipe() {
+    let mut project = project();
+    project.env = vec![("BASH_FUNC_which%%", "() { :; }"), ("my-mode", "1")];
+    let check = "paths: [api/**]\ncustom:\n  \
+                 t: { type: test, run: [sh, tools/test.sh], recipes: [second], reads: [] }\n";
+    project.write(".fastgate/boundaries/api.yaml", check);
+    project.commit("a check");
+    let (report, exit) = project.ask(&["gate", "--all"]);
+    assert_eq!((exit, project.noted().len()), (0, 1), "{report:#}");
+}

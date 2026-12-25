@@ -93,16 +93,18 @@ fn one(model: &mut Model<'_>, lane: &Lane<'_>, at: &Sourced<Custom>) -> Out {
 
 /// Without `reads` nobody knows what the command opens, so no earlier pass counts.
 fn inputs(out: &mut Out, lane: &Lane<'_>, at: &Sourced<Custom>) {
+    let wide = lane.boundary().reads.iter().flatten();
     let Some(own) = &at.value.reads else {
         // With `reuse: false` it runs every time anyway, and `reads` would not end that.
         if !out.has(&["cache-inputs"]) {
             out.word(&["says-reads"], &place(at), false);
         }
         out.word(&["cache-inputs"], &place(at), "never");
+        let reads: Vec<_> = wide.chain(&at.value.looks).cloned().collect();
+        out.list(&["reads"], &reads);
         return;
     };
     out.word(&["says-reads"], &place(at), true);
-    let wide = lane.boundary().reads.iter().flatten();
     let reads = wide.chain(own).chain(&at.value.looks);
     out.list(&["reads"], &reads.cloned().collect::<Vec<_>>());
 }

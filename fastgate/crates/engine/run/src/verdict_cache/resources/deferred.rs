@@ -40,7 +40,8 @@ impl Run<'_> {
     pub(in crate::verdict_cache) fn borrows(&self, target: &str) -> bool {
         self.languages.resources.is_some_and(|(loaded, grant)| {
             loaded.config.runs.get(target).is_some_and(|run| {
-                run.resources
+                loaded
+                    .resource_closure(&run.resources)
                     .iter()
                     .any(|name| grant.borrowed(name).is_some())
             })

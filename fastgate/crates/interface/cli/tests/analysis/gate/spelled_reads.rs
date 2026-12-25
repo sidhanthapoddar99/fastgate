@@ -243,3 +243,43 @@ fn an_edit_behind_a_link_during_the_tests_is_never_green() {
         }
     }
 }
+
+/// Task B (new form): a recipe that writes a file read by lint, test, and check-rung commands
+/// must not trigger FG9013 in `gate --all`, whether the file is plain or ignored by Git.
+#[test]
+fn a_file_that_a_recipe_makes_is_no_edit() {
+    if guard_off() {
+        return;
+    }
+    for ignored in [false, true] {
+        let sample = Sample::new();
+        let root = sample.dir.path();
+        let _ = fs::remove_dir_all(root.join(".fastgate"));
+        let _ = fs::remove_file(root.join("fastgate.toml"));
+        sample.write(".fastgate/fastgate.yaml", "checks: { fail-fast: false }\n");
+        sample.write(
+            ".fastgate/recipes/make.yaml",
+            "run: [sh, -c, 'mkdir -p notes && echo ok > notes/settings.txt']\n\
+             writes: [notes/settings.txt]\nreuse: false\n",
+        );
+        sample.write(
+            ".fastgate/boundaries/a.yaml",
+            "paths: ['**']\ncustom:\n  \
+             look: { type: lint, run: [cat, notes/settings.txt], reads: [notes/settings.txt], recipes: [make] }\n  \
+             unit: { type: test, run: [cat, notes/settings.txt], reads: [notes/settings.txt], recipes: [make] }\n  \
+             last: { type: check, run: [cat, notes/settings.txt], reads: [notes/settings.txt], recipes: [make] }\n",
+        );
+        if ignored {
+            sample.write(".gitignore", "notes/settings.txt\n");
+        }
+        sample.write("code", "ok\n");
+        commit(root, "new-form recipe gate");
+        for round in [1, 2] {
+            let doc = gate(&sample, &["--all"], 0);
+            assert_eq!(
+                doc["exit_code"], 0,
+                "ignored={ignored} round={round}: {doc:#}"
+            );
+        }
+    }
+}

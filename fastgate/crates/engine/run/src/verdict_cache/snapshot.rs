@@ -411,7 +411,8 @@ impl Reader<'_> {
         let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
         let steps = around::steps(&loaded.config, above, run);
         let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
-        let asked = asked_from(cwd, &loaded.root, !steps.is_empty())?;
+        let prepared = loaded.config.has_prerequisites_with_above(target, above);
+        let asked = asked_from(cwd, &loaded.root, prepared)?;
         let from = (cwd, asked);
         let check = self.checked.get(target);
         let draft = self.draft((target, check.is_some()), !steps.is_empty())?;
@@ -1173,5 +1174,45 @@ fn widened<'a>(
         listing.reaching_all(&loaded.project, target, until())
     } else {
         Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::asked_from;
+    use fastgate_workspace::config::{Find, LoadOptions, load};
+    use std::fs;
+
+    #[test]
+    fn a_target_with_a_recipe_is_prepared_for_missing_root() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let write = |rel: &str, text: &str| {
+            let path = dir.path().join(rel);
+            fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            fs::write(path, text).expect("write");
+        };
+        write(".fastgate/fastgate.yaml", "");
+        write(".fastgate/recipes/gen.yaml", "run: ['true']\nreads: []\n");
+        write(
+            ".fastgate/boundaries/app.yaml",
+            "paths: ['app/**']\ncustom:\n  \
+             t: { type: test, root: dist/app, recipes: [gen], run: ['true'], reads: [] }\n  \
+             plain: { type: test, root: dist/app, run: ['true'], reads: [] }\n",
+        );
+        write("app/code", "");
+        let loaded = load(&LoadOptions::files_only(Find::Upward(
+            dir.path().to_path_buf(),
+        )))
+        .expect("config loads");
+        let missing = dir.path().join("dist/app");
+        let prepared = loaded.config.has_prerequisites_with_above("app.t", &[]);
+        assert!(prepared);
+        assert_eq!(
+            asked_from(&missing, dir.path(), prepared).unwrap(),
+            dir.path()
+        );
+        let plain = loaded.config.has_prerequisites_with_above("app.plain", &[]);
+        assert!(!plain);
+        assert!(asked_from(&missing, dir.path(), plain).is_err());
     }
 }

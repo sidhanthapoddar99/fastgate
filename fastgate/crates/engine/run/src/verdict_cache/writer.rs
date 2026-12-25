@@ -1,7 +1,7 @@
 //! Who wrote the files that changed while a target and its steps ran, so that a message names the
 //! config that settles it: the `rewrites` of the target, or the `outputs` of a step.
 
-use super::{Run, around};
+use super::Run;
 use fastgate_base::fs::file::{stamped_now, time_of};
 use fastgate_base::fs::inspect::identity;
 use std::path::Path;
@@ -54,9 +54,11 @@ impl Run<'_> {
     ) -> Writer {
         let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
         let config = &self.loaded.config;
-        let run = config.runs.get(target);
-        let steps = run.map_or_else(Vec::new, |run| around::steps(config, above, run));
-        let names: Vec<_> = steps.iter().map(|(name, _)| format!("`{name}`")).collect();
+        let prereqs = config.prerequisites_for(target, above);
+        let names: Vec<_> = prereqs
+            .iter()
+            .map(|(name, _)| format!("`{name}`"))
+            .collect();
         let step = match &names[..] {
             [] => return Writer::Target,
             [only] => format!("the recipe {only}"),
@@ -81,7 +83,10 @@ impl Run<'_> {
                 "If {step} writes {it}, name {it} in the `writes` of that recipe instead"
             ));
         }
-        let made = fastgate_cache::declared::maker(&self.loaded.root, &around::made(&steps));
+        let made = fastgate_cache::declared::maker(
+            &self.loaded.root,
+            &config.made_patterns(target, above),
+        );
         if made.is_ok_and(|made| files.iter().all(|path| made(&top.join(path)))) {
             return Writer::Steps(format!(
                 "A recipe wrote {it} before `{target}` started, as its `writes` say, so the next \

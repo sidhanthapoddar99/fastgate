@@ -416,7 +416,7 @@ pub(super) fn changed_from(
     let unverified = unverified.filter(|_| !plan.run.is_empty());
     let only_go_source = unverified.as_ref().is_some_and(Vec::is_empty)
         && changed.skipped_untracked == 0
-        && fastgate_lang_go::changes_only_source(&loaded.config, &changes);
+        && fastgate_lang_go::changes_are_only_source(&changes);
     let (plan, mut rust_scopes) = match unverified {
         Some(unverified) => {
             let files = (tracked, &unverified[..]);

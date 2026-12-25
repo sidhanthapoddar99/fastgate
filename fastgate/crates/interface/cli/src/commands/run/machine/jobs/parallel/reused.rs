@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Parts and workers that prepare their inputs take a fresh look.
 pub(super) fn accepts_handoff(config: &Config, id: &JobId) -> bool {
-    matches!(id, JobId::Target(name) if config.runs[name].needs.is_empty())
+    matches!(id, JobId::Target(name) if !config.has_prerequisites(name))
 }
 
 impl Settled {

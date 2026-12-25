@@ -614,19 +614,21 @@ pub fn run_redactor(config: &Config, filter: Option<&Filter>) -> crate::process:
     let target_args = config
         .runs
         .values()
-        .flat_map(|run| run.wrap.iter().chain(run.kind.arguments()));
+        .flat_map(|run| run.wrap.iter().chain(run.kind.arguments()))
+        .map(String::as_str);
     let blocks = config.recipes.blocks.values();
     let vars = vars.chain(blocks.flat_map(|block| {
         let set = block.env.iter().chain(&block.args);
         set.map(|(name, value)| (name.as_str(), value.as_str()))
     }));
-    let step_args = config
-        .steps
-        .values()
-        .flat_map(|step| step.wrap.iter().chain(&step.argv));
+    let prereq_args: Vec<&str> = config
+        .all_prerequisites()
+        .into_iter()
+        .flat_map(|(_, prereq)| prereq.arg_words())
+        .collect();
     let redactor = crate::process::redact::Redactor::open_to(&config.open_secrets)
         .with_process_and(vars)
-        .with_arguments(target_args.chain(step_args));
+        .with_arguments(target_args.chain(prereq_args));
     match filter {
         Some(filter) => redactor.with_filter(filter),
         None => redactor,
