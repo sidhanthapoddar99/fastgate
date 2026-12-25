@@ -92,7 +92,8 @@ typecheck:
 | `false` | all three | this check is off for the boundary |
 | `except` | all three | files that are not checked. An edit to one still runs the tests. In Rust, excluding a whole Cargo package takes that package out of Clippy's call and of the type check. Use it for a gap that the project accepts, such as generated code: without it, a changed file that no check saw stops the gate (FG9016) |
 | `flags` | all three | more words for the tool. Only options, no paths, and not those that fastgate sets: edits, report, exit code, threads. See below what each tool takes |
-| `also` | `lint`, `typecheck` | the same check once more, by name, with its own `flags`, `platform` and `features`. It takes nothing from the first one. A run that would make the same call as another one is not made: the other one answers for both names |
+| `alone` | all three, and `also` | run this check in a tool call of its own instead of sharing one with other boundaries; use it when another crate in the same call would switch on features that this one must not see. Normal `false` |
+| `also` | `lint`, `typecheck` | the same check once more, by name, with its own `flags`, `platform`, `features` and `alone`. It takes nothing from the first one. A run that would make the same call as another one is not made: the other one answers for both names |
 | `platform`, `features`, `all-targets`, `no-deps` | `lint`, `typecheck` | Rust only |
 | `project` | `typecheck` | the project file of TypeScript, such as `web/tsconfig.check.json`, or a list of them. Normal: the `tsconfig.json` at the root of the code or above it |
 | `recipes` | `typecheck` | its own recipes. The ones at the top are for tests only. When it reads a file that a recipe makes and does not name the recipe, it gives no pass and says which one is missing |

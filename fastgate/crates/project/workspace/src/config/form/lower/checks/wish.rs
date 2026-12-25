@@ -49,6 +49,7 @@ pub(crate) struct Wish {
     pub(crate) features: Texts,
     pub(crate) all_targets: Option<Sourced<bool>>,
     pub(crate) no_deps: Option<Sourced<bool>>,
+    pub(crate) alone: bool,
     pub(crate) project: Option<Text>,
     /// The project that it looks at, when others stand beside it.
     pub(crate) part: Part,
@@ -63,7 +64,9 @@ pub(crate) struct Wish {
 impl Wish {
     /// Whether one run of the tool answers both, also for the code of two boundaries.
     pub(crate) fn same_run(&self, other: &Self) -> bool {
-        self.kind == other.kind
+        !self.alone
+            && !other.alone
+            && self.kind == other.kind
             && self.also == other.also
             && self.asks_as(other)
             && !paths::clash(&self.paths, &other.paths)
@@ -72,7 +75,9 @@ impl Wish {
     /// Whether both make the same call over the same code, whatever their names.
     pub(crate) fn same_call(&self, other: &Self) -> bool {
         let sorted = |list: &[Text]| BTreeSet::from_iter(words(list));
-        self.kind == other.kind
+        !self.alone
+            && !other.alone
+            && self.kind == other.kind
             && self.asks_as(other)
             && sorted(&self.packages) == sorted(&other.packages)
             && words(&paths::shortest(&self.paths)) == words(&paths::shortest(&other.paths))
@@ -242,6 +247,7 @@ pub(crate) fn of(
                     .then(|| settings.all_targets.clone())
                     .flatten(),
                 no_deps: also.is_none().then(|| settings.no_deps.clone()).flatten(),
+                alone: more.alone.as_ref().is_some_and(|at| at.value),
                 project: call.project.clone(),
                 part: call.part.clone(),
                 recipes: names(model, recipes),

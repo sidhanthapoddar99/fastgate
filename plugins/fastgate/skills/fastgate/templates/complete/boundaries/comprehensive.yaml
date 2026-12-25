@@ -38,14 +38,17 @@ lint:                               # `lint: false` switches it off
   features: [metrics]               # Rust: Cargo features
   all-targets: true                 # Rust; normal: from languages/rust.yaml
   no-deps: true                     # Rust; normal: from languages/rust.yaml
+  alone: false                      # give this check a tool call of its own; normal: false
   also:                             # the same check once more, in another way
     windows:                        # comprehensive.lint-windows
       platform: x86_64-pc-windows-msvc
       features: [metrics]
       flags: [--no-default-features]
+      alone: false
 format:                             # `format: false`
   except: [services/api/generated/**]
   flags: [--edition=2024]           # the only option for rustfmt; the rest is in rustfmt.toml
+  alone: false
 typecheck:                          # `typecheck: false`
   except: [services/api/generated/**]
   flags: [--no-default-features]    # clippy only; mypy, ty and tsc have a config file for it
@@ -53,6 +56,7 @@ typecheck:                          # `typecheck: false`
   features: [metrics]
   all-targets: true
   no-deps: true
+  alone: false
   project: web/tsconfig.check.json  # TypeScript's project file, or a list; normal: what it finds
   recipes: [types]                  # its own, because the ones at the top are for tests
   also:

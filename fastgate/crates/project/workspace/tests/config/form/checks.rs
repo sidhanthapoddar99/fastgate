@@ -523,3 +523,70 @@ fn except_on_a_whole_cargo_package_takes_it_out_of_clippy_and_typecheck() {
     .loaded();
     assert_eq!(args(&partial, "api.lint"), ["--package=api"]);
 }
+
+#[test]
+fn alone_keeps_a_check_in_a_tool_call_of_its_own() {
+    let both = workspace(&[
+        (
+            ".fastgate/boundaries/api.yaml",
+            "language: rust\npaths: [api/**]\ntest: false\n\
+             lint: { alone: true }\nformat: { alone: true }\ntypecheck: { alone: true }\n",
+        ),
+        (
+            ".fastgate/boundaries/core.yaml",
+            "language: rust\npaths: [core/**]\ntest: false\n",
+        ),
+    ])
+    .loaded();
+    assert_eq!(args(&both, "api.lint"), ["--package=api"]);
+    assert_eq!(args(&both, "core.lint"), ["--package=core"]);
+    assert!(!both.config.checks.contains_key("api.typecheck"));
+    assert_eq!(
+        Vec::from_iter(both.checks_for("typecheck", Some("api"))),
+        ["api.lint"]
+    );
+    assert!(both.config.checks.contains_key("api.format"));
+    assert!(both.config.checks.contains_key("core.format"));
+
+    // typecheck: { alone: true } is not absorbed by a shared lint call covering other crates
+    let tc_only = workspace(&[
+        (
+            ".fastgate/boundaries/api.yaml",
+            "language: rust\npaths: [api/**]\ntest: false\nformat: false\n\
+             typecheck: { alone: true }\n",
+        ),
+        (
+            ".fastgate/boundaries/core.yaml",
+            "language: rust\npaths: [core/**]\ntest: false\nformat: false\n",
+        ),
+    ])
+    .loaded();
+    assert_eq!(
+        args(&tc_only, "lint.rust"),
+        ["--package=api", "--package=core"]
+    );
+    assert_eq!(args(&tc_only, "api.typecheck"), ["--package=api"]);
+
+    // also entry with alone: true stays separate from another boundary's matching also entry
+    let also = workspace(&[
+        (
+            ".fastgate/boundaries/api.yaml",
+            "language: rust\npaths: [api/**]\ntest: false\nformat: false\n\
+             lint:\n  also:\n    extra: { features: [f], alone: true }\n",
+        ),
+        (
+            ".fastgate/boundaries/core.yaml",
+            "language: rust\npaths: [core/**]\ntest: false\nformat: false\n\
+             lint:\n  also:\n    extra: { features: [f] }\n",
+        ),
+    ])
+    .loaded();
+    assert_eq!(
+        args(&also, "api.lint-extra"),
+        ["--features=f", "--package=api"]
+    );
+    assert_eq!(
+        args(&also, "core.lint-extra"),
+        ["--features=f", "--package=core"]
+    );
+}

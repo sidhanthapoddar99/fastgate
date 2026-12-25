@@ -2,6 +2,10 @@
 
 ## 0.9.2
 
+Added
+
+- `alone: true` on `lint`, `format`, `typecheck` and `also` entries runs that check in a tool call of its own instead of sharing one with other boundaries (for example when another crate in the same call would switch on features this crate must not see). Normal value: `false`.
+
 Fixed
 
 - Python type checks (`mypy`, `ty`) with `except` now pass only Python source files (`.py`, `.pyi`) on the command line instead of non-Python files such as `README.md` or `uv.lock`.
