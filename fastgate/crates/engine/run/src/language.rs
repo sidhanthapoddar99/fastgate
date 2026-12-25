@@ -430,6 +430,9 @@ pub trait Language: Sync {
         Vec::new()
     }
 
+    /// Drops cached external build-folder state before a confirmation look.
+    fn refresh_builds(&self) {}
+
     /// Checkout paths that an earlier `answer` to `query` rests on, given the fresh answers of its
     /// settling questions and an `ask` hook for any follow-up tool query (such as `go mod edit -json`).
     /// `None` means the answer cannot be vouched for and must be asked again.
@@ -511,6 +514,13 @@ impl<'a> Languages<'a> {
             .iter()
             .copied()
             .find(|language| language.runs(run))
+    }
+
+    /// Tells every language to re-read cached external build-folder state on the next look.
+    pub(crate) fn refresh_builds(&self) {
+        for language in &self.languages {
+            language.refresh_builds();
+        }
     }
 
     /// The memory one test process of the target needs, when its language sizes it.

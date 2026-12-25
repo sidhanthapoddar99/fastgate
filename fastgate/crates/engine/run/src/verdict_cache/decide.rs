@@ -350,6 +350,7 @@ impl<'a> Run<'a> {
     fn confirm_all(&mut self, matched: Vec<Matched>, lookups: Listing<'a>, decided: &mut Decided) {
         let since = fastgate_base::fs::file::stamped_now();
         self.answers.begin_confirmation();
+        self.languages.refresh_builds();
         let confirmations = match lookups.next(until()) {
             Ok(confirmations) => confirmations,
             Err(why) => {
