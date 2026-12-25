@@ -43,6 +43,7 @@ pub(super) struct Project {
     pub(super) sample: Sample,
     pub(super) git: PathBuf,
     pub(super) capacity: Option<(&'static str, &'static str)>,
+    pub(super) target: &'static str,
 }
 
 impl Project {
@@ -72,6 +73,25 @@ impl Project {
         project
     }
 
+    pub(super) fn yaml(files: &[(&str, &str)], target: &'static str) -> Self {
+        let sample = Sample::new();
+        let root = sample.dir.path();
+        crate::common::write(root, ".fastgate/fastgate.yaml", "");
+        for (path, text) in files {
+            crate::common::write(root, path, text);
+        }
+        let project = Self {
+            git: root.join(".git"),
+            sample,
+            capacity: None,
+            target,
+        };
+        project.write("data/input.txt", "one");
+        project.write("note", NOTE);
+        commit(project.root(), "yaml project");
+        project
+    }
+
     fn of(sample: Sample) -> Self {
         let git = sample.dir.path().join(".git");
         // The template's ignored settings are in the main checkout alone, so it would differ.
@@ -81,6 +101,7 @@ impl Project {
             sample,
             git,
             capacity: None,
+            target: "t",
         }
     }
 
@@ -109,7 +130,7 @@ impl Project {
         let out = command
             .envs(self.capacity)
             .current_dir(folder)
-            .args(["run", "--json", "t"])
+            .args(["run", "--json", self.target])
             .output();
         let (report, exit) = document(&out.expect("the binary runs"));
         assert_eq!(exit, 0, "{report}");
@@ -137,7 +158,7 @@ impl Project {
         let before = self.ran();
         let report = self.run_in(self.root());
         assert_eq!(self.ran(), before, "{what}: {report}");
-        assert!(!target(&report, "t")["reused"].is_null(), "{report}");
+        assert!(!target(&report, self.target)["reused"].is_null(), "{report}");
         report
     }
 
@@ -155,7 +176,7 @@ impl Project {
             .sample
             .kept_command()
             .envs(self.capacity)
-            .args(["run", "--json", "t"])
+            .args(["run", "--json", self.target])
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn();
@@ -174,8 +195,10 @@ impl Project {
 }
 
 pub(super) fn why(report: &Value) -> &str {
-    target(report, "t")["cache"]["why"]
-        .as_str()
+    let row = report["targets"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|r| r["name"] == "t").or_else(|| rows.first()));
+    row.and_then(|r| r["cache"]["why"].as_str())
         .unwrap_or_default()
 }
 

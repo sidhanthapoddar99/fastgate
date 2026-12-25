@@ -18,17 +18,12 @@ command = ["sh", "-c", "printf first >> \"$FASTGATE_RUN_DIR/order\"; cp \"$FASTG
 [target.second]
 selection = "opt-in"
 runner = "command"
-command = ["sh", "-c", "test -f \"$FASTGATE_RUN_DIR/fixture\" && printf second >> \"$FASTGATE_RUN_DIR/order\" && cp \"$FASTGATE_RUN_DIR/order\" order"]
-needs = ["prepare"]
+command = ["sh", "-c", "printf second >> \"$FASTGATE_RUN_DIR/order\" && cp \"$FASTGATE_RUN_DIR/order\" order"]
 
 [target.third]
 selection = "opt-in"
 runner = "command"
 command = ["sh", "-c", "printf third >> \"$FASTGATE_RUN_DIR/order\" && cp \"$FASTGATE_RUN_DIR/order\" order"]
-needs = ["prepare"]
-
-[step.prepare]
-command = ["sh", "-c", "touch \"$FASTGATE_RUN_DIR/fixture\" && printf step >> \"$FASTGATE_RUN_DIR/order\""]
 "#;
 const FIRST_COMMAND: &str = r#"command = ["sh", "-c", "printf first >> \"$FASTGATE_RUN_DIR/order\"; cp \"$FASTGATE_RUN_DIR/order\" order; exit 1"]"#;
 
@@ -88,11 +83,15 @@ fn a_cargo_build_failure_blocks_later_parts_even_with_the_opt_out() {
         "version = 4\n\n[[package]]\nname = 'bad-part'\nversion = '0.1.0'\n",
     )
     .unwrap();
+    fs::create_dir(dir.join("outside")).expect("external directory");
     config(
         &sample,
-        &PARTS.replace(
-            &format!("runner = \"command\"\n{FIRST_COMMAND}"),
-            "runner = \"rust\"",
+        &format!(
+            "{}\n[external.serial]\nroot = \"outside\"\ntargets = [\"mix\"]\n",
+            PARTS.replace(
+                &format!("runner = \"command\"\n{FIRST_COMMAND}"),
+                "runner = \"rust\"",
+            )
         ),
     );
     let out = common::fixture::run(
@@ -130,7 +129,7 @@ fn an_exact_case_matches_only_the_named_part_and_retains_its_scoped_id() {
     config(&sample, PARTS);
     let (doc, out) = sample.json(&["run", "mix", "--case", "second::second"]);
     assert_eq!(code(&out), 0, "{doc}");
-    assert_eq!(order(&sample), "stepsecond");
+    assert_eq!(order(&sample), "second");
     assert_eq!(doc["targets"][0]["parts"][0]["status"], "filtered", "{doc}");
     let (history, _) = sample.json(&["times", "mix"]);
     assert_eq!(

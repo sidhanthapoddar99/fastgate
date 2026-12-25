@@ -6,18 +6,6 @@ use crate::common::{self, FIXED_QUEUE, Sample, code};
 use fastgate_base::test_wait::until;
 use serde_json::Value;
 
-/// A target that is slow while the file `full` is there, after a step that ends once the test says
-/// so.
-const PROJECT: &str = r#"
-[step.held]
-command = ["sh", "-c", "touch held; until [ -e go ]; do sleep 0.02; done"]
-
-[target.slow]
-runner = "command"
-needs = ["held"]
-command = ["sh", "-c", "if [ -e full ]; then sleep 1; fi"]
-"#;
-
 /// The row of a run with `args` while it is held, which then runs to its end.
 fn row(s: &Sample, args: &[&str]) -> Value {
     for left in ["held", "go"] {
@@ -40,10 +28,21 @@ fn row(s: &Sample, args: &[&str]) -> Value {
 #[test]
 fn a_run_with_a_filter_tells_the_usual_time_of_the_same_filter_or_none() {
     let s = Sample::new();
-    s.write("fastgate.toml", &common::bounded(PROJECT));
+    common::write(s.dir.path(), ".fastgate/fastgate.yaml", "");
+    common::write(
+        s.dir.path(),
+        ".fastgate/recipes/held.yaml",
+        "reads: []\nrun: [sh, -c, 'touch held; until [ -e go ]; do sleep 0.02; done']\n",
+    );
+    common::write(
+        s.dir.path(),
+        ".fastgate/boundaries/fixture.yaml",
+        "paths: ['**']\ncustom:\n  slow:\n    type: test\n    recipes: [held]\n    \
+         run: [sh, -c, 'if [ -e full ]; then sleep 1; fi']\n",
+    );
     s.write("full", "");
-    let full = ["run", "slow", "--no-cache"];
-    let narrowed = ["run", "slow", "--no-cache", "--filter", "low"];
+    let full = ["run", "fixture.slow", "--no-cache"];
+    let narrowed = ["run", "fixture.slow", "--no-cache", "--filter", "low"];
     assert!(row(&s, &full)["usual_ms"].is_null(), "no run before it");
     std::fs::remove_file(s.dir.path().join("full")).expect("the mark");
 

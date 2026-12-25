@@ -47,7 +47,6 @@ boundary = 'app-files'
 runner = 'command'
 command = ['sh', 'app/test.sh']
 reads = ['data/*.json', 'fixtures', 'named/one.txt']
-needs = ['generate']
 [target.api]
 boundary = 'api-files'
 runner = 'command'
@@ -91,11 +90,6 @@ boundary = 'quiet-files'
 runner = 'command'
 command = ['sh', 'quiet/test.sh']
 reads = ['made/note.txt']
-
-[step.generate]
-command = ['sh', 'scripts/generate.sh']
-inputs = ['proto', 'scripts/generate.sh']
-outputs = ['generated']
 
 [group.chained]
 reaches = ['late']
@@ -149,14 +143,13 @@ const LINKS: [(&str, &str, &[&str]); 9] = [
 ];
 
 /// The files beside the targets' own and the links.
-const FILES: [&str; 27] = [
+const FILES: [&str; 26] = [
     "base/a.txt",
     "lib/a.txt",
     "data/a.json",
     "data/a.txt",
     "fixtures/deep/a.txt",
     "named/one.txt",
-    "proto/a.proto",
     "one/a.txt",
     "one/free/a.txt",
     "lone/kept/a.txt",
@@ -183,7 +176,7 @@ const FILES: [&str; 27] = [
 /// boundary, one that is used, `reaches`, a rule with a target and one with a group, `reads` of
 /// each kind, a step's input, `follows`, files behind one link and behind two, and files that count
 /// for every target, one of them in a folder of a boundary.
-const LEADS: [(&str, &[&str]); 22] = [
+const LEADS: [(&str, &[&str]); 21] = [
     ("app/test.sh", &["app", "style"]),
     ("lib/a.txt", &["app", "style"]),
     ("base/a.txt", &["app", "style"]),
@@ -196,7 +189,6 @@ const LEADS: [(&str, &[&str]); 22] = [
     ("data/a.json", &["app", "style"]),
     ("fixtures/deep/a.txt", &["app", "style"]),
     ("made/note.txt", &["quiet"]),
-    ("proto/a.proto", &["app", "style"]),
     ("kit/a.txt", &["api", "app", "lone"]),
     ("far/a.txt", &["api", "app"]),
     ("else/file.txt", &["api", "app", "late"]),
@@ -219,12 +211,7 @@ fn project() -> Sample {
     for name in TARGETS.iter().filter(|name| **name != "twin") {
         write(dir, &format!("{name}/test.sh"), "exit 0\n");
     }
-    write(
-        dir,
-        "scripts/generate.sh",
-        "mkdir -p generated; cp proto/a.proto generated/a\n",
-    );
-    write(dir, ".gitignore", "/generated/\n/made/\n");
+    write(dir, ".gitignore", "/made/\n");
     write(dir, ".fastignore", "/yarn.lock\n");
     write(dir, "api/README.md", "# one\n");
     write(dir, "made/note.txt", "# one\n");
@@ -375,4 +362,42 @@ fn a_pass_holds_whatever_is_asked_beside_it() {
     // A full run skips a unit that another target covers, so that target answers for its files.
     write(sample.dir.path(), "inner/test.sh", "exit 0 # two\n");
     assert_eq!(ran(&sample, &[]), names(&["outer"]));
+}
+
+#[test]
+fn a_recipe_input_selects_and_keys_its_consumer() {
+    let sample = Sample::new();
+    let dir = sample.dir.path();
+    write(dir, ".fastgate/fastgate.yaml", "");
+    write(
+        dir,
+        ".fastgate/recipes/generate.yaml",
+        "run: [sh, scripts/generate.sh]\nreads: ['proto/**', scripts/generate.sh]\nwrites: [generated/a]\n",
+    );
+    write(
+        dir,
+        ".fastgate/boundaries/app.yaml",
+        "paths: ['app/**']\ncustom:\n  t:\n    type: test\n    run: [sh, app/test.sh]\n    \
+         reads: [app/test.sh]\n    recipes: [generate]\n",
+    );
+    write(dir, "app/test.sh", "exit 0\n");
+    write(dir, "proto/a.proto", "one\n");
+    write(
+        dir,
+        "scripts/generate.sh",
+        "mkdir -p generated; cat proto/a.proto scripts/generate.sh > generated/a\n",
+    );
+    write(dir, ".gitignore", "/generated/\n");
+    commit(dir, "recipe selects and keys consumer");
+    assert_eq!(ran(&sample, &["app.t"]), names(&["app.t"]));
+    assert_eq!(ran(&sample, &["app.t"]), BTreeSet::new());
+    for path in ["proto/a.proto", "scripts/generate.sh"] {
+        let at = dir.join(path);
+        let kept = fs::read(&at).unwrap();
+        fs::write(&at, [&kept[..], b"\n# two\n"].concat()).unwrap();
+        let got = picked(&sample, &["test"], &|_| true);
+        assert_eq!(got, names(&["app.t"]), "{path}");
+        assert_eq!(ran(&sample, &["app.t"]), names(&["app.t"]), "{path}");
+        fs::write(&at, kept).unwrap();
+    }
 }

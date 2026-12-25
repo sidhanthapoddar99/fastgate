@@ -99,7 +99,7 @@ fn targets_with_the_same_variables_share_what_mise_answered() {
     runs_all(&project, &tools, &names, "fresh");
 }
 
-/// A step and a program before a `wrap` start behind the shims too, also where the target's own
+/// A recipe and a program before a `wrap` start behind the shims too, also where the target's own
 /// command finds none of them.
 #[test]
 fn what_mise_sets_counts_for_a_step_and_before_a_wrap() {
@@ -107,22 +107,39 @@ fn what_mise_sets_counts_for_a_step_and_before_a_wrap() {
         return;
     }
     let system = "'env', 'PATH=/usr/bin:/bin'";
-    let step =
-        format!("wrap = [{system}]\nneeds = ['s']\n[step.s]\ncommand = ['sh', 'note', 's']\n");
     let before = format!("wrap = ['lang', {system}]\n");
-    for with in [step, before] {
-        let project = Project::command(&format!(
-            "[target.t]\nrunner = 'command'\ncommand = ['true']\n{with}"
-        ));
+    for recipe in [true, false] {
+        let project = if recipe {
+            Project::yaml(
+                &[
+                    (
+                        ".fastgate/resources/s.yaml",
+                        "services:\n  main:\n    run: [lang, 'true']\n    reads: []\n    \
+                         cleanup: ['true']\n",
+                    ),
+                    (
+                        ".fastgate/boundaries/fixture.yaml",
+                        "paths: ['**']\ncustom:\n  t:\n    type: test\n    run: ['true']\n    \
+                         reads: []\n    wrap: [env, 'PATH=/usr/bin:/bin']\n    \
+                         resources: [s.main]\n",
+                    ),
+                ],
+                "fixture.t",
+            )
+        } else {
+            Project::command(&format!(
+                "[target.t]\nrunner = 'command'\ncommand = ['true']\n{before}"
+            ))
+        };
         let tools = Tools::new();
         tools.stand_in("lang");
         write_script(&tools.dir().join("one/lang"), "#!/bin/sh\nexec \"$@\"\n");
         tools.configures("[env]\nFLAVOUR = 'one'\n", &[]);
         tools.sets("{\"FLAVOUR\": \"one\"}");
-        runs(&project, &tools, "fresh");
-        runs(&project, &tools, "reused");
+        runs_all(&project, &tools, &[project.target], "fresh");
+        runs_all(&project, &tools, &[project.target], "reused");
         tools.sets("{\"FLAVOUR\": \"two\"}");
-        runs(&project, &tools, "fresh");
+        runs_all(&project, &tools, &[project.target], "fresh");
     }
 }
 

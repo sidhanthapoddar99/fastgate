@@ -9,27 +9,24 @@ use std::time::{Duration, Instant};
 
 const LACK: &str = "below the memory floor of";
 
-/// Targets whose `command` starts only after their step, which ends when the test says so.
+/// Targets whose `command` starts only after their recipe, which ends when the test says so.
 fn project(s: &Sample, targets: &[&str], command: &[&str]) {
-    let step = r#"
-[step.held]
-command = ["sh", "-c", "touch held; until [ -e go ]; do sleep 0.02; done"]
-"#;
+    common::write(s.dir.path(), ".fastgate/fastgate.yaml", "");
+    common::write(
+        s.dir.path(),
+        ".fastgate/recipes/held.yaml",
+        "reads: []\nrun: [sh, -c, 'touch held; until [ -e go ]; do sleep 0.02; done']\n",
+    );
     let target = |name: &&str| {
         format!(
-            r#"
-[target.{name}]
-runner = "command"
-needs = ["held"]
-command = {command:?}
-timeout = "4s"
-"#
+            "  {name}:\n    type: test\n    recipes: [held]\n    run: {command:?}\n    limit: 4s\n"
         )
     };
     let targets: String = targets.iter().map(target).collect();
-    s.write(
-        "fastgate.toml",
-        &common::bounded(&(step.to_owned() + &targets)),
+    common::write(
+        s.dir.path(),
+        ".fastgate/boundaries/fixture.yaml",
+        &format!("paths: ['**']\ncustom:\n{targets}"),
     );
 }
 
@@ -69,7 +66,7 @@ fn a_wait_for_room_is_told_and_is_no_time_of_the_command() {
     assert!(waits.as_str().unwrap().contains(LACK), "{waits}");
     let told = common::stdout(&s.run_env(&["queue"], &[FIXED_QUEUE]));
     assert!(
-        told.contains("slow waits for room to start a command: "),
+        told.contains("fixture.slow waits for room to start a command: "),
         "{told}"
     );
     // The queue tells a wait of a second. Together with these and the command's own two seconds, this
@@ -81,7 +78,7 @@ fn a_wait_for_room_is_told_and_is_no_time_of_the_command() {
     let doc: Value = serde_json::from_slice(&out.stdout).expect("a report");
     assert_eq!(code(&out), 0, "{doc}");
     common::conforms(&s, &["run"], &doc);
-    let target = common::target(&doc, "slow");
+    let target = common::target(&doc, "fixture.slow");
     let wait = &target["start_wait"];
     assert!(
         wait["why"].as_str().is_some_and(|why| why.contains(LACK)),
@@ -114,13 +111,13 @@ fn a_wait_for_room_is_told_and_is_no_time_of_the_command() {
     );
     let log = std::fs::read_to_string(doc["log"]["path"].as_str().unwrap()).unwrap();
     let live = log
-        .matches("slow waits for room to start a command: ")
+        .matches("fixture.slow waits for room to start a command: ")
         .count();
     assert!(
         live >= 2,
         "once by itself and once with the progress: {log}"
     );
-    assert_eq!(log.matches(&format!("slow: {said}")).count(), 1, "{log}");
+    assert_eq!(log.matches(&format!("fixture.slow: {said}")).count(), 1, "{log}");
 }
 
 /// Targets that run side by side have a worker each. The run waits before it starts one, so no
@@ -141,7 +138,7 @@ fn a_worker_that_waits_for_room_is_told_at_its_target() {
     let doc: Value = serde_json::from_slice(&out.stdout).expect("a report");
     assert_eq!(code(&out), 0, "{doc}");
     common::conforms(&s, &["run"], &doc);
-    for name in ["one", "two"] {
+    for name in ["fixture.one", "fixture.two"] {
         let wait = &common::target(&doc, name)["start_wait"];
         assert!(wait["waited_ms"].as_u64() >= Some(1_000), "{doc}");
         assert!(wait["why"].as_str().unwrap().contains(LACK), "{doc}");
@@ -183,7 +180,7 @@ fn a_run_starts_no_command_on_a_full_disk() {
     let doc: Value = serde_json::from_slice(&out.stdout).expect("a report");
     assert_eq!(code(&out), 3, "{doc}");
     common::conforms(&s, &["run"], &doc);
-    let target = common::target(&doc, "one");
+    let target = common::target(&doc, "fixture.one");
     assert_eq!(target["status"], "not_run", "{target}");
     assert!(target["start_wait"].is_null(), "it waited: {target}");
     let said = target["diagnostics"].to_string() + &doc["diagnostics"].to_string();
@@ -350,7 +347,7 @@ fn a_run_goes_on_below_the_disk_floor_and_says_so_once() {
     let doc: Value = serde_json::from_slice(&out.stdout).expect("a report");
     assert_eq!(code(&out), 0, "{doc}");
     common::conforms(&s, &["run"], &doc);
-    for name in ["one", "two"] {
+    for name in ["fixture.one", "fixture.two"] {
         assert!(
             common::target(&doc, name).get("start_wait").is_none(),
             "{doc}"

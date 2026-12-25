@@ -5,28 +5,54 @@ use super::*;
 /// the config's own text shows that the path is the checkout's.
 fn fixture() -> Fixture {
     let f = Fixture::new();
-    let env =
-        "VARIANT = 'fixture', DATA = '{root}/fixture.in', FLAGS = '-I{root}/x {word} {{root}}'";
-    let config = CONFIG
-        .replace("VARIANT = 'fixture'", env)
-        .replace("junit = true\n", "junit = true\nneeds = [\"made\"]\n");
-    let step = r#"
-[step.made]
-command = ["sh", "-c", 'printf %s "$HERE" > "$(git rev-parse --absolute-git-dir)/step"']
-inputs = ["fixture.in"]
-env = { HERE = "-I{root}" }
-"#;
-    f.configure(&format!("{config}{step}"));
+    let root = f.root();
+    let _ = fs::remove_file(root.join("fastgate.toml"));
+    let _ = fs::remove_dir_all(root.join(".fastgate"));
+    let _ = fs::remove_dir_all(root.join(".fastgate-settings"));
+    f.write(".fastgate/fastgate.yaml", "");
+    f.write(
+        ".fastgate/recipes/made.yaml",
+        r#"run: [sh, -c, 'printf %s "$HERE" > "$(git rev-parse --absolute-git-dir)/step" && mkdir -p made && touch made/out']
+reads: [fixture.in]
+writes: [made/out]
+env:
+  HERE: '-I{project}'
+"#,
+    );
+    f.write(
+        ".fastgate/boundaries/fixture.yaml",
+        r#"paths: ['**']
+custom:
+  t:
+    type: test
+    report: junit
+    run: [sh, reporter]
+    reads: [fixture.in, reporter]
+    recipes: [made]
+    env:
+      VARIANT: fixture
+      DATA: '{project}/fixture.in'
+      FLAGS: '-I{project}/x {{word}} {{{project}}}'
+"#,
+    );
+    f.write(".gitignore", "/made/\n");
     let note = "printf '%s|%s' \"$DATA\" \"$FLAGS\" > \"$git_dir/rooted\"\ncat fixture.in";
     f.write("reporter", &REPORTER.replacen("cat fixture.in", note, 1));
+    f.commit_inputs();
     f
+}
+
+fn run_target(f: &Fixture, dir: &Path, args: &[&str]) -> Value {
+    let mut command = f.command("one");
+    command.current_dir(dir).args(["run", "--json", "fixture.t"]);
+    passed(command.args(args).output().unwrap())
 }
 
 #[test]
 fn a_child_gets_the_checkouts_path_and_two_worktrees_share_the_pass() {
     let f = fixture();
-    f.commit_inputs();
-    f.prime();
+    run_target(&f, f.root(), &["--cache"]);
+    assert_reused(&run_target(&f, f.root(), &["--cache"]), &["fixture.t"]);
     let root = fastgate_base::path::canonical(f.root()).unwrap();
     let root = root.display().to_string();
     let noted = |git: &Path, name: &str| fs::read_to_string(git.join(name)).unwrap();
@@ -39,14 +65,9 @@ fn a_child_gets_the_checkouts_path_and_two_worktrees_share_the_pass() {
     let tree = sibling.path().join("linked");
     let path = tree.to_str().unwrap();
     f.git(&["worktree", "add", "--detach", path, "HEAD"]);
-    let run = |args: &[&str]| {
-        let mut command = f.command("one");
-        command.current_dir(&tree).args(["run", "--json", "t"]);
-        passed(command.args(args).output().unwrap())
-    };
-    assert_reused(&run(&["--cache"]), &["t"]);
+    assert_reused(&run_target(&f, &tree, &["--cache"]), &["fixture.t"]);
     // Fresh there, both children get that checkout's own path.
-    run(&["--no-cache"]);
+    run_target(&f, &tree, &["--no-cache"]);
     let git = git.join("worktrees/linked");
     let tree = fastgate_base::path::canonical(&tree).unwrap();
     let tree = tree.display().to_string();
@@ -57,14 +78,21 @@ fn a_child_gets_the_checkouts_path_and_two_worktrees_share_the_pass() {
 #[test]
 fn another_text_that_gives_the_same_value_is_another_key() {
     let f = fixture();
-    f.prime();
-    let config = crate::common::project_text(f.root().join("fastgate.toml")).unwrap();
+    run_target(&f, f.root(), &["--cache"]);
+    assert_reused(&run_target(&f, f.root(), &["--cache"]), &["fixture.t"]);
+    let path = f.root().join(".fastgate/boundaries/fixture.yaml");
+    let config = fs::read_to_string(&path).unwrap();
     let root = fastgate_base::path::canonical(f.root()).unwrap();
     let before = f.count();
-    f.configure(&config.replace("-I{root}/x", &format!("-I{}/y", root.display())));
-    let report = f.run("one");
+    fs::write(
+        &path,
+        config.replace("-I{project}/x", &format!("-I{}/y", root.display())),
+    )
+    .unwrap();
+    f.commit_inputs();
+    let report = run_target(&f, f.root(), &["--cache"]);
     assert_eq!(f.count(), before + 1);
-    assert_moved(&report, "t", "environment");
+    assert_moved(&report, "fixture.t", "environment");
 }
 
 /// A config that spells the checkout's path out names the same script as one that starts at its

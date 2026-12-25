@@ -266,16 +266,28 @@ fn a_script_that_picks_its_tests_runs_fresh_and_one_that_asks_git_follows_its_an
 #[test]
 fn a_file_that_the_config_names_counts_although_git_ignores_it() {
     let reads = "reads = ['samples/**']\n";
-    let step = "needs = ['s']\n";
-    let inputs = "[step.s]\ncommand = ['true']\ninputs = ['samples/**']\n";
-    for (config, steps, linked) in [(reads, "", false), (step, inputs, false), ("", "", true)] {
-        let project = Project::rust_in_app(&format!("{RUST}{config}"));
-        let config =
-            crate::common::project_text(project.root().join("fastgate.toml")).expect("read");
-        if !steps.is_empty() {
-            project.configure(&format!("{config}{steps}"));
+    for (config, recipe, linked) in [(reads, false, false), ("", true, false), ("", false, true)] {
+        let mut project = Project::rust_in_app(&format!("{RUST}{config}"));
+        if recipe {
+            let root = project.root();
+            let _ = fs::remove_file(root.join("fastgate.toml"));
+            let _ = fs::remove_dir_all(root.join(".fastgate"));
+            project.write(".fastgate/fastgate.yaml", "");
+            project.write(
+                ".fastgate/resources/s.yaml",
+                "services:\n  main:\n    run: ['true']\n    reads: ['samples/**']\n    \
+                 cleanup: ['true']\n",
+            );
+            project.write(
+                ".fastgate/boundaries/app.yaml",
+                "paths: ['app/**']\nlanguage: rust\ntest:\n  t:\n    root: app\n    \
+                 resources: [s.main]\n",
+            );
+            commit(root, "yaml recipe");
+            project.target = "app.t";
+            project.capacity = Some(("FG_TEST_COLD_MEMORY_MIB", "2048"));
         }
-        project.write(".gitignore", "target/\n/samples/\n/other/\n");
+        project.write(".gitignore", "target/\n/made/\n/samples/\n/other/\n");
         project.write("samples/deep/a.txt", "one");
         project.write("other/a.txt", "one");
         if linked {
@@ -446,12 +458,32 @@ fn a_run_that_ends_red_after_another_one_stored_its_pass_ends_that_pass() {
     project.fresh_once("the newer run was red");
 }
 
-/// The steps and the wrapper of a Rust or a Go target start scripts as a command does.
+/// The recipes and the wrapper of a Rust or a Go target start scripts as a command does.
 #[test]
 fn a_step_or_a_wrapper_of_a_rust_target_is_looked_through() {
-    let step = "needs = ['s']\n[step.s]\ncommand = ['sh', 'tool']\n";
-    for config in [step, "wrap = ['./tool']\n"] {
-        let project = Project::rust(&format!("{RUST}{config}"));
+    for recipe in [true, false] {
+        let mut project = Project::rust(&format!(
+            "{RUST}{}",
+            if recipe { "" } else { "wrap = ['./tool']\n" }
+        ));
+        if recipe {
+            let root = project.root();
+            let _ = fs::remove_file(root.join("fastgate.toml"));
+            let _ = fs::remove_dir_all(root.join(".fastgate"));
+            project.write(".fastgate/fastgate.yaml", "");
+            project.write(
+                ".fastgate/resources/s.yaml",
+                "services:\n  main:\n    run: [sh, tool, 'true']\n    reads: []\n    \
+                 cleanup: ['true']\n",
+            );
+            project.write(
+                ".fastgate/boundaries/fixture.yaml",
+                "paths: ['**']\nlanguage: rust\ntest:\n  t:\n    resources: [s.main]\n",
+            );
+            project.write(".gitignore", "target/\n");
+            project.target = "fixture.t";
+            project.capacity = Some(("FG_TEST_COLD_MEMORY_MIB", "2048"));
+        }
         let tool = project.root().join("tool");
         crate::common::write_script(
             &tool,
@@ -467,11 +499,11 @@ fn a_step_or_a_wrapper_of_a_rust_target_is_looked_through() {
             let out = project
                 .sample
                 .kept_command()
-                .args(["run", "--json", "t"])
+                .args(["run", "--json", project.target])
                 .output();
             why(&document(&out.expect("the binary runs")).0).to_owned()
         };
-        assert!(why.contains("`docker`"), "{config}: {why}");
+        assert!(why.contains("`docker`"), "recipe={recipe}: {why}");
     }
 }
 

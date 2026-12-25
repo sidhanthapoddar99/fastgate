@@ -122,24 +122,28 @@ fn a_program_that_the_targets_own_build_does_not_make_is_named_in_a_wide_boundar
     );
 }
 
-/// The step's inputs are part of the key, so a change of the program's sources runs the target again.
+/// The recipe's reads are part of the key, so a change of the program's sources runs the target again.
 #[test]
 fn a_program_that_a_step_builds_from_files_that_count_is_not_named() {
     let s = workspace("'e2e/**'");
-    let file = ".fastgate/boundaries/b-e2e.toml";
-    let held = std::fs::read_to_string(s.dir.path().join(file)).unwrap();
-    let table = "[target.e2e]\n";
-    assert!(held.contains(table), "{held}");
+    let root = s.dir.path();
+    let _ = std::fs::remove_file(root.join("fastgate.toml"));
+    let _ = std::fs::remove_dir_all(root.join(".fastgate"));
+    s.write(".fastgate/fastgate.yaml", "");
     s.write(
-        file,
-        &held.replace(table, "[target.e2e]\nneeds = [\"build-app\"]\n"),
+        ".fastgate/recipes/build-app.yaml",
+        "run: [cargo, build, -q, --offline, -p, app]\nreads: ['app/**']\nwrites: [target/debug/app]\n",
     );
-    let root = std::fs::read_to_string(s.dir.path().join("fastgate.toml")).unwrap();
-    let step = "\n[step.build-app]\ncommand = [\"cargo\", \"build\", \"-q\", \"--offline\", \"-p\", \"app\"]\n\
-                inputs = [\"app/**\"]\n";
-    s.write("fastgate.toml", &(root + step));
-    commit(s.dir.path(), "a step builds the program");
-    let (found, text) = program(&s, "e2e");
+    s.write(
+        ".fastgate/boundaries/b-app.yaml",
+        "paths: ['app/**']\nlanguage: rust\ntest:\n  app:\n    packages: [app]\n",
+    );
+    s.write(
+        ".fastgate/boundaries/b-e2e.yaml",
+        "paths: ['e2e/**']\nlanguage: rust\ntest:\n  e2e:\n    packages: [e2e]\n    recipes: [build-app]\n",
+    );
+    commit(root, "a recipe builds the program");
+    let (found, text) = program(&s, "b-e2e.e2e");
     assert_eq!(found, Value::Null, "{text}");
     assert!(!text.contains("target/"), "{text}");
 }

@@ -291,18 +291,20 @@ fn stopped(project: &Project, way: &str) {
     }
 }
 
-/// The two parents run one part after different steps, so the run refuses its pass and starts it,
-/// although it looked for the passes of its other targets.
+/// The two parents both select one part; one has a changed read so the run starts it, and its
+/// failure ends the part's stored pass for future runs of the part on its own.
 #[test]
 fn a_part_of_two_selected_targets_ends_its_pass_when_it_is_red() {
     let parents = "selection = 'opt-in'\n[target.one]\nrunner = 'parts'\nparts = ['t']\n\
-                   needs = ['ready']\n[target.two]\nrunner = 'parts'\nparts = ['t']\n\
-                   [step.ready]\ncommand = ['true']\n";
+                   reads = ['extra.txt']\n[target.two]\nrunner = 'parts'\nparts = ['t']\n";
     let mut project = project(&format!("{COMMAND}{parents}"));
+    project.write("extra.txt", "init");
+    commit(project.root(), "extra read for parent one");
     project.capacity = Some(("FG_TEST_SHORT_RETIREMENT", "1"));
     for (marks, exit) in [(&["fail"][..], 1), (&["left"], 3)] {
         project.write("data/input.txt", marks[0]);
         project.fresh_once("before both parents run it");
+        project.write("extra.txt", marks[0]);
         run(&project, &["one", "two"], marks, exit);
         project.fresh_once(&format!("the shared part ended with {marks:?}"));
     }
@@ -408,40 +410,5 @@ fn a_red_run_over_a_draft_ends_the_pass_that_its_commit_would_reuse() {
         run(&project, way, &["fail"], 1);
         commit(project.root(), "the setting");
         project.fresh_once(&format!("the draft was red in {way:?}"));
-    }
-}
-
-/// A step that a target needs is part of what its pass says.
-#[test]
-fn a_step_that_failed_ends_the_pass_of_the_target_that_needs_it() {
-    let step = "needs = ['made']\n[step.made]\ninputs = []\n\
-                command = ['sh', '-c', 'test ! -e .git/broken']\n";
-    let project = project(&format!("{COMMAND}{step}"));
-    for way in WAYS {
-        project.write("data/input.txt", way);
-        project.fresh_once("before the step fails");
-        let before = project.ran();
-        run(&project, &[way, "t"], &["broken"], 3);
-        assert_eq!(project.ran(), before, "the step came first");
-        project.fresh_once(&format!("the step failed under {way}"));
-    }
-}
-
-/// Such a step passes itself, but the target cannot start on what it left. The pass from before says
-/// nothing of that, also once the link is gone.
-#[test]
-fn a_step_that_leads_its_output_elsewhere_ends_the_pass_of_the_target_that_needs_it() {
-    let step = "needs = ['made']\n[step.made]\ninputs = []\noutputs = ['made/output']\n\
-                command = ['sh', '-c', 'if [ -e .git/leads ]; then ln -s data made; fi']\n";
-    let project = project(&format!("{COMMAND}{step}"));
-    for way in WAYS {
-        project.write("data/input.txt", way);
-        project.fresh_once("before the step leads elsewhere");
-        let before = project.ran();
-        let report = run(&project, &[way, "t"], &["leads"], 3);
-        assert_eq!(report["steps"][0]["passed"], true, "{report}");
-        assert_eq!(project.ran(), before, "the step came first");
-        fs::remove_file(project.root().join("made")).expect("the step's link");
-        project.fresh_once(&format!("the output was elsewhere under {way}"));
     }
 }

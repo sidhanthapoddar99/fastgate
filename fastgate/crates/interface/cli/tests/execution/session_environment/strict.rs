@@ -155,39 +155,37 @@ fn strict_mode_exact_environment_matches_allowed_set_for_every_launch_kind() {
 /// ```
 pub fn f() {}
 "#;
-    let dump_py = "import os, pathlib, sys; pathlib.Path(sys.argv[1]).write_text(chr(0).join(f'{k}={v}' for k, v in sorted(os.environ.items())))";
-    let config = format!(
-        r#"[cache]
-env-mode = "strict"
-pass-env = ["ALLOWED_PASS"]
-
-[step.prep]
-command = ["/usr/bin/python3", "-I", "-c", "{dump_py}", ".git/env-step"]
-env = {{ DECLARED_VAR = "from-config" }}
-inputs = ["specs/one.spec"]
-
-[target.rust]
-runner = "rust"
-budget = "60s"
-cache-inputs = "declared"
-env = {{ DECLARED_VAR = "from-config" }}
-
-[target.cmd]
-runner = "command"
-needs = ["prep"]
-command = ["/usr/bin/python3", "-I", "-c", "{dump_py}", ".git/env-cmd"]
-env = {{ DECLARED_VAR = "from-config" }}
-
-[target.files]
-runner = "command"
-per-file = {{ files = ["specs/*.spec"], command = ["/usr/bin/python3", "-I", "-c", "{dump_py}", ".git/env-per-file", "{{file}}"] }}
-env = {{ DECLARED_VAR = "from-config" }}
-"#
-    );
-    let project = Project::new(&config, &format!("{doctest}{PROBE}"));
+    let dump_py = "import os, pathlib, sys\npathlib.Path(sys.argv[1]).write_text(chr(0).join(f'{k}={v}' for k, v in sorted(os.environ.items())))\n";
+    let project = Project::new("", &format!("{doctest}{PROBE}"));
     let root = project.sample.dir.path();
+    let _ = std::fs::remove_file(root.join("fastgate.toml"));
+    write(root, "dump.py", dump_py);
+    write(
+        root,
+        ".fastgate/fastgate.yaml",
+        "checks:\n  variables:\n    mode: strict\n    keep: [ALLOWED_PASS]\n",
+    );
+    write(
+        root,
+        ".fastgate/recipes/prep.yaml",
+        "run:\n  - ['/usr/bin/python3', '-I', 'dump.py', '.git/env-step']\n  - [sh, -c, 'mkdir -p made && touch made/step.out']\n\
+         env:\n  DECLARED_VAR: from-config\nreads: ['specs/one.spec']\nwrites: [made/step.out]\n",
+    );
+    write(
+        root,
+        ".fastgate/boundaries/fixture.yaml",
+        "paths: ['**']\nlanguage: rust\ntest:\n  rust:\n    limit: 60s\n    \
+         env:\n      DECLARED_VAR: from-config\ncustom:\n  cmd:\n    type: test\n    \
+         recipes: [prep]\n    run: ['/usr/bin/python3', '-I', 'dump.py', '.git/env-cmd']\n    \
+         reads: [dump.py]\n    \
+         env:\n      DECLARED_VAR: from-config\n  files:\n    type: test\n    \
+         each: ['specs/*.spec']\n    \
+         run: ['/usr/bin/python3', '-I', 'dump.py', '.git/env-per-file', '{file}']\n    \
+         reads: [dump.py]\n    \
+         env:\n      DECLARED_VAR: from-config\n",
+    );
     write(root, "specs/one.spec", "spec\n");
-    crate::common::git(root, &["add", "specs/one.spec"]);
+    crate::common::git(root, &["add", "-A"]);
 
     let ambient = [
         ("ALLOWED_PASS", "pass-val"),
@@ -206,7 +204,16 @@ env = {{ DECLARED_VAR = "from-config" }}
         ("MISE_NOT_FOUND_AUTO_INSTALL", "1"),
     ];
 
-    let out = project.invoke(&["run", "--json", "rust", "cmd", "files"], &ambient);
+    let out = project.invoke(
+        &[
+            "run",
+            "--json",
+            "fixture.rust",
+            "fixture.cmd",
+            "fixture.files",
+        ],
+        &ambient,
+    );
     let (report, exit) = document(&out);
     assert_eq!(exit, 0, "{report}");
     let diagnostics = report["diagnostics"]

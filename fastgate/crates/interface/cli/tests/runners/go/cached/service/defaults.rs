@@ -39,6 +39,7 @@ func TestSmoke(t *testing.T) {{
         )
         .unwrap();
         fs::write(root.join("smoke.sh"), "exec go test ./...\n").unwrap();
+        fs::write(root.join("extra.sh"), "exit 0\n").unwrap();
         common::write_project(root.join("fastgate.toml"), config(dir.path())).unwrap();
         common::commit(root, "check service");
         let path = format!("{}:{path}", dir.path().display());
@@ -87,22 +88,28 @@ func TestSmoke(t *testing.T) {{
 }
 
 fn guarded(flags: &str) -> Service {
-    Service::new(|_| {
-        format!(
-            r#"
-[step.service]
-command = ["docker", "run", "fixture:1"]
-env = {{ GOENV = "off" }}
-
-[target.check]
-runner = "command"
-needs = ["service"]
-command = ["sh", "smoke.sh"]
-container-images = ["fixture:1"]
-{flags}
-"#
-        )
-    })
+    let guard = Service::new(|_| String::new());
+    let root = guard.sample.dir.path();
+    let _ = fs::remove_file(root.join("fastgate.toml"));
+    let _ = fs::remove_dir_all(root.join(".fastgate"));
+    common::write(root, ".fastgate/fastgate.yaml", "");
+    common::write(
+        root,
+        ".fastgate/resources/service.yaml",
+        "services:\n  main:\n    run: [docker, run, 'fixture:1']\n    \
+         refresh: [docker, run, 'fixture:1']\n    reads: []\n    env:\n      GOENV: 'off'\n    \
+         cleanup: ['true']\n",
+    );
+    common::write(
+        root,
+        ".fastgate/boundaries/fixture.yaml",
+        &format!(
+            "paths: ['**']\ncustom:\n  check:\n    type: test\n    resources: [service.main]\n    \
+             run: [sh, smoke.sh]\n    reads: ['**']\n    container-images: ['fixture:1']\n{flags}"
+        ),
+    );
+    common::commit(root, "check yaml service");
+    guard
 }
 
 #[test]
@@ -110,12 +117,12 @@ fn guard_defaults_key_the_go_settings_when_the_image_stays_the_same() {
     let guard = guarded("");
     guard.write("image", "bad");
     guard.write("settings", "GOFLAGS=-p=2\n");
-    let (first, code) = guard.check(&["check"]);
+    let (first, code) = guard.check(&["fixture.check"]);
     assert_eq!(code, 0, "{first}");
-    let (hit, _) = guard.check(&["check"]);
+    let (hit, _) = guard.check(&["fixture.check"]);
     assert!(!hit["targets"][0]["reused"].is_null(), "{hit}");
     guard.write("settings", "GOFLAGS=-p=2 -tags=integration\n");
-    let (last, code) = guard.check(&["check"]);
+    let (last, code) = guard.check(&["fixture.check"]);
     assert_eq!(code, 1, "{last}");
     assert_eq!(guard.probes(), 3);
 }
@@ -155,11 +162,11 @@ fn guard_defaults_unavailable_keep_the_tags_warn_and_store_no_pass() {
     fs::write(shim, body.replace("exec \"$real\"", refusing)).unwrap();
     guard.write("settings", "GOFLAGS=-tags=integration\n");
     guard.write("image", "bad");
-    let (doc, code) = guard.check(&["check"]);
+    let (doc, code) = guard.check(&["fixture.check"]);
     assert_eq!(code, 1, "the integration test ran: {doc}");
     guard.write("image", "good");
     for _ in 0..2 {
-        let (doc, code) = guard.check(&["check"]);
+        let (doc, code) = guard.check(&["fixture.check"]);
         assert_eq!(code, 0, "{doc}");
         assert!(
             doc.to_string().contains("without changing GOFLAGS"),

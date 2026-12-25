@@ -56,12 +56,11 @@ fn a_retarget_collapsing_two_fixed_includes_selects_both_automatic_targets() {
     crate::common::write_project(
         root.join("fastgate.toml"),
         format!(
-            "[project]\ninclude = [\"a.toml\", \"z.toml\"]\n{}\n\
-             [step.place]\ncommand = [\"sh\", \"-c\", \"cp ${{FROM:-plain}} value\"]\n\
+            "[project]\ninclude = [\"a.toml\", \"z.toml\"]\n[cache]\nenv-mode = \"strict\"\n{}\n\
              [[rule]]\npaths = [\"z.toml\"]\nignore = true\n",
             TARGETS.replace(
-                "cat value > proof\"]",
-                "cat value > proof\"]\nneeds = [\"place\"]"
+                "cat value > proof",
+                "cp ${FROM:-plain} value && cat value > proof"
             )
         ),
     )
@@ -70,13 +69,13 @@ fn a_retarget_collapsing_two_fixed_includes_selects_both_automatic_targets() {
     fs::write(root.join("plain"), "no override").unwrap();
     fs::write(root.join("special"), "override").unwrap();
     fs::write(root.join("a.toml"), "# empty include\n").unwrap();
-    let step = "[step.place]\nenv = { FROM = \"special\" }\n";
+    let step = "[cache]\npass-env = [\"FROM\"]\n";
     write(root, "b.toml", step);
     let link = root.join("z.toml");
     symlink("b.toml", &link).unwrap();
     commit(root, "two fixed includes");
 
-    let (run, out) = sample.json(&["run", "consumer"]);
+    let (run, out) = sample.json_env(&["run", "consumer"], &[("FROM", "special")]);
     assert_eq!(code(&out), 0, "{run}");
     let old_proof = root.join("proof");
     assert_eq!(fs::read_to_string(&old_proof).unwrap(), "override");
@@ -91,7 +90,7 @@ fn a_retarget_collapsing_two_fixed_includes_selects_both_automatic_targets() {
     let (lint, out) = sample.json(&["plan", "--changed", "HEAD", "--rung", "lint"]);
     assert_eq!(code(&out), 0, "{lint}");
     require_targets(&lint, "z.toml", &["lint"]);
-    let (run, out) = sample.json(&["run", "--changed", "HEAD"]);
+    let (run, out) = sample.json_env(&["run", "--changed", "HEAD"], &[("FROM", "special")]);
     assert_eq!(code(&out), 0, "{run}");
     assert_eq!(
         fs::read_to_string(root.join("proof")).unwrap(),

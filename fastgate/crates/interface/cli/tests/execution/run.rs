@@ -272,24 +272,29 @@ command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS > width"]
 #[test]
 fn one_queue_lease_covers_build_and_test() {
     let s = crate::queue::sample();
-    let config = r#"
-[machine]
-cpu = "2"
-
-[step.build]
-command = ["sh", "-ec", 'printf "build-lease:%s\nbuild-lease:%s\n" "$FASTGATE_LEASE" "$FASTGATE_LEASE_THREADS"']
-
-[target.t]
-runner = "command"
-command = ["sh", "lease-proof", "test-lease"]
-needs = ["build"]
-
-[target.peer]
-runner = "command"
-command = ["sh", "lease-proof", "peer-lease"]
-needs = ["build"]
-"#;
-    crate::common::write_project(s.dir.path().join("fastgate.toml"), config).expect("config");
+    common::write(s.dir.path(), ".fastgate/fastgate.yaml", "");
+    common::write(
+        s.dir.path(),
+        ".fastgate/recipes/build.yaml",
+        r#"reads: [lease-proof]
+run: [sh, -ec, 'printf "build-lease:%s\nbuild-lease:%s\n" "$FASTGATE_LEASE" "$FASTGATE_LEASE_THREADS"']
+"#,
+    );
+    common::write(
+        s.dir.path(),
+        ".fastgate/boundaries/fixture.yaml",
+        r#"paths: ["**"]
+custom:
+  t:
+    type: test
+    run: [sh, lease-proof, test-lease]
+    recipes: [build]
+  peer:
+    type: test
+    run: [sh, lease-proof, peer-lease]
+    recipes: [build]
+"#,
+    );
     std::fs::write(
         s.dir.path().join("lease-proof"),
         r#"set -eu
@@ -302,7 +307,10 @@ printf '%s\n%s\n%s\n' "$FASTGATE_LEASE" "$FASTGATE_LEASE_THREADS" "$file" > "$1"
     let root = s.runtime().join("fastgate/queue");
     let out = s.run_env(
         &["run", "--json"],
-        &[("QUEUE_ROOT", root.to_str().expect("path"))],
+        &[
+            ("QUEUE_ROOT", root.to_str().expect("path")),
+            (fastgate_queue::TEST_MACHINE_ENV, "cpu=2"),
+        ],
     );
     assert_eq!(code(&out), 0, "{}", stdout(&out));
     let receipt: Value = serde_json::from_slice(&out.stdout).expect("report");
@@ -340,29 +348,36 @@ printf '%s\n%s\n%s\n' "$FASTGATE_LEASE" "$FASTGATE_LEASE_THREADS" "$file" > "$1"
 #[test]
 fn serial_commands_see_their_own_width_when_they_share_a_wider_lease() {
     let s = crate::queue::sample();
-    let config = r#"
-[machine]
-cpu = "4"
-
-[step.build]
-outputs = ["built"]
-command = ["sh", "-ec", 'touch built; echo "build-width:$FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TEST_THREADS $CMAKE_BUILD_PARALLEL_LEVEL $CTEST_PARALLEL_LEVEL $PYTEST_XDIST_AUTO_NUM_WORKERS"']
-
-[target.small]
-runner = "command"
-parallel = false
-command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TEST_THREADS $CMAKE_BUILD_PARALLEL_LEVEL $CTEST_PARALLEL_LEVEL $PYTEST_XDIST_AUTO_NUM_WORKERS > small-width"]
-env.CARGO_BUILD_JOBS = "7"
-needs = ["build"]
-
-[target.wide]
-runner = "command"
-parallel = true
-command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TEST_THREADS $CMAKE_BUILD_PARALLEL_LEVEL $CTEST_PARALLEL_LEVEL $PYTEST_XDIST_AUTO_NUM_WORKERS > wide-width"]
-needs = ["build"]
-"#;
-    crate::common::write_project(s.dir.path().join("fastgate.toml"), config).unwrap();
-    let (doc, out) = s.json(&["run"]);
+    common::write(s.dir.path(), ".fastgate/fastgate.yaml", "");
+    common::write(
+        s.dir.path(),
+        ".fastgate/recipes/build.yaml",
+        r#"reads: []
+writes: [built]
+run: [sh, -ec, 'touch built; echo "build-width:$FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TEST_THREADS $CMAKE_BUILD_PARALLEL_LEVEL $CTEST_PARALLEL_LEVEL $PYTEST_XDIST_AUTO_NUM_WORKERS"']
+"#,
+    );
+    common::write(
+        s.dir.path(),
+        ".fastgate/boundaries/fixture.yaml",
+        r#"paths: ["**"]
+custom:
+  small:
+    type: test
+    parallel: false
+    run: [sh, -c, "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TEST_THREADS $CMAKE_BUILD_PARALLEL_LEVEL $CTEST_PARALLEL_LEVEL $PYTEST_XDIST_AUTO_NUM_WORKERS > small-width"]
+    env:
+      CARGO_BUILD_JOBS: "7"
+    recipes: [build]
+  wide:
+    type: test
+    parallel: true
+    after: [small]
+    run: [sh, -c, "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TEST_THREADS $CMAKE_BUILD_PARALLEL_LEVEL $CTEST_PARALLEL_LEVEL $PYTEST_XDIST_AUTO_NUM_WORKERS > wide-width"]
+    recipes: [build]
+"#,
+    );
+    let (doc, out) = s.json_env(&["run"], &[(fastgate_queue::TEST_MACHINE_ENV, "cpu=4")]);
     assert_eq!(code(&out), 0, "{doc}");
     let build_log = doc["steps"][0]["log"].as_str().expect("build log");
     let build_log = std::fs::read_to_string(build_log).expect("build log contents");
@@ -867,10 +882,10 @@ fn a_leaf_worker_requires_a_verified_enclosing_run_lease() {
                 "threads": 1,
                 "builds": { "Disk": "no budget" },
                 "allowance": { "memory": 1u64 << 30, "most": null },
-                "logs": { "invocation": [1, 1] },
+                "logs": [1, 1],
                 "seen": { "found": [], "settled": [] }
             },
-            "task": { "leaf": {} }
+            "leaf": {}
         }
     })
     .to_string();
@@ -1232,43 +1247,43 @@ fn the_run_stops_charging_for_the_shared_steps_once_they_end() {
             )
         } else {
             (
-                r#"r() { grep -o "\"remaining_threads\":[0-9]*" "$1/$FASTGATE_LEASE.run"; }; first=$(r "$1"); touch step.read; until [ -e beside.done ] && [ "$(r "$1")" != "$first" ]; do sleep 0.02; done"#,
+                r#"r() {{ grep -o "\"remaining_threads\":[0-9]*" "$1/$FASTGATE_LEASE.run"; }}; first=$(r "$1"); touch step.read; until [ -e beside.done ] && [ "$(r "$1")" != "$first" ]; do sleep 0.02; done"#,
                 "until [ -e step.read ]; do sleep 0.02; done",
             )
         };
         // A consumer that ends returns its thread, so each one stays until the other has read.
         let consumer = |name: &str, other: &str| {
             format!(
-                r#"
-[target.{name}]
-runner = "command"
-needs = ["prep"]
-parallel = false
-command = ["sh", "-c", 'touch {name}.started; until [ -e beside.done ]; do sleep 0.02; done; for i in $(seq 600); do grep -q "\"remaining_threads\":2[,}}]" "$1/$FASTGATE_LEASE.run" && break; sleep 0.1; done; cat "$1/$FASTGATE_LEASE.run" > {name}.charge; touch {name}.read; until [ -e {other}.read ]; do sleep 0.02; done', "sh", {leases}]
+                r#"  {name}:
+    type: test
+    recipes: [prep]
+    parallel: false
+    run: [sh, -c, 'touch {name}.started; until [ -e beside.done ]; do sleep 0.02; done; for i in $(seq 600); do grep -q "\"remaining_threads\":2[,}}}}]" "$1/$FASTGATE_LEASE.run" && break; sleep 0.1; done; cat "$1/$FASTGATE_LEASE.run" > {name}.charge; touch {name}.read; until [ -e {other}.read ]; do sleep 0.02; done', sh, {leases}]
 "#
             )
         };
-        let config = format!(
-            r#"[machine]
-cpu = "8"
-
-[step.prep]
-timeout = "60s"
-command = ["sh", "-c", '{step}', "sh", {leases}]
-
-[target.beside]
-runner = "command"
-parallel = true
-timeout = "60s"
-command = ["sh", "-c", '{beside}; touch beside.done']
-{}{}"#,
-            consumer("a", "b"),
-            consumer("b", "a")
+        common::write(s.dir.path(), ".fastgate/fastgate.yaml", "");
+        common::write(
+            s.dir.path(),
+            ".fastgate/recipes/prep.yaml",
+            &format!(
+                "reads: []\nwrites: [made/prep.out]\nlimit: 60s\n\
+                 run: [sh, -c, '{step}; mkdir -p made && touch made/prep.out', sh, {leases}]\n"
+            ),
         );
-        common::write_project(s.dir.path().join("fastgate.toml"), &config).unwrap();
+        common::write(
+            s.dir.path(),
+            ".fastgate/boundaries/fixture.yaml",
+            &format!(
+                "paths: ['src/**']\ncustom:\n  beside:\n    type: test\n    parallel: true\n    \
+                 reads: []\n    limit: 60s\n    run: [sh, -c, '{beside}; touch beside.done']\n{}{}",
+                consumer("a", "b"),
+                consumer("b", "a")
+            ),
+        );
         let out = s
             .kept_command()
-            .envs([common::FIXED_QUEUE])
+            .envs([common::FIXED_QUEUE, (fastgate_queue::TEST_MACHINE_ENV, "cpu=8")])
             .args(["run", "--no-cache", "--json"])
             .output()
             .unwrap();

@@ -42,64 +42,71 @@ fn follows(sample: &Sample, target: &str, path: &str) {
     fs::write(&at, kept).unwrap();
 }
 
-const SCRIPTS: &str = r"
-[boundary.files]
-paths = ['src/**']
-[target.beside]
-boundary = 'files'
-runner = 'command'
-command = ['sh', 'build/run.sh']
-[target.named]
-boundary = 'files'
-runner = 'command'
-command = ['sh', 'build/a[1]\b{c,d}*?.sh']
-[target.stepped]
-boundary = 'files'
-runner = 'command'
-command = ['true']
-needs = ['prepare']
-[target.made]
-boundary = 'files'
-runner = 'command'
-command = ['sh', 'made/test.sh']
-needs = ['generate']
-[step.prepare]
-command = ['sh', 'build/prepare.sh']
-inputs = ['src/a.txt']
-outputs = ['out']
-[step.generate]
-command = ['sh', 'build/generate.sh']
-inputs = ['src/a.txt']
-outputs = ['made']
-";
-
-/// A script counts by its content where a command of the target or of a step names it. So a target
-/// that writes beside its own script keeps its pass, and one that a step makes counts by what the
-/// step reads.
+/// A script counts by its content where a command of the target or of a recipe names it. So a
+/// target that writes beside its own script keeps its pass, and one that a recipe makes counts by
+/// what the recipe reads.
 #[test]
 fn an_ignored_script_counts_wherever_a_command_names_it() {
+    let sample = Sample::new();
+    let dir = sample.dir.path();
     let files = [
+        (".fastgate/fastgate.yaml", ""),
+        (
+            ".fastgate/recipes/prepare.yaml",
+            "run: [sh, build/prepare.sh]\nreads: [src/a.txt]\nwrites: ['out/**']\n",
+        ),
+        (
+            ".fastgate/recipes/generate.yaml",
+            "run: [sh, build/generate.sh]\nreads: [src/a.txt]\nwrites: ['made/**']\n",
+        ),
+        (
+            ".fastgate/boundaries/files.yaml",
+            r#"paths: ['src/**']
+custom:
+  beside:
+    type: test
+    run: [sh, build/run.sh]
+    reads: []
+  named:
+    type: test
+    run: [sh, 'build/a[1]\b{{c,d}}*?.sh']
+    reads: []
+  stepped:
+    type: test
+    run: ['true']
+    reads: []
+    recipes: [prepare]
+  made:
+    type: test
+    run: [sh, made/test.sh]
+    reads: []
+    recipes: [generate]
+"#,
+        ),
         ("src/a.txt", "one\n"),
         (".gitignore", "/build/\n/out/\n/made/\n"),
         ("build/run.sh", "echo $$ > build/$$.log\n"),
         (r"build/a[1]\b{c,d}*?.sh", "exit 0\n"),
-        ("build/prepare.sh", "mkdir -p out; echo one > out/a.txt\n"),
+        ("build/prepare.sh", "mkdir -p out; cat build/prepare.sh > out/a.txt\n"),
         (
             "build/generate.sh",
-            "mkdir -p made; echo \"exit 0 # $$\" > made/test.sh\n",
+            "mkdir -p made; printf 'exit 0 # %s\\n' \"$(cat src/a.txt build/generate.sh)\" > made/test.sh\n",
         ),
     ];
-    let sample = sample(SCRIPTS, &files, &[]);
-    follows(&sample, "beside", "build/run.sh");
-    follows(&sample, "named", r"build/a[1]\b{c,d}*?.sh");
-    follows(&sample, "stepped", "build/prepare.sh");
-    follows(&sample, "made", "build/generate.sh");
-    // The step wrote another script each time, and what it reads says that nothing changed.
-    runs(&sample, "made");
+    for (path, text) in files {
+        write(dir, path, text);
+    }
+    commit(dir, "what Git never lists");
+    follows(&sample, "files.beside", "build/run.sh");
+    follows(&sample, "files.named", r"build/a[1]\b{c,d}*?.sh");
+    follows(&sample, "files.stepped", "build/prepare.sh");
+    follows(&sample, "files.made", "build/generate.sh");
+    // The recipe wrote another script each time, and what it reads says that nothing changed.
+    runs(&sample, "files.made");
     let made = sample.dir.path().join("made/test.sh");
     fs::create_dir_all(made.parent().unwrap()).unwrap();
     fs::write(made, "exit 0 # by hand\n").unwrap();
-    assert!(!runs(&sample, "made"));
+    assert!(!runs(&sample, "files.made"));
 }
 
 const LINKS: &str = "

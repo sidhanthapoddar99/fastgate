@@ -429,18 +429,23 @@ fn resource_changes_and_missing_proof_select_only_the_consumers_and_their_parent
 fn a_run_keeps_its_targets_while_each_proves_its_resource() {
     let p = Sample::new();
     let root = p.dir.path();
-    let target = |name| format!("[target.{name}]\nrunner='command'\ncommand=['true']\n");
-    common::write(root, "fastgate.toml", "[machine]\ncpu = '1'\n");
+    let target = |name| {
+        format!(
+            "  {name}:\n    type: test\n    run: ['true']\n    reads: []\n    resources: [mail.main]\n"
+        )
+    };
+    common::write(root, ".fastgate/fastgate.yaml", "");
     let targets = ["t", "u", "v"].map(target).concat();
-    let boundary = format!("paths=['app/**']\nresources=['mail']\n{targets}");
-    common::write(root, ".fastgate/boundaries/fixture.toml", &boundary);
-    let mail = "inputs: []\nstart: [{run: ['true']}]\nstop: []";
+    let boundary = format!("paths: ['app/**']\ncustom:\n{targets}");
+    common::write(root, ".fastgate/boundaries/fixture.yaml", &boundary);
+    let mail = "services:\n  main:\n    reads: []\n    run: ['true']\n    cleanup: ['true']\n";
     common::write(root, ".fastgate/resources/mail.yaml", mail);
     git(root, &["add", "-A"]);
     git(root, &["commit", "-qm", "three targets and their resource"]);
     let run = || {
         let mut command = p.kept_command();
         let out = command
+            .env(fastgate_queue::TEST_MACHINE_ENV, "cpu=1")
             .args(["run", "--json", "--changed", "HEAD"])
             .output();
         let out = out.expect("the binary runs");
@@ -457,16 +462,18 @@ fn a_run_keeps_its_targets_while_each_proves_its_resource() {
 fn resource_reasons_keep_deleted_inputs_and_names_from_shell_commands() {
     let p = Sample::new();
     let root = p.dir.path();
-    common::write(root, "fastgate.toml", "");
+    common::write(root, ".fastgate/fastgate.yaml", "");
     common::write(
         root,
-        ".fastgate/boundaries/fixture.toml",
-        "paths=['app/**']\nresources=['mail']\n[target.client]\nrunner='command'\ncommand=['true']\n[target.other]\nrunner='command'\ncommand=['true']\nresources=[]",
+        ".fastgate/boundaries/fixture.yaml",
+        "paths: ['app/**']\ncustom:\n  client:\n    type: test\n    run: ['true']\n    \
+         resources: [mail.main]\n  other:\n    type: test\n    run: ['true']\n",
     );
     common::write(
         root,
         ".fastgate/resources/mail.yaml",
-        "inputs: ['seed/*.sql']\nidentity: {run: [touch, plan-invoked]}\nstart: [{run: [sh, -c, 'cat implicit.txt']}]\nstop: []",
+        "services:\n  main:\n    reads: ['seed/*.sql']\n    run: [sh, -c, 'cat implicit.txt']\n    \
+         ready: [touch, plan-invoked]\n    cleanup: ['true']\n",
     );
     write(root, "seed/one.sql");
     write(root, "implicit.txt");
@@ -476,7 +483,7 @@ fn resource_reasons_keep_deleted_inputs_and_names_from_shell_commands() {
         fs::remove_file(root.join(path)).unwrap();
         let (doc, out) = p.json(&["plan", "--changed", "HEAD"]);
         assert_eq!(code(&out), 0, "{doc}");
-        assert_eq!(names(&doc, "targets"), ["client"], "{doc}");
+        assert_eq!(names(&doc, "targets"), ["fixture.client"], "{doc}");
         assert!(
             doc["targets"][0]["reasons"]
                 .as_array()

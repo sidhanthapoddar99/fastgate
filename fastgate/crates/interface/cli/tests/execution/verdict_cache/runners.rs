@@ -123,28 +123,40 @@ fn a_per_file_target_reuses_its_pass_until_one_of_its_files_changes() {
 
 #[test]
 fn a_hit_does_not_start_the_step_and_a_changed_step_misses() {
-    let config = format!("{COMMAND}{STEP}");
-    let project = Project::new(&config);
-    project.prime();
+    let project = Project::new(COMMAND);
+    let root = project.0.root();
+    let _ = fs::remove_file(root.join("fastgate.toml"));
+    let _ = fs::remove_dir_all(root.join(".fastgate"));
+    let recipe = "run:\n  - [sh, note, s]\n  - [sh, -c, 'mkdir -p made && printf \"%s:%s\" \"$(cat made.in)\" v1 > made/s.out']\n\
+                  reads: [made.in]\nwrites: [made/s.out]\n";
+    project.0.write(".fastgate/fastgate.yaml", "");
+    project.0.write(".fastgate/recipes/s.yaml", recipe);
+    project.0.write(
+        ".fastgate/boundaries/fixture.yaml",
+        "paths: ['**']\ncustom:\n  t:\n    type: test\n    run: [sh, note, t]\n    \
+         reads: [note]\n    recipes: [s]\n",
+    );
+    project.0.write(".gitignore", "/made/\n");
+    project.0.commit_inputs();
+    let run = || {
+        let out = project
+            .0
+            .invoke(&["run", "--cache", "--json", "fixture.t"], "one");
+        assert_json_exit(&out, 0)
+    };
+    run();
+    assert_reused(&run(), &["fixture.t"]);
     assert_eq!((project.ran("s"), project.ran("t")), (1, 1));
     project.0.write("made.in", "two");
-    project.run(0);
+    run();
     assert_eq!((project.ran("s"), project.ran("t")), (2, 2));
-    project.configure(&config.replace("'note', 's'", "'note', 's', 'again'"));
-    assert_moved(&project.run(0), "t", "action");
+    project
+        .0
+        .write(".fastgate/recipes/s.yaml", &recipe.replace("v1", "v2"));
+    project.0.commit_inputs();
+    assert_moved(&run(), "fixture.t", "toolchain");
     assert_eq!((project.ran("s"), project.ran("t")), (3, 3));
-    project.prime();
-}
-
-#[test]
-fn a_step_that_does_not_say_what_it_reads_runs_every_time_with_its_reason() {
-    let config = format!("{COMMAND}{STEP}").replace("inputs = ['made.in']\n", "");
-    let project = Project::new(&config);
-    project.run(0);
-    let report = project.run(0);
-    assert_eq!(project.ran("t"), 2);
-    let why = report["targets"][0]["cache"]["why"].as_str().unwrap();
-    assert!(why.contains("the recipe `s` names no `reads`"), "{report}");
+    assert_reused(&run(), &["fixture.t"]);
 }
 
 #[test]
@@ -158,33 +170,74 @@ fn a_changed_wrapper_misses() {
 
 #[test]
 fn each_part_keeps_its_own_pass_and_the_shared_step_waits_for_a_miss() {
-    let project = Project::new(PARTS);
-    project.run(0);
+    let project = Project::new(COMMAND);
+    let root = project.0.root();
+    let _ = fs::remove_file(root.join("fastgate.toml"));
+    let _ = fs::remove_dir_all(root.join(".fastgate"));
+    project.0.write(".fastgate/fastgate.yaml", "");
+    project.0.write(
+        ".fastgate/recipes/s.yaml",
+        "run:\n  - [sh, note, s]\n  - [sh, -c, 'mkdir -p made && cp made.in made/s.out']\n\
+         reads: [made.in]\nwrites: [made/s.out]\n",
+    );
+    project.0.write(
+        ".fastgate/boundaries/scripts.yaml",
+        "paths: ['a/go.mod', 'b/go.mod']\nlanguage: go\ntest:\n  t:\n    recipes: [s]\n",
+    );
+    project.0.write(".gitignore", "/made/\n");
+    for part in ["a", "b"] {
+        project.0.write(&format!("{part}/go.mod"), &format!("module {part}\n\ngo 1.21\n"));
+        project.0.write(
+            &format!("{part}/{part}_test.go"),
+            &format!(
+                "package {part}\nimport (\"os\"; \"testing\")\nfunc TestPart(t *testing.T) {{\n\
+                 f, err := os.OpenFile(\"../.git/ran-{part}\", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)\n\
+                 if err != nil {{ t.Fatal(err) }}\n_, _ = f.WriteString(\"run\\n\")\n_ = f.Close()\n}}\n"
+            ),
+        );
+    }
+    project.0.commit_inputs();
+    let go_cache_root = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let cache = crate::common::go_seed::cache_of(
+        go_cache_root.path(),
+        &crate::common::go_seed::Library::ALL,
+    );
+    let run = || {
+        let mut cmd = project.0.sample.kept_command();
+        cmd.args(["run", "--cache", "--json", "scripts.t"])
+            .env("GOCACHE", &cache)
+            .env("GOTOOLCHAIN", "local")
+            .env("GOENV", "off");
+        assert_json_exit(&cmd.output().unwrap(), 0)
+    };
+    run();
     assert_eq!(project.ran("s"), 1);
-    let report = project.run(0);
+    let report = run();
     let counts = |project: &Project| ["s", "a", "b"].map(|name| project.ran(name));
     assert_eq!(counts(&project), [1, 1, 1], "{report}");
-    let all = target(&report, "t");
+    let all = target(&report, "scripts.t");
     assert_eq!(all["reused"]["passed"], 2, "{report}");
     for part in all["parts"].as_array().unwrap() {
         assert_eq!(part["reused"]["passed"], 1, "{report}");
         assert_eq!(part["cases"]["passed"], 1, "{report}");
     }
 
-    project.0.write("files/b.txt", "two");
-    let report = project.run(0);
-    assert_eq!(counts(&project), [2, 1, 2], "{report}");
-    let mixed = target(&report, "t");
+    let b_file = root.join("b/b_test.go");
+    let b_src = fs::read_to_string(&b_file).unwrap();
+    fs::write(&b_file, format!("{b_src}// edit\n")).unwrap();
+    let report = run();
+    assert_eq!(counts(&project), [1, 1, 2], "{report}");
+    let mixed = target(&report, "scripts.t");
     assert!(mixed["reused"].is_null(), "{report}");
     assert_eq!(mixed["cases"]["passed"], 2, "{report}");
     assert_eq!(mixed["parts"][0]["reused"]["passed"], 1, "{report}");
     assert!(mixed["parts"][1]["reused"].is_null(), "{report}");
     assert_eq!(mixed["parts"][1]["cache"]["state"], "fresh", "{report}");
 
-    // What the shared step reads decides every part.
+    // What the shared recipe reads decides every part.
     project.0.write("made.in", "two");
-    project.run(0);
-    assert_eq!(counts(&project), [3, 2, 3]);
+    run();
+    assert_eq!(counts(&project), [2, 2, 3]);
 }
 
 #[test]
@@ -208,23 +261,6 @@ fn parts_that_run_side_by_side_reuse_their_passes_too() {
     }
     let changed = &mixed["parts"][1]["cache"]["changed"];
     assert_eq!(changed, &serde_json::json!(["files"]), "{report}");
-}
-
-#[test]
-fn a_target_that_one_run_starts_in_two_targets_stores_no_pass() {
-    let both = "[target.u]\nboundary = 'scripts'\nrunner = 'parts'\nparts = ['a']\n";
-    let project = Project::new(&format!("{PARTS}{both}"));
-    let invoke = |names: &[&str]| {
-        let args = [&["run", "--cache", "--json"][..], names].concat();
-        assert_json_exit(&project.0.invoke(&args, "one"), 0)
-    };
-    let report = invoke(&["t", "u"]);
-    assert_eq!(project.ran("a"), 2);
-    assert_eq!(report["cases"]["overlap"], 1, "{report}");
-    let report = invoke(&["a"]);
-    assert_eq!(project.ran("a"), 3, "{report}");
-    let report = invoke(&["a"]);
-    assert_eq!(project.ran("a"), 3, "{report}");
 }
 
 #[test]

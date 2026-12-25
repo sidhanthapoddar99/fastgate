@@ -181,21 +181,30 @@ fn a_red_run_keeps_when_it_was_sure_which_case_it_was_and_what_was_saved() {
 
 #[test]
 fn a_stopped_run_keeps_what_was_asked_and_the_cases_that_ended() {
-    let sample = sample();
+    let sample = Sample::new();
     let root = sample.dir.path();
-    let held = r#"
-[step.slow]
-command = ["sleep", "30"]
-[target.held]
-runner = "command"
-per-file = { files = ["held/*.txt"], command = ["sh", "{file}"] }
-parallel = false
-[target.never]
-runner = "command"
-command = ["true"]
-needs = ["slow"]
-"#;
-    crate::common::write_project(root.join("fastgate.toml"), held).expect("config");
+    crate::common::write(root, ".fastgate/fastgate.yaml", "");
+    crate::common::write(
+        root,
+        ".fastgate/recipes/slow.yaml",
+        "run: [sleep, '30']\nreads: []\nwrites: [made/slow.out]\n",
+    );
+    crate::common::write(
+        root,
+        ".fastgate/boundaries/fixture.yaml",
+        r#"paths: ["held/**"]
+custom:
+  held:
+    type: test
+    each: ["held/*.txt"]
+    run: [sh, "{file}"]
+    parallel: false
+  never:
+    type: test
+    run: ["true"]
+    recipes: [slow]
+"#,
+    );
     fs::create_dir(root.join("held")).expect("folder");
     fs::write(root.join("held/a.txt"), "exit 0\n").expect("script");
     let ready = root.join("ready");
@@ -210,7 +219,11 @@ needs = ["slow"]
     let asked: BTreeSet<&str> = (kept.records.proofs.iter())
         .map(|proof| proof.target.as_str())
         .collect();
-    assert_eq!(asked, BTreeSet::from(["held", "never"]), "{kept:?}");
+    assert_eq!(
+        asked,
+        BTreeSet::from(["fixture.held", "fixture.never"]),
+        "{kept:?}"
+    );
     let [held] = kept.cases.as_slice() else {
         panic!("{kept:?}");
     };

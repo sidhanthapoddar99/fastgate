@@ -52,21 +52,37 @@ fn a_target_that_reaches_a_link_out_of_the_checkout_keeps_no_pass() {
     }
 }
 
-/// What a step or a `parts` target reads can lie below the path that nothing stands for.
+/// What a recipe or a `parts` target reads can lie below the path that nothing stands for.
 #[test]
 fn a_step_or_a_suite_that_reads_below_such_a_path_leaves_the_target_no_pass() {
-    let step = |inputs: &str| {
-        format!("needs = ['s']\n[step.s]\ncommand = ['true']\ninputs = ['{inputs}']\n")
-    };
     let suite = |reads: &str| {
         format!(
             "selection = 'opt-in'\n[target.all]\nrunner = 'parts'\nparts = ['t']\n\
              reads = ['{reads}']\n"
         )
     };
+    let recipe_project = Project::yaml(
+        &[
+            (
+                ".fastgate/resources/s.yaml",
+                "services:\n  main:\n    run: ['true']\n    reads: ['other/inner/a.txt']\n    \
+                 cleanup: ['true']\n",
+            ),
+            (
+                ".fastgate/boundaries/code.yaml",
+                "paths: [note, 'data/**']\ncustom:\n  t:\n    type: test\n    run: [sh, note]\n    \
+                 reads: [note]\n    resources: [s.main]\n",
+            ),
+        ],
+        "code.t",
+    );
+    recipe_project.write("other/inner/a.txt", "one");
+    git(&recipe_project.root().join("other/inner"), &["init", "-q"]);
+    for run in ["first", "second"] {
+        let report = recipe_project.fresh(&format!("{run} run, recipe")).to_string();
+        assert!(report.contains("is a Git repository"), "{report}");
+    }
     for (says, why) in [
-        // The config refuses a step input behind such a link.
-        (step("other/inner/a.txt"), "is a Git repository"),
         (suite("other/link/*.txt"), "outside the checkout"),
         (suite("other/inner/a.txt"), "is a Git repository"),
     ] {

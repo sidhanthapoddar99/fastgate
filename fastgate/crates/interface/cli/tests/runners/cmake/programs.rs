@@ -258,11 +258,36 @@ fn service(early: bool) {
         return;
     };
     let folder = programs.project.tools.path();
-    let mut step = crate::common::fixture::container_step(folder);
-    if early {
-        step.push_str("env = { PATH = '/usr/bin:/bin' }\n");
-    }
-    programs.config(&format!("{step}{CONFIG}needs = ['service']\n"), "");
+    let _ = crate::common::fixture::container_step(folder);
+    let root = programs.project.sample.dir.path();
+    let _ = fs::remove_file(root.join("fastgate.toml"));
+    let _ = fs::remove_dir_all(root.join(".fastgate/boundaries"));
+    let extra_env = if early {
+        "    env:\n      PATH: '/usr/bin:/bin'\n"
+    } else {
+        ""
+    };
+    crate::common::write(root, ".fastgate/fastgate.yaml", "");
+    crate::common::write(
+        root,
+        ".fastgate/resources/service.yaml",
+        &format!(
+            "services:\n  main:\n    run: ['{}/docker', run, 'fixture:1']\n    \
+             refresh: ['{}/docker', run, 'fixture:1']\n    reads: []\n    \
+             cleanup: ['true']\n{extra_env}",
+            folder.display(),
+            folder.display()
+        ),
+    );
+    crate::common::write(
+        root,
+        ".fastgate/boundaries/fixture.yaml",
+        &format!(
+            "paths: ['**']\nlanguage: c\ntest:\n  c:\n    case-limit: 20s\n    \
+             resources: [service.main]\n    env:\n      RAN: '{}'\n",
+            programs.ran.display()
+        ),
+    );
     let source = test("a").replace(
         "return part_a()",
         &format!(
@@ -271,8 +296,12 @@ fn service(early: bool) {
         ),
     );
     programs.edit("test_a.c", &source);
-    crate::common::commit(programs.project.sample.dir.path(), "require a service");
-    let (first, exit) = programs.run(&[]);
+    crate::common::commit(root, "require a service");
+    let run = || {
+        let _ = fs::remove_file(&programs.ran);
+        programs.project.run(&["fixture.c"])
+    };
+    let (first, exit) = run();
     assert_eq!(exit, 0, "{first}");
     assert_eq!(programs.said(), ["a", "b"]);
     let reason = if early { "PATH" } else { "docker" };
@@ -281,7 +310,7 @@ fn service(early: bool) {
         "{first}"
     );
     fs::write(folder.join("image"), "bad").unwrap();
-    let (doc, exit) = programs.run(&[]);
+    let (doc, exit) = run();
     assert_eq!(fs::read_to_string(folder.join("response")).unwrap(), "bad");
     assert_eq!(exit, 1, "{doc}");
     assert_eq!(doc["cases"]["failed"], 1, "{doc}");

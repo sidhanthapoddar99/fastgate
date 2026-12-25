@@ -97,20 +97,31 @@ fn an_ignored_lane_file_swapped_and_put_back_during_the_run_stores_no_pass() {
     }
 }
 
-/// The step makes the file that the test reads anew after each edit, so the run looks at it when the
-/// step is done. A write that comes later, while the test runs, still costs the pass.
+/// The recipe makes the file that the test reads anew after each edit, so the run looks at it when
+/// the recipe is done. A write that comes later, while the test runs, still costs the pass.
 #[test]
 fn a_file_that_the_step_makes_anew_and_the_test_reads_keeps_the_pass() {
-    let project = Project::command(&format!(
-        "{LANE}needs = ['make']\n[step.make]\ncommand = ['sh', '-c', \
-         'mkdir -p data/dist && cat data/input.txt > data/dist/made']\n\
-         inputs = ['data/input.txt']\noutputs = ['data/dist/**']\n"
-    ));
+    let project = Project::yaml(
+        &[
+            (
+                ".fastgate/recipes/make.yaml",
+                "run: [sh, -c, 'mkdir -p data/dist && cat data/input.txt > data/dist/made']\n\
+                 reads: [data/input.txt]\nwrites: ['data/dist/made']\n",
+            ),
+            (
+                ".fastgate/boundaries/fixture.yaml",
+                "paths: [note, 'data/**']\ncustom:\n  t:\n    type: test\n    run: [sh, note]\n    \
+                 reads: [note]\n    recipes: [make]\n",
+            ),
+            (".fastgate/boundaries/other.yaml", "paths: ['other/**']\n"),
+        ],
+        "fixture.t",
+    );
     project.write(".gitignore", "/target\n/data/dist/\n");
     project.write("data/dist/kept", "the folder is there before the first run");
     let script = format!("{HOLD}cat data/dist/made\nhold ready release\n");
     project.write("note", &script);
-    commit(project.root(), "a step before the test");
+    commit(project.root(), "a recipe before the test");
     project.fresh_once("the first run");
     for text in ["two", "three"] {
         project.write("data/input.txt", text);
@@ -392,16 +403,26 @@ fn a_cache_folder_marked_by_its_tag_is_never_watched() {
 /// a program stores no pass. The step names what it reads, so the watch alone answers for the folder.
 #[test]
 fn only_what_cargo_keeps_for_itself_may_change_in_a_build_folder() {
-    let uses = LANE.replacen("\n", "\nuses = ['kit']\n", 1);
-    let config = format!(
-        "{uses}needs = ['s']\n[boundary.kit]\npaths = ['kit/**']\n\
-         [step.s]\ncommand = ['sh', 'note', 'build']\ninputs = ['note']\n"
-    );
     let build = "if [ \"$1\" = build ]; then mkdir -p kit/target/debug; \
                  echo A > kit/target/.rustc_info.json; echo A > kit/target/debug/app; exit; fi\n";
     for (file, keeps) in [(".rustc_info.json", true), ("debug/app", false)] {
         let file = format!("kit/target/{file}");
-        let project = lane("");
+        let project = Project::yaml(
+            &[
+                (
+                    ".fastgate/resources/s.yaml",
+                    "services:\n  main:\n    run: [sh, note, build]\n    reads: [note]\n    \
+                     cleanup: ['true']\n",
+                ),
+                (".fastgate/boundaries/kit.yaml", "paths: ['kit/**']\n"),
+                (
+                    ".fastgate/boundaries/fixture.yaml",
+                    "paths: [note, 'data/**']\nuses: [kit]\ncustom:\n  t:\n    type: test\n    \
+                     run: [sh, note]\n    reads: [note]\n    resources: [s.main]\n",
+                ),
+            ],
+            "fixture.t",
+        );
         project.write(".gitignore", "/target\n/kit/target/\n");
         project.write("kit/code.txt", "code");
         project.write("kit/target/.fastgate-build-guard/u-1.rec", "{}");
@@ -412,7 +433,6 @@ fn only_what_cargo_keeps_for_itself_may_change_in_a_build_folder() {
             ),
         );
         commit(project.root(), "a used boundary with its own build folder");
-        project.configure(&config);
         let report = project.run_held(|project| {
             project.write(&file, "B");
             project.write(".git/release", "");
