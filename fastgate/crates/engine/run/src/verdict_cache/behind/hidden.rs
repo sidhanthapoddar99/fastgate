@@ -80,9 +80,10 @@ pub fn hidden_by(loaded: &Loaded, name: &str) -> Vec<Diagnostic> {
     warnings(told)
 }
 
-/// Whether every file of the checkout counts for a check, also one that Git ignores.
+/// Whether a new file anywhere in the checkout ends the pass of a check, also one that Git ignores.
+/// One that always runs has no pass that a run would reuse.
 pub(crate) fn counts_every_file(loaded: &Loaded, look: &Look, name: &str) -> bool {
-    always_runs(loaded, name) || sites(loaded, look, name).next().is_some()
+    !always_runs(loaded, name) && sites(loaded, look, name).next().is_some()
 }
 
 /// The first place that hides a name on the way from the check's own commands, and from those of

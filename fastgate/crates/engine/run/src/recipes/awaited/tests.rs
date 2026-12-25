@@ -29,6 +29,8 @@ fn a_target_waits_for_the_blocks_that_it_names_or_counts() {
     let target = |name: &str, more: &str| {
         format!("[target.{name}]\nrunner = 'command'\ncommand = ['true']\n{more}\n")
     };
+    let hides =
+        |name: &str, more: &str| target(name, more).replace("'true'", "'sh', 'tools/hide.sh'");
     let block = |name: &str, more: &str| {
         format!("[recipe.{name}]\nrun = [['true']]\nreads = ['seed']\n{more}\n")
     };
@@ -50,8 +52,8 @@ fn a_target_waits_for_the_blocks_that_it_names_or_counts() {
         target("other", "reads = ['gen/{slower,others}/**']"),
         target("top", "reads = ['seed']"),
         target("sub", "reads = ['web/seed']"),
-        target("always", "reads = ['web/seed']\ncache-inputs = 'never'"),
-        target("hides", "reads = ['web/seed']").replace("'true'", "'sh', 'tools/hide.sh'"),
+        hides("always", "reads = ['web/seed']\ncache-inputs = 'never'"),
+        hides("hides", "reads = ['web/seed']"),
     ];
     write("tools/hide.sh", "part=$(cat seed)\nsh \"tools/$part.sh\"\n");
     write("fastgate.toml", &recipes.concat());
@@ -96,8 +98,7 @@ fn a_target_waits_for_the_blocks_that_it_names_or_counts() {
         rows.collect::<Vec<_>>()
     };
     let mut want = vec![
-        // Every file counts for one that always runs, and for one whose script hides a name.
-        "always: aside built first silent slow",
+        // Every file counts for one whose script hides a name. `always` has no pass to lose.
         "hides: aside built first silent slow",
         "named: first slow",
         "owns: first slow",
@@ -108,11 +109,11 @@ fn a_target_waits_for_the_blocks_that_it_names_or_counts() {
     for folder in ["gen", "side"] {
         std::fs::remove_dir_all(dir.path().join(folder)).expect("removed");
     }
-    want.insert(5, "top: aside first slow");
+    want.insert(4, "top: aside first slow");
     assert_eq!(waits(&loaded), want, "the folders come to the main folder");
     // Nobody knows what a command opens that does not say it.
     let silent = loaded.project.target.get_mut("sub").expect("it is there");
     silent.value.says_reads = Some(false);
-    want.insert(5, "sub: aside built first silent slow");
+    want.insert(4, "sub: aside built first silent slow");
     assert_eq!(waits(&loaded), want);
 }
