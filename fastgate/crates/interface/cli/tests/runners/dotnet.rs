@@ -279,3 +279,53 @@ fn a_check_that_cannot_start_says_why() {
     says(&doc, "All.slnx and Other.sln");
     assert!(project.calls().is_empty());
 }
+
+#[test]
+fn nuget_scratch_defaults_to_a_shared_folder_unless_set() {
+    let project = Project::new("");
+    project.reports("one", A, &[("Adds", "Passed")]);
+    let packages = project.bin.path().join("user/.nuget/packages");
+    let args = ["run", "net.unit", "--no-fail-fast"];
+    let (doc, out) = project.sample.json_env(
+        &args,
+        &[LIGHT_JOBS, ("NUGET_PACKAGES", packages.to_str().unwrap())],
+    );
+    assert_eq!(code(&out), 0, "{doc:#}");
+    let expected = project.bin.path().join("user/.nuget/scratch");
+    assert_eq!(
+        project.saw("NUGET_SCRATCH").as_deref(),
+        Some(expected.to_str().unwrap()),
+        "shared scratch beside NUGET_PACKAGES"
+    );
+
+    let (doc, out) = project.sample.json_env(
+        &args,
+        &[
+            LIGHT_JOBS,
+            ("NUGET_PACKAGES", packages.to_str().unwrap()),
+            ("NUGET_SCRATCH", "/user/scratch"),
+        ],
+    );
+    assert_eq!(code(&out), 0, "{doc:#}");
+    assert_eq!(
+        project.saw("NUGET_SCRATCH").as_deref(),
+        Some("/user/scratch"),
+        "user NUGET_SCRATCH wins"
+    );
+
+    project.configure("env: { ", "env: { NUGET_SCRATCH: '/project/scratch', ");
+    let (doc, out) = project.sample.json_env(
+        &args,
+        &[
+            LIGHT_JOBS,
+            ("NUGET_PACKAGES", packages.to_str().unwrap()),
+            ("NUGET_SCRATCH", "/user/scratch"),
+        ],
+    );
+    assert_eq!(code(&out), 0, "{doc:#}");
+    assert_eq!(
+        project.saw("NUGET_SCRATCH").as_deref(),
+        Some("/project/scratch"),
+        "project NUGET_SCRATCH wins"
+    );
+}

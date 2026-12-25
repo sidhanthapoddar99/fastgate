@@ -146,3 +146,18 @@ fn a_restore_that_failed_names_its_error() {
     says(&doc, "error NU1101: no package X");
     assert_eq!(project.calls().len(), 2);
 }
+
+#[test]
+fn a_restore_that_failed_without_a_named_error_shows_its_last_lines() {
+    let project = project("", "");
+    project.tool(
+        "restore",
+        "Determining projects to restore...\nUnable to load the service index for source https://example.invalid/v3/index.json\n",
+    );
+    project.tool("restore-exit", "1");
+    let (doc, exit) = project.run(&[]);
+    assert_eq!(exit, 3, "{doc:#}");
+    says(&doc, "`dotnet restore` failed and named no error");
+    says(&doc, "Unable to load the service index");
+    assert_eq!(project.calls().len(), 2);
+}
