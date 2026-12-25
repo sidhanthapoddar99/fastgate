@@ -1,9 +1,0 @@
-paths = [
-    "prompb/rwcommon/*",
-    "prompb/rwcommon/testdata/**",
-]
-uses = ["pkg-prompb-io-prometheus-write-v2"]
-
-[target.go-prompb-rwcommon]
-runner = "go"
-packages = ["./prompb/rwcommon"]

@@ -80,21 +80,6 @@ compile or an empty launcher. The message names the unit and the setting.",
     next: Some("fastgate check"),
 };
 
-pub const CHECK_UNIT_SHAPE: Code = Code {
-    id: "FG9009",
-    exit: ExitClass::Usage,
-    title: "a check unit is shaped so selection could take it for a test, or a test target follows one",
-    explain: "Only a config in the old form, `fastgate.toml`, can cause this. A lint, format or \
-typecheck unit is selected by `follows`: it runs when the changes reach a target or group it \
-names, as a project can map each selected test target to its check target, or when its own `reads` \
-match a changed path. The test plan is made without check units, so adding one never changes which \
-tests run. A rule that gives a check unit a path, or a `reaches` or `selects` that names one, \
-would put it in the test plan, so each is refused; a default unit with no `follows` and no `reads` \
-could never be selected, so it is refused too. A test target is selected by its rules, so it has \
-no `follows`.",
-    next: Some("fastgate check"),
-};
-
 pub const INPUT_CHANGED: Code = Code {
     id: "FG9013",
     exit: ExitClass::CouldNotRun,
@@ -206,18 +191,6 @@ quiet; this warning comes only from `fastgate check`, and never changes the exit
     next: Some("fastgate check"),
 };
 
-pub const UNIT_NOT_FOLLOWED: Code = Code {
-    id: "FG9021",
-    exit: ExitClass::Usage,
-    title: "a check unit did not run for a file of its own boundary",
-    explain: "Only a config in the old form, `fastgate.toml`, can cause this. A lint, format, \
-typecheck or check unit without `follows` runs when a file of its boundary changes. An explicit \
-`follows` replaces that, so the unit runs only for the names in the list. The changed file belongs \
-to the unit's boundary and reached none of them. Add the boundary's name to `follows` when the \
-unit reads such files. The warning never changes the exit code.",
-    next: Some("fastgate help selection"),
-};
-
 pub const ALL: &[&Code] = &[
     &FINDINGS,
     &TOOL_MISSING,
@@ -226,7 +199,6 @@ pub const ALL: &[&Code] = &[
     &TOOL_TIMEOUT,
     &NO_FILES,
     &BAD_UNIT,
-    &CHECK_UNIT_SHAPE,
     &INPUT_CHANGED,
     &NO_CHECK_CONFIG,
     &REPORT_LIMIT,
@@ -235,5 +207,4 @@ pub const ALL: &[&Code] = &[
     &TYPESCRIPT_CHECKER,
     &REPORT_FULL,
     &WAIVER_MATCHES_NOTHING,
-    &UNIT_NOT_FOLLOWED,
 ];

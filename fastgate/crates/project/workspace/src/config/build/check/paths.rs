@@ -3,7 +3,6 @@
 use crate::config::load::path;
 use crate::config::tree::{Node, Value, join_index, join_key};
 use fastgate_diag::{Diagnostic, codes};
-use std::path::{Component, Path};
 
 pub(super) fn check(tree: &Node, faults: &mut Vec<Diagnostic>) {
     boundary_paths(tree, faults);
@@ -24,85 +23,17 @@ fn rewrites(tree: &Node, faults: &mut Vec<Diagnostic>) {
 }
 
 fn boundary_paths(tree: &Node, faults: &mut Vec<Diagnostic>) {
-    if let Some(node) = tree.at(&["include"]) {
-        no_taking_back(node, "include", faults);
-        list(node, "include", Kind::Glob, faults);
-    }
     for (name, entry) in entries(tree, "boundary") {
-        let section = join_key("boundary", name);
-        for field in ["paths", "include", "ignore"] {
-            let Some(node) = entry.node.at(&[field]) else {
-                continue;
-            };
-            let key = join_key(&section, field);
-            if field == "paths" && matches!(&node.value, Value::Array(values) if values.is_empty())
-            {
-                let why = "a boundary requires at least one path";
-                faults.push(
-                    node.source
-                        .place(Diagnostic::error(&codes::config::BOUNDARY_BAD, why), &key),
-                );
-            }
-            // In `paths` the last entry that matches a file decides, wherever it stands.
-            if field != "paths" {
-                taken_back_last(node, &key, faults);
-            }
-            list(node, &key, Kind::Glob, faults);
+        let Some(node) = entry.node.at(&["paths"]) else {
+            continue;
+        };
+        let key = join_key(&join_key("boundary", name), "paths");
+        if matches!(&node.value, Value::Array(values) if values.is_empty()) {
+            let why = "a boundary requires at least one path";
+            let fault = Diagnostic::error(&codes::config::BOUNDARY_BAD, why);
+            faults.push(node.source.place(fault, &key));
         }
-    }
-}
-
-/// The project's own `include` joins every boundary's list ahead of it, so a `!` entry there could
-/// stand before a plain one; such an entry goes in a boundary's list. The lines of
-/// `.fastignore` keep their order, so a `!` line may stand anywhere in them.
-fn no_taking_back(node: &Node, key: &str, faults: &mut Vec<Diagnostic>) {
-    each_glob(
-        node,
-        key,
-        |item, at, glob| {
-            glob.starts_with('!').then(|| {
-                let why = "a `!` entry takes paths back only in a boundary's own list";
-                item.source
-                    .place(Diagnostic::error(&codes::config::BAD_VALUE, why), at)
-            })
-        },
-        faults,
-    );
-}
-
-/// A `!` entry takes back what the entries before it matched, and these lists keep no order, so
-/// every `!` entry must come after the plain ones.
-fn taken_back_last(node: &Node, key: &str, faults: &mut Vec<Diagnostic>) {
-    let mut seen = false;
-    each_glob(
-        node,
-        key,
-        |item, at, glob| {
-            let negated = glob.starts_with('!');
-            seen |= negated;
-            (seen && !negated).then(|| {
-            let why = format!("`{glob}` comes after a `!` entry; write every `!` entry after the entries it takes back");
-            item.source.place(Diagnostic::error(&codes::config::BAD_VALUE, why), at)
-        })
-        },
-        faults,
-    );
-}
-
-fn each_glob(
-    node: &Node,
-    key: &str,
-    mut fault: impl FnMut(&Node, &str, &str) -> Option<Diagnostic>,
-    faults: &mut Vec<Diagnostic>,
-) {
-    let Value::Array(items) = &node.value else {
-        return;
-    };
-    for (index, item) in items.iter().enumerate() {
-        if let Value::String(glob) = &item.value {
-            let at = join_index(key, item.local_index.unwrap_or(index));
-            faults.extend(fault(item, &at, glob));
-        }
+        list(node, &key, Kind::Glob, faults);
     }
 }
 
@@ -110,7 +41,6 @@ fn locations(tree: &Node, faults: &mut Vec<Diagnostic>) {
     for (group, fields) in [
         ("target", &["cwd", "manifest", "target-dir"][..]),
         ("boundary", &["cwd", "manifest", "target-dir"][..]),
-        ("external", &["root"][..]),
     ] {
         for (name, entry) in entries(tree, group) {
             for field in fields {
@@ -137,9 +67,6 @@ fn locations(tree: &Node, faults: &mut Vec<Diagnostic>) {
             }
         }
     }
-    if let Some(node) = tree.at(&["general", "include"]) {
-        list(node, "general.include", Kind::Include, faults);
-    }
 }
 
 fn entries<'a>(
@@ -157,7 +84,6 @@ enum Kind {
     Glob,
     Literal,
     Step,
-    Include,
     /// A file or a glob of files that a run writes, relative to the project root. A list of what
     /// a run writes takes nothing back, so it has no `!` entry.
     Written,
@@ -195,18 +121,8 @@ fn syntax(text: &str, kind: Kind) -> Result<(), String> {
         return written(text);
     }
     path::validate(text).map_err(str::to_owned)?;
-    match kind {
-        Kind::Literal => return Ok(()),
-        Kind::Include
-            if Path::new(text)
-                .components()
-                .any(|part| part == Component::ParentDir) =>
-        {
-            return Err(
-                "an include with a parent component needs an explicit absolute folder".into(),
-            );
-        }
-        _ => {}
+    if matches!(kind, Kind::Literal) {
+        return Ok(());
     }
     let mut suffix = text
         .split('/')
@@ -219,10 +135,9 @@ fn syntax(text: &str, kind: Kind) -> Result<(), String> {
     if suffix.contains(&"..") {
         return Err("a file glob cannot cross a parent after a wildcard".into());
     }
-    if matches!(kind, Kind::Step)
-        && suffix
-            .iter()
-            .any(|part| part.contains("**") && *part != "**")
+    if suffix
+        .iter()
+        .any(|part| part.contains("**") && *part != "**")
     {
         return Err("** must be a whole path component".into());
     }

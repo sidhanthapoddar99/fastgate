@@ -1,7 +1,0 @@
-paths = ["crates/ruff_notebook/**"]
-uses = ["pkg-ruff_diagnostics", "pkg-ruff_source_file"]
-
-[target.ruff_notebook]
-runner = "rust"
-packages = ["ruff_notebook"]
-lib = true

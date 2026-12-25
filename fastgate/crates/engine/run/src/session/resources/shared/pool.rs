@@ -97,7 +97,6 @@ impl RunServices {
         memory: u64,
         fixed: bool,
         filter: Option<&crate::contract::Filter>,
-        copies: u32,
     ) -> Result<Self, String> {
         if !loaded
             .project
@@ -114,7 +113,6 @@ impl RunServices {
                 lifetime = lifetime.saturating_add(loaded.config.runs[id.run_name()].timeout);
             }),
             filter,
-            copies,
         );
         if !selected
             .iter()
@@ -175,18 +173,18 @@ impl RunServices {
         }
         claims.begin(id)?;
         let mut slots = Vec::new();
-        for name in &loaded.config.runs[id.run_name()].resources {
-            if loaded.project.resource[name].value.share != Share::Run {
+        for name in loaded.resource_closure(&loaded.config.runs[id.run_name()].resources) {
+            if loaded.project.resource[&name].value.share != Share::Run {
                 continue;
             }
-            if let Some(slot) = self.live.iter().find(|s| &s.name == name) {
+            if let Some(slot) = self.live.iter().find(|s| s.name == name) {
                 slots.push(slot.clone());
                 continue;
             }
             let slot = Arc::new(Slot {
-                name: name.clone(),
+                readiness: self.readiness[&name],
+                name,
                 order: AtomicUsize::default(),
-                readiness: self.readiness[name],
                 cancel: AtomicBool::new(false),
                 service: Mutex::default(),
             });

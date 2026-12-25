@@ -28,7 +28,7 @@ fn a_stopped_run_keeps_each_ended_failure_and_never_passes() {
     let home = sample.home.path().join("fastgate");
     let (mut command, _runtime) = fixture::command(sample.dir.path(), &home);
     command
-        .args(["run", "--no-fail-fast", "rust", "--json"])
+        .args(["run", "--no-fail-fast", "rust.unit", "--json"])
         .env(common::LIGHT_JOBS.0, common::LIGHT_JOBS.1);
     // The stop comes only after the run's own log has seen the failed case end.
     let out = interrupt::interrupt_when(&mut command, || {
@@ -51,7 +51,7 @@ fn a_stopped_run_keeps_each_ended_failure_and_never_passes() {
         log.contains(&format!("  log: {}", target.display())),
         "{log}"
     );
-    let kept = fs::read_to_string(&target).expect("the target's log");
+    let kept = fs::read_to_string(&target).expect("the check's log");
     for marker in [
         "fixture cause before the stop",
         "fixture stdout before the stop",
@@ -88,7 +88,7 @@ fn failure_cause(log: &str) -> Option<&str> {
     lines.next().filter(|line| line.contains('✗'))
 }
 
-/// A run's target logs sit in the project's runs folder under the run's ID, beside `logs/`.
+/// The logs of a run's checks sit in the project's runs folder under the run's ID, beside `logs/`.
 fn target_log(run_log: &Path) -> PathBuf {
     let run = run_log.parent().expect("the run's log folder");
     let id = run.file_name().expect("the run's ID");
@@ -96,5 +96,5 @@ fn target_log(run_log: &Path) -> PathBuf {
         .parent()
         .and_then(Path::parent)
         .expect("the project's runs");
-    project.join(id).join("rust.log")
+    project.join(id).join("rust.unit.log")
 }

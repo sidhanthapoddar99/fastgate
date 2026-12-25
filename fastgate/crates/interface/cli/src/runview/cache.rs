@@ -67,7 +67,7 @@ mod tests {
 
     #[test]
     fn a_pass_that_matched_and_could_not_answer_is_told_in_one_line() {
-        let why = "commit `fastgate.toml` before relying on its boundaries";
+        let why = "commit `.fastgate/boundaries/api.yaml` before relying on its boundaries";
         let one = row("a", "fresh", Some("r"), why);
         let others = [
             row("miss", "fresh", None, "no verified pass matches"),
@@ -79,14 +79,14 @@ mod tests {
         assert_eq!(
             said(&[&others[..], std::slice::from_ref(&one)].concat()).as_deref(),
             Some(
-                "`a` ran although its pass matches: commit `fastgate.toml` before relying on its boundaries"
+                "`a` ran although its pass matches: commit `.fastgate/boundaries/api.yaml` before relying on its boundaries"
             )
         );
         let two = [one, row("b", "fresh", Some("r"), why)];
         assert_eq!(
             said(&two).as_deref(),
             Some(
-                "2 checks ran although their passes match: commit `fastgate.toml` before relying on its boundaries"
+                "2 checks ran although their passes match: commit `.fastgate/boundaries/api.yaml` before relying on its boundaries"
             )
         );
         let split = json!({"name": "all", "parts": two});

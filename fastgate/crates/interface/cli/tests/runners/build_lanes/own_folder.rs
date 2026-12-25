@@ -1,13 +1,13 @@
 //! Runs of one checkout that builds in its own folder, whose lock Cargo gives to one of them at a time.
 
 use super::{Lab, Report, commit, until, write};
-use crate::common::{conforms, project_text};
+use crate::common::conforms;
 use serde_json::Value;
 use std::fs;
 use std::process::{Child, Command, Stdio};
 
 /// A run of both takes two threads, so a second one finds some free.
-const TWICE: [&str; 4] = ["run", "app", "again", "--no-cache"];
+const TWICE: [&str; 4] = ["run", "app.unit", "app.again", "--no-cache"];
 
 fn start(mut run: Command) -> Child {
     run.stdout(Stdio::piped()).stderr(Stdio::null());
@@ -18,12 +18,10 @@ fn start(mut run: Command) -> Child {
 fn a_second_run_of_a_checkout_waits_for_the_first_ones_build_without_threads() {
     let Some(lab) = Lab::silent() else { return };
     let root = lab.first();
-    let config = project_text(root.join("fastgate.toml")).expect("config");
-    let app = config.lines().find(|line| line.starts_with("target.app ="));
-    let app = app
-        .expect("the target")
-        .replace("target.app", "target.again");
-    write(root, "fastgate.toml", &format!("{app}\n{config}"));
+    lab.config(
+        "test: { unit: { packages: [app] }, again: { packages: [app] } }\n",
+        &[],
+    );
     commit(root);
     write(lab.more.path(), "slow", "");
     let first = start(lab.command(root, &TWICE));

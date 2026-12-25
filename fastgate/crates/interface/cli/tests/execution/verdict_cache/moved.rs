@@ -1,21 +1,23 @@
 //! A target that its stored pass answered, and another target of the same run that then writes what
 //! the first one reads. The run ends without a result for the first, and the next runs end green.
 
-use super::whole::{COMMAND, Project, why};
+use super::whole::{CHECK, CUSTOM, Project, why};
 use crate::common::{document, target};
 use serde_json::Value;
 use std::fs;
 
-/// The project includes `out` even though Git and the default filters ignore it.
-fn writer(extra: &str) -> String {
+const WRITER: &str = "app.writer";
+
+/// Both checks, each with the lines `extra`. The first one reads `out`, which Git ignores.
+fn checks(extra: &str) -> String {
+    let reader = CUSTOM.replace("reads: []", "reads: ['out/**']");
     format!(
-        "[target.writer]\nrunner = 'command'\ncommand = ['sh', 'write']\n\
-         cache-inputs = 'never'\n{extra}"
+        "{reader}{extra}  writer:\n    type: test\n    run: [sh, write]\n    reuse: false\n{extra}"
     )
 }
 
-fn project(config: &str, write: &str) -> Project {
-    let project = Project::command(&format!("include = ['out/**']\n{config}"));
+fn project(app: &str, write: &str) -> Project {
+    let project = Project::custom(app);
     project.write(".gitignore", "out/\n");
     project.write("out/kept", "one");
     project.write("write", write);
@@ -25,27 +27,27 @@ fn project(config: &str, write: &str) -> Project {
 /// One run of both targets, and its exit.
 fn both(project: &Project) -> (Value, i32) {
     let mut command = project.sample.kept_command();
-    let out = command.args(["run", "--json", "writer", "t"]).output();
+    let out = command.args(["run", "--json", WRITER, CHECK]).output();
     document(&out.expect("the binary runs"))
 }
 
-/// A run whose writer moved the files of the answered `t`.
+/// A run whose writer moved the files of the answered `app.unit`.
 #[track_caller]
 fn taken_back(project: &Project, file: &str) {
     let (report, exit) = both(project);
     assert_eq!(exit, 3, "{report}");
-    assert_eq!(target(&report, "writer")["status"], "passed", "{report}");
-    assert_ne!(target(&report, "t")["status"], "passed", "{report}");
+    assert_eq!(target(&report, WRITER)["status"], "passed", "{report}");
+    assert_ne!(target(&report, CHECK)["status"], "passed", "{report}");
     let said = report["diagnostics"].as_array().expect("diagnostics");
     let said = said.iter().find(|said| said["code"] == "FG6036");
     let cause = said.and_then(|said| said["cause"].as_str()).expect("why");
     super::whole::assert_hint(cause, file.trim_matches('`'));
-    for part in [file, "runs `t` fresh"] {
+    for part in [file, &format!("runs `{CHECK}` fresh")] {
         assert!(cause.contains(part), "{part}: {cause}");
     }
 }
 
-/// A green run of both that starts `t`.
+/// A green run of both that starts `app.unit`.
 #[track_caller]
 fn green_and_fresh(project: &Project) -> Value {
     let before = project.ran();
@@ -59,13 +61,12 @@ fn green_and_reused(project: &Project) {
     let before = project.ran();
     let (report, exit) = both(project);
     assert_eq!((exit, project.ran()), (0, before), "{report}");
-    assert!(!target(&report, "t")["reused"].is_null(), "{report}");
+    assert!(!target(&report, CHECK)["reused"].is_null(), "{report}");
 }
 
 #[test]
 fn a_target_answered_before_another_one_wrote_its_files_is_no_pass() {
-    let config = format!("{COMMAND}{}", writer(""));
-    let project = project(&config, "echo x > out/made\n");
+    let project = project(&checks(""), "echo x > out/made\n");
     project.fresh_once("the first run");
     taken_back(&project, "`out/made`");
     // The files are again as they were, and the deleted pass does not answer for them once more.
@@ -79,20 +80,18 @@ fn a_target_answered_before_another_one_wrote_its_files_is_no_pass() {
     let temp = tempfile::tempdir().expect("a folder");
     let before = project.ran();
     let mut command = project.sample.kept_command();
-    command.args(["run", "--json", "writer", "t"]);
+    command.args(["run", "--json", WRITER, CHECK]);
     let out = command.env("TMPDIR", temp.path()).output();
     let (report, exit) = document(&out.expect("the binary runs"));
     assert_eq!((exit, project.ran()), (0, before), "{report}");
 }
 
-/// The writer ends before `t` starts, so the files stand still while `t` runs. A pass stored then
+/// The writer ends before the other starts, so the files stand still while that one runs. A pass stored then
 /// would answer the next run, and the writer would move its files again.
 #[test]
 fn a_file_that_each_run_writes_takes_back_one_pass_and_no_more() {
-    let machine = "[machine]\ncpu = '1'\nmemory = '1GiB'\n";
-    let wide = "parallel = true\n";
-    let config = format!("{machine}{COMMAND}{wide}{}", writer(wide));
-    let project = project(&config, "echo x >> out/lines\n");
+    let project = project(&checks("    parallel: true\n"), "echo x >> out/lines\n");
+    project.sample.machine("cpu=1 memory=1GiB");
     green_and_fresh(&project);
     taken_back(&project, "`out/lines`");
     let home = fastgate_store::Home::open(&fastgate_store::Located {
@@ -107,8 +106,8 @@ fn a_file_that_each_run_writes_takes_back_one_pass_and_no_more() {
             .unwrap()
             .batch(|tx| {
                 tx.execute(
-                    "UPDATE target_run SET wall_ns = 60000000000 WHERE target = 'writer'",
-                    [],
+                    "UPDATE target_run SET wall_ns = 60000000000 WHERE target = ?1",
+                    [WRITER],
                 )?;
                 Ok(())
             })
@@ -130,7 +129,7 @@ fn a_file_that_each_run_writes_takes_back_one_pass_and_no_more() {
 #[test]
 fn a_busy_trace_writer_cannot_revoke_a_reused_target_at_the_final_look() {
     use fastgate_base::fs::flock::{FileLock, open_lock_file};
-    let project = project(&format!("{COMMAND}{}", writer("")), "true\n");
+    let project = project(&checks(""), "true\n");
     project.fresh("the first pass");
     let root = project.sample.home.path().join("fastgate/cache");
     let lock = super::check_reads::files(&root)
@@ -145,10 +144,7 @@ fn a_busy_trace_writer_cannot_revoke_a_reused_target_at_the_final_look() {
 
 #[test]
 fn taking_back_a_pass_does_not_show_a_protected_ignored_name() {
-    let project = project(
-        &format!("{COMMAND}{}", writer("")),
-        ": > out/.env.private-moved\n",
-    );
+    let project = project(&checks(""), ": > out/.env.private-moved\n");
     project.fresh_once("before the second target writes");
     let (report, exit) = both(&project);
     assert_eq!(exit, 3, "{report}");
@@ -160,46 +156,30 @@ fn taking_back_a_pass_does_not_show_a_protected_ignored_name() {
 
 #[test]
 fn an_interrupt_withholds_a_pass_the_writer_could_have_invalidated() {
-    interrupted_writer(COMMAND, "");
-}
-
-#[test]
-fn a_forced_stop_withholds_a_reused_part_after_the_writer_changed_its_input() {
-    let split = "[target.t]\nrunner='parts'\nparts=['piece']\n\
-                 [target.piece]\nselection='opt-in'\nrunner='command'\ncommand=['sh','note']\n";
-    let row = interrupted_writer(split, "trap '' TERM");
-    assert_eq!(row["parts"][0]["state"], "unjudged", "{row}");
-}
-
-fn interrupted_writer(targets: &str, setup: &str) -> Value {
     use crate::common::interrupt::interrupt_when_ready;
 
-    let config = format!(
-        "[machine]\ncpu='1'\n{targets}[target.other]\nrunner='command'\n\
-         command=['true']\ncache-inputs='never'\n{}",
-        writer("")
-    );
+    let other = "  other: { type: test, run: ['true'], reuse: false }\n";
     let project = project(
-        &config,
-        &format!("{setup}\necho x > out/made\nexec sleep 600\n"),
+        &format!("{}{other}", checks("")),
+        "echo x > out/made\nexec sleep 600\n",
     );
+    project.sample.machine("cpu=1");
     project.fresh_once("warm the reader");
     let before = project.ran();
     let out = interrupt_when_ready(
         project
             .sample
             .kept_command()
-            .args(["run", "--json", "t", "other", "writer"]),
+            .args(["run", "--json", CHECK, "app.other", WRITER]),
         &project.root().join("out/made"),
     );
     let (report, exit) = document(&out);
     assert_eq!(exit, 130, "{report}");
     assert_eq!(project.ran(), before, "the reader did not reuse: {report}");
-    assert_eq!(target(&report, "writer")["state"], "stopped", "{report}");
-    let t = target(&report, "t");
+    assert_eq!(target(&report, WRITER)["state"], "stopped", "{report}");
+    let t = target(&report, CHECK);
     assert_eq!(t["state"], "unjudged", "{report}");
     assert!(t["reused"].is_null(), "{report}");
-    assert_eq!(target(&report, "other")["status"], "passed", "{report}");
+    assert_eq!(target(&report, "app.other")["status"], "passed", "{report}");
     assert_eq!(report["cases"]["passed"], 1, "{report}");
-    t.clone()
 }

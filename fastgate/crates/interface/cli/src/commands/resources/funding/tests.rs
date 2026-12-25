@@ -172,10 +172,12 @@ fn backtrack_after_a_required_first_consumer() {
     }
 }
 
+mod bound;
+mod files;
 mod room;
 mod start;
 mod threads;
-// A server kept between runs needs `release`, which only Linux takes.
+// Only Linux keeps a service between runs.
 #[cfg(all(test, target_os = "linux"))]
 mod warm;
 
@@ -196,7 +198,7 @@ fn case_and_batch_claims_count_places_instead_of_targets() {
 }
 
 #[test]
-fn a_pool_floor_uses_the_feasible_shared_order() {
+fn the_least_memory_of_the_services_comes_from_their_shared_order() {
     let each = 3 << 30;
     let jobs = [["x", "y"], ["x", "z"], ["x", "z"], ["y", "w"], ["y", "w"]]
         .iter()

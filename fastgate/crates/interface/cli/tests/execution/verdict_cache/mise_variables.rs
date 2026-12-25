@@ -1,8 +1,8 @@
 //! The variables that mise sets for a tool behind its shims. A shim is the same file whatever they
 //! are, and what decides them can lie above the checkout or in a file that nobody but mise may open.
 
-use super::managers::{project, runs, runs_all};
-use super::whole::{Project, why};
+use super::managers::{project, project_of, runs, runs_all};
+use super::whole::{CHECK, why};
 use crate::common::tools::{TOOL, Tools};
 use crate::common::{files_with, guard_off, stdout, write_script};
 
@@ -45,9 +45,7 @@ fn a_variable_that_mise_takes_away_counts() {
     if guard_off() {
         return;
     }
-    let project = Project::command(
-        "[target.t]\nrunner = 'command'\ncommand = ['true']\nenv = { FLAVOUR = 'one' }\n",
-    );
+    let project = project_of(&[("unit", "run: ['true']\nenv: { FLAVOUR: one }")]);
     let tools = Tools::new();
     tools.sets("{\"OTHER\": \"one\"}");
     tools.configures("[env]\nOTHER = 'one'\n", &[]);
@@ -82,12 +80,12 @@ fn targets_with_the_same_variables_share_what_mise_answered() {
     if guard_off() {
         return;
     }
-    let target = |(name, env): (&str, &str)| {
-        format!("[target.{name}]\nrunner = 'command'\ncommand = ['true']\nenv = {{ {env} }}\n")
-    };
-    let targets = [("t", ""), ("u", ""), ("own", "OWN = 'one'")];
-    let project = Project::command(&targets.map(target).concat());
-    let (tools, names) = (Tools::new(), targets.map(|(name, _)| name));
+    let project = project_of(&[
+        ("unit", "run: ['true']"),
+        ("other", "run: ['true']"),
+        ("own", "run: ['true']\nenv: { OWN: one }"),
+    ]);
+    let (tools, names) = (Tools::new(), [CHECK, "app.other", "app.own"]);
     tools.configures("[env]\nFLAVOUR = '{{ config_root }}/one'\n", &[]);
     tools.sets("{\"FLAVOUR\": \"one\"}");
     runs_all(&project, &tools, &names, "fresh");
@@ -99,31 +97,26 @@ fn targets_with_the_same_variables_share_what_mise_answered() {
     runs_all(&project, &tools, &names, "fresh");
 }
 
-/// A step and a program before a `wrap` start behind the shims too, also where the target's own
-/// command finds none of them.
+/// A program before a `wrap` starts behind the shims too, also where the command itself finds none of
+/// them.
 #[test]
-fn what_mise_sets_counts_for_a_step_and_before_a_wrap() {
+fn what_mise_sets_counts_before_a_wrap() {
     if guard_off() {
         return;
     }
-    let system = "'env', 'PATH=/usr/bin:/bin'";
-    let step =
-        format!("wrap = [{system}]\nneeds = ['s']\n[step.s]\ncommand = ['sh', 'note', 's']\n");
-    let before = format!("wrap = ['lang', {system}]\n");
-    for with in [step, before] {
-        let project = Project::command(&format!(
-            "[target.t]\nrunner = 'command'\ncommand = ['true']\n{with}"
-        ));
-        let tools = Tools::new();
-        tools.stand_in("lang");
-        write_script(&tools.dir().join("one/lang"), "#!/bin/sh\nexec \"$@\"\n");
-        tools.configures("[env]\nFLAVOUR = 'one'\n", &[]);
-        tools.sets("{\"FLAVOUR\": \"one\"}");
-        runs(&project, &tools, "fresh");
-        runs(&project, &tools, "reused");
-        tools.sets("{\"FLAVOUR\": \"two\"}");
-        runs(&project, &tools, "fresh");
-    }
+    let project = project_of(&[(
+        "unit",
+        "run: ['true']\nwrap: [lang, env, 'PATH=/usr/bin:/bin']",
+    )]);
+    let tools = Tools::new();
+    tools.stand_in("lang");
+    write_script(&tools.dir().join("one/lang"), "#!/bin/sh\nexec \"$@\"\n");
+    tools.configures("[env]\nFLAVOUR = 'one'\n", &[]);
+    tools.sets("{\"FLAVOUR\": \"one\"}");
+    runs(&project, &tools, "fresh");
+    runs(&project, &tools, "reused");
+    tools.sets("{\"FLAVOUR\": \"two\"}");
+    runs(&project, &tools, "fresh");
 }
 
 /// Mise that cannot tell what it sets leaves nothing to compare. The run says so, and shows nothing of
@@ -148,7 +141,10 @@ fn a_mise_that_does_not_tell_its_variables_stores_no_pass() {
         }
         runs(&project, &tools, "fresh");
         let mut command = project.sample.kept_command();
-        let out = command.env("PATH", &tools.path).args(["run", "t"]).output();
+        let out = command
+            .env("PATH", &tools.path)
+            .args(["run", CHECK])
+            .output();
         let out = out.unwrap();
         let text = stdout(&out) + &String::from_utf8_lossy(&out.stderr);
         assert!(text.contains("FG4026") && text.contains(silent), "{text}");
@@ -264,10 +260,8 @@ fn a_variable_that_changes_during_the_run_stores_no_pass() {
     }
     let tools = Tools::new();
     let sets = tools.dir().join("sets").display().to_string();
-    let project = Project::command(&format!(
-        "[target.t]\nrunner = 'command'\ncommand = ['sh', '-c', 'cp \"$SETS.after\" \"$SETS\"']\n\
-         env = {{ SETS = '{sets}' }}\n"
-    ));
+    let lines = format!("run: [sh, -c, 'cp \"$SETS.after\" \"$SETS\"']\nenv: {{ SETS: '{sets}' }}");
+    let project = project_of(&[("unit", &lines)]);
     tools.configures("[env]\nFLAVOUR = 'one'\n", &[]);
     tools.sets("{\"FLAVOUR\": \"one\"}");
     tools.write("sets.after", "{\"FLAVOUR\": \"two\"}");

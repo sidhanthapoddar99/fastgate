@@ -143,27 +143,6 @@ fn runnable(
             commands.push(unit.name);
         }
     }
-    for covered in lane.covered {
-        if !native(&covered.target.name) {
-            // A cover is native evidence for native units only: a command unit stays selected,
-            // so a rung that cannot run it says so rather than passing it unseen.
-            commands.push(covered.target.name);
-            continue;
-        }
-        let pick = planned(kind, loaded, covered.target, global);
-        // A declared cover can only replace full native evidence when its own invocation
-        // can establish the same check across the full set.
-        if matches!(pick.scope, UnitScope::Full)
-            && !run.get(&covered.by).is_some_and(|by: &UnitPick| {
-                matches!(by.scope, UnitScope::Full)
-                    && loaded.config.checks[&by.name]
-                        .unit
-                        .same_invocation(&loaded.config.checks[&pick.name].unit)
-            })
-        {
-            run.insert(pick.name.clone(), pick);
-        }
-    }
     (run.into_values().collect(), commands)
 }
 
@@ -192,10 +171,8 @@ fn planned(kind: Kind, loaded: &Loaded, unit: Planned, global: &BTreeSet<String>
                 !fastgate_workspace::check::paths::within_operands(check, path).unwrap_or(false)
             }),
             Why::Owner { .. }
-            | Why::Selects { .. }
             | Why::Follows { .. }
             | Why::CargoGraph { .. }
-            | Why::CargoReader { .. }
             | Why::CargoEvery { .. } => false,
         });
     let older = crate::selection::older::since(&unit.reasons);

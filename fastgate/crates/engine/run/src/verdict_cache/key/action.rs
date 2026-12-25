@@ -7,7 +7,6 @@ use fastgate_workspace::config::{
     GoTest, Loaded, PerFile, Run, RunKind, Step, Suite, SuiteTool, de::Sourced,
 };
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::{ffi::OsString, path::Path};
 
@@ -61,9 +60,6 @@ pub(super) fn typed(action: &impl Serialize) -> String {
 struct AroundAction<'a> {
     wrap: &'a [String],
     steps: Vec<StepAction<'a>>,
-    /// The checkout that alone reuses the pass, as a digest, because a key writes the checkout's
-    /// own path as one word that is the same in every worktree.
-    checkout: Option<String>,
     /// The cases that the skip list leaves out today, by name. One whose day has come is none of
     /// them, so a pass made without the case answers no run that has it.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
@@ -110,21 +106,15 @@ impl<'a> AroundAction<'a> {
     ) -> Option<Self> {
         let run = &loaded.config.runs[target];
         let wrap = &run.wrap;
-        let own = loaded.bound_to_checkout(target);
-        let checkout = || {
-            let root = loaded.root.as_os_str().as_encoded_bytes();
-            fastgate_base::hex::encode(Sha256::digest(root))
-        };
         let left_out: BTreeSet<_> = run.left_out().map(|entry| entry.case.as_str()).collect();
         let watched = (!run.resources.is_empty()).then_some(WATCHED);
-        let empty = wrap.is_empty() && steps.is_empty() && !own && left_out.is_empty();
+        let empty = wrap.is_empty() && steps.is_empty() && left_out.is_empty();
         (!empty || watched.is_some()).then(|| Self {
             wrap,
             steps: steps
                 .iter()
                 .map(|(name, step)| StepAction::of(loaded, (name, step), inherits.get(*name)))
                 .collect(),
-            checkout: own.then(checkout),
             left_out,
             watched,
             served: &run.resource_env,
@@ -261,12 +251,10 @@ mod tests {
             plain(SuiteTool::Bun {
                 isolate: false,
                 bunfig: None,
-                files: None,
             }),
             plain(SuiteTool::Bun {
                 isolate: true,
                 bunfig: None,
-                files: None,
             }),
             Suite {
                 paths: word(),

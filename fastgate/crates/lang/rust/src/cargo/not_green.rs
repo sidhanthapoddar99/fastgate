@@ -4,12 +4,12 @@
 use super::catalog::Catalog;
 use super::graph::Selects;
 use super::scope::{Scopes, automatic_scope};
-use fastgate_workspace::config::{Loaded, Run, RustScope};
+use fastgate_workspace::config::{Config, Loaded, Run, RustScope};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Whether a run may build some packages of `run` alone.
-pub fn may_narrow(run: &Run) -> bool {
-    automatic_scope(run).is_some()
+pub fn may_narrow(config: &Config, name: &str, run: &Run) -> bool {
+    automatic_scope(config, name, run).is_some()
 }
 
 /// Adds to the scope of each target in `packages` those that it was not green in. A target without a
@@ -33,7 +33,7 @@ fn scope(
     name: &str,
     (known, packages): (Option<&RustScope>, &BTreeSet<String>),
 ) -> Option<RustScope> {
-    let (build, from) = automatic_scope(loaded.config.runs.get(name)?)?;
+    let (build, from) = automatic_scope(&loaded.config, name, loaded.config.runs.get(name)?)?;
     let defaults = build.packages.is_empty();
     let (graph, manifest) = catalog.for_manifest(&build.manifest_declared, from, defaults);
     let target = Selects {

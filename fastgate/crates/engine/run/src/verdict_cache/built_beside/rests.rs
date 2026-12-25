@@ -53,7 +53,6 @@ impl Run<'_> {
         let last = self.decisions.get(target).map(|(_, note)| &note.last_why);
         let again = last.is_some_and(|last| last.contains(NEW));
         self.forget(target);
-        self.settled.remove(target);
         self.wrong.extend(match (was_there, read) {
             (true, true) => Some(read_and_changed(&shown)),
             (true, false) => Some(made_and_changed(&shown, &hint)),

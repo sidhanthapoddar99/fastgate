@@ -1,9 +1,0 @@
-paths = [
-    "tsdb/agent/*",
-    "tsdb/agent/testdata/**",
-]
-uses = ["storage-and-query"]
-
-[target.go-tsdb-agent]
-runner = "go"
-packages = ["./tsdb/agent"]

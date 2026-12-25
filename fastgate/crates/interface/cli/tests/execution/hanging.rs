@@ -11,16 +11,16 @@ const LIMIT: &str = "with no usual time yet and a limit of 1m00s";
 /// One target of two test files, and a command that is a test by itself. Nothing has a history, so
 /// a tenth of the limit counts, and ten seconds at least.
 fn project() -> Sample {
-    let s = Sample::new();
-    s.write(
-        "fastgate.toml",
-        &common::bounded(
-            "[gate]\nwithout = ['lint', 'typecheck']\n\
-             [target.files]\nrunner = 'command'\ntimeout = '60s'\n\
-             per-file = { files = ['*.spec'], command = ['sh', '{file}'] }\n\
-             [target.whole]\nrunner = 'command'\ncommand = ['sleep', '300']\n",
-        ),
-    );
+    let api = "\
+paths: ['**']
+custom:
+  files: { type: test, each: ['*.spec'], run: [sh, '{file}'], reads: [], limit: 60s }
+  whole: { type: test, run: [sleep, '300'], reads: [] }
+";
+    let s = Sample::with_config(&[
+        ("fastgate.yaml", "gate: { without: [lint, typecheck] }\n"),
+        ("boundaries/api.yaml", api),
+    ]);
     s.write("hangs.spec", "touch began; sleep 300\n");
     s.write("quick.spec", "exit 0\n");
     common::commit(s.dir.path(), "two test files");
@@ -29,11 +29,9 @@ fn project() -> Sample {
 
 /// A crate with one test that hangs. fastgate starts each test of Rust itself.
 fn rust_project() -> Sample {
-    let s = Sample::new();
-    s.write(
-        "fastgate.toml",
-        &common::bounded("[target.rust]\nrunner = 'rust'\ntimeout = '60s'\n"),
-    );
+    let api = "language: rust\npaths: ['**']\nlint: false\nformat: false\ntypecheck: false\n\
+               limit: 60s\ntest: { unit: {} }\n";
+    let s = Sample::with_config(&[("boundaries/api.yaml", api)]);
     s.write(
         "Cargo.toml",
         "[package]\nname = 'fixture'\nversion = '0.1.0'\nedition = '2024'\n",
@@ -122,11 +120,11 @@ fn progress<'s>(shown: &'s str, name: &str) -> Vec<&'s str> {
 /// gate has one above those.
 #[test]
 fn a_test_that_hangs_is_named_by_the_run_the_queue_and_the_report_of_a_stopped_run() {
-    let (file, case) = (("files", "hangs.spec"), ("rust", "fixture hangs"));
+    let (file, case) = (("api.files", "hangs.spec"), ("api.unit", "fixture hangs"));
     let mut runs: Vec<Hangs> = vec![
-        (project, &["run", "files"], file),
-        (project, &["run", "files", "whole"], file),
-        (rust_project, &["run", "rust"], case),
+        (project, &["run", "api.files"], file),
+        (project, &["run", "api.files", "api.whole"], file),
+        (rust_project, &["run", "api.unit"], case),
     ];
     if !common::guard_off() {
         runs.push((project, &["gate", "--all"], file));
@@ -153,7 +151,7 @@ fn a_test_that_hangs_is_named_by_the_run_the_queue_and_the_report_of_a_stopped_r
         assert_eq!(ran.len(), targets, "{shown}");
     }
     for (shown, both) in ended.iter().skip(1).step_by(2) {
-        let whole = both.iter().any(|l| l.starts_with("whole, for 1"));
+        let whole = both.iter().any(|l| l.starts_with("api.whole, for 1"));
         assert!(whole, "{shown}");
     }
     if let Some((gate, _)) = ended.get(3) {

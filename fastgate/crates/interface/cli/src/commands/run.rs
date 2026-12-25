@@ -388,7 +388,7 @@ fn show_run(ctx: &Ctx<'_>, s: Stream<'_>) {
             command: "run",
             targets: runview::expected(
                 (s.home, s.project),
-                (&s.loaded.config.graph, &s.picked.targets),
+                (&s.loaded.config, &s.picked.targets),
                 filter.as_deref(),
             ),
             header: s.picked.header.clone(),
@@ -656,13 +656,25 @@ fn run_targets(
         return shared_steps(run, guard, (progress, diags), (languages, steps));
     }
     let work = &run.work;
+    let (picked, filter) = (work.picked, work.filter);
+    // Rust targets of one group share one Cargo build, chosen from the whole run's selection. A
+    // reused pass is keyed by that plan, so the verdict cache reads the planned config too.
+    let keyed = run.keyed(languages);
+    let config = &keyed.planned.config;
+    let decisions = |look: bool| look.then(|| keyed.verdicts(run.args)).flatten();
+    let targets = config.graph.in_turn(&picked.targets);
+    let mut verdicts = decisions(work.reuse.is_some());
+    let audit = reuse::audit(run.args);
+    if let Some(verdicts) = verdicts.as_mut().filter(|_| audit.is_some()) {
+        verdicts.audit_reads();
+        verdicts.audit_recipes(&targets);
+    }
     // The coordinator of a leaf's worker made them for the whole run.
     let made = match run.job {
         Some(_) => Vec::new(),
-        None => run.make_recipes(progress)?,
+        None => run.make_recipes(progress, verdicts.as_mut().filter(|_| audit.is_some()))?,
     };
     diags.extend(super::recipes::unkept(&made));
-    let (picked, filter) = (work.picked, work.filter);
     let warn = |d: Box<Diagnostic>| Diagnostic {
         severity: fastgate_diag::Severity::Warning,
         ..*d
@@ -685,17 +697,11 @@ fn run_targets(
     let leaf = run.leaf();
     let file_cases = per_file::for_run(work.loaded, &picked.targets, run.job)
         .map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
-    // Rust targets of one group share one Cargo build, chosen from the whole run's selection. A
-    // reused pass is keyed by that plan, so the verdict cache reads the planned config too.
-    let keyed = run.keyed(languages);
-    let config = &keyed.planned.config;
-    let decisions = |look: bool| look.then(|| keyed.verdicts(run.args)).flatten();
     let mark = |names: &[&str], mark| keyed.mark(run, names, mark);
     let builds = run.machine.build_cache();
     let store = (run.home, work.project);
     let blocks = Blocks::open(work.loaded, store, languages);
     let looked = Moment::default();
-    let targets = config.graph.in_turn(&picked.targets);
     let req = Request {
         config,
         targets: &targets,
@@ -711,13 +717,8 @@ fn run_targets(
         recipes: blocks.as_ref().map(|blocks| (blocks, &looked)),
         ..run.request(guard, languages, &builds, &mark)
     };
-    let mut verdicts = decisions(work.reuse.is_some());
     if let Some(verdicts) = &mut verdicts {
         verdicts.tells_tools(progress.borrow().tools());
-    }
-    let audit = reuse::audit(run.args);
-    if let Some(verdicts) = verdicts.as_mut().filter(|_| audit.is_some()) {
-        verdicts.audit_reads();
     }
     if let (Some(verdicts), Some(answered)) = (verdicts.as_mut(), work.answered) {
         verdicts.goes_on_from(answered);
@@ -735,6 +736,7 @@ fn run_targets(
         let told = (job.leaf(), leaf.prepared.is_some());
         Start::tell(leaf.start.as_ref(), told, verdicts);
         verdicts.waited_before(&leaf.waited);
+        verdicts.beside_recipes(&leaf.beside);
         if let Some(metadata) = leaf.shared_metadata.as_ref().and_then(load_shared_metadata) {
             verdicts.with_shared_metadata(metadata);
         }
@@ -822,7 +824,11 @@ impl Started<'_> {
     }
 
     /// Runs what the recipes behind the picked targets must make first.
-    fn make_recipes(&self, progress: &mut Progress) -> Result<Vec<session::StepReport>, Failure> {
+    fn make_recipes(
+        &self,
+        progress: &mut Progress,
+        auditing: Option<&mut fastgate_run::verdict_cache::Run<'_>>,
+    ) -> Result<Vec<session::StepReport>, Failure> {
         let work = &self.work;
         let redactor = session::run_redactor(&work.loaded.config, work.filter);
         let kitchen = super::recipes::Kitchen {
@@ -832,20 +838,33 @@ impl Started<'_> {
             lease: self.machine.lease(),
             dir: Some(self.run_dir),
             redactor: &redactor,
-            fresh: self.fresh,
+            fresh: self.fresh || auditing.is_some(),
             stopped: &|| false,
-            threads: self.machine.lease().threads(),
+            threads: match auditing.is_some() {
+                true => 1,
+                false => self.machine.lease().threads(),
+            },
         };
         let progress = std::cell::RefCell::new(progress);
         let targets = work.picked.targets.iter().map(String::as_str);
-        let made = kitchen.make(targets, &|name, told| {
+        let tells = |name: &str, told| {
             let Some(passed) = super::recipes::shown(told) else {
                 return;
             };
             progress
                 .borrow_mut()
                 .event(fastgate_run::driver::Event::Step(name, passed));
-        })?;
+        };
+        let made = match auditing {
+            Some(verdicts) => {
+                let mut watch = |starts: bool| match starts {
+                    true => verdicts.step_starts(),
+                    false => verdicts.step_ends(),
+                };
+                kitchen.make_watching(targets, &tells, Some(&mut watch))?
+            }
+            None => kitchen.make(targets, &tells)?,
+        };
         Ok(made.steps)
     }
 
@@ -1171,47 +1190,37 @@ mod run_dir_tests {
 #[cfg(all(test, target_os = "linux"))]
 mod disk_paths_tests {
     use super::*;
+    use fastgate_workspace::config::{Find, LoadOptions, load};
 
     #[test]
-    fn a_required_step_adds_its_own_output_destination() {
+    fn a_recipe_behind_a_check_adds_what_it_writes() {
         let checkout = tempfile::tempdir().expect("project");
-        let volume = tempfile::tempdir_in("/dev/shm").expect("step output");
-        let declared = volume.path().join("declared-output");
-        let path = checkout.path().join("fastgate.toml");
-        fastgate_workspace::config::migrate::write_test_project(
-            &path,
-            format!(
-                r#"
-[step.prep]
-command = ["true"]
-env = {{ CARGO_BUILD_BUILD_DIR = {:?} }}
-outputs = [{:?}]
-
-[external.output]
-root = {:?}
-targets = ["main"]
-
-[boundary.fixture]
-paths = ['**']
-[target.main]
-boundary = 'fixture'
-runner = "command"
-command = ["true"]
-needs = ["prep"]
-"#,
-                volume.path(),
-                declared,
-                volume.path()
+        let config = checkout.path().join(".fastgate");
+        for (path, text) in [
+            ("fastgate.yaml", ""),
+            (
+                "recipes/seed.yaml",
+                "run: ['true']\nreads: []\nwrites: [seeds/first]\n",
             ),
-        )
-        .expect("project input");
-        let opts = fastgate_workspace::config::LoadOptions::files_only(
-            fastgate_workspace::config::Find::File(path),
-        );
-        let project = fastgate_workspace::config::load(&opts).expect("project loaded");
-        let output = disks::selection(&project, &["main".into()]).expect("disk paths");
-        assert!(output.contains(&volume.path().to_path_buf()));
-        assert!(output.contains(&declared));
-        assert!(output.contains(&project.root));
+            (
+                "recipes/prep.yaml",
+                "run: ['true']\nreads: []\nwrites: [made/output]\nrecipes: [seed]\n",
+            ),
+            (
+                "boundaries/app.yaml",
+                "paths: ['**']\ncustom:\n  main: { type: test, reads: [], run: ['true'], \
+                 recipes: [prep] }\n",
+            ),
+        ] {
+            let path = config.join(path);
+            std::fs::create_dir_all(path.parent().expect("a folder")).expect("a folder");
+            std::fs::write(path, text).expect("project input");
+        }
+        let file = Find::File(config.join("fastgate.yaml"));
+        let project = load(&LoadOptions::files_only(file)).expect("project loaded");
+        let output = disks::selection(&project, &["app.main".into()]).expect("disk paths");
+        for path in ["seeds/first", "made/output", ""] {
+            assert!(output.contains(&project.root.join(path)), "{path}");
+        }
     }
 }

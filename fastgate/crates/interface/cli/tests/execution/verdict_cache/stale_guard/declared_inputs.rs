@@ -1,4 +1,4 @@
-//! Permanent proofs for `cache-inputs = "declared"` with stamped compiled inputs:
+//! Permanent proofs for a check that declares its inputs, with stamped compiled inputs:
 //! - Every layout from the link-cases matrix (between-runs edit, restored-mtime edit, AND edit-during-run).
 //! - Undeclared compiled & build-script inputs (`README.md`, `.git/HEAD`, gitignored generated files,
 //!   outside-checkout files) are stamped onto the pass record by compile-time content hash and
@@ -6,7 +6,7 @@
 //! - External symlinks in packages and >10,000-file build-script watched folders still refuse passes.
 //! - Group-build isolation (editing a stamped compiled input invalidates only its target).
 
-use super::{commit_workspace, write_with_restored_mtime};
+use super::{commit_workspace, configure, rust_tests_in, write_with_restored_mtime};
 use crate::common::cargo::{write_crate, write_workspace};
 use crate::common::{Sample, assert_reused, target, write};
 use crate::execution::verdict_cache::rust::run_targets;
@@ -14,6 +14,8 @@ use serde_json::Value;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
+
+const LEAF2: &str = "leaf2.unit";
 
 #[derive(Clone, Copy)]
 enum Layout {
@@ -128,11 +130,11 @@ fn make_layout(layout: Layout, edit_during_run: bool) -> CaseFixture {
         fs::write(root.join(".gitignore"), "/target\n").unwrap();
     }
 
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        "[target.leaf2]\nrunner = 'rust'\npackages = ['leaf2']\nlib = true\nbudget = '30s'\ncache-inputs = 'declared'\n",
-    )
-    .unwrap();
+    configure(
+        &sample,
+        "leaf2",
+        "packages: [leaf2], programs: [lib], case-limit: 30s",
+    );
     commit_workspace(&root);
 
     CaseFixture {
@@ -142,14 +144,18 @@ fn make_layout(layout: Layout, edit_during_run: bool) -> CaseFixture {
     }
 }
 
+/// A boundary of the files `paths`, whose check `unit` runs the library tests of `package`.
+fn library_tests(package: &str, paths: &str) -> String {
+    let group = format!("unit: {{ packages: [{package}], programs: [lib], case-limit: 30s }}");
+    rust_tests_in(paths, &group)
+}
+
 fn cache_why(report: &Value) -> &str {
-    target(report, "leaf2")["cache"]["why"]
-        .as_str()
-        .unwrap_or("")
+    target(report, LEAF2)["cache"]["why"].as_str().unwrap_or("")
 }
 
 fn cache_state(report: &Value) -> &str {
-    target(report, "leaf2")["cache"]["state"]
+    target(report, LEAF2)["cache"]["state"]
         .as_str()
         .unwrap_or("")
 }
@@ -158,10 +164,10 @@ fn check_between_runs(layout: Layout) {
     let name = layout.name();
     let case = make_layout(layout, false);
 
-    let (rc1, r1) = run_targets(&case.project, &["--why"], &["leaf2"], &[]);
+    let (rc1, r1) = run_targets(&case.project, &["--why"], &[LEAF2], &[]);
     assert_eq!(rc1, 0, "{name} run 1 failed: {r1}");
 
-    let (rc_same, r_same) = run_targets(&case.project, &["--why"], &["leaf2"], &[]);
+    let (rc_same, r_same) = run_targets(&case.project, &["--why"], &[LEAF2], &[]);
     assert_eq!(rc_same, 0, "{name} unchanged rerun failed: {r_same}");
     if matches!(layout, Layout::Outside) {
         let why = cache_why(&r1);
@@ -177,7 +183,7 @@ fn check_between_runs(layout: Layout) {
     // Edit the file behind the layout (with restored old mtime!) and verify the next run runs
     // fresh and fails instead of reusing the stored pass.
     write_with_restored_mtime(&case.edit_path, "4\n");
-    let (rc2, r2) = run_targets(&case.project, &["--why"], &["leaf2"], &[]);
+    let (rc2, r2) = run_targets(&case.project, &["--why"], &[LEAF2], &[]);
     assert_eq!(
         rc2, 1,
         "{name} old-time edit between runs must fail, not reuse: {r2}"
@@ -212,12 +218,12 @@ fn link_cases_edit_during_run_never_stores_a_false_pass() {
         let name = layout.name();
         let case = make_layout(layout, true);
 
-        let (rc1, r1) = run_targets(&case.project, &["--why"], &["leaf2"], &[]);
+        let (rc1, r1) = run_targets(&case.project, &["--why"], &[LEAF2], &[]);
         assert_eq!(rc1, 0, "{name} edit-during-run pass 1 failed: {r1}");
         assert!(!cache_why(&r1).contains("was stored"), "{name}: {r1}");
 
         // Next run sees the edit made during run 1, runs fresh, and fails.
-        let (rc2, r2) = run_targets(&case.project, &["--why"], &["leaf2"], &[]);
+        let (rc2, r2) = run_targets(&case.project, &["--why"], &[LEAF2], &[]);
         assert_eq!(
             rc2, 1,
             "{name} edit-during-run must store no pass and fail on run 2: {r2}"
@@ -269,12 +275,8 @@ fn undeclared_compiled_and_build_script_inputs_are_stamped_and_catch_old_time_ed
         "#[test] fn witness() { assert!(mathlib::head_len() > 0); assert_eq!(mathlib::value(), 3); }\n",
     );
     // The key holds none of the files that the build reads outside the packages.
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        "[boundary.crates]\npaths = ['leaf2/**', 'mathlib/**', '**/Cargo.toml']\n\
-         [target.leaf2]\nboundary = 'crates'\nrunner = 'rust'\npackages = ['leaf2']\nlib = true\nbudget = '30s'\ncache-inputs = 'declared'\n",
-    )
-    .unwrap();
+    let boundary = library_tests("leaf2", "leaf2/**, mathlib/**, '**/Cargo.toml'");
+    project.config(&[("boundaries/leaf2.yaml", &boundary)]);
     commit_workspace(root);
     // Make the gitignored generated folder strictly older than the 2s quiet window so Run 1 records it.
     let status = std::process::Command::new("touch")
@@ -286,20 +288,20 @@ fn undeclared_compiled_and_build_script_inputs_are_stamped_and_catch_old_time_ed
     assert!(status.success());
 
     // Run 1 stores the pass with NO `reads` entry needed for README.md, .git/HEAD, shared/v.in, or gen/extra.rs.
-    let (rc1, r1) = run_targets(&project, &["--why"], &["leaf2"], &[]);
+    let (rc1, r1) = run_targets(&project, &["--why"], &[LEAF2], &[]);
     assert_eq!(rc1, 0, "{r1}");
     let why = cache_why(&r1);
     assert!(
         !why.contains("ref") && !why.contains("reads ="),
         "expected stored pass with no reads hint, got: {why}"
     );
-    let (rc2, r2) = run_targets(&project, &["--why"], &["leaf2"], &[]);
+    let (rc2, r2) = run_targets(&project, &["--why"], &[LEAF2], &[]);
     assert_eq!(rc2, 0, "{r2}");
-    assert_reused(&r2, &["leaf2"]);
+    assert_reused(&r2, &[LEAF2]);
 
     // Restored-mtime edit to shared/v.in invalidates the pass and fails.
     write_with_restored_mtime(&root.join("shared/v.in"), "4\n");
-    let (rc3, r3) = run_targets(&project, &["--why"], &["leaf2"], &[]);
+    let (rc3, r3) = run_targets(&project, &["--why"], &[LEAF2], &[]);
     assert_eq!(
         rc3, 1,
         "old-time edit to build-script input must fail: {r3}"
@@ -308,10 +310,10 @@ fn undeclared_compiled_and_build_script_inputs_are_stamped_and_catch_old_time_ed
 
     // Restore shared/v.in, pass, then restored-mtime edit to gitignored gen/extra.rs must fail.
     write(root, "shared/v.in", "3\n");
-    let (rc4, r4) = run_targets(&project, &["--why"], &["leaf2"], &[]);
+    let (rc4, r4) = run_targets(&project, &["--why"], &[LEAF2], &[]);
     assert_eq!(rc4, 0, "{r4}");
     write_with_restored_mtime(&root.join("gen/extra.rs"), "pub const EXTRA: i32 = 1;\n");
-    let (rc5, r5) = run_targets(&project, &["--why"], &["leaf2"], &[]);
+    let (rc5, r5) = run_targets(&project, &["--why"], &[LEAF2], &[]);
     assert_eq!(
         rc5, 1,
         "old-time edit to gitignored generated file must fail: {r5}"
@@ -344,57 +346,38 @@ fn group_build_stamped_compiled_input_invalidates_only_its_target() {
         ),
     ];
     write_workspace(root, &crates);
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        "\
-[boundary.pure]
-paths = ['clean/**', 'purelib/**', '**/Cargo.toml']
-[boundary.consumer]
-paths = ['dirty/**', 'dirtylib/**', '**/Cargo.toml']
-[target.clean]
-boundary = 'pure'
-runner = 'rust'
-packages = ['clean']
-lib = true
-budget = '30s'
-cache-inputs = 'declared'
-
-[target.dirty]
-boundary = 'consumer'
-runner = 'rust'
-packages = ['dirty']
-lib = true
-budget = '30s'
-cache-inputs = 'declared'
-",
-    )
-    .unwrap();
+    let clean = library_tests("clean", "clean/**, purelib/**, '**/Cargo.toml'");
+    let dirty = library_tests("dirty", "dirty/**, dirtylib/**, '**/Cargo.toml'");
+    project.config(&[
+        ("boundaries/clean.yaml", &clean),
+        ("boundaries/dirty.yaml", &dirty),
+    ]);
     commit_workspace(root);
 
     // Run 1: both `clean` and `dirty` store passes (dirty stamps shared/v.in).
-    let (rc1, r1) = run_targets(&project, &["--why"], &["clean", "dirty"], &[]);
+    let (rc1, r1) = run_targets(&project, &["--why"], &["clean.unit", "dirty.unit"], &[]);
     assert_eq!(rc1, 0, "{r1}");
-    let (rc2, r2) = run_targets(&project, &["--why"], &["clean", "dirty"], &[]);
+    let (rc2, r2) = run_targets(&project, &["--why"], &["clean.unit", "dirty.unit"], &[]);
     assert_eq!(rc2, 0, "{r2}");
-    assert_reused(&r2, &["clean", "dirty"]);
+    assert_reused(&r2, &["clean.unit", "dirty.unit"]);
 
     // Restored-mtime edit to shared/v.in invalidates ONLY `dirty` while `clean` still reuses.
     write_with_restored_mtime(&project.dir.path().join("shared/v.in"), "4\n");
     let (rc3, r3) = run_targets(
         &project,
         &["--why", "--no-fail-fast"],
-        &["clean", "dirty"],
+        &["clean.unit", "dirty.unit"],
         &[],
     );
     assert_eq!(rc3, 1, "{r3}");
-    assert_reused(&r3, &["clean"]);
+    assert_reused(&r3, &["clean.unit"]);
     assert_eq!(
-        target(&r3, "dirty")["cache"]["state"].as_str(),
+        target(&r3, "dirty.unit")["cache"]["state"].as_str(),
         Some("fresh"),
         "dirty must run fresh and fail: {r3}"
     );
     assert_eq!(
-        target(&r3, "dirty")["status"].as_str(),
+        target(&r3, "dirty.unit")["status"].as_str(),
         Some("failed"),
         "{r3}"
     );

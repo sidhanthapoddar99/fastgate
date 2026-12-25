@@ -55,11 +55,11 @@ fn the_look_of_the_day_removes_a_graph_that_nobody_needs_and_says_so_once() {
     let used = graph(&m, "shop", repo.path(), 30);
     let unused = graph(&m, "shop", &repo.path().join(".."), 40);
     let gone = graph(&m, "shop", &repo.path().join("gone"), 10);
-    let out = m.ask(&["run", "t"]);
+    let out = m.ask(&["run", "api.unit"]);
     assert_eq!(code(&out), 0, "{}", stderr(&out));
     let said = stderr(&out);
     assert!(said.contains("removed 2 run graphs"), "{said}");
     assert!(used.exists() && !unused.exists() && !gone.exists());
-    let again = stderr(&m.ask(&["run", "t"]));
+    let again = stderr(&m.ask(&["run", "api.unit"]));
     assert!(!again.contains("run graph"), "{again}");
 }

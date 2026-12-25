@@ -9,9 +9,9 @@ Open an [issue](https://github.com/sidhanthapoddar99/fastgate/issues) with:
 - what you ran, and what you expected;
 - what fastgate printed, with its error code (`FG1234`);
 - `fastgate --version` and your system;
-- your `fastgate.toml`, if you can share it.
+- your `.fastgate/` folder, if you can share it.
 
-A skipped test that should have run is the most serious bug there is. Please add what `fastgate why <target>` says.
+A skipped test that should have run is the most serious bug there is. Please add what `fastgate why <check>` says.
 
 ## Build and test
 

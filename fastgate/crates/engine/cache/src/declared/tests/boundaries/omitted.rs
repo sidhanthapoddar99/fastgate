@@ -11,10 +11,7 @@ fn a_left_out_entry_is_judged_once_and_looked_at_once() {
     let repo = fixture();
     let root = repo.path();
     fs::write(root.join(".gitignore"), "front/dist/\n").unwrap();
-    let include = "include=['front/dist/keep.js']";
-    let config = CONFIG.replace("[boundary.ui]", &format!("[boundary.ui]\n{include}"));
-    fastgate_workspace::config::migrate::write_test_project(root.join("fastgate.toml"), config)
-        .unwrap();
+    fs::write(root.join(".fastignore"), "!/front/dist/keep.js\n").unwrap();
     let dist = root.join("front/dist");
     fs::create_dir_all(dist.join("sub")).unwrap();
     fs::write(dist.join("sub/inner.js"), "").unwrap();
@@ -60,10 +57,7 @@ fn an_entry_that_became_a_link_after_its_folder_was_listed_is_not_left_out_as_a_
     let repo = fixture();
     let root = repo.path();
     fs::write(root.join(".gitignore"), "front/dist/\n").unwrap();
-    let include = "include=['front/dist/keep.js']";
-    let config = CONFIG.replace("[boundary.ui]", &format!("[boundary.ui]\n{include}"));
-    fastgate_workspace::config::migrate::write_test_project(root.join("fastgate.toml"), config)
-        .unwrap();
+    fs::write(root.join(".fastignore"), "!/front/dist/keep.js\n").unwrap();
     let dist = root.join("front/dist");
     fs::create_dir_all(&dist).unwrap();
     fs::write(dist.join("keep.js"), "").unwrap();

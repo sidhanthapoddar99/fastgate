@@ -1,26 +1,24 @@
 //! The scripts behind the script that a block names, and the folders that its command names.
 
-use super::{NONE, Project, git, target};
+use super::{NONE, Project, git};
 
 fn project(command: &str, script: &str, more: &[(&str, &str)]) -> Project {
-    reading("reads = ['in']", command, script, more)
+    reading("reads: [in]", command, script, more)
 }
 
 fn reading(reads: &str, command: &str, script: &str, more: &[(&str, &str)]) -> Project {
-    let recipe = format!("[recipe.gen]\nrun = [{command}]\n{reads}\nwrites = ['gen.out']\n");
-    let boundary = format!("paths = ['**']\n{}", target("['gen']"));
+    let recipe = format!("run: [{command}]\n{reads}\nwrites: [gen.out]\n");
     let script = format!("echo gen >> $1\n{script}\n");
     let mut files = vec![
         ("in", "one\n"),
         ("other", "one\n"),
         ("s/gen.sh", script.as_str()),
-        (".fastgate/boundaries/all.toml", boundary.as_str()),
     ];
     files.extend(more);
-    Project::new(&recipe, &files)
+    Project::new(&[("gen", recipe)], "gen", &files)
 }
 
-const RUN: &str = "['sh', 's/gen.sh', 'RAN']";
+const RUN: &str = "[sh, s/gen.sh, RAN]";
 
 fn each_counts(project: &Project, paths: &[&str]) {
     assert_eq!(project.make(), ["gen"]);
@@ -58,7 +56,7 @@ fn a_folder_that_a_command_names_counts_but_never_the_whole_project() {
         return;
     }
     let project = project(
-        &format!("{RUN}, ['cp', 'image/a', 'gen.out'], ['ls', 'image', '{{project}}', '.']"),
+        &format!("{RUN}, [cp, image/a, gen.out], [ls, image, '{{project}}', .]"),
         "",
         &[("image/a", "1\n"), ("image/deep/b", "1\n")],
     );
@@ -82,10 +80,10 @@ fn a_script_that_builds_a_name_counts_every_file_only_without_reads() {
         let told: Vec<_> = told.into_iter().map(|told| told.cause).collect();
         (due, told)
     };
-    for reads in ["reads = ['in']", "reads = []"] {
+    for reads in ["reads: [in]", "reads: []"] {
         assert_eq!(edited(reads), (None, Vec::new()), "{reads}");
     }
-    let (due, told) = edited("language = 'python'");
+    let (due, told) = edited("language: python");
     let due = due.unwrap();
     assert!(
         due.starts_with("`s/one.sh` changed. Every file counts, because `s/gen.sh:"),
@@ -108,12 +106,7 @@ fn a_file_that_git_ignores_counts_only_by_its_full_name() {
     }
     let moved = |reads: &str| {
         let ignored = [(".gitignore", "gen.out\n*.log\n"), ("run.log", "one\n")];
-        let project = reading(
-            reads,
-            "['sh', 's/gen.sh', 'RAN']",
-            "echo > gen.out",
-            &ignored,
-        );
+        let project = reading(reads, RUN, "echo > gen.out", &ignored);
         assert_eq!(project.make(), ["gen"], "{reads}");
         assert_eq!(project.make(), NONE, "{reads}");
         project.write("run.log", "two\n");
@@ -121,9 +114,9 @@ fn a_file_that_git_ignores_counts_only_by_its_full_name() {
         let due = project.due().first().map(|(_, why)| why.clone());
         (due, selected.get("gen").cloned())
     };
-    assert_eq!(moved("reads = ['**']"), (None, None));
+    assert_eq!(moved("reads: ['**']"), (None, None));
     let due = Some("`run.log` changed".to_owned());
-    let named = moved("reads = ['**', 'run.log']");
+    let named = moved("reads: ['**', run.log]");
     assert_eq!(named, (due, Some("run.log".to_owned())));
 }
 
@@ -151,7 +144,7 @@ fn a_link_to_a_folder_counts_by_where_it_leads_when_every_file_counts() {
     }
     let script = "tool=$(cat in).sh\nsh s/$tool > gen.out";
     let files = [("s/one.sh", "echo 1\n"), ("a/x", ""), ("b/x", "")];
-    let project = reading("language = 'python'", RUN, script, &files);
+    let project = reading("language: python", RUN, script, &files);
     let link = project.path("link");
     std::os::unix::fs::symlink("a", &link).unwrap();
     assert_eq!(project.make(), ["gen"]);

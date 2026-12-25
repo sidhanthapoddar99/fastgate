@@ -6,7 +6,7 @@ use super::disk_image::{Files, Recorder};
 use super::story::{Story, is_told};
 use crate::model::*;
 use crate::tests::fold_while;
-use crate::tests::play::children::each_seed;
+use crate::tests::play::children::{Plays, each_seed};
 use crate::tests::play::dice::Dice;
 use crate::{Graph, RunGraph};
 use std::cell::RefCell;
@@ -121,7 +121,11 @@ impl Run {
 fn an_end_at_any_step_leaves_what_was_confirmed() {
     let test = "tests::ends::power::an_end_at_any_step_leaves_what_was_confirmed";
     let (mut folds, mut during) = (0, 0);
-    let played = each_seed(test, 8, |seed| {
+    let plays = Plays {
+        all: 8,
+        together: 1,
+    };
+    let played = each_seed(test, &plays, |seed| {
         let mut dice = Dice::new(seed + 1000);
         let story = Story::new(&mut dice, 40);
         let run = Run::new(&story, Files::new(), 0, 40, &mut dice);
@@ -141,7 +145,11 @@ fn an_end_at_any_step_leaves_what_was_confirmed() {
 #[test]
 fn a_graph_goes_on_after_one_end_after_another() {
     let test = "tests::ends::power::a_graph_goes_on_after_one_end_after_another";
-    each_seed(test, 24, |seed| {
+    let plays = Plays {
+        all: 24,
+        together: 1,
+    };
+    each_seed(test, &plays, |seed| {
         let mut dice = Dice::new(seed + 2000);
         let story = Story::new(&mut dice, 120);
         let (mut files, mut holds, mut before) = (Files::new(), 0, 0);

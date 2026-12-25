@@ -2,15 +2,13 @@
 //! folder, and no pass outlives a change of that toolchain.
 
 use super::shared::LINT;
-use super::{CLIPPY_CONFIG, clippy_workspace, commit_workspace, host_triple, run_native_json_with};
-use crate::common::{Sample, host_rustup_home, write_test_project};
+use super::{clippy_workspace, commit_workspace, host_triple, run_native_json_with, sources};
+use crate::common::{Sample, host_rustup_home};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
-
-const FORMAT: &str = "\n[target.format]\nboundary = \"sources\"\nrunner = \"rustfmt\"\nrung = \"format\"\nfollows = [\"test\"]\ntimeout = \"30s\"\n";
 
 fn script(at: &Path, text: &str) {
     fs::write(at, format!("#!/bin/sh\n{text}\n")).unwrap();
@@ -36,8 +34,8 @@ impl Machine {
         let host = host_triple(&sample);
         let root = sample.dir.path();
         fs::remove_file(root.join("rust-toolchain.toml")).unwrap();
-        let config = format!("{CLIPPY_CONFIG}{FORMAT}");
-        write_test_project(root.join("fastgate.toml"), config).unwrap();
+        // The lint and the format check.
+        sample.config(&[("boundaries/sources.yaml", &sources("typecheck: false\n"))]);
         commit_workspace(root);
         let real = Path::new(&host_rustup_home()).join(format!("toolchains/1.100.1-{host}"));
         let machine = Self {
@@ -118,12 +116,15 @@ impl Machine {
 #[test]
 fn no_pass_answers_after_an_update_of_the_toolchain_it_came_from() {
     let machine = Machine::new();
-    let named = |names: &[&str]| names.iter().map(|&name| name.to_owned()).collect();
-    assert_eq!(machine.ran(), named(&["clippy", "format"]));
+    let named = |names: &[&str]| {
+        let own = names.iter().map(|name| format!("sources.{name}"));
+        own.collect()
+    };
+    assert_eq!(machine.ran(), named(&["lint", "format"]));
     for (program, lose) in [
-        ("clippy-driver", &["clippy"][..]),
+        ("clippy-driver", &["lint"][..]),
         ("rustfmt", &["format"]),
-        ("rustc", &["clippy", "format"]),
+        ("rustc", &["lint", "format"]),
     ] {
         assert_eq!(machine.ran(), named(&[]), "before {program}");
         machine.program("stable", program, "another release");

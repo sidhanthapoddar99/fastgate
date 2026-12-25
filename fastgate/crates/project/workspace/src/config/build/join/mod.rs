@@ -10,10 +10,7 @@
 mod parallel;
 mod settings;
 
-pub use parallel::{
-    is_wide_parallel_key, names, reads_table, runs_tests, tables_meet, wide_parallel_paths,
-    wide_parallel_tables,
-};
+pub use parallel::wide_parallel_paths;
 pub use settings::{wide_budget_paths, wide_clippy_all_targets_paths, wide_clippy_no_deps_paths};
 
 use crate::config::load::{Layer, LayerKind, shared};
@@ -22,7 +19,7 @@ use crate::config::tree::{Node, Value};
 use serde::Serialize;
 use std::borrow::Cow;
 
-/// One value and where it was set, for `config explain <target> <key>`.
+/// One value and where it was set, for a run's report.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Place {
     pub value: serde_json::Value,
@@ -65,8 +62,7 @@ pub struct Spec<'a> {
     pub in_group_key: bool,
 }
 
-/// Logical precedence layers (lowest first), with `Project` + `Include` grouped into one logical
-/// layer without cloning their trees.
+/// The layers that set something, lowest first, borrowing project trees without cloning.
 pub struct Resolver<'a> {
     layers: Vec<(LayerKind, Vec<Cow<'a, Node>>)>,
 }
@@ -76,33 +72,17 @@ fn layer_at<'n>(trees: &'n [Cow<'_, Node>], path: &[&str]) -> Option<&'n Node> {
 }
 
 impl<'l> Resolver<'l> {
-    /// Builds logical layers from `Loaded.layers`, grouping `Project` and `Include` into a single
-    /// project layer, one person's local files into another, and keeping only shared sections from `Global`.
+    /// Takes the layers of `Loaded.layers` that hold settings, and of this computer's only what
+    /// projects share with it.
     pub fn new(layers: &'l [Layer]) -> Self {
-        let mut out: Vec<(LayerKind, Vec<Cow<'l, Node>>)> = Vec::new();
-        for layer in layers {
-            match layer.kind {
-                LayerKind::Reserve => {}
-                LayerKind::Global => {
-                    out.push((LayerKind::Global, vec![Cow::Owned(shared(&layer.tree))]));
-                }
-                LayerKind::Project | LayerKind::Include | LayerKind::Local => {
-                    let kind = match layer.kind {
-                        LayerKind::Local => LayerKind::Local,
-                        _ => LayerKind::Project,
-                    };
-                    if let Some((_, part)) = out.last_mut().filter(|(k, _)| *k == kind) {
-                        part.push(Cow::Borrowed(&layer.tree));
-                    } else {
-                        out.push((kind, vec![Cow::Borrowed(&layer.tree)]));
-                    }
-                }
-                LayerKind::Extra | LayerKind::Env | LayerKind::Flags => {
-                    out.push((layer.kind.clone(), vec![Cow::Borrowed(&layer.tree)]));
-                }
-            }
+        let layers = layers.iter().filter_map(|layer| match layer.kind {
+            LayerKind::Global => Some((LayerKind::Global, vec![Cow::Owned(shared(&layer.tree))])),
+            LayerKind::Project => Some((LayerKind::Project, vec![Cow::Borrowed(&layer.tree)])),
+            LayerKind::Reserve | LayerKind::Include => None,
+        });
+        Self {
+            layers: layers.collect(),
         }
-        Self { layers: out }
     }
 
     /// Resolves one setting by the join rule, returning the winning tree node (if any file/env/flag

@@ -1,9 +1,0 @@
-paths = [
-    "discovery/linode/*",
-    "discovery/linode/testdata/**",
-]
-uses = ["pkg-discovery-refresh"]
-
-[target.go-discovery-linode]
-runner = "go"
-packages = ["./discovery/linode"]

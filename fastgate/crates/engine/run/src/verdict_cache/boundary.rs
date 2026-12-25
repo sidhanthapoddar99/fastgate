@@ -15,10 +15,9 @@ pub(super) use audit::Steps;
 pub use audit::{Audit, Unclaimed};
 pub use compiled::warning as compiled_warning;
 pub(super) use learned::Recorded;
-pub(super) use notice::gap_text;
 pub(super) use watch::Watch;
 
-use super::{Pending, Run, always_runs, around, reach::starts};
+use super::{Pending, Run, always_runs, reach::starts};
 use crate::session::TargetReport;
 use crate::verdict::TargetStatus;
 use fastgate_cache::Unkeyable;
@@ -111,26 +110,8 @@ impl Contracts {
     }
 
     fn check(&self, loaded: &Loaded, repo: &Repo, target: &str) -> Result<(), Unkeyable> {
-        if let Some(files) = loaded.declaring(target) {
-            let mut files = files.into_iter();
-            return files.try_for_each(|file| self.is_committed((loaded, repo), file));
-        }
-        for layer in &loaded.layers {
-            let scopes = ["boundaries", "boundary", "include", "ignore"]
-                .iter()
-                .any(|key| layer.tree.at(&[key]).is_some());
-            let assigns = ["boundary", "reads", "rewrites"]
-                .iter()
-                .any(|key| layer.tree.at(&["target", target, key]).is_some());
-            let excludes = ["data-names"]
-                .iter()
-                .any(|key| layer.tree.at(&["cache", key]).is_some());
-            if !scopes && !assigns && !excludes && layer.file.as_ref() != Some(&loaded.file) {
-                continue;
-            }
-            self.is_committed((loaded, repo), layer.file.as_deref())?;
-        }
-        Ok(())
+        let mut files = loaded.declaring(target).into_iter();
+        files.try_for_each(|file| self.is_committed((loaded, repo), file))
     }
 
     /// Whether a file that says what a key counts is the one at `HEAD`. `None` is no file at all.
@@ -212,8 +193,11 @@ pub fn ctest_warning<'t>(
         let RunKind::Command { argv, .. } = &run.kind else {
             return false;
         };
-        let steps = run.needs.iter().filter_map(|s| loaded.config.steps.get(s));
-        let mut calls = steps.map(|step| &step.argv).chain([argv]);
+        let prereqs = loaded.config.prerequisites(name);
+        let mut calls = prereqs
+            .into_iter()
+            .flat_map(|(_, prereq)| prereq.run_commands())
+            .chain([argv.as_slice()]);
         let keeps = loaded.config.reuse != Reuse::Nothing && !always_runs(loaded, name);
         keeps && calls.any(|words| starts(words, "ctest"))
     };
@@ -260,12 +244,11 @@ impl Run<'_> {
         pending.watch = Watch::plan(root, whole.uncovered(), (&start.outputs, makes), &reach);
     }
 
-    /// Whether a step before `target` says that it makes the file at an absolute path.
+    /// Whether a step or recipe before `target` says that it makes the file at an absolute path.
     pub(super) fn step_makes(&self, target: &str) -> impl Fn(&Path) -> bool + use<> {
         let config = &self.loaded.config;
         let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
-        let steps = (config.runs.get(target)).map(|run| around::steps(config, above, run));
-        let made = around::made(&steps.unwrap_or_default());
+        let made = config.made_patterns(target, above);
         let makes = fastgate_cache::declared::maker(&self.loaded.root, &made).ok();
         move |path| makes.as_ref().is_some_and(|makes| makes(path))
     }
@@ -362,7 +345,7 @@ impl Run<'_> {
 
     /// The first of `paths`, which the watch on `target` saw, that neither its key nor what its
     /// build read holds.
-    pub(super) fn beside<'o>(
+    fn beside<'o>(
         &self,
         target: &TargetReport,
         pending: &Pending,
@@ -384,19 +367,30 @@ impl Run<'_> {
         beside.map(PathBuf::as_path)
     }
 
-    /// Takes out each file that a recipe wrote meanwhile for which `target` does not wait. The recipe
-    /// runs beside it and opens its files itself, and the watch does not see who opened one.
-    fn leave_to_others(&self, target: &str, observed: &mut Observed) {
-        let others = self.loaded.config.recipes.made_by_others(target);
+    /// Takes out what others open beside `target`, because the watch does not see who opened a file:
+    /// each one that a recipe wrote meanwhile for which `target` does not wait, and, where no boundary
+    /// of `target` holds it, each one of a recipe that a target beside it waits for.
+    fn leave_to_others(&self, target: &str, pending: &Pending, observed: &mut Observed) {
+        let recipes = &self.loaded.config.recipes;
+        let others = recipes.made_by_others(target);
         let theirs = |path: &Path| self.own(path).is_some_and(|own| others.holds(&own));
         observed.changed.retain(|path| !theirs(path));
+        if self.beside.is_empty() || !pending.before.computed.is_empty() {
+            return;
+        }
+        let beside = recipes.made_beside(target, &self.beside);
+        let repo = &self.place.repo;
+        let reach = watch::Reach::named(self.loaded, &repo.prefix, target);
+        let theirs = |path: &Path| self.own(path).is_some_and(|own| beside.holds(&own));
+        let named = |path: &Path| path.strip_prefix(&repo.top).is_ok_and(|at| reach.owns(at));
+        observed.stable.retain(|path| !theirs(path) || named(path));
     }
 
     /// What the watch on `target` adds to its pass, and why the run stores none, if so. Only a
     /// passing target can store a pass, so only its watch costs a stamp or a warning.
     fn conclude_watch(&mut self, target: &TargetReport, pending: &mut Pending) -> Option<Withheld> {
         let mut observed = std::mem::take(&mut pending.watch).observed()?;
-        self.leave_to_others(&target.name, &mut observed);
+        self.leave_to_others(&target.name, pending, &mut observed);
         if target.status != TargetStatus::Passed {
             let opened = observed.stable.iter().chain(&observed.changed);
             pending.unread |= self.beside(target, pending, opened).is_some();
@@ -411,18 +405,24 @@ impl Run<'_> {
             Err(why) => return Some(Withheld::new(format!("{why}, so no pass is stored"))),
         };
         let root = pending.before.files.root();
-        let view = observed::View {
-            redactor: self.redactor(),
-            root,
-            claims: &|path| {
-                let listed = |own| pending.before.files.lists(own);
-                claims.holds(path)
-                    || self.excluded_read(path)
-                    || fastgate_base::ignored::build_state(path)
-                    || path.strip_prefix(root).is_ok_and(listed)
-            },
+        let mut done = {
+            let made = self.counts_made(&target.name);
+            // A recipe output is already counted by the recipe's fact when read unchanged;
+            // if modified during the test itself, it stays in `observed.changed` so FG6038 names it.
+            observed.stable.retain(|path| !made(path));
+            let view = observed::View {
+                redactor: self.redactor(),
+                root,
+                claims: &|path| {
+                    let listed = |own| pending.before.files.lists(own);
+                    claims.holds(path)
+                        || self.excluded_read(path)
+                        || fastgate_base::ignored::build_state(path)
+                        || path.strip_prefix(root).is_ok_and(listed)
+                },
+            };
+            observed::conclude(observed, &view, observed::BOUND)
         };
-        let mut done = observed::conclude(observed, &view, observed::BOUND);
         if let Some(stamped) = &mut done.stamped {
             let (count, first) = self.unnamed(&target.name, (root, &done.learned));
             stamped.count = count;

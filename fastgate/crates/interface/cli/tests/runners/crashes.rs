@@ -40,7 +40,7 @@ fn a_rust_test_that_crashes_failed() {
          #[test] fn overflows() { fn f(n: u64) -> u64 { std::hint::black_box([n; 99]); f(n + 1) + 1 } f(0); }\n\
          #[test] fn passes() {}\n",
     );
-    let (exit, rows, doc) = run(&sample, "rust");
+    let (exit, rows, doc) = run(&sample, "rust.unit");
     assert_eq!(exit, 1, "{doc:#}");
     let names = ["aborts", "exits", "overflows"];
     let names = names.map(|name| failed(&format!("fork-fixture {name}")));
@@ -55,7 +55,7 @@ fn a_rust_test_that_crashes_failed() {
 #[test]
 fn a_rust_test_that_something_killed_has_no_result() {
     let sample = project(&format!("#[test] fn killed() {{ {KILLED} }}\n"));
-    let (exit, rows, doc) = run(&sample, "rust");
+    let (exit, rows, doc) = run(&sample, "rust.unit");
     assert_eq!(exit, 3, "{doc:#}");
     assert_eq!(rows[0].1, "no_result", "{doc:#}");
     assert!(
@@ -64,20 +64,19 @@ fn a_rust_test_that_something_killed_has_no_result() {
     );
 }
 
+/// One command as a whole, once for each file, and once for each file with a report.
+const DIES: &str = "\
+paths: ['**']
+custom:
+  whole: { type: test, run: [./dies.sh] }
+  files: { type: test, each: ['*.spec'], run: [./dies.sh, '{file}'] }
+  reports: { type: test, each: ['*.spec'], run: [./dies.sh, '{file}'], report: junit }
+";
+
 #[test]
 fn a_command_that_crashes_failed_and_one_that_is_killed_has_no_result() {
-    let sample = Sample::new();
+    let sample = Sample::with_config(&[("boundaries/app.yaml", DIES)]);
     let root = sample.dir.path();
-    sample.write(
-        "fastgate.toml",
-        &crate::common::bounded(
-            "[target.whole]\nrunner = 'command'\ncommand = ['./dies.sh']\n\
-         [target.files]\nrunner = 'command'\n\
-         per-file = { files = ['*.spec'], command = ['./dies.sh', '{file}'] }\n\
-         [target.reports]\nrunner = 'command'\njunit = true\n\
-         per-file = { files = ['*.spec'], command = ['./dies.sh', '{file}'] }\n",
-        ),
-    );
     sample.write("a.spec", "");
     for (signal, want, why) in [("ABRT", 1, "failed"), ("KILL", 3, "no_result")] {
         write_script(
@@ -86,20 +85,20 @@ fn a_command_that_crashes_failed_and_one_that_is_killed_has_no_result() {
         );
         commit(root, signal);
         for (target, case) in [
-            ("whole", "whole"),
-            ("files", "a.spec"),
-            ("reports", "a.spec"),
+            ("app.whole", "app.whole"),
+            ("app.files", "a.spec"),
+            ("app.reports", "a.spec"),
         ] {
             let (exit, rows, doc) = run(&sample, target);
             assert_eq!(exit, want, "{target} {signal}: {doc:#}");
             assert_eq!(rows[0].0, case, "{doc:#}");
-            // The whole command is the target, whose own fault says that its failure proves nothing.
-            if target != "whole" {
+            // The whole command is the check, whose own fault says that its failure proves nothing.
+            if target != "app.whole" {
                 assert_eq!(rows[0].1, why, "{target} {signal}: {doc:#}");
             }
             let named = doc.to_string().contains(&format!("SIG{signal}"));
             assert!(
-                named || target == "reports" && want == 3,
+                named || target == "app.reports" && want == 3,
                 "{target}: {doc:#}"
             );
         }

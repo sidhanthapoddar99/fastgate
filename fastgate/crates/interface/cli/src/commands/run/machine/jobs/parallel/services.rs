@@ -40,7 +40,6 @@ impl Driver<'_, '_> {
             grant.memory(),
             false,
             self.work.filter,
-            grant.case_copies(),
         )
         .map_err(fault)
     }

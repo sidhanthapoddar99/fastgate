@@ -113,7 +113,8 @@ impl Work<'_> {
             _ => {}
         }
         let run = self.loaded.config.runs.get(leaf);
-        let cases = cases.filter(|_| run.is_some_and(may_narrow));
+        let cases =
+            cases.filter(|_| run.is_some_and(|run| may_narrow(&self.loaded.config, leaf, run)));
         let packages = |cases: &BTreeSet<String>| {
             let packages = cases.iter().map(|case| package_of(case).to_owned());
             packages.collect::<BTreeSet<_>>()
@@ -129,15 +130,11 @@ impl Work<'_> {
         })
     }
 
-    /// What a green end of all of `name` proves: its parts, and each target that a full run leaves to
-    /// it, with the parts of that.
+    /// What a green end of all of `name` proves: its parts.
     fn proved<'e>(&'e self, name: &'e str) -> Vec<End<'e>> {
-        let targets = self.loaded.config.model.targets.iter();
-        let covered =
-            targets.filter(|(_, target)| target.covered_by.iter().any(|by| by.name == name));
-        std::iter::once(name)
-            .chain(covered.map(|(name, _)| name.as_str()))
-            .flat_map(|name| self.loaded.config.execution_names(name))
+        self.loaded
+            .config
+            .execution_names(name)
             .map(|check| End::green(check, None))
             .collect()
     }

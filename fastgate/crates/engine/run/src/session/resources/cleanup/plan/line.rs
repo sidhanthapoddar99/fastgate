@@ -241,10 +241,10 @@ fn check_service(
         .chain(&spec.stop)
         .map(|l| (l, has_run));
     let lines = spec
-        .identity
+        .prepare
         .iter()
-        .map(|l| (l, false))
-        .chain(spec.prepare.iter().enumerate().map(|(i, l)| (l, i > 0)))
+        .enumerate()
+        .map(|(i, l)| (l, i > 0))
         .chain(later);
     for (line, may_be_built) in lines {
         let wrapped = (service.wrap_len > 0)

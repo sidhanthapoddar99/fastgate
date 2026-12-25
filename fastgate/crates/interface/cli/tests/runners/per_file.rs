@@ -4,12 +4,18 @@ use crate::common::{LIGHT_JOBS, Sample, code, git, guard_off, stderr};
 use serde_json::Value;
 use std::fs;
 
-const TARGET: &str = r#"
-[target.t]
-runner = "command"
-parallel = true
-per-file = { files = ["specs/*.spec"], command = ["/bin/sh", "run.sh", "{file}"] }
-"#;
+/// The boundary `app`, whose check `app.t` has no `reads`, so each run launches its files.
+const APP: &str = "\
+paths: ['**']
+custom:
+  t:
+    type: test
+    each: [specs/*.spec]
+    run: [/bin/sh, run.sh, '{file}']
+    parallel: true
+";
+/// The line that adds a report of each file.
+const REPORT: &str = "    report: junit\n";
 
 const SCRIPT: &str = r#"
 read -r expected < "$1" || exit 2
@@ -32,7 +38,7 @@ printf '<testsuite><testcase name="same" time="0.01">%s</testcase><testcase name
 test "$expected" != fail
 "#;
 
-fn fixture(config: &str, script: &str) -> Sample {
+fn fixture(boundary: &str, script: &str) -> Sample {
     let sample = Sample::in_target_dir();
     let root = sample.dir.path();
     fs::create_dir(root.join("specs")).unwrap();
@@ -41,25 +47,15 @@ fn fixture(config: &str, script: &str) -> Sample {
     }
     fs::write(root.join("shared.txt"), "pass\n").unwrap();
     fs::write(root.join("run.sh"), script).unwrap();
-    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
-    git(
-        root,
-        &[
-            "add",
-            "fastgate.toml",
-            ".fastgate",
-            "run.sh",
-            "shared.txt",
-            "specs",
-        ],
-    );
+    sample.config(&[("boundaries/app.yaml", boundary)]);
+    git(root, &["add", ".fastgate", "run.sh", "shared.txt", "specs"]);
     fs::write(root.join("specs/untracked.spec"), "fail\n").unwrap();
     sample
 }
 
 #[track_caller]
 fn run(sample: &Sample, extra: &[&str], exit: i32) -> Value {
-    let args = [&["run", "t"][..], extra].concat();
+    let args = [&["run", "app.t"][..], extra].concat();
     invoke(sample, &args, exit)
 }
 
@@ -89,7 +85,7 @@ fn assert_launches(doc: &Value, expected: &[&str]) {
 
 #[test]
 fn three_tracked_files_launch_once_each_and_filter_by_the_file_label() {
-    let sample = fixture(TARGET, SCRIPT);
+    let sample = fixture(APP, SCRIPT);
     let full = run(&sample, &[], 0);
     assert_eq!(full["cases"]["selected"], 3, "{full}");
     assert_eq!(full["cases"]["passed"], 3, "{full}");
@@ -107,7 +103,7 @@ fn a_file_added_during_a_cold_run_invalidates_the_inventory() {
         return;
     }
     let sample = fixture(
-        TARGET,
+        APP,
         r#"
 case "${1##*/}" in
     a.spec) /usr/bin/git add -- specs/untracked.spec || exit 2 ;;
@@ -131,7 +127,7 @@ esac
 
 #[test]
 fn a_deleted_file_leaves_the_inventory_even_before_staging_the_deletion() {
-    let sample = fixture(TARGET, SCRIPT);
+    let sample = fixture(APP, SCRIPT);
     fs::remove_file(sample.dir.path().join("specs/b spaced.spec")).unwrap();
     let doc = run(&sample, &[], 0);
     assert_eq!(doc["cases"]["selected"], 2, "{doc}");
@@ -141,7 +137,7 @@ fn a_deleted_file_leaves_the_inventory_even_before_staging_the_deletion() {
 
 #[test]
 fn the_per_file_command_requires_the_file_placeholder() {
-    let sample = fixture(&TARGET.replace("{file}", "fixed.spec"), SCRIPT);
+    let sample = fixture(&APP.replace("{file}", "fixed.spec"), SCRIPT);
     let doc = run(&sample, &[], 2);
     assert!(
         doc["diagnostics"].as_array().unwrap().iter().any(|diag| {
@@ -155,7 +151,7 @@ fn the_per_file_command_requires_the_file_placeholder() {
 
 #[test]
 fn per_file_junit_reports_preserve_file_grain_and_cannot_supply_a_peer_report() {
-    let sample = fixture(&format!("{TARGET}junit = true\n"), JUNIT);
+    let sample = fixture(&format!("{APP}{REPORT}"), JUNIT);
     let full = run(&sample, &[], 0);
     assert_eq!(full["cases"]["selected"], 3, "{full}");
     assert_eq!(full["cases"]["passed"], 3, "{full}");
@@ -178,7 +174,7 @@ fn per_file_junit_reports_preserve_file_grain_and_cannot_supply_a_peer_report() 
 #[test]
 fn a_valid_skipped_file_is_counted_beside_the_passing_files() {
     let sample = fixture(
-        &format!("{TARGET}junit = true\n"),
+        &format!("{APP}{REPORT}"),
         r#"
 read -r expected < "$1" || exit 2
 case "$expected" in
@@ -210,10 +206,7 @@ printf '<testsuite>%s</testsuite>\n' "$row" > "$FASTGATE_JUNIT"
 
 #[test]
 fn fail_fast_does_not_launch_the_files_after_a_verified_failure() {
-    let sample = fixture(
-        &TARGET.replace("parallel = true", "parallel = false"),
-        SCRIPT,
-    );
+    let sample = fixture(&APP.replace("parallel: true", "parallel: false"), SCRIPT);
     fs::write(sample.dir.path().join("specs/a.spec"), "fail\n").unwrap();
     let stopped = run(&sample, &[], 1);
     assert_launches(&stopped, &["a.spec"]);

@@ -1,18 +1,16 @@
-//! Explicit rules and the reverse dependency edges of project boundaries.
+//! The boundaries of the selection model: their paths and their reverse dependency edges.
 
 use super::names::check_name;
 use super::resolve::location;
-use crate::boundary::Filter;
 use crate::config::de::{Sourced, closest};
-use crate::config::keys::project::{ProjectFile, RuleDef};
-use crate::select::model::{Group, Name};
-use crate::select::{GroupEdges, Model, Pattern, Rule, RuleAction, RuleOrigin, Rung};
+use crate::config::keys::project::ProjectFile;
+use crate::select::{Boundary, Model, Name, Pattern, Rule, Rung};
+use fastgate_diag::Diagnostic;
 use fastgate_diag::codes::config::BOUNDARY_BAD;
-use fastgate_diag::{Diagnostic, codes};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Each boundary reaches its own test targets and the boundaries that use it. Non-test units
-/// follow the resulting groups without entering the test plan themselves.
+/// follow the boundaries without entering the test plan themselves.
 pub(super) fn boundaries(file: &ProjectFile, model: &mut Model, faults: &mut Vec<Diagnostic>) {
     if file.boundary.is_empty() {
         return;
@@ -24,11 +22,10 @@ pub(super) fn boundaries(file: &ProjectFile, model: &mut Model, faults: &mut Vec
         if let Some(list) = &boundary.value.resources {
             super::resources::references(file, list, faults);
         }
-        if file.target.contains_key(name) || file.group.contains_key(name) {
-            faults.push(boundary.diagnostic(
-                &BOUNDARY_BAD,
-                format!("a target or group is already named `{name}`"),
-            ));
+        if file.target.contains_key(name) {
+            faults.push(
+                boundary.diagnostic(&BOUNDARY_BAD, format!("a target is already named `{name}`")),
+            );
         }
         if boundary.value.paths.is_empty() {
             faults.push(boundary.child_diagnostic(
@@ -38,30 +35,17 @@ pub(super) fn boundaries(file: &ProjectFile, model: &mut Model, faults: &mut Vec
             ));
         }
         let source = location(boundary, faults);
-        let (ignore, include) = Filter::globs(file, &boundary.value);
         for (paths, taken_back) in ordered(&boundary.value.paths) {
             model.rules.push(Rule {
+                boundary: name.clone(),
                 paths: patterns(&paths, faults),
                 except: patterns(&taken_back, faults),
-                action: RuleAction::Owner(name.clone()),
-                origin: RuleOrigin::Boundary {
-                    name: name.clone(),
-                    ignore: ignore.clone(),
-                    include: include.clone(),
-                    docs: Filter::docs(file, &boundary.value),
-                },
                 source: source.clone(),
             });
         }
-        let edges = GroupEdges::Reaches(users.remove(name).unwrap_or_default());
-        model.groups.insert(
-            name.clone(),
-            Group {
-                edges,
-                source,
-                description: None,
-            },
-        );
+        let reaches = users.remove(name).unwrap_or_default();
+        let boundary = Boundary { reaches, source };
+        model.boundaries.insert(name.clone(), boundary);
     }
 }
 
@@ -171,43 +155,4 @@ pub(super) fn patterns(globs: &[Sourced<String>], faults: &mut Vec<Diagnostic>) 
             source: location(g, faults),
         })
         .collect()
-}
-
-/// The one action a rule takes: `owner = "<name>"` or `ignore = true`. `ignore = false` is an
-/// error, not an absent key, because a rule that says what it does not do is a guess.
-fn rule_action(rule: &Sourced<RuleDef>, faults: &mut Vec<Diagnostic>) -> Option<RuleAction> {
-    let def = &rule.value;
-    if let Some(ignore) = def.ignore.as_ref().filter(|i| !i.value) {
-        faults.push(ignore.diagnostic(
-            &codes::config::BAD_VALUE,
-            "can only be `true`; to give the paths an owner, set `owner` and leave `ignore` out",
-        ));
-        return None;
-    }
-    let why = match (&def.owner, &def.ignore) {
-        (Some(owner), None) => return Some(RuleAction::Owner(owner.value.clone())),
-        (None, Some(_)) => return Some(RuleAction::Ignore),
-        (Some(_), Some(_)) => "the rule sets both `owner` and `ignore = true`; keep one",
-        (None, None) => "the rule sets neither `owner` nor `ignore = true`",
-    };
-    faults.push(rule.diagnostic(&codes::config::RULE_ACTION, why));
-    None
-}
-
-pub(super) fn explicit_rule(rule: &Sourced<RuleDef>, faults: &mut Vec<Diagnostic>) -> Option<Rule> {
-    let def = &rule.value;
-    if def.paths.is_empty() {
-        faults.push(rule.diagnostic(
-            &codes::config::BAD_VALUE,
-            "`paths` is empty; a rule needs at least one glob",
-        ));
-    }
-    let action = rule_action(rule, faults)?;
-    Some(Rule {
-        paths: patterns(&def.paths, faults),
-        except: patterns(&def.except, faults),
-        action,
-        origin: RuleOrigin::Explicit,
-        source: location(rule, faults),
-    })
 }

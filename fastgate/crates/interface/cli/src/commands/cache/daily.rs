@@ -133,7 +133,7 @@ pub(crate) struct AfterAnswer {
 }
 
 impl AfterAnswer {
-    /// The starter leaves the project pass limit and any Cargo cleanup with the frame.
+    /// The starter leaves the limit of the passes and any Cargo cleanup with the frame.
     /// A worker leaves none, because its starter gives the answer.
     pub(crate) fn leave(
         ctx: &Ctx<'_>,
@@ -149,7 +149,7 @@ impl AfterAnswer {
         let _ = place.set(Self {
             home: home.clone(),
             project: project.clone(),
-            pass_limit: loaded.project.retention.max_pass_bytes,
+            pass_limit: loaded.pass_limit(),
             root: loaded.root.clone(),
             runs: runs.into_iter().cloned().collect(),
             made_room: OnceLock::new(),

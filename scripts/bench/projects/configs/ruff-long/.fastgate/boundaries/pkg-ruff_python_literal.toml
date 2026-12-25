@@ -1,7 +1,0 @@
-paths = ["crates/ruff_python_literal/**"]
-uses = ["pkg-ruff_python_ast"]
-
-[target.ruff_python_literal]
-runner = "rust"
-packages = ["ruff_python_literal"]
-lib = true

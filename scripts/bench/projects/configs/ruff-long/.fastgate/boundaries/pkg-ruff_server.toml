@@ -1,8 +1,0 @@
-paths = ["crates/ruff_server/**"]
-uses = ["pkg-ruff_markdown"]
-
-[target.ruff_server]
-runner = "rust"
-packages = ["ruff_server"]
-lib = true
-tests = true

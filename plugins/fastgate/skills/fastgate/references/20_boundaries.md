@@ -53,9 +53,9 @@ language: typescript
 | `language` | `rust`, `python`, `typescript`, `javascript`, `go`, `c` (C and C++) or `csharp` |
 | `root` | where the code lies: the folder of its `Cargo.toml`, `pyproject.toml` or `package.json`, or a list. fastgate finds it by itself; write it when it picks the wrong one |
 | `platform` | Rust: the system that lint and type check look at, such as `wasm32-unknown-unknown`, for code that exists only there. Tests stay on this computer |
-| `recipes`, `resources`, `reads` | for all its groups of tests. A group's own are added. `reads` holds for `custom` too; a recipe or a service stands in the `custom` that needs it |
+| `recipes`, `resources`, `reads` | for all its groups of tests. A group's own are added. `reads` holds for `custom` too; a recipe or a service stands in the `custom` that needs it. `recipes` or `resources` at the top without any group of tests is an error at load |
 | `env` | variables for all its tests and `custom`. A group's own win, name by name |
-| `when`, `limit`, `case-limit`, `parallel`, `reuse`, `wrap` | the normal value for its tests and `custom`. A `custom` without `report` and `each` has no single tests, so `case-limit` is not for it |
+| `when`, `limit`, `case-limit`, `parallel`, `reuse`, `wrap` | the normal value for its tests and `custom`. `wrap: []` drops `checks.wrap` here. A `custom` without `report` and `each` has no single tests, so `case-limit` is not for it |
 | `target-dir` | Rust: Cargo's build folder for its tests |
 | `variables` | `{ keep: [NAME] }`: names of your shell that its tests and `custom` get, added to those of `checks` |
 | `lint`, `format`, `typecheck`, `test`, `custom` | the checks, below |
@@ -74,7 +74,7 @@ language: typescript
 - **The rules stay in the tool's own settings**, such as `ruff.toml`. fastgate has no key for them.
 - **A tool is looked for** in `node_modules/.bin` and `.venv/bin` at the code's root and above it, then on `PATH`.
 - **Boundaries share one run.** Those of one language with the same root, `flags` and `platform` are checked in one call, which names the packages of these boundaries. It is then called `lint.<root>`, such as `lint.backend`; `lint.rust` when the root is the main folder; `lint.web-python` when two languages share a root. `api.lint` finds it all the same.
-- Lint and format wait for nothing, so they take no `recipes`.
+- Lint and format wait for nothing, so they take no `recipes`. Only Rust's Clippy, which is lint and type check in one run, waits for `typecheck.recipes` (unless `typecheck: false`).
 - Before the first gate, format the whole project once with the tool itself. No check edits a file.
 
 ```yaml
@@ -92,7 +92,7 @@ typecheck:
 | `false` | all three | this check is off for the boundary |
 | `except` | all three | files that are not checked. An edit to one still runs the tests. Use it for a gap that the project accepts, such as generated code: without it, a changed file that no check saw stops the gate (FG9016) |
 | `flags` | all three | more words for the tool. Only options, no paths, and not those that fastgate sets: edits, report, exit code, threads. See below what each tool takes |
-| `also` | `lint`, `typecheck` | the same check once more, by name, with its own `flags`, `platform` and `features`. It takes nothing from the first one |
+| `also` | `lint`, `typecheck` | the same check once more, by name, with its own `flags`, `platform` and `features`. It takes nothing from the first one. A run that would make the same call as another one is not made: the other one answers for both names |
 | `platform`, `features`, `all-targets`, `no-deps` | `lint`, `typecheck` | Rust only |
 | `project` | `typecheck` | the project file of TypeScript, such as `web/tsconfig.check.json`, or a list of them. Normal: the `tsconfig.json` at the root of the code or above it |
 | `recipes` | `typecheck` | its own recipes. The ones at the top are for tests only. When it reads a file that a recipe makes and does not name the recipe, it gives no pass and says which one is missing |
@@ -137,7 +137,7 @@ fastgate does not leave a test out of one group because another one has it, so s
 
 - `test: false` says that fastgate should not run them, as `lint: false` does for lint. A gate still needs one test somewhere in the project, and a `custom` with `type: test` is one.
 - A `custom` with `type: test` in the boundary is an answer too, and so is a group of another boundary that runs the file.
-- **With groups under `test`, fastgate does not ask:** the groups say what runs. So look yourself that each test file is in one of them.
+- **With groups under `test`, a test file that no group takes warns with FG2069** in `fastgate check`, `gate` and `run`. Add its folder to a group's `files` (with `when: asked` if it runs only by name), or set `test: false`.
 
 **Which tests:**
 
@@ -165,7 +165,7 @@ fastgate does not leave a test out of one group because another one has it, so s
 | `flags` | more words for the test program, but none that fastgate sets itself, such as `--nocapture` or `--test-threads`. Not for Go |
 | `container-images` | images that the tests' own code starts, such as `["redis:8"]`. Without it such tests keep no pass (`04_reuse.md` § Containers) |
 
-**Only for an exception:** `description`, `root` (where the tests run; `files` still starts at the main folder; not for C), `limit`, `case-limit`, `parallel`, `reuse`, `wrap`, `build-type` (Rust, C, C#), `target-dir` (Rust), `runtime` (Vitest), `bunfig` and `isolate` (Bun), `split` (pytest), and `when`:
+**Only for an exception:** `description`, `root` (where the tests run; `files` still starts at the main folder; not for C), `limit`, `case-limit`, `parallel`, `reuse`, `wrap` (`[]` drops an outer `wrap`), `build-type` (Rust, C, C#), `target-dir` (Rust), `runtime` (Vitest), `bunfig` and `isolate` (Bun), `split` (pytest), and `when`:
 
 | `when` | The group runs |
 |---|---|
@@ -311,7 +311,7 @@ A JavaScript boundary takes these too. `javascript.yaml` holds only what differs
 | Key in `c.yaml` | Meaning |
 |---|---|
 | `preset` | a configure preset of `CMakePresets.json` |
-| `configure` | `flags`: more words for the configure call, such as `-DBUILD_TESTING=ON`, without `-B` and `-S`. `reads`, `looks`: what a program opens while CMake is configured |
+| `configure` | `flags`: more words for the configure call, such as `-DBUILD_TESTING=ON`, without `-B` and `-S`. `reads`, `looks`: what a program opens while CMake is configured. Name all that it opens or nothing: with none, an edit to any file configures again, and with some, only an edit to one of those does |
 | `build-type` | `Debug`, `Release` |
 | `share-compiles` | worktrees share compiled files. Normal `true`. `false` when a test opens files through `__FILE__` in a header |
 

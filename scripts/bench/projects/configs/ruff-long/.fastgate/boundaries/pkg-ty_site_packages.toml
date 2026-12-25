@@ -1,7 +1,0 @@
-paths = ["crates/ty_site_packages/**"]
-uses = ["pkg-ruff_db"]
-
-[target.ty_site_packages]
-runner = "rust"
-packages = ["ty_site_packages"]
-lib = true

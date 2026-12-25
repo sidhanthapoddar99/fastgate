@@ -1,6 +1,6 @@
-//! Which cases a Go target runs, and what it takes for them to pass.
+//! Which cases a Go check runs, and what it takes for them to pass.
 
-use super::{CONFIG, project, run};
+use super::{GO, config, project, run};
 use crate::common::write;
 use serde_json::Value;
 
@@ -17,9 +17,8 @@ fn goflags_cannot_leave_a_case_out() {
         "package fixture\nimport \"testing\"\nfunc TestLeftOut(t *testing.T) { t.Fatal(\"it ran\") }\n",
     );
     let dir = sample.dir.path();
-    let flags = "GOFLAGS = '-skip=^TestLeftOut$ -run=^TestNone$'";
-    let config = CONFIG.replace("GOFLAGS = ''", flags);
-    crate::common::write_project(dir.join("fastgate.toml"), config).expect("test selection");
+    let flags = "GOFLAGS: '-skip=^TestLeftOut$ -run=^TestNone$'";
+    config(&sample, &GO.replace("GOFLAGS: ''", flags));
     let (doc, exit) = run(&sample, dir, &[], &[]);
     assert_eq!(exit, 1, "{doc}");
     assert_eq!(doc["cases"]["failed"], 1, "{doc}");
@@ -27,7 +26,7 @@ fn goflags_cannot_leave_a_case_out() {
 }
 
 #[test]
-fn a_go_build_failure_fails_the_target_and_hides_no_other_result() {
+fn a_go_build_failure_fails_the_check_and_hides_no_other_result() {
     let broken =
         "package fixture\nimport \"testing\"\nfunc TestBroken(t *testing.T) { missing() }\n";
     let sample = project(broken);
@@ -58,7 +57,7 @@ fn a_go_case_that_skips_itself_is_counted_apart_and_never_passes() {
         assert_eq!(doc["cases"]["passed"], 1, "{doc}");
         assert_eq!(doc["cases"]["skipped"], 1, "{doc}");
         let (doc, exit) = run(&alone, alone.dir.path(), &[], &[]);
-        assert_ne!(exit, 0, "a target that only skipped proved nothing: {doc}");
+        assert_ne!(exit, 0, "a check that only skipped proved nothing: {doc}");
         assert_eq!(doc["cases"]["passed"], 0, "{doc}");
     }
     let name = "example.test/fixture TestSkipped";
@@ -107,7 +106,7 @@ fn a_case_that_started_and_never_ended_cannot_pass() {
 }
 
 #[test]
-fn a_target_that_ran_no_case_cannot_pass_and_one_silent_package_is_named() {
+fn a_check_that_ran_no_case_cannot_pass_and_one_silent_package_is_named() {
     let sample = project(&test_main("os.Exit(0)"));
     let dir = sample.dir.path();
     let (doc, exit) = run(&sample, dir, &[], &[]);
@@ -235,14 +234,13 @@ fn a_go_that_never_starts_its_tests_is_quoted() {
 }
 
 #[test]
-fn a_go_target_at_its_time_limit_names_the_test_that_ran() {
+fn a_go_check_at_its_time_limit_names_the_test_that_ran() {
     let sample = project(
         "package fixture\nimport \"testing\"\nfunc TestQuick(t *testing.T) {}\n\
          func TestHangs(t *testing.T) { select {} }\nfunc init() { go func() { select {} }() }\n",
     );
     let dir = sample.dir.path();
-    let config = CONFIG.replace("parallel = true", "parallel = true\ntimeout = '8s'");
-    crate::common::write_project(dir.join("fastgate.toml"), &config).expect("config");
+    config(&sample, &format!("{GO}limit: 8s\n"));
     let (doc, exit) = run(&sample, dir, &["--no-fail-fast"], &[]);
     assert_eq!(exit, 3, "{doc}");
     let ran = "ran until the stop: example.test/fixture TestHangs, for ";

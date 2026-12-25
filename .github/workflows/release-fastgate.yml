@@ -4,7 +4,8 @@
 #   v0.2.0-rc.1  builds, tries and gates the same way, and publishes nothing
 # The gate starts beside the builds, split over several machines: one runs the static rungs, and the
 # test rung is cut into shards named by test name filters, with a last shard that runs every test the
-# others leave. A macOS job runs the tests that only a Mac can run. Nothing is published unless every
+# others leave. One more machine runs the tests that start a real tool, such as pytest, which the
+# shards leave out. A macOS job runs the tests that only a Mac can run. Nothing is published unless every
 # part of the gate and the macOS job passed. A Windows job runs the exec and queue tests on real
 # Windows beside them, and does not block a release yet.
 # The systems ship in three groups, Linux, macOS and Windows, each on x86_64 and arm64. A group ships
@@ -284,6 +285,43 @@ jobs:
           retention-days: 7
           overwrite: true
 
+  # The tests that start a real pytest, Vitest, Jest, Bun, TypeScript or .NET SDK, in the versions that
+  # fastgate/live-tools/ pins. They are marked #[ignore], so the shards above leave them out.
+  gate-live:
+    needs: plan
+    name: gate tests with real tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      # The programs that the folder pins, beside those of .mise.toml.
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          working_directory: fastgate/live-tools
+      - run: *linger
+      - name: The pinned host toolchain
+        working-directory: fastgate
+        run: rustup toolchain install
+      - env:
+          RELEASE_SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          set -o pipefail
+          bash scripts/release/checks.sh live 2>&1 | tee "$RUNNER_TEMP/gate.log"
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gate-log-${{ needs.plan.outputs.attempt }}-live
+          path: ${{ runner.temp }}/gate.log
+          if-no-files-found: warn
+          retention-days: 7
+          overwrite: true
+
   # The Windows-gated tests of exec and queue on a real Windows machine. The test shards above run on
   # Linux, where these tests only compile. Nothing needs this job yet, so a flaky Windows test cannot
   # hold a release back; it joins the gate once it has been green on several releases.
@@ -353,16 +391,17 @@ jobs:
           retention-days: 7
           overwrite: true
 
-  # The one job of the gate publish needs: it runs only when the static job and every shard passed.
+  # The one job of the gate publish needs: it runs only when the static job, every shard and the tests
+  # with real tools passed.
   gate:
-    needs: [gate-static, gate-tests]
+    needs: [gate-static, gate-tests, gate-live]
     name: gate passed
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
     steps:
-      - run: echo "lint, typecheck, check and every test shard passed"
+      - run: echo "lint, typecheck, check, every test shard and the tests with real tools passed"
 
   groups:
     needs: [plan, try]

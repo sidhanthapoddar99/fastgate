@@ -553,7 +553,7 @@ impl<'a> Run<'a> {
         }
         let shared = SharedParts {
             environment: &environment,
-            configs: &self.configs,
+            configs: &[],
             inputs: before.inputs().stamps(),
             whole: Some(before.inputs().whole()),
             facts: &facts,

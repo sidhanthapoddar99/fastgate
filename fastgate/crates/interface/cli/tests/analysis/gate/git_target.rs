@@ -2,9 +2,7 @@
 //! inside it. A branch or commit needs a checkout to run its gate.
 
 use super::worker::{git_calls, recording_git};
-use super::{
-    Sample, code, fifo, fixture_for_linked_worktree, guard_off, statuses, with_test_command,
-};
+use super::{APP, Sample, app_with, code, fifo, fixture_for_linked_worktree, guard_off, statuses};
 use crate::common::busy::until_beside;
 use crate::common::{LIGHT_JOBS, git};
 use serde_json::Value;
@@ -35,8 +33,7 @@ impl Slotted {
         let sample = fixture_for_linked_worktree();
         let root = sample.dir.path();
         if let Some(command) = test_command {
-            crate::common::write_project(root.join("fastgate.toml"), with_test_command(command))
-                .unwrap();
+            sample.write(APP, &app_with(command));
         }
         git(root, &["commit", "-qam", "log nowhere"]);
         let slots = tempfile::tempdir().unwrap();
@@ -149,7 +146,7 @@ fn the_worktree_handoff_stays_out_of_the_targets_environment() {
     if guard_off() {
         return;
     }
-    let s = Slotted::new(Some(r#"test -z \"${_FASTGATE_GIT_RESOLVED+x}\""#));
+    let s = Slotted::new(Some(r#"test -z "${_FASTGATE_GIT_RESOLVED+x}""#));
     s.json_in(&s.slot, &["gate", "--all"], &[], 0);
 
     let args = ["gate", "--git", "slot-1", "--all"];

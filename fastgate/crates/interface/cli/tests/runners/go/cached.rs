@@ -1,6 +1,6 @@
 //! When Go answers a package from its saved result, and what fastgate makes of the answer.
 
-use super::{CONFIG, project, run};
+use super::{GO, config, project, run};
 use crate::common::{Sample, code, write};
 use serde_json::{Value, json};
 
@@ -24,19 +24,15 @@ fn an_unchanged_package_is_not_run_again_at_any_width() {
     let one = json!({"packages": 1, "cases": 1});
     assert_eq!(passes(&sample, &[]), Value::Null);
     assert_eq!(passes(&sample, &[]), one);
-    let narrow = CONFIG.replace("parallel = true", "parallel = false");
-    crate::common::write_project(sample.dir.path().join("fastgate.toml"), narrow)
-        .expect("another width");
+    config(&sample, &GO.replace("parallel: true", "parallel: false"));
     assert_eq!(passes(&sample, &[]), one);
     // Its time is of the first run, and the history holds it once.
-    let (times, out) = sample.json(&["times", "go"]);
+    let (times, out) = sample.json(&["times", "go.unit"]);
     assert_eq!(code(&out), 0, "{times}");
     assert_eq!(times["cases"][0]["runs"], 1, "{times}");
 
     // Under a `case-limit` below its time it is measured again.
-    let tight = CONFIG.replace("parallel = true", "parallel = true\nbudget = '30ms'");
-    crate::common::write_project(sample.dir.path().join("fastgate.toml"), tight)
-        .expect("a lower budget");
+    config(&sample, &format!("{GO}case-limit: 30ms\n"));
     let (doc, exit) = run(&sample, sample.dir.path(), &[], &[]);
     assert_ne!(exit, 0, "{doc}");
     assert!(doc["targets"][0]["cached_by_go"].is_null(), "{doc}");
@@ -78,28 +74,15 @@ fn a_changed_package_runs_and_the_others_do_not() {
     assert_eq!(doc["targets"][0]["cached_by_go"]["packages"], 1, "{doc}");
 }
 
-/// The parts run in workers of their own, and the target's row counts what Go answered in each.
+/// The modules run in workers of their own, and the check's row counts what Go answered in each.
 #[test]
-fn a_split_target_counts_what_go_answered_in_its_parts() {
+fn a_check_of_two_modules_counts_what_go_answered_in_both() {
     let sample = named("Split", "");
-    let split = "
-[target.go]
-runner = 'parts'
-parts = ['leaf', 'peer']
-[target.leaf]
-runner = 'go'
-selection = 'opt-in'
-[target.leaf.env]
-GOENV = 'off'
-GOFLAGS = ''
-GOTOOLCHAIN = 'local'
-[target.peer]
-runner = 'command'
-selection = 'opt-in'
-command = ['true']
-";
     let dir = sample.dir.path();
-    crate::common::write_project(dir.join("fastgate.toml"), split).expect("a split target");
+    write(dir, "peer/go.mod", "module example.test/peer\n\ngo 1.24\n");
+    let peer = "package peer\nimport \"testing\"\nfunc TestSplitPeer(t *testing.T) {}\n";
+    write(dir, "peer/peer_test.go", peer);
+    config(&sample, &format!("{GO}root: ['.', peer]\n"));
     let cached = || {
         let (doc, exit) = run(&sample, dir, &[], &[]);
         assert_eq!(exit, 0, "{doc}");
@@ -107,7 +90,7 @@ command = ['true']
         doc["targets"][0]["cached_by_go"].clone()
     };
     assert_eq!(cached(), Value::Null);
-    assert_eq!(cached(), json!({"packages": 1, "cases": 1}));
+    assert_eq!(cached(), json!({"packages": 2, "cases": 2}));
 }
 
 mod service;

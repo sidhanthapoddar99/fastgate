@@ -173,7 +173,7 @@ fn tests_whose_setup_costs_more_than_they_do_have_a_setup_to_cut() {
 fn limit(seconds: u64) -> Option<TimeLimit> {
     Some(TimeLimit {
         ms: seconds * 1_000,
-        place: "`fastgate.toml` line 12".into(),
+        place: "`api.yaml` line 12".into(),
     })
 }
 
@@ -193,10 +193,10 @@ fn a_limit_that_the_project_set_far_too_high_has_the_one_that_would_do() {
     assert_eq!(
         said,
         [
-            "Set `limit: 15m` for t. It is 45m now, in `fastgate.toml` line 12, and the longest \
+            "Set `limit: 15m` for t. It is 45m now, in `api.yaml` line 12, and the longest \
              of 10 full runs over 9 days took 3m20s. So a target that hangs holds a run \
              up for 45m00s.",
-            "Set `case-limit: 10s` for t. It is 1m now, in `fastgate.toml` line 12, and the \
+            "Set `case-limit: 10s` for t. It is 1m now, in `api.yaml` line 12, and the \
              longest test of 10 full runs over 9 days took 2.0s. A test is stopped at three times \
              this limit, so one that hangs holds a run up for 3m00s."
         ]

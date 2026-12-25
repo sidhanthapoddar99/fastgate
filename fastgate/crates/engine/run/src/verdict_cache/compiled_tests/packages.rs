@@ -12,8 +12,7 @@ fn a_file_of_the_key_needs_the_list_where_no_dependency_leads_from_it() {
     for name in ["in.txt", "crate/Cargo.toml"] {
         std::fs::write(root.join(name), "x").unwrap();
     }
-    fastgate_workspace::config::migrate::write_test_project(root.join("fastgate.toml"), CONFIG)
-        .unwrap();
+    configure(&root);
     committed_checkout(&root);
     let snap = snapshot_fixture("rustc 1.100.1", &root);
     let digest = CompiledDigest::File(Sha256::digest(b"x").into());

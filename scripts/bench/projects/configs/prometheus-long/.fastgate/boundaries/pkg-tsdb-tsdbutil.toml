@@ -1,9 +1,0 @@
-paths = [
-    "tsdb/tsdbutil/*",
-    "tsdb/tsdbutil/testdata/**",
-]
-uses = ["pkg-model-histogram", "pkg-tsdb-fileutil"]
-
-[target.go-tsdb-tsdbutil]
-runner = "go"
-packages = ["./tsdb/tsdbutil"]

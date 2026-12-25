@@ -2,6 +2,14 @@
 
 ## 0.9.1
 
+Removed
+
+- **`fastgate plan --json` has no `covered` and no `tier` any more.** No setting of the new config leads to either: `covered` was always empty, and `tier` always `fast`. A reason of the kind `selects` is gone with them. A script that reads one of these can drop it.
+- **The names of 0.8 for the limits and the tiers are gone.** `--budget`, `--timeout` and `--tier` are unknown flags: write `--case-limit` and `--limit`, and for a tier `when: asked` on the group. `FASTGATE_BUDGET`, `FASTGATE_TIMEOUT`, `FASTGATE_TIER` and `FASTGATE_SEED_BUILDS` get the warning for a variable that nothing reads (`FG2023`).
+- **Error codes that only the old config could cause are retired.** `fastgate explain` still says what each one meant, and no number is ever used again.
+- **`fastgate config migrate` is gone.** 0.9.0 is the last version that converts a `fastgate.toml`. A project that has not moved stops with one error (`FG2057`), which says so.
+- **`shared_units` is gone from the results of `lint`, `format` and `typecheck`, and `shared_clippy` from those of the gate.** Boundaries that ask for the same check are one check with one name, so no result has a second name to tell. That counts for a further run under `also` too: one that asks for the same as another run is that one check and has no name of its own.
+
 Changed
 
 - `fastgate check` and `fastgate config show` run much faster on large projects: config loading avoids redundant tree clones and computes per-target setting trails on demand, `check` shares one checkout listing without hashing non-script files, follows commands and reads/scans JavaScript and TypeScript imports across threads, and caches tool-settings lookups.
@@ -12,6 +20,8 @@ Changed
 
 Fixed
 
+- **Recipes and services start on systems that export a shell function,** such as Fedora and Red Hat, whose shells export `which` for everybody. Every recipe ended there with "a tool environment key cannot be carried into the launcher".
+- **A line with `!` in the `paths` of a boundary could stop the gate with exit 3** (`FG4021`), when the file that it takes out belongs to another boundary. Now the checks of that other boundary run, and no error comes.
 - `fastgate why` says when a check has no `reads` instead of claiming `reuse: false`.
 - `fastgate check` warns (`FG6024`) for a missing path-based service program when no earlier `run` step or recipe builds it.
 - Config loading refuses a recipe and a service that touch the same file when either writes it, validates service `writes` globs, and refuses a group whose service (directly or through `depends-on`) reads a recipe output without naming that recipe (`FG2013`).

@@ -4,7 +4,7 @@ use super::*;
 use fastgate_reuse::compiled::{CompiledDigest, CompiledInputs};
 use sha2::{Digest, Sha256};
 
-/// Two targets, and a file outside the checkout that the build of the first one reads.
+/// Two checks, and a file outside the checkout that the build of the first one reads.
 fn checkout() -> (Checkout, std::path::PathBuf) {
     let c = Checkout::new(["t", "u"].map(str::to_owned).to_vec(), |_| "read.txt");
     let file = c.dir.path().join("read-by-the-build");
@@ -12,10 +12,10 @@ fn checkout() -> (Checkout, std::path::PathBuf) {
     (c, file)
 }
 
-/// Runs target `t`, narrowed by `scoped`, with its working files in `folder`. Its build read
+/// Runs the check `t.unit`, narrowed by `scoped`, with its working files in `folder`. Its build read
 /// `file`. Gives what its note says.
 fn ran(c: &Checkout, scoped: &BTreeMap<String, TargetConfig>, folder: &str, file: &Path) -> String {
-    let names = ["t".to_owned()];
+    let names = ["t.unit".to_owned()];
     let lang = StubRust::default();
     let languages = Languages::new().with(&lang);
     let dir = c.claim(folder);
@@ -28,7 +28,7 @@ fn ran(c: &Checkout, scoped: &BTreeMap<String, TargetConfig>, folder: &str, file
         files: BTreeMap::from([(file.to_owned(), read)]),
         ..Default::default()
     });
-    run.finish(&report, Ok(())).notes["t"].why.clone()
+    run.finish(&report, Ok(())).notes["t.unit"].why.clone()
 }
 
 #[track_caller]

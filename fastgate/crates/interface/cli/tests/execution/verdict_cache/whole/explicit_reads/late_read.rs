@@ -2,7 +2,7 @@
 //! keep the temporary bytes in place until the test has read them. The crate that looks at the
 //! files holds every other way to declare and to change one.
 
-use super::{COMMAND, Project, commit, document, fs};
+use super::{CHECK, CUSTOM, Project, commit, document, fs};
 use crate::execution::verdict_cache::whole::why;
 use std::os::unix::fs::symlink;
 
@@ -44,8 +44,14 @@ fi
     )
 }
 
+/// A project whose command also reads `path`, and which ends soon when it waits for a writer.
+fn reading_in_time(path: &str) -> Project {
+    let reads = format!("reads: ['{path}']\n    limit: 15s");
+    Project::custom(&CUSTOM.replace("reads: []", &reads))
+}
+
 fn late_read(pattern: &str, read: &str, remove: bool) {
-    let p = Project::command(&format!("{COMMAND}reads=['{pattern}']\ntimeout='15s'\n"));
+    let p = reading_in_time(pattern);
     p.write(".fastignore", "/out/\n");
     p.write(".gitignore", "/out/\n");
     p.write("out/sub/keep", "stable");
@@ -63,7 +69,7 @@ fn verify(p: &Project, pattern: &str, stable: &str, remove: bool) {
     let output = p
         .sample
         .kept_command()
-        .args(["run", "--json", "t"])
+        .args(["run", "--json", CHECK])
         .output()
         .unwrap();
     let (next, exit) = document(&output);
@@ -97,7 +103,7 @@ fn a_file_that_a_pattern_finds_through_a_link_only_during_the_run_stores_no_pass
 #[test]
 fn a_folder_above_a_link_that_is_swapped_during_the_run_stores_no_pass() {
     let read = "out/current/optional.in";
-    let p = Project::command(&format!("{COMMAND}reads=['{read}']\ntimeout='15s'\n"));
+    let p = reading_in_time(read);
     p.write(".fastignore", "/out/\n");
     p.write(".gitignore", "/out/\n");
     for (tree, value) in [("live", "old\n"), ("next", "present\n")] {

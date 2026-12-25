@@ -1,4 +1,4 @@
-$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run pass --no-cache --write-cap 1073741824
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run app.pass --no-cache --write-cap 1073741824
 exit: Some(0)
 --- stdout
 fastgate run: 1 check · about 1 case · about <dur>
@@ -6,7 +6,7 @@ fastgate run: green · 1 check · 1 case · <dur> · width <share> of 12 · idle
 log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
 --- stderr
 
-$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run pass --no-cache --write-cap 1073741824 --json
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run app.pass --no-cache --write-cap 1073741824 --json
 exit: Some(0)
 --- stdout
 {
@@ -41,7 +41,7 @@ exit: Some(0)
   },
   "targets": [
     {
-      "name": "pass",
+      "name": "app.pass",
       "status": "passed",
       "tool": null,
       "wall_ms": <live>,
@@ -52,7 +52,7 @@ exit: Some(0)
       "write_reason": null,
       "build_placement": "disk",
       "build_placement_reason": "this runner has no managed native Cargo entry",
-      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/pass.log",
+      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/app.pass.log",
       "cases": {
         "selected": 1,
         "passed": 1,
@@ -104,7 +104,7 @@ exit: Some(0)
   "steps": [],
   "left_out": [
     {
-      "target": "fail",
+      "target": "app.fail",
       "why": "not named"
     }
   ],

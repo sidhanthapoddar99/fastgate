@@ -421,7 +421,7 @@ impl Gatherer {
         }
         self.keep_days = commands::keep_days(global.as_ref().ok());
         let config = match &self.setup.config {
-            Some(options) => read::config::read(options, global.as_ref(), at_ms),
+            Some(options) => read::config::read(options, at_ms),
             None => Part::None {
                 why: "no config was asked for".into(),
             },

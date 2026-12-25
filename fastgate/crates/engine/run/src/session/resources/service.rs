@@ -229,7 +229,7 @@ pub(super) fn before(
             cases: None,
             borrower: &mut *borrower,
         };
-        let locked = warm::acquire(loaded, grant, name, None, until, cancelled, scope)?;
+        let locked = warm::acquire(loaded, grant, name, until, cancelled, scope)?;
         let locked = locked.ok_or_else(|| {
             format!(
                 "`{}` lives for one run only, so nothing can depend on it",

@@ -1,7 +1,7 @@
 //! Compiled files that worktrees share through fastgate's own store. Each compile call notes how
 //! it went in its build folder, so each test sees which calls the store answered.
 
-use super::project::{Project, SHARED, passes};
+use super::project::{ALONE, C, Project, SHARED, passes};
 use crate::common::git;
 use serde_json::Value;
 use std::fs;
@@ -39,8 +39,12 @@ impl Shared {
 
     /// `None` when this machine cannot build.
     fn of(more: &[(&str, &str)]) -> Option<Self> {
+        Self::with_language(SHARED, more)
+    }
+
+    /// The same project with `language` as the language's file.
+    fn with_language(language: &str, more: &[(&str, &str)]) -> Option<Self> {
         let files = [
-            ("fastgate.toml", SHARED),
             ("CMakeLists.txt", LISTS),
             ("lib/CMakeLists.txt", LIB_LISTS),
             ("include/limit.h", "#define LIMIT 10\nint limit();\n"),
@@ -53,7 +57,7 @@ impl Shared {
                 "#include \"limit.h\"\nint main() { return limit() == 10 ? 0 : 1; }\n",
             ),
         ];
-        let project = Project::new(&[&files[..], more].concat())?;
+        let project = Project::with_language(language, &[&files[..], more].concat())?;
         let folder = tempfile::tempdir().expect("a folder");
         let other = folder.path().join("another name/tree");
         let root = project.sample.dir.path();
@@ -68,11 +72,12 @@ impl Shared {
 
     fn main(&self) -> (Value, i32) {
         let root = self.project.sample.dir.path();
-        self.project.run_in(root, &["c", "--no-cache"], &[])
+        self.project.run_in(root, &["c.unit", "--no-cache"], &[])
     }
 
     fn other(&self) -> (Value, i32) {
-        self.project.run_in(&self.other, &["c", "--no-cache"], &[])
+        self.project
+            .run_in(&self.other, &["c.unit", "--no-cache"], &[])
     }
 
     /// How each compile call went since the last look, in order: `hit`, `kept`, `compiled`,
@@ -187,23 +192,22 @@ fn a_failed_compile_names_the_checkouts_own_file() {
 }
 
 #[test]
-fn a_target_that_turns_sharing_off_or_has_a_launcher_uses_no_store() {
+fn a_project_that_turns_sharing_off_or_has_a_launcher_uses_no_store() {
     let Some(shared) = Shared::new() else { return };
-    let off = format!("{SHARED}share-compiles = false\n");
-    shared
-        .project
-        .write("fastgate.toml", &crate::common::bounded(off));
+    shared.project.config(C, ALONE);
     passes(&shared.main());
-    shared
-        .project
-        .write("fastgate.toml", &crate::common::bounded(SHARED));
+    shared.project.config(C, SHARED);
     let root = shared.project.sample.dir.path();
     let own = ("CMAKE_CXX_COMPILER_LAUNCHER", "/usr/bin/env");
-    passes(&shared.project.run_in(root, &["c", "--no-cache"], &[own]));
+    passes(
+        &shared
+            .project
+            .run_in(root, &["c.unit", "--no-cache"], &[own]),
+    );
     shared.did(&[]);
 }
 
-/// The build reads the target's own environment, so an empty entry of the shell's `PATH`, which the
+/// The build reads the check's own environment, so an empty entry of the shell's `PATH`, which the
 /// run leaves out, turns no shared compile off.
 #[test]
 fn an_empty_entry_of_the_shells_path_still_shares() {
@@ -213,7 +217,7 @@ fn an_empty_entry_of_the_shells_path_still_shares() {
     passes(
         &shared
             .project
-            .run_in(root, &["c", "--no-cache"], &[("PATH", &search)]),
+            .run_in(root, &["c.unit", "--no-cache"], &[("PATH", &search)]),
     );
     shared.did(&["kept", "kept", "link kept"]);
 }
@@ -239,8 +243,8 @@ fn a_changed_or_unusable_store_changes_no_result() {
     let (doc, exit) = shared.main();
     assert_eq!((exit, &doc["cases"]["failed"]), (1, &1.into()), "{doc:#}");
     shared.did(&[]);
-    let log = PathBuf::from(doc["run_dir"].as_str().expect("the run's folder")).join("c.log");
-    let log = fs::read_to_string(log).expect("the target's log");
+    let log = PathBuf::from(doc["run_dir"].as_str().expect("the run's folder")).join("c.unit.log");
+    let log = fs::read_to_string(log).expect("the check's log");
     assert!(
         log.contains("compiles without the store of shared files: "),
         "{log}"

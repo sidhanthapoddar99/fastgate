@@ -6,7 +6,9 @@ use crate::common::{Sample, assert_reused, commit, document, target};
 use serde_json::Value;
 use std::fs;
 
-const NAMES: [&str; 3] = ["alpha", "beta", "gamma"];
+const PACKAGES: [&str; 3] = ["alpha", "beta", "gamma"];
+/// The checks of the packages.
+const NAMES: [&str; 3] = ["alpha.unit", "beta.unit", "gamma.unit"];
 
 /// Leaves nothing for fastgate to remove or set, so a run starts without restarting itself.
 fn without_session(cmd: &mut std::process::Command) {
@@ -33,18 +35,17 @@ impl Fixture {
     pub(super) fn new() -> Self {
         let sample = Sample::new();
         let root = sample.dir.path();
-        // Cargo reads every member manifest when resolving this shared workspace.
-        let mut config = String::new();
-        for name in NAMES {
-            config.push_str(&format!(
-                "[boundary.lane-{name}]\npaths = ['{name}/**', '*/Cargo.toml', 'Cargo.toml', 'Cargo.lock']\n\
-                 [target.{name}]\nboundary = 'lane-{name}'\nrunner = 'rust'\npackages = ['{name}']\nlib = true\n\
-                 budget = '30s'\ncache-inputs = 'declared'\n"
-            ));
+        let boundaries = PACKAGES.map(|name| {
             let source = format!("#[test]\nfn ok_{name}() {{ assert_eq!(2 + 2, 4); }}\n");
             write_crate(root, name, "", &source);
-        }
-        crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
+            let text = format!(
+                "language: rust\npaths: ['{name}/**']\nlint: false\nformat: false\n\
+                 typecheck: false\ncase-limit: 30s\ntest: {{ unit: {{ programs: [lib] }} }}\n"
+            );
+            (format!("boundaries/{name}.yaml"), text)
+        });
+        let config = boundaries.each_ref();
+        sample.config(&config.map(|(file, text)| (file.as_str(), text.as_str())));
         fs::write(
             root.join("Cargo.toml"),
             "[workspace]\nresolver = '3'\nmembers = ['alpha', 'beta', 'gamma']\n",
@@ -293,7 +294,7 @@ fn assert_changed_lane(fixture: &Fixture) {
     // once and takes the tracked names from the same comparison, whose listing its first look
     // of the checkout takes too.
     assert_eq!(changed["targets"].as_array().unwrap().len(), 1, "{changed}");
-    assert_eq!(changed["targets"][0]["name"], "alpha", "{changed}");
+    assert_eq!(changed["targets"][0]["name"], "alpha.unit", "{changed}");
     let counts = &changed["counts"];
     assert_eq!(counts["input_snapshots"].as_u64(), Some(3), "{counts}");
     assert_eq!(counts["git_processes"].as_u64(), Some(28), "{counts}");
@@ -362,8 +363,8 @@ fn multi_target_run_reports_stages_and_pinned_counts() {
     )
     .unwrap();
     let partly = fixture.run_json(&[], &[]);
-    assert_reused(&partly, &["gamma"]);
-    assert!(target(&partly, "beta")["reused"].is_null(), "{partly}");
+    assert_reused(&partly, &["gamma.unit"]);
+    assert!(target(&partly, "beta.unit")["reused"].is_null(), "{partly}");
     let stages = partly["stages"].as_array().expect("stages array");
     let sizing: Vec<&Value> = stages
         .iter()
@@ -374,16 +375,13 @@ fn multi_target_run_reports_stages_and_pinned_counts() {
 }
 
 #[test]
-fn command_target_emits_command_run_span() {
-    let sample = Sample::new();
-    let root = sample.dir.path();
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        "[target.echo]\nrunner = 'command'\ncommand = ['true']\n",
-    )
-    .unwrap();
-    commit(root, "command target fixture");
-    let report = Fixture { sample }.run_json_args(&["run", "--json", "echo"], &[]);
+fn a_command_emits_a_command_run_span() {
+    let sample = Sample::with_config(&[(
+        "boundaries/all.yaml",
+        "paths: ['**']\ncustom:\n  echo: { type: test, run: ['true'] }\n",
+    )]);
+    commit(sample.dir.path(), "command fixture");
+    let report = Fixture { sample }.run_json_args(&["run", "--json", "all.echo"], &[]);
     assert_valid_spans(&report);
     assert!(has_stage(&report, "command_run"));
 }

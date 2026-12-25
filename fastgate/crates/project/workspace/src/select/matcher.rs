@@ -276,11 +276,6 @@ impl RuleMatcher {
         }
         hits
     }
-
-    /// The rule that takes the path: the first that matches it.
-    pub fn first(&self, path: &str) -> Option<RuleHit<'_>> {
-        self.hits(path).into_iter().next()
-    }
 }
 
 #[cfg(test)]
@@ -291,7 +286,7 @@ mod tests {
     fn pat(glob: &str) -> Pattern {
         Pattern {
             glob: glob.into(),
-            source: Location::file("fastgate.toml"),
+            source: Location::file(".fastgate/boundaries/api.yaml"),
         }
     }
 

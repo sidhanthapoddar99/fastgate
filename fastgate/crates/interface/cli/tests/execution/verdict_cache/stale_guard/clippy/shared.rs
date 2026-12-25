@@ -2,8 +2,7 @@
 //! suits, so what several builds need is compiled once. No finding may go missing for it, whichever
 //! build comes first and whoever started it.
 
-use super::{CLIPPY_CONFIG, clippy_workspace, commit_workspace};
-use super::{lints, run_native_json_with};
+use super::{clippy_workspace, commit_workspace, lint_runs, lints, run_native_json_with};
 use crate::common::{RUN_MEMORY, Sample, host_rustup_home};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -30,16 +29,21 @@ const ALL: [(&str, &str); 7] = [
     ("mathlib/src/lib.rs", "dead_code"),
 ];
 
-pub(super) const RUST: &str = "[target.unit]\nboundary = \"sources\"\nrunner = \"rust\"\n";
-const COMMAND: &str =
-    "[target.unit]\nboundary = \"sources\"\nrunner = \"command\"\ncommand = [\"true\"]\n";
+/// The check `sources.unit`: the tests of the crates, or a command in their place.
+pub(super) const RUST: &str = "test: { unit: {} }\n";
+const COMMAND: &str = "test: false\ncustom: { unit: { type: test, run: ['true'], reads: [] } }\n";
 pub(super) const LINT: [&str; 3] = ["lint", "--changed", "HEAD~1"];
-pub(super) const TESTS: [&str; 3] = ["run", "unit", "--no-cache"];
+pub(super) const TESTS: [&str; 3] = ["run", "sources.unit", "--no-cache"];
 
 /// A workspace with a proc macro, a crate with a build script and a feature, a crate that uses both
-/// and has a test, and a crate outside it. `rust` is what the config says of the test target, and
-/// `units` holds the arguments of each Clippy unit.
-pub(super) fn workspace(clean: bool, rust: &str, units: &[&str]) -> Sample {
+/// and has a test, and a crate outside it. `tests` is what the boundary says of its tests, and
+/// `units` holds the settings of each lint.
+pub(super) fn workspace(clean: bool, tests: &str, units: &[&str]) -> Sample {
+    workspace_with("", clean, tests, units)
+}
+
+/// [`workspace`], where the boundary has `more` paths too.
+fn workspace_with(more: &str, clean: bool, tests: &str, units: &[&str]) -> Sample {
     let sample = clippy_workspace("", "");
     let root = sample.dir.path();
     let manifest = |name: &str, more: &str| {
@@ -73,20 +77,14 @@ pub(super) fn workspace(clean: bool, rust: &str, units: &[&str]) -> Sample {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
     }
-    let (before, _) = CLIPPY_CONFIG.split_once("[target.test]").unwrap();
-    let mut config = before
-        .replace(
-            "\"mathlib/**\"",
-            "\"clippy.toml\", \"macros/**\", \"outside/**\", \"mathlib/**\"",
-        )
-        .replace("1GiB", "8GiB")
-        + rust;
-    for (at, args) in units.iter().enumerate() {
-        config += &format!(
-            "\n[target.lint-{at}]\nboundary = \"sources\"\nrunner = \"clippy\"\nrung = \"lint\"\nroot = \".\"\nargs = [{args}]\nfollows = [\"unit\"]\ntimeout = \"60s\"\nversion = \"0.1.100\"\n"
-        );
-    }
-    crate::common::write_test_project(root.join("fastgate.toml"), config).unwrap();
+    let boundary = format!(
+        "paths: [clippy.toml, macros/**, mathlib/**, leaf/**, 'Cargo*', \
+         rust-toolchain.toml, .gitignore{more}]\nlanguage: rust\nroot: .\ntypecheck: false\n\
+         format: false\n{}{tests}",
+        lint_runs(units)
+    );
+    sample.config(&[("boundaries/sources.yaml", &boundary)]);
+    sample.machine("cpu=2 memory=8GiB");
     commit_workspace(root);
     sample
 }
@@ -264,7 +262,7 @@ fn every_finding_shows_whichever_of_clippy_and_the_tests_builds_first() {
 #[test]
 fn a_unit_for_a_named_system_builds_beside_the_others_and_misses_nothing() {
     let host = super::host_triple(&clippy_workspace("", ""));
-    let named = format!("'--target={host}'");
+    let named = format!("platform: {host}");
     for (clean, units) in [(false, &["", &named][..]), (true, &[&named])] {
         let sample = workspace(clean, RUST, units);
         let root = sample.dir.path();
@@ -349,7 +347,7 @@ fn a_test_profile_of_its_own_hides_no_finding_and_keeps_its_settings() {
 #[test]
 fn units_of_different_packages_share_a_folder_and_each_shows_its_own_findings() {
     let [leaf, macros, mathlib] =
-        ["leaf", "macros", "mathlib"].map(|name| format!("\"--package={name}\""));
+        ["leaf", "macros", "mathlib"].map(|name| format!("flags: ['--package={name}']"));
     let mut own_mathlib = of(&["mathlib"]);
     // Alone, `mathlib` has no `extra`.
     own_mathlib.remove(&("mathlib/src/lib.rs", "clippy::needless_return"));
@@ -358,7 +356,9 @@ fn units_of_different_packages_share_a_folder_and_each_shows_its_own_findings() 
     of_dependencies.retain(|(_, rule)| *rule == "dead_code");
     let expected = [of_dependencies, of(&["macros"]), own_mathlib, ALL.into()];
     for (rust, places) in [(RUST, (1, 0)), (COMMAND, (0, 1))] {
-        let sample = workspace(false, rust, &[&leaf, &macros, &mathlib, ""]);
+        // A boundary that holds every package names none to Clippy, so each flag has the word alone.
+        let all = ", outside/**";
+        let sample = workspace_with(all, false, rust, &[&leaf, &macros, &mathlib, ""]);
         for _ in 0..2 {
             let (rc, doc) = run(&sample, &LINT);
             assert_eq!(rc, 1, "{doc}");
@@ -514,8 +514,11 @@ fn a_config_that_was_away_during_a_check_counts_again_when_it_is_back() {
 /// for, each with its own config.
 #[test]
 fn a_new_config_counts_for_a_crate_that_is_linted_as_a_dependency() {
-    let rust = format!("[rust]\nno-deps = false\n\n{COMMAND}");
-    let sample = workspace(true, &rust, &["\"--package=leaf\""]);
+    let sample = workspace(
+        true,
+        COMMAND,
+        &["no-deps: false, flags: ['--package=leaf']"],
+    );
     let (rc, doc) = run(&sample, &LINT);
     assert_eq!(rc, 0, "{doc}");
     let config = sample.dir.path().join("mathlib/clippy.toml");

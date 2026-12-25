@@ -1,23 +1,25 @@
 //! Boundary settings in complete runs: whether docs count, and a boundary's own file and the ignore
-//! list, which key a pass like `fastgate.toml` and must be committed before a scoped pass is reused.
+//! list, which must be committed before a scoped pass is reused.
 
 use crate::common::{Sample, commit, document, stdout};
 use serde_json::Value;
 
-const FRONT: &str = ".fastgate/boundaries/front.toml";
+const FRONT: &str = ".fastgate/boundaries/front.yaml";
+const UI: &str = "front.ui";
 const IGNORED: &str = ".fastignore";
 const MADE: &str = "web/gen/out.txt";
 
-/// One target that reads `web/input`, in a boundary whose extra lines are `front`.
-fn project(front: &str) -> Sample {
-    let sample = Sample::new();
-    sample.write(
-        "fastgate.toml",
-        &format!(
-            "[boundary.front]\npaths = [\"web/**\"]\n{front}\n[target.ui]\nboundary = \"front\"\n\
-             runner = \"command\"\ncommand = [\"cat\", \"web/input\"]\n"
-        ),
-    );
+/// A boundary of `paths`, whose check `ui` reads `web/input` and what `reads` says.
+fn front(paths: &str, reads: &str) -> String {
+    format!(
+        "paths: [{paths}]\ncustom:\n  \
+         ui: {{ type: test, run: [cat, web/input], reads: [{reads}] }}\n"
+    )
+}
+
+fn project() -> Sample {
+    let front = front("'web/**'", "");
+    let sample = Sample::with_config(&[("boundaries/front.yaml", &front)]);
     for path in ["web/input", "web/README.md", "web/gen/out.txt"] {
         sample.write(path, "first");
     }
@@ -26,9 +28,14 @@ fn project(front: &str) -> Sample {
 
 #[track_caller]
 fn run(sample: &Sample, expected: &str) -> Value {
+    run_check(sample, UI, expected)
+}
+
+#[track_caller]
+fn run_check(sample: &Sample, name: &str, expected: &str) -> Value {
     let out = sample
         .kept_command()
-        .args(["run", "--json", "--cache", "ui"])
+        .args(["run", "--json", "--cache", name])
         .output()
         .unwrap();
     let (doc, exit) = document(&out);
@@ -39,28 +46,23 @@ fn run(sample: &Sample, expected: &str) -> Value {
 
 #[test]
 fn a_doc_edit_keeps_the_pass_only_where_docs_are_excluded() {
-    let excluded = project("");
+    let excluded = project();
     commit(excluded.dir.path(), "docs left out");
     run(&excluded, "fresh");
     excluded.write("web/README.md", "second");
     run(&excluded, "reused");
 
-    let included = project("docs = \"include\"");
-    commit(included.dir.path(), "docs counted");
-    run(&included, "fresh");
-    included.write("web/README.md", "second");
-    run(&included, "fresh");
-    run(&included, "reused");
-}
-
-#[test]
-fn the_global_block_decides_for_a_boundary_that_sets_nothing() {
-    let sample = project("");
-    sample.write("fastgate.toml", "[boundaries]\ndocs = \"include\"\n");
-    commit(sample.dir.path(), "docs counted everywhere");
-    run(&sample, "fresh");
-    sample.write("web/README.md", "second");
-    run(&sample, "fresh");
+    // A line for everybody, or one for this check alone.
+    let read = front("'web/**'", "web/README.md");
+    for (file, text) in [(IGNORED, "!*.md\n"), (FRONT, &read)] {
+        let included = project();
+        included.write(file, text);
+        commit(included.dir.path(), "docs counted");
+        run(&included, "fresh");
+        included.write("web/README.md", "second");
+        run(&included, "fresh");
+        run(&included, "reused");
+    }
 }
 
 /// Runs twice, and no pass answers, because `file` is not committed. The plain output says so once the
@@ -72,32 +74,33 @@ fn draft(sample: &Sample, file: &str) {
         let doc = run(sample, "fresh");
         let why = doc["targets"][0]["cache"]["why"].as_str().unwrap();
         assert!(why.contains(&format!("commit `{file}`")), "{doc}");
-        said = format!("`ui` ran although its pass matches: {why}");
+        said = format!("`{UI}` ran although its pass matches: {why}");
     }
     let shown = plain(sample);
     assert_eq!(shown.matches(said.as_str()).count(), 1, "{said}: {shown}");
 }
 
-/// What a person reads of a green run of `ui`.
+/// What a person reads of a green run of the check.
 #[track_caller]
 fn plain(sample: &Sample) -> String {
     let mut command = sample.kept_command();
-    let out = command.args(["run", "--cache", "ui"]).output().unwrap();
+    let out = command.args(["run", "--cache", UI]).output().unwrap();
     assert!(out.status.success(), "{out:?}");
     stdout(&out)
 }
 
-/// The file is part of what a pass counts, so the first run after an edit has no pass to lose.
+/// A pass counts the values of the file, so the first run after another value has no pass to lose.
 #[test]
 fn an_uncommitted_config_is_told_only_where_a_pass_matches() {
-    let sample = project("");
-    let told = |sample: &Sample| plain(sample).contains("`ui` ran although its pass matches");
+    let sample = project();
+    let note = format!("`{UI}` ran although its pass matches");
+    let told = |sample: &Sample| plain(sample).contains(&note);
     commit(sample.dir.path(), "the config");
     assert!(!told(&sample), "there is no pass yet");
-    for (note, text) in ["# one\n", "# two\n"].iter().enumerate() {
-        sample.write("fastgate.toml", text);
-        assert!(!told(&sample), "{note}: no pass is over this text yet");
-        assert!(told(&sample), "{note}: now one is");
+    for paths in ["'web/**', 'one/**'", "'web/**', 'two/**'"] {
+        sample.write(FRONT, &front(paths, ""));
+        assert!(!told(&sample), "{paths}: no pass is over these paths yet");
+        assert!(told(&sample), "{paths}: now one is");
     }
     commit(sample.dir.path(), "the edit");
     assert!(!told(&sample), "the pass answers");
@@ -125,19 +128,17 @@ fn decides_once_committed(sample: &Sample, file: &str, made: &str, [first, secon
 
 #[test]
 fn a_boundarys_file_must_be_committed_before_its_lines_decide_a_pass() {
-    let sample = project("");
-    let held = std::fs::read_to_string(sample.dir.path().join(FRONT)).unwrap();
-    let with = |ignore: &str| format!("ignore = [{ignore}]\n{held}");
+    let sample = project();
     let texts = [
-        with("'web/gen/**'"),
-        with("'web/gen/**', '!web/gen/out.txt'"),
+        front("'web/**', '!web/gen/**'", ""),
+        front("'web/**', '!web/gen/**', web/gen/out.txt", ""),
     ];
     decides_once_committed(&sample, FRONT, MADE, [&texts[0], &texts[1]]);
 }
 
 #[test]
 fn the_ignore_list_must_be_committed_before_its_lines_decide_a_pass() {
-    let sample = project("");
+    let sample = project();
     commit(sample.dir.path(), "no ignore list");
     // Git does not know this one yet.
     sample.write(IGNORED, "/web/README.md\n");
@@ -152,7 +153,7 @@ fn the_ignore_list_must_be_committed_before_its_lines_decide_a_pass() {
 /// keeps its passes.
 #[test]
 fn an_ignore_list_in_a_folder_named_like_a_secret_decides_a_pass() {
-    let sample = project("");
+    let sample = project();
     let made = "web/api-key/gen/out.txt";
     sample.write(made, "first");
     let texts = ["gen/*\n", "gen/*\n!/gen/out.txt\n"];
@@ -161,23 +162,19 @@ fn an_ignore_list_in_a_folder_named_like_a_secret_decides_a_pass() {
 
 #[test]
 fn a_boundary_named_like_a_secret_keeps_its_pass() {
-    let sample = Sample::new();
-    sample.write(
-        "fastgate.toml",
-        "[boundary.private]\npaths = [\"web/**\"]\n[target.ui]\nboundary = \"private\"\n\
-         runner = \"command\"\ncommand = [\"cat\", \"web/input\"]\n",
-    );
+    let private = front("'web/**'", "");
+    let sample = Sample::with_config(&[("boundaries/private.yaml", &private)]);
     sample.write("web/input", "first");
     commit(sample.dir.path(), "a boundary for private pages");
-    run(&sample, "fresh");
-    run(&sample, "reused");
+    run_check(&sample, "private.ui", "fresh");
+    run_check(&sample, "private.ui", "reused");
 }
 
 /// A run that stops on the config, with the one code it names.
 fn stops(sample: &Sample, code: &str) -> String {
     let out = sample
         .kept_command()
-        .args(["run", "--json", "--cache", "ui"])
+        .args(["run", "--json", "--cache", UI])
         .output()
         .unwrap();
     let (doc, exit) = document(&out);
@@ -190,15 +187,22 @@ fn stops(sample: &Sample, code: &str) -> String {
 
 #[test]
 fn a_stray_file_among_the_boundaries_stops_the_run_with_its_code() {
-    let sample = project("");
-    sample.write(".fastgate/boundaries/back.txt", "paths = ['api/**']\n");
+    let sample = project();
+    sample.write(".fastgate/boundaries/back.txt", "paths: ['api/**']\n");
     commit(sample.dir.path(), "stray");
-    assert!(stops(&sample, "FG2053").contains("back.txt"));
+    let said = stops(&sample, "FG2010");
+    let why = "`boundaries/` holds files that end in `.yaml`";
+    assert!(said.contains("back.txt") && said.contains(why), "{said}");
 }
 
 #[test]
 fn a_project_of_the_older_layout_is_told_how_to_convert_it() {
-    let sample = project("");
+    let sample = Sample::new();
+    sample.write(
+        "fastgate.toml",
+        "[boundary.front]\npaths = [\"web/**\"]\n[target.ui]\nboundary = \"front\"\n\
+         runner = \"command\"\ncommand = [\"cat\", \"web/input\"]\n",
+    );
     sample.write(".fastgate/boundaries/back/settings", "[paths]\napi/\n");
     commit(sample.dir.path(), "an older layout");
     assert!(stops(&sample, "FG2057").contains("fastgate config migrate"));

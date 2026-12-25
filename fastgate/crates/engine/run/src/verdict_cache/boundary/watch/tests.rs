@@ -72,8 +72,8 @@ fn an_ordinary_route_must_stay_open_from_its_own_watch_entry() {
 #[cfg(all(test, target_os = "linux"))]
 mod plans {
     use super::{Outputs, Reach, Watch, outputs, planned, top};
-    use fastgate_workspace::config::FastIgnore;
     use fastgate_workspace::config::load::{Find, LoadOptions, load};
+    use fastgate_workspace::config::{FastIgnore, test_project};
     use fastgate_workspace::select::Pattern;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
@@ -129,17 +129,28 @@ mod plans {
         assert_eq!(planned, kept.map(|entry| root.join(entry)));
     }
 
-    /// A target watches only the ignored entries under its own lane and the lanes it uses, never
+    /// A check watches only the ignored entries under its own boundary and the ones that it uses, never
     /// another boundary's, and nothing outside the project in a subfolder of the checkout.
     #[test]
-    fn a_target_watches_only_ignored_entries_in_its_reach() {
+    fn a_check_watches_only_ignored_entries_in_its_reach() {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("fastgate.toml");
-        let text = "[boundary.shared]\npaths=['lib/**']\n[boundary.a]\npaths=['a/**','top.log']\nuses=['shared']\n\
-                    [boundary.b]\npaths=['b/**']\n[target.ta]\nboundary='a'\nrunner='go'\n\
-                    [target.tb]\nboundary='b'\nrunner='go'\n";
-        fastgate_workspace::config::migrate::write_test_project(&file, text).unwrap();
-        let loaded = load(&LoadOptions::files_only(Find::File(file))).unwrap();
+        let boundary = |name: &str, paths: &str, uses: &str| {
+            let text =
+                format!("language: go\npaths: [{paths}]\nuses: [{uses}]\ntest: {{ t: {{}} }}\n");
+            (format!("boundaries/{name}.yaml"), text)
+        };
+        let config = [
+            (
+                "boundaries/shared.yaml".to_owned(),
+                "paths: ['lib/**']\n".to_owned(),
+            ),
+            boundary("a", "'a/**', top.log", "shared"),
+            boundary("b", "'b/**'", ""),
+        ];
+        let config = config.each_ref().map(|(at, text)| (&**at, &**text));
+        test_project::write(dir.path(), &config);
+        let options = LoadOptions::files_only(Find::Upward(dir.path().into()));
+        let loaded = load(&options).unwrap();
         let uncovered: Vec<PathBuf> = [
             "proj/a/dist",
             "proj/a/run.log",
@@ -169,7 +180,7 @@ mod plans {
                 .collect::<Vec<_>>()
         };
         assert_eq!(
-            plan("ta"),
+            plan("a.t"),
             under(&[
                 "proj/a/dist",
                 "proj/a/run.log",
@@ -177,7 +188,7 @@ mod plans {
                 "proj/top.log"
             ])
         );
-        assert_eq!(plan("tb"), under(&["proj/b/dist", "proj/b/run.log"]));
+        assert_eq!(plan("b.t"), under(&["proj/b/dist", "proj/b/run.log"]));
     }
 }
 

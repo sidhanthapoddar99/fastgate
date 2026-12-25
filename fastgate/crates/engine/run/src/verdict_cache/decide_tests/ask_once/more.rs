@@ -66,15 +66,16 @@ printf '%s/%s\n' "$tc" "$2"
         fs::write(path, body).unwrap();
     }
 
-    let mut config = String::from("[boundary.all]\npaths = ['**']\n");
+    fs::create_dir_all(root.join(".fastgate/boundaries")).unwrap();
+    fs::write(root.join(".fastgate/fastgate.yaml"), "").unwrap();
+    let mut boundary = String::from("paths: ['**']\ncustom:\n");
     let mut names = Vec::new();
     for (i, folder) in folders.iter().enumerate() {
         fs::create_dir_all(root.join(folder)).unwrap();
-        let name = format!("t{i}");
-        config.push_str(&format!(
-            "[target.{name}]\nboundary = 'all'\nrunner = 'command'\ncommand = ['cargo']\ncwd = '{folder}'\n"
+        boundary.push_str(&format!(
+            "  t{i}:\n    type: test\n    run: ['cargo']\n    root: '{folder}'\n    reads: []\n"
         ));
-        names.push(name);
+        names.push(format!("all.t{i}"));
     }
     if !overrides_for.is_empty() {
         let mut settings = String::from("[overrides]\n");
@@ -84,8 +85,7 @@ printf '%s/%s\n' "$tc" "$2"
         }
         fs::write(at.join("rustup-home/settings.toml"), settings).unwrap();
     }
-    fastgate_workspace::config::migrate::write_test_project(root.join("fastgate.toml"), config)
-        .unwrap();
+    fs::write(root.join(".fastgate/boundaries/all.yaml"), boundary).unwrap();
     committed_checkout(&root);
     let loaded = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
     let checkout = Checkout {
@@ -139,9 +139,9 @@ fn a_rust_toolchain_toml_in_a_folder_between_splits_rustup_answers() {
         2,
         "rustup asked once for root and once for crates/mid, got:\n{asked}"
     );
-    assert_eq!(decided.snapshots["t0"], decided.snapshots["t1"]);
-    assert_eq!(decided.snapshots["t2"], decided.snapshots["t3"]);
-    assert_ne!(decided.snapshots["t0"], decided.snapshots["t2"]);
+    assert_eq!(decided.snapshots["all.t0"], decided.snapshots["all.t1"]);
+    assert_eq!(decided.snapshots["all.t2"], decided.snapshots["all.t3"]);
+    assert_ne!(decided.snapshots["all.t0"], decided.snapshots["all.t2"]);
 }
 
 #[test]
@@ -163,8 +163,8 @@ fn rustup_override_in_settings_toml_splits_overridden_folder() {
         2,
         "rustup asked once for root and once for overridden folder, got:\n{asked}"
     );
-    assert_eq!(decided.snapshots["t0"], decided.snapshots["t1"]);
-    assert_ne!(decided.snapshots["t0"], decided.snapshots["t2"]);
+    assert_eq!(decided.snapshots["all.t0"], decided.snapshots["all.t1"]);
+    assert_ne!(decided.snapshots["all.t0"], decided.snapshots["all.t2"]);
 }
 
 #[test]
@@ -179,7 +179,7 @@ fn cwd_sensitive_mise_config_asks_each_folder_for_itself() {
     let decided = run.decide_all(&c.asked(&c.names));
     assert_eq!(decided.snapshots.len(), 3);
     assert_eq!(count_calls(&calls, "env"), 3, "each folder asks mise env");
-    assert_ne!(decided.snapshots["t0"], decided.snapshots["t1"]);
+    assert_ne!(decided.snapshots["all.t0"], decided.snapshots["all.t1"]);
 }
 
 #[test]

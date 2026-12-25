@@ -7,15 +7,25 @@ use crate::common::{LIGHT_JOBS, Sample, code, conforms, guard_off, stderr, stdou
 use serde_json::Value;
 use std::{fs, process::Stdio};
 
-const GREEN: &str = "[gate]\nwithout = ['lint', 'typecheck']\n[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
-const WAITS: &str = "[target.t]\nrunner = \"command\"\n\
-                     command = [\"sh\", \"-c\", \"touch .git/ready; sleep 5\"]\n";
+/// The words of the check `api.unit`.
+const GREEN: &str = "['true']";
+const WAITS: &str = "[sh, -c, touch .git/ready; sleep 5]";
+
+/// Gives the sample one check, which runs these words.
+fn running(sample: &Sample, words: &str) {
+    let api =
+        format!("paths: ['**']\ncustom:\n  unit: {{ type: test, run: {words}, reads: [] }}\n");
+    sample.config(&[
+        ("fastgate.yaml", "gate: { without: [lint, typecheck] }\n"),
+        ("boundaries/api.yaml", &api),
+    ]);
+}
 
 /// A sample whose newest report is green.
 fn green() -> (Sample, Value) {
     let sample = Sample::new();
-    sample.write("fastgate.toml", &crate::common::bounded(GREEN));
-    let (run, out) = sample.json(&["run", "t"]);
+    running(&sample, GREEN);
+    let (run, out) = sample.json(&["run", "api.unit"]);
     assert_eq!(code(&out), 0, "{run:#}");
     let (last, out) = sample.json(&["last"]);
     assert_eq!(code(&out), 0, "{last:#}");
@@ -44,9 +54,9 @@ fn last_names_a_newer_run_or_gate_that_still_runs_or_was_killed() {
     if guard_off() {
         return;
     }
-    for args in [&["run", "t", "--headless"][..], &["gate", "--all"]] {
+    for args in [&["run", "api.unit", "--headless"][..], &["gate", "--all"]] {
         let (sample, older) = green();
-        sample.write("fastgate.toml", &crate::common::bounded(WAITS));
+        running(&sample, WAITS);
         let mut child = sample
             .command()
             .args(args)
@@ -76,7 +86,7 @@ fn last_names_a_newer_run_or_gate_that_still_runs_or_was_killed() {
         assert!(doc["exit_code"].is_null(), "{doc}");
 
         // The next run that keeps its report is the newest again.
-        sample.write("fastgate.toml", &crate::common::bounded(GREEN));
+        running(&sample, GREEN);
         let (last, out) = {
             let out = sample.run_env(args, &[LIGHT_JOBS]);
             assert_eq!(code(&out), 0, "{}{}", stdout(&out), stderr(&out));
@@ -91,7 +101,7 @@ fn last_names_a_newer_run_or_gate_that_still_runs_or_was_killed() {
 fn last_names_a_newer_run_that_ended_before_its_log_opened() {
     let (sample, older) = green();
     let outside = sample.dir.path().join("outside.log");
-    let out = sample.run(&["run", "t", "--log", outside.to_str().unwrap()]);
+    let out = sample.run(&["run", "api.unit", "--log", outside.to_str().unwrap()]);
     assert_eq!(code(&out), 3, "{}", stderr(&out));
     let (text, doc) = newer(&sample, &older);
     assert!(
@@ -113,17 +123,19 @@ fn last_names_a_newer_run_that_ended_before_its_log_opened() {
 #[test]
 fn a_run_that_keeps_no_log_is_named_and_an_interrupted_one_shows_its_report() {
     let (sample, older) = green();
-    let silent = format!("{GREEN}\n[log]\nenabled = false\n");
-    sample.write("fastgate.toml", &crate::common::bounded(silent));
-    let out = sample.run(&["run", "t", "--no-cache"]);
+    let settings = sample.home.path().join("fastgate/fastgate.yaml");
+    let usual = fs::read_to_string(&settings).unwrap();
+    fs::write(&settings, format!("{usual}log: {{ enabled: false }}\n")).unwrap();
+    let out = sample.run(&["run", "api.unit", "--no-cache"]);
     assert_eq!(code(&out), 0, "{}", stderr(&out));
     let (text, doc) = newer(&sample, &older);
     assert!(text.contains("ended with exit 0"), "{text}");
     assert_eq!(doc["exit_code"], 0, "{doc}");
 
-    sample.write("fastgate.toml", &crate::common::bounded(WAITS));
+    fs::write(settings, usual).unwrap();
+    running(&sample, WAITS);
     let ready = sample.dir.path().join(".git/ready");
-    let out = interrupt_when_ready(sample.command().args(["run", "t", "--json"]), &ready);
+    let out = interrupt_when_ready(sample.command().args(["run", "api.unit", "--json"]), &ready);
     assert_eq!(code(&out), 130, "{}", stdout(&out));
     let (last, out) = sample.json(&["last"]);
     assert_eq!(code(&out), 0, "{last:#}");
@@ -138,7 +150,7 @@ fn last_still_names_a_run_whose_start_a_power_cut_tore() {
     let report = std::path::PathBuf::from(last["last"]["report_path"].as_str().unwrap());
     let logs = report.ancestors().nth(2).unwrap();
     let outside = sample.dir.path().join("outside.log");
-    sample.run(&["run", "t", "--log", outside.to_str().unwrap()]);
+    sample.run(&["run", "api.unit", "--log", outside.to_str().unwrap()]);
     let start = fs::read_dir(logs)
         .unwrap()
         .map(|entry| entry.unwrap().path())

@@ -1,6 +1,6 @@
 //! A command of a service is a plain line: the one that ends it runs as it is written, as `run` does.
-use super::super::warm::GC;
-use super::place::{PLACES, kept, log, places};
+use super::super::{GC, kept};
+use super::place::{PLACES, log, places};
 use super::*;
 
 /// Programs that start another one and need the files of the project, as the real ones do.

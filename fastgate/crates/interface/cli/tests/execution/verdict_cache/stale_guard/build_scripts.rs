@@ -2,7 +2,7 @@
 //! `rerun-if-changed`), folders named `target` inside a package, and future mtimes on unrelated
 //! package files.
 
-use super::{build_script_workspace, settle_pass, write_with_restored_mtime};
+use super::{LEAF, build_script_workspace, settle_pass, write_with_restored_mtime};
 use crate::common::target;
 use crate::execution::verdict_cache::rust::run_targets;
 use serde_json::Value;
@@ -92,29 +92,29 @@ fn deleted_and_added_build_script_input_under_rerun_dir_is_caught() {
         .unwrap();
     std::thread::sleep(std::time::Duration::from_millis(50));
 
-    let (rc1, r1) = run_targets(&project, &[], &["leaf"], &[]);
+    let (rc1, r1) = run_targets(&project, &[], &[LEAF], &[]);
     assert_eq!(rc1, 0, "{r1}");
 
     // 1. Deleted file via rsync -a --delete (leaves cases/ mtime older than the build).
     sync_cases(&less);
-    let (rc2, r2) = run_targets(&project, &[], &["leaf"], &[]);
+    let (rc2, r2) = run_targets(&project, &[], &[LEAF], &[]);
     assert_eq!(rc2, 1, "deleted build-script input must fail: {r2}");
     assert_eq!(
-        target(&r2, "leaf")["stale_build_guard"]["retried"],
+        target(&r2, LEAF)["stale_build_guard"]["retried"],
         Value::Bool(true),
         "{r2}"
     );
 
     // 2. Restore 3 files and pass, then add d.txt with old mtime and old folder mtime.
     fs::write(root.join("mathlib/cases/a.txt"), "a\n").unwrap();
-    let (rc3, r3) = run_targets(&project, &[], &["leaf"], &[]);
+    let (rc3, r3) = run_targets(&project, &[], &[LEAF], &[]);
     assert_eq!(rc3, 0, "{r3}");
 
     sync_cases(&more);
-    let (rc4, r4) = run_targets(&project, &[], &["leaf"], &[]);
+    let (rc4, r4) = run_targets(&project, &[], &[LEAF], &[]);
     assert_eq!(rc4, 1, "added build-script input must fail: {r4}");
     assert_eq!(
-        target(&r4, "leaf")["stale_build_guard"]["retried"],
+        target(&r4, LEAF)["stale_build_guard"]["retried"],
         Value::Bool(true),
         "{r4}"
     );
@@ -154,7 +154,7 @@ fn deleted_build_script_input_without_rerun_is_caught() {
     );
     std::thread::sleep(std::time::Duration::from_millis(50));
 
-    let (rc1, r1) = run_targets(&project, &[], &["leaf"], &[]);
+    let (rc1, r1) = run_targets(&project, &[], &[LEAF], &[]);
     assert_eq!(rc1, 0, "{r1}");
 
     assert!(
@@ -166,7 +166,7 @@ fn deleted_build_script_input_without_rerun_is_caught() {
             .unwrap()
             .success()
     );
-    let (rc2, r2) = run_targets(&project, &[], &["leaf"], &[]);
+    let (rc2, r2) = run_targets(&project, &[], &[LEAF], &[]);
     assert_eq!(
         rc2, 1,
         "deleted input in non-rerun build script must fail: {r2}"
@@ -197,13 +197,13 @@ fn ignored_file_named_by_package_include_is_watched() {
     settle_pass(&project);
 
     fs::write(&value, "4\n").unwrap();
-    let (edited, report) = run_targets(&project, &[], &["leaf"], &[]);
+    let (edited, report) = run_targets(&project, &[], &[LEAF], &[]);
     assert_eq!(edited, 1, "the edited file must reach the test: {report}");
 
     fs::write(&value, "3\n").unwrap();
     settle_pass(&project);
     write_with_restored_mtime(&value, "4\n");
-    let (edited, report) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
+    let (edited, report) = run_targets(&project, &["--no-cache"], &[LEAF], &[]);
     assert_eq!(edited, 1, "also under its old time: {report}");
 }
 
@@ -219,17 +219,17 @@ fn folder_named_target_inside_package_is_not_excluded() {
     let project = build_script_workspace(build_rs, &[("mathlib/cases/target/n", "3\n")]);
     let root = project.dir.path();
 
-    let (rc1, r1) = run_targets(&project, &[], &["leaf"], &[]);
+    let (rc1, r1) = run_targets(&project, &[], &[LEAF], &[]);
     assert_eq!(rc1, 0, "{r1}");
 
     write_with_restored_mtime(&root.join("mathlib/cases/target/n"), "4\n");
-    let (rc2, r2) = run_targets(&project, &[], &["leaf"], &[]);
+    let (rc2, r2) = run_targets(&project, &[], &[LEAF], &[]);
     assert_eq!(
         rc2, 1,
         "restored-mtime edit under cases/target/ must fail: {r2}"
     );
     assert_eq!(
-        target(&r2, "leaf")["stale_build_guard"]["retried"],
+        target(&r2, LEAF)["stale_build_guard"]["retried"],
         Value::Bool(true),
         "{r2}"
     );
@@ -257,18 +257,18 @@ fn future_mtime_on_unrelated_file_does_not_hide_build_script_edit() {
             .success()
     );
 
-    let (rc1, r1) = run_targets(&project, &[], &["leaf"], &[]);
+    let (rc1, r1) = run_targets(&project, &[], &[LEAF], &[]);
     assert_eq!(rc1, 0, "{r1}");
 
     std::thread::sleep(std::time::Duration::from_millis(50));
     fs::write(root.join("mathlib/n.txt"), "4\n").unwrap();
-    let (rc2, r2) = run_targets(&project, &[], &["leaf"], &[]);
+    let (rc2, r2) = run_targets(&project, &[], &[LEAF], &[]);
     assert_eq!(
         rc2, 1,
         "future mtime on unrelated file must not mask normal edit to n.txt: {r2}"
     );
     assert_eq!(
-        target(&r2, "leaf")["stale_build_guard"]["retried"],
+        target(&r2, LEAF)["stale_build_guard"]["retried"],
         Value::Bool(true),
         "{r2}"
     );
@@ -276,7 +276,7 @@ fn future_mtime_on_unrelated_file_does_not_hide_build_script_edit() {
 
 #[test]
 fn build_script_without_rerun_lines_tracks_files_inside_nested_git_submodule() {
-    use super::commit_workspace;
+    use super::{LEAF_TESTS, commit_workspace, configure};
     use crate::common::cargo::write_crate;
     use crate::common::{self, Sample};
 
@@ -315,18 +315,14 @@ fn build_script_without_rerun_lines_tracks_files_inside_nested_git_submodule() {
         "[dependencies]\nmathlib = { path = '../mathlib' }\n",
         "#[test] fn witness() { assert_eq!(mathlib::value(), 3); }\n",
     );
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        "[target.leaf]\nrunner = 'rust'\npackages = ['leaf']\nlib = true\nbudget = '30s'\n",
-    )
-    .unwrap();
+    configure(&project, "leaf", LEAF_TESTS);
     commit_workspace(root);
 
-    let (rc1, r1) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
+    let (rc1, r1) = run_targets(&project, &["--no-cache"], &[LEAF], &[]);
     assert_eq!(rc1, 0, "{r1}");
 
     write_with_restored_mtime(&root.join("mathlib/vendor/v"), "4\n");
-    let (rc2, r2) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
+    let (rc2, r2) = run_targets(&project, &["--no-cache"], &[LEAF], &[]);
     assert_eq!(
         rc2, 1,
         "restored-mtime edit inside nested Git submodule must fail: {r2}"

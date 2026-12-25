@@ -96,7 +96,7 @@ fn a_pass_counts_the_values_that_its_check_uses() {
 #[test]
 fn the_files_that_say_what_a_pass_counts_are_those_of_its_boundaries() {
     let loaded = with(".fastgate/fastgate.yaml", "merge: { into: next }\n").loaded();
-    let found = loaded.declaring("api.unit").expect("it declares");
+    let found = loaded.declaring("api.unit");
     let files = ["api", "core"].map(|name| format!(".fastgate/boundaries/{name}.yaml"));
     let expected = files.iter().map(|file| Some(Path::new(file.as_str())));
     assert_eq!(found, expected.collect());

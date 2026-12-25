@@ -1,6 +1,6 @@
 //! Files in groups: the same cases as in one process, whoever lists them and whatever dies.
 
-use super::{Suite, heavy};
+use super::{Suite, boundary, heavy};
 #[cfg(unix)]
 use crate::common::git;
 
@@ -84,7 +84,7 @@ fn a_crash_fails_its_case_and_the_other_files_still_run() {
         .iter()
         .map(|(name, text)| (*name, text.as_str()))
         .collect();
-    for split in ["", "split = false"] {
+    for split in ["", "split: false"] {
         let ran = Suite::with(split, &files).run(&[]);
         assert_eq!(ran.exit, 1, "{:#}\n{}", ran.doc, ran.log);
         ran.cases(5, &["test_a.py test_dies"])
@@ -99,13 +99,8 @@ fn a_crash_fails_its_case_and_the_other_files_still_run() {
 #[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
 fn a_case_past_three_budgets_ends_its_process_and_no_other_file() {
     let slow = "import time\n\ndef test_hangs(): time.sleep(60)\n";
-    let suite = Suite::with("", &[("test_a.py", slow), ("test_b.py", PASS)]);
-    let config =
-        crate::common::project_text(suite.0.dir.path().join("fastgate.toml")).expect("config");
-    suite.write(
-        "fastgate.toml",
-        &crate::common::bounded(config.replace("'5s'", "'500ms'")),
-    );
+    let suite = Suite::new(&[("test_a.py", slow), ("test_b.py", PASS)]);
+    suite.config(("", &boundary("case-limit: 500ms", "")));
     let ran = suite.run(&[]);
     ran.cases(1, &["test_a.py test_hangs"])
         .says("three times its `case-limit`")

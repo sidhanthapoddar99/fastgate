@@ -1,13 +1,13 @@
 //! A change selects the targets whose keys it changes. So no change picks a target that then
 //! answers with an old pass, and none passes over a target that a full run would start again. One
-//! made-up project holds the links and the files that count for every target, and
-//! [`routes`](super::routes) every way that one target leads to another. These reasons stand for a
+//! made-up project holds the links, the files that count for every target, and the ways that one
+//! file leads to a target through another boundary or a recipe. These reasons stand for a
 //! difference:
 //!
 //! - A tracked link that changes selects every target, because it could redirect any input, and the
 //!   key knows which targets reach the link.
-//! - A target that covers a unit counts the unit's files, because a full run asks it for them. A
-//!   change of one selects the unit itself.
+//! - `.fastgate/fastgate.yaml` selects every target, because it could change any of them, and the
+//!   keys hold only the settings themselves.
 
 use crate::common::{Sample, commit, document, git_command, stdout, write};
 use serde_json::Value;
@@ -16,140 +16,89 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
 
-const CONFIG: &str = "
-[boundary.base]
-paths = ['base/**']
-[boundary.lib]
-paths = ['lib/**']
-uses = ['base']
-[boundary.app-files]
-paths = ['app/**']
-uses = ['lib']
-[boundary.api-files]
-paths = ['api/**']
-[boundary.e2e-files]
-paths = ['e2e/**']
-[boundary.late-files]
-paths = ['late/**']
-[boundary.outer-files]
-paths = ['outer/**']
-[boundary.inner-files]
-paths = ['inner/**']
-[boundary.style-files]
-paths = ['style/**']
-[boundary.quiet-files]
-paths = ['quiet/**']
-[boundary.lone-files]
-paths = ['lone/**']
+const MAIN: &str = ".fastgate/fastgate.yaml";
 
-[target.app]
-boundary = 'app-files'
-runner = 'command'
-command = ['sh', 'app/test.sh']
-reads = ['data/*.json', 'fixtures', 'named/one.txt']
-needs = ['generate']
-[target.api]
-boundary = 'api-files'
-runner = 'command'
-command = ['sh', 'api/test.sh']
-reaches = ['e2e', 'chained']
-[target.e2e]
-boundary = 'e2e-files'
-runner = 'command'
-command = ['sh', 'e2e/test.sh']
-reaches = ['late']
-[target.late]
-boundary = 'late-files'
-runner = 'command'
-command = ['sh', 'late/test.sh']
-[target.outer]
-boundary = 'outer-files'
-runner = 'command'
-command = ['sh', 'outer/test.sh']
-[target.inner]
-boundary = 'inner-files'
-runner = 'command'
-command = ['sh', 'inner/test.sh']
-covered-by = ['outer']
-[target.lone]
-boundary = 'lone-files'
-runner = 'command'
-command = ['sh', 'lone/test.sh']
-[target.twin]
-boundary = 'lone-files'
-runner = 'command'
-command = ['sh', 'lone/test.sh', 'twin']
-
-[target.style]
-boundary = 'style-files'
-rung = 'lint'
-runner = 'command'
-command = ['sh', 'style/test.sh']
-follows = ['lone', 'app']
-[target.quiet]
-boundary = 'quiet-files'
-runner = 'command'
-command = ['sh', 'quiet/test.sh']
-reads = ['made/note.txt']
-
-[step.generate]
-command = ['sh', 'scripts/generate.sh']
-inputs = ['proto', 'scripts/generate.sh']
-outputs = ['generated']
-
-[group.chained]
-reaches = ['late']
-[group.everything]
-reaches = ['@default']
-[group.pair]
-reaches = ['app', 'picks']
-[group.picks]
-selects = ['api']
-
-[[rule]]
-paths = ['*.md']
-ignore = true
-[[rule]]
-paths = ['tool.toml']
-owner = 'everything'
-[[rule]]
-paths = ['one/**', 'lone/kept/**']
-except = ['one/free/**']
-owner = 'lone'
-[[rule]]
-paths = ['two/**', 'three']
-owner = 'pair'
-[[rule]]
-paths = ['picked/**']
-owner = 'picks'
-[[rule]]
-paths = ['base-only/**']
-owner = 'base'
-";
-
-const TARGETS: [&str; 10] = [
-    "api", "app", "e2e", "inner", "late", "lone", "outer", "quiet", "style", "twin",
+/// Each file of the config, but [`MAIN`]. The script of a check is `test.sh` in the folder of its
+/// boundary.
+const CONFIG: [(&str, &str); 9] = [
+    ("boundaries/base.yaml", "paths: [base/**]\n"),
+    ("boundaries/lib.yaml", "paths: [lib/**]\nuses: [base]\n"),
+    (
+        "boundaries/app.yaml",
+        "paths: [app/**]
+uses: [lib]
+custom:
+  unit:
+    type: test
+    run: [sh, app/test.sh]
+    reads: ['data/*.json', fixtures, named/one.txt]
+    recipes: [generate]
+",
+    ),
+    (
+        "boundaries/api.yaml",
+        "paths: [api/**]
+custom: { unit: { type: test, run: [sh, api/test.sh], reads: [] } }
+",
+    ),
+    (
+        "boundaries/late.yaml",
+        "paths: [late/**]
+custom: { unit: { type: test, run: [sh, late/test.sh], reads: [] } }
+",
+    ),
+    (
+        "boundaries/lone.yaml",
+        "paths: [lone/**]
+custom:
+  unit: { type: test, run: [sh, lone/test.sh], reads: [] }
+  twin: { type: test, run: [sh, lone/test.sh, twin], reads: [] }
+  style: { type: lint, run: [sh, lone/test.sh, style], reads: [] }
+",
+    ),
+    (
+        "boundaries/quiet.yaml",
+        "paths: [quiet/**]
+custom: { unit: { type: test, run: [sh, quiet/test.sh], reads: [made/note.txt] } }
+",
+    ),
+    (
+        "recipes/generate.yaml",
+        "run: [sh, scripts/generate.sh]
+reads: [proto, scripts/generate.sh]
+writes: [generated/**]
+",
+    ),
+    (".fastignore", "/yarn.lock\n"),
 ];
+
+const TARGETS: [&str; 7] = [
+    "api.unit",
+    "app.unit",
+    "late.unit",
+    "lone.style",
+    "lone.twin",
+    "lone.unit",
+    "quiet.unit",
+];
+/// The checks of one boundary count the same files.
+const LONE: [&str; 3] = ["lone.style", "lone.twin", "lone.unit"];
 
 /// What each link leads its readers to, and the targets whose tests reach it.
 const LINKS: [(&str, &str, &[&str]); 9] = [
-    ("app/pages", "../kit", &["app", "style"]),
-    ("three", "kit", &["api", "app", "lone", "style"]),
-    ("kit/more", "../far", &["api", "app", "style"]),
-    ("far/back", "../kit", &["api", "app", "style"]),
-    ("far/file.txt", "../else/file.txt", &["api", "app", "style"]),
-    ("late/file.txt", "../else/file.txt", &["late"]),
-    ("late/hop.txt", "../else/hop.txt", &["late"]),
-    ("else/hop.txt", "two.txt", &["late"]),
-    (
-        "lone/deep.txt",
-        "../three/a.txt",
-        &["lone", "style", "twin"],
-    ),
+    ("app/pages", "../kit", &["app.unit"]),
+    ("three", "kit", &LONE),
+    ("kit/more", "../far", &["app.unit"]),
+    ("far/back", "../kit", &["app.unit"]),
+    ("far/file.txt", "../else/file.txt", &["app.unit"]),
+    ("late/file.txt", "../else/file.txt", &["late.unit"]),
+    ("late/hop.txt", "../else/hop.txt", &["late.unit"]),
+    ("else/hop.txt", "two.txt", &["late.unit"]),
+    ("lone/deep.txt", "../three/a.txt", &LONE),
 ];
 
 /// The files beside the targets' own and the links.
-const FILES: [&str; 27] = [
+const FILES: [&str; 19] = [
     "base/a.txt",
     "lib/a.txt",
     "data/a.json",
@@ -157,75 +106,66 @@ const FILES: [&str; 27] = [
     "fixtures/deep/a.txt",
     "named/one.txt",
     "proto/a.proto",
-    "one/a.txt",
-    "one/free/a.txt",
-    "lone/kept/a.txt",
-    "two/a.txt",
-    "picked/a.txt",
-    "base-only/a.txt",
+    "free/a.txt",
     "kit/a.txt",
     "kit/README.md",
     "far/a.txt",
     "else/file.txt",
     "else/two.txt",
-    "else/free.txt",
-    "tool.toml",
     "Cargo.lock",
     "yarn.lock",
     ".mise.toml",
     ".gitattributes",
     "docs/.gitignore",
     "lone/.gitignore",
-    ".fastgate/reads.toml",
 ];
 
 /// Paths that must select these targets, so that the test cannot pass by selecting nothing: a
-/// boundary, one that is used, `reaches`, a rule with a target and one with a group, `reads` of
-/// each kind, a step's input, `follows`, files behind one link and behind two, and files that count
-/// for every target, one of them in a folder of a boundary.
-const LEADS: [(&str, &[&str]); 22] = [
-    ("app/test.sh", &["app", "style"]),
-    ("lib/a.txt", &["app", "style"]),
-    ("base/a.txt", &["app", "style"]),
-    ("api/test.sh", &["api", "e2e", "late"]),
-    ("inner/test.sh", &["inner"]),
-    ("one/a.txt", &["lone", "style"]),
-    ("two/a.txt", &["api", "app", "style"]),
-    ("picked/a.txt", &["api"]),
-    ("base-only/a.txt", &["app", "style"]),
-    ("data/a.json", &["app", "style"]),
-    ("fixtures/deep/a.txt", &["app", "style"]),
-    ("made/note.txt", &["quiet"]),
-    ("proto/a.proto", &["app", "style"]),
-    ("kit/a.txt", &["api", "app", "lone"]),
-    ("far/a.txt", &["api", "app"]),
-    ("else/file.txt", &["api", "app", "late"]),
-    ("else/two.txt", &["late"]),
+/// boundary, one that is used, `reads` of each kind, what a recipe reads, files behind one link and
+/// behind two, files that count for every target, one of them in a folder of a boundary, and the
+/// files of the config.
+const LEADS: [(&str, &[&str]); 23] = [
+    ("app/test.sh", &["app.unit"]),
+    ("lib/a.txt", &["app.unit"]),
+    ("base/a.txt", &["app.unit"]),
+    ("api/test.sh", &["api.unit"]),
+    ("lone/test.sh", &LONE),
+    ("data/a.json", &["app.unit"]),
+    ("fixtures/deep/a.txt", &["app.unit"]),
+    ("named/one.txt", &["app.unit"]),
+    ("made/note.txt", &["quiet.unit"]),
+    ("proto/a.proto", &["app.unit"]),
+    (
+        "kit/a.txt",
+        &["app.unit", "lone.style", "lone.twin", "lone.unit"],
+    ),
+    ("far/a.txt", &["app.unit"]),
+    ("else/file.txt", &["app.unit", "late.unit"]),
+    ("else/two.txt", &["late.unit"]),
     ("Cargo.lock", &TARGETS),
     (".gitattributes", &TARGETS),
     ("lone/.gitignore", &TARGETS),
-    (".fastgate/reads.toml", &TARGETS),
-    ("fastgate.toml", &["api", "app", "e2e", "late", "lone"]),
+    (".fastignore", &TARGETS),
+    (MAIN, &TARGETS),
+    (".fastgate/boundaries/base.yaml", &["app.unit"]),
+    (".fastgate/boundaries/late.yaml", &["late.unit"]),
+    (".fastgate/boundaries/lone.yaml", &LONE),
+    (".fastgate/recipes/generate.yaml", &["app.unit"]),
 ];
 
-/// The file that the key of a target holds though a change of it does not select the target, because
-/// the config says so: a check unit runs for the names in its `follows`.
-const SAID: (&str, &[&str]) = ("style/test.sh", &["style"]);
-
 fn project() -> Sample {
-    let sample = Sample::new();
+    let sample = Sample::with_config(&CONFIG);
     let dir = sample.dir.path();
-    crate::common::write_test_project(dir.join("fastgate.toml"), CONFIG).unwrap();
-    for name in TARGETS.iter().filter(|name| **name != "twin") {
-        write(dir, &format!("{name}/test.sh"), "exit 0\n");
+    for boundary in ["api", "app", "late", "lone", "quiet"] {
+        write(dir, &format!("{boundary}/test.sh"), "exit 0\n");
     }
     write(
         dir,
         "scripts/generate.sh",
-        "mkdir -p generated; cp proto/a.proto generated/a\n",
+        // What it makes holds its own text, so an edit of it changes what `app` reads.
+        "mkdir -p generated; cat proto/a.proto scripts/generate.sh > generated/a\n",
     );
     write(dir, ".gitignore", "/generated/\n/made/\n");
-    write(dir, ".fastignore", "/yarn.lock\n");
     write(dir, "api/README.md", "# one\n");
     write(dir, "made/note.txt", "# one\n");
     for path in FILES {
@@ -237,10 +177,6 @@ fn project() -> Sample {
     commit(dir, "every way a path selects a target");
     sample
 }
-
-/// Where the config of each boundary lies. Each file there counts for every target, as every file of
-/// the config does and whatever it holds, so a run with one of them changed tells of them all.
-const BOUNDARIES: &str = ".fastgate/boundaries/";
 
 /// The document that fastgate prints for `args`.
 pub(super) fn asked(sample: &Sample, args: &[&str]) -> Value {
@@ -260,13 +196,12 @@ fn ran(sample: &Sample, names: &[&str]) -> BTreeSet<String> {
         .collect()
 }
 
-/// The targets of both rungs that the change of `path` selects, with those that another selected
-/// target covers.
+/// The targets of both rungs that the change of `path` selects.
 fn selected(sample: &Sample, path: &str) -> BTreeSet<String> {
-    // A step names its input as the config does, and the config is one file to a reason.
+    // A recipe names what it reads as the config does.
     let because = |reason: &Value| {
         let of = reason["path"].as_str().unwrap_or("none");
-        Path::new(path).starts_with(of) || of.ends_with("/fastgate.toml")
+        Path::new(path).starts_with(of)
     };
     picked(sample, &["test", "lint"], &because)
 }
@@ -303,8 +238,6 @@ fn wrong(first: usize) -> Vec<String> {
     let listed = git_command(dir, &["ls-files"]).output().unwrap();
     let listed = stdout(&listed) + "made/note.txt\n";
     let mut wrong = Vec::new();
-    let mut boundaries = listed.lines().filter(|path| path.starts_with(BOUNDARIES));
-    let run_for = boundaries.next().expect("the file of a boundary");
     for path in listed.lines().skip(first).step_by(4) {
         let at = dir.join(path);
         let link = LINKS.iter().find(|(link, ..)| *link == path);
@@ -316,21 +249,13 @@ fn wrong(first: usize) -> Vec<String> {
             fs::write(&at, [&kept[..], b"\n# two\n"].concat()).unwrap();
         }
         let selected = selected(&sample, path);
-        let alike = path.starts_with(BOUNDARIES) && path != run_for;
-        let ran = if alike {
-            names(&TARGETS)
-        } else {
-            ran(&sample, &TARGETS)
+        let ran = ran(&sample, &TARGETS);
+        let must = match link {
+            Some((.., reach)) => names(reach),
+            None if path == MAIN => BTreeSet::new(),
+            None => selected.clone(),
         };
-        let must = link.map_or_else(|| selected.clone(), |(.., reach)| names(reach));
-        let mut may = selected.clone();
-        if selected.contains("inner") {
-            may.insert("outer".into());
-        }
-        if let Some((_, said)) = Some(SAID).filter(|(said, _)| *said == path) {
-            may.extend(names(said));
-        }
-        if !must.is_subset(&ran) || !ran.is_subset(&may) {
+        if !must.is_subset(&ran) || !ran.is_subset(&selected) {
             wrong.push(format!("{path} selects {selected:?}, and {ran:?} ran"));
         }
         let leads = LEADS.iter().find(|(lead, _)| *lead == path);
@@ -372,7 +297,4 @@ fn a_pass_holds_whatever_is_asked_beside_it() {
         let others: Vec<_> = TARGETS.into_iter().filter(|other| *other != name).collect();
         assert_eq!(ran(&sample, &others), BTreeSet::new(), "without {name}");
     }
-    // A full run skips a unit that another target covers, so that target answers for its files.
-    write(sample.dir.path(), "inner/test.sh", "exit 0 # two\n");
-    assert_eq!(ran(&sample, &[]), names(&["outer"]));
 }

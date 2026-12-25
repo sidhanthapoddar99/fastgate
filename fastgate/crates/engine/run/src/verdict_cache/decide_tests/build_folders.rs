@@ -79,7 +79,7 @@ fn a_name_made_after_the_starting_look_still_stores_no_pass() {
     c.write("passing", "read and removed");
     fs::remove_file(c.loaded.root.join("passing")).unwrap();
     let finished = run.finish(&passing_report(&c.names), Ok(()));
-    let why = &finished.notes["t"].why;
+    let why = &finished.notes["t.unit"].why;
     assert!(why.contains("a folder covered by a declared read"), "{why}");
 }
 
@@ -98,7 +98,7 @@ fn an_input_that_moved_before_the_second_look_stores_no_pass() {
     assert!(folder.is_dir());
     assert_eq!(decided.snapshots, first);
     let finished = run.finish(&passing_report(&c.names), Ok(()));
-    let why = &finished.notes["t"].why;
+    let why = &finished.notes["t.unit"].why;
     assert!(!why.contains("a verified pass was stored"), "{why}");
 }
 
@@ -173,9 +173,9 @@ fn a_worker_leaves_the_folder_to_its_coordinator() {
     let (dir, languages) = (c.claim("worker"), Languages::new().with(&lang));
     let mut run = c.run(&c.home, &dir, &languages);
     // Its coordinator took no look, so there is no digest to hand it.
-    run.set_coordinator_snapshot("t", None, None);
+    run.set_coordinator_snapshot("t.unit", None, None);
     run.look_up(c.asked(&c.names[..1]), &[]);
-    assert!(run.pending.contains_key("t"));
+    assert!(run.pending.contains_key("t.unit"));
     assert!(!folder.exists());
 }
 
@@ -197,7 +197,7 @@ fn a_serial_run_makes_no_folder_after_a_command_ran() {
     run.look_up(c.asked(&c.names[1..]), &[]);
     assert!(!folder.exists());
     let finished = run.finish(&passing_report(&c.names[..1]), Ok(()));
-    let why = &finished.notes["t"].why;
+    let why = &finished.notes["t.unit"].why;
     assert!(why.contains("a verified pass was stored"), "{why}");
 }
 
@@ -254,11 +254,11 @@ mod watched {
         let mut decided = run.decide_all(&c.asked(&c.names));
         c.write("data/fixture.log", "A");
         run.make_build_folders(&c.asked(&c.names), &mut decided);
-        run.target_starts("t");
+        run.target_starts("t.unit");
         fs::read(c.loaded.root.join("data/fixture.log")).unwrap();
-        run.target_ends("t");
+        run.target_ends("t.unit");
         let finished = run.finish(&passing_report(&c.names), Ok(()));
-        let why = &finished.notes["t"].why;
+        let why = &finished.notes["t.unit"].why;
         assert!(why.contains("a verified pass was stored"), "{why}");
 
         let decide = |name: &str| {

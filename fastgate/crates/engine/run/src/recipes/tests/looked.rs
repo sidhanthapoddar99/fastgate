@@ -2,7 +2,7 @@
 //! past that one.
 
 use super::super::record::Record;
-use super::{Moment, NONE, Project, copies, git, target};
+use super::{Moment, NONE, Project, copies, git};
 use fastgate_base::fs::file::QUIET;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -11,29 +11,24 @@ use std::time::Duration;
 /// Two blocks, one behind the other, and one that starts a program. Their full records say nothing
 /// any more.
 fn rested() -> Project {
-    let recipes = "[recipe.gen]\nrun = [['sh', 's/gen.sh', 'RAN']]\n\
-                   reads = ['in', 'run.log', 'cache']\nwrites = ['out']\n\
-                   [recipe.tool]\nrun = [['RAN.tool'], ['touch', 'tool.out']]\n\
-                   reads = ['in2']\nwrites = ['tool.out']\n"
-        .to_owned()
-        + &copies(
-            "behind",
-            "in2",
-            "behind.out",
-            "depends-on = ['gen']\nreads = ['in2']",
-        );
-    let boundary = format!("paths = ['**']\n{}", target("['behind', 'tool']"));
+    let run = "run: [[sh, s/gen.sh, RAN]]\nreads: [in, run.log, cache]\nwrites: [out]\n";
+    let starts = "run: [[RAN.tool], [touch, tool.out]]\nreads: [in2]\nwrites: [tool.out]\n";
+    let more = "recipes: [gen]\nreads: [in2]";
+    let recipes = [
+        ("gen", run.to_owned()),
+        ("tool", starts.to_owned()),
+        copies("behind", "in2", "behind.out", more),
+    ];
     let script = "echo gen >> $1\ngit describe --tags --always\nmkdir -p out\necho one > out/gen\n";
     let files = [
         (".gitignore", "/out/\n*.out\n*.log\ncache/\n"),
-        (".fastgate/boundaries/all.toml", &boundary),
         ("s/gen.sh", script),
         ("in", "one\n"),
         ("in2", "one\n"),
         ("run.log", "one\n"),
         ("cache/one", "one\n"),
     ];
-    let project = Project::new(&recipes, &files);
+    let project = Project::new(&recipes, "behind, tool", &files);
     let tool = tool(&project);
     std::fs::write(&tool, "#!/bin/sh\nexit 0\n").unwrap();
     std::fs::set_permissions(&tool, PermissionsExt::from_mode(0o755)).unwrap();

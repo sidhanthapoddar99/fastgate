@@ -1,16 +1,12 @@
-//! A narrow include makes the walk visit a folder normally left to its package manager.
+//! A line that keeps one file makes the walk visit a folder normally left to its package manager.
 use super::*;
 use std::os::unix::fs::symlink;
 
 fn installed() -> tempfile::TempDir {
     let repo = fixture();
     let root = repo.path();
-    let config = CONFIG.replace(
-        "[boundary.ui]",
-        "[boundary.ui]\ninclude=['front/node_modules/.bin/keep']\nignore=['front/alias']",
-    );
-    fastgate_workspace::config::migrate::write_test_project(root.join("fastgate.toml"), config)
-        .unwrap();
+    let keep = "!/front/node_modules/.bin/keep\n";
+    fs::write(root.join(".fastignore"), keep).unwrap();
     fs::write(
         root.join(".gitignore"),
         "/front/node_modules/\n/front/alias\n",
@@ -63,7 +59,7 @@ fn omitted_bin_link_must_not_escape_through_another_link() {
 }
 
 #[test]
-fn omitted_loose_link_may_reach_a_dependency_in_scope() {
+fn an_ignored_loose_link_may_reach_a_dependency_in_scope() {
     let repo = installed();
     let root = repo.path();
     symlink("../base/util.rs", root.join("front/alias")).unwrap();

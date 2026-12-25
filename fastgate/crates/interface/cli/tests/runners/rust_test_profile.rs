@@ -1,5 +1,7 @@
 //! Real Cargo reports the profile fastgate passes for native tests and doctests.
 
+use super::rust_overrides_cases::configure;
+use super::rust_pool::boundary;
 use crate::common::cargo::{generate_lockfile, write_crate};
 use crate::common::recorder::Recorder;
 use crate::common::{Sample, code, document, fixture, stderr, stdout, write};
@@ -8,21 +10,15 @@ use std::fs;
 use std::path::Path;
 
 const HOST: &str = "[profile.dev.build-override]\nopt-level = 3\ndebug = 2\n";
-const TEST_PROFILE: &str =
-    "[rust.test-profile]\nopt-level = 0\ndebug = false\nincremental = false\n";
-const TARGETS: &str = "
-[target.main]
-runner = 'rust'
-packages = ['profile-main']
-[target.second]
-runner = 'rust'
-packages = ['profile-second']
-[target.release]
-runner = 'rust'
-packages = ['profile-main']
-lib = true
-profile = 'release'
-";
+const TEST_PROFILE: (&str, &str) = (
+    "languages/rust.yaml",
+    "profile: { opt-level: 0, debug: false, incremental: false }\n",
+);
+const GROUPS: &str = "\
+main: { packages: [profile-main] }
+second: { packages: [profile-second] }
+release: { packages: [profile-main], programs: [lib], build-type: release }";
+const BOTH: [&str; 2] = ["rust.main", "rust.second"];
 
 struct Workspace {
     sample: Sample,
@@ -31,9 +27,9 @@ struct Workspace {
 
 impl Workspace {
     fn new(profiles: &str, cargo_config: Option<&str>) -> Self {
-        let sample = Sample::new();
+        let rust = boundary(GROUPS);
+        let sample = Sample::with_config(&[("boundaries/rust.yaml", &rust), TEST_PROFILE]);
         let root = sample.dir.path();
-        write(root, "fastgate.toml", &crate::common::bounded(TARGETS));
         write(
             root,
             "Cargo.toml",
@@ -50,21 +46,16 @@ impl Workspace {
         Self { sample, cargo }
     }
 
-    fn run(&self, targets: &[&str]) -> Value {
-        let (doc, exit) = document(&self.output(targets));
+    fn run(&self, checks: &[&str]) -> Value {
+        let (doc, exit) = document(&self.output(checks));
         assert_eq!(exit, 0, "{doc}");
         doc
     }
 
-    fn output(&self, targets: &[&str]) -> std::process::Output {
+    fn output(&self, checks: &[&str]) -> std::process::Output {
         let home = self.sample.home.path().join("fastgate=fixture");
-        write(
-            &home,
-            "fastgate.toml",
-            &format!("{}\n{TEST_PROFILE}", fixture::DISK_RESERVE),
-        );
         let mut args = vec!["run", "--json"];
-        args.extend_from_slice(targets);
+        args.extend_from_slice(checks);
         fixture::run(self.sample.dir.path(), &home, &args, &self.cargo.env())
     }
 
@@ -127,7 +118,7 @@ fn rust_test_profile_rewrites_existing_selectors_for_one_group_and_its_doctests(
         ),
         Some("[profile.test.package.'profile-main:0.1.0']\nopt-level = 's'\ndebug = true"),
     );
-    let report = workspace.run(&["main", "second"]);
+    let report = workspace.run(&BOTH);
     let rows = report["targets"].as_array().unwrap();
     assert!(
         rows.iter().all(|row| row["rust_build"] == "group"),
@@ -164,7 +155,7 @@ fn rust_test_profile_rewrites_existing_selectors_for_one_group_and_its_doctests(
 #[test]
 fn rust_test_profile_leaves_build_dependencies_under_their_existing_host_settings() {
     let workspace = Workspace::new(HOST, None);
-    workspace.run(&["main"]);
+    workspace.run(&["rust.main"]);
     let generated: toml::Value = toml::from_str(&workspace.generated("build")).unwrap();
     let profile = generated["profile"].as_table().unwrap();
     assert_eq!(
@@ -189,7 +180,7 @@ fn rust_test_profile_leaves_build_dependencies_under_their_existing_host_setting
 #[test]
 fn rust_test_profile_does_not_apply_to_an_explicit_release_profile() {
     let release = Workspace::new("[profile.release]\nopt-level = 2\ndebug = 1", None);
-    release.run(&["release"]);
+    release.run(&["rust.release"]);
     assert!(!release.cargo.build().join("config.toml").exists());
     let artifacts = release.artifacts();
     let tests: Vec<_> = artifacts
@@ -204,43 +195,45 @@ fn rust_test_profile_does_not_apply_to_an_explicit_release_profile() {
 fn rust_test_profile_names_an_unreadable_cargo_config_before_any_build() {
     let workspace = Workspace::new("", None);
     write(workspace.sample.dir.path(), ".cargo/config.toml", "[bad");
-    let out = workspace.output(&["main"]);
+    let out = workspace.output(&["rust.main"]);
     assert_ne!(code(&out), 0, "{}", stdout(&out));
     assert!(stdout(&out).contains("config.toml"), "{}", stdout(&out));
     assert!(workspace.cargo.calls("build").is_empty());
 }
 
 #[test]
-fn rust_test_profile_groups_parts_across_separate_worker_folders() {
+fn rust_test_profile_reaches_each_part_of_a_check() {
     let workspace = Workspace::new("", None);
-    let targets = TARGETS.replace("runner = 'rust'", "runner = 'rust'\nselection = 'opt-in'");
-    write(
-        workspace.sample.dir.path(),
-        "fastgate.toml",
-        &crate::common::bounded(format!(
-            "{targets}\n[target.suite]\nrunner = 'parts'\nparts = ['main', 'second']\n"
-        )),
-    );
-    let report = workspace.run(&["suite"]);
+    let root = workspace.sample.dir.path();
+    let helper = "pub fn build() {}\n#[test]\nfn ok() {}\n";
+    write(root, "helper/src/lib.rs", helper);
+    generate_lockfile(&root.join("helper"));
+    let both = "['main/**', 'second/**', 'Cargo.*', 'helper/**']";
+    let rust = boundary("suite: { programs: [lib] }").replace("['**']", both);
+    let config = [("boundaries/rust.yaml", &*rust), TEST_PROFILE];
+    workspace.sample.config(&config);
+    let report = workspace.run(&["rust.suite"]);
     let parts = report["targets"][0]["parts"].as_array().unwrap();
     assert_eq!(parts.len(), 2, "{report}");
     assert!(
         parts.iter().all(|part| part["status"] == "passed"),
         "{report}"
     );
-    assert_shared_build(&workspace);
+    let calls = workspace.cargo.read("build", "args");
+    assert_eq!(calls.len(), 2, "one for each Cargo project: {calls:?}");
+    assert!(calls.iter().all(|call| call.contains("--config ")));
 }
 
 #[test]
-fn rust_test_profile_groups_targets_with_the_same_prepare_step() {
+fn rust_test_profile_groups_checks_with_the_same_recipe() {
     let workspace = Workspace::new("", None);
-    let targets = TARGETS.replace("runner = 'rust'", "runner = 'rust'\nneeds = ['prep']");
-    write(
-        workspace.sample.dir.path(),
-        "fastgate.toml",
-        &crate::common::bounded(format!("{targets}\n[step.prep]\ncommand = ['true']\n")),
-    );
-    let report = workspace.run(&["main", "second"]);
+    let rust = boundary(&GROUPS.replace(" }", ", recipes: [prep] }"));
+    workspace.sample.config(&[
+        ("boundaries/rust.yaml", &rust),
+        ("recipes/prep.yaml", "run: ['true']\n"),
+        TEST_PROFILE,
+    ]);
+    let report = workspace.run(&BOTH);
     let targets = report["targets"].as_array().unwrap();
     assert_eq!(targets.len(), 2, "{report}");
     assert!(
@@ -280,17 +273,14 @@ fn project_with_ignored_package_env_and_dead_url_selector_runs_green_without_new
         "[package]\nname = 'own-b'\nversion = '0.1.0'\nedition = '2021'\n",
     );
     write(root, "odd-dir/src/lib.rs", "#[test]\nfn ok() {}\n");
-    write(
-        root,
-        "fastgate.toml",
-        &crate::common::bounded("[target.b]\nrunner = 'rust'\npackages = ['own-b']\nlib = true\n"),
-    );
+    let rust = boundary("b: { packages: [own-b], programs: [lib] }");
+    sample.config(&[("boundaries/rust.yaml", &rust)]);
     generate_lockfile(root);
     let home = sample.home.path().join("fastgate=fixture");
     let (doc, exit) = fixture::run_json(
         root,
         &home,
-        &["run", "--json", "b"],
+        &["run", "--json", "rust.b"],
         &[("CARGO_PROFILE_DEV_PACKAGE_DEP_OPT_LEVEL", "2")],
     );
     assert_eq!(exit, 0, "{doc}");
@@ -305,18 +295,12 @@ fn missing_other_workspace_lockfile_is_named_in_unknown_crate_error() {
     write_crate(root, "x/one", "", "#[test]\nfn ok() {}\n");
     write(root, "y/Cargo.toml", "[workspace]\nmembers = ['two']\n");
     write_crate(root, "y/two", "", "#[test]\nfn ok() {}\n");
-    write(
-        root,
-        "fastgate.toml",
-        &crate::common::bounded(
-            "[rust.test.profile.package.one]\nopt-level = 1\n\
-         [target.one]\nrunner = 'rust'\nmanifest = 'x/Cargo.toml'\npackages = ['one']\nlib = true\n\
-         [target.two]\nrunner = 'rust'\nmanifest = 'y/Cargo.toml'\npackages = ['two']\nlib = true\n",
-        ),
-    );
+    let groups = "one: { packages: [one], programs: [lib] }\n\
+                  two: { packages: [two], programs: [lib] }";
+    configure(&sample, groups, "{ package: { one: { opt-level: 1 } } }");
     generate_lockfile(&root.join("y"));
     let home = sample.home.path().join("fastgate=fixture");
-    let out = fixture::run(root, &home, &["run", "--json", "two"], &[]);
+    let out = fixture::run(root, &home, &["run", "--json", "rust.two"], &[]);
     assert_eq!(code(&out), 2, "{}\n{}", stdout(&out), stderr(&out));
     let text = format!("{}{}", stdout(&out), stderr(&out));
     assert!(
@@ -347,18 +331,12 @@ fn cross_build_target_keeps_host_build_dependency_in_resolved_metadata() {
         ".cargo/config.toml",
         "[build]\ntarget = 'aarch64-unknown-linux-gnu'\n",
     );
-    write(
-        root,
-        "fastgate.toml",
-        &crate::common::bounded(
-            "[rust.test.profile.package.hdep]\nopt-level = 3\n\
-         [target.app]\nrunner = 'rust'\npackages = ['app']\nlib = true\n",
-        ),
-    );
+    let app = "app: { packages: [app], programs: [lib] }";
+    configure(&sample, app, "{ package: { hdep: { opt-level: 3 } } }");
     generate_lockfile(root);
     let home = sample.home.path().join("fastgate=fixture");
     let cargo = Recorder::new();
-    let _ = fixture::run(root, &home, &["run", "--json", "app"], &cargo.env());
+    let _ = fixture::run(root, &home, &["run", "--json", "rust.app"], &cargo.env());
     let recorded = cargo.read("metadata", "args").concat();
     assert!(
         recorded.contains("--filter-platform aarch64-unknown-linux-gnu")

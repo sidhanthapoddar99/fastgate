@@ -83,24 +83,24 @@ pub(super) fn mise_checkout_with_root(
     let root = dir.path().join("repo");
     fs::create_dir_all(&root).unwrap();
     fs::write(root.join("mise.toml"), root_mise).unwrap();
-    let mut config = String::from("[boundary.all]\npaths = ['**']\n");
+    fs::create_dir_all(root.join(".fastgate/boundaries")).unwrap();
+    fs::write(root.join(".fastgate/fastgate.yaml"), "").unwrap();
+    let mut boundary = String::from("paths: ['**']\ncustom:\n");
     let mut names = Vec::new();
     for (i, folder) in folders.iter().enumerate() {
         fs::create_dir_all(root.join(folder)).unwrap();
         fs::write(root.join(folder).join("f.txt"), format!("{i}\n")).unwrap();
-        let name = format!("t{i}");
-        config.push_str(&format!(
-            "[target.{name}]\nboundary = 'all'\nrunner = 'command'\ncommand = ['tool']\ncwd = '{folder}'\n"
+        boundary.push_str(&format!(
+            "  t{i}:\n    type: test\n    run: ['tool']\n    root: '{folder}'\n    reads: ['{folder}/**']\n"
         ));
-        names.push(name);
+        names.push(format!("all.t{i}"));
     }
     for (rel, body) in extra_mise {
         let path = root.join(rel);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, body).unwrap();
     }
-    fastgate_workspace::config::migrate::write_test_project(root.join("fastgate.toml"), config)
-        .unwrap();
+    fs::write(root.join(".fastgate/boundaries/all.yaml"), boundary).unwrap();
     committed_checkout(&root);
     let loaded = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
     let checkout = Checkout {
@@ -168,7 +168,7 @@ fn a_folder_with_its_own_mise_toml_gets_its_own_answer() {
     assert_eq!(count_calls(&calls, "bin-paths"), 2, "root + pkgs/own only");
     assert_eq!(count_calls(&calls, "config"), 2, "root + pkgs/own only");
     assert_eq!(count_calls(&calls, "env"), 2, "root + pkgs/own only");
-    assert_ne!(decided.snapshots["t0"], decided.snapshots["t3"]);
+    assert_ne!(decided.snapshots["all.t0"], decided.snapshots["all.t3"]);
 }
 
 #[test]
@@ -176,7 +176,7 @@ fn a_mise_file_that_appears_between_two_runs_gets_a_new_answer() {
     let folders = ["pkgs/a", "pkgs/sub/leaf"];
     let (c, calls) = mise_checkout(&folders, &[]);
     let languages = Languages::new();
-    let names = ["t0", "t1"];
+    let names = ["all.t0", "all.t1"];
     let names_owned: Vec<String> = names.iter().map(|s| (*s).to_owned()).collect();
     let asked = c.asked(&names_owned);
 
@@ -188,11 +188,11 @@ fn a_mise_file_that_appears_between_two_runs_gets_a_new_answer() {
     let report = passing_report(&names);
     let finished = run1.finish(&report, Ok(()));
     assert!(
-        finished.notes["t1"]
+        finished.notes["all.t1"]
             .why
             .contains("a verified pass was stored"),
         "{:?}",
-        finished.notes["t1"]
+        finished.notes["all.t1"]
     );
 
     fs::write(
@@ -204,7 +204,7 @@ fn a_mise_file_that_appears_between_two_runs_gets_a_new_answer() {
     let mut run2 = c.run(&c.home, &claim2, &languages);
     let decided2 = run2.decide_all(&asked);
     assert!(
-        !decided2.reused.contains_key("t1"),
-        "t1 must not reuse after pkgs/sub/mise.toml appeared"
+        !decided2.reused.contains_key("all.t1"),
+        "all.t1 must not reuse after pkgs/sub/mise.toml appeared"
     );
 }

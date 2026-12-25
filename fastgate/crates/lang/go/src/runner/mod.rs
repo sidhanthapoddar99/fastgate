@@ -16,7 +16,7 @@ use fastgate_run::contract::{
 };
 use fastgate_run::process::Ended;
 use fastgate_run::session::Phase;
-use fastgate_workspace::config::{GoTest, RunKind};
+use fastgate_workspace::config::{Config, GoTest, RunKind};
 use results::Results;
 use selection::{Chosen, Selection};
 use std::path::PathBuf;
@@ -29,6 +29,8 @@ pub(crate) struct GoRunner<'a> {
     fresh: bool,
     /// Whether the run is over a change that holds Go source alone.
     only_source: bool,
+    /// Project config, to check whether this specific target waits for any step or recipe.
+    config: Option<&'a Config>,
 }
 
 /// Every process of the target that ended, as one end.
@@ -43,6 +45,7 @@ impl<'a> GoRunner<'a> {
         kind: &'a RunKind,
         shared_cache: Folder<'a>,
         (fresh, only_source): (bool, bool),
+        config: Option<&'a Config>,
     ) -> Option<Self> {
         if let RunKind::Go(go) = kind {
             return Some(Self {
@@ -50,6 +53,7 @@ impl<'a> GoRunner<'a> {
                 shared_cache,
                 fresh,
                 only_source,
+                config,
             });
         }
         None
@@ -88,7 +92,15 @@ impl Runner for GoRunner<'_> {
             let _run = fastgate_base::trace::target_span("go_test", ctx.target);
             match self.trust(ctx, filter, &options, &selection) {
                 Some(trust) => {
-                    let trust = (trust, self.only_source);
+                    let only_source = self.only_source
+                        && self.config.is_none_or(|config| {
+                            !config.has_prerequisites(ctx.target)
+                                && !config.runs.iter().any(|(parent, run)| {
+                                    matches!(&run.kind, RunKind::Parts(parts) if parts.iter().any(|p| p == ctx.target))
+                                        && config.has_prerequisites(parent)
+                                })
+                        });
+                    let trust = (trust, only_source);
                     saved::run(ctx, &options, &selection, trust, (&mut results, sink))
                 }
                 None => {

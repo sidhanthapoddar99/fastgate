@@ -57,7 +57,6 @@ impl RustRunner<'_> {
             ctx,
             deadline,
             fail_fast: matches!(self.schedule, Schedule::FailFast),
-            case_wrap: &self.settings.case_wrap,
             member,
             width: planned.width,
             doctests: beside.as_ref(),

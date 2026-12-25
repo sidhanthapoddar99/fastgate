@@ -29,13 +29,10 @@ fn rust(parallel: bool) -> RunKind {
             group: None,
         },
         doc_only: false,
-        case_wrap: Vec::new(),
-        filter: None,
         case_prefixes: Vec::new(),
         names: Default::default(),
         flags: Vec::new(),
         run_ignored: RunIgnored::Default,
-        data_readers: None,
         parallel,
     })
 }
@@ -470,11 +467,7 @@ fn pytest(split: bool) -> SuiteTool {
 }
 
 fn with_workers(split: bool, workers: PytestWorkers) -> SuiteTool {
-    SuiteTool::Pytest {
-        split,
-        workers,
-        batch: None,
-    }
+    SuiteTool::Pytest { split, workers }
 }
 
 /// One pytest runs one test after another, so it holds one thread, and with workers of its own one for

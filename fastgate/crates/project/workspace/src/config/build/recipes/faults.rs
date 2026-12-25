@@ -39,6 +39,12 @@ pub(super) fn shape(def: &Sourced<BlockDef>, block: &Block, faults: &mut Vec<Dia
     {
         faults.push(fault);
     }
+    for (name, at) in &def.value.request {
+        if block.env.contains_key(name) || block.args.contains_key(name) {
+            let why = format!("`{name}` stands in `request` and has another value too");
+            faults.push(at.diagnostic(&codes::config::BAD_VALUE, why));
+        }
+    }
     for name in &def.value.export {
         let why = match block.request.contains_key(&name.value) {
             true => "is a value of `request`, and the block has ended before a check starts",

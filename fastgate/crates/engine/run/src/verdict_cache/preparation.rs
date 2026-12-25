@@ -128,19 +128,6 @@ impl<'a> Evidence<'a> {
     }
 }
 
-#[cfg(test)]
-impl<'a> Evidence<'a> {
-    /// Evidence whose indexes may take only `bytes` together.
-    pub(crate) fn with_budget(
-        hand_over: &'a dyn Fn() -> io::Result<NamedTempFile>,
-        bytes: usize,
-    ) -> Self {
-        let mut evidence = Self::new(hand_over);
-        evidence.remaining = bytes;
-        evidence
-    }
-}
-
 impl Seal {
     /// Keep only a few recent peers, including ones that finished while
     /// the consumer awaited admission. An overlap cannot identify a writer.
@@ -434,7 +421,6 @@ impl Run<'_> {
             self.tell_unanswered(target, (why, rest), None);
         }
         self.forget(target);
-        self.settled.remove(target);
         self.refuse(target, why);
         true
     }

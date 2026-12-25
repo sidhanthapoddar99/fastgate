@@ -1,6 +1,6 @@
 //! A test program with a harness of its own, which writes its report to the log file it is given.
 
-use super::{project, run};
+use super::{project, run, unit};
 use crate::common::commit;
 use std::fs;
 
@@ -42,11 +42,7 @@ fn a_harness_that_reports_to_its_log_file_is_judged_by_that_report() {
     let mut manifest = fs::read_to_string(root.join("Cargo.toml")).unwrap();
     manifest.push_str("[[test]]\nname = 'pages'\nharness = false\n");
     fs::write(root.join("Cargo.toml"), manifest).unwrap();
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        "[target.rust]\nrunner = 'rust'\ntests = true\nbudget = '30s'\n",
-    )
-    .unwrap();
+    unit(&sample, "programs: [tests], case-limit: 30s");
     commit(root, "a harness of its own");
 
     let report = run(&sample, 3);

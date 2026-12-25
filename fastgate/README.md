@@ -43,7 +43,7 @@ test:
     files: ["web/src/**/*.test.ts", "!web/src/native/**", web/src/native/layout.test.ts]
 ```
 
-Patterns apply in order. A leading `!` removes matches and a later pattern can bring one back. The last match wins. The runner selects regular files Git tracks or would add, skips deleted files and stops if nothing matches. It records the sorted filenames in the pass key and gives that list to Bun with `./` prefixes. Use `bunfig: bunfig.unit.toml` for a settings file of its own. Its contents count in the pass and Bun runs without parallel workers loading the default config. A group with `files` and extra `flags` runs fresh with FG6044, because they can change the file list.
+Patterns apply in order. A leading `!` removes matches and a later pattern can bring one back. The last match wins. The runner selects regular files Git tracks or would add, skips deleted files and stops if nothing matches. It records the sorted filenames in the pass key and gives that list to Bun with `./` prefixes. Use `bunfig: bunfig.unit.toml` for a settings file of its own. Its contents count in the pass and Bun runs without parallel workers loading the default config.
 
 `files` starts at the project's main folder, also when the group has a `root`. When a recipe makes a copy of the sources, set `root` to the copy: the runner selects from the real files and requires matching copies at the same relative paths below `root`.
 
@@ -374,12 +374,10 @@ first-attempt pass. Fastgate also recognizes the `flakyFailure`,
 Fastgate runs each Rust case once. For a `custom`
 without a report, fastgate uses the whole command's exit status.
 
-To run the live reporter fixtures, set `FG_RETRY_VITEST_MODULES` to the `node_modules` directory of a
-Vitest 5.1.2 npm install with its lockfile and put Node on PATH.
+To run the live reporter fixtures with the pinned Node and Vitest of [live-tools](live-tools/README.md):
 
 ```sh
-../scripts/common/memory-scope.sh -- cargo test --locked \
-  -p fastgate --test integration runners::retry_reporters -- --ignored
+../scripts/common/memory-scope.sh -- bash ../scripts/release/live-tests.sh runners::retry_reporters
 ```
 
 ### Lock files
@@ -388,7 +386,7 @@ Vitest 5.1.2 npm install with its lockfile and put Node on PATH.
 
 ## Stack additions
 
-The workspace reads YAML 1.2 resources with saphyr-parser and saphyr 0.4.1. Parser events keep each key’s location and expose anchors before expansion. Saphyr resolves plain and quoted values.
+The workspace reads its config, YAML 1.2, with saphyr-parser and saphyr 0.4.1. Parser events keep each key’s location and expose anchors before expansion. Saphyr resolves plain and quoted values.
 
 The pass lookup uses brush-parser 0.5.0 for shell commands and Oxc 0.163.0 for JavaScript and TypeScript. The parser, syntax tree, visitor, allocator and source type crates let it find program arguments in scripts without running the scripts or treating log messages as commands. Their default features are off. Oxc uses textwrap and ICU to display diagnostics. brush-parser requires peg for shell grammar, cached for repeated words and tracing for instrumentation. Its UUID and futures dependencies are specific to WebAssembly.
 

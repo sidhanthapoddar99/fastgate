@@ -77,9 +77,22 @@ impl Blocks<'_> {
         making: &Making<'_>,
         (tells, moment): (Tells<'_>, &mut Moment),
     ) -> Vec<StepReport> {
+        self.make_watching(due, making, (tells, moment), None)
+    }
+
+    /// As [`Self::make`], calling `watch(true)` right before each block's commands start and
+    /// `watch(false)` right after they end, one block at a time, so fastgate's own reads around
+    /// the block stay out of the watch.
+    pub fn make_watching(
+        &self,
+        due: &BTreeMap<String, String>,
+        making: &Making<'_>,
+        (tells, moment): (Tells<'_>, &mut Moment),
+        mut watch: Option<&mut dyn FnMut(bool)>,
+    ) -> Vec<StepReport> {
         let mut progress = Progress::of(due.keys());
         let runner = Runner::new(self, making);
-        let most = match making.session.can_overlap() {
+        let most = match watch.is_none() && making.session.can_overlap() {
             true => making.width.max(1),
             false => 1,
         };
@@ -97,6 +110,21 @@ impl Blocks<'_> {
                         continue;
                     };
                     tells(&name, Told::Starts);
+                    if let Some(watch) = watch.as_deref_mut() {
+                        watch(true);
+                        let ended = runner.run(&name, self.block(&name), open);
+                        watch(false);
+                        *moment = std::mem::take(moment).next();
+                        let done = Done {
+                            name,
+                            before,
+                            ended,
+                        };
+                        self.end(done, (making, moment), &mut progress);
+                        let ended = progress.reports.last().expect("it was just told");
+                        tells(&ended.name, Told::Ends { good: ended.passed });
+                        continue;
+                    }
                     progress.running.insert(name.clone());
                     let (send, runner) = (send.clone(), &runner);
                     scope.spawn(move || {

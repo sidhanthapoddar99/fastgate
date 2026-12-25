@@ -28,8 +28,8 @@ fn image_receipts_require_fresh_runner_results_after_upgrade() {
     let dir = checkout.claim("upgrade");
     let mut run = checkout.run(&checkout.home, &dir, &languages);
     let decision = run.decide_all(&asked);
-    assert!(decision.reused.contains_key("ordinary"));
-    assert!(!decision.reused.contains_key("service"));
+    assert!(decision.reused.contains_key("ordinary.unit"));
+    assert!(!decision.reused.contains_key("service.unit"));
 }
 
 pub(super) fn with_image() -> Checkout {
@@ -37,12 +37,10 @@ pub(super) fn with_image() -> Checkout {
     let path = checkout
         .loaded
         .root
-        .join(".fastgate/boundaries/service-src.toml");
+        .join(".fastgate/boundaries/service.yaml");
     let source = fs::read_to_string(&path).unwrap();
-    let text = source.replace(
-        "[target.service]",
-        "[target.service]\ncontainer-images = ['db:1']",
-    );
+    let text = source.replace("unit: {", "unit: { container-images: ['db:1'],");
+    assert_ne!(text, source);
     fs::write(path, text).unwrap();
     super::super::tests::committed_checkout(&checkout.loaded.root);
     checkout.loaded = load(&checkout.loaded.options).unwrap();
@@ -63,7 +61,7 @@ fn previous_key(run: &Run<'_>, name: &str) -> VerdictKey {
         .collect();
     assert_eq!(
         facts.iter().any(|(_, value)| value == "sha256:B"),
-        name == "service"
+        name == "service.unit"
     );
     let config = &run.loaded.config.runs[name];
     let keyed = KeyedRun {
@@ -76,7 +74,7 @@ fn previous_key(run: &Run<'_>, name: &str) -> VerdictKey {
         .unwrap(),
         settings: &settings(run.loaded, name, config),
         environment: &written_environment(run.loaded, name, &pending.environment),
-        configs: &run.configs,
+        configs: &[],
         inputs: before.inputs().stamps(),
         whole: Some(before.inputs().whole()),
         facts: &facts,

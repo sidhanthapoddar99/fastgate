@@ -1,21 +1,19 @@
 //! Ownership and filtering for project-relative paths with `/` separators.
 //!
-//! `[boundary.<name>]` declares `paths` and optional `uses`. Every target names exactly one
-//! boundary. A setting on the target overrides the boundary's setting, which overrides the
-//! general tables. Boundary `test-paths` supplies the runner's `paths` independently of ownership.
+//! A boundary has `paths` and may name others in `uses`. Every check belongs to exactly one
+//! boundary. A setting of the check overrides the boundary's setting, which overrides the one of
+//! the whole project.
 //!
-//! Use [Owners] for raw membership and [Scope] for the files that affect a target. Each boundary
-//! in a target's dependency graph applies its own [Filter]. Project and boundary ignores add
-//! to the built-in list, which leaves a file Git tracks out only when it is a doc. An include
-//! from either level wins inside that boundary's paths.
-//! A file in overlapping boundaries counts if any applicable boundary keeps it.
+//! Use [Owners] for raw membership and [Scope] for the files that affect a target. What counts
+//! nowhere is the same for every boundary: `.fastignore` adds to the built-in list, which leaves a
+//! file Git tracks out only when it is a doc, and a line with `!` there takes a file back.
 
-mod filter;
 mod ignored;
-pub use filter::{Filter, Scope};
+mod scope;
 pub use ignored::{
     Tracking, default_ignored, default_ignored_as, is_code, is_doc, is_document, is_for_editors,
 };
+pub use scope::{Scope, counts_nowhere};
 
 use crate::config::project::{BoundaryDef, ProjectFile};
 use crate::select::Compiled;
@@ -42,8 +40,8 @@ pub fn lanes(project: &ProjectFile, target: &str) -> Vec<String> {
     named.into_iter().map(|(name, _)| name.to_owned()).collect()
 }
 
-/// The boundaries beside [`lanes`] whose files count for the target, because its work is that of a
-/// unit there too, or because a unit there `reaches` it.
+/// The boundaries beside [`lanes`] whose files count for the target, because its check is one of
+/// those boundaries too, or because tests there run it as a part.
 pub fn beside<'a>(
     project: &'a ProjectFile,
     compiled: &'a Compiled,
@@ -55,22 +53,6 @@ pub fn beside<'a>(
     others
         .filter_map(|name| Some((name, &project.boundary.get(name)?.value)))
         .collect()
-}
-
-/// The plain `include` entries of the project and of each boundary whose files count for the target.
-pub fn includes(project: &ProjectFile, compiled: &Compiled, target: &str) -> Vec<String> {
-    let own = dependencies(project, target)
-        .unwrap_or_default()
-        .into_iter();
-    let all = own.chain(beside(project, compiled, target).into_values());
-    let all = project
-        .include
-        .iter()
-        .chain(all.flat_map(|boundary| &boundary.include));
-    let plain = all
-        .map(|glob| &glob.value)
-        .filter(|glob| !glob.starts_with('!'));
-    plain.cloned().collect()
 }
 
 fn dependencies<'a>(
@@ -144,7 +126,7 @@ impl Owners {
         }
     }
 
-    /// All boundaries owning a path before ignore and include settings are applied.
+    /// All boundaries owning a path, also one that counts nowhere.
     pub fn owners(&self, path: &str) -> Vec<String> {
         let mut found = self.set.matches(path);
         found.sort_unstable();
@@ -166,8 +148,6 @@ impl Owners {
     }
 }
 
-#[cfg(test)]
-mod beside_tests;
 #[cfg(test)]
 mod docs_tests;
 #[cfg(test)]

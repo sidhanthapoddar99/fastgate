@@ -1,6 +1,5 @@
 //! A profile directory can change without leaving a file behind. Mention
 //! dep-info only for a visible file, never on the strength of a folder stamp.
-use super::around;
 use crate::process::redact::Redactor;
 use fastgate_cache::{declared::may_read_ignored, ordinary::PreparationChange};
 use fastgate_workspace::{
@@ -89,8 +88,11 @@ fn consumed(loaded: &Loaded, root: &str) -> bool {
         .flat_map(|t| t.inputs())
         .cloned()
         .collect();
-    for step in loaded.config.steps.values() {
-        reads.extend(step.inputs.iter().map(around::placed));
+    for (_, prereq) in loaded.config.all_prerequisites() {
+        reads.extend(prereq.read_patterns());
+    }
+    for resource in loaded.project.resource.values() {
+        reads.extend(resource.value.input_patterns(&loaded.root));
     }
     if may_read_ignored(&reads, &[format!("{root}/")]) {
         return true;
@@ -111,19 +113,25 @@ fn consumed(loaded: &Loaded, root: &str) -> bool {
                 .any(mentions)
             || Scope::new(&loaded.project, name)
                 .ok()
-                .is_none_or(|scope| scope.may_include(root))
+                .is_none_or(|scope| scope.may_take_back_below(root))
             || tool_reads(&run.kind, cwd, &absolute)
         {
             return true;
         }
     }
-    loaded.config.steps.values().any(|step| {
-        step.argv
-            .iter()
-            .chain(&step.wrap)
-            .chain(step.env.values())
-            .any(|word| mentions_tree(&loaded.root, word, &absolute, root))
-    })
+    loaded
+        .config
+        .all_prerequisites()
+        .into_iter()
+        .any(|(_, prereq)| {
+            let cwd = prereq.cwd(&loaded.root);
+            cwd.starts_with(&absolute)
+                || prereq
+                    .arg_words()
+                    .into_iter()
+                    .chain(prereq.env_values())
+                    .any(|word| mentions_tree(&cwd, word, &absolute, root))
+        })
 }
 
 // Native lint, format and typecheck units are separate from test runs.

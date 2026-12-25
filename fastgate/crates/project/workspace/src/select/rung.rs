@@ -2,17 +2,15 @@
 //! check unit can never change which tests run; each check rung is then built beside it.
 //!
 //! - The test rung is the test plan.
-//! - A check rung (lint, format or typecheck) runs each of its units that `follows` a name a changed
-//!   path reached, opt-in names and groups that lost the explanation to another included, and each
-//!   unit whose own `reads` matched a path. An opt-in unit runs only by name.
+//! - A check rung (lint, format or typecheck) runs each of its units that `follows` a boundary a
+//!   changed path reached, and each unit whose own `reads` matched a path. An opt-in unit runs only
+//!   by name.
 //! - When the test plan is the full run, the rung also runs every default unit, for that reason.
-//! - `covered-by` applies between the units of the rung, as between tests.
 
 use crate::select::compiled::Compiled;
 use crate::select::hand::{Reasons, hand_on, taken, takes};
 use crate::select::model::{Rung, SelectionKind};
-use crate::select::plan::{Outcome, Plan, Reason, UnverifiedInput, Why};
-use crate::select::select::split_covered;
+use crate::select::plan::{Changes, Outcome, Plan, Planned, Reason, UnverifiedInput, Why};
 use fastgate_diag::{Diagnostic, codes};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -147,7 +145,7 @@ pub fn with_unseen(
     for (name, reasons) in all {
         picked.entry(name).or_default().extend(reasons);
     }
-    with_picks(model, plan, picked)
+    with_picks(plan, picked)
 }
 
 const fn not_green(why: &Why) -> bool {
@@ -167,23 +165,24 @@ fn recorded(why: &Why) -> bool {
     matches!(why, Why::Unseen { by, .. } if matches!(by, Declared | Moved | Linked | Reach))
 }
 
-pub(in crate::select) fn with_picks(
-    model: &crate::select::Model,
-    plan: Plan,
-    picked: BTreeMap<String, Vec<Reason>>,
-) -> Plan {
-    let (run, covered) = split_covered(model, picked);
+/// The targets of a plan, in name order.
+pub(in crate::select) fn planned(picked: Reasons) -> Vec<Planned> {
+    let target = |(name, reasons)| Planned { name, reasons };
+    picked.into_iter().map(target).collect()
+}
+
+/// `plan` with exactly these targets.
+pub(in crate::select) fn with_picks(plan: Plan, picked: Reasons) -> Plan {
     let outcome = match plan.outcome {
         // Paths changed, but no unit of this rung follows what they reached: nothing to check, and
         // that passes.
-        Outcome::Selected if run.is_empty() && covered.is_empty() => Outcome::AllIgnored,
-        Outcome::AllIgnored | Outcome::NothingChanged if !run.is_empty() => Outcome::Selected,
+        Outcome::Selected if picked.is_empty() => Outcome::AllIgnored,
+        Outcome::AllIgnored | Outcome::NothingChanged if !picked.is_empty() => Outcome::Selected,
         o => o,
     };
     Plan {
         outcome,
-        run,
-        covered,
+        run: planned(picked),
         ..plan
     }
 }
@@ -265,6 +264,22 @@ fn check_triggers(
 pub(super) fn led(compiled: &Compiled, mut plan: Plan) -> BTreeSet<String> {
     let triggers = check_triggers(compiled, &mut plan, Rung::Test, &BTreeMap::new());
     triggers.into_keys().collect()
+}
+
+/// Those of `paths` that lead to one of `names`, a target or a check unit, by the config alone.
+pub fn led_to<'a>(
+    compiled: &Compiled,
+    names: impl Iterator<Item = &'a str>,
+    paths: Vec<String>,
+) -> Result<BTreeSet<String>, Vec<Diagnostic>> {
+    let changes = Changes {
+        paths,
+        ..Changes::default()
+    };
+    let mut plan = crate::select::select::select(compiled, &changes)?;
+    let triggers = check_triggers(compiled, &mut plan, Rung::Test, &BTreeMap::new());
+    let led = names.filter_map(|name| triggers.get(name)).flatten();
+    Ok(led.cloned().collect())
 }
 
 /// Hands what led to each name on to the check units that follow it and to the target that runs it

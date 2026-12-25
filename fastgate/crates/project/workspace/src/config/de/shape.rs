@@ -24,7 +24,7 @@ pub(super) fn shape_of(node: &Node, variants: &[&'static str]) -> Option<&'stati
             Some(Value::Array(_) | Value::Table(_)) => &["list", "words"],
             _ => &["words", "list"],
         },
-        Value::Float(_) | Value::Datetime(_) => &[],
+        Value::Float(_) => &[],
     };
     let text = node.written.is_some().then_some(&"word");
     names

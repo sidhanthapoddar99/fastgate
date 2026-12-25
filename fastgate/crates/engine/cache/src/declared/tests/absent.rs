@@ -16,7 +16,7 @@ struct Absent {
 
 impl Absent {
     fn new() -> Self {
-        let fixture = Fixture::new("", "default", Some("test.sh"));
+        let fixture = Fixture::new("", "always", Some("test.sh"));
         let configs = [
             fixture.project.file.clone(),
             fixture.project.root.join("fastgate.local.toml"),

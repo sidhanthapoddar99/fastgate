@@ -1,6 +1,6 @@
 //! The project's own order, checked in one process while other groups still run.
 
-use super::{Ran, Suite, heavy};
+use super::{Ran, Suite, boundary, heavy};
 
 const EARLY: &str = "run once more in one process, which began beside the last groups";
 /// Takes longer in the check, which has no worker's name, so the next file there begins after the
@@ -127,12 +127,7 @@ fn a_file_that_fails_only_beside_the_check_is_kept_with_no_other() {
         ("test_b.py", NEEDS),
         ("test_c.py", "def test_c(): pass\n"),
     ]);
-    let keys =
-        crate::common::project_text(suite.0.dir.path().join("fastgate.toml")).expect("config");
-    suite.write(
-        "fastgate.toml",
-        &crate::common::bounded(keys.replace("budget = '5s'", "budget = '20s'")),
-    );
+    suite.config(("", &boundary("case-limit: 20s", "")));
     let first = suite.run(&[]);
     first
         .is(0, 3)

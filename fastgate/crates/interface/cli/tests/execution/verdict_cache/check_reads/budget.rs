@@ -19,7 +19,7 @@ fn an_audit_keeps_opens_when_the_ignored_inventory_exceeds_its_budget() {
     );
     let out = sample
         .kept_command()
-        .args(["check", "--json", "--reads", "ui"])
+        .args(["check", "--json", "--reads", "front.ui"])
         .env("GITHUB_TOKEN", token)
         .output()
         .unwrap();
@@ -60,13 +60,13 @@ fn tagged_input(folder: &str) {
         "Signature: 8a477f597d28d172789f06886806bc55\n",
     );
     sample.write("web/dist/view/input.txt", "source");
-    let (doc, exit) = audit(&sample, "ui");
+    let (doc, exit) = audit(&sample, "front.ui");
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(
         named(&doc)
             .get("web/dist/view/input.txt")
             .map(String::as_str),
-        Some("boundary.front include"),
+        Some("custom.ui reads"),
         "{doc}"
     );
     let input = doc["reads"]["files"]
@@ -88,7 +88,7 @@ fn an_unclassified_non_utf8_open_counts_without_showing_a_lossy_name() {
     commit(sample.dir.path(), "an ignored input folder");
     let name = std::ffi::OsStr::from_bytes(b"hidden-\xff.bin");
     std::fs::write(sample.dir.path().join("web/inputs").join(name), "private").unwrap();
-    let (doc, exit) = audit(&sample, "ui");
+    let (doc, exit) = audit(&sample, "front.ui");
     assert_eq!(exit, 0, "{doc}");
     let reads = &doc["reads"];
     assert_eq!(reads["run"]["status"], "passed", "{doc}");

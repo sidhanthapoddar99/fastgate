@@ -1,9 +1,10 @@
 //! Random pieces, folds and reopenings, with every answer compared with the judge's.
 //!
-//! `FG_GRAPH_SEEDS=1000` plays more of them, and `FG_GRAPH_SEEDS=40..41` plays one again.
+//! `FG_GRAPH_SEEDS=all` plays three times as many, as a release does, `FG_GRAPH_SEEDS=1000` more
+//! than that, and `FG_GRAPH_SEEDS=40..41` one again.
 
 use super::both::{Both, same};
-use super::children::each_seed;
+use super::children::{Plays, each_seed};
 use super::dice::Dice;
 use super::world::{WORKS, World, random_name, work};
 use crate::model::*;
@@ -176,7 +177,12 @@ impl RunGraph for Seconded<'_> {
 fn random_pieces_and_folds_give_what_the_judge_gives() {
     let test = "tests::play::random::random_pieces_and_folds_give_what_the_judge_gives";
     let mut seen = Seen::default();
-    if each_seed(test, 24, |seed| play(seed, 400, &mut seen)) {
+    // What it judges at the end comes by chance, so one play alone may miss a part of it.
+    let plays = Plays {
+        all: 24,
+        together: 2,
+    };
+    if each_seed(test, &plays, |seed| play(seed, 400, &mut seen)) {
         let counts = [seen.refused, seen.waited, seen.counting];
         let layers = [seen.folds, seen.middles, seen.on_top];
         let all = layers.iter().all(|count| *count > 0) && counts.iter().all(|count| *count > 0);

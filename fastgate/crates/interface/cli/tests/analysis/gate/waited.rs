@@ -25,14 +25,13 @@ fn a_pass_for_files_that_were_undone_answers_no_test() {
         ("rules", "check"),
     ];
     let at = |name: &str| format!("read/{name}.txt");
-    let config = units.map(|(name, rung)| unit_at(name, rung, &at(name)));
-    fs::create_dir(root.join("read")).unwrap();
-    for (name, _) in units {
-        fs::write(root.join(at(name)), "ok\n").unwrap();
+    sample.config(&[]);
+    for (name, rung) in units {
+        unit_at(&sample, name, rung, &at(name));
+        sample.write(&at(name), "ok\n");
     }
     let cases = root.join(at("cases"));
     fs::write(&cases, "bad\n").unwrap();
-    crate::common::write(root, "fastgate.toml", &config.concat());
     commit(root, "a command on each rung, and a test that fails");
 
     let calls = tempfile::tempdir().unwrap();

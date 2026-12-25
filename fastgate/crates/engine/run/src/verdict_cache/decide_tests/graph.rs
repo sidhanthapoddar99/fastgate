@@ -4,6 +4,7 @@ use super::told::{Asks, Case};
 use super::*;
 use crate::session::TargetReport;
 use crate::verdict_cache::Mark;
+use fastgate_base::config_files::MAIN;
 use fastgate_cache::ordinary::Results;
 use fastgate_diag::Diagnostic;
 use fastgate_diag::codes::run::{TARGET_FAILED, UNJUDGED};
@@ -13,14 +14,14 @@ use fastgate_workspace::config::keys::target::CacheInputs;
 
 /// Lets the machine of `case` keep no run graphs.
 fn off(case: &Case) {
-    let config = case.checkout.home.root().join("fastgate.toml");
-    fs::write(config, "[cache]\nrun-graph = \"off\"\n").unwrap();
+    let config = case.checkout.home.root().join(MAIN);
+    fs::write(config, "run-graph: \"off\"\n").unwrap();
 }
 
-/// Lets `t` start and end as `report` says, in a run that `asks`. Gives what became of its row.
+/// Lets `t.unit` start and end as `report` says, in a run that `asks`. Gives what became of its row.
 fn ran(case: &Case, asks: Asks, report: impl FnOnce() -> TargetReport) -> Result<(), String> {
     let start = |run: &mut Run<'_>| {
-        run.mark("t", Mark::Start);
+        run.mark("t.unit", Mark::Start);
     };
     let (_, told) = case.told(asks, report, start);
     told.graph.expect("a machine that keeps graphs")
@@ -59,14 +60,14 @@ impl Held {
     }
 }
 
-/// The work of `t` as the files are now. It ends the passes, so that the look finds none.
+/// The work of `t.unit` as the files are now. It ends the passes, so that the look finds none.
 fn work_of(case: &Case) -> Print {
     let store = Results::open_verdict(&case.checkout.home, &case.checkout.project).unwrap();
-    store.end_all("t", "the test").unwrap();
+    store.end_all("t.unit", "the test").unwrap();
     let mut print = None;
     let look = |run: &mut Run<'_>| {
-        let pending = &run.pending["t"];
-        print = Some(run.graph_work("t", &pending.choice).print());
+        let pending = &run.pending["t.unit"];
+        print = Some(run.graph_work("t.unit", &pending.choice).print());
     };
     let _ = case.told(Asks::Package, || stopped(case), look);
     print.expect("a look")
@@ -91,7 +92,7 @@ fn a_machine_that_keeps_no_graphs_gets_none() {
     let case = Case::new();
     off(&case);
     let start = |run: &mut Run<'_>| {
-        run.mark("t", Mark::Start);
+        run.mark("t.unit", Mark::Start);
     };
     let (_, told) = case.told(Asks::All, || case.green(), start);
     assert_eq!(told.graph, None);
@@ -103,7 +104,7 @@ fn a_run_that_its_passes_answer_makes_no_graph() {
     let case = Case::new();
     off(&case);
     let _ = case.ended(Asks::All, case.green());
-    fs::remove_file(case.checkout.home.root().join("fastgate.toml")).unwrap();
+    fs::remove_file(case.checkout.home.root().join(MAIN)).unwrap();
     let (state, told) = case.ended(Asks::All, case.green());
     assert_eq!((state, told.graph), (VerdictState::Reused, None));
     assert!(Held::of(&case).is_none());
@@ -130,13 +131,17 @@ fn a_green_run_leaves_a_row_with_all_that_it_rests_on() {
         let is = |(own, text): &(u8, String)| *own == role && text.ends_with(end);
         assert!(reads.iter().any(is), "{end} as {role}: {reads:?}");
     };
-    has(1, "fastgate.toml");
     has(2, "bin/cargo");
     has(6, "ignored files");
     has(16, "read-by-the-build");
+    let config = |(own, _): &(u8, String)| *own == 1;
+    assert!(
+        !reads.iter().any(config),
+        "its values are in the work, so no file of it counts: {reads:?}"
+    );
     let found = outcome.found.expect("a list");
     assert!(found.complete);
-    assert_eq!(held.texts(found.names), [(32, "t::ok".to_owned())]);
+    assert_eq!(held.texts(found.names), [(32, "t.unit::ok".to_owned())]);
     assert!(!held.folder.join("run-graph.log").exists());
 }
 
@@ -176,13 +181,13 @@ fn every_mark_of_a_failure_reaches_the_graph() {
     type Way = fn(&Case, &mut Run<'_>);
     let ways: [(&str, Way); 5] = [
         ("a case failed while the target ran", |_, run| {
-            run.tells_red("t").expect("a graph").tell();
+            run.tells_red("t.unit").expect("a graph").tell();
         }),
         ("a red end", |_, run| {
-            run.mark("t", Mark::Red { since: None });
+            run.mark("t.unit", Mark::Red { since: None });
         }),
         ("a red end over unknown files", |_, run| {
-            run.mark_red_unknown("t");
+            run.mark_red_unknown("t.unit");
         }),
         ("a run that looked for no pass", |case, run| {
             let names = &case.checkout.names[..1];
@@ -191,7 +196,7 @@ fn every_mark_of_a_failure_reaches_the_graph() {
             run.failed(asked.collect(), &BTreeSet::new(), None);
         }),
         ("files that nothing keys any more", |_, run| {
-            run.failed(Vec::new(), &BTreeSet::from(["t".to_owned()]), None);
+            run.failed(Vec::new(), &BTreeSet::from(["t.unit".to_owned()]), None);
         }),
     ];
     for (what, way) in ways {
@@ -212,7 +217,7 @@ fn a_failure_counts_for_the_files_as_they_are_at_its_end_too() {
     assert_eq!(ran(&case, Asks::Package, || case.green()), Ok(()));
     case.checkout.write("read.txt", "before\n");
     let write = |run: &mut Run<'_>| {
-        run.mark("t", Mark::Start);
+        run.mark("t.unit", Mark::Start);
         case.checkout.write("read.txt", "after\n");
     };
     let (_, told) = case.told(Asks::All, || case.red(), write);
@@ -236,7 +241,7 @@ fn a_run_that_does_not_know_a_field_writes_no_row_and_says_why() {
     let why = ran(&case, Asks::All, unbuilt).unwrap_err();
     assert_eq!(why, "its report does not name all that it rests on");
     let moved = |run: &mut Run<'_>| {
-        run.mark("t", Mark::Start);
+        run.mark("t.unit", Mark::Start);
         case.checkout.write("read.txt", "moved\n");
     };
     let (_, told) = case.told(Asks::All, || case.green(), moved);
@@ -254,11 +259,11 @@ fn a_target_that_always_runs_has_no_row_and_no_green_from_before() {
     assert_eq!(ran(&case, Asks::Package, || case.green()), Ok(()));
     let work = work_of(&case);
     let project = &mut case.checkout.loaded.project;
-    let target = project.target.get_mut("t").unwrap();
+    let target = project.target.get_mut("t.unit").unwrap();
     target.value.cache_inputs = CacheInputs::Never;
     let red = |run: &mut Run<'_>| {
-        run.mark("t", Mark::Start);
-        run.mark("t", Mark::Red { since: None });
+        run.mark("t.unit", Mark::Start);
+        run.mark("t.unit", Mark::Red { since: None });
     };
     let (_, told) = case.told(Asks::All, || case.red(), red);
     let why = told.graph.expect("a graph").unwrap_err();

@@ -92,24 +92,34 @@ fn bad(at: &Sourced<String>, why: &str) -> Diagnostic {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{Find, LoadOptions, Loaded, load};
+    use crate::config::{Find, LoadOptions, Loaded, load, test_project};
 
-    const ACCEPT: &str = "[[vulnerabilities.accept]]\nid = \"GHSA-1\"\nreason = \"r\"\nuntil = ";
-
-    fn loaded(text: &str) -> Result<Loaded, Vec<Diagnostic>> {
+    /// A project whose `vulnerabilities` has these lines.
+    fn loaded(lines: &str) -> Result<Loaded, Vec<Diagnostic>> {
         let dir = tempfile::tempdir().expect("a folder");
-        let file = dir.path().join("fastgate.toml");
-        let text = format!("[boundary.suite]\npaths = [\"t/**\"]\n{text}");
-        crate::config::migrate::write_test_project(&file, text).expect("written");
-        load(&LoadOptions::files_only(Find::File(file)))
+        let main = format!("vulnerabilities:\n{lines}");
+        let main = if lines.is_empty() { "" } else { &main };
+        test_project::write(
+            dir.path(),
+            &[
+                ("fastgate.yaml", main),
+                ("boundaries/suite.yaml", "paths: [t/**]\n"),
+            ],
+        );
+        load(&LoadOptions::files_only(Find::Upward(dir.path().into())))
     }
 
-    fn rules(text: &str) -> Vulnerabilities {
-        loaded(text).expect("loads").config.vulnerabilities.clone()
+    /// The line of one accepted advisory with these settings beside its name.
+    fn accept(more: &str) -> String {
+        format!("  accept: [{{ id: GHSA-1, {more} }}]\n")
     }
 
-    fn fault(text: &str) -> String {
-        let faults = loaded(text).expect_err("a fault");
+    fn rules(lines: &str) -> Vulnerabilities {
+        loaded(lines).expect("loads").config.vulnerabilities.clone()
+    }
+
+    fn fault(lines: &str) -> String {
+        let faults = loaded(lines).expect_err("a fault");
         assert_eq!(faults.len(), 1, "{faults:#?}");
         faults[0].cause.clone()
     }
@@ -123,20 +133,20 @@ mod tests {
 
     #[test]
     fn the_section_names_what_is_red_left_out_and_accepted() {
-        let text = "[vulnerabilities]\nfail-on = \"high\"\nexclude = [\"examples/**\"]\n";
-        let set = rules(&format!("{text}{ACCEPT}2099-01-01\n"));
+        let lines = "  fail-on: high\n  exclude: [examples/**]\n";
+        let until = |day: &str| accept(&format!("reason: r, until: {day}"));
+        let set = rules(&format!("{lines}{}", until("2099-01-01")));
         assert_eq!(set.fail_on.severity(), Some("high"));
         assert!(set.excludes("examples/a/Cargo.lock") && !set.excludes("Cargo.lock"));
         assert!(!set.accept[0].over);
-        let past = rules(&format!("{ACCEPT}2020-01-01\n"));
+        let past = rules(&until("2020-01-01"));
         assert!(past.accept[0].over, "it counts again");
     }
 
     #[test]
     fn an_entry_without_an_end_or_a_reason_is_refused() {
-        let no_end = "[[vulnerabilities.accept]]\nid = \"GHSA-1\"\nreason = \"r\"\n";
-        assert!(fault(no_end).contains("until"));
-        let blank = format!("{}2099-01-01\n", ACCEPT.replace("\"r\"", "\" \""));
+        assert!(fault(&accept("reason: r")).contains("until"));
+        let blank = accept("reason: ' ', until: 2099-01-01");
         assert!(fault(&blank).contains("must not be empty"));
     }
 }

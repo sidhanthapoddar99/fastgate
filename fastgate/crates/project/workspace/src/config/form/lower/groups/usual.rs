@@ -15,9 +15,6 @@ use crate::config::tree::{Node, Value};
 use crate::init::tree::{join, within};
 use std::collections::BTreeMap;
 
-#[cfg(test)]
-mod tests;
-
 const NAME: &str = "unit";
 
 /// The tools whose tests are files.
@@ -130,23 +127,6 @@ pub(crate) fn settle(model: &mut Model<'_>, silent: &[Silent<'_>]) {
     for (one, known, ..) in &open {
         one.make(model, known);
     }
-}
-
-/// Each of these boundaries that has a test which no other group runs, with the first such file,
-/// whether or not its tool is known.
-pub(crate) fn untested(model: &Model<'_>, silent: &[Silent<'_>]) -> BTreeMap<String, String> {
-    let checks = target_checks(model);
-    let first = |one: &Silent<'_>| {
-        let open = one.open(model, &[]);
-        let mut tests = open.values().flatten();
-        let left = tests.find(|test| {
-            !checks
-                .iter()
-                .any(|c| c.boundary != one.lane.name && c.runs(model.facts, test))
-        });
-        Some((one.lane.name.to_owned(), left?.clone()))
-    };
-    silent.iter().filter_map(first).collect()
 }
 
 impl<'a> Silent<'a> {

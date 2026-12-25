@@ -27,7 +27,7 @@ pub(super) fn look_up<'t>(
     if !cache.auditing() {
         return look_up_eligible(req, targets, above, cache, done);
     }
-    // Remember the whole selection before any refusal, including a project's own driver.
+    // Remember the whole selection before any refusal.
     let mut leaves = Vec::new();
     let targets = targets.into_iter().inspect(|t| leaves.push(t.name));
     let passes = look_up_eligible(req, targets, above, cache, done);

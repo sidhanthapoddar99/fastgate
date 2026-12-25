@@ -270,7 +270,7 @@ When agents run the tests on their own, you still need to see what the whole mac
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/tui-runs-dark.svg">
-    <img src="assets/tui-runs-light.svg" width="880" alt="fastgate's live view, page Runs: the runs of the last week with their result, project, what ran and how long it took. The detail of the selected run ends with its time line: a bar for the whole run and for each check, split into waiting, building and testing, which targets were reused, and a table with each one's threads, memory and disk writes.">
+    <img src="assets/tui-runs-light.svg" width="880" alt="fastgate's live view, page Runs: the runs of the last week with their result, project, what ran and how long it took. The detail of the selected run ends with its time line: a bar for the whole run and for each check, split into waiting, building and testing, which checks were reused, and a table with each one's threads, memory and disk writes.">
   </picture>
 </p>
 
@@ -366,7 +366,7 @@ custom:
 
 **Name what fastgate can't see.** A pass counts every file of its boundary, what the compiler read, the tools and the settings. Caches, build output and documents such as Markdown and `docs/` don't count, unless `reads` names them: a test that opens `docs/guide.md` needs `reads: [docs/**]`. On Linux, fastgate also watches which ignored files a test opens. A file that a test opens somewhere else belongs in `reads`, and `fastgate check --reads <check>` finds it for you. See [reuse and its limits](plugins/fastgate/skills/fastgate/references/04_reuse.md).
 
-**From 0.8 or older:** the config was TOML then. Install 0.9 beside the old version, run `fastgate config migrate`, read what it would write, then run it with `--write`. [Moving a project](plugins/fastgate/skills/fastgate/references/22_from-0.8.md) has the steps.
+**From 0.8 or older:** the config was TOML then, and nothing reads it any more. Only fastgate 0.9.0 can turn it into the new files. [Move an older project](plugins/fastgate/skills/fastgate/references/01_install.md#move-an-older-project) has the steps.
 
 ## Other ways to install
 

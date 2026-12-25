@@ -8,20 +8,17 @@ use fastgate_analytics::timings::{
 use fastgate_store::{Home, Located, Source};
 use serde_json::Value;
 use std::fs;
-use std::path::Path;
 
-const NATIVE: &str = r#"
-[machine]
-cpu = "2"
-
-[target.rust]
-runner = "rust"
-manifest = "Cargo.toml"
-
-[target.zz-selected]
-runner = "command"
-command = ["touch", "later-ran"]
-"#;
+/// The Rust tests `app.unit`, and the command `app.zz-selected` that starts after them.
+const APP: &str = "\
+language: rust
+paths: ['**']
+lint: false
+format: false
+typecheck: false
+test: { unit: {} }
+custom: { zz-selected: { type: test, run: [touch, later-ran] } }
+";
 
 const CASES: &str = r#"
 #[cfg(test)]
@@ -69,9 +66,13 @@ mod unrelated {
 }
 "#;
 
-fn write_fixture(dir: &Path, lanes: u32) {
+/// Writes the crate and a config with these `settings`, for a machine with `threads` threads.
+fn write_fixture(sample: &Sample, threads: u32, settings: &str) {
+    let dir = sample.dir.path();
     write(dir, "src/lib.rs", CASES);
-    crate::common::write_project(dir.join("fastgate.toml"), settings(lanes)).expect("targets");
+    let app = format!("{APP}parallel: {}\n", threads > 1);
+    sample.config(&[("fastgate.yaml", settings), ("boundaries/app.yaml", &app)]);
+    sample.machine(&format!("cpu={threads}"));
     fs::write(
         dir.join("Cargo.toml"),
         "[package]\nname = 'fail-fast-fixture'\nversion = '0.1.0'\nedition = '2024'\n",
@@ -80,30 +81,20 @@ fn write_fixture(dir: &Path, lanes: u32) {
     fixture::lock(dir, "fail-fast-fixture");
 }
 
-fn settings(threads: u32) -> String {
-    let parallel = threads > 1;
-    NATIVE
-        .replace("cpu = \"2\"", &format!("cpu = \"{threads}\""))
-        .replace(
-            "manifest = \"Cargo.toml\"",
-            &format!("manifest = \"Cargo.toml\"\nparallel = {parallel}"),
-        )
-}
-
 #[test]
 fn native_runner_drains_admitted_cases_and_runs_only_the_exact_neighbourhood() {
     let sample = Sample::new();
     let dir = sample.dir.path();
     let parallel = fastgate_base::threads::own().is_ok_and(|n| n.get() >= 2);
-    write_fixture(dir, if parallel { 2 } else { 1 });
+    write_fixture(&sample, if parallel { 2 } else { 1 }, "");
     let env = [("FIXTURE_WAIT_FOR_PEER", "1")];
     let out = fixture::run(
         dir,
         &sample.home.path().join("fastgate"),
         &[
             "run",
-            "rust",
-            "zz-selected",
+            "app.unit",
+            "app.zz-selected",
             "--filter",
             "selected",
             "--filter",
@@ -120,10 +111,10 @@ fn native_runner_drains_admitted_cases_and_runs_only_the_exact_neighbourhood() {
     for marker in ["nested-ran", "omitted-ran"] {
         assert!(!dir.join(marker).exists(), "{marker} unexpectedly exists");
     }
-    // On two lanes the command starts beside the Rust target, on its least width, so it is work
+    // On two lanes the command starts beside the Rust tests, on its least width, so it is work
     // the run admitted before the failure. On one lane it waits, and the stop keeps it out.
     assert_eq!(dir.join("later-ran").exists(), parallel);
-    let (history, _) = sample.json(&["times", "rust", "--slowest", "100"]);
+    let (history, _) = sample.json(&["times", "app.unit", "--slowest", "100"]);
     let rows = history["cases"].as_array().expect("stored case history");
     assert!(rows.iter().all(|row| {
         !row["case_id"]
@@ -134,7 +125,7 @@ fn native_runner_drains_admitted_cases_and_runs_only_the_exact_neighbourhood() {
 }
 fn assert_stopped_report(doc: &Value, parallel: bool) {
     let stopped = &doc["stopped"];
-    assert_eq!(stopped["target"], "rust", "{doc}");
+    assert_eq!(stopped["target"], "app.unit", "{doc}");
     assert!(
         stopped["first_case"]
             .as_str()
@@ -165,7 +156,7 @@ fn assert_stopped_report(doc: &Value, parallel: bool) {
             .ends_with(" unrelated::c_selected_omitted")),
         "{doc}"
     );
-    // The other target can acquire its own job. If admitted, its filter miss
+    // The other check can acquire its own job. If admitted, its filter miss
     // contributes no case. Otherwise the report must name it as untouched.
     let untouched = stopped["untouched_targets"].as_array().unwrap();
     if untouched.is_empty() {
@@ -174,18 +165,17 @@ fn assert_stopped_report(doc: &Value, parallel: bool) {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|target| target["name"] == "zz-selected")
-                || stopped["stopped_targets"] == serde_json::json!(["zz-selected"]),
+                .any(|target| target["name"] == "app.zz-selected")
+                || stopped["stopped_targets"] == serde_json::json!(["app.zz-selected"]),
             "{doc}"
         );
     } else {
-        assert_eq!(untouched, &[serde_json::json!("zz-selected")]);
+        assert_eq!(untouched, &[serde_json::json!("app.zz-selected")]);
     }
     assert!(
-        stopped["rerun"]
-            .as_str()
-            .unwrap()
-            .starts_with("fastgate run --no-fail-fast --filter selected --filter a_selected rust")
+        stopped["rerun"].as_str().unwrap().starts_with(
+            "fastgate run --no-fail-fast --filter selected --filter a_selected app.unit"
+        )
     );
 }
 
@@ -193,12 +183,7 @@ fn assert_stopped_report(doc: &Value, parallel: bool) {
 fn an_unfiltered_stop_keeps_full_target_history_and_verified_case_results() {
     let sample = Sample::new();
     let dir = sample.dir.path();
-    write_fixture(dir, 1);
-    crate::common::write_project(
-        dir.join("fastgate.toml"),
-        format!("[project]\nid = 'fail-fast-history'\n{}", settings(1)),
-    )
-    .expect("known project ID");
+    write_fixture(&sample, 1, "id: fail-fast-history\n");
     let home = Home::open(&Located {
         path: sample.home.path().join("fastgate"),
         source: Source::Variable,
@@ -206,7 +191,7 @@ fn an_unfiltered_stop_keeps_full_target_history_and_verified_case_results() {
     .expect("fixture home");
     seed_full_history(&home);
 
-    let out = fixture::run(dir, home.root(), &["run", "rust", "--json"], &[]);
+    let out = fixture::run(dir, home.root(), &["run", "app.unit", "--json"], &[]);
     assert_eq!(code(&out), 1, "{}", stdout(&out));
     let doc: Value = serde_json::from_slice(&out.stdout).expect("report");
     assert!(
@@ -231,14 +216,14 @@ fn seed_full_history(home: &Home) {
             )?;
                 tx.execute(
                     "INSERT INTO target_run (run_id, target, status, wall_ns)
-                 VALUES (?1, 'rust', 'passed', 60000000000)",
+                 VALUES (?1, 'app.unit', 'passed', 60000000000)",
                     [&id],
                 )?;
             }
             tx.execute(
                 "INSERT INTO keyed_case_run
                (run_id, target, whole, case_key, case_id, attempt, status, duration_ns)
-             VALUES ('full-0', 'rust', 0, 'oldest', 'oldest', 1, 'passed', 1000000)",
+             VALUES ('full-0', 'app.unit', 0, 'oldest', 'oldest', 1, 'passed', 1000000)",
                 [],
             )?;
             Ok(())
@@ -248,11 +233,11 @@ fn seed_full_history(home: &Home) {
 
 fn assert_full_history(home: &Home) {
     let reader = open_reader(home).unwrap().expect("history");
-    let stats = target_stats(&reader, "fail-fast-history", "rust")
+    let stats = target_stats(&reader, "fail-fast-history", "app.unit")
         .unwrap()
         .unwrap();
     assert_eq!((stats.runs, stats.last_ms), (KEEP_RUNS, 60_000.0));
-    let cases = case_stats(&reader, "fail-fast-history", Some("rust")).unwrap();
+    let cases = case_stats(&reader, "fail-fast-history", Some("app.unit")).unwrap();
     assert!(cases.iter().any(|case| case.case_id == "oldest"));
     assert!(cases.iter().any(|case| {
         case.case_id.ends_with(" section::extra_neighbour") && case.last_status == "passed"
@@ -261,75 +246,74 @@ fn assert_full_history(home: &Home) {
     let [target] = runs[0].targets.as_slice() else {
         panic!("one target: {runs:?}");
     };
-    assert_eq!((target.target.as_str(), target.complete), ("rust", false));
+    assert_eq!(
+        (target.target.as_str(), target.complete),
+        ("app.unit", false)
+    );
     let selected = |case: &str| case.ends_with("section::a_selected_failure");
     assert!(runs[0].failures.iter().any(|f| selected(&f.case_id)));
 }
 
+/// A command that fails, and one that tells that it ran.
+const COMMANDS: &str = "\
+paths: ['**']
+custom:
+  a: { type: test, run: ['false'] }
+  b: { type: test, run: [touch, later-ran] }
+";
+
 #[test]
 fn a_complete_failed_command_still_contributes_a_full_timing() {
-    let sample = Sample::new();
-    crate::common::write_project(
-        sample.dir.path().join("fastgate.toml"),
-        r#"
-[project]
-id = "fail-fast-history"
-
-[target.a]
-runner = "command"
-command = ["false"]
-"#,
-    )
-    .expect("command config");
-    let (doc, out) = sample.json(&["run", "a"]);
+    let sample = Sample::with_config(&[
+        ("fastgate.yaml", "id: fail-fast-history\n"),
+        ("boundaries/app.yaml", COMMANDS),
+    ]);
+    let (doc, out) = sample.json(&["run", "app.a"]);
     assert_eq!(code(&out), 1, "{doc}");
-    assert_eq!(doc["stopped"]["target"], "a");
+    assert_eq!(doc["stopped"]["target"], "app.a");
     let reader = open_reader_at(&sample.home.path().join("fastgate"))
         .unwrap()
         .expect("history");
-    let stats = target_stats(&reader, "fail-fast-history", "a")
+    let stats = target_stats(&reader, "fail-fast-history", "app.a")
         .unwrap()
         .expect("the command ran to completion");
     assert_eq!(stats.runs, 1);
 }
 
 #[test]
-fn a_command_failure_stops_later_targets() {
-    let sample = Sample::new();
+fn a_command_failure_stops_later_checks() {
+    let sample = Sample::with_config(&[("boundaries/app.yaml", COMMANDS)]);
+    sample.machine("cpu=1");
     let dir = sample.dir.path();
-    let targets = r#"
-[machine]
-cpu = "1"
-
-[target.a]
-runner = "command"
-command = ["false"]
-
-[target.b]
-runner = "command"
-command = ["touch", "later-ran"]
-"#;
-    crate::common::write_project(dir.join("fastgate.toml"), targets).expect("default config");
-    let (stopped, output) = sample.json(&["run", "a", "b"]);
+    let (stopped, output) = sample.json(&["run", "app.a", "app.b"]);
     assert_eq!(code(&output), 1, "{stopped}");
     assert_eq!(
         stopped["stopped"]["untouched_targets"],
-        serde_json::json!(["b"])
+        serde_json::json!(["app.b"])
     );
     assert!(!dir.join("later-ran").exists());
     assert_eq!(stopped["next"][0], stopped["stopped"]["rerun"]);
-    assert_eq!(stopped["stopped"]["rerun"], "fastgate run --no-fail-fast b");
+    assert_eq!(
+        stopped["stopped"]["rerun"],
+        "fastgate run --no-fail-fast app.b"
+    );
 }
 
 #[test]
-fn the_opt_out_runs_every_case_and_the_later_target_with_native_rust() {
+fn the_opt_out_runs_every_case_and_the_later_check_with_native_rust() {
     let sample = Sample::new();
     let dir = sample.dir.path();
-    write_fixture(dir, 1);
+    write_fixture(&sample, 1, "");
     let out = fixture::run(
         dir,
         &sample.home.path().join("fastgate"),
-        &["run", "rust", "zz-selected", "--json", "--no-fail-fast"],
+        &[
+            "run",
+            "app.unit",
+            "app.zz-selected",
+            "--json",
+            "--no-fail-fast",
+        ],
         &[],
     );
     let full: Value = serde_json::from_slice(&out.stdout).expect("full Rust run report");
@@ -350,7 +334,7 @@ fn the_opt_out_runs_every_case_and_the_later_target_with_native_rust() {
 fn an_unrunnable_neighbour_stays_unrun_and_keeps_the_first_failure() {
     let sample = Sample::new();
     let dir = sample.dir.path();
-    write_fixture(dir, 1);
+    write_fixture(&sample, 1, "");
     let tools = tempfile::tempdir().expect("tool fixture");
     let path = fixture::cargo_shim(
         tools.path(),
@@ -365,7 +349,7 @@ esac"#,
     let out = fixture::run(
         dir,
         &sample.home.path().join("fastgate"),
-        &["run", "rust", "--json"],
+        &["run", "app.unit", "--json"],
         &[("PATH", &path)],
     );
     let doc: Value = serde_json::from_slice(&out.stdout).expect("a JSON report");

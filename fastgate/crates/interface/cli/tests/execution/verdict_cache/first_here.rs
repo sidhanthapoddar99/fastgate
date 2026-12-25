@@ -43,9 +43,9 @@ fn invoke(f: &Fixture, tree: &Path, search: &OsString, args: &[&str]) -> Output 
 
 /// What the run in `tree` says of its target's pass, with a report that its schema allows.
 fn ran(f: &Fixture, tree: &Path, search: &OsString) -> Value {
-    let report = passed(invoke(f, tree, search, &["run", "--json", "t"]));
+    let report = passed(invoke(f, tree, search, &["run", "--json", CHECK]));
     conforms(&f.sample, &["run"], &report);
-    target(&report, "t")["cache"].clone()
+    target(&report, CHECK)["cache"].clone()
 }
 
 /// Checks that the reason of `note` is one line that names `other` and, last of what differs, the
@@ -86,11 +86,11 @@ fn a_first_run_in_a_worktree_names_what_the_last_run_in_another_one_had_differen
     names_the_search_path(&note, "`.worktrees/slot-3`");
     assert_eq!(note["compared_with"], earlier.display().to_string());
 
-    let said = invoke(&f, &here, &search, &["why", "t", "--json"]);
+    let said = invoke(&f, &here, &search, &["why", CHECK, "--json"]);
     let said = crate::common::assert_json_exit(&said, 0);
     conforms(&f.sample, &["why"], &said);
     assert_eq!(said["explanation"]["cache"], note, "{said}");
-    let said = stdout(&invoke(&f, &here, &search, &["why", "t"]));
+    let said = stdout(&invoke(&f, &here, &search, &["why", CHECK]));
     assert!(said.contains(note["why"].as_str().unwrap()), "{said}");
     let line = format!("  differs from the last run in {}: ", earlier.display());
     assert!(said.contains(&line), "{said}");
@@ -108,9 +108,9 @@ fn a_first_run_in_a_worktree_names_what_the_last_run_in_another_one_had_differen
 fn a_worktree_that_differs_in_nothing_reuses_the_pass_and_asks_for_no_worktree() {
     let (f, _bin, log) = fixture();
     let tree = worktree(&f, "slot-3");
-    let report = passed(invoke(&f, &tree, &f.search, &["run", "--json", "t"]));
-    assert_reused(&report, &["t"]);
-    let note = &target(&report, "t")["cache"];
+    let report = passed(invoke(&f, &tree, &f.search, &["run", "--json", CHECK]));
+    assert_reused(&report, &[CHECK]);
+    let note = &target(&report, CHECK)["cache"];
     assert_eq!(note["state"], "reused", "{note}");
     assert!(note.get("compared_with").is_none(), "{note}");
     assert_eq!(most_lists(&log), 0);
@@ -125,7 +125,7 @@ fn a_first_run_with_the_inputs_of_a_red_one_elsewhere_says_that_it_left_no_pass(
     // Nothing that the key holds makes the command fail.
     let broken = f.root().join(".git/worktrees/slot-3/executions");
     fs::create_dir(&broken).unwrap();
-    assert_ne!(code(&invoke(&f, &red, &search, &["run", "t"])), 0);
+    assert_ne!(code(&invoke(&f, &red, &search, &["run", CHECK])), 0);
     let note = ran(&f, &here, &search);
     let why = note["why"].as_str().unwrap();
     let same = "and the last run in `.worktrees/slot-3` had the same inputs, but no pass of it counts here)";
@@ -139,7 +139,7 @@ fn a_first_run_with_no_other_worktree_says_only_that() {
     let mut f = Fixture::new();
     let (_bin, log) = log_git(&mut f);
     let report = f.run("one");
-    let note = &target(&report, "t")["cache"];
+    let note = &target(&report, CHECK)["cache"];
     let why = note["why"].as_str().unwrap();
     assert!(why.starts_with(&format!("{ALONE}). ")), "{note}");
     assert!(note.get("compared_with").is_none(), "{note}");

@@ -1,9 +1,0 @@
-paths = [
-    "discovery/scaleway/*",
-    "discovery/scaleway/testdata/**",
-]
-uses = ["pkg-discovery-refresh"]
-
-[target.go-discovery-scaleway]
-runner = "go"
-packages = ["./discovery/scaleway"]

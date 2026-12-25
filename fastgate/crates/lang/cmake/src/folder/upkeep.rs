@@ -8,6 +8,10 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+/// The folders where earlier versions kept the passes of single test programs, beside the build
+/// folders. No run reads one any more.
+const PASSES: [&str; 2] = ["program-passes", "passes"];
+
 /// The compiled files that the project's worktrees share.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Shared {
@@ -31,6 +35,7 @@ pub fn shared(all: &Path) -> Option<Shared> {
 
 /// Cleans the build folders below `all`, and the shared compiled files when no build used them for
 /// as long as `look` says. A build that starts at this moment only compiles again what it does not find.
+/// What earlier versions left there goes too.
 pub fn clean(all: &Path, look: &mut Look) -> (Pruned, Option<Shared>) {
     let mut pruned = upkeep::clean(folders(all), &Rule::OWNED, look);
     let dir = all.join(OBJECTS);
@@ -50,7 +55,24 @@ pub fn clean(all: &Path, look: &mut Look) -> (Pruned, Option<Shared>) {
         last_used_unix_ms: last.and_then(unix_ms),
     });
     pruned.add(objects);
+    pruned.add(drop_passes(all, look));
     (pruned, shared)
+}
+
+/// Removes the folders [`PASSES`] below `all`, however new they are. They are no builds, so what
+/// goes counts by its bytes alone.
+fn drop_passes(all: &Path, look: &mut Look) -> Pruned {
+    let mut dirs = upkeep::folders(all);
+    dirs.retain(|dir| PASSES.iter().any(|name| dir.ends_with(name)));
+    let rule = Rule {
+        used: &|_| None,
+        hold: &|_| Some(Vec::new()),
+        all: true,
+    };
+    let mut gone = upkeep::clean(dirs, &rule, look);
+    let bytes: u64 = gone.folders.drain(..).map(|folder| folder.bytes).sum();
+    gone.of_parts += bytes;
+    gone
 }
 
 /// When a build last used the shared compiled files in `dir`.

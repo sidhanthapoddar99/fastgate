@@ -89,21 +89,21 @@ impl SkipList {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fastgate_workspace::config::{Find, LoadOptions, load};
+    use fastgate_workspace::config::{Find, LoadOptions, load, test_project};
 
     fn run(cases: &[&str]) -> Run {
         let dir = tempfile::tempdir().expect("project");
-        let file = dir.path().join("fastgate.toml");
-        let skip =
-            |case: &&str| format!("[[skip]]\ncase = '{case}'\nreason = 'r'\nuntil = 2999-01-01\n");
-        let mut text: String = cases.iter().map(skip).collect();
-        text.push_str("[[skip]]\ncase = 'a over'\nreason = 'r'\nuntil = 2000-01-01\n");
-        text.push_str(
-            "[boundary.suite]\npaths = ['**']\n[target.t]\nboundary = 'suite'\nrunner = 'pytest'\n",
-        );
-        fastgate_workspace::config::migrate::write_test_project(&file, text).expect("config");
-        let loaded = load(&LoadOptions::files_only(Find::File(file))).expect("loads");
-        loaded.config.runs["t"].clone()
+        let entry =
+            |case: &str, until| format!("- {{ case: {case}, reason: r, until: {until} }}\n");
+        let kept = cases.iter().map(|case| entry(case, "2999-01-01"));
+        let skip = kept.collect::<String>() + &entry("a over", "2000-01-01");
+        let suite = "language: python\npaths: ['**']\ntest: { t: {} }\n";
+        std::fs::write(dir.path().join("test_a.py"), "").expect("a test file");
+        let config = [("skip.yaml", &*skip), ("boundaries/suite.yaml", suite)];
+        test_project::write(dir.path(), &config);
+        let options = LoadOptions::files_only(Find::Upward(dir.path().into()));
+        let loaded = load(&options).expect("loads");
+        loaded.config.runs["suite.t"].clone()
     }
 
     fn row(id: &str, reported: Reported) -> CaseResult {

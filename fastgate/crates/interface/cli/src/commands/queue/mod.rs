@@ -15,7 +15,6 @@ use fastgate_queue::{Queue, Store};
 use fastgate_schedule::Limits;
 use fastgate_store::{Area, Home};
 use fastgate_workspace::config::{
-    FlagValue,
     build::reserve::AdmissionReserve,
     global::{IdleCores, RunPriority},
 };
@@ -102,11 +101,11 @@ fn observe() -> Result<(Option<Queue>, Limits, Vec<Diagnostic>), Failure> {
 
 /// The home, opened, and the queue in it with the global config's limits, and the warnings both
 /// raised.
-fn open(flags: &[FlagValue]) -> Result<(Home, Queue, Vec<Diagnostic>), Failure> {
+fn open(sets: &[String]) -> Result<(Home, Queue, Vec<Diagnostic>), Failure> {
     let located = fastgate_store::locate()?;
     let home = Home::open(&located)?;
     let global = fastgate_workspace::config::load_global(home.root()).map_err(Failure)?;
-    let reserve = AdmissionReserve::for_queue(global.global.reserve, flags).map_err(Failure)?;
+    let reserve = AdmissionReserve::for_queue(global.global.reserve, sets).map_err(Failure)?;
     let queue = open_for(&home, &reserve)?;
     let mut warnings = home.warnings().to_vec();
     warnings.extend(global.warnings);

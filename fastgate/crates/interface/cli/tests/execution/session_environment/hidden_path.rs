@@ -6,20 +6,11 @@ use super::fixture;
 use crate::common::{LIGHT_JOBS, code};
 use std::path::Path;
 
-const CONFIG: &str = r#"[boundary.lane]
-paths = ["input.txt"]
-[target.tool]
-runner = "command"
-boundary = 'lane'
-command = ["tool"]
-[target.plain]
-runner = "command"
-boundary = 'lane'
-command = ["/bin/sh", "-c", "true"]
-[target.plain-too]
-runner = "command"
-boundary = 'lane'
-command = ["/bin/sh", "-c", "true"]
+const LANE: &str = r#"paths: [input.txt]
+custom:
+  tool: { type: test, run: [tool] }
+  plain: { type: test, run: [/bin/sh, -c, "true"] }
+  plain-too: { type: test, run: [/bin/sh, -c, "true"] }
 "#;
 
 /// A program called `tool` in `folder` that leaves `ran` behind it.
@@ -45,7 +36,7 @@ fn warnings(doc: &serde_json::Value) -> Vec<String> {
 
 #[test]
 fn a_path_folder_fastgate_never_opens_is_said_once_and_refused_when_it_holds_the_program() {
-    let sample = fixture(CONFIG);
+    let sample = fixture(&[("boundaries/lane.yaml", LANE)]);
     let root = sample.dir.path();
     std::fs::write(root.join(".gitignore"), "/.env/\n").unwrap();
     let outside = tempfile::tempdir().unwrap();
@@ -64,7 +55,7 @@ fn a_path_folder_fastgate_never_opens_is_said_once_and_refused_when_it_holds_the
     );
 
     let (doc, out) = sample.json_env(
-        &["run", "plain", "plain-too"],
+        &["run", "lane.plain", "lane.plain-too"],
         &[LIGHT_JOBS, ("PATH", &search)],
     );
     assert_eq!(code(&out), 0, "{doc}");
@@ -78,7 +69,7 @@ fn a_path_folder_fastgate_never_opens_is_said_once_and_refused_when_it_holds_the
         assert!(said[0].contains(&part), "{part}: {}", said[0]);
     }
 
-    let (doc, out) = sample.json_env(&["run", "tool"], &[LIGHT_JOBS, ("PATH", &search)]);
+    let (doc, out) = sample.json_env(&["run", "lane.tool"], &[LIGHT_JOBS, ("PATH", &search)]);
     assert_eq!(code(&out), 3, "{doc}");
     let errors = doc["diagnostics"].to_string();
     for part in [
@@ -99,7 +90,10 @@ fn a_path_folder_fastgate_never_opens_is_said_once_and_refused_when_it_holds_the
 
     // Without such a folder the run says nothing and runs the shell's copy.
     let search = format!("{}:{host}", outside.path().join("bin").display());
-    let (doc, out) = sample.json_env(&["run", "tool", "plain"], &[LIGHT_JOBS, ("PATH", &search)]);
+    let (doc, out) = sample.json_env(
+        &["run", "lane.tool", "lane.plain"],
+        &[LIGHT_JOBS, ("PATH", &search)],
+    );
     assert_eq!(code(&out), 0, "{doc}");
     assert_eq!(warnings(&doc), Vec::<String>::new());
     assert!(system_ran.exists());

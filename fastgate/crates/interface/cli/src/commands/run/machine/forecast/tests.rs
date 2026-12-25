@@ -8,7 +8,7 @@ use fastgate_queue::history::{Measured, MeasuredRun};
 use fastgate_queue::{Ended, Finished, Probe, Queue, Store};
 use fastgate_schedule::{Ask, Cap, Limits, Machine, Request};
 use fastgate_store::ProjectId;
-use fastgate_workspace::config::{Find, LoadOptions, load};
+use fastgate_workspace::config::{Find, LoadOptions, load, test_project};
 use serde_json::{Value, json};
 
 fn target(status: &str, failed: u64, not_run: u64) -> Value {
@@ -91,16 +91,30 @@ pub(super) fn queue(dir: &std::path::Path) -> Queue {
     queue
 }
 
-/// The key of a run of `targets` under `cap`, the limits its gate was given.
+/// The key of a run of `targets` under `cap`, the limits its gate was given. The boundary `one` has
+/// the check that `one` says, and `two` a command.
 fn key_of(targets: &[&str], cap: Cap, one: &str) -> String {
+    const TWO: &str =
+        "paths: ['two/**']\ncustom:\n  unit: { type: test, run: ['true'], reads: [] }\n";
     let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("fastgate.toml");
-    let text = format!(
-        "[boundary.b]\npaths = ['**']\n[target.one]\nboundary = 'b'\n{one}\n\
-         [target.two]\nboundary = 'b'\nrunner = 'command'\ncommand = ['true']\n"
+    let manifest = "[package]\nname = 'a'\nversion = '0.1.0'\nedition = '2024'\n";
+    for (file, text) in [
+        ("Cargo.toml", manifest),
+        ("src/lib.rs", ""),
+        ("go.mod", "module a\n"),
+        ("first/test_a.py", ""),
+        ("second/test_a.py", ""),
+    ] {
+        let path = dir.path().join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    test_project::write(
+        dir.path(),
+        &[("boundaries/one.yaml", one), ("boundaries/two.yaml", TWO)],
     );
-    fastgate_workspace::config::migrate::write_test_project(&file, text).unwrap();
-    let loaded = load(&LoadOptions::files_only(Find::File(file))).expect("a valid config");
+    let find = Find::Upward(dir.path().to_owned());
+    let loaded = load(&LoadOptions::files_only(find)).expect("a valid config");
     let names: Vec<String> = targets.iter().map(|name| (*name).into()).collect();
     let picked = crate::runview::named(&loaded, &names).unwrap();
     let project = ProjectId::explicit("fixture").unwrap();
@@ -114,17 +128,18 @@ fn key_of(targets: &[&str], cap: Cap, one: &str) -> String {
 /// What a run on another limit of threads needed says nothing of what this one does.
 #[test]
 fn a_new_thread_limit_starts_a_history_of_its_own() {
-    const RUST: &str = "runner = 'rust'\nlib = true";
-    const PYTEST: &str = "runner = 'pytest'";
-    const GO: &str = "runner = 'go'\npackages = ['./...']";
-    const COMMAND: &str = "runner = 'command'\ncommand = ['true']";
-    const PARTS: &str = "runner = 'parts'\nparts = ['leaf']\n[target.leaf]\nboundary = 'b'\n\
-        selection = 'opt-in'\nrunner = 'command'\ncommand = ['true']";
+    const RUST: &str = "language: rust\npaths: ['**']\ntest:\n  unit:\n    programs: [lib]\n";
+    const PYTEST: &str = "language: python\npaths: ['**']\ntest:\n  unit:\n    limit: 5m\n";
+    const GO: &str = "language: go\npaths: ['**']\ntest:\n  unit:\n    packages: ['./...']\n";
+    const COMMAND: &str = "paths: ['**']\ncustom:\n  unit:\n    type: test\n    \
+                           run: ['true']\n    reads: []\n";
+    // One part for each project.
+    const PARTS: &str = "language: python\npaths: ['first/**', 'second/**']\n\
+                         root: [first, second]\ntest:\n  unit:\n    limit: 5m\n";
     for runner in [RUST, PYTEST, GO, COMMAND, PARTS] {
-        for targets in [&["one"][..], &["one", "two"]] {
+        for targets in [&["one.unit"][..], &["one.unit", "two.unit"]] {
             // Each says the opposite of what its runner does without the word.
-            let commands = [COMMAND, PARTS].contains(&runner);
-            let other = format!("{runner}\nparallel = {commands}");
+            let other = format!("{runner}    parallel: {}\n", runner == COMMAND);
             let threads = |threads| Cap {
                 threads: Some(threads),
                 ..Cap::default()

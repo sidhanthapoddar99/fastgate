@@ -3,6 +3,7 @@
 //! lines with no escape at all. A terminal that reports no size gets the full lines, and one 80
 //! columns wide gets them folded to fit.
 
+use super::{OK_AND_BAD, checks};
 use crate::common::Sample;
 use crate::common::terminal::{pair, read_screen};
 
@@ -32,10 +33,10 @@ fn on_a_terminal(
 
 #[test]
 fn a_terminal_gets_the_live_view_and_no_color_the_same_lines_plainly() {
-    let s = Sample::new();
+    let s = Sample::of_the_examples();
     let (code, shown) = on_a_terminal(
         &s,
-        &["run", "t"],
+        &["run", "api.unit"],
         &[("NO_COLOR", "1"), ("TERM", "xterm")],
         None,
     );
@@ -44,7 +45,7 @@ fn a_terminal_gets_the_live_view_and_no_color_the_same_lines_plainly() {
         !shown.contains('\u{1b}'),
         "no colour and no redraws: {shown:?}"
     );
-    for want in ["Selected 1 check in", " ✓ t ", "Passed 1 check in"] {
+    for want in ["Selected 1 check in", " ✓ api.unit ", "Passed 1 check in"] {
         assert!(shown.contains(want), "no `{want}` in:\n{shown}");
     }
     assert!(
@@ -53,7 +54,7 @@ fn a_terminal_gets_the_live_view_and_no_color_the_same_lines_plainly() {
     );
 
     let colour = [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")];
-    let (code, shown) = on_a_terminal(&s, &["run", "t"], &colour, None);
+    let (code, shown) = on_a_terminal(&s, &["run", "api.unit"], &colour, None);
     assert_eq!(code, Some(0), "{shown}");
     assert!(
         shown.contains("\u{1b}[38;2;"),
@@ -62,7 +63,7 @@ fn a_terminal_gets_the_live_view_and_no_color_the_same_lines_plainly() {
     assert!(shown.contains("Passed"), "{shown:?}");
     assert!(shown.contains('✓'), "{shown:?}");
 
-    let (code, shown) = on_a_terminal(&s, &["run", "t"], &[("TERM", "dumb")], None);
+    let (code, shown) = on_a_terminal(&s, &["run", "api.unit"], &[("TERM", "dumb")], None);
     assert_eq!(code, Some(0), "{shown}");
     assert!(
         !shown.contains('\u{1b}'),
@@ -74,20 +75,13 @@ fn a_terminal_gets_the_live_view_and_no_color_the_same_lines_plainly() {
 #[test]
 fn a_red_run_on_a_terminal_marks_the_failed_target_and_names_the_next_step() {
     let s = Sample::new();
-    let config = s.dir.path().join("two.toml");
-    crate::common::write_project(
-        &config,
-        "[target.ok]\nrunner = \"command\"\ncommand = [\"true\"]\n\n\
-         [target.bad]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"echo broken; exit 4\"]\n",
-    )
-    .expect("write");
-    let config = config.to_str().expect("UTF-8");
-    let args = ["run", "--no-fail-fast", "--config", config];
+    checks(&s, OK_AND_BAD);
+    let args = ["run", "--no-fail-fast"];
     let (code, shown) = on_a_terminal(&s, &args, &[("NO_COLOR", "1")], Some(80));
     assert_eq!(code, Some(1), "{shown}");
     let want = [
-        " ✗ bad 1 case, 1 failed",
-        " ✓ ok",
+        " ✗ api.bad 1 case, 1 failed",
+        " ✓ api.ok",
         "Failed 1 of 2 checks in",
         "next: ",
     ];
@@ -102,14 +96,12 @@ fn a_gate_on_a_terminal_shows_its_targets_before_its_report() {
     if crate::common::guard_off() {
         return;
     }
-    let s = Sample::new();
-    s.write(
-        "fastgate.toml",
-        &crate::common::bounded(
-            "[gate]\nwithout = ['lint', 'typecheck']\n\
-             [target.t]\nrunner = 'command'\ncommand = ['sleep', '2']\n",
-        ),
-    );
+    let api = "paths: ['**']\n\
+               custom: { unit: { type: test, run: [sleep, '2'], reads: [] } }\n";
+    let s = Sample::with_config(&[
+        ("fastgate.yaml", "gate: { without: [lint, typecheck] }\n"),
+        ("boundaries/api.yaml", api),
+    ]);
     crate::common::commit(s.dir.path(), "one target");
     let colour = [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")];
     let (code, shown) = on_a_terminal(&s, &["gate", "--all"], &colour, Some(100));

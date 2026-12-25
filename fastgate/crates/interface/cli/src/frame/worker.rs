@@ -59,43 +59,12 @@ pub(super) fn read_plan(path: &std::path::Path) -> io::Result<(WorkerPlan, Vec<F
     Ok((handed.plan, handed.own_output))
 }
 
-fn one() -> std::num::NonZeroU32 {
-    std::num::NonZeroU32::MIN
-}
-
 /// What the queue charged for services and copies. The report and reuse keys retain the full
 /// selection, while the shared service budget covers only targets that still need to run.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct DatabaseWork {
     pub resources: u64,
-    /// The amount kept for processes after sizing every controller and worker.
-    pub protected: u64,
-    /// Byte charge includes every use of an opt-in part, even when its
-    /// count is the same under multiple parents.
-    pub pool_bytes: u64,
-    /// The complete private batches funded by the root grant, by test leaf.
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub copies: std::collections::BTreeMap<String, u32>,
-    /// How many cases of one target may each hold services of their own at once. `resources`
-    /// covers them.
-    #[serde(default = "one")]
-    pub case_copies: std::num::NonZeroU32,
     pub targets: Vec<String>,
-}
-
-impl DatabaseWork {
-    /// What is left of `total` for the services and copies outside the pools. `None` when the
-    /// pools' own charge does not cover the copies it names.
-    pub(crate) fn ordinary_memory(&self, loaded: &Loaded, total: u64) -> Option<u64> {
-        let named = self.copies.iter().try_fold(0u64, |sum, (name, count)| {
-            let each = loaded.pool_memory(loaded.config.runs.get(name)?)?;
-            sum.checked_add(each.checked_mul(u64::from(*count))?)
-        })?;
-        if named > self.pool_bytes {
-            return None;
-        }
-        total.checked_sub(self.pool_bytes)
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -221,6 +190,10 @@ pub(crate) struct LeafWork {
     /// What the run waited for in vain, so that no worker waits for it again.
     #[serde(default, skip_serializing_if = "Waited::is_empty")]
     pub waited: Waited,
+    /// The recipes that the leaves without a result waited for when this one started. One that opens
+    /// what they make may run beside it.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub beside: BTreeSet<String>,
     /// What the coordinator knew of this leaf before the work that its worker may use, when it
     /// looked at it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -568,7 +541,7 @@ mod tests {
         // A job carries no key at all of what its coordinator did not draw or look at.
         let plain = serde_json::to_value(plan("second", LeafWork::default())).unwrap();
         let leaf = &plain["plan"]["task"]["leaf"];
-        for key in ["sample", "start", "gate_run_began_ms"] {
+        for key in ["sample", "start", "beside", "gate_run_began_ms"] {
             let left_out = leaf.is_object() && leaf.get(key).is_none();
             assert!(left_out, "{key}: {plain}");
         }

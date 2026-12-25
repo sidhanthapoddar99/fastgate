@@ -1,8 +1,7 @@
 //! A run or a collection that ends in the middle of a service's own commands. Whoever comes next
 //! ends what it left, also where half of that was gone already.
-use super::super::warm::{GC, queue};
+use super::super::{GC, kept, queue};
 use super::lives::{apart, kill_when};
-use super::place::kept;
 use super::*;
 use crate::common::{busy::until_beside, interrupt::interrupt_when};
 use fastgate_base::test_wait::until;

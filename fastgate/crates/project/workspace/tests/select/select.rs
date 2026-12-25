@@ -5,53 +5,63 @@ use fastgate_workspace::boundary::Tracking;
 use fastgate_workspace::select::{
     Changes, Fate, Outcome, Place, SelectionKind, Why, deciding_rules, explain, full, select,
 };
-use std::collections::BTreeSet;
 
-/// The shape of a large monorepo's map in small: docs ignored first, ordered owners, a group that reaches,
-/// a group that selects, a covered target and an opt-in one.
+/// The shape of a large monorepo's map in small: boundaries that use each other, one inside another,
+/// a target that only changes select and one that runs only by name.
 fn harbor_like() -> M {
     M::new()
-        .owner(&["apps/agent-protocol/README.md"], "agent-protocol")
-        .ignore(&["**/README.md", "**/AGENTS.md"], &[])
-        .ignore(&["**/*.md"], &["apps/**"])
-        .owner(&["Cargo.toml", "Cargo.lock"], "rust-workspace")
-        .owner(&["apps/web/src/layout/**"], "web-editor")
-        .owner(&["apps/web/**"], "web")
-        .owner(&["apps/api/**"], "api")
-        .owner(&["apps/agent-protocol/**"], "agent-protocol")
-        .owner(&["apps/service/**"], "service")
-        .owner(&["scripts/common/**"], "every-suite")
-        .reaches("rust-workspace", &["service", "ctl"])
-        .reaches("agent-protocol", &["service", "web"])
-        .reaches("every-suite", &["@default"])
-        .selects("web-editor", &["web-frontend", "web", "typecheck-only"])
-        .reaches("typecheck-only", &[])
+        .boundary(
+            "rust-files",
+            &["Cargo.toml", "Cargo.lock"],
+            &["ctl", "service-files"],
+        )
+        .boundary(
+            "layout-files",
+            &["apps/web/src/layout/**"],
+            &["web-frontend"],
+        )
+        .boundary("web-files", &["apps/web/**"], &["web"])
+        .boundary("api-files", &["apps/api/**"], &["api", "store-files"])
+        .boundary(
+            "protocol-files",
+            &["apps/agent-protocol/**"],
+            &["service-files", "web-files"],
+        )
+        .boundary(
+            "service-files",
+            &["apps/service/**"],
+            &["service", "store-files"],
+        )
+        .boundary("store-files", &["apps/store/**"], &["store"])
+        .boundary("tool-files", &["scripts/**", "docs/**"], &["tools"])
+        .boundary(
+            "database-files",
+            &["apps/database/**"],
+            &["canvas", "service-files"],
+        )
         .target("web")
-        .reaching("api", &["service-db"])
-        .reaching("service", &["service-db"])
-        .target("service-db")
+        .target("api")
+        .target("service")
+        .target("store")
+        .target("tools")
         .target_with(
             "ctl",
             SelectionKind::Default,
-            &[],
             &["apps/*/package.json", "docs/ctl.md"],
-            &[],
         )
-        .target_with("web-frontend", SelectionKind::Affected, &[], &[], &["web"])
-        .target_with("canvas", SelectionKind::OptIn, &[], &[], &[])
-        .reaches("database", &["service", "canvas"])
-        .owner(&["apps/database/**"], "database")
+        .target_with("web-frontend", SelectionKind::Affected, &[])
+        .target_with("canvas", SelectionKind::OptIn, &[])
 }
 
 #[test]
-fn an_owner_and_everything_it_reaches_are_selected() {
+fn a_boundary_selects_its_targets_and_those_of_each_boundary_that_uses_it() {
     let c = harbor_like().compile();
     let p = plan(&c, &["apps/service/src/lib.rs"]);
     assert_eq!(p.outcome, Outcome::Selected);
-    assert_eq!(run(&p), ["service", "service-db"]);
+    assert_eq!(run(&p), ["service", "store"]);
 }
 
-/// The key of a target asks the rules this way round, so both must give the same answer.
+/// The key of a target asks the boundaries this way round, so both must give the same answer.
 #[test]
 fn the_rules_that_lead_to_a_target_are_the_ones_that_select_it() {
     let c = harbor_like().compile();
@@ -59,11 +69,11 @@ fn the_rules_that_lead_to_a_target_are_the_ones_that_select_it() {
     for path in [
         "Cargo.lock",
         "README.md",
-        "apps/agent-protocol/README.md",
+        "apps/agent-protocol/src/lib.rs",
         "apps/api/notes.md",
+        "apps/api/src/main.rs",
         "apps/database/schema.sql",
         "apps/service/src/lib.rs",
-        "apps/web/README.md",
         "apps/web/src/layout/grid.ts",
         "apps/web/src/main.ts",
         "scripts/common/env.sh",
@@ -75,38 +85,26 @@ fn the_rules_that_lead_to_a_target_are_the_ones_that_select_it() {
             deciding.iter().any(|rule| rules.contains(rule))
         });
         let mut led: Vec<_> = led.map(String::as_str).collect();
-        // Only a full look at the names tells that a rule leads to an opt-in target.
+        // Only a full look at the names tells that a boundary leads to an opt-in target.
         assert_eq!(led.contains(&"canvas"), path.contains("database"), "{path}");
         led.retain(|target| *target != "canvas");
-        let plan = plan(&c, &[path]);
-        // A target that another one runs for is selected too.
-        let covered = plan
-            .covered
-            .iter()
-            .map(|covered| covered.target.name.as_str());
-        let chosen: BTreeSet<_> = plan.run_names().chain(covered).collect();
-        assert_eq!(led, chosen.into_iter().collect::<Vec<_>>(), "{path}");
+        assert_eq!(led, run(&plan(&c, &[path])), "{path}");
         selected += led.len();
     }
     assert!(selected > 0);
 }
 
 #[test]
-fn reaches_are_followed_until_nothing_new_is_added() {
+fn users_are_followed_until_nothing_new_is_added() {
     let c = harbor_like().compile();
     let p = plan(&c, &["Cargo.lock"]);
-    assert_eq!(run(&p), ["ctl", "service", "service-db"]);
-    let db = &p
-        .run
-        .iter()
-        .find(|t| t.name == "service-db")
-        .unwrap()
-        .reasons[0];
-    match &db.why {
+    assert_eq!(run(&p), ["ctl", "service", "store"]);
+    let store = p.run.iter().find(|t| t.name == "store").unwrap();
+    match &store.reasons[0].why {
         Why::Owner { owner, via, rule } => {
-            assert_eq!(owner, "rust-workspace");
-            assert_eq!(via, &["service", "service-db"]);
-            assert_eq!(rule.index, 3);
+            assert_eq!(owner, "rust-files");
+            assert_eq!(via, &["service-files", "store-files", "store"]);
+            assert_eq!(rule.index, 0);
             assert_eq!(rule.pattern.glob, "Cargo.lock");
         }
         other => panic!("unexpected reason {other:?}"),
@@ -114,94 +112,32 @@ fn reaches_are_followed_until_nothing_new_is_added() {
 }
 
 #[test]
-fn the_first_matching_rule_wins() {
-    let c = harbor_like().compile();
-    let p = plan(&c, &["apps/agent-protocol/README.md"]);
-    assert_eq!(run(&p), ["service", "service-db", "web"]);
-    let p = plan(&c, &["apps/web/README.md"]);
-    assert_eq!(p.outcome, Outcome::AllIgnored);
-}
-
-#[test]
-fn except_lets_a_path_fall_through_to_a_later_rule() {
-    let c = harbor_like().compile();
-    // `**/*.md` except `apps/**`: Markdown in apps/ keeps its owner.
-    let p = plan(&c, &["apps/api/notes.md"]);
-    assert_eq!(run(&p), ["api", "service-db"]);
-    let p = plan(&c, &["docs/guide.md"]);
-    assert_eq!(p.outcome, Outcome::AllIgnored);
-    assert!(p.run.is_empty());
-}
-
-#[test]
 fn reads_select_a_target_even_when_the_path_is_ignored() {
     let c = harbor_like().compile();
     let p = plan(&c, &["docs/ctl.md"]);
+    assert!(matches!(&p.paths[0].fate, Fate::Ignored { .. }));
     assert_eq!(p.outcome, Outcome::Selected);
     assert_eq!(run(&p), ["ctl"]);
     assert!(matches!(p.run[0].reasons[0].why, Why::Reads { .. }));
     let p = plan(&c, &["apps/api/package.json"]);
-    assert_eq!(run(&p), ["api", "ctl", "service-db"]);
+    assert_eq!(run(&p), ["api", "ctl", "store"]);
 }
 
 #[test]
-fn a_selects_group_picks_targets_without_following_them() {
-    let c = M::new()
-        .owner(&["web/layout/**"], "editor")
-        .selects("editor", &["web"])
-        .reaching("web", &["other"])
-        .target("other")
-        .compile();
-    let p = plan(&c, &["web/layout/a.tsx"]);
-    assert_eq!(run(&p), ["web"]);
-    assert!(
-        matches!(&p.run[0].reasons[0].why, Why::Selects { owner, via, .. } if owner == "editor" && via == &["web"])
-    );
-}
-
-#[test]
-fn a_selects_group_reached_through_reaches_still_picks_directly() {
-    let c = M::new()
-        .owner(&["x/**"], "outer")
-        .reaches("outer", &["inner"])
-        .selects("inner", &["web"])
-        .reaching("web", &["other"])
-        .target("other")
-        .compile();
-    assert_eq!(run(&plan(&c, &["x/a"])), ["web"]);
-}
-
-#[test]
-fn a_covered_target_is_kept_with_its_reasons_but_not_run() {
-    let c = harbor_like().compile();
-    let p = plan(&c, &["apps/web/src/layout/nav.tsx"]);
-    assert_eq!(run(&p), ["web"]);
-    assert_eq!(p.covered.len(), 1);
-    assert_eq!(p.covered[0].target.name, "web-frontend");
-    assert_eq!(p.covered[0].by, "web");
-    assert!(!p.covered[0].target.reasons.is_empty());
-}
-
-#[test]
-fn a_cover_counts_only_when_the_covering_target_runs() {
-    let c = M::new()
-        .owner(&["x/**"], "all")
-        .reaches("all", &["a", "b", "c"])
-        .target_with("a", SelectionKind::Default, &[], &[], &["b"])
-        .target_with("b", SelectionKind::Default, &[], &[], &["c"])
-        .target("c")
-        .compile();
-    let p = plan(&c, &["x/1"]);
-    // c runs and covers b; b does not run, so it covers nothing, and a runs.
-    assert_eq!(run(&p), ["a", "c"]);
-    assert_eq!(p.covered[0].target.name, "b");
+fn a_line_of_fastignore_takes_a_document_back() {
+    let path = "apps/api/notes.md";
+    let kept = harbor_like().ignore(&["!notes.md"]).compile();
+    assert_eq!(run(&plan(&kept, &[path])), ["api", "store"]);
+    let left_out = plan(&harbor_like().compile(), &[path]);
+    assert_eq!(left_out.outcome, Outcome::AllIgnored);
+    assert!(left_out.run.is_empty());
 }
 
 #[test]
 fn opt_in_targets_are_never_selected_by_changes() {
     let c = harbor_like().compile();
     let p = plan(&c, &["apps/database/migrations/1.sql"]);
-    assert_eq!(run(&p), ["service", "service-db"]);
+    assert_eq!(run(&p), ["service", "store"]);
 }
 
 #[test]
@@ -209,7 +145,7 @@ fn an_unowned_edit_has_no_effect_on_a_second_change() {
     let c = harbor_like().compile();
     let p = plan(&c, &["apps/service/a.rs", "mystery.txt"]);
     assert_eq!(p.outcome, Outcome::Selected);
-    assert_eq!(run(&p), ["service", "service-db"]);
+    assert_eq!(run(&p), ["service", "store"]);
     for target in p.run {
         assert!(
             target
@@ -221,54 +157,40 @@ fn an_unowned_edit_has_no_effect_on_a_second_change() {
     assert!(plan(&c, &["mystery.txt"]).run.is_empty());
 }
 
-/// An affected target no default target covers, beside two default targets.
-fn with_an_uncovered_affected_target() -> M {
-    M::new()
-        .owner(&["web/**"], "web-extra")
-        .owner(&["api/**"], "api")
-        .owner(&["covered/**"], "web-frontend")
-        .target("api")
-        .target("web")
-        .target_with("web-extra", SelectionKind::Affected, &[], &[], &[])
-        .target_with("web-frontend", SelectionKind::Affected, &[], &[], &["web"])
-}
-
 #[test]
-fn an_unknown_path_never_adds_a_covering_target() {
-    let c = with_an_uncovered_affected_target().compile();
-    let p = plan(&c, &["web/a.ts", "covered/b.ts", "mystery.txt"]);
+fn an_unknown_path_adds_no_default_target_beside_an_affected_one() {
+    let c = M::new()
+        .boundary("extra-files", &["web/**"], &["web-extra"])
+        .boundary("api-files", &["api/**"], &["api"])
+        .target("api")
+        .target_with("web-extra", SelectionKind::Affected, &[])
+        .compile();
+    let p = plan(&c, &["web/a.ts", "mystery.txt"]);
     assert_eq!(p.outcome, Outcome::Selected);
-    assert_eq!(run(&p), ["web-extra", "web-frontend"]);
-    assert!(p.covered.is_empty());
+    assert_eq!(run(&p), ["web-extra"]);
 }
 
 #[test]
 fn a_path_that_reaches_nothing_adds_no_extra_targets() {
     let c = M::new()
-        .owner(&["x/**"], "nothing")
-        .reaches("nothing", &[])
-        .owner(&["b/**"], "b")
-        .ignore(&["docs/**"], &[])
+        .boundary("empty-files", &["x/**"], &[])
+        .boundary("b-files", &["b/**", "gen/**"], &["b"])
+        .ignore(&["gen/**"])
         .target("a")
         .target("b")
-        .target_with(
-            "canvas",
-            SelectionKind::OptIn,
-            &[],
-            &["docs/canvas.md"],
-            &[],
-        )
+        .target_with("canvas", SelectionKind::OptIn, &["gen/canvas.json"])
         .compile();
     let alone = plan(&c, &["x/1"]);
     let mixed = plan(&c, &["x/1", "b/2"]);
     assert_eq!(alone.outcome, Outcome::AllIgnored);
     assert!(alone.run.is_empty());
     assert_eq!(run(&mixed), ["b"]);
-    let opt_in = plan(&c, &["docs/canvas.md", "b/2"]);
+    let opt_in = plan(&c, &["gen/canvas.json", "b/2"]);
     assert_eq!(run(&opt_in), ["b"]);
     // An ignored path that no target reads still selects nothing and changes nothing.
-    let docs = plan(&c, &["docs/guide.md", "b/2"]);
-    assert_eq!((docs.outcome, run(&docs)), (Outcome::Selected, vec!["b"]));
+    let made = plan(&c, &["gen/other.json", "b/2"]);
+    assert_eq!((made.outcome, run(&made)), (Outcome::Selected, vec!["b"]));
+    assert!(plan(&c, &["gen/other.json"]).run.is_empty());
 }
 
 #[test]
@@ -284,18 +206,8 @@ fn a_path_outside_the_project_root_adds_no_targets() {
     )
     .unwrap();
     assert_eq!(p.outcome, Outcome::Selected);
-    assert_eq!(run(&p), ["service", "service-db"]);
+    assert_eq!(run(&p), ["service", "store"]);
     assert_eq!(p.paths.last().unwrap().fate, Fate::OutsideRoot);
-}
-
-#[test]
-fn every_suite_reaches_every_default_target_through_at_default() {
-    let c = harbor_like().compile();
-    let p = plan(&c, &["scripts/common/lib.sh"]);
-    assert_eq!(p.outcome, Outcome::Selected);
-    assert_eq!(run(&p), ["api", "ctl", "service", "service-db", "web"]);
-    let api = &p.run[0].reasons[0].why;
-    assert!(matches!(api, Why::Owner { via, .. } if via == &["@default", "api"]));
 }
 
 #[test]
@@ -303,7 +215,7 @@ fn the_full_run_is_every_default_target() {
     let c = harbor_like().compile();
     let p = full(&c).unwrap();
     assert_eq!(p.outcome, Outcome::FullRun);
-    assert_eq!(run(&p), ["api", "ctl", "service", "service-db", "web"]);
+    assert_eq!(run(&p), ["api", "ctl", "service", "store", "tools", "web"]);
 }
 
 #[test]
@@ -312,25 +224,27 @@ fn explain_traces_one_path() {
     let p = explain(&c, &Place::of("apps/api/package.json").unwrap()).unwrap();
     assert_eq!(p.paths.len(), 1);
     let t = &p.paths[0];
-    assert!(matches!(&t.fate, Fate::Owned { owner, rule } if owner == "api" && rule.index == 6));
+    assert!(
+        matches!(&t.fate, Fate::Owned { owner, rule } if owner == "api-files" && rule.index == 3)
+    );
+    assert!(t.also_owned.is_empty());
     assert_eq!(t.readers.len(), 1);
     assert_eq!(t.readers[0].0, "ctl");
     assert_eq!(t.readers[0].1.glob, "apps/*/package.json");
-    assert!(t.shadowed.is_empty());
 }
 
 #[test]
-fn explain_names_the_rules_a_path_matched_but_lost() {
+fn explain_names_every_boundary_that_has_the_path() {
     let c = harbor_like().compile();
     let p = explain(&c, &Place::of("apps/web/src/layout/nav.tsx").unwrap()).unwrap();
     let t = &p.paths[0];
-    assert!(matches!(&t.fate, Fate::Owned { owner, .. } if owner == "web-editor"));
-    let lost: Vec<_> = t
-        .shadowed
-        .iter()
-        .map(|r| (r.index, r.pattern.glob.as_str()))
+    assert!(matches!(&t.fate, Fate::Owned { owner, .. } if owner == "layout-files"));
+    let others = t.also_owned.iter();
+    let others: Vec<_> = others
+        .map(|(rule, owner)| (rule.index, rule.pattern.glob.as_str(), owner.as_str()))
         .collect();
-    assert_eq!(lost, [(5, "apps/web/**")]);
+    assert_eq!(others, [(2, "apps/web/**", "web-files")]);
+    assert_eq!(run(&p), ["web", "web-frontend"]);
 }
 
 #[test]
@@ -340,7 +254,7 @@ fn a_docs_only_change_and_an_empty_change_differ() {
     assert_eq!(docs.outcome, Outcome::AllIgnored);
     let none = plan(&c, &[]);
     assert_eq!(none.outcome, Outcome::NothingChanged);
-    assert!(docs.run.is_empty() && none.run.is_empty() && none.covered.is_empty());
+    assert!(docs.run.is_empty() && none.run.is_empty());
     assert_eq!(docs.outcome.run_exit(), Some(0));
     assert_eq!(none.outcome.run_exit(), Some(3));
     assert_eq!(plan(&c, &["Cargo.lock"]).outcome.run_exit(), None);
@@ -349,8 +263,8 @@ fn a_docs_only_change_and_an_empty_change_differ() {
 #[test]
 fn overlapping_boundaries_select_both_owners() {
     let c = M::new()
-        .boundary("a", &["src/**"])
-        .boundary("b", &["src/b/**"])
+        .boundary("a-files", &["src/**"], &["a"])
+        .boundary("b-files", &["src/b/**"], &["b"])
         .target("a")
         .target("b")
         .compile();
@@ -359,26 +273,11 @@ fn overlapping_boundaries_select_both_owners() {
 }
 
 #[test]
-fn overlapping_boundaries_still_count_beside_an_explicit_rule() {
-    let c = M::new()
-        .owner(&["src/b/**"], "b")
-        .boundary("a", &["src/**"])
-        .boundary("b", &["src/b/**"])
-        .boundary("c", &["src/b/x.rs"])
-        .target("a")
-        .target("b")
-        .target("c")
-        .compile();
-    assert_eq!(run(&plan(&c, &["src/b/x.rs"])), ["a", "b", "c"]);
-}
-
-#[test]
 fn only_a_full_run_needs_a_default_target() {
     let c = M::new()
-        .owner(&["web/**"], "web")
-        .owner(&["x/**"], "nothing")
-        .reaches("nothing", &[])
-        .target_with("web", SelectionKind::Affected, &[], &[], &[])
+        .boundary("web-files", &["web/**"], &["web"])
+        .boundary("empty-files", &["x/**"], &[])
+        .target_with("web", SelectionKind::Affected, &[])
         .compile();
     for paths in [&["mystery.txt"][..], &["x/a"][..]] {
         assert!(select(&c, &changes(paths)).unwrap().run.is_empty());
@@ -389,10 +288,11 @@ fn only_a_full_run_needs_a_default_target() {
 }
 
 #[test]
-fn a_long_chain_of_groups_keeps_the_shortest_chain_without_quadratic_cost() {
+fn a_long_chain_of_users_keeps_the_shortest_chain_without_quadratic_cost() {
     const N: usize = 5_000;
-    let mut m = M::new().owner(&["x/**"], "g0");
-    for i in 0..N {
+    // A shortcut from the first one, so the shortest chain is two steps long.
+    let mut m = M::new().boundary("g0", &["x/**"], &["g1", "g4999"]);
+    for i in 1..N {
         let next = if i + 1 == N {
             "t".to_string()
         } else {
@@ -400,9 +300,7 @@ fn a_long_chain_of_groups_keeps_the_shortest_chain_without_quadratic_cost() {
         };
         m = m.reaches(&format!("g{i}"), &[&next]);
     }
-    // A shortcut from the owner, so the shortest chain is two steps long.
-    m = m.reaches("g0", &["g1", "g4999"]).target("t");
-    let c = m.compile();
+    let c = m.target("t").compile();
     let start = std::time::Instant::now();
     let p = plan(&c, &["x/a"]);
     let took = start.elapsed();

@@ -1,17 +1,18 @@
 use super::*;
 use crate::frame::emit;
-use fastgate_workspace::config::{Find, LoadOptions};
+use fastgate_workspace::config::{Find, LoadOptions, test_project};
 
 #[test]
 fn config_show_effective_includes_defaults() {
     let dir = tempfile::tempdir().expect("project folder");
-    let file = dir.path().join("fastgate.toml");
-    fastgate_workspace::config::migrate::write_test_project(
-        &file,
-        "[boundary.fixture]\npaths = ['**']\n[target.t]\nboundary = 'fixture'\nrunner = \"command\"\ncommand = [\"true\"]\n",
-    )
-    .expect("project config");
-    let options = LoadOptions::files_only(Find::File(file));
+    test_project::write(
+        dir.path(),
+        &[(
+            "boundaries/api.yaml",
+            "paths: ['**']\ncustom:\n  t: { type: test, run: ['true'], reads: [] }\n",
+        )],
+    );
+    let options = LoadOptions::files_only(Find::Upward(dir.path().to_owned()));
     let printed = emit::result(
         false,
         "config show",
@@ -19,8 +20,8 @@ fn config_show_effective_includes_defaults() {
     );
     assert_eq!(printed.exit, 0, "{}", printed.stderr);
     for row in [
-        "test.budget = \"30s\"  built-in default",
-        "target.t.tier = \"fast\"  from general.tier, built-in default",
+        "checks.case-limit = \"30s\"  built-in default",
+        "api.t.limit = \"60m\"  from checks.limit, built-in default",
     ] {
         assert!(printed.stdout.contains(row), "{}", printed.stdout);
     }

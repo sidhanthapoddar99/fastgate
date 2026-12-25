@@ -66,14 +66,13 @@ pub(super) fn run(
     if !settings.doc_only && !settings.build.targets.is_default() {
         return result;
     }
-    // An explicit CLI selection replaces the configured default.
+    // What the run asks for replaces what the config names.
     let selection = match filter {
         Some(Filter::Case(id)) if is_doc(id) => {
             return unsupported(ctx, "stable rustdoc cannot receive an exact doctest name");
         }
         Some(Filter::Case(_)) => return result,
         Some(Filter::Holds(texts)) => texts.as_slice(),
-        None if settings.filter.is_some() => settings.filter.as_slice(),
         None => &settings.names.parts,
     };
     let mut words = selection.iter().chain(settings.names.parts_left_out());

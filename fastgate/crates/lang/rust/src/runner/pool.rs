@@ -37,7 +37,6 @@ pub(super) struct Pool<'p, 'c> {
     pub ctx: &'p RunCtx<'c>,
     pub deadline: Instant,
     pub fail_fast: bool,
-    pub case_wrap: &'p [String],
     pub member: &'p Member,
     /// The threads the target can count on. More of its cases can run while the run's cores are idle.
     pub width: u32,

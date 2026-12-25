@@ -29,20 +29,14 @@ impl<'a> Open<'a> {
         open
     }
 
-    /// Notes that `unit` ended, which answers for its `twins` too.
-    pub(super) fn ended(&self, unit: &UnitResult, twins: &BTreeMap<&str, &str>) {
+    /// Notes that `unit` ended.
+    pub(super) fn ended(&self, unit: &UnitResult) {
         if unit.status() == Status::Passed {
             return;
         }
         self.write(|checks| {
-            let mut found = false;
-            for (name, failed) in checks {
-                if *name == unit.name() || twins.get(name) == Some(&unit.name()) {
-                    found = true;
-                    *failed = true;
-                }
-            }
-            found
+            let failed = checks.get_mut(unit.name());
+            failed.map(|failed| *failed = true).is_some()
         });
     }
 

@@ -29,19 +29,6 @@ pub(super) fn select(work: &Work<'_>) -> Result<Graph<RunId>, String> {
         work.fail_fast,
     )
     .map_err(|target| format!("the selected target `{target}` has no graph"))?;
-    if work
-        .picked
-        .targets
-        .iter()
-        .map(String::as_str)
-        .chain(graph.nodes().map(JobId::run_name))
-        .any(|name| {
-            (config.external.iter())
-                .any(|external| external.targets.iter().any(|target| target == name))
-        })
-    {
-        return Err("serial execution preserves the shared external resources".into());
-    }
     if !fastgate_link::Link::host().checks_peer()
         && graph.nodes().any(|id| {
             config.runs[id.run_name()].resources.iter().any(|name| {
@@ -51,6 +38,14 @@ pub(super) fn select(work: &Work<'_>) -> Result<Graph<RunId>, String> {
         })
     {
         return Err("serial execution keeps shared services with their verified owner".into());
+    }
+    if work.audit
+        && !config
+            .recipes
+            .needed(graph.nodes().map(JobId::run_name))
+            .is_empty()
+    {
+        return Err("serial execution watches what recipes open for --reads".into());
     }
     let steps = steps(&config.graph, &work.picked.targets, work.filter);
     if steps
@@ -76,7 +71,7 @@ pub(super) fn max_width(work: &Work<'_>, graph: &Graph<RunId>) -> u32 {
         .nodes()
         .map(|id| {
             let run = &work.loaded.config.runs[id.run_name()];
-            fastgate_run::width::width_beside(&run.kind, work.loaded.copy_width(run))
+            fastgate_run::width::leaf_width(&run.kind)
         })
         .fold(0, u32::saturating_add)
 }

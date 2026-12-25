@@ -34,7 +34,7 @@ A waiting run prints a line such as `run <id> waiting (place 1): it needs 1 thre
 | keep one gate small | `--max-threads`, `--max-memory` |
 | keep more of the machine free for everything else | `reserve` in `~/.fastgate/fastgate.yaml`, on the user's word |
 
-fastgate fills only its own names into a command, so read the variable in a shell: `run: 'mytool --jobs "$FASTGATE_LEASE_THREADS"'`.
+fastgate fills only its own names into a command, so read the variable in a shell: `run: [sh, -c, 'mytool --jobs "$FASTGATE_LEASE_THREADS"']`.
 
 **Memory:** the first run asks for 4 GiB, or 2 GiB for each thread. Later ones ask for what earlier runs used. Each service that is started adds its own (`18_resources.md` § Memory). When Linux stops a run at its limit (FG8024, FG8027), read the message:
 

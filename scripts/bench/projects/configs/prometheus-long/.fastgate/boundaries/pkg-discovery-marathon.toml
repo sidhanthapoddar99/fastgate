@@ -1,9 +1,0 @@
-paths = [
-    "discovery/marathon/*",
-    "discovery/marathon/testdata/**",
-]
-uses = ["pkg-discovery-refresh", "pkg-util-strutil"]
-
-[target.go-discovery-marathon]
-runner = "go"
-packages = ["./discovery/marathon"]

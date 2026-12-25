@@ -93,7 +93,7 @@ fn a_different_key_recovers_a_dead_publisher_but_never_a_live_one() {
 }
 
 #[test]
-#[ignore]
+#[ignore = "run only as a child of the test above"]
 fn child_between_stage_and_publication() {
     let home = std::path::PathBuf::from(std::env::var_os("FG_PREPARE_TEST_HOME").unwrap());
     let seed = Claimed::claim(&home.join("seed")).unwrap();

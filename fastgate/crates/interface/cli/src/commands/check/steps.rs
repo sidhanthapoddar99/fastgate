@@ -8,29 +8,30 @@ use std::collections::{BTreeMap, BTreeSet};
 /// The most targets a hint names before it counts the rest.
 const SHOWN: usize = 3;
 
-/// The steps without `inputs` that run before `target`.
+/// The steps and recipes without `reads` that run before `target`.
 pub(super) fn unsaid(loaded: &Loaded, target: &str) -> Vec<String> {
-    let mut steps = loaded.config.graph.steps(target);
-    steps.retain(|step| is_unsaid(loaded, step));
-    steps
+    let mut names = Vec::new();
+    for (name, prereq) in loaded.config.prerequisites(target) {
+        if prereq.reads_unknown() && !names.iter().any(|known| known == name) {
+            names.push(name.to_owned());
+        }
+    }
+    names
 }
 
-fn is_unsaid(loaded: &Loaded, step: &str) -> bool {
-    let step = loaded.config.steps.get(step);
-    step.is_some_and(|step| step.inputs.is_empty())
-}
-
-/// Names each such step before a target whose boundary leaves out a file that Git lists.
+/// Names each such step or recipe before a target whose boundary leaves out a file that Git lists.
 pub(super) fn hints(loaded: &Loaded, tracked: &[String]) -> Vec<String> {
     let mut before = BTreeMap::<&str, BTreeSet<&str>>::new();
     let mut narrow = BTreeMap::<&str, bool>::new();
     for target in loaded.config.runs.keys() {
         for leaf in loaded.config.graph.leaves(target).unwrap_or_default() {
             let name = leaf.id.run_name();
-            for step in leaf.prepares.iter().filter(|step| is_unsaid(loaded, step)) {
-                let narrow = narrow.entry(name);
-                if *narrow.or_insert_with(|| leaves_out(loaded, name, tracked)) {
-                    before.entry(step).or_default().insert(name);
+            for (step, prereq) in loaded.config.prerequisites_for(name, &leaf.prepares) {
+                if prereq.reads_unknown() {
+                    let narrow = narrow.entry(name);
+                    if *narrow.or_insert_with(|| leaves_out(loaded, name, tracked)) {
+                        before.entry(step).or_default().insert(name);
+                    }
                 }
             }
         }

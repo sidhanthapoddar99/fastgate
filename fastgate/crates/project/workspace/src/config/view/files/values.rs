@@ -31,7 +31,7 @@ impl<'a> From<&'a Loaded> for Values<'a> {
         let own = |kind: &LayerKind| matches!(kind, LayerKind::Global | LayerKind::Reserve);
         let machine = loaded.layers.iter().rev().filter(|layer| own(&layer.kind));
         Self {
-            project: loaded.written(),
+            project: Some(loaded.written()),
             levels: loaded.levels(),
             machine: machine.map(|layer| &layer.tree).collect(),
         }
@@ -102,9 +102,7 @@ impl<'a> Values<'a> {
 
     /// The value of this computer's own settings at the key `names`.
     fn own<'b>(&'b self, names: &'b [&'b str]) -> impl Iterator<Item = &'a Node> + 'b {
-        self.machine
-            .iter()
-            .filter_map(move |tree| tree.at(names).or_else(|| renamed(tree, names)))
+        self.machine.iter().filter_map(move |tree| tree.at(names))
     }
 
     /// The value that each place sets at the key `names`, the one in force first. A list that is put
@@ -131,10 +129,8 @@ impl<'a> Values<'a> {
         for (at, tree) in self.machine.iter().enumerate() {
             let higher = &self.machine[..at];
             leaves(tree, &mut Vec::new(), &mut |names, entry, node| {
-                let own = node.original_key.as_deref();
-                let names = own.map_or_else(|| names.to_vec(), |name| vec![name]);
-                if !higher.iter().any(|tree| tree.at(&names).is_some()) {
-                    f(&names, entry, node);
+                if !higher.iter().any(|tree| tree.at(names).is_some()) {
+                    f(names, entry, node);
                 }
             });
         }
@@ -142,19 +138,6 @@ impl<'a> Values<'a> {
 }
 
 pub(in crate::config::view) type Each<'f, 'a> = dyn FnMut(&[&str], Option<usize>, &'a Node) + 'f;
-
-/// A setting of the computer that stands under another name in the model keeps the one that its
-/// file has.
-fn renamed<'a>(tree: &'a Node, names: &[&str]) -> Option<&'a Node> {
-    let [name] = names else {
-        return None;
-    };
-    let tables = tree.table()?.entries.values();
-    let tables = tables.filter_map(|entry| entry.node.table());
-    let mut values = tables.flat_map(|table| table.entries.values());
-    let of_name = |node: &&Node| node.original_key.as_deref() == Some(name);
-    values.find_map(|entry| Some(&entry.node).filter(of_name))
-}
 
 /// Calls `f` as [`Values::each`] does, for one tree.
 pub(in crate::config::view) fn leaves<'a>(

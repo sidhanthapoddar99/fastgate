@@ -63,7 +63,7 @@ impl Work<'_> {
             // part or a mandatory fresh run already guarantees a partial
             // answer, let the coordinator decide those consumers together.
             if asked.len() < self.picked.targets.len() {
-                asked.retain(|(name, ..)| planned.runs[name].needs.is_empty());
+                asked.retain(|(name, ..)| !planned.has_prerequisites(name));
             }
             let asked: Vec<_> = asked
                 .into_iter()

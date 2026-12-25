@@ -1,25 +1,23 @@
 //! How often one gate asks Git and mise when nothing changed, and that it asks again once
 //! something did.
 
-use super::command_units::unit;
-use super::{CONFIG, Sample, commit, fixture, gate_with_env, guard_off, statuses};
+use super::command_units::{command_at, unit};
+use super::{
+    APP, PASSES, Sample, app_with, commit, fixture, gate_with_env, guard_off, statuses, word,
+};
 use crate::common::tools::{TOOL, Tools};
 use serde_json::Value;
 use std::fs;
 
-/// A command on the check rung that runs mise's tool, in a boundary of its own, so an edit of the
-/// test's files leaves its pass alone.
-fn contract() -> String {
-    format!(
-        "\n[boundary.lane-contract]\npaths = ['app/contract']\n[target.contract]\n\
-         boundary = 'lane-contract'\nrunner = 'command'\nrung = 'check'\n\
-         command = ['{TOOL}', 'app/contract']\ncache-inputs = 'declared'\nreads = ['app/contract']\n"
-    )
-}
-
-fn with_config(sample: Sample, config: &str) -> Sample {
+/// Adds and commits a command on the check rung that runs mise's tool, in a boundary of its own, so
+/// an edit of the test's files leaves its pass alone.
+fn with_contract(sample: Sample) -> Sample {
     sample.write("app/contract", "ok\n");
-    sample.write("fastgate.toml", config);
+    let text = format!(
+        "paths: [app/contract]\ncustom:\n  \
+         tool: {{ type: check, run: [{TOOL}, app/contract], reads: [] }}\n"
+    );
+    sample.write(".fastgate/boundaries/contract.yaml", &text);
     commit(sample.dir.path(), "a command on the check rung");
     sample
 }
@@ -28,32 +26,35 @@ fn gate(tools: &Tools, sample: &Sample, expected: i32) -> Value {
     gate_with_env(sample, &["--all"], expected, &[("PATH", &tools.path)])
 }
 
-/// The gate's sample with [`contract`] and the test command `test`.
+/// The gate's sample with the check command and the test command `test`.
 fn sample(test: &str) -> Sample {
-    let config = CONFIG.replace("test \\\"$(cat verdict.txt)\\\" = pass", test);
-    with_config(fixture(), &(config + &contract()))
+    let sample = fixture();
+    sample.write(APP, &app_with(test));
+    with_contract(sample)
 }
 
-/// The command that [`unit`] gives the lint rung here.
-const PASSES: &str = "test \\\"$(cat app/s)\\\" = ok";
-
-/// The gate's sample with [`contract`] and a command on each native rung. The fixture's native
-/// tools are scripts, which run every time, and here every rung answers from its pass.
+/// The gate's sample with the check command and a command on each native rung. The fixture's native
+/// tools are scripts, which run every time, and here every rung answers from its pass, so no
+/// boundary has a language.
 fn quiet_sample() -> Sample {
-    quiet_with(PASSES)
+    quiet_with(r#"test "$(cat app/s)" = ok"#)
 }
 
 /// The same with `lint` as the command on the lint rung, which reads `app/s`.
 fn quiet_with(lint: &str) -> Sample {
-    let native = CONFIG.find("[target.app-lint]").unwrap();
-    let mut config = CONFIG[..native].to_owned() + &contract();
     let sample = fixture();
-    for (name, rung) in [("s", "lint"), ("t", "typecheck")] {
-        config += &unit(name, rung, name);
-        sample.write(&format!("app/{name}"), "ok\n");
+    let tests = format!(
+        "paths: [verdict.txt, app/**]\ncustom:\n  \
+         tests: {{ type: test, run: [/bin/sh, -c, {}], reads: [] }}\n",
+        word(PASSES)
+    );
+    sample.config(&[("boundaries/app.yaml", &tests)]);
+    for file in ["app/s", "app/t"] {
+        sample.write(file, "ok\n");
     }
-    assert!(config.contains(PASSES), "{config}");
-    with_config(sample, &config.replace(PASSES, lint))
+    command_at(&sample, ("s", "lint", "app/s"), lint);
+    unit(&sample, "t", "typecheck", "t");
+    with_contract(sample)
 }
 
 #[test]
@@ -197,4 +198,67 @@ fn a_switch_of_the_tool_before_a_look_at_its_command_reuses_no_pass() {
         let doc = gate(&tools, &sample, 1);
         assert_eq!(statuses(&doc)[3], "failed", "after {asked}: {doc}");
     }
+}
+
+/// Task E2 (new form): an unchanged new-form gate asks Git once for its listing per look, with
+/// no extra `ls-files` or `rev-parse` from `behind::look`.
+#[test]
+fn an_unchanged_new_form_gate_asks_git_and_mise_once_for_each_answer() {
+    if guard_off() {
+        return;
+    }
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    let _ = fs::remove_dir_all(root.join(".fastgate"));
+    let _ = fs::remove_file(root.join("fastgate.toml"));
+    sample.write(".fastgate/fastgate.yaml", "checks: { fail-fast: false }\n");
+    sample.write(
+        ".fastgate/boundaries/app.yaml",
+        "paths: [verdict.txt, app/**]\ncustom:\n  \
+         tests: { type: test, run: [/bin/sh, -c, 'test \"$(cat verdict.txt)\" = pass'], reads: [] }\n",
+    );
+    sample.write(
+        ".fastgate/boundaries/s.yaml",
+        "paths: [app/s]\ncustom:\n  \
+         ok: { type: lint, run: [/bin/sh, -c, 'test \"$(cat app/s)\" = ok'], reads: [] }\n",
+    );
+    sample.write(
+        ".fastgate/boundaries/t.yaml",
+        "paths: [app/t]\ncustom:\n  \
+         ok: { type: typecheck, run: [/bin/sh, -c, 'test \"$(cat app/t)\" = ok'], reads: [] }\n",
+    );
+    sample.write(
+        ".fastgate/boundaries/contract.yaml",
+        &format!(
+            "paths: [app/contract]\ncustom:\n  \
+             tool: {{ type: check, run: [{TOOL}, app/contract], reads: [] }}\n"
+        ),
+    );
+    sample.write("verdict.txt", "pass\n");
+    sample.write("app/s", "ok\n");
+    sample.write("app/t", "ok\n");
+    sample.write("app/contract", "ok\n");
+    commit(root, "new-form quiet gate");
+    let tools = Tools::new();
+    gate(&tools, &sample, 0);
+    tools.start_count();
+    let doc = gate(&tools, &sample, 0);
+    assert_eq!(statuses(&doc), ["passed"; 4], "{doc:#}");
+    let (git, mise) = (tools.read("git"), tools.read("mise"));
+    assert_eq!(tools.count("mise", "which"), 0, "{mise}");
+    let looks = 4;
+    assert!(tools.count("mise", "bin-paths") <= looks, "{mise}");
+    for (words, most) in [
+        ("--stage --cached --others", 2 + looks),
+        ("--directory --ignored", 2 * looks),
+        ("--verify --quiet HEAD", 2),
+        ("diff --raw", 4),
+        ("rev-parse --is-inside-work-tree", 2 + 2 * looks),
+        ("ls-files -z --cached --others", 0),
+        ("ls-files --stage", 0),
+    ] {
+        let calls = tools.count("git", words);
+        assert!(calls <= most, "{words}: {calls} calls, over {most}:\n{git}");
+    }
+    assert!(!git.lines().any(|call| call.ends_with("ls-files -z")));
 }

@@ -26,7 +26,7 @@ fn a_password_that_the_services_own_file_shows_is_hidden_only_in_a_url() {
         let log = fs::read_to_string(doc["targets"][0]["log"].as_str().unwrap()).unwrap();
         let said = "an attested test at fake://root:[redacted]@127.0.0.1/app with [redacted]\n";
         assert!(log.contains(said), "{log}");
-        run_gc(p, env);
+        passed(p, GC, env);
     });
 }
 
@@ -55,7 +55,7 @@ fn a_password_made_for_one_copy_is_hidden_and_forgotten() {
                 assert_eq!(files, Vec::<std::path::PathBuf>::new());
             }
         }
-        run_gc(p, env);
+        passed(p, GC, env);
     });
 }
 
@@ -78,15 +78,10 @@ fn no_command_of_a_service_sees_the_database_of_the_shell() {
         let (doc, out) = p.json(ALL, env);
         assert!(!state.join("leaks").exists(), "{doc:#}");
         assert!(out.status.success(), "{doc:#} {}", stderr(&out));
-        run_gc(p, env);
+        passed(p, GC, env);
         assert!(!state.join("leaks").exists());
         for word in ["start", "ready", "copy", "drop", "remove"] {
             assert!(!said(state, word).is_empty(), "{word} ran");
         }
     });
-}
-
-fn run_gc(p: &Project, env: &[(&str, &str)]) {
-    let (doc, out) = p.json(super::super::warm::GC, env);
-    assert!(out.status.success(), "{doc:#}");
 }

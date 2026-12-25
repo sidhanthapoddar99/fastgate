@@ -76,8 +76,7 @@ fn samples_keep_their_own_git_state_after_copying_the_template() {
     assert_ne!(modified.home.path(), peer.home.path());
 
     let dir = modified.dir.path();
-    crate::common::write_test_project(dir.join("fastgate.toml"), "# private change\n")
-        .expect("edit the config");
+    common::write(dir, ".gitignore", "# private change\n");
     common::git(dir, &["commit", "-qam", "change only this sample"]);
     common::git(dir, &["config", "fixture.local", "modified"]);
 

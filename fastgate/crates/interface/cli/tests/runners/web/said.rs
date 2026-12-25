@@ -5,7 +5,7 @@ use super::*;
 
 #[test]
 fn a_tool_that_stops_before_its_report_is_quoted_with_the_place() {
-    let project = Project::new("runner = 'vitest'");
+    let project = Project::new("tool: vitest");
     project
         .sample
         .write("vitest.config.ts", "export default {\n");
@@ -24,7 +24,7 @@ fn a_tool_that_stops_before_its_report_is_quoted_with_the_place() {
 
 #[test]
 fn a_tool_that_names_no_error_is_quoted_by_its_last_lines() {
-    let project = Project::new("runner = 'bun'");
+    let project = Project::new("tool: bun");
     project.ends(
         1,
         "No tests found!\nTests need \".test\" in their file name\n",
@@ -36,7 +36,7 @@ fn a_tool_that_names_no_error_is_quoted_by_its_last_lines() {
 
 #[test]
 fn an_error_between_the_cases_has_its_place() {
-    let project = Project::new("runner = 'bun'");
+    let project = Project::new("tool: bun");
     project
         .sample
         .write("src/price.ts", "export const x = );\n");
@@ -58,7 +58,7 @@ fn an_error_between_the_cases_has_its_place() {
 
 #[test]
 fn a_file_that_does_not_parse_is_named_before_the_advice() {
-    let project = Project::new("runner = 'jest'");
+    let project = Project::new("tool: jest");
     project.sample.write("src/price.js", "const x = ;\n");
     let at = project.sample.dir.path().join("src/price.js");
     let output = format!(

@@ -1,19 +1,30 @@
 //! How often one run asks the version managers for the programs that a command may start, and what
 //! it does when mise's own answer is not the one that its folders give.
 
-use super::whole::{Project, why};
+use super::whole::{CHECK, Project, why};
 use crate::common::tools::{TOOL, Tools};
 use crate::common::{code, guard_off, stdout, target, write_script};
 use serde_json::Value;
 
+/// A project whose check `app.unit` starts one program.
 pub(super) fn project() -> Project {
-    Project::command("[target.t]\nrunner = 'command'\ncommand = ['true']\n")
+    project_of(&[("unit", "run: ['true']")])
+}
+
+/// A project with these commands of the boundary `app`, each with its name and its other lines.
+pub(super) fn project_of(commands: &[(&str, &str)]) -> Project {
+    let mut app = "paths: ['**']\ncustom:\n".to_owned();
+    for (name, lines) in commands {
+        app += &format!("  {name}:\n    type: test\n    reads: []\n");
+        app.extend(lines.lines().map(|line| format!("    {line}\n")));
+    }
+    Project::custom(&app)
 }
 
 /// One green run, which must end in `state`.
 #[track_caller]
 pub(super) fn runs(project: &Project, tools: &Tools, state: &str) -> Value {
-    runs_all(project, tools, &["t"], state)
+    runs_all(project, tools, &[CHECK], state)
 }
 
 /// One green run of `targets`, each of which must end in `state`.
@@ -129,12 +140,10 @@ fn a_disagreement_behind_a_wrap_stores_no_pass_when_both_looks_find_one_file() {
         return;
     }
     // The worker of each of two targets takes the look of the run's coordinator.
-    let both = ["t", "u"];
-    for wrap in ["", "wrap = ['env', 'FLAVOUR=one']\n"] {
-        let target = |name: &str| {
-            format!("[target.{name}]\nrunner = 'command'\ncommand = ['./tool']\n{wrap}")
-        };
-        let project = Project::command(&both.map(target).concat());
+    let both = [CHECK, "app.other"];
+    for wrap in ["", "wrap: [env, FLAVOUR=one]"] {
+        let lines = format!("run: [./tool]\n{wrap}");
+        let project = project_of(&[("unit", &lines), ("other", &lines)]);
         let tool = project.root().join("tool");
         write_script(&tool, "#!/usr/bin/env lang\n");
         crate::common::commit(project.root(), "a script of a language that mise manages");
@@ -164,8 +173,7 @@ fn another_mise_program_makes_a_stored_pass_miss() {
     if guard_off() {
         return;
     }
-    let project =
-        Project::command("[target.t]\nrunner = 'command'\ncommand = ['sh', '-c', 'true']\n");
+    let project = project_of(&[("unit", "run: [sh, -c, 'true']")]);
     for hidden in [false, true] {
         let mut tools = Tools::new();
         if hidden {
@@ -198,7 +206,7 @@ fn another_wrapper_above_the_checkout_misses_while_the_mark_of_mise_holds() {
     tools.wraps(TOOL, "/opt/two");
     let report = runs(&project, &tools, "fresh");
     assert_eq!(tools.count("mise", "which"), 0, "the mark holds");
-    let changed = &target(&report, "t")["cache"]["changed"];
+    let changed = &target(&report, CHECK)["cache"]["changed"];
     assert_eq!(*changed, serde_json::json!(["tools"]));
     runs(&project, &tools, "reused");
 
@@ -222,8 +230,8 @@ fn a_run_names_the_wrapper_that_it_does_not_follow_once_in_its_text() {
     if guard_off() {
         return;
     }
-    let target = |name: &str| format!("[target.{name}]\nrunner = 'command'\ncommand = ['true']\n");
-    let project = Project::command(&["t", "u"].map(target).concat());
+    let project = project_of(&[("unit", "run: ['true']"), ("other", "run: ['true']")]);
+    let both = [CHECK, "app.other"];
     let tools = Tools::new();
     tools.wraps(TOOL, "/opt/one");
     let said = |names: &[&str]| {
@@ -238,11 +246,7 @@ fn a_run_names_the_wrapper_that_it_does_not_follow_once_in_its_text() {
         stdout(&out)
     };
     // Nothing is reused, then one of two targets, then both.
-    for (names, reused) in [
-        (&["t"][..], false),
-        (&["t", "u"], false),
-        (&["t", "u"], true),
-    ] {
+    for (names, reused) in [(&both[..1], false), (&both, false), (&both, true)] {
         let text = said(names);
         assert_eq!(text.contains("nothing ran"), reused, "{text}");
         assert_eq!(text.matches("warning[FG4027]: ").count(), 1, "{text}");
@@ -258,7 +262,7 @@ fn a_run_names_the_wrapper_that_it_does_not_follow_once_in_its_text() {
     }
     tools.wraps("another", "/opt/one");
     for _ in 0..2 {
-        let text = said(&["t", "u"]);
+        let text = said(&both);
         assert!(!text.contains("warning["), "{text}");
     }
 }

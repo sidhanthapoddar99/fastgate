@@ -14,7 +14,6 @@ mod report;
 mod runner;
 mod sharing;
 
-pub use folder::unnamed;
 pub use folder::upkeep as folders;
 /// Does the work of this process when CMake started it as a compiler or a linker, or a run
 /// started it to hold two calls of CTest, and gives its status.

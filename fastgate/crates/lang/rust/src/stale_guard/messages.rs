@@ -172,7 +172,7 @@ impl super::Session {
 }
 
 /// Resolves Cargo's `(target_dir, build_dir)` for a Rust build, respecting RAM placement,
-/// `fastgate.toml` `target-dir`, and `.cargo/config.toml` `build.build-dir`.
+/// the config's `target-dir`, and `build.build-dir` of `.cargo/config.toml`.
 pub(crate) fn output_dirs(
     ctx: &fastgate_run::contract::RunCtx<'_>,
     settings: &fastgate_workspace::config::RustBuild,

@@ -1,16 +1,16 @@
 //! Changes that a stored pass must see although Git never lists them, and targets whose pass no key
 //! can hold. Each of these once let an old pass answer for code that had changed.
 
-use super::whole::{COMMAND, NOTE, Project, RUST, why};
+use super::whole::{CARGO, CHECK, CUSTOM, NOTE, Project, why};
 use crate::common::{commit, document, git, target};
 use serde_json::Value;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
 
-/// A command target whose words are `argv`, TOML strings without their brackets.
+/// A boundary whose check is the command `argv`.
 fn words(argv: &str) -> String {
-    COMMAND.replace("'sh', 'note'", argv)
+    CUSTOM.replace("[sh, note]", argv)
 }
 
 /// Runs twice, and both times the test must start, for a reason that names `part`.
@@ -31,10 +31,9 @@ fn fresh_in(project: &Project, folder: &Path) {
 }
 
 #[test]
-fn a_project_can_include_build_outputs_while_leaving_a_cache_ignored() {
-    let project = Project::command(&format!(
-        "include = ['bin/**', 'cmake-build-debug/**']\n{COMMAND}"
-    ));
+fn a_check_can_read_build_outputs_while_a_cache_stays_ignored() {
+    let reads = "reads: ['bin/**', 'cmake-build-debug/**']";
+    let project = Project::custom(&CUSTOM.replace("reads: []", reads));
     project.write(
         ".gitignore",
         "bin/\n__generated__/\ncmake-build-debug/\n.cache/\n",
@@ -86,7 +85,7 @@ fn a_python_environment_counts_wherever_it_lies() {
     let home = beside.path().join("tools");
     environment(&home, "1");
     let python = home.join("bin/python");
-    let project = Project::command(&words(&format!("'{}', 'note'", python.display())));
+    let project = Project::custom(&words(&format!("['{}', note]", python.display())));
     project.fresh_once("the first run");
     environment(&home, "2");
     project.fresh_once("a package was installed in an environment outside the checkout");
@@ -105,7 +104,7 @@ fn a_python_environment_counts_wherever_it_lies() {
 
 #[test]
 fn a_tool_that_hides_its_python_environment_runs_fresh() {
-    let project = Project::command(COMMAND);
+    let project = Project::custom(CUSTOM);
     for tool in ["pipenv", "conda"] {
         project.write("note", &format!("{NOTE}false && {tool} run pytest\ntrue\n"));
         never_kept(&project, tool);
@@ -115,7 +114,7 @@ fn a_tool_that_hides_its_python_environment_runs_fresh() {
 #[test]
 fn a_package_that_is_a_link_out_of_the_checkout_runs_fresh() {
     let beside = tempfile::tempdir().expect("a folder");
-    let project = Project::command(COMMAND);
+    let project = Project::custom(CUSTOM);
     project.write(".gitignore", "node_modules/\n");
     project.write("node_modules/.package-lock.json", "{}");
     project.write("packages/own/index.js", "one");
@@ -129,7 +128,7 @@ fn a_package_that_is_a_link_out_of_the_checkout_runs_fresh() {
 
 #[test]
 fn packages_above_the_checkout_count() {
-    let project = Project::command(COMMAND);
+    let project = Project::custom(CUSTOM);
     project.write(".gitignore", "/node_modules/\n/.worktrees/\n");
     project.write("node_modules/.package-lock.json", "one");
     project.write("node_modules/a/package.json", r#"{"version":"1.0.0"}"#);
@@ -147,7 +146,7 @@ fn packages_above_the_checkout_count() {
 
 #[test]
 fn a_change_that_is_undone_during_the_run_stores_nothing() {
-    let project = Project::command(&format!("include = ['dist/**']\n{COMMAND}"));
+    let project = Project::custom(&CUSTOM.replace("reads: []", "reads: ['dist/**']"));
     project.write(".gitignore", "dist/\n");
     project.write("dist/app.js", "one");
     commit(project.root(), "what is ignored");
@@ -178,7 +177,7 @@ fn a_change_that_is_undone_during_the_run_stores_nothing() {
 
 #[test]
 fn a_run_says_which_ignored_file_keeps_it_from_reusing_a_pass() {
-    let project = Project::command(COMMAND);
+    let project = Project::custom(CUSTOM);
     project.write(".gitignore", "state/\n");
     project.write(
         "note",
@@ -193,7 +192,7 @@ fn a_run_says_which_ignored_file_keeps_it_from_reusing_a_pass() {
     assert_eq!(told(&project.fresh("the first run")), None);
     let said = told(&project.fresh("the database grew")).expect("a warning");
     assert!(
-        said.contains("`state/db/log.txt` changed while `t` ran"),
+        said.contains(&format!("`state/db/log.txt` changed while `{CHECK}` ran")),
         "{said}"
     );
     super::whole::assert_hint(&said, "state/db/log.txt");
@@ -231,7 +230,7 @@ fn a_run_says_which_ignored_file_keeps_it_from_reusing_a_pass() {
 
 #[test]
 fn a_script_that_picks_its_tests_runs_fresh_and_one_that_asks_git_follows_its_answer() {
-    let project = Project::command(&words("'make', 'unit'"));
+    let project = Project::custom(&words("[make, unit]"));
     project.write("Makefile", "unit:\n\t@sh note\n");
     project.write(
         "note",
@@ -265,16 +264,9 @@ fn a_script_that_picks_its_tests_runs_fresh_and_one_that_asks_git_follows_its_an
 
 #[test]
 fn a_file_that_the_config_names_counts_although_git_ignores_it() {
-    let reads = "reads = ['samples/**']\n";
-    let step = "needs = ['s']\n";
-    let inputs = "[step.s]\ncommand = ['true']\ninputs = ['samples/**']\n";
-    for (config, steps, linked) in [(reads, "", false), (step, inputs, false), ("", "", true)] {
-        let project = Project::rust_in_app(&format!("{RUST}{config}"));
-        let config =
-            crate::common::project_text(project.root().join("fastgate.toml")).expect("read");
-        if !steps.is_empty() {
-            project.configure(&format!("{config}{steps}"));
-        }
+    let named = format!("{CARGO}    reads: ['samples/**']\n");
+    for (boundary, linked) in [(&named[..], false), (CARGO, true)] {
+        let project = Project::cargo(boundary).in_app();
         project.write(".gitignore", "target/\n/samples/\n/other/\n");
         project.write("samples/deep/a.txt", "one");
         project.write("other/a.txt", "one");
@@ -291,7 +283,7 @@ fn a_file_that_the_config_names_counts_although_git_ignores_it() {
 
 #[test]
 fn a_command_that_reaches_another_machine_or_a_container_runs_fresh() {
-    let project = Project::command(COMMAND);
+    let project = Project::custom(CUSTOM);
     for program in ["docker", "ssh"] {
         project.write("note", &format!("{NOTE}false && {program} ps\ntrue\n"));
         never_kept(&project, program);
@@ -302,20 +294,20 @@ fn a_command_that_reaches_another_machine_or_a_container_runs_fresh() {
 /// the files as they were must not come back with them.
 #[test]
 fn a_check_that_fails_and_writes_a_file_deletes_the_pass_too() {
-    let project = Project::command(COMMAND);
+    let project = Project::custom(CUSTOM);
     let fails = "if [ -e 'GIT/fail' ]; then echo x > data/input.txt; exit 1; fi\n";
     project.write("note", &format!("{NOTE}{fails}"));
     let draw = project.git.join("draw");
     let run = |exit: i32| {
         let mut command = project.sample.kept_command();
-        command.args(["run", "--json", "t"]);
+        command.args(["run", "--json", CHECK]);
         let out = command.env("FG_TEST_DRAW_SAMPLES", &draw).output();
         let (report, ended) = document(&out.expect("the binary runs"));
         assert_eq!(ended, exit, "{report}");
         report
     };
     run(0);
-    assert!(!target(&run(0), "t")["reused"].is_null());
+    assert!(!target(&run(0), CHECK)["reused"].is_null());
     for mark in ["draw", "fail"] {
         project.write(&format!(".git/{mark}"), "");
     }
@@ -332,15 +324,15 @@ fn a_check_that_fails_and_writes_a_file_deletes_the_pass_too() {
         fs::remove_file(project.git.join(mark)).expect("removed");
     }
     project.write("data/input.txt", "one");
-    assert!(target(&run(0), "t")["reused"].is_null());
+    assert!(target(&run(0), CHECK)["reused"].is_null());
 }
 
-/// A run of `t` with the variables `env`, and whether its test started.
+/// A run of the check with the variables `env`, and whether its test started.
 fn run_with(project: &Project, env: &[(&str, &str)]) -> (bool, Value) {
     let before = project.ran();
     let mut command = project.sample.kept_command();
     command
-        .args(["run", "--json", "t"])
+        .args(["run", "--json", CHECK])
         .envs(env.iter().copied());
     let (report, exit) = document(&command.output().expect("the binary runs"));
     assert_eq!(exit, 0, "{report}");
@@ -350,7 +342,7 @@ fn run_with(project: &Project, env: &[(&str, &str)]) -> (bool, Value) {
 /// A test that writes into a folder fails in a worktree that lacks it.
 #[test]
 fn a_worktree_without_an_empty_folder_runs_fresh() {
-    let project = Project::command(COMMAND);
+    let project = Project::custom(CUSTOM);
     project.write(".gitignore", "/scratch/\n__pycache__/\n");
     project.write("gone/__pycache__/a.pyc", "what a cache left");
     commit(project.root(), "what is ignored");
@@ -381,28 +373,24 @@ fn a_failure_in_a_run_that_reuses_nothing_deletes_that_pass_alone() {
     let fails = "#[test]\nfn other() { assert!(!std::path::Path::new(\"GIT/fail\").exists()); }\n";
     let aborts = "#[test]\nfn other() {\n    if std::path::Path::new(\"GIT/fail\").exists() {\n\
                   std::process::abort();\n    }\n}\n";
-    let command = Project::command(&format!(
-        "{COMMAND}selection = 'opt-in'\n[target.all]\nrunner = 'parts'\nparts = ['t']\n"
-    ));
+    let command = Project::custom(CUSTOM);
     command.write("note", &format!("{NOTE}[ ! -e 'GIT/fail' ]\n"));
     // A process that something else kills leaves no result, and says as much against the pass.
-    let killed = Project::command(COMMAND);
+    let killed = Project::custom(CUSTOM);
     killed.write(
         "note",
         &format!("{NOTE}[ ! -e 'GIT/fail' ] || kill -9 $$\n"),
     );
     let [rust, aborted] = [fails, aborts].map(|other| {
-        let rust = Project::rust(RUST);
+        let rust = Project::cargo(CARGO);
         let case = fs::read_to_string(rust.root().join("src/lib.rs")).expect("read");
         rust.write("src/lib.rs", &format!("{case}{other}"));
         rust
     });
-    let whole = ["run", "--json", "--no-cache", "t"];
-    let parts = ["run", "--json", "--no-cache", "all"];
-    let filtered = ["run", "--json", "--no-cache", "--filter", "other", "t"];
+    let whole = ["run", "--json", "--no-cache", CHECK];
+    let filtered = ["run", "--json", "--no-cache", "--filter", "other", CHECK];
     for (project, args, ended) in [
         (&command, &whole[..], 1),
-        (&command, &parts, 1),
         (&rust, &filtered, 1),
         (&killed, &whole, 3),
         (&aborted, &whole, 1),
@@ -430,9 +418,9 @@ fn a_failure_in_a_run_that_reuses_nothing_deletes_that_pass_alone() {
 /// the newer word on the same files.
 #[test]
 fn a_run_that_ends_red_after_another_one_stored_its_pass_ends_that_pass() {
+    let mut project = Project::custom(&format!("{CUSTOM}    parallel: false\n"));
     // The machine holds both runs at once.
-    let machine = "[machine]\ncpu = '4'\nmemory = '2GiB'\n";
-    let mut project = Project::command(&format!("{machine}{COMMAND}parallel = false\n"));
+    project.sample.machine("cpu=4 memory=2GiB");
     project.capacity = Some(crate::common::FIXED_QUEUE);
     project.write("note", &format!("{NOTE}[ ! -e 'GIT/fail' ]\n"));
     let (report, exit) = project.held(|project| {
@@ -446,38 +434,30 @@ fn a_run_that_ends_red_after_another_one_stored_its_pass_ends_that_pass() {
     project.fresh_once("the newer run was red");
 }
 
-/// The steps and the wrapper of a Rust or a Go target start scripts as a command does.
+/// The wrapper of a Rust or a Go target starts scripts as a command does.
 #[test]
-fn a_step_or_a_wrapper_of_a_rust_target_is_looked_through() {
-    let step = "needs = ['s']\n[step.s]\ncommand = ['sh', 'tool']\n";
-    for config in [step, "wrap = ['./tool']\n"] {
-        let project = Project::rust(&format!("{RUST}{config}"));
-        let tool = project.root().join("tool");
-        crate::common::write_script(
-            &tool,
-            "#!/bin/sh\ngit describe --always > /dev/null\n\"$@\"\n",
-        );
-        commit(project.root(), "a tool that names its version");
-        project.fresh_once("the version is the commit");
-        let empty = ["commit", "-q", "--allow-empty", "-m", "the same files"];
-        git(project.root(), &empty);
-        project.fresh_once("a commit without a change is another version");
-        project.write("tool", "#!/bin/sh\ndocker ps >&2\n\"$@\"\n");
-        let why = {
-            let out = project
-                .sample
-                .kept_command()
-                .args(["run", "--json", "t"])
-                .output();
-            why(&document(&out.expect("the binary runs")).0).to_owned()
-        };
-        assert!(why.contains("`docker`"), "{config}: {why}");
-    }
+fn a_wrapper_of_a_rust_target_is_looked_through() {
+    let project = Project::cargo(&format!("{CARGO}    wrap: [./tool]\n"));
+    let tool = project.root().join("tool");
+    crate::common::write_script(
+        &tool,
+        "#!/bin/sh\ngit describe --always > /dev/null\n\"$@\"\n",
+    );
+    commit(project.root(), "a tool that names its version");
+    project.fresh_once("the version is the commit");
+    let empty = ["commit", "-q", "--allow-empty", "-m", "the same files"];
+    git(project.root(), &empty);
+    project.fresh_once("a commit without a change is another version");
+    project.write("tool", "#!/bin/sh\ndocker ps >&2\n\"$@\"\n");
+    let mut command = project.sample.kept_command();
+    let out = command.args(["run", "--json", CHECK]).output();
+    let (report, _) = document(&out.expect("the binary runs"));
+    assert!(why(&report).contains("`docker`"), "{report}");
 }
 
 #[test]
 fn modules_outside_the_checkout_that_a_variable_names_run_fresh() {
-    let project = Project::command(COMMAND);
+    let project = Project::custom(CUSTOM);
     let beside = tempfile::tempdir().expect("a folder");
     let beside = beside.path().to_str().expect("a plain path");
     for name in ["PYTHONPATH", "NODE_PATH"] {
@@ -496,7 +476,7 @@ fn modules_outside_the_checkout_that_a_variable_names_run_fresh() {
 /// The settings of a program lie in the home, and can hold credentials, so nobody opens them.
 #[test]
 fn the_settings_of_a_program_that_a_command_reaches_count() {
-    let project = Project::command(COMMAND);
+    let project = Project::custom(CUSTOM);
     let home = project.sample.home.path().join("fastgate");
     for (program, settings) in [
         ("git", ".gitconfig"),
@@ -536,9 +516,9 @@ fn program_resolution_tracks_an_absolute_uv_environment() {
     environment(&home, "1");
     let uv = dir.path().join("uv");
     crate::common::write_script(&uv, "#!/bin/sh\nexec sh note\n");
-    let command = words(&format!("'{}', 'run', 'note'", uv.display()));
-    let project = Project::command(&format!(
-        "{command}env.UV_PROJECT_ENVIRONMENT = '{}'\n",
+    let command = words(&format!("['{}', run, note]", uv.display()));
+    let project = Project::custom(&format!(
+        "{command}    env: {{ UV_PROJECT_ENVIRONMENT: '{}' }}\n",
         home.display()
     ));
     external_package_edit(&project, &home);
@@ -577,7 +557,7 @@ fn managed_environment(program: &str) {
         } else {
             crate::common::write_script(&shim, &format!("#!/bin/sh\n{run}"));
         }
-        let project = Project::command(&words(&format!("'{}', 'note'", shim.display())));
+        let project = Project::custom(&words(&format!("['{}', note]", shim.display())));
         external_package_edit(&project, &home);
     }
 }
@@ -585,7 +565,7 @@ fn managed_environment(program: &str) {
 #[test]
 fn a_protected_loose_file_has_no_exclusion_hint() {
     let token = "private-test-4821";
-    let project = Project::command(COMMAND);
+    let project = Project::custom(CUSTOM);
     project.write(".gitignore", "/*.txt\n");
     project.write(&format!("{token}.txt"), "initial");
     project.write(
@@ -595,7 +575,7 @@ fn a_protected_loose_file_has_no_exclusion_hint() {
     commit(project.root(), "a counted loose file");
     for json in [true, false] {
         let mut command = project.sample.kept_command();
-        command.env("GITHUB_TOKEN", token).args(["run", "t"]);
+        command.env("GITHUB_TOKEN", token).args(["run", CHECK]);
         if json {
             command.arg("--json");
         }

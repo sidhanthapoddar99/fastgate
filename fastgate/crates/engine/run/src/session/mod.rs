@@ -17,8 +17,8 @@ pub(crate) mod resources;
 mod reuse;
 pub use resources::{
     GenerationGuard, ResourceFault, ResourceGrant, RunServices, SharedRequest, SharedTicket,
-    check_programs, copies_on, end_inside, ends_with_its_service, forget_copy, is_lost,
-    recover_resource, resource_order, service_content,
+    check_programs, end_inside, ends_with_its_service, forget_copy, is_lost, recover_resource,
+    resource_order, service_content,
 };
 mod steps;
 mod target;
@@ -34,7 +34,7 @@ pub use reuse::{keyed_environment, may_reuse, reused_report};
 pub use steps::Prepared;
 
 use crate::case::{CaseId, Reported};
-use crate::contract::{BuilderCompiler, CasePriority, Filter, ToolReplay};
+use crate::contract::{BuilderCompiler, CasePriority, Filter};
 use crate::driver::Event;
 use crate::machine::{LoadWatch, Machine, Seen, Share};
 use crate::skips::SkipList;
@@ -579,17 +579,12 @@ fn uses_shared_paths(req: &Request<'_>) -> bool {
         .flat_map(|target| req.config.execution_names(target))
         .any(|name| {
             req.config
-                .external
-                .iter()
-                .any(|external| external.targets.contains(name))
-                || req
-                    .config
-                    .runs
-                    .get(name)
-                    .into_iter()
-                    .flat_map(|run| &run.needs)
-                    .filter_map(|step| req.config.steps.get(step))
-                    .any(shared_paths)
+                .runs
+                .get(name)
+                .into_iter()
+                .flat_map(|run| &run.needs)
+                .filter_map(|step| req.config.steps.get(step))
+                .any(shared_paths)
         })
 }
 
@@ -612,19 +607,21 @@ pub fn run_redactor(config: &Config, filter: Option<&Filter>) -> crate::process:
     let target_args = config
         .runs
         .values()
-        .flat_map(|run| run.wrap.iter().chain(run.kind.arguments()));
+        .flat_map(|run| run.wrap.iter().chain(run.kind.arguments()))
+        .map(String::as_str);
     let blocks = config.recipes.blocks.values();
     let vars = vars.chain(blocks.flat_map(|block| {
         let set = block.env.iter().chain(&block.args);
         set.map(|(name, value)| (name.as_str(), value.as_str()))
     }));
-    let step_args = config
-        .steps
-        .values()
-        .flat_map(|step| step.wrap.iter().chain(&step.argv));
+    let prereq_args: Vec<&str> = config
+        .all_prerequisites()
+        .into_iter()
+        .flat_map(|(_, prereq)| prereq.arg_words())
+        .collect();
     let redactor = crate::process::redact::Redactor::open_to(&config.open_secrets)
         .with_process_and(vars)
-        .with_arguments(target_args.chain(step_args));
+        .with_arguments(target_args.chain(prereq_args));
     match filter {
         Some(filter) => redactor.with_filter(filter),
         None => redactor,
@@ -943,11 +940,6 @@ fn start(
         t.part.map(|part| part.parent),
         cache.as_deref(),
     );
-    // Before the watch begins, which then no longer says what it watches.
-    let programs = cache
-        .as_deref()
-        .filter(|_| replay != ToolReplay::Off)
-        .and_then(|cache| cache.programs(t.name));
     if let Some(cache) = cache.as_deref_mut() {
         cache.target_starts(t.name);
     }
@@ -955,7 +947,7 @@ fn start(
         .as_deref()
         .and_then(|cache| cache.compiler_answer(t.name))
         .map_or(t.compiler, BuilderCompiler::Known);
-    let watch = (stage.watch, programs.as_ref(), replay);
+    let watch = (stage.watch, replay);
     // Parts may follow their parent's steps or another part. Even the target's own steps
     // run between lookup and launch, and can change a tool's answer.
     let probes = cache
@@ -967,7 +959,6 @@ fn start(
                 && t.run.wrap.is_empty()
         })
         .and_then(|cache| cache.probes(t.name));
-    let test_files = cache.as_deref().and_then(|cache| cache.test_files(t.name));
     let looked = cache.as_deref();
     let leads_back = match t.run.wrap.is_empty() {
         true => Some(true),
@@ -982,7 +973,7 @@ fn start(
             watch,
             stage.progress,
             stage.phase,
-            (probes, test_files, leads_back),
+            (probes, leads_back),
         )
     });
     let leaf = match workers {
@@ -994,9 +985,6 @@ fn start(
     }
     if let Some(cache) = cache {
         cache.target_ends(t.name);
-        if let Some(programs) = programs {
-            cache.keep_programs(&leaf.report, programs);
-        }
     }
     leaf
 }

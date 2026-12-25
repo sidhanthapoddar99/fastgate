@@ -1,6 +1,6 @@
 //! Project commands must find the project's own file before they access the home or the queue. A
-//! config that a flag names is that file, or in the older form lies beside it, so it can't stand in
-//! for a project that is not there.
+//! config that a flag names lies in the project's folder, so it can't stand in for a project that is
+//! not there.
 
 use super::spec::{Failure, Project, Spec};
 use crate::selection::missing;

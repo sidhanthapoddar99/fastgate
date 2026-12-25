@@ -220,20 +220,14 @@ pub(crate) fn from_plan(
         if targets.contains(name) {
             continue;
         }
-        let why = if let Some(c) = plan.covered.iter().find(|c| &c.target.name == name) {
-            format!("covered by {}", c.by)
-        } else {
-            match t.selection {
-                SelectionKind::OptIn => {
-                    "`when: asked`: runs only by name or with `fastgate run --all`".to_owned()
-                }
-                SelectionKind::Affected if base.is_none() => {
-                    "`when: change`: runs only when changes reach it".to_owned()
-                }
-                _ => "the changes do not reach it".to_owned(),
+        let why = match t.selection {
+            SelectionKind::OptIn => "`when: asked`: runs only by name or with `fastgate run --all`",
+            SelectionKind::Affected if base.is_none() => {
+                "`when: change`: runs only when changes reach it"
             }
+            _ => "the changes do not reach it",
         };
-        left_out.push((name.clone(), why));
+        left_out.push((name.clone(), why.to_owned()));
     }
     Picked {
         targets,
@@ -251,7 +245,6 @@ pub(crate) fn from_plan(
         reasons: plan
             .run
             .iter()
-            .chain(plan.covered.iter().map(|covered| &covered.target))
             .map(|target| {
                 (
                     target.name.clone(),
@@ -422,7 +415,7 @@ pub(crate) fn last_times<'a>(
 /// be read is unknown.
 pub(crate) fn expected(
     (home, project): (&Home, &ProjectId),
-    (graph, targets): (&fastgate_workspace::config::RunGraph, &[String]),
+    (config, targets): (&fastgate_workspace::config::Config, &[String]),
     filter: Option<&str>,
 ) -> Vec<model::Planned> {
     let reader = fastgate_analytics::timings::open_reader(home)
@@ -445,7 +438,7 @@ pub(crate) fn expected(
                 filter: filter.map(str::to_owned),
                 median: stats.map(|s| std::time::Duration::from_secs_f64(s.p50_ms / 1000.0)),
                 cases,
-                needs: graph.steps(name),
+                needs: config.prerequisite_names(name),
             }
         })
         .collect()
@@ -541,9 +534,10 @@ pub(crate) fn from_changed(loaded: &Loaded, made: crate::commands::plan::Made) -
         };
         let runs = picked.targets.iter().filter(|target| contains(target));
         (picked.targets.contains(leaf) || runs.clone().next().is_some())
+            && !loaded.config.has_prerequisites(leaf)
             && runs
                 .into_iter()
-                .all(|target| loaded.config.runs[target].needs.is_empty())
+                .all(|target| !loaded.config.has_prerequisites_for_leaf(leaf, Some(target)))
     });
     picked
 }
@@ -568,16 +562,16 @@ pub(crate) fn pick(
         let mut picked = named(loaded, &all)?;
         picked.header = "every test in every boundary".into();
         if !one_case {
-            covered::leave_out(loaded, &mut picked, &[]);
+            covered::leave_out(loaded, &mut picked);
         }
         return Ok(picked);
     }
     let changed = m.get_one::<String>("changed").map(String::as_str);
     if !names.is_empty() {
         let _span = fastgate_base::trace::span("selection");
-        let (mut picked, typed) = boundaries::explicit(loaded, opened, &names, (changed, sight))?;
+        let (mut picked, _typed) = boundaries::explicit(loaded, opened, &names, (changed, sight))?;
         if !one_case {
-            covered::leave_out(loaded, &mut picked, &typed);
+            covered::leave_out(loaded, &mut picked);
         }
         return Ok(picked);
     }

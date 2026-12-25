@@ -6,12 +6,10 @@
 # It lays the folder's archives out as a release of <version>, with their SHA256SUMS, installs the one
 # for this system from there with install.sh, then uses it on a new Rust project: a first run
 # passes, an unchanged one answers from its last pass, a broken test fails, and two checks run beside
-# each other. A project whose config has the form of 0.8 is refused with one error that names the way
-# over, which only a release build does, and runs after that command. On Linux and macOS another project
-# gives its test a server that fastgate starts, watches and ends, and the server of the last one fails to
-# start: its lines are shown and its secret is not. Windows has no resources. It exits 1 at the first step
-# that does not. Needs git, curl and cargo, and no Docker. With TRY_WORK set, it works in that folder and
-# keeps it.
+# each other. On Linux and macOS another project gives its test a server that fastgate starts, watches
+# and ends, and the server of the last one fails to start: its lines are shown and its secret is not.
+# Windows has no resources. It exits 1 at the first step that does not. Needs git, curl and cargo, and no
+# Docker. With TRY_WORK set, it works in that folder and keeps it.
 set -euo pipefail
 (( $# == 2 )) || { echo "usage: try-binary.sh <folder> <version>" >&2; exit 2; }
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -104,14 +102,6 @@ run 0 'green · 2 ' run --no-cache
 
 # project <folder> — a new project there, without its config.
 project() { mkdir -p "$work/$1/.fastgate/boundaries"; cd "$work/$1"; git init -q; }
-
-project old
-printf '[test]\nbudget = "30s"\n' > fastgate.toml
-printf 'paths = ["**"]\n[target.smoke]\nrunner = "command"\ncommand = ["git", "--version"]\n' > .fastgate/boundaries/all.toml
-commit sample
-run 2 'fastgate config migrate' run
-run 0 '' config migrate --write
-run 0 'green' run
 
 # with_resource <folder> <resource file's text> — a new project, whose one test needs the resource.
 with_resource() {

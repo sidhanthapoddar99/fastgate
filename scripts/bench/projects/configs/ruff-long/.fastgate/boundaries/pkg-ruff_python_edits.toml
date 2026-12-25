@@ -1,7 +1,0 @@
-paths = ["crates/ruff_python_edits/**"]
-uses = ["pkg-ruff_python_parser"]
-
-[target.ruff_python_edits]
-runner = "rust"
-packages = ["ruff_python_edits"]
-lib = true

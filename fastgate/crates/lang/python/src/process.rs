@@ -157,9 +157,6 @@ impl<'a> Bench<'a> {
             ctx.root,
             cap,
             ctx.invocation,
-            ctx.pool_copies
-                .or_else(|| self.suite.pytest_batch_width())
-                .map(|n| (n - 1, self.suite.paths.as_slice())),
             (ends.as_deref(), claims.as_deref(), ctx.left_out),
         );
         std::fs::write(file("job"), text).map_err(|why| cannot(&why))?;
@@ -174,9 +171,6 @@ impl<'a> Bench<'a> {
             word(self.temp.path().join(index.to_string()))
         ));
         argv.push("--continue-on-collection-errors".to_owned());
-        if let Some(copies) = ctx.pool_copies {
-            argv.push(format!("--numprocesses={}", copies - 1));
-        }
         argv.extend(self.suite.args.iter().chain(&self.suite.paths).cloned());
         let mut env = self.active();
         env.push((EVENTS_ENV.to_owned(), word(file("events"))));

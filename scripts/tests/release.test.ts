@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 const root = resolve(import.meta.dir, "../..");
 let fixture = "";
@@ -341,7 +341,7 @@ type Shard = { shard: string; tests: string };
 const workflow = Bun.YAML.parse(await Bun.file(join(root, ".github/workflows/release-fastgate.yml")).text()) as {
   jobs: Record<string, { needs?: string | string[]; if?: string; permissions?: Record<string, string>; steps: { "working-directory"?: string; run?: string; env?: Record<string, string>; with?: Record<string, string> }[]; strategy?: { matrix: { include: Shard[] } } }>;
 };
-const GATE_JOBS = ["gate-static", "gate-tests", "macos-tests", "gate"];
+const GATE_JOBS = ["gate-static", "gate-tests", "gate-live", "macos-tests", "gate"];
 const needs = (job: string) => [workflow.jobs[job].needs ?? []].flat();
 const SHARDS = workflow.jobs["gate-tests"].strategy!.matrix.include;
 const words = (shard: Shard) => shard.tests.trim().split(/\s+/);
@@ -351,8 +351,8 @@ test("the gate jobs run on every tag, a test tag too, and start beside the build
     expect(workflow.jobs[job]).toBeDefined();
     expect(workflow.jobs[job].if ?? "").not.toContain("ref_name");
   }
-  for (const job of ["gate-static", "gate-tests", "macos-tests"]) expect(needs(job)).toEqual(["plan"]);
-  expect(needs("gate")).toEqual(["gate-static", "gate-tests"]);
+  for (const job of ["gate-static", "gate-tests", "gate-live", "macos-tests"]) expect(needs(job)).toEqual(["plan"]);
+  expect(needs("gate")).toEqual(["gate-static", "gate-tests", "gate-live"]);
 });
 
 test("publish needs every gate job and the macOS tests, and one that did not pass ships nothing", () => {
@@ -378,6 +378,7 @@ test("the gate jobs run every check through the tools, and never fastgate", () =
   const statics = runs.match(/checks\.sh ((?:fmt|clippy|typecheck|check| )+)/)![1].trim().split(/\s+/);
   expect(statics).toEqual(["fmt", "clippy", "typecheck", "check"]);
   expect(runs).toContain("checks.sh test ");
+  expect(runs).toContain("checks.sh live ");
   expect(runs).not.toMatch(/\bfastgate (run|gate)\b|\.\/ctl gate/);
 });
 
@@ -418,7 +419,7 @@ test("the static gate lets the toolchain file select its cross targets despite m
 test("the test shards install the pinned toolchain, and tee keeps a failing gate red", () => {
   const steps = workflow.jobs["gate-tests"].steps;
   expect(steps.some((s) => (s.run ?? "").trim() === "rustup toolchain install")).toBe(true);
-  for (const job of ["gate-static", "gate-tests", "macos-tests"]) {
+  for (const job of ["gate-static", "gate-tests", "gate-live", "macos-tests"]) {
     const tees = workflow.jobs[job].steps.filter((s) => (s.run ?? "").includes("| tee"));
     expect(tees.length).toBe(1);
     for (const s of tees) expect(s.run!).toContain("set -o pipefail");
@@ -430,6 +431,7 @@ test("the test shards install the pinned toolchain, and tee keeps a failing gate
 // commit it is given, so it runs in a small repository of its own: the scripts it needs, committed.
 const fake_cargo = (passed: number) => `#!/usr/bin/env bash
 printf 'cargo-args:'; printf ' [%s]' "$@"; printf '\\n'
+printf 'graph-seeds: %s\\n' "$FG_GRAPH_SEEDS"
 printf 'test result: ok. ${passed} passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s\\n'
 `;
 
@@ -446,15 +448,22 @@ fi
 exec "$@"
 `;
 
+const NODE_TOOLS = ["vitest", "jest", "typescript"];
 let checkout: { dir: string; head: string } | undefined;
 async function checks_repo() {
   if (checkout) return checkout;
   const dir = await mkdtemp(join(fixture, "checks-"));
-  for (const part of ["scripts/common", "scripts/config", "scripts/worktree", "scripts/release/checks.sh"]) {
+  for (const part of ["scripts/common", "scripts/config", "scripts/worktree", "scripts/release/checks.sh",
+    "scripts/release/live-tests.sh"]) {
     await cp(join(root, part), join(dir, part), { recursive: true });
   }
-  await mkdir(join(dir, "fastgate"));
-  await writeFile(join(dir, "fastgate", ".keep"), "");
+  for (const pin of ["mise.toml", "pytest/requirements.txt",
+    ...NODE_TOOLS.flatMap((tool) => [`${tool}/package.json`, `${tool}/package-lock.json`])]) {
+    const file = join(dir, "fastgate/live-tools", pin);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, `${pin}\n`);
+  }
+  await writeFile(join(dir, ".gitignore"), "target/\n");
   const git = (...args: string[]) => {
     const done = run(["git", "-c", "user.name=t", "-c", "user.email=t@t", ...args], dir);
     expect(done.code).toBe(0);
@@ -467,15 +476,18 @@ async function checks_repo() {
   return checkout;
 }
 
-async function fake_test(args: string[], passed = 1, scope_fails = false) {
+// checks.sh with these stand-ins, and with `more` of them by name.
+async function fake_checks(args: string[], cargo: string, scope_fails = false, more: Record<string, string> = {}) {
   const repo = await checks_repo();
   const bin = await mkdtemp(join(fixture, "cargo-"));
-  await writeFile(join(bin, "cargo"), fake_cargo(passed), { mode: 0o755 });
-  await writeFile(join(bin, "systemd-run"), fake_systemd_run(scope_fails), { mode: 0o755 });
-  const done = Bun.spawnSync(["bash", "scripts/release/checks.sh", "test", ...args], { cwd: repo.dir,
+  const tools = { cargo, "systemd-run": fake_systemd_run(scope_fails), ...more };
+  for (const [name, text] of Object.entries(tools)) await writeFile(join(bin, name), text, { mode: 0o755 });
+  const done = Bun.spawnSync(["bash", "scripts/release/checks.sh", ...args], { cwd: repo.dir,
     env: { PATH: `${bin}:${process.env.PATH}`, HOME: process.env.HOME!, RELEASE_SHA: repo.head } });
   return { code: done.exitCode, out: done.stdout.toString() + done.stderr.toString() };
 }
+const fake_test = (args: string[], passed = 1, scope_fails = false) =>
+  fake_checks(["test", ...args], fake_cargo(passed), scope_fails);
 
 test("a shard's filters reach libtest as filters and skips after cargo's own flags", async () => {
   const done = await fake_test(["--only", "a::", "--only", "b::", "--skip", "a::slow"]);
@@ -506,6 +518,55 @@ test("a test scope that systemd refuses could not run, and never reads as a fail
   expect(done.out).toContain("systemd-run --user could not start one");
   expect(done.out).not.toContain("cargo-args:");
   expect(done.code).toBe(3);
+});
+
+test("a release plays every seed of the run graph's random tests", async () => {
+  expect((await fake_test(["--only", "a::"])).out).toContain("graph-seeds: all\n");
+});
+
+// live-tests.sh as the release starts it, with stand-ins for mise, npm, Python and cargo. The one for
+// cargo passes `passed` tests in the program of each package, and shows the tools that it was given.
+async function fake_live(passed: Record<string, number>, npm = "mkdir node_modules") {
+  const cargo = `#!/usr/bin/env bash
+printf 'cargo-args: %s\\n' "$*"
+for tool in "$FG_PYTEST_PYTHON" "$FG_EVENTS_PYTHON" "$FG_WEB_VITEST" "$FG_EVENTS_VITEST" "$FG_RETRY_VITEST_MODULES" \\
+  "$FG_WEB_JEST" "$FG_EVENTS_JEST" "$FG_WEB_TSC"; do [[ -e $tool ]] || echo "not there: $tool"; done
+case $5 in fastgate-run) n=${passed["fastgate-run"]} ;; *) n=${passed.fastgate} ;; esac
+printf 'test result: ok. %s passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s\\n' "$n"
+`;
+  return await fake_checks(["live"], cargo, false, {
+    mise: '#!/bin/sh\n[ "$1" != env ] || echo "export LIVE_TOOLS=here"\n',
+    npm: `#!/bin/sh\necho "npm in \${PWD##*/}"\n[ -f package.json ] && [ -f package-lock.json ] && ${npm}\n`,
+    python3: '#!/bin/sh\ncase $2 in venv) mkdir bin && : > bin/python ;; pip) echo "pip $*" ;; esac\n',
+  });
+}
+
+test("the tests with real tools get every pinned one, and a second run installs none again", async () => {
+  const live = join((await checks_repo()).dir, "fastgate/target/live-tools");
+  await rm(live, { recursive: true, force: true });
+  const first = await fake_live({ "fastgate-run": 2, fastgate: 3 });
+  expect(first.out).not.toContain("not there");
+  expect(first.out).toMatch(/cargo-args: test --locked --no-fail-fast -p fastgate-run --lib -- --ignored --skip /);
+  expect(first.out).toMatch(/cargo-args: test --locked --no-fail-fast -p fastgate --test integration -- --ignored --skip /);
+  for (const tool of NODE_TOOLS) expect(first.out).toContain(`npm in ${tool}\n`);
+  expect(first.out).toContain("--require-hashes");
+  expect(first.code).toBe(0);
+  const second = await fake_live({ "fastgate-run": 2, fastgate: 3 });
+  expect(second.out).not.toContain("npm in ");
+  expect(second.out).not.toContain("--require-hashes");
+  expect(second.code).toBe(0);
+});
+
+test("a test program that ran none of the tests with real tools fails, and a tool that is missing could not run", async () => {
+  const live = join((await checks_repo()).dir, "fastgate/target/live-tools");
+  const none = await fake_live({ "fastgate-run": 0, fastgate: 3 });
+  expect(none.out).toContain("a test program passed none of these tests");
+  expect(none.code).toBe(1);
+  await rm(live, { recursive: true, force: true });
+  const missing = await fake_live({ "fastgate-run": 2, fastgate: 3 }, "false");
+  expect(missing.out).toContain("a pinned tool of fastgate/live-tools/ could not be installed");
+  expect(missing.out).not.toContain("cargo-args:");
+  expect(missing.code).toBe(3);
 });
 
 // macos-tests.sh against a stand-in for cargo, which passes one test for each filter it got but the

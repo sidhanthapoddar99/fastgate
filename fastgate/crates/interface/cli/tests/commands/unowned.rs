@@ -8,11 +8,7 @@ const STRICT: &str = "gate: { without: [lint, typecheck] }\nstrict: [unowned-cod
 
 /// A project with one boundary, and a table from before the word that belongs to none.
 fn project(main: &str) -> Sample {
-    let sample = Sample::new();
-    let root = sample.dir.path();
-    std::fs::remove_file(root.join("fastgate.toml")).expect("the old config");
-    std::fs::remove_dir_all(root.join(".fastgate")).expect("the old folder");
-    std::fs::create_dir_all(root.join(".fastgate/boundaries")).expect("a folder");
+    let sample = Sample::with_config(&[]);
     for (file, text) in [
         (MAIN, main),
         (".fastignore", "/scratch/\n"),
@@ -26,7 +22,7 @@ fn project(main: &str) -> Sample {
     ] {
         sample.write(file, text);
     }
-    commit(root, "the config");
+    commit(sample.dir.path(), "the config");
     sample
 }
 

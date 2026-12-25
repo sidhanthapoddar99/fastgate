@@ -1,29 +1,31 @@
 //! Real Cargo builds in the checkout's one RAM folder, under a budget smaller than the lease.
 
 use super::rust_group::{calls, recording};
+use super::rust_pool::boundary;
 use crate::common::cargo::write_workspace;
 use crate::common::{Sample, commit, document, fixture, guard_off, write};
 use serde_json::Value;
 use std::fs;
 use std::process::Command;
 
-/// Two targets that share a Cargo build, on a machine that lets RAM builds take 1 GiB.
+/// The home without a word about memory for builds.
+const RESERVE: &str = "reserve: { disk-floor: 0KiB }\n";
+const BOTH: [&str; 3] = ["run", "rust.alpha", "rust.beta"];
+
+/// Two checks that share a Cargo build, on a machine that lets RAM builds take 1 GiB.
 fn project() -> Option<Sample> {
     let swap = fs::read_to_string("/proc/swaps").expect("host swap status");
     if guard_off() || swap.lines().skip(1).any(|line| !line.trim().is_empty()) {
         return None;
     }
-    let sample = Sample::new();
-    let (root, home) = (sample.dir.path(), sample.home.path().join("fastgate"));
-    let budget = format!("{}[ram]\nbudget = '1GiB'\n", fixture::DISK_RESERVE);
-    write(&home, "fastgate.toml", &budget);
-    let mut config = String::new();
+    let rust = boundary("alpha: { packages: [alpha] }\nbeta: { packages: [beta] }");
+    let sample = Sample::with_config(&[("boundaries/rust.yaml", &rust)]);
+    let root = sample.dir.path();
+    home(&sample, &format!("{RESERVE}ram: {{ budget: 1GiB }}\n"));
     let mut lock = "version = 4\n".to_owned();
     for name in ["alpha", "beta"] {
-        config += &format!("[target.{name}]\nrunner = 'rust'\npackages = ['{name}']\n");
         lock += &format!("\n[[package]]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
     }
-    write(root, "fastgate.toml", &crate::common::bounded(config));
     write(root, "Cargo.lock", &lock);
     let crates = [
         ("alpha", "", "#[test]\nfn alpha() {}\n"),
@@ -33,8 +35,13 @@ fn project() -> Option<Sample> {
     Some(sample)
 }
 
+/// Makes `text` the settings of the machine.
+fn home(sample: &Sample, text: &str) {
+    write(sample.home.path(), "fastgate/fastgate.yaml", text);
+}
+
 /// fastgate in the sample, on the one queue its runs share, with the Cargo at `path` and 2 GiB of
-/// memory for each target.
+/// memory for each check.
 fn command(sample: &Sample, path: Option<&str>, args: &[&str]) -> Command {
     let mut cmd = sample.kept_command();
     cmd.env("FG_TEST_COLD_MEMORY_MIB", "2048")
@@ -48,7 +55,7 @@ fn finish(mut command: Command) -> (Value, i32) {
     document(&command.output().expect("fastgate"))
 }
 
-/// Each target's placement and its reason.
+/// Each check's placement and its reason.
 fn placements(doc: &Value) -> Vec<(&str, &str)> {
     let targets = doc["targets"].as_array();
     targets
@@ -63,12 +70,12 @@ fn placements(doc: &Value) -> Vec<(&str, &str)> {
 }
 
 #[test]
-fn the_targets_of_a_run_share_one_build_in_the_ram_folder() {
+fn the_checks_of_a_run_share_one_build_in_the_ram_folder() {
     let Some(sample) = project() else { return };
     let tools = tempfile::tempdir().expect("tools");
     let path = recording(tools.path());
     for builds in 1..=2 {
-        let (doc, exit) = finish(command(&sample, Some(&path), &["run", "alpha", "beta"]));
+        let (doc, exit) = finish(command(&sample, Some(&path), &BOTH));
         assert_eq!(exit, 0, "{doc:#}");
         assert_eq!(placements(&doc), [("ram", ""); 2], "{doc:#}");
         assert_eq!(calls(tools.path()).len(), builds, "one Cargo call per run");
@@ -79,8 +86,7 @@ fn the_targets_of_a_run_share_one_build_in_the_ram_folder() {
 #[test]
 fn an_edit_that_keeps_the_old_file_time_is_built_again_in_ram() {
     let Some(sample) = project() else { return };
-    let words = ["run", "alpha", "beta"];
-    let (doc, exit) = finish(command(&sample, None, &words));
+    let (doc, exit) = finish(command(&sample, None, &BOTH));
     assert_eq!(exit, 0, "{doc:#}");
     let source = sample.dir.path().join("beta/src/lib.rs");
     let built = fs::metadata(&source).and_then(|meta| meta.modified());
@@ -89,19 +95,18 @@ fn an_edit_that_keeps_the_old_file_time_is_built_again_in_ram() {
     let file = fs::File::options().write(true).open(&source);
     let kept = file.and_then(|file| file.set_modified(built));
     kept.expect("the old time");
-    let (doc, exit) = finish(command(&sample, None, &words));
+    let (doc, exit) = finish(command(&sample, None, &BOTH));
     assert_eq!(exit, 1, "Cargo calls the old program fresh: {doc:#}");
-    // The failure can stop the run before the other target starts.
+    // The failure can stop the run before the other check starts.
     assert_eq!(placements(&doc)[1], ("ram", ""), "{doc:#}");
     let rebuilt = &doc["targets"][1]["stale_build_guard"]["files"];
     assert_eq!(*rebuilt, serde_json::json!(["beta/src/lib.rs"]), "{doc:#}");
 }
 
 #[test]
-fn a_run_whose_checkout_builds_elsewhere_puts_every_target_on_disk() {
+fn a_run_whose_checkout_builds_elsewhere_puts_every_check_on_disk() {
     let Some(sample) = project() else { return };
-    let words = ["run", "alpha", "beta"];
-    let (first, _) = finish(command(&sample, None, &words));
+    let (first, _) = finish(command(&sample, None, &BOTH));
     assert_eq!(placements(&first), [("ram", ""); 2], "{first:#}");
     let folders = sample.runtime().join("fastgate/queue/v5/ram-builds-v2");
     let mut folders = fs::read_dir(folders).expect("RAM folders");
@@ -112,7 +117,7 @@ fn a_run_whose_checkout_builds_elsewhere_puts_every_target_on_disk() {
         .open(folder.path().join("pin"));
     let pin = pin.expect("pin");
     pin.try_lock().expect("no run holds the folder");
-    let (second, exit) = finish(command(&sample, None, &words));
+    let (second, exit) = finish(command(&sample, None, &BOTH));
     assert_eq!(exit, 0, "{second:#}");
     let why = "RAM cache placement could not be proved: this checkout's RAM target is still pinned";
     assert_eq!(placements(&second), [("disk", why); 2], "{second:#}");
@@ -142,11 +147,10 @@ case "$*" in *--no-run*)
 esac
 "#;
     let path = fixture::cargo_shim(tools.path(), full);
-    let (doc, exit) = finish(command(&sample, Some(&path), &["run", "beta"]));
+    let (doc, exit) = finish(command(&sample, Some(&path), &["run", "rust.beta"]));
     assert_eq!(exit, 3, "{doc:#}");
     assert!(doc.to_string().contains("ran out of room"), "{doc:#}");
-    let config = sample.home.path().join("fastgate/fastgate.toml");
-    fs::write(config, fixture::DISK_RESERVE).expect("no RAM budget");
-    let (doc, exit) = finish(command(&sample, Some(&path), &["run", "beta"]));
+    home(&sample, RESERVE);
+    let (doc, exit) = finish(command(&sample, Some(&path), &["run", "rust.beta"]));
     assert_eq!(exit, 1, "on disk the failure is the project's: {doc:#}");
 }
