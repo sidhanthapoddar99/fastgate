@@ -10,6 +10,8 @@ use super::reach::{Reach, ends_as_script};
 use super::snapshot::until;
 use super::words::Named;
 use crate::resource_command::{environment, evidence_words};
+use fastgate_base::parallel::ordered;
+use fastgate_base::threads::own_or_one;
 use fastgate_cache::files::Files;
 use fastgate_cache::ordinary::Results;
 use fastgate_store::{Home, ProjectId};
@@ -20,6 +22,9 @@ pub use hidden::{check_scripts, hidden_by, trusted_reads};
 pub use look::Look;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+
+/// How many threads follow the commands of a project's checks at most.
+pub(super) const FOLLOWERS: usize = 8;
 
 /// One command, with the folder it starts in.
 pub(crate) type Command = (PathBuf, Vec<String>);
@@ -123,14 +128,19 @@ pub(super) fn inspected(run: &Run, beside: &[Vec<String>]) -> bool {
 /// name or that its commands lead to, with that path. The key counts the same files.
 pub fn moved(loaded: &Loaded, look: &Look, changed: &[PathBuf]) -> BTreeMap<String, PathBuf> {
     let base = environment();
-    let runs = loaded.config.runs.iter();
-    let led = runs.filter_map(|(name, run)| {
+    let runs: Vec<_> = loaded.config.runs.iter().collect();
+    // A check that says what it reads is followed to its end, which can take many scripts.
+    let led = ordered(&runs, own_or_one().min(FOLLOWERS), |(name, run)| {
         let words = Named::of(look.checkout.root(), loaded, (name, run));
         let mut named = changed.iter();
         let path = named.find(|path| words.holds(&look.below_top(path)));
         let path = path.or_else(|| led_to(loaded, look, (name, run, &base), changed));
-        Some((name.clone(), path?.clone()))
+        Some(((*name).clone(), path?.clone()))
     });
+    let answers = runs.iter().zip(led);
+    // One that nobody could follow to its end runs.
+    let some = |(name, _): &(&String, &Run)| Some(((*name).clone(), changed.first()?.clone()));
+    let led = answers.filter_map(|(run, led)| led.unwrap_or_else(|| some(run)));
     led.collect()
 }
 

@@ -180,7 +180,7 @@ fastgate sees by itself the files of the boundary and of `uses`, what a Rust or 
 - `looks: [.insta.yaml]`: only whether something is there counts.
 - `writes: [api/snapshots/**]`: files of the project that the tests write again. Without it a test that changes a counted file loses its pass (FG6038).
 
-What a recipe made counts for every group that names it. When `reads` names files below its `writes`, only those count: for a recipe that makes a large copy, of which one group needs a part. A group may also run in such a copy: `root` and `files` below the `writes` of its recipe are looked up after the recipe has run.
+What a recipe made counts for every group that names it, and so does what the recipes before it made. The group needs no `reads` for that. When `reads` names files below its `writes`, only those count: for a recipe that makes a large copy, of which one group needs a part. A group may also run in such a copy: `root` and `files` below the `writes` of its recipe are looked up after the recipe has run.
 
 **`reads: ["**"]` counts every file, so the check runs after every edit.** Write it only for a check that looks at the whole repository.
 
@@ -213,7 +213,7 @@ custom:
 | `run` | the command. Must stand there |
 | `each` | globs: one run for each file, whose path is `{file}` |
 | `report` | `junit`: the command writes its list of tests to `{junit}`, which is `$FASTGATE_JUNIT`. Then each test is judged, timed and kept by itself. Without it the exit code decides |
-| `reads` | what counts besides the files of the boundary and of `uses`. What the command names counts by itself. **Without `reads` it runs every time**, because nobody knows what else it opens. `reads: []` says "nothing else", and then its pass is kept |
+| `reads` | what counts besides the files of the boundary and of `uses`. What the command names counts by itself, but not a data file that Git ignores: name that here. **Without `reads` it runs every time**, because nobody knows what else it opens. `reads: []` says "nothing else", and then its pass is kept |
 
 It takes these of a group of tests too, with the same meaning: `description`, `when`, `recipes`, `resources`, `after`, `looks`, `writes`, `request`, `env`, `args`, `container-images`, `root`, `wrap`, `limit`, `case-limit`, `parallel` and `reuse`. `parallel: true` means that it uses the threads in `$FASTGATE_LEASE_THREADS`.
 

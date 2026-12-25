@@ -5,10 +5,13 @@
 use super::Run;
 use super::around::Beside;
 use crate::recipes::{Blocks, Files, Moment};
+use fastgate_base::path::slashes;
 use fastgate_cache::Unkeyable;
 use fastgate_workspace::config::Loaded;
+use fastgate_workspace::select::Pattern;
 use fastgate_workspace::select::chosen::taken;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 /// The files of each block at the last look, or why the block must run first.
 pub(super) type Contents = BTreeMap<String, Result<Files, String>>;
@@ -41,12 +44,58 @@ impl Run<'_> {
         };
         batch.moment = std::mem::take(&mut batch.moment).later();
         let recipes = &self.loaded.config.recipes;
-        let named = targets.flat_map(|target| recipes.of(target));
-        batch.contents.extend(blocks.files(named, &batch.moment));
+        let seen = blocks.files(recipes.needed(targets), &batch.moment);
+        batch.contents.extend(seen);
+    }
+
+    /// How many of the `learned` files, paths from `top`, nobody named, and the first of them. The
+    /// `outputs` of a step and the `writes` of a recipe name a file already.
+    pub(super) fn unnamed(
+        &self,
+        target: &str,
+        (top, learned): (&Path, &[PathBuf]),
+    ) -> (usize, Option<PathBuf>) {
+        let steps = self.step_makes(target);
+        let made = self.loaded.config.recipes.made(target);
+        let named = |path: &Path| steps(path) || self.own(path).is_some_and(|own| made.holds(&own));
+        let mut unnamed = learned.iter().filter(|path| !named(&top.join(path)));
+        (unnamed.clone().count(), unnamed.next().cloned())
+    }
+
+    /// Whether the key of `target` counts the file at an absolute path by a recipe.
+    pub(super) fn counts_made(&self, target: &str) -> impl Fn(&Path) -> bool {
+        let contents = &self.recipes.contents;
+        let blocks = counting(target, self.loaded, contents).into_iter();
+        let files = blocks.filter_map(|name| contents.get(name)?.as_ref().ok());
+        let reads = reads(self.loaded, target);
+        let counted = files.flat_map(|files| files.counted(reads));
+        let counted: BTreeSet<&String> = counted.map(|(path, _)| path).collect();
+        move |path| self.own(path).is_some_and(|own| counted.contains(&own))
+    }
+
+    /// The path from the project's main folder.
+    fn own(&self, path: &Path) -> Option<String> {
+        slashes(path.strip_prefix(&self.loaded.root).ok()?)
     }
 }
 
-/// Adds what the blocks of `target` made to its key. Its files count by that alone.
+/// The blocks whose files count for `target`: those that it names, and those that they wait for,
+/// because the target can open these files too. When its `reads` name a part of what was made, a
+/// block that only another one waits for counts no more than its own files among them.
+fn counting<'l>(target: &str, loaded: &'l Loaded, contents: &Contents) -> Vec<&'l str> {
+    let recipes = &loaded.config.recipes;
+    let reads = reads(loaded, target);
+    let files = |name: &str| contents.get(name)?.as_ref().ok();
+    let named = |name: &str| files(name).is_some_and(|files| files.named(reads));
+    let mut behind: Vec<&str> = recipes.needed([target]).into_iter().collect();
+    if behind.iter().any(|name| named(name)) {
+        let own = recipes.of(target);
+        behind.retain(|name| named(name) || own.iter().any(|own| own == name));
+    }
+    behind
+}
+
+/// Adds what the blocks behind `target` made to its key. Its files count by that alone.
 pub(super) fn append(
     target: &str,
     (loaded, contents): (&Loaded, &Contents),
@@ -54,14 +103,16 @@ pub(super) fn append(
     beside: &mut Beside,
 ) -> Result<(), Unkeyable> {
     let recipes = &loaded.config.recipes;
-    let mut behind = recipes.needed([target]).into_iter();
-    if let Some(name) = behind.find(|name| recipes.blocks[*name].makes_unknown()) {
+    let behind = recipes.needed([target]);
+    if let Some(name) = behind
+        .iter()
+        .find(|name| recipes.blocks[**name].makes_unknown())
+    {
         let why = format!("the recipe `{name}` has no `writes`, so nobody can tell what it made");
         return Err(Unkeyable::new(why));
     }
-    let own = loaded.compiled.model().targets.get(target);
-    let reads = own.map_or(&[][..], |target| &target.reads);
-    for name in recipes.of(target) {
+    let reads = reads(loaded, target);
+    for name in counting(target, loaded, contents) {
         let files = match contents.get(name) {
             Some(files) => files.as_ref().map_err(Clone::clone),
             None => Err(format!("the recipe `{name}` could not be looked at")),
@@ -73,4 +124,10 @@ pub(super) fn append(
             .extend(taken(&recipes.blocks[name].writes).cloned());
     }
     Ok(())
+}
+
+/// The files that `target` itself reads.
+fn reads<'l>(loaded: &'l Loaded, target: &str) -> &'l [Pattern] {
+    let own = loaded.compiled.model().targets.get(target);
+    own.map_or(&[], |target| &target.reads)
 }

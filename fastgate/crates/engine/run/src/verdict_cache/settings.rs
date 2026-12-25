@@ -2,20 +2,22 @@
 //! the files that say how they run, such as the `pyproject.toml` of the main folder. The key counts
 //! these files, and the gate asks for a check by the same answer.
 
-use super::behind::Look;
+use super::behind::{FOLLOWERS, Look};
 use super::reach::Checkout;
 use crate::language::{Fact, Language, Languages, Setting, Settings};
+use fastgate_base::parallel::ordered;
 use fastgate_base::path::slashes;
+use fastgate_base::sync::lock;
+use fastgate_base::threads::own_or_one;
 use fastgate_cache::files::Files;
 use fastgate_workspace::boundary::{Scope, Tracking};
-use fastgate_workspace::config::Loaded;
-use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use fastgate_workspace::config::{Loaded, Run, RunKind};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// The files of a checkout, for somebody who looks for a few of them by their names.
-pub(super) trait Listed {
+pub(super) trait Listed: Sync {
     fn root(&self) -> &Path;
 
     /// The path of every file with a name that `takes` accepts, from the checkout's top. Every
@@ -36,7 +38,7 @@ impl Listed for Files {
 /// A look outside a run, with what each tool found in it.
 struct Searched<'a> {
     checkout: &'a dyn Checkout,
-    found: RefCell<BTreeMap<&'static str, Arc<[String]>>>,
+    found: Mutex<BTreeMap<&'static str, Arc<[String]>>>,
 }
 
 impl Listed for Searched<'_> {
@@ -45,12 +47,16 @@ impl Listed for Searched<'_> {
     }
 
     fn named(&self, tool: &'static str, takes: &dyn Fn(&str) -> bool) -> Arc<[String]> {
-        let name = |path: &Path| path.file_name().and_then(|name| name.to_str()).is_some_and(takes);
+        let name = |path: &Path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(takes)
+        };
         let search = || {
             let own = self.checkout.paths().filter(|path| name(path));
             own.filter_map(slashes).collect()
         };
-        Arc::clone(self.found.borrow_mut().entry(tool).or_insert_with(search))
+        Arc::clone(lock(&self.found).entry(tool).or_insert_with(search))
     }
 }
 
@@ -170,11 +176,17 @@ pub fn moved(
 ) -> BTreeMap<String, String> {
     let files = Searched {
         checkout: look.checkout(),
-        found: RefCell::default(),
+        found: Mutex::default(),
     };
     let whole: BTreeSet<PathBuf> = changed.iter().map(|at| files.root().join(at)).collect();
     let there = |path: &Path| whole.contains(path) || path.is_file();
-    let moved = loaded.config.runs.keys().filter_map(|target| {
+    let runs = loaded.config.runs.iter();
+    let groups: HashMap<_, _> = runs
+        .clone()
+        .filter_map(|run| Some((alike(loaded, run)?, run.0)))
+        .collect();
+    let groups: Vec<_> = groups.into_iter().collect();
+    let asked = |(_, target): &(_, &String)| {
         let place = Place::of(languages, (loaded, project), target)?;
         let by_name = changed.iter().find(|path| place.takes(path)).cloned();
         let led = || {
@@ -182,9 +194,37 @@ pub fn moved(
             let path = counted.iter().find(|path| whole.contains(*path))?;
             slashes(path.strip_prefix(files.root()).ok()?)
         };
-        Some((target.clone(), by_name.or_else(led)?))
+        by_name.or_else(led)
+    };
+    let answers = ordered(&groups, own_or_one().min(FOLLOWERS), asked);
+    // Nobody knows about a group without an answer, so its targets run.
+    let answers = answers
+        .into_iter()
+        .map(|path| path.unwrap_or_else(|| changed.first().cloned()));
+    let known: HashMap<_, _> = groups.iter().map(|(group, _)| group).zip(answers).collect();
+    let moved = runs.filter_map(|run| {
+        let path = known.get(&alike(loaded, run)?)?.clone()?;
+        Some((run.0.clone(), path))
     });
     moved.collect()
+}
+
+/// What targets that take the same settings share: the boundary, the folder, and the tool. The
+/// kind tells those without a tool of their own apart.
+type Alike<'l> = (
+    &'l str,
+    Option<&'l PathBuf>,
+    Option<&'static str>,
+    std::mem::Discriminant<RunKind>,
+);
+
+/// `None` for a target without a boundary, whose key counts every file.
+fn alike<'l>(loaded: &'l Loaded, (target, run): (&'l String, &'l Run)) -> Option<Alike<'l>> {
+    let boundary = &loaded.project.target.get(target)?.value.boundary;
+    let boundary = boundary.as_ref()?.value.as_str();
+    let tool = run.kind.suite().map(|suite| suite.tool.name());
+    let kind = std::mem::discriminant(&run.kind);
+    Some((boundary, run.cwd.as_ref(), tool, kind))
 }
 
 /// `paths` without those that a test tool of the project takes its settings from, and without those
@@ -196,15 +236,11 @@ pub fn no_settings<'p>(
 ) -> Vec<&'p str> {
     let files = Searched {
         checkout: look.checkout(),
-        found: RefCell::default(),
+        found: Mutex::default(),
     };
-    // The targets of one boundary that start one tool in one folder take the same settings.
-    let mut asked = BTreeSet::new();
+    let mut asked = HashSet::new();
     let places = loaded.config.runs.iter().filter_map(|(target, run)| {
-        let def = loaded.project.target.get(target).map(|def| &def.value);
-        let boundary = def.and_then(|def| Some(def.boundary.as_ref()?.value.as_str()));
-        let tool = run.kind.suite().map(|suite| suite.tool.name());
-        let new = asked.insert((boundary.unwrap_or(target), run.cwd.as_ref(), tool));
+        let new = asked.insert(alike(loaded, (target, run))?);
         new.then(|| Place::of(languages, (loaded, ""), target))?
     });
     for place in places {

@@ -81,11 +81,11 @@ When something that a block reads changes while the block runs, the checks go on
 
 ## What it counts for a check
 
-Every file that it made, by its content, for each check and block that names it. A check that needs only a part of a large copy names that part in `reads`: files below the recipe's `writes`. Then only those count.
+Every file that it made, by its content, for each check and block that names it, and for each check behind a recipe that waits for it. So nobody needs `reads` for these files, also when Git ignores them. A check that needs only a part of a large copy names that part in `reads`: files below the recipe's `writes`. Then only those count.
 
 ## What you have to name in `reads`
 
-**These count by themselves,** by their content: the code that `language` or `packages` finds, and each word of a command or of `env` that names a file or a folder of the project. Of a folder every file counts that Git does not ignore, and a script brings the scripts that it sources or starts.
+**These count by themselves,** by their content: the code that `language` or `packages` finds, and each word of a command or of `env` that names a file or a folder of the project. Of a folder every file counts that Git does not ignore, and a script brings the scripts that it sources or starts. A data file that Git ignores doesn't count by its name alone: for `run: [cp, made/data, out/copy]` write `reads: [made/data]`.
 
 **What a program opens beyond that, fastgate does not see.** Name it, else an edit to it leaves the old result standing:
 
