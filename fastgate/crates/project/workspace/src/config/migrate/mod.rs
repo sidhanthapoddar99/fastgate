@@ -8,6 +8,7 @@ mod cursor;
 mod databases;
 mod diff;
 mod emit;
+pub mod form;
 mod ignore;
 mod keys;
 mod layout;

@@ -1,0 +1,113 @@
+//! The old config in the new form: `fastgate.toml`, the boundaries and resources beside it and the
+//! tables of steps and databases become the small YAML files in `.fastgate/`.
+//!
+//! The old loader reads the old files, so what is carried over is what was in force. Each converter
+//! writes one part into a [`draft::Draft`], and says in a note what it could not carry over.
+
+mod braces;
+mod checks;
+mod comments;
+mod draft;
+mod groups;
+mod home;
+mod languages;
+mod note;
+mod old;
+mod paths;
+mod plan;
+mod project;
+mod recipes;
+mod services;
+#[cfg(test)]
+mod tests;
+
+use crate::config::form::yaml::Map;
+use draft::Draft;
+use fastgate_diag::Diagnostic;
+use languages::Languages;
+pub use note::{Note, NoteKind};
+use old::{Old, Own};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// The new files of a project, and what could not be carried over.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewForm {
+    /// Each new file with its text, by its path from the project's main folder.
+    pub files: BTreeMap<PathBuf, String>,
+    /// The old files, from the project's main folder.
+    pub old: Vec<PathBuf>,
+    pub notes: Vec<Note>,
+    /// The new names of each old target.
+    pub names: BTreeMap<String, Vec<String>>,
+}
+
+/// The new form of the old config in `root`, for fastgate `version`. It writes nothing.
+pub fn new_form(root: &Path, version: &str) -> Result<NewForm, Vec<Diagnostic>> {
+    let old = Old::read(root, Own::Without)?;
+    let mut draft = Draft::new(&old);
+    convert(&mut draft, version);
+    Ok(finished(draft))
+}
+
+/// The new form of the home file in `home`. It writes nothing.
+pub fn new_home(home: &Path) -> Result<NewForm, Vec<Diagnostic>> {
+    let old = Old::home(home)?;
+    let mut draft = Draft::new(&old);
+    home::write(&mut draft);
+    Ok(finished(draft))
+}
+
+fn finished(draft: Draft<'_>) -> NewForm {
+    let mut files: BTreeMap<PathBuf, String> = BTreeMap::new();
+    files.extend(draft.pages.iter().map(|(path, page)| (path.into(), page.text())));
+    files.extend(draft.plain.iter().map(|(path, text)| (path.into(), text.clone())));
+    let mut notes = draft.notes;
+    notes.extend(draft.comments.left().into_iter().map(|left| Note {
+        kind: NoteKind::Comment,
+        file: Some(left.file),
+        line: Some(left.line),
+        old: left.text,
+        text: "a comment whose setting went, or that stood alone".to_owned(),
+    }));
+    notes.sort();
+    let old_files = draft.old.files.keys().filter(|file| *file != Path::new(".fastignore"));
+    let old_files = old_files.cloned().collect();
+    NewForm {
+        files,
+        old: old_files,
+        notes,
+        names: draft.names,
+    }
+}
+
+fn convert(draft: &mut Draft<'_>, version: &str) {
+    let old = draft.old;
+    let plan = plan::plan(old);
+    let header = draft.comments.header(Path::new("fastgate.toml"));
+    let mut waits = groups::Waits::default();
+    recipes::write(draft, &mut waits);
+    services::write(draft, &mut waits);
+    let mut languages = Languages::default();
+    let headers = plan.boundaries.iter().map(|boundary| {
+        let file = format!(".fastgate/boundaries/{}.toml", boundary.old);
+        draft.comments.header(Path::new(&file))
+    });
+    let headers: Vec<Vec<String>> = headers.collect();
+    let tops = plan.boundaries.iter().map(|boundary| groups::boundary(draft, &plan, boundary));
+    let mut pages: Vec<Map> = tops.collect();
+    checks::write(draft, &plan, &mut pages, &mut languages);
+    let checks = groups::write(draft, &plan, &waits, &mut pages, &mut languages);
+    project::languages(draft, &mut languages);
+    let project = project::write(draft, checks, version);
+    draft.page(".fastgate/fastgate.yaml", header, project);
+    for (path, map) in languages.pages() {
+        draft.page(path, Vec::new(), map);
+    }
+    for ((boundary, mut page), header) in plan.boundaries.iter().zip(pages).zip(headers) {
+        page.sort(&groups::BOUNDARY);
+        draft.page(boundary.path(), header, page);
+    }
+    paths::ignore(draft);
+    paths::skips(draft);
+}
