@@ -92,7 +92,7 @@ fn names(at: &Text) -> Vec<String> {
 /// Every service that some check of the boundary uses.
 fn uses_of<'a>(lane: &Lane<'a>) -> impl Iterator<Item = &'a Sourced<ResourceUse>> {
     let boundary = lane.boundary();
-    let groups = boundary.test.iter().flatten();
+    let groups = boundary.groups();
     let groups = groups.flat_map(|(_, group)| &group.value.resources);
     let customs = boundary.custom.values();
     let customs = customs.flat_map(|custom| &custom.value.resources);

@@ -68,3 +68,23 @@ fn an_option_of_a_kind_stays_with_its_first_run_and_one_of_the_language_reaches_
     ];
     assert_eq!(found, expected);
 }
+
+/// What the language's file turns off, one boundary turns on again. One without a word has none.
+#[test]
+fn a_boundary_turns_on_what_its_language_turns_off() {
+    let rust = (".fastgate/languages/rust.yaml", "lint: false\nformat: false\ntypecheck: false\n");
+    let off = "language: rust\npaths: [api/**]\ntest: false\n";
+    let on = "language: rust\npaths: [core/**]\ntest: false\nlint: true\n";
+    let changed = "language: rust\npaths: [tools/**]\ntest: false\nlint: { flags: [--no-default-features] }\n";
+    let loaded = workspace(&[
+        rust,
+        (".fastgate/boundaries/a.yaml", off),
+        (".fastgate/boundaries/b.yaml", on),
+        (".fastgate/boundaries/c.yaml", changed),
+    ])
+    .loaded();
+    for (boundary, checks) in [("a", 0), ("b", 1), ("c", 1)] {
+        assert_eq!(loaded.checks_for("lint", Some(boundary)).len(), checks, "{boundary}");
+        assert!(loaded.checks_for("format", Some(boundary)).is_empty(), "{boundary}");
+    }
+}

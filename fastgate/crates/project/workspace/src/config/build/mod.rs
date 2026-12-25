@@ -3,6 +3,7 @@
 
 pub mod amount;
 pub mod check;
+mod circle;
 pub(in crate::config) mod checks;
 pub(in crate::config) mod database;
 pub mod duration;

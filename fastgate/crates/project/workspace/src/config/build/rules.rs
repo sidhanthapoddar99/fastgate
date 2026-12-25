@@ -3,7 +3,7 @@
 use super::names::check_name;
 use super::resolve::location;
 use crate::boundary::Filter;
-use crate::config::de::Sourced;
+use crate::config::de::{Sourced, closest};
 use crate::config::keys::project::{ProjectFile, RuleDef};
 use crate::select::model::{Group, Name};
 use crate::select::{GroupEdges, Model, Pattern, Rule, RuleAction, RuleOrigin, Rung};
@@ -95,10 +95,14 @@ fn dependents(file: &ProjectFile, faults: &mut Vec<Diagnostic>) -> BTreeMap<Stri
         let mut seen = BTreeSet::new();
         for used in &boundary.value.uses {
             if !file.boundary.contains_key(&used.value) {
-                faults.push(used.diagnostic(
-                    &BOUNDARY_BAD,
-                    format!("no boundary is called `{}`", used.value),
-                ));
+                let near = closest(&used.value, file.boundary.keys().map(String::as_str));
+                let near = near.map(|near| format!("; did you mean `{near}`?"));
+                let why = format!(
+                    "no boundary is called `{}`{}",
+                    used.value,
+                    near.unwrap_or_default()
+                );
+                faults.push(used.diagnostic(&BOUNDARY_BAD, why));
             } else if !seen.insert(&used.value) {
                 faults.push(used.diagnostic(
                     &BOUNDARY_BAD,
@@ -112,7 +116,7 @@ fn dependents(file: &ProjectFile, faults: &mut Vec<Diagnostic>) -> BTreeMap<Stri
             }
         }
     }
-    check_cycles(file, &users, faults);
+    check_cycles(file, faults);
     users
 }
 
@@ -144,36 +148,15 @@ fn add_targets(
     }
 }
 
-/// Remove dependency-free boundaries until none are left. A remaining edge leads to a cycle.
-fn check_cycles(
-    file: &ProjectFile,
-    users: &BTreeMap<String, Vec<Name>>,
-    faults: &mut Vec<Diagnostic>,
-) {
+fn check_cycles(file: &ProjectFile, faults: &mut Vec<Diagnostic>) {
     if !faults.is_empty() {
         return;
     }
-    let mut counts: BTreeMap<_, _> = file
-        .boundary
-        .iter()
-        .map(|(k, v)| (k.as_str(), v.value.uses.len()))
-        .collect();
-    let mut free: Vec<_> = counts
-        .iter()
-        .filter_map(|(&name, &n)| (n == 0).then_some(name))
-        .collect();
-    while let Some(name) = free.pop() {
-        for user in users.get(name).into_iter().flatten() {
-            let n = counts.get_mut(user.name.as_str()).expect("known boundary");
-            *n -= 1;
-            if *n == 0 {
-                free.push(user.name.as_str());
-            }
-        }
-    }
-    if let Some((&name, _)) = counts.iter().find(|(_, n)| **n > 0) {
-        let why = format!("the dependencies of `{name}` contain a cycle");
-        faults.push(file.boundary[name].child_diagnostic("uses", &BOUNDARY_BAD, why));
+    let names = file.boundary.keys().map(String::as_str);
+    let uses = |name: &str| file.boundary.get(name).map_or(&[][..], |at| &at.value.uses);
+    if let Some((circle, at)) = super::circle::circle(names, uses) {
+        let why = format!("these boundaries use each other in a circle: {circle}");
+        faults.push(at.diagnostic(&BOUNDARY_BAD, why));
     }
 }
 

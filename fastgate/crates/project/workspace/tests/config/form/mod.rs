@@ -4,6 +4,8 @@ mod boundary;
 mod checks;
 mod groups;
 mod passes;
+mod refusals;
+mod untold;
 
 use fastgate_diag::Diagnostic;
 use fastgate_workspace::config::{Find, FlagValue, LoadOptions, Loaded, load};
@@ -74,16 +76,18 @@ fn write(folder: &Path, files: &[(&str, &str)]) {
     }
 }
 
-/// Each fault as `<file>:<line>: <why>`, so a test sees that it stands at the right place.
+/// Each fault as `<file>:<line>: <why>` with its notes, so a test sees that it stands at the right
+/// place and what it says to do.
 fn texts(faults: &[Diagnostic]) -> Vec<String> {
-    let text = |fault: &Diagnostic| match &fault.location {
-        Some(at) => format!(
-            "{}:{}: {}",
-            at.file.display(),
-            at.line.unwrap_or_default(),
-            fault.cause
-        ),
-        None => fault.cause.clone(),
+    let text = |fault: &Diagnostic| {
+        let at = fault.location.as_ref().map_or(String::new(), |at| {
+            let line = at.line.unwrap_or_default();
+            format!("{}:{line}: ", at.file.display())
+        });
+        // The first fault also names the root, which says nothing about the fault.
+        let notes = fault.notes.iter().filter(|note| !note.starts_with("paths are relative"));
+        let notes: String = notes.map(|note| format!("; {note}")).collect();
+        format!("{at}{}{notes}", fault.cause)
     };
     faults.iter().map(text).collect()
 }

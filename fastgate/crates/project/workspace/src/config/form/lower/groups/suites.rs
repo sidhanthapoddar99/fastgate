@@ -3,19 +3,37 @@
 
 use super::At;
 use super::files::{self, Files};
+use super::scope;
+use crate::config::de::Sourced;
 use crate::config::form::facts::Brings;
 use crate::config::form::keys::boundary::TestTool;
 use crate::config::form::keys::language::Tool;
-use crate::config::form::keys::words::Language;
+use crate::config::form::keys::words::{Language, Text};
 use crate::config::form::lower::Model;
 use crate::config::form::lower::groups::first;
-use crate::config::form::lower::lane::Usual;
+use crate::config::form::lower::lane::{Lane, Usual};
 use crate::config::form::lower::out::{Out, place, placed};
 use crate::config::keys::target::Runner;
 use crate::init::tree::within;
 
+const WEB: [Runner; 3] = [Runner::Vitest, Runner::Jest, Runner::Bun];
+
+/// Whether the project in `root` shows which tool runs its tests. For Rust it is a package of the
+/// boundary, and the languages with one tool that finds everything itself always have it.
+pub(super) fn has_tool(model: &Model<'_>, lane: &Lane<'_>, language: Language, root: &Text) -> bool {
+    let brings = |tool: &Runner| model.facts.brings(&root.value, *tool) == Brings::Yes;
+    let named = || Usual::of(&model.form.languages, language).tools.test.is_some();
+    match language {
+        Language::Rust => !model.facts.cargo_packages(&root.value, &lane.globs).is_empty(),
+        Language::Python => brings(&Runner::Pytest) || named(),
+        Language::TypeScript | Language::JavaScript => WEB.iter().any(brings) || named(),
+        Language::Go | Language::C | Language::CSharp => true,
+    }
+}
+
 /// The tool's tests under `at.root`, or whether there are none.
-fn files(model: &Model<'_>, at: &At<'_>, runner: Runner, out: &mut Out) -> bool {
+fn files(model: &mut Model<'_>, at: &At<'_>, runner: Runner, out: &mut Out) -> bool {
+    scope::strays(model, at);
     match files::of(model.facts, at, runner) {
         Files::None => return false,
         Files::Whole => {}
@@ -34,12 +52,9 @@ fn suite(model: &mut Model<'_>, at: &At<'_>, runner: Runner, out: &mut Out) {
     }
 }
 
+/// pytest is the one tool of the language, so a test file is enough, wherever the project names it.
 pub(crate) fn python(model: &mut Model<'_>, at: &At<'_>, out: &mut Out) -> bool {
     let usual = Usual::of(&model.form.languages, Language::Python);
-    let known = at.written || usual.tools.test.is_some();
-    if !known && model.facts.brings(&at.root.value, Runner::Pytest) == Brings::No {
-        return false;
-    }
     if !files(model, at, Runner::Pytest, out) {
         return false;
     }
@@ -48,30 +63,41 @@ pub(crate) fn python(model: &mut Model<'_>, at: &At<'_>, out: &mut Out) -> bool 
     let split = &model.form.languages.python.split;
     out.set(&["split"], first([&at.group.value.split, split]));
     if let Some(tool) = &usual.tools.test {
-        started(model, tool, "pytest");
+        test_tool(model, Language::Python, tool);
     }
     true
 }
 
-/// A way to start pytest or a web tool of the project's own.
-fn started(model: &mut Model<'_>, tool: &crate::config::de::Sourced<Tool>, usual: &str) {
-    if tool.value.name() != usual {
-        let why = format!("the tests of this language run with {usual}");
-        model.fault(tool, why);
+/// The test tool that a language's file names.
+pub(crate) fn test_tool(
+    model: &mut Model<'_>,
+    language: Language,
+    tool: &Sourced<Tool>,
+) -> Option<Runner> {
+    let all: &[Runner] = match language {
+        Language::Python => &[Runner::Pytest],
+        _ => &WEB,
+    };
+    let known = all.iter().find(|one| one.name() == tool.value.name());
+    if known.is_none() {
+        let words: Vec<_> = all.iter().map(|one| format!("`{}`", one.name())).collect();
+        model.fault(tool, format!("the tests of this language run with {}", words.join(" or ")));
     }
     if tool.value.version().is_some() || matches!(&tool.value, Tool::Table(t) if t.run.is_some()) {
         model.later(tool, "a version or a `run` of the test tool");
     }
+    known.copied()
 }
 
 pub(crate) fn web(model: &mut Model<'_>, at: &At<'_>, language: Language, out: &mut Out) -> bool {
     let usual = Usual::of(&model.form.languages, language);
     let Some(runner) = web_tool(model, at, &usual) else {
-        if at.written {
+        // A tool that can't run them has its own fault.
+        if at.group.value.tool.is_none() && usual.tools.test.is_none() {
             let why = "no test tool found; name it in `tools: { test: vitest }` of the language";
             model.fault(at.group, why);
         }
-        return at.written;
+        return true;
     };
     if !files(model, at, runner, out) {
         return false;
@@ -103,17 +129,13 @@ fn web_tool(model: &mut Model<'_>, at: &At<'_>, usual: &Usual) -> Option<Runner>
             }
         };
     }
-    let all = [Runner::Vitest, Runner::Jest, Runner::Bun];
     if let Some(tool) = &usual.tools.test {
-        let known = all.into_iter().find(|one| one.name() == tool.value.name());
-        match known {
-            Some(runner) => started(model, tool, runner.name()),
-            None => model.fault(tool, "the tests run with `vitest`, `jest` or `bun`"),
-        }
-        return known;
+        return test_tool(model, Language::TypeScript, tool);
     }
-    let has = |one: &Runner| model.facts.brings(&at.root.value, *one) == Brings::Yes;
-    all.into_iter().find(has)
+    // Where the tests run says more than where the boundary's code is.
+    let has = |folder: &Text, one: Runner| model.facts.brings(&folder.value, one) == Brings::Yes;
+    let mut found = [at.folder(), at.root].into_iter();
+    found.find_map(|folder| WEB.into_iter().find(|one| has(folder, *one)))
 }
 
 pub(crate) fn go(model: &mut Model<'_>, at: &At<'_>, out: &mut Out) -> bool {
@@ -137,7 +159,8 @@ pub(crate) fn go(model: &mut Model<'_>, at: &At<'_>, out: &mut Out) -> bool {
 /// The boundary's folders inside the module, as `go test` takes them. Empty for the whole module.
 fn go_folders(at: &At<'_>) -> Vec<crate::config::form::keys::words::Text> {
     let root = at.root.value.as_str();
-    let bases = &at.lane.globs.bases;
+    let bases = at.lane.globs.bases.iter().map(|base| base.path.as_str());
+    let bases: Vec<&str> = bases.collect();
     if bases.iter().any(|base| within(root, base)) {
         return Vec::new();
     }

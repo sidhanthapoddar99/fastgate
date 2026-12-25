@@ -9,6 +9,8 @@ use std::path::Path;
 
 const ALIAS: &str = "YAML anchors and aliases are not allowed. Quote a glob starting with * (for example, '*.sql').";
 
+const QUOTES: &str = "A text with one of `{ } [ ] , *` in it needs quotes, such as \"src/{a,b}.ts\".";
+
 fn fault(at: &Source, message: &str) -> Box<Diagnostic> {
     at.place(Diagnostic::error(&codes::config::BAD_VALUE, message), "")
         .boxed()
@@ -114,11 +116,13 @@ impl<'a> Reader<'a> {
             .map_err(|error| {
                 let info = error.info();
                 let why = if info.contains("anchor") || info.contains("alias") {
-                    ALIAS
+                    ALIAS.to_owned()
+                } else if info.contains("flow") {
+                    format!("{info}. {QUOTES}")
                 } else {
-                    info
+                    info.to_owned()
                 };
-                fault(&source(self.file, *error.marker()), why)
+                fault(&source(self.file, *error.marker()), &why)
             })?;
         let at = source(self.file, span.start);
         match event {

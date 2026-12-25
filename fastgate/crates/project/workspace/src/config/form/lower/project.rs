@@ -1,6 +1,7 @@
 //! What holds for the whole project: `fastgate.yaml` and the parts of the language files that are
 //! no setting of one check.
 
+use super::Model;
 use super::out::{Out, place};
 use crate::config::form::keys::project::Checks;
 use crate::config::form::keys::skip::Skip;
@@ -8,17 +9,18 @@ use crate::config::form::keys::words::Texts;
 use crate::config::form::typed::Form;
 use crate::config::keys::target::Runner;
 use crate::config::tree::{Entry, Node, Value};
+use serde::Serialize;
 
-pub(crate) fn lower(out: &mut Out, form: &Form, merged: &Node) {
+/// What holds for the whole project, each part at its place in the model.
+pub(crate) fn lower(model: &mut Model<'_>, merged: &Node) {
+    let (form, out) = (model.form, &mut model.out);
     let project = &form.project.value;
     out.set(&["general", "min-version"], project.min_version.as_ref());
     out.set(&["general", "id"], project.id.as_ref());
     checks(out, &project.checks);
     kept(out, form);
     for warning in &project.quiet {
-        let name = serde_json::to_value(warning.value).expect("a warning is a word");
-        let name = name.as_str().unwrap_or_default().to_owned();
-        out.word(&["warnings", &name], &place(warning), false);
+        out.word(&["warnings", &word(warning.value)], &place(warning), false);
     }
     // The model has the same sections, so their values keep the places that they have.
     for section in ["gate", "merge", "vulnerabilities"] {
@@ -26,6 +28,27 @@ pub(crate) fn lower(out: &mut Out, form: &Form, merged: &Node) {
     }
     languages(out, form, merged);
     skips(out, form);
+    strict(model);
+}
+
+/// A warning that makes the gate red is one of the gate's own rules.
+fn strict(model: &mut Model<'_>) {
+    let project = &model.form.project.value;
+    let quiet: Vec<String> = project.quiet.iter().map(|at| word(at.value)).collect();
+    for at in &project.strict {
+        let name = word(at.value);
+        if quiet.contains(&name) {
+            let why = format!("`{name}` stands in `quiet` too; keep it in one of the two");
+            model.fault(at, why);
+        }
+        model.out.word(&["gate", &name], &place(at), true);
+    }
+}
+
+/// The word that the config has for a value.
+fn word(value: impl Serialize) -> String {
+    let value = serde_json::to_value(value).expect("a word is plain data");
+    value.as_str().unwrap_or_default().to_owned()
 }
 
 fn whole(out: &mut Out, merged: &Node, from: &[&str], to: &[&str]) {

@@ -1,6 +1,6 @@
 //! Which folders hold the project file of a language for a set of paths.
 
-use super::{Facts, Globs};
+use super::{Base, Facts, Globs};
 use crate::config::form::keys::words::Language;
 use crate::init::tree::{join, upward};
 use std::collections::BTreeSet;
@@ -38,73 +38,105 @@ impl Facts<'_> {
         roots.into_iter().collect()
     }
 
-    fn roots_of(&self, base: &str, paths: &Globs, language: Language) -> Vec<String> {
+    fn roots_of(&self, base: &Base, paths: &Globs, language: Language) -> Vec<String> {
         let marks = marks(language);
         let marked = |folder: &str| marks.iter().any(|mark| self.is_file(&join(folder, mark)));
-        if marked(base) {
-            return vec![base.to_owned()];
+        if marked(&base.path) {
+            return vec![base.path.clone()];
         }
         let inside = |folder: &str| marks.iter().any(|mark| paths.holds(&join(folder, mark)));
         let below = self.below(base, &|folder| marked(folder) && inside(folder));
         if !below.is_empty() {
             return below;
         }
-        let above = upward(base).find(|folder| marked(folder));
+        let above = upward(&base.path).find(|folder| marked(folder));
         above.map(str::to_owned).into_iter().collect()
     }
 
     /// The highest folders below `base` that `found` takes. Nothing below one of them is asked.
-    fn below(&self, base: &str, found: &dyn Fn(&str) -> bool) -> Vec<String> {
+    fn below(&self, base: &Base, found: &dyn Fn(&str) -> bool) -> Vec<String> {
         let mut roots = Vec::new();
-        let mut open = vec![base.to_owned()];
-        while let Some(folder) = open.pop() {
-            for name in self.folders(&folder) {
-                let inner = join(&folder, &name);
-                if found(&inner) {
-                    roots.push(inner);
-                } else {
-                    open.push(inner);
-                }
+        let mut level = vec![base.path.clone()];
+        for _ in 0..base.depth {
+            level = self.inner(&level);
+            if level.is_empty() {
+                break;
             }
+            // The listings are needed next, and say what is in a folder without asking the disk.
+            self.list_all(&level);
+            let (own, others) = level.into_iter().partition(|folder| found(folder));
+            level = others;
+            roots.extend::<Vec<String>>(own);
         }
         roots.sort_unstable();
         roots
     }
 
+    /// The folders in each of `folders` that can hold the project's own code.
+    fn inner(&self, folders: &[String]) -> Vec<String> {
+        let inner = folders.iter().flat_map(|folder| {
+            let listing = self.listing(folder);
+            let names = listing.folders.iter();
+            names.map(|name| join(folder, name)).collect::<Vec<_>>()
+        });
+        inner.collect()
+    }
+
     /// Whether a file below `folder`, or `folder` itself, is one that `wanted` takes.
     pub(crate) fn any_file(&self, folder: &str, wanted: &dyn Fn(&str) -> bool) -> bool {
+        self.any_file_of((folder, usize::MAX), wanted)
+    }
+
+    /// As [`Self::any_file`], in this many folders below the first.
+    pub(crate) fn any_file_of(&self, at: (&str, usize), wanted: &dyn Fn(&str) -> bool) -> bool {
         let mut found = false;
-        self.walk(folder, &mut |path| {
+        self.walk(at, &mut |path| {
             found = found || wanted(path);
             !found
         });
         found
     }
 
-    /// Every file below `folder` that can be the project's own code.
-    pub(crate) fn each_file(&self, folder: &str, each: &mut dyn FnMut(&str)) {
-        self.walk(folder, &mut |path| {
-            each(path);
-            true
-        });
+    /// Every file at the head of a glob that can be the project's own code.
+    pub(crate) fn each_file(&self, base: &Base, each: &mut dyn FnMut(&str)) {
+        if self.is_file(&base.path) {
+            return each(&base.path);
+        }
+        let mut level = vec![base.path.clone()];
+        let mut depth = base.depth;
+        while !level.is_empty() {
+            self.list_all(&level);
+            for folder in &level {
+                for name in &self.listing(folder).files {
+                    each(&join(folder, name));
+                }
+            }
+            if depth == 0 {
+                break;
+            }
+            depth -= 1;
+            level = self.inner(&level);
+        }
     }
 
     /// Goes through the files below `folder` for as long as `next` wants more.
-    fn walk(&self, folder: &str, next: &mut dyn FnMut(&str) -> bool) {
+    fn walk(&self, (folder, depth): (&str, usize), next: &mut dyn FnMut(&str) -> bool) {
         if self.is_file(folder) {
             next(folder);
             return;
         }
-        let mut open = vec![folder.to_owned()];
-        while let Some(folder) = open.pop() {
+        let mut open = vec![(folder.to_owned(), depth)];
+        while let Some((folder, depth)) = open.pop() {
             let listing = self.listing(&folder);
             for name in &listing.files {
                 if !next(&join(&folder, name)) {
                     return;
                 }
             }
-            let folders = listing.folders.iter().rev();
-            open.extend(folders.map(|name| join(&folder, name)));
+            if depth > 0 {
+                let folders = listing.folders.iter().rev();
+                open.extend(folders.map(|name| (join(&folder, name), depth - 1)));
+            }
         }
     }
 
@@ -115,6 +147,6 @@ impl Facts<'_> {
 }
 
 /// Whether a folder can hold the project's own code.
-pub(super) fn own_folder(name: &str) -> bool {
+pub(crate) fn own_folder(name: &str) -> bool {
     !name.starts_with('.') && !SKIPPED.contains(&name)
 }

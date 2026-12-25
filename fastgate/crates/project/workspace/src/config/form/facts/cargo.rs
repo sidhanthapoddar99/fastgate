@@ -1,6 +1,6 @@
 //! The packages of a Cargo workspace, read from the manifests, as `cargo metadata` would name them.
 
-use super::{Facts, Globs, Package};
+use super::{Base, Facts, Globs, Package};
 use crate::init::tree::{join, resolve, upward, within};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -26,8 +26,8 @@ impl Facts<'_> {
     /// around a glob that starts inside it.
     pub(crate) fn cargo_packages(&self, workspace: &str, paths: &Globs) -> Vec<String> {
         let all = self.members(workspace);
-        let around = |base: &String| {
-            let mut around = all.iter().filter(|package| within(base, &package.folder));
+        let around = |base: &Base| {
+            let mut around = all.iter().filter(|package| within(&base.path, &package.folder));
             let first = around.next()?;
             let nearest = around.fold(first, |a, b| match b.folder.len() > a.folder.len() {
                 true => b,

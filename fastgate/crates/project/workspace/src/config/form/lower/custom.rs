@@ -111,13 +111,11 @@ fn command(model: &mut Model<'_>, out: &mut Out, at: &Sourced<Custom>) {
         later: &later,
     };
     let words = custom.run.value.iter().map(|word| values.word(word));
-    let words: Vec<String> = match words.collect::<Result<_, _>>() {
-        Ok(words) => words,
-        Err(why) => {
-            model.fault(&custom.run, why);
-            return;
-        }
-    };
+    let words = words.collect::<Result<_, _>>().unwrap_or_else(|why| {
+        model.fault(&custom.run, why);
+        // The words as they stand, so that this is the one fault told.
+        custom.run.value.clone()
+    });
     let command = placed(&custom.run, words);
     if let Some(first) = custom.each.first() {
         let globs = custom.each.iter().map(|glob| glob.value.clone());

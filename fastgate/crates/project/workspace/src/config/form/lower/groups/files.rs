@@ -1,11 +1,11 @@
 //! Which test files a group hands to its test tool.
 
 use super::At;
-use crate::config::form::facts::{Facts, Globs};
+use crate::config::form::facts::{Facts, Globs, is_test};
 use crate::config::form::keys::words::{Text, Texts};
 use crate::config::form::lower::out::placed;
 use crate::config::keys::target::Runner;
-use crate::init::tree::{name, within};
+use crate::init::tree::within;
 use crate::select::braces::alternatives;
 
 /// What the tool gets, from its working folder. Empty for all that it finds there.
@@ -31,6 +31,10 @@ struct Search<'a> {
 
 pub(crate) fn of(facts: &Facts<'_>, at: &At<'_>, runner: Runner) -> Files {
     let own = &at.group.value.files;
+    // The boundary's project itself is made, and nobody knows its files before.
+    if at.made && at.own_root.is_none() && own.is_empty() {
+        return Files::Whole;
+    }
     let written = if own.is_empty() {
         &at.lane.boundary().paths
     } else {
@@ -88,7 +92,7 @@ impl Search<'_> {
         let whole = |glob: &Text| glob.value == path;
         self.has(path)
             && self.named(path).is_some()
-            && self.at.lane.globs.holds(path)
+            && self.at.scope.holds(path)
             && (is_test(self.runner, path) || (self.own && self.written.iter().any(whole)))
             && holds(&self.globs, &self.written, path)
     }
@@ -178,22 +182,4 @@ fn below<'p>(path: &'p str, folder: &str) -> Option<&'p str> {
         return Some(path);
     }
     path.strip_prefix(folder)?.strip_prefix('/')
-}
-
-/// Whether a test tool takes the file for a test by its name.
-fn is_test(runner: Runner, path: &str) -> bool {
-    let Some((stem, end)) = name(path).rsplit_once('.') else {
-        return false;
-    };
-    if runner == Runner::Pytest {
-        return end == "py" && (stem.starts_with("test_") || stem.ends_with("_test"));
-    }
-    let script = matches!(
-        end,
-        "ts" | "tsx" | "js" | "jsx" | "mts" | "cts" | "mjs" | "cjs"
-    );
-    let marked = [".test", ".spec"].iter().any(|mark| stem.ends_with(mark));
-    let bun = runner == Runner::Bun && ["_test", "_spec"].iter().any(|mark| stem.ends_with(mark));
-    let jest = runner == Runner::Jest && path.split('/').any(|part| part == "__tests__");
-    script && (marked || bun || jest)
 }

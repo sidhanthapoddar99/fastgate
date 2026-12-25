@@ -1,7 +1,7 @@
 //! What a tool checks below its root: the globs of the boundaries, seen from there. Later entries
 //! win over earlier ones, as in the config, so a `!` entry takes files back.
 
-use crate::config::form::facts::{Facts, Globs};
+use crate::config::form::facts::{Base, Facts, Globs};
 use crate::config::form::keys::words::{Text, Texts};
 use crate::config::form::lower::lane::Lane;
 use crate::config::form::lower::out::placed;
@@ -53,9 +53,11 @@ pub(crate) fn of(
             continue;
         }
         let own = Globs::new(std::iter::once(at.value.as_str()));
-        let base = own.bases.first().map_or("", String::as_str);
+        let Some(Base { path: base, depth }) = own.bases.first() else {
+            continue;
+        };
         let folder = if within(root, base) { root } else { base };
-        if facts.any_file(folder, &|path| checked(path) && own.holds(path)) {
+        if facts.any_file_of((folder, *depth), &|path| checked(path) && own.holds(path)) {
             entries.extend(below(&at.value, root).into_iter().map(|glob| placed(at, glob)));
         }
     }
@@ -82,8 +84,8 @@ pub(crate) fn clash(a: &[Text], b: &[Text]) -> bool {
         let back = list.iter().filter_map(|at| at.value.strip_prefix('!'));
         Globs::new(back).bases
     };
-    let meet = |back: Vec<String>, plain: Vec<String>| {
-        let near = |a: &String, b: &String| within(a, b) || within(b, a);
+    let meet = |back: Vec<Base>, plain: Vec<Base>| {
+        let near = |a: &Base, b: &Base| within(&a.path, &b.path) || within(&b.path, &a.path);
         back.iter().any(|a| plain.iter().any(|b| near(a, b)))
     };
     meet(back(a), plain(b)) || meet(back(b), plain(a))
