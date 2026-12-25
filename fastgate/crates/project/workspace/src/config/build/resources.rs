@@ -31,6 +31,18 @@ pub(super) fn check(file: &ProjectFile, faults: &mut Vec<Diagnostic>) {
     }
 }
 
+/// The secrets that the services of `file` have in plain words.
+pub(super) fn open_secrets(file: &ProjectFile) -> BTreeSet<String> {
+    let services = file.resource.values();
+    let services = services.filter_map(|def| def.value.service.as_ref());
+    let vars = services.flat_map(|service| {
+        let env = service.env.iter().map(|(k, v)| (k, &v.value));
+        env.chain(&service.args)
+    });
+    let found = fastgate_base::secret::values(vars.map(|(k, v)| (k.as_str(), v.as_str())));
+    found.into_iter().map(str::to_owned).collect()
+}
+
 /// The files of the checkout that a resource names as its inputs, with the file that defines it.
 pub(super) fn inputs(def: &Sourced<ResourceDef>, root: &Path) -> impl Iterator<Item = Pattern> {
     let file = def.source.file().and_then(Path::to_str);

@@ -619,7 +619,8 @@ pub fn run_redactor(config: &Config, filter: Option<&Filter>) -> crate::process:
         .steps
         .values()
         .flat_map(|step| step.wrap.iter().chain(&step.argv));
-    let redactor = crate::process::redact::Redactor::from_process_and(vars)
+    let redactor = crate::process::redact::Redactor::open_to(&config.open_secrets)
+        .with_process_and(vars)
         .with_arguments(target_args.chain(step_args));
     match filter {
         Some(filter) => redactor.with_filter(filter),

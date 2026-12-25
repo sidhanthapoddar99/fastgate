@@ -62,6 +62,7 @@ Removed
 
 Fixed
 
+- **A password in a service's file that is a plain word**, such as `test`, was hidden in all output, also inside the names of tests. It is now hidden only inside a URL. What only the running service knows, such as a token that its start writes, stays hidden everywhere.
 - **What a command names counts by itself.** After an edit to a file or a folder that only a command names, such as `sh tools/run.sh tools/words.txt`, 0.8.1 answered with the old pass, and for the script its gate did not ask for the check. Now each of them counts by its content, in a recipe, a service and a `custom`, and so does each script behind it. `fastgate check` names what it can't follow. What a program opens beyond that has to stand in `reads`.
 - **Code in a folder named `docs` counts.** 0.8.1 took a page such as `app/docs/page.tsx` for a document, so after an edit to it an old pass answered, and the gate said that there was nothing to do. Markdown, pictures and other files there still count only where `reads` names them.
 - **Tests run again after an edit of their tool's settings above the boundary,** such as `conftest.py`, `pytest.ini` or `vitest.config.ts` in the main folder. In 0.8.1 the old pass answered.
