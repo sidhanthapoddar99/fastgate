@@ -11,8 +11,9 @@
 //!   not asked for anything yet, because that one may be about to build. It keeps no room meanwhile.
 //! - A build that runs holds what one that started now would get, as far as that is free
 //!   ([`Table::grow`]). So it gets wider with its run, and what a running case holds is never taken
-//!   from it. A launch that waits for memory goes first. When the run gets narrower, the build gives
-//!   back each job that no compiler uses ([`Table::over`]).
+//!   from it. A launch that waits for memory goes first, unless the build started with fewer jobs than
+//!   the end of the running cases gives it ([`Table::lacks_jobs`]). When the run gets narrower, the
+//!   build gives back each job that no compiler uses ([`Table::over`]).
 //! - Among the cases a free slot goes to the target whose next case comes first in the one order of
 //!   the run ([`Next`]). Between equals, such as cases that no run has timed, it goes to the target
 //!   with the fewest running, so no target waits until another has started all of its own. A target
@@ -32,8 +33,9 @@
 //! removes them, once it has shown the worker's processes gone.
 
 mod ask;
+mod grow;
 
-pub(crate) use ask::{Answer, Ask, Long, Next, Room, Takes};
+pub(crate) use ask::{Answer, Ask, Grows, Long, Next, Room, Takes};
 pub use ask::{Busy, Lack};
 
 use fastgate_run::machine::Allowance;
@@ -42,7 +44,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Another version's table is a fault, never an empty one.
-pub(super) const VERSION: u32 = 6;
+pub(super) const VERSION: u32 = 7;
 
 /// A whole core, in the unit of [`Busy`].
 const CORE: u32 = 100;
@@ -100,6 +102,8 @@ struct Turn {
     grows: Option<Jobs>,
     /// The most jobs it had.
     most: u32,
+    /// The jobs that it gets once the cases end that ran when it started.
+    due: u32,
     /// The jobs that it is charged for and that it may never have been told of, because the process
     /// that was to tell it is gone. They stay charged until the build ends, and it gets no more.
     unsure: u32,
@@ -271,7 +275,13 @@ impl Table {
         };
         self.line.remove(&place);
         match work {
-            Long::Build { each, beside, .. } => {
+            Long::Build {
+                width,
+                each,
+                beside,
+                ..
+            } => {
+                let due = self.compiles(width, (each, beside));
                 self.turn = Some(Turn {
                     member: member.to_owned(),
                     room,
@@ -281,6 +291,7 @@ impl Table {
                         beside,
                     }),
                     most: room.jobs,
+                    due,
                     unsure: 0,
                 });
                 // It waited for them once, so no later build does again.
@@ -411,9 +422,15 @@ impl Table {
                 slots: 0,
                 each,
                 beside,
+                grows,
                 ..
             } => {
-                let jobs = self.compiles(width, (each, beside));
+                let all = self.compiles(width, (each, beside));
+                // A case can wait for minutes and use no core, so the build waits for none that runs.
+                let jobs = match grows {
+                    Grows::Surely => all.min(jobs_on(free.bytes, each)),
+                    Grows::Perhaps | Grows::No => all,
+                };
                 Room {
                     bytes: u64::from(jobs) * each,
                     jobs,
@@ -462,29 +479,8 @@ impl Table {
         if left < each {
             return 0;
         }
-        let beside = left.saturating_sub(self.allowance.charge(beside)) / each.max(1);
-        width.min(u32::try_from(beside).unwrap_or(u32::MAX).max(1))
-    }
-
-    /// Gives the running build the jobs that one which starts now would get, as far as their memory
-    /// is free. The room that long work in line keeps is not, and neither is what the launches that
-    /// wait could start on.
-    fn grow(&mut self) {
-        let Some((room, jobs)) = self.growing() else {
-            return;
-        };
-        let unsure = self.turn.as_ref().is_some_and(|turn| turn.unsure > 0);
-        if unsure || self.refused.is_some() || self.keeper().is_some() {
-            return;
-        }
-        let wanted = self.compiles(jobs.width.min(self.slots), (jobs.each, jobs.beside));
-        let free = self.free(true);
-        let waits = self.waiting.values().map(|(.., each)| *each).max();
-        let first = self.waiting.len().min(free.slots as usize) as u64;
-        let first = first.saturating_mul(self.allowance.charge(waits.unwrap_or(0)));
-        let fits = free.bytes.saturating_sub(first) / jobs.each.max(1);
-        let more = wanted.saturating_sub(room.jobs);
-        self.resize(room.jobs + more.min(u32::try_from(fits).unwrap_or(more)));
+        let left = left.saturating_sub(self.allowance.charge(beside));
+        width.min(jobs_on(left, each).max(1))
     }
 
     /// What the running build holds and asks for, while its jobs can change.
@@ -573,12 +569,14 @@ impl Table {
         })
     }
 
-    /// The slots and bytes that are free now, or once no case runs when not `now`.
+    /// The slots and bytes that are free now, or once no case runs when not `now`. What the running
+    /// build lacks is not free.
     fn free(&self, now: bool) -> Room {
         let held = self.held(now);
+        let bytes = held.bytes.saturating_add(self.lacks_bytes());
         Room {
             slots: self.slots.saturating_sub(held.slots),
-            bytes: self.allowance.memory.saturating_sub(held.bytes),
+            bytes: self.allowance.memory.saturating_sub(bytes),
             ..Room::default()
         }
     }
@@ -604,6 +602,7 @@ impl Table {
         let mut now = self.free(true);
         now.bytes = self.allowance.memory.saturating_add(self.lent);
         now.bytes = now.bytes.saturating_sub(self.held(true).bytes);
+        now.bytes = now.bytes.saturating_sub(self.lacks_bytes());
         let beyond = now.slots == 0 && job.is_none() && self.may_go_beyond(next);
         now.slots += u32::from(beyond);
         // A process counts for less than it takes only so that no thread of the run stays idle, and
@@ -697,7 +696,7 @@ impl Table {
         let first = |(place, (member, next, _)): &(&u32, &(String, Next, u64))| {
             self.turn_of(member, **place, *next)
         };
-        let starts = idle && self.keeper().is_none();
+        let starts = idle && self.keeper().is_none() && self.lacks_jobs() == 0;
         let could = |(_, (_, next, _)): &(&u32, &(String, Next, u64))| !self.sits_out(*next);
         let waits = self.waiting.iter().filter(|waits| starts && could(waits));
         let waits = waits.max_by_key(first);
@@ -804,11 +803,16 @@ fn grows(work: Long) -> Option<u32> {
         Long::Build {
             width,
             slots: 0,
-            grows: true,
+            grows: Grows::Perhaps | Grows::Surely,
             ..
         } => Some(width),
         _ => None,
     }
+}
+
+/// The compiler jobs, of `each` bytes, that `bytes` hold.
+fn jobs_on(bytes: u64, each: u64) -> u32 {
+    u32::try_from(bytes / each.max(1)).unwrap_or(u32::MAX)
 }
 
 fn is_suite(work: Long) -> bool {

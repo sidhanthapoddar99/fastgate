@@ -30,7 +30,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use table::{Answer, Ask, Long, Room, Table};
 pub use table::{Busy, Lack};
-pub(crate) use table::{Next, Takes};
+pub(crate) use table::{Grows, Next, Takes};
 use tokens::{Pipe, Tokens};
 
 /// The first refusal's reason, written once and never replaced, so it is read without the lock.
@@ -190,8 +190,7 @@ pub(crate) struct Line<'t> {
     place: u32,
     /// The memory it leaves free for a case of another target.
     beside: u64,
-    /// Whether its jobs can change while it runs.
-    grows: bool,
+    grows: Grows,
     since: Instant,
     granted: bool,
 }
@@ -206,8 +205,8 @@ impl Line<'_> {
         self
     }
 
-    /// Without `grows`, the build keeps the jobs it starts with.
-    pub(crate) fn growing(mut self, grows: bool) -> Self {
+    /// Whether the build's jobs can change while it runs.
+    pub(crate) fn growing(mut self, grows: Grows) -> Self {
         self.grows = grows;
         self
     }
@@ -341,7 +340,7 @@ impl Turns {
             member,
             place,
             beside: CASE_BYTES,
-            grows: true,
+            grows: Grows::Perhaps,
             since: Instant::now(),
             granted: false,
         }

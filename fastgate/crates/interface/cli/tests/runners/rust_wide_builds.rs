@@ -204,13 +204,14 @@ fn run_with(sample: &Sample, targets: &[&str], extra: &[(&str, &str)]) -> Value 
 }
 
 /// A gate over every target with eight threads and `memory`.
-fn gate(sample: &Sample, memory: &str) {
+fn gate(sample: &Sample, memory: &str) -> Value {
     let limits = ["--max-threads", "8", "--max-memory", memory];
     let args = [&["gate", "--test-all", "--json"], &limits[..]].concat();
     let home = sample.home.path().join("fastgate");
     let settings = [FIXED_QUEUE, LIGHT_JOBS];
     let (doc, exit) = fixture::run_json(sample.dir.path(), &home, &args, &settings);
     assert_eq!(exit, 0, "{doc}");
+    doc
 }
 
 /// `peer` has half the threads until six build jobs ended. Once it is done nothing else can use

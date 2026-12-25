@@ -91,6 +91,39 @@ fn a_build_beside_a_peer(sample: &Sample, wide: usize) -> (Value, usize, usize, 
     (doc, most(&before, 0.0), most(&jobs, ended), jobs)
 }
 
+/// The three cases of `early` go on until `late` builds, whose recipe ends once all of them run. 9 GiB
+/// fund three compiler jobs, or two beside those cases. The build gets its third as they end.
+#[test]
+fn a_build_starts_beside_cases_that_wait_and_grows_as_they_end() {
+    if guard_off() {
+        return;
+    }
+    let config = format!(
+        "{}{}needs = ['wait']\n[step.wait]\ncommand = ['sh', '-c', \
+        'until [ -e 0 ] && [ -e 1 ] && [ -e 2 ]; do sleep 0.05; done']\n",
+        rust("early"),
+        rust("late")
+    );
+    let sample = workspace(&config, &[("early", 0, 3), ("late", 8, 1)]);
+    let root = sample.dir.path();
+    cases_wait_for_builds(root, "early", ("late", 8));
+    let lib = fs::read_to_string(root.join("early/src/lib.rs")).expect("a source");
+    let begun = |lib: String, n| {
+        let from = format!("fn case{n}() {{");
+        lib.replace(
+            &from,
+            &format!("{from} std::fs::write(\"../{n}\", \"\").unwrap();"),
+        )
+    };
+    write(root, "early/src/lib.rs", &(0..3).fold(lib, begun));
+    let doc = gate(&sample, "9GiB");
+    let told = &target(&doc["rungs"][2]["details"], "late")["compiler_jobs"];
+    assert_eq!((&told["start"], &told["most"]), (&2.into(), &3.into()));
+    let (jobs, cases) = (spans(root, "build-times"), spans(root, "case-times"));
+    assert_eq!((jobs.len(), most(&jobs, 0.0)), (8, 3), "{jobs:?}");
+    assert!(most_held(&jobs, &cases) <= 9.0, "{jobs:?}, {cases:?}");
+}
+
 /// A project that asks for fewer compiler jobs than the run has threads by then gets those.
 #[test]
 fn a_build_grows_no_further_than_the_job_count_of_the_project() {
