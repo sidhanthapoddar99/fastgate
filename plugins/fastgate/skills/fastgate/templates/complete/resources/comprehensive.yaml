@@ -56,6 +56,10 @@ services:
     reuse: false                    # a check that uses it runs every time; normal: true
 
   worker:
+    request: { WORKER_PORT: port }
+    env: { WORKER_URL: "http://127.0.0.1:{WORKER_PORT}" }
+    export: [WORKER_URL]
+    reads: []
     run:
       - run: [bin/worker]
         background: true            # it keeps running: fastgate watches it and ends it, so it

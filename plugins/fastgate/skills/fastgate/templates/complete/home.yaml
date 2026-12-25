@@ -33,7 +33,7 @@ retention:                          # how long the store keeps things
 
 log:                                # each run writes a log
   enabled: true
-  dir: ~/.fastgate/logs/all          # below the home's logs/; normal: one folder for each project
+  dir: /var/lib/fastgate/logs/all    # an absolute path below the home's logs/ (no ~); normal: one folder for each project
 
 vulnerabilities:                    # the lists of known holes on this computer
   enabled: true

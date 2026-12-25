@@ -109,7 +109,7 @@ A recipe that needs a database while it runs starts one itself, because a recipe
 - **Two ways are two blocks.** When a dev and a release build write to two folders, write two blocks.
 - **Two blocks that write the same file are an error**, and so is a recipe and a service that touch the same file when one of them writes it. Neither waits for the other, so make the file in one of them.
 - **A check starts as soon as the recipes that it names have ended**, and one that names none starts at once, beside them. So name the recipe in every check that opens one of its files, also when that check found the file by luck so far. A `custom` whose command or script names such a file, and not the recipe, can't run (FG6024, and FG2013 in `fastgate check`). For a test group, run `fastgate check --reads <check>`: it gives the `recipes:` line.
-- **Lint and format wait for no recipe**, so commit a generated file that they need, or leave it out with `except`.
+- **Lint and format wait for no recipe**, so commit a generated file that they need, or leave it out with `except`. Only Rust's Clippy, which is lint and type check in one run, waits for `typecheck.recipes` (unless `typecheck: false`).
 - **A block does not see your shell**, only `PATH`, `HOME` and a few more, and its own `env` (`02_config.md` § The variables that a check sees).
 - **Another worktree makes its own files.** fastgate keeps no copy of them.
 - When a block fails, each check that needs it can't run (FG6025), and the run exits 3. The others go on.

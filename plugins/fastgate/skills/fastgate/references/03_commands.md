@@ -132,7 +132,7 @@ Both exit 0 when no change needed a check. When a change reaches a `custom` lint
 ## Services
 
 - `fastgate resources status` lists the services that fastgate started and still keeps, with their memory and who uses them. It asks no service whether it works.
-- `fastgate resources gc` ends those that no run uses, of every project in this home. With no free thread it exits 3: run it again later. When a command fails, the service stays listed; put right what the message names and run it again.
+- `fastgate resources gc` ends those that no run uses, of every project in this home. It needs no thread and waits for no place in the queue. When a command fails, the service stays listed; put right what the message names and run it again.
 - Each home keeps its own. A trial with its own `FASTGATE_HOME` leaves its services there, so run `FASTGATE_HOME=<that home> fastgate resources gc` before you delete the folder. Once it is gone, no command can end them.
 
 ## Reading results afterwards

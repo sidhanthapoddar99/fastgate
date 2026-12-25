@@ -56,7 +56,7 @@ A check that reads what Git does not track, such as an ignored `.env`, asks a da
 | Python | Ruff, for lint and format; mypy or ty | lint and types come by themselves. The format is a `custom` (`20_boundaries.md` § Python) |
 | Rust | rustfmt, Clippy | they come by themselves |
 | TypeScript | Oxlint, oxfmt, tsc | they come by themselves; `bun check` can stand in for tsc |
-| Go | gofmt, golangci-lint (with `go vet` and gocyclo) | a `custom` each: `run: 'test -z "$(gofmt -l .)"'` with `type: format`, because `gofmt -l` exits 0 even when it lists files, and `run: [golangci-lint, run, ./...]` with `type: lint` |
+| Go | gofmt, golangci-lint (with `go vet` and gocyclo) | a `custom` each: `run: [sh, -c, 'test -z "$(gofmt -l .)"']` with `type: format`, because `gofmt -l` exits 0 even when it lists files, and `run: [golangci-lint, run, ./...]` with `type: lint` |
 
 Keep each app's lint config in the app, because an app lifted out of the repository must still lint: `[tool.ruff]` in `pyproject.toml`, `.oxlintrc.json` beside `package.json`, `clippy.toml` beside `Cargo.toml`, `.golangci.yml` beside `go.mod`. Keep repository-wide tools, such as `knip.json`, at the root. A linter run without its config reports only its defaults, and Ruff's defaults hold no complexity rule.
 

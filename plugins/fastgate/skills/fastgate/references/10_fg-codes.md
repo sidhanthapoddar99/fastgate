@@ -102,7 +102,7 @@ A warning never changes the exit code. `fastgate explain` may print exit 2 or 3 
 | FG2058 | a file in `.fastgate/local/` changes what the gate of a commit runs | Move the change into the shared config, or out of the local file before a merge |
 | FG2059 | Git ignores a file of the config | Correct `.gitignore`, or `git add -f` the file |
 | FG2061 | no group uses this service | Check the spelling |
-| FG2062 | a service has no `reads`, and nobody can see what its script or program opens | Name in `reads` what it opens, or write `reads: []` when it opens nothing else |
+| FG2062 | a service misses something important: `reads` (when fastgate can't see what its command opens), `cleanup`, `export`, `cleanup` under `refresh` for `refresh: each-test`, or `-p` on `docker compose` | Fix what the message names; write `reads: []` when a command opens nothing besides what it names |
 | FG2063 | the build or the type check reads a file that the boundary does not have, such as one that `include_str!` names or a type of another boundary | Add it to `reads`, or its boundary to `uses`. Until then a new machine checks nothing for an edit to it |
 | FG2068 | a Python, TypeScript or JavaScript test imports a file of a boundary that its own does not use, or of none | Write the line that the message names, `uses` or `reads`. Until then an edit to that file leaves the old pass standing. Only `fastgate check` looks for it, not the gate |
 | FG2064 | a `custom` calls `ctest`, so its pass counts no header | Give the boundary `language: c` |
