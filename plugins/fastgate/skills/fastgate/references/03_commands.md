@@ -126,9 +126,9 @@ Runs four rungs in order, under one share of the machine:
 
 ## `fastgate lint` and `fastgate typecheck`
 
-Each runs one rung of the gate alone, with the built-in tools only. Neither edits a file. `fastgate lint` checks lint and format of the changed files, and `fastgate typecheck` the whole code of each part that a change reaches. `fastgate lint api` keeps to one boundary. A change to a tool's settings makes it check everything.
+Each runs one rung of the gate alone, both the built-in tools and the project's own `custom` commands of that kind (`type: lint` or `format` for `lint`, `type: typecheck` for `typecheck`). Neither edits a file. `fastgate lint` checks lint and format of the changed files, and `fastgate typecheck` the whole code of each part that a change reaches. `fastgate lint api` keeps to one boundary. A change to a tool's settings makes it check everything.
 
-Both exit 0 when no change needed a check. When a change reaches a `custom` lint or type check, they exit 3 (FG9014) and name `fastgate gate`, which runs it. So prove a change with `fastgate gate`.
+Both exit 0 when no change needed a check.
 
 ## Services
 

@@ -65,10 +65,10 @@ fn outside_changes_never_widen_lint_or_select_an_automatic_unit() {
         )
         .unwrap()
         .units;
-        assert_eq!(named.len(), usize::from(!changes.paths.is_empty()));
+        assert_eq!(named.units.len(), usize::from(!changes.paths.is_empty()));
         let owned = changes.paths.iter().any(|path| path == "app/a.py");
         assert_eq!(selected.len(), usize::from(owned));
-        for pick in named.iter().chain(&selected) {
+        for pick in named.units.iter().chain(&selected) {
             assert_eq!(pick.name, LINT);
             assert!(matches!(pick.scope, UnitScope::Changed), "{changes:?}");
         }

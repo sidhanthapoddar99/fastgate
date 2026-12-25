@@ -182,10 +182,6 @@ fn picks<const N: usize>(
                     &unverified,
                     &configs,
                 )
-                .map(|units| Selected {
-                    units,
-                    commands: Vec::new(),
-                })
             } else {
                 selected(
                     kind,
@@ -351,18 +347,6 @@ pub(in crate::commands) fn no_unit(kind: Kind, loaded: &Loaded) -> Option<spec::
 }
 
 impl Pick {
-    /// Refuses a pick that selected a command unit, because only the test runner runs one, which
-    /// `fastgate gate` starts and a lone `fastgate lint` or `typecheck` does not.
-    pub(in crate::commands) fn require_native(self, kind: Kind) -> Result<Self, Failure> {
-        match self.commands.first() {
-            Some(name) => Err(failure(format!(
-                "selected target `{name}` is a command of the project, not a {} that fastgate knows; `fastgate gate` runs it, and `fastgate run {name}` runs it alone",
-                kind.label()
-            ))),
-            None => Ok(self),
-        }
-    }
-
     pub(in crate::commands) fn require_gate_coverage(
         mut self,
         loaded: &Loaded,
@@ -508,15 +492,38 @@ fn named(
     unsure: bool,
     unverified: &[UnverifiedInput],
     configs: &ConfigInputs,
-) -> Result<Vec<UnitPick>, Failure> {
-    if !on_rung(kind, loaded, target) || !loaded.config.checks.contains_key(target) {
+) -> Result<Selected, Failure> {
+    if !on_rung(kind, loaded, target) {
         return Err(Diagnostic::error(
             &fastgate_diag::codes::run::UNKNOWN_TARGET,
             format!("no {} check is named `{target}`", kind.label()),
         )
         .into());
     }
-    let tool = loaded.config.checks[target].unit.tool;
+    let Some(check) = loaded.config.checks.get(target) else {
+        if !loaded.config.runs.contains_key(target) {
+            return Err(Diagnostic::error(
+                &fastgate_diag::codes::run::UNKNOWN_TARGET,
+                format!("no {} check is named `{target}`", kind.label()),
+            )
+            .into());
+        }
+        let full = unsure
+            || !configs.global.is_empty()
+            || unverified
+                .iter()
+                .any(|input| input.targets.contains(target));
+        let commands = if !full && changes.paths.is_empty() {
+            Vec::new()
+        } else {
+            vec![target.to_owned()]
+        };
+        return Ok(Selected {
+            units: Vec::new(),
+            commands,
+        });
+    };
+    let tool = check.unit.tool;
     let full = unsure
         || !configs.global.is_empty()
         || (tool != fastgate_workspace::check::Tool::Rustfmt
@@ -525,12 +532,15 @@ fn named(
             .iter()
             .any(|input| input.targets.contains(target));
     if !full && changes.paths.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Selected::default());
     }
-    Ok(vec![UnitPick::new(
-        target.to_owned(),
-        full || kind.whole_unit() || tool == fastgate_workspace::check::Tool::Clippy,
-    )])
+    Ok(Selected {
+        units: vec![UnitPick::new(
+            target.to_owned(),
+            full || kind.whole_unit() || tool == fastgate_workspace::check::Tool::Clippy,
+        )],
+        commands: Vec::new(),
+    })
 }
 
 /// Whether the rung has a unit to pick: a native one, or a command unit that a change or a full

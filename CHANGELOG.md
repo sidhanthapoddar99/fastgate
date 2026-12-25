@@ -11,6 +11,7 @@ Fixed
 - `fastgate check` now reports a missing `bunfig` file relative to the folder where the tests run (skipping files made by a recipe), and the skill template and docs match that path.
 - `except` covering a whole Cargo package now removes that package from Clippy's lint and type check calls.
 - `fastgate run <boundary>` now leaves out groups with `when: asked`, naming them in one line as `fastgate gate` does, and exits 2 naming them when every group in the boundary has `when: asked` (start them by full name or with `fastgate run --all`).
+- `fastgate lint` and `fastgate typecheck` now run `custom` commands of that kind (`type: lint`, `format`, `typecheck`) alongside built-in checks instead of stopping with FG9014.
 
 ## 0.9.1
 
