@@ -48,6 +48,10 @@ pub struct ServiceDef {
     /// The definitions of the services that start before it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub depends_on: Vec<Sourced<String>>,
+    /// Whether it says what its scripts open, also when that is nothing. It changes no run, so it
+    /// is in no pass.
+    #[serde(skip)]
+    pub has_reads: bool,
     /// Files that its commands write into the project, so only this checkout can use it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub writes: Vec<Sourced<String>>,
@@ -85,6 +89,30 @@ impl ServiceDef {
                 .map_err(|why| ((*name).clone(), why))?;
         }
         Ok(known)
+    }
+
+    /// `text` with each `{name}` whose value is known before the service starts. The others stay as
+    /// they are written, such as a port that it asks for.
+    pub fn filled(&self, project: &str, text: &str) -> String {
+        self.fill(project, text, &mut Vec::new())
+    }
+
+    fn fill<'a>(&'a self, project: &str, text: &'a str, open: &mut Vec<&'a str>) -> String {
+        let filled = super::words::expand(text, |name| {
+            let env = self.env.get_key_value(name);
+            let env = env.map(|(name, text)| (name, &text.value));
+            Ok(match self.args.get_key_value(name).or(env) {
+                _ if name == PROJECT => project.to_owned(),
+                Some((name, text)) if !open.contains(&name.as_str()) => {
+                    open.push(name);
+                    let value = self.fill(project, text, open);
+                    open.pop();
+                    value
+                }
+                _ => format!("{{{name}}}"),
+            })
+        });
+        filled.unwrap_or_else(|_| text.to_owned())
     }
 
     /// Whether `{name}` has a value here.

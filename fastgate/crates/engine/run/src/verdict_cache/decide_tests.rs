@@ -381,7 +381,7 @@ fn keys_and_each_build(
             action(loaded, (target, of), (&steps, &none), built).expect("a Rust target's action");
         let keyed = KeyedRun {
             action: &action,
-            settings: &settings(of),
+            settings: &settings(loaded, target, of),
             environment: &environment,
             configs: &run.configs,
             inputs: before.inputs().stamps(),

@@ -124,7 +124,7 @@ impl Stopped<'_> {
         };
         let more = match self.asked.checkout_cap.memory {
             Some(_) => "A larger `--max-memory` allows it more",
-            None => "A smaller `[reserve] memory` in the global config allows it more",
+            None => "A smaller `reserve.memory` in `~/.fastgate/fastgate.yaml` allows it more",
         };
         let (next, or) = match self.fewer() {
             Some((had, next)) if recorded => {
@@ -132,7 +132,7 @@ impl Stopped<'_> {
                 (next, "")
             }
             Some(_) => {
-                let or = ", and `parallel = false` on a target runs its tests one after another";
+                let or = ", and `parallel: false` for a check runs its tests one after another";
                 (String::new(), or)
             }
             None => Default::default(),

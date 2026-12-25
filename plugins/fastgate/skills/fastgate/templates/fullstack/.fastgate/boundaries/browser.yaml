@@ -1,0 +1,15 @@
+# The browser tests start both apps, so an edit in either one reaches them.
+paths: [frontend/e2e/**]
+uses: [backend, frontend]
+
+custom:
+  e2e:                              # fastgate run browser.e2e
+    description: The shop in a real browser
+    type: test
+    root: frontend
+    run: [bun, run, test:e2e]
+    recipes: [types]
+    resources: [database, cache]    # all services of these two files
+    limit: 30m
+    when: asked                     # slow, so only when someone names it
+    reuse: false                    # it also depends on time and on the machine's load

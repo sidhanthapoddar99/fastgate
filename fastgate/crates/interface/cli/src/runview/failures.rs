@@ -279,8 +279,8 @@ fn cause(text: &str, why: Option<Why>) -> (Option<String>, Vec<String>, bool) {
     if cause.is_empty() && why != Some(Why::Flaky) {
         cause.push(
             match why {
-                Some(Why::OverBudget) => "it passed, but over its time budget",
-                Some(Why::TimedOut) => "stopped at its time cap: three times its budget",
+                Some(Why::OverBudget) => "it passed, but took longer than its `case-limit`",
+                Some(Why::TimedOut) => "stopped at its time cap: three times its `case-limit`",
                 Some(Why::NoResult) => "selected, but the runner reported no result for it",
                 _ => "it failed with no output",
             }

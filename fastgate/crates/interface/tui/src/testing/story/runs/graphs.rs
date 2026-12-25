@@ -114,7 +114,7 @@ fn never_began(target: &str) -> CommandFailure {
         why: None,
         location: None,
         cause: vec![format!(
-            "target `{target}` did not run: step `{RED}` failed"
+            "target `{target}` did not run: recipe `{RED}` failed"
         )],
         same_cause: 0,
         same_cases: Vec::new(),

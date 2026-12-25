@@ -20,15 +20,15 @@ pub(crate) const SPEC: Spec = Spec {
         path: "why",
         examples: &[
             Example {
-                run: "fastgate why t --config fastgate.toml --tier heavy --budget 1m",
+                run: "fastgate why api.unit --config .fastgate/fastgate.yaml --case-limit 1m --limit 30m",
                 does: "Explain whether the default selection runs target t",
             },
             Example {
-                run: "fastgate why t --changed HEAD",
+                run: "fastgate why api.unit --changed HEAD",
                 does: "Show the changed path and rule that reach t, when one does",
             },
             Example {
-                run: "fastgate why t --run 4f2a9c01d7be",
+                run: "fastgate why api.unit --run 4f2a9c01d7be",
                 does: "Explain t from what that run kept, or say that nothing is kept",
             },
         ],

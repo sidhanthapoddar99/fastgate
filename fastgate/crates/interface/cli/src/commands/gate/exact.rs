@@ -265,7 +265,7 @@ pub(super) fn local_changes(args: &ArgMatches, loaded: &Loaded) -> Option<Diagno
             );
         }
         if layer.tree.at(&["gate"]).is_some() {
-            named.insert("the `[gate]` settings".to_owned());
+            named.insert("the `gate` settings".to_owned());
         }
     }
     if named.is_empty() {

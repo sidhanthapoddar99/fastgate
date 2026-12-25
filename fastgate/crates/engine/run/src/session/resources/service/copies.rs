@@ -17,8 +17,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// How many times as many copies as tests can run at once are made ahead, at most.
-const AHEAD: u32 = 4;
+/// How long a group makes none ahead after it found the service's stock full.
+const FULL: Duration = Duration::from_millis(50);
 
 /// The copies of one service that a group of tests takes, one for each test.
 pub(in crate::session::resources) struct Shelf {
@@ -40,8 +40,10 @@ struct State {
     /// Whether a command may still run.
     unsure: bool,
     opening: bool,
-    ready: VecDeque<Fresh>,
+    ready: VecDeque<Ready>,
     making: u32,
+    /// Until when no copy is made ahead, because the service has enough of them.
+    full: Option<Instant>,
     /// The tests that wait for a copy now.
     waiting: u32,
     /// The tests that will still ask, when somebody said how many there are.
@@ -56,11 +58,19 @@ struct State {
     waited: Duration,
 }
 
+/// A copy made ahead keeps its place in the service's stock until a test takes it.
+struct Ready {
+    copy: Fresh,
+    _stock: Option<FileLock>,
+}
+
 /// The running service, as the group's hands use it.
 struct Open {
     /// Holds the service for the group, with the files of its copies.
     hold: Hold,
     places: Places,
+    /// The copies that may wait for a test, over all groups and runs.
+    stock: Places,
 }
 
 /// A copy in the hands of one test, with its place at the service.
@@ -72,17 +82,40 @@ pub(in crate::session::resources) struct Taken {
 
 enum Work {
     Open,
-    Make(u32),
+    /// So many copies, of which some are for tests that wait already.
+    Make(u32, u32),
     End(Fresh),
 }
 
 impl State {
     /// How many copies to begin now.
     fn wanted(&self) -> u32 {
-        let left = self.left.map_or(self.ahead, |left| left.min(self.ahead));
+        let ahead = if self.full.is_some() { 0 } else { self.ahead };
+        let left = self.left.map_or(ahead, |left| left.min(ahead));
         let there = u32::try_from(self.ready.len()).unwrap_or(u32::MAX);
         left.max(self.waiting)
             .saturating_sub(there.saturating_add(self.making))
+    }
+
+    /// How many of the copies to begin now are for tests that wait already.
+    fn missing(&self) -> u32 {
+        let there = u32::try_from(self.ready.len()).unwrap_or(u32::MAX);
+        self.waiting
+            .saturating_sub(there.saturating_add(self.making))
+    }
+
+    fn make(&mut self, count: u32) -> Option<Work> {
+        let missing = self.missing().min(count);
+        self.making += count;
+        Some(Work::Make(count, missing))
+    }
+
+    /// Earlier runs had this many tests, or none when nobody knows. No more copies are made ahead
+    /// than that until somebody says how many tests there are now.
+    fn usual(&mut self, tests: usize) {
+        if tests > 0 {
+            self.ahead = self.ahead.min(tests.try_into().unwrap_or(u32::MAX));
+        }
     }
 
     /// The next thing to do. Ends wait while copies are missing, but for one hand.
@@ -94,22 +127,20 @@ impl State {
             self.opening = true;
             return Some(Work::Open);
         }
+        self.full = self.full.filter(|until| Instant::now() < *until);
         let wanted = match over || self.fault.is_some() {
             true => 0,
             false => self.wanted(),
         };
         let first = self.making == 0 || self.waiting > self.making;
         if wanted > 0 && first {
-            let count = if several { wanted } else { 1 };
-            self.making += count;
-            return Some(Work::Make(count));
+            return self.make(if several { wanted } else { 1 });
         }
         if let Some(copy) = self.used.pop_front() {
             return Some(Work::End(copy));
         }
         if wanted > 0 && !several {
-            self.making += 1;
-            return Some(Work::Make(1));
+            return self.make(1);
         }
         None
     }
@@ -141,6 +172,11 @@ impl Shelf {
         }
     }
 
+    /// Says how many tests the group had in earlier runs.
+    pub(in crate::session::resources) fn usual(&self, tests: usize) {
+        lock(&self.state).usual(tests);
+    }
+
     /// Says how many of the group's tests will ask for a copy.
     pub(in crate::session::resources) fn expect(&self, tests: usize) {
         lock(&self.state).left = Some(tests.try_into().unwrap_or(u32::MAX));
@@ -163,14 +199,10 @@ impl Shelf {
         let hand = Hand::new(batch, self);
         let mut state = lock(&self.state);
         state.waiting += 1;
-        if state.ready.is_empty() && state.open.is_some() {
-            let most = self.width.saturating_mul(AHEAD);
-            state.ahead = state.ahead.saturating_mul(2).min(most);
-        }
         self.changed.notify_all();
         let copy = loop {
-            if let Some(copy) = state.ready.pop_front() {
-                break Ok(copy);
+            if let Some(ready) = state.ready.pop_front() {
+                break Ok(ready.copy);
             }
             if let Some(why) = state.fault.clone() {
                 let again = std::mem::replace(&mut state.told, true);
@@ -241,7 +273,9 @@ impl Shelf {
         self.over.store(true, Ordering::Release);
         let mut state = lock(&self.state);
         let unused = std::mem::take(&mut state.ready);
-        state.used.extend(unused);
+        state
+            .used
+            .extend(unused.into_iter().map(|ready| ready.copy));
         drop(state);
         self.changed.notify_all();
     }
@@ -265,11 +299,18 @@ impl Shelf {
 mod tests {
     use super::*;
 
+    fn ready_one() -> Ready {
+        Ready {
+            copy: Fresh::default(),
+            _stock: None,
+        }
+    }
+
     #[test]
     fn no_more_copies_are_begun_than_tests_can_still_take() {
         let state = |left, ready: usize, making, waiting| State {
             left,
-            ready: vec![Fresh::default(); ready].into(),
+            ready: std::iter::repeat_with(ready_one).take(ready).collect(),
             making,
             waiting,
             ahead: 8,
@@ -286,6 +327,26 @@ mod tests {
             (state(Some(0), 0, 0, 1), 1),
         ] {
             assert_eq!(state.wanted(), wanted);
+        }
+        // With a full stock, only the tests that wait already get a copy.
+        let mut full = state(None, 0, 1, 3);
+        full.full = Some(Instant::now());
+        assert_eq!((full.wanted(), full.missing()), (2, 2));
+    }
+
+    #[test]
+    fn copies_made_before_the_tests_are_known_follow_earlier_runs() {
+        for (earlier, wanted) in [(0, 40), (2, 2), (300, 40)] {
+            let mut state = State {
+                ahead: 40,
+                ..State::default()
+            };
+            state.usual(earlier);
+            assert_eq!(state.wanted(), wanted);
+            // More tests than before wait for no more than their turn.
+            state.left = Some(50);
+            state.waiting = 5;
+            assert_eq!(state.wanted(), wanted.max(5));
         }
     }
 }

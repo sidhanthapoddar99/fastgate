@@ -1,0 +1,10 @@
+paths: [CMakeLists.txt, cmake/**, src/**, include/**, tests/**]
+language: c                         # C and C++
+
+test:
+  unit:
+    flags: [-LE, slow]              # words for CTest: without the label `slow`
+  slow:                             # fastgate run shop.slow
+    flags: [-L, slow]
+    case-limit: 10m
+    when: asked

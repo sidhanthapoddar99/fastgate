@@ -16,29 +16,29 @@ fastgate finds both by itself: each run measures what its tests used, and the ne
 
 When a suite is slow, do not look for a number to raise. `fastgate analyze` says whether it waited, built or tested (`19_analyze.md`). Say these three things instead, where fastgate cannot know them:
 
-- `parallel = true` on a `command` target whose script reads `FASTGATE_LEASE_THREADS`, because fastgate sees only the command line;
-- `parallel = false` on a test target whose tests share one thing, such as a port or a folder;
-- room for every worker in a service that the target starts itself (`06_queue-and-status.md` § Limits for one target).
+- `parallel: true` on a `custom` whose script reads `FASTGATE_LEASE_THREADS`, because fastgate sees only the command line;
+- `parallel: false` on a group whose tests share one thing, such as a port or a folder;
+- room for every worker in a service, or `at-once` in it (`18_resources.md`).
 
 ## Rules for fast verification
 
-These hold for every check a project adds, and above all for a command unit or a step the project writes itself.
+These hold for every check a project adds, and above all for a `custom` or a recipe that the project writes itself.
 
 - Inside one command, run the checks that compile nothing before any check that compiles, because a formatting slip found after a ten-minute build wastes the build. fastgate already orders its rungs this way.
 - Check prerequisites, such as a tool, a running engine or a free port, before a build starts, for the same reason.
 - Inside one command, build independent pieces at the same time, because one after another the command waits on the sum of their times, and side by side on the slowest.
-- Divide the threads fastgate grants a command, `FASTGATE_LEASE_THREADS` (`06_queue-and-status.md` § Limits for one target), between the lanes it starts, because four lanes that each take the whole grant start four times the compilers the queue allowed.
+- Divide the threads fastgate grants a command, `FASTGATE_LEASE_THREADS` (`06_queue-and-status.md` § Threads and memory), between the lanes it starts, because four lanes that each take the whole grant start four times the compilers the queue allowed.
 - When a project's own command keeps a built artifact between runs, reuse it only when every input matches: the source, the toolchain, the profile, the features and every variable that enters the build. A mismatch rebuilds, because an artifact built from other inputs proves nothing about this change. Leave out what does not change the output, such as the job count, so it causes no needless rebuild.
-- Build the release profile only for a test that must run the shipped bytes, and give it a target of its own whose pass is reused. Every other check builds the dev profile with incremental compilation on, because fat LTO and one codegen unit run on one core.
-- Keep the default suite of each app under about a minute warm. Put a test that needs more, such as a large corpus or a long fuzz, in an opt-in target, because the default suite runs on every change that reaches the app.
-- Keep each failure whole and each green small. A command unit prints its counts when it passes and its whole finding when it fails, because a cut failure cannot be diagnosed and passing lines spend a reader's attention on nothing.
+- Build the release profile only for a test that must run the shipped bytes, and give it a group of its own whose pass is reused. Every other check builds the dev profile with incremental compilation on, because fat LTO and one codegen unit run on one core.
+- Keep the default suite of each app under about a minute warm. Put a test that needs more, such as a large corpus or a long fuzz, in a group with `when: asked` or `change`, because the default suite runs on every change that reaches the app.
+- Keep each failure whole and each green small. A `custom` prints its counts when it passes and its whole finding when it fails, because a cut failure cannot be diagnosed and passing lines spend a reader's attention on nothing.
 - Let the exit status decide the result, never the text, because a tool's wording changes between versions.
 - Measure one variable at a time, and say which build was cold, which warm, and which ran after one edit, because the three answer different questions and a time without its cache state cannot be compared. `fastgate times` gives each case's history.
 - Run each check once for each set of inputs. When a later step asks for a check that already passed on the same files, read its stored pass instead, because its result cannot change.
 
 ## Rust builds that write less
 
-fastgate's built-in Rust runner already builds tests with no debug info (`[rust.test.profile] debug`, default `0`) and shares build folders between linked worktrees (`[rust.test] share-builds`), so these settings change its runs only under `debug = "project"` (`02_config.md` § Rust targets). They matter for every other Cargo build: plain `cargo test`, rust-analyzer, and a command target or step that calls Cargo. Put these two sections in the root `Cargo.toml` of every Rust workspace:
+fastgate already builds Rust tests with no debug info (`profile: { debug: 0 }` in `.fastgate/languages/rust.yaml`) and shares build folders between worktrees (`share-builds`), so these settings change its runs only under `debug: project` (`20_boundaries.md` § Rust). They matter for every other Cargo build: plain `cargo test`, rust-analyzer, and a `custom` or a recipe that calls Cargo. Put these two sections in the root `Cargo.toml` of every Rust workspace:
 
 ```toml
 # The test profile inherits dev. A panic or a backtrace still names the file and line, because
@@ -70,6 +70,6 @@ required-features = ["heavy-tests"]   # without the feature, cargo neither build
 
 ## Database suites
 
-- One PostgreSQL server takes about 175 new connections a second through Docker Desktop's port forward. The forward opens a new connection from its VM for each one, the VM has about 10,500 source ports per container address, and a closed connection holds its port for 60 s. Eight workers opening about 420 connections a second through one server used the ports up in about 25 s, and every later connection closed before PostgreSQL saw it: psycopg reported `server closed the connection unexpectedly`, and sqlx `unexpected response from SSLRequest: 0x00`. Above about 175 a second, reuse connections, such as one pool per worker, or raise `shards` on the `[database.<name>]` table.
-- A server under a large suite takes about 200 to 260 MiB, and a small suite's about 75 to 125 MiB. The server is a container, so the queue's memory grant does not bind it.
-- Each pytest-xdist worker adds a server start and a migration, which only a suite that runs for many seconds repays. A suite of a few dozen fast database tests runs fastest in one process on one copy: a `command` target with `database`, such as `command = [".venv/bin/pytest", "tests/db"]`.
+- One PostgreSQL server takes about 175 new connections a second through Docker Desktop's port forward. The forward opens a new connection from its VM for each one, the VM has about 10,500 source ports per container address, and a closed connection holds its port for 60 s. Eight workers opening about 420 connections a second through one server used the ports up in about 25 s, and every later connection closed before PostgreSQL saw it: psycopg reported `server closed the connection unexpectedly`, and sqlx `unexpected response from SSLRequest: 0x00`. Above about 175 a second, reuse connections, such as one pool per worker, or start two servers, each for a part of the groups.
+- A server under a large suite takes about 200 to 260 MiB, and a small suite's about 75 to 125 MiB. Hold it to `$FASTGATE_MEMORY`, because the queue's grant does not bind a container.
+- A server of its own for each worker of a test program costs a start and a migration each. One server with a copy for each test costs milliseconds.

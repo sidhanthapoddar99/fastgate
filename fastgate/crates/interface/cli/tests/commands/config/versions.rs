@@ -1,7 +1,7 @@
 //! `[general] min-version` in both directions: the release a config was written for, against
 //! this fastgate and the oldest config it reads.
 
-use super::{Project, TARGET, migrate, stderr};
+use super::{Project, TARGET, stderr};
 use crate::common::product_version;
 use fastgate_workspace::config::OLDEST_CONFIG;
 
@@ -25,12 +25,6 @@ fn a_config_written_for_an_older_release_than_this_reads_stops_until_migrated() 
         )),
         "{err}"
     );
-    let (doc, code, text) = migrate(&p, &[]);
-    assert_eq!(code, Some(0), "{doc}");
-    let raised = format!("min-version = \"{}\"", product_version());
-    assert!(text.contains(&raised), "{text}");
-    let out = p.run(&["check"], &[]);
-    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
 }
 
 #[test]

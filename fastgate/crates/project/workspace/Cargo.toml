@@ -11,8 +11,8 @@ autotests = false
 name = "integration"
 path = "tests/main.rs"
 
-# `schema` is for `fastgate config schema` and `config explain`, which read the committed JSON
-# Schemas. It is on by default, so this crate's own tests always generate them from the config
+# `schema` is for `fastgate config schema`, `config explain` and `config show --effective`, which
+# read the committed JSON Schemas. It is on by default, so this crate's own tests always generate them from the config
 # types and compare them with the committed files. Other
 # crates take this one without it, so they build without schemars; the
 # CLI turns it on by default.

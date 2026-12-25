@@ -250,6 +250,16 @@ pub(in crate::commands) fn waived_text(kind: &str, waived: &[Waived]) -> String 
     )
 }
 
+/// One line per unit of another rung that a lone command ran, because it does this rung's work too.
+pub(super) fn stand_in_text(kind: Kind, loaded: &Loaded, results: &[UnitResult]) -> String {
+    use crate::runview::verdict::single_line;
+    let names = results.iter().map(UnitResult::name);
+    names
+        .filter(|name| lends(loaded, name, kind))
+        .map(|name| format!("  `{}` does the {} too\n", single_line(name), kind.name()))
+        .collect()
+}
+
 /// One line per borrowed unit: what the rung took from it. Names and paths print on one line.
 pub(in crate::commands) fn credit_text(
     kind: &str,

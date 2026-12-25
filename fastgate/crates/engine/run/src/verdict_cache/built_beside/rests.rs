@@ -9,8 +9,8 @@ use fastgate_diag::{Diagnostic, codes::run::MAY_NOT_FIT};
 use std::path::{Path, PathBuf};
 
 /// Between the words before it and after it, what a reason says of a new file.
-const NEW: &str = " appeared after the steps it needs had run, and a step that names no `inputs` may \
-                   have looked for it";
+const NEW: &str = " appeared after the recipes it needs had run, and a recipe that names no \
+                   `reads` may have looked for it";
 
 impl Run<'_> {
     /// What the pass of a target rests on beside [`Self::unread_beside`], where a step does not say
@@ -110,11 +110,11 @@ impl Run<'_> {
 fn reason(path: &str, (was_there, read): (bool, bool), hint: &str) -> String {
     match (was_there, read) {
         (true, true) => format!(
-            "{path} changed after the steps it needs had run, so no pass can say what they read"
+            "{path} changed after the recipes it needs had run, so no pass can say what they read"
         ),
         (true, false) => format!(
-            "{path} changed after the steps it needs had run, and a step that names no `outputs` \
-             may have made it"
+            "{path} changed after the recipes it needs had run, and a recipe that names no \
+             `writes` may have made it"
         ),
         (false, _) => format!("{path}{NEW}.{hint}"),
     }
@@ -125,9 +125,9 @@ fn read_and_changed(path: &str) -> Diagnostic {
     Diagnostic::warning(
         &MAY_NOT_FIT,
         format!(
-            "{path} changed after a step may have read it, so the results of the targets that need \
-             the step may not fit the files as they are now. Name what each step reads in its \
-             `inputs`: then only a file among them counts"
+            "{path} changed after a recipe may have read it, so the results of the targets that \
+             need the recipe may not fit the files as they are now. Name what each recipe reads in \
+             its `reads`: then only a file among them counts"
         ),
     )
 }
@@ -137,9 +137,9 @@ fn made_and_changed(path: &str, hint: &str) -> Diagnostic {
     Diagnostic::warning(
         &MAY_NOT_FIT,
         format!(
-            "{path} changed after a step may have made it, so the results of the targets that need \
-             the step may not fit what it made.{hint} If a step makes it, let nothing else write \
-             it, or name it in the `outputs` of the step"
+            "{path} changed after a recipe may have made it, so the results of the targets that \
+             need the recipe may not fit what it made.{hint} If a recipe makes it, let nothing \
+             else write it, or name it in the `writes` of the recipe"
         ),
     )
 }
@@ -149,9 +149,9 @@ fn new_each_time(target: &str, path: &str) -> Diagnostic {
     Diagnostic::warning(
         &MAY_NOT_FIT,
         format!(
-            "{path} is new after the steps that `{target}` needs, as in the run before, so \
-             `{target}` keeps no pass: a step that names no `inputs` may have looked for it. Name \
-             what each step reads in its `inputs`: then only a file among them counts"
+            "{path} is new after the recipes that `{target}` needs, as in the run before, so \
+             `{target}` keeps no pass: a recipe that names no `reads` may have looked for it. Name \
+             what each recipe reads in its `reads`: then only a file among them counts"
         ),
     )
 }

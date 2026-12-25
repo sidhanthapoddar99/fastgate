@@ -84,7 +84,7 @@ fn rests(why: &str, c: &Checkout, change: impl FnOnce(&Checkout), costs: Option<
     };
     let said = said.unwrap_or_else(|| panic!("{why}: a pass would rest on it"));
     assert!(said.contains(&format!("`{path}`")), "{why}: {said}");
-    assert!(said.contains("`outputs`"), "{why}: {said}");
+    assert!(said.contains("`writes`"), "{why}: {said}");
     // The steps run a second time first, which may leave everything alone.
     assert_ne!(revision(&before, "a"), revision(&after, "a"), "{why}");
 }
@@ -156,7 +156,7 @@ fn naming_what_a_step_writes_again_keeps_the_pass() {
     }
     let costs = waits(&stage("outputs=['sub']", ""), AGAIN[0].2, true).unwrap_err();
     assert!(costs.why.contains("`gen`"), "{costs:?}");
-    assert!(costs.why.contains("`outputs`"), "{costs:?}");
+    assert!(costs.why.contains("`writes`"), "{costs:?}");
 }
 
 /// What such a file holds right after the step counts for the targets. But the step may have read a
@@ -344,7 +344,7 @@ fn settings_that_change_around_a_step_cost_the_pass() {
         home.path().display()
     );
     let settings = home.path().join(".gitconfig");
-    for (between, when) in [(true, "while the steps"), (false, "after the steps")] {
+    for (between, when) in [(true, "while the recipes"), (false, "after the recipes")] {
         let c = stage(&env, "");
         c.write("prepare", "git --version\n");
         fs::write(&settings, "").unwrap();

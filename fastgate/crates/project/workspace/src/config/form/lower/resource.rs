@@ -1,7 +1,6 @@
 //! From the files in `resources/` to the services of the model.
 
 use crate::config::de::Sourced;
-use crate::config::form::keys::boundary::Boundary;
 use crate::config::form::keys::resource::{Resource, Service};
 use crate::config::form::keys::words::{
     CommandLine, Fresh, Launch, ResourceOptions, ResourceUse, Text, Texts,
@@ -62,7 +61,7 @@ pub fn services(
 }
 
 /// The names that these services give the tests. An entry that names nothing is told elsewhere.
-fn exported<'a>(
+pub fn exported<'a>(
     files: &'a Files,
     uses: impl IntoIterator<Item = &'a Sourced<ResourceUse>>,
 ) -> BTreeSet<&'a str> {
@@ -76,39 +75,6 @@ fn exported<'a>(
     });
     let names = services.flat_map(|service| &service.value.export);
     names.map(|name| name.value.as_str()).collect()
-}
-
-/// The names that services give, seen from one check.
-pub(super) struct Served<'a> {
-    /// What its own services give.
-    pub(super) here: BTreeSet<&'a str>,
-    /// What any service of its boundary gives, and any service of the project. A variable of the
-    /// boundary or of the project that names one of them is left out where the check has no such
-    /// service.
-    pub(super) boundary: BTreeSet<&'a str>,
-    pub(super) project: BTreeSet<&'a str>,
-}
-
-impl<'a> Served<'a> {
-    pub(super) fn new(
-        files: &'a Files,
-        boundary: &'a Boundary,
-        own: impl IntoIterator<Item = &'a Sourced<ResourceUse>>,
-    ) -> Self {
-        let groups = boundary.test.iter().flat_map(BTreeMap::values);
-        let groups = groups.flat_map(|group| &group.value.resources);
-        let custom = boundary
-            .custom
-            .values()
-            .flat_map(|custom| &custom.value.resources);
-        let all = files.values().flat_map(|file| file.value.services.values());
-        let all = all.flat_map(|service| &service.value.export);
-        Self {
-            here: exported(files, own),
-            boundary: exported(files, boundary.resources.iter().chain(groups).chain(custom)),
-            project: all.map(|name| name.value.as_str()).collect(),
-        }
-    }
 }
 
 /// `value` at the place of `at`.
@@ -278,7 +244,7 @@ fn def(
         max_copies: None,
         memory: None,
         identity: None,
-        inputs: service.reads.clone(),
+        inputs: service.reads.clone().unwrap_or_default(),
         service: Some(special(file, own, service, around, faults)),
     }
 }
@@ -314,6 +280,7 @@ fn special(
         at_once: service.at_once.map(|most| most.value),
         group_at_once: None,
         depends_on: service.depends_on.into_iter().map(beside).collect(),
+        has_reads: service.reads.is_some(),
         writes: service.writes,
         root: None,
         keep: around.keep.iter().map(|name| name.value.clone()).collect(),

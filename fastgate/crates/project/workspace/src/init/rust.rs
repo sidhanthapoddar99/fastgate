@@ -2,7 +2,8 @@
 
 use super::links::Project;
 use super::tree::{folder, resolve, upward, within};
-use super::{Scan, blank, text};
+use super::{Scan, Suite, Tests};
+use crate::config::form::keys::words::Language;
 use crate::config::keys::target::Runner;
 use std::collections::BTreeMap;
 use toml::{Table, Value};
@@ -28,43 +29,19 @@ pub(super) fn find(scan: &mut Scan<'_>) {
             manifests.insert(folder(file), (file, manifest));
         }
     }
-    for (at, (file, manifest)) in &manifests {
+    for (at, (file, _)) in &manifests {
         let held = |other: &&&str| holder(other, &manifests) == *at;
         let members: Vec<_> = manifests.keys().filter(held).collect();
         if !members.contains(&at) {
             continue;
         }
-        // A target without a test is red for ever, and nothing in the manifest tells.
+        // A group without a test is red for ever, and nothing in the manifest tells.
         if members.iter().any(|member| tested(scan, member)) {
-            workspace(scan, file, manifest, members.len());
+            scan.suite(Language::Rust, file, Runner::Rust, Suite::default());
         } else {
-            scan.leave(file, "no test function found in its sources");
+            scan.add(Language::Rust, file, None, Tests::None);
         }
     }
-}
-
-fn workspace(scan: &mut Scan<'_>, file: &str, manifest: &Table, members: usize) {
-    let at = folder(file);
-    let mut config = blank(Runner::Rust);
-    if !at.is_empty() {
-        config.manifest = Some(text(file));
-        // Cargo and rustup read these from the working folder, not from the manifest's.
-        let local = [
-            "rust-toolchain.toml",
-            "rust-toolchain",
-            ".cargo/config.toml",
-        ];
-        if local.iter().any(|name| scan.tree.has(at, name)) {
-            config.cwd = Some(text(at));
-        }
-    }
-    let table = manifest.get("workspace").and_then(Value::as_table);
-    let defaults = table.and_then(|table| table.get("default-members"));
-    if members > 1 && (manifest.contains_key("package") || defaults.is_some()) {
-        // Plain Cargo would skip members here. The glob also takes a member that comes later.
-        config.packages = vec![text("*")];
-    }
-    scan.add("rust", file, config);
 }
 
 /// The folder of the workspace that holds the package at `at`, or `at` itself. Cargo takes the

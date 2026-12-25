@@ -144,7 +144,7 @@ fn why_says_when_an_explicit_policy_skipped_command_discovery() {
         let out = project.sample.kept_command().args(&args).output().unwrap();
         let text = String::from_utf8(out.stdout).unwrap();
         assert!(
-            text.contains("never") && text.contains("not inspected"),
+            text.contains("reuse: false") && text.contains("not inspected"),
             "{text}"
         );
     }
@@ -258,7 +258,7 @@ fn declared_data_names_are_local_keyed_inputs_and_visible_in_why() {
         let text = String::from_utf8(output.stdout).unwrap();
         assert!(
             output.status.success()
-                && text.contains("cache.data-names")
+                && text.contains("checks.data-names")
                 && text.contains("copy.ts")
                 && text.contains("helper"),
             "{text}"

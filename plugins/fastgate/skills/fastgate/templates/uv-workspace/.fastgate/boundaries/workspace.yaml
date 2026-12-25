@@ -1,0 +1,2 @@
+# What every member needs. An edit here reaches each boundary that names this one in `uses`.
+paths: [pyproject.toml, uv.lock, .python-version]

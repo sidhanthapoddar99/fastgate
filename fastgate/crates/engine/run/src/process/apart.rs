@@ -93,6 +93,7 @@ impl Launcher {
             charges: Mutex::new(super::Charges::new()),
             exports: self.exports.clone(),
             connections: self.connections.clone(),
+            requests: self.requests.clone(),
             loss: self.loss.clone(),
             resource_deadline: self.resource_deadline,
             work: Arc::clone(&self.work),

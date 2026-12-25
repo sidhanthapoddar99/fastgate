@@ -196,36 +196,52 @@ fn init_creates_the_home_once_and_replaces_nothing() {
     assert_eq!(doc["home"]["settings_created"], true);
     assert!(root.join("VERSION").is_file());
 
-    let settings = root.join("fastgate.toml");
-    std::fs::write(&settings, "[reserve]\ncpu = \"2\"\n").expect("write");
+    let settings = root.join("fastgate.yaml");
+    std::fs::write(&settings, "reserve:\n  cpu: 2\n").expect("write");
     let (doc, out) = s.json(&["home", "init"]);
     assert_eq!(code(&out), 0, "{}", stderr(&out));
     assert_eq!(doc["home"]["created"], false);
     assert_eq!(doc["home"]["settings_created"], false);
     let kept = std::fs::read_to_string(&settings).expect("read");
-    assert_eq!(kept, "[reserve]\ncpu = \"2\"\n");
+    assert_eq!(kept, "reserve:\n  cpu: 2\n");
 
     let text = String::from_utf8(s.run(&["home", "init"]).stdout).expect("UTF-8");
     assert!(text.starts_with("fastgate "), "no logo in a pipe: {text}");
 }
 
+/// A home of an older fastgate has settings that a new file beside them would switch off.
 #[test]
-fn every_setting_the_new_settings_file_offers_loads() {
+fn over_an_old_settings_file_init_writes_none_and_names_the_migration() {
     let s = Sample::without_home();
-    assert_eq!(code(&s.run(&["home", "init"])), 0);
-    let settings = s.home.path().join("fastgate/fastgate.toml");
-    let offered = std::fs::read_to_string(&settings).expect("read");
-    let used: String = offered
-        .lines()
-        .filter_map(|line| line.strip_prefix("# "))
-        .filter(|line| line.starts_with('[') || line.contains(" = "))
-        .map(|line| format!("{line}\n"))
-        .collect();
-    assert_eq!(used.lines().count(), 6, "{used}");
-    for text in [offered, used] {
-        std::fs::write(&settings, &text).expect("write");
-        let (doc, out) = s.json(&["config", "show"]);
-        assert_eq!(code(&out), 0, "{text}{}", stderr(&out));
-        assert_eq!(doc["diagnostics"], serde_json::json!([]), "{text}");
-    }
+    let root = s.home.path().join("fastgate");
+    std::fs::create_dir_all(&root).expect("mkdir");
+    let old = "[reserve]\ncpu = \"2\"\n";
+    std::fs::write(root.join("fastgate.toml"), old).expect("write");
+    let (doc, out) = s.json(&["home", "init"]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    assert_eq!(doc["home"]["settings_created"], false);
+    let said = &doc["diagnostics"][0];
+    assert_eq!(said["code"], "FG2060", "{doc:#}");
+    assert_eq!(said["next"], "fastgate config migrate --global", "{doc:#}");
+    let kept = std::fs::read_to_string(root.join("fastgate.toml")).expect("read");
+    assert_eq!(kept, old);
+    assert!(!root.join("fastgate.yaml").exists());
+}
+
+/// A build that people install does not read the old settings, and never runs as if there were none.
+#[test]
+fn a_release_stops_at_old_settings_and_names_the_migration() {
+    let s = Sample::without_home();
+    let root = s.home.path().join("fastgate");
+    std::fs::create_dir_all(&root).expect("mkdir");
+    std::fs::write(root.join("fastgate.toml"), "[reserve]\ncpu = \"2\"\n").expect("write");
+    let args = ["db", "gc", "--json"];
+    let old = s.run_env(&args, &[]);
+    assert_eq!(code(&old), 0, "{}", stderr(&old));
+    let release = s.run_env(&args, &[("FG_TEST_OLD_FORM", "refuse")]);
+    let doc: serde_json::Value = serde_json::from_slice(&release.stdout).expect("JSON");
+    assert_eq!(code(&release), 2, "{doc:#}");
+    let said = &doc["diagnostics"][0];
+    assert_eq!(said["code"], "FG2060", "{doc:#}");
+    assert_eq!(said["next"], "fastgate config migrate --global", "{doc:#}");
 }

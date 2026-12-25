@@ -3,8 +3,8 @@
 //! side, because the first without the second makes a desktop slow.
 
 use super::cores::{count, kept};
-use super::{global, lines, no_sketch, offer, text};
-use crate::commands::setup::choices::{Def, Machine, Offer, plain};
+use super::{lines, no_sketch, offer, text};
+use crate::commands::setup::choices::{Def, Machine, Offer, Spot, plain};
 use fastgate_tui::setup::{Meter, Sketch};
 
 pub(in crate::commands::setup) fn idle_cores(machine: &Machine) -> Def {
@@ -22,7 +22,7 @@ pub(in crate::commands::setup) fn idle_cores(machine: &Machine) -> Def {
         of(|c| c.0, "every core"),
     );
     Def {
-        spot: global("reserve", "idle-cores"),
+        spot: Spot::Home("reserve.idle-cores"),
         title: "The cores kept free, while one run is alone",
         short: "Idle cores",
         helps: "When nothing else runs, the cores kept free do nothing. A run that is alone can \
@@ -51,7 +51,6 @@ pub(in crate::commands::setup) fn idle_cores(machine: &Machine) -> Def {
             ),
         ],
         recommended: 0,
-        also: None,
         names: plain,
         own: no_sketch,
     }
@@ -73,7 +72,7 @@ pub(in crate::commands::setup) fn priority() -> Def {
         offer(word, text(word), says, lines(order))
     };
     Def {
-        spot: global("reserve", "priority"),
+        spot: Spot::Home("reserve.priority"),
         title: "Priority of builds and tests",
         short: "Priority",
         helps: "Who goes first when every core is busy. On an idle machine it changes nothing. \
@@ -105,7 +104,6 @@ pub(in crate::commands::setup) fn priority() -> Def {
             ),
         ],
         recommended: 0,
-        also: None,
         names: plain,
         own: no_sketch,
     }

@@ -111,7 +111,7 @@ fn an_overridden_value_lists_what_it_overrode() {
         .find(|r| r.key == "test.budget")
         .expect("budget");
     assert_eq!(row.value, "5s");
-    assert_eq!(row.source.to_string(), "flag --budget");
+    assert_eq!(row.source.to_string(), "flag --case-limit");
     let lost: Vec<_> = row
         .overrides
         .iter()

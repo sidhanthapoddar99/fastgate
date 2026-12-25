@@ -101,6 +101,8 @@ pub struct Request<'a> {
     pub shares_passes: bool,
     /// Hears which tests have run for a while. Nothing the run does depends on it.
     pub hears: &'a crate::running::Hears<'a>,
+    /// The blocks of the project's recipes, which run before their targets do.
+    pub recipes: Option<&'a crate::recipes::Blocks<'a>>,
 }
 
 /// One target's result.
@@ -607,6 +609,11 @@ pub fn run_redactor(config: &Config, filter: Option<&Filter>) -> crate::process:
         .runs
         .values()
         .flat_map(|run| run.wrap.iter().chain(run.kind.arguments()));
+    let blocks = config.recipes.blocks.values();
+    let vars = vars.chain(blocks.flat_map(|block| {
+        let set = block.env.iter().chain(&block.args);
+        set.map(|(name, value)| (name.as_str(), value.as_str()))
+    }));
     let step_args = config
         .steps
         .values()
@@ -766,6 +773,9 @@ fn run_target(
     stage: &mut Stage<'_>,
     mut cache: Option<&mut verdict_cache::Run<'_>>,
 ) -> TargetReport {
+    if let Some(by) = req.recipes.and_then(|blocks| blocks.blocked(t.name)) {
+        return steps::behind_recipe(t.name, by);
+    }
     let pass = reuse::look_up(req, [*t], &[], cache.as_deref_mut(), stage.done).remove(t.name);
     if let Some(reused) = reused_by(t, pass, cache.as_deref_mut()) {
         return reused;

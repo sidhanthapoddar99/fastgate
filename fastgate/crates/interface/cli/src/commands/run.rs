@@ -2,7 +2,7 @@
 //! budget, reconcile the results with what was selected, and keep the times in the home's store.
 
 use super::load_args::{
-    self, BUDGET_VAR, CONFIG_DIR_VAR, CONFIG_VAR, HOME_VAR, TIER_VAR, load_args, set_arg,
+    self, CASE_LIMIT_VAR, CONFIG_DIR_VAR, CONFIG_VAR, HOME_VAR, LIMIT_VAR, load_args, set_arg,
 };
 use crate::commands::queue::project::Checkout;
 use crate::frame::spec::EnvVar;
@@ -29,7 +29,7 @@ mod reuse;
 pub(crate) use machine::again::keyed_leaf;
 pub(super) use machine::again::refusal;
 pub(crate) use machine::lease_unit;
-pub(super) use machine::{cap_clear, fault, queue_fault, sweep_after_worker};
+pub(super) use machine::{cap_clear, fault, queue_fault, sweep_after_worker, worker_unit};
 pub(crate) mod per_file;
 pub(super) use gate::{Tests, gate_request, width as gate_width};
 pub(super) use machine::forecast::{Raise, Stopped, used_all};
@@ -53,7 +53,7 @@ const FAILING: [Example; 3] = [
         does: "Exit 2: no target has that name",
     },
     Example {
-        run: "fastgate run t --filter no-such-case",
+        run: "fastgate run api.unit --filter no-such-case",
         does: "Exit 2: no case name holds that text; the closest names are listed",
     },
 ];
@@ -72,14 +72,14 @@ pub(crate) const SPEC: Spec = Spec {
                 does: "Run every test target fresh and stream JSON Lines",
             },
             Example {
-                run: "fastgate run --changed HEAD~1 --config fastgate.toml --tier heavy --budget 1m --set test.fail-fast=false --cache --cache-shadow --agent --headless --log ~/.fastgate/logs/run.log",
+                run: "fastgate run --changed HEAD~1 --config .fastgate/fastgate.yaml --case-limit 1m --limit 30m --set checks.fail-fast=false --cache --cache-shadow --agent --headless --log ~/.fastgate/logs/run.log",
                 does: "Run affected targets and record which targets could have reused a pass. Headless mode sends the output to the managed log.",
             },
             Example {
                 run: if HOLDS_WRITE_CAP {
-                    "fastgate run t --dir . --no-fail-fast --case t --max-output 20 --agent --why --write-cap 1073741824"
+                    "fastgate run api.unit --dir . --no-fail-fast --case api.unit --max-output 20 --agent --why --write-cap 1073741824"
                 } else {
-                    "fastgate run t --dir . --no-fail-fast --case t --max-output 20 --agent --why"
+                    "fastgate run api.unit --dir . --no-fail-fast --case api.unit --max-output 20 --agent --why"
                 },
                 does: "Run one case by its whole ID in the project at --dir and print a compact report",
             },
@@ -92,7 +92,7 @@ pub(crate) const SPEC: Spec = Spec {
                 FAILING[1],
                 FAILING[2],
                 Example {
-                    run: "fastgate run t --write-cap 1073741824",
+                    run: "fastgate run api.unit --write-cap 1073741824",
                     does: "Exit 3: write caps are unsupported on this platform",
                 },
             ]
@@ -101,11 +101,11 @@ pub(crate) const SPEC: Spec = Spec {
         exit_codes: &[
             (
                 0,
-                "every selected case passed within its budget, or every changed path is ignored",
+                "every selected case passed within its `case-limit`, or every changed path is ignored",
             ),
             (
                 1,
-                "a case failed, ran over its budget, or a target's build failed",
+                "a case failed, ran over its `case-limit`, or a target's build failed",
             ),
             (
                 2,
@@ -128,8 +128,8 @@ pub(super) const RUN_VARS: &[EnvVar] = &[
     HOME_VAR,
     CONFIG_VAR,
     CONFIG_DIR_VAR,
-    TIER_VAR,
-    BUDGET_VAR,
+    CASE_LIMIT_VAR,
+    LIMIT_VAR,
     EnvVar {
         name: GUARD_ENV,
         meaning: "the memory guard: `required`, or `off` on a machine with no user systemd, such as CI",
@@ -146,13 +146,14 @@ fn command() -> Command {
     Command::new("run")
         .about("Run the selected targets and judge every test case")
         .long_about(
-            "Run named boundaries or targets, the ones changes since a ref reach, or \
-             every default target. Every case is judged on its own time against its target's \
-             budget, and the results are reconciled with the cases the runner listed, so a case \
-             with no result is never a pass. Each case's time goes into the home's store for \
-             `plan`, `times` and slowest-first order. By default a failure stops new work and \
-             fastgate runs the unrun cases in its module. The full output of each target is in its log. \
-             --delta selects from the supplied base, like --changed. Use --why to see Cargo and Go build-cache details.",
+            "Run named boundaries or targets, the ones changes since a ref reach, or every default \
+             target. Every case is judged on its own time against its target's `case-limit`, and \
+             the results are reconciled with the cases the runner listed, so a case with no result \
+             is never a pass. Each case's time goes into the home's store for `plan`, `times` and \
+             slowest-first order. By default a failure stops new work and fastgate runs the unrun \
+             cases in its module. The full output of each target is in its log. --delta selects \
+             from the supplied base, like --changed. Use --why to see Cargo and Go build-cache \
+             details.",
         )
         .arg(
             Arg::new("targets")
@@ -659,6 +660,11 @@ fn run_targets(
         return shared_steps(run, guard, (progress, diags), (languages, steps));
     }
     let work = &run.work;
+    // The coordinator of a leaf's worker made them for the whole run.
+    let made = match run.job {
+        Some(_) => Vec::new(),
+        None => run.make_recipes(progress)?,
+    };
     let (picked, filter) = (work.picked, work.filter);
     let warn = |d: Box<Diagnostic>| Diagnostic {
         severity: fastgate_diag::Severity::Warning,
@@ -689,8 +695,12 @@ fn run_targets(
     let decisions = |look: bool| look.then(|| keyed.verdicts(run.args)).flatten();
     let mark = |names: &[&str], mark| keyed.mark(run, names, mark);
     let builds = run.machine.build_cache();
+    let store = (run.home, work.project);
+    let blocks = fastgate_run::recipes::Blocks::open(work.loaded, store, languages);
+    let targets = config.graph.in_turn(&picked.targets);
     let req = Request {
         config,
+        targets: &targets,
         file_cases: Some(&file_cases),
         scoped: &keyed.scoped,
         priorities: &priorities,
@@ -700,6 +710,7 @@ fn run_targets(
         fail_fast: work.fail_fast,
         close_on_failure: leaf.map(|_| &close as &dyn Fn() -> fastgate_diag::Result<()>),
         hears: &hears,
+        recipes: blocks.as_ref(),
         ..run.request(guard, languages, &builds, &mark)
     };
     let mut verdicts = decisions(work.reuse.is_some());
@@ -738,6 +749,7 @@ fn run_targets(
         &mut |e| progress.borrow_mut().event(e),
         verdicts.as_mut(),
     )?;
+    report.steps.splice(0..0, made);
     // Every target here has ended, so a cap hit counted after this read cannot have reached one.
     let mut finished = verdicts.map_or_else(Default::default, |verdicts| {
         let clear = run
@@ -811,6 +823,30 @@ impl Started<'_> {
         self.work.keyed(place, selection, languages)
     }
 
+    /// Runs what the recipes behind the picked targets must make first.
+    fn make_recipes(&self, progress: &mut Progress) -> Result<Vec<session::StepReport>, Failure> {
+        let work = &self.work;
+        let redactor = session::run_redactor(&work.loaded.config, work.filter);
+        let kitchen = super::recipes::Kitchen {
+            loaded: work.loaded,
+            home: self.home,
+            project: work.project,
+            lease: self.machine.lease(),
+            dir: Some(self.run_dir),
+            redactor: &redactor,
+            fresh: self.fresh,
+            stopped: &|| false,
+        };
+        let progress = std::cell::RefCell::new(progress);
+        let targets = work.picked.targets.iter().map(String::as_str);
+        let made = kitchen.make(targets, &|name, passed| {
+            progress
+                .borrow_mut()
+                .event(fastgate_run::driver::Event::Step(name, passed));
+        })?;
+        Ok(made.steps)
+    }
+
     /// What the engine is told of this process's work, with nothing yet of a leaf that it runs.
     fn request<'a>(
         &'a self,
@@ -850,6 +886,7 @@ impl Started<'_> {
             fail_fast: false,
             close_on_failure: None,
             hears: &|_| {},
+            recipes: None,
             mark,
         }
     }
@@ -948,7 +985,7 @@ fn no_memory_kill(report: &session::Report) -> Result<(), String> {
     let steps = report
         .steps
         .iter()
-        .filter_map(|step| Some(("step", &step.name, step.why.as_ref()?)));
+        .filter_map(|step| Some(("recipe", &step.name, step.why.as_ref()?)));
     match targets
         .chain(steps)
         .find(|(_, _, why)| fastgate_exec::isolation::killed_for_memory(why))
@@ -979,7 +1016,7 @@ fn rerun_of(m: &ArgMatches) -> String {
 
 /// The run's own folder in the home, made by this run alone: a folder already at its name is an
 /// error, because a run's files are evidence and no other run may have written any of them.
-fn run_dir(home: &Home, project: &ProjectId, run_id: &str) -> Result<Folder, Failure> {
+pub(super) fn run_dir(home: &Home, project: &ProjectId, run_id: &str) -> Result<Folder, Failure> {
     let (runs, _) = home.project_dir(Area::Logs, project)?;
     Folder::claim(&runs.join(run_id))
         .map_err(|why| Diagnostic::error(&code::CANNOT_START, why).into())

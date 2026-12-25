@@ -13,7 +13,10 @@ use std::num::NonZeroU32;
 /// alone means all of them. The options at the top hold for each service.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(title = ".fastgate/resources/<name>.yaml"))]
+#[cfg_attr(
+    feature = "schema",
+    schemars(title = ".fastgate/resources/<name>.yaml")
+)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Resource {
     /// What the services are for. Normal: none.
@@ -64,9 +67,9 @@ pub struct Service {
     #[serde(default)]
     pub export: Texts,
     /// Files that the commands open, from the project's main folder. A script that a command names
-    /// counts by itself. Normal: none, so `run` is never repeated for a file.
-    #[serde(default)]
-    pub reads: Texts,
+    /// counts by itself, and `[]` says that it opens no other file. Normal: none, so `run` is never
+    /// repeated for a file.
+    pub reads: Option<Texts>,
     /// Files that the commands make in the project. Such a service is not shared between
     /// worktrees. Normal: none.
     #[serde(default)]

@@ -1,7 +1,7 @@
 //! How a boundary names a service: by its name, or by its name with options.
 
-use super::refresh::Fresh;
 use super::Args;
+use super::refresh::Fresh;
 use crate::config::de::Sourced;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;

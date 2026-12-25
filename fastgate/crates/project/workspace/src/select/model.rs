@@ -162,6 +162,28 @@ pub enum Rung {
     Check,
 }
 
+impl Rung {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Lint => "lint",
+            Self::Format => "format",
+            Self::Typecheck => "typecheck",
+            Self::Test => "test",
+            Self::Check => "check",
+        }
+    }
+
+    /// When the gate comes to it. The gate ends the checks of one turn before it starts the next.
+    pub const fn turn(self) -> u8 {
+        match self {
+            Self::Lint | Self::Format => 0,
+            Self::Typecheck => 1,
+            Self::Test => 2,
+            Self::Check => 3,
+        }
+    }
+}
+
 /// Which runs include a target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Deserialize, Serialize)]
 #[cfg_attr(

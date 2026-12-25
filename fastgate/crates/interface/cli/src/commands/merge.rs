@@ -27,7 +27,7 @@ pub(crate) const SPEC: Spec = Spec {
                 does: "Land the branch feature on the default branch once its merged tree passes the gate",
             },
             Example {
-                run: "fastgate merge feature --into release --config fastgate.toml --tier fast --budget 30s -- --minor",
+                run: "fastgate merge feature --into release --config .fastgate/fastgate.yaml --case-limit 30s --limit 30m -- --minor",
                 does: "Land feature on release, and hand `--minor` to the version command",
             },
             Example {
@@ -75,16 +75,16 @@ fn command() -> Command {
         .long_about(
             "Land a branch on the receiving branch. The merge is computed without touching a \
              checkout, then moved into the checkout that holds the branch, where its builds are \
-             warm. `[merge] version` runs there and its edits are committed. `fastgate gate --all` \
-             then checks that exact commit, and the receiving branch moves to it only while \
-             nobody else moved it. The branch moves first and is never moved back; then the \
-             checkout that holds it, if one does, takes the new files, and when that fails the \
-             merge says so and prints the command that finishes it. One merge lands on a \
-             repository at a time; a second one waits. An interrupt while the merge waits for \
-             another run takes effect when that wait ends, and the merge then moves nothing. \
-             `[merge] after` runs once it landed, in the checkout that holds the receiving \
-             branch. `version` and `after` are the project's own \
-             commands and run with the user's rights; fastgate itself never pushes.",
+             warm. `merge.version` runs there and its edits are committed. `fastgate gate --all` \
+             then checks that exact commit, and the receiving branch moves to it only while nobody \
+             else moved it. The branch moves first and is never moved back; then the checkout that \
+             holds it, if one does, takes the new files, and when that fails the merge says so and \
+             prints the command that finishes it. One merge lands on a repository at a time; a \
+             second one waits. An interrupt while the merge waits for another run takes effect \
+             when that wait ends, and the merge then moves nothing. `merge.after` runs once it \
+             landed, in the checkout that holds the receiving branch. `version` and `after` are \
+             the project's own commands and run with the user's rights; fastgate itself never \
+             pushes.",
         )
         .arg(
             Arg::new("branch")
@@ -96,7 +96,7 @@ fn command() -> Command {
             Arg::new("into")
                 .long("into")
                 .value_name("BRANCH")
-                .help("The branch that receives it [default: `[merge] into`, else origin/HEAD]"),
+                .help("The branch that receives it [default: `merge.into`, else origin/HEAD]"),
         )
         .arg(
             Arg::new("dry-run")
@@ -109,7 +109,7 @@ fn command() -> Command {
                 .value_name("ARGS")
                 .num_args(1..)
                 .last(true)
-                .help("Words after `--`, added to the `[merge] version` command"),
+                .help("Words after `--`, added to the `merge.version` command"),
         )
         .args(load_args())
 }

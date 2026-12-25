@@ -5,12 +5,12 @@ use crate::frame::spec::{EnvVar, Failure};
 use clap::{Arg, ArgAction, ArgMatches};
 use fastgate_base::env::CONFIG_ENV;
 use fastgate_diag::{Diagnostic, codes};
-use fastgate_workspace::config::{CONFIG_DIR, FlagValue, LoadOptions, OPTIONS};
+use fastgate_workspace::config::{CONFIG_DIR, FlagValue, LoadOptions, OPTIONS, OptionDef};
 use std::{ffi::OsString, path::PathBuf};
 
 pub(crate) const HOME_VAR: EnvVar = EnvVar {
     name: fastgate_base::env::HOME_ENV,
-    meaning: "the home folder, which holds the global fastgate.toml",
+    meaning: "the home folder, which holds this computer's fastgate.yaml",
     default: Some(fastgate_store::DEFAULT_TEXT),
 };
 
@@ -26,48 +26,31 @@ pub(crate) const CONFIG_DIR_VAR: EnvVar = EnvVar {
     default: None,
 };
 
-pub(crate) const TIER_VAR: EnvVar = EnvVar {
-    name: fastgate_base::env::TIER_ENV,
-    meaning: "general.tier over every config file, as --tier does",
-    default: None,
-};
-
-const CASE_LIMIT_VAR: EnvVar = EnvVar {
+pub(crate) const CASE_LIMIT_VAR: EnvVar = EnvVar {
     name: fastgate_base::env::CASE_LIMIT_ENV,
     meaning: "checks.case-limit over every config file, as --case-limit does",
     default: None,
 };
 
-const LIMIT_VAR: EnvVar = EnvVar {
+pub(crate) const LIMIT_VAR: EnvVar = EnvVar {
     name: fastgate_base::env::LIMIT_ENV,
     meaning: "checks.limit over every config file, as --limit does",
     default: None,
 };
 
-pub(crate) const BUDGET_VAR: EnvVar = EnvVar {
-    name: fastgate_base::env::BUDGET_ENV,
-    meaning: "the older name of FASTGATE_CASE_LIMIT",
-    default: None,
-};
-
-const TIMEOUT_VAR: EnvVar = EnvVar {
-    name: fastgate_base::env::TIMEOUT_ENV,
-    meaning: "the older name of FASTGATE_LIMIT",
-    default: None,
-};
-
-/// The variables every command that loads the config reads: the home, `FASTGATE_CONFIG`, and one
-/// per option. A test checks this list against the config crate's own.
+/// The variables every command that loads the config names in its help: the home,
+/// `FASTGATE_CONFIG`, and one per option. A test checks this list against the config crate's own.
 pub(crate) const CONFIG_VARS: &[EnvVar] = &[
     HOME_VAR,
     CONFIG_VAR,
     CONFIG_DIR_VAR,
-    TIER_VAR,
     CASE_LIMIT_VAR,
     LIMIT_VAR,
-    BUDGET_VAR,
-    TIMEOUT_VAR,
 ];
+
+/// Only a config in the old form has a place for it, so no help names it. With any other config it
+/// is a usage error that says what to do instead.
+const TIER: &str = "general.tier";
 
 /// The load arguments given on the command line, as they were given, so a command printed for the
 /// user to run next reads the same config.
@@ -115,6 +98,7 @@ pub(crate) fn load_args() -> Vec<Arg> {
         let arg = Arg::new(opt.key)
             .long(name)
             .value_name("VALUE")
+            .hide(opt.key == TIER)
             .help(format!(
                 "Sets `{}` over every config file [default: from the config files]",
                 opt.key
@@ -140,7 +124,7 @@ pub(crate) fn config_file_arg() -> Arg {
             .long("config")
             .value_name("PATH")
             .value_parser(clap::value_parser!(PathBuf))
-            .help("The project file to read [default: the first fastgate.toml in this folder or above, up to the checkout root]")
+            .help("The project file to read [default: the first .fastgate/fastgate.yaml in this folder or above, up to the checkout root]")
 }
 
 pub(crate) fn config_dir_arg() -> Arg {
@@ -148,15 +132,17 @@ pub(crate) fn config_dir_arg() -> Arg {
         .long("config-dir")
         .global(true)
         .value_name("DIR")
-        .help("Read machine settings from DIR [default: the fastgate home]")
+        .help("Read this computer's settings from DIR [default: the fastgate home]")
 }
 
-/// Every `FASTGATE_*` variable some command declares, so a variable none reads gets a warning. And
-/// the one that only the live view sets, for the view it starts in its stead: no help names it.
+/// Every `FASTGATE_*` variable that something reads, so any other one gets a warning. No help names
+/// the older names of an option, nor the one that only the live view sets, for the view it starts
+/// in its stead.
 fn known_vars() -> Vec<&'static str> {
     super::ALL
         .iter()
         .flat_map(|spec| spec.env.iter().map(|e| e.name))
+        .chain(OPTIONS.iter().flat_map(OptionDef::vars))
         .chain([fastgate_base::env::VIEW_ENV])
         .collect()
 }
@@ -210,14 +196,34 @@ fn options_from(
 mod tests {
     use super::*;
 
+    /// The older names go on working, but no help names them: one word for one thing.
     #[test]
-    fn the_declared_variables_are_the_ones_the_config_reads() {
-        let declared: Vec<_> = CONFIG_VARS.iter().map(|e| e.name).collect();
+    fn the_help_names_the_variables_that_the_config_reads() {
+        let named: Vec<_> = CONFIG_VARS.iter().map(|e| e.name).collect();
+        let hidden: Vec<_> = OPTIONS
+            .iter()
+            .filter_map(|option| option.old_env)
+            .chain([fastgate_base::env::TIER_ENV])
+            .collect();
         for name in fastgate_workspace::config::env_vars() {
-            assert!(declared.contains(&name), "{name} is read but not declared");
+            assert!(
+                named.contains(&name) != hidden.contains(&name),
+                "{name} is read, and the help either names it or hides it"
+            );
+            assert!(known_vars().contains(&name), "{name}");
         }
-        for opt in OPTIONS {
-            assert!(declared.contains(&opt.env), "{}", opt.env);
-        }
+    }
+
+    /// `--budget` and `--timeout` stand in the scripts of projects.
+    #[test]
+    fn the_older_flags_set_the_same_options() {
+        let command = clap::Command::new("x").args(load_args());
+        let given = command
+            .try_get_matches_from(["x", "--budget", "5s", "--timeout", "9m"])
+            .unwrap();
+        assert_eq!(
+            super::given(&given),
+            ["--case-limit", "5s", "--limit", "9m"].map(OsString::from)
+        );
     }
 }

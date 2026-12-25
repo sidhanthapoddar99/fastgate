@@ -25,12 +25,9 @@ const ADVISORIES_VAR: EnvVar = EnvVar {
 };
 
 const VARS: &[EnvVar] = &{
-    let [home, config, dir, tier, budget] = *CONFIG_VARS.first_chunk::<5>().expect("five");
-    [home, config, dir, tier, budget, ADVISORIES_VAR]
+    let [home, config, dir, case_limit, limit] = *CONFIG_VARS.first_chunk().expect("five");
+    [home, config, dir, case_limit, limit, ADVISORIES_VAR]
 };
-
-/// What the check itself reads. Only a refresh asks the source of the lists.
-const OWN_VARS: &[EnvVar] = CONFIG_VARS.first_chunk::<5>().expect("five");
 
 const EXIT_CODES: &[(u8, &str)] = &[
     (
@@ -60,7 +57,7 @@ pub(crate) const SPEC: Spec = Spec {
                     does: "Show the help; without --help it checks the project's lockfiles",
                 },
                 Example {
-                    run: "fastgate vulnerabilities --all --config fastgate.toml --tier heavy --budget 1m",
+                    run: "fastgate vulnerabilities --all --config .fastgate/fastgate.yaml --case-limit 1m --limit 30m",
                     does: "Check the project's lockfiles; --all lists every record, with notices and accepted ones",
                 },
             ],
@@ -70,7 +67,8 @@ pub(crate) const SPEC: Spec = Spec {
             }],
             related: &["doctor", "check"],
             exit_codes: EXIT_CODES,
-            env: Some(OWN_VARS),
+            // Only a refresh asks the source of the lists.
+            env: Some(CONFIG_VARS),
             schema: Some(include_str!(
                 "../../../../../../schemas/commands/vulnerabilities.json"
             )),

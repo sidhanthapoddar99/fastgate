@@ -9,7 +9,9 @@ fn a_project_that_does_not_ask_shares_nothing() {
     let Some(lab) = Lab::new() else { return };
     let off = "rust.test.share-builds=false";
     let report = lab.report(lab.first(), &["run", "app", "--no-cache", "--set", off]);
-    report.built_outside("RAM builds require an explicit positive budget");
+    report.built_outside(
+        "builds in memory need `ram.budget` in `~/.fastgate/fastgate.yaml`, above zero",
+    );
     assert!(!lab.lanes().exists());
     assert!(lab.first().join("target/debug").exists());
 }

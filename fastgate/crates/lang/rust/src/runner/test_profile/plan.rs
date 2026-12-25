@@ -220,10 +220,10 @@ pub(super) fn validate_strict_packages(
             let suggestion = closest_crate_name(spec, &known_names);
             let mut message = match suggestion {
                 Some(near) => format!(
-                    "`[rust.test.profile.package.{spec}]`: no crate of this project has this name; did you mean `{near}`?"
+                    "`profile` sets values for the package `{spec}`, and no crate of this project has this name; did you mean `{near}`?"
                 ),
                 None => format!(
-                    "`[rust.test.profile.package.{spec}]`: no crate of this project has this name"
+                    "`profile` sets values for the package `{spec}`, and no crate of this project has this name"
                 ),
             };
             if !lock_notes.is_empty() {

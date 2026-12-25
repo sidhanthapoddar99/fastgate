@@ -1,0 +1,33 @@
+# A PostgreSQL server for tests, with a fresh copy of its data for each test that asks for one.
+# Put it in .fastgate/resources/, and scripts/pg.sh in .fastgate/scripts/. Needs Docker.
+# A group of tests uses it so. Its login owns its copy, and is no superuser:
+#   resources:
+#     - database.postgres: { refresh: each-test }
+# A group that makes databases itself, such as with `create database x template start_data owner
+# tests`, takes the login that may do everything:
+#   resources: [database.postgres]
+#   env: { DATABASE_URL: "{ADMIN_URL}" }
+services:
+  postgres:
+    request: { DB_PORT: port, DB_NAME: name }
+    env:
+      DATABASE_URL: "postgres://postgres:test@127.0.0.1:{DB_PORT}/app"   # for `run`, may do all
+      ADMIN_URL: "{DATABASE_URL}"
+      PG_COPY_CONNECTIONS: "10"                 # a test that opens more fails by itself
+      # PG_IMAGE: postgres:19.0                 # the image you use in production
+    export: [DATABASE_URL, ADMIN_URL]
+    reads: [migrations/**]
+    run:                                        # once, and again when a file in `reads` changes
+      - [sh, .fastgate/scripts/pg.sh, start, max_connections=420]
+      - [sh, .fastgate/scripts/pg.sh, migrate, migrations]   # or your own tool: [sqlx, migrate, run]
+      - [sh, .fastgate/scripts/pg.sh, seed]     # the data as it is now goes into every copy
+    ready: [sh, .fastgate/scripts/pg.sh, ready]
+    refresh:
+      run:
+        - [sh, .fastgate/scripts/pg.sh, copy]   # writes DATABASE_URL of the new copy
+      several: true                             # one call makes many
+      cleanup:
+        - [sh, .fastgate/scripts/pg.sh, drop]
+    at-once: 40                                 # 40 tests with 10 connections each, and 20 spare
+    cleanup:
+      - [sh, .fastgate/scripts/pg.sh, remove]

@@ -52,7 +52,9 @@ impl Trimpath {
     /// over the key, so the key is no answer to it.
     pub fn turn_off(self) -> Option<&'static str> {
         (self.enabled == Some(true)).then_some(match self.source {
-            Source::Default | Source::Setting => "set `trimpath = false` on the target",
+            Source::Default | Source::Setting => {
+                "write `trimpath: false` in `.fastgate/languages/go.yaml`"
+            }
             Source::TargetFlags => "remove -trimpath from the target's GOFLAGS",
             Source::InheritedFlags => "remove -trimpath from the GOFLAGS that fastgate inherits",
         })

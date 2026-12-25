@@ -126,8 +126,8 @@ impl<T: JsonSchema> JsonSchema for ProfileValue<T> {
 pub(in crate::config) const PACKAGE_PROFILE_FIELDS: &[&str] =
     &["opt-level", "debug", "codegen-units", "split-debuginfo"];
 
-/// `[rust.test.profile.dependencies]` and `[rust.test.profile.package.<name>]`: per-crate profile
-/// overrides (does not accept `incremental`, which Cargo applies only at the profile root).
+/// How crates that are not named one by one, or one named crate, are compiled. It has no
+/// `incremental`, which Cargo takes only for all crates together.
 // Resolved, `"project"` stays only where it undoes a wider override.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -162,8 +162,8 @@ impl PackageProfile {
     }
 }
 
-/// `[rust.test.profile]`: overrides for Cargo's default test profile. Use `"project"` to undo a
-/// lower file's override and let Cargo use the project's own setting.
+/// How Cargo compiles the tests, in place of the project's own profile. `project` undoes what a
+/// lower file says, so Cargo uses the project's own value.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
@@ -174,12 +174,11 @@ pub struct ProfileSection {
     pub opt_level: Option<ProfileValue<OptLevel>>,
     /// Debug information level for every crate of the test build: `"project"`, 0, 1, 2, false,
     /// true, `"none"`, `"line-directives-only"`, `"line-tables-only"`, `"limited"`, or `"full"`.
-    /// Defaults to `0` (debug info off). Set `"project"` to keep the project's Cargo setting, or
-    /// pass `--set rust.test.profile.debug=project` or `line-tables-only` for one run.
+    /// With `project`, Cargo uses the project's own value. Normal: `0`, no debug information.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub debug: Option<ProfileValue<DebugInfo>>,
     /// Whether Cargo requests incremental compilation: `"project"`, true, or false. Also sets
-    /// `CARGO_INCREMENTAL` for that Cargo call unless the target's own `env` sets it.
+    /// `CARGO_INCREMENTAL` for that Cargo call unless the check's own `env` sets it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub incremental: Option<ProfileValue<bool>>,
     /// Number of codegen units for own workspace crates whose value the project did not set:

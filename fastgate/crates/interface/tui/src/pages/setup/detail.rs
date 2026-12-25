@@ -115,15 +115,15 @@ pub(super) fn no_settings(cx: &Cx<'_>, shelf: super::Shelf) -> Vec<Line<'static>
     let (said, how) = match shelf {
         super::Shelf::Project => (
             "This project sets nothing of its own; it runs on fastgate's defaults.",
-            "Put a setting in fastgate.toml, which the project shares through git.",
+            "Put a setting in .fastgate/fastgate.yaml, which the project shares through git.",
         ),
         super::Shelf::Local => (
             "You keep no settings of your own in this checkout.",
-            "Put them in fastgate.local.toml beside fastgate.toml. Keep it out of git.",
+            "Put them in .fastgate/local/fastgate.yaml. Git does not keep that folder.",
         ),
         super::Shelf::Machine => (
             "fastgate keeps no settings for this machine yet.",
-            "They go in fastgate.toml in fastgate's home.",
+            "They go in fastgate.yaml in fastgate's home.",
         ),
         super::Shelf::All => ("No settings are in force here.", ""),
     };

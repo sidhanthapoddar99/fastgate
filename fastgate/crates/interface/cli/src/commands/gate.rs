@@ -46,11 +46,11 @@ pub(crate) const SPEC: Spec = Spec {
                 does: "Check the uncommitted changes",
             },
             Example {
-                run: "fastgate gate --all --cache --config fastgate.toml --tier heavy --budget 1m --set test.fail-fast=false --max-threads 4 --max-memory 8GiB",
+                run: "fastgate gate --all --cache --config .fastgate/fastgate.yaml --case-limit 1m --limit 30m --set checks.fail-fast=false --max-threads 4 --max-memory 8GiB",
                 does: "Check the full configuration with verdict reuse for eligible test targets",
             },
             Example {
-                run: "fastgate gate --test-target app-tests --no-cache",
+                run: "fastgate gate --test-target api.unit --no-cache",
                 does: "Run just the named test suite fresh",
             },
         ],
@@ -60,7 +60,7 @@ pub(crate) const SPEC: Spec = Spec {
                 does: "Exit 3: the comparison base could not be resolved",
             },
             Example {
-                run: "fastgate gate --test-all --test-target app-tests",
+                run: "fastgate gate --test-all --test-target api.unit",
                 does: "Exit 2: choose all test suites or name the suites to run",
             },
             Example {
@@ -77,7 +77,7 @@ pub(crate) const SPEC: Spec = Spec {
             (0, "all requested checks passed"),
             (
                 1,
-                "a rung failed and stopped the ladder, or a package has a vulnerability that `[vulnerabilities] fail-on` calls red",
+                "a rung failed and stopped the ladder, or a package has a vulnerability that `vulnerabilities.fail-on` calls red",
             ),
             (2, "the command line is invalid"),
             (
@@ -108,7 +108,7 @@ fn command() -> Command {
         .arg(toggle("all", "Check every default and affected target"))
         .arg(toggle(
             "cache",
-            "Reuse the last pass of each unchanged target, typecheck, Clippy and rustfmt unit, unless `[cache] reuse = false` [default]",
+            "Reuse the last pass of each unchanged target, typecheck, Clippy and rustfmt unit, unless the config says `reuse: false` [default]",
         ))
         .arg(
             toggle(

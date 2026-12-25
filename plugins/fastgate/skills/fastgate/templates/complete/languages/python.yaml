@@ -1,0 +1,13 @@
+# To look things up, not to copy: every option of .fastgate/languages/python.yaml, once.
+tools:                              # normal: the tools that the project has
+  lint: ruff@0.14.1                 # with a version, another one stops the check
+  format: ruff
+  typecheck: mypy                   # mypy, ty
+  test: pytest
+case-limit: 30s                     # one test of this language; normal: from fastgate.yaml
+mypy-incremental: false             # mypy keeps a cache of its own between runs; normal: false
+split: true                         # run the test files in several groups at once; normal: true
+
+lint: {}                            # for every Python boundary, with the words of a boundary
+format: {}                          # `false` switches it off for all
+typecheck: {}                       # mypy and ty take no `flags`: use their settings

@@ -57,6 +57,7 @@ test("bench scripts accept both rust.test.profile and legacy rust.test-profile",
 import importlib.util, json, pathlib, sys, tempfile
 sys.dont_write_bytecode = True
 root = pathlib.Path(${JSON.stringify(root)})
+sys.path.insert(0, str(root / "scripts/bench"))
 def load(name, rel):
     spec = importlib.util.spec_from_file_location(name, root / rel)
     mod = importlib.util.module_from_spec(spec)

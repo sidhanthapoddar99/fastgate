@@ -42,7 +42,7 @@ impl FastIgnore {
         let line = literal(path.strip_prefix(base).ok()?)?;
         let file = rule_file(base)?;
         Some(format!(
-            "If no step or test reads anything there, add `{line}/` to `{file}`."
+            "If no recipe or test reads anything there, add `{line}/` to `{file}`."
         ))
     }
 

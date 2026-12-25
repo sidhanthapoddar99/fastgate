@@ -109,61 +109,48 @@ fn named_dependencies<'a>(
 #[derive(Debug, Clone)]
 pub struct Owners {
     set: GlobSet,
-    names: Vec<String>,
-    /// The `!` entries of each boundary's `paths`, which take a path back from that boundary.
-    taken_back: GlobSet,
-    back_names: Vec<String>,
+    /// Whose entry each glob is, and whether it takes a path back from that boundary.
+    entries: Vec<(String, bool)>,
+    /// Whether some entry takes a path back.
+    ordered: bool,
 }
 
 impl Owners {
     pub fn new(project: &ProjectFile) -> Result<Self, String> {
-        let (mut builder, mut back) = (GlobSetBuilder::new(), GlobSetBuilder::new());
-        let (mut names, mut back_names) = (Vec::new(), Vec::new());
+        let mut builder = GlobSetBuilder::new();
+        let mut entries = Vec::new();
         for (name, boundary) in &project.boundary {
             for path in &boundary.value.paths {
-                if let Some(taken) = path.value.strip_prefix('!') {
-                    back.add(project_glob(taken)?);
-                    back_names.push(name.clone());
-                } else {
-                    builder.add(project_glob(&path.value)?);
-                    names.push(name.clone());
-                }
+                let taken = path.value.strip_prefix('!');
+                builder.add(project_glob(taken.unwrap_or(&path.value))?);
+                entries.push((name.clone(), taken.is_some()));
             }
         }
-        let set = builder.build().map_err(|why| why.to_string())?;
-        let taken_back = back.build().map_err(|why| why.to_string())?;
         Ok(Self {
-            set,
-            names,
-            taken_back,
-            back_names,
+            set: builder.build().map_err(|why| why.to_string())?,
+            ordered: entries.iter().any(|(_, back)| *back),
+            entries,
         })
     }
 
     /// Whether at least one boundary covers a path, without allocating a list of names when no
     /// boundary takes a path back.
     pub fn owns(&self, path: &str) -> bool {
-        match self.taken_back.is_empty() {
-            true => self.set.is_match(path),
-            false => !self.owners(path).is_empty(),
+        match self.ordered {
+            false => self.set.is_match(path),
+            true => !self.owners(path).is_empty(),
         }
     }
 
     /// All boundaries owning a path before ignore and include settings are applied.
     pub fn owners(&self, path: &str) -> Vec<String> {
-        let mut names: Vec<_> = self
-            .set
-            .matches(path)
-            .into_iter()
-            .map(|i| self.names[i].clone())
-            .collect();
-        if !self.taken_back.is_empty() {
-            let back = self.taken_back.matches(path);
-            names.retain(|name| !back.iter().any(|&i| self.back_names[i] == *name));
-        }
-        names.sort_unstable();
-        names.dedup();
-        names
+        let mut found = self.set.matches(path);
+        found.sort_unstable();
+        // The entries of one boundary lie side by side, and its last one that matches decides.
+        let entries: Vec<_> = found.into_iter().map(|at| &self.entries[at]).collect();
+        let last = entries.chunk_by(|a, b| a.0 == b.0).filter_map(<[_]>::last);
+        let owns = last.filter(|(_, back)| !back);
+        owns.map(|(name, _)| name.clone()).collect()
     }
 
     /// A directory is also covered by a glob that names its contents with `/**`.

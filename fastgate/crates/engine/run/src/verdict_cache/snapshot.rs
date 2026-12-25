@@ -186,7 +186,8 @@ impl Snapshot {
         if let Some((name, _)) = self
             .facts
             .iter()
-            .find(|fact| fact.0.starts_with("resource ") && !after.facts.contains(fact))
+            .filter(|(name, _)| name.starts_with("resource ") || name.starts_with("recipe "))
+            .find(|fact| !after.facts.contains(fact))
         {
             return Err(Unkeyable::new(format!("{name} changed during the command")));
         }
@@ -313,6 +314,8 @@ pub(super) struct Reader<'a> {
     pub(super) languages: &'a Languages<'a>,
     pub(super) answers: &'a tools::Answers,
     resources: &'a super::resources::Batch,
+    /// What the look saw of the files that recipes make.
+    recipes: &'a super::recipes::Contents,
     sources: &'a super::reach::Sources,
     configs: &'a [PathBuf],
     above: &'a BTreeMap<String, Vec<String>>,
@@ -337,6 +340,7 @@ impl<'a> Run<'a> {
             languages: self.languages,
             answers: &self.answers,
             resources: &self.resources,
+            recipes: &self.recipes.contents,
             sources: &self.sources,
             configs: &self.configs,
             above: &self.above,
@@ -493,8 +497,15 @@ impl Reader<'_> {
         // the moment after extends from, so Git is asked once for every target of the moment.
         let moment = Arc::clone(listing.files());
         facts.extend(self.database_fact(run, check.is_some(), &moment)?);
-        self.resources
-            .append(&run.resources, loaded, &mut files, &mut facts, &mut beside)?;
+        self.resources.append(
+            &run.resources,
+            (loaded, listing.files()),
+            &mut files,
+            &mut facts,
+            &mut beside,
+        )?;
+        let made = (loaded, self.recipes);
+        super::recipes::append(target, made, &mut facts, &mut beside)?;
         let words = |(_, step): &(_, &Step)| step.wrap.iter().chain(&step.argv).cloned().collect();
         let mut beside_it: Vec<Vec<String>> = steps.iter().map(words).collect();
         beside_it.extend(hooks(loaded, run));
@@ -1034,7 +1045,7 @@ fn scope(
             .iter()
             .any(|p| !outputs.prune_ignored(&listing.files().root().join(p)))
     {
-        return Err(Unkeyable::new("a computed program may read ignored inputs this host cannot observe. Declare its reads or use a literal command".into()));
+        return Err(Unkeyable::new("a program whose name is computed may read ignored files that this computer cannot see. Name them in `reads`, or write the program's name as it is".into()));
     }
     Ok(inputs)
 }
@@ -1059,7 +1070,7 @@ fn asked_from<'a>(cwd: &'a Path, root: &Path, prepared: bool) -> Result<&'a Path
     if !prepared && matches!(cwd.try_exists(), Ok(false)) {
         let shown = cwd.strip_prefix(root).unwrap_or(cwd).display();
         return Err(Unkeyable::new(format!(
-            "its `cwd`, `{shown}`, does not exist"
+            "its `root`, `{shown}`, does not exist"
         )));
     }
     Ok(super::tools::asked_from(cwd, prepared))

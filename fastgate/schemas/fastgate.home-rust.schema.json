@@ -1,0 +1,40 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "target-dir": {
+      "type": [
+        "string",
+        "number",
+        "boolean"
+      ],
+      "description": "Cargo's build folder. Normal: what Cargo picks."
+    },
+    "share-builds": {
+      "default": "auto",
+      "description": "Whether worktrees take turns on Cargo build folders in fastgate's home. Normal: `auto`.",
+      "$ref": "#/$defs/ShareBuilds"
+    }
+  },
+  "title": "~/.fastgate/languages/rust.yaml",
+  "description": "`~/.fastgate/languages/rust.yaml`: where this computer builds.",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "ShareBuilds": {
+      "oneOf": [
+        {
+          "const": "auto",
+          "description": "Linked Git worktrees share. The main checkout, a separate clone and a project without Git build in their own folder."
+        },
+        {
+          "const": true,
+          "description": "Every checkout shares. A run that cannot says so in a warning."
+        },
+        {
+          "const": false,
+          "description": "Every checkout builds in its own folder."
+        }
+      ]
+    }
+  }
+}

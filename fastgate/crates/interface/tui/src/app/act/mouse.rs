@@ -380,7 +380,7 @@ impl App {
     /// Only the project the view was opened in, or all again. Outside a project, why not.
     fn this_project(&mut self) -> Vec<Effect> {
         let Some(here) = self.cx().and_then(|cx| cx.facts.here.clone()) else {
-            self.say("Open fastgate tui in a project, a folder with a fastgate.toml that has run, to filter by it.");
+            self.say("Open fastgate tui in a project, a folder with .fastgate/ that has run, to filter by it.");
             return Vec::new();
         };
         self.scope.project = match self.scope.project.as_ref() == Some(&here) {

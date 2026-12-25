@@ -1,7 +1,7 @@
 //! What one boundary asks of lint, format or type check, for each project that it has code in.
 
 use super::tools::{self, Chosen};
-use super::{built, only_rust};
+use super::{built, only_rust, paths};
 use crate::config::de::Sourced;
 use crate::config::form::keys::boundary::{Format, Lint, More, Switch, Typecheck};
 use crate::config::form::keys::words::{Language, Text, Texts};
@@ -9,7 +9,6 @@ use crate::config::form::lower::lane::{Lane, Usual};
 use crate::config::form::lower::out::{Place, place, placed};
 use crate::config::form::lower::{Model, recipe};
 use crate::config::keys::target::Runner;
-use crate::init::tree::within;
 use std::collections::BTreeMap;
 
 /// The three checks that come by themselves.
@@ -50,18 +49,23 @@ pub(crate) struct Wish {
     pub(crate) project: Option<Text>,
     pub(crate) recipes: Texts,
     pub(crate) except: Texts,
-    /// What it checks below `root`, or `None` for all of it.
-    pub(crate) paths: Option<Texts>,
+    /// What it checks below `root`. Empty for a tool that knows by itself.
+    pub(crate) paths: Texts,
+    /// The packages of the boundary, for a tool that takes them by name.
+    pub(crate) packages: Texts,
 }
 
 impl Wish {
     /// Whether one run of the tool answers both.
     pub(crate) fn same_run(&self, other: &Self) -> bool {
+        self.kind == other.kind && self.asks_as(other) && !paths::clash(&self.paths, &other.paths)
+    }
+
+    fn asks_as(&self, other: &Self) -> bool {
         let words = |list: &[Text]| list.iter().map(|at| at.value.clone()).collect::<Vec<_>>();
         let word = |at: &Option<Text>| at.as_ref().map(|at| at.value.clone());
         let flag = |at: &Option<Sourced<bool>>| at.as_ref().map(|at| at.value);
-        self.kind == other.kind
-            && self.runner == other.runner
+        self.runner == other.runner
             && self.tool.same(&other.tool)
             && self.root.value == other.root.value
             && self.also == other.also
@@ -72,6 +76,12 @@ impl Wish {
             && flag(&self.no_deps) == flag(&other.no_deps)
             && word(&self.project) == word(&other.project)
             && words(&self.recipes) == words(&other.recipes)
+    }
+
+    /// Whether a run of clippy for the lint says all that this type check would.
+    pub(crate) fn is_in_lint(&self, lint: &Self) -> bool {
+        let as_lint = |wish: &Self| wish.runner == Runner::Clippy && wish.kind != Kind::Format;
+        as_lint(self) && as_lint(lint) && self.asks_as(lint)
     }
 
     /// The words for the tool.
@@ -85,6 +95,8 @@ impl Wish {
             args.push(placed(first, format!("--features={}", names.join(","))));
         }
         args.extend(self.flags.iter().cloned());
+        let named = self.packages.iter();
+        args.extend(named.map(|at| placed(at, format!("--package={}", at.value))));
         args
     }
 }
@@ -162,9 +174,8 @@ fn settings<T: Default + Clone + Into<Settings>>(
         return Some((made, usual.map(place)));
     };
     let own: Settings = at.value.on()?.into();
-    if !own.except.is_empty() {
-        made.except = own.except;
-    }
+    // What the language leaves out holds for its files in every boundary.
+    made.except.extend(own.except);
     if !own.more.flags.is_empty() {
         made.more.flags = own.more.flags;
     }
@@ -191,7 +202,10 @@ pub(crate) fn without_language(model: &mut Model<'_>, lane: &Lane<'_>) {
         on_place(boundary.typecheck.as_ref()),
     ];
     for at in on.into_iter().flatten() {
-        model.fault(&at, "needs the `language` of the boundary; else use `custom`");
+        model.fault(
+            &at,
+            "needs the `language` of the boundary; else use `custom`",
+        );
     }
 }
 
@@ -237,9 +251,19 @@ pub(crate) fn of(
         else {
             continue;
         };
-        let Some(paths) = paths(lane, root, runner) else {
+        let (mut paths, mut packages) = (Vec::new(), Vec::new());
+        if language == Language::Rust {
+            let found = model
+                .facts
+                .cargo_packages(&root.value, &lane.globs)
+                .into_iter();
+            packages.extend(found.map(|name| placed(&lane.place(), name)));
+        } else if !paths::reads_project(runner) {
+            paths = paths::of(model.facts, lane, (&root.value, runner), &settings.except);
+        }
+        if packages.is_empty() && paths.is_empty() && !paths::reads_project(runner) {
             continue;
-        };
+        }
         let mut runs = vec![(None, &settings.more, said.clone())];
         let further = settings.also.iter();
         runs.extend(further.map(|(name, more)| (Some(name), &more.value, Some(place(more)))));
@@ -255,12 +279,16 @@ pub(crate) fn of(
                 flags: more.flags.clone(),
                 platform: more.platform.clone().or_else(|| boundary.platform.clone()),
                 features: more.features.clone(),
-                all_targets: also.is_none().then(|| settings.all_targets.clone()).flatten(),
+                all_targets: also
+                    .is_none()
+                    .then(|| settings.all_targets.clone())
+                    .flatten(),
                 no_deps: also.is_none().then(|| settings.no_deps.clone()).flatten(),
                 project: settings.project.clone(),
                 recipes: names(model, &settings.recipes),
                 except: settings.except.clone(),
                 paths: paths.clone(),
+                packages: packages.clone(),
             };
             only_rust(model, &wish);
             wishes.push(cargo_wide(model, wish));
@@ -296,34 +324,4 @@ fn not_built(language: Language, kind: Kind) -> String {
         "javascript" => "JavaScript has no type check".to_owned(),
         _ => format!("{language} has no {kind} in fastgate yet; use `custom`"),
     }
-}
-
-/// What the tool looks at below `root`: `Some(None)` for all of it, `None` when nothing of the
-/// boundary is there. A tool that reads its own project file always looks at all of it.
-fn paths(lane: &Lane<'_>, root: &Text, runner: Runner) -> Option<Option<Texts>> {
-    let reads_project = matches!(
-        runner,
-        Runner::Clippy | Runner::Rustfmt | Runner::Mypy | Runner::Ty | Runner::Tsc | Runner::BunCheck
-    );
-    if reads_project {
-        return Some(None);
-    }
-    let mut own = Vec::new();
-    for glob in &lane.boundary().paths {
-        let text = glob.value.strip_prefix('!').unwrap_or(&glob.value);
-        let out = glob.value.starts_with('!');
-        let folder = text.strip_suffix("/**");
-        let folder = folder.or((text == "**").then_some(""));
-        if !out && folder.is_some_and(|folder| within(&root.value, folder)) {
-            return Some(None);
-        }
-        let below = match root.value.as_str() {
-            "" => Some(text),
-            root => text.strip_prefix(root).and_then(|rest| rest.strip_prefix('/')),
-        };
-        if let Some(below) = below.filter(|_| !out) {
-            own.push(placed(glob, below.to_owned()));
-        }
-    }
-    (!own.is_empty()).then_some(Some(own))
 }

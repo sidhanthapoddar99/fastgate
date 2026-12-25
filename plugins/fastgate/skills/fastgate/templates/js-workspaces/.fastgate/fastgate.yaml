@@ -1,0 +1,13 @@
+# A TypeScript monorepo with package-manager workspaces and a different test tool in some packages.
+# The tree:
+#   package.json          workspaces = ["packages/*", "apps/*"]; oxlint, oxfmt and typescript in
+#                         devDependencies
+#   bun.lock, tsconfig.base.json, .oxlintrc.json
+#   packages/shared/      a library that every app imports, tested with Vitest
+#   apps/web/             tested with Vitest
+#   apps/server/          tested with `bun test`
+#   apps/admin/           tested with Jest
+#   each package          package.json, tsconfig.json, src/
+# Install the packages first, because fastgate installs nothing. It finds the tools in the
+# node_modules of the main folder. Vitest must be 3 or newer, Jest 29 or newer.
+min-version: 0.9.0

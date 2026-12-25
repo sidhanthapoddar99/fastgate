@@ -1,0 +1,87 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "case-limit": {
+      "type": "string",
+      "description": "How long one single test of this language may take. Normal: `checks.case-limit`.",
+      "minLength": 1,
+      "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
+    },
+    "preset": {
+      "type": [
+        "string",
+        "number",
+        "boolean"
+      ],
+      "description": "The configure preset in `CMakePresets.json`. Normal: none.",
+      "minLength": 1
+    },
+    "configure": {
+      "$ref": "#/$defs/Configure",
+      "description": "How CMake is configured."
+    },
+    "build-type": {
+      "type": [
+        "string",
+        "number",
+        "boolean"
+      ],
+      "description": "The build type, such as `Debug` or `Release`. Normal: what CMake picks.",
+      "minLength": 1
+    },
+    "share-compiles": {
+      "type": "boolean",
+      "description": "Worktrees share compiled files through fastgate's own store. Normal: `true`.",
+      "default": true
+    }
+  },
+  "title": ".fastgate/languages/c.yaml",
+  "description": "`.fastgate/languages/c.yaml`, for every C and C++ boundary, through CMake.",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Configure": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "More words for the configure call, such as `-DBUILD_TESTING=ON`. Normal: none.",
+          "default": []
+        },
+        "reads": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Files that a program reads while CMake is configured, which fastgate can't see. Normal: none.",
+          "default": []
+        },
+        "looks": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Paths where only it counts whether something is there. Normal: none.",
+          "default": []
+        }
+      },
+      "description": "How CMake is configured."
+    }
+  }
+}

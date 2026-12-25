@@ -38,12 +38,8 @@ pub(super) struct Contracts(OnceLock<Result<BTreeSet<String>, Unkeyable>>);
 impl Contracts {
     fn verified(loaded: &Loaded, repo: &Repo) -> Result<BTreeSet<String>, Unkeyable> {
         let names = loaded
-            .layers
-            .iter()
-            .filter_map(|layer| {
-                let path = layer.file.as_ref()?.strip_prefix(&loaded.root).ok()?;
-                fastgate_base::path::slashes(path)
-            })
+            .config_files()
+            .filter_map(|file| fastgate_base::path::slashes(file.strip_prefix(&loaded.root).ok()?))
             .chain(
                 loaded
                     .project
@@ -114,6 +110,10 @@ impl Contracts {
     }
 
     fn check(&self, loaded: &Loaded, repo: &Repo, target: &str) -> Result<(), Unkeyable> {
+        if let Some(files) = loaded.declaring(target) {
+            let mut files = files.into_iter();
+            return files.try_for_each(|file| self.is_committed((loaded, repo), file));
+        }
         for layer in &loaded.layers {
             let scopes = ["boundaries", "boundary", "include", "ignore"]
                 .iter()
@@ -127,20 +127,32 @@ impl Contracts {
             if !scopes && !assigns && !excludes && layer.file.as_ref() != Some(&loaded.file) {
                 continue;
             }
-            let why = || {
-                Unkeyable::new(
-                    "boundary paths, reads and rewrites must be committed in the project".into(),
-                )
-            };
-            let path = layer.file.as_ref().ok_or_else(why)?;
-            let own = path.strip_prefix(&loaded.root).map_err(|_| why())?;
-            let relative = fastgate_base::path::slashes(own).ok_or_else(why)?;
-            let verified = self.0.get_or_init(|| Self::verified(loaded, repo));
-            if !verified.as_ref().map_err(Clone::clone)?.contains(&relative) {
-                return Err(Unkeyable::new(format!(
-                    "commit `{relative}` before relying on its boundaries"
-                )));
-            }
+            self.is_committed((loaded, repo), layer.file.as_deref())?;
+        }
+        Ok(())
+    }
+
+    /// Whether a file that says what a key counts is the one at `HEAD`. `None` is no file at all.
+    fn is_committed(
+        &self,
+        (loaded, repo): (&Loaded, &Repo),
+        file: Option<&Path>,
+    ) -> Result<(), Unkeyable> {
+        let why = || {
+            let why = "`paths`, `reads` and `writes` must be committed in the project";
+            Unkeyable::new(why.into())
+        };
+        let path = file.ok_or_else(why)?;
+        let own = match path.is_absolute() {
+            true => path.strip_prefix(&loaded.root).map_err(|_| why())?,
+            false => path,
+        };
+        let relative = fastgate_base::path::slashes(own).ok_or_else(why)?;
+        let verified = self.0.get_or_init(|| Self::verified(loaded, repo));
+        if !verified.as_ref().map_err(Clone::clone)?.contains(&relative) {
+            return Err(Unkeyable::new(format!(
+                "commit `{relative}` before relying on its boundaries"
+            )));
         }
         Ok(())
     }
@@ -184,7 +196,7 @@ fn compiled(root: &Path, target: &TargetReport) -> Result<BTreeSet<PathBuf>, Str
 pub fn platform_warning(loaded: &Loaded) -> Option<Diagnostic> {
     (loaded.project.warnings.runtime_watch && !fastgate_reuse::observe::AVAILABLE).then(|| {
         Diagnostic::warning(&fastgate_diag::codes::config::NO_RUNTIME_WATCH,
-            "This host relies on committed boundaries and reads. Only Linux watches omitted inputs. Review paths, include and reads before relying on saved passes.")
+            "This computer relies on the committed boundaries and `reads`, because only Linux watches what they leave out. Look through `paths`, `reads` and `.fastignore` before you rely on saved passes.")
     })
 }
 
@@ -208,8 +220,9 @@ pub fn ctest_warning<'t>(
     let names = loaded.config.runs.keys().filter(blind);
     let names: Vec<_> = names.map(String::as_str).collect();
     let cause = format!(
-        "a `command` runs CTest in `{}`, so a pass there counts no header that the boundary and \
-         `reads` leave out. `runner = \"cmake\"` counts every header that the compiler read",
+        "a command runs CTest in `{}`, so a pass there counts no header that the boundary and \
+         `reads` leave out. The tests of a boundary with `language: c` count every header that the \
+         compiler read",
         names.join("`, `")
     );
     Some(Diagnostic::warning(&CTEST_READS, cause))

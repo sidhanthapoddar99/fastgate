@@ -95,7 +95,7 @@ impl<'a> Reader<'a> {
         for (index, (name, step)) in steps.iter().enumerate() {
             let mut env = self.step_environment(name, step).map_err(|why| {
                 Unkeyable::new(format!(
-                    "the environment of the step `{name}` cannot be read: {why}"
+                    "the variables of the recipe `{name}` cannot be read: {why}"
                 ))
             })?;
             let own = env.iter().filter(|(name, _)| !step_launch_sets(name));

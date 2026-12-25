@@ -4,7 +4,7 @@ use crate::frame::spec::{Doc, EnvVar, Example};
 
 const HOME: EnvVar = EnvVar {
     name: fastgate_base::env::HOME_ENV,
-    meaning: "the home folder, which holds the global fastgate.toml and the peaks and output runs leave",
+    meaning: "the home folder, which holds this computer's fastgate.yaml and the peaks and output runs leave",
     default: Some(fastgate_store::DEFAULT_TEXT),
 };
 
@@ -138,7 +138,7 @@ pub(super) const EXEC: Doc = Doc {
     path: "queue exec",
     examples: &[
         Example {
-            run: "fastgate queue exec --config fastgate.toml --set reserve.cpu=25% --edit --estimate smoke-check --threads 1 --memory 512MiB -- true",
+            run: "fastgate queue exec --config .fastgate/fastgate.yaml --set reserve.cpu=25% --edit --estimate smoke-check --threads 1 --memory 512MiB -- true",
             does: "Run a short command and use its measured peak for future admission",
         },
         Example {
@@ -178,8 +178,8 @@ pub(super) const EXEC: Doc = Doc {
         LEASE,
         super::super::load_args::CONFIG_VAR,
         super::super::load_args::CONFIG_DIR_VAR,
-        super::super::load_args::TIER_VAR,
-        super::super::load_args::BUDGET_VAR,
+        super::super::load_args::CASE_LIMIT_VAR,
+        super::super::load_args::LIMIT_VAR,
     ]),
     wrapper: false,
 };

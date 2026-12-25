@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 #[test]
 fn every_error_code_has_a_title_a_long_form_and_a_next_step_that_runs() {
-    let s = Sample::new();
+    let s = Sample::of_the_examples();
     let (doc, _) = s.json(&["explain"]);
     check(&validator(&bundled("explain.json")), &doc, "explain");
     let codes = doc["codes"].as_array().expect("codes");
@@ -47,7 +47,7 @@ fn every_error_code_has_a_title_a_long_form_and_a_next_step_that_runs() {
 
 #[test]
 fn a_retired_code_still_explains_but_is_not_listed() {
-    let s = Sample::new();
+    let s = Sample::of_the_examples();
     let (list, _) = s.json(&["explain"]);
     let listed: Vec<&str> = list["codes"]
         .as_array()
@@ -77,7 +77,7 @@ fn a_retired_code_still_explains_but_is_not_listed() {
 
 #[test]
 fn every_related_command_runs() {
-    let s = Sample::new();
+    let s = Sample::of_the_examples();
     let catalog = common::catalog();
     let mut checked = HashSet::new();
     for command in catalog["commands"].as_array().expect("commands") {
@@ -95,7 +95,7 @@ fn every_related_command_runs() {
 
 #[test]
 fn every_command_line_in_a_topic_runs() {
-    let s = Sample::new();
+    let s = Sample::of_the_examples();
     let catalog = common::catalog();
     let mut checked = HashSet::new();
     for t in catalog["topics"].as_array().expect("topics") {

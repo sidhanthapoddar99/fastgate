@@ -103,6 +103,14 @@ impl Suites {
             .map_or(Ok(()), |turns| turns.starts(run, place))
     }
 
+    /// Whether the worker whose run is `run` must keep its tests back, because its target comes after
+    /// one that has not ended.
+    pub(super) fn holds(&self, run: &str, holds: bool) -> Result<(), String> {
+        self.turns
+            .as_ref()
+            .map_or(Ok(()), |turns| turns.holds(run, holds))
+    }
+
     /// Whether nothing more of the run may start: a target's processes were not shown gone, as the
     /// coordinator saw or a worker wrote into the table.
     pub(super) fn closed(&mut self) -> Result<bool, String> {

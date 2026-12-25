@@ -1,0 +1,7 @@
+# mbedtls v3.6.8, with the build type of the own command.
+# What differs from what `fastgate init` writes:
+# - languages/c.yaml holds the build type of the own command, and what configure reads.
+# - `root` names the library. Two folders below programs/test/ are CMake projects of their own.
+# - The boundary names what the tests read, so each test program keeps its own pass, and the files that the suites
+#   write.
+min-version: 0.9.0

@@ -34,6 +34,7 @@ pub(crate) mod open_ends;
 pub(crate) mod plan;
 pub(crate) mod projects;
 pub(crate) mod queue;
+mod recipes;
 pub(crate) mod report;
 pub(crate) mod resources;
 pub(crate) mod run;

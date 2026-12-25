@@ -276,7 +276,7 @@ fn a_wrap_that_leads_to_another_folder_gives_no_key() {
     std::fs::create_dir(place.dir.path().join("sub")).unwrap();
     let told = place.refused("cd sub && \"$@\"");
     assert!(told.contains("in another folder"), "{told}");
-    assert!(told.contains("`cwd`"), "{told}");
+    assert!(told.contains("`root`"), "{told}");
 }
 
 /// Its own view of the mounts can put other files at every path.

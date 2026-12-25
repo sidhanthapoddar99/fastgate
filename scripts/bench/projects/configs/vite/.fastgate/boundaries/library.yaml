@@ -1,0 +1,12 @@
+paths: ["**"]
+language: typescript
+root: .
+
+test:
+  unit:
+    # The suite writes these files of its own while it runs, and fastgate stores no pass until the config says so.
+    writes:
+      - packages/vite/src/node/__tests__/fixtures/**/dist/**
+      - packages/vite/src/node/__tests__/fixtures/watch-rebuild-manifest/entry.js
+      - packages/vite/src/node/__tests__/utils/isFileReadable/permission-test-file
+      - packages/vite/src/node/ssr/runtime/__tests__/fixtures/*

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "fastgate config explain --json",
-  "description": "What one config key does, or which file and table won a setting for one target.",
+  "description": "What one config key does and what is in force for it, or which file and table won a setting for one target of a config in the old form.",
   "$defs": {
     "place": {
       "type": "object",
@@ -118,7 +118,43 @@
           "$ref": "envelope.json#/$defs/source"
         },
         "value": {
-          "description": "The effective value of the key when a project supplies one, with secrets masked."
+          "description": "What is in force, with secrets masked. It is missing when nobody can say, such as outside a project or for a key without a normal value."
+        },
+        "from_key": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The key of a wider place that the value comes from, such as `checks.limit`, or null when the key has a value of its own."
+        },
+        "others": {
+          "type": "array",
+          "description": "The other places that say something about the same thing, from near to far.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "value": {
+                "description": "The value there, with secrets masked."
+              },
+              "source": {
+                "$ref": "envelope.json#/$defs/source"
+              },
+              "counts": {
+                "type": "boolean",
+                "description": "Whether it counts too, as items of a list that is put together. Else a nearer value won."
+              }
+            },
+            "required": [
+              "key",
+              "value",
+              "source",
+              "counts"
+            ],
+            "additionalProperties": false
+          }
         },
         "kind": {
           "type": "string"

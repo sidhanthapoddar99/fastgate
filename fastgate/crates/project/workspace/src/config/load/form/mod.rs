@@ -2,13 +2,18 @@
 //! this checkout alone, and the variables and flags above them. Each level is one tree. The merged
 //! tree becomes the model, which stands as one layer beside the machine's own.
 
+mod counted;
 mod home;
 mod over;
+mod spots;
 
 pub(super) use home::{HomeFiles, file as home_file, read as read_home};
+pub(super) use spots::written;
 
 use super::layers::{Found, read_ignored, shown};
-use super::{ConfigFile, FASTIGNORE, Gathered, Layer, LayerKind, LoadOptions, Made, PROJECT_FOLDER};
+use super::{
+    ConfigFile, FASTIGNORE, Gathered, Layer, LayerKind, LoadOptions, Made, PROJECT_FOLDER,
+};
 use crate::config::form::facts::{Facts, Seen};
 use crate::config::form::files::{self, Listings, PROJECT_FILE};
 use crate::config::form::{lower, tree, typed};
@@ -33,8 +38,8 @@ pub(super) fn reads_old() -> bool {
 pub(super) fn old_form(file: &Path) -> Diagnostic {
     Diagnostic::error(
         &codes::config::OLD_LAYOUT,
-        "this config has the form of fastgate 0.8. Run `fastgate config migrate --dry-run`, read \
-         it, then run it without the flag",
+        "this config has the form of fastgate 0.8. Run `fastgate config migrate`, read what it \
+         shows, then run it with `--write`",
     )
     .at(Location::file(file.to_owned()))
 }
@@ -44,11 +49,32 @@ pub(super) fn old_form(file: &Path) -> Diagnostic {
 pub(crate) struct Sources {
     /// The merged files, in their own words.
     pub(crate) tree: Node,
+    /// What they were merged from, the lowest first: the home, the project, this checkout alone, the
+    /// variables and the flags.
+    pub(crate) levels: Vec<Node>,
     listings: Listings,
     code: Seen,
+    names: lower::Names,
 }
 
 impl Sources {
+    /// The checks that lint, format or type-check a boundary's code, for each that `wanted` takes
+    /// by the boundary's name and the kind.
+    pub(super) fn checks<'a>(
+        &'a self,
+        wanted: impl Fn(&str, &str) -> bool + 'a,
+    ) -> impl Iterator<Item = &'a str> {
+        let named = self.names.iter().filter(move |(own, _)| {
+            let Some((boundary, own)) = own.split_once('.') else {
+                return false;
+            };
+            // One more run of a check has its name behind the kind.
+            let kind = own.split_once('-').map_or(own, |(kind, _)| kind);
+            wanted(boundary, kind)
+        });
+        named.flat_map(|(_, names)| names).map(String::as_str)
+    }
+
     /// Whether another load would list the same files and find the same code.
     pub(super) fn unchanged(&self) -> bool {
         self.listings.unchanged() && self.code.unchanged()
@@ -80,12 +106,13 @@ pub(super) fn gather(
     if let Some(old) = needs_newer(&levels.project, options) {
         return Err(vec![old]);
     }
-    let mut merged = machine.base;
+    let mut merged = machine.base.clone();
     let mut layers = machine.layers;
     for level in [&levels.project, &levels.local] {
         found.faults.extend(typed::faults(level));
         merge(&mut merged, level.clone(), Policy::Over, &mut Vec::new());
     }
+    let [variables, flags] = over.named.clone();
     over.put(&mut merged);
     layers.extend(over.reserve());
     found.faults.append(&mut over.faults);
@@ -121,8 +148,16 @@ pub(super) fn gather(
             resources: lowered.resources,
             sources: Some(Sources {
                 tree: merged,
+                levels: vec![
+                    machine.base,
+                    levels.project,
+                    levels.local,
+                    variables,
+                    flags,
+                ],
                 listings: levels.listings,
                 code: facts.into_seen(),
+                names: lowered.names,
             }),
         },
     })
@@ -151,7 +186,9 @@ fn levels(root: &Path, found: &mut Found) -> Result<Levels, Vec<Diagnostic>> {
     })?;
     for (path, _) in &found.instead {
         let known = listed.files.iter().any(|file| file.path == *path);
-        listed.files.extend(files::of(&folder, path).filter(|_| !known));
+        listed
+            .files
+            .extend(files::of(&folder, path).filter(|_| !known));
     }
     for (path, why) in &listed.strays {
         let shown = shown(root, path);

@@ -24,7 +24,8 @@ pub(in crate::config) mod roles;
 mod rules;
 mod versions;
 
-pub use discover::find;
+pub(in crate::config) use discover::MAIN_FILE;
+pub use discover::{find, root_of};
 pub use folder::{
     FASTIGNORE, LOCAL_FOLDER, PROJECT_FOLDER, in_project_folder, is_home as folder_is_home,
 };
@@ -42,18 +43,18 @@ use crate::config::build::read::read_project;
 use crate::config::build::resolve::{Config, resolve};
 use crate::config::build::settings::TargetSettingsReport;
 use crate::config::de::{Sink, Sourced};
+use crate::config::form::files;
 use crate::config::keys::global::{
     GlobalFile, MACHINE_KEYS, PASS_LIMIT, RunGraph, SHARED_SECTIONS,
 };
 use crate::config::keys::options::{FlagValue, Words, env_layer, flag_layer};
-use crate::config::form::files;
 use crate::config::keys::project::ProjectFile;
 use crate::config::keys::recipe::BlockDef;
 use crate::config::keys::resource::ResourceDef;
 use crate::config::tree::Node;
 use crate::config::tree::merge::{Policy, merge};
 use fastgate_diag::Diagnostic;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -161,6 +162,8 @@ pub struct Loaded {
     pub includes: Vec<PathBuf>,
     /// What the files of `.fastgate/` were read from, for a project that has that form.
     sources: Option<form::Sources>,
+    /// The settings that some pass counts, on first use.
+    counted: OnceLock<serde_json::Map<String, serde_json::Value>>,
     /// The globs of the project's own folder; none when that folder is fastgate's home.
     folder_globs: Vec<Sourced<String>>,
     /// `project.general.include` and `folder_globs` compiled against `root`, on first use.
@@ -270,6 +273,21 @@ impl Loaded {
         self.sources.as_ref().map(|sources| &sources.tree)
     }
 
+    /// What those files were merged from, the lowest first, the variables and the flags last.
+    pub(in crate::config) fn levels(&self) -> &[Node] {
+        self.sources.as_ref().map_or(&[], |sources| &sources.levels)
+    }
+
+    /// The checks that do the `kind` of check, such as `typecheck`, for one boundary or for all.
+    /// Boundaries can share one, and a lint that checks the types too stands for the type check.
+    pub fn checks_for<'a>(&'a self, kind: &'a str, boundary: Option<&'a str>) -> BTreeSet<&'a str> {
+        let wanted = move |of: &str, does: &str| {
+            does == kind && boundary.is_none_or(|boundary| boundary == of)
+        };
+        let sources = self.sources.iter();
+        sources.flat_map(|at| at.checks(wanted)).collect()
+    }
+
     /// Resource definitions are config for trust checks, but inputs only of their own consumers.
     pub fn resource_file(&self, file: &Path) -> bool {
         folder::Part::of(&self.root, file) == Some(folder::Part::Resource)
@@ -278,6 +296,8 @@ impl Loaded {
     /// Each consulted config path that a pass of the project is keyed by: all of them, except the
     /// project files that the walk up from the caller's folder found absent below the root. They
     /// depend on the folder alone, and one that appears makes its folder a project of its own.
+    ///
+    /// With the form of `.fastgate/` a pass counts the values instead, so there is none here.
     pub fn keyed_configs(&self) -> impl Iterator<Item = &PathBuf> {
         let passed = |path: &Path| {
             let name = path.file_name().and_then(|name| name.to_str());
@@ -288,9 +308,9 @@ impl Loaded {
                 && folder.is_some_and(|dir| dir != self.root && dir.starts_with(&self.root))
                 && self.contents.get(path) == Some(&None)
         };
-        self.consulted_files
-            .keys()
-            .filter(move |path| !passed(path))
+        let by_content = self.sources.is_none();
+        let files = self.consulted_files.keys();
+        files.filter(move |path| by_content && !passed(path))
     }
 
     /// Whether loading again with the same options would read the same thing: every consulted file
@@ -345,6 +365,26 @@ impl Loaded {
             return Ok(true);
         }
         include::any_names(&self.declarations().1, &self.root.join(path))
+    }
+
+    /// Whether a project-relative path is a config file for this checkout alone, even one that was
+    /// deleted. Git must not hold it.
+    pub fn is_private(&self, path: &Path) -> bool {
+        if self.sources.is_some() {
+            return files::is_private(path);
+        }
+        path == Path::new(LOCAL_FILE)
+            || (path.parent() == Some(Path::new(LOCAL_FOLDER))
+                && self.folder_declares(path).unwrap_or(true))
+    }
+
+    /// Every file that this config was read from, absolute.
+    pub fn config_files(&self) -> impl Iterator<Item = &Path> {
+        let layers = self.layers.iter().filter_map(|layer| layer.file.as_ref());
+        let files = std::iter::once(&self.file)
+            .chain(layers)
+            .chain(&self.includes);
+        files.map(PathBuf::as_path)
     }
 
     fn declares(&self, path: &Path) -> bool {
@@ -408,6 +448,19 @@ pub fn load_given(
     load_found(options, found, |_, _| Ok(()))
 }
 
+/// Loads a project in the form of fastgate 0.8, for the migration alone.
+pub(in crate::config) fn load_old(
+    options: &LoadOptions,
+    given: Vec<(PathBuf, String)>,
+) -> Result<Loaded, Vec<Diagnostic>> {
+    let found = Found {
+        instead: given,
+        old_form: true,
+        ..Found::default()
+    };
+    load_found(options, found, |_, _| Ok(()))
+}
+
 fn load_found(
     options: &LoadOptions,
     mut found: Found,
@@ -415,7 +468,8 @@ fn load_found(
 ) -> Result<Loaded, Vec<Diagnostic>> {
     fastgate_base::trace::record_config_load();
     let _span = fastgate_base::trace::span("config_load");
-    let (root, file) = discover::find_with(&options.find, |path, absent| match absent {
+    let unwritten = found.unwritten();
+    let (root, file) = discover::find_with(&options.find, &unwritten, |path, absent| match absent {
         discover::Absent::Config => {
             found.files.insert(path.to_owned(), ConfigFile::Optional);
             found.absent(path);
@@ -426,7 +480,7 @@ fn load_found(
     let user_home = std::env::home_dir();
     let gathered = match form::is_main(&file) {
         true => form::gather(options, (&root, &file), user_home.as_deref(), &mut found),
-        false if !form::reads_old() => Err(vec![form::old_form(&file)]),
+        false if !(found.old_form || form::reads_old()) => Err(vec![form::old_form(&file)]),
         false => gather(options, &root, &file, user_home.as_deref(), &mut found)
             .map_err(|fault| vec![*fault]),
     };
@@ -493,6 +547,7 @@ fn load_found(
         includes,
         sources,
         folder_globs,
+        counted: OnceLock::new(),
         declared: OnceLock::new(),
         target_dirs: OnceLock::new(),
         consulted_files: found.files,
@@ -550,9 +605,24 @@ pub fn load_global_instead(home: &Path, text: &str) -> Result<LoadedGlobal, Vec<
     load_global_found(home, found)
 }
 
+/// Loads the settings that fastgate 0.8 kept in `home`, for the migration alone.
+pub(in crate::config) fn load_old_global(home: &Path) -> Result<LoadedGlobal, Vec<Diagnostic>> {
+    let found = Found {
+        old_form: true,
+        ..Found::default()
+    };
+    load_global_found(home, found)
+}
+
 fn load_global_found(home: &Path, mut found: Found) -> Result<LoadedGlobal, Vec<Diagnostic>> {
-    let file = form::home_file(home);
-    let layer = form::read_home(home, MachineRole::Home, &mut found).layers.pop();
+    let (file, layer) = if found.old_form {
+        let file = home.join(crate::config::keys::global::GLOBAL_FILE);
+        let layer = layers::global_layer(&file, MachineRole::Home, &mut found);
+        (file, layer)
+    } else {
+        let layer = form::read_home(home, MachineRole::Home, &mut found).layers.pop();
+        (form::home_file(home), layer)
+    };
     found.warn_of_limits();
     let mut faults = found.faults;
     let mut global = GlobalFile::default();
@@ -727,12 +797,24 @@ fn check_and_resolve(
     user_home: Option<&Path>,
     mut faults: Vec<Diagnostic>,
 ) -> Result<Resolved, Vec<Diagnostic>> {
-    add_new(&mut faults, layers.iter().flat_map(check_layer).collect());
+    let new = made.sources.is_some();
+    for layer in layers {
+        let found = check_layer(layer);
+        let project = new && layer.kind == LayerKind::Project;
+        let found = match project {
+            true => form::written(found, &layer.tree),
+            false => found,
+        };
+        add_new(&mut faults, found);
+    }
     let mut tree = stack(layers, &mut faults);
     inherit::apply(&mut tree);
-    let sink = Sink::default();
+    let sink = if new {
+        Sink::of_files()
+    } else {
+        Sink::default()
+    };
     let mut project = read_project(&tree, &sink);
-    let new = made.sources.is_some();
     if new {
         project.recipe = made.recipes;
         project.resource = made.resources;

@@ -74,7 +74,7 @@ fn previous_key(run: &Run<'_>, name: &str) -> VerdictKey {
             Built::Alone,
         )
         .unwrap(),
-        settings: &settings(config),
+        settings: &settings(run.loaded, name, config),
         environment: &written_environment(run.loaded, name, &pending.environment),
         configs: &run.configs,
         inputs: before.inputs().stamps(),

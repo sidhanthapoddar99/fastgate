@@ -38,13 +38,15 @@ fn doctor_reports_a_configured_budget_and_an_explicit_zero() {
         assert_eq!(ram["mode"], mode);
         assert_eq!(ram["configured_bytes"], expected);
         assert_eq!(ram["effective_bytes"], expected);
-        assert_eq!(ram["budget_source"], "fastgate.toml");
+        assert_eq!(ram["budget_source"], "~/.fastgate/fastgate.yaml");
         crate::common::conforms(&s, &["doctor"], &doc);
 
         let text = stdout(&s.run(&["doctor"]));
         let amount = fastgate_base::format::bytes(expected);
         assert!(
-            text.contains(&format!("{amount} machine-wide budget from fastgate.toml")),
+            text.contains(&format!(
+                "{amount} machine-wide budget from ~/.fastgate/fastgate.yaml"
+            )),
             "{text}"
         );
     }

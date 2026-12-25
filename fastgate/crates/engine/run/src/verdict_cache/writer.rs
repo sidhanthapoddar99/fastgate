@@ -59,8 +59,8 @@ impl Run<'_> {
         let names: Vec<_> = steps.iter().map(|(name, _)| format!("`{name}`")).collect();
         let step = match &names[..] {
             [] => return Writer::Target,
-            [only] => format!("the step {only}"),
-            all => format!("one of the steps {}", all.join(", ")),
+            [only] => format!("the recipe {only}"),
+            all => format!("one of the recipes {}", all.join(", ")),
         };
         let top = &self.place.repo.top;
         let files: Vec<_> = files.into_iter().collect();
@@ -78,19 +78,19 @@ impl Run<'_> {
         }
         if told.is_empty() || told.iter().any(|before| *before != Some(true)) {
             return Writer::Unknown(format!(
-                "If {step} writes {it}, name {it} in the `outputs` of that step instead"
+                "If {step} writes {it}, name {it} in the `writes` of that recipe instead"
             ));
         }
         let made = fastgate_cache::declared::maker(&self.loaded.root, &around::made(&steps));
         if made.is_ok_and(|made| files.iter().all(|path| made(&top.join(path)))) {
             return Writer::Steps(format!(
-                "A step wrote {it} before `{target}` started, as its `outputs` say, so the next run \
-                 counts what is there now"
+                "A recipe wrote {it} before `{target}` started, as its `writes` say, so the next \
+                 run counts what is there now"
             ));
         }
         Writer::Steps(format!(
             "`{target}` did not write {it}, because {its} last write came before `{target}` \
-             started. If {step} writes {it}, name {it} in the `outputs` of that step"
+             started. If {step} writes {it}, name {it} in the `writes` of that recipe"
         ))
     }
 }

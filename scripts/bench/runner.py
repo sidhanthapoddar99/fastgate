@@ -61,6 +61,7 @@ from adapter import (PROJECTS, RESULTS, SCRIPTS, adapter_call, adapter_value, is
                      project_root, sample_env, tool_dir, tool_home)
 import broken  # noqa: E402
 from checkouts import cleanup_worktrees, edit_file, git_status, new_worktree, setup_repo  # noqa: E402
+import forms  # noqa: E402
 import jobs  # noqa: E402
 from jobs import LIMITS, MEASURE, limited, limited_adapter, log, measure, run_line, warm_up  # noqa: E402
 import preflight  # noqa: E402
@@ -258,10 +259,13 @@ def plan_faults(plan):
                 try:
                     name = adapter_call(repo, shlex.join(["config_name", repo, tool]), capture=True).stdout.strip()
                     root = project_root(repo) / "configs"
-                    preflight.layout(root / name)
+                    form = forms.current()
+                    preflight.layout(root / name, form)
                     if tool.startswith("fastgate-arm-"):
+                        if form != "toml":
+                            raise ValueError("a profile arm needs a fastgate below 0.9.0")
                         preflight.split_profile((root / "homes" / f"{tool}.toml").read_text())
-                except (OSError, ValueError, subprocess.CalledProcessError) as error:
+                except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
                     faults.append(f"{repo}/{tool}: {error}")
             elif tool not in known:
                 faults.append(f"{repo}: the adapter names no tool {tool}")
@@ -286,8 +290,8 @@ def check_first(block, repo, tools):
                     body = f"{setup} >&2; cd {shlex.quote(str(cwd))}; " + shlex.join(["bench_exec", *words])
                     return adapter_call(repo, body, cwd=checkout, capture=True, env=sample_env(repo, tool)).stdout
 
-                preflight.installed(checkout, home, run)
-            except (OSError, ValueError, subprocess.CalledProcessError) as error:
+                preflight.installed(checkout, home, run, forms.current())
+            except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
                 raise Stop(f"{repo}/{tool} preflight: {error} {getattr(error, 'stderr', '')}") from error
     if "preflight" in block:
         problems, facts = preflight.check({tool: (tool_dir(repo, tool), tool_home(repo, tool)) for tool in tools},

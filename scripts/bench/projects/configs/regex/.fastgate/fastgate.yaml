@@ -1,0 +1,11 @@
+# rust-lang/regex tested on wasm32-wasip1 under wasmtime.
+# fastgate runs only native test programs of Cargo, so each package is a command of the project's own: Cargo's test
+# command for WASM. Stable libtest writes no JUnit, so each command is one test. Cargo's build lock serialises the
+# builds in the shared target folder.
+# wasm32-wasip1 has no threads, and regex-automata's four pool thread_owner tests spawn threads, which aborts the
+# whole test program; the own command skips the same test.
+min-version: 0.9.0
+id: regex
+
+checks:
+  env: { CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime }

@@ -576,24 +576,6 @@ fn the_walk_up_stops_at_the_checkout_root() {
     }
 }
 
-#[cfg(feature = "schema")]
-#[test]
-fn every_explain_hint_names_a_key_explain_knows() {
-    let text =
-        "[defaults]\ntier = \"warm\"\nbudgte = \"5s\"\n[[rule]]\npaths = \"a\"\nowner = \"t\"\n";
-    let lane = "paths = ['**']\n[target.t]\nrunner = \"command\"\nreaches = 1\n[target.\"web.app\"]\nrunner = \"command\"\nownz = []\n";
-    let diags = errors(&[("fastgate.toml", text), (LANE, lane)]);
-    let hints: Vec<&str> = diags
-        .iter()
-        .filter_map(|d| d.next.as_deref()?.strip_prefix("fastgate config explain "))
-        .collect();
-    assert!(hints.len() >= 4, "{diags:#?}");
-    for key in hints {
-        fastgate_workspace::config::explain::explain(key)
-            .unwrap_or_else(|e| panic!("{key}: {}", e.cause));
-    }
-}
-
 #[test]
 fn whole_unit_tool_options_are_refused_with_the_unit_and_source() {
     let errors = errors(&[(

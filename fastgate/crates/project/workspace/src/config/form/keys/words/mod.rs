@@ -4,7 +4,7 @@ mod command;
 mod need;
 mod refresh;
 
-pub use command::{Commands, CommandLine, Launch, Line, Program, Run};
+pub use command::{CommandLine, Commands, Launch, Line, Program, Run};
 pub use need::{ResourceOptions, ResourceUse, Several};
 pub use refresh::{Fresh, FreshWord, Refresh, RefreshSteps};
 
@@ -50,6 +50,16 @@ pub enum Requested {
     Name,
     /// An empty folder, deleted afterwards.
     Folder,
+}
+
+impl Requested {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Port => "port",
+            Self::Name => "name",
+            Self::Folder => "folder",
+        }
+    }
 }
 
 /// The language of the code. It brings its lint, format and type check and its tests.
@@ -99,7 +109,9 @@ impl Language {
     }
 
     pub fn of_word(word: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|language| language.word() == word)
+        Self::ALL
+            .into_iter()
+            .find(|language| language.word() == word)
     }
 }
 
@@ -116,4 +128,3 @@ pub enum When {
     /// Only when someone names it.
     Asked,
 }
-

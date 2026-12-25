@@ -3,6 +3,7 @@
 //! pinned PostgreSQL image are required, and the test fails without them. It uses a home of its
 //! own and stops its server at the end.
 
+use super::services_live::docker_host;
 use crate::common::{Sample, fixture::DISK_RESERVE};
 use fastgate_base::RunId;
 use fastgate_db::test_fixture::{Fixture, Starter, wait_until};
@@ -15,7 +16,6 @@ mod changed;
 mod command;
 mod pool;
 mod pytest;
-mod recipe;
 mod selection;
 mod target;
 
@@ -29,24 +29,6 @@ schemas = ["test_d"]
 inputs = ["m.sql"]
 build-template = ["sh", "-c", "true"]
 "#;
-
-/// The Docker endpoint of this user's context. The sample runs with a cleared environment and a
-/// home of its own, where the docker CLI would find no context.
-fn docker_host() -> String {
-    if let Some(h) = std::env::var_os("DOCKER_HOST") {
-        return h.to_string_lossy().into_owned();
-    }
-    let out = std::process::Command::new("docker")
-        .args([
-            "context",
-            "inspect",
-            "--format",
-            "{{.Endpoints.docker.Host}}",
-        ])
-        .output()
-        .expect("docker runs");
-    String::from_utf8_lossy(&out.stdout).trim().to_owned()
-}
 
 /// Each way to start a session's command also clears the connection settings around it.
 #[test]

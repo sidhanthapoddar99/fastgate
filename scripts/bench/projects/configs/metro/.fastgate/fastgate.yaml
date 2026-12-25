@@ -1,0 +1,5 @@
+# metro v0.88.2: the Jest suite. The project's test script builds first, which Jest does not need here.
+# What differs from what `fastgate init` writes:
+# - One boundary with every file, and `root` names the workspace, because the own command is one Jest call there.
+# - .fastignore names what one test builds again on each run.
+min-version: 0.9.0

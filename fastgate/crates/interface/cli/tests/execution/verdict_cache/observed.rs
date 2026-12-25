@@ -528,7 +528,7 @@ fn a_watched_program_in_a_declared_target_dir_is_never_suggested_as_scratch() {
         assert_eq!(messages.len(), 1, "{report}");
         for text in [messages[0], why(&report)] {
             assert!(
-                text.contains("declared as target-dir by `builder`"),
+                text.contains("that `builder` names as `target-dir`"),
                 "{text}"
             );
             assert!(

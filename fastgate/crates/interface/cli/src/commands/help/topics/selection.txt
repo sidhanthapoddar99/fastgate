@@ -1,27 +1,28 @@
 How a change selects tests
 
-A boundary groups project paths. Each test target names one boundary. A shared path can belong
-to several boundaries. A boundary can also name other boundaries in its uses list.
+A boundary is one part of the code: the files that `paths` names. A file can belong to several
+boundaries. A boundary names the others whose files its checks need in its `uses` list.
 
-A run with no names checks the default targets. Use --all to run every test target across every
-boundary, including opt-in targets. The root flag --all is shorthand for run --all.
+A run with no names checks every group of tests with `when: always`, which is the normal value. Use
+--all to run every group of every boundary, also those with `when: asked`. The root flag --all is
+shorthand for run --all.
 
-A run with names takes the union of the named targets and the tests in each named boundary.
+A run with names takes the named groups, such as api.unit, and the tests in each named boundary.
 Repeated names run once. Adding --changed REF limits that selection to what changed since
 the merge base with REF, including staged, unstaged and untracked paths.
 
-  1. A target's reads can select it even for an ignored path.
-  2. Before boundary paths, the first [[rule]] that matches the path, like a shell `case`, names
-     its owner. An `ignore` rule says no check reads the path; a target's reads still apply.
-  3. Each boundary that counts the edited path selects its tests. A shared file selects all
-     matching boundaries, plus users of those boundaries through direct and indirect uses.
-  4. Adding a README or changing a file outside every boundary ordinarily selects nothing.
-     A boundary's include can bring a default-ignored file back into scope.
-  5. A selected covering target can do the work of a target that names it in covered-by.
+  1. The `reads` of a group select it, even for a path that nothing else counts.
+  2. Each boundary that counts the edited path selects its tests. A shared file selects all
+     matching boundaries, and every boundary that uses one of them, directly or through others.
+  3. Adding a README or changing a file outside every boundary ordinarily selects nothing.
+     A line with ! in .fastignore brings a file back that fastgate leaves out by itself.
+
+`when: change` runs a group only when a file that it reads changed. `when: asked` runs it only when
+someone names it.
 
 A .fastignore file applies from its folder down, even to tracked paths. For example,
 a root /logs/ rule leaves bench-data/logs in scope. The same rule in web/.fastignore
-applies to web/logs. Keep rules that affect only one boundary in its own ignore list.
+applies to web/logs. To leave files out of one boundary alone, write a line with ! in its `paths`.
 Changing a .fastignore file changes the project config. Commit the file before reuse.
 
 If every change is ignored, the run does no work and exits 0. If nothing changed, the run

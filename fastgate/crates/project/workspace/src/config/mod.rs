@@ -17,8 +17,10 @@ pub mod form;
 pub mod keys;
 pub mod load;
 pub mod migrate;
+pub mod plain;
 pub mod secret;
 pub mod session_environment;
+pub mod spot;
 pub mod tree;
 pub mod view;
 
@@ -29,11 +31,12 @@ pub use build::graph::{JobId, RunGraph};
 pub use build::join::Place;
 pub use build::recipes::{Block, Filled, Recipes, follows_scripts};
 pub use build::resolve::{Config, Log, RustBuilds};
+pub(crate) use build::runs::suite_owns_flag;
 pub use build::runs::{
-    DEFAULT_TIMEOUT, DataReaders, GoTest, PerFile, Reader, Run, RunKind, RustBuild, RustGroup,
-    RustScope, RustShare, RustTargets, RustTest, Step, StepPath, Suite, SuiteTool, WorkerDatabase,
+    DEFAULT_TIMEOUT, DataReaders, GoTest, PerFile, Reader, Requests, Run, RunKind, RustBuild,
+    RustGroup, RustScope, RustShare, RustTargets, RustTest, Step, StepPath, Suite, SuiteTool,
+    WorkerDatabase,
 };
-pub(crate) use build::runs::{runner_is_built, suite_owns_flag};
 pub use build::settings::{
     BuildSettings, EffectiveSettings, KeyParticipation, RunSettings, SETTINGS_SCHEMA,
     TargetSetting, TargetSettingsReport, stores_verdict_pass,
@@ -55,7 +58,7 @@ pub use load::process::env_vars;
 pub use load::{
     ConfigFile, EXTRA_FILE, Find, IncludeGlobs, LOCAL_FILE, LOCAL_FOLDER, Layer, LayerKind,
     LoadOptions, Loaded, LoadedGlobal, MachineFolder, OLDEST_CONFIG, PROJECT_FILE, PROJECT_FOLDER,
-    check_updates, find, folder_is_home, in_project_folder, load, load_global, run_graph,
+    check_updates, find, folder_is_home, in_project_folder, load, load_global, root_of, run_graph,
 };
 pub use tree::source::Source;
 pub use view::show;

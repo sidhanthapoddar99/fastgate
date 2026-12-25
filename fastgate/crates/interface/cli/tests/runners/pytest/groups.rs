@@ -108,7 +108,7 @@ fn a_case_past_three_budgets_ends_its_process_and_no_other_file() {
     );
     let ran = suite.run(&[]);
     ran.cases(1, &["test_a.py test_hangs"])
-        .says("three times its budget")
+        .says("three times its `case-limit`")
         .says("in test_hangs");
 }
 

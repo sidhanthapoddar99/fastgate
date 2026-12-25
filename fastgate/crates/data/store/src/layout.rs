@@ -67,7 +67,7 @@ impl Area {
     /// The entry's name inside the home.
     pub const fn name(self) -> &'static str {
         match self {
-            Self::Config => "fastgate.toml",
+            Self::Config => "fastgate.yaml",
             Self::Store => "store-v2.sqlite",
             Self::Cache => "cache",
             Self::Queue => "queue",
@@ -142,7 +142,7 @@ impl Area {
             Self::Resources => "private external resource handles and verified stop commands",
             Self::Db => "each test database server's state, one folder per server",
             Self::Tui => {
-                "the live view's own settings, such as its colour theme, kept out of fastgate.toml \
+                "the live view's own settings, such as its colour theme, kept out of fastgate.yaml \
                  so fastgate versions without the view never read them"
             }
             Self::LastPage => {

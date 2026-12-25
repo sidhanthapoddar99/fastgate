@@ -95,3 +95,11 @@ impl IndexMut<Step> for Rungs {
         &mut self.0[step as usize]
     }
 }
+
+#[test]
+fn the_config_knows_the_order_of_the_rungs() {
+    let turns = |step: Step| step.units().iter().map(|rung| rung.turn());
+    let turns: Vec<u8> = Step::ALL.into_iter().flat_map(turns).collect();
+    assert!(turns.is_sorted(), "{turns:?}");
+    assert_eq!(turns.last(), Some(&3));
+}

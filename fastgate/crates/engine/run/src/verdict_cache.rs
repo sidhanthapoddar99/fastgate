@@ -23,9 +23,11 @@ mod inside;
 mod key;
 mod known;
 mod left;
+mod looked;
 mod mark;
 mod mise;
 mod miss;
+pub(crate) mod named;
 mod narrowed;
 mod outside;
 mod permit;
@@ -35,10 +37,13 @@ mod programs;
 mod proof;
 mod python;
 mod reach;
+mod recipes;
 mod resources;
 pub use reach::built_in;
 pub(crate) use reach::{inner_tools, resource_calls, resource_scripts, shell_source};
-pub(crate) use resources::{portable_settings, preparation_inputs, resource_names};
+pub(crate) use resources::{
+    portable_settings, preparation_inputs, resource_names, service_folders,
+};
 mod rewrites;
 mod self_selecting;
 mod shadow;
@@ -144,6 +149,7 @@ pub struct Run<'a> {
     languages: &'a Languages<'a>,
     answers: tools::Answers,
     resources: resources::Batch,
+    recipes: recipes::Batch<'a>,
     selecting: bool,
     sources: reach::Sources,
     redactor: std::sync::OnceLock<crate::process::redact::Redactor>,
@@ -400,6 +406,7 @@ impl<'a> Run<'a> {
             hints: store.hints(&run.loaded.root),
             repo,
         };
+        let blocks = crate::recipes::Blocks::over(run.loaded, (&store, run.home), run.languages);
         let common_git_dir = place.repo.common_dir().ok()?;
         let checkout_id = CheckoutIdentity::of(&run.loaded.root, &place.repo.top, &common_git_dir)?;
         Some(Self {
@@ -413,6 +420,10 @@ impl<'a> Run<'a> {
                 answers
             },
             resources: resources::Batch::new(run.loaded, run.home.root()),
+            recipes: recipes::Batch {
+                blocks,
+                ..recipes::Batch::default()
+            },
             selecting,
             redactor: std::sync::OnceLock::new(),
             step_environments: Default::default(),
@@ -534,7 +545,7 @@ impl<'a> Run<'a> {
             self.looked.insert(part.to_owned());
             self.refuse(
                 part,
-                "the selected targets run this part after different steps",
+                "the selected targets run this part after different recipes",
             );
         }
     }
@@ -707,7 +718,9 @@ impl<'a> Run<'a> {
             skipped.extend(held.map(|held| (index, held)));
         }
         let ended = self.ended(jobs.iter().map(|(_, pending)| &pending.before.files));
-        self.observe_resources(jobs.iter().map(|(i, _)| ended_targets[*i].name.as_str()));
+        let looked = || jobs.iter().map(|(i, _)| ended_targets[*i].name.as_str());
+        self.observe_resources(looked());
+        self.observe_recipes(looked());
         let reader = self.reader();
         let afters = decide::run_parallel(&jobs, self.snapshot_width(), |(index, pending)| {
             let name = &ended_targets[*index].name;
@@ -1051,7 +1064,7 @@ impl<'a> Run<'a> {
         Ok("the report did not prove a complete zero-retry pass")
     }
 
-    /// The `rewrites` line that declares `files`, relative to the checkout's top, with `more`
+    /// The `writes` line that declares `files`, relative to the checkout's top, with `more`
     /// past them, for those in the project's folder, where the line's paths begin. What Git lists
     /// in the project is asked only when a folder is to be judged, and from the listing the
     /// process kept when there is one. A listing that cannot be had folds nothing.
@@ -1065,14 +1078,7 @@ impl<'a> Run<'a> {
         rewrites::rewrites(Path::new(&repo.prefix), files, more, listed)
     }
 
-    /// The file that defines `target`, where its new lines go.
-    fn config_of(&self, target: &str) -> String {
-        let found = self.loaded.config.model.targets.get(target);
-        let file = found.map(|target| target.source.file.display().to_string());
-        file.unwrap_or_else(|| "its config".to_owned())
-    }
-
-    /// `why` no pass of `target` is stored, with the `rewrites` line that settles it when the
+    /// `why` no pass of `target` is stored, with the `writes` line that settles it when the
     /// files it names were put back.
     fn offer_rewrites(
         &self,
@@ -1097,11 +1103,12 @@ impl<'a> Run<'a> {
         } else {
             "them"
         };
+        let spot = self.loaded.spot(target);
         let mut text = format!(
-            "{why_ends}. If `{target}` writes {it}, commit these lines in {}:\n[target.{target}]\n\
-             {}\nOnly add this if this target is the only writer of the file during its run",
-            self.config_of(target),
-            offer.line
+            "{why_ends}. If `{target}` writes {it}, commit these lines in {}:\n{}\nOnly add this \
+             if this target is the only writer of the file during its run",
+            spot.file.display(),
+            spot.lines("writes", &offer.list),
         );
         if let Some(note) = offer.note {
             text.push_str(&format!(". {note}"));

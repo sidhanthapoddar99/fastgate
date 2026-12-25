@@ -1,0 +1,13 @@
+# To look things up, not to copy: every option of .fastgate/languages/javascript.yaml, once. It
+# holds only what differs from typescript.yaml. JavaScript has no type check.
+tools:
+  lint: oxlint
+  format: oxfmt
+  test: bun                         # vitest, jest, bun
+case-limit: 30s                     # one test of this language
+runtime: bun                        # what runs Vitest: node, bun
+bunfig: bunfig.toml                 # settings of `bun test`
+isolate: true                       # `bun test`: each file has globals of its own
+
+lint: {}
+format: {}

@@ -9,18 +9,28 @@ use std::fmt::Write;
 
 /// The keys whose plain word values are shown: fastgate's own settings, not the project's text.
 const SHOWN: &[&str] = &[
+    "language",
+    "type",
+    "when",
+    "refresh",
+    "reuse",
+    "limit",
+    "case-limit",
+    "memory",
+    "memory-floor",
+    "disk-floor",
+    "cpu",
+    "budget",
+    "theme",
+    // The words of the older form.
     "runner",
     "tier",
     "selection",
     "cache-inputs",
-    "budget",
     "timeout",
-    "memory",
-    "cpu",
     "threads",
     "reserve",
     "ram-budget",
-    "theme",
 ];
 
 /// The set values, or the config's errors when it did not load.
@@ -96,6 +106,8 @@ mod tests {
         assert_eq!(shown("target.t.runner", &json!("command")), "\"command\"");
         assert_eq!(shown("target.t.budget", &json!("45s")), "\"45s\"");
         assert_eq!(shown("target.t.threads", &json!(2)), "2");
+        assert_eq!(shown("api.unit.when", &json!("asked")), "\"asked\"");
+        assert_eq!(shown("checks.case-limit", &json!("45s")), "\"45s\"");
         assert_eq!(
             shown("target.t.command[0]", &json!("curl")),
             "(text, left out)"

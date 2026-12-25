@@ -70,7 +70,7 @@ pub(crate) fn reason(r: &Reason) -> String {
         Why::CargoReader {
             package, pattern, ..
         } => format!(
-            "{path}: `data-readers` says that Cargo package `{package}` reads `{}`",
+            "{path}: the config says that Cargo package `{package}` reads `{}`",
             pattern.glob
         ),
         Why::CargoEvery { because } => format!("{path}: every package runs: {because}"),

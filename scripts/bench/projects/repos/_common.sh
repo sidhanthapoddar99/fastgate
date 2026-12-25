@@ -5,6 +5,68 @@
 declare -gA BREAK_FILE=() BREAK_LINE=() BREAK_FIND=() BREAK_WHOLE=() BREAK_CASE=()
 declare -ga BREAKS=() MORE_TOOLS=()
 
+# A config has two forms, and the version of the fastgate that is measured picks one:
+#   toml  below 0.9.0: fastgate.toml, .fastgate/boundaries/*.toml and .fastgate/reads.toml
+#   yaml  from 0.9.0 on: .fastgate/fastgate.yaml and the files in its folders
+# Both lie in the same configs/<name>/, so one harness measures an older fastgate beside a new one.
+declare -gA CONFIG_MAIN=([toml]=fastgate.toml [yaml]=.fastgate/fastgate.yaml)
+
+# Set CONFIG_FORM for the fastgate on PATH. The harness hands it over as a plain shell variable, like CELL,
+# so that no timed run starts fastgate to ask and no pass key holds it.
+config_form() {
+  [[ -z ${CONFIG_FORM:-} ]] || return 0
+  local version
+  version=$(fastgate --version) || { echo "no fastgate on PATH says its version, so its config is unknown" >&2; return 1; }
+  version=${version#fastgate }
+  if [[ $(printf '%s\n' 0.9.0 "$version" | sort -V | head -n 1) == 0.9.0 ]]; then CONFIG_FORM=yaml; else CONFIG_FORM=toml; fi
+}
+
+# config_files <folder of configs/, or checkout> — every config file there in this fastgate's form, one a line: its
+# path in a checkout, a tab, and its path in the folder. The two differ for one file: .fastignore holds for both
+# forms, unless a .fastignore-0.9 lies beside it. The new form takes that one, because it names there the docs that
+# count, which the old form names in a boundary.
+config_files() {
+  local root=$1 file ignore=.fastignore
+  config_form || return 1
+  local -a found=()
+  case $CONFIG_FORM in
+    toml) found=("$root"/fastgate.toml "$root"/.fastgate/boundaries/*.toml "$root"/.fastgate/reads.toml) ;;
+    yaml)
+      [[ ! -f $root/.fastignore-0.9 ]] || ignore=.fastignore-0.9
+      [[ ! -d $root/.fastgate ]] || mapfile -t found < <(
+        find -L "$root/.fastgate" -path "$root/.fastgate/local" -prune -o -type f ! -path "$root/.fastgate/boundaries/*.toml" \
+          ! -path "$root/.fastgate/reads.toml" -print | LC_ALL=C sort) ;;
+  esac
+  for file in "${found[@]}"; do
+    [[ ! -f $file ]] || printf '%s\t%s\n' "${file#"$root"/}" "${file#"$root"/}"
+  done
+  [[ ! -f $root/$ignore ]] || printf '%s\t%s\n' .fastignore "$ignore"
+}
+
+# retired_files <checkout> <note> <the new config's paths…> — the files that an earlier install put in this
+# checkout and that the new config does not hold, one a line. A file of the project's own is never among them.
+retired_files() {
+  local checkout=$1 note=$2 old; shift 2
+  local -A stays=()
+  for old in "$@"; do stays[$old]=1; done
+  if [[ -f $note.files ]]; then
+    while IFS= read -r old; do
+      case $old in
+        *..*) ;;
+        fastgate.toml|.fastignore|.fastgate/*) [[ -n ${stays[$old]:-} ]] || printf '%s\n' "$old" ;;
+      esac
+    done < "$note.files"
+  elif [[ -f $note ]]; then
+    # The first receipts recorded only the config's name. The installer's own commit says what it owns.
+    for old in "$checkout"/.fastgate/boundaries/*.toml "$checkout"/{.fastignore,.fastgate/.fastignore,.fastgate/reads.toml}; do
+      [[ -f $old && -z ${stays[${old#"$checkout"/}]:-} ]] || continue
+      old=${old#"$checkout"/}
+      [[ $(git -C "$checkout" log -1 --format='%an %s' -- "$old") != 'fastgate-bench fastgate config for the benchmark' ]] ||
+        printf '%s\n' "$old"
+    done
+  fi
+}
+
 # Put the repo's fastgate config at the checkout root, where fastgate reads every path from, and
 # commit it in this checkout (a local commit on the instance only). An untracked or ignored config
 # is missing from HEAD, so `fastgate run --changed HEAD` sees "no earlier input state" for it and
@@ -15,49 +77,28 @@ declare -ga BREAKS=() MORE_TOOLS=()
 # It notes the config's name and the extra files in the checkout's Git folder, so the runner can prove
 # before every run that the checkout still holds what configs/ holds now, and install it again if not.
 install_config() {      # $1 = checkout, $2 = the config's name, $3... = extra files
-  local checkout=$1 repo=$2 file; shift 2
-  local source="$CONFIGS/$repo" own=(fastgate.toml)
-  [[ -f "$source/fastgate.toml" ]] || { echo "missing or historical config: $repo" >&2; return 1; }
+  local checkout=$1 repo=$2 at from; shift 2
+  local source="$CONFIGS/$repo" note
+  local -a own=() kept=() removed=()
+  config_form || return 1
+  [[ -f $source/${CONFIG_MAIN[$CONFIG_FORM]} ]] ||
+    { echo "missing or historical config: $repo has no ${CONFIG_MAIN[$CONFIG_FORM]}, which this fastgate reads" >&2; return 1; }
+  while IFS=$'\t' read -r at from; do own+=("$at") kept+=("$source/$from"); done < <(config_files "$source")
   # A config can declare its helpers so a warm checkout also sees additions.
   if [[ -f "$source/extra-files" ]]; then
     local -a helpers
     mapfile -t helpers < "$source/extra-files" || return 1
     set -- "${helpers[@]}"
   fi
-  for file in "$source"/.fastgate/boundaries/*.toml "$source"/{.fastignore,.fastgate/reads.toml}; do
-    [[ -f $file ]] || continue
-    own+=("${file#"$source"/}")
-  done
-  # Only retire files listed by the previous successful install in this worktree.
-  local note old
   note=$(git -C "$checkout" rev-parse --path-format=absolute --git-path fastgate-bench-config) || return 1
-  local -a removed=()
-  # Older receipts only recorded the config name. Recover ownership from the
-  # installer commit, leaving files supplied by the project untouched.
-  if [[ -f $note && ! -f $note.files ]]; then
-    for file in "$checkout"/.fastgate/boundaries/*.toml "$checkout"/{.fastignore,.fastgate/.fastignore,.fastgate/reads.toml}; do
-      [[ -f $file && ! -e $source/${file#"$checkout"/} ]] || continue
-      old=${file#"$checkout"/}
-      if [[ $(git -C "$checkout" log -1 --format='%an %s' -- "$old") == 'fastgate-bench fastgate config for the benchmark' ]]; then
-        removed+=("$old")
-      fi
-    done
-  elif [[ -f $note.files ]]; then
-    while IFS= read -r old; do
-      case $old in
-        .fastgate/boundaries/*.toml|.fastignore|.fastgate/.fastignore|.fastgate/reads.toml)
-          [[ $old != *..* && ! -e $source/$old ]] || continue
-          removed+=("$old")
-          ;;
-      esac
-    done < "$note.files"
-  fi
+  mapfile -t removed < <(retired_files "$checkout" "$note" "${own[@]}")
   if (( ${#removed[@]} )); then
     git -C "$checkout" rm -q --ignore-unmatch -- "${removed[@]}" || return 1
   fi
-  mkdir -p "$checkout/.fastgate/boundaries" || return 1
-  for file in "${own[@]}"; do cp "$source/$file" "$checkout/$file" || return 1; done
-  for file in "$@"; do cp "$CONFIGS/files/$file" "$checkout/$file" || return 1; done
+  for at in "${!own[@]}"; do
+    mkdir -p "$(dirname "$checkout/${own[at]}")" && cp "${kept[at]}" "$checkout/${own[at]}" || return 1
+  done
+  for from in "$@"; do cp "$CONFIGS/files/$from" "$checkout/$from" || return 1; done
   if (( ${#removed[@]} )) || [[ -n $(git -C "$checkout" status --porcelain --ignored -- "${own[@]}" "$@") ]]; then
     git -C "$checkout" add -f "${own[@]}" "$@"
     git -C "$checkout" -c user.name=fastgate-bench -c user.email=bench@localhost \
@@ -123,6 +164,8 @@ fastgate_env() {        # $1 = cache home, $2 = tool (needed only by an arm)
 # An arm is a tool named fastgate-arm-*: the same project config as its siblings, and a home whose
 # fastgate.toml adds the arm's own $CONFIGS/homes/<tool>.toml. Both the home and the tool must name
 # the same arm, so one arm's profile never lands in another's home. The user's real home is refused.
+# Only a fastgate below 0.9.0 has arms: since then a home holds nothing that can change a result, and so no
+# build profile. Two profiles are then two configs, `<repo>` and `<repo>-<label>`, each with a languages/rust.yaml.
 fastgate_home_allowed() { # $1 = tool
   local owner; owner=$(basename "$(dirname "${FASTGATE_HOME:?}")")
   if [[ $(realpath -m "$FASTGATE_HOME") == "$(realpath -m "$HOME/.fastgate")" ]]; then
@@ -133,20 +176,28 @@ fastgate_home_allowed() { # $1 = tool
   fi
 }
 
+# Write a file only when its content changes: fastgate keys a config outside the checkout by inode, size and
+# mtime, so rewriting the same bytes before every run defeated result reuse.
+write_changed() {       # $1 = file, $2 = its text
+  [[ -f $1 && $(cat "$1") == "$2" ]] || printf '%s\n' "$2" > "$1"
+}
+
 # The default reserve keeps 25% of the threads free. The own commands use every thread of the
 # machine, so fastgate gets every thread too. fastgate reads the reserve only from its home.
+# FG_RAM_BUDGET (such as 14GiB) lets fastgate place native Cargo builds in RAM; unset keeps them on disk.
 fastgate_reserve() {    # $1 = tool
-  local tool=${1:-} arm=''
-  fastgate_home_allowed "$tool" || return 1
-  if [[ $tool == fastgate-arm-* ]]; then arm=$(cat "$CONFIGS/homes/$tool.toml") || return 1; fi
-  mkdir -p "$FASTGATE_HOME" || return 1
-  # Write the file only when its content changes: fastgate keys a config outside the checkout by
-  # inode, size and mtime, so rewriting the same bytes before every run defeated result reuse.
-  # FG_RAM_BUDGET (such as 14GiB) lets fastgate place native Cargo builds in RAM; unset keeps them on disk.
-  local want
-  want=$(printf '[reserve]\ncpu = "0"\n[vulnerabilities]\nenabled = false\n'; [[ -z ${FG_RAM_BUDGET:-} ]] || printf '[builds]\nram-budget = "%s"\n' "$FG_RAM_BUDGET"
-    [[ -z $arm ]] || printf '%s\n' "$arm")
-  [[ -f $FASTGATE_HOME/fastgate.toml && $(cat "$FASTGATE_HOME/fastgate.toml") == "$want" ]] || printf '%s\n' "$want" > "$FASTGATE_HOME/fastgate.toml"
+  local tool=${1:-} want
+  fastgate_home_allowed "$tool" && config_form && mkdir -p "$FASTGATE_HOME" || return 1
+  if [[ $CONFIG_FORM == yaml ]]; then
+    [[ $tool != fastgate-arm-* ]] || { echo "$tool: a profile arm needs a fastgate below 0.9.0" >&2; return 1; }
+    want=$'reserve:\n  cpu: 0\nvulnerabilities:\n  enabled: false'
+    [[ -z ${FG_RAM_BUDGET:-} ]] || want+=$'\nram:\n  budget: '$FG_RAM_BUDGET
+  else
+    want=$'[reserve]\ncpu = "0"\n[vulnerabilities]\nenabled = false'
+    [[ -z ${FG_RAM_BUDGET:-} ]] || want+=$'\n[builds]\nram-budget = "'$FG_RAM_BUDGET'"'
+    if [[ $tool == fastgate-arm-* ]]; then want+=$'\n'$(cat "$CONFIGS/homes/$tool.toml") || return 1; fi
+  fi
+  write_changed "$FASTGATE_HOME/fastgate.$CONFIG_FORM" "$want"
 }
 
 # fastgate checks what an agent's change reaches: the uncommitted changes when there are any,

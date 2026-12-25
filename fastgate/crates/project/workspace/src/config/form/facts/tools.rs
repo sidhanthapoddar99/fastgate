@@ -2,7 +2,7 @@
 
 use super::Facts;
 use crate::config::keys::target::Runner;
-use crate::init::tree::{join, upward};
+use crate::init::tree::{join, name, upward};
 use serde_json::Value as Json;
 use toml::Value;
 
@@ -103,7 +103,11 @@ impl Facts<'_> {
     }
 
     fn shows(&self, folder: &str, mark: &Mark) -> bool {
-        if mark.files.iter().any(|file| self.is_file(&join(folder, file))) {
+        if mark
+            .files
+            .iter()
+            .any(|file| self.is_file(&join(folder, file)))
+        {
             return true;
         }
         match mark.table {
@@ -158,14 +162,28 @@ fn requires(value: &Value, package: &str) -> bool {
             }
             other => requires(other, package),
         }),
-        Value::Table(table) => table
-            .iter()
-            .any(|(key, value)| match key.as_str() {
-                "dependencies" | "dev-dependencies" if value.is_table() => {
-                    value.get(package).is_some()
-                }
-                _ => requires(value, package),
-            }),
+        Value::Table(table) => table.iter().any(|(key, value)| match key.as_str() {
+            "dependencies" | "dev-dependencies" if value.is_table() => value.get(package).is_some(),
+            _ => requires(value, package),
+        }),
         _ => false,
     }
+}
+
+/// Whether a test tool takes the file for a test by its name.
+pub(crate) fn is_test(runner: Runner, path: &str) -> bool {
+    let Some((stem, end)) = name(path).rsplit_once('.') else {
+        return false;
+    };
+    if runner == Runner::Pytest {
+        return end == "py" && (stem.starts_with("test_") || stem.ends_with("_test"));
+    }
+    let script = matches!(
+        end,
+        "ts" | "tsx" | "js" | "jsx" | "mts" | "cts" | "mjs" | "cjs"
+    );
+    let marked = [".test", ".spec"].iter().any(|mark| stem.ends_with(mark));
+    let bun = runner == Runner::Bun && ["_test", "_spec"].iter().any(|mark| stem.ends_with(mark));
+    let jest = runner == Runner::Jest && path.split('/').any(|part| part == "__tests__");
+    script && (marked || bun || jest)
 }

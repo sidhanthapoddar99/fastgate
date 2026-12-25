@@ -263,7 +263,7 @@ fn a_gate_stopped_with_all_it_may_have_names_the_ways_out() {
     if guard_off() || fastgate_exec::outside::reran() {
         return;
     }
-    let (own, reserve) = ("larger `--max-memory`", "smaller `[reserve] memory`");
+    let (own, reserve) = ("larger `--max-memory`", "smaller `reserve.memory`");
     for (machine, args, named, other) in [
         ("512MiB", &[][..], reserve, own),
         ("4096MiB", &["--max-memory", "512MiB"][..], own, reserve),

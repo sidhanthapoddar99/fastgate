@@ -195,7 +195,8 @@ pub(super) fn group(
 fn taken(target: &TargetDef, exported: &BTreeMap<&str, &str>, faults: &mut Vec<Diagnostic>) {
     for text in target.resource_env.values() {
         let given = expand(&text.value, |name| {
-            match name == PROJECT || exported.contains_key(name) {
+            let asked = target.request.contains_key(name);
+            match asked || name == PROJECT || exported.contains_key(name) {
                 true => Ok(String::new()),
                 false => Err(format!("no service of this group exports `{name}`")),
             }

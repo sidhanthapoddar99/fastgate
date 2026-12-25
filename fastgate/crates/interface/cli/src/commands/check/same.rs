@@ -78,10 +78,9 @@ fn warning(loaded: &Loaded, first: &str, others: &[&str]) -> Diagnostic {
     let cause = format!(
         "{quoted} {verb} the same tests as `{first}`{part} with the same settings, so a run of {them} runs each test again"
     );
-    let cover = parent.unwrap_or(first);
     Diagnostic::warning(&SAME_TESTS, cause)
         .at(loaded.config.model.targets[others[0]].source.clone())
         .note(format!(
-            "add `covered-by = [\"{cover}\"]` to {quoted}, or remove it"
+            "give each its own tests with `files`, `packages`, `only` or `except`, or remove {quoted}"
         ))
 }

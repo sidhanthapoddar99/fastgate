@@ -282,6 +282,7 @@ fn content(
         spec,
         &spec.bindings(),
     ));
+    files.extend(crate::verdict_cache::service_folders(loaded, spec, home)?);
     let files = super::proof::fingerprint(root, files, until, None)?;
     let place = (!service.writes.is_empty()).then_some(root);
     let all = (

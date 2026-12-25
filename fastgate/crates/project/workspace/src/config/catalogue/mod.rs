@@ -5,6 +5,7 @@
 
 mod held;
 mod kind;
+mod old_file;
 mod save;
 mod sources;
 #[cfg(test)]

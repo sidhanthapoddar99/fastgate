@@ -171,8 +171,9 @@ fn rust(packages: &[&str]) -> Run {
         skips: Vec::new(),
         database: None,
         resources: Vec::new(),
-        resource_env: Default::default(),
+        requests: Default::default(),
         connections_per_case: None,
+        resource_env: Default::default(),
         kind: RunKind::Rust(RustTest {
             build: RustBuild {
                 manifest: "Cargo.toml".into(),

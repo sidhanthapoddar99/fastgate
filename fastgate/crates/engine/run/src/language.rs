@@ -415,6 +415,9 @@ pub struct Languages<'a> {
         &'a fastgate_workspace::config::Loaded,
         &'a dyn crate::session::ResourceGrant,
     )>,
+    /// The grant that this process works under, by its ID. All its parts share what the recipes
+    /// made under it.
+    pub(crate) grant: Option<String>,
 }
 
 impl<'a> Languages<'a> {
@@ -440,6 +443,12 @@ impl<'a> Languages<'a> {
         grant: &'a dyn crate::session::ResourceGrant,
     ) -> Self {
         self.resources = Some((loaded, grant));
+        self
+    }
+
+    /// Names the grant that this process works under.
+    pub fn under(mut self, grant: Option<String>) -> Self {
+        self.grant = grant;
         self
     }
 

@@ -9,14 +9,16 @@ use fastgate_lint::inputs::{receipt::FileReceipts, snapshot::Snapshot};
 use fastgate_lint::run::{CommandBaseline, PublicationInputs};
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
-use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The most threads one look at the units' inputs takes.
 const LOOK_THREADS: usize = 8;
 
 pub(super) struct Observation {
     before: CommandBaseline,
+    /// The same after the recipes behind the units ran, and the files that these made.
+    again: OnceCell<(CommandBaseline, BTreeSet<String>)>,
     pub(super) receipts: FileReceipts,
     pub(super) fresh_work: Cell<bool>,
     pub(super) history: RefCell<Option<super::history::Pending>>,
@@ -33,44 +35,30 @@ impl Observation {
         pick: &Pick,
         has_jobs: bool,
     ) -> Result<Self, Failure> {
-        let mut names = pick.configuration.clone();
-        let (mut units, mut configs) = (BTreeMap::new(), BTreeMap::new());
-        if has_jobs {
-            names.extend(pick.files.iter().chain(&pick.tracked).cloned());
-            names.extend(pick.outside_paths(repo));
-            let exclude = repo.common_dir()?.join("info/exclude");
-            names.insert(exclude.display().to_string());
-            // The units' looks are independent, so they share the threads of the machine.
-            let publication = PublicationInputs::new(&loaded.root, &pick.files);
-            let jobs = pick.jobs(loaded);
-            let width = fastgate_base::threads::own_or_one();
-            let watched = fastgate_base::parallel::ordered(&jobs, width.min(LOOK_THREADS), |job| {
-                publication.watch(job.unit)
-            });
-            for (job, watched) in jobs.iter().zip(watched) {
-                let (watch, read) = watched.ok_or_else(|| -> Failure {
-                    let why = format!("the look at the inputs of {} panicked", job.unit.name);
-                    Diagnostic::error(&fastgate_diag::codes::cli::INTERNAL, why).into()
-                })??;
-                names.extend(watch.iter().cloned());
-                units.insert(job.unit.name.clone(), watch);
-                configs.insert(job.unit.name.clone(), read);
-            }
-        }
-        let identities = Snapshot::take(&loaded.root, &names).map_err(drift)?;
-        let before = CommandBaseline {
-            identities,
-            units,
-            configs,
-        };
         Ok(Self {
-            before,
+            before: look((loaded, repo, pick), has_jobs, &BTreeSet::new())?,
+            again: OnceCell::new(),
             receipts: Default::default(),
             fresh_work: Default::default(),
             history: Default::default(),
             confirmed: Default::default(),
             seen: None,
         })
+    }
+
+    /// Looks again once the recipes behind the units made the files `made`. Git may not list such
+    /// a file, and a unit may read none that nobody looked at before it.
+    pub(super) fn with_made(
+        &self,
+        checked: (&Loaded, &Repo, &Pick),
+        made: BTreeSet<String>,
+    ) -> Result<(), Failure> {
+        if !made.is_empty() {
+            let now = look(checked, true, &made)?;
+            let first = self.again.set((now, made)).is_ok();
+            assert!(first, "the recipes of one check run once");
+        }
+        Ok(())
     }
 
     /// What the units rest on, as it was before they ran, and what they proved.
@@ -85,11 +73,12 @@ impl Observation {
             live,
             fresh_work: self.fresh_work.into_inner(),
         };
-        Ok((self.before, evidence))
+        let after = self.again.into_inner().map(|(after, _)| after);
+        Ok((after.unwrap_or(self.before), evidence))
     }
 
     pub(super) fn baseline(&self) -> &CommandBaseline {
-        &self.before
+        self.again.get().map_or(&self.before, |(after, _)| after)
     }
 
     pub(super) fn binding(
@@ -119,16 +108,18 @@ impl Observation {
                     kind.name()
                 ))
             })?;
-        let after = Self::take(&current_config, &repo, &current, has_jobs).map_err(|_| {
+        let none = BTreeSet::new();
+        let made = self.again.get().map_or(&none, |(_, made)| made);
+        let after = look((&current_config, &repo, &current), has_jobs, made).map_err(|_| {
             drift(format!(
                 "the {} input baseline could not be verified after checking",
                 kind.name()
             ))
         })?;
-        if current != *pick
+        if !current.same(pick, made)
             || current_config.root != loaded.root
             || current_config.project != loaded.project
-            || after.before != self.before
+            || after != *self.baseline()
         {
             return Err(drift(format!(
                 "the changed files, configuration or native input baseline changed while {} was running",
@@ -137,6 +128,45 @@ impl Observation {
         }
         Ok(())
     }
+}
+
+/// Every file that the units of `pick` rest on, with those that recipes `made` for them.
+fn look(
+    (loaded, repo, pick): (&Loaded, &Repo, &Pick),
+    has_jobs: bool,
+    made: &BTreeSet<String>,
+) -> Result<CommandBaseline, Failure> {
+    let mut names = pick.configuration.clone();
+    let (mut units, mut configs) = (BTreeMap::new(), BTreeMap::new());
+    if has_jobs {
+        names.extend(pick.files.iter().chain(&pick.tracked).cloned());
+        names.extend(pick.outside_paths(repo));
+        let exclude = repo.common_dir()?.join("info/exclude");
+        names.insert(exclude.display().to_string());
+        // The units' looks are independent, so they share the threads of the machine.
+        let publication = PublicationInputs::new(&loaded.root, &pick.files);
+        let jobs = pick.jobs(loaded);
+        let width = fastgate_base::threads::own_or_one();
+        let watched = fastgate_base::parallel::ordered(&jobs, width.min(LOOK_THREADS), |job| {
+            publication.watch(job.unit)
+        });
+        for (job, watched) in jobs.iter().zip(watched) {
+            let (watch, read) = watched.ok_or_else(|| -> Failure {
+                let why = format!("the look at the inputs of {} panicked", job.unit.name);
+                Diagnostic::error(&fastgate_diag::codes::cli::INTERNAL, why).into()
+            })??;
+            names.extend(watch.iter().cloned());
+            units.insert(job.unit.name.clone(), watch);
+            configs.insert(job.unit.name.clone(), read);
+        }
+    }
+    names.extend(made.iter().cloned());
+    let identities = Snapshot::take(&loaded.root, &names).map_err(drift)?;
+    Ok(CommandBaseline {
+        identities,
+        units,
+        configs,
+    })
 }
 
 pub(in crate::commands) fn drift(why: impl Into<String>) -> Failure {

@@ -1,27 +1,41 @@
-//! `config explain <key>`: what a key does, its type and its default, read from the same JSON
-//! Schemas the types generate, so the explanation cannot drift from the parser.
+//! `config explain <key>`: what a key does, its normal value, and what is in force and where it was
+//! written. The meaning comes from the same JSON Schemas that the types generate, so it cannot
+//! drift from the loader. A key has the words of the files with dots: `checks.case-limit`,
+//! `languages.rust.build-type`, and for a boundary and its checks `api.limit` and `api.unit.limit`.
 
+pub use super::files::Values;
+pub(in crate::config) use super::files::comment::unwrap;
+pub use super::files::held::{Held, Other};
+pub use super::files::shape::Allowed;
+pub(in crate::config) use super::files::shape::resolve;
+
+use super::files::address::{self, Address};
+use super::files::shape::{self, Shape, Stuck};
+use super::files::held;
 use super::key_path::{Step, steps};
-use crate::config::catalogue::walk::leaves_of;
+use super::schema::{self, File};
+use crate::config::de::closest;
+use crate::config::form::files::Shelf;
+use crate::config::form::keys::words::Language;
 use crate::config::keys::options::option;
-use crate::config::load::{LOCAL_FILE, LayerKind, PROJECT_FILE, roles};
-use crate::config::view::schema;
+use crate::config::tree::{Node, join_key};
 use fastgate_diag::{Diagnostic, codes};
 use serde::Serialize;
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 /// One key, explained.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Explanation {
-    /// The key as asked for, with any target or group name replaced by `<name>`.
+    /// The key as asked for, in its shortest form.
     pub key: String,
-    /// The project, checkout-local, or global files that take the key.
+    /// The kinds of file that take the key.
     pub files: Vec<&'static str>,
     pub description: String,
     /// The kind of value, such as `string`, `array of strings`, `table` or `one of`.
     pub kind: String,
     /// The allowed values when there is a fixed set, each with its meaning when it has one.
     pub allowed: Vec<Allowed>,
+    /// The value when nobody writes one, neither here nor in a wider place.
     pub default: Option<Value>,
     /// A pattern the value must match, when there is one.
     pub pattern: Option<String>,
@@ -31,443 +45,118 @@ pub struct Explanation {
     pub env: Option<&'static str>,
     /// The flag that sets it, when one does.
     pub flag: Option<&'static str>,
+    /// What is in force, when the key has a value.
+    #[serde(flatten)]
+    pub held: Option<Held>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Allowed {
-    pub value: String,
-    pub description: Option<String>,
-}
-
-/// Explains a dotted key, such as `general.tier`, `rule.paths` or `target.<name>.reaches`. A
-/// real target name, `*` and `<name>` all stand for any name; `rule[0]` is the same as `rule`.
-pub fn explain(key: &str) -> fastgate_diag::Result<Explanation> {
-    let lookup = crate::config::load::migrate::canonical_key(key);
-    let effective_key = lookup.as_deref().unwrap_or(key);
-    let steps = steps(effective_key).map_err(|why| {
-        Diagnostic::error(&codes::config::UNKNOWN_OPTION, why).note(
-            "a key is dotted names, such as general.tier, rule[0].paths or target.<name>.reaches",
-        )
+/// Explains a dotted key with what `values` say about it. `*` and `<name>` stand for any name, and
+/// `skip[0]` is the same as `skip`.
+pub fn explain(key: &str, values: &Values<'_>) -> fastgate_diag::Result<Explanation> {
+    let steps = steps(key).map_err(|why| {
+        let how = "a key is dotted names, such as checks.case-limit, languages.rust.build-type or \
+                   api.unit.limit";
+        Diagnostic::error(&codes::config::UNKNOWN_OPTION, why).note(how)
     })?;
-    let merged = schema::merged();
-    let top = steps.first().map(|step| step.name.as_str());
-    let own = schema::OWN_FILES.iter().find(|(key, _)| top == Some(*key));
-    // A file that holds one table alone is no layer of settings, so no layer's rule is asked of it.
-    let shared = match own {
-        Some((_, file)) => (*file, schema::own_files(merged.clone()), None),
-        None => (PROJECT_FILE, merged.clone(), Some(LayerKind::Project)),
+    let readings = address::readings(&steps, values.project);
+    let read = readings.iter().find_map(|at| Some((at, shapes(at)?)));
+    let Some((at, found)) = read else {
+        return Err(unknown(key, &steps, &readings, values.project).into());
     };
-    let found: Vec<(&'static str, Found)> = [
-        shared,
-        (LOCAL_FILE, merged, Some(LayerKind::Local)),
-        (
-            "fastgate.toml (global)",
-            schema::global(),
-            Some(LayerKind::Global),
-        ),
-    ]
-    .into_iter()
-    .filter_map(|(file, root, layer)| {
-        let found = walk(&root, &steps)?;
-        let taken = layer.is_none_or(|layer| takes(&root, &layer, &found.key));
-        taken.then_some((file, found))
-    })
-    .collect();
-    let Some((_, first)) = found.first() else {
-        return Err(Diagnostic::error(
-            &codes::config::UNKNOWN_OPTION,
-            format!("no config key is called `{key}`"),
-        )
-        .into());
-    };
-    let dotted = first.key.join(".");
-    let opt = option(&dotted);
-    // A table of the project and of the machine can hold other keys in each.
-    let mut keys: Vec<String> = first.keys.clone();
-    for key in found.iter().flat_map(|(_, f)| &f.keys) {
+    let first = &found[0].1;
+    let mut keys = Vec::new();
+    // A table of the project and of the computer can hold other keys in each.
+    for key in found.iter().flat_map(|(_, shape)| &shape.keys) {
         if !keys.contains(key) {
             keys.push(key.clone());
         }
     }
+    let (held, default) = held::held(values, at, first);
+    // Without a project nobody knows what is in force, but the home has some keys to itself.
+    let of_home = found.iter().all(|(file, _)| *file == File::Home);
+    let held = held.filter(|_| values.project.is_some() || of_home && values.has_home());
+    let key = at.dotted();
+    let option = option(&key);
     Ok(Explanation {
-        files: found.iter().map(|(file, _)| *file).collect(),
-        description: unwrap(first.description.as_deref().unwrap_or("")),
+        files: found.iter().map(|(file, _)| file.path()).collect(),
+        description: unwrap(&first.comment),
         kind: first.kind.clone(),
         allowed: first.allowed.clone(),
-        default: first.default.clone(),
+        default,
         pattern: first.pattern.clone(),
         keys,
-        env: opt.map(|o| o.env),
-        flag: opt.map(|o| o.flag),
-        key: dotted,
-    })
-}
-
-/// Whether a load takes `key`, or a key inside it, from a file of this layer, by the load's own rule.
-fn takes(root: &Value, layer: &LayerKind, key: &[String]) -> bool {
-    let any_name = |_: &[String]| vec!["<name>".to_owned()];
-    leaves_of(root, &any_name).iter().any(|leaf| {
-        // A leaf can be a list of tables, and `key` a key in one of them.
-        let inside = leaf.path.starts_with(key);
-        let path = if inside { &leaf.path } else { key };
-        let path: Vec<&str> = path.iter().map(String::as_str).collect();
-        (inside || key.starts_with(&leaf.path)) && roles::refusal(layer, &path).is_none()
-    })
-}
-
-/// Doc comments wrap at 100 columns; an explanation reads as one paragraph.
-pub(in crate::config) fn unwrap(text: &str) -> String {
-    text.split("\n\n")
-        .map(|para| {
-            para.split('\n')
-                .map(str::trim)
-                .collect::<Vec<_>>()
-                .join(" ")
-        })
-        .collect::<Vec<_>>()
-        .join("\n\n")
-}
-
-struct Found {
-    key: Vec<String>,
-    description: Option<String>,
-    kind: String,
-    allowed: Vec<Allowed>,
-    default: Option<Value>,
-    pattern: Option<String>,
-    keys: Vec<String>,
-}
-
-fn walk(root: &Value, steps: &[Step]) -> Option<Found> {
-    let defs = root.get("$defs").and_then(Value::as_object);
-    let mut here = root;
-    let mut key = Vec::new();
-    for step in steps {
-        let (next, name) = step_into(into_items(resolve(here, defs), defs), &step.name)?;
-        // Only a list takes an index: `defaults[0].tier` names no key.
-        if step.indexed && resolve(next, defs).get("type") != Some(&Value::from("array")) {
-            return None;
-        }
-        key.push(name);
-        here = next;
-    }
-    let node = resolve(here, defs);
-    // A property's own description wins; a name in a table of names takes its type's.
-    let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
-    Some(Found {
+        env: option.map(|option| option.env),
+        flag: option.map(|option| option.flag),
+        held,
         key,
-        description: text(here, "description").or_else(|| text(node, "description")),
-        kind: kind(node, defs),
-        allowed: allowed(node),
-        default: if steps.is_empty() {
-            None
-        } else {
-            here.get("default").cloned()
-        },
-        pattern: text(node, "pattern"),
-        keys: into_items(node, defs)
-            .get("properties")
-            .and_then(Value::as_object)
-            .map(|p| p.keys().cloned().collect())
-            .unwrap_or_default(),
     })
 }
 
-/// One step down: a named property, or any name in a table of names, shown as `<name>`.
-fn step_into<'a>(node: &'a Value, step: &str) -> Option<(&'a Value, String)> {
-    if let Some(prop) = node.get("properties").and_then(|p| p.get(step)) {
-        return Some((prop, step.to_owned()));
-    }
-    let each = node.get("additionalProperties").filter(|a| a.is_object())?;
-    Some((each, "<name>".to_owned()))
+/// The key in each kind of file that takes it.
+fn shapes(at: &Address) -> Option<Vec<(File, Shape)>> {
+    let shape = |file: &File| Some((*file, shape::find(schema::of(*file), at.inside()).ok()?));
+    let found: Vec<_> = at.files.iter().filter_map(shape).collect();
+    (!found.is_empty()).then_some(found)
 }
 
-/// Follows a `$ref` to its definition.
-pub(in crate::config) fn resolve<'a>(
-    v: &'a Value,
-    defs: Option<&'a Map<String, Value>>,
-) -> &'a Value {
-    match v.get("$ref").and_then(Value::as_str) {
-        Some(r) => r
-            .strip_prefix("#/$defs/")
-            .and_then(|name| defs?.get(name))
-            .map_or(v, |d| resolve(d, defs)),
-        None => v,
+/// The fault of a key that no file takes, with the names that stand where it goes wrong.
+fn unknown(key: &str, steps: &[Step], readings: &[Address], tree: Option<&Node>) -> Diagnostic {
+    let fault = |why: String| Diagnostic::error(&codes::config::UNKNOWN_OPTION, why);
+    let names: Vec<&str> = steps.iter().map(|step| step.name.as_str()).collect();
+    if names == [Shelf::Languages.name()] {
+        let words = Language::ALL.map(Language::word).join(", ");
+        return fault(format!("`{key}` is a folder with a file for each language"))
+            .note(format!("name the language: {words}"));
     }
-}
-
-/// An array's items, so `rule.paths` reads the `paths` of one rule.
-pub(in crate::config) fn into_items<'a>(
-    v: &'a Value,
-    defs: Option<&'a Map<String, Value>>,
-) -> &'a Value {
-    match v.get("items") {
-        Some(items) if v.get("type") == Some(&Value::from("array")) => resolve(items, defs),
-        _ => v,
-    }
-}
-
-fn kind(v: &Value, defs: Option<&Map<String, Value>>) -> String {
-    // A `oneOf` of constants lists the allowed values; a `oneOf` of required keys, as a rule's
-    // action has, only says which keys go together, so the value is still a table.
-    if v.get("enum").is_some() || !allowed(v).is_empty() {
-        return "one of".into();
-    }
-    match v.get("type").and_then(Value::as_str) {
-        Some("array") => {
-            let items = v.get("items").map(|i| resolve(i, defs));
-            match items.map(|i| kind(i, defs)) {
-                Some(k) if k == "table" => "array of tables".into(),
-                Some(k) => format!("array of {k}s"),
-                None => "array".into(),
-            }
-        }
-        Some("object") if v.get("properties").is_none() => "table of names".into(),
-        Some("object") => "table".into(),
-        Some(t) => t.into(),
-        None => "value".into(),
-    }
-}
-
-pub(in crate::config) fn allowed(v: &Value) -> Vec<Allowed> {
-    let list = |v: &Value, key: &str| match v.get(key) {
-        Some(Value::Array(values)) => values.clone(),
-        _ => Vec::new(),
+    let Stuck { depth, known } = match names.as_slice() {
+        [first, name, ..] if *first == Shelf::Languages.name() && Language::of_word(name).is_none() => Stuck {
+            depth: 1,
+            known: Language::ALL.map(|language| language.word().to_owned()).to_vec(),
+        },
+        _ => furthest(steps, readings, tree),
     };
-    let plain = |v: &Value| {
-        let words = list(v, "enum").into_iter().filter_map(|value| {
-            Some(Allowed {
-                value: value.as_str()?.into(),
-                description: None,
-            })
-        });
-        words.collect::<Vec<_>>()
+    let mut fault = fault(format!("no config key is called `{key}`"));
+    let wrong = names.get(depth).copied().unwrap_or_default();
+    if let Some(near) = closest(wrong, &known) {
+        let above = names[..depth].iter();
+        let above = above.fold(String::new(), |key, name| join_key(&key, name));
+        fault = fault.note(format!("did you mean `{}`?", join_key(&above, near)));
+    }
+    if !known.is_empty() {
+        fault = fault.note(format!("allowed here: {}", known.join(", ")));
+    }
+    fault
+}
+
+/// Where the reading that leads the furthest stops, counted in the names of the key itself.
+fn furthest(steps: &[Step], readings: &[Address], tree: Option<&Node>) -> Stuck {
+    let mut best = Stuck {
+        depth: 0,
+        known: Vec::new(),
     };
-    // A choice is one value with its description, or a list of the values that have none.
-    let choices = list(v, "oneOf")
-        .into_iter()
-        .flat_map(|c| match c.get("const") {
-            Some(value) => vec![Allowed {
-                value: word(value),
-                description: c.get("description").and_then(Value::as_str).map(unwrap),
-            }],
-            None => plain(&c),
-        });
-    plain(v).into_iter().chain(choices).collect()
-}
-
-/// A constant as a person writes it after `--set`.
-fn word(value: &Value) -> String {
-    value
-        .as_str()
-        .map_or_else(|| value.to_string(), str::to_owned)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_key_that_takes_a_word_or_a_flag_lists_both() {
-        let e = explain("rust.test.share-builds").expect("known");
-        assert_eq!((&*e.kind, e.default), ("one of", Some("auto".into())));
-        let values: Vec<_> = e.allowed.iter().map(|a| &*a.value).collect();
-        assert_eq!(values, ["auto", "true", "false"]);
-    }
-
-    #[test]
-    fn the_keys_for_vulnerabilities_name_their_files_and_words() {
-        let files = |key| explain(key).expect("known").files;
-        let whole = explain("vulnerabilities").expect("known");
-        assert_eq!(whole.files, ["fastgate.toml", "fastgate.toml (global)"]);
-        for key in ["fail-on", "accept", "refresh-days", "npm-malware"] {
-            assert!(whole.keys.iter().any(|k| k == key), "{key}");
-        }
-        assert_eq!(files("vulnerabilities.accept"), ["fastgate.toml"]);
-        let global = files("vulnerabilities.enabled");
-        assert_eq!(global, ["fastgate.toml (global)"]);
-        let words = explain("vulnerabilities.fail-on").expect("known").allowed;
-        let words: Vec<_> = words.iter().map(|a| a.value.as_str()).collect();
-        assert_eq!(words, ["none", "low", "medium", "high", "critical"]);
-    }
-
-    #[test]
-    fn an_option_names_its_default_variable_and_flag() {
-        let e = explain("defaults.tier").expect("known");
-        assert_eq!(
-            e.files,
-            [
-                "fastgate.toml",
-                "fastgate.local.toml",
-                "fastgate.toml (global)"
-            ]
-        );
-        assert_eq!(e.kind, "one of");
-        assert_eq!(e.default, Some(Value::from("fast")));
-        assert_eq!(e.env, Some("FASTGATE_TIER"));
-        assert_eq!(e.flag, Some("--tier"));
-        let values: Vec<_> = e.allowed.iter().map(|a| a.value.as_str()).collect();
-        assert_eq!(values, ["fast", "heavy"]);
-        assert_eq!(
-            explain("defaults.budget")
-                .expect("known")
-                .pattern
-                .as_deref(),
-            Some(fastgate_base::duration::PATTERN)
-        );
-    }
-
-    #[test]
-    fn a_malformed_key_is_an_error() {
-        for key in [
-            "",
-            "defaults.",
-            ".defaults",
-            "defaults..tier",
-            "rule[x].paths",
-            "rule[].paths",
-            "rule[0",
-            "rule]0[",
-            "defaults.tier!",
-            "target.\"t.reaches",
-            "defaults tier",
-        ] {
-            let err = explain(key).expect_err(key);
-            assert_eq!(err.code.id, "FG2030", "{key}");
-        }
-        assert!(explain("target.\"web.app\".reaches").is_ok());
-        assert!(explain("rule[12].paths[0]").is_ok());
-        // Only a list takes an index.
-        for key in [
-            "defaults[0].tier",
-            "defaults.tier[0]",
-            "target[0].t.rung",
-            "rule[0][0].paths",
-            "target.t.command[0][1]",
-        ] {
-            assert_eq!(explain(key).expect_err(key).code.id, "FG2030", "{key}");
-        }
-    }
-
-    #[test]
-    fn names_and_indexes_stand_for_any_entry() {
-        for key in [
-            "target.platform-api.selection",
-            "target.*.selection",
-            "target.<name>.selection",
-        ] {
-            let e = explain(key).expect(key);
-            assert_eq!(e.key, "target.<name>.selection");
-            let files = [".fastgate/boundaries/<name>.toml", "fastgate.local.toml"];
-            assert_eq!(e.files, files);
-            assert_eq!(e.default, Some(Value::from("default")));
-            let opt_in = e
-                .allowed
-                .iter()
-                .find(|a| a.value == "opt-in")
-                .expect("opt-in");
-            assert!(
-                opt_in
-                    .description
-                    .as_deref()
-                    .is_some_and(|d| d.contains("Only by name"))
-            );
-        }
-        let paths = explain("rule[3].paths").expect("rule paths");
-        assert_eq!(paths.key, "rule.paths");
-        assert_eq!(paths.kind, "array of strings");
-        assert!(!paths.description.contains('\n'));
-        let rule = explain("rule").expect("rule");
-        assert_eq!(rule.kind, "array of tables");
-        assert!(rule.keys.contains(&"owner".to_owned()));
-        assert_eq!(explain("target").expect("target").kind, "table of names");
-    }
-
-    /// Each key is written in each file, and the load says whether the file takes it there.
-    #[test]
-    fn a_key_names_exactly_the_files_that_the_load_takes_it_in() {
-        let any_name = |_: &[String]| vec!["x".to_owned()];
-        let roots = [schema::merged(), schema::global()];
-        let leaves = roots.iter().flat_map(|root| leaves_of(root, &any_name));
-        let keys: std::collections::BTreeSet<Vec<String>> = leaves.map(|leaf| leaf.path).collect();
-        let boundary_file = ".fastgate/boundaries/<name>.toml";
-        for key in keys {
-            // These two are in files of another format.
-            if matches!(key[0].as_str(), "resource" | "ignore") {
-                continue;
-            }
-            let mut files = vec![
-                "fastgate.toml",
-                "fastgate.local.toml",
-                "fastgate.toml (global)",
-            ];
-            if matches!(key[0].as_str(), "boundary" | "target") {
-                files.insert(1, boundary_file);
-            }
-            files.retain(|file| !refused_in(&key, file));
-            let dotted = key.join(".");
-            assert_eq!(explain(&dotted).expect("known").files, files, "{dotted}");
-        }
-        for (key, file) in [
-            ("ignore", ".fastignore"),
-            ("resource", ".fastgate/resources/<name>.yaml"),
-            ("target.<name>.resources", boundary_file),
-        ] {
-            assert_eq!(explain(key).expect("known").files, [file]);
-        }
-        // A table is in each file that takes one of its keys.
-        let gate = explain("gate").expect("known").files;
-        assert_eq!(gate, ["fastgate.toml", "fastgate.local.toml"]);
-    }
-
-    /// Whether a load says that `file` is no place for `key`, whose names are all `x`.
-    fn refused_in(key: &[String], file: &str) -> bool {
-        use crate::config::load::{Find, LoadOptions, load};
-        let dir = tempfile::tempdir().unwrap();
-        let (root, home) = (dir.path().join("project"), dir.path().join("home"));
-        std::fs::create_dir_all(root.join(".fastgate/boundaries")).unwrap();
-        std::fs::create_dir_all(&home).unwrap();
-        std::fs::write(root.join("fastgate.toml"), "").unwrap();
-        let (at, key) = match file {
-            "fastgate.toml (global)" => (home.join("fastgate.toml"), key),
-            // A boundary's own keys stand at the top of its file.
-            ".fastgate/boundaries/<name>.toml" => {
-                let own = if key[0] == "boundary" { &key[2..] } else { key };
-                (root.join(".fastgate/boundaries/x.toml"), own)
-            }
-            file => (root.join(file), key),
+    for (at, file) in readings.iter().flat_map(|at| at.files.iter().map(move |file| (at, file))) {
+        let Err(stuck) = shape::find(schema::of(*file), at.inside()) else {
+            continue;
         };
-        std::fs::write(at, format!("{} = false\n", key.join("."))).unwrap();
-        let find = Find::File(root.join("fastgate.toml"));
-        let options = LoadOptions {
-            home: Some(home),
-            ..LoadOptions::files_only(find)
-        };
-        let place = [
-            &codes::config::UNKNOWN_KEY,
-            &codes::config::NOT_IN_INCLUDE,
-            &codes::config::BAD_SET,
-            &codes::config::BOUNDARY_FILE,
-            &codes::config::OLD_LAYOUT,
-        ];
-        // `false` is the wrong kind of value for most keys, which is another fault.
-        let faults = load(&options).err();
-        let mut faults = faults.iter().flatten();
-        faults.any(|fault| place.iter().any(|code| code.id == fault.code.id))
+        let added = at.path.len() - steps.len();
+        let depth = (at.outside + stuck.depth).saturating_sub(added);
+        if depth > best.depth {
+            best = Stuck {
+                depth,
+                known: Vec::new(),
+            };
+        }
+        if depth == best.depth {
+            best.known.extend(stuck.known);
+        }
     }
-
-    #[test]
-    fn an_unknown_key_is_its_own_error() {
-        assert_eq!(
-            explain("defaults.tire").expect_err("unknown").code.id,
-            "FG2030"
-        );
-        assert_eq!(
-            explain("unknown-section")
-                .expect_err("unknown top-level key")
-                .code
-                .id,
-            "FG2030"
-        );
+    let of_boundary = readings.iter().any(|at| at.files == [File::Boundary]);
+    match best.depth {
+        0 => best.known.extend(address::names(tree, None)),
+        1 if of_boundary => best.known.extend(address::names(tree, Some(&steps[0].name))),
+        _ => {}
     }
+    best.known.sort();
+    best.known.dedup();
+    best
 }

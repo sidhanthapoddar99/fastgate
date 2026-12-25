@@ -1,27 +1,34 @@
-//! `fastgate config migrate`: brings a project's config files to today's layout and key names.
+//! `fastgate config migrate`: turns the config of fastgate 0.8 into the YAML files of this one.
+
+mod text;
 
 use crate::commands::load_args::config_file_arg;
 use crate::frame::spec::{Doc, Example, Exit, Failure, Outcome};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_diag::{Diagnostic, codes};
-use fastgate_workspace::config::migrate::{MigrateOptions, migrate_global, migrate_project};
-use fastgate_workspace::config::{CONFIG_DIR, Find};
-use std::path::PathBuf;
+use fastgate_workspace::config::migrate::form::steps::{self, Compared, Moved, Step};
+use fastgate_workspace::config::{CONFIG_DIR, Find, find};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
 
 pub(super) const MIGRATE: Doc = Doc {
     path: "config migrate",
     examples: &[
         Example {
-            run: "fastgate config migrate --dry-run",
-            does: "Show the unified diff of every file that would change, be made or go, without writing",
+            run: "fastgate config migrate",
+            does: "Show every new file, and what could not be carried over; write nothing",
+        },
+        Example {
+            run: "fastgate config migrate --write",
+            does: "Write the new files. The old ones stay, and nothing reads them any more",
+        },
+        Example {
+            run: "fastgate config migrate --remove-old",
+            does: "Delete the old files, once the new ones load and Git holds the old ones",
         },
         Example {
             run: "fastgate config migrate --check",
-            does: "Exit 1 if the project still has the old layout or old keys, without writing",
-        },
-        Example {
-            run: "fastgate config migrate --databases",
-            does: "Show each [database.<name>] as a resource file of plain commands, without writing",
+            does: "Exit 1 while old files are there",
         },
     ],
     failing: &[
@@ -30,125 +37,120 @@ pub(super) const MIGRATE: Doc = Doc {
             does: "Exit 2: the named project file does not exist",
         },
         Example {
-            run: "fastgate config migrate --global --databases",
-            does: "Exit 2: the global fastgate.toml holds no database",
+            run: "fastgate config migrate --write --remove-old",
+            does: "Exit 2: look at the new files between the two steps",
         },
     ],
-    related: &["config show", "config schema"],
+    related: &["config show", "config schema", "check"],
     schema: Some(include_str!(
         "../../../../../../schemas/commands/config-migrate.json"
     )),
     ..Doc::EMPTY
 };
 
+/// The flags that each ask for another step.
+const STEPS: [&str; 3] = ["write", "remove-old", "check"];
+
 pub(super) fn command() -> Command {
+    let flag = |name: &'static str, help: &'static str| {
+        let others = STEPS.into_iter().filter(move |other| *other != name);
+        let arg = Arg::new(name).long(name).action(ArgAction::SetTrue);
+        arg.conflicts_with_all(others.collect::<Vec<_>>()).help(help)
+    };
     Command::new("migrate")
-        .about("Convert a project's old config layout and old keys in place, keeping comments")
+        .about("Turn the config of fastgate 0.8 into the YAML files of this version")
         .long_about(
-            "Convert a project's config to today's layout. Boundaries and targets in fastgate.toml \
-             and its includes, .fastgate/boundaries/<name>/settings files and the folder \
-             .fastgate/targets/ become one file per boundary, .fastgate/boundaries/<name>.toml, \
-             and the ignore list becomes .fastgate/.fastignore. Old key names become the new ones. \
-             Comments stay. Nothing is written unless the new files set exactly what the old ones \
-             did. Commit the result.",
+            "Turn the config of fastgate 0.8 into the YAML files of this version. Without a flag \
+             it shows every new file and writes nothing. At the end it lists each old setting that \
+             has no place in the new files, with its file and line and what to do about it. It \
+             compares the checks of both sides, and writes nothing when one would get lost. No \
+             file that a person made is written over. The way is: read what it shows, --write, \
+             `fastgate check`, `fastgate gate --all`, --remove-old, and a commit.",
         )
         .arg(config_file_arg())
         .arg(
             Arg::new("global")
                 .long("global")
                 .action(ArgAction::SetTrue)
-                .conflicts_with("config")
-                .help("Migrate the global fastgate.toml instead of project files"),
-        )
-        .arg(
-            Arg::new("dry-run")
-                .long("dry-run")
-                .action(ArgAction::SetTrue)
-                .help("Print the diff without modifying any file"),
-        )
-        .arg(
-            Arg::new("check")
-                .long("check")
-                .action(ArgAction::SetTrue)
-                .help(
-                    "Print the diff without modifying any file and exit 1 if any file would change",
+                .conflicts_with_all(["config", "remove-old"])
+                .help("Do it for the settings of this computer, ~/.fastgate/fastgate.toml")
+                .long_help(
+                    "Do it for the settings of this computer, ~/.fastgate/fastgate.toml. The old \
+                     file stays beside the new one as fastgate.toml.old.",
                 ),
         )
-        .arg(databases_arg())
-}
-
-fn databases_arg() -> Arg {
-    Arg::new("databases")
-        .long("databases")
-        .action(ArgAction::SetTrue)
-        .conflicts_with("global")
-        .help("Show how each [database.<name>] would look as a resource file; writes nothing")
-        .long_help(
-            "Show how each [database.<name>] would look as a file of plain commands in \
-             .fastgate/resources/, with the script they run and the changed targets. It writes \
-             nothing: this fastgate still runs a database from its table.",
-        )
-}
-
-/// The version migrate writes into `min-version`: this fastgate's, or the oldest config it reads
-/// when a development build cannot tell its own, because the load refuses anything older either way.
-fn written_version(read: Option<&'static str>) -> Option<&'static str> {
-    read.or(Some(fastgate_workspace::config::OLDEST_CONFIG))
+        .arg(flag("write", "Write the new files; the old ones stay"))
+        .arg(flag(
+            "remove-old",
+            "Delete the old files, once the new ones load and the old ones are committed",
+        ))
+        .arg(flag("check", "Exit 1 while old files are there; write nothing"))
 }
 
 pub(super) fn run(m: &ArgMatches) -> Result<Outcome, Failure> {
-    let opts = MigrateOptions {
-        dry_run: m.get_flag("dry-run") || m.get_flag("databases"),
-        check: m.get_flag("check"),
-        databases: m.get_flag("databases"),
-        version: written_version(crate::version::read()),
+    let step = match (m.get_flag("write"), m.get_flag("remove-old")) {
+        (true, _) => Step::Write,
+        (_, true) => Step::RemoveOld,
+        _ => Step::Show,
     };
-    let report = if m.get_flag("global") {
-        let dir = global_dir(m)?;
-        migrate_global(&dir, opts).map_err(Failure)?
-    } else {
-        let find = match m.get_one::<PathBuf>("config") {
-            Some(path) => Find::File(path.clone()),
-            None => Find::Upward(std::env::current_dir().map_err(|e| {
-                Failure(vec![Diagnostic::error(
-                    &codes::cli::INTERNAL,
-                    format!("the current folder could not be read: {e}"),
-                )])
-            })?),
-        };
-        let home = fastgate_store::locate().ok().map(|home| home.path);
-        let user_home = std::env::home_dir();
-        migrate_project(&find, home.as_deref(), user_home.as_deref(), opts).map_err(Failure)?
+    let global = m.get_flag("global");
+    let (root, old) = match global {
+        true => of_home(m)?,
+        false => of_project(m)?,
     };
-    let (exit, mut diagnostics) = if opts.check && report.has_changes() {
-        (
-            Exit::Failed,
-            vec![Diagnostic::error(
-                &codes::config::DEPRECATED_KEY,
-                format!(
-                    "{} config file(s) still need converting; run `fastgate config migrate`",
-                    report.files.len()
-                ),
-            )],
-        )
-    } else {
-        (Exit::Passed, Vec::new())
-    };
-    diagnostics.extend(report.warnings.iter().cloned());
-    let text = render_text(&report, opts);
-    let mut out = Outcome::new()
-        .text(text)
-        .field("changed", report.has_changes())
-        .field("dry_run", opts.dry_run || opts.check)
-        .field("files", &report.files)
-        .field("extra_json_old_keys", &report.extra_json_old_keys)
-        .field("unbounded_targets", &report.unbounded_targets)
-        .diagnostics(diagnostics)
-        .exit(exit);
-    if let Some(note) = report.global_note {
-        out = out.field("global_note", note);
+    if m.get_flag("check") {
+        return Ok(checked(&root, &old));
     }
-    Ok(out)
+    if !old.has_main {
+        let moved = Moved {
+            root,
+            old: old.files,
+            ..Moved::default()
+        };
+        return Ok(outcome(&moved, step).text(text::nothing(&moved, global)));
+    }
+    let moved = match global {
+        true => steps::home(&root, step),
+        false => steps::project(&root, step),
+    };
+    let moved = moved.map_err(Failure)?;
+    let mut diagnostics = moved.faults.clone();
+    diagnostics.extend(moved.warnings.iter().cloned());
+    let exit = if moved.faults.is_empty() { Exit::Passed } else { Exit::Failed };
+    let text = text::of(&moved, step, global);
+    Ok(outcome(&moved, step).text(text).diagnostics(diagnostics).exit(exit))
+}
+
+/// The old files of a place, and whether the one that makes it a config is among them.
+struct OldFiles {
+    files: Vec<PathBuf>,
+    has_main: bool,
+}
+
+fn of_project(m: &ArgMatches) -> Result<(PathBuf, OldFiles), Failure> {
+    let which = match m.get_one::<PathBuf>("config") {
+        Some(path) => Find::File(path.clone()),
+        None => Find::Upward(std::env::current_dir().map_err(|e| {
+            let why = format!("the current folder could not be read: {e}");
+            Failure(vec![Diagnostic::error(&codes::cli::INTERNAL, why)])
+        })?),
+    };
+    let root = steps::old_root(&which).map_err(Failure)?;
+    let has_main = root.is_some();
+    let root = match root {
+        Some(root) => root,
+        None => find(&which)?.0,
+    };
+    let files = steps::leftovers(&root);
+    Ok((root, OldFiles { files, has_main }))
+}
+
+fn of_home(m: &ArgMatches) -> Result<(PathBuf, OldFiles), Failure> {
+    let home = global_dir(m)?;
+    let old = PathBuf::from("fastgate.toml");
+    let has_main = home.join(&old).is_file();
+    let files = has_main.then_some(old).into_iter().collect();
+    Ok((home, OldFiles { files, has_main }))
 }
 
 fn global_dir(m: &ArgMatches) -> Result<PathBuf, Failure> {
@@ -163,73 +165,53 @@ fn global_dir(m: &ArgMatches) -> Result<PathBuf, Failure> {
     Ok(fastgate_store::locate()?.path)
 }
 
-fn render_text(
-    report: &fastgate_workspace::config::migrate::MigrateReport,
-    opts: MigrateOptions,
-) -> String {
-    let mut text = String::new();
-    if report.files.is_empty() {
-        text.push_str(match opts.databases {
-            true => "the config names no database; nothing would change\n",
-            false => "the config has today's layout and keys; nothing changed\n",
-        });
-    } else {
-        for file in &report.files {
-            text.push_str(&file.diff);
-        }
-        if opts.dry_run || opts.check {
-            text.push_str("dry run: no files were modified\n");
-        } else {
-            text.push_str(&format!(
-                "migrated {} file(s); run `fastgate check`, then commit them\n",
-                report.files.len()
-            ));
-        }
+fn checked(root: &Path, old: &OldFiles) -> Outcome {
+    let moved = Moved {
+        root: root.to_owned(),
+        old: old.files.clone(),
+        ..Moved::default()
+    };
+    let out = outcome(&moved, Step::Show);
+    if old.files.is_empty() {
+        return out.text("no old config file is there\n");
     }
-    if !report.extra_json_old_keys.is_empty() {
-        text.push_str("fastgate.extra.json is not rewritten automatically; old keys found:\n");
-        for item in &report.extra_json_old_keys {
-            let to = match &item.new_key {
-                Some(new) => format!("-> {new}"),
-                None => "goes, and nothing took its place".to_owned(),
-            };
-            let file = item.file.display();
-            text.push_str(&format!("  {} {to} ({file})\n", item.old_key));
-        }
-    }
-    if let Some(who) = some_of(&report.unbounded_targets) {
-        text.push_str(&format!(
-            "note: a limit above one thread goes from {who}. If a service that such a suite starts \
-             has a fixed size, give it room for all workers\n"
-        ));
-    }
-    if let Some(note) = report.global_note {
-        text.push_str(&format!("note: {note}\n"));
-    }
-    text
+    let why = format!(
+        "{} old config file(s) are still there; `fastgate config migrate` says what to do",
+        old.files.len()
+    );
+    let next = match old.has_main {
+        true => "fastgate config migrate",
+        false => "fastgate help config-files",
+    };
+    let fault = Diagnostic::error(&codes::config::OLD_LAYOUT, why).next(next);
+    out.text(text::list("old files:", &moved.old)).diagnostics(vec![fault]).exit(Exit::Failed)
 }
 
-/// The first of `targets`, and how many more there are.
-fn some_of(targets: &[String]) -> Option<String> {
-    const SHOWN: usize = 3;
-    let first = targets.iter().take(SHOWN).map(|name| format!("`{name}`"));
-    let shown = first.reduce(|all, name| format!("{all}, {name}"))?;
-    Some(match targets.len().saturating_sub(SHOWN) {
-        0 => shown,
-        more => format!("{shown} and {more} more"),
+/// The lists of `--json`.
+fn outcome(moved: &Moved, step: Step) -> Outcome {
+    let files = moved.files.iter().map(|file| {
+        json!({"path": file.path, "state": file.state.word(), "text": file.shown()})
+    });
+    let checks = moved.checks.iter().map(check);
+    Outcome::new()
+        .field("root", &moved.root)
+        .field("step", step.word())
+        .field("written", moved.written)
+        .field("files", files.collect::<Vec<_>>())
+        .field("old_files", &moved.old)
+        .field("removed", &moved.removed)
+        .field("not_carried", &moved.notes)
+        .field("checks", checks.collect::<Vec<_>>())
+}
+
+fn check(check: &Compared) -> Value {
+    let changes = check.changes.iter().map(|change| {
+        json!({"what": change.what, "old": change.old, "new": change.new})
+    });
+    json!({
+        "old": check.old,
+        "new": check.new,
+        "outcome": check.outcome.word(),
+        "changes": changes.collect::<Vec<_>>(),
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::written_version;
-    use fastgate_workspace::config::OLDEST_CONFIG;
-
-    /// A build that cannot tell its version still refuses a config older than it reads, so
-    /// migrate must still raise one, or `fastgate check` and migrate would send the user in a loop.
-    #[test]
-    fn a_build_that_cannot_tell_its_version_writes_the_oldest_it_reads() {
-        assert_eq!(written_version(None), Some(OLDEST_CONFIG));
-        assert_eq!(written_version(Some("9.0.0")), Some("9.0.0"));
-    }
 }

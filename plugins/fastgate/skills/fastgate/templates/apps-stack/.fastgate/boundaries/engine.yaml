@@ -1,0 +1,17 @@
+paths: [apps/engine/**]
+uses: [schema]                      # its queries read the schema, so a migration runs its tests
+language: rust
+
+custom:
+  fuzz:                             # cargo-fuzz needs a nightly toolchain: pin one in .mise.toml
+    type: test
+    root: apps/engine
+    run: [cargo, +nightly, fuzz, run, parse, --, -max_total_time=60]
+    when: asked
+    reuse: false                    # it draws new inputs each time
+  bench:                            # it prints numbers, and fails only when it can't run
+    type: test
+    root: apps/engine
+    run: [cargo, bench]
+    when: asked
+    reuse: false                    # a time depends on the machine, not only on the files

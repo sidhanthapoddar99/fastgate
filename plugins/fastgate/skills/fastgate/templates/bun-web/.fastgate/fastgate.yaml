@@ -1,0 +1,10 @@
+# One TypeScript web app run with Bun: a Vite frontend with its tests in `bun test`, lint with
+# Oxlint, format with oxfmt, and type checks. The tree:
+#   package.json        scripts: dev, build, test; oxlint, oxfmt, typescript and vite in devDependencies
+#   bun.lock, tsconfig.json, .oxlintrc.json, vite.config.ts, index.html
+#   src/                the app; each test beside its file, as `cart.test.ts` beside `cart.ts`
+#   tests/fixtures/     files the tests read
+#   public/             static files that no test reads, so no boundary lists them
+#   docs/, README.md    read by no test
+# Run `bun install` first, because fastgate installs nothing.
+min-version: 0.9.0

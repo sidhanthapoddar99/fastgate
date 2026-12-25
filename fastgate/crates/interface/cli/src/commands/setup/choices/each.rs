@@ -16,7 +16,7 @@ pub(super) use passes::passes;
 use super::{Def, Machine, Offer, Spot, plain};
 use fastgate_tui::Scheme;
 use fastgate_tui::setup::Sketch;
-use fastgate_workspace::config::edit::{Key, Setting};
+use fastgate_workspace::config::edit::Setting;
 
 fn offer(label: &str, value: Option<Setting>, says: &str, sketch: Option<Sketch>) -> Offer {
     Offer {
@@ -25,17 +25,12 @@ fn offer(label: &str, value: Option<Setting>, says: &str, sketch: Option<Sketch>
         says: says.to_owned(),
         sketch,
         row: None,
-        also: None,
         warns: false,
     }
 }
 
 fn text(t: &str) -> Option<Setting> {
     Some(Setting::Text(t.to_owned()))
-}
-
-fn global(table: &'static str, name: &'static str) -> Spot {
-    Spot::Global(Key { table, name })
 }
 
 fn no_sketch(_: &Setting, _: &Machine) -> Option<Sketch> {
@@ -67,7 +62,6 @@ pub(super) fn theme() -> Def {
         shows: "A run in this theme".to_owned(),
         options,
         recommended,
-        also: None,
         names: plain,
         own: no_sketch,
     }
@@ -76,7 +70,7 @@ pub(super) fn theme() -> Def {
 pub(super) fn insights() -> Def {
     let result = "✓ 412 passed in 8.2s";
     Def {
-        spot: global("general", "show-insights"),
+        spot: Spot::Home("show-insights"),
         title: "Tips after a run",
         short: "Tips",
         helps: "fastgate keeps the time of every test, so it can see a test become slower, or a \
@@ -103,7 +97,6 @@ pub(super) fn insights() -> Def {
             ),
         ],
         recommended: 0,
-        also: None,
         names: plain,
         own: no_sketch,
     }

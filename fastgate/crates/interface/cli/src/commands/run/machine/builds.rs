@@ -116,8 +116,8 @@ pub(super) fn first_build(home: &Home, work: &Work<'_>, lane: &BuildLane) -> Opt
 /// its report's reason for the build folder is enough.
 pub(super) fn not_shared(config: &Config, why: &str) -> Option<Diagnostic> {
     let cause = format!(
-        "this run took no build lane: {why}. Remove the cause, or turn off \
-         `rust.test.share-builds`"
+        "this run took no build lane: {why}. Remove the cause, or write `share-builds: false` in \
+         `.fastgate/languages/rust.yaml`"
     );
     let asked = config.rust.share_builds == ShareBuilds::Always;
     asked.then(|| Diagnostic::warning(&BUILDS_NOT_SHARED, cause))
@@ -192,8 +192,10 @@ fn ram_budget(home: &Path) -> Result<u64, String> {
     })?;
     let machine = fastgate_queue::machine::probe().map_err(|d| d.cause)?;
     match crate::commands::queue::ram_budget(&global.global.ram, machine.memory_total)? {
-        Budget::Configured(0) => Err("the configured machine RAM build budget is zero".into()),
-        Budget::Unconfigured => Err("RAM builds require an explicit positive budget".into()),
+        Budget::Configured(0) => Err("`ram.budget` in `~/.fastgate/fastgate.yaml` is zero".into()),
+        Budget::Unconfigured => Err(
+            "builds in memory need `ram.budget` in `~/.fastgate/fastgate.yaml`, above zero".into(),
+        ),
         Budget::Configured(bytes) => Ok(bytes),
     }
 }

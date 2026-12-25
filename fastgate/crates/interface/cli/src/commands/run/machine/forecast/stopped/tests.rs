@@ -111,7 +111,7 @@ fn a_run_that_had_all_it_may_have_gets_fewer_threads_next() {
     let says = "an earlier run already had 12.0 GiB, about the most its limits allow, so the next \
                 run gets at most 4 of its 8 threads.";
     assert!(told.starts_with(says), "{told}");
-    assert!(told.contains("`[reserve] memory`"), "{told}");
+    assert!(told.contains("`reserve.memory`"), "{told}");
 
     let (next, history) = runs.sized(8);
     assert_eq!(next.ask.threads_max, 4);
@@ -136,7 +136,7 @@ fn a_run_on_one_thread_hears_what_allows_it_more_memory() {
     let (told, raise) = runs.stop(1);
     assert_eq!(raise, None);
     let says = "an earlier run already had 12.0 GiB, about the most its limits allow. A smaller \
-                `[reserve] memory` in the global config allows it more";
+                `reserve.memory` in `~/.fastgate/fastgate.yaml` allows it more";
     assert_eq!(told, says);
     assert_eq!(runs.sized(1).0.ask.threads_max, 1);
 }

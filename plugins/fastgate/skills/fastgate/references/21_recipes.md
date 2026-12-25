@@ -1,0 +1,104 @@
+# Recipes: files that a check needs
+
+A recipe makes files, such as generated types or a WASM build, and then ends. It stands in `.fastgate/recipes/<name>.yaml`. fastgate runs it only when a check that must run needs it, and keeps each part by itself: when nothing changed that it reads, it does not run again. Something that must stay on while tests run is a service (`18_resources.md`). A command that makes no files is a `custom` check (`20_boundaries.md`).
+
+```yaml
+# .fastgate/recipes/types.yaml
+language: typescript                # of the script, so that its imports count by themselves
+run: [bun, scripts/make-types.ts]
+reads: [schema/openapi.yaml]        # what the script opens
+writes: [web/src/api-types.ts]      # what it makes
+```
+
+```yaml
+# .fastgate/boundaries/web.yaml
+paths: [web/**]
+language: typescript
+recipes: [types]                    # for every group of tests
+
+typecheck:
+  recipes: [types]                  # the type check names its own
+```
+
+## Several blocks
+
+A recipe with several parts has `blocks`. Each one is kept by itself, so a new word list does not build the engine again:
+
+```yaml
+# .fastgate/recipes/engine.yaml
+language: python                    # for every block that has none of its own
+blocks:
+  words:                            # engine.words
+    run:                            # in order; when one fails, the block fails
+      - [python, scripts/clean.py]
+      - [python, scripts/words.py]
+    reads: [scripts/words.csv]
+    writes: [data/**]
+  wasm:
+    language: rust
+    depends-on: [words]             # it may read what `words` wrote
+    packages: [engine]              # the crate, with everything that it uses
+    root: crates/engine             # where the command starts
+    run: [wasm-pack, build, --out-dir, ../../web/src/engine]
+    writes: [web/src/engine/**]     # from the main folder, also with `root`
+```
+
+Blocks run side by side, unless one depends on another. A boundary names the whole recipe, `engine`, or one block, `engine.words`.
+
+| Key | Meaning |
+|---|---|
+| `description` | what it makes |
+| `recipes` | at the top: other recipes that run first |
+| `blocks` | the parts. With only one, leave it out and write its options at the top |
+| `run` | one command, or a list |
+| `reads` | files that the commands open, docs too. A script that a command names counts by itself, what the script opens does not |
+| `writes` | files that the commands make |
+| `depends-on` | blocks of the same file that run first |
+| `language` | of the code that it builds or runs. fastgate then finds that code itself: a script and its imports, or the `packages` |
+| `packages` | Rust, Go: these packages, and everything that they use |
+| `platform` | the system that it builds for |
+| `args` | values for `{name}`. A boundary can't change them |
+| `env` | variables. The block's own win, name by name |
+| `export` | names of its `env` that every check gets which names the block in `recipes`, such as the folder that it made. The check's own `env` wins. A name of `request` can't be one, because the block has ended by then |
+| `limit` | for one block. Normal `60m` |
+| `root` | the folder where the commands start |
+| `request`, `cleanup` | § A server for a moment |
+| `reuse` | `false` runs it every time |
+| `sandbox` | `false` switches the sandbox off |
+
+At the top, `language`, `platform`, `args`, `env`, `limit` and `root` hold for all blocks. Every option once: `templates/complete/recipes/comprehensive.yaml`.
+
+## When a block runs again
+
+- a file in `reads`, a script that it names, its code, a command line, `env`, `args` or a tool changed;
+- a file in `writes` is missing, or somebody changed it;
+- a block or a recipe before it wrote something else. When that one wrote the same content again, this one stays.
+
+**It runs every time** without `reads`, `packages` and a `language`, because nobody knows what it opens, and without `writes`, because nobody can say that the files are still there. The second case also gives a warning.
+
+When something that a block reads changes while the block runs, the checks go on with what it made, and the next run makes it again.
+
+**`reads: ["**"]` makes a block run after every edit.** Name the folder that the script really opens.
+
+## What it counts for a check
+
+Every file that it made, by its content, for each check and block that names it. A check that needs only a part of a large copy names that part in `reads`: files below the recipe's `writes`. Then only those count.
+
+## The sandbox on Linux
+
+A command of a block may open only the project files in its `reads`, its code, and what the blocks before it wrote, and may write only to its `writes`. Everything outside the project stays open, and so do folders that Git ignores, such as a build folder, but for files that another block writes. `$FASTGATE_RUN_DIR` is a folder of the run for the command's own files. So a forgotten file fails at once, and does not leave an old result standing. The command says "Permission denied", and fastgate adds the list of `reads`. Add the file there.
+
+`sandbox: false` is for a command that needs what the sandbox forbids, such as a setuid program. A block with `request` has none. macOS, Windows and an old kernel have none either.
+
+## A server for a moment
+
+A recipe that needs a database while it runs starts one itself, because a recipe can't use a service. `request` gives it a free `port`, a `name` that nobody else uses or an empty `folder`, and `cleanup` runs at the end, also after a failure. `templates/recipes/sqlx-prepare.yaml` does it with PostgreSQL.
+
+## Traps
+
+- **Two ways are two blocks.** When a dev and a release build write to two folders, write two blocks.
+- **Two blocks that write the same file are an error**, and so is a recipe and a service that touch the same file when one of them writes it. Neither waits for the other, so make the file in one of them.
+- **Lint and format wait for no recipe**, so commit a generated file that they need, or leave it out with `except`.
+- **A block does not see your shell**, only `PATH`, `HOME` and a few more, and its own `env` (`02_config.md` § The variables that a check sees).
+- **Another worktree makes its own files.** fastgate keeps no copy of them.
+- When a block fails, each check that needs it can't run (FG6025), and the run exits 3. The others go on.

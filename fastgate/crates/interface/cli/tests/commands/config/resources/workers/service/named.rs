@@ -1,0 +1,122 @@
+//! What a line of a service names counts, wherever the word stands and in whichever form.
+use super::*;
+
+const SERVICES: &str = r#"env: { EVENTS: 'ROOT' }
+services:
+  lower:
+    run: [sh, -c, 'echo lower one >> "$EVENTS/log"', build, image]
+    cleanup: [sh, tools/end.sh]
+  top:
+    depends-on: [lower]
+    env: { SEED: '{project}/seed' }
+    run: [sh, -c, 'echo top one >> "$EVENTS/log"', start, '{project}/mig:/data:ro', --file=conf/a.conf]
+    cleanup: [sh, -c, 'true', late.txt]
+    export: [SEED]
+"#;
+
+const CHECKS: &str = "\
+paths: ['api/**']
+custom:
+  t:
+    type: test
+    run: [sh, -c, 'echo test one >> \"$EVENTS/log\"']
+    env: { EVENTS: 'ROOT' }
+    reads: []
+    resources: [named.top]
+";
+
+const FILES: [&str; 9] = [
+    "api/code",
+    "image/deep/word",
+    "tools/end.sh",
+    "seed/rows",
+    "mig/1.sql",
+    "mig.sql",
+    "conf/a.conf",
+    "conf/b.conf",
+    "late.txt",
+];
+
+#[test]
+fn what_a_line_of_a_service_names_brings_its_groups_back_and_starts_it_anew() {
+    let files = FILES.map(|file| (file, "true\n"));
+    project(CHECKS, &files, |p, state, env| {
+        let root = p.dir.path();
+        common::write(root, ".gitignore", "*.log\n");
+        let services = SERVICES.replace("ROOT", state.to_str().unwrap());
+        common::write(root, ".fastgate/resources/named.yaml", &services);
+        common::commit(root, "services whose lines name files");
+        let ask = |words: &[&str]| {
+            let (doc, out) = p.json(&[words, &["--json"]].concat(), env);
+            assert!(out.status.success(), "{words:?}: {doc:#} {}", stderr(&out));
+            ["lower", "top", "test"].map(|word| said(state, word).len())
+        };
+        let mut before = ask(&["gate", "--all"]);
+        assert_eq!(before, [1, 1, 1]);
+        let mut wrong = Vec::new();
+        for (file, starts) in [
+            // A folder with all that Git does not ignore, also in the service below.
+            ("image/deep/word", [1, 1, 1]),
+            ("image/new", [1, 1, 1]),
+            ("tools/end.sh", [1, 1, 1]),
+            // In `env`, before a colon, behind an equals sign, and in the line that ends it.
+            ("seed/rows", [0, 1, 1]),
+            ("mig/1.sql", [0, 1, 1]),
+            ("conf/a.conf", [0, 1, 1]),
+            ("late.txt", [0, 1, 1]),
+            ("image/left.log", [0; 3]),
+            ("mig.sql", [0; 3]),
+            ("conf/b.conf", [0; 3]),
+        ] {
+            common::write(root, file, "true # other\n");
+            let gate = ask(&["gate"]);
+            let run = ask(&["run"]);
+            let more: Vec<_> = gate
+                .iter()
+                .zip(before)
+                .map(|(now, was)| now - was)
+                .collect();
+            if more != starts || run != gate {
+                wrong.push(format!("{file}: {more:?} and not {starts:?}, then {run:?}"));
+            }
+            before = run;
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    });
+}
+
+/// Nobody can see which files a program opens, whether or not it is a script.
+#[test]
+fn a_service_without_reads_is_told_whatever_its_commands_are() {
+    project(CHECKS, &[("api/code", "")], |p, state, env| {
+        let root = p.dir.path();
+        let service = |lines: &str| {
+            let services = "env: { EVENTS: 'ROOT' }\nservices:\n  top:\n    export: [SEED]\n    \
+                 env: { SEED: a }\n    cleanup: ['true']\n";
+            let services = services.replace("ROOT", state.to_str().unwrap());
+            let services = format!("{services}    {lines}\n");
+            common::write(root, ".fastgate/resources/named.yaml", &services);
+            let (doc, out) = p.json(&["check", "--json"], env);
+            assert!(out.status.success(), "{doc:#}");
+            let all = doc["diagnostics"].as_array().unwrap().iter();
+            let told = all.filter(|one| one["code"] == "FG2062");
+            told.map(|one| one["cause"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        for (lines, says) in [
+            ("run: [tool, api]", Some("can't see what they open")),
+            ("run: [tool, '{project}:/work']", Some("the whole project")),
+            ("run: [tool, .]", Some("the whole project")),
+            ("run: [tool, .]\n    reads: []", None),
+            ("run: [tool, api]\n    reads: [api/**]", None),
+        ] {
+            let told = service(lines);
+            assert_eq!(told.len(), usize::from(says.is_some()), "{lines}: {told:?}");
+            let named = told
+                .iter()
+                .zip(says)
+                .all(|(cause, says)| cause.contains(says));
+            assert!(named, "{lines}: {told:?}");
+        }
+    });
+}

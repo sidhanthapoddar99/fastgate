@@ -1,0 +1,15 @@
+# A .NET solution with a unit test project and a slower integration test project. The tree:
+#   Shop.sln                       lists every project below
+#   global.json                    pins the SDK
+#   Directory.Build.props          RestorePackagesWithLockFile = true
+#   src/Shop.Api/                  the app
+#   tests/Shop.UnitTests/          xunit v3 tests
+#   tests/Shop.IntegrationTests/   xunit v3 tests that start PostgreSQL with Testcontainers
+#   each project                   its packages.lock.json, committed
+#   README.md                      read by no test
+# Under Microsoft.Testing.Platform, each test project needs xunit v3 or the package
+# Microsoft.Testing.Extensions.TrxReport, else its tests count as one.
+min-version: 0.9.0
+
+gate:
+  without: [typecheck]              # the test build compiles every project

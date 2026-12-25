@@ -2,6 +2,7 @@
 
 mod check;
 mod open;
+mod recipes;
 pub(super) mod report;
 mod retained;
 mod reuse;

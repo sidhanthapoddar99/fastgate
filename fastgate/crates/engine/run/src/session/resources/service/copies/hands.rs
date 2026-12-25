@@ -1,5 +1,5 @@
 //! The threads that make copies for a shelf and end the used ones, beside the tests.
-use super::{Fresh, Open, Shelf, Work};
+use super::{Fresh, Open, Ready, Shelf, Work};
 use crate::session::resources::{
     Batch, Claimed, ResourceFault, Workers, fault,
     service::{self, place::Places},
@@ -8,7 +8,10 @@ use crate::session::resources::{
 };
 use fastgate_base::sync::lock;
 use fastgate_workspace::config::keys::{resource::ResourceDef, service::ServiceDef};
-use std::sync::{Arc, atomic::Ordering};
+use std::{
+    sync::{Arc, atomic::Ordering},
+    time::Instant,
+};
 
 /// The most threads that make and end the copies of one group.
 const HANDS: u32 = 6;
@@ -49,7 +52,9 @@ impl<'a> Hand<'a> {
             }
             if over && !state.ready.is_empty() {
                 let unused = std::mem::take(&mut state.ready);
-                state.used.extend(unused);
+                state
+                    .used
+                    .extend(unused.into_iter().map(|ready| ready.copy));
                 continue;
             }
             state = shelf.wait(state);
@@ -65,12 +70,10 @@ impl<'a> Hand<'a> {
                 lock(&self.shelf.state).opening = false;
                 opened.map(|open| lock(&self.shelf.state).open = Some(Arc::new(open)))
             }
-            Work::Make(count) => {
-                let _span = fastgate_base::trace::span("service_copy");
-                let made = self.make(count, &mut own);
-                let mut state = lock(&self.shelf.state);
-                state.making -= count;
-                made.map(|made| state.ready.extend(made))
+            Work::Make(count, missing) => {
+                let made = self.stocked(count, missing, &mut own);
+                lock(&self.shelf.state).making -= count;
+                made
             }
             Work::End(copy) => {
                 let _span = fastgate_base::trace::span("service_copy_end");
@@ -111,13 +114,41 @@ impl<'a> Hand<'a> {
         let locked = locked.ok_or("a program in the background has no copy for each test")?;
         let hold = service::hold(loaded, grant, name, &locked, &self.shelf.capture)?;
         let places = Places::new(&hold.folder, self.service, self.batch.target)?;
+        let stock = Places::stock(&hold.folder, self.service)?;
         lock(&self.shelf.state).before.append(&mut own.held);
-        Ok(Open { hold, places })
+        Ok(Open {
+            hold,
+            places,
+            stock,
+        })
     }
 
     fn opened(&self) -> Result<Arc<Open>, ResourceFault> {
         let open = lock(&self.shelf.state).open.clone();
         Ok(open.ok_or("a service vanished before its copies")?)
+    }
+
+    /// Makes the copies for the `missing` tests that wait already, and of the others of `count` as
+    /// many as the service's stock still takes.
+    fn stocked(&self, count: u32, missing: u32, own: &mut Workers) -> Result<(), ResourceFault> {
+        let ahead = count - missing;
+        let mut stock = self.opened()?.stock.free_now(ahead)?;
+        let taken = u32::try_from(stock.len()).unwrap_or(ahead);
+        if taken < ahead {
+            lock(&self.shelf.state).full = Some(Instant::now() + super::FULL);
+        }
+        if missing + taken == 0 {
+            return Ok(());
+        }
+        let _span = fastgate_base::trace::span("service_copy");
+        let made = self.make(missing + taken, own)?;
+        let waited_for = made.len().saturating_sub(stock.len());
+        let ready = made.into_iter().enumerate().map(|(index, copy)| {
+            let _stock = (index >= waited_for).then(|| stock.pop()).flatten();
+            Ready { copy, _stock }
+        });
+        lock(&self.shelf.state).ready.extend(ready);
+        Ok(())
     }
 
     fn make(&self, count: u32, own: &mut Workers) -> Result<Vec<Fresh>, ResourceFault> {

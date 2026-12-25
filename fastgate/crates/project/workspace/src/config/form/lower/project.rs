@@ -4,6 +4,7 @@
 use super::out::{Out, place};
 use crate::config::form::keys::project::Checks;
 use crate::config::form::keys::skip::Skip;
+use crate::config::form::keys::words::Texts;
 use crate::config::form::typed::Form;
 use crate::config::keys::target::Runner;
 use crate::config::tree::{Entry, Node, Value};
@@ -13,6 +14,7 @@ pub(crate) fn lower(out: &mut Out, form: &Form, merged: &Node) {
     out.set(&["general", "min-version"], project.min_version.as_ref());
     out.set(&["general", "id"], project.id.as_ref());
     checks(out, &project.checks);
+    kept(out, form);
     for warning in &project.quiet {
         let name = serde_json::to_value(warning.value).expect("a warning is a word");
         let name = name.as_str().unwrap_or_default().to_owned();
@@ -34,6 +36,20 @@ fn whole(out: &mut Out, merged: &Node, from: &[&str], to: &[&str]) {
     }
 }
 
+/// The variables that are handed on. One that a boundary asks for reaches every check, and its value
+/// counts for the pass of each of them, so no check can rest on a value that it does not name.
+fn kept(out: &mut Out, form: &Form) {
+    let boundaries = form.boundaries.values();
+    let more = boundaries.flat_map(|at| &at.value.variables.keep);
+    let mut names: Texts = Vec::new();
+    for at in form.project.value.checks.variables.keep.iter().chain(more) {
+        if names.iter().all(|known| known.value != at.value) {
+            names.push(at.clone());
+        }
+    }
+    out.list(&["cache", "pass-env"], &names);
+}
+
 fn checks(out: &mut Out, checks: &Checks) {
     out.set(&["test", "budget"], checks.case_limit.as_ref());
     out.set(&["test", "fail-fast"], checks.fail_fast.as_ref());
@@ -42,7 +58,6 @@ fn checks(out: &mut Out, checks: &Checks) {
     }
     out.set(&["cache", "reuse"], checks.reuse.as_ref());
     out.set(&["cache", "env-mode"], checks.variables.mode.as_ref());
-    out.list(&["cache", "pass-env"], &checks.variables.keep);
     out.list(&["cache", "strip-session-env"], &checks.variables.remove);
     for (path, names) in &checks.data_names {
         out.set(&["cache", "data-names", path], Some(names));
@@ -51,7 +66,10 @@ fn checks(out: &mut Out, checks: &Checks) {
 
 fn languages(out: &mut Out, form: &Form, merged: &Node) {
     let rust = &form.languages.rust;
-    out.set(&["rust", "test", "share-builds"], rust.share_builds.as_ref());
+    out.set(
+        &["rust", "test", "share-builds"],
+        rust.share_builds.as_ref(),
+    );
     whole(
         out,
         merged,

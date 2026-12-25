@@ -9,7 +9,7 @@ use fastgate_workspace::git::Repo;
 const DEP: &str = "scratch/rust/debug/app.d";
 const PROGRAM: &str = "scratch/rust/debug/helper.wasm";
 const DEP_INFO: &str = "probable Cargo dep-info";
-const OWNER: &str = "declared as target-dir by `builder`";
+const OWNER: &str = "that `builder` names as `target-dir`";
 const LEAVE_OUT: &str = "add `/rust/` to `scratch/.fastignore`";
 /// A target that no run selects by itself says whose build folder it is.
 const BUILDER: &str = "[target.builder]\nboundary='fixture'\nselection='opt-in'\nrunner='rust'\n\
@@ -163,7 +163,7 @@ fn a_changed_program_names_the_one_target_that_declares_its_folder() {
         config: second(dir),
         moved: PROGRAM,
         says: &[],
-        never: &["declared as target-dir"],
+        never: &["names as `target-dir`"],
         ..Row::default()
     };
     let program = || Row {
@@ -175,7 +175,7 @@ fn a_changed_program_names_the_one_target_that_declares_its_folder() {
     check(&[
         Row {
             why: "one target declares it",
-            says: &[OWNER, PROGRAM, "`needs`", "`reads`", LEAVE_OUT],
+            says: &[OWNER, PROGRAM, "`recipes`", "`reads`", LEAVE_OUT],
             never: &["written by"],
             ..program()
         },
@@ -201,7 +201,7 @@ fn a_changed_program_names_the_one_target_that_declares_its_folder() {
     ]);
     let hidden = Redactor::from_vars([("ACCESS_TOKEN", "builder")]);
     let said = advice(BUILDER, &[], PROGRAM, &hidden);
-    assert!(said.contains("declared as target-dir by"), "{said}");
+    assert!(said.contains("names as `target-dir`"), "{said}");
     assert!(!said.contains("builder"), "{said}");
 }
 

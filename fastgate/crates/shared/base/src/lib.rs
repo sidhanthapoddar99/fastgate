@@ -9,6 +9,7 @@
 
 pub mod amount;
 pub mod bounded_io;
+pub mod config_files;
 pub mod deadline;
 pub mod dep_info;
 pub mod duration;

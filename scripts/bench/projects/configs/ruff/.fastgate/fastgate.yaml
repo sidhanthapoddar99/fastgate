@@ -1,0 +1,9 @@
+# ruff b117d96a98: one group of tests for the whole Cargo workspace.
+# What differs from what `fastgate init` writes:
+# - One boundary with every file, and `root` names the workspace. init adds boundaries for fuzz/, playground/ and
+#   the Python projects, whose tests the own command does not run.
+# - One test takes longer than 30 s, and .fastignore counts the Markdown that the tests read.
+min-version: 0.9.0
+
+checks:
+  case-limit: 2m

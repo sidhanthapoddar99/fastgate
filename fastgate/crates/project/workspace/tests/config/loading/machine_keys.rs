@@ -141,17 +141,3 @@ fn the_machines_rows_show_it_and_leave_out_the_keys_that_projects_share() {
     assert_eq!(value, false);
     assert!(source.ends_with("fastgate.toml:2:17"), "{source}");
 }
-
-#[cfg(feature = "schema")]
-#[test]
-fn explain_gives_its_default_and_the_one_file_that_takes_it() {
-    let explained = fastgate_workspace::config::explain::explain(KEY).expect("a known key");
-    assert_eq!(explained.files, ["fastgate.toml (global)"]);
-    assert_eq!(explained.kind, "boolean");
-    assert_eq!(explained.default, Some(true.into()));
-    assert!(
-        explained.description.contains("once a day"),
-        "{}",
-        explained.description
-    );
-}

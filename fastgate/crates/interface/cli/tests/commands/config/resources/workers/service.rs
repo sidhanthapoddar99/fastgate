@@ -136,7 +136,8 @@ fn project(
         common::write(p.dir.path(), name, text);
     }
     common::commit(p.dir.path(), "a service of the project");
-    container_memory(&p, LIGHT_SERVICE);
+    let machine = format!("resources:\n  container-memory: {LIGHT_SERVICE}\n");
+    common::write(p.home.path(), ".fastgate/fastgate.yaml", &machine);
     let runtime = common::fixture::runtime();
     let scratch = common::scratch_runtime(runtime.path());
     let env = [
@@ -288,3 +289,4 @@ fn a_copy_that_cannot_be_shown_gone_is_told_with_its_reason() {
 
 mod groups;
 mod lives;
+mod named;

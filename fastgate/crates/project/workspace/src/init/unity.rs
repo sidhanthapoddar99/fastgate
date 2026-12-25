@@ -1,4 +1,4 @@
-//! Unity: no target. Each project is named, so nobody reads a green run as if it covered it.
+//! Unity: no boundary. Each project is named, so nobody reads a green run as if it covered it.
 
 use super::Scan;
 use super::tree::Tree;
@@ -15,7 +15,7 @@ pub(super) fn folders<'a>(tree: &Tree<'a>) -> Vec<&'a str> {
 
 pub(super) fn find(scan: &mut Scan<'_>) {
     for at in folders(&scan.tree) {
-        let why = "a Unity project; a `command` target can hold its batch-mode line";
+        let why = "a Unity project; a `custom` check can hold its batch-mode line";
         scan.leave(if at.is_empty() { "." } else { at }, why);
     }
 }

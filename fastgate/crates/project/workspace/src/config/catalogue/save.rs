@@ -3,9 +3,9 @@
 //! before anything is written, so a change that fastgate would refuse to start with is refused
 //! here with the loader's own words, and the file is left as it was.
 
+use super::old_file;
 use super::walk::{self, Leaf};
 use super::{Change, Held, Layer, Places, Saved, held, kind, said};
-use crate::config::edit;
 use crate::config::load::folder::{FASTIGNORE, Part};
 use crate::config::load::{self, LayerKind, LoadOptions, boundary_file, fastignore};
 use crate::config::view::key_path;
@@ -40,10 +40,10 @@ pub fn save(
     };
     let old = current(&file, layer)?;
     let new = match &within {
-        Within::Keys(path) => edit::edited_at(&old, path, to)?,
+        Within::Keys(path) => old_file::edited_at(&old, path, to)?,
         Within::Lines => fastignore::with_lines(&old, &lines(to.as_ref())?)?,
     };
-    if old == new || (matches!(within, Within::Keys(_)) && edit::same_values(&old, &new)) {
+    if old == new || (matches!(within, Within::Keys(_)) && old_file::same_values(&old, &new)) {
         let in_force = in_force(options, &places, layer, &leaf)?;
         return Ok(saved(file, false, in_force));
     }
@@ -72,9 +72,9 @@ pub fn unset(options: &LoadOptions, keys: &[String]) -> Result<Option<PathBuf>, 
     for key in keys {
         let steps = key_path::steps(key)?;
         let path: Vec<&str> = steps.iter().map(|s| s.name.as_str()).collect();
-        new = edit::edited_at(&new, &path, None)?;
+        new = old_file::edited_at(&new, &path, None)?;
     }
-    if edit::same_values(&old, &new) {
+    if old_file::same_values(&old, &new) {
         return Ok(None);
     }
     check(options, Layer::Global, &file, &new)?;

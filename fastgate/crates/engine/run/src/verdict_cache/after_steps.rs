@@ -11,7 +11,7 @@ use std::sync::Arc;
 pub type Content = Result<String, String>;
 
 fn unseen() -> Content {
-    Err("The run did not look at the ignored files right after the steps".to_owned())
+    Err("The run did not look at the ignored files right after the recipes".to_owned())
 }
 
 /// What one look found of the ignored files that a target counts for its steps alone.

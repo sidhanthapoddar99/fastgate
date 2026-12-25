@@ -1,6 +1,17 @@
 //! Projects in the form of `.fastgate/`: what their files say, and which checks come out.
 
 mod boundary;
+#[cfg(feature = "schema")]
+mod explain;
+mod order;
+mod checks;
+mod groups;
+mod passes;
+mod request;
+#[cfg(feature = "schema")]
+mod schemas;
+#[cfg(feature = "schema")]
+mod show;
 
 use fastgate_diag::Diagnostic;
 use fastgate_workspace::config::{Find, FlagValue, LoadOptions, Loaded, load};

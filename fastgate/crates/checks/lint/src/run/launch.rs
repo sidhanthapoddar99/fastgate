@@ -415,14 +415,7 @@ pub(crate) fn program(
     executable: bool,
 ) -> io::Result<PathBuf> {
     if name.contains('/') || (cfg!(windows) && name.contains('\\')) {
-        let path = cwd.join(name);
-        if path
-            .components()
-            .any(|part| part == std::path::Component::ParentDir)
-        {
-            return Err(invalid());
-        }
-        return candidate(path, executable).ok_or_else(invalid);
+        return candidate(above(root, cwd.join(name))?, executable).ok_or_else(invalid);
     }
     let own = std::env::var_os("PATH").ok_or_else(invalid)?;
     if let Some(folder) = search_path::hidden_program(root, cwd, &own, name) {
@@ -432,6 +425,19 @@ pub(crate) fn program(
     }
     let search = search_path::own(root).map_err(|why| io::Error::other(Hidden(why.into())))?;
     which(cwd, &search.ok_or_else(invalid)?, name).ok_or_else(invalid)
+}
+
+/// `path` with no `..` in it, for a program that a folder above the tool's own holds, as the
+/// packages of a workspace do. It stays in the project, and names the file that the system starts.
+fn above(root: &Path, path: PathBuf) -> io::Result<PathBuf> {
+    let climbs = |part| part == std::path::Component::ParentDir;
+    if !path.components().any(climbs) {
+        return Ok(path);
+    }
+    let plain = fastgate_base::path::lexical(&path);
+    let same = plain.starts_with(root)
+        && fastgate_base::path::canonical(&plain)? == fastgate_base::path::canonical(&path)?;
+    same.then_some(plain).ok_or_else(invalid)
 }
 
 #[cfg(unix)]

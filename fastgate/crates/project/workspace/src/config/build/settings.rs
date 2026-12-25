@@ -375,11 +375,15 @@ pub(in crate::config) fn trail(
         S::RustProfileDepsDebug | S::RustProfileDepsSplitDebuginfo => (None, &inherited, debug_off),
         S::RustProfilePackage => (Some(&package[..]), &[], None),
         S::RustClippyAllTargets => (
-            None,
+            Some(&own[..]),
             wide_clippy_all_targets_paths(def.rung),
             Some(json!(true)),
         ),
-        S::RustClippyNoDeps => (None, wide_clippy_no_deps_paths(def.rung), Some(json!(true))),
+        S::RustClippyNoDeps => (
+            Some(&own[..]),
+            wide_clippy_no_deps_paths(def.rung),
+            Some(json!(true)),
+        ),
         S::MypyIncremental => (
             None,
             &[&["python", "typecheck", "mypy", "incremental"]],

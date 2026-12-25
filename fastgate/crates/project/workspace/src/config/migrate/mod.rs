@@ -5,9 +5,9 @@
 //! files, and write atomically.
 
 mod cursor;
-mod databases;
 mod diff;
 mod emit;
+pub mod form;
 mod ignore;
 mod keys;
 mod layout;
@@ -44,8 +44,6 @@ pub const GLOBAL_COEXISTENCE_NOTE: &str = "an older fastgate on this machine wil
 pub struct MigrateOptions {
     pub dry_run: bool,
     pub check: bool,
-    /// Show each `[database.<name>]` as a resource file, and write nothing.
-    pub databases: bool,
     /// The running version, which an older `min-version` becomes when the layout changes, because
     /// an older fastgate cannot read the new one.
     pub version: Option<&'static str>,
@@ -107,9 +105,6 @@ pub fn migrate_project(
     let extra_json_old_keys = inspect_extra_json(&root, &project_file.with_file_name(EXTRA_FILE))?;
     let renamed = plan_renames(&targets, &root, false)?;
     let folder = !folder::is_home(&root, home, user_home);
-    if opts.databases {
-        return preview_databases(&root, (&targets, renamed), home, folder);
-    }
     let mut planned = project::with_layout(&root, (&targets, renamed), folder, opts.version)?;
     let unbounded_targets = keys::numbers::plan(&root, &targets, &mut planned, folder)?;
     let planned = ignore::plan(&root, &targets, planned, folder, opts.version)?;
@@ -118,35 +113,6 @@ pub fn migrate_project(
         files,
         extra_json_old_keys,
         unbounded_targets,
-        global_note: None,
-        warnings,
-    })
-}
-
-/// How every `[database.<name>]` would look as a resource file. It writes nothing, because this
-/// fastgate still runs a database from its table.
-fn preview_databases(
-    root: &Path,
-    (targets, renamed): (&[PathBuf], Vec<Planned>),
-    home: Option<&Path>,
-    in_folder: bool,
-) -> Result<MigrateReport, Vec<Diagnostic>> {
-    let older = !renamed.is_empty()
-        || !project::with_layout(root, (targets, renamed), in_folder, None)?.is_empty();
-    if older {
-        let why = "it still has an older layout or old keys; run `fastgate config migrate` first";
-        return Err(project::refused(root, why.to_owned()));
-    }
-    let planned = project::databases(root, targets, home, in_folder)?;
-    let preview = MigrateOptions {
-        dry_run: true,
-        ..MigrateOptions::default()
-    };
-    let (files, warnings) = apply(planned, preview, |_| {})?;
-    Ok(MigrateReport {
-        files,
-        extra_json_old_keys: Vec::new(),
-        unbounded_targets: Vec::new(),
         global_note: None,
         warnings,
     })

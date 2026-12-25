@@ -16,7 +16,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 mod inventory;
+mod lone;
+mod same;
 mod selection;
+pub(in crate::commands) use lone::pick;
 use selection::{Selected, selected};
 
 #[cfg(test)]
@@ -74,17 +77,6 @@ impl UnitPick {
         };
         Self { name, scope }
     }
-}
-
-pub(in crate::commands) fn pick(
-    kind: Kind,
-    place: (&Loaded, &Repo, Sight<'_>),
-    changed: &Changed,
-    inventory: &Inventory,
-    target: Option<&str>,
-) -> Result<(Pick, Option<Seen>), Failure> {
-    let ([pick], seen) = picks([kind], place, changed, inventory, target, false)?;
-    Ok((pick, seen))
 }
 
 /// The gate's pick of one rung, which may borrow: a rung with no unit of its own, whose coverage
@@ -323,7 +315,7 @@ pub(in crate::commands) fn no_unit(kind: Kind, loaded: &Loaded) -> Option<spec::
         return None;
     }
     let why = format!(
-        "the config has no {} unit, so nothing was checked; add one, or write `without = [\"{}\"]` under `[gate]` when the project has none on purpose",
+        "the config has no {} unit, so nothing was checked; add one, or write `gate: {{ without: [{}] }}` in `.fastgate/fastgate.yaml` when the project has none on purpose",
         kind.label(),
         rung.name()
     );
@@ -336,7 +328,7 @@ impl Pick {
     pub(in crate::commands) fn require_native(self, kind: Kind) -> Result<Self, Failure> {
         match self.commands.first() {
             Some(name) => Err(failure(format!(
-                "selected target `{name}` has no native {} runner; `fastgate gate` runs it, and `fastgate run {name}` runs it alone",
+                "selected target `{name}` is a command of the project, not a {} that fastgate knows; `fastgate gate` runs it, and `fastgate run {name}` runs it alone",
                 kind.label()
             ))),
             None => Ok(self),
@@ -625,9 +617,9 @@ fn config_units<'a>(
 
 fn watched_configs(loaded: &Loaded) -> BTreeSet<String> {
     let extra = loaded.file.with_file_name(EXTRA_FILE);
-    [&loaded.file, &extra]
-        .into_iter()
-        .chain(loaded.layers.iter().filter_map(|layer| layer.file.as_ref()))
+    loaded
+        .config_files()
+        .chain([extra.as_path()])
         .map(|file| fastgate_lint::inputs::configs::shown(&loaded.root, file))
         .chain(loaded.project.fastignore.files().map(str::to_owned))
         .collect()

@@ -109,18 +109,3 @@ fn a_rewrites_value_outside_the_project_or_with_an_exception_is_refused() {
         }
     }
 }
-
-#[cfg(feature = "schema")]
-#[test]
-fn explain_and_the_schema_describe_rewrites() {
-    use fastgate_workspace::config::explain::explain;
-    for key in ["target.<name>.rewrites", "boundary.<name>.rewrites"] {
-        let explained = explain(key).expect(key);
-        assert!(
-            explained.description.contains("only writer"),
-            "{key}: {}",
-            explained.description
-        );
-        assert_eq!(explained.kind, "array of strings", "{key}");
-    }
-}

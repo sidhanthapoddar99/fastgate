@@ -271,7 +271,8 @@ fn outcome(
         Some(_) => Exit::CouldNotRun,
     };
     let text = match human_text(json, kind, no_work, results, (&credited, &waived)) {
-        Ok(text) => text,
+        Ok(text) if json => text,
+        Ok(text) => text + &coverage::stand_in_text(kind, loaded, results),
         Err(why) => {
             let outcome = comparison(kind, reference, Some(&pick.base), "").diagnostic(*why);
             return Judged {

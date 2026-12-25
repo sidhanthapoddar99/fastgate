@@ -119,16 +119,17 @@ impl Run<'_> {
         if let Writer::Steps(advice) = &writer {
             text.push_str(&format!(" {advice}."));
         } else if let Some(offer) = self.rewrites_line(all, put_back.more) {
+            let spot = self.loaded.spot(target);
             text.push_str(&format!(
                 " If `{target}` is the only program that writes {} during its run, commit these \
-                 lines in {}:\n[target.{target}]\n{}\n",
+                 lines in {}:\n{}\n",
                 if files.len() + put_back.count() == 1 {
                     "it"
                 } else {
                     "them"
                 },
-                self.config_of(target),
-                offer.line
+                spot.file.display(),
+                spot.lines("writes", &offer.list),
             ));
             if let Some(note) = offer.note {
                 text.push_str(&format!("{note}."));

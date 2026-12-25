@@ -113,7 +113,7 @@ impl Report {
         ))?;
         self.proposed_checkouts = count;
         self.proposed_bytes = Some(bytes);
-        self.config = Some(format!("[ram]\nbudget = \"{}GiB\"", bytes / GIB));
+        self.config = Some(format!("ram:\n  budget: {}GiB", bytes / GIB));
         if count < self.requested_checkouts {
             self.note = Some("the proposal covers fewer checkouts than requested".into());
         }
@@ -123,7 +123,7 @@ impl Report {
     fn record_budget(&mut self, budget: Budget) {
         if let Budget::Configured(value) = budget {
             self.configured_bytes = Some(value);
-            self.budget_source = Some("fastgate.toml");
+            self.budget_source = Some("~/.fastgate/fastgate.yaml");
         }
         self.effective_bytes = Some(budget.bytes());
         self.mode = if budget.bytes() == 0 {

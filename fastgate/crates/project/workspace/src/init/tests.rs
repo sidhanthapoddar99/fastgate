@@ -1,13 +1,17 @@
-//! Trees shaped like real projects, and the targets each gives.
+//! Trees shaped like real projects, and the config each gives.
 
 mod languages;
 mod links;
 mod own_folder;
+mod parts;
 mod scripts;
 
-use super::{Found, LeftOut, scan_with};
-use crate::config::keys::target::Runner;
-use crate::config::{Find, LoadOptions, Loaded, PROJECT_FILE, load};
+use super::{Found, LeftOut, scan};
+use crate::config::form::keys::boundary::Boundary;
+use crate::config::form::keys::project::Project;
+use crate::config::form::testing::read;
+use crate::config::{Find, LoadOptions, Loaded, load};
+use fastgate_base::config_files::PROJECT;
 use std::fs;
 use std::path::Path;
 
@@ -26,64 +30,59 @@ fn names(files: &[(&str, &str)]) -> Vec<String> {
     files.iter().map(|(path, _)| (*path).to_owned()).collect()
 }
 
-/// What `files` give when every runner is built.
-fn all_built(files: &[(&str, &str)]) -> Found {
-    given(files, &|_| true)
-}
-
-/// What `files` give with the runners that `built` names. Each text must load as it is written.
-fn given(files: &[(&str, &str)], built: &dyn Fn(Runner) -> bool) -> Found {
+/// What `files` give. Every written file must read back as its own type, and the whole must load.
+fn given(files: &[(&str, &str)]) -> Found {
     let dir = tree(files);
-    let found = scan_with(dir.path(), &names(files), built);
-    if found
-        .targets
-        .iter()
-        .all(|target| crate::config::runner_is_built(target.config.runner))
-    {
-        check(dir.path(), &found, files);
+    let found = scan(dir.path(), &names(files));
+    read::<Project>(&found.project);
+    for file in &found.boundaries {
+        read::<Boundary>(&file.text);
+    }
+    if !found.parts.is_empty() {
+        checked(dir.path(), &found, files);
     }
     found
 }
 
-/// The written config loads, and its rules give no error and no warning on the tree.
-fn check(root: &Path, found: &Found, files: &[(&str, &str)]) -> Loaded {
-    let file = root.join(PROJECT_FILE);
-    fs::write(&file, found.config()).expect("config");
-    super::project_folder::make(root, &found.boundary_files()).expect("boundaries");
-    let loaded = load(&LoadOptions::files_only(Find::File(file)));
-    let loaded = loaded.unwrap_or_else(|faults| panic!("{}{faults:#?}", whole(found)));
+/// The written config loads, and it gives no error and no warning on the tree.
+fn checked(root: &Path, found: &Found, files: &[(&str, &str)]) -> Loaded {
+    let main = root.join(PROJECT);
+    super::project_folder::make(root, &found.boundaries).expect("boundaries");
+    fs::write(&main, &found.project).expect("config");
+    let loaded = load(&LoadOptions::files_only(Find::File(main)));
+    let all = || found.project.clone() + &boundaries(found);
+    let loaded = loaded.unwrap_or_else(|faults| panic!("{}{faults:#?}", all()));
     let said = crate::select::check_tree(&loaded.compiled, &names(files));
     assert!(
         loaded.warnings.is_empty() && said.is_empty(),
-        "{}{said:#?}",
-        whole(found)
+        "{}{:#?}{said:#?}",
+        all(),
+        loaded.warnings
     );
     loaded
 }
 
-/// Every written file, one after the other.
-fn whole(found: &Found) -> String {
-    let files = found.boundary_files();
-    let texts = files.iter().map(|file| file.text.as_str());
-    found.config() + &texts.collect::<String>()
+/// The names of every check that the config has.
+fn checks(loaded: &Loaded) -> Vec<&str> {
+    loaded.project.target.keys().map(String::as_str).collect()
 }
 
-/// The tables of the targets, in the targets' own order, without what their boundaries say.
-fn targets(found: &Found) -> String {
-    let files = found.boundary_files();
-    let tables = files
-        .iter()
-        .flat_map(|file| file.text.split("\n\n").skip(1));
-    let tables: Vec<_> = tables.map(str::trim_end).collect();
-    let table = |target: &super::Target| {
-        let header = format!("[target.{}]\n", target.name);
-        let found = tables.iter().find(|table| table.starts_with(&header));
-        found
-            .copied()
-            .unwrap_or_else(|| panic!("no {header} in {tables:?}"))
-    };
-    let all: Vec<_> = found.targets.iter().map(table).collect();
-    all.join("\n")
+/// The files of the boundaries one after the other, each below a line with its name.
+fn boundaries(found: &Found) -> String {
+    let parts = found.parts.iter().zip(&found.boundaries);
+    let texts = parts.map(|(part, file)| {
+        assert_eq!(
+            file.path,
+            format!(".fastgate/boundaries/{}.yaml", part.name)
+        );
+        format!("== {}\n{}", part.name, file.text)
+    });
+    texts.collect()
+}
+
+/// The names of the parts, in the order found.
+fn parts(found: &Found) -> Vec<&str> {
+    found.parts.iter().map(|part| part.name.as_str()).collect()
 }
 
 fn left(found: &Found) -> Vec<String> {
@@ -95,7 +94,7 @@ const RUST_TEST: &str = "#[test]\nfn it() {}\n";
 
 #[test]
 fn a_tree_like_vite_keeps_its_own_script() {
-    let found = all_built(&[
+    let found = given(&[
         (
             "package.json",
             r#"{"scripts": {"test": "pnpm test-unit && pnpm test-e2e", "test-unit": "vitest run"}}"#,
@@ -112,16 +111,25 @@ fn a_tree_like_vite_keeps_its_own_script() {
             r#"{"scripts": {"test": "vitest"}}"#,
         ),
     ]);
-    assert_eq!(
-        targets(&found),
-        "[target.js]\nrunner = \"command\"\ncommand = [\"pnpm\", \"run\", \"test\"]"
-    );
+    let want = "\
+== typescript
+paths: [\"**\"]
+language: typescript
+test: {}  # the project's own command below runs them
+
+custom:
+  test:
+    type: test
+    run: [pnpm, run, test]
+    reads: []  # more files that the tests read, outside of paths
+";
+    assert_eq!(boundaries(&found), want);
     assert_eq!(left(&found), [""; 0]);
 }
 
 #[test]
-fn a_tree_like_ruff_gives_one_target_for_its_workspace() {
-    let found = all_built(&[
+fn a_tree_like_ruff_gives_one_boundary_for_its_workspace() {
+    let found = given(&[
         ("Cargo.toml", "[workspace]\nmembers = ['crates/*']\n"),
         ("Cargo.lock", ""),
         (
@@ -140,13 +148,14 @@ fn a_tree_like_ruff_gives_one_target_for_its_workspace() {
         ),
         ("python/helper/test_helper.py", ""),
     ]);
-    assert_eq!(targets(&found), "[target.rust]\nrunner = \"rust\"");
+    let want = "== rust\npaths: [\"**\"]\nlanguage: rust\n";
+    assert_eq!(boundaries(&found), want);
     assert_eq!(left(&found), [""; 0]);
 }
 
 #[test]
 fn a_tree_like_prometheus_gives_its_modules_and_its_web_workspace() {
-    let found = all_built(&[
+    let found = given(&[
         ("go.mod", "module example.com/prom\n"),
         ("main_test.go", GO_TEST),
         ("tsdb/db_test.go", GO_TEST),
@@ -167,22 +176,30 @@ fn a_tree_like_prometheus_gives_its_modules_and_its_web_workspace() {
             r#"{"scripts": {"test": "react-app-rewired test"}}"#,
         ),
     ]);
-    assert_eq!(
-        targets(&found),
-        r#"[target.go]
-runner = "go"
-[target.go-compliance]
-runner = "go"
-cwd = "compliance"
-[target.js-web-ui]
-runner = "command"
-cwd = "web/ui"
-command = ["pnpm", "run", "test"]"#
-    );
+    let want = "\
+== go
+paths: [\"*\", internal/**, tsdb/**]
+language: go
+root: .
+== compliance
+paths: [compliance/**]
+language: go
+== web-ui
+paths: [web/ui/**]
+language: javascript
+
+custom:
+  test:
+    type: test
+    root: web/ui
+    run: [pnpm, run, test]
+    reads: []  # more files that the tests read, outside of paths
+";
+    assert_eq!(boundaries(&found), want);
+    let left = left(&found);
     assert!(
-        left(&found)[0].starts_with("web/ui/package.json: 2 `test` scripts below it"),
-        "{:?}",
-        left(&found)
+        left[0].starts_with("web/ui/package.json: 2 `test` scripts below it"),
+        "{left:?}"
     );
 }
 
@@ -196,79 +213,11 @@ fn a_build_before_the_tests_keeps_the_projects_own_command() {
         r#""test": "tsc && jest""#,
     ] {
         let manifest = format!(r#"{{"scripts": {{{script}}}}}"#);
-        let found = all_built(&[("package.json", &manifest), ("yarn.lock", "")]);
-        assert_eq!(
-            targets(&found),
-            "[target.js]\nrunner = \"command\"\ncommand = [\"yarn\", \"run\", \"test\"]",
-            "{script}"
-        );
-    }
-}
-
-#[test]
-fn a_runner_that_is_not_built_gives_the_projects_own_command_until_it_is() {
-    let files = [
-        ("pyproject.toml", "[tool.pytest.ini_options]\n"),
-        ("uv.lock", ""),
-        ("tests/test_a.py", ""),
-        ("web/package.json", r#"{"scripts": {"test": "vitest run"}}"#),
-        ("web/pnpm-lock.yaml", ""),
-        ("native/CMakeLists.txt", "enable_testing()\n"),
-    ];
-    let found = given(&files, &|runner| {
-        matches!(runner, Runner::Rust | Runner::Go)
-    });
-    assert_eq!(
-        targets(&found),
-        r#"[target.python]
-runner = "command"
-command = [".venv/bin/python", "-m", "pytest"]
-[target.js-web]
-runner = "command"
-cwd = "web"
-command = ["pnpm", "run", "test"]"#
-    );
-    assert!(
-        left(&found)[0].contains("cannot run CTest"),
-        "{:?}",
-        left(&found)
-    );
-
-    let found = all_built(&files);
-    assert_eq!(
-        targets(&found),
-        r#"[target.python]
-runner = "pytest"
-[target.js-web]
-runner = "vitest"
-cwd = "web"
-[target.cmake-native]
-runner = "cmake"
-source = "native""#
-    );
-}
-
-#[test]
-fn the_list_the_loader_refuses_by_decides_what_is_written() {
-    let test = ("test_a.py", "");
-    let dir = tree(&[("pytest.ini", ""), test]);
-    let found = super::scan(dir.path(), &names(&[("pytest.ini", ""), test]));
-    let built = found.targets[0].config.runner == Runner::Pytest;
-    assert_eq!(built, crate::config::runner_is_built(Runner::Pytest));
-
-    let file = dir.path().join(PROJECT_FILE);
-    for runner in [Runner::Pytest, Runner::Vitest, Runner::Cmake, Runner::Go] {
-        let text = format!(
-            "[boundary.app]\npaths=['**']\n[target.t]\nboundary='app'\nrunner = {:?}\n",
-            runner.name()
-        );
-        crate::config::migrate::write_test_project(&file, text).expect("config");
-        let loads = load(&LoadOptions::files_only(Find::File(file.clone()))).is_ok();
-        assert_eq!(
-            loads,
-            crate::config::runner_is_built(runner),
-            "{}",
-            runner.name()
+        let found = given(&[("package.json", &manifest), ("yarn.lock", "")]);
+        let text = boundaries(&found);
+        assert!(
+            text.contains("    run: [yarn, run, test]\n"),
+            "{script}{text}"
         );
     }
 }
@@ -292,33 +241,25 @@ fn a_manifest_of_test_data_is_no_project() {
             .iter()
             .map(|(path, text)| (path.as_str(), *text))
             .collect();
-        let found = all_built(&files);
-        assert_eq!(
-            (found.targets.len(), found.left_out.len()),
-            (0, 0),
-            "{data}"
-        );
+        let found = given(&files);
+        assert_eq!((found.parts.len(), found.left_out.len()), (0, 0), "{data}");
     }
-    assert_eq!(
-        all_built(&[
-            ("fixture/go.mod", "module x\n"),
-            ("fixture/a_test.go", GO_TEST)
-        ])
-        .targets
-        .len(),
-        1
-    );
+    let one = given(&[
+        ("fixture/go.mod", "module x\n"),
+        ("fixture/a_test.go", GO_TEST),
+    ]);
+    assert_eq!(parts(&one), ["fixture"]);
 }
 
 #[test]
 fn a_manifest_that_cannot_be_read_is_named_and_hides_no_other() {
-    let found = all_built(&[
+    let found = given(&[
         ("go.mod", "module x\n"),
         ("a_test.go", GO_TEST),
         ("web/package.json", "{bad"),
         ("{{name}}/pyproject.toml", "[project\n"),
     ]);
-    assert_eq!(targets(&found), "[target.go]\nrunner = \"go\"");
+    assert_eq!(parts(&found), ["go"]);
     let left = left(&found);
     assert!(
         left[0].starts_with("{{name}}/pyproject.toml: is not valid TOML"),
@@ -332,33 +273,36 @@ fn a_manifest_that_cannot_be_read_is_named_and_hides_no_other() {
 
 #[test]
 fn a_name_from_the_project_never_ends_a_comment() {
-    let found = all_built(&[("a\n[target.evil]/package.json", "{bad")]);
+    let found = given(&[("a\nstrict: true/package.json", "{bad")]);
     assert_eq!(left(&found).len(), 1);
+    let mut lines = found.project.lines();
     assert!(
-        found
-            .config()
-            .lines()
-            .all(|line| !line.starts_with("[target.evil]")),
+        lines.all(|line| !line.starts_with("strict")),
         "{}",
-        found.config()
+        found.project
     );
 }
 
-/// Every written config says that docs do not count, once, for every boundary.
+/// A kind of check that the project has no tool for must not stop its gate, and one that it has a
+/// tool for must not be waived.
 #[test]
-fn the_written_config_excludes_docs_for_every_boundary() {
-    let files = [
-        ("Cargo.toml", "[package]\nname='x'\n"),
-        ("src/lib.rs", RUST_TEST),
+fn the_gate_goes_without_the_checks_that_no_tool_makes() {
+    let go = [("go.mod", "module x\n"), ("a_test.go", GO_TEST)];
+    let without = |more: &[(&str, &str)]| {
+        let found = given(&[&go, more].concat());
+        let read: Project = read(&found.project);
+        let words = read.gate.without.into_iter().map(|word| word.value);
+        format!("{:?}", words.collect::<Vec<_>>())
+    };
+    assert_eq!(without(&[]), "[Lint, Typecheck]");
+    let ruff = [
+        ("api/pyproject.toml", "[project]\ndependencies = ['ruff']\n"),
+        ("api/a.py", ""),
     ];
-    let found = all_built(&files);
-    let text = found.config();
-    assert!(
-        text.contains("\n[boundaries]\ndocs = \"exclude\"\n"),
-        "{text}"
-    );
-    let dir = tree(&files);
-    let loaded = check(dir.path(), &found, &files);
-    let docs = loaded.project.boundaries.docs.as_ref().map(|d| d.value);
-    assert_eq!(docs, Some(crate::config::keys::boundaries::Docs::Exclude));
+    assert_eq!(without(&ruff), "[Typecheck]");
+    let rust = [
+        ("core/Cargo.toml", "[package]\nname = 'core'\n"),
+        ("core/src/lib.rs", ""),
+    ];
+    assert_eq!(without(&rust), "[]");
 }

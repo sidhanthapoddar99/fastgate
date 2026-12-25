@@ -39,31 +39,20 @@ pub(super) fn boundaries(file: &ProjectFile, model: &mut Model, faults: &mut Vec
         }
         let source = location(boundary, faults);
         let (ignore, include) = Filter::globs(file, &boundary.value);
-        let (taken_back, paths): (Vec<_>, Vec<_>) = boundary
-            .value
-            .paths
-            .iter()
-            .cloned()
-            .partition(|path| path.value.starts_with('!'));
-        let taken_back: Vec<_> = taken_back
-            .into_iter()
-            .map(|mut path| {
-                path.value.remove(0);
-                path
-            })
-            .collect();
-        model.rules.push(Rule {
-            paths: patterns(&paths, faults),
-            except: patterns(&taken_back, faults),
-            action: RuleAction::Owner(name.clone()),
-            origin: RuleOrigin::Boundary {
-                name: name.clone(),
-                ignore,
-                include,
-                docs: Filter::docs(file, &boundary.value),
-            },
-            source: source.clone(),
-        });
+        for (paths, taken_back) in ordered(&boundary.value.paths) {
+            model.rules.push(Rule {
+                paths: patterns(&paths, faults),
+                except: patterns(&taken_back, faults),
+                action: RuleAction::Owner(name.clone()),
+                origin: RuleOrigin::Boundary {
+                    name: name.clone(),
+                    ignore: ignore.clone(),
+                    include: include.clone(),
+                    docs: Filter::docs(file, &boundary.value),
+                },
+                source: source.clone(),
+            });
+        }
         let edges = GroupEdges::Reaches(users.remove(name).unwrap_or_default());
         model.groups.insert(
             name.clone(),
@@ -74,6 +63,33 @@ pub(super) fn boundaries(file: &ProjectFile, model: &mut Model, faults: &mut Vec
             },
         );
     }
+}
+
+type Globs = Vec<Sourced<String>>;
+
+/// A list where the last entry that matches a file decides, as lists without an order: each run of
+/// plain globs with every `!` entry behind it. A file is in the list when it is in one of them.
+fn ordered(entries: &[Sourced<String>]) -> Vec<(Globs, Globs)> {
+    let taken = |entry: &Sourced<String>| {
+        let glob = entry.value.strip_prefix('!')?;
+        Some(Sourced {
+            value: glob.to_owned(),
+            ..entry.clone()
+        })
+    };
+    let runs = entries.chunk_by(|a, b| taken(a).is_some() == taken(b).is_some());
+    let mut at = 0;
+    let mut lists = Vec::new();
+    for run in runs {
+        at += run.len();
+        if run.first().and_then(taken).is_none() {
+            lists.push((
+                run.to_vec(),
+                entries[at..].iter().filter_map(taken).collect(),
+            ));
+        }
+    }
+    lists
 }
 
 fn dependents(file: &ProjectFile, faults: &mut Vec<Diagnostic>) -> BTreeMap<String, Vec<Name>> {

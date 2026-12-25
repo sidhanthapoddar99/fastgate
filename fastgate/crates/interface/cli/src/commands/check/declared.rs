@@ -100,10 +100,10 @@ fn clippy_reuse_hints(loaded: &Loaded, hints: &mut Vec<String>) {
             if lint_unit.same_target(tc_unit) && lint_unit.clippy != tc_unit.clippy {
                 hints.push(format!(
                     "typecheck unit `{tc_name}` runs its own Clippy beside lint unit \
-                     `{lint_name}`, because `[rust.lint]` and `[rust.typecheck]` set different \
-                     `all-targets` or `no-deps` values; a passing `{lint_name}` already gives the \
-                     gate's typecheck rung every module it checked, so keep `{tc_name}` only for \
-                     the check it asks for on its own"
+                     `{lint_name}`, because its `lint` and `typecheck` say different values for \
+                     `all-targets` or `no-deps`; a passing `{lint_name}` already gives the gate's \
+                     typecheck rung every module it checked, so keep `{tc_name}` only for the \
+                     check it asks for on its own"
                 ));
             }
         }
@@ -140,7 +140,7 @@ fn environment_hints(loaded: &Loaded, hints: &mut Vec<String>) {
             more => format!(" and {more} more"),
         };
         hints.push(format!(
-            "tests and prepare steps remove these inherited session variables before execution \
+            "tests, recipes and services remove these inherited session variables before execution \
              ({names}{more})"
         ));
     }

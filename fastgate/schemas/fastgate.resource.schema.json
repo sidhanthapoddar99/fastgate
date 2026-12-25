@@ -2,265 +2,364 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "inputs": {
-      "type": "array",
-      "items": {
-        "type": "string"
+    "description": {
+      "type": [
+        "string",
+        "number",
+        "boolean"
+      ],
+      "description": "What the services are for. Normal: none."
+    },
+    "args": {
+      "type": "object",
+      "additionalProperties": {
+        "type": [
+          "string",
+          "number",
+          "boolean"
+        ]
       },
-      "description": "All project-relative file inputs. An explicit empty list names none."
+      "description": "Values for `{name}` in the commands. Normal: none.",
+      "default": {}
     },
-    "share": {
-      "$ref": "#/$defs/Share",
-      "default": "per-worker"
-    },
-    "copies": {
-      "description": "An exact count, or bounds including the pytest controller. Above one, the last ready command reads\nFASTGATE_MANIFEST and writes the only values sent to the test.",
-      "$ref": "#/$defs/Copies"
-    },
-    "max-copies": {
-      "type": "integer",
-      "format": "uint32",
-      "minimum": 1,
-      "description": "Maximum live copies of one kept generation across all runs."
-    },
-    "memory": {
-      "type": "string",
-      "description": "The most memory each copy, or the kept service, may use, such as `768MiB`. fastgate reserves\nthis much for it, in place of `container-memory` in the global config, and gives it to every\ncommand as `{memory}` and `FASTGATE_MEMORY`, in bytes. The commands must hold the service\nto it.",
-      "pattern": "^([1-9][0-9]*(\\.[0-9]+)?|0\\.[0-9]*[1-9][0-9]*)(KiB|MiB|GiB|TiB)$"
-    },
-    "cache": {
-      "$ref": "#/$defs/ResourceCache"
-    },
-    "identity": {
-      "description": "Read-only command identifying an immutable external dependency.",
-      "$ref": "#/$defs/ResourceCommand"
-    },
-    "prepare": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/ResourceCommand"
+    "env": {
+      "type": "object",
+      "additionalProperties": {
+        "type": [
+          "string",
+          "number",
+          "boolean"
+        ]
       },
-      "description": "Build seed files under FASTGATE_PREPARED or start a live generation\nwith a matching release. FASTGATE_GENERATION identifies that service."
+      "description": "Variables of the commands. Normal: none.",
+      "default": {}
     },
-    "release": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/ResourceCommand"
+    "services": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Service"
       },
-      "description": "Retire a prepared service after all copies stop. Requires prepare and ready.",
-      "minItems": 1
-    },
-    "start": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/ResourceStart"
-      },
-      "minItems": 1
-    },
-    "ready": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/ResourceCommand"
-      },
-      "default": []
-    },
-    "stop": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/ResourceCommand"
-      },
-      "description": "An explicit empty list leaves only supervisor-owned state to retire."
+      "description": "The services, by name.",
+      "minProperties": 1
     }
   },
   "required": [
-    "inputs",
-    "start",
-    "stop"
+    "services"
   ],
-  "description": "One named test resource. Every binding takes its name from the file stem.",
-  "if": {
-    "properties": {
-      "start": {
-        "contains": {
-          "required": [
-            "background"
-          ],
-          "properties": {
-            "background": {
-              "const": true
-            }
-          }
-        }
-      }
-    }
-  },
-  "then": {
-    "required": [
-      "ready"
-    ],
-    "properties": {
-      "ready": {
-        "minItems": 1
-      }
-    }
-  },
-  "allOf": [
-    {
-      "if": {
-        "required": [
-          "copies"
-        ],
-        "properties": {
-          "copies": {
-            "minimum": 2
-          }
-        }
-      },
-      "then": {
-        "required": [
-          "ready"
-        ],
-        "properties": {
-          "ready": {
-            "minItems": 1
-          },
-          "share": {
-            "const": "per-worker"
-          }
-        }
-      }
-    },
-    {
-      "if": {
-        "required": [
-          "release"
-        ]
-      },
-      "then": {
-        "required": [
-          "prepare",
-          "ready"
-        ],
-        "properties": {
-          "prepare": {
-            "minItems": 1
-          },
-          "ready": {
-            "minItems": 1
-          }
-        }
-      }
-    }
-  ],
-  "dependentRequired": {
-    "max-copies": [
-      "release"
-    ]
-  },
+  "title": ".fastgate/resources/<name>.yaml",
+  "description": "`.fastgate/resources/<name>.yaml`. A service is called `<file>.<service>`, and the file's name\nalone means all of them. The options at the top hold for each service.",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$defs": {
-    "ResourceCommand": {
+    "Service": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "run": {
+        "description": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "What the service is. Normal: none."
+        },
+        "depends-on": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
           },
+          "description": "Services of this file that start first and end last. Normal: none.",
+          "default": []
+        },
+        "request": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Requested"
+          },
+          "description": "What must be different in each run, by the variable that gets it: `port`, `name` or\n`folder`. The service keeps it for as long as it lives. Normal: none.",
+          "default": {}
+        },
+        "run": {
+          "description": "The commands that start it. They run once, and again when something that the service counts\nchanged. Normal: none, for something that already runs elsewhere.",
+          "$ref": "#/$defs/Run"
+        },
+        "ready": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Asks whether it is still there, once in each run. When it fails, `cleanup` and `run` follow.\nNormal: the answer of a requested port.",
           "minItems": 1
+        },
+        "refresh": {
+          "description": "Makes its data new: at the start of a run, and when a boundary asks. Normal: none.",
+          "$ref": "#/$defs/Refresh"
+        },
+        "cleanup": {
+          "description": "Ends what `run` started: when nobody needs it, after a crash, and before it starts anew. It\nmust do no harm when it runs twice. Normal: none.",
+          "$ref": "#/$defs/Commands"
         },
         "env": {
           "type": "object",
           "additionalProperties": {
-            "type": "string"
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
           },
+          "description": "Variables of the commands. They win over the ones at the top, name by name. Normal: none.",
           "default": {}
-        }
-      },
-      "required": [
-        "run"
-      ],
-      "description": "An argument list and variables for this command. A worker receives FASTGATE_ID,\nFASTGATE_COPY, FASTGATE_COPIES, FASTGATE_OWNER_PID, FASTGATE_OWNER_BIRTH,\nFASTGATE_DIR and FASTGATE_PORT. FASTGATE_IDENTITY holds a verified\nprobe result. FASTGATE_MEMORY holds the resource's `memory` in bytes, when it is set. Write NAME=value lines to FASTGATE_ENV from a foreground start\nor ready step to supply later steps of this instance and the test."
-    },
-    "ResourceStart": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "run": {
+        },
+        "export": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
           },
-          "minItems": 1
+          "description": "Names that reach the tests: from `env`, `request`, or written to `$FASTGATE_ENV`. Everything\nelse stays inside. Normal: none.",
+          "default": []
         },
-        "env": {
+        "reads": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Files that the commands open, from the project's main folder. A script that a command names\ncounts by itself, and `[]` says that it opens no other file. Normal: none, so `run` is never\nrepeated for a file."
+        },
+        "writes": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "Files that the commands make in the project. Such a service is not shared between\nworktrees. Normal: none.",
+          "default": []
+        },
+        "args": {
           "type": "object",
           "additionalProperties": {
-            "type": "string"
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
           },
+          "description": "Values for `{name}` in the commands. They win over the ones at the top, and a boundary's win\nover them. Normal: none.",
           "default": {}
         },
-        "background": {
-          "type": "boolean",
-          "description": "Only the last start command can remain under supervision during the test."
-        }
-      },
-      "required": [
-        "run"
-      ],
-      "description": "An argument list and variables for this command. A worker receives FASTGATE_ID,\nFASTGATE_COPY, FASTGATE_COPIES, FASTGATE_OWNER_PID, FASTGATE_OWNER_BIRTH,\nFASTGATE_DIR and FASTGATE_PORT. FASTGATE_IDENTITY holds a verified\nprobe result. FASTGATE_MEMORY holds the resource's `memory` in bytes, when it is set. Write NAME=value lines to FASTGATE_ENV from a foreground start\nor ready step to supply later steps of this instance and the test."
-    },
-    "ResourceCache": {
-      "type": "string",
-      "enum": [
-        "never"
-      ]
-    },
-    "Copies": {
-      "anyOf": [
-        {
+        "at-once": {
           "type": "integer",
           "format": "uint32",
-          "minimum": 1
+          "minimum": 1,
+          "description": "So many tests may use it at the same time. Normal: no limit."
         },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "min": {
-              "type": "integer",
-              "format": "uint32",
-              "minimum": 2
-            },
-            "max": {
-              "type": "integer",
-              "format": "uint32",
-              "minimum": 2
-            }
-          },
-          "required": [
-            "min",
-            "max"
-          ]
+        "limit": {
+          "type": "string",
+          "description": "How long its commands may take. Normal: `60m`.",
+          "minLength": 1,
+          "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$",
+          "default": "60m"
+        },
+        "reuse": {
+          "type": "boolean",
+          "description": "`false`: a check that uses it runs every time. Normal: `true`.",
+          "default": true
+        },
+        "root": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "description": "The folder where the commands start. Normal: the project's main folder."
         }
-      ],
-      "description": "A whole-suite pytest pool may leave its width to admission."
+      },
+      "description": "One service. Tests that want the same service share it, also from several worktrees."
     },
-    "Share": {
+    "Requested": {
       "oneOf": [
         {
           "type": "string",
-          "enum": [
-            "per-worker"
-          ]
+          "const": "port",
+          "description": "A free port of this computer."
         },
         {
           "type": "string",
-          "const": "run",
-          "description": "One read-only or self-isolating service per run."
+          "const": "name",
+          "description": "A name that nobody else on this computer uses, of letters, digits and hyphens."
+        },
+        {
+          "type": "string",
+          "const": "folder",
+          "description": "An empty folder, deleted afterwards."
         }
-      ]
+      ],
+      "description": "One thing that fastgate gives out so that no two runs share it."
+    },
+    "Run": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          }
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Line"
+          }
+        }
+      ],
+      "description": "One command, or a list of lines that run in order. When one fails, the later ones do not run."
+    },
+    "Line": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          }
+        },
+        {
+          "$ref": "#/$defs/Program"
+        }
+      ],
+      "description": "One line of `run`: a command, or a command with its options."
+    },
+    "Program": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "run": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": "The command."
+        },
+        "background": {
+          "type": "boolean",
+          "description": "The program keeps running. fastgate watches it and ends it, so it needs no `cleanup`.\nNormal: `false`.",
+          "default": false
+        }
+      },
+      "required": [
+        "run"
+      ],
+      "description": "A command with its options."
+    },
+    "Refresh": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          }
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/RefreshSteps"
+        }
+      ],
+      "description": "The `refresh` of a service: only its commands, or the long form."
+    },
+    "RefreshSteps": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "run": {
+          "$ref": "#/$defs/Commands",
+          "description": "The commands that make the service's data new, or that make one copy of it."
+        },
+        "several": {
+          "type": "boolean",
+          "description": "One call makes as many copies as `$FASTGATE_COPIES` says, and writes the variables of each\none to `$FASTGATE_ENV.1`, `$FASTGATE_ENV.2` and so on, also when only one is asked for.\nNormal: `false`, one call for each copy.",
+          "default": false
+        },
+        "cleanup": {
+          "description": "Ends one copy after its test, with the variables of that copy. Normal: none, so the copies\ngo with the service.",
+          "$ref": "#/$defs/Commands"
+        }
+      },
+      "required": [
+        "run"
+      ],
+      "description": "The long form of a service's `refresh`."
+    },
+    "Commands": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          }
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
+          }
+        }
+      ],
+      "description": "One command, or a list of commands that run in order. When one fails, the later ones do not run."
     }
   }
 }

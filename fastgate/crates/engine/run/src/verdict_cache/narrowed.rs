@@ -158,7 +158,7 @@ impl Run<'_> {
         let whole = keys.whole.iter().map(|builds| (builds, true));
         for (builds, whole) in whole.chain([(&keys.own, false)]) {
             if !whole && narrowed && self.loaded.config.reuse == Reuse::Whole {
-                return Err("`[cache] reuse` is \"whole\", so no part keeps a pass".into());
+                return Err("`reuse` is `whole`, so no part keeps a pass".into());
             }
             for (key, grouped) in builds.each().zip([false, true]) {
                 let stands = keys.stands(grouped);

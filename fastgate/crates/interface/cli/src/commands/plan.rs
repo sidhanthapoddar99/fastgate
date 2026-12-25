@@ -35,7 +35,7 @@ pub(crate) const SPEC: Spec = Spec {
                 does: "The targets the changes since the merge base with main reach, and why",
             },
             Example {
-                run: "fastgate plan --explain src/lib.rs --rung test --config fastgate.toml --tier heavy --budget 1m --set test.fail-fast=false",
+                run: "fastgate plan --explain src/lib.rs --rung test --config .fastgate/fastgate.yaml --case-limit 1m --limit 30m --set checks.fail-fast=false",
                 does: "The test targets one path selects and why, from a named project file with options set over it",
             },
         ],
@@ -50,7 +50,7 @@ pub(crate) const SPEC: Spec = Spec {
             },
             Example {
                 run: "fastgate plan --rung lint",
-                does: "Exit 3: the project loads no lint unit that follows a target or group, so no plan could be made",
+                does: "Exit 3: the project has no lint that a change can select, so no plan could be made",
             },
         ],
         related: &["check", "help selection"],
@@ -62,7 +62,7 @@ pub(crate) const SPEC: Spec = Spec {
             (2, "a config error, an unknown ref, or no merge base"),
             (
                 3,
-                "git failed, so the changes are unknown; the plan must run every default target and the config has none (FG4020); or a lint, format or typecheck rung has no unit that follows a target or group (FG9014)",
+                "git failed, so the changes are unknown; the plan must run every default target and the config has none (FG4020); or a lint, format or typecheck rung has no unit that a change can select (FG9014)",
             ),
         ],
         schema: Some(include_str!("../../../../../schemas/commands/plan.json")),
@@ -73,10 +73,10 @@ pub(crate) const SPEC: Spec = Spec {
 };
 
 /// The command's long help.
-const ABOUT: &str = "Show the targets a run would check, each with the reasons that chose it (the changed \
-    path, the rule with its place in the file, the owner and each `reaches` step), its \
-    tier and its last time. Cargo can narrow a selected Rust target. Without --changed, \
-    the full run: every default target. No test or check target runs.";
+const ABOUT: &str = "Show the targets a run would check, each with the reasons that chose it (the \
+    changed path, its boundary, and each boundary that `uses` it) and its last time. Cargo can \
+    narrow a selected Rust target. Without --changed, the full run: every default target. No test \
+    or check target runs.";
 
 fn command() -> Command {
     Command::new("plan")
@@ -101,7 +101,7 @@ fn command() -> Command {
                 .value_name("RUNG")
                 .value_parser(["test", "lint", "format", "typecheck", "check"])
                 .default_value("test")
-                .help("The gate rung to plan: the test targets, or the lint, format, typecheck or check units that follow what the changes select"),
+                .help("The gate rung to plan: the test targets, or the lint, format, typecheck or check units that the changes select"),
         )
         .args(load_args())
         .arg(set_arg())
@@ -129,7 +129,7 @@ fn plannable(compiled: &Compiled, rung: Rung, word: &str) -> Result<(), Failure>
     if rung == Rung::Test || selectable {
         return Ok(());
     }
-    let why = format!("the config loads no selectable {word} unit with `follows` or `reads`");
+    let why = format!("the config has no {word} unit that a change can select");
     Err(Failure::from(Diagnostic::error(
         &lint_code::NO_CHECK_CONFIG,
         why,
@@ -516,11 +516,15 @@ fn outcome(loaded: &Loaded, made: &Made, rung: Rung, word: &str) -> Outcome {
     let mut body = text::plan(compiled, &times, &made.plan, &made.header);
     if let Some(n) = made.skipped_untracked.filter(|n| *n > 0) {
         body.push_str(&format!(
-            "\n{n} untracked path(s) left out, because `selection.ignore-untracked` matches them\n"
+            "\n{n} untracked path(s) left out, because `.fastignore` names them\n"
         ));
     }
     let left_out = opt_in::left_out(loaded, &made.plan, rung);
     body.push_str(&opt_in::text(&left_out, word));
+    let runs = made.plan.run.iter().map(|planned| planned.name.as_str());
+    for told in super::recipes::always(loaded, runs) {
+        body.push_str(&format!("\n{told}\n"));
+    }
     let mut o = Outcome::new().text(body).diagnostics(warnings);
     for (key, value) in json::plan(compiled, &times, &made.plan) {
         o = o.field(key, value);

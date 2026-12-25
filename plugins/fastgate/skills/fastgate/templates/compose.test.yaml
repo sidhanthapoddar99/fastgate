@@ -1,0 +1,14 @@
+# For the service `cache` in services.yaml. It belongs in the project's main folder.
+services:
+  cache:
+    image: redis:8.6.10-alpine
+    command: [redis-server, --save, "", --appendonly, "no"]
+    ports: ["127.0.0.1:${CACHE_PORT}:6379"]
+    tmpfs: [/data]                  # the data lies in memory, so no volume is left behind
+    mem_limit: ${FASTGATE_MEMORY:-256m}    # what fastgate keeps free for this service
+    memswap_limit: ${FASTGATE_MEMORY:-256m}
+    healthcheck:                    # `up --wait` waits for this
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      start_period: 30s
+      start_interval: 100ms

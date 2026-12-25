@@ -1,0 +1,10 @@
+paths:
+  - junit-*/**
+  - gradle/**
+  - "*.gradle.kts"
+  - gradle.properties
+  - gradlew
+  - bench.init.gradle.kts
+  - junit-merge.py
+  - gradlew.bat
+  - "!junit-vintage-engine/src/test/**"

@@ -1,0 +1,10 @@
+# To look things up, not to copy: every option of .fastgate/languages/c.yaml, once. It holds for C
+# and C++, which build with CMake.
+case-limit: 30s                     # one test of this language; normal: from fastgate.yaml
+preset: ci                          # from CMakePresets.json; normal: none
+configure:
+  flags: ["-DBUILD_TESTING=ON"]     # more words for the configure call, without -B and -S
+  reads: [scripts/version.py]       # what a program opens while CMake is configured
+  looks: [framework/.git]           # only whether it is there counts
+build-type: Debug                   # normal: what CMake picks
+share-compiles: true                # worktrees share compiled files; normal: true

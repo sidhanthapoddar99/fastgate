@@ -201,10 +201,11 @@ pub const MERGE_NO_TARGET: Code = Code {
     id: "FG3025",
     exit: ExitClass::Usage,
     title: "the branch to land on is not known",
-    explain: "`fastgate merge` lands on the branch `--into` names, else `into` under `[merge]` in \
-`fastgate.toml`, else the branch `origin/HEAD` names. None of these is set, or the named branch is not a \
-local branch, or it is the branch being landed. A guess could land on the wrong branch, so the merge stops. \
-Name the branch with `--into <branch>`, or write `into = \"<branch>\"` under `[merge]`.",
+    explain: "`fastgate merge` lands on the branch `--into` names, else `merge.into` in \
+`.fastgate/fastgate.yaml`, else the branch `origin/HEAD` names. None of these is set, or the named \
+branch is not a local branch, or it is the branch being landed. A guess could land on the wrong \
+branch, so the merge stops. Name the branch with `--into <branch>`, or write `merge: { into: \
+<branch> }` in `.fastgate/fastgate.yaml`.",
     next: Some("fastgate merge --help"),
 };
 
@@ -234,10 +235,11 @@ pub const MERGE_COMMAND_FAILED: Code = Code {
     id: "FG3027",
     exit: ExitClass::Failed,
     title: "the project's version or after-merge command failed",
-    explain: "`[merge] version` runs in the merged checkout before the gate, and `[merge] after` runs in \
-the receiving branch's checkout once the branch has landed. The message names which one failed and its \
-exit. A failed version command lands nothing, and the checkout keeps what it wrote. A failed after-merge \
-command leaves the landing in place, because it is done; run that command by hand.",
+    explain: "`merge.version` runs in the merged checkout before the gate, and `merge.after` runs \
+in the receiving branch's checkout once the branch has landed. The message names which one failed \
+and its exit. A failed version command lands nothing, and the checkout keeps what it wrote. A \
+failed after-merge command leaves the landing in place, because it is done; run that command by \
+hand.",
     next: Some("fastgate config show"),
 };
 

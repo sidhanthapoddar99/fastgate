@@ -504,7 +504,7 @@ impl Run<'_> {
         let inherits = self.inherits(run, &steps)?;
         let stepped = (&steps[..], &inherits);
         let own_action = action(self.loaded, (target, effective_run), stepped, Built::Alone)?;
-        let own_settings = settings(effective_run);
+        let own_settings = settings(self.loaded, target, effective_run);
         let mut h = Sha256::new_with_prefix(b"fastgate-before-handoff-v1\0");
         feed_bytes(&mut h, target.as_bytes());
         h.update([u8::from(part.is_some()), u8::from(Built::either(run))]);

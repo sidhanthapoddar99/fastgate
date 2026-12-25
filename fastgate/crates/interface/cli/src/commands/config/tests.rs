@@ -1,6 +1,6 @@
 use super::*;
 use crate::frame::emit;
-use fastgate_workspace::config::Find;
+use fastgate_workspace::config::{Find, LoadOptions};
 
 #[test]
 fn config_show_effective_includes_defaults() {
@@ -15,7 +15,7 @@ fn config_show_effective_includes_defaults() {
     let printed = emit::result(
         false,
         "config show",
-        show_config(&options, true, Vec::new()),
+        show::show_config(&options, true, Vec::new()),
     );
     assert_eq!(printed.exit, 0, "{}", printed.stderr);
     for row in [
@@ -28,30 +28,27 @@ fn config_show_effective_includes_defaults() {
 
 #[cfg(feature = "schema")]
 #[test]
-fn config_schema_prints_the_committed_schemas() {
-    for (flag, file) in [
-        (
-            None,
-            include_str!("../../../../../../schemas/fastgate.schema.json"),
-        ),
-        (
-            Some("--global"),
-            include_str!("../../../../../../schemas/fastgate.global.schema.json"),
-        ),
-        (
-            Some("--fragment"),
-            include_str!("../../../../../../schemas/fastgate.fragment.schema.json"),
-        ),
+fn each_flag_of_config_schema_prints_the_schema_of_its_file() {
+    for (flags, file) in [
+        (&[][..], ".fastgate/fastgate.yaml"),
+        (&["--boundary"], ".fastgate/boundaries/<name>.yaml"),
+        (&["--recipe"], ".fastgate/recipes/<name>.yaml"),
+        (&["--resource"], ".fastgate/resources/<name>.yaml"),
+        (&["--skip"], ".fastgate/skip.yaml"),
+        (&["--language", "csharp"], ".fastgate/languages/csharp.yaml"),
+        (&["--home"], "~/.fastgate/fastgate.yaml"),
+        (&["--home", "--language", "rust"], "~/.fastgate/languages/rust.yaml"),
     ] {
-        let args = schema_command()
-            .try_get_matches_from(["schema"].into_iter().chain(flag))
-            .expect("schema arguments");
-        let printed = emit::result(false, "config schema", Ok(schemas::schema(&args)));
-        assert_eq!(printed.exit, 0, "{:?}", flag);
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&printed.stdout).expect("printed schema"),
-            serde_json::from_str::<serde_json::Value>(file).expect("committed schema"),
-            "{flag:?}"
-        );
+        let args = ["schema"].iter().chain(flags);
+        let args = schema_command().try_get_matches_from(args);
+        let schema = schemas::schema(&args.expect("schema arguments"));
+        let printed = emit::result(false, "config schema", schema);
+        assert_eq!(printed.exit, 0, "{flags:?}");
+        let schema: serde_json::Value = serde_json::from_str(&printed.stdout).expect("a schema");
+        assert_eq!(schema["title"], file, "{flags:?}");
     }
+    let two = schema_command().try_get_matches_from(["schema", "--skip", "--language", "go"]);
+    assert!(two.is_err(), "two files at once");
+    let home = schema_command().try_get_matches_from(["schema", "--home", "--language", "go"]);
+    assert!(schemas::schema(&home.expect("schema arguments")).is_err());
 }

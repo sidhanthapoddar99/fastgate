@@ -1,0 +1,6 @@
+# abseil-cpp 4ea0d22c. Abseil leaves its tests off by default, so languages/c.yaml turns them on, with the arguments
+# that the own command's build gets.
+# What differs from what `fastgate init` writes:
+# - languages/c.yaml, and the `env` of the tests, which is that of the project's CI.
+# - `root` names the library. CMake/install_test_project/ is a CMake project of its own.
+min-version: 0.9.0

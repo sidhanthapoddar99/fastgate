@@ -201,7 +201,7 @@ pub fn check_data_names(
         if read.is_none_or(|n| n > super::source::LARGEST) {
             notes.push(Diagnostic::warning(
                 &STALE_DATA_NAME,
-                format!("cache.data-names cannot inspect {file}"),
+                format!("`checks.data-names` names {file}, which cannot be read"),
             ));
             continue;
         }
@@ -213,7 +213,7 @@ pub fn check_data_names(
             if !words.contains(name) {
                 notes.push(Diagnostic::warning(
                     &STALE_DATA_NAME,
-                    format!("cache.data-names no longer finds {name} in {file}"),
+                    format!("`checks.data-names` names {name}, which no longer stands in {file}"),
                 ));
             }
         }
@@ -269,7 +269,7 @@ impl super::Reach {
         for path in &self.declared_paths {
             let invalid = || {
                 Unkeyable::new(format!(
-                    "cannot verify the data file {} under cache.data-names",
+                    "cannot verify the file {} that `checks.data-names` names",
                     path.display()
                 ))
             };

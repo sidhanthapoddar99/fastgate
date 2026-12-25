@@ -415,8 +415,8 @@ impl Under<'_> {
         }
         let own = fastgate_base::path::canonical(self.cwd).ok();
         if own != fastgate_base::path::canonical(&said.cwd).ok() {
-            let then = "To keep passes, name that folder with `cwd` instead.";
-            let why = format!("{named} starts its programs in another folder than its own `cwd`");
+            let then = "To keep passes, name that folder with `root` instead.";
+            let why = format!("{named} starts its programs in another folder than its own `root`");
             return Err((why, then).into());
         }
         Ok(said)

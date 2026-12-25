@@ -2,16 +2,30 @@
 //! `fastgate check` with no error and no warning on a tree of the shape it describes. Every file of
 //! a template is copied into its tree, so the files in its `.fastgate/` folder are checked too. A
 //! template that drifts from the program, or a new template without a tree here, fails this test.
+//! The single files beside them, such as a service to copy, are part of the trees that use them.
 //! The Go template's check asks `go list`, so Go must be on `PATH`, as for the Go runner's tests.
 
 mod trees;
 
-use crate::common::{Sample, code, fixture, git, write};
+use crate::common::{Sample, code, fixture, git, product_version, write};
 use fastgate_workspace::config::keys::gate::GateRung;
-use fastgate_workspace::config::{Find, LoadOptions, Loaded, PROJECT_FILE, load};
+use fastgate_workspace::config::{Find, LoadOptions, Loaded, load};
 use std::fs;
 use std::path::{Path, PathBuf};
 use trees::TREES;
+
+/// The file that every project's config has.
+const MAIN: &str = ".fastgate/fastgate.yaml";
+
+/// What stands beside the templates of whole projects: single files to copy, and `complete`, which
+/// shows every key once.
+const SINGLES: [&str; 5] = [
+    "complete",
+    "compose.test.yaml",
+    "recipes",
+    "resources",
+    "scripts",
+];
 
 #[test]
 fn every_template_has_a_tree_and_every_tree_a_template() {
@@ -20,7 +34,8 @@ fn every_template_has_a_tree_and_every_tree_a_template() {
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .collect();
     shipped.sort_unstable();
-    let known: Vec<&str> = TREES.iter().map(|(name, _)| *name).collect();
+    let mut known: Vec<&str> = TREES.iter().map(|(name, _)| *name).chain(SINGLES).collect();
+    known.sort_unstable();
     assert_eq!(shipped, known);
 }
 
@@ -30,8 +45,9 @@ fn every_template_loads_and_checks_clean_on_its_tree() {
         let shipped = template_files(&templates().join(name));
         let sample = Sample::new();
         let root = sample.dir.path();
+        bare(root);
         for (path, text) in &shipped {
-            write(root, path, text);
+            write(root, path, &for_this_program(text));
         }
         for (path, contents) in *files {
             let taken = shipped.iter().any(|(own, _)| own == path);
@@ -44,18 +60,17 @@ fn every_template_loads_and_checks_clean_on_its_tree() {
         git(root, &["add", "-A"]);
         git(root, &["commit", "-q", "-m", name]);
 
-        let loaded = load(&LoadOptions::files_only(Find::File(
-            root.join(PROJECT_FILE),
-        )))
-        .unwrap_or_else(|e| panic!("{name}: the loader refused the template: {e:?}"));
+        let loaded = load(&LoadOptions::files_only(Find::File(root.join(MAIN))))
+            .unwrap_or_else(|e| panic!("{name}: the loader refused the template: {e:?}"));
         assert!(
             !loaded.project.target.is_empty(),
             "{name}: the template names no target"
         );
-        for target in declared_targets(&shipped) {
+        for boundary in with_checks(&shipped) {
+            let own = |check: &String| check.split('.').next() == Some(boundary);
             assert!(
-                loaded.project.target.contains_key(&target),
-                "{name}: the target `{target}` of a template file did not load"
+                loaded.project.target.keys().any(own),
+                "{name}: the boundary `{boundary}` has no check"
             );
         }
         gate_rungs_can_pass(name, &loaded);
@@ -76,6 +91,48 @@ fn every_template_loads_and_checks_clean_on_its_tree() {
             );
         }
     }
+}
+
+/// The text with this program's own version as its `min-version`. A template names the release that
+/// it is written for, which is the next one until the release is made.
+fn for_this_program(text: &str) -> String {
+    let own = |line: &str| match line.starts_with("min-version:") {
+        true => format!("min-version: \"{}\"\n", product_version()),
+        false => format!("{line}\n"),
+    };
+    text.lines().map(own).collect()
+}
+
+/// Every key that `complete/` shows is one that the loader knows. Its files mix the languages and
+/// name things that are not there, so it has other faults on purpose.
+#[test]
+fn the_complete_files_have_no_unknown_key() {
+    let complete = templates().join("complete");
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    bare(root);
+    let home = tempfile::tempdir().expect("a home");
+    for (path, text) in files_below(&complete) {
+        match path.as_str() {
+            "home.yaml" => write(home.path(), "fastgate.yaml", &text),
+            _ => write(root, &format!(".fastgate/{path}"), &text),
+        }
+    }
+    let mut options = LoadOptions::files_only(Find::File(root.join(MAIN)));
+    options.home = Some(home.path().to_owned());
+    let faults = load(&options).err().unwrap_or_default();
+    let unknown: Vec<_> = faults
+        .iter()
+        .filter(|fault| ["FG2010", "FG2011", "FG2012"].contains(&fault.code.id))
+        .map(|fault| format!("{:?}: {}", fault.location, fault.cause))
+        .collect();
+    assert!(unknown.is_empty(), "{unknown:#?}");
+}
+
+/// Takes the config of the shared sample away, so that the project has only its own.
+pub(super) fn bare(root: &Path) {
+    fs::remove_file(root.join("fastgate.toml")).expect("the sample's config");
+    fs::remove_dir_all(root.join(".fastgate")).expect("the sample's config folder");
 }
 
 /// A project set up from the template `name` can pass its gate: each lint and typecheck rung has a
@@ -128,9 +185,18 @@ fn templates() -> PathBuf {
         .join("../../../../plugins/fastgate/skills/fastgate/templates")
 }
 
-/// Every file below `dir`, as its path from `dir` with `/` between folders, and its text. The
-/// template's own `fastgate.toml` must be one of them.
+/// Every file of a template, which must hold its own `fastgate.yaml`.
 fn template_files(dir: &Path) -> Vec<(String, String)> {
+    let found = files_below(dir);
+    assert!(
+        found.iter().any(|(path, _)| path == MAIN),
+        "{dir:?} holds no {MAIN}"
+    );
+    found
+}
+
+/// Every file below `dir`, as its path from `dir` with `/` between folders, and its text.
+fn files_below(dir: &Path) -> Vec<(String, String)> {
     let mut found = Vec::new();
     let mut folders = vec![dir.to_path_buf()];
     while let Some(folder) = folders.pop() {
@@ -150,22 +216,16 @@ fn template_files(dir: &Path) -> Vec<(String, String)> {
         }
     }
     found.sort_unstable();
-    assert!(
-        found.iter().any(|(path, _)| path == PROJECT_FILE),
-        "{dir:?} holds no {PROJECT_FILE}"
-    );
     found
 }
 
-/// The name of every `[target.<name>]` that a TOML file of the template defines.
-fn declared_targets(files: &[(String, String)]) -> Vec<String> {
-    let toml_files = files.iter().filter(|(path, _)| path.ends_with(".toml"));
-    let tables = toml_files.map(|(path, text)| {
-        text.parse::<toml::Table>()
-            .unwrap_or_else(|e| panic!("{path}: {e}"))
-    });
-    let targets = tables.filter_map(|table| table.get("target")?.as_table().cloned());
-    targets
-        .flat_map(|table| table.into_iter().map(|(name, _)| name))
-        .collect()
+/// Each boundary of the template that has a language or commands of its own, so that it has checks.
+fn with_checks(files: &[(String, String)]) -> impl Iterator<Item = &str> {
+    files.iter().filter_map(|(path, text)| {
+        let name = path
+            .strip_prefix(".fastgate/boundaries/")?
+            .strip_suffix(".yaml")?;
+        let checked = |line: &str| line.starts_with("language:") || line.starts_with("custom:");
+        text.lines().any(checked).then_some(name)
+    })
 }

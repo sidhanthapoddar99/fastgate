@@ -1,13 +1,15 @@
-//! Project commands must find the project's fastgate.toml before accessing the home or queue.
-//! A named config can override this file but cannot stand in for an absent project.
+//! Project commands must find the project's own file before they access the home or the queue. A
+//! config that a flag names is that file, or in the older form lies beside it, so it can't stand in
+//! for a project that is not there.
 
 use super::spec::{Failure, Project, Spec};
 use crate::selection::missing;
 use clap::ArgMatches;
+use fastgate_base::config_files::PROJECT;
 use fastgate_base::env::CONFIG_ENV;
 use fastgate_diag::{Diagnostic, codes::config::PROJECT_REQUIRED};
-use fastgate_workspace::config::{Find, PROJECT_FILE, find};
-use std::path::PathBuf;
+use fastgate_workspace::config::{Find, PROJECT_FILE, PROJECT_FOLDER, find};
+use std::path::{Path, PathBuf};
 
 pub(super) fn require(spec: &Spec, sub: &ArgMatches) -> Result<(), Failure> {
     match spec.project {
@@ -24,7 +26,7 @@ pub(super) fn require(spec: &Spec, sub: &ArgMatches) -> Result<(), Failure> {
         .cloned()
         .or_else(|| std::env::var_os(CONFIG_ENV).map(PathBuf::from));
     let file = if let Some(path) = named {
-        path.with_file_name(PROJECT_FILE)
+        beside(&std::path::absolute(path).map_err(missing)?)
     } else {
         let start = std::env::current_dir().map_err(missing)?;
         let (_, file) = find(&Find::Upward(start.clone())).map_err(|d| {
@@ -45,15 +47,34 @@ pub(super) fn require(spec: &Spec, sub: &ArgMatches) -> Result<(), Failure> {
     Ok(())
 }
 
+/// The main file of the project that the file `named` belongs to.
+fn beside(named: &Path) -> PathBuf {
+    let folder = named.parent().unwrap_or(named);
+    match folder.ends_with(PROJECT_FOLDER) {
+        true => folder.with_file_name(PROJECT),
+        false => folder.join(PROJECT_FILE),
+    }
+}
+
 fn missing(why: impl std::fmt::Display) -> Diagnostic {
-    let cause = format!("{why}. Run `fastgate init` in the project root to create {PROJECT_FILE}.");
+    let cause = format!("{why}. Run `fastgate init` in the project root to create {PROJECT}.");
     Diagnostic::error(&PROJECT_REQUIRED, cause).next("fastgate init")
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Project;
+    use super::{Project, beside};
     use crate::commands;
+    use std::path::Path;
+
+    #[test]
+    fn a_named_config_belongs_to_the_project_that_it_lies_in() {
+        let main = |named| beside(Path::new(named));
+        let of_today = Path::new("/shop/.fastgate/fastgate.yaml");
+        assert_eq!(main("/shop/.fastgate/fastgate.yaml"), of_today);
+        assert_eq!(main("/shop/.fastgate/another.yaml"), of_today);
+        assert_eq!(main("/shop/another.toml"), Path::new("/shop/fastgate.toml"));
+    }
 
     #[test]
     fn only_commands_that_act_on_a_project_require_its_file() {

@@ -30,7 +30,7 @@ const RESERVE_PARTS: &[&str] = &["cpu", "memory", "memory-floor"];
 
 pub(super) struct Over {
     /// The values of the variables and the flags with a name of their own, lowest first.
-    named: [Node; 2],
+    pub(crate) named: [Node; 2],
     /// Each `--set`, in order: the parts of its name, and its value.
     sets: Vec<(String, Vec<String>, Node)>,
     pub(crate) faults: Vec<Diagnostic>,
@@ -73,7 +73,7 @@ impl Over {
                 Source::Env { var } => var.clone(),
                 _ => "--tier".to_owned(),
             };
-            let why = format!("`{name}` does nothing in this project: its config has no tiers");
+            let why = format!("`{name}` can't be used here: this project's config has no tiers");
             let hint = "name the group of tests, such as `fastgate run api.slow`; one with `when: \
                         asked` runs only when it is named";
             self.faults
@@ -139,7 +139,8 @@ impl Over {
                 continue;
             }
             if !RESERVE_PARTS.contains(&field.as_str()) {
-                let why = format!("`{key}` belongs to the computer; set it in the home's fastgate.yaml");
+                let why =
+                    format!("`{key}` belongs to the computer; set it in the home's fastgate.yaml");
                 self.faults.push(*bad_set(key, &why));
                 continue;
             }

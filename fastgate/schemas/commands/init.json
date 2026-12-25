@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "fastgate init --json",
-  "description": "The targets found in the project's manifests, and what was left out.",
+  "description": "The parts of the code found by the project's manifests, and what was left out.",
   "allOf": [
     {"$ref": "envelope.json"},
     {
@@ -13,7 +13,7 @@
           "type": ["string", "null"]
         },
         "kept": {
-          "description": "Whether the project has a fastgate.toml already, which stays as it is.",
+          "description": "Whether the project has a .fastgate/fastgate.yaml already, which stays as it is.",
           "type": "boolean"
         },
         "folder": {
@@ -22,13 +22,22 @@
           "uniqueItems": true,
           "items": {"type": "string"}
         },
-        "targets": {
+        "found": {
+          "description": "The parts of the code, one boundary each.",
           "type": "array",
-          "uniqueItems": true,
-          "items": {"type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9_-]*$"}
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {"description": "The boundary's name.", "type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9_-]*$"},
+              "source": {"description": "The manifest that proves it, from the project root.", "type": "string"},
+              "language": {"enum": ["rust", "python", "typescript", "javascript", "go", "c", "csharp"]}
+            },
+            "required": ["name", "source", "language"],
+            "additionalProperties": false
+          }
         },
         "left_out": {
-          "description": "Everything that could be tested and has no target.",
+          "description": "Everything that could be tested and has no boundary.",
           "type": "array",
           "items": {
             "type": "object",
@@ -40,9 +49,9 @@
             "additionalProperties": false
           }
         },
-        "config": {"description": "The text of fastgate.toml.", "type": "string"},
+        "config": {"description": "The text of .fastgate/fastgate.yaml.", "type": "string"},
         "boundaries": {
-          "description": "The files of the boundaries with their targets, one each.",
+          "description": "The files of the boundaries, one each.",
           "type": "array",
           "items": {
             "type": "object",
@@ -66,8 +75,8 @@
         "anyOf": [
           {"properties": {"kept": {"const": true}, "folder": {"minItems": 1}}},
           {
-            "required": ["targets", "left_out", "config"],
-            "properties": {"targets": {"minItems": 1}}
+            "required": ["found", "left_out", "config"],
+            "properties": {"found": {"minItems": 1}}
           }
         ]
       }

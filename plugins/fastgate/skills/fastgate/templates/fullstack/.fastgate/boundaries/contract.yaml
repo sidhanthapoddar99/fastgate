@@ -1,0 +1,2 @@
+# An edit of the schema reaches both apps, and an edit in one app stays there.
+paths: [schema/**, scripts/make-types.ts]

@@ -1,0 +1,24 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "case-limit": {
+      "type": "string",
+      "description": "How long one single test of this language may take. Normal: `checks.case-limit`.",
+      "minLength": 1,
+      "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
+    },
+    "build-type": {
+      "type": [
+        "string",
+        "number",
+        "boolean"
+      ],
+      "description": "The build configuration, such as `Debug` or `Release`. Normal: what .NET picks.",
+      "minLength": 1
+    }
+  },
+  "title": ".fastgate/languages/csharp.yaml",
+  "description": "`.fastgate/languages/csharp.yaml`, for every C# boundary, through .NET.",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

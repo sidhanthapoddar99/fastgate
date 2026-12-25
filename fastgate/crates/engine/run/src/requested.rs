@@ -1,14 +1,66 @@
 //! Values that no other run on this computer has at the same time, for services, recipes and groups
 //! of tests that ask for them.
+mod launch;
+
+use fastgate_base::sync::lock;
 use fastgate_workspace::config::keys::recipe::Requested;
+pub(crate) use launch::{Given, Requests};
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
+use std::sync::Mutex;
 use std::time::Duration;
+
+/// What is asked for, by the variable that gets it.
+pub(crate) type Asked = BTreeMap<String, Requested>;
+
+/// The ports that this process gave out. A program takes its port some time after it got it, and
+/// until then the computer would give the port to the next one that asks.
+static LENT: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// One value for each of `asked`. The folders go into `folder`.
+pub(crate) fn values(asked: &Asked, folder: &Path) -> Result<BTreeMap<String, String>, String> {
+    // Each port stays taken until all are chosen, so none of them is given out twice.
+    let mut held = Vec::new();
+    let mut given = BTreeMap::new();
+    for (name, kind) in asked {
+        let value = match kind {
+            Requested::Port => loop {
+                let (at, port) = port()?;
+                held.push(at);
+                if lock(&LENT).insert(port.clone()) {
+                    break port;
+                }
+            },
+            Requested::Name => draw(*kind, folder)?,
+            Requested::Folder => {
+                let own = format!("folder-{}", fastgate_base::RunId::generate().as_str());
+                draw(*kind, &folder.join(own))?
+            }
+        };
+        given.insert(name.clone(), value);
+    }
+    Ok(given)
+}
+
+/// Deletes the folders that were given out, and lets others have the ports.
+pub(crate) fn give_back(asked: &Asked, given: &BTreeMap<String, String>) {
+    for (name, kind) in asked {
+        let Some(value) = given.get(name) else {
+            continue;
+        };
+        match kind {
+            Requested::Port => drop(lock(&LENT).remove(value)),
+            Requested::Name => {}
+            Requested::Folder => drop(std::fs::remove_dir_all(value)),
+        }
+    }
+}
 
 /// A new value of the kind `asked`. A folder is made at `folder`, and whoever asks deletes it.
 pub fn draw(asked: Requested, folder: &Path) -> Result<String, String> {
     match asked {
-        Requested::Port => port(),
+        Requested::Port => port().map(|(_, port)| port),
         Requested::Name => {
             let id = fastgate_base::RunId::generate();
             Ok(format!("fastgate-{}", id.as_str()))
@@ -28,10 +80,10 @@ pub fn draw(asked: Requested, folder: &Path) -> Result<String, String> {
     }
 }
 
-fn port() -> Result<String, String> {
+/// A free port, and the socket that holds it.
+fn port() -> Result<(TcpListener, String), String> {
     TcpListener::bind(("127.0.0.1", 0))
-        .and_then(|socket| socket.local_addr())
-        .map(|at| at.port().to_string())
+        .and_then(|at| at.local_addr().map(|own| (at, own.port().to_string())))
         .map_err(|why| format!("this computer gives no free port: {why}"))
 }
 

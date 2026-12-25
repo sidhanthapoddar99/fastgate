@@ -14,7 +14,7 @@ pub(crate) fn configure_home(home: &Path) {
         .create(home)
         .expect("fixture home");
     let config = home.join("fastgate.toml");
-    if !config.exists() {
+    if !config.exists() && !home.join("fastgate.yaml").exists() {
         let _ = fastgate_base::fs::atomic::create_new(&config, DISK_RESERVE.as_bytes())
             .expect("fixture disk reserve");
     }

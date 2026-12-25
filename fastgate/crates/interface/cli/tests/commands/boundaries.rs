@@ -85,8 +85,8 @@ fn missing_project_stops_project_work_before_opening_the_home_and_names_init() {
         &["drift"],
         &["status"],
         &["config", "show"],
-        &["config", "explain", "browser", "test.budget"],
-        &["config", "migrate", "--dry-run"],
+        &["config", "explain", "browser", "case-limit"],
+        &["config", "migrate"],
     ] {
         let (doc, out) = sample.json(args);
         assert_eq!(code(&out), 2, "{args:?}: {doc}");
@@ -98,8 +98,8 @@ fn missing_project_stops_project_work_before_opening_the_home_and_names_init() {
 
 #[test]
 fn machine_and_reference_commands_work_outside_a_project() {
-    let sample = Sample::new();
-    fs::remove_file(sample.dir.path().join("fastgate.toml")).unwrap();
+    let sample = Sample::of_the_examples();
+    fs::remove_dir_all(sample.dir.path().join(".fastgate")).unwrap();
     for args in [
         &["help"][..],
         &["--version"],
@@ -111,7 +111,7 @@ fn machine_and_reference_commands_work_outside_a_project() {
         &["status", "--machine"],
         &["setup"],
         &["home", "status"],
-        &["config", "migrate", "--global", "--dry-run"],
+        &["config", "migrate", "--global"],
         &["db", "status"],
         &["doctor"],
         &["cache", "status"],
@@ -119,7 +119,7 @@ fn machine_and_reference_commands_work_outside_a_project() {
         #[cfg(feature = "schema")]
         &["config", "schema"],
         #[cfg(feature = "schema")]
-        &["config", "explain", "test.budget"],
+        &["config", "explain", "checks.case-limit"],
     ] {
         let (doc, out) = sample.json(args);
         assert_eq!(code(&out), 0, "{args:?}: {doc}");
@@ -416,7 +416,7 @@ fn check_names_two_targets_that_run_the_same_tests_until_one_covers_the_other() 
         said.contains("`small` runs the same tests as `again`"),
         "{said}"
     );
-    assert!(said.contains("covered-by"), "{said}");
+    assert!(said.contains("give each its own tests with"), "{said}");
     assert_eq!(found(&format!("{AGAIN}covered-by = [\"small\"]\n")), None);
     // A part runs inside its parent, so the parent is the one that can cover another target.
     let part = AGAIN.replace("lib/small.sh", "app/one.sh");
@@ -425,7 +425,7 @@ fn check_names_two_targets_that_run_the_same_tests_until_one_covers_the_other() 
         said.contains("`again` runs the same tests as `one`, a part of `whole`,"),
         "{said}"
     );
-    assert!(said.contains("covered-by = [\\\"whole\\\"]"), "{said}");
+    assert!(said.contains("a part of `whole`"), "{said}");
     assert_eq!(found(&format!("{part}covered-by = [\"whole\"]\n")), None);
     assert_eq!(found(&format!("{AGAIN}env = {{ MODE = \"b\" }}\n")), None);
 }

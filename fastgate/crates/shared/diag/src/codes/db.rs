@@ -106,9 +106,9 @@ pub const UNKNOWN_DATABASE: Code = Code {
     id: "FG7010",
     exit: ExitClass::Usage,
     title: "no such database in the project config",
-    explain: "A database run names one `[database.<name>]` table of `fastgate.toml`: the image, its \
-settings, the migration inputs and the command that builds the template. The name given matches \
-none. `fastgate config show` lists the project's databases.",
+    explain: "A database run names one database of the project's config: the image, its settings, \
+the migration inputs and the command that builds the template. The name given matches none. \
+`fastgate config show` lists the project's databases.",
     next: Some("fastgate config show"),
 };
 
@@ -167,10 +167,10 @@ pub const SERVER_FULL: Code = Code {
     id: "FG7017",
     exit: ExitClass::CouldNotRun,
     title: "the test server has no free connection",
-    explain: "The broker's test server is running, but it refused a sign-in because every connection \
-it allows is taken (SQLSTATE 53300). A full server is never taken for a stopped one, so nothing was \
-replaced. Other runs hold the connections; wait for them, or raise `[db] max-connections` in the \
-global config and stop the server with `fastgate db gc --stop` once no run holds it.",
+    explain: "The broker's test server is running, but it refused a sign-in because every \
+connection it allows is taken (SQLSTATE 53300). A full server is never taken for a stopped one, so \
+nothing was replaced. Other runs hold the connections; wait for them, or let fewer tests run at \
+once, and stop the server with `fastgate db gc --stop` once no run holds it.",
     next: Some("fastgate db status"),
 };
 
@@ -227,12 +227,11 @@ pub const CASE_CONNECTIONS: Code = Code {
 whose connection limit is the database's `connections-per-case`, 16 unless the project sets it. \
 The limit is the same on every machine: when the server has too few connections for every case \
 that could run at once, fewer cases run at once. A case that opens more connections at once than \
-its limit is refused by PostgreSQL (SQLSTATE 53300, `too many connections for role`), and a \
-server with no free connection says `remaining connection slots are reserved` or `too many \
-clients`. The case then tested nothing, so the target could not run. Set `connections-per-case` \
-on the `[database.<name>]` to the most connections one case opens at once, such as its pool's \
-size, or make the case open fewer. A server too small for one such case fails before any case \
-starts; raise `[db] max-connections` in the global config then.",
+its limit is refused by PostgreSQL (SQLSTATE 53300, `too many connections for role`), and a server \
+with no free connection says `remaining connection slots are reserved` or `too many clients`. The \
+case then tested nothing, so the target could not run. Set `connections-per-case` of the database \
+to the most connections one case opens at once, such as its pool's size, or make the case open \
+fewer. A server too small for one such case fails before any case starts.",
     next: Some("fastgate explain FG7022"),
 };
 
@@ -243,12 +242,11 @@ pub const NO_WORKER_ROOM: Code = Code {
     explain: "A pytest suite whose workers each have a server of their own needs all of its \
 smallest set at once, before its first case starts: two servers with their memory, or the `min` of \
 its resource file's `copies`. That is more memory than this run may ever have: the machine minus \
-the reserve that `[reserve]` in the global config keeps free, or less when `--max-memory` says so. \
-The cause names both amounts, and nothing was started. Make `[reserve] memory` smaller, or \
-give each server less memory: `[db] memory` in the global config for a `[database.<name>]`, and \
-`[resources] container-memory` there for a resource file, whose `copies` can also have a lower \
-`min`. Several such suites in one run each need their own servers, so running fewer of them at once \
-also helps.",
+what `reserve` in `~/.fastgate/fastgate.yaml` keeps free, or less when `--max-memory` says so. The \
+cause names both amounts, and nothing was started. Make `reserve.memory` there smaller, or give \
+each server less memory with `resources.container-memory` there. The `copies` of a service can \
+also have a lower `min`. Several such suites in one run each need their own servers, so running \
+fewer of them at once also helps.",
     next: Some("fastgate queue"),
 };
 

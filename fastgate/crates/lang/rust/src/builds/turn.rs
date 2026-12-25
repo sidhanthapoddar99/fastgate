@@ -317,6 +317,12 @@ impl Turns {
         self.ask(member, Ask::Starts { place }).map(drop)
     }
 
+    /// Whether `member` must not run its tests yet. It is said before its worker starts, and taken
+    /// back by the coordinator, which knows when the targets before it ended.
+    pub fn holds(&self, member: &str, holds: bool) -> Result<(), String> {
+        self.ask(member, Ask::Holds(holds)).map(drop)
+    }
+
     /// `member` waits for another target's build that it shares, so no build gives way to it. A
     /// table that cannot be written says so at the member's next ask.
     pub(crate) fn quiet(&self, member: &str) {

@@ -19,7 +19,7 @@ pub(crate) const SPEC: Spec = Spec {
                 does: "Lint and check formatting for the working tree changes since HEAD",
             },
             Example {
-                run: "fastgate lint --changed main python --config fastgate.toml --tier fast --budget 1m --set test.fail-fast=false",
+                run: "fastgate lint --changed main api.lint --config .fastgate/fastgate.yaml --case-limit 1m --limit 30m --set checks.fail-fast=false",
                 does: "Check one unit using changes since the merge base with main",
             },
             Example {

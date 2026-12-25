@@ -6,13 +6,13 @@ use fastgate_diag::{Diagnostic, codes};
 use std::path::{Path, PathBuf};
 
 /// The project's own file, from its main folder.
-pub(super) const MAIN_FILE: &str = ".fastgate/fastgate.yaml";
+pub(in crate::config) const MAIN_FILE: &str = ".fastgate/fastgate.yaml";
 
 pub(super) const LEGACY_PROJECT_FILE: &str = "fast-gate.toml";
 
 /// The project file and its root.
 pub fn find(how: &Find) -> fastgate_diag::Result<(PathBuf, PathBuf)> {
-    find_with(how, |_, _| {})
+    find_with(how, &[], |_, _| {})
 }
 
 /// What an absent path found by the walk was looked up as.
@@ -24,8 +24,10 @@ pub(super) enum Absent {
     Boundary,
 }
 
+/// `unwritten` names files that a writer has the text of and that are not on the disk yet.
 pub(super) fn find_with(
     how: &Find,
+    unwritten: &[PathBuf],
     missing: impl FnMut(&Path, Absent),
 ) -> fastgate_diag::Result<(PathBuf, PathBuf)> {
     match how {
@@ -36,6 +38,11 @@ pub(super) fn find_with(
                 .is_some_and(|name| name == LEGACY_PROJECT_FILE)
             {
                 return Err(stale_project_config(&file));
+            }
+            if unwritten.contains(&file)
+                && let Some(root) = file.parent().and_then(Path::parent)
+            {
+                return Ok((root.to_owned(), file));
             }
             if !file.is_file() {
                 return Err(Diagnostic::error(
@@ -48,18 +55,22 @@ pub(super) fn find_with(
                 let not_a_file = std::io::Error::from(std::io::ErrorKind::InvalidInput);
                 return Err(unreadable(&file, &not_a_file).into());
             };
-            let folder = resolved(folder)?;
-            let file = folder.join(name);
-            let root = match super::form::is_main(&file) {
-                true => folder.parent().unwrap_or(&folder).to_owned(),
-                false => folder,
-            };
-            Ok((root, file))
+            let file = resolved(folder)?.join(name);
+            Ok((root_of(&file).to_owned(), file))
         }
         Find::Upward(start) => {
             let start = std::path::absolute(start).map_err(|e| unreadable(start, &e))?;
             upward(&resolved(&start)?, missing)
         }
+    }
+}
+
+/// The main folder of the project whose own file is `file`.
+pub fn root_of(file: &Path) -> &Path {
+    let folder = file.parent().unwrap_or(file);
+    match super::form::is_main(file) {
+        true => folder.parent().unwrap_or(folder),
+        false => folder,
     }
 }
 

@@ -184,7 +184,7 @@
                         "properties": {
                           "table": {
                             "type": "string",
-                            "description": "The table's name as its header writes it, such as `boundary.front`."
+                            "description": "The keys that lead to the place, such as `test.unit`."
                           },
                           "key": {
                             "enum": [
@@ -241,11 +241,11 @@
                   },
                   "section": {
                     "type": ["string", "null"],
-                    "description": "The table the line goes under, without brackets, or null for the top of the boundary's file, above its first table."
+                    "description": "The keys that the line goes under, such as `test.unit`, or null for the top of the boundary's file."
                   },
                   "line": {
                     "type": "string",
-                    "description": "The text to add under the section: a TOML key, or one pattern per line in a settings file."
+                    "description": "The key to add there, with its value."
                   }
                 },
                 "required": [

@@ -62,7 +62,10 @@ pub struct Rust {
 /// `.fastgate/languages/python.yaml`, for every Python boundary.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(title = ".fastgate/languages/python.yaml"))]
+#[cfg_attr(
+    feature = "schema",
+    schemars(title = ".fastgate/languages/python.yaml")
+)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Python {
     /// How long one single test of this language may take. Normal: `checks.case-limit`.
@@ -89,7 +92,10 @@ pub struct Python {
 /// one too.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(title = ".fastgate/languages/typescript.yaml"))]
+#[cfg_attr(
+    feature = "schema",
+    schemars(title = ".fastgate/languages/typescript.yaml")
+)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct TypeScript {
     /// How long one single test of this language may take. Normal: `checks.case-limit`.
@@ -118,7 +124,10 @@ pub struct TypeScript {
 /// `language: javascript`.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(title = ".fastgate/languages/javascript.yaml"))]
+#[cfg_attr(
+    feature = "schema",
+    schemars(title = ".fastgate/languages/javascript.yaml")
+)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct JavaScript {
     /// How long one single test of this language may take. Normal: `checks.case-limit`.
@@ -195,7 +204,10 @@ pub struct Configure {
 /// `.fastgate/languages/csharp.yaml`, for every C# boundary, through .NET.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(title = ".fastgate/languages/csharp.yaml"))]
+#[cfg_attr(
+    feature = "schema",
+    schemars(title = ".fastgate/languages/csharp.yaml")
+)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct CSharp {
     /// How long one single test of this language may take. Normal: `checks.case-limit`.

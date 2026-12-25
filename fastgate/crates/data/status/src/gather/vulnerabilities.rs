@@ -88,8 +88,8 @@ fn open(
 fn read(home: &Home, set: &GlobalVulnerabilitiesSection, at_ms: u64) -> Part<Vulnerabilities> {
     if !set.enabled {
         return Part::None {
-            why: "this machine checks no project: set `enabled = true` under `[vulnerabilities]` \
-                  in fastgate's global config"
+            why: "this machine checks no project: write `vulnerabilities: { enabled: true }` in \
+                  `~/.fastgate/fastgate.yaml`"
                 .into(),
         };
     }

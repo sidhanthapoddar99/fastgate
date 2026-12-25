@@ -150,6 +150,29 @@ impl Merge {
     }
 }
 
+/// Whether the target starts anew each time, or uses something that no file of the project shows.
+fn runs_fresh(target: &TargetDef) -> bool {
+    let services = target.resources.as_ref();
+    target.cache_inputs == CacheInputs::Never
+        || !target.container_images.is_empty()
+        || services.is_some_and(|list| !list.is_empty())
+}
+
+/// Tells each Rust target without a profile of its own about the manifests of all of them.
+fn share_manifests(runs: &mut BTreeMap<String, Run>) {
+    let manifests = runs.values().filter_map(|run| match &run.kind {
+        RunKind::Rust(test) => Some(PathBuf::from(&test.build.manifest)),
+        _ => None,
+    });
+    let manifests: BTreeSet<PathBuf> = manifests.collect();
+    let manifests: Vec<PathBuf> = manifests.into_iter().collect();
+    for run in runs.values_mut() {
+        if matches!(run.kind, RunKind::Rust(ref test) if test.build.profile.is_none()) {
+            run.rust_manifests.clone_from(&manifests);
+        }
+    }
+}
+
 /// Per-target winning setting places, kept on `Loaded` beside `Config` for `run --json`.
 pub type SettingSources = BTreeMap<String, BTreeMap<String, Place>>;
 
@@ -219,14 +242,7 @@ pub fn resolve(
     let strict_profile_packages = resolver.rust_test_profile_strict_packages();
     let mut fresh_results = BTreeSet::new();
     for (name, target) in &file.target {
-        if target.value.cache_inputs == CacheInputs::Never
-            || !target.value.container_images.is_empty()
-            || target
-                .value
-                .resources
-                .as_ref()
-                .is_some_and(|list| !list.is_empty())
-        {
+        if runs_fresh(&target.value) {
             fresh_results.insert(name.clone());
         }
         check_target(name, target, &mut faults);
@@ -271,20 +287,7 @@ pub fn resolve(
         }
         model.targets.insert(name.clone(), t);
     }
-    let rust_manifests: Vec<PathBuf> = runs
-        .values()
-        .filter_map(|run| match &run.kind {
-            RunKind::Rust(test) => Some(PathBuf::from(&test.build.manifest)),
-            _ => None,
-        })
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    for run in runs.values_mut() {
-        if matches!(run.kind, RunKind::Rust(ref test) if test.build.profile.is_none()) {
-            run.rust_manifests = rust_manifests.clone();
-        }
-    }
+    share_manifests(&mut runs);
     model.parts = parts_of(&runs);
     for def in file.database.values() {
         faults.extend(super::database::merged_faults(def));
@@ -299,14 +302,14 @@ pub fn resolve(
     let steps = steps_of(file, &paths, &mut faults);
     made_from((file, root), &runs, &steps, &mut model);
     let recipes = super::recipes::recipes_of(file, &paths, &mut faults);
+    let after = super::after::of(file, &mut faults);
     for (name, target) in &mut model.targets {
         target
             .made_from
             .extend(super::recipes::made_from(&recipes, name));
     }
     let gate_without = super::gate::without(&file.gate.without, &model, &mut faults);
-    let gate_without_paths =
-        super::gate::without_paths(&file.gate.without_paths, &gate_without, &mut faults);
+    let gate_without_paths = super::gate::without_paths(&file.gate, &gate_without, &mut faults);
     if !faults.is_empty() {
         return Err(faults);
     }
@@ -329,7 +332,7 @@ pub fn resolve(
             vulnerabilities,
             model: model.into(),
             fresh_results,
-            graph: RunGraph::compile(&runs),
+            graph: RunGraph::compile(&runs, &after),
             runs,
             checks,
             steps,

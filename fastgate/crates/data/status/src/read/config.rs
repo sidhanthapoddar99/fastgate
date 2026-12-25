@@ -53,7 +53,12 @@ fn config_view(
 ) -> Read {
     let mut found = show::effective(loaded);
     let mut warnings: Vec<String> = loaded.warnings.iter().map(|d| d.cause.clone()).collect();
-    match global.map_err(Clone::clone).and_then(show::global) {
+    let own = match loaded.written() {
+        // The rows of the files in `.fastgate/` have the machine's own among them.
+        Some(_) => Ok(Vec::new()),
+        None => global.map_err(Clone::clone).and_then(show::global),
+    };
+    match own {
         Ok(rows) => found.extend(rows),
         Err(why) => warnings.push(format!(
             "the machine's own settings could not be read: {why}"
@@ -125,6 +130,37 @@ mod tests {
             "each key once"
         );
         assert!(view.warnings.is_empty(), "{:?}", view.warnings);
+    }
+
+    #[test]
+    fn a_project_in_yaml_has_each_setting_once_and_in_the_words_of_its_file() {
+        let (home, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let write = |file: std::path::PathBuf, text: &str| {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        write(root.path().join(".fastgate/fastgate.yaml"), "id: p\n");
+        write(
+            root.path().join(".fastgate/boundaries/all.yaml"),
+            "paths: [\"**\"]\ncustom: { t: { type: test, run: [\"true\"] } }\n",
+        );
+        write(
+            home.path().join("fastgate.yaml"),
+            "check-updates: false\nreserve: { cpu: 8 }\n",
+        );
+        let global = load_global(home.path()).map_err(|_| "unreadable".to_owned());
+        let options = LoadOptions {
+            home: Some(home.path().into()),
+            ..LoadOptions::files_only(Find::Upward(root.path().into()))
+        };
+        let Part::Read(view) = read(&options, global.as_ref(), 5).view else {
+            panic!("the project loads");
+        };
+        let named = |key: &str| view.rows.iter().filter(|row| row.key == key).count();
+        for key in ["all.t.run", "check-updates", "reserve.cpu"] {
+            assert_eq!(named(key), 1, "{key}: {:?}", view.rows);
+        }
+        assert_eq!(named("general.check-updates"), 0);
     }
 
     #[test]

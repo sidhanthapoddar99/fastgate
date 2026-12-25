@@ -1,0 +1,2 @@
+tools:
+  test: vitest                      # vitest, jest, bun

@@ -7,6 +7,7 @@ mod case_prefixes;
 pub(in crate::config) mod data_readers;
 mod go;
 mod per_file;
+mod requests;
 mod suite;
 use super::paths::Paths;
 use super::resolve::location;
@@ -22,12 +23,13 @@ pub use data_readers::{DataReaders, Reader};
 use fastgate_base::env::RETIRED_SEED_ENV;
 use fastgate_diag::{Diagnostic, codes};
 pub use per_file::PerFile;
+pub use requests::Requests;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::Duration;
 pub(super) use suite::not_built;
 pub use suite::{Suite, SuiteTool, WorkerDatabase};
-pub(crate) use suite::{runner_is_built, suite_owns_flag};
+pub(crate) use suite::suite_owns_flag;
 
 /// What one target runs, and how.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,6 +39,8 @@ pub struct Run {
     pub resources: Vec<String>,
     /// Variables of the tests whose text takes values from its services.
     pub resource_env: BTreeMap<String, String>,
+    /// What each program of it gets for its own.
+    pub requests: Requests,
     pub cwd: Option<PathBuf>,
     /// A prefix every child runs under, such as a memory guard. Empty for none.
     pub wrap: Vec<String>,
@@ -412,14 +416,12 @@ pub(super) fn run_of(
     );
     let budget = budget_of(target, heavy, per_case, fast_budget, faults);
     let wrap = wrap_of(def.wrap.as_ref(), faults);
+    let (requests, resource_env) = Requests::of(def);
     let run = Run {
         kind: kind?,
         resources: def.resources.as_deref().map(strings).unwrap_or_default(),
-        resource_env: def
-            .resource_env
-            .iter()
-            .map(|(name, text)| (name.clone(), text.value.clone()))
-            .collect(),
+        resource_env,
+        requests,
         cwd,
         wrap,
         env: paths.rooted(&def.env),
@@ -851,6 +853,7 @@ pub(super) fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnos
     let (command, rust) = (runner == Runner::Command, runner == Runner::Rust);
     let (go, parts) = (runner == Runner::Go, runner == Runner::Parts);
     let tool = runner.tool().is_some();
+    let clippy = runner == Runner::Clippy;
     let tests = command || rust || go;
     // Each key, whether the target sets it, and whether its runner reads it. A tool reads no `cwd`,
     // and is not refused one. What a suite's tool reads stands beside that tool.
@@ -880,6 +883,8 @@ pub(super) fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnos
         ("version", def.version.is_some(), tool),
         ("project-file", def.project_file.is_some(), tool),
         ("args", !def.args.is_empty(), tool),
+        ("all-targets", def.all_targets.is_some(), clippy),
+        ("no-deps", def.no_deps.is_some(), clippy),
         ("parts", def.parts.is_some(), parts),
         ("per-file", def.per_file.is_some(), command),
         ("trimpath", def.trimpath.is_some(), go),

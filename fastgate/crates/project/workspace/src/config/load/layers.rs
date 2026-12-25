@@ -37,6 +37,8 @@ pub(super) struct Found {
     /// Files' text given in place of what the disk holds, present or not, so a writer can load
     /// what it would write before it writes it.
     pub instead: Vec<(PathBuf, String)>,
+    /// Whether the form of fastgate 0.8 is wanted, which only the migration reads.
+    pub old_form: bool,
 }
 
 impl Found {
@@ -44,6 +46,12 @@ impl Found {
     fn given(&self, file: &Path) -> Option<&str> {
         let given = self.instead.iter().find(|(path, _)| path == file);
         given.map(|(_, text)| text.as_str())
+    }
+
+    /// The files that are given and not on the disk yet.
+    pub(super) fn unwritten(&self) -> Vec<PathBuf> {
+        let new = self.instead.iter().map(|(file, _)| file);
+        new.filter(|file| !file.exists()).cloned().collect()
     }
 
     /// Sorts diagnostics by severity.
@@ -255,6 +263,11 @@ fn main_and_includes(
             Some(Part::Ignored) => read_ignored(root, &inc, found),
             _ => read_toml(root, &inc, found),
         };
+        // A half-made migration has files of the new form beside the old ones.
+        let new_form = |tree: &Node| part == Some(Part::Resource) && tree.at(&["services"]).is_some();
+        if tree.as_ref().is_some_and(new_form) {
+            continue;
+        }
         let tree = tree.and_then(|t| part_root(t, &mut found.faults));
         let tree = match part {
             Some(Part::Boundary) => tree.and_then(|tree| {

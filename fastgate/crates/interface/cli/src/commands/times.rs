@@ -21,7 +21,7 @@ pub(crate) const SPEC: Spec = Spec {
                 does: "The 20 slowest cases of the project, by their newest time",
             },
             Example {
-                run: "fastgate times t --slowest 5 --config fastgate.toml --tier fast --budget 30s",
+                run: "fastgate times api.unit --slowest 5 --config .fastgate/fastgate.yaml --case-limit 30s --limit 30m",
                 does: "The 5 slowest cases of one target, from a named project file",
             },
         ],
