@@ -192,7 +192,11 @@ impl<'a> Runner<'a> {
             }
             Ok(ObservedExit::Exited(None)) => Err(Some(format!("a signal ended `{}`", words[0]))),
             Ok(ObservedExit::Stopped) => Err(Some("it was stopped".into())),
-            Err(why) => Err(Some(failed(&words[0], why))),
+            Err(why) => {
+                let text = failed(&words[0], why);
+                self.note(place.log, &text);
+                Err(Some(text))
+            }
         }
     }
 
@@ -257,7 +261,7 @@ fn failed(program: &str, why: Failed) -> String {
         Failed::Timeout(_) => "it ran past its limit".into(),
         Failed::Incomplete(why) => format!(
             "`{program}` ended and left something behind ({}): {why}",
-            fastgate_diag::codes::run::NO_GUARD.id
+            fastgate_diag::codes::run::INTERRUPTED.id
         ),
         Failed::InvalidText => format!("the output of `{program}` could not be read"),
     }

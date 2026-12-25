@@ -119,9 +119,10 @@ impl Window {
                 break;
             }
         }
-        crate::pool::each(&tasks, lanes, |path| scanner.walk(path))
+        // A walk without an answer looked at only part of its folder.
+        fastgate_base::parallel::ordered(&tasks, lanes, |path| scanner.walk(path))
             .into_iter()
-            .collect::<io::Result<()>>()?;
+            .try_for_each(|walked| walked.unwrap_or_else(|| Err(invalid())))?;
         scanner.named(inputs)?;
         scanner.settle()?;
         Ok(scanner.fifo.into_inner())

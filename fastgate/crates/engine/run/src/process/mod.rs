@@ -6,6 +6,7 @@
 mod apart;
 pub use apart::Apart;
 mod ask;
+pub use ask::Said;
 pub mod busy;
 mod charges;
 pub mod clock;
@@ -156,7 +157,7 @@ pub struct Captured {
 /// Whether a child must end now, before its time is up.
 pub type Stop<'a> = &'a dyn Fn() -> bool;
 
-/// A discovery command has no test binding.
+/// What a launch gets beside the launcher's own variables. A discovery command gets nothing.
 enum Binding<'a> {
     Tool,
     Test(&'a [(String, String)]),
@@ -303,7 +304,7 @@ impl Launcher {
         self
     }
 
-    /// Split a binding once. Database outputs also fence inherited
+    /// Split a binding once. Outputs that lead to a database also fence inherited
     /// settings, including settings supplied by a native runner. What the
     /// config sets itself stays, because nobody's shell leads there.
     pub(crate) fn resource_env(
@@ -450,16 +451,6 @@ impl Launcher {
         self.run_observed(argv, extra_env, cap, on_line, &mut |_| {})
     }
 
-    /// Ask a tool under the same guard without handing it the test's resources.
-    pub fn run_tool(
-        &self,
-        argv: &[String],
-        cap: Duration,
-        on_line: &mut dyn FnMut(&str) -> bool,
-    ) -> fastgate_diag::Result<Ended> {
-        self.run_lines(argv, Binding::Tool, cap, on_line, &mut |_| {})
-    }
-
     pub fn run_observed(
         &self,
         argv: &[String],
@@ -469,25 +460,6 @@ impl Launcher {
         on_err: &mut dyn FnMut(&str),
     ) -> fastgate_diag::Result<Ended> {
         self.run_lines(argv, Binding::Test(extra_env), cap, on_line, on_err)
-    }
-
-    /// Gives both streams to the caller with their original line endings.
-    pub fn run_capturing(
-        &self,
-        argv: &[String],
-        cap: Duration,
-        out: &mut dyn FnMut(&str),
-        err: &mut dyn FnMut(&str),
-    ) -> fastgate_diag::Result<Ended> {
-        let output = RunOutput::Lines {
-            stdout: &mut |line| {
-                out(line);
-                true
-            },
-            stderr: err,
-        };
-        self.run_producer(argv, Binding::Test(&[]), cap, output)
-            .map(|run| run.end)
     }
 
     /// What every launch of this launcher starts from: the run's variables (the target's, the
@@ -505,6 +477,25 @@ impl Launcher {
         }
     }
 
+    /// Runs `argv` as [`Launcher::run`] does and gives both streams to the caller with their
+    /// original line endings.
+    pub fn run_capturing(
+        &self,
+        argv: &[String],
+        cap: Duration,
+        out: &mut dyn FnMut(&str),
+        err: &mut dyn FnMut(&str),
+    ) -> fastgate_diag::Result<Ended> {
+        let output = RunOutput::Lines {
+            stdout: &mut |line| {
+                out(line);
+                true
+            },
+            stderr: err,
+        };
+        self.run_producer(argv, Binding::Test(&[]), cap, output)
+            .map(|run| run.end)
+    }
     fn run_lines(
         &self,
         argv: &[String],
@@ -770,9 +761,8 @@ impl Launcher {
         Ok(retire)
     }
 
-    /// Ends what the target's cases left beside their own trees, such as a process of a service's
-    /// own command, once every case has joined. [`Launcher::finish`] then tells it as it tells what a
-    /// command left.
+    /// Ends what the target's pooled cases left beside their own trees, once every case has joined.
+    /// [`Launcher::finish`] then tells it as it tells what a command left.
     pub fn finish_cases(&self) {
         let settled = finish_case_group();
         self.keep_left(settled.left);
@@ -1023,7 +1013,7 @@ fn a_launcher_hides_the_secrets_of_the_run_of_its_environment_and_of_what_it_bor
 
 #[cfg(test)]
 #[test]
-fn a_copy_wins_over_borrowed_exports_and_the_launch_environment_has_neither() {
+fn a_binding_keeps_what_was_lent_and_the_launch_environment_does_not_show_it() {
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("log");
     let file = std::fs::File::create(&log).unwrap();
@@ -1043,16 +1033,12 @@ fn a_copy_wins_over_borrowed_exports_and_the_launch_environment_has_neither() {
             .0
             .contains(&("PRIVATE_FILE".into(), "one-use".into()))
     );
-    let mut copy = Copy::none(&launcher.launch_env());
-    copy.set.insert("DATABASE_URL".into(), "copy".into());
-    let (child, _) = launcher.bound_env(&[], Some(&copy), None);
+    let mut binding = Copy::none(&launcher.launch_env());
+    binding.set.insert("DATABASE_URL".into(), "served".into());
+    let (child, _) = launcher.bound_env(&[], Some(&binding), None);
     assert!(child.contains(&("PRIVATE_FILE".into(), "one-use".into())));
-    assert!(child.contains(&("DATABASE_URL".into(), "copy".into())));
-    let base = launcher.launch_env();
-    assert!(!base.set.contains_key("PRIVATE_FILE"));
-    let registration = base.recorded([]);
-    assert!(!registration.launch.set.contains_key("PRIVATE_FILE"));
-    assert!(registration.withheld.is_empty());
+    assert!(child.contains(&("DATABASE_URL".into(), "served".into())));
+    assert!(!launcher.launch_env().set.contains_key("PRIVATE_FILE"));
 }
 
 /// `now`, unless a retirement before it could not be shown: then every later one is unknown too,

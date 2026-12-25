@@ -32,7 +32,6 @@ pub enum Area {
     Runs,
     Logs,
     Tools,
-    Db,
     Resources,
     Tui,
     LastPage,
@@ -45,7 +44,7 @@ pub enum Area {
 }
 
 impl Area {
-    pub const ALL: [Area; 17] = [
+    pub const ALL: [Area; 16] = [
         Self::Config,
         Self::Store,
         Self::Cache,
@@ -53,7 +52,6 @@ impl Area {
         Self::Runs,
         Self::Logs,
         Self::Tools,
-        Self::Db,
         Self::Resources,
         Self::Tui,
         Self::LastPage,
@@ -75,7 +73,6 @@ impl Area {
             Self::Runs => "runs",
             Self::Logs => "logs",
             Self::Tools => "tools",
-            Self::Db => "db",
             Self::Resources => "resources",
             Self::Tui => "tui.toml",
             Self::LastPage => "last-page",
@@ -94,7 +91,6 @@ impl Area {
             Self::Cache | Self::Runs | Self::Logs | Self::Removed => Kind::PerProject,
             Self::Queue
             | Self::Tools
-            | Self::Db
             | Self::Resources
             | Self::Reports
             | Self::Vulnerabilities
@@ -113,7 +109,6 @@ impl Area {
             Self::Runs => "fastgate-run",
             Self::Logs => "fastgate-store",
             Self::Tools | Self::Resources => "fastgate-run",
-            Self::Db => "fastgate-db",
             Self::Tui | Self::LastPage | Self::Reports => "fastgate-store",
             Self::Update => "fastgate-update",
             Self::Vulnerabilities => "fastgate-vulnerabilities",
@@ -141,7 +136,6 @@ impl Area {
             Self::Logs => "bounded run logs, reports and command captures",
             Self::Tools => "the runners and linters fastgate installs",
             Self::Resources => "private external resource handles and verified stop commands",
-            Self::Db => "each test database server's state, one folder per server",
             Self::Tui => {
                 "the live view's own settings, such as its colour theme, kept out of fastgate.yaml \
                  so fastgate versions without the view never read them"

@@ -381,7 +381,7 @@ fn a_cancel_before_launch_keeps_the_command_from_starting() {
 }
 
 #[test]
-fn connections_claimed_inside_a_run_are_held_until_the_run_ends() {
+fn copies_claimed_inside_a_run_are_held_until_the_run_ends() {
     let _one = serial();
     let dir = tempfile::tempdir().expect("temp");
     let root = dir.path();
@@ -394,11 +394,7 @@ fn connections_claimed_inside_a_run_are_held_until_the_run_ends() {
     let holding = helper::started(a.launch(&argv, |c| {
         c.envs(vars);
     }));
-    assert_eq!(
-        await_file(root, "claim-ca"),
-        "11",
-        "2 per thread for 2 threads: 4 of 4"
-    );
+    assert_eq!(await_file(root, "claim-ca"), "11", "all 4 copies");
     let rows = q.snapshot().expect("the queue's rows").running;
     let (own, inside): (Vec<_>, Vec<_>) = rows.iter().partition(|row| row.run == id("a"));
     assert_eq!(
@@ -420,7 +416,7 @@ fn connections_claimed_inside_a_run_are_held_until_the_run_ends() {
     assert_eq!(
         waits,
         fastgate_queue::Ended::Exited(exit_status(3)),
-        "the pool is full"
+        "every copy is taken"
     );
     q.cancel(&id("a")).expect("cancel a");
     let ended = holding.wait().expect("a ends");

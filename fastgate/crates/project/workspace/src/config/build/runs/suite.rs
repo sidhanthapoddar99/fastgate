@@ -5,48 +5,22 @@ mod cmake;
 mod dotnet;
 pub(super) mod libtest;
 mod pytest;
-mod unity;
 mod web;
 
 use super::{resolved, strings};
 use crate::config::build::paths::Paths;
 use crate::config::de::Sourced;
-use crate::config::keys::target::{Runner, TargetDef, UnityMode, WebRuntime};
+use crate::config::keys::target::{Runner, TargetDef, WebRuntime};
 use fastgate_diag::{Diagnostic, codes::config as code};
 use std::path::PathBuf;
 
 pub use pytest::PytestWorkers;
-
-/// The runners whose language crate cannot run a target yet. The change that gives a crate its
-/// runner deletes the runner's line here, and nothing else switches it on.
-const NOT_BUILT: &[Runner] = &[Runner::Unity];
-
-/// Whether this version runs a target of `runner`.
-pub(crate) fn runner_is_built(runner: Runner) -> bool {
-    !NOT_BUILT.contains(&runner)
-}
 
 /// Whether fastgate gives the tool of `runner` this argument itself, so a target may not.
 pub(crate) fn suite_owns_flag(runner: Runner, arg: &str) -> bool {
     rules(runner).is_some_and(|rules| {
         let mut flags = rules.owned.iter().flat_map(|one| one.flags);
         flags.any(|flag| is_flag(arg, flag))
-    })
-}
-
-/// The fault of a target whose runner this version cannot run. The load stops on it, because a
-/// target that starts no test must never look green.
-pub(in crate::config::build) fn not_built(target: &Sourced<TargetDef>) -> Option<Diagnostic> {
-    let runner = target.value.runner;
-    (!runner_is_built(runner)).then(|| {
-        target.child_diagnostic(
-            "runner",
-            &code::RUNNER_NOT_BUILT,
-            format!(
-                "runner `{}` is not built yet in this version",
-                runner.name()
-            ),
-        )
     })
 }
 
@@ -68,15 +42,11 @@ pub struct Suite {
 }
 
 impl Suite {
-    /// Whether the tool starts as many tests at once as the threads it got when it started. Unity
-    /// takes no such number, and a pytest suite that is not split runs one test after another unless
-    /// its arguments ask for workers.
+    /// Whether the tool starts as many tests at once as the threads it got when it started. A pytest
+    /// suite that is not split runs one test after another unless its arguments ask for workers.
     pub fn reads_width(&self) -> bool {
         match self.tool {
-            SuiteTool::Pytest { split, workers, .. } => {
-                split || workers != PytestWorkers::Fixed(0)
-            }
-            SuiteTool::Unity { .. } => false,
+            SuiteTool::Pytest { split, workers, .. } => split || workers != PytestWorkers::Fixed(0),
             _ => true,
         }
     }
@@ -111,14 +81,6 @@ impl Suite {
     /// pytest-xdist do, even when there is one worker.
     pub fn runs_controller(&self) -> bool {
         matches!(self.tool, SuiteTool::Pytest { workers, .. } if workers != PytestWorkers::Fixed(0))
-    }
-}
-
-impl SuiteTool {
-    pub(in crate::config::build) fn sets_worker_count(
-        def: &crate::config::keys::target::TargetDef,
-    ) -> bool {
-        pytest::sets_workers(def)
     }
 }
 
@@ -165,9 +127,6 @@ pub enum SuiteTool {
         project: Option<String>,
         configuration: Option<String>,
     },
-    Unity {
-        mode: UnityMode,
-    },
 }
 
 impl SuiteTool {
@@ -175,14 +134,12 @@ impl SuiteTool {
     pub fn builds(&self) -> bool {
         match self {
             Self::Pytest { .. } | Self::Vitest { .. } | Self::Jest | Self::Bun { .. } => false,
-            Self::Cmake { .. } | Self::Dotnet { .. } | Self::Unity { .. } => true,
+            Self::Cmake { .. } | Self::Dotnet { .. } => true,
         }
     }
 
     /// Every name [`Self::name`] gives.
-    pub const NAMES: [&'static str; 7] = [
-        "pytest", "vitest", "jest", "bun", "cmake", "dotnet", "unity",
-    ];
+    pub const NAMES: [&'static str; 6] = ["pytest", "vitest", "jest", "bun", "cmake", "dotnet"];
 
     /// The name the config gives the tool's runner.
     pub const fn name(&self) -> &'static str {
@@ -197,7 +154,6 @@ impl SuiteTool {
             Self::Bun { .. } => Runner::Bun,
             Self::Cmake { .. } => Runner::Cmake,
             Self::Dotnet { .. } => Runner::Dotnet,
-            Self::Unity { .. } => Runner::Unity,
         }
     }
 
@@ -243,7 +199,6 @@ fn rules(runner: Runner) -> Option<&'static Rules> {
         Runner::Bun => &web::BUN,
         Runner::Cmake => &cmake::RULES,
         Runner::Dotnet => &dotnet::RULES,
-        Runner::Unity => &unity::RULES,
         _ => return None,
     })
 }
@@ -263,13 +218,12 @@ pub(super) fn kind(
     let def = &target.value;
     let rules = rules(def.runner)?;
     let tool = match def.runner {
-        Runner::Pytest => pytest::tool(def, faults),
+        Runner::Pytest => pytest::tool(def),
         Runner::Vitest => web::vitest(def, faults),
         Runner::Jest => SuiteTool::Jest,
         Runner::Bun => web::bun(def, faults),
         Runner::Cmake => cmake::tool(def, paths, faults)?,
         Runner::Dotnet => dotnet::tool(def, paths, faults)?,
-        Runner::Unity => unity::tool(def),
         _ => return None,
     };
     for path in &def.paths {

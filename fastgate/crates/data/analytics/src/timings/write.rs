@@ -93,9 +93,9 @@ fn insert_run(tx: &Transaction<'_>, run: &RunRow) -> rusqlite::Result<usize> {
 
 const INSERT_TARGET: &str = "INSERT INTO target_run
    (run_id, target, status, wall_ns, tool, peak_bytes, peak_scope, log, completion,
-    others_wait_ns, broker_wait_ns, last_case, last_alone_ns, setup_ns, setup_tests_ns,
-    setup_most, setup_most_ns, setup_most_times)
- VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)";
+    others_wait_ns, last_case, last_alone_ns, setup_ns, setup_tests_ns, setup_most, setup_most_ns,
+    setup_most_times)
+ VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)";
 
 fn insert_target(
     insert: &mut Statement<'_>,
@@ -118,7 +118,6 @@ fn insert_target(
         t.log,
         completion,
         t.waits.others.map(nanos),
-        t.waits.broker.map(nanos),
         last,
         alone,
         setup,

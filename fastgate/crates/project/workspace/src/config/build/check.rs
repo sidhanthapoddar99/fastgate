@@ -62,10 +62,6 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
                 each_entry::<TargetDef>(node, name, &sink);
                 target_values(node, name, &mut faults);
             }
-            "database" => {
-                each_entry::<crate::config::keys::database::DatabaseDef>(node, name, &sink);
-                faults.extend(super::database::layer_faults(node, name));
-            }
             "step" => each_entry::<StepDef>(node, name, &sink),
             "recipe" => each_entry::<crate::config::keys::recipe::BlockDef>(node, name, &sink),
             _ => tool_section(name, node, &sink, &mut faults),

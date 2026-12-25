@@ -1,10 +1,9 @@
-# The test databases.
+# The records of started services, and the update of fastgate itself.
 paths: [fastgate/crates/services/**]
-uses: [shared, data, machine]
+uses: [shared, data]
 language: rust
 root: fastgate
 
 test:
   unit:
-    packages: [fastgate-resources, fastgate-db, fastgate-update]
-    case-limit: 2m  # a case runs up to 12 live-database scenarios one after another
+    packages: [fastgate-resources, fastgate-update]

@@ -4,8 +4,8 @@
 use crate::selection::common::{M, names, pat, plan};
 use fastgate_workspace::boundary::Tracking;
 use fastgate_workspace::select::{
-    Compiled, Model, Pattern, Rung, SelectionKind, Target, UnverifiedInput,
-    deciding_rules, for_rung_with_inputs_and_configs,
+    Compiled, Model, Pattern, Rung, SelectionKind, Target, UnverifiedInput, deciding_rules,
+    for_rung_with_inputs_and_configs,
 };
 use std::collections::{BTreeMap, BTreeSet};
 

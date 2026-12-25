@@ -24,7 +24,6 @@ impl Ask {
             memory,
             slots: Default::default(),
             shared_memory: Default::default(),
-            locks: Default::default(),
             alone: false,
             grow: None,
             no_loan: false,

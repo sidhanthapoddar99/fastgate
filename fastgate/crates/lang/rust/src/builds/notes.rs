@@ -120,10 +120,22 @@ impl Notes {
         if std::fs::read_to_string(&of).ok().as_deref() != Some(says.as_str()) {
             let _ = fastgate_base::fs::atomic::write_unflushed(&of, says.as_bytes());
         }
-        let mut text = self.token.as_bytes().to_vec();
-        text.push(b'\n');
-        text.extend_from_slice(body);
-        let _ = fastgate_base::fs::atomic::write_unflushed(&folder.join(name), &text);
+        let _ = fastgate_base::fs::atomic::write_unflushed(&folder.join(name), &self.text(body));
+    }
+
+    fn text(&self, body: &[u8]) -> Vec<u8> {
+        [self.token.as_bytes(), b"\n", body].concat()
+    }
+
+    /// The files that say together that the note `name` of the kind `kind` stands with `body`, each
+    /// with the digest of what it then holds: the build folder's token and the note.
+    pub(crate) fn signs(&self, kind: &str, name: &str, body: &[u8]) -> Vec<(PathBuf, [u8; 32])> {
+        let token = crate::stale_guard::store_dir(&self.build).join(TOKEN);
+        let note = self.folder.join(kind).join(name);
+        vec![
+            (token, Sha256::digest(&self.token).into()),
+            (note, Sha256::digest(self.text(body)).into()),
+        ]
     }
 
     /// Removes the note `name` of the kind `kind`.

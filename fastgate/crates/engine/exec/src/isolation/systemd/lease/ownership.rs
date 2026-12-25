@@ -3,8 +3,8 @@
 
 use super::{MemoryHigh, Slice, client};
 pub use crate::isolation::ownership::{SliceOwnership, description};
+use crate::isolation::systemd::bus::{self, Properties};
 use crate::isolation::systemd::cgroup;
-use crate::isolation::systemd::cgroup::manager::user_command;
 use crate::isolation::systemd::cgroup::transient;
 use crate::isolation::systemd::client::{RunError, property, valid_invocation};
 use crate::isolation::systemd::scope::{RetirementError, RetirementStage, inactive_without_job};
@@ -82,64 +82,26 @@ impl SliceOwnership {
 
 impl Slice {
     pub fn create(&self, ack: &str, bytes: u64, weight: u32) -> Result<SliceOwnership, RunError> {
-        self.create_held(None, ack, bytes, weight, MemoryHigh::Unlimited)
+        self.create_limited(ack, bytes, weight, MemoryHigh::Unlimited)
     }
 
-    pub fn create_with_client(
+    /// As [`Self::create`], with the line above which the kernel slows the slice's processes down.
+    ///
+    /// Once this process is gone it sends nothing more, and what it had sent the manager reads
+    /// before a later question. So [`Self::settle_submission`] can settle what a start that was
+    /// killed in here left behind.
+    pub fn create_limited(
         &self,
-        cmd: std::process::Command,
-        ack: &str,
-        bytes: u64,
-        weight: u32,
-    ) -> Result<SliceOwnership, RunError> {
-        self.create_budgeted(cmd, ack, bytes, weight, MemoryHigh::Unlimited)
-    }
-
-    /// As [`Self::create`], through a client that keeps `lock` open while it lives. A lock on that
-    /// file then outlives a killed caller for as long as the client can still send its request.
-    pub fn create_held(
-        &self,
-        lock: Option<std::fs::File>,
         ack: &str,
         bytes: u64,
         weight: u32,
         memory_high: MemoryHigh,
     ) -> Result<SliceOwnership, RunError> {
-        let mut cmd = user_command("busctl");
-        if let Some(lock) = lock {
-            // busctl reads nothing, so its input can carry the file.
-            cmd.stdin(lock);
-        }
-        self.create_budgeted(cmd, ack, bytes, weight, memory_high)
-    }
-
-    fn create_budgeted(
-        &self,
-        cmd: std::process::Command,
-        ack: &str,
-        bytes: u64,
-        weight: u32,
-        memory_high: MemoryHigh,
-    ) -> Result<SliceOwnership, RunError> {
-        let deadline = client::deadline();
         let claim = description(ack);
-        let weight = weight.to_string();
-        let memory_high = memory_high.property(bytes).to_string();
-        let bytes = bytes.to_string();
-        let pressure = pressure_scale().to_string();
-        let properties = [
-            ["Description", "s", &claim],
-            ["CPUWeight", "t", &weight],
-            ["MemoryMax", "t", &bytes],
-            ["MemoryHigh", "t", &memory_high],
-            ["MemorySwapMax", "t", "0"],
-            ["MemoryAccounting", "b", "true"],
-            ["TasksAccounting", "b", "true"],
-            ["ManagedOOMMemoryPressure", "s", "kill"],
-            ["ManagedOOMMemoryPressureLimit", "u", &pressure],
-        ];
-        let (status, stderr) = transient::submit(cmd, deadline, &self.name, &properties)?;
-        transient::outcome(status, &stderr, &self.name, &properties)?;
+        let properties = created_properties(&claim, bytes, weight, memory_high);
+        let names: Vec<_> = properties.iter().map(|(name, _)| *name).collect();
+        bus::start_unit(&self.name, properties, client::deadline())
+            .map_err(|fault| transient::unproved(fault, &self.name, &names))?;
         Ok(SliceOwnership::Created { claim })
     }
 
@@ -394,6 +356,27 @@ impl Slice {
             }
         }
     }
+}
+
+/// What a run's slice is made with. Swap stays off and the counters on, and a machine that is short
+/// of memory ends the slice's processes rather than others.
+fn created_properties(
+    claim: &str,
+    bytes: u64,
+    weight: u32,
+    memory_high: MemoryHigh,
+) -> Properties<'_> {
+    vec![
+        ("Description", claim.into()),
+        ("CPUWeight", u64::from(weight).into()),
+        ("MemoryMax", bytes.into()),
+        ("MemoryHigh", memory_high.property(bytes).into()),
+        ("MemorySwapMax", 0_u64.into()),
+        ("MemoryAccounting", true.into()),
+        ("TasksAccounting", true.into()),
+        ("ManagedOOMMemoryPressure", "kill".into()),
+        ("ManagedOOMMemoryPressureLimit", pressure_scale().into()),
+    ]
 }
 
 fn pressure_scale() -> u32 {

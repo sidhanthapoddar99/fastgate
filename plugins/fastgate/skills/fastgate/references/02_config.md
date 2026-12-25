@@ -149,7 +149,7 @@ A `wrap` starts around each program, so it must be quick, stay in its folder and
 |---|---|
 | `checks` | `limit`, `case-limit`, `parallel` and `fail-fast` for all projects. The project's own value wins |
 | `check-updates`, `show-insights` | look once a day for a newer fastgate; show hints after a run. Both `true` |
-| `run-graph` | `beside`, or `off`: write down what each check read (`04_reuse.md` § The run graph) |
+| `run-graph` | `beside`: write down what each check read. `off`: don't. `decide`: let this record say what runs (`04_reuse.md` § The run graph) |
 | `reserve` | what stays free for other programs: `cpu`, `memory`, `memory-floor`, `disk-floor` (normal `5%`), `starve-after` (normal `10m`: who waited this long can't be overtaken), `idle-cores` (`keep`, or `lend` to a run that is alone), `priority` (`normal`, `low`). `06_queue-and-status.md` |
 | `ram` | `budget`: builds in memory may take this much. Normal: none |
 | `retention` | `max-pass-bytes` (512 MiB for each project), `max-trace-bytes`, `history-days` (`90`), `cache-days` (`30`), `old-builds-after-days` (`2`; `0` never), `old-builds-keep` (`8`), `listed-runs` (`1000`). `04_reuse.md` § Cleaning up |

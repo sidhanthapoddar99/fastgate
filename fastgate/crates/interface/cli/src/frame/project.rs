@@ -47,19 +47,6 @@ fn named(args: &ArgMatches) -> Option<PathBuf> {
         .or_else(|| std::env::var_os(CONFIG_ENV).map(PathBuf::from))
 }
 
-/// Whether `args`, the environment or this folder name a project.
-pub(crate) fn is_named(args: &ArgMatches) -> bool {
-    let file = match named(args) {
-        Some(path) => std::path::absolute(path).ok().map(|path| beside(&path)),
-        None => {
-            let start = std::env::current_dir().ok();
-            let found = start.and_then(|start| find(&Find::Upward(start)).ok());
-            found.map(|(_, file)| file)
-        }
-    };
-    file.is_some_and(|file| file.ends_with(PROJECT) && file.is_file())
-}
-
 /// The main file of the project that the file `named` belongs to.
 fn beside(named: &Path) -> PathBuf {
     let folder = named.parent().unwrap_or(named);
@@ -127,7 +114,6 @@ mod tests {
             [
                 "analyze",
                 "cache",
-                "db",
                 "doctor",
                 "explain",
                 "export",
@@ -142,8 +128,7 @@ mod tests {
                 "setup",
                 "tui",
                 "uninstall",
-                "update",
-                "wrap-db"
+                "update"
             ]
         );
     }

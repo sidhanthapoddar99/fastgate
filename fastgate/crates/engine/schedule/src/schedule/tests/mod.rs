@@ -12,7 +12,7 @@ mod sharing;
 mod warm;
 
 use super::*;
-use crate::model::{Cap, Class, Kept, LockMode, PRESSURE_STOP, Slot};
+use crate::model::{Cap, Class, Kept, PRESSURE_STOP, Slot};
 use std::path::PathBuf;
 
 const GIB: u64 = 1 << 30;
@@ -263,32 +263,17 @@ fn a_project_cap_bounds_its_runs() {
 }
 
 #[test]
-fn slots_count_and_a_writer_is_not_passed_by_readers() {
+fn a_run_waits_for_what_the_others_leave_of_its_slot() {
     let pg = |count| Slot {
         count,
         capacity: 100,
-        per_thread: false,
     };
-    let mut reader = edit("r", "p", 0);
-    reader.ask.locks.insert("tpl".into(), LockMode::Shared);
-    reader.ask.slots.insert("pg".into(), pg(60));
-    let busy = [live(reader, 1)];
-    let mut writer = edit("w", "p", 1);
-    writer.ask.locks.insert("tpl".into(), LockMode::Exclusive);
-    let mut late = edit("late", "p", 2);
-    late.ask.locks.insert("tpl".into(), LockMode::Shared);
-    let mut slots = edit("s", "r", 3);
+    let mut holder = edit("h", "p", 0);
+    holder.ask.slots.insert("pg".into(), pg(60));
+    let busy = [live(holder, 1)];
+    let mut slots = edit("s", "r", 1);
     slots.ask.slots.insert("pg".into(), pg(50));
-    let p = run(&machine(), &busy, vec![writer, late, slots]);
-    assert_eq!(reason(&p, "w"), Reason::Lock { name: "tpl".into() });
-    let run_w = RunId::new("w").expect("id");
-    assert_eq!(
-        reason(&p, "late"),
-        Reason::BehindLock {
-            name: "tpl".into(),
-            run: run_w
-        }
-    );
+    let p = run(&machine(), &busy, vec![slots]);
     assert_eq!(
         reason(&p, "s"),
         Reason::Slot {
@@ -420,7 +405,6 @@ fn an_ask_past_the_whole_budget_never_fits() {
         Slot {
             count: 5,
             capacity: 4,
-            per_thread: false,
         },
     );
     assert!(never_fits(&b, &m, &slot).is_some());
@@ -441,33 +425,23 @@ fn a_lease_with_no_cpu_measure_hides_no_load_outside() {
 }
 
 #[test]
-fn a_connection_pool_shrinks_a_thread_range_and_holds_back_the_next_run() {
-    let pooled = |run: &str, threads, at| {
-        let mut t = ticket(run, "p", Class::Suite, threads, 1, at);
-        t.ask = t.ask.connections("pg-1:5432", 3, 10).expect("a pool");
+fn a_run_granted_first_takes_its_slots_from_the_next_one_of_the_same_plan() {
+    let copies = |run: &str, count, at| {
+        let mut t = ticket(run, "p", Class::Suite, (1, 2), 1, at);
+        let capacity = 10;
+        t.ask
+            .slots
+            .insert("copies".into(), Slot { count, capacity });
         t
     };
-    let p = run(
-        &machine(),
-        &[],
-        vec![pooled("a", (1, 8), 0), pooled("b", (1, 2), 1)],
-    );
-    assert_eq!(
-        granted(&p),
-        vec![("a".into(), 3)],
-        "3 threads take 9 of 10 connections"
-    );
-    let pool = crate::model::connection_pool("pg-1:5432");
+    let p = run(&machine(), &[], vec![copies("a", 9, 0), copies("b", 3, 1)]);
+    assert_eq!(granted(&p), vec![("a".into(), 2)]);
     let waits = Reason::Slot {
-        name: pool,
+        name: "copies".into(),
         need: 3,
         free: 1,
     };
     assert_eq!(reason(&p, "b"), waits);
-    let bad = ticket("c", "p", Class::Suite, (1, 1), 1, 0)
-        .ask
-        .connections("a,b", 1, 10);
-    assert!(bad.is_err(), "a comma would break FASTGATE_LEASE_SLOTS");
 }
 
 #[test]

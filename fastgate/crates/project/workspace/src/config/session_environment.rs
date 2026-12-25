@@ -140,7 +140,7 @@ const XDG_SESSION_EXCEPTIONS: &[&str] = &[
 ];
 
 #[cfg(feature = "schema")]
-pub(super) const NAME: &str = r"^[A-Za-z_][A-Za-z0-9_]*$";
+const NAME: &str = r"^[A-Za-z_][A-Za-z0-9_]*$";
 const RESERVED: &[&str] = &["HOME", "PATH"];
 const RESERVED_PREFIXES: &[&str] = &[fastgate_base::env::PREFIX, "FG_", "GIT_", "LD_", "XDG_"];
 

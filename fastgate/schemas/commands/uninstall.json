@@ -90,7 +90,7 @@
                 "properties": {
                   "what": {
                     "type": "string",
-                    "description": "A path, or a container's name."
+                    "description": "A path, or the name of a container, in which `*` stands for any ending."
                   },
                   "why": {
                     "type": "string"

@@ -11,10 +11,11 @@
 //!   more while nothing else of the run waits for it.
 //! - A build leaves a free turn for a moment to a target that the run started before it and that has
 //!   not asked for anything yet, because that one may be about to build. It keeps no room meanwhile.
-//! - A build that runs holds what one that started now would get, as far as that is free. So it gets
-//!   wider with its run, and what a running case holds is never taken from it. A launch that waits
-//!   for memory goes first. When the run gets narrower, the build gives back each job that no
-//!   compiler uses.
+//! - A build that runs holds what one that started now would get, as far as that is free
+//!   ([`Table::grow`]). So it gets wider with its run, and what a running case holds is never taken
+//!   from it. A launch that waits for memory goes first, unless the build started with fewer jobs
+//!   than the end of the running cases gives it ([`Table::lacks_jobs`]). When the run gets narrower,
+//!   the build gives back each job that no compiler uses ([`Table::over`]).
 //! - Among the cases a free slot goes to the target whose next case comes first in the one order of
 //!   the run ([`Next`]). Between equals, such as cases that no run has timed, it goes to the target
 //!   with the fewest running, so no target waits until another has started all of its own. A target
@@ -37,18 +38,19 @@ mod allowance;
 mod ask;
 mod build;
 mod case;
+mod grow;
 mod line;
 mod room;
 mod suite;
 
 pub use allowance::Allowance;
-pub use ask::{Answer, Ask, Busy, Lack, Long, Next, Room, Takes};
+pub use ask::{Answer, Ask, Busy, Grows, Lack, Long, Next, Room, Takes};
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Another version's table is a fault, never an empty one.
-pub const VERSION: u32 = 7;
+pub const VERSION: u32 = 8;
 
 /// What one run's work holds and waits for.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -101,6 +103,8 @@ struct Turn {
     grows: Option<Jobs>,
     /// The most jobs it had.
     most: u32,
+    /// The jobs that it gets once the cases end that ran when it started.
+    due: u32,
     /// The jobs that it is charged for and that it may never have been told of, because the process
     /// that was to tell it is gone. They stay charged until the build ends, and it gets no more.
     unsure: u32,

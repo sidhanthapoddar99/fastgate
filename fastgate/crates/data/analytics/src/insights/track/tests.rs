@@ -24,8 +24,12 @@ fn at(at_ms: u64) -> Refresh {
 fn of_version(fastgate: &str, at_ms: u64) -> Refresh {
     Refresh {
         at_ms,
-        command: format!("c{at_ms}"),
-        fastgate: fastgate.into(),
+        by: ShownBy {
+            command: format!("c{at_ms}"),
+            fastgate: fastgate.into(),
+            short_id: None,
+        },
+        runs: 1,
     }
 }
 
@@ -80,6 +84,16 @@ fn seen_counts_each_refresh_and_when_it_was_last() {
     );
     assert_eq!(again.status, Status::NotStarted);
     assert_eq!(again.shown(), "not-started");
+}
+
+#[test]
+fn a_look_that_was_long_in_coming_counts_every_run_since_and_the_same_history_once() {
+    let late = Refresh { runs: 7, ..at(8) };
+    let entry = seen_once().moved(Event::Missed(&late));
+    assert_eq!((entry.seen, entry.missing), (1, 7));
+    let back = entry.moved(Event::Seen(&late));
+    assert_eq!((back.seen, back.missing), (2, 0));
+    assert_eq!(back.moved(Event::Seen(&late)).seen, 2);
 }
 
 #[test]

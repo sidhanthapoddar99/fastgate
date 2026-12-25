@@ -407,13 +407,15 @@ impl Run<'_> {
         let root = pending.before.files.root();
         let mut done = {
             let made = self.counts_made(&target.name);
+            // A recipe output is already counted by the recipe's fact when read unchanged;
+            // if modified during the test itself, it stays in `observed.changed` so FG6038 names it.
+            observed.stable.retain(|path| !made(path));
             let view = observed::View {
                 redactor: self.redactor(),
                 root,
                 claims: &|path| {
                     let listed = |own| pending.before.files.lists(own);
                     claims.holds(path)
-                        || made(path)
                         || self.excluded_read(path)
                         || fastgate_base::ignored::build_state(path)
                         || path.strip_prefix(root).is_ok_and(listed)

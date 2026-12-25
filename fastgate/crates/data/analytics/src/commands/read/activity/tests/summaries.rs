@@ -413,10 +413,31 @@ fn the_queued_fold_walks_the_queue_and_never_every_kept_command() {
     }
 }
 
-/// The targets' days, narrowed runs apart, add up to the day totals every build writes, and only a
-/// full run gives a full pass.
+/// Every started target and reused pass that the store keeps, added up by day, project, kind, target
+/// and worktree.
+const KEPT_ROWS: &str = "
+  WITH ended AS (
+    SELECT id, project, worktree,
+      date((started_ms + whole_ns / 1000000) / 1000, 'unixepoch', 'localtime') AS day
+    FROM command_run),
+  kept AS (
+    SELECT day, project, kind, target, worktree, 1 AS runs, status = 'failed' AS failed,
+      0 AS reused, wall_ns, 0 AS saved_ns, 0 AS saved_unknown,
+      write_bytes IS NULL AS write_unknown, cpu_ns IS NULL AS cpu_unknown,
+      phases_reason IS NOT NULL AS phases_unknown
+    FROM ended JOIN command_target ON command_id = id WHERE wall_ns > 0
+    UNION ALL
+    SELECT day, project, 'test', target, worktree, 0, 0, 1, 0, ifnull(saved_ns, 0),
+      saved_ns IS NULL, 0, 0, 0
+    FROM ended JOIN command_reused ON command_id = id)
+  SELECT day, project, kind, target, worktree, sum(runs), sum(failed), sum(reused), sum(wall_ns),
+    sum(saved_ns), sum(saved_unknown), sum(write_unknown), sum(cpu_unknown), sum(phases_unknown)
+  FROM kept GROUP BY day, project, kind, target, worktree";
+
+/// The targets' days, narrowed runs apart, add up to the rows they come from, and only a full run
+/// gives a full pass.
 #[test]
-fn the_target_days_add_up_to_the_day_totals_with_narrowed_runs_apart() {
+fn the_target_days_add_up_to_the_kept_rows_with_narrowed_runs_apart() {
     let dir = tempfile::tempdir().expect("temp");
     let mut ours = store(dir.path());
     for c in &varied() {
@@ -456,14 +477,7 @@ fn the_target_days_add_up_to_the_day_totals_with_narrowed_runs_apart() {
         }
     }
     let reader = reader(dir.path());
-    let mut totals = reader
-        .connection()
-        .prepare(
-            "SELECT day, project, kind, target, worktree, runs, failed, reused, wall_ns, saved_ns,
-               saved_unknown, write_unknown, cpu_unknown, phases_unknown
-             FROM day_total ORDER BY day, project, kind, target, worktree",
-        )
-        .expect("totals");
+    let mut totals = reader.connection().prepare(KEPT_ROWS).expect("totals");
     let totals: std::collections::BTreeMap<_, [u64; 9]> = totals
         .query_map([], |row| {
             let n = |at: usize| {

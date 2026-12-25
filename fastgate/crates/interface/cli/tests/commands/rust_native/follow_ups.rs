@@ -177,7 +177,7 @@ fn a_source_whose_manifest_cargo_does_not_report_is_named_with_it() {
     let sample = project();
     // Without this, the folder is a project that the boundary checks too.
     set_app(&sample, &format!("{NATIVE}root: .\n"));
-    commit(sample.dir.path(), "one project");
+    crate::common::commit(sample.dir.path(), "one project");
     sample.write("src/shared/Cargo.toml", "[workspace]\n");
     sample.write("src/shared/extra.rs", "pub fn extra() {}\n");
     let doc = report(&sample, &["lint", "app.format"], 3);

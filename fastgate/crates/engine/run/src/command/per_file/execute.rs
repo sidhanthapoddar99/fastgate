@@ -88,6 +88,7 @@ impl Launch<'_> {
             },
             Err(fault) => Completed::stopped(*fault),
         };
+        // Every process of the file is seen to end before another file runs.
         let finished = self.launcher.finish();
         result.retired = finished.retire != Retire::Unknown;
         result.peak = finished.peak_bytes;

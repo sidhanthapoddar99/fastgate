@@ -1,5 +1,7 @@
 use super::*;
+use fastgate_base::fs::flock::{FileLock, open_lock_file};
 use fastgate_store::CacheShare;
+use std::time::{Duration, Instant};
 
 const LEASE: &str = "lease";
 
@@ -60,6 +62,41 @@ fn a_lost_worker_ends_what_the_run_graph_knows_too() {
     let log = written().expect("a graph");
     let name = b"the-lost-target";
     assert!(log.windows(name.len()).any(|text| text == name));
+}
+
+/// The marks end what the run graph knows too, so a process that is killed between the two leaves
+/// nothing that answers.
+#[test]
+fn a_lost_worker_ends_the_passes_before_the_graph_is_told() {
+    let (folder, home, project) = fixture();
+    let place = fastgate_store::run_graphs::Place {
+        project: &project,
+        common_git_dir: folder.path(),
+        prefix: "",
+    };
+    let writes = place.make(&home).expect("a folder").join("1-write");
+    ends(&home, &project, "run").note("lost", &BTreeMap::from([("t", false)]));
+    let store = Results::open_verdict(&home, &project).expect("a store");
+    let marks = store.folder().join("marks");
+    let marked = || std::fs::read_dir(&marks).is_ok_and(|mut marks| marks.next().is_some());
+    assert!(!marked());
+    let lock = open_lock_file(&writes).and_then(FileLock::exclusive);
+    let lock = lock.expect("nobody can write into the graph");
+    let first = std::thread::scope(|scope| {
+        let first = scope.spawn(|| {
+            let lock = lock;
+            let until = Instant::now() + Duration::from_millis(500);
+            while !marked() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            let first = marked();
+            drop(lock);
+            first
+        });
+        end_lost((&home, &project), LEASE, false);
+        first.join().expect("a look")
+    });
+    assert!(first);
 }
 
 /// A script can run two commands side by side under its lease, and stop one of them.

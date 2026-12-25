@@ -8,7 +8,7 @@
 use crate::Store;
 use crate::store::MIGRATIONS;
 use crate::timings::read::tests::{case, run, target};
-use crate::timings::{CaseRow, TargetRow, record, record_native};
+use crate::timings::{CaseRow, TargetRow, record};
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -122,37 +122,4 @@ fn the_prune_still_keeps_each_targets_last_runs() {
     assert_eq!(count("SELECT sum(cases) FROM case_set"), 24);
     assert_eq!(count("SELECT count(*) FROM target_run"), 6);
     assert_eq!(count("SELECT count(*) FROM run"), 2);
-}
-
-#[test]
-fn native_timings_compile_their_insert_and_trim_once_per_batch() {
-    let dir = tempfile::tempdir().expect("temp");
-    let path = dir.path().join("store.sqlite");
-    let mut store = Store::open_at(&path, MIGRATIONS).expect("open");
-    let seen = watch(&mut store);
-    let units = [("lint", 3), ("typecheck", 4), ("format", 5)];
-    record_native(&mut store, "p", units).expect("first");
-    let first = take(&seen);
-    assert_eq!(first.get("insert native_timing"), Some(&1), "{first:?}");
-    assert_eq!(first.get("delete native_timing"), Some(&1), "{first:?}");
-    for _ in 0..60 {
-        record_native(&mut store, "p", units).expect("next");
-        let next = take(&seen);
-        assert!(
-            !next.contains_key("insert native_timing") && next.len() <= 1,
-            "{next:?}"
-        );
-    }
-    let kept: i64 = store
-        .connection_mut()
-        .query_row(
-            "SELECT count(*) FROM native_timing WHERE unit = 'lint'",
-            [],
-            |r| r.get(0),
-        )
-        .expect("count");
-    assert_eq!(
-        i64::try_from(crate::timings::KEEP_RUNS).expect("small"),
-        kept
-    );
 }

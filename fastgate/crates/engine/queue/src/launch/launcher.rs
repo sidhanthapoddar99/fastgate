@@ -365,7 +365,7 @@ pub fn launcher(args: &[OsString]) -> i32 {
     } else {
         let queue = store.root_id();
         let opened = QueueFolder::open(queue);
-        match opened.and_then(|f| temp::sweep_queue(f.path(), queue).map(|()| f)) {
+        match opened.and_then(|f| temp::sweep(f.path()).map(|()| f)) {
             Ok(folder) => Some(folder),
             Err(e) => {
                 let _ = ack.line(&format!(

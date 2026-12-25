@@ -1,22 +1,17 @@
 use super::super::Launcher;
+use super::Said;
 use fastgate_store::logs::TextLog;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 const CAP: Duration = Duration::from_secs(30);
 
 fn launcher(root: &Path, wrap: &[String]) -> Launcher {
     let env = BTreeMap::from([("FG_ASKED".to_owned(), "seen".to_owned())]);
-    let log = std::fs::File::create(root.join("log")).expect("a log");
-    Launcher::with_log(
-        root,
-        wrap,
-        &env,
-        PathBuf::from("log"),
-        TextLog::new(log),
-        None,
-    )
+    let path = root.join("log");
+    let log = std::fs::File::create(&path).expect("a log");
+    Launcher::with_log(root, wrap, &env, path, TextLog::new(log), None)
 }
 
 fn words(text: &[&str]) -> Vec<String> {
@@ -52,4 +47,34 @@ fn an_initial_lookup_without_probes_or_fallback_starts_nothing() {
     let query = crate::language::ToolQuery::new("sh", ["-c", "touch asked"], dir.path());
     assert_eq!(launcher(dir.path(), &[]).ask_with(&query, None, None), None);
     assert!(!dir.path().join("asked").exists());
+}
+
+/// The plain child and the guard give one answer in one form, and only the guard tells how a
+/// question failed.
+#[test]
+fn a_question_that_no_plain_child_answers_goes_to_the_guard() {
+    if crate::test_process::reran() {
+        return;
+    }
+    let _adopting = fastgate_exec::process::owned::adopt_orphans().expect("the reaper");
+    let dir = tempfile::tempdir().expect("a folder");
+    fastgate_exec::process::owned::own_scratch(dir.path());
+    let said = |printed: &str, exit| Said {
+        printed: printed.to_owned(),
+        exit: Some(exit),
+    };
+    let asked = [
+        words(&["sh", "-c", "printf '%s\\n\\nend' \"$FG_ASKED\""]),
+        words(&["sh", "-c", "echo no; exit 3"]),
+    ];
+    let expected = [said("seen\n\nend\n", 0), said("no\n", 3)];
+    for wrap in [&[][..], &["env"]] {
+        let launcher = launcher(dir.path(), &words(wrap));
+        let each = launcher.ask_each(&asked, CAP).into_iter();
+        let each: Vec<Said> = each.map(|said| said.expect("it starts")).collect();
+        assert_eq!(each, expected, "{wrap:?}");
+        let one = launcher.ask(&asked[0], CAP).expect("it starts");
+        assert_eq!(one, expected[0], "{wrap:?}");
+        assert!(launcher.finish().faults.is_empty(), "{wrap:?}");
+    }
 }

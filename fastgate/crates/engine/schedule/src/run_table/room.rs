@@ -19,12 +19,14 @@ impl Table {
         })
     }
 
-    /// The slots and bytes that are free now, or once no case runs when not `now`.
+    /// The slots and bytes that are free now, or once no case runs when not `now`. What the running
+    /// build lacks is not free.
     pub(super) fn free(&self, now: bool) -> Room {
         let held = self.held(now);
+        let bytes = held.bytes.saturating_add(self.lacks_bytes());
         Room {
             slots: self.slots.saturating_sub(held.slots),
-            bytes: self.allowance.memory.saturating_sub(held.bytes),
+            bytes: self.allowance.memory.saturating_sub(bytes),
             ..Room::default()
         }
     }

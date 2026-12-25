@@ -5,7 +5,6 @@ mod told;
 
 use crate::model::*;
 use crate::{Answer, Folded, RunGraph};
-use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use std::collections::{BTreeSet, HashMap};
 
@@ -185,12 +184,9 @@ impl RunGraph for Judge {
         let sql = "select 1 from outcome o join work w on w.print = o.work
             join scope s on s.print = w.scope join name n on n.id = w.name
             where o.work = ?1 and o.proof = ?2 and o.asked = ?3 and o.state = 0
-              and o.complete is not 0 and o.started > max(s.last_red, n.withdrawn)
-              and not exists (select 1 from attempt a where a.open and a.scope = w.scope
-                              and a.started is not ?4)";
+              and o.complete is not 0 and o.started > max(s.last_red, n.withdrawn)";
         let holds = |c: &Chosen| {
-            let mine = c.mine.map_or(Value::Null, |m| Value::Integer(m.0 as i64));
-            self.one(sql, params![c.work.0, c.proof.0, c.asked.0, mine])
+            self.one(sql, params![c.work.0, c.proof.0, c.asked.0])
                 .is_some()
         };
         Ok(chosen.iter().map(holds).collect())

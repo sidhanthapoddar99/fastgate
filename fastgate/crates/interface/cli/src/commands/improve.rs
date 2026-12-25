@@ -1,5 +1,6 @@
-//! `fastgate improve`: the project's suggestions followed over time, each with how often it was
-//! seen and where it stands, and `fastgate improve set`, which saves where one stands.
+//! `fastgate improve`: the project's suggestions, worked out from its newest runs and followed over
+//! time, each with how often it was seen and where it stands, and `fastgate improve set`, which
+//! saves where one stands.
 
 mod list;
 pub(super) mod live;
@@ -12,7 +13,8 @@ use clap::builder::PossibleValuesParser;
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_analytics::insights::{self, track};
 use fastgate_diag::{Diagnostic, codes::cli::USAGE};
-use fastgate_status::Tracked;
+use fastgate_status::{Tracked, advice::configured};
+use fastgate_store::{Home, ProjectId};
 use list::List;
 use text::text;
 
@@ -32,7 +34,7 @@ pub(crate) const SPEC: Spec = Spec {
                 },
                 Example {
                     run: "fastgate improve --all",
-                    does: "Also the suggestions that the last gate no longer found, and those with no measured gain",
+                    does: "Also the suggestions that the newest runs no longer show, and those with no measured gain",
                 },
                 Example {
                     run: "fastgate improve --config .fastgate/fastgate.yaml",
@@ -91,11 +93,13 @@ fn command() -> Command {
              much earlier the runs of the last 7 days would have ended at most without the target, \
              or what it cost that a target got slower. A suggestion about a single long test \
              counts at most what splitting it wins. \
-             A suggestion that the last gate did not find any more, and one with no measured gain, \
+             A suggestion that the newest runs do not show any more, and one with no measured gain, \
              is only counted. --all lists them too, and --json holds them always. One that a person \
-             marked stays in the list while a gate finds it. \
-             Each gate stores its suggestions, and fastgate follows them over time. It calls one \
-             fixed once ten refreshes in a row miss it, unless a person set it dropped or fixed; \
+             marked stays in the list while the runs show it. \
+             Each run and gate stores what it measured. fastgate looks for suggestions in that when \
+             somebody asks: here, on the Improve page, or at a terminal after a run's verdict. It \
+             follows them over time, and calls one fixed once ten runs and gates in a row ended \
+             without it, unless a person set it dropped or fixed; \
              one a person called fixed that comes back reads not-addressed. One reads gone when \
              another version of fastgate than the one that last found it stopped finding it. Each \
              names its first and its last run, by its version of fastgate and the ID that \
@@ -107,7 +111,7 @@ fn command() -> Command {
             Arg::new("all")
                 .long("all")
                 .action(ArgAction::SetTrue)
-                .help("List also what the last gate no longer found and what has no measured gain [default: only how many there are]"),
+                .help("List also what the newest runs no longer show and what has no measured gain [default: only how many there are]"),
         )
         .subcommand(
             Command::new("set")
@@ -132,11 +136,13 @@ fn run(_: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let loaded = selection::load(m)?;
     let project = runview::project_id(&loaded)?;
     let located = fastgate_store::locate()?;
+    // Before a status is set, because the runs so far say nothing against a new `fixed`. What only
+    // reads makes no home.
+    if let Some(home) = Home::existing(&located)? {
+        insights::refresh(&home, &project, configured(&loaded));
+    }
     let set = match m.subcommand() {
-        Some(("set", sub)) => {
-            let home = fastgate_store::Home::open(&located)?;
-            Some(set(&home, &project, sub)?)
-        }
+        Some(("set", sub)) => Some(set(&Home::open(&located)?, &project, sub)?),
         _ => None,
     };
     let list = List::of(&located.path, &project)?;
@@ -156,11 +162,7 @@ fn run(_: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
 }
 
 /// Saves the status the command line names, or says why it cannot.
-fn set(
-    home: &fastgate_store::Home,
-    project: &fastgate_store::ProjectId,
-    m: &ArgMatches,
-) -> Result<Tracked, Failure> {
+fn set(home: &Home, project: &ProjectId, m: &ArgMatches) -> Result<Tracked, Failure> {
     let id = m.get_one::<String>("id").expect("the id is required");
     let word = m
         .get_one::<String>("status")

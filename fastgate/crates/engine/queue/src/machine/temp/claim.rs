@@ -193,12 +193,10 @@ fn free(path: &Path) -> io::Result<bool> {
     }
 }
 
-/// Whether `id` names a run's folder: a number as [`Claim::reserve`] writes it, or the random ID
-/// that earlier versions of fastgate gave, whose leftovers are swept too.
+/// Whether `id` names a run's folder: a number as [`Claim::reserve`] writes it.
 fn is_run(id: &str) -> bool {
     id.parse::<u32>()
         .is_ok_and(|number| number < MOST && number.to_string() == id)
-        || is_uuid(id)
 }
 
 pub(super) fn sweep_one(root: &OwnedFd, marker: &OsStr, boot: &str) -> io::Result<()> {

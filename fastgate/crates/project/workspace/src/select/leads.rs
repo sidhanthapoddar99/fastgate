@@ -3,8 +3,8 @@
 //!
 //! The routes are the units whose selection runs the work: the target itself, each boundary that it
 //! follows, and the parts of a `parts` target. The kinds are what can select a unit: boundaries,
-//! `reads`, `rewrites`, and the inputs of its steps and resources. [`led`] takes a [`Target`] apart
-//! by name, so a new kind does not compile until it has a place here.
+//! `reads`, `rewrites`, and the inputs of its recipes and resources. [`led`] takes a [`Target`]
+//! apart by name, so a new kind does not compile until it has a place here.
 
 use crate::select::model::{Model, Pattern, Target};
 use crate::select::reach::reach;
@@ -23,7 +23,7 @@ pub struct Led {
     /// What selects it through a part of it: what the part reads or writes again, and what its steps
     /// and resources are made from.
     pub beside: Vec<Pattern>,
-    /// What its own steps and resources are made from. Each of them holds the content of its
+    /// What its own recipes and resources are made from. Each of them holds the content of its
     /// files, so a key asks for these files nowhere else.
     pub held: Vec<Pattern>,
 }
@@ -71,7 +71,7 @@ pub struct Suite {
     pub parts: Vec<String>,
     /// The rules that lead to it and to none of its parts.
     pub rules: BTreeSet<usize>,
-    /// What it reads or writes again, without the globs by which a part counts ignored files too.
+    /// What it reads or writes again, without the globs of the parts.
     pub reads: Vec<Pattern>,
     /// Those of its reads that it writes again. Its parts are what runs, so one of them does.
     pub rewrites: Vec<Pattern>,
@@ -195,13 +195,14 @@ fn suite(led: &BTreeMap<String, Led>, name: &str, parts: &[String]) -> Suite {
     let held = || parts.iter().filter_map(|part| led.get(part));
     let held_rules: BTreeSet<usize> = held().flat_map(|part| part.rules.clone()).collect();
     let of = &led[name];
+    let counted = || held().flat_map(Led::globs);
     Suite {
         parts: parts.to_vec(),
         rules: of.rules.difference(&held_rules).copied().collect(),
-        reads: beside(of.named(), held().flat_map(Led::globs)),
-        rewrites: beside(of.rewrites.iter(), held().flat_map(Led::globs)),
+        reads: beside(of.named(), counted()),
+        rewrites: beside(of.rewrites.iter(), counted()),
         held_rules,
-        held: held().flat_map(Led::globs).cloned().collect(),
+        held: counted().cloned().collect(),
     }
 }
 

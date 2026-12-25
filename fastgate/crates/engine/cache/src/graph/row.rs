@@ -4,13 +4,14 @@ mod facts;
 
 pub use facts::{Facts, RunFact};
 
+use super::held::Held;
 use super::numbers::{Kind, Role};
 use super::question::{List, PassSide};
 use super::work::{Work, first_half, print_of};
 use crate::files::Files;
 use crate::input::InputStamp;
 use crate::key::feed;
-use crate::ordinary::{CaseNames, VerdictKey, input_role, of_the_system};
+use crate::ordinary::{CaseNames, Cases, PassCounts, VerdictKey, input_role, of_the_system};
 use fastgate_graph::{Print, State};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -161,6 +162,25 @@ pub struct Origin {
     pub marks: Option<u64>,
 }
 
+/// What a run tells of a green that answers it, beside the list of what that found.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Verdict {
+    pub counts: PassCounts,
+    /// What a later run compares with its own cases. `None` for a check, which names the files that it
+    /// covered in the list.
+    pub cases: Option<Cases>,
+    /// For a green of some cases, the places of the filter's texts that took none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_over: Vec<usize>,
+}
+
+impl std::fmt::Debug for Verdict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let PassCounts { passed, skipped } = self.counts;
+        write!(f, "{passed} passed and {skipped} skipped")
+    }
+}
+
 /// A file that a result rests on and that the work does not hold.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Rest {
@@ -221,6 +241,8 @@ pub struct Row {
     pub(super) origin: Origin,
     pub(super) facts: Facts,
     pub(super) pass: Option<PassSide>,
+    pub(super) verdict: Option<Verdict>,
+    pub(super) held: Option<Held>,
     /// What the files were that it ran over.
     pub(super) over: Option<Over>,
     /// Whether another process says later that it counts.
@@ -253,6 +275,8 @@ impl Row {
             origin,
             facts: Facts::default(),
             pass: None,
+            verdict: None,
+            held: None,
             over: None,
             waits: false,
             expects: None,
@@ -285,6 +309,22 @@ impl Row {
     #[must_use]
     pub fn with_pass(mut self, pass: PassSide) -> Self {
         self.pass = Some(pass);
+        self
+    }
+
+    /// What answers a later run from this green.
+    #[must_use]
+    pub fn with_verdict(mut self, verdict: Verdict) -> Self {
+        self.verdict = Some(verdict);
+        self
+    }
+
+    /// The build folder of the checkout at `root` holds the build of the tests while each of the files
+    /// `signs` has the content of its digest.
+    #[must_use]
+    pub fn held_by(mut self, root: &Path, signs: &[(PathBuf, [u8; 32])]) -> Self {
+        let real = fastgate_base::path::canonical(root).ok();
+        self.held = Held::new(real.as_deref().unwrap_or(root), signs);
         self
     }
 

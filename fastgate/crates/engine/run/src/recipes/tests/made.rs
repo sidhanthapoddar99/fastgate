@@ -10,8 +10,8 @@ fn a_link_into_a_tools_cache_counts_by_where_it_leads() {
     if crate::test_process::reran() {
         return;
     }
-    let recipe = "run:\n  - [sh, -c, 'echo view >> RAN; mkdir -p view; cp in view/own; \
-                  ln -sfn ../node_modules/one view/package; ln -sfn ../shared view/shared']\n\
+    let recipe = "run: [[sh, -c, 'echo view >> RAN; mkdir -p view; cp in view/own; \
+                  ln -sfn ../node_modules/one view/package; ln -sfn ../shared view/shared']]\n\
                   reads: [in]\nwrites: ['view/**']\n";
     let files = [
         ("in", "1\n"),
@@ -21,7 +21,7 @@ fn a_link_into_a_tools_cache_counts_by_where_it_leads() {
         ("shared/node_modules/a", "1\n"),
         (".gitignore", "/node_modules/\n/view/\n"),
     ];
-    let project = Project::new(&[("view", recipe.into())], "view", &files);
+    let project = Project::new(&[("view", recipe.to_owned())], "view", &files);
     assert_eq!(project.make(), ["view"]);
     let made = project.with(None, |blocks| blocks.made_for("all.t", &Moment::default()));
     let made: Vec<_> = made.iter().map(String::as_str).collect();
@@ -44,18 +44,14 @@ fn a_record_that_is_too_large_costs_only_its_own_recipe() {
         return;
     }
     // 5,200 names of 3,400 letters.
-    let large = "run:\n  - [sh, -c, 'echo large >> RAN; d=$(printf %0200d 0); \
+    let large = "run: [[sh, -c, 'echo large >> RAN; d=$(printf %0200d 0); \
                  for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17; do mkdir -p large/$d; \
-                 cd large/$d; done 2>/dev/null; touch $(seq 5200)']\n\
+                 cd large/$d; done 2>/dev/null; touch $(seq 5200)']]\n\
                  reads: [in]\nwrites: ['large/**']\n";
-    let small = "recipes: [large]\nrun:\n  - [sh, -c, 'echo small >> RAN; cp in small']\n\
+    let small = "recipes: [large]\nrun: [[sh, -c, 'echo small >> RAN; cp in small']]\n\
                  reads: [in]\nwrites: [small]\n";
-    let files = [("in", "1\n"), ("beside", "1\n")];
-    let project = Project::new(
-        &[("large", large.into()), ("small", small.into())],
-        "small",
-        &files,
-    );
+    let recipes = [("large", large.to_owned()), ("small", small.to_owned())];
+    let project = Project::new(&recipes, "small", &[("in", "1\n"), ("beside", "1\n")]);
     assert_eq!(project.make(), ["large", "small"]);
     project.write("beside", "2\n");
     let why = &project.due()[0].1;

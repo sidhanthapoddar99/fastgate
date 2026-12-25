@@ -48,11 +48,7 @@ pub fn default_deadline() -> Instant {
     Instant::now() + if asked { AT_STOP } else { PLACEMENT }
 }
 
-/// busctl has its own method timeout. Give it the same budget as the process supervisor.
-pub fn busctl_timeout(end: Instant) -> String {
-    format!("--timeout={}", bus_timeout(end))
-}
-
+/// A client has its own time limit for a call. Give it the same budget as the process supervisor.
 fn bus_timeout(end: Instant) -> String {
     let nanos = end.saturating_duration_since(Instant::now()).as_nanos();
     // A zero timeout selects systemd's default. Round up for the native client, while the
@@ -65,7 +61,28 @@ pub fn run_until(
     capture: Capture,
     end: Instant,
 ) -> io::Result<(ExitStatus, Vec<u8>)> {
-    run_tracked_until(cmd, capture, end).map_err(RunError::into_io)
+    if end <= Instant::now() {
+        return Err(elapsed());
+    }
+    let mut command = std::mem::replace(cmd, Command::new("/bin/false"));
+    command
+        .env("SYSTEMD_BUS_TIMEOUT", bus_timeout(end))
+        .stdout(if matches!(capture, Capture::Stdout) {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stderr(if matches!(capture, Capture::Stderr) {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        });
+    let mut child = spawn(command, end)?;
+    let result = collect(&mut child, capture, end);
+    if result.is_err() {
+        stop(child);
+    }
+    result
 }
 
 /// Keep the diagnostics of a busctl child on its default stderr format for reply matching.
@@ -86,28 +103,6 @@ pub fn plain_busctl_stderr(cmd: &mut Command) {
     }
 }
 
-/// busctl exits 1 after a single `Call failed: <message>` line when the manager answers with an
-/// error. Callers must still recognize a specific pre-job message.
-pub fn manager_refusal(status: ExitStatus, stderr: &[u8]) -> Option<&str> {
-    only_error_line(status, stderr)?.strip_prefix("Call failed: ")
-}
-
-/// busctl writes one of these lines when it finds no bus, so it sent no request.
-pub fn bus_connect_refusal(status: ExitStatus, stderr: &[u8]) -> Option<&str> {
-    only_error_line(status, stderr).filter(|line| {
-        line.starts_with("Failed to connect to user scope bus via ")
-            || line.starts_with("Failed to connect to bus: ")
-    })
-}
-
-fn only_error_line(status: ExitStatus, stderr: &[u8]) -> Option<&str> {
-    let mut lines = std::str::from_utf8(stderr).ok()?.trim().lines();
-    match (lines.next(), lines.next()) {
-        (Some(line), None) if status.code() == Some(1) => Some(line),
-        _ => None,
-    }
-}
-
 /// The unit named by systemd's refusal of a manual start or stop.
 pub fn manual_job_refusal(message: &str) -> Option<&str> {
     message
@@ -115,35 +110,6 @@ pub fn manual_job_refusal(message: &str) -> Option<&str> {
         .strip_suffix(
             " may be requested by dependency only (it is configured to refuse manual start/stop).",
         )
-}
-
-pub fn run_tracked_until(
-    cmd: &mut Command,
-    capture: Capture,
-    end: Instant,
-) -> Result<(ExitStatus, Vec<u8>), RunError> {
-    if end <= Instant::now() {
-        return Err(RunError::NotSpawned(elapsed()));
-    }
-    let mut command = std::mem::replace(cmd, Command::new("/bin/false"));
-    command
-        .env("SYSTEMD_BUS_TIMEOUT", bus_timeout(end))
-        .stdout(if matches!(capture, Capture::Stdout) {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stderr(if matches!(capture, Capture::Stderr) {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        });
-    let mut child = spawn_tracked(command, end, || true)?;
-    let result = collect(&mut child, capture, end);
-    if result.is_err() {
-        stop(child);
-    }
-    result.map_err(RunError::Unconfirmed)
 }
 
 fn collect(child: &mut Child, capture: Capture, end: Instant) -> io::Result<(ExitStatus, Vec<u8>)> {
@@ -220,18 +186,10 @@ pub fn spawn(cmd: Command, deadline: Instant) -> io::Result<Child> {
 
 /// Check permission on the bounded spawn worker just before invoking the operating system.
 pub fn spawn_if(
-    cmd: Command,
-    deadline: Instant,
-    permitted: impl FnOnce() -> bool + Send + 'static,
-) -> io::Result<Child> {
-    spawn_tracked(cmd, deadline, permitted).map_err(RunError::into_io)
-}
-
-fn spawn_tracked(
     mut cmd: Command,
     deadline: Instant,
     permitted: impl FnOnce() -> bool + Send + 'static,
-) -> Result<Child, RunError> {
+) -> io::Result<Child> {
     spawn_with(
         deadline,
         |work| {
@@ -259,9 +217,9 @@ fn spawn_with(
     deadline: Instant,
     dispatch: impl FnOnce(Box<dyn FnOnce() + Send>) -> io::Result<()>,
     launch: impl FnOnce() -> io::Result<Child> + Send + 'static,
-) -> Result<Child, RunError> {
+) -> io::Result<Child> {
     if Instant::now() >= deadline {
-        return Err(RunError::NotSpawned(elapsed()));
+        return Err(elapsed());
     }
     let (send, recv) = std::sync::mpsc::sync_channel(0);
     let permission = Arc::new(AtomicBool::new(true));
@@ -276,19 +234,18 @@ fn spawn_with(
         if let Err(std::sync::mpsc::SendError(Ok(child))) = send.send(child) {
             stop(child);
         }
-    }))
-    .map_err(RunError::NotSpawned)?;
+    }))?;
     let child = match recv.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-        Ok(result) => result.map_err(RunError::NotSpawned)?,
-        Err(_) if permission.swap(false, Ordering::AcqRel) => {
-            // The worker had not taken permission. It can no longer spawn the client.
-            return Err(RunError::NotSpawned(elapsed()));
+        Ok(result) => result?,
+        Err(_) => {
+            // A worker that had not taken permission yet can no longer spawn the client.
+            permission.store(false, Ordering::Release);
+            return Err(elapsed());
         }
-        Err(_) => return Err(RunError::Unconfirmed(elapsed())),
     };
     if Instant::now() >= deadline {
         stop(child);
-        return Err(RunError::Unconfirmed(elapsed()));
+        return Err(elapsed());
     }
     Ok(child)
 }
@@ -430,7 +387,7 @@ mod tests {
             || panic!("the expired manager client was invoked"),
         )
         .expect_err("the caller times out before the worker is released");
-        assert!(matches!(error, RunError::NotSpawned(e) if e.kind() == io::ErrorKind::TimedOut));
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
         release.send(()).expect("resume the delayed worker");
         worker
             .expect("worker dispatched")

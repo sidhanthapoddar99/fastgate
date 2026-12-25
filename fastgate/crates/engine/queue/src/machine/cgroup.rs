@@ -179,10 +179,6 @@ pub(crate) fn own_in_tree() -> fastgate_diag::Result<Option<PathBuf>> {
 /// Whether this host keeps processes in a cgroup tree.
 const HOST_HAS_TREE: bool = cfg!(target_os = "linux");
 
-pub(crate) fn process(pid: u32) -> fastgate_diag::Result<PathBuf> {
-    crate::machine::units::systemd::cgroup::of_process(pid).map_err(unread)
-}
-
 /// A cgroup file's read failure, which names the file, as this module's diagnostic.
 fn unread(cause: String) -> Box<fastgate_diag::Diagnostic> {
     fastgate_diag::Diagnostic::error(&fastgate_diag::codes::queue::MACHINE_UNREADABLE, cause)

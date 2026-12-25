@@ -15,7 +15,7 @@ impl Pending {
         inventory.hash(&mut hash);
         std::mem::discriminant(cause).hash(&mut hash);
         match cause {
-            Reason::Lock { name } | Reason::Slot { name, .. } => name.hash(&mut hash),
+            Reason::Slot { name, .. } => name.hash(&mut hash),
             Reason::Cgroup { dir, .. } => dir.hash(&mut hash),
             Reason::ShareMemory { checkout, .. } => checkout.hash(&mut hash),
             Reason::BehindAlone { run } => run.hash(&mut hash),

@@ -4,6 +4,7 @@ pub(crate) mod by_days;
 pub(crate) mod daily;
 mod inspect;
 pub(crate) mod old_builds;
+pub(crate) mod old_servers;
 
 use super::load_args::HOME_VAR;
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};

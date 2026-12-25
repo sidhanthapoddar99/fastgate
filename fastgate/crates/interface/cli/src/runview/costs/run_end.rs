@@ -13,7 +13,7 @@ const WORTH_MS: u64 = 5_000;
 impl Costs {
     /// The work that set the end, and the same in words. `None` where it was short, where only one
     /// work ran, which the verdict tells whole, and for a run that was stopped.
-    pub(crate) fn end_set_by(&self) -> Option<Value> {
+    pub(super) fn end_set_by(&self) -> Option<Value> {
         of(&self.command, &self.records)
     }
 }

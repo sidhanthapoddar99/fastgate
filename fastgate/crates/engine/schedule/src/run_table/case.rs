@@ -33,6 +33,7 @@ impl Table {
         let mut now = self.free(true);
         now.bytes = self.allowance.memory.saturating_add(self.lent);
         now.bytes = now.bytes.saturating_sub(self.held(true).bytes);
+        now.bytes = now.bytes.saturating_sub(self.lacks_bytes());
         let beyond = now.slots == 0 && job.is_none() && self.may_go_beyond(next);
         now.slots += u32::from(beyond);
         // A process counts for less than it takes only so that no thread of the run stays idle, and
@@ -126,7 +127,7 @@ impl Table {
         let first = |(place, (member, next, _)): &(&u32, &(String, Next, u64))| {
             self.turn_of(member, **place, *next)
         };
-        let starts = idle && self.keeper().is_none();
+        let starts = idle && self.keeper().is_none() && self.lacks_jobs() == 0;
         let could = |(_, (_, next, _)): &(&u32, &(String, Next, u64))| !self.sits_out(*next);
         let waits = self.waiting.iter().filter(|waits| starts && could(waits));
         let waits = waits.max_by_key(first);

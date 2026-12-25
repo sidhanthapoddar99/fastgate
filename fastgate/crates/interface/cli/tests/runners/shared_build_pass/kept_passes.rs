@@ -7,7 +7,7 @@ use super::{
     assert_one_stale_warning, groups, stale_cause,
 };
 use crate::common::cargo::write_crate;
-use crate::common::{target, write};
+use crate::common::{assert_reused, target, write};
 
 /// Whoever builds for the group must name its compiler for the others. Their cases start as soon as
 /// Cargo ends, and the question must not end them.
@@ -35,6 +35,60 @@ fn naming_the_compiler_for_another_check_leaves_running_cases_alone() {
         .as_str()
         .unwrap_or("");
     assert!(note.contains("a verified pass was stored"), "{doc}");
+}
+
+#[test]
+fn serial_run_stores_every_cacheable_pass_in_one_run() {
+    let names: Vec<String> = (1..=6).map(|i| format!("t{i:02}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let checks: Vec<String> = names.iter().map(|name| format!("rust.{name}")).collect();
+    let checks: Vec<&str> = checks.iter().map(String::as_str).collect();
+    let prep = "run: ['true']\n";
+    let all_groups = format!(
+        "{}{}",
+        groups(&names[..2], ", recipes: [prep]"),
+        groups(&names[2..], "")
+    );
+    let mut crates = vec![("mathlib", "", PASS_3)];
+    crates.extend(
+        names
+            .iter()
+            .map(|name| (*name, USES_MATHLIB, LEAF2_ASSERT_3)),
+    );
+    let checkout =
+        Checkout::with_recipes(&[("recipes/prep.yaml", prep)], &all_groups, &crates, |_| {})
+            .one_thread();
+    let args = [&["--why"], &*checks].concat();
+
+    let (first, exit1) = checkout.run(&args);
+    assert_eq!(exit1, 0, "{first}");
+    assert_no_stale_warning(&first);
+    // One build for the two targets that need the recipe, one for the rest.
+    let builds = checkout.builds();
+    assert_eq!(builds.len(), 2, "{builds:?}");
+
+    let stored = checks[2..]
+        .iter()
+        .filter(|name| {
+            target(&first, name)["cache"]["why"]
+                .as_str()
+                .unwrap_or("")
+                .contains("a verified pass was stored")
+        })
+        .count();
+    assert_eq!(
+        stored, 4,
+        "all four cacheable targets in a serial run must store passes in run 1: {first}"
+    );
+
+    let asked = checkout.metadata().len();
+    let (second, exit2) = checkout.run(&args);
+    assert_eq!(exit2, 0, "{second}");
+    assert_reused(&second, &checks[2..]);
+    // Only the two fresh leaf workers beside the coordinator ask Cargo; the four targets whose
+    // passes are reused take the coordinator's answers.
+    let asked = checkout.metadata().len() - asked;
+    assert!(asked <= 6, "{asked} questions, two targets ran: {second}");
 }
 
 #[test]

@@ -116,8 +116,8 @@ pub enum Why {
     Follows { name: String },
 }
 
-/// How a target's pass counts a file that no boundary or read of the config leads from: one that Git
-/// never lists, or a changed path.
+/// What no boundary or read of the config leads from: how a target's pass counts a file that Git
+/// never lists, or a changed path, and that the target is not green.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Unseen {
     /// The config names ignored files for the target, so a new one may count.
@@ -132,6 +132,9 @@ pub enum Unseen {
     Reach,
     /// A build of the target read the changed path, which its boundaries and reads leave out.
     Compiled,
+    /// No change leads there, and nothing says that the target is green: its last end in this
+    /// checkout was not. `since_ms` is when the first of those ends was, in milliseconds since 1970.
+    NotGreen { since_ms: i64 },
 }
 
 /// A path or input label with no earlier state and the targets that consume it.
@@ -180,7 +183,7 @@ pub struct PathTrace {
 }
 
 impl PathTrace {
-    /// Leaves out the readers of the targets on another rung.
+    /// Leaves out the readers on another rung.
     pub(in crate::select) fn keep_rung(&mut self, model: &Model, rung: Rung) {
         let kept = |name: &str| model.targets[name].rung == rung;
         self.readers.retain(|(name, _)| kept(name));

@@ -117,7 +117,6 @@ impl Project {
     pub(super) fn boundary(&self, app: &str) {
         self.config(&[("boundaries/app.yaml", app)]);
     }
-
     /// The project with its Rust package in the folder `app`, so nothing beside that folder is its
     /// own.
     pub(super) fn in_app(self) -> Self {

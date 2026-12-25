@@ -16,14 +16,15 @@ fn succeeds(actual: &Registration, prior: &Registration) -> bool {
 }
 
 impl Lease {
-    /// Add a handle only under this grant's locked registration. The service owner
-    /// interprets the opaque handle and verifies its retirement.
-    pub fn register_service(&self, handle: String) -> Result<()> {
+    /// Add a handle only under this grant's locked registration.
+    #[cfg(test)]
+    pub(crate) fn register_service(&self, handle: String) -> Result<()> {
         self.change_service("", usize::MAX, None, Some(&handle))
     }
 
     /// Claim a slot, replace an intent with a verified identity, or forget an
-    /// individually retired service. None of these changes releases grant memory.
+    /// individually retired service. The service owner interprets the opaque handles and verifies
+    /// their retirement. None of these changes releases grant memory.
     pub fn change_service(
         &self,
         prefix: &str,
@@ -109,29 +110,15 @@ impl Lease {
         let store = self.store();
         let _lock = store.admission()?;
         let launch = store.registered_launch(&self.registration())?;
-        if !launch.external_services.is_empty() {
-            self.absent(
-                &launch,
+        if !launch.external_services.is_empty()
+            && !matches!(store.launch_presence(&launch), Presence::Absent)
+        {
+            return Err(unknown(
+                self.run(),
                 "external services retained until the worker tree exits",
-            )?;
+            ));
         }
         Ok(launch.external_services)
-    }
-
-    /// Fails unless every process of the run's worker is proved gone, for a starter that cleans up
-    /// what the worker left while it still holds the grant.
-    pub fn prove_worker_ended(&self) -> Result<()> {
-        let store = self.store();
-        let _lock = store.admission()?;
-        let launch = store.registered_launch(&self.registration())?;
-        self.absent(&launch, "its worker's processes are not proved gone")
-    }
-
-    fn absent(&self, launch: &LaunchRecord, why: &str) -> Result<()> {
-        match self.store().launch_presence(launch) {
-            Presence::Absent => Ok(()),
-            _ => Err(unknown(self.run(), why)),
-        }
     }
 }
 
@@ -165,7 +152,8 @@ impl Store {
     }
 
     /// Recoverable services after both the starter lock and the worker tree are gone.
-    pub fn abandoned_services(&self) -> Result<Vec<(Registration, BTreeSet<String>)>> {
+    #[cfg(test)]
+    pub(crate) fn abandoned_services(&self) -> Result<Vec<(Registration, BTreeSet<String>)>> {
         self.abandoned_services_matching("")
     }
 
@@ -346,6 +334,16 @@ impl Store {
                 "service worker retirement is unverified",
             )),
         }
+    }
+
+    /// Whether `registration` is among the leases set aside.
+    fn archived_registration(&self, registration: &Registration) -> Result<bool> {
+        let archived = self
+            .dir("retired")
+            .join(format!("{}.json", registration.run));
+        Ok(self
+            .read_lease(&archived)?
+            .is_some_and(|lease| lease.ticket.registration() == *registration))
     }
 
     /// A remote engine may outlive the local boot. Read the original registration

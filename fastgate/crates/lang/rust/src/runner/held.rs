@@ -87,6 +87,14 @@ impl<'b> Held<'b> {
         }
     }
 
+    /// The files that say that the folder holds this build, each with the digest of its content then.
+    /// The target of the run that made the build may be about to write them.
+    pub(super) fn signs(&self) -> Vec<(PathBuf, [u8; 32])> {
+        let notes = self.builds.made(&self.build_dir);
+        let signs = notes.map(|notes| notes.signs(KIND, &self.name, &self.checkout));
+        signs.unwrap_or_default()
+    }
+
     /// Forgets the build, because another part of it does not compile now: until it builds again, a
     /// run of one part is quicker alone.
     pub(super) fn forget(&self) {

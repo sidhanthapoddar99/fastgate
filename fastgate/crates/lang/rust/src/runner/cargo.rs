@@ -6,6 +6,7 @@ mod loader;
 use super::ids::rust_binary_id;
 use super::shared::turn::Funded;
 use super::{DocPackage, incomplete, remaining};
+use crate::cargo_files::is_library;
 use crate::jobs::Funding;
 use crate::metadata::Query;
 use crate::metadata::runner::{Metadata, Package};
@@ -87,21 +88,8 @@ impl Metadata {
             .picked(ctx, build, deadline)?
             .into_values()
             .filter(|package| {
-                package.targets.iter().any(|target| {
-                    target.doctest
-                        || doc_only
-                            && target.kind.iter().any(|kind| {
-                                matches!(
-                                    kind.as_str(),
-                                    "lib"
-                                        | "rlib"
-                                        | "dylib"
-                                        | "proc-macro"
-                                        | "cdylib"
-                                        | "staticlib"
-                                )
-                            })
-                })
+                let mut targets = package.targets.iter();
+                targets.any(|target| target.doctest || doc_only && is_library(&target.kind))
             })
             .map(|package| DocPackage {
                 spec: package.id.clone(),

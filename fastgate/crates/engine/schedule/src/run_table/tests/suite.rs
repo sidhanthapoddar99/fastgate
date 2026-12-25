@@ -87,7 +87,7 @@ fn split_suite_leaves_one_slot_free_while_rust_compiles_or_starts() {
         each: EACH,
         beside: EACH,
         yields: false,
-        grows: true,
+        grows: Grows::Perhaps,
     };
     assert!(starts(&mut table, "rust", long(2, compile)));
     assert_eq!(goes_on(&mut table, "pytest", 8), 7, "compiling Rust keeps one");

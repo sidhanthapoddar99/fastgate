@@ -33,6 +33,8 @@ pub(super) fn machine(dir: &Path) -> Option<String> {
     dir.ancestors().find_map(|dir| machines.get(dir)).cloned()
 }
 
+/// No-op: every fixture home already uses `fastgate.yaml`.
+pub(super) fn home_beside(_dir: &Path, _home: &Path) {}
 impl Sample {
     /// A sample with these files as its config, which are not committed yet.
     #[track_caller]

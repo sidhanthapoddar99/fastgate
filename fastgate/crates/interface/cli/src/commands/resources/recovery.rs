@@ -1,14 +1,14 @@
 //! Recover one registration at a time. A later stop must never overlap
 //! a surviving helper from an interrupted collector.
 mod admission;
+mod ending;
 mod helper;
 mod stuck;
-mod worker;
 use super::fault;
 use crate::frame::spec::{Failure, Outcome};
 use crate::frame::usage_error::quote;
 pub(in crate::commands) use admission::for_admission;
-pub(in crate::commands) use worker::{finish, with_launch_error};
+pub(in crate::commands) use ending::{finish, with_launch_error};
 use fastgate_diag::{Diagnostic, codes::queue::COMMAND_NOT_RUN};
 use fastgate_exec::process::capture::Session;
 use fastgate_queue::Store;

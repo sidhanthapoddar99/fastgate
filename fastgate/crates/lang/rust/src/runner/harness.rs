@@ -243,7 +243,7 @@ fn list(
     args.extend_from_slice(flags(ctx));
     let launcher = ctx.launcher;
     let folder = launcher.native_case_folder(ctx.folder, "rust")?;
-    // Listing runs the tests' own code, so it reaches no database when the target has a service.
+    // Listing runs the tests' own code, so it reaches no database when the target has services.
     let none = (!ctx.run.resources.is_empty()).then(|| Copy::none(&launcher.launch_env()));
     let output = launcher.native_case(NativeCase {
         cwd: &binary.cwd,
@@ -321,11 +321,14 @@ impl Completed {
 }
 
 impl Case {
-    /// Runs the case until `deadline`, at a `low` priority or not. It also says what became of its
-    /// process.
-    pub(super) fn run(&self, ctx: &RunCtx<'_>, when: (Instant, bool)) -> (Completed, Ended) {
+    /// Runs the case, a `guest` at a low priority, and also says what became of its process.
+    pub(super) fn run(
+        &self,
+        ctx: &RunCtx<'_>,
+        (deadline, guest): (Instant, bool),
+    ) -> (Completed, Ended) {
         let mut ended = Ended::NotStarted;
-        let done = match self.execute(ctx, when, &mut ended) {
+        let done = match self.execute(ctx, (deadline, guest), &mut ended) {
             Ok(row) => {
                 if row.reported != Reported::Passed {
                     ctx.launcher.note(&row.log_block());

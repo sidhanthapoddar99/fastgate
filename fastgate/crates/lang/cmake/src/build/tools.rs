@@ -6,6 +6,8 @@ use crate::changes::{Stamp, now};
 use crate::folder::Record;
 use crate::project::{found, start};
 use crate::sharing;
+use fastgate_diag::Diagnostic;
+use fastgate_run::process::Said;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::Read;
@@ -170,44 +172,28 @@ impl Builder<'_> {
         sharing::compiler_identity(store, compiler, &parts, search).ok()
     }
 
-    /// What `argv` printed on stdout, one line each. It must succeed. A question that a plain child
-    /// cannot answer is asked under the target's guard, whose error keeps what the program said.
+    /// What `argv` printed on stdout, one line each. It must succeed.
     pub(super) fn ask(&self, argv: &[String]) -> Result<String, Stop> {
-        match self.ctx.launcher.ask_plainly(argv, self.ctx.run.timeout) {
-            Some(printed) => Ok(each_line(&printed)),
-            None => self.ask_under_guard(argv),
-        }
+        let said = self.ctx.launcher.ask(argv, self.ctx.target_cap());
+        self.answer(argv, said)
     }
 
     /// What each of `asked` printed, as [`Self::ask`] gives it, in order. The questions rest on
-    /// none of each other's answers, so their plain children run side by side; one that a plain
-    /// child cannot answer is asked under the guard after them.
+    /// none of each other's answers.
     pub(super) fn ask_each(&self, asked: &[Vec<String>]) -> Vec<Result<String, Stop>> {
-        let (launcher, cap) = (self.ctx.launcher, self.ctx.run.timeout);
-        let plain: Vec<Option<String>> = std::thread::scope(|scope| {
-            let asking: Vec<_> = asked
-                .iter()
-                .map(|argv| scope.spawn(move || launcher.ask_plainly(argv, cap)))
-                .collect();
-            let joined = asking.into_iter().map(|it| it.join().ok().flatten());
-            joined.collect()
-        });
-        let answers = asked.iter().zip(plain);
-        answers
-            .map(|(argv, plain)| match plain {
-                Some(printed) => Ok(each_line(&printed)),
-                None => self.ask_under_guard(argv),
-            })
-            .collect()
+        let said = self.ctx.launcher.ask_each(asked, self.ctx.target_cap());
+        let answer = |(argv, said): (&Vec<String>, _)| self.answer(argv, said);
+        asked.iter().zip(said).map(answer).collect()
     }
 
-    fn ask_under_guard(&self, argv: &[String]) -> Result<String, Stop> {
-        let mut said = String::new();
-        self.lines(argv, &mut |line| {
-            said.push_str(line);
-            said.push('\n');
-        })?;
-        Ok(said)
+    fn answer(&self, argv: &[String], said: fastgate_diag::Result<Said>) -> Result<String, Stop> {
+        let said = said?;
+        if said.exit == Some(0) {
+            return Ok(said.printed);
+        }
+        let mut lines = said.printed.lines().map(str::trim);
+        let first = lines.find(|line| !line.is_empty()).unwrap_or_default();
+        Err(self.failed(argv, first).into())
     }
 
     pub(super) fn lines(
@@ -215,23 +201,28 @@ impl Builder<'_> {
         argv: &[String],
         give: &mut dyn FnMut(&str),
     ) -> fastgate_diag::Result<()> {
-        let launcher = self.ctx.launcher;
+        let (launcher, cap) = (self.ctx.launcher, self.ctx.target_cap());
         let mut first = String::new();
-        let ended = launcher.run(argv, &[], self.ctx.target_cap(), &mut |line| {
+        let ended = launcher.run(argv, &[], cap, &mut |line| {
             give(line);
             if first.is_empty() {
                 first = line.trim().to_owned();
             }
             false
         })?;
-        if ended.exit == Some(0) {
-            return Ok(());
+        match ended.exit {
+            Some(0) => Ok(()),
+            _ => Err(self.failed(argv, &first)),
         }
+    }
+
+    /// The error of a command that must succeed, with the `first` line that it printed.
+    fn failed(&self, argv: &[String], first: &str) -> Box<Diagnostic> {
         let mut why = format!("`{}` failed", argv.join(" "));
         if !first.is_empty() {
-            why = format!("{why}: {}", launcher.redact(&first));
+            why = format!("{why}: {}", self.ctx.launcher.redact(first));
         }
-        Err(self.ctx.cannot_start(&why).boxed())
+        self.ctx.cannot_start(&why).boxed()
     }
 }
 
@@ -258,11 +249,6 @@ fn identity_questions(program: &str) -> Vec<Vec<String>> {
 
 fn ask_of(program: &str, word: &str) -> Vec<String> {
     vec![program.to_owned(), word.to_owned()]
-}
-
-/// Each line of `printed`, each ending with a newline.
-fn each_line(printed: &str) -> String {
-    printed.lines().map(|line| format!("{line}\n")).collect()
 }
 
 /// The file behind `path`, every link followed, and what tells it from another one at that place.

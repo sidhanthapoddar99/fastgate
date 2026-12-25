@@ -21,6 +21,7 @@ pub(crate) mod manager;
 pub(crate) mod python_env;
 mod recipe_logs;
 pub(crate) mod recorder;
+mod run_graph;
 pub(crate) mod sample_repo;
 mod scripts;
 pub(crate) mod terminal;

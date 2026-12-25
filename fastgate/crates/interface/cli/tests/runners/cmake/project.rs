@@ -20,7 +20,6 @@ pub(super) const ALONE: &str = "share-compiles: false\n";
 
 /// The one of a project that says nothing of it: worktrees share compiled files.
 pub(super) const SHARED: &str = "";
-
 pub(super) const CXX_LISTS: &str = "
 cmake_minimum_required(VERSION 3.15)
 project(fixture CXX)

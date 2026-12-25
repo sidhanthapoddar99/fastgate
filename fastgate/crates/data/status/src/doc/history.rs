@@ -50,11 +50,13 @@ pub struct CaseFailure {
 /// The times of targets and cases, from the runs the store keeps.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Timings {
-    /// Every target with a full run, slowest newest time first.
-    pub targets: Vec<TargetTimes>,
+    /// Every target with a full run, slowest newest time first. `None` in a live view, because no
+    /// page shows them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub targets: Option<Vec<TargetTimes>>,
     /// The case lists, read on a clock of their own: one read walks every case row the store
     /// keeps, so a live view reads them only while they are shown.
-    pub cases: super::Part<CaseLists>,
+    pub cases: super::Part<super::Shared<CaseLists>>,
     pub read_at_ms: u64,
 }
 

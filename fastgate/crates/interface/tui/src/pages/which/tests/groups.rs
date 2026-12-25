@@ -30,7 +30,7 @@ const MORE: &str = "+";
 /// The story with a run that changed files, and two that were stopped.
 fn doc() -> Status {
     let mut doc = story();
-    let Some(Part::Read(commands)) = &mut doc.commands else {
+    let Part::Read(commands) = &mut doc.commands else {
         panic!("the story has its commands");
     };
     let mut passed = commands.runs.iter_mut().filter(|r| r.result == "passed");
@@ -153,7 +153,7 @@ fn a_fact_that_a_run_does_not_have_leaves_no_gap() {
         }
     }
     let mut own = doc();
-    let Some(Part::Read(commands)) = &mut own.commands else {
+    let Part::Read(commands) = &mut own.commands else {
         panic!("the story has its commands");
     };
     // A name that a person chose is the project's ID already.

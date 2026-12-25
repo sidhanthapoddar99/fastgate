@@ -178,6 +178,46 @@ fn assert_released_without_create(store: &Store, lease: Lease, pending: &Path, r
     });
 }
 
+/// A start that is killed leaves the last record it wrote. Each one that names the slice also says
+/// what proves who made it, so no reader has to guess whose slice it is.
+#[test]
+fn a_start_killed_at_any_step_leaves_no_slice_without_its_proof() {
+    let root = tempfile::tempdir().expect("private store");
+    let (store, lease, slice) = planned(root.path());
+    let registration = lease.record().ticket.registration();
+    let ack_path = reserve_ack(&store, &registration).expect("reserve the receipt");
+    let ack = ack_name(&ack_path);
+    let names_its_slice = |step: &str| {
+        let record = store.launch_record(lease.run()).expect("read");
+        let record = record.expect("a record");
+        let named = record.slice_dir.is_some();
+        assert!(!named || !record.slice_ownership.unverified(), "{step}");
+        named
+    };
+    assert!(!names_its_slice("granted"));
+    lease
+        .mark_launching(Some(&slice), &registration, ack, None)
+        .expect("claim before submit");
+    assert!(!names_its_slice("claimed"));
+    let mut monitor = None;
+    let owner = lease
+        .submit_slice(&slice, &registration, ack, None, || {
+            assert!(!names_its_slice("before the request"));
+            let made = Monitor::accepted(&slice, ack, 256 << 20, 100);
+            assert!(!names_its_slice("before the answer"));
+            let owner = made.owner.clone();
+            monitor = Some(made);
+            Ok(owner)
+        })
+        .expect("systemd took the request")
+        .expect("nobody cancelled it");
+    lease
+        .confirm_slice(&slice, &registration, ack, &owner, None)
+        .expect("record the slice");
+    assert!(names_its_slice("confirmed"));
+    drop(monitor);
+}
+
 #[test]
 fn the_deadline_after_claim_frees_the_grant_without_submitting() {
     let root = tempfile::tempdir().expect("private store");
@@ -204,7 +244,7 @@ fn the_deadline_after_claim_frees_the_grant_without_submitting() {
 }
 
 #[test]
-fn a_manager_client_spawn_failure_frees_the_grant() {
+fn a_request_that_never_left_frees_the_grant() {
     let root = tempfile::tempdir().expect("private store");
     let (store, mut lease, slice) = planned(root.path());
     let id = lease.run().clone();
@@ -213,36 +253,29 @@ fn a_manager_client_spawn_failure_frees_the_grant() {
         .launch_with_creator(
             &["true".into()],
             StartWait::No,
-            |_| panic!("the launcher must not run after spawn failure"),
+            |_| panic!("no launcher starts without its slice"),
             |slice, ack, cap, weight| {
                 let pending = check_submission(&store, &id, slice, ack);
                 submitted = Some((ack.to_owned(), pending));
-                slice.create_with_client(
-                    Command::new(root.path().join("missing-busctl")),
-                    ack,
-                    cap,
-                    weight,
-                )
+                // No time is left to reach the manager.
+                fastgate_base::bounded_io::within(Some(Instant::now()), || {
+                    slice.create(ack, cap, weight)
+                })
             },
         )
-        .expect_err("the manager executable is missing");
+        .expect_err("the manager was never asked");
     assert_eq!(fault.code.id, code::COMMAND_NOT_RUN.id);
-    let (ack, pending) = submitted.expect("submission was marked before spawning");
+    let (ack, pending) = submitted.expect("submission was marked before the request");
     check_monitor(&store, &id, &slice, &ack, SliceOwnership::claim(&ack));
     assert_released_without_create(&store, lease, &pending, root.path());
     assert!(!slice.dir().exists());
 }
 
-fn busctl_reply(reply: &str) -> Command {
-    let mut busctl = Command::new("/bin/sh");
-    busctl.args(["-c", r#"printf '%s\n' "$1" >&2; exit 1"#, "busctl", reply]);
-    busctl
-}
-
-fn fake_create_reply(
+/// Launches with a `create` that fails, and returns the launch's receipt.
+fn failed_create(
     store: &Store,
     lease: &mut Lease,
-    reply: impl FnOnce(&Slice) -> String,
+    create: impl FnOnce(&Slice, &str, u64, u32) -> Result<SliceOwnership, RunError>,
 ) -> String {
     let run = lease.run().clone();
     let mut submitted = None;
@@ -254,7 +287,7 @@ fn fake_create_reply(
             |slice, ack, cap, weight| {
                 check_submission(store, &run, slice, ack);
                 submitted = Some(ack.to_owned());
-                slice.create_with_client(busctl_reply(&reply(slice)), ack, cap, weight)
+                create(slice, ack, cap, weight)
             },
         )
         .expect_err("the manager rejected the call");
@@ -266,8 +299,8 @@ fn fake_create_reply(
 fn a_definite_create_refusal_releases_the_grant_without_a_slice() {
     let root = tempfile::tempdir().expect("private store");
     let (store, mut lease, slice) = planned(root.path());
-    let ack = fake_create_reply(&store, &mut lease, |slice| {
-        format!("Call failed: Invalid unit name or type: {}", slice.name)
+    let ack = failed_create(&store, &mut lease, |_, _, _, _| {
+        Err(RunError::Refused(std::io::Error::other("masked")))
     });
     let pending = check_monitor(
         &store,
@@ -285,12 +318,7 @@ fn a_foreign_unit_of_the_name_proves_an_unknown_create_refused_and_is_never_stop
     let root = tempfile::tempdir().expect("private store");
     let (store, mut lease, slice) = planned(root.path());
     let foreign = Monitor::accepted(&slice, "foreign-owner", 256 << 20, 100);
-    let ack = fake_create_reply(&store, &mut lease, |slice| {
-        format!(
-            "Call failed: Unit {} was already loaded or has a fragment file.",
-            slice.name
-        )
-    });
+    let ack = failed_create(&store, &mut lease, Slice::create);
     let pending = check_submission(&store, lease.run(), &slice, &ack);
     assert_pending_charge(&store, lease, &pending);
     store.cleanup();

@@ -104,11 +104,6 @@ pub struct ProjectFile {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[cfg_attr(feature = "schema", schemars(extend("propertyNames" = {"pattern": NAME_PATTERN})))]
     pub resource: BTreeMap<String, Sourced<super::resource::ResourceDef>>,
-    /// Test databases, by name: a shared server, a template per migration set, and a fresh copy
-    /// for each test case.
-    #[serde(default)]
-    #[cfg_attr(feature = "schema", schemars(extend("propertyNames" = {"pattern": NAME_PATTERN})))]
-    pub database: BTreeMap<String, Sourced<crate::config::keys::database::DatabaseDef>>,
     /// Steps several targets share, by name, such as staging a build that their tests read. A
     /// target that `needs` a step waits for it. Shared setup retries once if inputs move.
     #[serde(default)]
@@ -191,7 +186,6 @@ pub const PROJECT_KEYS: &[&str] = &[
     "warnings",
     "target",
     "resource",
-    "database",
     "step",
     "recipe",
     "skip",
@@ -542,6 +536,4 @@ pub struct LanguageTestSection {
     pub budget: Option<Sourced<String>>,
 }
 
-pub use super::target::{
-    BoundaryDef, RunIgnored, Rung, Runner, Selection, StepDef, TargetDef, UnityMode,
-};
+pub use super::target::{BoundaryDef, RunIgnored, Rung, Runner, Selection, StepDef, TargetDef};

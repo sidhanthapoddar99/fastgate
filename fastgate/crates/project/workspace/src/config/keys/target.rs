@@ -125,7 +125,7 @@ definitions! {
     #[serde(default)]
     pub launcher: Vec<Sourced<String>>,
     /// For a tool runner: path to the tool binary. For pytest: the Python to run it with. For
-    /// Vitest, Jest, Bun and Unity: the tool or the Editor, when the one fastgate finds is wrong.
+    /// Vitest, Jest and Bun: the tool, when the one fastgate finds is wrong.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub executable: Option<Sourced<String>>,
     /// For a tool runner: the exact version the project accepts.
@@ -267,28 +267,11 @@ definitions! {
     /// wins.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub share_compiles: Option<Sourced<bool>>,
-    /// For Unity: the test platform. Defaults to `edit`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub mode: Option<UnityMode>,
     /// A command prefix every child of this target runs under, such as a memory guard:
     /// `["systemd-run", "--user", "--scope", "-p", "MemoryMax=8G", "--"]`.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(length(min = 1), extend("prefixItems" = [{"type": "string", "minLength": 1}])))]
     pub wrap: Option<Sourced<Vec<String>>>,
-    /// The `[database.<name>]` whose fresh copy each launch of the target gets, used once and then
-    /// dropped: each native Rust test case, the whole command, or each file of a per-file command.
-    /// Every test the launch runs shares that one copy. The run opens one session for the target,
-    /// and each launch finds its copy in the variables of that table's `env` and in
-    /// `DATABASE_URL`, with no other variable that leads to a database. A changed migration, seed,
-    /// build script or hook script selects the target and invalidates its pass. For pytest, the
-    /// controller's database with worker-urls-env.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub database: Option<Sourced<String>>,
-    /// For pytest with a database and split = false: the variable that receives the
-    /// space-separated private PostgreSQL URLs, one per xdist worker in index order.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(regex(pattern = crate::config::session_environment::NAME), length(min = 1)))]
-    pub worker_urls_env: Option<Sourced<String>>,
     /// Variables set for every child of this target. In a value, `{root}` becomes the absolute path
     /// of the checkout that runs. Any other word in braces stays as written.
     #[serde(default)]
@@ -418,8 +401,6 @@ pub enum Runner {
     Cmake,
     /// Builds a .NET solution and runs its tests with `dotnet test`.
     Dotnet,
-    /// Runs a Unity project's tests in the Editor.
-    Unity,
     /// Runs named leaf targets in a fixed order as one target.
     Parts,
     Ruff,
@@ -456,7 +437,6 @@ impl Runner {
             Self::Bun => "bun",
             Self::Cmake => "cmake",
             Self::Dotnet => "dotnet",
-            Self::Unity => "unity",
             Self::Parts => "parts",
             Self::Ruff => "ruff",
             Self::Oxlint => "oxlint",
@@ -482,13 +462,9 @@ impl Runner {
             Self::Clippy => Some(Tool::Clippy),
             Self::Rustfmt => Some(Tool::Rustfmt),
             Self::Rust | Self::Go | Self::Command | Self::Parts => None,
-            Self::Pytest
-            | Self::Vitest
-            | Self::Jest
-            | Self::Bun
-            | Self::Cmake
-            | Self::Dotnet
-            | Self::Unity => None,
+            Self::Pytest | Self::Vitest | Self::Jest | Self::Bun | Self::Cmake | Self::Dotnet => {
+                None
+            }
         }
     }
 
@@ -503,27 +479,9 @@ impl Runner {
     pub(in crate::config) const fn is_suite(self) -> bool {
         matches!(
             self,
-            Self::Pytest
-                | Self::Vitest
-                | Self::Jest
-                | Self::Bun
-                | Self::Cmake
-                | Self::Dotnet
-                | Self::Unity
+            Self::Pytest | Self::Vitest | Self::Jest | Self::Bun | Self::Cmake | Self::Dotnet
         )
     }
-}
-
-/// Where a Unity project's tests run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(rename_all = "kebab-case")]
-pub enum UnityMode {
-    /// In the Editor itself.
-    #[default]
-    Edit,
-    /// In play mode.
-    Play,
 }
 
 /// Which cases marked `#[ignore]` a Rust target runs.

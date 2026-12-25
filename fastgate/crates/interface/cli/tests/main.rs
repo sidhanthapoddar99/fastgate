@@ -19,24 +19,6 @@ mod runners;
 mod sliceless;
 mod uninstall;
 
-#[cfg(not(target_os = "linux"))]
-#[test]
-fn the_unsupported_db_broker_refuses_before_opening_the_home() {
-    let base = tempfile::tempdir().expect("test directory");
-    let home = base.path().join("unused-home");
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_fastgate"))
-        .args(["db", "status", "--json"])
-        // In a project with its config in `.fastgate/`, the command names that project's services.
-        .current_dir(base.path())
-        .env("FASTGATE_HOME", &home)
-        .output()
-        .expect("fastgate starts");
-    assert_eq!(output.status.code(), Some(3));
-    let doc: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON diagnostic");
-    assert_eq!(doc["diagnostics"][0]["code"], "FG7021");
-    assert!(!home.exists());
-}
-
 /// The write cap's refusal off Linux keeps its words, so the plan that replaces it says the same.
 #[cfg(not(target_os = "linux"))]
 #[test]

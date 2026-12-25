@@ -4,10 +4,10 @@ pub mod report;
 
 use crate::inputs::{self as configs, FormatFolder as Folder, FormatWalk};
 use crate::metadata::lint::{Metadata as Workspace, Package};
+use fastgate_base::parallel;
 use fastgate_diag::findings::result::{Evidence, Invocation, UnitResult};
 use fastgate_exec::process::capture::Session;
 use fastgate_lint::inputs::{self, Paths};
-use fastgate_lint::pool;
 use fastgate_lint::run::{Ctx, Scope, Watch, by_file, invoke};
 use fastgate_workspace::check::{Tool, Unit};
 use std::collections::{BTreeMap, BTreeSet};
@@ -78,24 +78,37 @@ pub fn run(
             batches.map(|batch| (edition.as_deref(), batch))
         })
         .collect();
-    let failed = AtomicBool::new(false);
-    let checked = pool::each(&batches, lanes, |(edition, batch)| {
-        // Nothing starts after a fault.
-        (!failed.load(Ordering::Relaxed)).then(|| {
-            let checked = call(unit, ctx, *edition, batch);
-            failed.fetch_or(checked.is_err(), Ordering::Relaxed);
-            checked
-        })
-    });
-    // A batch without an answer only stands beside a fault, which ends the unit here.
-    let checked = checked.into_iter().map(Option::transpose);
-    let checked: Vec<_> = checked.collect::<invoke::Result<_>>()?;
+    let checked = side_by_side(unit, &batches, lanes, |(edition, batch)| {
+        call(unit, ctx, *edition, batch)
+    })?;
     for ((_, batch), checked) in batches.iter().zip(checked) {
-        if let Some(checked) = checked {
-            record(unit, batch, checked, &mut evidence)?;
-        }
+        record(unit, batch, checked, &mut evidence)?;
     }
     Ok(Some(evidence))
+}
+
+/// The answer of `check` for each batch, or the fault of one. Nothing starts after a fault. A batch
+/// whose check panicked is one too, because nobody looked at its files.
+fn side_by_side<B: Sync, R: Send>(
+    unit: &Unit,
+    batches: &[B],
+    lanes: usize,
+    check: impl Fn(&B) -> invoke::Result<R> + Sync,
+) -> invoke::Result<Vec<R>> {
+    let failed = AtomicBool::new(false);
+    let answers = parallel::ordered(batches, lanes, |batch| {
+        (!failed.load(Ordering::Relaxed)).then(|| {
+            let answer = check(batch);
+            failed.fetch_or(answer.is_err(), Ordering::Relaxed);
+            answer
+        })
+    });
+    let stopped = || Some(Err(invoke::unreadable(unit, "stopped without a result")));
+    // A batch that never started stands beside another one's fault, which ends the unit here.
+    let answers = answers.into_iter();
+    answers
+        .filter_map(|answer| answer.unwrap_or_else(stopped))
+        .collect()
 }
 
 /// The Rust files of `paths` in scope, each with where its edition comes from. One walk answers for
@@ -281,65 +294,4 @@ fn package<'a>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::inputs::parsed_below;
-
-    /// Reading the manifests again for each file took longer than rustfmt itself.
-    #[test]
-    fn the_files_of_a_folder_share_one_look_at_its_configs() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = fastgate_base::path::canonical(tmp.path()).unwrap();
-        std::fs::create_dir_all(root.join("a/src/deep")).unwrap();
-        for (name, text) in [
-            ("Cargo.toml", "[workspace]\nmembers = ['a']\n"),
-            ("a/Cargo.toml", "[package]\nname = 'a'\n"),
-            ("a/src/deep/rustfmt.toml", "edition = '2024'\n"),
-        ] {
-            std::fs::write(root.join(name), text).unwrap();
-        }
-        let unit = Unit {
-            name: "format".into(),
-            tool: Tool::Rustfmt,
-            root: String::new(),
-            paths: Vec::new(),
-            args: Vec::new(),
-            version: String::new(),
-            launcher: Vec::new(),
-            executable: None,
-            project_file: None,
-            clippy: Default::default(),
-            incremental: false,
-        };
-        let looks = |files: &[String], scope: Scope<'_>| {
-            let before = parsed_below(&root);
-            let sources = sources(&unit, &root, files, scope).unwrap();
-            (sources, parsed_below(&root) - before)
-        };
-        let two = ["a/src/f0.rs", "a/src/deep/f0.rs"].map(str::to_owned);
-        let many = |folder: &'static str| (0..50).map(move |at| format!("{folder}/f{at}.rs"));
-        let many: Vec<_> = many("a/src").chain(many("a/src/deep")).collect();
-        let (few, once) = looks(&two, Scope::Full);
-        let (all, again) = looks(&many, Scope::Full);
-        assert_eq!((few.len(), all.len()), (2, 100));
-        assert_eq!(again, once, "configs parsed for 100 files as for two");
-        let manifest = RustfmtEdition::Manifest(root.join("a/Cargo.toml"));
-        assert!(all[..50].iter().all(|source| source.edition == manifest));
-        assert!(
-            all[50..]
-                .iter()
-                .all(|source| source.edition == RustfmtEdition::Config)
-        );
-
-        let changes = |name: &str| BTreeSet::from([name.to_owned()]);
-        let edited = changes("a/src/f7.rs");
-        assert_eq!(looks(&many, Scope::Changed(&edited)).0.len(), 1);
-        let config = changes("a/src/deep/rustfmt.toml");
-        let (reached, _) = looks(&many, Scope::Changed(&config));
-        assert_eq!(
-            reached,
-            all[50..],
-            "a changed config reaches its folder's files"
-        );
-    }
-}
+mod tests;

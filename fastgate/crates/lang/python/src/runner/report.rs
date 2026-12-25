@@ -3,7 +3,9 @@
 use super::Tally;
 use fastgate_diag::Diagnostic;
 use fastgate_run::Reported;
-use fastgate_run::contract::{Executed, Filter, Listing, Report, RunEnd, ToolObservation};
+use fastgate_run::contract::{
+    Executed, Filter, Listing, Report, RunEnd, SkipCounts, ToolObservation, judged_rows,
+};
 
 pub(super) fn stopped(fault: Diagnostic, faults: Vec<Diagnostic>) -> Executed {
     Executed::new(Listing::Unknown(fault), None, faults)
@@ -32,16 +34,7 @@ pub(super) fn executed(target: &str, filter: Option<&Filter>, tally: Tally<'_>) 
         {
             Listing::Missed(filter.missed(target))
         }
-        _ => {
-            // A case that skips itself is counted apart, unless the run asks for it by name,
-            // because then nothing else proves what was asked.
-            let by_name = matches!(filter, Some(Filter::Case(_)));
-            let rows = tally
-                .rows
-                .iter()
-                .filter(|row| by_name || row.reported != Reported::Skipped);
-            Listing::Cases(rows.map(|row| row.id.clone()).collect())
-        }
+        _ => Listing::Cases(judged_rows(&tally.rows, filter, SkipCounts::ByName)),
     };
     // Each process's own exit was read against its own cases already, so this one says their sum.
     let end = RunEnd {

@@ -18,10 +18,6 @@ pub(crate) enum Exit {
     CouldNotRun,
     /// The foreground user interrupted the command.
     Interrupted,
-    /// The status of the child run by a pass-through wrapper.
-    Child(u8),
-    /// The signal of the child run by a pass-through wrapper.
-    Signal(i32),
 }
 
 impl Exit {
@@ -32,8 +28,6 @@ impl Exit {
             Self::Usage => ExitClass::Usage.code(),
             Self::CouldNotRun => ExitClass::CouldNotRun.code(),
             Self::Interrupted => 130,
-            Self::Child(status) => status,
-            Self::Signal(signal) => (128 + signal) as u8,
         }
     }
 }
@@ -176,26 +170,13 @@ impl Outcome {
         self
     }
 
-    pub(crate) fn is_child(&self) -> bool {
-        matches!(self.exit, Exit::Child(_) | Exit::Signal(_))
-    }
-
-    pub(crate) fn signal(&self, json: bool) -> Option<i32> {
-        match self.exit {
-            Exit::Signal(signal) if !json && !has_error(&self.all_diagnostics(false)) => {
-                Some(signal)
-            }
-            _ => None,
-        }
-    }
-
     /// The diagnostics a reader sees: the command's own, and under JSON the fields JSON cannot hold.
     pub(crate) fn all_diagnostics(&self, json: bool) -> Vec<Diagnostic> {
         let mut all = self.diagnostics.clone();
         if json {
             all.extend(self.field_errors.iter().cloned());
         }
-        if self.exit != Exit::Passed && !self.is_child() && !has_error(&all) {
+        if self.exit != Exit::Passed && !has_error(&all) {
             all.push(unexplained());
         }
         all
@@ -209,14 +190,6 @@ impl Outcome {
         }
         if self.exit == Exit::Interrupted {
             return self.exit.code();
-        }
-        if self.is_child() {
-            let error = fastgate_diag::exit_code(&self.all_diagnostics(json));
-            return if error == 0 {
-                self.exit.code()
-            } else {
-                clamp(error)
-            };
         }
         clamp(
             self.exit

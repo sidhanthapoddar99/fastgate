@@ -26,7 +26,7 @@ const MACHINE: &str = "cpu=4 memory=2GiB";
 /// A run that checks the stored pass, and one that looks for none.
 const WAYS: [&str; 2] = ["--cache-shadow", "--no-cache"];
 
-fn project(app: &str) -> Project {
+pub(super) fn project(app: &str) -> Project {
     ending(Project::custom(app))
 }
 
@@ -49,7 +49,7 @@ fn ending(project: Project) -> Project {
 
 /// The report of `fastgate run` with `args`, which ends with `exit` while `.git` holds `marks`.
 #[track_caller]
-fn run(project: &Project, args: &[&str], marks: &[&str], exit: i32) -> Value {
+pub(super) fn run(project: &Project, args: &[&str], marks: &[&str], exit: i32) -> Value {
     run_at(project, project.root(), args, (marks, exit))
 }
 

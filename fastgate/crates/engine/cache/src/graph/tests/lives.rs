@@ -154,14 +154,30 @@ fn a_run_lives_while_one_of_its_processes_does() {
     assert_eq!((case.open("one"), case.open("two")), (vec![], vec![]));
 }
 
-/// Such as one of a version that left none, or that only a power cut removed.
+/// A power cut can take the sign of a run and leave what it began. That work would never answer again.
 #[test]
-fn an_attempt_whose_run_left_no_sign_stays_open() {
+fn an_attempt_whose_run_left_no_sign_ends_when_somebody_meets_it() {
     let case = Case::new();
-    Runs::of(&case, 7, "one").kill();
-    fs::remove_dir_all(case.graph.join("1-runs")).unwrap();
+    let _lives = Runs::of(&case, 9, "two");
+    for text in ["one", "two"] {
+        Runs::of(&case, 7, text).kill();
+    }
+    let signs = fs::read_dir(case.graph.join("1-runs")).unwrap();
+    for sign in signs.map(|sign| sign.unwrap()) {
+        if sign
+            .file_name()
+            .to_string_lossy()
+            .starts_with("0000000000000007.")
+        {
+            fs::remove_file(sign.path()).unwrap();
+        }
+    }
     assert_eq!(case.ran(8, "one", End::Green), Ok(()));
-    assert_eq!(case.asks("one"), Reply::Unknown(NOT_ENDED.into()));
+    assert_eq!(case.asks("one"), unproved(LOST));
+    assert_eq!(case.ran(10, "one", End::Green), Ok(()));
+    proved(case.asks("one"));
+    assert_eq!(case.asks("two"), Reply::Unknown(NOT_ENDED.into()));
+    assert_eq!(case.open("two"), [9]);
 }
 
 #[test]

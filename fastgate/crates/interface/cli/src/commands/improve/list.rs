@@ -11,7 +11,7 @@ use fastgate_store::ProjectId;
 use serde::Serialize;
 use std::path::Path;
 
-/// One followed suggestion with what it says when the last gate still found it.
+/// One followed suggestion with what it says when the newest runs still show it.
 #[derive(Serialize)]
 pub(super) struct Row {
     #[serde(flatten)]

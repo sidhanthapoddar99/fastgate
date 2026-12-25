@@ -91,15 +91,13 @@ impl WorkloadHistory {
     }
 
     /// Records a run that was stopped at its own hard cap of `cap` bytes. It is no measured run,
-    /// so it changes neither the usual time nor the pace.
-    pub fn record_stop(&self, cap: u64) -> fastgate_diag::Result<()> {
-        self.stopped(cap, false, None)
-    }
-
+    /// so it changes neither the usual time nor the pace. `all` is as
+    /// [`record_runner_stop`](Self::record_runner_stop) takes it.
+    ///
     /// `borrowed` says that the run had more threads than its grant. A later run that fits did so
     /// on fewer, which says nothing about that width, so the workload borrows no more. What the
     /// threads of earlier runs used was too little in any case, so only a new run can say it.
-    pub(crate) fn stopped(
+    pub fn stopped(
         &self,
         cap: u64,
         borrowed: bool,

@@ -43,7 +43,6 @@ pub use build::settings::{
 pub use build::skips::{Skip, SkipEntry};
 pub use build::vulnerabilities::{Accepted, Vulnerabilities};
 pub use form::lower::{Absent, Lack};
-pub use keys::database;
 pub use keys::options::{CONFIG_DIR, FlagValue, OPTIONS, OptionDef};
 pub use keys::project::CacheSection;
 pub use keys::recipe::{Language as CodeLanguage, Requested};

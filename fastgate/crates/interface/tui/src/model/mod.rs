@@ -18,6 +18,6 @@ pub(crate) mod worth;
 
 /// The projects the document says are in temporary folders, by ID; none when that is not known.
 pub(crate) fn temporary(doc: &fastgate_status::Status) -> &[String] {
-    let read = doc.temporary.as_ref().and_then(fastgate_status::Part::read);
+    let read = doc.temporary.read();
     read.map_or(&[], |known| &known.projects)
 }

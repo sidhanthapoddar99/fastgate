@@ -1,5 +1,5 @@
-//! cgroup and systemd unit control: the user manager and how to reach it, starting a transient
-//! unit, and retirement evidence from a cgroup whose ownership the caller has already checked.
+//! cgroup and systemd unit control: the user manager and how to reach it, what a failed start of a
+//! transient unit proves, and retirement evidence from a cgroup whose ownership the caller has already checked.
 
 use fastgate_base::deadline::MonotonicDeadline;
 use rustix::fd::OwnedFd;
@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 pub mod manager;
-pub mod transient;
+pub(crate) mod transient;
 pub mod unlink;
 pub mod usage;
 

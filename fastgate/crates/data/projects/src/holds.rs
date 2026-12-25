@@ -31,7 +31,6 @@ pub(crate) const fn holds(area: Area) -> Holds {
         Area::Update => Holds::Shared("the last look for a release"),
         Area::Cleanup => Holds::Shared("the last look for builds that nobody needs"),
         Area::Tools => Holds::Shared("tools by their version, for every project"),
-        Area::Db => Holds::Shared("test databases by their server, which `fastgate db gc` ends"),
         Area::Resources => {
             Holds::Shared("services that still run, and a project with one is active")
         }

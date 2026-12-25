@@ -9,7 +9,6 @@ use std::sync::Mutex;
 pub enum Call {
     Create(u64),
     Record(u64),
-    Spawn(u64),
     /// A producer home's producer exists in the unit.
     ProducerStart(u64),
     /// The queue's final handoff authorized a producer's workload.
@@ -44,7 +43,6 @@ impl Call {
         match self {
             Self::Create(id)
             | Self::Record(id)
-            | Self::Spawn(id)
             | Self::ProducerStart(id)
             | Self::Authorize(id)
             | Self::Release(id)

@@ -72,7 +72,6 @@ mod tests {
             "run:target:api:rust",
             "run:target:api:go",
             "run:target:api:pytest",
-            "run:target:api:unity",
         ] {
             assert_eq!(shown(label), ("api".into(), Some("api".into())), "{label}");
         }

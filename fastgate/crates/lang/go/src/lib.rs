@@ -75,7 +75,7 @@ pub fn changes_are_only_source(changes: &Changes) -> bool {
     paths.peek().is_some() && paths.all(source)
 }
 
-/// Whether `changes` hold Go source alone and no Go target in `config` has a step or recipe.
+/// Whether `changes` hold Go source alone and no Go target in `config` has a recipe.
 pub fn changes_only_source(config: &Config, changes: &Changes) -> bool {
     let stepped = |(name, run): (&String, &Run)| {
         matches!(run.kind, RunKind::Go(_) | RunKind::Parts(_)) && config.has_prerequisites(name)

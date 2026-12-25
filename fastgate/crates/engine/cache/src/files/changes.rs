@@ -9,7 +9,6 @@ use super::{Files, STALE, store};
 use crate::Unkeyable;
 use crate::declared::Scopes;
 use std::collections::BTreeSet;
-use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Instant, SystemTime};
@@ -280,29 +279,6 @@ impl Files {
         changed.extend(gone.map(PathBuf::from));
         changed.sort_unstable();
         changed
-    }
-
-    /// The files that a tool which compares only size and whole seconds can take for the ones it
-    /// read during `ran`, the time from its start to its end. A file is named when it changed
-    /// after the start, and its write time does not say so.
-    pub fn changed_with_old_time(&self, ran: &Range<SystemTime>) -> Vec<PathBuf> {
-        let start = stamp::quiet_before(ran.start);
-        let (end, _) = stamp::time(ran.end);
-        self.those(|path, seen| {
-            let was = self.kept.as_ref().and_then(|kept| kept.table.at(path));
-            // Windows has no change time, so there only the index knows what the file was.
-            let was = was.filter(|was| was.digest != seen.digest);
-            let pairs = [
-                (seen.stamp, was.and_then(|was| was.stamp)),
-                (seen.behind, was.and_then(|was| was.behind)),
-            ];
-            pairs.into_iter().any(|(now, was)| {
-                now.is_some_and(|now| {
-                    let alike = |was: Stamp| (was.size, was.written.0) == (now.size, now.written.0);
-                    now.newest() >= start && now.written.0 <= end || was.is_some_and(alike)
-                })
-            })
-        })
     }
 
     pub(super) fn those(&self, wanted: impl Fn(&str, &Seen) -> bool) -> Vec<PathBuf> {

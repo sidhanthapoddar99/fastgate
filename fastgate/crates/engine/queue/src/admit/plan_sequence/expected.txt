@@ -99,18 +99,18 @@
   waiter e4: Edit Normal, ask 1-1 threads 67108864 bytes
   verdict e4: {"verdict":"waits","reason":{"kind":"behind-alone","run":"solo"},"place":1}
 > release solo
-> admit pg suite 2 2 512 connections 2
+> admit warm suite 2 2 512 copies 4
   granted 2 threads 536870912 bytes
   plan:
   budget: 16 threads, 64424509440 bytes; reserve 0 threads, 4294967296 bytes; floor 268435456
   machine: 16 threads, 68719476736 bytes, 68719476736 available
-  waiter pg: Suite Normal, ask 2-2 threads 536870912 bytes, slots {"db:pg": Slot { count: 2, capacity: 5, per_thread: true }}
-  verdict pg: {"verdict":"granted","threads":2,"memory":536870912}
-> admit pg2 suite 2 2 512 connections 2
-  refused FG8004: run pg2 would wait, at place 1 in the queue: it needs 4 of `db:pg` and 1 is free
+  waiter warm: Suite Normal, ask 2-2 threads 536870912 bytes, slots {"store": Slot { count: 4, capacity: 5 }}
+  verdict warm: {"verdict":"granted","threads":2,"memory":536870912}
+> admit warm2 suite 2 2 512 copies 4
+  refused FG8004: run warm2 would wait, at place 1 in the queue: it needs 4 of `store` and 1 is free
   plan:
   budget: 16 threads, 64424509440 bytes; reserve 0 threads, 4294967296 bytes; floor 268435456
   machine: 16 threads, 68719476736 bytes, 68719476736 available
-  lease pg: Suite Normal, granted 2 threads 536870912 bytes
-  waiter pg2: Suite Normal, ask 2-2 threads 536870912 bytes, slots {"db:pg": Slot { count: 2, capacity: 5, per_thread: true }}
-  verdict pg2: {"verdict":"waits","reason":{"kind":"slot","name":"db:pg","need":4,"free":1},"place":1}
+  lease warm: Suite Normal, granted 2 threads 536870912 bytes
+  waiter warm2: Suite Normal, ask 2-2 threads 536870912 bytes, slots {"store": Slot { count: 4, capacity: 5 }}
+  verdict warm2: {"verdict":"waits","reason":{"kind":"slot","name":"store","need":4,"free":1},"place":1}

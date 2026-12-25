@@ -8,6 +8,7 @@
 
 pub mod analysis;
 mod app;
+mod came;
 pub mod catalogue;
 mod clean;
 mod copy;

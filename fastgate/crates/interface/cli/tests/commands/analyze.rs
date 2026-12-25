@@ -50,7 +50,6 @@ pub(super) fn run(project: &str, worktree: &str, id: &str, minutes: i64) -> Comm
         peak_bytes: Some(200 << 20),
         waits: Waits {
             others: Some(secs(0)),
-            broker: Some(secs(0)),
         },
         held: Held::default(),
         why_ran: None,

@@ -128,7 +128,7 @@ fn with_cargo(env: Env, run: impl FnOnce(Env)) {
 }
 
 /// The queue of the runs with `env`.
-fn queue(env: Env) -> fastgate_queue::Store {
+pub(super) fn queue(env: Env) -> fastgate_queue::Store {
     let runtime = Path::new(value(env, "FASTGATE_PRIVATE_QUEUE"));
     fastgate_queue::Store::at(&runtime.join("fastgate/queue")).unwrap()
 }

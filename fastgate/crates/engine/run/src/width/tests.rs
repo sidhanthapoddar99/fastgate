@@ -440,10 +440,7 @@ fn pytest(split: bool) -> SuiteTool {
 }
 
 fn with_workers(split: bool, workers: PytestWorkers) -> SuiteTool {
-    SuiteTool::Pytest {
-        split,
-        workers,
-    }
+    SuiteTool::Pytest { split, workers }
 }
 
 /// One pytest runs one test after another, so it holds one thread, and with workers of its own one for
@@ -580,14 +577,11 @@ fn a_narrow_start_must_end_before_the_shortest_leaf_beside_it() {
     assert_eq!(beside.get(), Some("short"));
 }
 
-/// Nobody tells these tools a number, so there is no width that could stay narrow.
+/// Nobody tells an unsplit pytest a number, so there is no width that could stay narrow.
 #[test]
 fn a_tool_that_takes_no_width_starts_on_any_free_thread() {
-    let mode = fastgate_workspace::config::keys::target::UnityMode::Edit;
-    for tool in [pytest(false), SuiteTool::Unity { mode }] {
-        let one = suite(tool, true);
-        assert_eq!(widths(8, &[7], &[("a", one)]), BTreeMap::from([("a", 1)]));
-    }
+    let one = suite(pytest(false), true);
+    assert_eq!(widths(8, &[7], &[("a", one)]), BTreeMap::from([("a", 1)]));
     assert!(widths(8, &[7], &[("a", suite(pytest(true), true))]).is_empty());
 }
 

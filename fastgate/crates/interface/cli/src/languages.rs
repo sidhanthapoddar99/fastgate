@@ -7,7 +7,6 @@ use fastgate_lang_go::Go;
 use fastgate_lang_python::Python;
 use fastgate_lang_rust::jobs::Funding;
 use fastgate_lang_rust::language::Rust;
-use fastgate_lang_unity::Unity;
 use fastgate_lang_web::Web;
 use fastgate_queue::Lease;
 use fastgate_run::language::Languages;
@@ -126,7 +125,6 @@ fn run<'a>(
         .with(web)
         .with(cmake)
         .with(&Dotnet)
-        .with(&Unity)
         .with_builds(rust)
 }
 
@@ -141,25 +139,24 @@ mod tests {
     use fastgate_run::contract::Schedule;
     use fastgate_workspace::config::{Find, LoadOptions, RunKind, SuiteTool, load, test_project};
 
-    /// The boundary whose tests `tool` runs, and a file that makes its project. No language of the
-    /// config has the tests of Unity.
-    fn boundary_of(tool: &str) -> Option<(String, &'static str)> {
+    /// The boundary whose tests `tool` runs, and a file that makes its project.
+    fn boundary_of(tool: &str) -> (String, &'static str) {
         let (language, file) = match tool {
             "pytest" => ("python", "test_a.py"),
             "vitest" | "jest" | "bun" => ("typescript", "a.test.ts"),
             "cmake" => ("c", "CMakeLists.txt"),
             "dotnet" => ("csharp", "a.csproj"),
-            _ => return None,
+            _ => panic!("no language of the config has the tests of {tool}"),
         };
         let group = match language {
             "typescript" => format!("{{ tool: {tool} }}"),
             _ => "{}".to_owned(),
         };
         let text = format!("language: {language}\npaths: ['**']\ntest:\n  t: {group}\n");
-        Some((text, file))
+        (text, file)
     }
 
-    /// No target is accepted that nothing can run.
+    /// A target that nothing can run would start no test and still look green.
     #[test]
     fn each_test_tool_that_the_config_can_name_has_a_language_that_runs_it() {
         let folder = || unreachable!("no target runs");
@@ -168,12 +165,8 @@ mod tests {
         let web = Web::new(&folder, false);
         let cmake = Cmake::new(&folder);
         let languages = run(&go, &python, &web, &cmake, &LINT);
-        let mut left_out = Vec::new();
         for tool in SuiteTool::NAMES {
-            let Some((boundary, file)) = boundary_of(tool) else {
-                left_out.push(tool);
-                continue;
-            };
+            let (boundary, file) = boundary_of(tool);
             let dir = tempfile::tempdir().expect("project folder");
             std::fs::write(dir.path().join(file), "").expect("a file of the project");
             test_project::write(dir.path(), &[("boundaries/fixture.yaml", &boundary)]);
@@ -188,6 +181,5 @@ mod tests {
             let runner = language.runner(target, Schedule::Full);
             assert!(runner.is_some(), "{tool} loads and nothing runs it");
         }
-        assert_eq!(left_out, ["unity"]);
     }
 }

@@ -166,7 +166,6 @@ fn inexact(run: &Run, case: &str) -> Option<&'static str> {
             SuiteTool::Dotnet { .. } => {
                 Some("`dotnet` has no filter that tells the data rows of one test apart")
             }
-            SuiteTool::Unity { .. } => Some("`unity` chooses cases by name alone"),
         },
         RunKind::Parts(_) => Some("`parts` runs other targets"),
     }

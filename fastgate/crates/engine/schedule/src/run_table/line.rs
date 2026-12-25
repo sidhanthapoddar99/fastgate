@@ -1,6 +1,7 @@
 //! The long work of a run: builds and suites, which stand in line by their place.
 
-use super::{Answer, Jobs, Lack, Long, Room, Table, Turn};
+use super::build::jobs_on;
+use super::{Answer, Grows, Jobs, Lack, Long, Room, Table, Turn};
 
 impl Table {
     pub(super) fn long(
@@ -29,7 +30,13 @@ impl Table {
         };
         self.line.remove(&place);
         match work {
-            Long::Build { each, beside, .. } => {
+            Long::Build {
+                width,
+                each,
+                beside,
+                ..
+            } => {
+                let due = self.compiles(width, (each, beside));
                 self.turn = Some(Turn {
                     member: member.to_owned(),
                     room,
@@ -39,6 +46,7 @@ impl Table {
                         beside,
                     }),
                     most: room.jobs,
+                    due,
                     unsure: 0,
                 });
                 // It waited for them once, so no later build does again.
@@ -161,9 +169,15 @@ impl Table {
                 slots: 0,
                 each,
                 beside,
+                grows,
                 ..
             } => {
-                let jobs = self.compiles(width, (each, beside));
+                let all = self.compiles(width, (each, beside));
+                // A case can wait for minutes and use no core, so the build waits for none that runs.
+                let jobs = match grows {
+                    Grows::Surely => all.min(jobs_on(free.bytes, each)),
+                    Grows::Perhaps | Grows::No => all,
+                };
                 Room {
                     bytes: u64::from(jobs) * each,
                     jobs,
@@ -215,7 +229,7 @@ fn grows(work: Long) -> Option<u32> {
         Long::Build {
             width,
             slots: 0,
-            grows: true,
+            grows: Grows::Perhaps | Grows::Surely,
             ..
         } => Some(width),
         _ => None,

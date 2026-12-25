@@ -60,7 +60,7 @@ fn overlapping_boundaries_visit_only_folders_that_can_supply_inputs() {
 }
 
 /// The reach is what a boundary in scope could own, its own and those it uses, whatever is left
-/// out. A plain name reaches itself and what lies below it; a `*` stays in one name.
+/// out. A plain name in `paths` also reaches below it as a folder, while a `*` stays in one name.
 #[test]
 fn a_targets_reach_is_its_boundaries_paths_and_what_they_use() {
     let file = &overlapping(&[]).project;

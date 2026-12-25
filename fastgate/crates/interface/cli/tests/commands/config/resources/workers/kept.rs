@@ -130,8 +130,8 @@ fn a_kept_service_that_is_not_ready_is_replaced_once() {
     });
 }
 
-/// Neither other files in their place nor those of the checkout: its commands would end something
-/// else, or not all of it.
+/// Editing the checkout's scripts after start still ends the kept service with the files it
+/// started with.
 #[test]
 fn a_service_is_ended_only_with_the_files_that_it_started_with() {
     fixture(|p, state, env| {

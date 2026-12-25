@@ -8,7 +8,7 @@ mod tree;
 mod usage;
 
 use claim::Claim;
-use folder::{QUEUE_PREFIX, queue_root_at};
+use folder::queue_root_at;
 pub(crate) use folder::{QueueFolder, existing_root};
 pub use read::staging_logs;
 use usage::Root;
@@ -166,19 +166,9 @@ fn uid() -> u32 {
     rustix::process::geteuid().as_raw()
 }
 
-/// Sweeps the folder `root` of the queue whose identity is `queue`, and the one that a fastgate up
-/// to 0.7.0 named with the whole identity. Called before a new run starts, never while the
-/// admission lock is held.
-pub(crate) fn sweep_queue(root: &Path, queue: &str) -> io::Result<()> {
-    sweep(root)?;
-    let earlier = root.with_file_name(format!("{QUEUE_PREFIX}{queue}"));
-    if let Err(why) = sweep(&earlier) {
-        eprintln!("fastgate: could not sweep {}: {why}", earlier.display());
-    }
-    Ok(())
-}
-
-fn sweep(root: &Path) -> io::Result<()> {
+/// Sweeps the folder `root` of a queue. Called before a new run starts, never while the admission
+/// lock is held.
+pub(crate) fn sweep(root: &Path) -> io::Result<()> {
     let root = match tree::open_dir(root) {
         // The last run in it removed it, so nothing is left to sweep.
         Err(rustix::io::Errno::NOENT) => return Ok(()),

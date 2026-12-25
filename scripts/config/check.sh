@@ -42,9 +42,9 @@ Rules
             (generated files and SQL left out), unless AGENTS.md records 'size-cap <path>'
   rust      an informational line count for Rust source in apps/, fastgate/, tools/ and vendor/
   crates    every dependency edge between workspace packages (normal, dev and build, every platform)
-            is listed in fastgate/crates/dependencies.toml, every package has a line there below
-            each package it lists, and no package depends on a placeholder crate (src/ holds only a
-            lib.rs with no code) · no 'pub use', 'pub extern crate', or 'pub type', 'pub const' or
+            is listed in fastgate/crates/dependencies.toml, which lists no other edge, every package
+            has a line there below each package it lists, and no package depends on a placeholder
+            crate (src/ holds only a lib.rs with no code) · no 'pub use', 'pub extern crate', or 'pub type', 'pub const' or
             'pub static' value in a crate's src/ starts with another workspace crate, its renamed
             dependency name, or a same-file alias of either
   pointers  no code, script or compose file names a skill page (references/NN_*.md) or a tracker issue
@@ -256,7 +256,7 @@ else could_not_run "could not enumerate files for the platform fork check"; fi
 step "crate dependencies"
 if crate_metadata_json=$(crate_metadata); then
   check_crate_edges "$crate_metadata_json"
-  pass "every edge between workspace packages is in fastgate/crates/dependencies.toml, in its layer order, and none reaches a placeholder crate"
+  pass "fastgate/crates/dependencies.toml lists exactly the edges between workspace packages, in its layer order, and none reaches a placeholder crate"
   step "crate re-exports"
   check_crate_reexports "$crate_metadata_json"
   pass "no crate re-exports another workspace crate's items"

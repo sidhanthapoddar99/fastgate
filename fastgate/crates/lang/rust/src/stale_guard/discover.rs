@@ -2,6 +2,7 @@
 
 use super::inputs::walk::{Listed, in_output, list_git_files};
 use super::record::steady::PathWalk;
+use crate::cargo_files;
 use crate::metadata::runner::Dependency;
 use fastgate_base::fs::file::is_absent;
 use fastgate_base::fs::inspect::Identity;
@@ -9,8 +10,6 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-
-const DEPENDENCY_TABLES: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
 
 /// Identity of one path as one look found it, before a Cargo call or after it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,14 +115,8 @@ impl FirstParty {
             if let (Some(name), Some(_)) = (package("name"), package("links")) {
                 found.linked.insert(dir.clone(), name.to_owned());
             }
-            let platforms = doc.get("target").and_then(toml::Value::as_table);
-            let platforms = platforms.into_iter().flat_map(|table| table.values());
-            let tables = std::iter::once(&doc).chain(platforms).flat_map(|scope| {
-                let table = |name| scope.get(name)?.as_table();
-                DEPENDENCY_TABLES.into_iter().filter_map(table)
-            });
             let uses = found.uses.entry(dir.clone()).or_default();
-            for (name, entry) in tables.flatten() {
+            for (name, entry) in cargo_files::dependencies(&doc) {
                 let field = |field| entry.get(field).and_then(toml::Value::as_str);
                 pending.extend(field("path").map(|path| real(&dir.join(path))));
                 let package = field("package").unwrap_or(name);
@@ -157,13 +150,8 @@ pub(super) fn patch_paths(workspace: &Path) -> Vec<PathBuf> {
     let Ok(Some(doc)) = crate::inputs::document(&workspace.join("Cargo.toml")) else {
         return Vec::new();
     };
-    let sources = doc.get("patch").and_then(toml::Value::as_table);
-    sources
-        .into_iter()
-        .flat_map(|sources| sources.values())
-        .filter_map(toml::Value::as_table)
-        .flat_map(|source| source.values())
-        .filter_map(|entry| entry.get("path")?.as_str())
+    cargo_files::patches(&doc)
+        .filter_map(|(_, entry)| entry.get("path")?.as_str())
         .map(|path| real(&workspace.join(path)))
         .collect()
 }

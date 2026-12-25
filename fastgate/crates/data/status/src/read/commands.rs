@@ -2,8 +2,8 @@
 
 use crate::doc::{
     CaseCounts, CausePlace, CauseState, CommandDay, CommandFailure, CommandParts, CommandRun,
-    Commands, Cpu, FailureCause, Held, Listed, Part, ReusedPass, ShownBy, Spread, TargetCost,
-    TargetDay, TargetPhases, Writes,
+    Commands, Cpu, FailureCause, Held, Listed, Part, ReusedPass, Shared, ShownBy, Spread,
+    TargetCost, TargetDay, TargetPhases, Writes,
 };
 use crate::outcome;
 use fastgate_analytics::Reader;
@@ -23,7 +23,7 @@ pub const CAUSES: usize = 100;
 pub(crate) struct Read {
     /// `None` when an older fastgate wrote the store last, so it may hold commands in a layout
     /// this one reads only after its own first write: unknown, never none.
-    pub commands: Option<Commands>,
+    pub commands: Option<Shared<Commands>>,
     /// Every disk's kept days, and the day they were read on. `None` before this version's first
     /// command.
     pub disks: Vec<kept::DiskDay>,
@@ -71,7 +71,7 @@ pub(crate) fn read(
     let mut runs: Vec<CommandRun> = read.commands.iter().map(run).collect();
     mark_gone(&mut runs);
     Ok(Read {
-        commands: Some(Commands {
+        commands: Some(Shared::from(Commands {
             runs,
             listed: listed.clone(),
             kept: read.kept,
@@ -82,7 +82,7 @@ pub(crate) fn read(
             days: days(&read.command_days),
             targets: read.days.iter().map(target_day).collect(),
             read_at_ms: now_ms,
-        }),
+        })),
         disks: read.disks,
         disk_last: read.disk_last,
         today: Some(read.today),

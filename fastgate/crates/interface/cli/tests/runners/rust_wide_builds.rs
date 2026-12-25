@@ -217,13 +217,14 @@ fn run_with(sample: &Sample, checks: &[&str], extra: &[(&str, &str)]) -> Value {
 }
 
 /// A gate over every check with eight threads and `memory`.
-fn gate(sample: &Sample, memory: &str) {
+fn gate(sample: &Sample, memory: &str) -> Value {
     let limits = ["--max-threads", "8", "--max-memory", memory];
     let args = [&["gate", "--test-all", "--json"], &limits[..]].concat();
     let home = sample.home.path().join("fastgate");
     let settings = [FIXED_QUEUE, LIGHT_JOBS];
     let (doc, exit) = fixture::run_json(sample.dir.path(), &home, &args, &settings);
     assert_eq!(exit, 0, "{doc}");
+    doc
 }
 
 /// The boundary `rust` with these groups and the command `peer`, which runs `script` and could use

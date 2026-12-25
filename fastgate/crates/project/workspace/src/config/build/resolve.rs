@@ -251,7 +251,6 @@ pub fn resolve(
                     .map(|check| (name.clone(), check)),
             );
         } else {
-            faults.extend(super::runs::not_built(target));
             let budget = resolver.target_budget(target.value.runner, &mut faults);
             if let Some(mut run) = run_of(target, budget, &paths, &mut faults) {
                 apply_joined_run(
@@ -272,11 +271,7 @@ pub fn resolve(
     }
     share_manifests(&mut runs);
     model.parts = parts_of(&runs);
-    for def in file.database.values() {
-        faults.extend(super::database::merged_faults(def));
-    }
     super::runs::check_parts(&file.target, &mut faults);
-    super::runs::check_databases(file, &mut faults);
     super::resources::check(file, &mut faults);
     let today = EndDate::at(std::time::SystemTime::now());
     super::skips::apply(file, today, &mut runs, &mut faults);

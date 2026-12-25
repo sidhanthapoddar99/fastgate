@@ -71,7 +71,7 @@ fn a_folder_made_beside_absent_inputs_keeps_both_snapshots_equal() {
     )
     .unwrap();
     let after = absent.snapshot();
-    before.verify_verdict_unchanged(&after, None).unwrap();
+    verified(&before, &after, None).unwrap();
 }
 
 #[test]
@@ -79,11 +79,7 @@ fn an_absent_config_that_appears_is_a_change() {
     let absent = Absent::new();
     let before = absent.snapshot();
     fs::write(absent.root().join("fastgate.local.toml"), "").unwrap();
-    assert!(
-        before
-            .verify_verdict_unchanged(&absent.snapshot(), None)
-            .is_err()
-    );
+    assert!(verified(&before, &absent.snapshot(), None).is_err());
 }
 
 #[test]
@@ -91,9 +87,5 @@ fn a_tool_that_appears_earlier_on_the_search_path_is_a_change() {
     let absent = Absent::new();
     let before = absent.snapshot();
     std::os::unix::fs::symlink("/bin/sh", absent.bin.path().join("sh")).unwrap();
-    assert!(
-        before
-            .verify_verdict_unchanged(&absent.snapshot(), None)
-            .is_err()
-    );
+    assert!(verified(&before, &absent.snapshot(), None).is_err());
 }

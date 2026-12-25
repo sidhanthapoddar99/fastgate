@@ -55,7 +55,7 @@ fn a_run_keeps_which_test_ended_last_and_what_the_setup_took() {
 
     let (home, project) = suite.kept();
     let until = Instant::now() + Duration::from_secs(10);
-    let kept = insights::read(home.root(), project.as_str(), until, false, &[]).expect("history");
+    let kept = insights::read(home.root(), project.as_str(), until).expect("history");
     let [target] = &kept.targets[..] else {
         panic!("one target");
     };

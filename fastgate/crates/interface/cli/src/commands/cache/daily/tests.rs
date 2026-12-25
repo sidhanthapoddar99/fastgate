@@ -16,6 +16,7 @@ fn after(home: &Path, root: &Path, runs: Vec<Run>) -> AfterAnswer {
         root: root.to_owned(),
         runs,
         made_room: OnceLock::new(),
+        advice: None,
     }
 }
 
@@ -59,6 +60,17 @@ fn a_home_of_an_older_fastgate_gets_the_folder_of_the_note() {
     }
     let turn = Turn::take(&home, true).expect("a turn");
     assert!(turn.write());
+}
+
+/// Every home that an older fastgate made has it, and most never had a server.
+#[test]
+fn the_look_of_the_day_takes_the_folder_of_the_old_servers() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let after = after(&dir.path().join("home"), dir.path(), Vec::new());
+    let servers = after.home.root().join(old_servers::FOLDER);
+    fs::create_dir_all(&servers).expect("the folder of an older fastgate");
+    assert!(after.look().is_empty());
+    assert!(!servers.exists() && !Day::read(&after.home).is_over());
 }
 
 /// The folder of the project's run graph, whose log is long and holds no result.

@@ -96,16 +96,14 @@ custom:
     #[test]
     fn many_paths_of_one_kind_are_one_selection_with_the_answer_of_each_path_alone() {
         let folder = tempfile::tempdir().expect("a folder");
-        test_project::write(
-            folder.path(),
-            &[("boundaries/api.yaml", API), ("boundaries/web.yaml", WEB)],
-        );
-        let options = LoadOptions::files_only(Find::Upward(folder.path().to_path_buf()));
+        let files = [("boundaries/api.yaml", API), ("boundaries/web.yaml", WEB)];
+        test_project::write(folder.path(), &files);
+        let options = LoadOptions::files_only(Find::Upward(folder.path().into()));
         let loaded = load(&options).expect("a valid config");
         let routes = Routes::new(&loaded.compiled);
         let led = |path: &str| {
-            let of = ["api.tests", "web.tests"]
-                .map(|name| routes.lead(path, &BTreeSet::from([name])));
+            let of =
+                ["api.tests", "web.tests"].map(|name| routes.lead(path, &BTreeSet::from([name])));
             of.map(|led| led.expect("an answer"))
         };
         for at in 0..50 {

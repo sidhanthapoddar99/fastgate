@@ -292,9 +292,10 @@ fn a_command_that_moves_a_file_of_the_build_withdraws_the_lent_pass(rung: &str) 
     let root = sample.dir.path();
     let outside = away.path().join("outside.in");
     fs::write(root.join(".gitignore"), "/target\n/local.in\n/move.sh\n").unwrap();
+    // A further type check runs beside the lint although it asks the same of Clippy.
+    let checks = "typecheck: { also: { again: {} } }\nformat: false\n";
     let moves = format!("  moves: {{ type: {rung}, run: [sh, move.sh] }}\n");
-    let boundary = sources("format: false\n") + &moves;
-    sample.config(&[("boundaries/sources.yaml", &boundary)]);
+    sample.config(&[("boundaries/sources.yaml", &(sources(checks) + &moves))]);
     for file in [root.join("local.in"), outside] {
         fs::write(&file, "good\n").unwrap();
         fs::write(root.join("move.sh"), "true\n").unwrap();

@@ -1,83 +1,30 @@
-//! Unit results, the evidence behind them, and SARIF output from completed and interrupted checks.
+//! Unit results and the evidence behind them, from completed and interrupted checks.
 
 use fastgate_diag::findings::result::{Evidence, Invocation, InvocationExit};
-use fastgate_diag::findings::{Finding, Level, UnitResult, sarif};
+use fastgate_diag::findings::{Finding, Level, UnitResult};
 use std::collections::BTreeSet;
 
+/// The findings of a unit stand in one order in every document, whatever order its tool gave.
 #[test]
-fn sarif_marks_a_unit_that_did_not_run_as_not_executed() {
-    let mut stopped = UnitResult::new("api-ruff", "ruff");
-    stopped.version = Some("0.17.6".into());
-    let stopped = stopped.not_run(fastgate_diag::Diagnostic::error(
-        &fastgate_diag::codes::lint::TOOL_TIMEOUT,
-        "api-ruff: ruff ran past 600s and was stopped",
-    ));
-    let log = sarif::log(&[stopped]);
-    let run = &log["runs"][0];
-    assert_eq!(
-        run["invocations"][0]["executionSuccessful"], false,
-        "{log:#}"
-    );
-}
-
-#[test]
-fn sarif_locations_are_encoded_uris() {
-    let mut r = UnitResult::new("u", "ruff");
-    r.version = Some("1".into());
-    let mut f = Finding::new(Level::Error, "m");
-    f.file = Some("dir/a b#c%.py".into());
-    let files = ["dir/a b#c%.py".into()];
-    let mut evidence = Evidence::files(r, &files);
+fn a_finding_of_the_whole_run_comes_before_those_of_a_file() {
+    let files = ["a.py".into()];
+    let mut in_file = Finding::new(Level::Error, "`os` imported but unused");
+    in_file.file = Some("a.py".into());
+    let mut evidence = Evidence::files(UnitResult::new("a", "ruff"), &files);
     evidence
         .record_invocation(Invocation {
-            unit: ("u", "ruff"),
+            unit: ("a", "ruff"),
             exit: InvocationExit::Findings,
             supplied: &files,
             checked: &files,
             excluded: &[],
             dependencies: &[],
-            findings: vec![f],
+            findings: vec![in_file, Finding::new(Level::Warning, "run-wide")],
         })
         .expect("coverage");
-    let log = sarif::log(&[evidence.finish()]);
-    let uri = &log["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["artifactLocation"]
-        ["uri"];
-    assert_eq!(uri, "dir/a%20b%23c%25.py");
-}
-
-#[test]
-fn a_sarif_log_meets_the_sarif_schema() {
-    let text = include_str!("fixtures/sarif-schema-2.1.0.json");
-    let schema: serde_json::Value = serde_json::from_str(text).expect("schema");
-    let validator = jsonschema::validator_for(&schema).expect("a valid schema");
-    let mut ran = UnitResult::new("api-ruff", "ruff");
-    ran.version = Some("0.17.6".into());
-    let mut f = Finding::new(Level::Warning, "w");
-    f.file = Some("/outside/a b.py".into());
-    f.line = Some(3);
-    f.column = Some(1);
-    f.rule = Some("F401".into());
-    let files = ["/outside/a b.py".into()];
-    let mut evidence = Evidence::files(ran, &files);
-    evidence
-        .record_invocation(Invocation {
-            unit: ("api-ruff", "ruff"),
-            exit: InvocationExit::Clean,
-            supplied: &files,
-            checked: &files,
-            excluded: &[],
-            dependencies: &[],
-            findings: vec![f],
-        })
-        .expect("coverage");
-    let ran = evidence.finish();
-    let stopped = UnitResult::new("web-tsc", "tsc").not_run(fastgate_diag::Diagnostic::error(
-        &fastgate_diag::codes::lint::TOOL_MISSING,
-        "web-tsc: tsc could not start",
-    ));
-    let log = sarif::log(&[ran, stopped]);
-    let errors: Vec<String> = validator.iter_errors(&log).map(|e| e.to_string()).collect();
-    assert!(errors.is_empty(), "{errors:#?}");
+    let finished = evidence.finish();
+    let found = finished.findings().iter().map(|f| f.file.as_deref());
+    assert_eq!(found.collect::<Vec<_>>(), [None, Some("a.py")]);
 }
 
 #[test]

@@ -123,8 +123,8 @@ pub struct Waiting {
     pub waited_ms: u64,
     /// From 1 among the runs not held; 0 for a held run or one that starts at its next check.
     pub place: usize,
-    /// What it waits for, such as `threads`, `memory`, `floor`, `share-threads`, `slot`, `lock`
-    /// or `held`; `None` when it starts at its next check.
+    /// What it waits for, such as `threads`, `memory`, `floor`, `share-threads`, `slot` or `held`;
+    /// `None` when it starts at its next check.
     pub kind: Option<String>,
     /// Why it waits, in one line.
     pub why: String,

@@ -14,6 +14,7 @@ use fastgate_exec::process::Retire;
 use fastgate_queue::run_table::{Grant, Place};
 use fastgate_run::contract::RunCtx;
 use fastgate_run::process::{CompilerJobs, Opening};
+use fastgate_schedule::run_table::Grows;
 use std::time::{Duration, Instant};
 
 /// How often a call that waits looks again.
@@ -141,6 +142,16 @@ fn opened(
     Ok(opening)
 }
 
+/// What is known of a build's jobs before it starts.
+fn grows(ctx: &RunCtx<'_>) -> Grows {
+    let env = || ctx.launcher.launch_env().whole(std::env::vars_os());
+    match ctx.leads_back.told() {
+        Some(true) if env().is_some_and(|env| jobserver::takes_tokens(&env)) => Grows::Surely,
+        Some(false) => Grows::No,
+        Some(true) | None => Grows::Perhaps,
+    }
+}
+
 /// Waits for the run's turn, the memory for a call of up to `width` jobs and `slots` test slots, for
 /// the doctests the call runs itself. Meanwhile the target's clock stands still. The call starts with
 /// `extra_env` besides the target's own variables.
@@ -160,7 +171,7 @@ pub(in crate::runner) fn fund(
     let turns = open(place(ctx), allowance, funding.width).map_err(refused)?;
     let mut line = in_line(&turns, &funding.member, funding.place)
         .alone(funding.alone)
-        .growing(ctx.leads_back.told() != Some(false));
+        .growing(grows(ctx));
     let mut grant = loop {
         turns.waits("a build's turn").map_err(refused)?;
         if let Some(grant) = line.ready(width, slots).map_err(refused)? {

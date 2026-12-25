@@ -10,8 +10,7 @@ use crate::config::tree::yaml_doc;
 use std::path::Path;
 use std::time::Duration;
 
-/// What a target with these keys runs, or its faults, before the loader asks whether its runner is
-/// built.
+/// What a target with these keys runs, or its faults.
 fn target(root: &Path, body: &str) -> Result<Run, Vec<Diagnostic>> {
     let text = format!("target:\n  t:\n    {}", body.replace('\n', "\n    "));
     let tree = yaml_doc::parse_file(&text, Path::new("fastgate.yaml")).map_err(|d| vec![*d])?;
@@ -64,9 +63,6 @@ fn a_runner_alone_is_a_whole_target_with_the_tools_own_defaults() {
         project: None,
         configuration: None,
     };
-    let unity = SuiteTool::Unity {
-        mode: UnityMode::Edit,
-    };
     let tools = [
         SuiteTool::Pytest {
             split: true,
@@ -82,7 +78,6 @@ fn a_runner_alone_is_a_whole_target_with_the_tools_own_defaults() {
         },
         cmake,
         dotnet,
-        unity,
     ];
     assert_eq!(tools.each_ref().map(SuiteTool::name), SuiteTool::NAMES);
     for tool in tools {
@@ -128,12 +123,6 @@ fn each_tool_keeps_the_settings_that_are_its_own() {
         SuiteTool::Bun {
             isolate: false,
             bunfig: None,
-        }
-    );
-    assert_eq!(
-        tool("runner: 'unity'\nmode: 'play'"),
-        SuiteTool::Unity {
-            mode: UnityMode::Play
         }
     );
     let cmake = "runner: 'cmake'\nsource: 'native'\npreset: 'ci'\nprofile: 'Release'\n\

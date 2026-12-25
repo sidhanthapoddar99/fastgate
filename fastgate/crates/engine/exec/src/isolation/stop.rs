@@ -2,8 +2,26 @@
 //! twice the grace has passed after that with the tree still there. The launcher, the coordinator and
 //! the case supervisor follow this one rule.
 
-use super::phase::Illegal;
 use std::time::{Duration, Instant};
+
+/// A move a machine's table does not list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Illegal {
+    pub from: &'static str,
+    pub event: &'static str,
+}
+
+impl Illegal {
+    pub(in crate::isolation) const fn new(from: &'static str, event: &'static str) -> Self {
+        Self { from, event }
+    }
+}
+
+impl std::fmt::Display for Illegal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "no move from {} on {}", self.from, self.event)
+    }
+}
 
 /// One step of a stop: ask the tree to end, or kill it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

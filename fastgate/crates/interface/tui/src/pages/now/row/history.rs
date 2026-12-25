@@ -171,7 +171,7 @@ mod tests {
     /// drawn as stopped.
     #[test]
     fn a_targets_word_reaches_its_bar_as_written() {
-        let Some(Part::Read(commands)) = crate::testing::story().commands else {
+        let Part::Read(commands) = crate::testing::story().commands else {
             panic!("the story keeps its commands");
         };
         let mut run = commands.runs[0].clone();

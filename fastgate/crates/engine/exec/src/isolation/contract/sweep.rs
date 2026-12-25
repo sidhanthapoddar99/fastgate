@@ -24,7 +24,7 @@ fn supervisor_lives(subject: Subject) {
     let made = made(subject, &[]);
     let dir = folder();
     let left = dir.path().join("left");
-    let mut running = made.run(
+    let running = made.run(
         dir.path(),
         "sleep 150 & echo $! > \"$1\"; exec sleep 150",
         &[&left],
@@ -71,8 +71,7 @@ fn supervisor_lives(subject: Subject) {
     std::thread::sleep(Duration::from_millis(100));
     assert!(alive(pid), "the tree was not touched");
     assert!(matches!(made.target.census(), Census::Populated { .. }));
-    made.retire_target();
-    let _ = running.child.wait();
+    made.end(running);
 }
 
 #[test]

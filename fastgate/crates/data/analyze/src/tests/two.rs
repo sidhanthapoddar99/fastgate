@@ -52,10 +52,9 @@ fn a_target_that_waited_for_others_in_one_of_two_runs_is_not_slower() {
     let slow = || timed("y", 101, 102, 2);
     assert_eq!(after(slow()), (Verdict::More, false));
     assert_eq!(
-        after(waited(quick(), 50, 0)),
+        after(waited(quick(), 50)),
         (Verdict::NoClearDifference, false)
     );
-    assert_eq!(after(waited(quick(), 0, 50)), (Verdict::More, true));
     assert_eq!(after(older(slow())), (Verdict::More, true));
 }
 

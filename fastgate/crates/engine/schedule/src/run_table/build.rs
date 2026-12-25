@@ -18,33 +18,12 @@ impl Table {
         if left < each {
             return 0;
         }
-        let beside = left.saturating_sub(self.allowance.charge(beside)) / each.max(1);
-        width.min(u32::try_from(beside).unwrap_or(u32::MAX).max(1))
-    }
-
-    /// Gives the running build the jobs that one which starts now would get, as far as their memory
-    /// is free. The room that long work in line keeps is not, and neither is what the launches that
-    /// wait could start on.
-    pub(super) fn grow(&mut self) {
-        let Some((room, jobs)) = self.growing() else {
-            return;
-        };
-        let unsure = self.turn.as_ref().is_some_and(|turn| turn.unsure > 0);
-        if unsure || self.refused.is_some() || self.keeper().is_some() {
-            return;
-        }
-        let wanted = self.compiles(jobs.width.min(self.slots), (jobs.each, jobs.beside));
-        let free = self.free(true);
-        let waits = self.waiting.values().map(|(.., each)| *each).max();
-        let first = self.waiting.len().min(free.slots as usize) as u64;
-        let first = first.saturating_mul(self.allowance.charge(waits.unwrap_or(0)));
-        let fits = free.bytes.saturating_sub(first) / jobs.each.max(1);
-        let more = wanted.saturating_sub(room.jobs);
-        self.resize(room.jobs + more.min(u32::try_from(fits).unwrap_or(more)));
+        let left = left.saturating_sub(self.allowance.charge(beside));
+        width.min(jobs_on(left, each).max(1))
     }
 
     /// What the running build holds and asks for, while its jobs can change.
-    fn growing(&self) -> Option<(Room, Jobs)> {
+    pub(super) fn growing(&self) -> Option<(Room, Jobs)> {
         let turn = self.turn.as_ref()?;
         Some((turn.room, turn.grows?))
     }
@@ -106,4 +85,9 @@ impl Table {
             turn.grows = None;
         }
     }
+}
+
+/// The compiler jobs, of `each` bytes, that `bytes` hold.
+pub(super) fn jobs_on(bytes: u64, each: u64) -> u32 {
+    u32::try_from(bytes / each.max(1)).unwrap_or(u32::MAX)
 }

@@ -258,6 +258,35 @@ fn the_question_who_holds_a_name_goes_on_a_connection_of_its_own() {
     assert_eq!(bus.connections(), 6);
 }
 
+/// What settles the start of a process that was killed before the answer: the manager reads it, or
+/// drops it, before a question that comes later, so an answer of "no such unit" stays true.
+#[test]
+fn real_systemd_settles_a_start_whose_sender_is_gone_before_a_later_question() {
+    if !super::super::cgroup::manager::available() {
+        return;
+    }
+    let manager = |name| Method {
+        object: ROOT,
+        interface: MANAGER,
+        name,
+    };
+    for round in 0..20 {
+        let unit = format!("fgtest{}gone{round}.slice", std::process::id());
+        let body = submission(&unit, vec![("Description", "fixture".into())]);
+        let start = request(manager("StartTransientUnit"), &body).expect("a request");
+        let mut link = connect(soon()).expect("a connection");
+        link.send(&[start], soon()).expect("the start is sent");
+        drop(link);
+        let answer = holds(&unit, soon()).expect("an answer");
+        std::thread::sleep(Duration::from_millis(20));
+        let later = holds(&unit, soon()).expect("an answer");
+        if later {
+            call(manager("StopUnit"), &(unit.as_str(), "fail"), soon()).expect("stop the unit");
+        }
+        assert_eq!(answer, later, "{unit}");
+    }
+}
+
 #[test]
 fn a_property_becomes_one_line_or_none() {
     let id: Vec<u8> = (1..=16).collect();

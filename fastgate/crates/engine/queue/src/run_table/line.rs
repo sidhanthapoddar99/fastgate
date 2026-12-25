@@ -3,7 +3,7 @@
 use super::Turns;
 use super::change::Changed;
 use super::grant::{Grant, Held};
-use fastgate_schedule::run_table::{Answer, Ask, Long};
+use fastgate_schedule::run_table::{Answer, Ask, Grows, Long};
 use std::time::{Duration, Instant};
 
 /// How long a build leaves a free turn to a target that the run started before it and that has not
@@ -28,8 +28,7 @@ pub struct Line<'t> {
     member: &'t str,
     place: u32,
     sizes: Sizes,
-    /// Whether its jobs can change while it runs.
-    grows: bool,
+    grows: Grows,
     pub(super) since: Instant,
     granted: bool,
 }
@@ -41,7 +40,7 @@ impl<'t> Line<'t> {
             member,
             place,
             sizes,
-            grows: true,
+            grows: Grows::Perhaps,
             since: Instant::now(),
             granted: false,
         }
@@ -56,8 +55,8 @@ impl<'t> Line<'t> {
         self
     }
 
-    /// Without `grows`, the build keeps the jobs it starts with.
-    pub fn growing(mut self, grows: bool) -> Self {
+    /// Whether the build's jobs can change while it runs.
+    pub fn growing(mut self, grows: Grows) -> Self {
         self.grows = grows;
         self
     }

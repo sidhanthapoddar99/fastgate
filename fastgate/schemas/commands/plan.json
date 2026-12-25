@@ -196,6 +196,7 @@
             "ignored-reach",
             "every-target",
             "compiled-in",
+            "not-green",
             "tracked-link-changed",
             "hidden-index-entry",
             "cargo-graph",
@@ -219,7 +220,7 @@
             "string",
             "null"
           ],
-          "description": "The boundary that owns the path, or for kind database the test database the path builds or serves."
+          "description": "The boundary that owns the path."
         },
         "via": {
           "type": "array",
@@ -237,7 +238,7 @@
               "type": "null"
             }
           ],
-          "description": "The target's reads glob, for kind reads, the database's input glob or command path that matched, for kind database, or the `.fastignore` line that keeps an ignored file the target may read, for kind ignored-declared."
+          "description": "The target's reads glob, for kind reads, or the `.fastignore` line that keeps an ignored file the target may read, for kind ignored-declared."
         }
       }
     },

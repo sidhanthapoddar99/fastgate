@@ -282,8 +282,8 @@ pub(crate) struct Printed {
     pub stdout: String,
     pub stderr: String,
     pub exit: u8,
-    /// The signal to die by after printing.
-    pub signal: Option<i32>,
+    /// What the command leaves in the store, which is written once this is out.
+    pub leaves: Option<Box<crate::runview::settle::Leaves>>,
 }
 
 impl Printed {
@@ -294,7 +294,7 @@ impl Printed {
             stdout,
             stderr,
             exit,
-            signal: None,
+            leaves: None,
         }
     }
 }
@@ -452,11 +452,11 @@ fn render_outcome(
         stderr.write_all(render::text(d).as_bytes())?;
     }
     Ok(Printed {
-        signal: outcome.signal(json),
         run_document: (command == "run").then(|| envelope(command, exit, fields, &diags, next)),
         stdout: stdout.finish()?,
         stderr: stderr.finish()?,
         exit,
+        leaves: None,
     })
 }
 
