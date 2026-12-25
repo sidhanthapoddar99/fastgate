@@ -171,7 +171,7 @@
             ],
             "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
             "not": {
-              "pattern": "^(FASTGATE_|(_|OLDPWD|PWD|SHLVL|INVOCATION_ID|FG_TEMP_CONTROL|TMPDIR|CARGO_BUILD_JOBS|RUST_TEST_THREADS|CMAKE_BUILD_PARALLEL_LEVEL|CTEST_PARALLEL_LEVEL)$)"
+              "pattern": "^(FASTGATE_|(_|OLDPWD|PWD|SHLVL|INVOCATION_ID|FG_TEMP_CONTROL|TMPDIR|CARGO_BUILD_JOBS|RUST_TEST_THREADS|CMAKE_BUILD_PARALLEL_LEVEL|CTEST_PARALLEL_LEVEL|PYTEST_XDIST_AUTO_NUM_WORKERS)$)"
             }
           },
           "description": "Names that always reach the checks, the recipes and the services. Normal: none."

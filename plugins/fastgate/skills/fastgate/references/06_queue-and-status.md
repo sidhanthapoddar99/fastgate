@@ -75,7 +75,7 @@ fastgate queue exec --threads 1-4 --memory 8GiB -- make docs
 ```
 
 - The default is 1 thread, and 1 GiB for each thread. `--memory` is a hard limit here.
-- The command finds its number of threads in `CARGO_BUILD_JOBS`, `RUST_TEST_THREADS`, `CMAKE_BUILD_PARALLEL_LEVEL` and `CTEST_PARALLEL_LEVEL`.
+- The command finds its number of threads in `CARGO_BUILD_JOBS`, `RUST_TEST_THREADS`, `CMAKE_BUILD_PARALLEL_LEVEL`, `CTEST_PARALLEL_LEVEL` and `PYTEST_XDIST_AUTO_NUM_WORKERS`, which `pytest -n auto` reads.
 - `--no-wait` exits 3 in place of waiting. It exits 1 when the command exits with any code other than 0.
 - `--estimate <key>` uses the peaks of earlier runs with the same key, so a command that asks for much and uses little waits less.
 - Inside a run it takes its threads from that run. A request for more stops with FG8006, so ask for a range.

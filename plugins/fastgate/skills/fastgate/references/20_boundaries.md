@@ -278,7 +278,8 @@ Without a version any one runs, and its version counts for the pass. The test to
 - **fastgate has no format check for Python yet.** A `custom` runs it: `ruff-format: { type: format, run: [uv, run, --no-sync, ruff, format, --check, src, tests], reads: [] }`.
 - fastgate finds `.venv` from the code's root up. A folder named `.env` is never opened, so do not name a virtual environment so.
 - Each group of files keeps the project's order. A test that fails only beside others is run again with the files it passed with.
-- pytest runs many tests in one program, so `refresh: each-test` is an error here. Write `refresh: true`, or let a fixture make a copy for each test (`18_resources.md` § PostgreSQL).
+- **`split: false` runs one test after another,** on one thread. For workers of pytest-xdist write `flags: [--numprocesses=auto]` in the group: it starts one for each thread that the check gets. A number, such as `--numprocesses=4`, starts four, on four threads. Write it in `flags` and not in `addopts`, because only there fastgate sees it and keeps more than one thread for the check.
+- pytest runs many tests in one program, so `refresh: each-test` is an error here. Write `refresh: true`, or let a fixture make a copy for each test or for each worker (`18_resources.md` § PostgreSQL).
 
 ### TypeScript and JavaScript
 

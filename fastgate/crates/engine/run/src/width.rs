@@ -6,10 +6,12 @@ use std::num::NonZeroU32;
 use std::time::Duration;
 
 /// The most threads a ready leaf can use in a parallel run: all there are, unless it runs one test
-/// after another or is a command that does not read its number of threads.
+/// after another, is a command that does not read its number of threads, or is a test tool whose own
+/// words limit how many tests it runs at once.
 pub fn leaf_width(kind: &RunKind) -> u32 {
     match kind {
         RunKind::Parts(_) => unreachable!("an assigned job is a leaf"),
+        RunKind::Suite(suite) if suite.parallel => suite.own_width().unwrap_or(u32::MAX),
         _ if kind.parallel() => u32::MAX,
         _ => 1,
     }
@@ -55,6 +57,9 @@ pub struct Ready<'a, Id> {
 pub struct Held {
     pub threads: u32,
     pub left: Option<Duration>,
+    /// Whether each of its tests takes a thread of its own as one comes free. Then it holds none by
+    /// itself, and what it has `left` is work for the threads that the others leave.
+    pub by_test: bool,
 }
 
 /// One ready leaf as the walk sees it.
@@ -89,6 +94,8 @@ struct Shares {
     /// What a leaf of which nothing is known counts as: the mean of the others.
     usual: u128,
     all: u128,
+    /// The part of it that holds no thread, and takes one for each test as one comes free.
+    by_test: u128,
 }
 
 impl Shares {
@@ -100,12 +107,24 @@ impl Shares {
         let known = || works().flatten().map(|work| work.as_nanos());
         let mean = known().sum::<u128>().checked_div(known().count() as u128);
         let usual = mean.unwrap_or(0).max(1);
-        let all = works().map(|work| work.map_or(usual, |work| work.as_nanos()));
+        let counts = |work: Option<Duration>| work.map_or(usual, |work| work.as_nanos());
+        let by_test = held.iter().filter(|held| held.by_test);
         Self {
             width,
             usual,
-            all: all.sum::<u128>().max(1),
+            all: works().map(counts).sum::<u128>().max(1),
+            by_test: by_test.map(|held| counts(held.left)).sum(),
         }
+    }
+
+    /// The threads that no leaf gets, because there are tests that take one each.
+    fn kept(&self) -> u32 {
+        u32::from(self.by_test > 0 && self.width > 1)
+    }
+
+    /// Whether the leaf ends on so many threads no later than all the work does on the whole lease.
+    fn ends_with_all<Id>(&self, leaf: &Leaf<Id>, threads: u32) -> bool {
+        self.work(leaf) * u128::from(self.width) <= self.all * u128::from(threads)
     }
 
     fn work<Id>(&self, leaf: &Leaf<Id>) -> u128 {
@@ -161,6 +180,8 @@ impl<Id> Leaf<Id> {
 /// free may pass. The threads that are left then go, one after another, to the chosen leaf that
 /// would end last. Without `parallel`, at most one leaf runs at a time.
 ///
+/// Tests that take a thread each always have one, and all that no leaf needs.
+///
 /// `ends_first` says whether a leaf ends before any thread that is in use comes free, when it takes
 /// that many times its usual time. Then nothing is won by a wait, and it starts on fewer threads
 /// than it would wait for. It also sees one leaf chosen in this walk: the shortest for a start on
@@ -179,8 +200,9 @@ where
         return BTreeMap::new();
     }
     let leaves: Vec<Leaf<Id>> = ready.into_iter().map(Leaf::from).collect();
-    let spare = width.saturating_sub(held.iter().map(|held| held.threads).sum());
     let shares = Shares::of(width, &leaves, held);
+    let taken: u32 = held.iter().map(|held| held.threads).sum();
+    let spare = width.saturating_sub(taken.saturating_add(shares.kept()));
     let (mut chosen, spare) = walk(&shares, spare, parallel, &leaves, &ends_first);
     fill(&shares, &leaves, &mut chosen, spare);
     let widths = chosen.into_iter();
@@ -232,7 +254,9 @@ fn walk<Id>(
 }
 
 /// Gives each spare thread to the leaf that would end last: the one with the most work for each
-/// thread it has, of those that can use one more.
+/// thread it has, of those that can use one more. Tests that take a thread each also take those that
+/// a leaf gives back at its end, and a leaf with too few threads never catches up. So beside them it
+/// gets as many as let it end with all the others, and no more.
 fn fill<Id>(shares: &Shares, leaves: &[Leaf<Id>], chosen: &mut [Chosen], spare: u32) {
     for _ in 0..spare {
         let more = chosen
@@ -248,7 +272,10 @@ fn fill<Id>(shares: &Shares, leaves: &[Leaf<Id>], chosen: &mut [Chosen], spare: 
                     false => last,
                 }
             });
-        let Some((_, threads)) = more else { break };
+        let Some((at, threads)) = more else { break };
+        if shares.by_test > 0 && shares.ends_with_all(&leaves[*at], *threads) {
+            break;
+        }
         *threads += 1;
     }
 }

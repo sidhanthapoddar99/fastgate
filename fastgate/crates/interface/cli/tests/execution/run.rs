@@ -346,19 +346,19 @@ cpu = "4"
 
 [step.build]
 outputs = ["built"]
-command = ["sh", "-ec", 'touch built; echo "build-width:$FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TEST_THREADS $CMAKE_BUILD_PARALLEL_LEVEL $CTEST_PARALLEL_LEVEL"']
+command = ["sh", "-ec", 'touch built; echo "build-width:$FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TEST_THREADS $CMAKE_BUILD_PARALLEL_LEVEL $CTEST_PARALLEL_LEVEL $PYTEST_XDIST_AUTO_NUM_WORKERS"']
 
 [target.small]
 runner = "command"
 parallel = false
-command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TEST_THREADS $CMAKE_BUILD_PARALLEL_LEVEL $CTEST_PARALLEL_LEVEL > small-width"]
+command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TEST_THREADS $CMAKE_BUILD_PARALLEL_LEVEL $CTEST_PARALLEL_LEVEL $PYTEST_XDIST_AUTO_NUM_WORKERS > small-width"]
 env.CARGO_BUILD_JOBS = "7"
 needs = ["build"]
 
 [target.wide]
 runner = "command"
 parallel = true
-command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TEST_THREADS $CMAKE_BUILD_PARALLEL_LEVEL $CTEST_PARALLEL_LEVEL > wide-width"]
+command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TEST_THREADS $CMAKE_BUILD_PARALLEL_LEVEL $CTEST_PARALLEL_LEVEL $PYTEST_XDIST_AUTO_NUM_WORKERS > wide-width"]
 needs = ["build"]
 "#;
     crate::common::write_project(s.dir.path().join("fastgate.toml"), config).unwrap();
@@ -369,12 +369,12 @@ needs = ["build"]
     assert!(
         build_log
             .lines()
-            .any(|line| line == "build-width:4 4 4 4 4"),
+            .any(|line| line == "build-width:4 4 4 4 4 4"),
         "{build_log}"
     );
     for (file, expected) in [
-        ("small-width", "1 7 1 1 1\n"),
-        ("wide-width", "4 4 4 4 4\n"),
+        ("small-width", "1 7 1 1 1 1\n"),
+        ("wide-width", "4 4 4 4 4 4\n"),
     ] {
         assert_eq!(
             std::fs::read_to_string(s.dir.path().join(file)).unwrap(),
@@ -390,14 +390,14 @@ fn a_nested_command_checks_its_width_and_uses_the_verified_enclosing_environment
 [target.t]
 runner = "command"
 parallel = true
-command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TEST_THREADS $CMAKE_BUILD_PARALLEL_LEVEL $CTEST_PARALLEL_LEVEL > width"]
+command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TEST_THREADS $CMAKE_BUILD_PARALLEL_LEVEL $CTEST_PARALLEL_LEVEL $PYTEST_XDIST_AUTO_NUM_WORKERS > width"]
 "#;
     crate::common::write_project(s.dir.path().join("fastgate.toml"), config).unwrap();
     let inner = |held: &str| {
         let out = s.run(&[
             "queue", "exec", "--threads", held, "--memory", "256MiB", "--",
             "sh", "-c",
-            "FASTGATE_LEASE_THREADS=91 CARGO_BUILD_JOBS=92 RUST_TEST_THREADS=94 CMAKE_BUILD_PARALLEL_LEVEL=95 CTEST_PARALLEL_LEVEL=96 exec \"$1\" run t --json > \"inner-$2.json\"",
+            "FASTGATE_LEASE_THREADS=91 CARGO_BUILD_JOBS=92 RUST_TEST_THREADS=94 CMAKE_BUILD_PARALLEL_LEVEL=95 CTEST_PARALLEL_LEVEL=96 PYTEST_XDIST_AUTO_NUM_WORKERS=97 exec \"$1\" run t --json > \"inner-$2.json\"",
             "sh", env!("CARGO_BIN_EXE_fastgate"), held,
         ]);
         let receipt =
@@ -408,14 +408,14 @@ command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TES
     assert_eq!(code(&out), 0, "{narrow}");
     assert_eq!(
         std::fs::read_to_string(s.dir.path().join("width")).unwrap(),
-        "1 1 1 1 1\n"
+        "1 1 1 1 1 1\n"
     );
     let (passed, out) = inner("3");
     assert_eq!(code(&out), 0, "{passed}");
     assert_eq!(passed["exit_code"], 0, "{passed}");
     assert_eq!(
         std::fs::read_to_string(s.dir.path().join("width")).unwrap(),
-        "3 3 3 3 3\n"
+        "3 3 3 3 3 3\n"
     );
 }
 

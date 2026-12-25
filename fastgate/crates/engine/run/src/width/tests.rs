@@ -1,7 +1,7 @@
 use super::{Held, Ready, leaf_width, split, useful_width, width_beside};
 use fastgate_workspace::config::keys::target::RunIgnored;
 use fastgate_workspace::config::{
-    GoTest, RunKind, RustBuild, RustTargets, RustTest, Suite, SuiteTool,
+    GoTest, PytestWorkers, RunKind, RustBuild, RustTargets, RustTest, Suite, SuiteTool,
 };
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
@@ -68,6 +68,7 @@ fn held(threads: &[u32]) -> Vec<Held> {
     let one = |threads: &u32| Held {
         threads: *threads,
         left: None,
+        by_test: false,
     };
     threads.iter().map(one).collect()
 }
@@ -104,7 +105,8 @@ fn a_leaf_can_use_every_thread_unless_it_runs_one_thing_at_a_time() {
 }
 
 /// A leaf starts one process for each copy of its resources, so three copies use three threads and no
-/// more. A command need not say that it does. One of pytest's processes only waits for the others.
+/// more. A command need not say that it does. One of pytest's processes only waits for the others,
+/// and with a single copy pytest is one process, which runs one test after another.
 #[test]
 fn a_leaf_with_fixed_copies_uses_a_thread_for_each_that_works() {
     let says = |parallel| RunKind::Command {
@@ -116,7 +118,7 @@ fn a_leaf_with_fixed_copies_uses_a_thread_for_each_that_works() {
         (says(Some(true)), u32::MAX, 3),
         (says(None), 1, 3),
         (says(Some(false)), 1, 1),
-        (suite(pytest(false), true), u32::MAX, 2),
+        (suite(pytest(false), true), 1, 2),
         (suite(pytest(false), false), 1, 1),
     ] {
         let widths = [1, 3].map(|copies| width_beside(&kind, copies));
@@ -210,6 +212,7 @@ fn a_leaf_of_which_only_the_least_is_known_starts_on_the_root_too() {
     let runs = [185, 14].map(|left| Held {
         threads: 1,
         left: Some(Duration::from_secs(left)),
+        by_test: false,
     });
     let ready = vec![
         sized("large", &suite, 506),
@@ -273,6 +276,7 @@ fn the_work_of_running_leaves_counts_too() {
         let one = || Held {
             threads: 1,
             left: Some(Duration::from_secs(left)),
+            by_test: false,
         };
         let held: Vec<_> = std::iter::repeat_with(one).take(38).collect();
         split(39, &held, true, [sized("last", &go, 10)], |_, _, _| false)
@@ -462,11 +466,79 @@ fn suite(tool: SuiteTool, parallel: bool) -> RunKind {
 }
 
 fn pytest(split: bool) -> SuiteTool {
+    with_workers(split, PytestWorkers::Fixed(0))
+}
+
+fn with_workers(split: bool, workers: PytestWorkers) -> SuiteTool {
     SuiteTool::Pytest {
         split,
         database: None,
+        workers,
         batch: None,
     }
+}
+
+/// One pytest runs one test after another, so it holds one thread, and with workers of its own one for
+/// each. Only when it asks how many it may start can it use every thread.
+#[test]
+fn a_whole_pytest_uses_a_thread_for_each_worker_that_it_starts() {
+    use PytestWorkers::{Fixed, Open, Told};
+    const ALL: u32 = u32::MAX;
+    for (workers, whole, split) in [
+        (Fixed(0), 1, ALL),
+        (Fixed(1), 1, 1),
+        (Fixed(4), 4, 4),
+        (Told(ALL), ALL, ALL),
+        (Told(3), 3, 3),
+        (Open, ALL, ALL),
+    ] {
+        let width = |files, parallel| leaf_width(&suite(with_workers(files, workers), parallel));
+        assert_eq!(
+            [width(false, true), width(true, true)],
+            [whole, split],
+            "{workers:?}"
+        );
+        assert_eq!(width(false, false), 1, "{workers:?}, one after another");
+    }
+}
+
+/// The numbers are those of a real run: pytest's tests take 332 s on one thread, those of nine Rust
+/// targets 2,015 s. Its part is 1.1 of eight threads. On one it would end 40 s after all the others,
+/// and nobody could help it then, so it gets two.
+#[test]
+fn a_suite_leaves_threads_for_the_tests_that_take_one_each() {
+    let told = suite(with_workers(false, PytestWorkers::Told(u32::MAX)), true);
+    let one = suite(pytest(false), true);
+    let by_test = |left: Option<u64>| Held {
+        threads: 0,
+        left: left.map(Duration::from_secs),
+        by_test: true,
+    };
+    let start = |ready: Ready<'_, &'static str>, held: &[Held]| {
+        split(8, held, true, [ready], |_, _, _| false)["api"]
+    };
+    let api = || sized("api", &told, 332);
+    assert_eq!(start(api(), &[]), 8, "nobody else has work");
+    assert_eq!(start(api(), &[by_test(Some(2_015))]), 2);
+    assert_eq!(start(api(), &[by_test(Some(8_000))]), 1);
+    assert_eq!(start(api(), &[by_test(Some(700)), by_test(Some(300))]), 2);
+    assert_eq!(start(api(), &[by_test(Some(332))]), 4, "half of it each");
+    assert_eq!(
+        start(api(), &[by_test(Some(1))]),
+        7,
+        "one always stays free"
+    );
+    assert_eq!(start(api(), &[by_test(Some(0))]), 8, "they have ended");
+    assert_eq!(start(sized("api", &one, 332), &[by_test(Some(1))]), 1);
+    // Nothing is known of the suite, or of anything: at most half, and never all.
+    let unknown = || new("api", &told);
+    assert_eq!(start(unknown(), &[by_test(Some(2_015))]), 4);
+    let nine: Vec<_> = (0..9).map(|_| by_test(None)).collect();
+    assert_eq!(start(unknown(), &nine), 3);
+    // Suites that use a thread each leave one too.
+    let many = ["a", "b", "c", "d", "e", "f", "g", "h", "i"].map(|id| sized(id, &one, 60));
+    let started = split(8, &[by_test(Some(60))], true, many, |_, _, _| false);
+    assert_eq!(started.len(), 7);
 }
 
 fn with_tests<'a>(id: &'static str, kind: &'a RunKind, cases: u32) -> Ready<'a, &'static str> {

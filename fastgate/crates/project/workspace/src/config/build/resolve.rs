@@ -281,7 +281,7 @@ pub fn resolve(
                     &strict_profile_packages,
                     (target.value.runner, &mut run),
                 );
-                super::resources::pytest_batch(file, &target.value, &run, &mut faults);
+                super::resources::pytest_batch(file, &target.value, &mut run, &mut faults);
                 let (effective, sources) = resolve_target(&resolver, name, &target.value, &run);
                 run.settings = effective;
                 setting_sources.insert(name.clone(), sources);

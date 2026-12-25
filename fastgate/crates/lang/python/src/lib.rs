@@ -54,13 +54,7 @@ fn suite(run: &Run) -> Option<(&Suite, bool)> {
 }
 
 fn has_worker_database(suite: &Suite) -> bool {
-    matches!(
-        suite.tool,
-        SuiteTool::Pytest {
-            database: Some(_),
-            ..
-        }
-    )
+    suite.worker_database().is_some()
 }
 
 impl Language for Python<'_> {
