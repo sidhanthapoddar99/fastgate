@@ -405,6 +405,7 @@ exit: Some(0)
               "origin": "<gate-run>",
               "graph": {
                 "result": "both_reuse",
+                "decided": true,
                 "origin": "<gate-run>"
               }
             },
@@ -480,6 +481,7 @@ exit: Some(0)
               "origin": "<gate-run>",
               "graph": {
                 "result": "both_reuse",
+                "decided": true,
                 "origin": "<gate-run>"
               }
             },
@@ -574,6 +576,7 @@ exit: Some(0)
               "origin": "<gate-run>",
               "graph": {
                 "result": "both_reuse",
+                "decided": true,
                 "origin": "<gate-run>"
               }
             },

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.9.2
+
+Changed
+
+- **The run graph now decides reuse by default (`run-graph: decide`).** `run-graph: beside` and `run-graph: off` in `~/.fastgate/fastgate.yaml` stay as the way back, and passes are still written beside the graph.
+- **`fastgate plan`, `fastgate why`, `--cache-shadow`, lint/format/typecheck/`custom` checks, narrowed `reuse: whole` checks, and a whole gate's 24-hour reuse of always-run checks all ask the run graph when deciding.**
+
+Fixed
+
+- Narrowed runs of `reuse: whole` checks now ask the run graph for a whole-target green before refusing part passes, while still never storing a pass of a part.
+- `fastgate why --changed` now enters the session environment for resource-bound targets, matching `fastgate plan --changed`.
+- Re-checking a reused Rust group member beside a fresh target now passes the same build-folder placement, and a whole-build declared-write pass is no longer stored under the alone key.
+- Withdrawing passes on a full disk now ends the store era before purging old pass files, so a process killed mid-withdrawal cannot leave a green row behind in the run graph.
+
 ## 0.9.1
 
 Added
