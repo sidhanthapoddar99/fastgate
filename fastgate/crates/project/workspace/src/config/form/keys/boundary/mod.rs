@@ -51,8 +51,7 @@ pub struct Boundary {
     /// none.
     #[serde(default)]
     pub env: Env,
-    /// Words that go before every program of its tests and `custom`. Normal: `checks.wrap`.
-    #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
+    /// Words that go before every program of its tests and `custom`. `[]` is none. Normal: `checks.wrap`.
     pub wrap: Option<Sourced<Vec<String>>>,
     /// Which runs include its tests and `custom`: `always`, `change` or `asked`. Normal: `always`.
     pub when: Option<Sourced<When>>,

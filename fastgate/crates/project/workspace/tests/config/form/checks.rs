@@ -36,6 +36,12 @@ fn boundaries_of_one_workspace_share_a_lint_of_their_packages() {
     let loaded = workspace(&[API, CORE]).loaded();
     let named = ["--package=api", "--package=core"];
     assert_eq!(args(&loaded, "lint.rust"), named);
+    // Clippy's lint checks the types too, so it stands for the type check of both.
+    for (kind, name) in [("lint", "lint.rust"), ("format", "format.rust"), ("typecheck", "lint.rust")] {
+        for boundary in ["api", "core"] {
+            assert_eq!(Vec::from_iter(loaded.checks_for(kind, Some(boundary))), [name], "{kind}");
+        }
+    }
 }
 
 #[test]

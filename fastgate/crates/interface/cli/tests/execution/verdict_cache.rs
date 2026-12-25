@@ -62,6 +62,8 @@ mod step_context;
 mod step_reads;
 mod unseen;
 mod untold;
+#[cfg(unix)]
+mod values;
 mod waited;
 mod whole;
 #[cfg(unix)]

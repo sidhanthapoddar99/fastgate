@@ -53,7 +53,7 @@ use crate::config::keys::resource::ResourceDef;
 use crate::config::tree::Node;
 use crate::config::tree::merge::{Policy, merge};
 use fastgate_diag::Diagnostic;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -270,6 +270,16 @@ impl Loaded {
     /// The project's files as people wrote them, merged, when it has the form of `.fastgate/`.
     pub fn written(&self) -> Option<&Node> {
         self.sources.as_ref().map(|sources| &sources.tree)
+    }
+
+    /// The checks that do the `kind` of check, such as `typecheck`, for one boundary or for all.
+    /// Boundaries can share one, and a lint that checks the types too stands for the type check.
+    pub fn checks_for<'a>(&'a self, kind: &'a str, boundary: Option<&'a str>) -> BTreeSet<&'a str> {
+        let wanted = move |of: &str, does: &str| {
+            does == kind && boundary.is_none_or(|boundary| boundary == of)
+        };
+        let sources = self.sources.iter();
+        sources.flat_map(|at| at.checks(wanted)).collect()
     }
 
     /// Resource definitions are config for trust checks, but inputs only of their own consumers.

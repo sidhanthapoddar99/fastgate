@@ -49,6 +49,11 @@ fn a_pass_counts_the_values_that_its_check_uses() {
             "paths: [core/**, kernel/**]\n".into(),
             true,
         ),
+        (
+            ".fastgate/skip.yaml",
+            "- { case: slow, check: api.unit, reason: r, until: 9999-12-31 }\n".into(),
+            true,
+        ),
         (".fastgate/languages/python.yaml", "split: true\n".into(), false),
         (".fastgate/languages/rust.yaml", "build-type: release\n".into(), true),
     ] {
@@ -64,4 +69,37 @@ fn the_files_that_say_what_a_pass_counts_are_those_of_its_boundaries() {
     let files = ["api", "core"].map(|name| format!(".fastgate/boundaries/{name}.yaml"));
     let expected = files.iter().map(|file| Some(Path::new(file.as_str())));
     assert_eq!(found, expected.collect());
+}
+
+/// A check of several projects runs one check for each of them, and a service can need another.
+/// What stands there counts as if it stood in the check itself.
+#[test]
+fn a_pass_counts_the_parts_of_its_check_and_what_its_services_need() {
+    let boundary = "language: rust\npaths: [one/**, two/**]\nroot: [one, two]\n\
+                    test: { unit: { env: { A: VALUE } } }\n";
+    let cargo = |name: &str| CARGO.replace("api", name);
+    let counted = |value: &str, image: &str| {
+        let boundary = boundary.replace("VALUE", value);
+        let data = format!(
+            "services:\n  queue: {{ run: [queue, {image}] }}\n  \
+             store: {{ depends-on: [queue], run: [store] }}\n"
+        );
+        let using = "paths: [site/**]\ncustom:\n  web: { type: test, run: [web], resources: [data.store] }\n";
+        let project = Project::new(&[
+            ("one/Cargo.toml", &cargo("one")),
+            ("one/src/lib.rs", ""),
+            ("two/Cargo.toml", &cargo("two")),
+            ("two/src/lib.rs", ""),
+            (".fastgate/boundaries/api.yaml", &boundary),
+            (".fastgate/boundaries/site.yaml", using),
+            (".fastgate/resources/data.yaml", &data),
+        ]);
+        let loaded = project.loaded();
+        ["api.unit", "site.web"].map(|name| loaded.counted(name).expect("it counts"))
+    };
+    let usual = counted("b", "one");
+    let part = counted("c", "one");
+    assert_eq!([part[0] != usual[0], part[1] != usual[1]], [true, false]);
+    let service = counted("b", "two");
+    assert_eq!([service[0] != usual[0], service[1] != usual[1]], [false, true]);
 }

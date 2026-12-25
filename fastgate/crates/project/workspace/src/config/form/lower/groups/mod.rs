@@ -8,14 +8,15 @@ mod suites;
 use super::lane::{Lane, Usual, trimmed};
 use super::out::{Out, Place, place, placed};
 use super::values::Values;
-use super::{Model, recipe, resource};
+use super::env::{self, Asked};
+use super::{Model, recipe};
 use crate::config::de::Sourced;
 use crate::config::form::facts::Globs;
 use crate::config::form::keys::boundary::Group;
-use crate::config::form::keys::words::{Args, Env, Language, ResourceUse, Reuse, Text, When};
+use crate::config::form::keys::words::{Language, ResourceUse, Reuse, Text, When};
 use crate::config::keys::target::Runner;
 use crate::init::tree::within;
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 /// The group that a boundary has when it names none.
 const USUAL: &str = "unit";
@@ -100,12 +101,22 @@ struct At<'a> {
     written: bool,
 }
 
-/// The files and folders that the recipes of a group make, each without its wildcards.
+/// The files and folders that the recipes of a group make, and those that they wait for, each
+/// without its wildcards.
 fn copies(model: &Model<'_>, lane: &Lane<'_>, group: &Group) -> Vec<String> {
     let named = lane.boundary().recipes.iter().chain(&group.recipes);
     let named = named.flat_map(|name| recipe::named(&model.form.recipes, name));
-    let blocks = named.filter_map(|name| model.blocks.get(&name.value));
-    let writes = blocks.flat_map(|block| &block.value.writes);
+    let mut open: Vec<String> = named.map(|name| name.value).collect();
+    let mut blocks = BTreeMap::new();
+    while let Some(name) = open.pop() {
+        if let Some((name, block)) = model.blocks.get_key_value(&name)
+            && blocks.insert(name, block).is_none()
+        {
+            let waits = block.value.depends_on.iter();
+            open.extend(waits.map(|at| at.value.clone()));
+        }
+    }
+    let writes = blocks.values().flat_map(|block| &block.value.writes);
     let bases = writes.flat_map(|glob| Globs::new(std::iter::once(glob.value.as_str())).bases);
     bases.filter(|base| !base.is_empty()).collect()
 }
@@ -191,7 +202,7 @@ fn common(model: &mut Model<'_>, lane: &Lane<'_>, at: &Sourced<Group>) -> Out {
         first([&group.case_limit, &boundary.case_limit, &usual]),
     );
     out.set(&["parallel"], first([&group.parallel, &boundary.parallel]));
-    out.set(&["wrap"], first([&group.wrap, &boundary.wrap, &checks.wrap]));
+    out.set(&["wrap"], wrap([&group.wrap, &boundary.wrap], &checks.wrap));
     out.list(&["rewrites"], &group.writes);
     out.list(&["container-images"], &group.container_images);
     let reads = boundary.reads.iter().flatten();
@@ -207,10 +218,14 @@ fn common(model: &mut Model<'_>, lane: &Lane<'_>, at: &Sourced<Group>) -> Out {
         .collect();
     out.list(&["recipes"], &recipes);
     let given = recipe::exported(&model.blocks, &recipes, &mut model.faults);
-    let wide = [&checks.env, &given, &boundary.env, &group.env];
-    let services = boundary.resources.iter().chain(&group.resources);
-    let served = resource::exported(&model.form.resources, services);
-    env(model, &mut out, wide, &group.args, &served);
+    let asked = Asked {
+        lane,
+        given,
+        own: &group.env,
+        args: &group.args,
+        uses: boundary.resources.iter().chain(&group.resources).collect(),
+    };
+    env::lower(model, &mut out, &asked);
     reuse(model, &mut out, [&group.reuse, &boundary.reuse]);
     if let Some(first) = group.after.first() {
         model.later(first, "the order of groups");
@@ -227,29 +242,15 @@ pub(super) fn first<T, const N: usize>(
     values.into_iter().find_map(Option::as_ref)
 }
 
-/// The variables of a check, the nearest value of each name.
-pub(super) fn env(
-    model: &mut Model<'_>,
-    out: &mut Out,
-    levels: [&Env; 4],
-    args: &Args,
-    served: &BTreeSet<&str>,
-) {
-    let mut all = Env::new();
-    for level in levels {
-        all.extend(level.clone());
+/// The words before a program. An empty list below `checks` stands for none: the project's stay out.
+pub(super) fn wrap<'a>(
+    near: [&'a Option<Sourced<Vec<String>>>; 2],
+    project: &'a Option<Sourced<Vec<String>>>,
+) -> Option<&'a Sourced<Vec<String>>> {
+    match first(near) {
+        Some(near) => Some(near).filter(|near| !near.value.is_empty()),
+        None => project.as_ref(),
     }
-    let values = Values { args, later: &[] };
-    let mut faults = Vec::new();
-    let (env, later) = values.env(&all, served, &mut faults);
-    // The groups of a boundary share its variables, and one wrong value is one fault.
-    for fault in faults {
-        if !model.faults.contains(&fault) {
-            model.faults.push(fault);
-        }
-    }
-    out.map(&["env"], &env);
-    out.map(&["resource-env"], &later);
 }
 
 /// `false` is a check that always runs. `whole` for one check alone has no place in the model yet.
