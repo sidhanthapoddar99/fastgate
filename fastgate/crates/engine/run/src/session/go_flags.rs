@@ -318,7 +318,9 @@ mod tests {
             let mut env = Env::from([("PATH".to_owned(), self.search())]);
             env.extend(own.iter().map(|&(name, value)| (name.into(), value.into())));
             let cwd = self.dir.path();
-            let guarded = self.flags.guard(Command { cwd, program }, &mut env, true);
+            let guarded = self
+                .flags
+                .guard(Command { cwd, program }, &mut env, (&[], &[]), true);
             guarded.map_err(|why| why.to_string())?;
             Ok(env.remove("GOFLAGS"))
         }
