@@ -76,6 +76,14 @@ macro_rules! definitions {
             /// Vitest, Jest and Bun: the test folders or files to run, as the tool takes them.
             #[serde(default)]
             pub paths: Vec<Sourced<String>>,
+            /// Clippy also checks tests, examples and benches.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[cfg_attr(feature = "schema", schemars(skip))]
+            pub all_targets: Option<Sourced<bool>>,
+            /// Clippy leaves out the packages of other people.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[cfg_attr(feature = "schema", schemars(skip))]
+            pub no_deps: Option<Sourced<bool>>,
             $($settings)*
         }
 
@@ -334,6 +342,11 @@ definitions! {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "schema", schemars(skip))]
     pub recipes: Vec<Sourced<String>>,
+    /// Variables of its tests whose text names a variable of its services, such as
+    /// `{DATABASE_URL}?schema=a`. Only the tests get them, with the values of their own copies.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub resource_env: BTreeMap<String, Sourced<String>>,
     /// Which runs include this target.
     #[serde(default)]
     pub selection: Selection,

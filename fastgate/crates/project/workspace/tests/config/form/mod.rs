@@ -1,6 +1,9 @@
 //! Projects in the form of `.fastgate/`: what their files say, and which checks come out.
 
 mod boundary;
+mod checks;
+mod groups;
+mod passes;
 
 use fastgate_diag::Diagnostic;
 use fastgate_workspace::config::{Find, FlagValue, LoadOptions, Loaded, load};

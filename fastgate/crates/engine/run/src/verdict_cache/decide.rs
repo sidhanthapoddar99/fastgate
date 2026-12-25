@@ -543,7 +543,7 @@ impl<'a> Run<'a> {
         );
         let keyed = |run, built, chosen: &[u8]| {
             let action = action(self.loaded, (target, run), (&steps, &inherits), built)?;
-            Some(hashed.key(target, &action, &settings(run), chosen))
+            Some(hashed.key(target, &action, &settings(self.loaded, target, run), chosen))
         };
         let part = self.scoped.get(target);
         let either = part.is_none() && Built::either(run);

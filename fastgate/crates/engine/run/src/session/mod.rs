@@ -17,7 +17,7 @@ pub(crate) mod resources;
 mod reuse;
 pub use resources::{
     GenerationGuard, ResourceFault, ResourceGrant, RunServices, SharedRequest, SharedTicket,
-    copies_on, recover_resource, resource_order,
+    copies_on, recover_resource, resource_order, service_content,
 };
 mod steps;
 mod target;
@@ -956,15 +956,17 @@ fn start(
         false => looked.and_then(|cache| cache.leads_back(t.name)),
     };
     let started = target::In { compiler, ..*t };
-    let leaf = target::run(
-        req,
-        &started,
-        workers.as_mut(),
-        watch,
-        stage.progress,
-        stage.phase,
-        (probes, test_files, leads_back),
-    );
+    let leaf = resources::beside(req, &started, workers.as_mut(), |workers| {
+        target::run(
+            req,
+            &started,
+            workers,
+            watch,
+            stage.progress,
+            stage.phase,
+            (probes, test_files, leads_back),
+        )
+    });
     let leaf = match workers {
         Some(workers) => workers.close(req, t, leaf),
         None => leaf,

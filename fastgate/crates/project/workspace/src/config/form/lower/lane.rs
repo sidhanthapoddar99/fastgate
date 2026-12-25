@@ -67,7 +67,7 @@ impl<'a> Lane<'a> {
 }
 
 /// A folder without the `./` or `/` that a person may write around it.
-fn trimmed(folder: &Text) -> Text {
+pub(crate) fn trimmed(folder: &Text) -> Text {
     let plain = folder.value.trim_start_matches("./").trim_end_matches('/');
     let plain = if plain == "." { "" } else { plain };
     placed(folder, plain.to_owned())
@@ -83,9 +83,17 @@ pub(crate) struct Usual {
     pub(crate) runtime: Option<Sourced<WebRuntime>>,
     pub(crate) bunfig: Option<Text>,
     pub(crate) isolate: Option<Sourced<bool>>,
+    pub(crate) case_limit: Option<Text>,
 }
 
 impl Usual {
+    fn limited(case_limit: &Option<Text>) -> Self {
+        Self {
+            case_limit: case_limit.clone(),
+            ..Self::default()
+        }
+    }
+
     /// JavaScript takes TypeScript's file first, and its own file wins.
     pub(crate) fn of(languages: &Languages, language: Language) -> Self {
         let web = &languages.typescript;
@@ -94,6 +102,7 @@ impl Usual {
                 lint: languages.rust.lint.clone(),
                 format: languages.rust.format.clone(),
                 typecheck: languages.rust.typecheck.clone(),
+                case_limit: languages.rust.case_limit.clone(),
                 ..Self::default()
             },
             Language::Python => Self {
@@ -101,6 +110,7 @@ impl Usual {
                 format: languages.python.format.clone(),
                 typecheck: languages.python.typecheck.clone(),
                 tools: languages.python.tools.clone(),
+                case_limit: languages.python.case_limit.clone(),
                 ..Self::default()
             },
             Language::TypeScript => Self {
@@ -111,6 +121,7 @@ impl Usual {
                 runtime: web.runtime.clone(),
                 bunfig: web.bunfig.clone(),
                 isolate: web.isolate.clone(),
+                case_limit: web.case_limit.clone(),
             },
             Language::JavaScript => {
                 let own = &languages.javascript;
@@ -131,9 +142,12 @@ impl Usual {
                     runtime: own.runtime.clone().or_else(|| web.runtime.clone()),
                     bunfig: own.bunfig.clone().or_else(|| web.bunfig.clone()),
                     isolate: own.isolate.clone().or_else(|| web.isolate.clone()),
+                    case_limit: own.case_limit.clone().or_else(|| web.case_limit.clone()),
                 }
             }
-            Language::Go | Language::C | Language::CSharp => Self::default(),
+            Language::Go => Self::limited(&languages.go.case_limit),
+            Language::C => Self::limited(&languages.c.case_limit),
+            Language::CSharp => Self::limited(&languages.csharp.case_limit),
         }
     }
 }

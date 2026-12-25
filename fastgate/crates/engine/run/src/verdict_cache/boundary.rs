@@ -38,11 +38,9 @@ pub(super) struct Contracts(OnceLock<Result<BTreeSet<String>, Unkeyable>>);
 impl Contracts {
     fn verified(loaded: &Loaded, repo: &Repo) -> Result<BTreeSet<String>, Unkeyable> {
         let names = loaded
-            .layers
-            .iter()
-            .filter_map(|layer| {
-                let path = layer.file.as_ref()?.strip_prefix(&loaded.root).ok()?;
-                fastgate_base::path::slashes(path)
+            .config_files()
+            .filter_map(|file| {
+                fastgate_base::path::slashes(file.strip_prefix(&loaded.root).ok()?)
             })
             .chain(
                 loaded
@@ -114,6 +112,10 @@ impl Contracts {
     }
 
     fn check(&self, loaded: &Loaded, repo: &Repo, target: &str) -> Result<(), Unkeyable> {
+        if let Some(files) = loaded.declaring(target) {
+            let mut files = files.into_iter();
+            return files.try_for_each(|file| self.is_committed((loaded, repo), file));
+        }
         for layer in &loaded.layers {
             let scopes = ["boundaries", "boundary", "include", "ignore"]
                 .iter()
@@ -127,20 +129,32 @@ impl Contracts {
             if !scopes && !assigns && !excludes && layer.file.as_ref() != Some(&loaded.file) {
                 continue;
             }
-            let why = || {
-                Unkeyable::new(
-                    "boundary paths, reads and rewrites must be committed in the project".into(),
-                )
-            };
-            let path = layer.file.as_ref().ok_or_else(why)?;
-            let own = path.strip_prefix(&loaded.root).map_err(|_| why())?;
-            let relative = fastgate_base::path::slashes(own).ok_or_else(why)?;
-            let verified = self.0.get_or_init(|| Self::verified(loaded, repo));
-            if !verified.as_ref().map_err(Clone::clone)?.contains(&relative) {
-                return Err(Unkeyable::new(format!(
-                    "commit `{relative}` before relying on its boundaries"
-                )));
-            }
+            self.is_committed((loaded, repo), layer.file.as_deref())?;
+        }
+        Ok(())
+    }
+
+    /// Whether a file that says what a key counts is the one at `HEAD`. `None` is no file at all.
+    fn is_committed(
+        &self,
+        (loaded, repo): (&Loaded, &Repo),
+        file: Option<&Path>,
+    ) -> Result<(), Unkeyable> {
+        let why = || {
+            let why = "boundary paths, reads and rewrites must be committed in the project";
+            Unkeyable::new(why.into())
+        };
+        let path = file.ok_or_else(why)?;
+        let own = match path.is_absolute() {
+            true => path.strip_prefix(&loaded.root).map_err(|_| why())?,
+            false => path,
+        };
+        let relative = fastgate_base::path::slashes(own).ok_or_else(why)?;
+        let verified = self.0.get_or_init(|| Self::verified(loaded, repo));
+        if !verified.as_ref().map_err(Clone::clone)?.contains(&relative) {
+            return Err(Unkeyable::new(format!(
+                "commit `{relative}` before relying on its boundaries"
+            )));
         }
         Ok(())
     }

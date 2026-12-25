@@ -33,6 +33,11 @@ impl Globs {
         made
     }
 
+    /// Every file.
+    pub(crate) fn all() -> Self {
+        Self::new(std::iter::once("**"))
+    }
+
     pub(crate) fn holds(&self, path: &str) -> bool {
         let last = self.globs.iter().rev();
         let mut last = last.filter(|(_, glob)| glob.is_match(path));

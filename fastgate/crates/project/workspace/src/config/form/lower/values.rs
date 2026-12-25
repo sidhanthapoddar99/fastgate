@@ -5,7 +5,7 @@ use super::out::placed;
 use crate::config::form::keys::words::{Args, Env, Text};
 use crate::config::keys::words::expand;
 use fastgate_diag::{Diagnostic, codes};
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 /// The checkout's own path in a value of the model's `env`. The engine puts it in at the start, so
 /// a pass counts for every worktree.
@@ -44,10 +44,23 @@ impl Values<'_> {
         words.collect()
     }
 
-    /// Variables, where a value can also name another variable or the checkout.
-    pub(crate) fn env(&self, env: &Env, faults: &mut Vec<Diagnostic>) -> BTreeMap<String, Text> {
-        let mut made = BTreeMap::new();
+    /// Variables, where a value can also name another variable or the checkout. The ones that name
+    /// something of `served`, which a service gives when the tests start, come second.
+    pub(crate) fn env(
+        &self,
+        env: &Env,
+        served: &BTreeSet<&str>,
+        faults: &mut Vec<Diagnostic>,
+    ) -> (Env, Env) {
+        let (mut made, mut later) = (Env::new(), Env::new());
         for (key, at) in env {
+            if self.waits(&at.value, served) {
+                match self.after(&at.value, served) {
+                    Ok(value) => drop(later.insert(key.clone(), placed(at, value))),
+                    Err(why) => faults.push(at.diagnostic(&codes::config::BAD_VALUE, why)),
+                }
+                continue;
+            }
             let value = expand(&at.value, |name| match self.args.get(name) {
                 Some(value) => Ok(value.value.clone()),
                 None if name == PROJECT => Ok(CHECKOUT.to_owned()),
@@ -62,10 +75,36 @@ impl Values<'_> {
                 Err(why) => faults.push(at.diagnostic(&codes::config::BAD_VALUE, why)),
             }
         }
-        made
+        (made, later)
+    }
+
+    fn waits(&self, text: &str, served: &BTreeSet<&str>) -> bool {
+        let mut waits = false;
+        let read = expand(text, |name| {
+            waits |= served.contains(name) && !self.args.contains_key(name);
+            Ok(String::new())
+        });
+        read.is_ok() && waits
+    }
+
+    /// `text` with its `args`, for the reading that puts in what the services give.
+    fn after(&self, text: &str, served: &BTreeSet<&str>) -> Result<String, String> {
+        expand(&doubled(text), |name| match self.args.get(name) {
+            Some(value) => Ok(doubled(&value.value)),
+            None if served.contains(name) || name == PROJECT => Ok(format!("{{{name}}}")),
+            None => Err(unknown(name)),
+        })
     }
 }
 
+/// `text` with each brace that stands for itself written twice as often.
+fn doubled(text: &str) -> String {
+    text.replace("{{", "{{{{").replace("}}", "}}}}")
+}
+
 fn unknown(name: &str) -> String {
-    format!("nothing gives `{{{name}}}` a value; `args` can. A brace itself is `{{{{` or `}}}}`")
+    format!(
+        "nothing gives `{{{name}}}` a value; `args`, `request` and the `export` of a service that \
+         the check uses can. A brace itself is `{{{{` or `}}}}`"
+    )
 }

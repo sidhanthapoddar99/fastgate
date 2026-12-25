@@ -17,6 +17,7 @@ pub mod language;
 pub mod machine;
 pub mod placement;
 pub mod process;
+pub mod requested;
 mod resource_command;
 pub mod running;
 pub mod session;

@@ -114,6 +114,18 @@ pub(crate) fn declares(path: &Path) -> bool {
         .is_ok_and(|inside| !inside.starts_with(SCRIPTS) && !left_alone(inside))
 }
 
+/// Whether `path`, from the main folder, has the place and the name of a config file. The checks
+/// count its values, so its text is no input of a boundary that has the whole project.
+pub(crate) fn is_config(path: &str) -> bool {
+    path.starts_with(PROJECT_FOLDER) && of(Path::new(PROJECT_FOLDER), Path::new(path)).is_some()
+}
+
+/// Whether `path`, from the main folder, is a config file for one checkout alone, which Git must
+/// not hold.
+pub(crate) fn is_private(path: &Path) -> bool {
+    declares(path) && path.starts_with(Path::new(PROJECT_FOLDER).join(LOCAL))
+}
+
 fn left_alone(inside: &Path) -> bool {
     LEFT_ALONE.iter().any(|name| inside.ends_with(name))
 }

@@ -13,6 +13,10 @@ use std::path::Path;
 pub(super) fn check(file: &ProjectFile, faults: &mut Vec<Diagnostic>) {
     let mut seen = BTreeMap::new();
     for (name, def) in &file.resource {
+        if let Some(service) = &def.value.service {
+            super::services::check(file, &def.value, service, faults);
+            continue;
+        }
         names::check_name(name, def, "resource", faults);
         if let Some(first) = seen.insert(name.to_ascii_lowercase(), &def.source) {
             faults.push(def.diagnostic(
@@ -57,12 +61,13 @@ pub(super) fn pytest_batch(
     run: &crate::config::Run,
     faults: &mut Vec<Diagnostic>,
 ) {
+    super::services::group(file, target, run, faults);
     let list = target.resources.as_deref().unwrap_or_default();
     let width = run.kind.suite().and_then(|s| s.pytest_batch_width());
     let private = || {
         list.iter().filter_map(|binding| {
             let def = &file.resource.get(&binding.value)?.value;
-            (def.share == Share::PerWorker).then_some((binding, def.copies()))
+            (def.share == Share::PerWorker && def.service.is_none()).then_some((binding, def.copies()))
         })
     };
     if let Some((binding, min)) = private().find_map(|(binding, copies)| match copies {
@@ -180,6 +185,7 @@ fn recipe(def: &ResourceDef, faults: &mut Vec<Diagnostic>) {
         output: Some(""),
         identity,
         memory: def.memory(),
+        values: None,
     };
     generation(def, &bound, faults);
     for (index, cmd) in def.start.value.iter().enumerate() {
@@ -312,9 +318,16 @@ pub(in crate::config) fn unused(file: &ProjectFile) -> Vec<Diagnostic> {
         .flatten()
         .map(|name| &name.value)
         .collect();
-    file.resource
+    let mut told = BTreeSet::new();
+    let services = file.resource.values().filter_map(|def| {
+        let service = def.value.service.as_ref()?;
+        told.insert(&service.name)
+            .then(|| super::services::surprises(def, service))
+    });
+    let mut found: Vec<_> = services.flatten().collect();
+    let unused = file.resource
         .iter()
-        .filter(|(name, _)| !used.contains(name))
+        .filter(|(name, def)| !used.contains(name) && def.value.service.is_none())
         .map(|(name, def)| {
             def.source.place(
                 Diagnostic::warning(
@@ -323,6 +336,7 @@ pub(in crate::config) fn unused(file: &ProjectFile) -> Vec<Diagnostic> {
                 ),
                 &def.key,
             )
-        })
-        .collect()
+        });
+    found.extend(unused);
+    found
 }

@@ -292,7 +292,7 @@ pub(in crate::commands) fn require_room(
         let ask = &mut request.ask;
         ask.threads_min = ask.threads_min.min(threads).min(ask.threads_max).max(1);
     }
-    budget.require(request, queue, reserve)?;
+    budget.require(loaded, request, queue, reserve)?;
     Ok(protected)
 }
 

@@ -6,7 +6,7 @@
 //! [`facts`] says about the code.
 
 pub(in crate::config) mod facts;
-pub(in crate::config) mod files;
+pub(crate) mod files;
 mod hints;
 pub mod keys;
 pub mod lower;

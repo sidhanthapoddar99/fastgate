@@ -4,6 +4,7 @@
 use super::ignored::{builtin_ignored, ignored_tree};
 use super::{Tracking, beside, dependencies};
 use crate::config::de::Sourced;
+use crate::config::form::files::is_config;
 use crate::config::keys::boundaries::Docs;
 use crate::config::project::{BoundaryDef, ProjectFile};
 use crate::select::matcher::project_glob;
@@ -255,7 +256,8 @@ impl Filter {
     /// built-in list applies as `tracking` and the boundary's `docs` say; the config's own lists
     /// apply to every file.
     pub fn ignored(&self, path: &str, tracking: Tracking) -> bool {
-        (builtin_ignored(path, tracking, self.docs)
+        (is_config(path)
+            || builtin_ignored(path, tracking, self.docs)
             || self.ignore.matches(path)
             || self.fastignore.skips(path.as_ref(), false))
             && !self.includes(path)

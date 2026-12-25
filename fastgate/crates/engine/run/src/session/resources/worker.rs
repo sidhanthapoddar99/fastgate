@@ -80,6 +80,7 @@ impl Worker<'_> {
             output: None,
             identity: answer,
             memory: spec.memory(),
+            values: None,
         };
         copies.begin(&mut env);
         let mut entry = None;

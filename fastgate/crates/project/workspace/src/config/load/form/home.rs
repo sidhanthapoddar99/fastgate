@@ -121,8 +121,8 @@ fn old_file(file: &Path, role: MachineRole, found: &mut Found) -> Vec<Layer> {
         return global_layer(file, role, found).into_iter().collect();
     }
     if file.is_file() {
-        let why = "this file has the form of fastgate 0.8. Run `fastgate config migrate --global \
-                   --dry-run`, read it, then run it without `--dry-run`";
+        let why = "this file has the form of fastgate 0.8. `fastgate config migrate --global` shows \
+                   the new one, and `fastgate config migrate --global --write` writes it";
         let fault = Diagnostic::error(&codes::config::OLD_LAYOUT, why);
         let at = fastgate_diag::Location::file(file.to_owned());
         found.faults.push(fault.at(at));

@@ -35,6 +35,8 @@ pub struct Run {
     pub kind: RunKind,
     /// Effective requirements of this test launch.
     pub resources: Vec<String>,
+    /// Variables of the tests whose text takes values from its services.
+    pub resource_env: BTreeMap<String, String>,
     pub cwd: Option<PathBuf>,
     /// A prefix every child runs under, such as a memory guard. Empty for none.
     pub wrap: Vec<String>,
@@ -413,6 +415,11 @@ pub(super) fn run_of(
     let run = Run {
         kind: kind?,
         resources: def.resources.as_deref().map(strings).unwrap_or_default(),
+        resource_env: def
+            .resource_env
+            .iter()
+            .map(|(name, text)| (name.clone(), text.value.clone()))
+            .collect(),
         cwd,
         wrap,
         env: paths.rooted(&def.env),
@@ -844,6 +851,7 @@ pub(super) fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnos
     let (command, rust) = (runner == Runner::Command, runner == Runner::Rust);
     let (go, parts) = (runner == Runner::Go, runner == Runner::Parts);
     let tool = runner.tool().is_some();
+    let clippy = runner == Runner::Clippy;
     let tests = command || rust || go;
     // Each key, whether the target sets it, and whether its runner reads it. A tool reads no `cwd`,
     // and is not refused one. What a suite's tool reads stands beside that tool.
@@ -873,6 +881,8 @@ pub(super) fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnos
         ("version", def.version.is_some(), tool),
         ("project-file", def.project_file.is_some(), tool),
         ("args", !def.args.is_empty(), tool),
+        ("all-targets", def.all_targets.is_some(), clippy),
+        ("no-deps", def.no_deps.is_some(), clippy),
         ("parts", def.parts.is_some(), parts),
         ("per-file", def.per_file.is_some(), command),
         ("trimpath", def.trimpath.is_some(), go),

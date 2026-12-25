@@ -22,6 +22,7 @@ pub(crate) struct Grant<'a> {
     ordinary: u64,
     pools: Option<&'a DatabaseWork>,
     root: &'a std::path::Path,
+    loaded: &'a Loaded,
     repository: std::sync::OnceLock<Option<(std::path::PathBuf, String)>>,
 }
 
@@ -44,6 +45,7 @@ impl<'a> Grant<'a> {
                 ordinary: 0,
                 pools: None,
                 root: &loaded.root,
+                loaded,
                 repository: Default::default(),
             };
         };
@@ -81,6 +83,7 @@ impl<'a> Grant<'a> {
             cancel: Some(lease.cancel_probe()),
             repository: Default::default(),
             root: &loaded.root,
+            loaded,
             pools: db,
             funded: ordinary.map_or(0, |_| bytes),
             ordinary: ordinary.unwrap_or(0),
@@ -99,6 +102,15 @@ impl<'a> Grant<'a> {
             .repository(self.root)
             .map(|(dir, prefix)| (dir.as_path(), prefix.as_str()))
             .unwrap_or((self.root, ""));
+        if let Some(sharing) = super::funding::Sharing::of(self.loaded, name) {
+            let lease = self.lease()?;
+            let start = sharing?.start(lease.store(), self.project.as_str(), (root, prefix))?;
+            let asked = &lease.record().ticket.ask.shared_memory;
+            let mut own = asked.iter().filter(|(id, _)| id.starts_with(&start));
+            let own = own.find(|(_, bytes)| **bytes == cost);
+            let own = own.map(|(id, _)| id.clone());
+            return own.ok_or_else(|| "unfunded prepared service".to_owned());
+        }
         super::funding::service_id(
             self.lease()?.store(),
             self.project.as_str(),
@@ -144,8 +156,10 @@ impl Grant<'_> {
             }
         }
         if let Some(pin) = entry.pin {
+            // A service's receipt has the name that people read, which two definitions can share.
+            let named = self.loaded.project.resource.contains_key(&entry.name);
             if ask.shared_memory.get(&pin.service) != Some(&entry.memory)
-                || self.service_id(&entry.name, entry.memory)? != pin.service
+                || named && self.service_id(&entry.name, entry.memory)? != pin.service
             {
                 return Err("unfunded prepared service".into());
             }

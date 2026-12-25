@@ -9,14 +9,26 @@ use fastgate_base::env::{
 };
 use fastgate_workspace::config::keys::target::RunIgnored;
 use fastgate_workspace::config::{
-    Loaded, ROOT_WORD, Run, RunKind, RustBuild, RustGroup, RustShare, RustTargets, RustTest,
+    EffectiveSettings, Loaded, ROOT_WORD, Run, RunKind, RunSettings, RustBuild, RustGroup, RustShare, RustTargets, RustTest,
 };
 use serde::Serialize;
 use std::{collections::BTreeMap, ffi::OsString, path::Path};
 
-/// Canonical bytes of `run`'s effective settings for the verdict key's `settings` part.
-pub(super) fn settings(run: &Run) -> Vec<u8> {
-    run.settings.key_bytes()
+/// Canonical bytes of `run`'s effective settings for the verdict key's `settings` part. Where the
+/// config counts by its values, they hold every setting that `target` uses, and no limit, which can
+/// stop a check and never makes it pass.
+pub(super) fn settings(loaded: &Loaded, target: &str, run: &Run) -> Vec<u8> {
+    let Some(counted) = loaded.counted(target) else {
+        return run.settings.key_bytes();
+    };
+    let without_limits = EffectiveSettings {
+        run: RunSettings::default(),
+        ..run.settings.clone()
+    };
+    let mut bytes = without_limits.key_bytes();
+    bytes.push(0);
+    bytes.extend_from_slice(counted.as_bytes());
+    bytes
 }
 
 /// Which build a key names for a target that takes its group's build only when the folder holds it.
@@ -281,7 +293,7 @@ mod tests {
             .iter()
             .map(|word| word.to_string_lossy().replace(&root, "<root>"))
             .collect();
-        (act, settings(run))
+        (act, settings(loaded, "t", run))
     }
 
     #[test]

@@ -18,6 +18,6 @@ fn a_boundary_of_three_lines_has_its_lint_and_its_tests() {
         ),
     ]);
     let loaded = project.loaded();
-    let checks = ["api.format", "api.lint", "api.typecheck", "api.unit"];
+    let checks = ["api.format", "api.lint", "api.unit"];
     assert_eq!(names(&loaded), checks);
 }

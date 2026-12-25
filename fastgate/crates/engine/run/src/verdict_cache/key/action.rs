@@ -72,6 +72,10 @@ struct AroundAction<'a> {
     /// [`WATCHED`] for a target with resources.
     #[serde(skip_serializing_if = "Option::is_none")]
     watched: Option<u8>,
+    /// The texts that take values from the target's services. The values themselves are other ones
+    /// in each run, so only the texts count.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    served: &'a BTreeMap<String, String>,
 }
 
 #[derive(Serialize)]
@@ -127,6 +131,7 @@ impl<'a> AroundAction<'a> {
             left_out,
             database,
             watched,
+            served: &run.resource_env,
         })
     }
 }

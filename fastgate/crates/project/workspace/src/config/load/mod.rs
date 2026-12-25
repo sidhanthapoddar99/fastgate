@@ -161,6 +161,8 @@ pub struct Loaded {
     pub includes: Vec<PathBuf>,
     /// What the files of `.fastgate/` were read from, for a project that has that form.
     sources: Option<form::Sources>,
+    /// The settings that some pass counts, on first use.
+    counted: OnceLock<serde_json::Map<String, serde_json::Value>>,
     /// The globs of the project's own folder; none when that folder is fastgate's home.
     folder_globs: Vec<Sourced<String>>,
     /// `project.general.include` and `folder_globs` compiled against `root`, on first use.
@@ -278,6 +280,8 @@ impl Loaded {
     /// Each consulted config path that a pass of the project is keyed by: all of them, except the
     /// project files that the walk up from the caller's folder found absent below the root. They
     /// depend on the folder alone, and one that appears makes its folder a project of its own.
+    ///
+    /// With the form of `.fastgate/` a pass counts the values instead, so there is none here.
     pub fn keyed_configs(&self) -> impl Iterator<Item = &PathBuf> {
         let passed = |path: &Path| {
             let name = path.file_name().and_then(|name| name.to_str());
@@ -288,9 +292,9 @@ impl Loaded {
                 && folder.is_some_and(|dir| dir != self.root && dir.starts_with(&self.root))
                 && self.contents.get(path) == Some(&None)
         };
-        self.consulted_files
-            .keys()
-            .filter(move |path| !passed(path))
+        let by_content = self.sources.is_none();
+        let files = self.consulted_files.keys();
+        files.filter(move |path| by_content && !passed(path))
     }
 
     /// Whether loading again with the same options would read the same thing: every consulted file
@@ -345,6 +349,24 @@ impl Loaded {
             return Ok(true);
         }
         include::any_names(&self.declarations().1, &self.root.join(path))
+    }
+
+    /// Whether a project-relative path is a config file for this checkout alone, even one that was
+    /// deleted. Git must not hold it.
+    pub fn is_private(&self, path: &Path) -> bool {
+        if self.sources.is_some() {
+            return files::is_private(path);
+        }
+        path == Path::new(LOCAL_FILE)
+            || (path.parent() == Some(Path::new(LOCAL_FOLDER))
+                && self.folder_declares(path).unwrap_or(true))
+    }
+
+    /// Every file that this config was read from, absolute.
+    pub fn config_files(&self) -> impl Iterator<Item = &Path> {
+        let layers = self.layers.iter().filter_map(|layer| layer.file.as_ref());
+        let files = std::iter::once(&self.file).chain(layers).chain(&self.includes);
+        files.map(PathBuf::as_path)
     }
 
     fn declares(&self, path: &Path) -> bool {
@@ -493,6 +515,7 @@ fn load_found(
         includes,
         sources,
         folder_globs,
+        counted: OnceLock::new(),
         declared: OnceLock::new(),
         target_dirs: OnceLock::new(),
         consulted_files: found.files,
@@ -727,12 +750,20 @@ fn check_and_resolve(
     user_home: Option<&Path>,
     mut faults: Vec<Diagnostic>,
 ) -> Result<Resolved, Vec<Diagnostic>> {
-    add_new(&mut faults, layers.iter().flat_map(check_layer).collect());
+    let new = made.sources.is_some();
+    for layer in layers {
+        let found = check_layer(layer);
+        let project = new && layer.kind == LayerKind::Project;
+        let found = match project {
+            true => form::written(found, &layer.tree),
+            false => found,
+        };
+        add_new(&mut faults, found);
+    }
     let mut tree = stack(layers, &mut faults);
     inherit::apply(&mut tree);
-    let sink = Sink::default();
+    let sink = if new { Sink::of_files() } else { Sink::default() };
     let mut project = read_project(&tree, &sink);
-    let new = made.sources.is_some();
     if new {
         project.recipe = made.recipes;
         project.resource = made.resources;

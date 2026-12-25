@@ -22,9 +22,10 @@ impl<'a> NodeDe<'a> {
     /// A value that stood under another key in its file keeps that key, which is the one that its
     /// author can find.
     pub(super) fn new(node: &'a Node, key: String, sink: &'a Sink) -> Self {
+        let written = node.original_key.as_ref().filter(|_| sink.written);
         Self {
             node,
-            key: node.original_key.clone().unwrap_or(key),
+            key: written.cloned().unwrap_or(key),
             sink,
         }
     }

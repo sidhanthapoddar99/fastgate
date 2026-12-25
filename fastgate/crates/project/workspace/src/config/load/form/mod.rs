@@ -2,10 +2,13 @@
 //! this checkout alone, and the variables and flags above them. Each level is one tree. The merged
 //! tree becomes the model, which stands as one layer beside the machine's own.
 
+mod counted;
 mod home;
 mod over;
+mod spots;
 
 pub(super) use home::{HomeFiles, file as home_file, read as read_home};
+pub(super) use spots::written;
 
 use super::layers::{Found, read_ignored, shown};
 use super::{ConfigFile, FASTIGNORE, Gathered, Layer, LayerKind, LoadOptions, Made, PROJECT_FOLDER};
@@ -33,8 +36,8 @@ pub(super) fn reads_old() -> bool {
 pub(super) fn old_form(file: &Path) -> Diagnostic {
     Diagnostic::error(
         &codes::config::OLD_LAYOUT,
-        "this config has the form of fastgate 0.8. Run `fastgate config migrate --dry-run`, read \
-         it, then run it without the flag",
+        "this config has the form of fastgate 0.8. `fastgate config migrate` shows the new files, \
+         and `fastgate config migrate --write` writes them",
     )
     .at(Location::file(file.to_owned()))
 }
