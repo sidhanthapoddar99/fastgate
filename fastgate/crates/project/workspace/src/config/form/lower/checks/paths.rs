@@ -22,6 +22,7 @@ fn endings(runner: Runner) -> Option<&'static [&'static str]> {
         Runner::Oxlint => Some(&[
             "js", "mjs", "cjs", "jsx", "ts", "mts", "cts", "tsx", "vue", "svelte", "astro",
         ]),
+        Runner::Rustfmt => Some(&["rs"]),
         _ => None,
     }
 }
@@ -40,11 +41,13 @@ pub(crate) fn of(
     except: &[Text],
 ) -> Texts {
     let endings = endings(runner);
+    let left_out = excluded(except);
     let checked = |path: &str| {
         let ending = path.rsplit_once('.').map(|(_, ending)| ending);
         endings.is_none_or(|known| ending.is_some_and(|ending| known.contains(&ending)))
             && within(path, root)
             && lane.globs.holds(path)
+            && !left_out.holds(path)
     };
     let mut entries = Vec::new();
     for at in &lane.boundary().paths {
@@ -72,6 +75,21 @@ pub(crate) fn of(
     // A folder and all that lies below it are one word for a tool.
     entries.dedup_by(|a, b| a.value == b.value);
     entries
+}
+
+fn excluded(except: &[Text]) -> Globs {
+    let globs: Vec<String> = except
+        .iter()
+        .flat_map(|at| {
+            let raw = at.value.trim_end_matches('/');
+            if raw.is_empty() || raw.starts_with('!') || raw.ends_with("/**") {
+                vec![raw.to_owned()]
+            } else {
+                vec![raw.to_owned(), format!("{raw}/**")]
+            }
+        })
+        .collect();
+    Globs::new(globs.iter().map(String::as_str))
 }
 
 fn taken_back(glob: &str, at: &Text, root: &str) -> Texts {

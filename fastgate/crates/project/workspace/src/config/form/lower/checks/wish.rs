@@ -190,12 +190,21 @@ pub(crate) fn of(
             continue;
         };
         let (mut paths, mut packages) = (Vec::new(), Vec::new());
+        if runner == Runner::Rustfmt
+            && !settings.except.is_empty()
+            && paths::of(model.facts, lane, (&root.value, runner), &settings.except).is_empty()
+        {
+            continue;
+        }
         if language == Language::Rust {
             let found = model
                 .facts
                 .cargo_packages(&root.value, &lane.globs)
                 .into_iter();
             packages.extend(found.map(|name| placed(&lane.place(), name)));
+            if packages.is_empty() {
+                lack = Lack::of_package(model, lane);
+            }
         } else if !paths::reads_project(runner) {
             paths = paths::of(model.facts, lane, (&root.value, runner), &settings.except);
         }
@@ -241,10 +250,9 @@ pub(crate) fn of(
             wishes.push(cargo_wide(model, wish));
         }
     }
-    match (wishes.is_empty(), language) {
-        (false, _) => Ok(wishes),
-        (true, Language::Rust) => Err(Lack::of_package(model, lane)),
-        (true, _) => Err(lack),
+    match wishes.is_empty() {
+        false => Ok(wishes),
+        true => Err(lack),
     }
 }
 
