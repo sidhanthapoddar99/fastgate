@@ -64,7 +64,6 @@ pub(crate) const SPEC: Spec = Spec {
         ],
         schema: Some(include_str!("../../../../../schemas/commands/plan.json")),
         env: None,
-        wrapper: false,
     }],
     env: CONFIG_VARS,
 };
@@ -421,16 +420,20 @@ fn with_unseen(
             (sight, &mut seen),
         ));
     }
+    let none = unseen.is_empty();
+    let by_package = |found: &_| selection::not_green::names_packages(&seen, found);
+    let (by_package, unseen): (Vec<_>, Vec<_>) = unseen.into_iter().partition(by_package);
     // Rust narrows a part by itself, and a pass counts its files under the part's own name.
     for (name, _) in &unseen {
         rust_scopes.remove(name);
     }
-    let none = unseen.is_empty();
-    let compiled = &loaded.compiled;
     let asked = (rung, limit);
+    let compiled = &loaded.compiled;
     let plan =
         fastgate_workspace::select::with_unseen(compiled, plan, asked, unseen, &seen.settled);
     rust_scopes.retain(|name, _| !plan.led.contains(name));
+    let known = (&seen, by_package);
+    let plan = selection::not_green::with_packages(loaded, plan, known, asked, rust_scopes);
     (plan, seen, none)
 }
 
@@ -546,7 +549,6 @@ mod tests {
             fate: Fate::Unowned,
             also_owned: Vec::new(),
             readers: Vec::new(),
-            databases: Vec::new(),
         };
         assert_eq!(
             follow_up(&trace, 0, "lint"),
@@ -571,7 +573,6 @@ mod tests {
                 source: source.clone(),
             }],
             rewrites: Vec::new(),
-            database: None,
             made_from: Vec::new(),
             follows: Vec::new(),
             description: None,

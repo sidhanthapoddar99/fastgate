@@ -1,6 +1,7 @@
 //! Run the selected checks inside the queue's owned process tree.
 
 mod check;
+mod ends;
 mod open;
 mod recipes;
 pub(super) mod report;
@@ -50,7 +51,7 @@ pub(super) fn run(
     let warnings = home.warnings().to_vec();
     let mut records = Vec::new();
     if ctx.run_worker.is_none() {
-        AfterAnswer::leave(ctx, loaded, &[], (&home, &project));
+        AfterAnswer::leave(ctx, loaded, &[], (&home, &project), None);
     }
     match queue.enclosing_for_run(ctx.run_worker.is_some())? {
         Some(lease) => {

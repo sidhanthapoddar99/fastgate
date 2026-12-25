@@ -48,4 +48,4 @@ A pass needs a whole report of every module, a clean exit and at least one test.
 
 ## Tests
 
-Unit tests sit beside the code (`cargo test -p fastgate-lang-dotnet`). The end-to-end tests are the CLI's, in `crates/interface/cli/tests/runners/dotnet.rs`, with a stand-in for `dotnet`. The ignored ones in `dotnet/real.rs` need a real SDK on `PATH` and fetch packages from NuGet.
+Unit tests sit beside the code (`cargo test -p fastgate-lang-dotnet`). The end-to-end tests are the CLI's, in `crates/interface/cli/tests/runners/dotnet.rs`, with a stand-in for `dotnet`. The ignored ones in `dotnet/real.rs` need a real SDK on `PATH` and fetch packages from NuGet. `scripts/release/live-tests.sh runners::dotnet` installs the pinned SDK and runs them.

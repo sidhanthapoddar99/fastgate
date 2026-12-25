@@ -30,7 +30,6 @@ impl Pick {
                 || self.configuration.contains(name)
                 || required.contains(path)
                 || loaded.compiled.readers(name).next().is_some()
-                || loaded.compiled.database_readers(name).next().is_some()
         };
         self.paths.retain(keep);
         self.files.retain(keep);

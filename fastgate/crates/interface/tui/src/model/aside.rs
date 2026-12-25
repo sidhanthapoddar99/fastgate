@@ -23,7 +23,9 @@ pub(crate) struct Left {
 pub(crate) struct Aside {
     /// What they were taken out for. `None`: nothing was.
     left: Option<Left>,
-    projects: Projects,
+    /// `None` while no project is hidden, so the parts that only they are taken out of stay the
+    /// reader's own.
+    projects: Option<Projects>,
     days: Vec<(usize, CommandDay)>,
     targets: Vec<(usize, TargetDay)>,
     hours: Vec<(usize, Bucket)>,
@@ -39,11 +41,11 @@ impl Aside {
     pub(crate) fn take(doc: &mut Status, left: Left) -> Self {
         let mut aside = Self {
             // First, so what the narrowed runs count is of the projects shown.
-            projects: Projects::take(doc, &left.projects),
+            projects: (!left.projects.is_empty()).then(|| Projects::take(doc, &left.projects)),
             ..Self::default()
         };
         let shown = left.narrowed;
-        if let Some(Part::Read(c)) = &mut doc.commands
+        if let Part::Read(c) = &mut doc.commands
             && !shown
         {
             aside.days = split(&mut c.days, |d| d.narrowed);
@@ -62,7 +64,7 @@ impl Aside {
 
     /// Puts every row back in the place it was taken from.
     pub(crate) fn give(self, doc: &mut Status) {
-        if let Some(Part::Read(c)) = &mut doc.commands {
+        if let Part::Read(c) = &mut doc.commands {
             join(&mut c.days, self.days);
             join(&mut c.targets, self.targets);
         }
@@ -71,7 +73,9 @@ impl Aside {
             join(&mut a.days, self.buckets);
             join(&mut a.starters, self.starters);
         }
-        self.projects.give(doc);
+        if let Some(projects) = self.projects {
+            projects.give(doc);
+        }
     }
 
     /// Whether these rows were taken out for just this.

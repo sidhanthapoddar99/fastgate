@@ -111,13 +111,14 @@ fn end((home, project): (&Home, &ProjectId), (notes, lease): (&str, &str), stopp
     let left = left((home, project), notes, stopped);
     let mut ended = true;
     if !left.leaves.is_empty() {
-        withdraw_everywhere(home, project, &left.leaves);
         let store = Results::open_verdict(home, project);
         for leaf in &left.leaves {
             // One that the disk did not confirm is ended all the same.
             let end = |store: &Results| store.end_all(leaf, lease) != Err(Outlives::NothingWorked);
             ended &= store.as_ref().is_ok_and(end);
         }
+        // With the marks alone no result from before answers, also none in a graph.
+        withdraw_everywhere(home, project, &left.leaves);
     }
     if ended {
         left.settled();

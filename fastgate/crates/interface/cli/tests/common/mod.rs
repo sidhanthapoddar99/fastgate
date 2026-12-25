@@ -5,7 +5,7 @@
 #![allow(dead_code)]
 
 mod boundaries;
-pub(crate) use boundaries::{write_project, write_test_project};
+pub(crate) use boundaries::{bounded, write_project, write_test_project};
 pub(crate) mod build_notes;
 pub(crate) mod busy;
 pub(crate) mod cargo;
@@ -20,6 +20,7 @@ pub(crate) mod looks;
 pub(crate) mod manager;
 pub(crate) mod python_env;
 pub(crate) mod recorder;
+mod run_graph;
 pub(crate) mod sample_repo;
 mod scripts;
 mod step_logs;

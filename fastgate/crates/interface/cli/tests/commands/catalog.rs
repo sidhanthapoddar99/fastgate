@@ -46,7 +46,7 @@ fn every_error_code_has_a_title_a_long_form_and_a_next_step_that_runs() {
 }
 
 #[test]
-fn a_retired_code_still_explains_but_is_not_listed() {
+fn a_retired_code_is_not_listed_and_never_taken_for_a_wrong_one() {
     let s = Sample::of_the_examples();
     let (list, _) = s.json(&["explain"]);
     let listed: Vec<&str> = list["codes"]
@@ -58,20 +58,11 @@ fn a_retired_code_still_explains_but_is_not_listed() {
     for id in ["FG1014", "FG8028", "FG8033"] {
         assert!(!listed.contains(&id), "{id} is retired but still listed");
         let (doc, out) = s.json(&["explain", id]);
-        assert_eq!(out.status.code(), Some(0), "fastgate explain {id}");
-        assert_eq!(doc["code"]["code"], id);
-        assert_eq!(doc["code"]["exit_code"], 3);
-        let explain = doc["code"]["explain"].as_str().expect("explain");
-        assert!(
-            explain.starts_with("Retired. fastgate no longer reports this code"),
-            "{id}: {explain}"
-        );
-        let text = common::stdout(&s.run(&["explain", id]));
-        assert!(
-            text.starts_with(&format!("{id}: "))
-                && text.contains("\nRetired. fastgate no longer reports this code"),
-            "{text}"
-        );
+        assert_eq!(out.status.code(), Some(2), "fastgate explain {id}");
+        let told = &doc["diagnostics"][0];
+        assert_eq!(told["code"], "FG1005", "{doc}");
+        let cause = told["cause"].as_str().expect("cause");
+        assert!(cause.starts_with(&format!("`{id}` is retired")), "{cause}");
     }
 }
 

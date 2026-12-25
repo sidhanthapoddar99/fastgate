@@ -99,7 +99,7 @@ fn a_green_of_a_group_build_would_not_answer_where_only_the_build_folder_could_t
         ["both_run", "only_passes_reuse"].contains(&result),
         "{report}"
     );
-    let held = "nobody looked whether the build folder still holds the build of its result";
+    let held = "the build folder does not hold the build of its result any more";
     assert_eq!(why, held, "{report}");
     let (exit, fresh) = run_targets(&project, &["--no-cache"], &BOTH[..1], &[]);
     assert_eq!(exit, 1, "{fresh}");
@@ -107,12 +107,23 @@ fn a_green_of_a_group_build_would_not_answer_where_only_the_build_folder_could_t
 }
 
 /// The checks of `alpha` and `beta`.
-const BOTH: [&str; 2] = ["alpha.unit", "beta.unit"];
+pub(super) const BOTH: [&str; 2] = ["alpha.unit", "beta.unit"];
 
 /// Runs `alpha` with its group, empties the build folder and gives the report of a run of `alpha`
 /// without the others.
 #[track_caller]
 fn group_and_alone() -> (Sample, Value) {
+    let project = group_project();
+    group_ran(&project);
+    let (_, both) = run_targets(&project, &[], &BOTH, &[]);
+    assert_eq!(counts(&both), json!({"both_reuse": 2}), "{both}");
+    fs::remove_dir_all(project.dir.path().join("target")).expect("the build's products");
+    let (_, asked) = run_targets(&project, &[], &BOTH[..1], &[]);
+    (project, asked)
+}
+
+/// A project whose test of `alpha` passes only with a feature that its group has.
+pub(super) fn group_project() -> Sample {
     let dep = ("boundaries/dep.yaml".into(), "paths: [dep/**]\n".into());
     let uses = |name: &str| {
         let (file, text) = boundary(name, &format!("{name}/**"));
@@ -139,15 +150,15 @@ fn group_and_alone() -> (Sample, Value) {
     generate_lockfile(root);
     commit(root, "a feature that only the group has");
 
-    let (exit, group) = run_targets(&project, &[], &BOTH, &[]);
+    project
+}
+
+/// Runs `alpha` with its group in a [`group_project`].
+#[track_caller]
+pub(super) fn group_ran(project: &Sample) {
+    let (exit, group) = run_targets(project, &[], &BOTH, &[]);
     assert_eq!(exit, 0, "{group}");
     assert_eq!(target(&group, BOTH[0])["rust_build"], "group", "{group}");
-    let (_, both) = run_targets(&project, &[], &BOTH, &[]);
-    assert_eq!(counts(&both), json!({"both_reuse": 2}), "{both}");
-
-    fs::remove_dir_all(root.join("target")).expect("the build's products");
-    let (_, asked) = run_targets(&project, &[], &BOTH[..1], &[]);
-    (project, asked)
 }
 
 /// The build takes the first header that it finds. The one that it did not find before is on no

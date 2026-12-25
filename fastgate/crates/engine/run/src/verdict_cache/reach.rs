@@ -23,23 +23,15 @@ pub(super) use source::Sources;
 mod recipes;
 
 use super::self_selecting::base;
-use fastgate_base::env::{DB_CONTROL_SOCKET_ENV, DB_RUN_FILE_ENV, DB_WORKER_URLS_ENV};
 use fastgate_cache::Unkeyable;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-
-/// The variables that lead a command to the database session that it runs in.
-pub(super) const SESSION_NAMES: [&str; 3] =
-    [DB_RUN_FILE_ENV, DB_CONTROL_SOCKET_ENV, DB_WORKER_URLS_ENV];
 
 /// How many scripts may lie between a command and a word.
 const DEEPEST: u8 = 4;
 
 /// Programs whose state is in no file of the checkout, beside those that start containers.
 const ELSEWHERE: [&str; 3] = ["kubectl", "scp", "ssh"];
-
-/// What `fastgate db` does with a session and its copies.
-const SESSION: [&str; 3] = ["copy", "drop", "session"];
 
 /// Words that ask Git for the name of the branch, which two checkouts of one commit differ in.
 const BRANCH: [&str; 4] = ["--abbrev-ref", "--show-current", "branch", "symbolic-ref"];
@@ -596,8 +588,7 @@ impl Reach {
 }
 
 /// `text` with the value of each variable that the target's environment has, and without the names
-/// of the others, so `$ROOT/x.sh` still names the script. A name that leads to a database session
-/// stays, because the session is there only when the command runs.
+/// of the others, so `$ROOT/x.sh` still names the script.
 fn expand(text: &str, env: &BTreeMap<String, String>) -> String {
     let mut parts = text.split('$');
     let mut out = parts.next().unwrap_or_default().to_owned();
@@ -608,8 +599,7 @@ fn expand(text: &str, env: &BTreeMap<String, String>) -> String {
             .unwrap_or(bare.len());
         let (name, rest) = bare.split_at(end);
         let closed = rest.strip_prefix(['}', ')']);
-        let value = env.get(name).map(String::as_str);
-        let value = value.unwrap_or_else(|| if names_session(name) { name } else { "" });
+        let value = env.get(name).map_or("", String::as_str);
         match (bare.len() == part.len(), closed) {
             (true, _) => out.extend([value, rest]),
             (false, Some(rest)) => out.extend([value, rest]),
@@ -637,10 +627,6 @@ fn script(text: &str) -> Vec<String> {
     let lines = text.lines().filter(|line| !comment(line));
     let words = lines.flat_map(|line| line.split([',', '[', ']', '{', '}']));
     words.flat_map(split).collect()
-}
-
-fn names_session(word: &str) -> bool {
-    SESSION_NAMES.iter().any(|name| word.contains(name))
 }
 
 #[cfg(test)]

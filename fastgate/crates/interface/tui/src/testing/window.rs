@@ -7,18 +7,14 @@ use std::cmp::Ordering;
 
 /// `doc` with the window `ask` names of `whole`'s runs, or with none when nothing asks.
 pub(super) fn windowed(mut doc: Status, whole: &Status, ask: Option<&RunsAsk>) -> Status {
-    doc.runs_window = ask.map(|ask| Part::Read(window(whole, ask)));
+    doc.runs_window = ask.map(|ask| Part::Read(window(whole, ask).into()));
     doc
 }
 
 fn window(whole: &Status, ask: &RunsAsk) -> RunWindow {
-    let runs = whole
-        .commands
-        .as_ref()
-        .and_then(Part::read)
-        .map(|c| c.runs.clone())
-        .unwrap_or_default();
+    let runs = whole.commands.read().map(|c| c.runs.clone());
     let listed: Vec<CommandRun> = runs
+        .unwrap_or_default()
         .into_iter()
         .filter(|r| ask.project.as_ref().is_none_or(|p| &r.project == p))
         .filter(|r| run_ended(r) >= ask.since_ms)

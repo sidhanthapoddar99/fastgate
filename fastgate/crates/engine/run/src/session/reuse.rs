@@ -60,7 +60,7 @@ fn look_up_eligible<'t>(
             req.config,
             req.languages,
             req.root,
-            (t.name, t.run),
+            t.run,
             t.environment(req),
         ) {
             Ok(env) => asked.push((t.name.to_owned(), env)),
@@ -108,7 +108,7 @@ pub(super) fn keyed(
         return None;
     }
     let configured = t.environment(req);
-    let env = keyed_environment(req.config, req.languages, req.root, (name, run), configured)?;
+    let env = keyed_environment(req.config, req.languages, req.root, run, configured)?;
     Some((name.to_owned(), env))
 }
 
@@ -179,46 +179,32 @@ pub fn may_reuse(name: &str, run: &Run, cache: &verdict_cache::Run<'_>) -> bool 
     !matches!(run.kind, RunKind::Parts(_)) && cache.permits(name)
 }
 
-/// The environment the whole target `name`, which is `run`, runs with, as its pass is keyed, with
-/// `configured` the lease's variables and the target's own. `None` when it cannot be keyed, so
-/// the target reuses nothing.
+/// The environment the whole target of `run` runs with, as its pass is keyed, with `configured` the
+/// lease's variables and the target's own. `None` when it cannot be keyed, so the target reuses
+/// nothing.
 pub fn keyed_environment(
     config: &Config,
     languages: &Languages<'_>,
     root: &Path,
-    (name, run): (&str, &Run),
+    run: &Run,
     configured: BTreeMap<String, String>,
 ) -> Option<BTreeMap<String, String>> {
-    whole_environment(config, languages, root, (name, run), configured).ok()
+    whole_environment(config, languages, root, run, configured).ok()
 }
 
 fn whole_environment(
     config: &Config,
     languages: &Languages<'_>,
     root: &Path,
-    (name, run): (&str, &Run),
+    run: &Run,
     configured: BTreeMap<String, String>,
 ) -> Result<BTreeMap<String, String>, String> {
-    let mut env = if config.strict_env {
+    if config.strict_env {
         environment::strict(config, languages, root, &run.env, configured)
-            .map_err(|fault| fault.cause)?
+            .map_err(|fault| fault.cause)
     } else {
-        environment::kept(root, configured, &run.env, &config.pass_env)?
-    };
-    if connections_unseen(config, name, run) {
-        env.retain(|name, value| !fastgate_base::env::leads_to_database(name, value));
+        environment::kept(root, configured, &run.env, &config.pass_env)
     }
-    Ok(env)
-}
-
-/// Whether no process of the target `name`, which is `run`, can see a variable that leads to a
-/// database: every launch of a command or per-file target with a database is bound to its copy,
-/// which takes such variables away, and no step runs before it, its own or one of a `parts` target
-/// above it. A build tool or a step may read them, so other targets keep them in their key.
-fn connections_unseen(config: &Config, name: &str, run: &Run) -> bool {
-    run.database.is_some()
-        && matches!(run.kind, RunKind::Command { .. } | RunKind::PerFile(_))
-        && !config.graph.a_step_runs_before(name)
 }
 
 /// The report of `name`, which reuses a verified pass, after its log in `dir` names the run the

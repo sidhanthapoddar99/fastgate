@@ -228,8 +228,7 @@ impl Store {
         Ok(())
     }
 
-    /// Only a dead, positively identified supervisor permits signalling an orphan. A legacy
-    /// slice without a supervisor or ownership proof can relinquish the election without a signal.
+    /// Only a dead, positively identified supervisor permits signalling an orphan.
     fn takeover(&self, victim: &Registration) -> std::result::Result<Option<LaunchRecord>, ()> {
         let record = match self.retirement_record(victim) {
             Ok(Some(record)) => record,
@@ -244,12 +243,6 @@ impl Store {
                 };
             }
         };
-        if record.supervisor.is_none()
-            && record.slice_dir.is_some()
-            && record.slice_ownership.unverified()
-        {
-            return Ok(Some(record));
-        }
         match supervisor_running(&record) {
             Ok(false) => Ok(Some(record)),
             Ok(true) | Err(_) => Err(()),
@@ -279,12 +272,8 @@ impl Store {
     }
 
     fn can_retire_tree(&self, victim: &Registration, record: &LaunchRecord) -> bool {
-        if record.slice_dir.is_some() {
-            // A live legacy supervisor can still stop its own unit. After it dies, the
-            // slice stays charged without retaining sole authority over later retirements.
-            return !record.slice_ownership.unverified() || supervisor_running(record) == Ok(true);
-        }
-        self.can_retire_group(victim, record)
+        // A record names its slice together with the proof of who made it.
+        record.slice_dir.is_some() || self.can_retire_group(victim, record)
     }
 
     fn can_retire_group(&self, victim: &Registration, record: &LaunchRecord) -> bool {
@@ -334,9 +323,6 @@ impl Store {
         record: &LaunchRecord,
         stop_slice: impl FnOnce(&crate::scope::Slice, &crate::scope::SliceOwnership) -> bool,
     ) -> std::result::Result<Orphan, String> {
-        if record.slice_dir.is_some() && record.slice_ownership.unverified() {
-            return Ok(Orphan::UnverifiedTree);
-        }
         match (&record.slice_dir, &record.slice, record.group) {
             (Some(dir), Some(name), _)
                 if crate::scope::Slice::from_dir(dir).is_some_and(|s| s.name == *name) =>

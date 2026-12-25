@@ -1,91 +1,34 @@
-//! StartTransientUnit through `busctl --user`: the one call's words, and what the manager's
-//! reply proves. It takes a process of its own, unlike every other call to the manager, because a
-//! caller can hand that process a lock, which then outlives a killed caller for as long as the
-//! request can still be sent.
+//! What it proves that the manager's StartTransientUnit brought no unit.
 
-use crate::isolation::systemd::client::{
-    Capture, RunError, bus_connect_refusal, busctl_timeout, manager_refusal, manual_job_refusal,
-    plain_busctl_stderr, run_tracked_until,
-};
-use std::process::{Command, ExitStatus};
-use std::{io, time::Instant};
+use crate::isolation::systemd::bus::CallError;
+use crate::isolation::systemd::client::{RunError, manual_job_refusal};
+use std::io;
 
 /// The manager's reply when it already holds as many unit names as it allows. Only loading a unit
 /// adds a name, and every unit a start needs is loaded before its job is made.
 const TOO_MANY_UNITS: &str = "Argument list too long";
 const AUTH_REQUIRED: &str = "Access denied as the requested operation requires interactive authentication. However, interactive authentication has not been enabled by the calling program.";
 
-/// Adds the words that start the transient unit `name` with `properties`, each a name, a D-Bus
-/// type and a value, in one call that fails rather than replace a unit of that name. The unit
-/// leaves no drop-in file behind and goes away when it stops.
-fn call(cmd: &mut Command, deadline: Instant, name: &str, properties: &[[&str; 3]]) {
-    cmd.args([
-        "--user",
-        &busctl_timeout(deadline),
-        "call",
-        "org.freedesktop.systemd1",
-        "/org/freedesktop/systemd1",
-        "org.freedesktop.systemd1.Manager",
-        "StartTransientUnit",
-        "ssa(sv)a(sa(sv))",
-        name,
-        "fail",
-        &properties.len().to_string(),
-    ])
-    .args(properties.iter().flatten())
-    .arg("0");
-}
-
-/// Makes the call with `cmd`, a bare `busctl`, and returns how it ended and what it wrote.
-pub fn submit(
-    mut cmd: Command,
-    deadline: Instant,
-    name: &str,
-    properties: &[[&str; 3]],
-) -> Result<(ExitStatus, Vec<u8>), RunError> {
-    call(&mut cmd, deadline, name, properties);
-    plain_busctl_stderr(&mut cmd);
-    run_tracked_until(&mut cmd, Capture::Stderr, deadline)
-}
-
-fn failure(method: &str, status: ExitStatus, stderr: &[u8]) -> String {
-    let stderr = String::from_utf8_lossy(stderr);
-    let mut detail = format!("{method} exited with {status}");
-    if let Some(line) = stderr.lines().map(str::trim).find(|line| !line.is_empty()) {
-        detail.push_str(": ");
-        detail.extend(line.chars().filter(|ch| !ch.is_control()));
+/// What the failed call for the transient unit `unit` with `properties` proves: the request was
+/// never sent, the manager refused it before it made a job, or the unit may start all the same.
+pub(crate) fn unproved(fault: CallError, unit: &str, properties: &[&str]) -> RunError {
+    let replied = |reply: &str| io::Error::other(format!("StartTransientUnit: {reply}"));
+    match fault {
+        CallError::Unsent(why) => {
+            let text = format!("the request was not sent: {why}");
+            RunError::NotSpawned(io::Error::new(why.kind(), text))
+        }
+        CallError::Refused(reply) if refused_before_job(&reply, unit, properties) => {
+            RunError::Refused(replied(&reply))
+        }
+        CallError::Refused(reply) => RunError::Unconfirmed(replied(&reply)),
+        CallError::Unanswered(why) => RunError::Unconfirmed(why),
     }
-    detail
-}
-
-/// What a finished call proves: started, refused before the manager made a job, or not known.
-pub fn outcome(
-    status: ExitStatus,
-    stderr: &[u8],
-    unit: &str,
-    properties: &[[&str; 3]],
-) -> Result<(), RunError> {
-    if status.success() {
-        return Ok(());
-    }
-    if let Some(reply) = manager_refusal(status, stderr)
-        .filter(|reply| refused_before_job(reply, unit, properties))
-        .or_else(|| bus_connect_refusal(status, stderr))
-    {
-        return Err(RunError::Refused(io::Error::other(format!(
-            "StartTransientUnit: {reply}"
-        ))));
-    }
-    Err(RunError::Unconfirmed(io::Error::other(failure(
-        "StartTransientUnit",
-        status,
-        stderr,
-    ))))
 }
 
 /// Names, authorization and properties are checked before StartTransientUnit builds a job.
 /// The transaction also checks the unit's load state, limits and manual start policy before activation.
-fn refused_before_job(reply: &str, unit: &str, properties: &[[&str; 3]]) -> bool {
+fn refused_before_job(reply: &str, unit: &str, properties: &[&str]) -> bool {
     if matches!(
         reply,
         "Invalid unit name or type."
@@ -117,7 +60,7 @@ fn refused_before_job(reply: &str, unit: &str, properties: &[[&str; 3]]) -> bool
                 .and_then(|rest| rest.strip_suffix(" is out of range"))
         })
     {
-        return properties.iter().any(|property| property[0] == name);
+        return properties.contains(&name);
     }
     if let Some(name) = reply.strip_prefix("Unit ").and_then(|rest| {
         rest.strip_suffix(" is masked.")
@@ -136,10 +79,13 @@ fn refused_before_job(reply: &str, unit: &str, properties: &[[&str; 3]]) -> bool
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::process::ExitStatusExt;
 
     const SLICE: &str = "app-fixture.slice";
-    const PROPERTIES: [[&str; 3]; 1] = [["ManagedOOMMemoryPressureLimit", "u", "40"]];
+    const PROPERTIES: [&str; 1] = ["ManagedOOMMemoryPressureLimit"];
+
+    fn proof(fault: CallError) -> RunError {
+        unproved(fault, SLICE, &PROPERTIES)
+    }
 
     #[test]
     fn only_exact_systemd_pre_job_refusals_prove_non_submission() {
@@ -160,99 +106,47 @@ mod tests {
             "Interactive authentication required.",
             AUTH_REQUIRED,
         ]
-        .map(|reply| (format!("Call failed: {reply}\n"), true));
-        let connect_refusals = [
-            "Failed to connect to user scope bus via local transport: No such file or directory\n",
-            "Failed to connect to bus: No such file or directory\n",
-        ]
-        .map(|stderr| (stderr.to_owned(), true));
+        .map(|reply| (reply, true));
         let ambiguous = [
             "",
-            "Call failed: Unit app-fixture.slice already exists.\n",
-            "Call failed: Unit app-fixture.slice was already loaded or has a fragment file.\n",
-            "Call failed: Unit app-other.slice is masked.\n",
-            "Call failed: Unit ap.slice is masked.\n",
-            "Call failed: Invalid unit name or type: app-other.slice\n",
-            "Call failed: Cannot set property OtherSetting, or unknown property.\n",
-            "Call failed: Value specified in OtherSetting is out of range\n",
-            "Call failed: Concurrency limit of the slice unit 'app.slice' (or any of its parents) the unit 'app-other.slice' is contained in has been reached, refusing start job.\n",
-            "Call failed: Connection timed out\n",
-            "Call failed: An unrecognized failure.\n",
-            "Call failed: Access denied\n",
-            "Call failed: Unit app-fixture.slice is masked.\nMore output\n",
-            "Unit app-fixture.slice is masked.\n",
-            "Failed to connect to user scope bus via local transport: No such file or directory\nMore output\n",
+            "Unit app-fixture.slice already exists.",
+            "Unit app-fixture.slice was already loaded or has a fragment file.",
+            "Unit app-other.slice is masked.",
+            "Unit ap.slice is masked.",
+            "Invalid unit name or type: app-other.slice",
+            "Cannot set property OtherSetting, or unknown property.",
+            "Value specified in OtherSetting is out of range",
+            "Concurrency limit of the slice unit 'app.slice' (or any of its parents) the unit 'app-other.slice' is contained in has been reached, refusing start job.",
+            "Connection timed out",
+            "An unrecognized failure.",
+            "Access denied",
+            "Unit app-fixture.slice is masked.\nMore output",
+            "Remote peer disconnected",
         ]
-        .map(|stderr| (stderr.to_owned(), false));
-        for (stderr, expected_refusal) in refusals
-            .into_iter()
-            .chain(connect_refusals)
-            .chain(ambiguous)
-        {
-            let outcome = outcome(
-                ExitStatus::from_raw(256),
-                stderr.as_bytes(),
-                SLICE,
-                &PROPERTIES,
+        .map(|reply| (reply, false));
+        for (reply, before_a_job) in refusals.into_iter().chain(ambiguous) {
+            let proof = proof(CallError::Refused(reply.to_owned()));
+            assert_eq!(
+                matches!(proof, RunError::Refused(_)),
+                before_a_job,
+                "{reply:?}"
             );
-            assert!(
-                matches!(
-                    (expected_refusal, outcome),
-                    (true, Err(RunError::Refused(_))) | (false, Err(RunError::Unconfirmed(_)))
-                ),
-                "{stderr:?}"
+            assert!(!matches!(proof, RunError::NotSpawned(_)), "{reply:?}");
+            assert_eq!(
+                proof.into_io().to_string(),
+                format!("StartTransientUnit: {reply}")
             );
         }
-        let exact = b"Call failed: Unit app-fixture.slice is masked.\n";
-        assert!(outcome(ExitStatus::from_raw(0), exact, SLICE, &PROPERTIES).is_ok());
-        assert!(matches!(
-            outcome(ExitStatus::from_raw(512), exact, SLICE, &PROPERTIES),
-            Err(RunError::Unconfirmed(_))
-        ));
     }
 
     #[test]
-    fn the_call_carries_the_unit_its_properties_and_no_auxiliary_units() {
-        let mut cmd = Command::new("busctl");
-        let deadline = Instant::now() + std::time::Duration::from_secs(5);
-        let properties = [["Description", "s", "a claim"], ["MemorySwapMax", "t", "0"]];
-        call(&mut cmd, deadline, SLICE, &properties);
-        let words: Vec<_> = cmd.get_args().map(|w| w.to_str().expect("UTF-8")).collect();
-        assert_eq!(words[0], "--user");
-        assert!(words[1].starts_with("--timeout="), "{}", words[1]);
-        assert_eq!(
-            words[2..],
-            [
-                "call",
-                "org.freedesktop.systemd1",
-                "/org/freedesktop/systemd1",
-                "org.freedesktop.systemd1.Manager",
-                "StartTransientUnit",
-                "ssa(sv)a(sa(sv))",
-                SLICE,
-                "fail",
-                "2",
-                "Description",
-                "s",
-                "a claim",
-                "MemorySwapMax",
-                "t",
-                "0",
-                "0",
-            ]
-        );
-    }
-
-    #[test]
-    fn the_unconfirmed_error_keeps_the_first_nonempty_stderr_line() {
-        let stderr = b"\nCall failed: An unrecognized failure.\nMore client output\n";
-        let result = outcome(ExitStatus::from_raw(256), stderr, SLICE, &PROPERTIES);
-        let Err(RunError::Unconfirmed(error)) = result else {
-            panic!("expected an unconfirmed error, got {result:?}");
+    fn only_a_request_that_never_left_proves_that_none_was_made() {
+        let fault = || io::Error::new(io::ErrorKind::TimedOut, "fixture");
+        let RunError::NotSpawned(unsent) = proof(CallError::Unsent(fault())) else {
+            panic!("no request left this process");
         };
-        assert_eq!(
-            error.to_string(),
-            "StartTransientUnit exited with exit status: 1: Call failed: An unrecognized failure."
-        );
+        assert_eq!(unsent.kind(), io::ErrorKind::TimedOut);
+        let unanswered = proof(CallError::Unanswered(fault()));
+        assert!(matches!(unanswered, RunError::Unconfirmed(_)));
     }
 }

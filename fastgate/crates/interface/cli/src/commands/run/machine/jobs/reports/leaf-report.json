@@ -98,8 +98,7 @@
             "others": {
               "secs": 0,
               "nanos": 19000000
-            },
-            "broker": null
+            }
           },
           "tests": {
             "last": null,

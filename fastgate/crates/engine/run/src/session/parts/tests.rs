@@ -60,7 +60,6 @@ fn parts_that_ran_one_after_another_add_up_what_they_waited() {
         let ms = Duration::from_millis;
         let waits = Waits {
             others: others.map(ms),
-            broker: others.map(|_| ms(1)),
         };
         let leaf = TargetReport {
             wall: ms(wall),
@@ -70,14 +69,14 @@ fn parts_that_ran_one_after_another_add_up_what_they_waited() {
         Part::Observed(Box::new(leaf), None)
     };
     let waits = |parts: Vec<Part>| {
-        let waits = report("t", parts).waits;
-        [waits.others, waits.broker].map(|wait| wait.map(|wait| wait.as_millis()))
+        let others = report("t", parts).waits.others;
+        others.map(|wait| wait.as_millis())
     };
     let measured = || vec![part("a", 9, Some(3)), part("b", 9, Some(4))];
-    assert_eq!(waits(measured()), [Some(7), Some(2)]);
+    assert_eq!(waits(measured()), Some(7));
     // A part that reused its pass took no time.
     let reused = part("c", 0, None);
     let with = |more: Part| waits(measured().into_iter().chain([more]).collect());
-    assert_eq!(with(reused), [Some(7), Some(2)]);
-    assert_eq!(with(part("d", 9, None)), [None, Some(2)]);
+    assert_eq!(with(reused), Some(7));
+    assert_eq!(with(part("d", 9, None)), None);
 }

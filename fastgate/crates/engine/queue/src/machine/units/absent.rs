@@ -39,10 +39,6 @@ pub(crate) mod systemd {
             Err(super::super::ABSENT.to_owned())
         }
 
-        pub(crate) fn of_process(_: u32) -> Result<PathBuf, String> {
-            Err(super::super::ABSENT.to_owned())
-        }
-
         pub(crate) mod manager {
             pub(crate) fn available() -> bool {
                 false
@@ -95,9 +91,8 @@ pub(crate) mod systemd {
                 match self.never {}
             }
 
-            pub(crate) fn create_held(
+            pub(crate) fn create_limited(
                 &self,
-                _: Option<std::fs::File>,
                 _: &str,
                 _: u64,
                 _: u32,

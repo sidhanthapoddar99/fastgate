@@ -221,11 +221,6 @@ impl Launcher {
         fastgate_base::env::lookup_on(&self.env, key, fold_case)
     }
 
-    /// Whether this launcher isolates child processes to its configured environment alone.
-    pub fn is_isolated(&self) -> bool {
-        self.isolated_environment
-    }
-
     /// A variable of the environment the child processes get: the configured one, else
     /// fastgate's own unless the launcher isolates them from it. `None` for one that is not UTF-8.
     pub fn variable(&self, name: &str) -> Option<String> {
@@ -299,8 +294,8 @@ pub struct NativeCase<'a> {
     pub extra_env: &'a [(String, String)],
     /// Some of `extra_env` are for this case alone, such as the address of its own server.
     pub own_values: bool,
-    /// The database copy the case runs on: it gets the copy's variables and none of the target's
-    /// others that lead to a database.
+    /// What the services hand the case: it gets these variables and none of the target's others
+    /// that lead to a database.
     pub copy: Option<&'a Copy>,
     pub cap: std::time::Duration,
     /// How much of its output is kept.

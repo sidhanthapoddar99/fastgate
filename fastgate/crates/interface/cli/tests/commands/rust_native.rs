@@ -145,7 +145,17 @@ fn rust_native_fresh_full_gate_runs_identical_clippy_once() {
     assert_eq!(invocations, 1, "{doc:#}");
     let rows = doc["rungs"].as_array().unwrap();
     assert!(rows.iter().all(|row| row["status"] == "passed"), "{doc:#}");
-    unit(&doc["rungs"][0]["details"]["units"], "app.lint");
+    assert_eq!(rows[1]["details"]["outcome"], "checked");
+    let lint = &doc["rungs"][0]["details"]["units"];
+    let types = &doc["rungs"][1]["details"]["units"];
+    let clippy = unit(lint, "app.lint");
+    assert_eq!(types[0]["name"], "app.typecheck");
+    assert_eq!(types[0]["status"], "passed");
+    assert_eq!(types[0]["checked"], clippy["checked"]);
+    assert_eq!(
+        doc["rungs"][1]["details"]["shared_clippy"]["app.typecheck"],
+        "app.lint"
+    );
 }
 
 #[test]

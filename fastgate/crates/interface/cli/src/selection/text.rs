@@ -1,6 +1,6 @@
 //! A plan as text for a person: each check with its last time and why it was chosen.
 
-use super::Times;
+use super::{Times, older};
 use fastgate_workspace::select::{
     Fate, Outcome, PathTrace, Pattern, Plan, Planned, Reason, RuleRef, Unseen, Why,
 };
@@ -29,10 +29,6 @@ pub(crate) fn reason(r: &Reason) -> String {
     };
     match &r.why {
         Why::Reads { pattern } => format!("{path}: read by the check (`{}`)", pattern.glob),
-        Why::Database { database, pattern } => format!(
-            "{path}: builds or serves the test database `{database}` (`{}`)",
-            pattern.glob
-        ),
         Why::Owner {
             rule: rr,
             owner,
@@ -93,6 +89,8 @@ fn unseen(path: &str, by: Unseen, kept_by: Option<&Pattern>) -> String {
         (Unseen::Compiled, _) => {
             format!("{path}: the check's build reads it, so the whole check runs")
         }
+        (Unseen::NotGreen { since_ms }, _) if path.is_empty() => older::words(since_ms),
+        (Unseen::NotGreen { since_ms }, _) => format!("{path}: {}", older::words(since_ms)),
         (Unseen::Reach, _) => {
             format!("{path}: in the reach of a pass that counts every listed file")
         }
@@ -179,13 +177,6 @@ pub(crate) fn trace(t: &PathTrace) -> String {
     }
     for (name, p) in &t.readers {
         let _ = writeln!(out, "  read by {name} (`{}`)", p.glob);
-    }
-    for (name, database, p) in &t.databases {
-        let _ = writeln!(
-            out,
-            "  builds or serves the database `{database}` of {name} (`{}`)",
-            p.glob
-        );
     }
     out
 }

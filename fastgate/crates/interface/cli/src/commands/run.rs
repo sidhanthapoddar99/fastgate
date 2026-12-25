@@ -119,7 +119,6 @@ pub(crate) const SPEC: Spec = Spec {
         ],
         schema: Some(include_str!("../../../../../schemas/commands/run.json")),
         env: None,
-        wrapper: false,
     }],
     env: RUN_VARS,
 };
@@ -353,7 +352,6 @@ struct Stream<'a> {
 
 fn prepare_stream(ctx: &Ctx<'_>, s: Stream<'_>) {
     if let Some(live) = ctx.live {
-        live.show_insights(s.loaded.show_insights());
         if ctx.run_worker.is_none() {
             live.packages(super::vulnerabilities::Project::of(
                 s.home,

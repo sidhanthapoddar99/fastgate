@@ -13,8 +13,9 @@
 //! test the guest names, and else no call of the group. [`tests_from`] says which, to the runner and
 //! to the look for a stored pass.
 
-use super::{Unit, expected, library};
+use super::{Unit, expected};
 use crate::builds::group::extend_once;
+use crate::cargo_files::is_library;
 use crate::metadata::runner::Metadata;
 use crate::runner::cargo::Artifact;
 use fastgate_run::contract::RunCtx;
@@ -109,7 +110,7 @@ fn holds(metadata: &Metadata, packages: &[String], targets: &RustTargets) -> boo
     let is_test = |unit: &Unit, name: &String| unit.name == *name && unit.kind == ["test"];
     let has = |name: &String| tests.iter().any(|unit| is_test(unit, name));
     tests.iter().all(|unit| unit.required)
-        && (!targets.lib || tests.iter().any(|unit| library(&unit.kind)))
+        && (!targets.lib || tests.iter().any(|unit| is_library(&unit.kind)))
         && targets.named.iter().all(has)
 }
 

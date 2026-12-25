@@ -35,7 +35,6 @@ pub(crate) use build::runs::suite_owns_flag;
 pub use build::runs::{
     DEFAULT_TIMEOUT, GoTest, Names, PerFile, PytestWorkers, Requests, Run, RunKind, RustBuild,
     RustGroup, RustScope, RustShare, RustTargets, RustTest, Step, StepPath, Suite, SuiteTool,
-    WorkerDatabase,
 };
 pub use build::settings::{
     BuildSettings, EffectiveSettings, KeyParticipation, RunSettings, SETTINGS_SCHEMA,
@@ -44,7 +43,6 @@ pub use build::settings::{
 pub use build::skips::{Skip, SkipEntry};
 pub use build::vulnerabilities::{Accepted, Vulnerabilities};
 pub use form::lower::{Absent, Lack};
-pub use keys::database;
 pub use keys::options::{CONFIG_DIR, FlagValue, OPTIONS, OptionDef};
 pub use keys::project::CacheSection;
 pub use keys::recipe::{Language as CodeLanguage, Requested};

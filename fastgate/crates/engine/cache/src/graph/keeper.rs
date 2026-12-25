@@ -29,7 +29,7 @@ pub(super) struct Keeper {
     /// The number that the results of this run bear.
     pub(super) run: u64,
     /// The number that its attempts bear.
-    holder: u64,
+    pub(super) holder: u64,
     masks: Masks,
     /// How often this process has begun the graph anew. A number of a thing in it says nothing in
     /// the next one.
@@ -39,7 +39,7 @@ pub(super) struct Keeper {
     /// The scopes in which this process saw a failure.
     failed: HashSet<Print>,
     lists: Lists,
-    signs: Signs,
+    pub(super) signs: Signs,
     /// Whether it looked for attempts that a lost run left.
     looked: bool,
     /// Whether the disk had no room for something.
@@ -449,6 +449,9 @@ fn details(row: &Row) -> Vec<(u8, NewDetail)> {
     }
     all.extend(row.built.words().map(|words| (Says::Built, words)));
     all.extend(row.pass.iter().map(|pass| (Says::Pass, json(pass))));
+    let verdict = row.verdict.iter();
+    all.extend(verdict.map(|verdict| (Says::Verdict, json(verdict))));
+    all.extend(row.held.iter().map(|held| (Says::Held, json(held))));
     if !row.rests.is_empty() {
         let mut rests = Vec::new();
         for rest in &row.rests {

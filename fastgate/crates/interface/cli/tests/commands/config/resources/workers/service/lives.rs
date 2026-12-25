@@ -1,6 +1,28 @@
 //! How long a service and its copies live, over several runs and after a crash.
 use super::*;
-use std::time::{Duration, Instant};
+use std::process::{Command, Stdio};
+
+/// A fastgate that the test can end at any time. Its own tests outlive it for a moment, so their
+/// marks lie apart from those of the next run.
+pub(super) fn apart(p: &Project, env: &[(&str, &str)], args: &[&str]) -> Command {
+    let runtime = Path::new(env[1].1);
+    let mut command = common::fixture::command_in(p.dir.path(), p.home.path(), runtime);
+    // Its home is the one of the other runs, below `HOME`.
+    command.env_remove("FASTGATE_HOME");
+    command.envs(env.iter().copied()).env("MARKS", "-killed");
+    command.args(args);
+    command.stdout(Stdio::null()).stderr(Stdio::null());
+    command
+}
+
+/// Starts `command` and kills it as soon as `when` holds.
+#[track_caller]
+pub(super) fn kill_when(command: &mut Command, what: &str, when: impl FnMut() -> bool) {
+    let mut child = command.spawn().unwrap();
+    common::busy::until_beside(&mut child, what, when);
+    child.kill().unwrap();
+    child.wait().unwrap();
+}
 
 #[test]
 fn worktrees_share_a_service_until_a_file_of_it_differs() {
@@ -42,28 +64,9 @@ fn a_killed_run_leaves_a_service_that_works_and_copies_that_the_next_run_ends() 
     fixture(|p, state, env| {
         let hold = state.join("hold");
         fs::write(&hold, "").unwrap();
-        let runtime = Path::new(env[1].1);
-        let mut run = common::fixture::command_in(p.dir.path(), p.home.path(), runtime);
-        // Its home is the one of the other runs, below `HOME`.
-        run.env_remove("FASTGATE_HOME");
-        // Its tests outlive it for a moment, so their marks lie apart from those of the next run.
-        run.envs(env.iter().copied()).env("MARKS", "-killed");
-        run.args(["run", "api.a"]);
-        run.stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        let mut run = run.spawn().unwrap();
         let busy = state.join("busy-killed");
-        let until = Instant::now() + Duration::from_secs(60);
-        while fs::read_dir(&busy).map_or(0, |files| files.count()) == 0 {
-            assert!(
-                run.try_wait().unwrap().is_none(),
-                "the run ended before a test began"
-            );
-            assert!(Instant::now() < until, "no test began");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        run.kill().unwrap();
-        run.wait().unwrap();
+        let run = &mut apart(p, env, &["run", "api.a"]);
+        kill_when(run, "a test began", || busy.exists());
         assert!(!copies(state).is_empty(), "the killed run left copies");
 
         fs::remove_file(&hold).unwrap();

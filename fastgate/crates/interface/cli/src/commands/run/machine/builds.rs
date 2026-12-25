@@ -173,13 +173,7 @@ fn claim(
         return Err("this run has no guarded native Cargo target".into());
     }
     let budget = ram_budget(home)?;
-    let protected = plan
-        .and_then(WorkerPlan::databases)
-        .map_or(0, |db| db.protected);
-    lease.ram_builds(
-        budget,
-        spare(lease.runner_memory(), super::is_gate(lease), protected)?,
-    )
+    lease.ram_builds(budget, spare(lease.runner_memory(), super::is_gate(lease), 0)?)
 }
 
 /// The RAM the machine's owner gave to build folders, or why there is none.

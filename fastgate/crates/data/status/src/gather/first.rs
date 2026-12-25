@@ -49,7 +49,7 @@ mod tests {
             config: None,
             version: "0.0.0".into(),
             disk: Disk::Background,
-            cases: false,
+            whole: false,
             runs: crate::gather::Runs::Setting,
         });
         // The abilities start a helper, whose time is not this test's subject.
@@ -62,9 +62,9 @@ mod tests {
             began.elapsed()
         );
         assert!(first.machine.is_coming() && first.queue.is_coming() && first.share.is_coming());
-        assert!(first.disks.is_some_and(|d| d.is_coming()));
+        assert!(first.disks.is_coming());
         assert!(
-            !first.commands.unwrap().is_coming(),
+            !first.commands.is_coming(),
             "the store was read, and it holds nothing"
         );
         assert!(first.recent.is_empty(), "nothing was measured yet");

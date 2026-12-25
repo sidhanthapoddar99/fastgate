@@ -21,15 +21,6 @@ fn targets() -> Sample {
     with_targets(Sample::new())
 }
 
-/// [`targets`] without insights. They judge how long the last runs took, so on a busy machine a
-/// case that runs one target several times would say what the machine did.
-fn targets_without_insights() -> Sample {
-    let sample = targets();
-    let settings = "show-insights: false\nreserve: { disk-floor: 0KiB }\n";
-    crate::queue::set_home(&sample, settings);
-    sample
-}
-
 fn with_targets(sample: Sample) -> Sample {
     sample.config(&TARGETS);
     commit(sample.dir.path(), "two targets");
@@ -59,7 +50,7 @@ fn targets_on_disk() -> Sample {
 
 #[test]
 fn run() {
-    let sample = targets_without_insights();
+    let sample = targets();
     let mut r = Recorder::new(&sample);
     r.both(&["run", "app.pass", "--no-cache"], &[LIGHT_JOBS]);
     r.both(&["run", "app.fail", "--no-cache"], &[LIGHT_JOBS]);
@@ -81,7 +72,7 @@ fn run_write_cap() {
     if !crate::common::fixture::readable_write_counter("golden::cases::run_write_cap") {
         return;
     }
-    let sample = targets_without_insights();
+    let sample = targets();
     // The recorded command already has a case count and a duration estimate.
     let warm = sample.run_env(
         &["run", "app.pass", "--no-cache"],

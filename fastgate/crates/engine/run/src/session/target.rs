@@ -310,7 +310,7 @@ pub(super) fn run(
         t.part,
     ));
     let started = Instant::now();
-    let waits = WaitsFrom::start(t.run);
+    let waits = WaitsFrom::start();
     let schedule = if req.fail_fast {
         Schedule::FailFast
     } else {
@@ -384,6 +384,7 @@ pub(super) fn run(
         left_running,
         start_wait: launcher.start_wait(),
         compiled_inputs: pass.built.compiled_inputs,
+        held_by: pass.built.held_by,
         wall: started.elapsed(),
         peak_scope: super::peak_scope(peak_bytes),
         peak_bytes,
@@ -407,24 +408,18 @@ pub(super) fn run(
 /// process counts meanwhile are the target's.
 pub(super) struct WaitsFrom {
     stood: Duration,
-    /// Only a target with a database meets the broker.
-    broker: Option<Duration>,
 }
 
 impl WaitsFrom {
-    pub(super) fn start(run: &fastgate_workspace::config::Run) -> Self {
-        let broker = &fastgate_base::waited::DATABASE_BROKER;
+    pub(super) fn start() -> Self {
         Self {
             stood: clock::stood(),
-            broker: run.database.as_ref().map(|_| broker.so_far()),
         }
     }
 
     pub(super) fn so_far(&self) -> super::Waits {
-        let broker = fastgate_base::waited::DATABASE_BROKER.so_far();
         super::Waits {
             others: Some(clock::stood().saturating_sub(self.stood)),
-            broker: self.broker.map(|then| broker.saturating_sub(then)),
         }
     }
 }
@@ -661,7 +656,6 @@ fn drive(
     if let Some(r) = language {
         driver::drive(&*r, ctx, filter, phase, progress)
     } else if let Some(r) = CommandRunner::of(&ctx.run.kind) {
-        let r = r.served(languages.databases());
         driver::drive(&r, ctx, filter, phase, progress)
     } else {
         let d = Diagnostic::error(

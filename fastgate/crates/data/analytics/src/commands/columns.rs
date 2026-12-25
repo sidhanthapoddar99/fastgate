@@ -151,16 +151,11 @@ pub(super) const OF_TARGET: &[Newer<TargetCost>] = &[
     },
     Newer {
         schema: WAITS_SCHEMA,
-        names: &["others_wait_ns", "broker_wait_ns"],
-        cells: |t| {
-            [t.waits.others, t.waits.broker]
-                .map(|wait| wait.map(nanos).into())
-                .into()
-        },
+        names: &["others_wait_ns"],
+        cells: |t| vec![t.waits.others.map(nanos).into()],
         read: |t, cells| {
             t.waits = Waits {
                 others: cells.time("others_wait_ns")?,
-                broker: cells.time("broker_wait_ns")?,
             };
             Ok(())
         },

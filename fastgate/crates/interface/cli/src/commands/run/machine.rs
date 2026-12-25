@@ -1,7 +1,7 @@
 //! Start the runner inside the same owned tree as the lease. Only the starter can publish its
 //! final output, once the queue has confirmed the runner and all of its children have ended.
 
-use super::super::queue::project;
+use super::super::{queue::project, resources::recovery};
 use crate::frame::emit::{self, Printed};
 use crate::frame::events::worker::{Channel, Tells};
 use crate::frame::spec::{Ctx, Failure, Outcome};
@@ -11,6 +11,7 @@ use fastgate_run::placement::Placement;
 pub(super) mod again;
 mod allowance;
 pub(super) mod builds;
+mod ends;
 pub(super) mod forecast;
 mod growth;
 mod idle;
@@ -714,7 +715,10 @@ pub(super) fn gate_launch(
         ObservedExit::Stopped => 130,
     };
     let (outcome, timing) = match settled_run(ctx, report, exit, Default::default(), None) {
-        Ok(settled) => (settled.outcome, settled.timings),
+        Ok(settled) => {
+            work.keep_ends(home, &settled.ends);
+            (settled.outcome, settled.timings)
+        }
         Err(_) if exit == 130 => (interrupted_outcome(ctx, &[]), None),
         Err(fault) => return Err(fault),
     };
@@ -723,6 +727,7 @@ pub(super) fn gate_launch(
     Ok(outcome)
 }
 
+/// Hands the times of the run that ended with `outcome` on to the end of its command.
 fn keep_timings(
     ctx: &Ctx<'_>,
     home: &Home,
@@ -730,29 +735,13 @@ fn keep_timings(
     outcome: &Outcome,
     rows: Vec<crate::runview::record::Pending>,
 ) {
-    if rows.is_empty() {
+    let Some(times) = ctx.gate_times else {
+        crate::runview::record::defer(ctx.live, home, work.project, work.loaded, rows);
         return;
-    }
-    use crate::runview::record::{self, History};
-    if ctx.live.is_none() && work.worker_command.is_some() {
-        if let Some(receipts) = ctx.insight_receipts {
-            let mut receipts = receipts
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            receipts.extend(rows.iter().filter_map(|row| row.memory.clone()).take(128));
-        }
-        // The native ladder consumes this verified run before its outer report is written.
-        let history = History {
-            home: home.clone(),
-            project: work.project.clone(),
-            root: work.loaded.root.clone(),
-            rows,
-            configured: Default::default(),
-        };
-        record::settle(Some(history), None, outcome.exit_code(true));
-    } else {
-        record::defer(ctx.live, home, work.project, work.loaded, rows);
-    }
+    };
+    // The end of this run judges them, not that of the gate, which other rungs decide too.
+    let exit = outcome.exit_code(true);
+    fastgate_base::sync::lock(times).extend(rows.into_iter().map(|row| row.after(exit)));
 }
 
 pub(in crate::commands) fn selected_leaves<'a>(
@@ -886,11 +875,11 @@ fn supervised(
     // The worker's end is read before its servers retire, so an interrupt during a slow cleanup
     // cannot make its finished report read as interrupted.
     let interrupted = interrupt.requested();
-    let cleanup = match crate::commands::db::retire_workers(lease) {
+    let cleanup = match recovery::finish(lease) {
         Ok(()) => Vec::new(),
         // A run that started keeps its report, and the failure is added beside its verdicts.
         Err(failure) if started(&finished) => failure.0,
-        Err(failure) => return Err(crate::commands::db::with_launch_error(&finished, failure)),
+        Err(failure) => return Err(recovery::with_launch_error(&finished, failure)),
     };
     match finished {
         Ok(None)
@@ -970,6 +959,7 @@ struct Settled {
     outcome: Outcome,
     timings: Option<crate::runview::record::Pending>,
     judged: Option<forecast::Judged>,
+    ends: ends::Ends,
 }
 
 impl Settled {
@@ -978,6 +968,7 @@ impl Settled {
             outcome,
             timings: None,
             judged: None,
+            ends: ends::Ends::new(),
         }
     }
 }
@@ -1091,6 +1082,7 @@ fn settled_run(
     packet.document["ok"] = (exit == 0).into();
     warnings.extend(cleanup);
     let judged = forecast::Judged::read(&packet.document, exit);
+    let ends = ends::told(&packet.document, exit);
     let timings = match std::mem::take(&mut packet.timings) {
         emit::JobTimings::Pending(rows) if rows.matches_subset(&packet.document) => Some(*rows),
         emit::JobTimings::Omitted => {
@@ -1141,6 +1133,7 @@ fn settled_run(
         outcome: Outcome::supervised(printed),
         timings,
         judged,
+        ends,
     })
 }
 

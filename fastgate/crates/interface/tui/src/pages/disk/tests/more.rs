@@ -74,8 +74,8 @@ fn gap(why: &str, none: bool) -> (Status, Status, Status) {
         }
     }
     let mut docs = (story(), story(), story());
-    docs.0.commands = Some(part(why, none));
-    docs.1.disks = Some(part(why, none));
+    docs.0.commands = part(why, none);
+    docs.1.disks = part(why, none);
     docs.2.analytics = part(why, none);
     docs
 }

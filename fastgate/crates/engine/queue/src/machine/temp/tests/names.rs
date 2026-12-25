@@ -51,24 +51,6 @@ fn a_tests_folder_leaves_room_for_the_name_of_a_socket() {
 }
 
 #[test]
-fn a_queue_also_clears_the_folder_that_its_whole_identity_named() {
-    let fixture = fixture();
-    let queue = fastgate_base::random::uuid().expect("a queue's identity");
-    let now = fixture.path().join(queue_folder(&queue).expect("name"));
-    let before = fixture.path().join(format!("{QUEUE_PREFIX}{queue}"));
-    for folder in [&now, &before] {
-        private_dir(folder).expect("queue folder");
-    }
-    let ended = [&now, &before].map(|root| start(root, gone(root)).path.clone());
-    sweep_queue(&now, &queue).expect("sweep");
-    for folder in ended {
-        assert!(!folder.exists(), "{} is left", folder.display());
-    }
-    std::fs::remove_dir_all(&before).expect("no earlier folder");
-    sweep_queue(&now, &queue).expect("a queue that never had one");
-}
-
-#[test]
 fn runs_that_start_at_the_same_moment_never_share_a_name() {
     let fixture = fixture();
     let root = fixture.path();
@@ -159,23 +141,4 @@ fn a_folder_with_no_claim_is_never_used_or_removed() {
     temp.finish().expect("retire");
     sweep(root).expect("sweep");
     assert!(keep.exists());
-}
-
-#[test]
-fn a_leftover_named_by_an_earlier_version_is_swept() {
-    let fixture = fixture();
-    let root = fixture.path();
-    let temp = start(root, gone(root));
-    let old = "run-0a1b2c3d-0000-4000-8000-0123456789ab";
-    let text = std::fs::read_to_string(root.join(".claim-run-0")).expect("claim");
-    std::fs::write(
-        root.join(format!(".claim-{old}")),
-        text.replace("\"run-0\"", &format!("\"{old}\"")),
-    )
-    .expect("an old claim");
-    std::fs::rename(&temp.path, root.join(old)).expect("an old folder");
-    std::fs::remove_file(root.join(".claim-run-0")).expect("only the old claim");
-    drop(temp);
-    sweep(root).expect("sweep");
-    assert_eq!(std::fs::read_dir(root).expect("root").count(), 0);
 }

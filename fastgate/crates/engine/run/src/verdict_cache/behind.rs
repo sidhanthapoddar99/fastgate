@@ -114,12 +114,10 @@ pub(super) fn own_words(run: &Run) -> Vec<String> {
     words
 }
 
-/// The commands that run beside a check: those of its `steps`, and what its database starts.
-pub(super) fn beside(loaded: &Loaded, run: &Run, steps: &[(&str, &Step)]) -> Vec<Vec<String>> {
+/// The commands that run beside a check: those of its `steps`.
+pub(super) fn beside(steps: &[(&str, &Step)]) -> Vec<Vec<String>> {
     let words = |(_, step): &(_, &Step)| step.wrap.iter().chain(&step.argv).cloned().collect();
-    let mut beside: Vec<Vec<String>> = steps.iter().map(words).collect();
-    beside.extend(super::snapshot::hooks(loaded, run));
-    beside
+    steps.iter().map(words).collect()
 }
 
 /// Whether a check starts anything whose scripts must be followed. Its compiler knows the rest.
@@ -163,7 +161,7 @@ fn commands(
     base: &BTreeMap<String, String>,
 ) -> Option<(Vec<Command>, BTreeMap<String, String>)> {
     let steps = super::around::steps(&loaded.config, &[], run);
-    let beside = beside(loaded, run, &steps);
+    let beside = beside(&steps);
     if !inspected(run, &beside) {
         return None;
     }

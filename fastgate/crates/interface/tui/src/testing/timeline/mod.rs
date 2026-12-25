@@ -46,10 +46,10 @@ fn later(doc: &mut Status, by: u64) {
     if let Part::Read(history) = &mut doc.history {
         history.read_at_ms += by;
     }
-    if let Some(Part::Read(c)) = &mut doc.commands {
+    if let Part::Read(c) = &mut doc.commands {
         c.read_at_ms += by;
     }
-    if let Some(Part::Read(d)) = &mut doc.disks {
+    if let Part::Read(d) = &mut doc.disks {
         d.read_at_ms += by;
     }
     if let Part::Read(a) = &mut doc.activity {

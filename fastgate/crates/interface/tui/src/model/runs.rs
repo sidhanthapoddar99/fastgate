@@ -278,7 +278,7 @@ mod tests {
     #[test]
     fn the_runs_like_one_are_those_a_look_at_every_run_finds() {
         let mut doc = story();
-        let Some(Part::Read(c)) = &mut doc.commands else {
+        let Part::Read(c) = &mut doc.commands else {
             panic!("the story has runs");
         };
         // Each run stands beside four others: its equal, one with a filter, and two that kept no

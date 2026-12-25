@@ -18,6 +18,7 @@ use told::Found;
 pub(crate) use told::{Seen, Sight};
 
 mod built;
+mod not_green;
 mod told;
 
 /// Both declared reads and step inputs use the same Git listing, only when needed.
@@ -58,26 +59,40 @@ impl<'a> Candidates<'a> {
     }
 }
 
-/// The targets that a file Git never lists gives a reason to look up, and those whose records show
-/// no change.
+/// The targets that a file Git never lists gives a reason to look up, and those whose records show no
+/// change. For a gate also those that are not green in this checkout.
 pub(crate) fn unseen(
     loaded: &Loaded,
     candidates: &Candidates<'_>,
     changes: &Changes,
     sight: Sight<'_>,
 ) -> Seen {
-    let look = |save| look(loaded, candidates, changes, save);
+    let store = || crate::runview::kept_results(loaded, Some(candidates.repo));
+    let look = |save| changed(loaded, candidates, changes, (store(), save));
     match sight {
         Sight::ReadOnly => look(false),
         Sight::Save(None) => look(true),
         Sight::Save(Some(first)) => first.clone().and(look(true)),
+        Sight::Gate => {
+            let known = store().map(|store| not_green::Known::read(loaded, &store));
+            // Beside any other reason, so the gate can tell a failure that its change can have caused.
+            let (mut seen, known) = (look(true), known.unwrap_or_default());
+            seen.found.extend(known.found);
+            seen.packages = known.packages;
+            seen
+        }
         Sight::Told(seen) => seen.clone(),
     }
 }
 
-fn look(loaded: &Loaded, candidates: &Candidates<'_>, changes: &Changes, save: bool) -> Seen {
+/// The targets that count a file which Git never lists and that may have changed.
+fn changed(
+    loaded: &Loaded,
+    candidates: &Candidates<'_>,
+    changes: &Changes,
+    (store, save): (Option<Results>, bool),
+) -> Seen {
     let repo = candidates.repo;
-    let store = crate::runview::kept_results(loaded, Some(repo));
     let records = records(loaded, store.as_ref());
     let mut seen = Seen {
         found: declared(loaded, candidates, &records),

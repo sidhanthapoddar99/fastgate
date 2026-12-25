@@ -63,7 +63,7 @@ fn a_missing_tool_is_not_run() {
 }
 
 #[test]
-fn version_pin_errors_never_retain_the_value_in_diagnostics_or_sarif() {
+fn version_pin_errors_never_retain_the_value_in_diagnostics_or_the_document() {
     let p = Project::new(Tool::Ruff, &[("app/pkg/a.py", "x = 1\n")]);
     let mut unit = p.unit(Tool::Ruff, &["pkg"], &[]);
     for pin in [
@@ -73,12 +73,9 @@ fn version_pin_errors_never_retain_the_value_in_diagnostics_or_sarif() {
         unit.version = pin.into();
         let r = p.run(&unit);
         assert_eq!((r.status(), codes(&r)), (Status::NotRun, vec!["FG9003"]));
-        assert!(!r.problems()[0].cause.contains(pin));
-        assert!(
-            !fastgate_diag::findings::sarif::log(&[r])
-                .to_string()
-                .contains("secret")
-        );
+        assert!(!r.problems()[0].cause.contains("secret"));
+        let document = serde_json::to_string(&r).expect("a document");
+        assert!(!document.contains("secret"), "{document}");
     }
 }
 

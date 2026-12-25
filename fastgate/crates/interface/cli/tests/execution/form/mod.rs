@@ -2,6 +2,7 @@
 //! run.
 
 mod after;
+mod agree;
 mod asked;
 mod beside;
 mod checkout;
@@ -13,7 +14,9 @@ mod left_out;
 mod made;
 mod moved;
 mod names;
+mod not_green;
 mod owners;
+mod not_green_packages;
 mod passes;
 mod platform;
 #[cfg(target_os = "linux")]
@@ -26,6 +29,7 @@ mod service_again;
 mod service_alone;
 mod service_copies;
 mod service_words;
+mod service_memory;
 mod settings;
 mod shown;
 mod two_lines;

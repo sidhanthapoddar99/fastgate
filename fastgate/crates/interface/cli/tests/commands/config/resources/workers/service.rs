@@ -262,6 +262,7 @@ fn a_copy_that_cannot_be_shown_gone_is_told_with_its_reason() {
     });
 }
 
+mod crash;
 mod groups;
 mod lives;
 mod lost;
@@ -270,5 +271,6 @@ mod own_env;
 mod own_file;
 mod place;
 mod rust_cases;
+mod unsound;
 mod words;
 mod wrapped;

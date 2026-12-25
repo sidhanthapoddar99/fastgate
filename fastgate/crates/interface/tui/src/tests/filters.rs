@@ -91,7 +91,7 @@ fn a_name_that_no_project_has_keeps_the_list_open() {
 #[test]
 fn two_projects_of_one_name_show_their_folders_and_no_piece_of_their_id() {
     let mut doc = story();
-    if let Some(Part::Read(c)) = &mut doc.commands {
+    if let Part::Read(c) = &mut doc.commands {
         for run in c
             .runs
             .iter_mut()
@@ -122,7 +122,7 @@ fn the_list_of_projects_stands_still_while_it_is_open() {
     s.press("p down down");
     let before = s.screen(120, 40);
     let mut doc = story();
-    if let Some(Part::Read(c)) = &mut doc.commands {
+    if let Part::Read(c) = &mut doc.commands {
         c.runs[0].project = "aaa-000011112222".into();
         c.runs[0].started_ms += 60_000;
     }
@@ -192,7 +192,7 @@ fn a_sort_shows_at_its_head_and_after_the_last_comes_the_pages_own_order() {
 fn a_history_that_began_today_names_its_hour() {
     let mut doc = story();
     let at = i64::try_from(doc.at_ms).expect("a time");
-    if let Some(Part::Read(c)) = &mut doc.commands {
+    if let Part::Read(c) = &mut doc.commands {
         c.oldest_ms = Some(at - 60_000);
     }
     let mut s = Stage::new(doc);
@@ -321,7 +321,7 @@ fn narrowed_runs_are_hidden_at_first_and_n_or_a_click_shows_them_on_every_page()
     use crate::shell::layout::Frame;
     use ratatui::crossterm::event::{MouseButton, MouseEventKind};
     let mut doc = story();
-    if let Some(Part::Read(c)) = &mut doc.commands {
+    if let Part::Read(c) = &mut doc.commands {
         for run in c.runs.iter_mut().take(2) {
             run.filter = Some("--filter fmt".into());
         }
@@ -397,7 +397,7 @@ fn the_narrowed_chip_says_its_state_in_words_without_colour() {
 #[test]
 fn a_narrowed_run_is_run_again_with_every_filter_it_was_given() {
     let doc = story();
-    let Some(Part::Read(c)) = &doc.commands else {
+    let Part::Read(c) = &doc.commands else {
         panic!("the story has runs");
     };
     let mut run = c.runs[0].clone();

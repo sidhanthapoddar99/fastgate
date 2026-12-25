@@ -1,9 +1,9 @@
-# The test databases.
+# The records of started services, and the update of fastgate itself.
 # Paths count from the repository's root.
 paths = [
     "fastgate/crates/services/**",
 ]
-uses = ["shared", "data", "machine"]
+uses = ["shared", "data"]
 env = { FG_TEST_RUNTIME = "{root}/fastgate/target/fixture-runtime" }
 wrap = ["sh", "-c", 'umask 077; exec mise exec -- "$0" "$@"']
 
@@ -11,5 +11,4 @@ wrap = ["sh", "-c", 'umask 077; exec mise exec -- "$0" "$@"']
 runner = "rust"
 manifest = "fastgate/Cargo.toml"
 cwd = "fastgate"
-packages = ["fastgate-resources", "fastgate-db", "fastgate-update"]
-budget = "2m" # a case runs up to 12 live-database scenarios one after another
+packages = ["fastgate-resources", "fastgate-update"]

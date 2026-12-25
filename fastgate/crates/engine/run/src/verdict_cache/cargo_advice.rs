@@ -88,9 +88,6 @@ fn consumed(loaded: &Loaded, root: &str) -> bool {
         .flat_map(|t| t.inputs())
         .cloned()
         .collect();
-    for db in model.databases.values() {
-        reads.extend(db.globs.iter().chain(&db.files).cloned());
-    }
     for (_, prereq) in loaded.config.all_prerequisites() {
         reads.extend(prereq.read_patterns());
     }

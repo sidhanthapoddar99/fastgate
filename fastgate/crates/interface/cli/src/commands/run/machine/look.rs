@@ -156,6 +156,7 @@ pub(in crate::commands::run) fn finished(
         let missed = report.missed_texts(filter, |text| show.apply(text));
         report.diagnostics.extend(missed);
     }
+    work.keep_ends(home, &super::ends::of(&report));
     let (outcome, row) = work.reused_outcome(home, (&dir, work.run_id), &report, &notes);
     tell(ctx, work, answered);
     let mut outcome = outcome

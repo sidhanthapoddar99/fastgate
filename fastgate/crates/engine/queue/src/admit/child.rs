@@ -59,23 +59,6 @@ impl Queue {
         Ok((Wait::Until(deadline), StartWait::Until(cutoff)))
     }
 
-    /// Admit an application that requires its own retirement, even under an explicit lease.
-    pub fn admit_independent(&self, mut request: Request, wait: Wait) -> Result<crate::Lease> {
-        if !self.scopes || !crate::scope::available() {
-            return Err(Diagnostic::error(
-                &code::COMMAND_NOT_RUN,
-                "the application requires an independently owned systemd scope",
-            )
-            .into());
-        }
-        let mut queue = self.clone();
-        queue.application = super::Application::Run;
-        queue.attach_child_budget_at(&crate::machine::cgroup::own()?)?;
-        request.ask.memory = queue.cold_memory_for_run(request.ask.memory)?;
-        let _ = queue.fit_default_memory(&mut request)?;
-        queue.admit(request, wait, &mut |_| {})
-    }
-
     fn route_nested(&mut self, worker: bool) -> Result<Option<crate::Lease>> {
         let mut enclosing = self.enclosing()?;
         if worker && let Some(lease) = &mut enclosing {

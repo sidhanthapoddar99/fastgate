@@ -11,7 +11,5 @@ pub mod reason;
 pub mod request;
 pub mod schedule;
 
-pub use model::{
-    Ask, Budget, Cap, Class, Limits, Machine, POOL_PREFIX, Priority, Slot, connection_pool,
-};
+pub use model::{Ask, Budget, Cap, Class, Limits, Machine, Priority, Slot};
 pub use request::{Request, Wait};

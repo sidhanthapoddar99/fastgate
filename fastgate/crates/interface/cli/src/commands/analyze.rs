@@ -108,7 +108,6 @@ pub(crate) const SPEC: Spec = Spec {
                 "../../../../../schemas/commands/analyze-run.json"
             )),
             env: Some(&[HOME_VAR]),
-            ..Doc::EMPTY
         },
         change::compare::DOC,
         change::trend::DOC,

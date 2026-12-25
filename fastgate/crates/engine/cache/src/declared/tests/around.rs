@@ -284,10 +284,7 @@ fn a_steps_inputs_are_inputs_and_the_files_it_makes_are_not() {
     write("schema/made/out.txt", "three");
     assert!(!same_key(&without, &collect(&[])));
     write("schema/a.txt", "two");
-    assert!(
-        !same_key(&before, &collect(&made)),
-        "a step's input is an input"
-    );
+    assert!(!same_key(&before, &collect(&made)), "a step's input");
 
     // A file that Git tracks is a source, whatever a step does to it.
     let root = &fixture.project.root;

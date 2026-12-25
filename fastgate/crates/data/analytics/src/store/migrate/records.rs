@@ -8,7 +8,8 @@
 //! pass answered it or it never started, so that no one of the three tables of its costs can lack
 //! what the others have.
 //!
-//! `command_cases` names its command without a reference: a gate writes its tests before itself.
+//! `command_cases` names its command without a reference: a gate of an older fastgate
+//! writes its tests before itself.
 
 pub(super) const RECORDS: &str = "
 ALTER TABLE command_run ADD COLUMN shared_folder_wait_ns INTEGER;

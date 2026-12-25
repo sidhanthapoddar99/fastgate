@@ -64,30 +64,37 @@ fn a_mark_or_an_era_that_cannot_be_read_makes_no_number() {
 }
 
 /// An older version writes a mark beside the passes alone, where the clean-up for room comes by. A
-/// result that lies elsewhere stays when all passes go, so without the mark it would answer again.
+/// result that lies elsewhere stays when all passes go, so without the mark it would answer again. The
+/// first look gives the mark a second place.
 #[track_caller]
 fn brings_back_no_number(clean_up: fn(&Verdict)) {
     let v = Verdict::new();
     let failed = v.key(&v.inputs(&["input"], "same"));
     let mark = v.fixture.store.failure(&failed);
     let before = number(&v, &failed);
+    v.red_by_hand(&failed, "old");
+    clean_up(&v);
+    assert!(mark.exists(), "nobody looked yet");
+    let first = number(&v, &failed);
     type Way = fn(&Verdict, &VerdictKey);
-    let ways: [(&str, bool, Way); 2] = [
-        ("an older version", true, |v, failed| {
-            v.red_by_hand(failed, "old");
-        }),
-        ("today", false, |v, failed| {
+    let ways: [(&str, Way); 3] = [
+        ("an older version", |_, _| {}),
+        ("one more of it", |v, failed| v.red_by_hand(failed, "older")),
+        ("today", |v, failed| {
             v.passes("new").fail(failed, None).unwrap();
         }),
     ];
-    for (what, stays, fail) in ways {
+    let mut seen = vec![before];
+    for (what, fail) in ways {
         fail(&v, &failed);
         let red = number(&v, &failed);
-        assert_ne!(red, before);
+        assert!(red.is_some() && !seen.contains(&red), "{what}");
+        seen.push(red);
         clean_up(&v);
-        assert_eq!(mark.exists(), stays, "{what}");
+        assert!(!mark.exists(), "{what}");
         assert_eq!(number(&v, &failed), red, "{what}");
     }
+    assert_eq!(seen[1], first);
     // No result from before this one is young enough to answer.
     v.red_by_hand(&failed, "old");
     let then = SystemTime::now() - Duration::from_secs(32 * 86_400);

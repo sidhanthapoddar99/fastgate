@@ -22,11 +22,8 @@ pub(super) struct Key {
 impl Key {
     fn same(&self, other: &Self, leads: &Leads) -> bool {
         // Targets of one boundary count the same files there. A rule can lead to one of them only.
-        // In the whole checkout a path of a database can still name what a tool makes.
-        let led = match self.boundary {
-            Some(_) => leads.alike(&self.target, &other.target),
-            None => leads.listed(&self.target).eq(leads.listed(&other.target)),
-        };
+        // In the whole checkout nothing leads to one target alone.
+        let led = self.boundary.is_none() || leads.alike(&self.target, &other.target);
         // The ignored cell already distinguishes every read, rewrite,
         // output root, package folder and tool filter of this listing.
         Arc::ptr_eq(&self.ignored, &other.ignored)

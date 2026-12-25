@@ -2,7 +2,7 @@ mod reused;
 mod timing_history;
 mod unreported;
 
-use crate::common::{Sample, code, conforms, git, stderr, stdout};
+use crate::common::{Sample, code, conforms, git, stderr, stdout, target};
 use fastgate_analytics::Store;
 use fastgate_analytics::timings::{Completion, RunRow, TargetRow};
 use fastgate_store::{Home, Located, ProjectId, Source};
@@ -10,6 +10,13 @@ use serde_json::Value;
 use std::path::Path;
 use std::time::Duration;
 use std::{fs, process::Stdio};
+
+/// What `status` says of the check `api.unit` in this checkout. It names each check, also one that
+/// never ran.
+fn unit(status: &Value) -> &Value {
+    let targets = &status["worktree"]["targets"];
+    targets.get("api.unit").expect("the check is named")
+}
 
 #[test]
 fn status_finds_each_targets_latest_result_in_this_checkout() {
@@ -54,7 +61,7 @@ fn status_finds_each_targets_latest_result_in_this_checkout() {
     let (doc, output) = sample.json(&["status"]);
     assert_eq!(code(&output), 0, "{}", stdout(&output));
     conforms(&sample, &["status"], &doc);
-    let latest = &doc["worktree"]["targets"]["api.unit"];
+    let latest = unit(&doc);
     assert_eq!(latest["run_id"], "newer");
     assert_eq!(latest["status"], "passed");
     assert_eq!(
@@ -75,12 +82,7 @@ fn status_reports_an_unrun_target_without_creating_a_home() {
     )]);
     let (doc, output) = sample.json(&["status"]);
     assert_eq!(code(&output), 0, "{}", stdout(&output));
-    assert!(
-        doc["worktree"]["targets"]
-            .get("api.unit")
-            .unwrap()
-            .is_null()
-    );
+    assert!(unit(&doc).is_null(), "{doc}");
     assert!(!sample.home.path().join("fastgate").exists());
 }
 
@@ -101,30 +103,17 @@ fn a_run_refused_by_the_coordinator_cannot_add_a_pass_to_status() {
         &settings,
     );
     assert_eq!(code(&output), 3, "{run}");
-    assert!(
-        run["targets"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|target| { target["name"] == "api.unit" && target["status"] == "passed" }),
-        "{run}"
-    );
+    assert_eq!(target(&run, "api.unit")["status"], "passed", "{run}");
 
     let (status, output) = sample.json(&["status"]);
     assert_eq!(code(&output), 0, "{status}");
-    assert!(
-        status["worktree"]["targets"]["api.unit"].is_null(),
-        "{status}"
-    );
+    assert!(unit(&status).is_null(), "{status}");
 
     let (_, output) = sample.json_env(&["run", "api.unit"], &settings);
     assert_eq!(code(&output), 0, "{}", stderr(&output));
     let (status, output) = sample.json(&["status"]);
     assert_eq!(code(&output), 0, "{status}");
-    assert_eq!(
-        status["worktree"]["targets"]["api.unit"]["status"],
-        "passed"
-    );
+    assert_eq!(unit(&status)["status"], "passed");
 }
 
 #[test]
@@ -151,10 +140,7 @@ fn stdout_failure_retains_the_refused_verdict_in_last() {
     assert_eq!(retained["verdict"]["state"], "could_not_run");
     let (status, output) = sample.json(&["status"]);
     assert_eq!(code(&output), 0, "{status}");
-    assert!(
-        status["worktree"]["targets"]["api.unit"].is_null(),
-        "{status}"
-    );
+    assert!(unit(&status).is_null(), "{status}");
 }
 
 #[test]
@@ -234,10 +220,7 @@ fn status_and_last_resolve_aliases_to_the_same_worktree() {
     let (status, out) = sample.json(&["status", "--config", config]);
     assert_eq!(code(&out), 0, "{status:#}");
     assert_eq!(status["worktree"]["root"], root.to_str().unwrap());
-    assert_eq!(
-        status["worktree"]["targets"]["api.unit"]["status"],
-        "passed"
-    );
+    assert_eq!(unit(&status)["status"], "passed");
 
     let (latest, out) = sample.json(&["last", "--config", config]);
     assert_eq!(code(&out), 0, "{latest:#}");

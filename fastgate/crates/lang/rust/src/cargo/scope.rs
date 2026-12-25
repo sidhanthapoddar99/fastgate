@@ -4,9 +4,7 @@ use super::catalog::Catalog;
 use super::graph::Selects;
 use super::{ChangedPath, all_paths, cargo_input};
 use fastgate_workspace::config::{Loaded, Run, RunKind, RustBuild, RustScope};
-use fastgate_workspace::select::{
-    Changes, Plan, Planned, Reason, SelectionKind, UnverifiedInput, Why,
-};
+use fastgate_workspace::select::{Changes, Plan, SelectionKind, UnverifiedInput};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -56,10 +54,6 @@ pub fn scope_changed(
     let mut catalog = Catalog::new(&loaded.root, paths, narrow);
     for candidate in candidates {
         let name = candidate.name;
-        if let Some(path) = database_path(&plan, name) {
-            explain(loaded, &mut plan, name, &every(&path, DATABASE));
-            continue;
-        }
         let scope = candidate.scope(&mut catalog, &plan);
         scopes.extend(scope.map(|scope| (name.clone(), scope)));
     }
@@ -120,45 +114,9 @@ fn counts(plan: &Plan, target: &str, path: &str) -> bool {
     reached.is_none_or(|paths| paths.contains(path))
 }
 
-const DATABASE: &str =
-    "it builds or serves the test database that every case of the target runs on";
-
-/// A changed path that builds or serves the target's test database, as selection found it. Any
-/// case of any package may read the database, so the change narrows the target to no package.
-fn database_path(plan: &Plan, target: &str) -> Option<String> {
-    let names = |path: &&fastgate_workspace::select::PathTrace| {
-        path.databases.iter().any(|(name, ..)| name == target)
-    };
-    plan.paths.iter().find(names).map(|path| path.path.clone())
-}
-
-/// Why every package runs because of `path`.
-fn every(path: &str, because: &'static str) -> Reason {
-    Reason {
-        path: Some(path.to_owned()),
-        why: Why::CargoEvery { because },
-    }
-}
-
 fn is_rust(change: &ChangedPath<'_>) -> bool {
     let extension = change.absolute.extension();
     extension.is_some_and(|extension| extension == "rs")
-}
-
-/// Puts `reason` first in the targets that run the Rust target `leaf`.
-fn explain(loaded: &Loaded, plan: &mut Plan, leaf: &str, reason: &Reason) {
-    let runs_it = |target: &Planned| match loaded.config.runs.get(&target.name) {
-        Some(run) => match &run.kind {
-            RunKind::Parts(parts) => parts.iter().any(|part| part == leaf),
-            _ => target.name == leaf,
-        },
-        None => false,
-    };
-    for target in plan.run.iter_mut().filter(|it| runs_it(it)) {
-        if !target.reasons.contains(reason) {
-            target.reasons.insert(0, reason.clone());
-        }
-    }
 }
 
 /// The build of a target that a run over a change may narrow, and the folder it starts in, or

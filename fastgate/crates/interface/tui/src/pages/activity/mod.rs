@@ -69,6 +69,10 @@ impl Activity {
 
 impl PageModel for Activity {
     /// None before the store has a run, because every number would be a zero that says nothing.
+    fn tiled(&self) -> bool {
+        self.data.as_ref().is_ok_and(|data| data.kept)
+    }
+
     fn tiles(&self, cx: &Cx<'_>) -> Vec<Tile> {
         match &self.data {
             Ok(data) if data.kept => tiles::tiles(cx, data),

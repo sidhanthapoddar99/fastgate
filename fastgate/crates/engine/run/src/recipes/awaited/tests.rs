@@ -82,6 +82,11 @@ fn a_check_waits_for_the_blocks_that_it_names_or_counts() {
     }
     let options = LoadOptions::files_only(Find::Upward(dir.path().into()));
     let mut loaded = load(&options).unwrap_or_else(|faults| panic!("{faults:#?}"));
+    // As a check of a language's own tests, whose config need not say what they open.
+    for name in ["web.always", "web.hides"] {
+        let check = loaded.project.target.get_mut(name);
+        check.expect("it is there").value.says_reads = None;
+    }
     let due = ["aside", "built", "first", "silent", "slow"];
     let due = due.map(|name| (name.to_owned(), String::new())).into();
     let waits = |loaded: &Loaded| {
@@ -109,7 +114,7 @@ fn a_check_waits_for_the_blocks_that_it_names_or_counts() {
     let mut want = vec![
         "all.whole: aside first slow",
         "made.owns: first slow",
-        // Every file counts for one whose script hides a name. `always` has no pass to lose.
+        // Every file counts for one whose script hides a name. `web.always` has no pass to lose.
         "web.hides: aside built first silent slow",
         "web.named: first slow",
         "web.reads: first slow",

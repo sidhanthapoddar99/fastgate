@@ -27,7 +27,6 @@ fn target(cases: Vec<Case>) -> Target {
         case_runs: 1,
         log_bytes: Vec::new(),
         memory: None,
-        database: None,
         runs: Vec::new(),
         red: false,
         record: None,
@@ -42,46 +41,21 @@ fn only(input: &Input, code: &str) -> Vec<Insight> {
         .collect()
 }
 
-const ALPINE: &str = "PostgreSQL 18.7 on x86_64-pc-linux-musl, compiled by gcc (Alpine 15.2.0)";
-const DEBIAN: &str = "PostgreSQL 18.7 on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19)";
-
-fn on_server(version: &str, runs_ms: &[u64]) -> Input {
-    let database = crate::insights::Database {
-        target: "suite".into(),
-        image: "registry.example/our-postgres:18".into(),
-        version: version.into(),
-    };
-    Input {
-        targets: vec![Target {
-            own: Own::exact(runs_ms),
-            database: Some(database),
-            ..target(Vec::new())
-        }],
-        ..Input::default()
-    }
-}
-
 #[test]
-fn a_server_built_for_alpine_is_known_by_its_own_words_and_not_by_its_images_name() {
-    let found = only(&on_server(ALPINE, &[38_000, 40_000, 44_000]), SERVER);
-    let [one] = &found[..] else {
-        panic!("{found:?}")
+fn a_kept_suggestion_that_no_analysis_finds_any_more_still_says_what_it_wins() {
+    let kept = Insight {
+        code: SERVER.into(),
+        target: "suite".into(),
+        kind: UnitKind::Test,
+        subject: None,
+        evidence: [("most_saved_ms".to_owned(), 10_000)].into(),
+        message: "Run the database of suite on another image.".into(),
+        next: Vec::new(),
+        strength: 10_000,
     };
-    // What a run without other work beside its queries won, and no target wins more.
-    assert_eq!(most_wins(one), Some(Duration::from_secs(10).into()));
-    assert_eq!(wins(&one.code, None), Some(Wins::AtMost));
-    for told in [
-        "registry.example/our-postgres:18",
-        "sorts text in another order",
-        r#"`initdb-args = ["--locale=C.UTF-8"]`"#,
-    ] {
-        assert!(one.message.contains(told), "{}", one.message);
-    }
-
-    assert!(only(&on_server(DEBIAN, &[40_000]), SERVER).is_empty());
-    // Half a second in a run is not worth another image.
-    assert!(only(&on_server(ALPINE, &[1_900]), SERVER).is_empty());
-    assert!(only(&on_server(ALPINE, &[]), SERVER).is_empty());
+    assert_eq!(most_wins(&kept), Some(Duration::from_secs(10).into()));
+    assert_eq!(wins(&kept.code, None), Some(Wins::AtMost));
+    assert!(to_do(&kept.code, None).contains("sorts text in another order"));
 }
 
 #[test]
@@ -280,14 +254,12 @@ fn trend_compares_two_medians_and_checks_both_growth_floors() {
     assert!(only(&input, TREND).is_empty());
 }
 
-/// Runs of a target, newest first, each with its time and what it waited for others and for the
-/// database broker.
-fn ran(runs: &[(u64, Option<u64>, u64)]) -> Input {
+/// Runs of a target, newest first, each with its time and what it waited for others.
+fn ran(runs: &[(u64, Option<u64>)]) -> Input {
     let ms = Duration::from_millis;
-    let runs = runs.iter().map(|(wall, others, broker)| {
+    let runs = runs.iter().map(|(wall, others)| {
         let waits = Waits {
             others: others.map(ms),
-            broker: Some(ms(*broker)),
         };
         (*wall, waits)
     });
@@ -302,25 +274,21 @@ fn ran(runs: &[(u64, Option<u64>, u64)]) -> Input {
 
 #[test]
 fn a_target_that_waited_longer_for_others_did_not_get_slower() {
-    let quick = (4_000, Some(0), 0);
+    let quick = (4_000, Some(0));
     let codes = |newest, older| {
         let runs = [[newest; 3], [older; 3]].concat();
         let found = detect(&ran(&runs)).into_iter();
         found.map(|finding| finding.code).collect::<Vec<_>>()
     };
-    assert_eq!(codes((9_000, Some(0), 0), quick), [TREND, VARIANCE]);
-    let input = ran(&[[(9_000, Some(500), 0); 3], [quick; 3]].concat());
+    assert_eq!(codes((9_000, Some(0)), quick), [TREND, VARIANCE]);
+    let input = ran(&[[(9_000, Some(500)); 3], [quick; 3]].concat());
     assert_eq!(only(&input, TREND)[0].evidence["recent_median_ms"], 8_500);
-    for waited in [
-        (9_000, Some(5_000), 0),
-        (9_000, Some(0), 5_000),
-        // Nobody recorded what it waited.
-        (9_000, None, 0),
-    ] {
+    // Nobody recorded what the last one waited.
+    for waited in [(9_000, Some(5_000)), (9_000, None)] {
         assert!(codes(waited, quick).is_empty(), "{waited:?}");
     }
     // The older runs can have waited too, and then they took even less for themselves.
-    assert_eq!(codes((9_000, Some(0), 0), (4_000, None, 0)), [TREND]);
+    assert_eq!(codes((9_000, Some(0)), (4_000, None)), [TREND]);
 }
 
 #[test]

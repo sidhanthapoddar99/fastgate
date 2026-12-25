@@ -95,7 +95,7 @@ pub fn among(compiled: &Compiled, mut plan: Plan, names: &[String]) -> Plan {
 /// files. A target in `settled` is one whose own record holds all that its key counts, and shows
 /// no change, so what another target counts is nothing to it. A target of another rung, an opt-in
 /// one or one the model does not know runs only through these, as Git's own changes would leave
-/// it. With `asked`, the targets a command names, exactly those can join, an opt-in one too.
+/// it. That a target is not green is a reason for itself alone. With `asked`, the targets a command names, exactly those can join, an opt-in one too.
 pub fn with_unseen(
     compiled: &Compiled,
     mut plan: Plan,
@@ -116,6 +116,9 @@ pub fn with_unseen(
     }
     let own: BTreeSet<String> = triggers.keys().cloned().collect();
     propagate(model, &mut triggers);
+    for (_, indexes) in triggers.iter_mut().filter(|(name, _)| !own.contains(*name)) {
+        indexes.retain(|index| !not_green(&unseen[*index].1.why));
+    }
     let reason = |index: usize| unseen[index].1.clone();
     let mut all: Reasons = triggers
         .into_iter()
@@ -143,6 +146,11 @@ pub fn with_unseen(
         picked.entry(name).or_default().extend(reasons);
     }
     with_picks(plan, picked)
+}
+
+const fn not_green(why: &Why) -> bool {
+    use crate::select::plan::Unseen::NotGreen;
+    matches!(why, Why::Unseen { by: NotGreen { .. }, .. })
 }
 
 /// Whether the record of a target's last pass gave this reason, or the lack of a file in it.
@@ -220,8 +228,6 @@ fn check_triggers(
     }
     for path in &mut plan.paths {
         path.readers.clear();
-        // A check unit names no test database.
-        path.databases.clear();
         if matches!(path.fate, crate::select::Fate::OutsideRoot) {
             continue;
         }

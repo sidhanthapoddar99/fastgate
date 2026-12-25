@@ -1,7 +1,6 @@
 //! Whether a target may reuse a pass, and the reasons that say why not.
 
 use super::always::{Always, always_runs};
-use super::reach::SESSION_NAMES;
 use crate::contract::ToolReplay;
 use fastgate_workspace::config::{Config, Loaded, RunKind};
 
@@ -20,21 +19,12 @@ pub(super) fn refusal(loaded: &Loaded, target: &str, always: Always) -> Option<S
     if always == Always::Runs && always_runs(loaded, target) {
         reasons.push(ALWAYS_RUNS);
     }
-    if in_database_session() {
-        reasons.push("the run is inside a database session, whose state is outside the pass key");
-    }
     if !reasons.is_empty() {
         reasons.push(
             "commands and their scripts were not inspected because the target already runs fresh",
         );
     }
     (!reasons.is_empty()).then(|| reasons.join("\n"))
-}
-
-fn in_database_session() -> bool {
-    SESSION_NAMES
-        .iter()
-        .any(|name| std::env::var_os(name).is_some())
 }
 
 /// Decide once for all runners. A whole pass can hold image IDs that a tool's
@@ -56,7 +46,6 @@ pub(crate) fn tool_replay(
     if config.has_prerequisites_for_leaf(target, parent)
         || !run.wrap.is_empty()
         || run.kind.arguments().next().is_some()
-        || in_database_session()
     {
         ToolReplay::Off
     } else {

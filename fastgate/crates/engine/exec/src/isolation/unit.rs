@@ -23,14 +23,14 @@ pub(super) use windows::create_job;
 #[cfg(all(target_os = "linux", any(test, feature = "test-isolation")))]
 pub(super) use create::create_fake;
 #[cfg(target_os = "linux")]
-pub(super) use create::{create_group, create_slice, create_target};
+pub(super) use create::{create_group, create_slice};
 #[cfg(all(target_os = "linux", any(test, feature = "test-isolation")))]
-pub(super) use create::{refuse_beyond_nested, refuse_beyond_run, refuse_limits, refuse_slice};
+pub(super) use create::{refuse_beyond_run, refuse_slice};
 #[cfg(target_os = "linux")]
 pub(super) use linux::{membership, presence, reopen_slice};
 
 #[cfg(target_os = "linux")]
-use super::systemd::scope::{RunHome, Slice, SliceClaim};
+use super::systemd::scope::{RunHome, SliceClaim};
 #[cfg(target_os = "linux")]
 use crate::process::owned;
 #[cfg(target_os = "linux")]
@@ -110,9 +110,6 @@ enum Os {
         slice: Option<RunHome>,
         evidence: Option<UnitCheck>,
     },
-    /// A target's slice inside a run's slice this process made, which stops it with the run's.
-    #[cfg(target_os = "linux")]
-    Target { slice: Slice },
     /// A lease slice another process made, found again by the name and ownership claim its
     /// launch record holds. Its manager stops it; this process neither made nor owns it.
     #[cfg(target_os = "linux")]
@@ -195,9 +192,7 @@ impl Unit {
     pub fn kind(&self) -> Kind {
         match self.os {
             #[cfg(target_os = "linux")]
-            Os::Enclosing { .. } | Os::Slice { .. } | Os::Target { .. } | Os::Recorded { .. } => {
-                Kind::Systemd
-            }
+            Os::Enclosing { .. } | Os::Slice { .. } | Os::Recorded { .. } => Kind::Systemd,
             #[cfg(target_os = "linux")]
             Os::Group => Kind::Group,
             #[cfg(all(target_os = "linux", any(test, feature = "test-isolation")))]

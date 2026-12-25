@@ -134,8 +134,8 @@
     "memory": 2147483648,
     "waited_ms": 12000,
     "place": 2,
-    "kind": "lock",
-    "why": "another run holds the lock `harbor-db`",
+    "kind": "slot",
+    "why": "it needs 8 of `db:harbor` and 4 are free",
     "estimate_ms": null
    }
   ],
@@ -488,6 +488,15 @@
     ]
    }
   ]
+ },
+ "vulnerabilities": {
+  "state": "unknown",
+  "why": "the table of the checked packages could not be read"
+ },
+ "temporary": {
+  "state": "read",
+  "projects": [],
+  "read_at_ms": 1764590400000
  },
  "commands": {
   "state": "read",

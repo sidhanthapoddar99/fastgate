@@ -3,11 +3,10 @@
 //!
 //! The routes are the units whose selection runs the work: the target itself, each boundary that it
 //! follows, and the parts of a `parts` target. The kinds are what can select a unit: boundaries,
-//! `reads`, `rewrites`, the inputs of its steps and resources, and the paths of its test database.
-//! [`led`] takes a [`Target`] apart by name, so a new kind does not compile until it has a place
-//! here.
+//! `reads`, `rewrites`, and the inputs of its recipes and resources. [`led`] takes a [`Target`]
+//! apart by name, so a new kind does not compile until it has a place here.
 
-use crate::select::model::{DatabasePaths, Model, Pattern, Target};
+use crate::select::model::{Model, Pattern, Target};
 use crate::select::reach::reach;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,10 +23,8 @@ pub struct Led {
     /// What selects it through a part of it: what the part reads or writes again, and what its steps
     /// and resources are made from.
     pub beside: Vec<Pattern>,
-    /// The paths of the databases of its parts. Only a file that Git lists selects by one.
-    pub listed: Vec<Pattern>,
-    /// What its own steps, resources and database are made from. Each of them holds the content
-    /// of its files, so a key asks for these files nowhere else.
+    /// What its own recipes and resources are made from. Each of them holds the content of its
+    /// files, so a key asks for these files nowhere else.
     pub held: Vec<Pattern>,
 }
 
@@ -40,7 +37,7 @@ impl Led {
 
     /// Every glob whose files the target counts by its own declarations.
     pub fn globs(&self) -> impl Iterator<Item = &Pattern> {
-        self.named().chain(&self.held).chain(&self.listed)
+        self.named().chain(&self.held)
     }
 
     /// Whether both read alike, wherever their globs stand in the config.
@@ -50,14 +47,12 @@ impl Led {
             reads,
             rewrites,
             beside,
-            listed,
             held,
         } = self;
         let globs = [
             (reads, &other.reads),
             (rewrites, &other.rewrites),
             (beside, &other.beside),
-            (listed, &other.listed),
             (held, &other.held),
         ];
         let same = |(own, others): &(&Vec<Pattern>, &Vec<Pattern>)| {
@@ -76,12 +71,10 @@ pub struct Suite {
     pub parts: Vec<String>,
     /// The rules that lead to it and to none of its parts.
     pub rules: BTreeSet<usize>,
-    /// What it reads or writes again, without the globs by which a part counts ignored files too.
+    /// What it reads or writes again, without the globs of the parts.
     pub reads: Vec<Pattern>,
     /// Those of its reads that it writes again. Its parts are what runs, so one of them does.
     pub rewrites: Vec<Pattern>,
-    /// The paths of the databases that lead to it, without those that stand at a part.
-    pub listed: Vec<Pattern>,
     /// The rules that lead to a part.
     pub held_rules: BTreeSet<usize>,
     /// The globs of the parts.
@@ -117,9 +110,7 @@ impl Leads {
             .collect();
         let suites = model.parts.iter();
         let suites = suites.map(|(name, parts)| suite(&led, name, parts));
-        let any = |suite: &Suite| {
-            !(suite.rules.is_empty() && suite.reads.is_empty() && suite.listed.is_empty())
-        };
+        let any = |suite: &Suite| !(suite.rules.is_empty() && suite.reads.is_empty());
         Self {
             suites: suites.filter(any).collect(),
             led,
@@ -139,33 +130,19 @@ impl Leads {
             && suites.all(|suite| suite.runs(one) == suite.runs(other))
     }
 
-    /// The paths of the databases that lead to `target` through another unit or a `parts` target.
-    pub fn listed<'a>(&'a self, target: &'a str) -> impl Iterator<Item = &'a str> {
-        let own = self.to(target).into_iter().flat_map(|led| &led.listed);
-        let suites = self.suites.iter().filter(move |suite| suite.runs(target));
-        let paths = own.chain(suites.flat_map(|suite| &suite.listed));
-        paths.map(|glob| glob.glob.as_str())
-    }
-
     /// The `parts` targets that something leads to beside what leads to their parts.
     pub fn suites(&self) -> &[Suite] {
         &self.suites
     }
 }
 
-/// The names whose selection selects `unit`: itself, the parts it runs, and what it follows. Each
-/// says whether the way there follows a boundary.
-fn picks(model: &Model, unit: &str) -> BTreeMap<String, bool> {
-    let parts = |name: &str| model.parts.get(name).into_iter().flatten().cloned();
-    let own = closed(unit, |name, found| found.extend(parts(name)));
-    let all = closed(unit, |name, found| {
-        found.extend(parts(name));
+/// The names whose selection selects `unit`: itself, the parts it runs, and what it follows.
+fn picks(model: &Model, unit: &str) -> BTreeSet<String> {
+    closed(unit, |name, found| {
+        found.extend(model.parts.get(name).into_iter().flatten().cloned());
         let follows = model.targets.get(name).into_iter().flat_map(|t| &t.follows);
         found.extend(follows.map(|follow| follow.name.clone()));
-    });
-    let all = all.into_iter();
-    all.map(|name| (name.clone(), !own.contains(&name)))
-        .collect()
+    })
 }
 
 /// `from` and every name that `next` finds from one that was found.
@@ -183,7 +160,7 @@ fn closed(from: &str, next: impl Fn(&str, &mut Vec<String>)) -> BTreeSet<String>
 
 fn led(model: &Model, rules: &BTreeMap<String, BTreeSet<usize>>, target: &str) -> Led {
     let mut led = Led::default();
-    for (name, followed) in picks(model, target) {
+    for name in picks(model, target) {
         led.rules.extend(rules.get(&name).into_iter().flatten());
         // A boundary is selected by its paths alone.
         let Some(at) = model.targets.get(&name) else {
@@ -193,7 +170,6 @@ fn led(model: &Model, rules: &BTreeMap<String, BTreeSet<usize>>, target: &str) -
             reads,
             rewrites,
             made_from,
-            database,
             // The names here are found by it.
             follows: _,
             // What runs a target, and what says so, selects nothing by a path.
@@ -202,19 +178,14 @@ fn led(model: &Model, rules: &BTreeMap<String, BTreeSet<usize>>, target: &str) -
             description: _,
             source: _,
         } = at;
-        // A path of a database selects the targets on it and no unit that follows them.
-        let database = database.as_ref().filter(|_| !followed);
-        let paths = database.and_then(|database| model.databases.get(database));
-        let paths = paths.into_iter().flat_map(DatabasePaths::patterns);
         let made_from = made_from.iter().cloned();
         if name == target {
             led.reads.extend(reads.iter().cloned());
             led.rewrites.extend(rewrites.iter().cloned());
-            led.held.extend(made_from.chain(paths));
+            led.held.extend(made_from);
         } else {
             let read = reads.iter().chain(rewrites).cloned();
             led.beside.extend(read.chain(made_from));
-            led.listed.extend(paths);
         }
     }
     led
@@ -224,16 +195,14 @@ fn suite(led: &BTreeMap<String, Led>, name: &str, parts: &[String]) -> Suite {
     let held = || parts.iter().filter_map(|part| led.get(part));
     let held_rules: BTreeSet<usize> = held().flat_map(|part| part.rules.clone()).collect();
     let of = &led[name];
-    // A part that only lists a file leaves it to all parts where Git ignores it.
-    let counted = || held().flat_map(|part| part.named().chain(&part.held));
+    let counted = || held().flat_map(Led::globs);
     Suite {
         parts: parts.to_vec(),
         rules: of.rules.difference(&held_rules).copied().collect(),
         reads: beside(of.named(), counted()),
         rewrites: beside(of.rewrites.iter(), counted()),
-        listed: beside(of.listed.iter(), held().flat_map(Led::globs)),
         held_rules,
-        held: held().flat_map(Led::globs).cloned().collect(),
+        held: counted().cloned().collect(),
     }
 }
 

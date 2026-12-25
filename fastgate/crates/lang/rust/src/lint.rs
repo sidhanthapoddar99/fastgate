@@ -1,9 +1,11 @@
 //! Clippy and rustfmt as lint tools: their command lines, exit codes, version records, configs,
 //! reports and whole checks, which lint reads through [`fastgate_lint::language::Language`].
 
+use crate::cargo_files::CONFIG_FOLDER;
 use crate::language::Rust;
 use crate::metadata::{Query, lint::Metadata};
 use crate::toolchain::Launch;
+use fastgate_base::toolchain_files;
 use fastgate_diag::findings::finding::Place;
 use fastgate_diag::findings::result::Evidence;
 use fastgate_exec::process::capture::Output;
@@ -210,23 +212,24 @@ impl Language for Rust<'_> {
     }
 
     fn resolution_names(&self) -> &'static [&'static str] {
-        &[
+        const NAMES: [&str; 10] = [
             "Cargo.toml",
-            ".cargo",
+            CONFIG_FOLDER,
             ".cargo/config",
             ".cargo/config.toml",
-            "rust-toolchain.toml",
-            "rust-toolchain",
+            toolchain_files::NAMES[0],
+            toolchain_files::NAMES[1],
             "clippy.toml",
             ".clippy.toml",
             "rustfmt.toml",
             ".rustfmt.toml",
-        ]
+        ];
+        &NAMES
     }
 
     fn lock_dirs(&self) -> &'static [&'static str] {
         // Cargo creates its own locks in its config folder.
-        &[".cargo"]
+        &[CONFIG_FOLDER]
     }
 }
 

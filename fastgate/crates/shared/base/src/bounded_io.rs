@@ -2,16 +2,14 @@
 //! deadline before each nonblocking read. A small pool keeps stalled kernel calls out of the
 //! caller's deadline and bounds how many such operations can remain outstanding.
 
-use crate::sync::lock;
 use std::cell::Cell;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
-use std::sync::{Condvar, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 use crate::deadline::MonotonicDeadline;
-use crate::io_pool::{Work, start_workers};
+use crate::io_pool::IoPool;
 
 /// What one read may always take, when its caller has that long.
 pub const READ_TIMEOUT: Duration = Duration::from_secs(2);
@@ -19,33 +17,10 @@ pub const READ_TIMEOUT: Duration = Duration::from_secs(2);
 /// and giving up then would cost a run its result. Past this the kernel is taken as stuck.
 const PATIENCE: Duration = Duration::from_secs(10);
 pub const MAX_BYTES: usize = 1 << 20;
-type Workers = mpsc::SyncSender<Work>;
-type Space = (Mutex<()>, Condvar);
-static QUEUE_SPACE: Space = (Mutex::new(()), Condvar::new());
 
-fn pool<'a>(
-    storage: &'a OnceLock<io::Result<Workers>>,
-    name: &str,
-    space: Option<&'static Space>,
-) -> io::Result<&'a Workers> {
-    storage
-        .get_or_init(|| {
-            start_workers(name, move || {
-                if let Some((space, available)) = space {
-                    // Coordinate the notification with the predicate check in submit.
-                    let _space = lock(space);
-                    available.notify_all();
-                }
-            })
-        })
-        .as_ref()
-        .map_err(|e| io::Error::other(format!("{name} workers could not be started: {e}")))
-}
-
-fn readers() -> io::Result<&'static Workers> {
-    static READERS: OnceLock<io::Result<Workers>> = OnceLock::new();
-    pool(&READERS, "fastgate-read", Some(&QUEUE_SPACE))
-}
+static READERS: IoPool = IoPool::new("fastgate-read");
+static WRITERS: IoPool = IoPool::new("fastgate-queue-write");
+static CACHE_WALKERS: IoPool = IoPool::new("fastgate-ram-cache");
 
 /// Test hooks over the queue readers, for the queue's own tests. Only test builds turn them on.
 #[cfg(feature = "test-pool")]
@@ -56,9 +31,10 @@ pub mod testing {
     /// Puts `job` straight on the queue readers' channel, as a read that a caller already
     /// submitted would sit there, or fails when the channel is full.
     pub fn queue_read(job: Work) -> io::Result<()> {
-        super::readers()?
-            .try_send(job)
-            .map_err(|e| io::Error::other(format!("the queue readers took no job: {e}")))
+        match super::READERS.offer(job)? {
+            true => Ok(()),
+            false => Err(io::Error::other("the queue readers took no job")),
+        }
     }
 
     /// Runs `work` with every bounded read it makes on this thread done on this thread, as a read
@@ -77,8 +53,13 @@ pub mod testing {
 }
 
 /// A bounded pool owned by one disk observer. Admission never shares these workers with peers.
-#[derive(Default)]
-pub struct DiskWorkers(OnceLock<io::Result<Workers>>);
+pub struct DiskWorkers(IoPool);
+
+impl Default for DiskWorkers {
+    fn default() -> Self {
+        Self(IoPool::new("fastgate-disk"))
+    }
+}
 
 impl DiskWorkers {
     pub fn submit(&self, end: Instant, work: impl FnOnce() + Send + 'static) -> io::Result<()> {
@@ -87,9 +68,10 @@ impl DiskWorkers {
                 work();
             }
         });
-        pool(&self.0, "fastgate-disk", None)?
-            .try_send(read)
-            .map_err(|_| io::Error::other("disk readers are busy"))
+        match self.0.offer(read)? {
+            true => Ok(()),
+            false => Err(io::Error::other("disk readers are busy")),
+        }
     }
 }
 
@@ -158,7 +140,7 @@ pub fn read_before<T: Send + 'static>(
             time_left(deadline)?;
             return result;
         }
-        run(readers()?, &QUEUE_SPACE, deadline, move || {
+        run(&READERS, deadline, move || {
             struct Reset;
             impl Drop for Reset {
                 fn drop(&mut self) {
@@ -178,10 +160,7 @@ pub fn write_before<T: Send + 'static>(
     deadline: MonotonicDeadline,
     write: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> io::Result<T> {
-    static WRITERS: OnceLock<io::Result<Workers>> = OnceLock::new();
-    static SPACE: Space = (Mutex::new(()), Condvar::new());
-    let writers = pool(&WRITERS, "fastgate-queue-write", Some(&SPACE))?;
-    run(writers, &SPACE, effective_cutoff(deadline), write)
+    run(&WRITERS, effective_cutoff(deadline), write)
 }
 
 /// Cache walks can stall inside the kernel. Keep them off both the queue readers and the
@@ -190,10 +169,7 @@ pub fn cache_before<T: Send + 'static>(
     deadline: MonotonicDeadline,
     work: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> io::Result<T> {
-    static WORKERS: OnceLock<io::Result<Workers>> = OnceLock::new();
-    static SPACE: Space = (Mutex::new(()), Condvar::new());
-    let workers = pool(&WORKERS, "fastgate-ram-cache", Some(&SPACE))?;
-    run(workers, &SPACE, effective_cutoff(deadline), work)
+    run(&CACHE_WALKERS, effective_cutoff(deadline), work)
 }
 
 pub fn effective_cutoff(deadline: MonotonicDeadline) -> MonotonicDeadline {
@@ -206,54 +182,18 @@ pub fn cutoff_for(end: Instant) -> io::Result<MonotonicDeadline> {
         .ok_or_else(read_timeout)
 }
 
+/// Runs `work` on `pool` with `deadline` as the cutoff of every bounded call it makes there.
 fn run<T: Send + 'static>(
-    workers: &Workers,
-    space: &Space,
+    pool: &IoPool,
     deadline: MonotonicDeadline,
     work: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> io::Result<T> {
-    let (send, receive) = mpsc::sync_channel(1);
-    let job = Box::new(move || {
-        if !deadline.remaining().is_zero() {
-            let _ = send.send(within_cutoff(Some(deadline), work));
-        }
-    });
-    submit(workers, space, job, deadline)?;
-    let result = receive
-        .recv_timeout(time_left(deadline)?)
-        .map_err(|_| read_timeout())?;
-    time_left(deadline)?;
-    result
-}
-
-/// Wait for a worker slot using the same deadline as the operation itself.
-fn submit(
-    workers: &Workers,
-    space: &Space,
-    mut job: Work,
-    deadline: MonotonicDeadline,
-) -> io::Result<()> {
-    let (lock, available) = space;
-    let mut space = lock
-        .lock()
-        .map_err(|_| io::Error::other("queue worker capacity could not be checked"))?;
-    loop {
-        let left = time_left(deadline)?;
-        match workers.try_send(job) {
-            Ok(()) => return Ok(()),
-            Err(mpsc::TrySendError::Disconnected(_)) => {
-                return Err(io::Error::new(
-                    io::ErrorKind::BrokenPipe,
-                    "queue workers stopped",
-                ));
-            }
-            Err(mpsc::TrySendError::Full(pending)) => job = pending,
-        }
-        space = available
-            .wait_timeout(space, left)
-            .map_err(|_| io::Error::other("queue worker capacity could not be checked"))?
-            .0;
-    }
+    let end = deadline.instant().ok_or_else(read_timeout)?;
+    pool.run(end, move || Ok(within_cutoff(Some(deadline), work)))
+        .map_err(|why| match why.kind() {
+            io::ErrorKind::TimedOut => read_timeout(),
+            _ => why,
+        })?
 }
 
 fn time_left(deadline: MonotonicDeadline) -> io::Result<Duration> {

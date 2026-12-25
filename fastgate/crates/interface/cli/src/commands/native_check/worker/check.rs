@@ -1,5 +1,6 @@
 //! Run every selected checker under its verified resource grant and report its evidence.
 
+use super::ends;
 use super::open::Open;
 use super::retained::Retained;
 use super::reuse::{Ground, Scoped, Settled};
@@ -119,6 +120,8 @@ pub(in crate::commands::native_check) fn check(
             };
             unit.proof = Some(end.document());
         }
+        let green = units.iter().filter(|unit| unit.status() == Status::Passed);
+        ends::keep((loaded, pick), scope, green.map(|unit| (unit, true)));
         let judged = outcome(
             json,
             reference,
@@ -236,7 +239,7 @@ pub(in crate::commands::native_check) fn check(
     }
     let scheduled = schedule::run(
         &jobs,
-        (home, project),
+        (home, project, pick.kind.name()),
         &mut retained,
         &places,
         |job, lane| {
@@ -277,6 +280,10 @@ pub(in crate::commands::native_check) fn check(
     observed.fresh_work.set(whole);
     let (fresh, skipped) = (scheduled.results, scheduled.skipped);
     // This comes before the files are known to have held still, because a failure counts all the same.
+    let failed = fresh
+        .iter()
+        .filter(|unit| retained.checked(unit).status != TargetStatus::Passed);
+    ends::keep((loaded, pick), scope, failed.map(|unit| (unit, false)));
     let red = |unit: &&UnitResult| retained.checked(unit).status != TargetStatus::Passed;
     let red: BTreeSet<_> = fresh.iter().filter(red).map(UnitResult::name).collect();
     let unknown = match &mut answers {

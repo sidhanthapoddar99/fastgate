@@ -36,7 +36,7 @@ pub(crate) use passes::remembered;
 pub use passes::{
     Aged, Block, BoundLookup, Distrust, Lookup, NotStored, Outlives, PassKeys, Passes, Why, Within,
 };
-pub(crate) use passes::{clean_marks, only_copy};
+pub(crate) use passes::{clean_marks, only_copy, verify_artifacts};
 pub use recipe::text_digest;
 pub use records::Records;
 pub(crate) use verdict::input_role;
@@ -46,6 +46,7 @@ pub use verdict::{
 pub use verdict_notes::{ChangedEnvironment, Told, VerdictDiff, VerdictNote, VerdictState};
 pub use verdict_notes::{
     PreparationChange, PreparationOutcome, Unverified, compared, compiled, counted, ignored,
+    not_green,
 };
 
 const MAX_ENTRY: usize = 16 << 20;

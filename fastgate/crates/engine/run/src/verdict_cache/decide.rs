@@ -208,6 +208,7 @@ impl<'a> Run<'a> {
             between_looks();
             self.confirm_all(matched, lookups, &mut decided);
         }
+        self.graph_learned();
         decided
     }
 
@@ -448,11 +449,15 @@ impl<'a> Run<'a> {
             true => Within::Checkout,
             false => Within::Project,
         };
+        let by_graph = self.graph_confirms(confirmations.stamps());
         let outcomes = run_parallel(&confirmed, self.snapshot_width(), |found| {
             if !config {
                 return Err(Unkeyable::new("the config changed during lookup".into()));
             }
             let pending = &found.looked.pending;
+            if let Some(by) = &found.place.by_graph {
+                return by_graph.look(pending, by).map_err(Unkeyable::new);
+            }
             let keys = PassKeys {
                 pass: &found.place.key,
                 failed: &pending.choice.failed,
@@ -461,7 +466,22 @@ impl<'a> Run<'a> {
                 .accept(&pending.attempt, keys, made, confirmations.stamps())
                 .map_err(Unkeyable::new)
         });
+        let taken = confirmed
+            .iter()
+            .zip(&outcomes)
+            .filter_map(|(found, outcome)| {
+                let by = found.place.by_graph.as_deref()?;
+                outcome.is_ok().then_some((&found.looked.pending, by))
+            });
+        let taken: Vec<_> = taken.collect();
+        let mut accepted = by_graph
+            .accept(passes, &taken, self.snapshot_width())
+            .into_iter();
         for (found, outcome) in confirmed.into_iter().zip(outcomes) {
+            let outcome = outcome.and_then(|artifacts| match found.place.by_graph {
+                Some(_) => accepted.next().expect("one for each").map(|()| artifacts),
+                None => Ok(artifacts),
+            });
             let artifacts = match outcome {
                 Ok(artifacts) => artifacts,
                 Err(why) => {
@@ -538,11 +558,7 @@ impl<'a> Run<'a> {
         };
         // Every key below differs only in its action, its settings and the filter, so the rest is
         // hashed once.
-        let hashed = self.store.keyed_inputs_with_global(
-            self.scope(),
-            shared,
-            self.resources.common.as_ref(),
-        );
+        let hashed = self.store.keyed_inputs(self.scope(), shared);
         let keyed = |run, built, chosen: &[u8]| {
             let action = action(self.loaded, (target, run), (&steps, &inherits), built)?;
             Some(hashed.key(target, &action, &settings(self.loaded, target, run), chosen))
@@ -553,6 +569,7 @@ impl<'a> Run<'a> {
             Some(Builds {
                 alone: keyed(run, Built::Alone, chosen)?,
                 grouped: grouped.flatten(),
+                only_grouped: Built::only_grouped(run),
             })
         };
         let chosen = self.filters.key(target);
@@ -602,7 +619,7 @@ impl<'a> Run<'a> {
         if let Some(why) = before.unsaid.as_ref().and_then(Unsaid::refusal) {
             return Err((target, why));
         }
-        let Some(keys) = self.keys(&target, &environment, &before) else {
+        let Some(mut keys) = self.keys(&target, &environment, &before) else {
             return Err((target, "each part keeps its own pass".into()));
         };
         self.note_start(&target, &before, snapshots);
@@ -641,7 +658,8 @@ impl<'a> Run<'a> {
             }
         }
         let builds = keys.answering();
-        let looked = Looked {
+        let whole = keys.whole.take();
+        let mut looked = Looked {
             target,
             pending: Pending {
                 choice: Choice {
@@ -667,6 +685,9 @@ impl<'a> Run<'a> {
             },
             note,
         };
+        let look = (listing.stamps(), sample);
+        let found = self.graph_decision(&mut looked, (decision, place), whole.as_ref(), look);
+        let (decision, place) = found;
         Ok(self.sort(looked, decision, (place, listing.stamps())))
     }
 

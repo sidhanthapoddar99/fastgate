@@ -37,7 +37,6 @@ pub(crate) const SPEC: Spec = Spec {
             "../../../../../schemas/commands/typecheck.json"
         )),
         env: None,
-        wrapper: false,
     }],
     env: CONFIG_VARS,
 };

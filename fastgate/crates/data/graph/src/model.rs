@@ -222,14 +222,12 @@ impl Work {
     }
 }
 
-/// A proof that a run rested on, to ask at its end whether it still counts.
+/// A proof that a run rests on, to ask whether it still counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Chosen {
     pub work: Print,
     pub proof: Print,
     pub asked: Print,
-    /// The start of the asker's own attempt in that scope, if it has one.
-    pub mine: Option<Seq>,
 }
 
 /// What a worktree used last.

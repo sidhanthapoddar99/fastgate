@@ -84,7 +84,8 @@ fn a_run_stopped_again_hears_what_the_next_one_really_does() {
     for (kept, waits) in [(None, 38), (Some(20), 38), (Some(41), 41)] {
         let runs = Runs::new();
         if let Some(kept) = kept {
-            runs.sized(8).1.record_stop(quarters(kept)).unwrap();
+            let history = runs.sized(8).1;
+            history.stopped(quarters(kept), false, None).unwrap();
         }
         let (told, raise) = runs.stop(8);
         assert_eq!(raise.unwrap().fewer, None, "more memory comes first");
@@ -104,7 +105,7 @@ fn a_run_stopped_again_hears_what_the_next_one_really_does() {
 #[test]
 fn a_run_that_had_all_it_may_have_gets_fewer_threads_next() {
     let runs = Runs::new();
-    runs.sized(8).1.record_stop(12 * GIB).unwrap();
+    runs.sized(8).1.stopped(12 * GIB, false, None).unwrap();
     assert_eq!(runs.sized(8).0.ask.threads_max, 8, "nothing narrows it yet");
     let (told, raise) = runs.stop(8);
     assert_eq!(raise.unwrap().fewer, Some((8, 4)));
@@ -132,7 +133,7 @@ fn a_run_that_had_all_it_may_have_gets_fewer_threads_next() {
 #[test]
 fn a_run_on_one_thread_hears_what_allows_it_more_memory() {
     let runs = Runs::new();
-    runs.sized(1).1.record_stop(12 * GIB).unwrap();
+    runs.sized(1).1.stopped(12 * GIB, false, None).unwrap();
     let (told, raise) = runs.stop(1);
     assert_eq!(raise, None);
     let says = "an earlier run already had 12.0 GiB, about the most its limits allow. A smaller \

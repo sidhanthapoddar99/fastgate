@@ -15,7 +15,7 @@ const ROOMY: (u16, u16) = (240, 48);
 
 fn commands(doc: &mut Status) -> &mut Commands {
     match &mut doc.commands {
-        Some(Part::Read(commands)) => commands,
+        Part::Read(commands) => commands,
         _ => panic!("the story has commands"),
     }
 }
@@ -29,7 +29,7 @@ fn config(doc: &mut Status) -> &mut ConfigView {
 
 fn stored(doc: &mut Status) -> &mut ProjectInsights {
     match &mut doc.insights {
-        Some(Part::Read(stored)) => stored,
+        Part::Read(stored) => stored,
         _ => panic!("the story has suggestions"),
     }
 }

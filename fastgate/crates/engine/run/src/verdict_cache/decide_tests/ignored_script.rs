@@ -59,7 +59,6 @@ fn reuses_after(checkout: &Checkout, path: &str) -> bool {
 
 const SCRIPT: &str = "build/suite/t.sh";
 const OTHER: &str = "build/suite/other.sh";
-
 #[test]
 fn a_script_the_command_names_in_an_ignored_folder_counts() {
     for lines in [

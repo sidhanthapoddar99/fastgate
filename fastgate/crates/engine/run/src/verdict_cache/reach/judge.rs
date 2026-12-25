@@ -1,6 +1,6 @@
 //! Keep independent causes, including every caller of a shared script.
 use super::super::{containers, self_selecting};
-use super::{ELSEWHERE, Line, Origin, Reader, SESSION, base, names_session};
+use super::{ELSEWHERE, Line, Origin, Reader, base};
 use fastgate_cache::Unkeyable;
 use std::collections::BTreeSet;
 
@@ -94,11 +94,6 @@ impl Reader<'_> {
                 }
             }
         }
-        if let Some(word) = session(operands) {
-            unseen(format!(
-                "`{word}`{place} reaches a database session that no file shows"
-            ));
-        }
     }
 
     pub(super) fn explain(&self) -> Unkeyable {
@@ -125,15 +120,4 @@ impl Reader<'_> {
         }
         Unkeyable::new(explanations.join("\n") + &self.found.data_note())
     }
-}
-
-/// The word among `words` that opens a database session or takes a copy from one.
-fn session<'a>(words: &[&'a str]) -> Option<&'a str> {
-    let own = |word: &&&str| base(word) == "wrap-db" || names_session(word);
-    let pair = |pair: &&[&str]| {
-        pair[1] == "db" && base(pair[0]) == "fastgate"
-            || pair[0] == "db" && SESSION.contains(&pair[1])
-    };
-    let pair = || words.windows(2).find(pair).map(|_| "fastgate db");
-    words.iter().find(own).copied().or_else(pair)
 }

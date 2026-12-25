@@ -1,6 +1,6 @@
-//! Each suggestion followed over time: which commands first and last held it and by which version
-//! of fastgate, how many held it, and where it stands. The store keeps it, one row per project and
-//! key, because a person's status is a choice no later refresh could make again.
+//! Each suggestion followed over time: after which commands a look first and last held it and by
+//! which version of fastgate, how many looks held it, and where it stands. The store keeps it, one
+//! row per project and key, because a person's status is a choice no later refresh could make again.
 
 mod rows;
 
@@ -17,7 +17,7 @@ pub const GONE: &str = "gone";
 /// The word of the unit that a whole gate suggests something about. Its name can be that of a test
 /// target, a lint unit or a type check, which the gate does not say.
 pub const GATE: &str = "gate";
-/// How many refreshes in a row must miss a suggestion before fastgate calls it fixed. A refresh
+/// How many runs in a row must end without a suggestion before fastgate calls it fixed. A refresh
 /// reads the project's recent history, so one quiet run is not enough.
 pub const FIXED_AFTER: u32 = 10;
 /// An entry neither seen nor set for this long is forgotten, as old runs are.
@@ -74,13 +74,15 @@ impl SetBy {
     }
 }
 
-/// The command whose end looked for suggestions, and the version of fastgate that did.
+/// One look for suggestions, which reads the history up to the end of the project's newest command.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Refresh {
+    /// When that command ended.
     pub at_ms: u64,
-    /// The command's internal ID.
-    pub command: String,
-    pub fastgate: String,
+    /// That command, and the version of fastgate that looked.
+    pub by: ShownBy,
+    /// How many runs and gates ended since the look before it, that command with them.
+    pub runs: u32,
 }
 
 /// How a suggestion got the status it has.
@@ -106,7 +108,7 @@ pub struct Tracked {
     pub last: Option<ShownBy>,
     /// How many refreshes held it.
     pub seen: u64,
-    /// How many refreshes in a row missed it since it was last seen.
+    /// How many runs ended since it was last seen.
     pub missing: u32,
     pub status: Status,
     /// Who set the status, when and with which version. `None` when nobody set it.
@@ -145,16 +147,14 @@ impl Tracked {
     pub fn moved(mut self, event: Event<'_>) -> Self {
         match event {
             Event::Seen(refresh) => {
-                let holder = Some(ShownBy {
-                    command: refresh.command.clone(),
-                    fastgate: refresh.fastgate.clone(),
-                    short_id: None,
-                });
+                let last = self.last.replace(refresh.by.clone());
                 if self.seen == 0 {
-                    self.first.clone_from(&holder);
+                    self.first.clone_from(&self.last);
                 }
-                self.last = holder;
-                self.seen += 1;
+                // A look at the same history again says nothing new.
+                if last.is_none_or(|last| last.command != refresh.by.command) {
+                    self.seen += 1;
+                }
                 self.last_seen_ms = Some(refresh.at_ms);
                 self.missing = 0;
                 if self.set_by() == Some(SetBy::Fastgate) {
@@ -162,14 +162,14 @@ impl Tracked {
                 }
             }
             Event::Missed(refresh) if self.last_seen_ms.is_some() => {
-                self.missing = self.missing.saturating_add(1);
+                self.missing = self.missing.saturating_add(refresh.runs);
                 let open = matches!(self.status, Status::NotStarted | Status::InProgress);
                 if open && self.missing >= FIXED_AFTER {
                     self.status = Status::Fixed;
                     self.set = Some(Set {
                         by: SetBy::Fastgate,
                         at_ms: refresh.at_ms,
-                        fastgate: Some(refresh.fastgate.clone()),
+                        fastgate: Some(refresh.by.fastgate.clone()),
                     });
                 }
             }
@@ -288,7 +288,7 @@ pub fn id(key: &str) -> String {
 
 /// `tracked` after a refresh that held `suggestions`, with old entries forgotten, the most
 /// recently seen or set first.
-fn observe(tracked: &mut Vec<Tracked>, suggestions: &[Insight], refresh: &Refresh) {
+pub(super) fn observe(tracked: &mut Vec<Tracked>, suggestions: &[Insight], refresh: &Refresh) {
     let now = refresh.at_ms;
     let mut held: Vec<String> = suggestions.iter().map(key).collect();
     held.sort_unstable();

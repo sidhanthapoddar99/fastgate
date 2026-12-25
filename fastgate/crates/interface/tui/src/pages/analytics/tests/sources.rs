@@ -97,7 +97,7 @@ fn a_run_opens_when_the_view_lists_it_and_else_gives_its_command() {
     );
     // The same run, now among those that the view lists.
     let mut doc = story();
-    let Some(Part::Read(commands)) = &mut doc.commands else {
+    let Part::Read(commands) = &mut doc.commands else {
         panic!("the story has runs");
     };
     let told = did(&stage);

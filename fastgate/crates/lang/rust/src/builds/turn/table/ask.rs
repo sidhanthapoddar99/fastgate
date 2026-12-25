@@ -46,8 +46,8 @@ pub(crate) enum Long {
         /// While this is so, a silent target with an earlier place keeps the turn free, because that
         /// one builds first if it asks too.
         yields: bool,
-        /// Whether its jobs can change while it runs. One that takes slots keeps those it starts with.
-        grows: bool,
+        /// One that takes slots keeps the jobs it starts with.
+        grows: Grows,
     },
     /// A suite of another runner, or the run's shared steps: `slots`, and the memory of `processes`
     /// that take at most `each` bytes, or all the run has when that is less. A suite that can start
@@ -59,6 +59,15 @@ pub(crate) enum Long {
         processes: u32,
         each: u64,
     },
+}
+
+/// Whether the jobs of a build can change while it runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub(crate) enum Grows {
+    No,
+    /// Only its start shows it. So it starts with all that it can get.
+    Perhaps,
+    Surely,
 }
 
 /// What a target would start next. A free slot goes to the target with the greatest: a long test

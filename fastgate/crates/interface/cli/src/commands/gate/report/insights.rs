@@ -3,11 +3,9 @@
 use super::{Report, Row, Step};
 use crate::commands::gate::TARGET;
 use crate::runview::rows;
-use fastgate_analytics::insights::{self, GateSample, NativeUnit, Observation, UnitKind};
+use fastgate_analytics::insights::{GateSample, NativeUnit, Observation, UnitKind};
 use fastgate_diag::findings::Status as UnitStatus;
 use fastgate_run::TargetStatus;
-use fastgate_store::{Home, ProjectId};
-use fastgate_workspace::config::Loaded;
 use serde_json::Value;
 
 impl Report {
@@ -30,31 +28,19 @@ impl Report {
         }
     }
 
-    pub(in crate::commands::gate) fn refresh_insights(
-        &mut self,
-        home: &Home,
-        project: &ProjectId,
-        loaded: &Loaded,
-    ) {
+    /// What the gate measured and no row of the store keeps: nothing of an interrupted one, or of
+    /// one whose passes answered for everything.
+    pub(super) fn seen(&mut self) -> Observation {
         if !self.measured_insight_work || self.exit() == 130 {
-            return;
+            return Observation::default();
         }
         let [lint, types] = [Step::Lint, Step::Typecheck].map(|step| &self.rungs[step]);
-        use std::io::IsTerminal;
-        self.show_insights = loaded.show_insights() && std::io::stdout().is_terminal();
-        self.insights = insights::refresh(
-            home,
-            project,
-            Observation {
-                gate: self.measured_gate(),
-                native_units: native(lint, UnitKind::Lint)
-                    .chain(native(types, UnitKind::Typecheck))
-                    .collect(),
-                memory: std::mem::take(&mut self.insight_memory),
-                configured: crate::commands::insights::configured(home, loaded),
-                ..Observation::default()
-            },
-        );
+        let native_units = native(lint, UnitKind::Lint).chain(native(types, UnitKind::Typecheck));
+        Observation {
+            gate: self.measured_gate(),
+            native_units: native_units.collect(),
+            memory: std::mem::take(&mut self.insight_memory),
+        }
     }
 
     fn measured_gate(&self) -> Option<GateSample> {

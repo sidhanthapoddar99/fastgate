@@ -99,7 +99,7 @@ fn a_cause_opens_its_run_at_its_own_failure_and_without_the_run_its_log() {
     assert!(matches!(&run.what, What::Run(r) if r.id == "1a2416f2a10-41d07"));
     assert_eq!(run.failure, Some(0));
     let mut doc = story();
-    if let Some(Part::Read(c)) = &mut doc.commands {
+    if let Part::Read(c) = &mut doc.commands {
         c.runs.clear();
     }
     let mut s = Stage::new(doc);

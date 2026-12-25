@@ -1,6 +1,6 @@
 //! The kept commands added up, as the document shows them.
 
-use crate::doc::{Activity, Bucket, StarterSums};
+use crate::doc::{Activity, Bucket, Shared, StarterSums};
 use fastgate_analytics::Reader;
 use fastgate_analytics::commands as kept;
 use fastgate_base::time::millis;
@@ -8,7 +8,7 @@ use fastgate_base::time::millis;
 /// One read of the store, with the day its ages count from. `None` for a store that holds no
 /// commands yet.
 pub(crate) struct Read {
-    pub activity: Activity,
+    pub activity: Shared<Activity>,
     pub today: kept::Today,
 }
 
@@ -22,7 +22,7 @@ pub(crate) fn read(
         return Ok(None);
     };
     Ok(Some(Read {
-        activity: Activity {
+        activity: Shared::from(Activity {
             read_at_ms: now_ms,
             oldest_ms: read.oldest_ms,
             keep_days,
@@ -30,7 +30,7 @@ pub(crate) fn read(
             days: read.days.iter().map(bucket).collect(),
             starters: read.starters.iter().map(starter).collect(),
             left_out: read.left_out,
-        },
+        }),
         today: read.today,
     }))
 }

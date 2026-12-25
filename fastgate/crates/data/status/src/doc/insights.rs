@@ -1,4 +1,4 @@
-//! The cached suggestions each project has recorded.
+//! The suggestions of each project.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -6,14 +6,14 @@ use std::collections::BTreeMap;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProjectInsights {
     pub projects: Vec<InsightProject>,
-    /// When this machine view read the cached snapshots.
+    /// When this machine view read them.
     pub read_at_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InsightProject {
     pub project: String,
-    /// When this project's snapshot was calculated.
+    /// The end of the newest run or gate that they know.
     pub read_at_ms: u64,
     pub suggestions: Vec<Insight>,
     /// Each suggestion followed over time, also one that stopped, and each status a person set.
@@ -24,25 +24,25 @@ pub struct InsightProject {
 /// One suggestion's history: how often it was seen and where it stands.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Tracked {
-    /// The detector, the unit and the subject, which name it across refreshes.
+    /// The detector, the unit and the subject, which name it across looks.
     pub key: String,
     /// The key's short form, which `fastgate improve set` takes.
     pub id: String,
     /// `not-started`, `in-progress`, `fixed`, `dropped`, or one of two that fastgate works out.
-    /// `not-addressed`: a person called it fixed and a refresh held it since.
+    /// `not-addressed`: a person called it fixed and a look held it since.
     /// `gone`: it stopped after another version of fastgate than the one that last held it looked,
     /// so that version may not look for it any more.
     pub status: String,
-    /// How many refreshes held it.
+    /// How many looks for suggestions held it.
     pub seen: u64,
-    /// How many refreshes in a row missed it since it was last seen.
+    /// How many runs ended since it was last seen.
     #[serde(default)]
     pub missing: u32,
     pub first_ms: u64,
     /// The run that first held it, and its version of fastgate; `None` when that is not known.
     #[serde(default)]
     pub first: Option<ShownBy>,
-    /// When a refresh last held it; `None` for a key only a person set.
+    /// When a look last held it; `None` for a key only a person set.
     pub last_seen_ms: Option<u64>,
     /// The run that last held it, in the same way.
     #[serde(default)]
@@ -179,7 +179,7 @@ impl From<fastgate_analytics::insights::Insight> for Insight {
 }
 
 impl Insight {
-    /// The key that names this suggestion across refreshes, as its history in `tracked` has it.
+    /// The key that names this suggestion across looks, as its history in `tracked` has it.
     pub fn key(&self) -> String {
         let subject = self.subject.as_deref();
         fastgate_analytics::insights::track::key_of(

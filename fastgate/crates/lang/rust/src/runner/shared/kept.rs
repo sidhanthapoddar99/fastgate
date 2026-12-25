@@ -49,7 +49,7 @@ pub(super) fn question(ctx: &RunCtx<'_>, argv: &[String], deadline: Instant) -> 
     let limit = deadline
         .checked_duration_since(crate::runner::clock::now())?
         .min(PROBE);
-    Question::keyed(key, cwd, env.collect(), limit, |q| ctx.ask_initial(q, None))
+    Question::keyed(key, cwd, env.collect(), limit, |q| ctx.ask_initial(q))
 }
 
 /// The answer an earlier run kept for `question`, as Cargo would print it now.

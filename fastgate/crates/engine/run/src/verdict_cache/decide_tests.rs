@@ -870,6 +870,7 @@ mod beside_mise;
 mod build_folders;
 mod cargo_advice;
 mod compared;
+mod deciding;
 mod graph;
 mod graph_checks;
 mod graph_fields;

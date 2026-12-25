@@ -13,7 +13,6 @@ const GROUPS: &str = "
   elsewhere: { packages: [epsilon], build-type: release }
   solo: { packages: [zeta], build-type: release, root: nested }
 ";
-
 /// A project whose boundary `all` has these `groups` of tests, each a line of its file.
 fn project(groups: &str) -> Loaded {
     let dir = tempfile::tempdir().expect("project");

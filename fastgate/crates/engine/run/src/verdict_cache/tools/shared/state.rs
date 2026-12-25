@@ -6,12 +6,10 @@
 use crate::language::ToolQuery;
 use fastgate_base::fs::inspect::Identity;
 use fastgate_base::path::resolve_guarded;
+use fastgate_base::toolchain_files;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-
-/// Toolchain override files rustup checks walking up from `cwd`.
-const RUST_TOOLCHAIN_FILES: [&str; 2] = ["rust-toolchain", "rust-toolchain.toml"];
 
 pub(super) fn stamp_existing(path: &Path) -> Option<Identity> {
     let resolved = resolve_guarded(path)?;
@@ -36,7 +34,7 @@ pub(super) fn rust_state_files(
     let mut files = Vec::new();
     for folder in cwd.ancestors() {
         let mut found = false;
-        for name in RUST_TOOLCHAIN_FILES {
+        for name in toolchain_files::NAMES {
             let stamped = stamp_optional(&folder.join(name))?;
             found |= stamped.1.is_some();
             files.push(stamped);

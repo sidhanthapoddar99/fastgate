@@ -3,7 +3,7 @@
 //! the unit is stopped hard at once, so the overshoot is at most one sample interval and the kill
 //! time. A killed unit's report says it was killed by fastgate, never that a cap held it.
 
-use crate::isolation::phase::Illegal;
+use crate::isolation::stop::Illegal;
 use std::time::Instant;
 
 /// Which unit a policer kills.

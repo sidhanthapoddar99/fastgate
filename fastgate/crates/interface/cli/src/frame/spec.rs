@@ -98,10 +98,6 @@ pub(crate) struct Doc {
     /// The `FASTGATE_*` variables this path reads, when they are fewer than its module's, such as
     /// none for a subcommand that loads no config. `None` means the module's whole list.
     pub env: Option<&'static [EnvVar]>,
-    /// A pass-through wrapper, such as `wrap-db`: it runs a program for its caller, whose stdout,
-    /// stderr and exit status belong to that program. The frame refuses `--json` for it, moves its
-    /// own text to stderr, and lets only it return [`Exit::Child`](super::outcome::Exit::Child).
-    pub wrapper: bool,
 }
 
 impl Doc {
@@ -114,7 +110,6 @@ impl Doc {
         exit_codes: &[],
         schema: None,
         env: None,
-        wrapper: false,
     };
 }
 
@@ -168,8 +163,8 @@ pub(crate) struct Ctx<'a> {
     pub(crate) admission: &'a super::admission::Waits,
     pub(crate) live: Option<&'a super::events::Live>,
     pub(crate) run_config: Option<&'a Result<crate::commands::run::Prepared, Failure>>,
-    pub(crate) insight_receipts:
-        Option<&'a std::sync::Mutex<Vec<fastgate_analytics::insights::MemorySample>>>,
+    /// Where the runs inside a gate's worker leave their times, for the gate's own end.
+    pub(crate) gate_times: Option<&'a std::sync::Mutex<Vec<crate::runview::record::Pending>>>,
     pub(crate) event_address: Option<&'a fastgate_link::events::Endpoint>,
     /// Where a command leaves the cleanup that follows its answer.
     pub(crate) after_answer:

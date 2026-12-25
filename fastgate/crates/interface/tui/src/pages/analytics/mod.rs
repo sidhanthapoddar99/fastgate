@@ -129,6 +129,11 @@ impl Analytics {
 }
 
 impl PageModel for Analytics {
+    fn tiled(&self) -> bool {
+        let bare = |read: &Read| read.numbers.is_empty();
+        !self.read.as_ref().is_ok_and(bare)
+    }
+
     fn tiles(&self, cx: &Cx<'_>) -> Vec<Tile> {
         let most = if cx.page == Width::Compact { 4 } else { 5 };
         match &self.read {

@@ -32,7 +32,6 @@ fn ran(id: &str, at: i64, (waits, why_ran): Newest) -> Command {
 fn an_older_build_reads_and_writes_the_store_and_what_it_does_not_know_stays_unknown() {
     let known = Waits {
         others: Some(Duration::from_millis(7)),
-        broker: Some(Duration::ZERO),
     };
     let why = WhyRan {
         why: WhyRan::CHANGED.into(),

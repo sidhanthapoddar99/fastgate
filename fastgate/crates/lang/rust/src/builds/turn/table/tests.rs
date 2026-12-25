@@ -28,6 +28,19 @@ fn build(place: u32, width: u32) -> Ask<'static> {
     doctests(place, width, 0)
 }
 
+/// A build that starts with the jobs that fit beside the running cases.
+fn soon(place: u32, width: u32) -> Ask<'static> {
+    let build = Long::Build {
+        width,
+        slots: 0,
+        each: JOB,
+        beside: CASE,
+        yields: false,
+        grows: Grows::Surely,
+    };
+    long(place, build)
+}
+
 /// A Cargo call that also runs what it builds, on `slots`.
 fn doctests(place: u32, width: u32, slots: u32) -> Ask<'static> {
     let build = Long::Build {
@@ -36,7 +49,7 @@ fn doctests(place: u32, width: u32, slots: u32) -> Ask<'static> {
         each: JOB,
         beside: CASE,
         yields: false,
-        grows: true,
+        grows: Grows::Perhaps,
     };
     long(place, build)
 }
@@ -49,7 +62,7 @@ fn yielding(place: u32, width: u32) -> Ask<'static> {
         each: JOB,
         beside: CASE,
         yields: true,
-        grows: true,
+        grows: Grows::Perhaps,
     };
     long(place, build)
 }

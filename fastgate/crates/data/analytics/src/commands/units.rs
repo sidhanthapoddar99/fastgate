@@ -1,9 +1,11 @@
 //! The units of a gate's lint, typecheck and check steps, such as one linter in one folder: which
 //! of them an earlier pass answered, and how long the others took.
 
+use super::read::unsigned;
 use super::{Command, NEWEST_FOR_A_PASS, WhyRan, duration, why_ran};
+use crate::Reader;
 use crate::store::UNITS_SCHEMA;
-use crate::timings::nanos;
+use crate::timings::{nanos, read_error};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::time::Duration;
 
@@ -34,7 +36,7 @@ pub(super) fn insert(tx: &Transaction<'_>, c: &Command, known: u32) -> rusqlite:
     }
     for unit in &c.units {
         let time = match unit.reused {
-            true => earned(tx, &c.project, unit)?,
+            true => earned(tx, (&c.project, &unit.step), &unit.unit)?,
             false => unit.time.map(nanos),
         };
         let (why, changed, name) = why_ran::cells(unit.why_ran.as_ref());
@@ -60,8 +62,12 @@ pub(super) fn insert(tx: &Transaction<'_>, c: &Command, known: u32) -> rusqlite:
 
 /// How long the unit took when it last ran green, among the project's newest commands. The row of a
 /// unit that a pass answered holds that time too, so the newest gate that knows it is enough.
-fn earned(tx: &Transaction<'_>, project: &str, unit: &UnitCost) -> rusqlite::Result<Option<i64>> {
-    tx.prepare_cached(
+fn earned(
+    conn: &Connection,
+    (project, step): (&str, &str),
+    unit: &str,
+) -> rusqlite::Result<Option<i64>> {
+    conn.prepare_cached(
         "SELECT u.time_ns
          FROM (SELECT id, started_ms, command FROM command_run WHERE project = ?1
                ORDER BY started_ms DESC LIMIT ?4) c
@@ -70,11 +76,28 @@ fn earned(tx: &Transaction<'_>, project: &str, unit: &UnitCost) -> rusqlite::Res
            AND u.status = 'passed' AND u.time_ns IS NOT NULL
          ORDER BY c.started_ms DESC LIMIT 1",
     )?
-    .query_row(
-        params![project, unit.step, unit.unit, NEWEST_FOR_A_PASS],
-        |row| row.get(0),
-    )
+    .query_row(params![project, step, unit, NEWEST_FOR_A_PASS], |row| {
+        row.get(0)
+    })
     .optional()
+}
+
+/// How long each of `units` took when a kept gate of the project last ran it green in `step`, in
+/// their order. `None` for one that no such gate ran.
+pub fn unit_times<'a>(
+    reader: &Reader,
+    (project, step): (&str, &str),
+    units: impl IntoIterator<Item = &'a str>,
+) -> fastgate_diag::Result<Vec<Option<Duration>>> {
+    if reader.schema().written < UNITS_SCHEMA {
+        return Ok(units.into_iter().map(|_| None).collect());
+    }
+    let mut times = Vec::new();
+    for unit in units {
+        let time = earned(reader.connection(), (project, step), unit).map_err(read_error)?;
+        times.push(time.map(|ns| Duration::from_nanos(unsigned(ns))));
+    }
+    Ok(times)
 }
 
 /// Gives each gate of `commands` its units, from a store at schema `written`.

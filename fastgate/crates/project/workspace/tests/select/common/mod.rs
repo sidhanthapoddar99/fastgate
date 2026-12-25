@@ -96,7 +96,6 @@ impl M {
                 selection,
                 reads: reads.iter().map(|g| pat(g)).collect(),
                 rewrites: Vec::new(),
-                database: None,
                 follows: Vec::new(),
                 made_from: Vec::new(),
                 description: None,

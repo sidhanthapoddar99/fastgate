@@ -23,17 +23,14 @@ pub struct Routes<'c> {
 struct Kind {
     rules: Vec<usize>,
     readers: Vec<String>,
-    databases: Vec<String>,
 }
 
 impl Kind {
     fn of(compiled: &Compiled, path: &str) -> Self {
         let readers = compiled.readers(path).map(|(name, _)| name.to_owned());
-        let databases = compiled.database_readers(path);
         Self {
             rules: deciding_rules(compiled, path, Tracking::of(false)),
             readers: readers.collect(),
-            databases: databases.map(|(name, ..)| name.to_owned()).collect(),
         }
     }
 }
@@ -99,11 +96,9 @@ custom:
     #[test]
     fn many_paths_of_one_kind_are_one_selection_with_the_answer_of_each_path_alone() {
         let folder = tempfile::tempdir().expect("a folder");
-        test_project::write(
-            folder.path(),
-            &[("boundaries/api.yaml", API), ("boundaries/web.yaml", WEB)],
-        );
-        let options = LoadOptions::files_only(Find::Upward(folder.path().to_path_buf()));
+        let files = [("boundaries/api.yaml", API), ("boundaries/web.yaml", WEB)];
+        test_project::write(folder.path(), &files);
+        let options = LoadOptions::files_only(Find::Upward(folder.path().into()));
         let loaded = load(&options).expect("a valid config");
         let routes = Routes::new(&loaded.compiled);
         let led = |path: &str| {

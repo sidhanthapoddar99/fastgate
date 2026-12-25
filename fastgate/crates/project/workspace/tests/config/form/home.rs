@@ -55,6 +55,7 @@ fn the_run_graph_stands_beside_the_passes_until_the_file_turns_it_off_or_does_no
     for (text, graph) in [
         ("show-insights: false\n", RunGraph::Beside),
         ("run-graph: beside\n", RunGraph::Beside),
+        ("run-graph: decide\n", RunGraph::Decide),
         ("run-graph: \"off\"\n", RunGraph::Off),
         ("run-graph: later\n", RunGraph::Off),
         ("run-graph: [\n", RunGraph::Off),

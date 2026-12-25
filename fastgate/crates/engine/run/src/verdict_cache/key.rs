@@ -47,6 +47,11 @@ pub(super) enum Built {
 }
 
 impl Built {
+    /// Whether every run of the target makes the group's build, which its one key then names.
+    pub(super) fn only_grouped(run: &Run) -> bool {
+        matches!(&run.kind, RunKind::Rust(rust) if rust.build.group.is_some()) && !Self::either(run)
+    }
+
     /// Whether the build folder decides which of the two a run of the target makes.
     pub(super) fn either(run: &Run) -> bool {
         let RunKind::Rust(rust) = &run.kind else {
@@ -449,7 +454,7 @@ mod tests {
     }
 
     /// Whether another value of `setting` starts Rust tests again. A limit can stop a test and never
-    /// makes it pass, and what Clippy is asked says nothing of the tests.
+    /// makes it pass. What the file of a language says of Clippy counts for Clippy's checks alone.
     const fn counts(setting: TargetSetting) -> bool {
         !matches!(
             setting,
@@ -465,7 +470,7 @@ mod tests {
     }
 
     #[test]
-    fn every_setting_but_a_limit_and_those_of_other_languages_changes_the_key_of_rust_tests() {
+    fn every_setting_but_a_limit_and_those_of_other_tools_changes_the_key_of_rust_tests() {
         let base = key_parts(&rust(""));
         for &setting in TargetSetting::all() {
             let changed = saying(rust, &mutated(setting)) != base;

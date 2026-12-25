@@ -21,6 +21,9 @@ pub(super) fn settle(
     if interrupt.requested() {
         if let Ok(captured) = captured {
             captured.recover(report);
+            if let Ok(last) = captured.final_report() {
+                report.take_times(last);
+            }
         }
         report.interrupt_worker();
         if let Err(error) = launched {

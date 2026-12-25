@@ -92,7 +92,7 @@ fn what_nobody_recorded_stays_unknown_and_its_time_is_still_told() {
 /// A run of 100 with targets that ran side by side.
 fn run(targets: Vec<TargetCost>) -> CommandRun {
     let mut doc = crate::testing::story();
-    let Some(Part::Read(commands)) = &mut doc.commands else {
+    let Part::Read(commands) = &mut doc.commands else {
         panic!("the story has its commands");
     };
     let mut run = commands.runs.remove(0);

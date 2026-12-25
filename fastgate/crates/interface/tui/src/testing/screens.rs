@@ -61,8 +61,8 @@ pub(crate) fn fits(doc: &Status, keys: &str) {
 /// gives more than it has room for, when a word is too faint to read, or when nothing says that
 /// the parts are unknown.
 pub(crate) fn fits_in(theme: Theme, doc: &Status, keys: &str) {
-    let unread = matches!(doc.queue, Part::Unknown { .. })
-        && matches!(doc.commands, Some(Part::Unknown { .. }));
+    let unread =
+        matches!(doc.queue, Part::Unknown { .. }) && matches!(doc.commands, Part::Unknown { .. });
     for (width, height) in SIZES {
         let mut stage = Stage::new(doc.clone()).theme(theme);
         // The keys meet the size they are pressed at.
@@ -131,6 +131,8 @@ fn room(stage: &mut Stage, at: &str) {
     }
     let tiles = shown.model.tiles(&cx);
     assert!(tiles.len() <= 5, "{at}: {} key numbers", tiles.len());
+    let tiled = shown.model.tiled();
+    assert_eq!(tiled, !tiles.is_empty(), "{at}: its key numbers");
     let Some(body) = Body::of(app) else {
         return;
     };

@@ -108,7 +108,7 @@ impl Starter<'_> {
         if let Some(why) = why {
             self.ctx.admission.asks_memory_because(&request.run, why);
         }
-        self.runner = crate::commands::db::workers::require_room(
+        self.runner = crate::commands::resources::pools::require_room(
             work.loaded,
             &work.picked.targets,
             work.filter,
@@ -238,7 +238,7 @@ impl Starter<'_> {
         let _setup = fastgate_base::trace::span("run_setup");
         let plan = WorkerPlan::Run {
             targets: work.selection.to_vec(),
-            databases: crate::commands::db::workers::reserve(
+            databases: crate::commands::resources::pools::reserve(
                 work.loaded,
                 &work.picked.targets,
                 work.filter,
@@ -351,10 +351,12 @@ impl Starter<'_> {
             outcome,
             mut timings,
             judged,
+            ends,
         }: Settled,
     ) -> Result<Outcome, Failure> {
         let (ctx, home, work) = (self.ctx, self.home, self.work);
         let _report = fastgate_base::trace::span("report");
+        work.keep_ends(home, &ends);
         if !work.audit {
             let ran = (work.picked.targets.as_slice(), lease.held_threads());
             forecast::record(history, &finished, judged, ran, lease);

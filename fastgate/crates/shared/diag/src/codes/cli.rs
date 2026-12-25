@@ -50,7 +50,9 @@ pub const UNKNOWN_CODE: Code = Code {
     exit: ExitClass::Usage,
     title: "no error code has this id",
     explain: "`fastgate explain <code>` takes a code fastgate prints, such as `FG1001`: `FG` and four \
-digits. `fastgate explain` with no code lists every code with its title.",
+digits. `fastgate explain` with no code lists every code with its title. A code that only an older \
+version printed is retired: its id is never given to another problem, and `fastgate explain` of that \
+version still tells what it means.",
     next: Some("fastgate explain"),
 };
 

@@ -1,6 +1,8 @@
 //! The Rust toolchain: which one a project pins, where Cargo and rustup keep theirs, and what a
 //! compiler says of itself.
 
+use crate::cargo_files::{CONFIG_FOLDER, config_base};
+use fastgate_base::toolchain_files;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -17,7 +19,7 @@ pub fn home(cwd: &Path, get: impl Fn(&str) -> Option<OsString>) -> Option<PathBu
     get("CARGO_HOME")
         .filter(|path| !path.is_empty())
         .map(|path| cwd.join(path))
-        .or_else(|| user_home(get).map(|home| cwd.join(home).join(".cargo")))
+        .or_else(|| user_home(get).map(|home| cwd.join(home).join(CONFIG_FOLDER)))
 }
 
 fn user_home(get: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
@@ -42,13 +44,10 @@ pub(crate) fn program_file(name: &str) -> String {
 }
 
 /// The channel the toolchain file that counts for `cwd` names, read as rustup reads it: the file is
-/// the first of [`crate::pass::TOOLCHAIN_FILES`] in the nearest folder that holds one, and the one
-/// without `.toml` holds either a single line, which is the channel alone, or TOML.
+/// the first of [`toolchain_files::places`] that is there, and the one without `.toml` holds either
+/// a single line, which is the channel alone, or TOML.
 pub fn pin(cwd: &Path) -> Option<String> {
-    let path = cwd
-        .ancestors()
-        .flat_map(|folder| crate::pass::TOOLCHAIN_FILES.map(|name| folder.join(name)))
-        .find(|path| path.exists())?;
+    let path = toolchain_files::places(cwd).find(|path| path.exists())?;
     let text = crate::inputs::text(&path).ok()??;
     let channel = if path.extension().is_none() && text.lines().count() == 1 {
         text.trim().to_owned()
@@ -218,7 +217,7 @@ fn cargo_programs(cwd: &Path, get: &Get<'_>) -> Programs {
     let mut cfg_ws_wrapper: Option<String> = None;
     let mut sources = crate::inputs::cargo::Sources::default();
     let _ = sources.collect(cwd, get, |path, doc| {
-        let base = path.parent().and_then(Path::parent).unwrap_or(cwd);
+        let base = config_base(path).unwrap_or(cwd);
         if let Some(build) = doc.get("build").and_then(toml::Value::as_table) {
             if let Some(val) = build.get("rustc").and_then(toml::Value::as_str) {
                 cfg_rustc = Some(resolve_config_prog(base, val));

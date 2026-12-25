@@ -105,7 +105,10 @@ impl Case {
         let dir = c.claim(&format!("run-{}", self.runs.get()));
         let lang = StubRust::default();
         let languages = Languages::new().with(&lang);
-        let part = narrowed(c);
+        let part = match asks {
+            Asks::Package => narrowed(c),
+            Asks::All | Asks::Filter => BTreeMap::new(),
+        };
         let mut asked = scope(&c.loaded, (&c.home, &c.project), &dir, &languages);
         match asks {
             Asks::All => {}

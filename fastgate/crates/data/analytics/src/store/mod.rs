@@ -21,10 +21,10 @@ pub use dump::Dumped;
 pub use import::{COMMAND_TABLES, Import};
 pub(crate) use migrate::{
     ASKED_SCHEMA, BUILDS_SCHEMA, CASE_KEYS_SCHEMA, CASE_SETS_SCHEMA, COMMANDS_SCHEMA,
-    COMPLETION_SCHEMA, GRAPH_SCHEMA, HOLDERS_SCHEMA, KEYED_CASE_ROWS, MEANS_SCHEMA,
-    NATIVE_TIMINGS_SCHEMA, OVERLAP_SCHEMA, RECORDS_SCHEMA, SAVED_SCHEMA, SHORT_ID_SCHEMA,
-    STARTER_SCHEMA, SUMMARIES_SCHEMA, TEST_TIMES_SCHEMA, TIMINGS_SCHEMA, TRACKED_SCHEMA,
-    UNITS_SCHEMA, WAITS_SCHEMA, WHY_RAN_SCHEMA, WIDTHS_SCHEMA,
+    COMPLETION_SCHEMA, GRAPH_SCHEMA, HOLDERS_SCHEMA, KEYED_CASE_ROWS, MEANS_SCHEMA, OVERLAP_SCHEMA,
+    RECORDS_SCHEMA, SAVED_SCHEMA, SHORT_ID_SCHEMA, STARTER_SCHEMA, SUMMARIES_SCHEMA,
+    TEST_TIMES_SCHEMA, TIMINGS_SCHEMA, TRACKED_SCHEMA, UNITS_SCHEMA, WAITS_SCHEMA, WHY_RAN_SCHEMA,
+    WIDTHS_SCHEMA,
 };
 pub use migrate::{MIGRATIONS, Migration, OLDEST_KEY, Schema, check_usable, schema as read_schema};
 pub use snapshot::Snapshot;
@@ -235,21 +235,6 @@ impl Reader {
                 Connection::open_with_flags(path, flags).map_err(|e| open_error(path, &e))?;
             conn.busy_timeout(wait).map_err(|e| open_error(path, &e))?;
             Ok(conn)
-        })
-    }
-
-    /// Opens the store's main file read-only as unchangeable, for a read that must change nothing
-    /// under the home: SQLite takes no lock and makes no `-wal` or `-shm` file. It sees only what a
-    /// checkpoint has copied into the main file, so a row still in the write-ahead log reads as
-    /// absent, and a checkpoint running meanwhile can make a read fail or see a mix of pages. Use
-    /// it only where a missing or wrong row costs a recomputation and never a wrong answer.
-    pub fn open_immutable(path: &Path, steps: &[Migration]) -> fastgate_diag::Result<Self> {
-        Self::checked(path, steps, |path| {
-            peek::immutable(path).map_err(|why| {
-                Diagnostic::io(&code::STORE_OPEN, path, "opened unchanged", &why)
-                    .at(Location::file(path))
-                    .boxed()
-            })
         })
     }
 

@@ -19,6 +19,7 @@ impl Case {
             evidence: None,
             marks: Some(1),
             files: files(self.root(), Arc::default()),
+            purpose: Purpose::Compares,
         }
     }
 
@@ -43,7 +44,7 @@ impl Case {
     }
 }
 
-fn files(root: &Path, stamps: Arc<Stamps>) -> Files {
+pub(super) fn files(root: &Path, stamps: Arc<Stamps>) -> Files {
     Files::new(&fastgate_base::path::canonical(root).unwrap(), stamps)
 }
 
@@ -134,7 +135,7 @@ fn a_result_that_does_not_fit_says_why() {
             },
         ),
         (
-            "nobody looked whether the build folder still holds the build of its result",
+            "nobody knows whether the build folder still holds the build of its result",
             |_, row| Row {
                 built: Built::Group(b"one".to_vec()),
                 ..row

@@ -115,7 +115,6 @@ fn machine_and_reference_commands_work_outside_a_project() {
         &["status", "--machine"],
         &["setup"],
         &["home", "status"],
-        &["db", "status"],
         &["doctor"],
         &["cache", "status"],
         &["uninstall", "--dry-run"],

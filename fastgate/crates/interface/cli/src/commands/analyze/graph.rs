@@ -85,7 +85,7 @@ fn page(told: &Told, asked: &Asked, read: &Read, graph: &Graph) -> String {
         return page.into_text();
     }
     page.line(format!(
-        "{} {} what the run graph would have done. It decides nothing: the kept passes do.",
+        "{} {} what the run graph would have done. The kept passes decide, unless this machine's config lets the graph do it.",
         count(graph.runs, "run"),
         if graph.runs == 1 { "says" } else { "say" }
     ));

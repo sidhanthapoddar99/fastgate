@@ -6,7 +6,6 @@
 pub enum WaitFor {
     Memory,
     Threads,
-    Lock,
     Slot,
     /// That no other run holds anything, because it runs alone.
     Alone,
@@ -39,10 +38,9 @@ impl WaitFor {
         Some(match word {
             "memory" | "floor" | "cgroup" | "share-memory" | "pressure" => Self::Memory,
             "threads" | "share-threads" | "narrow" => Self::Threads,
-            "lock" => Self::Lock,
             "slot" => Self::Slot,
             "runs-alone" => Self::Alone,
-            "behind-lock" | "behind-starved" | "behind-alone" => Self::InLine,
+            "behind-starved" | "behind-alone" => Self::InLine,
             "disk-floor" | "disk-impossible" | "disk-unknown" | "disk-paths" => Self::Disk,
             "lane" => Self::Lane,
             "builds" => Self::Build,
@@ -66,7 +64,6 @@ impl WaitFor {
         match self {
             Self::Memory => "memory",
             Self::Threads => "threads",
-            Self::Lock => "lock",
             Self::Slot => "slot",
             Self::Alone => "runs-alone",
             Self::InLine => "behind-starved",
@@ -87,7 +84,6 @@ impl WaitFor {
         match self {
             Self::Memory => "for memory",
             Self::Threads => "for threads",
-            Self::Lock => "for a lock",
             Self::Slot => "for a slot",
             Self::Alone => "to run alone",
             Self::InLine => "in line",
@@ -114,7 +110,6 @@ mod tests {
         let all = [
             Memory,
             Threads,
-            Lock,
             Slot,
             Alone,
             InLine,

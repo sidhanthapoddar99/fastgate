@@ -1,7 +1,6 @@
 use super::*;
 use crate::isolation::ownership::description;
 use crate::isolation::systemd::cgroup::manager::{self, user_command};
-use crate::isolation::systemd::cgroup::transient;
 use fastgate_base::test_wait::once;
 use fastgate_fake_systemd::{Answer, FakeSystemd, Rule};
 
@@ -91,16 +90,10 @@ impl Drop for Units {
     }
 }
 
-/// Starts a transient unit the way a launch does, and returns how the client ended.
-fn start(unit: &str, description: &str) -> (std::process::ExitStatus, Vec<u8>) {
-    let properties = [["Description", "s", description]];
-    transient::submit(
-        user_command("busctl"),
-        client::deadline(),
-        unit,
-        &properties,
-    )
-    .expect("busctl ran")
+/// Starts a transient unit the way a launch does.
+fn start(unit: &str, description: &str) {
+    let properties = vec![("Description", description.into())];
+    bus::start_unit(unit, properties, client::deadline()).expect("the manager took the start");
 }
 
 fn service(unit: &str, after: &str, script: &str) {
@@ -152,7 +145,7 @@ fn real_systemd_holds_the_name_of_a_queued_loaded_or_failed_unit() {
     assert_ne!(property(&show(queued), "Job"), Some(""), "{queued}");
     service(failed, "", "exit 1");
     await_state(failed, "failed");
-    assert!(start(loaded, "first").0.success());
+    start(loaded, "first");
     await_state(loaded, "active");
 
     for unit in [queued, loaded, failed] {

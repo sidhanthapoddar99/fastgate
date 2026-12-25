@@ -9,11 +9,12 @@ use std::fs;
 
 /// Writes `gen/made.txt` with the same bytes when it is not there, as a test that builds its data
 /// once and reads it on later runs.
-const MAKES: &str = "[ -e gen/made.txt ] || { mkdir -p gen; printf made > gen/made.txt; }\n";
+pub(super) const MAKES: &str =
+    "[ -e gen/made.txt ] || { mkdir -p gen; printf made > gen/made.txt; }\n";
 
 /// A suite whose command runs `script`, with `extra` at the end of its check. Git ignores `gen/`, and
 /// what lies there counts.
-fn creates(script: &str, extra: &str) -> Project {
+pub(super) fn creates(script: &str, extra: &str) -> Project {
     let project = Project::custom(&format!("{CUSTOM}{extra}"));
     project.write(".gitignore", "/target\n/gen/\n");
     project.write("note", &format!("{NOTE}{script}"));

@@ -13,5 +13,5 @@ manifest = "fastgate/Cargo.toml"
 cwd = "fastgate"
 packages = [
   "fastgate-lang-cmake", "fastgate-lang-dotnet", "fastgate-lang-go", "fastgate-lang-python",
-  "fastgate-lang-rust", "fastgate-lang-unity", "fastgate-lang-web",
+  "fastgate-lang-rust", "fastgate-lang-web",
 ]

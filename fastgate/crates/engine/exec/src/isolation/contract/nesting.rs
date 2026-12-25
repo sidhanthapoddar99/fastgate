@@ -1,10 +1,11 @@
 //! I3: a target's unit sits inside its lease's, and a nested command's lease inside the unit it
 //! was started in.
 
-use super::harness::{self, SUBJECTS, Subject, folder, made, pid_in};
-use crate::isolation::CreateFault;
+use super::harness::{self, Made, SUBJECTS, Subject, Target, folder, made, pid_in, shell};
 use crate::isolation::fake::Profile;
 use crate::isolation::handle::{Handle, Membership};
+use crate::isolation::{CreateFault, Unit};
+use crate::producer::Sharing;
 
 #[test]
 fn i3_target_and_nested_lease_units_sit_inside_their_parent() {
@@ -20,81 +21,64 @@ fn nested(subject: Subject) {
     let made = made(subject, &[]);
     let dir = folder();
     let grandchild = dir.path().join("grandchild");
-    let mut running = made.run(
+    let running = made.run(
         dir.path(),
         "sleep 150 & echo $! > \"$1\"; wait",
         &[&grandchild],
     );
-    let pid = pid_in(&grandchild);
-    for unit in [&made.target, &made.lease] {
-        assert_eq!(
-            made.membership(unit, pid),
-            Membership::Member,
-            "the target's grandchild belongs to {:?}",
-            unit.handle()
-        );
-    }
-    if let (Handle::Slice { dir: target, .. }, Handle::Slice { dir: lease, .. }) =
-        (made.target.handle(), made.lease.handle())
-    {
-        assert!(target.starts_with(lease), "{target:?} sits in {lease:?}");
-    }
-    let inner = made
-        .backend
-        .create(Some(&made.target), &subject.lease_spec(), &|_| Ok(()));
-    match (subject, inner) {
-        // A process group cannot hold a lease apart from the group it runs in.
-        (
-            Subject::Group | Subject::GroupFollower | Subject::Fake(Profile::LinuxGroup),
-            Err(CreateFault::Unsubmitted(_)),
-        ) => {}
-        (Subject::Group | Subject::GroupFollower | Subject::Fake(Profile::LinuxGroup), other) => {
-            panic!("a group nested a lease: {:?}", other.err())
-        }
-        (_, Ok(inner)) => {
-            match (inner.handle(), made.target.handle()) {
-                (Handle::Slice { dir: inner, .. }, Handle::Slice { dir: outer, .. }) => {
-                    assert!(inner.starts_with(outer), "{inner:?} sits in {outer:?}");
-                }
-                (Handle::Fake { .. }, Handle::Fake { .. }) => {}
-                other => panic!("a nested lease of another backend: {other:?}"),
-            }
+    belongs_to_each(
+        &made,
+        pid_in(&grandchild),
+        &[made.target.handle(), made.lease.handle()],
+    );
+    sits_inside(made.target.handle(), made.lease.handle());
+    // A process group cannot hold a lease apart from the group it runs in.
+    let grouped = matches!(
+        subject,
+        Subject::Group | Subject::GroupFollower | Subject::Fake(Profile::LinuxGroup)
+    );
+    match made.nest(&subject.lease_spec()) {
+        Err(CreateFault::Unsubmitted(_)) if grouped => {}
+        Ok(inner) if !grouped => {
+            sits_inside(inner.handle(), made.target.handle());
             nested_target_belongs(&made, &inner);
             inner.close().expect("the nested lease ends");
         }
-        (_, Err(fault)) => panic!("the nested lease was not made: {fault:?}"),
+        Ok(inner) => panic!("a group nested a lease: {:?}", inner.handle()),
+        Err(fault) => panic!("the nested lease was not made: {fault:?}"),
     }
-    made.retire_target();
-    running.child.wait().expect("reap the workload");
+    made.end(running);
+}
+
+/// A slice's folder lies in the folder of the slice around it. The other units have none, and are
+/// told apart by their members.
+fn sits_inside(inner: &Handle, outer: &Handle) {
+    match (inner, outer) {
+        (Handle::Slice { dir: inner, .. }, Handle::Slice { dir: outer, .. }) => {
+            assert!(inner.starts_with(outer), "{inner:?} sits in {outer:?}");
+        }
+        (Handle::Fake { .. }, Handle::Fake { .. })
+        | (Handle::Group { .. }, Handle::Group { .. }) => {}
+        other => panic!("units of two backends: {other:?}"),
+    }
+}
+
+fn belongs_to_each(made: &Made, pid: u32, units: &[&Handle]) {
+    for unit in units {
+        assert_eq!(made.membership(unit, pid), Membership::Member, "{unit:?}");
+    }
 }
 
 /// A target of the nested lease holds work that belongs to every unit around it.
-fn nested_target_belongs(made: &harness::Made, inner: &crate::isolation::Unit) {
-    let target = made
-        .backend
-        .create(Some(inner), &harness::target_spec(0), &|_| Ok(()))
-        .expect("the nested lease's target");
+fn nested_target_belongs(made: &Made, inner: &Unit) {
+    let target = Target::of(inner, 0);
     let dir = folder();
     let started = dir.path().join("started");
-    let mut command = std::process::Command::new("/bin/sh");
-    command
-        .args(["-c", "echo $$ > \"$1\"; exec sleep 150", "contract"])
-        .arg(&started);
-    let mut running = made
-        .backend
-        .spawn(&target, &command, &dir.path().join("marker"))
-        .expect("held")
-        .release()
-        .expect("released");
-    let pid = pid_in(&started);
-    for unit in [&target, inner, &made.target, &made.lease] {
-        assert_eq!(
-            made.membership(unit, pid),
-            Membership::Member,
-            "{:?}",
-            unit.handle()
-        );
-    }
-    harness::shown_empty(&target, crate::isolation::stop::StopReason::Cancel);
-    running.child.wait().expect("reap the nested workload");
+    let words = shell("echo $$ > \"$1\"; exec sleep 150", &[&started]);
+    let running = target.start(dir.path(), &words, &[], &mut |_| {});
+    let around = [target.handle(), inner.handle()];
+    let units = [&around[..], &[made.target.handle(), made.lease.handle()]].concat();
+    belongs_to_each(made, pid_in(&started), &units);
+    // The outer target's work still runs beside it.
+    target.end(vec![running], Sharing::SeparateCase);
 }

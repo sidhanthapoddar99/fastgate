@@ -163,12 +163,8 @@ fn phases(facts: &Facts) -> Measured<Phases> {
 }
 
 fn waits(facts: &Facts) -> Waits {
-    let others = facts.others_wait_ms.map(Duration::from_millis);
-    // The report leaves the broker out for a target without a database, which waits for none.
-    let none = others.map(|_| Duration::ZERO);
     Waits {
-        others,
-        broker: facts.broker_wait_ms.map(Duration::from_millis).or(none),
+        others: facts.others_wait_ms.map(Duration::from_millis),
     }
 }
 

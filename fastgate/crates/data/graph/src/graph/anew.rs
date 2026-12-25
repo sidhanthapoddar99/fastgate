@@ -51,17 +51,28 @@ impl Graph {
             _no_fold: Lock::Fold.wait(folder)?,
             _nobody_writes: Lock::Write.wait(folder)?,
         };
-        Self::anew(folder, life, quiet)
+        Self::anew(folder, life, &quiet)
     }
 
-    /// Makes a new and empty graph in place of this one, whose files are removed. Everybody who has
-    /// it open gets [`Trouble::Renewed`]. `None` when somebody writes into it or folds it for longer
-    /// than `patience`. Then it stays as it is.
-    pub fn begin_anew(self, patience: Duration) -> Answer<Option<Self>> {
+    /// Makes a new graph in place of this one, whose files are removed. It holds only the newest green
+    /// of each target and check that still counts. Everybody who has the old one open gets
+    /// [`Trouble::Renewed`]. `None` when somebody writes into it or folds it for longer than
+    /// `patience`. Then it stays as it is.
+    pub fn begin_anew(mut self, patience: Duration) -> Answer<Option<Self>> {
+        // What the look below needs is read from the disk here, while nobody has to wait for it.
+        let _ = self.carried();
         let Some(quiet) = Quiet::within(&self.folder, patience)? else {
             return Ok(None);
         };
-        let new = Self::anew(&self.folder, Some(self.log.head.life), quiet)?;
+        // What others wrote until now counts too, a failure above all. Where the graph is another one
+        // by now, or cannot be read, there is nothing to take over, and everything runs once more.
+        let carried = self.refresh().and_then(|()| self.carried());
+        let mut new = Self::anew(&self.folder, Some(self.log.head.life), &quiet)?;
+        if let Ok(carried) = carried {
+            // What it lacks after trouble runs once more.
+            let _ = new.take_over(carried);
+        }
+        drop(quiet);
         // It is no spoiled one, so nobody wants to look at it, and it is large.
         let aside = self.folder.join(ASIDE);
         match std::fs::remove_dir_all(&aside) {
@@ -73,9 +84,9 @@ impl Graph {
     }
 
     /// A new graph in place of the one that bears the number `life`, or of one that nobody could
-    /// open. It is `quiet` until the new one is in its place: a fold must not go on from what is put
+    /// open. It is quiet until the new one is in its place: a fold must not go on from what is put
     /// aside here.
-    fn anew(folder: &Path, life: Option<u64>, quiet: Quiet) -> Answer<Self> {
+    fn anew(folder: &Path, life: Option<u64>, _quiet: &Quiet) -> Answer<Self> {
         match Self::newest(folder, Vec::new()) {
             Ok(Some(graph)) if life.is_none_or(|life| life != graph.log.head.life) => {
                 return Ok(graph);
@@ -86,7 +97,6 @@ impl Graph {
         // First the new one: whoever comes in between finds it, or the old one as a whole.
         let number = make(folder)?;
         put_aside(folder, number)?;
-        drop(quiet);
         Self::open(folder)
     }
 }

@@ -96,7 +96,7 @@ fn a_part_of_the_details_has_its_name_alone_under_a_rule() {
     let mut seen = std::collections::BTreeSet::new();
     for change in changes {
         let mut doc = story();
-        if let Some(Part::Read(commands)) = &mut doc.commands {
+        if let Part::Read(commands) = &mut doc.commands {
             let failed = commands.runs.iter_mut().find(|r| r.result == "failed");
             change(failed.expect("a failed run"));
         }

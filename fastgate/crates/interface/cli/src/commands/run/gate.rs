@@ -49,7 +49,7 @@ pub(in crate::commands) fn gate_request(
         Some(raise) => raise.apply(queue, &mut request)?,
         None => warnings.extend(narrower.flatten()),
     }
-    crate::commands::db::workers::require_room(
+    crate::commands::resources::pools::require_room(
         loaded,
         &picked.targets,
         None,

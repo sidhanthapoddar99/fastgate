@@ -22,7 +22,6 @@ const KEYS: &[(&str, &str)] = &[
     ("manifest", "'Cargo.toml'"),
     ("packages", "['a']"),
     ("features", "['a']"),
-    ("worker-urls-env", "'TEST_WORKERS'"),
     ("case-prefixes", "['api::']"),
     ("target-dir", "'a'"),
     ("cwd", "'.'"),
@@ -45,24 +44,13 @@ const KEYS: &[(&str, &str)] = &[
     ("preset", "'a'"),
     ("configure", "['a']"),
     ("share-compiles", "true"),
-    ("mode", "'edit'"),
 ];
 
 #[test]
 fn a_key_another_runner_reads_is_refused_by_name() {
     let web = ["cwd", "paths", "launcher", "executable", "args"];
-    let reads: [(&str, &[&str]); 9] = [
-        (
-            "pytest",
-            &[
-                "cwd",
-                "paths",
-                "executable",
-                "args",
-                "split",
-                "worker-urls-env",
-            ],
-        ),
+    let reads: [(&str, &[&str]); 8] = [
+        ("pytest", &["cwd", "paths", "executable", "args", "split"]),
         ("vitest", &[&web[..], &["runtime"]].concat()),
         ("jest", &web),
         ("bun", &[&web[..], &["isolate"]].concat()),
@@ -78,7 +66,6 @@ fn a_key_another_runner_reads_is_refused_by_name() {
             ],
         ),
         ("dotnet", &["cwd", "project-file", "args", "profile"]),
-        ("unity", &["cwd", "executable", "mode"]),
         ("go", &["cwd", "packages", "trimpath"]),
         (
             "rust",
@@ -100,9 +87,6 @@ fn a_key_another_runner_reads_is_refused_by_name() {
     for (runner, reads) in reads {
         for (key, value) in KEYS {
             let mut body = format!("runner: '{runner}'\n{key}: {value}");
-            if runner == "pytest" && *key == "worker-urls-env" {
-                body.push_str("\nsplit: false\ndatabase: 'd'\ncache-inputs: 'never'");
-            }
             if runner == "rust" && *key == "case-prefixes" {
                 body.push_str("\nlib: true");
             }

@@ -8,7 +8,7 @@
 
 use fastgate_workspace::select::{Pattern, Reason, Unseen, Why};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The outcome of one look.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -20,6 +20,9 @@ pub(crate) struct Seen {
     /// The targets and parts that passed with their resources as they are, when somebody asked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::selection) proved: Option<BTreeSet<String>>,
+    /// The Rust packages that a target was not green in, for each one whose last end tells them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(in crate::selection) packages: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// A target to look up, and why.
@@ -34,6 +37,12 @@ pub(super) struct Found {
 impl Seen {
     pub(super) fn finds(&self, target: &str) -> bool {
         self.found.iter().any(|found| found.target == target)
+    }
+
+    /// Whether something that `target` counts gave a reason to look it up.
+    fn moved(&self, target: &str) -> bool {
+        let mut own = self.found.iter().filter(|found| found.target == target);
+        own.any(|found| !matches!(found.by, Unseen::NotGreen { .. }))
     }
 
     /// The found targets as a selection takes them.
@@ -51,7 +60,8 @@ impl Seen {
     /// no change any more has passed since, and still belongs to the command. One that both looks
     /// settled is settled.
     pub(super) fn and(mut self, mut later: Self) -> Self {
-        later.found.retain(|found| !self.finds(&found.target));
+        // A check that was not green can have more to look up by now.
+        later.found.retain(|found| !self.moved(&found.target));
         self.found.append(&mut later.found);
         self.settled = &self.settled & &later.settled;
         self
@@ -68,6 +78,9 @@ pub(crate) enum Sight<'a> {
     /// content selects nothing, and the record keeps its revision now, so later looks read it no
     /// more. What an earlier selection of the command found stays.
     Save(Option<&'a Seen>),
+    /// The first look of a gate. It also finds the checks that are not green here, which no other
+    /// command asks for: a run of the changes goes over what they reach and no more.
+    Gate,
     /// It takes what the run found and looks at nothing, because the run is under way.
     Told(&'a Seen),
 }
@@ -86,7 +99,7 @@ mod tests {
         Seen {
             found: found.collect(),
             settled: settled.iter().map(|&name| name.into()).collect(),
-            proved: None,
+            ..Seen::default()
         }
     }
 

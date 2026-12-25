@@ -3,7 +3,6 @@
 pub(super) mod lanes;
 
 use super::retained::Retained;
-use fastgate_analytics::Store;
 use fastgate_base::sync::lock;
 use fastgate_diag::Diagnostic;
 use fastgate_diag::findings::UnitResult;
@@ -22,48 +21,39 @@ pub(in super::super) struct Scheduled {
 }
 
 /// Each result is charged to `retained` before the run keeps it. `places` says where each job builds,
-/// for those that may run beside another one. `check` gets a job and its lane.
+/// for those that may run beside another one. `check` gets a job and its lane. `step` is the gate's
+/// step that has these jobs too: its kept times say which of them takes the longest, so a project
+/// that no gate ran in has no order but the selection's.
 pub(super) fn run(
     jobs: &[Job<'_>],
-    (home, project): (&Home, &ProjectId),
+    (home, project, step): (&Home, &ProjectId, &str),
     retained: &mut Retained,
     places: &[Option<PathBuf>],
     check: impl Fn(&Job<'_>, usize) -> Option<UnitResult> + Sync,
 ) -> Scheduled {
     let mut warnings = Vec::new();
-    let history = durations(home, project.as_str(), jobs).unwrap_or_else(|why| {
+    let history = durations(home, (project.as_str(), step), jobs).unwrap_or_else(|why| {
         warnings.push(
             Diagnostic::warning(why.code, why.cause)
                 .note("native units will run in selection order"),
         );
         vec![None; jobs.len()]
     });
-    let kept = Mutex::new((retained, vec![None; jobs.len()], Vec::new(), 0));
+    let kept = Mutex::new((retained, vec![None; jobs.len()], 0));
     lanes::run(order(&history), places, |index, lane| {
         let job = &jobs[index];
         let result = check(job, lane);
-        let (retained, outcomes, timings, ran) = &mut *lock(&kept);
+        let (retained, outcomes, ran) = &mut *lock(&kept);
         let result = result.map(|unit| retained.keep(unit));
         if let Some(unit) = &result
             && unit.status() != fastgate_diag::findings::Status::NotRun
         {
             *ran += 1;
-            // The time of a unit that yielded says little, so it never replaces a known one.
-            if lane == lanes::FIRST || history[index].is_none() {
-                timings.push((job.unit.name.as_str(), unit.millis));
-            }
         }
         outcomes[index] = result;
     });
-    let (_, outcomes, timings, ran) = kept.into_inner().unwrap_or_else(|p| p.into_inner());
+    let (_, outcomes, ran) = kept.into_inner().unwrap_or_else(|p| p.into_inner());
     let fresh_work = !jobs.is_empty() && ran == jobs.len();
-    if !timings.is_empty()
-        && let Err(why) = record(home, project.as_str(), timings)
-    {
-        warnings.push(
-            Diagnostic::warning(why.code, why.cause).note("native unit timings were not saved"),
-        );
-    }
     let mut results = Vec::new();
     let mut skipped = Vec::new();
     for (job, result) in jobs.iter().zip(outcomes) {
@@ -82,20 +72,14 @@ pub(super) fn run(
 
 fn durations(
     home: &Home,
-    project: &str,
+    of: (&str, &str),
     jobs: &[Job<'_>],
 ) -> fastgate_diag::Result<Vec<Option<Duration>>> {
     let Some(reader) = fastgate_analytics::timings::open_reader(home)? else {
         return Ok(vec![None; jobs.len()]);
     };
-    jobs.iter()
-        .map(|job| fastgate_analytics::timings::native_p95(&reader, project, &job.unit.name))
-        .collect()
-}
-
-fn record(home: &Home, project: &str, timings: Vec<(&str, u64)>) -> fastgate_diag::Result<()> {
-    let mut store = Store::open_brief(home, fastgate_analytics::store::BUSY_TIMEOUT)?;
-    fastgate_analytics::timings::record_native(&mut store, project, timings)
+    let units = jobs.iter().map(|job| job.unit.name.as_str());
+    fastgate_analytics::commands::unit_times(&reader, of, units)
 }
 
 fn order(history: &[Option<Duration>]) -> Vec<usize> {
@@ -180,7 +164,7 @@ mod tests {
         let places = vec![None; jobs.len()];
         let scheduled = run(
             &jobs,
-            (&home, &project),
+            (&home, &project, "lint"),
             &mut retained,
             &places,
             |job, _| Some(failed(job, 10_000)),

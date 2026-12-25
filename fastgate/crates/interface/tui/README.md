@@ -22,6 +22,7 @@ Draws fastgate in a terminal: the full-screen live view of the machine status do
 | `pages` | One folder per page, each a `PageModel`: rows, sort values, key numbers, detail, what Enter and `c` do. A page never draws on the screen itself |
 | `model` | The sums and names that more than one page needs |
 | `say` | The sentences that more than one page says: a cause, a moment, what a run waits for, how its time stands to the usual one |
+| `came` | Knows the large parts of a document again in the next one, so the view copies, cleans and hides rows of a part only when it is a new read |
 | `clean` | Takes colour codes and control characters out of logs and out of the document's causes and test names |
 | `widgets` | Bars, strips, labels and cut lines, the same on every page |
 | `shell` | The frame around every page: the bars, the table, the help, the list of projects and the keys |

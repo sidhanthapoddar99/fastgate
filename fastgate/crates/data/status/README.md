@@ -6,15 +6,15 @@ Gathers the machine status document that `fastgate status --machine` prints and 
 
 | Module or type | What it gives |
 |---|---|
-| `doc` (also at the crate root) | `Status`, the whole document, and `FORMAT`. `Part<T>` holds each part as read, none or unknown, each with why, so a value that could not be read never shows as 0. The parts: `Machine`, `LocalTime`, `Share`, `Pressure`, `Point`, `Capability`, `Remote`; `QueueView`, `Running`, `Waiting`, `Budget`, `Damaged`; `History`, `Timings`, `CaseLists`; `Analytics`, `Builds`, `ConfigView`; `ProjectInsights`, `Insight` |
-| `Gatherer`, `Setup`, `Disk` | reads every part on its own clock and assembles the document: `new`, `first` (only what needs no wait, with the rest marked as not read yet), `gather`, `refresh_all`, `want_cases`, `want_activity`, and `want_runs_of`, which names the project whose runs are listed and the ones left out. The build folders are skipped, measured before returning, or measured on a thread |
+| `doc` (also at the crate root) | `Status`, the whole document, and `FORMAT`. `Part<T>` holds each part as read, none or unknown, each with why, so a value that could not be read never shows as 0. `Shared<T>` holds a part that can be large: every document has the same one until the next read, and `Shared::same` says so, so a view works on it once. The parts: `Machine`, `LocalTime`, `Share`, `Pressure`, `Point`, `Capability`, `Remote`; `QueueView`, `Running`, `Waiting`, `Budget`, `Damaged`; `History`, `Timings`, `CaseLists`; `Analytics`, `Builds`, `ConfigView`; `ProjectInsights`, `Insight` |
+| `Gatherer`, `Setup`, `Disk` | reads every part on its own clock and assembles the document. `Setup::whole` also reads what only a one-shot document lists: the finished runs, the times of every target and the numbers of each project. The calls: `new`, `first` (only what needs no wait, with the rest marked as not read yet), `gather`, `refresh_all`, `want_cases`, `want_activity`, and `want_runs_of`, which names the project whose runs are listed and the ones left out. The build folders are skipped, measured before returning, or measured on a thread |
 | `wait` | `of`, `QueueWait`, `Holder`, `WaitReader`: where one run stands in the queue, for its own progress view while it waits |
+| `advice` | `configured`, `configured_at`: what a project's config says to its suggestions, for the document and for `fastgate improve` |
 | `builds` | `worktrees`, `build_folders`, `allocated`, `measure`: the disk a checkout's build folders hold |
-| `HISTORY_RUNS` | how many of the newest runs the history and the per-project numbers count |
 
 ## Depends on
 
-- `fastgate-analytics`, for the store's history, target and case timings, and the recorded insights.
+- `fastgate-analytics`, for the store's history, target and case timings, and the suggestions of each project.
 - `fastgate-projects`, to say which projects lie only in temporary folders.
 - `fastgate-base`, for the clock the document and each part are stamped with.
 - `fastgate-workspace`, to load the config in view, masked as `config show` masks it, and to open a folder's git checkout and its worktrees.
@@ -29,7 +29,7 @@ Its tests also turn on the `test-scratch` feature of `fastgate-exec` and use `te
 
 ## Tests
 
-Unit tests sit beside the code: the waiting place in `src/wait/tests.rs`, the rest in each module. `tests/fixtures/status.json` is an older document that must still read and write. Run them with `fastgate run status` from the repo root, or from `fastgate`:
+Unit tests sit beside the code: the waiting place in `src/wait/tests.rs`, the rest in each module. `tests/fixtures/status.json` is a whole document that must read and write. Run them with `fastgate run status` from the repo root, or from `fastgate`:
 
 ```sh
 cargo test -p fastgate-status   # under the repository's memory guard, which AGENTS.md names

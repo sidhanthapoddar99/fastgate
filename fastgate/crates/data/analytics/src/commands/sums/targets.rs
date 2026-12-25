@@ -1,5 +1,5 @@
 //! Each local day of one target in one worktree, narrowed runs apart: what Speed and the day
-//! lists read, kept from the same rows and by the same rules as the day totals.
+//! lists read.
 
 use super::command::ENDED_S;
 use super::{Added, Source, spread};

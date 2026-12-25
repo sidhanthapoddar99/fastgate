@@ -165,19 +165,22 @@ fn a_broken_home_is_described_with_findings_and_one_it_cannot_read_exits_3() {
 }
 
 #[test]
-fn db_gc_warns_about_a_key_it_does_not_know_and_still_runs() {
+fn a_command_warns_about_a_machine_key_it_does_not_know_and_still_runs() {
     let s = Sample::of_the_examples();
     let config = s.home.path().join("fastgate/fastgate.yaml");
-    std::fs::write(&config, "retention:\n  cache-day: 5\n").expect("write");
-    let (doc, out) = s.json(&["db", "gc"]);
+    std::fs::write(&config, "reserve:\n  memory-flour: 4GiB\n").expect("write");
+    let (doc, out) = s.json(&["queue"]);
     assert_eq!(code(&out), 0, "{doc}");
     let warned = &doc["diagnostics"][0];
     assert_eq!(warned["severity"], "warning", "{doc}");
-    assert!(warned["cause"].to_string().contains("cache-day"), "{doc}");
-    assert!(stderr(&s.run(&["db", "gc"])).starts_with("warning["));
+    assert!(
+        warned["cause"].to_string().contains("memory-flour"),
+        "{doc}"
+    );
+    assert!(stderr(&s.run(&["queue"])).starts_with("warning["));
 
-    std::fs::write(&config, "retention:\n  cache-days: 0\n").expect("write");
-    let (doc, out) = s.json(&["db", "gc"]);
+    std::fs::write(&config, "reserve:\n  memory-floor: much\n").expect("write");
+    let (doc, out) = s.json(&["queue"]);
     assert_eq!(code(&out), 2, "a value it cannot use still stops it: {doc}");
 }
 
@@ -235,7 +238,7 @@ fn a_command_stops_at_old_settings_and_names_the_version_that_converts_them() {
     let root = s.home.path().join("fastgate");
     std::fs::create_dir_all(&root).expect("mkdir");
     std::fs::write(root.join("fastgate.toml"), "[reserve]\ncpu = \"2\"\n").expect("write");
-    let (doc, out) = s.json(&["db", "gc"]);
+    let (doc, out) = s.json(&["queue"]);
     assert_eq!(code(&out), 2, "{doc:#}");
     let said = &doc["diagnostics"][0];
     assert_eq!(said["code"], "FG2060", "{doc:#}");

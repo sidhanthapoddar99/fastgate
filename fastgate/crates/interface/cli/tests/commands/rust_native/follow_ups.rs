@@ -1,5 +1,5 @@
-use super::{LIB, NATIVE, OTHER_TYPES, UNIT, app, code, fs, git, project, report, set_app, unit};
-use crate::common::{commit, write_script};
+use super::{LIB, NATIVE, code, fs, git, project, report, set_app, unit};
+use crate::common::write_script;
 use std::path::Path;
 
 #[test]
@@ -32,8 +32,6 @@ fn a_rust_edit_selecting_every_lint_unit_skips_cargo_graph_discovery() {
 #[test]
 fn named_clippy_units_are_no_work_on_a_clean_tree() {
     let sample = project();
-    set_app(&sample, &app(&[OTHER_TYPES, UNIT]));
-    commit(sample.dir.path(), "a type check of its own");
     for args in [["lint", "app.lint"], ["typecheck", "app.typecheck"]] {
         let doc = report(&sample, &args, 0);
         assert_eq!(doc["outcome"], "no-work", "{doc:#}");
@@ -177,7 +175,7 @@ fn a_source_whose_manifest_cargo_does_not_report_is_named_with_it() {
     let sample = project();
     // Without this, the folder is a project that the boundary checks too.
     set_app(&sample, &format!("{NATIVE}root: .\n"));
-    commit(sample.dir.path(), "one project");
+    crate::common::commit(sample.dir.path(), "one project");
     sample.write("src/shared/Cargo.toml", "[workspace]\n");
     sample.write("src/shared/extra.rs", "pub fn extra() {}\n");
     let doc = report(&sample, &["lint", "app.format"], 3);

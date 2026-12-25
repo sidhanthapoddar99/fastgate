@@ -55,16 +55,16 @@ fn a_name_counts_only_where_it_is_written_as_code() {
             "{unnamed:?} does not name `dir`"
         );
     }
-    assert!(names_command("run `fastgate db status`.", "db"));
-    assert!(!names_command("run `fastgate dbx`.", "db"));
+    assert!(names_command("run `fastgate cache status`.", "cache"));
+    assert!(!names_command("run `fastgate caches`.", "cache"));
     assert!(!names_command(
         "run `fastgate projects`.",
         "projects remove"
     ));
 }
 
-/// Whether `text` holds `fastgate <command>` with the command's whole name, so `db` does not count
-/// for a page that names only a longer word.
+/// Whether `text` holds `fastgate <command>` with the command's whole name, so `cache` does not
+/// count for a page that names only a longer word.
 fn names_command(text: &str, command: &str) -> bool {
     let call = format!("fastgate {command}");
     text.match_indices(&call).any(|(at, _)| {

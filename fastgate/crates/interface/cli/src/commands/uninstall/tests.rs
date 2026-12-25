@@ -54,7 +54,6 @@ impl Account {
             program: Some(self.program.clone()),
             path: Some(OsString::from(self.user.join(".local/bin"))),
             drop_in: Some(self.root.join("etc/60-fastgate-io-accounting.conf")),
-            containers: |_| Ok(Vec::new()),
         }
     }
 }
@@ -215,7 +214,8 @@ fn a_folder_inside_another_item_is_listed_once() {
 #[test]
 fn what_stays_is_named_with_how_to_remove_it() {
     let a = Account::new();
-    open_home(&a.user.join(".fastgate"));
+    let home = a.user.join(".fastgate");
+    open_home(&home);
     let other = a.root.join("other");
     std::fs::create_dir(&other).expect("other");
     std::fs::write(other.join("fastgate"), "another").expect("another copy");
@@ -223,7 +223,11 @@ fn what_stays_is_named_with_how_to_remove_it() {
     std::fs::write(a.root.join("etc/60-fastgate-io-accounting.conf"), "").expect("drop-in");
     let mut sources = a.sources(None);
     sources.path = std::env::join_paths([a.user.join(".local/bin"), other.clone()]).ok();
-    sources.containers = |_| Ok(vec!["fastgate-pg-a".to_owned()]);
+    let records = home.join("db");
+    std::fs::create_dir(&records).expect("an empty folder of an older fastgate");
+    let left = |sources: &Sources| Plan::find(sources, false).expect("plan").left;
+    assert!(left(&sources).iter().all(|l| l.what != "fastgate-pg-*"));
+    std::fs::create_dir(records.join("0123456789abcdef")).expect("the record of a server");
 
     let plan = Plan::find(&sources, false).expect("plan");
 
@@ -231,22 +235,10 @@ fn what_stays_is_named_with_how_to_remove_it() {
     let copy = other.join("fastgate").display().to_string();
     let drop_in = a.root.join("etc/60-fastgate-io-accounting.conf");
     let drop_in = drop_in.display().to_string();
-    assert_eq!(what, ["fastgate-pg-a", copy.as_str(), drop_in.as_str()]);
-    assert!(plan.left[0].why.contains("docker rm -f fastgate-pg-a"));
-
-    sources.containers = |_| {
-        Err(fastgate_diag::Diagnostic::error(
-            &fastgate_diag::codes::db::NO_DOCKER,
-            "docker is not on PATH",
-        )
-        .boxed())
-    };
-    let plan = Plan::find(&sources, false).expect("plan");
-    assert!(
-        plan.left[0].why.contains("docker is not on PATH"),
-        "{:?}",
-        plan.left
-    );
+    assert_eq!(what, ["fastgate-pg-*", copy.as_str(), drop_in.as_str()]);
+    let why = &plan.left[0].why;
+    assert!(why.contains(&records.display().to_string()), "{why}");
+    assert!(why.contains("docker rm -f"), "{why}");
 }
 
 #[test]

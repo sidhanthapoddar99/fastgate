@@ -22,7 +22,7 @@ use std::path::Path;
 use std::{fs, io};
 
 /// The file of the era, beside the passes.
-const ERA: &str = "era";
+pub(super) const ERA: &str = "era";
 
 impl Results {
     /// The era of the store now.

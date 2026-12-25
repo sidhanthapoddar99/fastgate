@@ -1,5 +1,7 @@
 use super::*;
 
+mod reads;
+
 fn setup() -> Setup {
     Setup {
         home: Err("no home in this test".into()),
@@ -7,7 +9,7 @@ fn setup() -> Setup {
         config: None,
         version: "0.0.0".into(),
         disk: Disk::Background,
-        cases: false,
+        whole: false,
         runs: Runs::Setting,
     }
 }
@@ -49,8 +51,7 @@ fn a_store_older_than_the_kept_commands_says_unknown_and_why() {
     g.capabilities = Some(Vec::new());
     g.want_activity(true);
     let status = g.first();
-    let commands = status.commands.as_ref().expect("the commands part");
-    assert_eq!(unknown_why(commands), Some(commands::OLDER_STORE));
+    assert_eq!(unknown_why(&status.commands), Some(commands::OLDER_STORE));
     assert_eq!(unknown_why(&status.activity), Some(commands::OLDER_STORE));
 }
 
@@ -220,7 +221,7 @@ fn the_runs_listed_are_the_projects_a_view_asks_for_read_at_once() {
     });
     g.capabilities = Some(Vec::new());
     let listed = |status: &Status| {
-        let c = status.commands.as_ref().and_then(Part::read).expect("read");
+        let c = status.commands.read().expect("read");
         let ids: Vec<String> = c.runs.iter().map(|r| r.id.clone()).collect();
         (c.listed.clone(), ids)
     };
@@ -254,7 +255,7 @@ fn the_view_lists_as_many_runs_as_the_setting_says_and_a_one_shot_document_its_o
         });
         g.capabilities = Some(Vec::new());
         let status = g.first();
-        let c = status.commands.as_ref().and_then(Part::read).expect("read");
+        let c = status.commands.read().expect("read");
         c.listed.limit
     };
     assert_eq!(limit(Runs::Setting), 200);

@@ -1,0 +1,17 @@
+# The tests that start a real tool, each in the version that `fastgate/live-tools/` pins: pytest, Vitest,
+# Jest, Bun, TypeScript and the .NET SDK. They are marked `#[ignore]`, so the targets of their crates
+# leave them out. They download the tools and take long, so this runs only by its name.
+# Paths count from the repository's root.
+paths = ["fastgate/live-tools/**"]
+uses = ["cli"]
+env = { FG_TEST_RUNTIME = "{root}/fastgate/target/fixture-runtime" }
+wrap = ["sh", "-c", 'umask 077; exec mise exec -- "$0" "$@"']
+
+[target.live-tests]
+description = "The tests that start a real pytest, Vitest, Jest, Bun, TypeScript or .NET SDK"
+runner = "command"
+rung = "test"
+selection = "opt-in"
+command = ["bash", "scripts/release/live-tests.sh"]
+parallel = true
+reads = ["fastgate/live-tools/**"]

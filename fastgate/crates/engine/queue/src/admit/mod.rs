@@ -279,8 +279,8 @@ impl Queue {
 
     /// Takes a lease for `req`, waiting for its turn when `wait` says so. `waiting` is called each
     /// time the run checks and must still wait, with why. A run started inside a lease this process
-    /// is part of takes no second share: it gets the one it is part of, with any slots and locks
-    /// that lease lacks claimed for it in the queue.
+    /// is part of takes no second share: it gets the one it is part of, with any slots that
+    /// lease lacks claimed for it in the queue.
     pub fn admit(
         &self,
         req: Request,
@@ -562,6 +562,7 @@ fn internal(why: &str) -> Box<Diagnostic> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fastgate_schedule::Slot;
 
     fn ask() -> Ask {
         Ask {
@@ -579,12 +580,17 @@ mod tests {
         upside.threads_max = 1;
         let mut nothing = ask();
         nothing.memory = 0;
-        let pool = ask().connections("pg", 3, 5).expect("a pool");
+        let copies = |count| {
+            let mut ask = ask();
+            let capacity = 5;
+            ask.slots.insert("copies".into(), Slot { count, capacity });
+            ask
+        };
+        let pool = copies(6);
         for bad in [none, upside, nothing, pool] {
             let d = check_ask(&bad).expect_err("refused");
             assert_eq!(d.code.id, code::BAD_ASK.id, "{bad:?}");
         }
-        let fits = ask().connections("pg", 2, 5).expect("a pool");
-        assert!(check_ask(&fits).is_ok(), "4 of 5 at the least threads");
+        assert!(check_ask(&copies(5)).is_ok(), "all five");
     }
 }

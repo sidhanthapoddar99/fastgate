@@ -10,7 +10,6 @@ pub mod engine;
 pub mod inputs;
 pub mod language;
 pub mod parse;
-pub mod pool;
 mod process;
 pub mod run;
 pub mod tool;

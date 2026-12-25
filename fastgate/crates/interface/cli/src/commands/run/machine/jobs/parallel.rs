@@ -881,18 +881,8 @@ impl Driver<'_, '_> {
         super::suites::slots(threads, self.planned(name, threads))
     }
 
-    fn databases(&self) -> Option<&crate::frame::worker::DatabaseWork> {
-        self.ctx.run_worker.as_ref().and_then(|p| p.databases())
-    }
-
-    /// The processes of the pool `name` on `threads` threads, its controller included, as far as
-    /// the run's memory funds them: the workers that the run serves databases to.
-    fn planned(&self, name: &str, threads: u32) -> Option<u32> {
-        let kind = &self.work.loaded.config.runs[name].kind;
-        kind.suite()?.worker_database()?;
-        let most = self.databases()?.served;
-        // The controller counts no thread.
-        (most > 0).then(|| (most + 1).min(threads.saturating_add(1)))
+    fn planned(&self, _name: &str, _threads: u32) -> Option<u32> {
+        None
     }
 
     /// How many processes the suite `name` starts on `threads` threads.
@@ -979,7 +969,6 @@ impl Driver<'_, '_> {
         self.is_rust(id)
             && self.parallel_for(batch)
             && run.resources.is_empty()
-            && run.database.is_none()
             && !prepare::needs_steps(&self.work.loaded.config, id)
             && batch.graph.may_prepare(id)
     }

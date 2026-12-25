@@ -1,6 +1,6 @@
 //! The least memory a run with containers starts on.
 use super::files::{COMMAND, Kind, PYTEST, RUST, WATCHED, project};
-use crate::commands::db::workers::require_room;
+use crate::commands::resources::pools::require_room;
 use fastgate_base::RunId;
 use fastgate_queue::history::WorkloadHistory;
 use fastgate_queue::launch::Interrupt;
@@ -189,7 +189,6 @@ mod linux {
         };
         MeasuredRun::judged(&finished, 0).unwrap()
     }
-
     /// What a run used, and the cap that stopped one, are the runner's alone, so the container
     /// comes on top. Only the container's own part outlasts the wait for them.
     #[test]
@@ -201,7 +200,7 @@ mod linux {
             let mut run = Fixture::new(COMMAND, service, 4);
             let (_, history) = run.sized();
             if stops {
-                history.record_stop(8 * GIB).unwrap();
+                history.stopped(8 * GIB, false, None).unwrap();
             } else {
                 history.record_whole(used(8 * GIB), None).unwrap();
             }

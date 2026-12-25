@@ -70,11 +70,11 @@ fn a_stopped_run_wants_twice_its_cap_and_leaves_the_usual_time_alone() {
         .history()
         .record_whole(whole(0, GIB, GIB), Some(4))
         .unwrap();
-    fixture.history().record_stop(4 * GIB).unwrap();
+    fixture.history().stopped(4 * GIB, false, None).unwrap();
     assert_eq!(asks(&fixture), (4 * GIB, 8 * GIB));
     assert_eq!(fixture.history().usual_ms(), Some(5));
     // A later stop at a smaller cap, such as on a busy machine, teaches nothing new.
-    fixture.history().record_stop(2 * GIB).unwrap();
+    fixture.history().stopped(2 * GIB, false, None).unwrap();
     assert_eq!(asks(&fixture), (4 * GIB, 8 * GIB));
 }
 
@@ -109,7 +109,7 @@ fn a_stop_ends_once_a_whole_run_shows_what_the_workload_needs() {
         (GIB, 6 * GIB, 4 * GIB, 8 * GIB),
     ] {
         let fixture = Fixture::new();
-        fixture.history().record_stop(4 * GIB).unwrap();
+        fixture.history().stopped(4 * GIB, false, None).unwrap();
         fixture
             .history()
             .record_whole(whole(0, used, peak), Some(4))
@@ -121,7 +121,7 @@ fn a_stop_ends_once_a_whole_run_shows_what_the_workload_needs() {
 #[test]
 fn a_run_that_reused_passes_never_ends_a_stop() {
     let fixture = Fixture::new();
-    fixture.history().record_stop(4 * GIB).unwrap();
+    fixture.history().stopped(4 * GIB, false, None).unwrap();
     for _ in 0..=KEEP {
         fixture
             .history()
@@ -141,7 +141,7 @@ fn a_run_past_a_stop_counts_only_when_it_used_more_than_the_cap() {
         fixture.history().observed()
     };
     assert_eq!(past(8 * GIB), None, "no run was stopped");
-    fixture.history().record_stop(4 * GIB).unwrap();
+    fixture.history().stopped(4 * GIB, false, None).unwrap();
     assert_eq!(past(3 * GIB), None, "it had less to do");
     assert_eq!(asks(&fixture), (4 * GIB, 8 * GIB));
     assert_eq!(past(6 * GIB), Some(6 * GIB));
@@ -219,7 +219,7 @@ fn only_fresh_runs_that_fitted_say_what_a_thread_uses() {
         Some(with_headroom(GIB) / 2),
         "its width is not known"
     );
-    fixture.history().record_stop(4 * GIB).unwrap();
+    fixture.history().stopped(4 * GIB, false, None).unwrap();
     assert_eq!(each(), None, "it needed more than it had");
     let fits = whole(0, 2 * GIB, 3 * GIB);
     fixture.history().record_whole(fits, Some(4)).unwrap();
@@ -255,7 +255,7 @@ fn what_threads_used_before_a_stop_never_counts_again() {
     let fixture = Fixture::new();
     let small = || whole(0, GIB, GIB);
     fixture.history().record_whole(small(), Some(4)).unwrap();
-    fixture.history().record_stop(4 * GIB).unwrap();
+    fixture.history().stopped(4 * GIB, false, None).unwrap();
     fixture.history().record_whole(small(), None).unwrap();
     assert_eq!(fixture.history().each_thread(), None);
     fixture.history().record_whole(small(), Some(4)).unwrap();

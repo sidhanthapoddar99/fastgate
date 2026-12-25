@@ -135,7 +135,7 @@ impl Machine {
 /// `doc` with the temporary projects: their runs in its lists and sums, and which ones they are.
 pub(crate) fn with_trials(mut doc: Status) -> Status {
     let trials: Vec<String> = (1..=TRIALS).map(trial).collect();
-    if let Some(Part::Read(c)) = &mut doc.commands {
+    if let Part::Read(c) = &mut doc.commands {
         let run = c.runs.iter().find(|r| r.project == HARBOR).cloned();
         let run = run.expect("the story has a run of harbor");
         let day = c.days.iter().find(|d| d.project == HARBOR && !d.narrowed);
@@ -152,9 +152,9 @@ pub(crate) fn with_trials(mut doc: Status) -> Status {
         }
         c.runs.sort_by_key(|r| std::cmp::Reverse(r.started_ms));
     }
-    doc.temporary = Some(Part::Read(TemporaryProjects {
+    doc.temporary = Part::Read(TemporaryProjects {
         projects: trials,
         read_at_ms: doc.at_ms,
-    }));
+    });
     doc
 }

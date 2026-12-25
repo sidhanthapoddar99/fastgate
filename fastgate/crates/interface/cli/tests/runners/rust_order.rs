@@ -182,7 +182,7 @@ fn history_orders_direct_cases_and_cases_inside_parts() {
 /// The case that ended last in the newest run, and how long it ran after every other one.
 fn ended_last(home: &Home) -> Option<(String, Duration)> {
     let until = Instant::now() + Duration::from_secs(10);
-    let kept = insights::read(home.root(), "rust-order-fixture", until, false, &[]);
+    let kept = insights::read(home.root(), "rust-order-fixture", until);
     let mut targets = kept.expect("history").targets.into_iter();
     let mut found = targets.find(|kept| kept.name == CHECK).expect("the check");
     found.log_runs.swap_remove(0).tests.last

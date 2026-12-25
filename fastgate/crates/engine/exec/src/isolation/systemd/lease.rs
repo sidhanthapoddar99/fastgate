@@ -325,7 +325,7 @@ mod tests {
         assert!(manager::available(), "the test needs the user manager");
         let slice = Slice::for_run(&RunId::generate());
         let created = slice
-            .create_held(None, "live", 256 << 20, SUITE_WEIGHT, MemoryHigh::Gate)
+            .create_limited("live", 256 << 20, SUITE_WEIGHT, MemoryHigh::Gate)
             .expect("the lease's slice");
         let temp = tempfile::tempdir().expect("temp");
         let file = temp.path().join("limits");

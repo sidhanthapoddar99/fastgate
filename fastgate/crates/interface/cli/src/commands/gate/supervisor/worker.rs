@@ -72,7 +72,7 @@ impl Coordinator<'_, '_> {
         if settled.is_err() {
             report.tell_failed(&failed);
         }
-        let cleanup = crate::commands::db::retire_workers(lease);
+        let cleanup = crate::commands::resources::recovery::finish(lease);
         if stop.is_some() && !report.is_red() && failed.is_empty() {
             stopped_everywhere(self.home, self.project, lease.run().as_str());
         }

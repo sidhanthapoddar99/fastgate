@@ -1,12 +1,12 @@
-//! Publication and discovery of bounded snapshots alongside each project's run records.
+//! What is saved of each project beside its run records: the suggestions of the last look, and what
+//! only the ends of its newest runs could tell. The store keeps everything else that a look reads.
 
-use super::{
-    GateSample, Insight, MemorySample, NativeUnit, Observation, Snapshot, UnitKind, detect, source,
-};
+use super::{GateSample, MemorySample, NativeUnit, Observation, Snapshot, UnitKind};
 use fastgate_base::fs::{atomic, flock::FileLock, regular};
 use fastgate_store::{Area, Home, ProjectId, entry_dir};
 use serde::{Deserialize, Serialize};
-use std::{cmp::Reverse, collections::BTreeMap, fs, io, path::Path, time::Instant};
+use std::path::{Path, PathBuf};
+use std::{fs, io};
 
 const DIRECTORY: &str = "insights";
 const SNAPSHOT: &str = "v2.json";
@@ -16,13 +16,9 @@ const LOCK: &str = "v2.lock";
 // Snapshots contain suggestions and recent observations, never logs or timing rows.
 const MAX_SNAPSHOT: usize = 256 << 10;
 const MAX_PROJECT_DIRS: usize = 256;
-// Bound each detector independently since bytes, time and ratios are different scales.
-const MAX_PER_CODE: usize = 4;
 const MAX_UNITS: usize = 128;
 const MAX_GATES: usize = 4;
 const NATIVE_HISTORY: usize = 12;
-// Small fluctuations between runs should not repeat the terminal warning.
-const GROWTH_PERCENT: u64 = 10;
 // Old profiles should not keep emitting resource warnings after they stop running.
 const MEMORY_KEEP_MS: u64 = 7 * 24 * 60 * 60 * 1_000;
 
@@ -47,36 +43,53 @@ pub(super) struct Memory {
 }
 
 #[derive(Deserialize, Serialize)]
-struct Saved {
-    project: String,
-    snapshot: Snapshot,
-    observations: Observations,
+pub(super) struct Saved {
+    pub(super) project: String,
+    /// Read at 0 as long as nobody looked for suggestions.
+    pub(super) snapshot: Snapshot,
+    pub(super) observations: Observations,
 }
 
-pub(super) fn refresh(
-    home: &Home,
-    project: &ProjectId,
-    observation: Observation<'_>,
-    deadline: Instant,
-) -> Option<Snapshot> {
-    let dir = project_directory(home, project).ok()?;
-    let _lock = FileLock::try_exclusive(publisher_lock(&dir).ok()?).ok()?;
-    let path = dir.join(SNAPSHOT);
-    let old = match read_saved(&path, &project.folder_name()) {
-        // A power cut tore it, and nothing else would ever replace it.
-        Err(why) if why.kind() == io::ErrorKind::InvalidData => None,
-        read => read.ok()?,
-    };
-    let snapshot = update(home, project, observation, deadline, old)?;
-    if Instant::now() >= deadline {
-        return None;
+impl Saved {
+    pub(super) fn new(project: &str) -> Self {
+        Self {
+            project: project.to_owned(),
+            snapshot: Snapshot::default(),
+            observations: Observations::default(),
+        }
     }
-    let bytes = serde_json::to_vec(&snapshot).ok()?;
-    if bytes.len() > MAX_SNAPSHOT {
-        return None;
+
+    /// Its suggestions, when somebody has looked for them.
+    pub(super) fn looked(self) -> Option<Snapshot> {
+        (self.snapshot.read_at_ms > 0).then_some(self.snapshot)
     }
-    atomic::write_unflushed(&path, &bytes).ok()?;
-    Some(snapshot.snapshot)
+}
+
+/// What is saved of one project, held against every other command that writes it.
+pub(super) struct Held {
+    _lock: FileLock,
+    path: PathBuf,
+    pub(super) saved: Saved,
+}
+
+impl Held {
+    /// `None` while another command has it, and when it cannot be read.
+    pub(super) fn take(home: &Home, project: &ProjectId) -> Option<Self> {
+        let dir = project_directory(home, project).ok()?;
+        let lock = FileLock::try_exclusive(publisher_lock(&dir).ok()?).ok()?;
+        Some(Self {
+            _lock: lock,
+            path: dir.join(SNAPSHOT),
+            saved: known(home.root(), project)?,
+        })
+    }
+
+    /// Whether it was written. The one before stays when it was not.
+    pub(super) fn write(&self) -> bool {
+        let bytes = serde_json::to_vec(&self.saved).ok();
+        let bytes = bytes.filter(|bytes| bytes.len() <= MAX_SNAPSHOT);
+        bytes.is_some_and(|bytes| atomic::write_unflushed(&self.path, &bytes).is_ok())
+    }
 }
 
 /// The file whose lock keeps two publishers of one project's snapshot apart. Unix locks the
@@ -93,89 +106,27 @@ fn publisher_lock(dir: &Path) -> io::Result<fs::File> {
     }
 }
 
-fn update(
-    home: &Home,
-    project: &ProjectId,
-    observation: Observation<'_>,
-    deadline: Instant,
-    old: Option<Saved>,
-) -> Option<Saved> {
-    let now = fastgate_base::time::now_ms();
-    let (previous, mut observations) = old
-        .map(|old| (old.snapshot, old.observations))
-        .unwrap_or_default();
-    let Observation {
-        current,
-        gate,
-        native_units,
-        memory,
-        configured,
-    } = observation;
-    observations.insert(gate, native_units, memory, now);
-    let mut data = source::history(
-        home.root(),
-        project,
-        &observations,
-        &current,
-        deadline,
-        false,
-    )
-    .ok()?;
-    source::configure(&mut data.targets, configured);
-    let suggestions = suggestions(&data);
-    let new_or_worse = notices(&suggestions, &previous.suggestions);
-    Some(Saved {
-        project: project.as_str().to_owned(),
-        snapshot: Snapshot {
-            read_at_ms: now,
-            suggestions,
-            new_or_worse,
-        },
-        observations,
-    })
-}
-
-pub(super) fn suggestions(input: &detect::Input) -> Vec<Insight> {
-    let mut groups = BTreeMap::<String, Vec<Insight>>::new();
-    for finding in detect::detect(input) {
-        groups
-            .entry(finding.code.clone())
-            .or_default()
-            .push(finding);
-    }
-    let first = groups.remove("FG6917");
-    first
-        .into_iter()
-        .chain(groups.into_values())
-        .flat_map(|mut group| {
-            group.sort_by_key(|finding| Reverse(finding.strength));
-            group.truncate(MAX_PER_CODE);
-            group
-        })
-        .collect()
-}
-
 impl Observations {
-    fn insert(
-        &mut self,
-        gate: Option<GateSample>,
-        native_units: Vec<NativeUnit>,
-        memory: Vec<MemorySample>,
-        now: u64,
-    ) {
-        if let Some(gate) = gate.filter(|g| g.targets.len() <= MAX_UNITS) {
+    pub(super) fn insert(&mut self, seen: Observation, now: u64) {
+        if let Some(gate) = seen.gate.filter(|g| g.targets.len() <= MAX_UNITS) {
             self.gates.insert(0, gate);
             self.gates.truncate(MAX_GATES);
         }
-        adopt_units(&mut self.native_units, native_units);
+        adopt_units(&mut self.native_units, seen.native_units);
         self.memory
             .retain(|m| now.saturating_sub(m.at_ms) <= MEMORY_KEEP_MS);
-        for sample in memory.into_iter().take(MAX_UNITS) {
+        for sample in seen.memory.into_iter().take(MAX_UNITS) {
             self.memory
                 .retain(|m| m.sample.target != sample.target || m.sample.kind != sample.kind);
             self.memory.insert(0, Memory { at_ms: now, sample });
         }
         self.memory.truncate(MAX_UNITS);
+    }
+
+    /// The samples of the last days. A project that stopped running has old ones too.
+    pub(super) fn fresh_memory(&self, now: u64) -> impl Iterator<Item = &MemorySample> {
+        let fresh = move |m: &&Memory| now.saturating_sub(m.at_ms) <= MEMORY_KEEP_MS;
+        self.memory.iter().filter(fresh).map(|m| &m.sample)
     }
 }
 
@@ -203,49 +154,26 @@ fn adopt_units(known: &mut Vec<NativeHistory>, current: Vec<NativeUnit>) {
     known.truncate(MAX_UNITS);
 }
 
-fn notices(current: &[Insight], previous: &[Insight]) -> Vec<Insight> {
-    current
-        .iter()
-        .filter(|finding| {
-            previous
-                .iter()
-                .find(|old| {
-                    (
-                        old.code.as_str(),
-                        old.target.as_str(),
-                        old.kind,
-                        old.subject.as_ref(),
-                    ) == (
-                        finding.code.as_str(),
-                        finding.target.as_str(),
-                        finding.kind,
-                        finding.subject.as_ref(),
-                    )
-                })
-                .is_none_or(|old| worsened(old.strength, finding.strength))
-        })
-        .cloned()
-        .collect()
+/// What is saved of the project, or nothing yet. `None` when that cannot be told.
+pub(super) fn known(home: &Path, project: &ProjectId) -> Option<Saved> {
+    match load(home, project) {
+        // A power cut tore it, and nothing else would ever replace it.
+        Err(why) if why.kind() == io::ErrorKind::InvalidData => Some(Saved::new(project.as_str())),
+        read => Some(read.ok()?.unwrap_or_else(|| Saved::new(project.as_str()))),
+    }
 }
 
-fn worsened(old: u64, new: u64) -> bool {
-    let change = new.saturating_sub(old);
-    change > 0 && u128::from(change) * 100 >= u128::from(old) * u128::from(GROWTH_PERCENT)
+pub(super) fn load(home: &Path, project: &ProjectId) -> io::Result<Option<Saved>> {
+    load_project(&Area::Runs.path(home), &project.folder_name())
 }
 
-pub(super) fn read(home: &Path, project: &ProjectId) -> io::Result<Option<Snapshot>> {
-    let folder = project.folder_name();
-    let base = Area::Runs.path(home);
-    let saved = load_project(&base, &folder)?;
-    Ok(saved.map(|r| r.snapshot))
-}
-
-pub(super) fn read_projects(home: &Path) -> io::Result<Vec<(String, Snapshot)>> {
+/// What is saved of every project, also of one whose runs the store no longer keeps.
+pub(super) fn load_all(home: &Path) -> io::Result<Vec<Saved>> {
     let base = Area::Runs.path(home);
     if !directory(&base)? {
         return Ok(Vec::new());
     }
-    let mut saved = Vec::new();
+    let mut all = Vec::new();
     for (index, entry) in fs::read_dir(&base)?.enumerate() {
         if index >= MAX_PROJECT_DIRS {
             return Err(io::Error::other(
@@ -256,20 +184,18 @@ pub(super) fn read_projects(home: &Path) -> io::Result<Vec<(String, Snapshot)>> 
         if !entry.file_type()?.is_dir() {
             continue;
         }
-        if let Some(name) = entry.file_name().to_str()
-            && let Some(project) = load_project(&base, name)?
-        {
-            saved.push((project.project, project.snapshot));
+        if let Some(name) = entry.file_name().to_str() {
+            match load_project(&base, name) {
+                // A power cut tore it, and the store still has what it was made from.
+                Err(why) if why.kind() == io::ErrorKind::InvalidData => {}
+                read => all.extend(read?),
+            }
         }
     }
-    saved.sort_by_key(|(project, snapshot)| (Reverse(snapshot.read_at_ms), project.clone()));
-    Ok(saved)
+    Ok(all)
 }
 
-fn project_directory(
-    home: &Home,
-    project: &ProjectId,
-) -> fastgate_diag::Result<std::path::PathBuf> {
+fn project_directory(home: &Home, project: &ProjectId) -> fastgate_diag::Result<PathBuf> {
     let (runs, _) = home.project_dir(Area::Runs, project)?;
     let path = runs.join(DIRECTORY);
     let _ = entry_dir(&path)?;
