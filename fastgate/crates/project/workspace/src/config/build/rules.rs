@@ -65,9 +65,11 @@ pub(super) fn boundaries(file: &ProjectFile, model: &mut Model, faults: &mut Vec
     }
 }
 
+type Globs = Vec<Sourced<String>>;
+
 /// A list where the last entry that matches a file decides, as lists without an order: each run of
 /// plain globs with every `!` entry behind it. A file is in the list when it is in one of them.
-fn ordered(entries: &[Sourced<String>]) -> Vec<(Vec<Sourced<String>>, Vec<Sourced<String>>)> {
+fn ordered(entries: &[Sourced<String>]) -> Vec<(Globs, Globs)> {
     let taken = |entry: &Sourced<String>| {
         let glob = entry.value.strip_prefix('!')?;
         Some(Sourced {

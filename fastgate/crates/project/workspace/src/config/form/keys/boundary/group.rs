@@ -88,8 +88,7 @@ pub struct Group {
 
     /// The folder where the tests start. Normal: the folder of the package.
     pub root: Option<Text>,
-    /// Words that go before the test program. Normal: the boundary's.
-    #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
+    /// Words that go before the test program. `[]` is none. Normal: the boundary's.
     pub wrap: Option<Sourced<Vec<String>>>,
     /// How long the whole group may take. Normal: the boundary's.
     #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1)))]
@@ -202,8 +201,7 @@ pub struct Custom {
     /// The folder where the command starts. `reads` and `writes` start at the main folder all the
     /// same. Normal: the project's main folder.
     pub root: Option<Text>,
-    /// Words that go before the command. Normal: the boundary's.
-    #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
+    /// Words that go before the command. `[]` is none. Normal: the boundary's.
     pub wrap: Option<Sourced<Vec<String>>>,
     /// How long it may take. Normal: the boundary's.
     #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1)))]

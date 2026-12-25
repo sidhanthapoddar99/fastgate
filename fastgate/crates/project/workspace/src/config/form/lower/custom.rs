@@ -1,10 +1,11 @@
 //! `custom`: a command of the project's own as one check of the model.
 
-use super::groups::{earlier, env, first, reuse, selection};
+use super::env::{self, Asked};
+use super::groups::{earlier, first, reuse, selection, wrap};
 use super::lane::Lane;
 use super::out::{Out, place, placed};
 use super::values::Values;
-use super::{Model, recipe, resource};
+use super::{Model, recipe};
 use crate::config::de::Sourced;
 use crate::config::form::keys::boundary::{Custom, Kind};
 use crate::config::form::keys::words::Text;
@@ -54,10 +55,7 @@ fn one(model: &mut Model<'_>, lane: &Lane<'_>, at: &Sourced<Custom>) -> Out {
         first([&custom.limit, &boundary.limit, &checks.limit]),
     );
     out.set(&["parallel"], custom.parallel.as_ref());
-    out.set(
-        &["wrap"],
-        first([&custom.wrap, &boundary.wrap, &checks.wrap]),
-    );
+    out.set(&["wrap"], wrap([&custom.wrap, &boundary.wrap], &checks.wrap));
     let tells = custom.report.is_some() || !custom.each.is_empty();
     let wide = boundary.case_limit.as_ref().filter(|_| tells);
     out.set(&["budget"], custom.case_limit.as_ref().or(wide));
@@ -70,9 +68,14 @@ fn one(model: &mut Model<'_>, lane: &Lane<'_>, at: &Sourced<Custom>) -> Out {
     out.list(&["recipes"], &recipes);
     out.list(&["after"], &earlier(lane, &custom.after));
     let given = recipe::exported(&model.blocks, &recipes, &mut model.faults);
-    let wide = [&checks.env, &given, &boundary.env, &custom.env];
-    let served = resource::exported(&model.form.resources, &custom.resources);
-    env(model, &mut out, wide, &custom.args, &served);
+    let asked = Asked {
+        lane,
+        given,
+        own: &custom.env,
+        args: &custom.args,
+        uses: custom.resources.iter().collect(),
+    };
+    env::lower(model, &mut out, &asked);
     reuse(model, &mut out, [&custom.reuse, &boundary.reuse]);
     inputs(&mut out, lane, at);
     command(model, &mut out, at);
