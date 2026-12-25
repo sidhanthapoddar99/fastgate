@@ -122,7 +122,12 @@ fn a_kept_service_is_one_only_for_a_repository_folder_project_and_queue() {
     let (dir, loaded, queue) = fixture(KEPT);
     let root = dir.path();
     git(root, &["add", "--", ".fastgate"]);
-    let author = ["-c", "user.email=test@example.org", "-c", "user.name=Fixture"];
+    let author = [
+        "-c",
+        "user.email=test@example.org",
+        "-c",
+        "user.name=Fixture",
+    ];
     git(root, &[&author[..], &["commit", "-qm", "config"]].concat());
     let tmp = tempfile::tempdir().unwrap();
     let peer = tmp.path().join("peer");
@@ -155,7 +160,11 @@ fn a_kept_service_is_one_only_for_a_repository_folder_project_and_queue() {
     let (_separate, separate, _) = fixture(KEPT);
     assert_ne!(funds(&separate, &queue, "p"), original);
     let nested = root.join("app");
-    for path in ["resources/store.yaml", "boundaries/api.yaml", "fastgate.yaml"] {
+    for path in [
+        "resources/store.yaml",
+        "boundaries/api.yaml",
+        "fastgate.yaml",
+    ] {
         let path = Path::new(".fastgate").join(path);
         std::fs::create_dir_all(nested.join(&path).parent().unwrap()).unwrap();
         std::fs::copy(root.join(&path), nested.join(&path)).unwrap();

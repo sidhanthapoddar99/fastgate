@@ -3,9 +3,9 @@
 //! no target names would never be tested.
 
 use fastgate_workspace::config::de::Sourced;
+use fastgate_workspace::config::load::load_given;
 use fastgate_workspace::config::project::BoundaryDef;
 use fastgate_workspace::config::{Find, LoadOptions, Loaded, RunKind};
-use fastgate_workspace::config::load::load_given;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 

@@ -101,7 +101,9 @@ fn a_rule_file_below_a_nested_fastgate_folder_is_never_loaded() {
     let (report, code) = document(&out);
     assert_eq!(code, 2, "{report}");
     assert!(
-        report.to_string().contains("Move the file outside that folder"),
+        report
+            .to_string()
+            .contains("Move the file outside that folder"),
         "{report}"
     );
 }

@@ -160,10 +160,7 @@ fn explain_shows_each_boundary_of_the_path_and_the_targets() {
     assert_eq!(names(&doc, "targets"), ["layout.focus", "web.unit"]);
     common::conforms(&s, &["plan"], &doc);
     let text = stdout(&s.run(&["plan", "--explain", "./web/layout/d.ts"]));
-    assert!(
-        text.contains("layout") && text.contains("web"),
-        "{text}"
-    );
+    assert!(text.contains("layout") && text.contains("web"), "{text}");
 }
 
 #[test]

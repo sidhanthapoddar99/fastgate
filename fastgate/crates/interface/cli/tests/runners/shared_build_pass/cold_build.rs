@@ -3,8 +3,8 @@
 //! the tests or the build make there still does.
 
 use super::{
-    Checkout, LEAF2_ASSERT_3, LEAVES, assert_no_stale_warning, leaf_test_running_once,
-    stale_cause, two_crates, two_groups,
+    Checkout, LEAF2_ASSERT_3, LEAVES, assert_no_stale_warning, leaf_test_running_once, stale_cause,
+    two_crates, two_groups,
 };
 use crate::common::{target, write};
 use serde_json::Value;
@@ -79,10 +79,11 @@ fn a_cold_build_after_a_shared_step_keeps_every_pass() {
     let prep = "run: [sh, -c, ': > prep.out']\nreads: ['Cargo.toml']\nwrites: ['prep.out']\n";
     let groups = two_groups(", recipes: [prep], reads: ['data.txt']");
     let crates = two_crates(LEAF2_ASSERT_3, LEAF2_ASSERT_3);
-    let checkout = Checkout::with_recipes(&[("recipes/prep.yaml", prep)], &groups, &crates, |root| {
-        write(root, "data.txt", "good\n");
-        write(root, ".gitignore", "/target\n/prep.out\n");
-    });
+    let checkout =
+        Checkout::with_recipes(&[("recipes/prep.yaml", prep)], &groups, &crates, |root| {
+            write(root, "data.txt", "good\n");
+            write(root, ".gitignore", "/target\n/prep.out\n");
+        });
     assert_first_run_counts(&checkout, &LEAVES);
 }
 

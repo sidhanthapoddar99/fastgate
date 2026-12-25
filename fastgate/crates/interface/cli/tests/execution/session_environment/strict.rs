@@ -260,7 +260,8 @@ fn strict_mode_hands_a_recipe_its_allowed_set_alone() {
          env: {{ DECLARED_VAR: from-config }}\nreads: []\nwrites: [made/env]\n",
         dump()
     );
-    let app = "paths: ['**']\ncustom:\n  cmd: { type: test, run: [cat, made/env], recipes: [prep] }\n";
+    let app =
+        "paths: ['**']\ncustom:\n  cmd: { type: test, run: [cat, made/env], recipes: [prep] }\n";
     let config = [
         ("fastgate.yaml", STRICT),
         ("recipes/prep.yaml", &recipe),

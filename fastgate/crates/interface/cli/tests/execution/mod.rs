@@ -28,7 +28,6 @@ mod time_cap;
 mod usual_time;
 mod verdict_cache;
 
-
 /// The line of a check, `api.unit`, that passes.
 const UNIT: &str = "  unit: { type: test, run: ['true'], reads: [] }\n";
 

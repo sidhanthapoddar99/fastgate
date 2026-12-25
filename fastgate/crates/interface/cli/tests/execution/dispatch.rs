@@ -321,7 +321,11 @@ fn an_interrupt_keeps_a_completed_part_when_another_target_ignores_term() {
     // The build of the parts leaves the thread free, and `hold` would take it.
     let api = waiting("", IGNORE_TERM)
         .replacen("limit: 600s", "limit: 600s, after: [split.mix]", 1)
-        .replacen("later.ran], reads: []", "later.ran], reads: [], after: [split.mix]", 1);
+        .replacen(
+            "later.ran], reads: []",
+            "later.ran], reads: [], after: [split.mix]",
+            1,
+        );
     let parts = [("a", "true"), ("b", "true")];
     let sample = split(&parts, &[("boundaries/api.yaml", &api)]);
     let doc = interrupted(&sample, ("split.mix", 2), |command, ready| {

@@ -389,9 +389,21 @@ custom:
     let targets = ["api.a-leaf", "api.b-swap", "api.c-leaf2"];
     let (code, report) = run_targets(&project, &["--no-fail-fast"], &targets, &[]);
     // The first target passing shows that it ran before the copy.
-    assert_eq!(target(&report, "api.a-leaf")["status"], "passed", "{report:#}");
-    assert_eq!(target(&report, "api.b-swap")["status"], "passed", "{report:#}");
-    assert_eq!(target(&report, "api.c-leaf2")["status"], "failed", "{report:#}");
+    assert_eq!(
+        target(&report, "api.a-leaf")["status"],
+        "passed",
+        "{report:#}"
+    );
+    assert_eq!(
+        target(&report, "api.b-swap")["status"],
+        "passed",
+        "{report:#}"
+    );
+    assert_eq!(
+        target(&report, "api.c-leaf2")["status"],
+        "failed",
+        "{report:#}"
+    );
     assert_eq!(code, 1, "{report:#}");
     let (_, again) = run_targets(&project, &["--no-fail-fast"], &targets, &[]);
     let state = &target(&again, "api.c-leaf2")["cache"]["state"];

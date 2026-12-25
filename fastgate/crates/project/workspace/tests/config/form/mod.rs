@@ -14,10 +14,10 @@ mod home;
 mod ignored;
 mod left_out;
 mod limits;
+mod names;
 mod order;
 mod own_names;
 mod passes;
-mod names;
 mod refusals;
 mod repairs;
 mod request;
@@ -87,8 +87,12 @@ impl Project {
         env: &[(&str, &str)],
         flags: &[(&str, &str)],
     ) -> Result<Loaded, Vec<Diagnostic>> {
-        let env = env.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned()));
-        let flags = flags.iter().map(|(key, value)| FlagValue::option(*key, *value));
+        let env = env
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()));
+        let flags = flags
+            .iter()
+            .map(|(key, value)| FlagValue::option(*key, *value));
         load(&LoadOptions {
             env: env.collect(),
             flags: flags.collect(),
@@ -124,7 +128,10 @@ pub(super) fn texts(faults: &[Diagnostic]) -> Vec<String> {
             format!("{}:{line}: ", at.file.display())
         });
         // The first fault also names the root, which says nothing about the fault.
-        let notes = fault.notes.iter().filter(|note| !note.starts_with("paths are relative"));
+        let notes = fault
+            .notes
+            .iter()
+            .filter(|note| !note.starts_with("paths are relative"));
         let notes: String = notes.map(|note| format!("; {note}")).collect();
         format!("{at}{}{notes}", fault.cause)
     };

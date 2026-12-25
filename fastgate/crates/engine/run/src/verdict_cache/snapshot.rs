@@ -1068,7 +1068,11 @@ fn asked_from<'a>(cwd: &'a Path, root: &Path, prepared: bool) -> Result<&'a Path
 /// Existence and kind of each path in `looks` and `configure-looks`, matching CMake's promise.
 fn looks_fact(
     root: &Path,
-    definition: Option<&fastgate_workspace::config::de::Sourced<fastgate_workspace::config::keys::target::TargetDef>>,
+    definition: Option<
+        &fastgate_workspace::config::de::Sourced<
+            fastgate_workspace::config::keys::target::TargetDef,
+        >,
+    >,
 ) -> Result<Option<(String, String)>, Unkeyable> {
     let Some(def) = definition.map(|at| &at.value) else {
         return Ok(None);

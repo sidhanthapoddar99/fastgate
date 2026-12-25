@@ -194,7 +194,8 @@ impl Setup<'_> {
         checks: &Checks,
         workers: &mut Workers,
     ) -> Result<Option<(Ready, Mask)>, ResourceFault> {
-        let Some(Checked { pin, mask }) = fastgate_base::sync::lock(&checks.0).get(self.name).cloned()
+        let Some(Checked { pin, mask }) =
+            fastgate_base::sync::lock(&checks.0).get(self.name).cloned()
         else {
             return Ok(None);
         };
@@ -219,9 +220,7 @@ impl Setup<'_> {
         }
         let dir = data(self.grant, entry)?;
         let worker = self.worker(workers, &dir);
-        let current = self
-            .evidence(&worker)
-            .map_err(|why| mask.protect(why))?;
+        let current = self.evidence(&worker).map_err(|why| mask.protect(why))?;
         if &current != proof {
             return Err("prepared service inputs changed between cases".into());
         }
@@ -252,8 +251,7 @@ impl Setup<'_> {
                 let current = self.evidence(&worker)?;
                 let scope = worker.capture.recovery_scope()?;
                 retiring = self.guard.drain(Some(scope.clone()))?;
-                let unready = (&current == proof)
-                    .then(|| self.answers(&mut worker, kept).err());
+                let unready = (&current == proof).then(|| self.answers(&mut worker, kept).err());
                 if let Some(None) = unready {
                     let shared = self.handoff(&worker)?;
                     if self.evidence(&worker)? != current {
@@ -318,11 +316,7 @@ impl Setup<'_> {
     }
 
     /// Whether the running service still answers. A run asks a service once.
-    fn answers(
-        &self,
-        worker: &mut Worker<'_>,
-        kept: &Entry,
-    ) -> Result<(), ResourceFault> {
+    fn answers(&self, worker: &mut Worker<'_>, kept: &Entry) -> Result<(), ResourceFault> {
         let Some(service) = &self.spec.service else {
             return worker.generation_steps(kept, &self.spec.ready);
         };
@@ -358,20 +352,14 @@ impl Setup<'_> {
         Ok(worker.dir.write_once(&self.asked()?, b"")?)
     }
 
-    fn handoff(
-        &self,
-        worker: &Worker<'_>,
-    ) -> Result<Option<String>, String> {
+    fn handoff(&self, worker: &Worker<'_>) -> Result<Option<String>, String> {
         (self.spec.share == fastgate_workspace::config::keys::resource::Share::Run
             && self.spec.service.is_none())
         .then(|| worker.generation(self.spec))
         .transpose()
     }
 
-    fn evidence(
-        &self,
-        worker: &Worker<'_>,
-    ) -> Result<String, ResourceFault> {
+    fn evidence(&self, worker: &Worker<'_>) -> Result<String, ResourceFault> {
         if self.spec.service.is_some() {
             // What ran before the computer started anew is gone, whatever its files say.
             let boot = fastgate_base::process::boot_id().map_err(|_| "cannot tell this boot")?;

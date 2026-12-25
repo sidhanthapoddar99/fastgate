@@ -193,13 +193,14 @@ fn a_folder_that_a_shared_step_moved_is_not_named_with_the_one_that_moved_later(
                 reads: ['Cargo.toml']\nwrites: ['app/target/prep.out']\n";
     let groups = two_groups(", recipes: [prep], reads: ['mathlib/data.txt', 'app/data.txt']");
     let crates = two_crates(LEAF2_ASSERT_3, LEAF2_ASSERT_3);
-    let checkout = Checkout::with_recipes(&[("recipes/prep.yaml", prep)], &groups, &crates, |root| {
-        crate::common::write(root, "mathlib/data.txt", "good\n");
-        crate::common::write(root, "app/data.txt", "good\n");
-        crate::common::write(root, "mathlib/build.rs", MAKES_A_FOLDER);
-        crate::common::write(root, ".gitignore", "target/\n");
-    })
-    .one_thread();
+    let checkout =
+        Checkout::with_recipes(&[("recipes/prep.yaml", prep)], &groups, &crates, |root| {
+            crate::common::write(root, "mathlib/data.txt", "good\n");
+            crate::common::write(root, "app/data.txt", "good\n");
+            crate::common::write(root, "mathlib/build.rs", MAKES_A_FOLDER);
+            crate::common::write(root, ".gitignore", "target/\n");
+        })
+        .one_thread();
     let (doc, exit) = checkout.run(&LEAVES);
     assert_eq!(exit, 0, "{doc}");
     let cause = stale_cause(&doc);

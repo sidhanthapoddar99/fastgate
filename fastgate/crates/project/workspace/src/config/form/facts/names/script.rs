@@ -3,8 +3,8 @@
 
 use super::literal::{Found, find};
 use super::{Facts, Said, Unread, ending};
-use globset::GlobMatcher;
 use crate::init::tree::join;
+use globset::GlobMatcher;
 
 impl Facts<'_> {
     pub(super) fn vitest_names(&self, at: &str) -> Option<Said> {
@@ -60,7 +60,9 @@ impl Facts<'_> {
         let is_one = |name: &&String| {
             let mut heads = heads.iter();
             heads.any(|head| name.starts_with(head))
-                && (*name == "package.json" || name.contains("config") || name.contains("workspace"))
+                && (*name == "package.json"
+                    || name.contains("config")
+                    || name.contains("workspace"))
         };
         listing.files.iter().filter(is_one).cloned().collect()
     }

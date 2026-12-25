@@ -50,7 +50,9 @@ impl One {
             Rest::All => path != self.head && within(path, &self.head),
             Rest::Pattern(glob, matcher) => {
                 within(path, &self.head)
-                    && matcher.get_or_init(|| glob.compile_matcher()).is_match(path)
+                    && matcher
+                        .get_or_init(|| glob.compile_matcher())
+                        .is_match(path)
             }
         }
     }
@@ -153,13 +155,32 @@ mod tests {
             "a", "a/b", "a/b.rs", "a/b/c.rs", "ab", "ab/c", "b.rs", "a*", "x/a/b.rs",
         ];
         for glob in [
-            "a", "a/", "a/**", "a/b", "a/b/**", "**", "**/*.rs", "a/*", "a/*.rs", "a/**/*.rs", "*",
-            "a/b.rs", "a\\*", "a//b", "{a,x}/**", "a/**/b.rs", "**/a/**",
+            "a",
+            "a/",
+            "a/**",
+            "a/b",
+            "a/b/**",
+            "**",
+            "**/*.rs",
+            "a/*",
+            "a/*.rs",
+            "a/**/*.rs",
+            "*",
+            "a/b.rs",
+            "a\\*",
+            "a//b",
+            "{a,x}/**",
+            "a/**/b.rs",
+            "**/a/**",
         ] {
             let matcher = project_glob(glob).expect(glob).compile_matcher();
             let globs = Globs::new(std::iter::once(glob));
             for path in paths {
-                assert_eq!(globs.holds(path), matcher.is_match(path), "{glob} on `{path}`");
+                assert_eq!(
+                    globs.holds(path),
+                    matcher.is_match(path),
+                    "{glob} on `{path}`"
+                );
             }
         }
     }

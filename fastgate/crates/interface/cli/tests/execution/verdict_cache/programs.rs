@@ -25,7 +25,10 @@ fn wrapped(script: &str) -> Project {
     let paths = "src/**, 'Cargo.*', tool, launch.ts";
     let app = CARGO.replace("'**'", paths);
     let project = Project::cargo(&format!("{app}    wrap: [./tool]\n"));
-    write_script(&project.root().join("tool"), &format!("#!/bin/sh\n{script}"));
+    write_script(
+        &project.root().join("tool"),
+        &format!("#!/bin/sh\n{script}"),
+    );
     project
 }
 

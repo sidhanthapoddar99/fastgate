@@ -14,7 +14,11 @@ fn jobs(one: &str, two: &str) -> Result<usize, String> {
     let check = |name, recipes| {
         format!("  {name}: {{ type: test, run: ['true'], reads: [], recipes: [{recipes}] }}\n")
     };
-    let app = format!("paths: ['**']\ncustom:\n{}{}", check("one", one), check("two", two));
+    let app = format!(
+        "paths: ['**']\ncustom:\n{}{}",
+        check("one", one),
+        check("two", two)
+    );
     let files = [
         ("boundaries/app.yaml", &*app),
         ("recipes/a.yaml", "run: ['true']\nwrites: [made/a]\n"),

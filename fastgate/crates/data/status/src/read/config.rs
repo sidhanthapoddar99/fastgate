@@ -107,7 +107,8 @@ mod tests {
 
     #[test]
     fn the_settings_of_the_computer_stand_among_the_projects_with_their_place() {
-        let rows = rows("check-updates: false\nreserve:\n  cpu: 8\nretention:\n  max-trace-bytes: 14\n");
+        let rows =
+            rows("check-updates: false\nreserve:\n  cpu: 8\nretention:\n  max-trace-bytes: 14\n");
         let row = |key: &str| {
             let found = rows.iter().find(|r| r.key == key);
             found.unwrap_or_else(|| panic!("no {key}"))

@@ -49,7 +49,11 @@ pub(crate) fn of(facts: &Facts<'_>, at: &At<'_>, runner: Runner) -> Files {
         runner,
         cwd: &at.folder().value,
         globs: Globs::new(written.iter().map(|glob| glob.value.as_str())),
-        tests: Globs::new(own.iter().map(|glob| glob.value.as_str()).filter(|glob| says(glob))),
+        tests: Globs::new(
+            own.iter()
+                .map(|glob| glob.value.as_str())
+                .filter(|glob| says(glob)),
+        ),
         written,
     };
     // A list of folders stays a list of folders, so a new file in one of them changes no command.
@@ -142,7 +146,11 @@ impl Search<'_> {
             });
         }
         let asks = |glob: &&Text| folders(std::slice::from_ref(*glob)).is_none();
-        let glob = self.written.iter().find(asks).or_else(|| self.written.first());
+        let glob = self
+            .written
+            .iter()
+            .find(asks)
+            .or_else(|| self.written.first());
         if let Some((open, glob)) = open.zip(glob) {
             return Files::Unread(glob.clone(), open);
         }

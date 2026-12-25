@@ -47,7 +47,11 @@ fn the_look_for_a_newer_version_is_on_until_the_file_turns_it_off_or_does_not_lo
 
 #[test]
 fn the_run_graph_stands_beside_the_passes_until_the_file_turns_it_off_or_does_not_load() {
-    assert_eq!(run_graph(project().home.path()), RunGraph::Beside, "no file");
+    assert_eq!(
+        run_graph(project().home.path()),
+        RunGraph::Beside,
+        "no file"
+    );
     for (text, graph) in [
         ("show-insights: false\n", RunGraph::Beside),
         ("run-graph: beside\n", RunGraph::Beside),
@@ -105,13 +109,22 @@ fn what_the_computer_alone_decides_changes_nothing_of_a_project() {
 fn a_value_that_the_computer_cannot_use_is_a_fault_at_its_key() {
     for (key, text) in [
         ("reserve.cpu", "reserve: { cpu: lots }\n"),
-        ("reserve.starve-after", "reserve: { starve-after: 5 parsecs }\n"),
+        (
+            "reserve.starve-after",
+            "reserve: { starve-after: 5 parsecs }\n",
+        ),
         ("ram.budget", "ram: { budget: 5 }\n"),
         ("retention.history-days", "retention: { history-days: 6 }\n"),
         ("retention.cache-days", "retention: { cache-days: 31 }\n"),
         ("retention.listed-runs", "retention: { listed-runs: 99 }\n"),
-        ("vulnerabilities.refresh-days", "vulnerabilities: { refresh-days: 31 }\n"),
-        ("resources.container-memory", "resources: { container-memory: 0MiB }\n"),
+        (
+            "vulnerabilities.refresh-days",
+            "vulnerabilities: { refresh-days: 31 }\n",
+        ),
+        (
+            "resources.container-memory",
+            "resources: { container-memory: 0MiB }\n",
+        ),
         ("checks.limit", "checks: { limit: soon }\n"),
     ] {
         let home = with_home(text);
@@ -151,7 +164,10 @@ fn the_settings_of_an_older_version_stop_everything_with_the_version_that_can_co
     let seen = old.load().map(|_| ()).expect_err("an old file alone");
     for faults in [own, seen] {
         assert_eq!(faults.len(), 1, "{faults:?}");
-        assert_eq!((faults[0].code.id, faults[0].severity), ("FG2060", Severity::Error));
+        assert_eq!(
+            (faults[0].code.id, faults[0].severity),
+            ("FG2060", Severity::Error)
+        );
         assert!(faults[0].cause.contains("0.9.0"), "{}", faults[0].cause);
     }
 
@@ -160,7 +176,10 @@ fn the_settings_of_an_older_version_stop_everything_with_the_version_that_can_co
     let loaded = load_global(blank.home.path()).expect("it sets nothing");
     assert!(loaded.warnings.is_empty());
 
-    let both = project().home(&[(OLD, "[reserve]\ncpu = 4\n"), (HOME, "reserve: { cpu: 2 }\n")]);
+    let both = project().home(&[
+        (OLD, "[reserve]\ncpu = 4\n"),
+        (HOME, "reserve: { cpu: 2 }\n"),
+    ]);
     let loaded = load_global(both.home.path()).expect("the new file counts");
     assert_eq!(loaded.global.reserve.cpu.value, "2");
     assert_eq!(loaded.warnings.len(), 1);

@@ -30,7 +30,8 @@ echo '✓ No type errors in 1 file [1ms]' >&2
 /// The type check of `web/`.
 pub(super) const UNIT: &str = "web.typecheck";
 
-pub(super) const WEB: &str = "language: typescript\nroot: web\npaths: [web/**]\nformat: false\ntest: false\n";
+pub(super) const WEB: &str =
+    "language: typescript\nroot: web\npaths: [web/**]\nformat: false\ntest: false\n";
 
 const TOOL: &str = "tools: { typecheck: { name: bun, version: 1.5.0, run: [sh, ./bun] } }\n";
 

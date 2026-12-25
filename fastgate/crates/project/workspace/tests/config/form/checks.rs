@@ -117,7 +117,10 @@ fn checks_that_make_the_same_call_are_one() {
 /// as the lint.
 #[test]
 fn a_switch_that_says_the_usual_value_changes_no_call() {
-    for (all, own) in [("true", &["api.lint"][..]), ("false", &["api.lint", "api.typecheck"])] {
+    for (all, own) in [
+        ("true", &["api.lint"][..]),
+        ("false", &["api.lint", "api.typecheck"]),
+    ] {
         let api = format!(
             "language: rust\npaths: [api/**]\ntest: false\nformat: false\n\
              typecheck: {{ all-targets: {all} }}\n"
@@ -134,7 +137,12 @@ fn a_file_left_out_of_the_type_check_stays_left_out_when_the_lint_does_its_work(
     let api = "language: rust\npaths: [api/**]\ntypecheck: { except: [api/old/**] }\n";
     let loaded = workspace(&[(".fastgate/boundaries/api.yaml", api)]).loaded();
     assert!(!loaded.config.checks.contains_key("api.typecheck"));
-    let waived = |rung| loaded.config.gate_without_paths.waives(rung, "api/old/a.rs");
+    let waived = |rung| {
+        loaded
+            .config
+            .gate_without_paths
+            .waives(rung, "api/old/a.rs")
+    };
     assert!(waived(GateRung::Typecheck).is_some() && waived(GateRung::Lint).is_none());
 }
 
@@ -197,7 +205,10 @@ fn a_gate_without_a_kind_that_the_project_has_names_the_check() {
 /// What the language's file turns off, one boundary turns on again. One without a word has none.
 #[test]
 fn a_boundary_turns_on_what_its_language_turns_off() {
-    let rust = (".fastgate/languages/rust.yaml", "lint: false\nformat: false\ntypecheck: false\n");
+    let rust = (
+        ".fastgate/languages/rust.yaml",
+        "lint: false\nformat: false\ntypecheck: false\n",
+    );
     let off = "language: rust\npaths: [api/**]\ntest: false\n";
     let on = "language: rust\npaths: [core/**]\ntest: false\nlint: true\n";
     let changed = "language: rust\npaths: [tools/**]\ntest: false\nlint: { flags: [--no-default-features] }\n";
@@ -209,7 +220,14 @@ fn a_boundary_turns_on_what_its_language_turns_off() {
     ])
     .loaded();
     for (boundary, checks) in [("a", 0), ("b", 1), ("c", 1)] {
-        assert_eq!(loaded.checks_for("lint", Some(boundary)).len(), checks, "{boundary}");
-        assert!(loaded.checks_for("format", Some(boundary)).is_empty(), "{boundary}");
+        assert_eq!(
+            loaded.checks_for("lint", Some(boundary)).len(),
+            checks,
+            "{boundary}"
+        );
+        assert!(
+            loaded.checks_for("format", Some(boundary)).is_empty(),
+            "{boundary}"
+        );
     }
 }

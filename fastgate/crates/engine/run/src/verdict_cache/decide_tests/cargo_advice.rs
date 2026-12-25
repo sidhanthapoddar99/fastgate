@@ -125,7 +125,9 @@ fn a_build_folder_may_be_left_out_only_when_nothing_reads_from_it() {
         },
         Row {
             why: "a check reads its dep-info",
-            files: vec![reader("run: [sh, check], reads: ['scratch/rust/debug/*.d']")],
+            files: vec![reader(
+                "run: [sh, check], reads: ['scratch/rust/debug/*.d']",
+            )],
             ..Row::default()
         },
         Row {
@@ -135,7 +137,9 @@ fn a_build_folder_may_be_left_out_only_when_nothing_reads_from_it() {
         },
         Row {
             why: "a check reads a program in it",
-            files: vec![reader("run: [sh, check], reads: [scratch/rust/release/tool]")],
+            files: vec![reader(
+                "run: [sh, check], reads: [scratch/rust/release/tool]",
+            )],
             ..Row::default()
         },
         Row {
@@ -145,7 +149,9 @@ fn a_build_folder_may_be_left_out_only_when_nothing_reads_from_it() {
         },
         Row {
             why: "a check runs a program in it from a folder beside it",
-            files: vec![reader("root: scratch/tests, run: [../rust/release/tool], reads: []")],
+            files: vec![reader(
+                "root: scratch/tests, run: [../rust/release/tool], reads: []",
+            )],
             ..Row::default()
         },
         Row {
@@ -192,11 +198,16 @@ fn a_changed_program_names_the_one_check_that_declares_its_folder() {
         },
         Row {
             why: "a check reads the program",
-            ..program(vec![reader(&format!("run: [sh, check], reads: [{PROGRAM}]"))])
+            ..program(vec![reader(&format!(
+                "run: [sh, check], reads: [{PROGRAM}]"
+            ))])
         },
         Row {
             why: "the project keeps the program",
-            ..program(vec![file("scratch/.fastignore", "!/rust/debug/helper.wasm\n")])
+            ..program(vec![file(
+                "scratch/.fastignore",
+                "!/rust/debug/helper.wasm\n",
+            )])
         },
     ]);
     let hidden = Redactor::from_vars([("ACCESS_TOKEN", "builder")]);
@@ -217,9 +228,8 @@ fn a_lint_whose_tool_lies_in_the_build_folder_keeps_it_counted() {
             "language: typescript\nroot: {root}\npaths: ['{root}/web/*.ts']\nformat: false\n\
              typecheck: false\n"
         );
-        let tools = format!(
-            "tools: {{ lint: {{ name: oxlint, version: 1.95.0, run: [{tool}] }} }}\n"
-        );
+        let tools =
+            format!("tools: {{ lint: {{ name: oxlint, version: 1.95.0, run: [{tool}] }} }}\n");
         let says = [OWNER, LEAVE_OUT];
         check(&[Row {
             why: &format!("{root}, {tool}"),

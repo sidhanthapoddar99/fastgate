@@ -22,9 +22,7 @@ pub mod tree;
 
 pub use compiled::{Compiled, validate};
 pub use leads::{Leads, Led, Suite};
-pub use model::{
-    Boundary, DatabasePaths, Model, Name, Pattern, Rule, Rung, SelectionKind, Target,
-};
+pub use model::{Boundary, DatabasePaths, Model, Name, Pattern, Rule, Rung, SelectionKind, Target};
 pub use plan::{
     Changes, Fate, Outcome, PathTrace, Place, Plan, Planned, Reason, RuleRef, Unseen,
     UnverifiedInput, Why,

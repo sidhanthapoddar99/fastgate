@@ -19,7 +19,8 @@ const PROJECTS: [&str; 2] = ["one", "two"];
 /// A library whose one case adds a line to a file of the project's name in `.git`, which Git never
 /// lists, and fails while `fail-<name>` is there.
 fn library(name: &str) -> String {
-    let at = |file: &str| format!("concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../.git/{file}-{name}\")");
+    let at =
+        |file: &str| format!("concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../.git/{file}-{name}\")");
     let (ran, fail) = (at("ran"), at("fail"));
     format!(
         "#[test]\nfn works() {{\n    use std::io::Write;\n    let mut notes = std::fs::OpenOptions\

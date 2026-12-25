@@ -20,11 +20,24 @@ const WEB: [Runner; 3] = [Runner::Vitest, Runner::Jest, Runner::Bun];
 
 /// Whether the project in `root` shows which tool runs its tests. For Rust it is a package of the
 /// boundary, and the languages with one tool that finds everything itself always have it.
-pub(super) fn has_tool(model: &Model<'_>, lane: &Lane<'_>, language: Language, root: &Text) -> bool {
+pub(super) fn has_tool(
+    model: &Model<'_>,
+    lane: &Lane<'_>,
+    language: Language,
+    root: &Text,
+) -> bool {
     let brings = |tool: &Runner| model.facts.brings(&root.value, *tool) == Brings::Yes;
-    let named = || Usual::of(&model.form.languages, language).tools.test.is_some();
+    let named = || {
+        Usual::of(&model.form.languages, language)
+            .tools
+            .test
+            .is_some()
+    };
     match language {
-        Language::Rust => !model.facts.cargo_packages(&root.value, &lane.globs).is_empty(),
+        Language::Rust => !model
+            .facts
+            .cargo_packages(&root.value, &lane.globs)
+            .is_empty(),
         Language::Python => brings(&Runner::Pytest) || named(),
         Language::TypeScript | Language::JavaScript => WEB.iter().any(brings) || named(),
         Language::Go | Language::C | Language::CSharp => true,
@@ -118,7 +131,10 @@ pub(crate) fn test_tool(
     let known = all.iter().find(|one| one.name() == tool.value.name());
     if known.is_none() {
         let words: Vec<_> = all.iter().map(|one| format!("`{}`", one.name())).collect();
-        model.fault(tool, format!("the tests of this language run with {}", words.join(" or ")));
+        model.fault(
+            tool,
+            format!("the tests of this language run with {}", words.join(" or ")),
+        );
     }
     if tool.value.version().is_some() || matches!(&tool.value, Tool::Table(t) if t.run.is_some()) {
         model.later(tool, "a version or a `run` of the test tool");

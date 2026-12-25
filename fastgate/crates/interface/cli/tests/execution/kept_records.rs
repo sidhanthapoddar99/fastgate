@@ -36,7 +36,8 @@ test -z "$bad"
 "#;
 
 fn sample() -> Sample {
-    let sample = Sample::with_config(&[("recipes/gen.yaml", GEN), ("boundaries/all.yaml", BOUNDARY)]);
+    let sample =
+        Sample::with_config(&[("recipes/gen.yaml", GEN), ("boundaries/all.yaml", BOUNDARY)]);
     let root = sample.dir.path();
     fs::write(root.join(".gitignore"), "/gen.out\n").expect("gitignore");
     fs::write(root.join("cases.sh"), CASES).expect("script");

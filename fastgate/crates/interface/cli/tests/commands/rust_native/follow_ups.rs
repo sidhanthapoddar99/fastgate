@@ -1,6 +1,4 @@
-use super::{
-    LIB, NATIVE, OTHER_TYPES, UNIT, app, code, fs, git, project, report, set_app, unit,
-};
+use super::{LIB, NATIVE, OTHER_TYPES, UNIT, app, code, fs, git, project, report, set_app, unit};
 use crate::common::{commit, write_script};
 use std::path::Path;
 

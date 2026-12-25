@@ -108,9 +108,9 @@ impl<'a> Values<'a> {
     pub(in crate::config::view) fn set(&self, names: &[&str]) -> Vec<&'a Node> {
         // A `--set` is no level: it stands in the merged files alone.
         let merged = self.project.and_then(|tree| tree.at(names));
-        let forced = merged.filter(|node| {
-            matches!(&node.source, Source::Flag { flag } if flag.starts_with("--set "))
-        });
+        let forced = merged.filter(
+            |node| matches!(&node.source, Source::Flag { flag } if flag.starts_with("--set ")),
+        );
         let levels = self.levels.iter().rev().filter_map(|level| level.at(names));
         let all = forced.into_iter().chain(levels).chain(self.own(names));
         all.filter(|node| node.table().is_none()).collect()
@@ -137,7 +137,11 @@ impl<'a> Values<'a> {
 pub(in crate::config::view) type Each<'f, 'a> = dyn FnMut(&[&str], Option<usize>, &'a Node) + 'f;
 
 /// Calls `f` as [`Values::each`] does, for one tree.
-pub(in crate::config::view) fn leaves<'a>(node: &'a Node, names: &mut Vec<&'a str>, f: &mut Each<'_, 'a>) {
+pub(in crate::config::view) fn leaves<'a>(
+    node: &'a Node,
+    names: &mut Vec<&'a str>,
+    f: &mut Each<'_, 'a>,
+) {
     match &node.value {
         Value::Table(table) => {
             for (name, entry) in &table.entries {

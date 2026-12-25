@@ -43,7 +43,9 @@ pub(crate) fn settle(model: &mut Model<'_>, silent: &[Silent<'_>]) {
         }
     }
     let ran = |model: &Model<'_>, one: &Silent<'_>, tests: &[String]| {
-        let left = tests.iter().find(|test| !runs_elsewhere(model, one.lane, test));
+        let left = tests
+            .iter()
+            .find(|test| !runs_elsewhere(model, one.lane, test));
         left.cloned()
     };
     for (one, known, others, tests) in &mut open {
@@ -51,7 +53,9 @@ pub(crate) fn settle(model: &mut Model<'_>, silent: &[Silent<'_>]) {
             let Some(test) = ran(model, one, tests) else {
                 continue;
             };
-            let root = others.iter().find(|other| Some(other.value.as_str()) == *root);
+            let root = others
+                .iter()
+                .find(|other| Some(other.value.as_str()) == *root);
             match root {
                 // pytest is the only tool of Python. For any other language it would be a guess.
                 Some(root) if one.language.value == Language::Python => known.push(root),
@@ -94,9 +98,17 @@ impl<'a> Silent<'a> {
         if language == Language::Rust && !known.is_empty() {
             return open;
         }
-        for base in lane.globs.bases.iter().filter(|base| !within_known(&base.path)) {
+        for base in lane
+            .globs
+            .bases
+            .iter()
+            .filter(|base| !within_known(&base.path))
+        {
             model.facts.each_file(base, &mut |path| {
-                if model.facts.shows_test(language, path) && !within_known(path) && lane.globs.holds(path) {
+                if model.facts.shows_test(language, path)
+                    && !within_known(path)
+                    && lane.globs.holds(path)
+                {
                     let root = project_of(&lane.roots, path).map(|root| root.value.as_str());
                     open.entry(root).or_default().push(path.to_owned());
                 }
@@ -132,7 +144,11 @@ impl<'a> Silent<'a> {
     }
 
     fn roots(&self) -> String {
-        let roots = self.lane.roots.iter().map(|root| format!("`{}`", root.value));
+        let roots = self
+            .lane
+            .roots
+            .iter()
+            .map(|root| format!("`{}`", root.value));
         roots.collect::<Vec<_>>().join(", ")
     }
 }
@@ -141,19 +157,22 @@ impl<'a> Silent<'a> {
 fn runs_elsewhere(model: &Model<'_>, lane: &Lane<'_>, test: &str) -> bool {
     let targets = model.out.node.at(&["target"]).and_then(Node::table);
     let mut targets = targets.into_iter().flat_map(|table| table.entries.values());
-    targets.any(|entry| word(&entry.node, "boundary") != lane.name && runs(model.facts, &entry.node, test))
+    targets.any(|entry| {
+        word(&entry.node, "boundary") != lane.name && runs(model.facts, &entry.node, test)
+    })
 }
 
 /// Whether the check of `target` hands the file to its test tool.
 pub(super) fn runs(facts: &Facts<'_>, target: &Node, test: &str) -> bool {
-    let tool = TOOLS.into_iter().find(|tool| tool.name() == word(target, "runner"));
+    let tool = TOOLS
+        .into_iter()
+        .find(|tool| tool.name() == word(target, "runner"));
     let cwd = word(target, "cwd");
     if !within(test, cwd) || !tool.is_some_and(|tool| facts.takes(tool, test)) {
         return false;
     }
-    let named = |name: &Node| {
-        matches!(&name.value, Value::String(name) if within(test, &join(cwd, name)))
-    };
+    let named =
+        |name: &Node| matches!(&name.value, Value::String(name) if within(test, &join(cwd, name)));
     named_files(target).is_none_or(|names| names.iter().any(named))
 }
 

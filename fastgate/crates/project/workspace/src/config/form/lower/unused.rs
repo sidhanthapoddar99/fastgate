@@ -61,7 +61,10 @@ fn names(model: &mut Model<'_>) {
             let why = unknown(form, &model.blocks, name);
             model.fault(at, why);
         }
-        if !has_tests && !bad_recipe && let Some(first) = boundary.recipes.first() {
+        if !has_tests
+            && !bad_recipe
+            && let Some(first) = boundary.recipes.first()
+        {
             let why =
                 "`recipes` on a boundary applies to its `test` groups, and this boundary has none";
             model.fault(first, why);
@@ -75,9 +78,11 @@ fn names(model: &mut Model<'_>) {
                 model.fault(at, why);
             }
         }
-        if !has_tests && !bad_resource && let Some(first) = boundary.resources.first() {
-            let why =
-                "`resources` on a boundary applies to its `test` groups, and this boundary has none";
+        if !has_tests
+            && !bad_resource
+            && let Some(first) = boundary.resources.first()
+        {
+            let why = "`resources` on a boundary applies to its `test` groups, and this boundary has none";
             model.fault(first, why);
         }
     }
@@ -103,9 +108,23 @@ fn tools(model: &mut Model<'_>) {
     let (python, web) = (&languages.python.tools, &languages.typescript.tools);
     let script = &languages.javascript.tools;
     let rows: [(Language, [&Option<Sourced<Tool>>; 4]); 3] = [
-        (Language::Python, [&python.lint, &python.format, &python.typecheck, &python.test]),
-        (Language::TypeScript, [&web.lint, &web.format, &web.typecheck, &web.test]),
-        (Language::JavaScript, [&script.lint, &script.format, &None, &script.test]),
+        (
+            Language::Python,
+            [
+                &python.lint,
+                &python.format,
+                &python.typecheck,
+                &python.test,
+            ],
+        ),
+        (
+            Language::TypeScript,
+            [&web.lint, &web.format, &web.typecheck, &web.test],
+        ),
+        (
+            Language::JavaScript,
+            [&script.lint, &script.format, &None, &script.test],
+        ),
     ];
     for (language, [lint, format, types, test]) in rows {
         for (kind, tool) in Kind::ALL.into_iter().zip([lint, format, types]) {

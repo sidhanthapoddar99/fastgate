@@ -36,10 +36,9 @@ fn what_ctest_notes_of_its_own_call_keeps_the_pass_and_a_file_beside_it_does_not
     let Some(project) = Project::new(&files) else {
         return;
     };
-    project.sample.config(&[
-        ("recipes/build.yaml", BUILD),
-        ("boundaries/all.yaml", ALL),
-    ]);
+    project
+        .sample
+        .config(&[("recipes/build.yaml", BUILD), ("boundaries/all.yaml", ALL)]);
     common::commit(project.sample.dir.path(), "custom ctest config");
     let root = project.sample.dir.path();
     // Make writes some of its own files once more in the second build.

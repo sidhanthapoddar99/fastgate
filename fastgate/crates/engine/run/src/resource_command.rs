@@ -66,10 +66,7 @@ pub(crate) fn command(
     for arg in cmd.run.value.iter().skip(1) {
         command.arg(vars.expand(arg)?);
     }
-    for (k, v) in [
-        ("FASTGATE_DIR", vars.dir),
-        ("FASTGATE_ENV", vars.output),
-    ] {
+    for (k, v) in [("FASTGATE_DIR", vars.dir), ("FASTGATE_ENV", vars.output)] {
         if let Some(value) = v {
             command.env(k, value);
         }

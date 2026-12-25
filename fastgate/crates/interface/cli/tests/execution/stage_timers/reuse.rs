@@ -111,10 +111,7 @@ custom:
     s.write("a/input", "a");
     s.write("b/input", "b");
     s.write(".fastignore", "/a/\n/b/\n");
-    commit(
-        s.dir.path(),
-        "one recipe shared between four checks",
-    );
+    commit(s.dir.path(), "one recipe shared between four checks");
     let fixture = Fixture { sample: s };
     let run =
         || fixture.run_json_args(&["run", "--cache", "--json"], &[crate::common::FIXED_QUEUE]);
@@ -133,7 +130,11 @@ custom:
             ("api.middle", false),
             ("api.right", true),
         ] {
-            assert_eq!(target(&next, name)["reused"].is_null(), misses, "{name}: {next}");
+            assert_eq!(
+                target(&next, name)["reused"].is_null(),
+                misses,
+                "{name}: {next}"
+            );
         }
     }
     doc
@@ -143,12 +144,7 @@ custom:
 fn one_file_inventory_per_stage_serves_all_the_shared_hits() {
     let doc = stepped_hits(false);
     let stages = doc["stages"].as_array().unwrap();
-    let count = |name: &str| {
-        stages
-            .iter()
-            .filter(|row| row["name"] == name)
-            .count()
-    };
+    let count = |name: &str| stages.iter().filter(|row| row["name"] == name).count();
     // One decision before the fresh command, one recheck at the end.
     // Each takes an initial and an independent confirmation inventory.
     assert_eq!(count("cache_ignored_walk"), 4, "{}", doc["counts"]);
@@ -240,14 +236,14 @@ fn each_look_reads_a_shared_ignored_folder_once_for_every_filter() {
     );
     // Each phase of a walk folds into one row per process whose calls count the walks.
     for phase in WALK_PHASES {
-        let rows: Vec<_> = stages
-            .iter()
-            .filter(|row| row["name"] == phase)
-            .collect();
+        let rows: Vec<_> = stages.iter().filter(|row| row["name"] == phase).collect();
         assert!(!rows.is_empty() && rows.len() <= 2, "{phase}: {rows:?}");
         let calls: u64 = rows.iter().map(|row| row["calls"].as_u64().unwrap()).sum();
         assert_eq!(calls, 12, "{phase}: {rows:?}");
-        assert!(rows.iter().all(|row| row["total_ms"].as_f64().is_some()), "{phase}");
+        assert!(
+            rows.iter().all(|row| row["total_ms"].as_f64().is_some()),
+            "{phase}"
+        );
     }
     // One row per filter within each look's observation: its calls count the walks it served.
     let filters: Vec<_> = stages

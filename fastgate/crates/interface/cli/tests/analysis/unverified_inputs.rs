@@ -36,7 +36,11 @@ fn selected(sample: &Sample, want: &[&str]) {
 
 #[test]
 fn a_changed_link_on_the_way_to_an_input_selects_its_check() {
-    let s = sample(&[("consumer", "[input.link]", "[sh, -c, 'cat input.link > proof']")]);
+    let s = sample(&[(
+        "consumer",
+        "[input.link]",
+        "[sh, -c, 'cat input.link > proof']",
+    )]);
     let root = s.dir.path();
     s.write("old.txt", "old");
     s.write("new.txt", "new");

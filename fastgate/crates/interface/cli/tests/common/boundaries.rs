@@ -71,7 +71,10 @@ pub(crate) fn write_test_project(
         }
     }
     std::fs::write(path, without_machine(&text).0)?;
-    WRITTEN.lock().unwrap().insert(path.to_owned(), text.into_owned());
+    WRITTEN
+        .lock()
+        .unwrap()
+        .insert(path.to_owned(), text.into_owned());
     Ok(())
 }
 

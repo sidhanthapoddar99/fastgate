@@ -57,7 +57,8 @@ fn project(with_recipe: bool) -> Sample {
 }
 
 fn ran_count(root: &Path, part: &str) -> usize {
-    let text = fs::read_to_string(root.join(".git").join(format!("ran-{part}"))).unwrap_or_default();
+    let text =
+        fs::read_to_string(root.join(".git").join(format!("ran-{part}"))).unwrap_or_default();
     text.lines().count()
 }
 
@@ -78,12 +79,9 @@ fn ran(sample: &Sample, args: &[&str], exit: i32) -> (usize, Value) {
 fn a_target_named_beside_the_one_that_runs_it_runs_once() {
     for with_recipe in [false, true] {
         let sample = project(with_recipe);
-        for (round, names) in [
-            ["app.unit", "app.unit-one"],
-            ["app.unit-one", "app.unit"],
-        ]
-        .into_iter()
-        .enumerate()
+        for (round, names) in [["app.unit", "app.unit-one"], ["app.unit-one", "app.unit"]]
+            .into_iter()
+            .enumerate()
         {
             sample.write("data/input.txt", &format!("{round}"));
             let (count, report) = ran(&sample, &names, 0);

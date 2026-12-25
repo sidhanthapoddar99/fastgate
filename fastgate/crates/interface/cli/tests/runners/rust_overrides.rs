@@ -5,9 +5,7 @@
 use super::rust_pool::boundary;
 use crate::common::cargo::{generate_lockfile, write_crate};
 use crate::common::recorder::{Recorder, crate_lines, flag_value, opt_level as opt_level_of};
-use crate::common::{
-    Sample, assert_reused, code, document, fixture, stderr, stdout, write,
-};
+use crate::common::{Sample, assert_reused, code, document, fixture, stderr, stdout, write};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs;

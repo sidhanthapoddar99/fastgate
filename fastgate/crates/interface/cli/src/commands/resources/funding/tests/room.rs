@@ -9,7 +9,11 @@ const GIB: u64 = 1 << 30;
 fn budget(kind: Kind, mib: u64, checks: &[&[&str]]) -> Budget {
     let dir = tempfile::tempdir().unwrap();
     let names: Vec<_> = (0..checks.len()).map(|n| format!("t{n}")).collect();
-    let checks: Vec<_> = names.iter().map(String::as_str).zip(checks.iter().copied()).collect();
+    let checks: Vec<_> = names
+        .iter()
+        .map(String::as_str)
+        .zip(checks.iter().copied())
+        .collect();
     let services = ["x", "y", "unused"].map(|name| (name, WATCHED));
     let loaded = project(dir.path(), &format!("{mib}MiB"), &services, (kind, &checks));
     let names: Vec<_> = names.iter().map(|name| format!("api.{name}")).collect();

@@ -4,8 +4,8 @@
 use fastgate_cache::declared::of_every_target;
 use fastgate_diag::{Diagnostic, codes::config as code};
 use fastgate_lint::inputs::configs::shown;
-use fastgate_workspace::boundary::{Tracking, default_ignored_as, is_for_editors};
 use fastgate_run::verdict_cache::{self, Look};
+use fastgate_workspace::boundary::{Tracking, default_ignored_as, is_for_editors};
 use fastgate_workspace::config::{Loaded, PROJECT_FOLDER};
 use fastgate_workspace::git::Repo;
 use std::collections::BTreeSet;
@@ -34,7 +34,9 @@ pub(crate) fn fault<'a>(
     });
     let left = no_settings(loaded, left.map(|(path, _)| path).collect());
     let named = left.iter().take(NAMED);
-    let mut names: Vec<String> = named.map(|path| format!("`{}`", path.escape_debug())).collect();
+    let mut names: Vec<String> = named
+        .map(|path| format!("`{}`", path.escape_debug()))
+        .collect();
     if left.len() > NAMED {
         names.push(format!("and {} more", left.len() - NAMED));
     }
@@ -54,7 +56,9 @@ pub(super) fn no_settings<'p>(loaded: &Loaded, paths: Vec<&'p str>) -> Vec<&'p s
     }
     let names = Repo::open_kept(&loaded.root).and_then(|repo| repo.first_candidates());
     let look = Look::of_names(loaded, names.unwrap_or_default());
-    crate::languages::known(|languages| verdict_cache::no_settings(languages, (loaded, &look), paths))
+    crate::languages::known(|languages| {
+        verdict_cache::no_settings(languages, (loaded, &look), paths)
+    })
 }
 
 /// Whether the file counts, no boundary has it and no rule leaves it out. A document counts nowhere,

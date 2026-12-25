@@ -181,7 +181,8 @@ fn the_pinned_compiler_answers_outside_the_checkout_too() {
 fn a_run_of_parts_names_the_compiler_it_set_aside() {
     let (sample, rustup) = (workspace(true, RUST, &[]), two_toolchains());
     // A Cargo project of its own is a part of its own.
-    let manifest = "[package]\nname = \"apart\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[workspace]\n";
+    let manifest =
+        "[package]\nname = \"apart\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[workspace]\n";
     sample.write("apart/Cargo.toml", manifest);
     sample.write("apart/src/lib.rs", "#[test]\nfn holds() {}\n");
     common::fixture::lock(&sample.dir.path().join("apart"), "apart");

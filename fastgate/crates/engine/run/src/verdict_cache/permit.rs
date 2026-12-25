@@ -162,7 +162,10 @@ mod tests {
         let service = "services: { top: { run: [mail, serve], reads: [], cleanup: ['true'] } }\n";
         let api = "language: go\npaths: ['**']\n\
                    test: { t: { resources: [mail.top] }, plain: {} }\n";
-        let files = [("resources/mail.yaml", service), ("boundaries/api.yaml", api)];
+        let files = [
+            ("resources/mail.yaml", service),
+            ("boundaries/api.yaml", api),
+        ];
         let loaded = at(|root| test_project::write(root, &files));
         let replays = |name: &str| tool_replay(&loaded.config, name, None, None);
         assert!(refusal(&loaded, "api.t", Always::Runs).is_none());

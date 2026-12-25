@@ -11,7 +11,10 @@ use std::path::Path;
 
 /// Keys that hold a type with rows of its own.
 const HOLDERS: [(&str, &[&str]); 8] = [
-    ("Boundary", &["variables", "lint", "format", "typecheck", "test", "custom"]),
+    (
+        "Boundary",
+        &["variables", "lint", "format", "typecheck", "test", "custom"],
+    ),
     ("rust", &["lint", "format", "typecheck"]),
     ("python", &["tools", "lint", "format", "typecheck"]),
     ("typescript", &["tools", "lint", "format", "typecheck"]),
@@ -29,29 +32,71 @@ fn files(kind: &str) -> (Vec<(&'static str, String)>, Map<String, Value>) {
         json!({ "devDependencies": tools }).to_string()
     };
     let cargo = |name: &str| {
-        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[workspace]\n")
+        format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[workspace]\n"
+        )
     };
     let (language, code) = match kind {
-        "rust" | "rust each" => ("rust", vec![("api/Cargo.toml", cargo("api")), ("api/src/lib.rs", String::new())]),
+        "rust" | "rust each" => (
+            "rust",
+            vec![
+                ("api/Cargo.toml", cargo("api")),
+                ("api/src/lib.rs", String::new()),
+            ],
+        ),
         "python" => (
             "python",
             vec![
-                ("api/pyproject.toml", "[project]\ndependencies = [\"pytest\", \"ruff\", \"mypy\"]\n".into()),
+                (
+                    "api/pyproject.toml",
+                    "[project]\ndependencies = [\"pytest\", \"ruff\", \"mypy\"]\n".into(),
+                ),
                 ("api/test_a.py", String::new()),
             ],
         ),
-        "web" => ("typescript", vec![("api/package.json", package("vitest")), ("api/a.test.ts", String::new())]),
-        "bun" => ("typescript", vec![("api/package.json", package("@types/bun")), ("api/a.test.ts", String::new())]),
-        "script" => ("javascript", vec![("api/package.json", package("vitest")), ("api/a.test.js", String::new())]),
-        "script bun" => {
-            ("javascript", vec![("api/package.json", package("@types/bun")), ("api/a.test.js", String::new())])
-        }
-        "go" => ("go", vec![("api/go.mod", "module api\n".into()), ("api/a_test.go", String::new())]),
+        "web" => (
+            "typescript",
+            vec![
+                ("api/package.json", package("vitest")),
+                ("api/a.test.ts", String::new()),
+            ],
+        ),
+        "bun" => (
+            "typescript",
+            vec![
+                ("api/package.json", package("@types/bun")),
+                ("api/a.test.ts", String::new()),
+            ],
+        ),
+        "script" => (
+            "javascript",
+            vec![
+                ("api/package.json", package("vitest")),
+                ("api/a.test.js", String::new()),
+            ],
+        ),
+        "script bun" => (
+            "javascript",
+            vec![
+                ("api/package.json", package("@types/bun")),
+                ("api/a.test.js", String::new()),
+            ],
+        ),
+        "go" => (
+            "go",
+            vec![
+                ("api/go.mod", "module api\n".into()),
+                ("api/a_test.go", String::new()),
+            ],
+        ),
         "c" => ("c", vec![("api/CMakeLists.txt", String::new())]),
         _ => ("csharp", vec![("api/a.sln", String::new())]),
     };
     let mut code = code;
-    code.extend([("more/Cargo.toml", cargo("more")), ("more/src/lib.rs", String::new())]);
+    code.extend([
+        ("more/Cargo.toml", cargo("more")),
+        ("more/src/lib.rs", String::new()),
+    ]);
     let usual = json!({
         ".fastgate/fastgate.yaml": {},
         ".fastgate/boundaries/api.yaml": {
@@ -87,7 +132,11 @@ type Place = (&'static str, &'static [&'static str], &'static str);
 fn place<'a>(of: &str, files: &'a mut Map<String, Value>) -> (&'a mut Value, &'static str) {
     let (file, path, check): Place = match of {
         "Group" => ("boundaries/api", &["test", "unit"][..], "api.unit"),
-        "ResourceOptions" => ("boundaries/api", &["test", "unit", "resources", "data.store"], "api.unit"),
+        "ResourceOptions" => (
+            "boundaries/api",
+            &["test", "unit", "resources", "data.store"],
+            "api.unit",
+        ),
         "Custom" => ("boundaries/api", &["custom", "own"], "api.own"),
         "Boundary" => ("boundaries/api", &[], "every"),
         "Kept" => ("boundaries/api", &["variables"], "api.unit"),
@@ -98,7 +147,11 @@ fn place<'a>(of: &str, files: &'a mut Map<String, Value>) -> (&'a mut Value, &'s
         "Checks" => ("fastgate", &["checks"], "api.unit"),
         "Variables" => ("fastgate", &["checks", "variables"], "api.unit"),
         "Service" => ("resources/data", &["services", "store"], "api.unit"),
-        "RefreshSteps" => ("resources/data", &["services", "store", "refresh"], "api.unit"),
+        "RefreshSteps" => (
+            "resources/data",
+            &["services", "store", "refresh"],
+            "api.unit",
+        ),
         "Configure" => ("languages/c", &["configure"], "every"),
         "Tools" => ("languages", &["tools"], "every"),
         "UntypedTools" => ("languages/javascript", &["tools"], "every"),
@@ -113,7 +166,10 @@ fn place<'a>(of: &str, files: &'a mut Map<String, Value>) -> (&'a mut Value, &'s
     };
     let language = files[".fastgate/boundaries/api.yaml"]["language"].clone();
     let file = match file {
-        "languages" => format!(".fastgate/languages/{}.yaml", language.as_str().expect("a word")),
+        "languages" => format!(
+            ".fastgate/languages/{}.yaml",
+            language.as_str().expect("a word")
+        ),
         file => format!(".fastgate/{file}.yaml"),
     };
     let mut at = files.entry(file).or_insert_with(|| json!({}));
@@ -132,16 +188,27 @@ fn place<'a>(of: &str, files: &'a mut Map<String, Value>) -> (&'a mut Value, &'s
 /// What the passes of the checks count, by their names.
 type Counted = Vec<(String, String)>;
 
-fn counted(code: &[(&str, String)], files: &Map<String, Value>, check: &str) -> Result<Counted, String> {
-    let texts: Vec<_> = files.iter().map(|(file, table)| (file.as_str(), table.to_string())).collect();
+fn counted(
+    code: &[(&str, String)],
+    files: &Map<String, Value>,
+    check: &str,
+) -> Result<Counted, String> {
+    let texts: Vec<_> = files
+        .iter()
+        .map(|(file, table)| (file.as_str(), table.to_string()))
+        .collect();
     let all = code.iter().chain(&texts);
     let all: Vec<(&str, &str)> = all.map(|(file, text)| (*file, text.as_str())).collect();
     let project = Project::new(&all);
-    let loaded = project.load().map_err(|faults| super::texts(&faults).join("\n"))?;
+    let loaded = project
+        .load()
+        .map_err(|faults| super::texts(&faults).join("\n"))?;
     let own = loaded.checks_for(check, Some("api"));
     let names = loaded.project.target.keys().map(String::as_str);
     let names = names.filter(|name| check == "every" || *name == check || own.contains(name));
-    Ok(names.map(|name| (name.to_owned(), loaded.counted(name).expect("it counts"))).collect())
+    Ok(names
+        .map(|name| (name.to_owned(), loaded.counted(name).expect("it counts")))
+        .collect())
 }
 
 #[test]
@@ -158,7 +225,9 @@ fn each_key_ends_a_pass_or_never_does() {
         }
         let table = place(of, &mut files).0;
         if value.is_null() {
-            let own = files.get_mut(".fastgate/boundaries/api.yaml").and_then(Value::as_object_mut);
+            let own = files
+                .get_mut(".fastgate/boundaries/api.yaml")
+                .and_then(Value::as_object_mut);
             let own = own.expect("the boundary");
             own.retain(|key, _| key == "paths" || key == "custom");
         } else {
@@ -186,7 +255,19 @@ fn every_key_of_the_config_files_has_its_row() {
     };
     let mut all = vec![("Boundary", keys(&read("boundary.")))];
     for (file, types) in [
-        ("boundary.", &["Group", "ResourceOptions", "Custom", "Kept", "Lint", "Format", "Typecheck", "More"][..]),
+        (
+            "boundary.",
+            &[
+                "Group",
+                "ResourceOptions",
+                "Custom",
+                "Kept",
+                "Lint",
+                "Format",
+                "Typecheck",
+                "More",
+            ][..],
+        ),
         ("", &["Checks", "Variables"]),
         ("resource.", &["Service", "RefreshSteps"]),
         ("language-python.", &["Tools"]),
@@ -194,19 +275,43 @@ fn every_key_of_the_config_files_has_its_row() {
         ("language-c.", &["Configure"]),
     ] {
         let schema = read(file);
-        all.extend(types.iter().map(|name| (*name, keys(&schema["$defs"][*name]))));
+        all.extend(
+            types
+                .iter()
+                .map(|name| (*name, keys(&schema["$defs"][*name]))),
+        );
     }
-    for name in ["rust", "python", "typescript", "javascript", "go", "c", "csharp"] {
+    for name in [
+        "rust",
+        "python",
+        "typescript",
+        "javascript",
+        "go",
+        "c",
+        "csharp",
+    ] {
         all.push((name, keys(&read(&format!("language-{name}.")))));
     }
     let rows = rows();
     let mut missing = Vec::new();
     for (of, keys) in &all {
-        let held = HOLDERS.iter().filter(|(name, _)| name == of).flat_map(|(_, keys)| *keys);
+        let held = HOLDERS
+            .iter()
+            .filter(|(name, _)| name == of)
+            .flat_map(|(_, keys)| *keys);
         let held: BTreeSet<&str> = held.copied().collect();
-        let known: BTreeSet<&str> = rows.iter().filter(|row| row.0 == *of).map(|row| row.2).collect();
-        let open = keys.iter().filter(|key| !held.contains(key.as_str()) && !known.contains(key.as_str()));
+        let known: BTreeSet<&str> = rows
+            .iter()
+            .filter(|row| row.0 == *of)
+            .map(|row| row.2)
+            .collect();
+        let open = keys
+            .iter()
+            .filter(|key| !held.contains(key.as_str()) && !known.contains(key.as_str()));
         missing.extend(open.map(|key| format!("{of}.{key}")));
     }
-    assert!(missing.is_empty(), "say of each whether it counts: {missing:?}");
+    assert!(
+        missing.is_empty(),
+        "say of each whether it counts: {missing:?}"
+    );
 }

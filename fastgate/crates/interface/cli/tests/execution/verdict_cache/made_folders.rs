@@ -75,7 +75,10 @@ fn run(project: &Project, names: &[&str]) -> (usize, i32, Value) {
 #[test]
 fn a_file_in_a_folder_that_a_step_made_new_counts_once_a_test_read_it() {
     let makes = "mkdir -p data/dist; [ -f data/dist/made ] || cp seed/input.txt data/dist/made";
-    for says in [SAID, "reads: ['seed/input.txt']\nwrites: ['data/dist/made']\n"] {
+    for says in [
+        SAID,
+        "reads: ['seed/input.txt']\nwrites: ['data/dist/made']\n",
+    ] {
         let project = project("['make']", &[recipe("make", makes, says)]);
         project.fresh_once("the first run makes the folder");
         project.write("data/dist/made", "bad");
@@ -146,12 +149,10 @@ fn clearing() -> [(&'static str, Vec<(String, String)>); 5] {
     let again = "rm -rf data/dist; mkdir -p data/dist; cat data/input.txt > data/dist/made";
     let nested = "rm -rf data/dist; mkdir -p data/dist/assets/a; cp data/input.txt data/dist/made; \
                   cp data/input.txt data/dist/assets/a/b";
-    let deeper =
-        "reads: ['data/input.txt']\nwrites: ['data/dist/made', 'data/dist/assets/**']\n";
+    let deeper = "reads: ['data/input.txt']\nwrites: ['data/dist/made', 'data/dist/assets/**']\n";
     let linked =
         "rm -rf data/shelf/new; mkdir data/shelf/new; cp data/input.txt data/shelf/new/made";
-    let through =
-        "reads: ['data/input.txt', 'data/shelf/kept.txt']\nwrites: ['data/dist/**']\n";
+    let through = "reads: ['data/input.txt', 'data/shelf/kept.txt']\nwrites: ['data/dist/**']\n";
     let first = "rm -rf data/dist; mkdir data/dist; cp data/input.txt data/dist/one";
     let second = "rm -rf data/dist/two; mkdir data/dist/two; cp data/input.txt data/dist/made";
     let one = "reads: ['data/input.txt']\nwrites: ['data/dist/one']\n";

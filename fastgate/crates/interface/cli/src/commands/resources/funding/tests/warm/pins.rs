@@ -60,7 +60,10 @@ fn a_kept_service_stays_pinned_until_the_receipts_of_its_runs_retire() {
         .claim_service_recovery(&registration)
         .unwrap()
         .unwrap();
-    let mut stale = second.owner("command/1").unwrap().intent("store.db", 1 << 30);
+    let mut stale = second
+        .owner("command/1")
+        .unwrap()
+        .intent("store.db", 1 << 30);
     stale.pin = Some(Pin::for_service(&recorded).unwrap());
     assert_eq!(handles, std::collections::BTreeSet::from([b]));
     queue

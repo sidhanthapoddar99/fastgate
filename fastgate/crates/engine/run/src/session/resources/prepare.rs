@@ -103,11 +103,7 @@ impl Worker<'_> {
         Ok(())
     }
 
-    pub(super) fn seed_key(
-        &self,
-        spec: &ResourceDef,
-        env: &Env,
-    ) -> Result<Option<String>, String> {
+    pub(super) fn seed_key(&self, spec: &ResourceDef, env: &Env) -> Result<Option<String>, String> {
         if spec.cache.is_some() {
             return Ok(None);
         }

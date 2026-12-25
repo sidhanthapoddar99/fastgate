@@ -28,11 +28,23 @@ fn groups() -> Vec<Row> {
         ("Group", "rust", "reads", json!(["notes"]), COUNTS),
         ("Group", "rust", "looks", json!(["notes"]), COUNTS),
         ("Group", "rust", "writes", json!(["api/made"]), COUNTS),
-        ("Group", "rust", "request", json!({ "PORT": "port" }), COUNTS),
+        (
+            "Group",
+            "rust",
+            "request",
+            json!({ "PORT": "port" }),
+            COUNTS,
+        ),
         ("Group", "rust", "env", json!({ "A": "b" }), COUNTS),
         ("Group", "rust", "args", json!({ "word": "b" }), COUNTS),
         ("Group", "rust", "flags", json!(["--test"]), COUNTS),
-        ("Group", "rust", "container-images", json!(["redis:8"]), COUNTS),
+        (
+            "Group",
+            "rust",
+            "container-images",
+            json!(["redis:8"]),
+            COUNTS,
+        ),
         ("Group", "rust", "root", json!("."), COUNTS),
         ("Group", "rust", "wrap", json!(["nice"]), COUNTS),
         ("Group", "rust", "limit", json!("9m"), NEVER),
@@ -47,7 +59,13 @@ fn groups() -> Vec<Row> {
         ("Group", "bun", "isolate", json!(false), COUNTS),
         ("Group", "python", "split", json!(false), COUNTS),
         ("ResourceOptions", "rust", "refresh", json!(true), COUNTS),
-        ("ResourceOptions", "rust", "args", json!({ "size": "big" }), COUNTS),
+        (
+            "ResourceOptions",
+            "rust",
+            "args",
+            json!({ "size": "big" }),
+            COUNTS,
+        ),
         ("ResourceOptions", "rust", "at-once", json!(2), COUNTS),
     ]
 }
@@ -56,7 +74,13 @@ fn customs() -> Vec<Row> {
     vec![
         ("Custom", "rust", "type", json!("check"), COUNTS),
         ("Custom", "rust", "run", json!(["other", "{word}"]), COUNTS),
-        ("Custom", "rust each", "each", json!(["api/src/*.rs"]), COUNTS),
+        (
+            "Custom",
+            "rust each",
+            "each",
+            json!(["api/src/*.rs"]),
+            COUNTS,
+        ),
         ("Custom", "rust", "report", json!("junit"), COUNTS),
         ("Custom", "rust", "description", json!("text"), NEVER),
         ("Custom", "rust", "when", json!("asked"), NEVER),
@@ -66,10 +90,22 @@ fn customs() -> Vec<Row> {
         ("Custom", "rust", "reads", json!(["notes"]), COUNTS),
         ("Custom", "rust", "looks", json!(["notes"]), COUNTS),
         ("Custom", "rust", "writes", json!(["api/made"]), COUNTS),
-        ("Custom", "rust", "request", json!({ "PORT": "port" }), COUNTS),
+        (
+            "Custom",
+            "rust",
+            "request",
+            json!({ "PORT": "port" }),
+            COUNTS,
+        ),
         ("Custom", "rust", "env", json!({ "A": "b" }), COUNTS),
         ("Custom", "rust", "args", json!({ "word": "b" }), COUNTS),
-        ("Custom", "rust", "container-images", json!(["redis:8"]), COUNTS),
+        (
+            "Custom",
+            "rust",
+            "container-images",
+            json!(["redis:8"]),
+            COUNTS,
+        ),
         ("Custom", "rust", "root", json!("api"), COUNTS),
         ("Custom", "rust", "wrap", json!(["nice"]), COUNTS),
         ("Custom", "rust", "limit", json!("9m"), NEVER),
@@ -82,13 +118,31 @@ fn customs() -> Vec<Row> {
 fn boundaries() -> Vec<Row> {
     vec![
         ("Boundary", "rust", "description", json!("text"), NEVER),
-        ("Boundary", "rust", "paths", json!(["api/**", "more/**"]), COUNTS),
+        (
+            "Boundary",
+            "rust",
+            "paths",
+            json!(["api/**", "more/**"]),
+            COUNTS,
+        ),
         ("Boundary", "rust", "uses", json!(["core"]), COUNTS),
         ("Boundary", "rust", "language", Value::Null, COUNTS),
-        ("Boundary", "rust", "platform", json!("wasm32-wasip1"), COUNTS),
+        (
+            "Boundary",
+            "rust",
+            "platform",
+            json!("wasm32-wasip1"),
+            COUNTS,
+        ),
         ("Boundary", "python", "root", json!("."), COUNTS),
         ("Boundary", "rust", "recipes", json!(["make"]), COUNTS),
-        ("Boundary", "rust", "resources", json!(["data.other"]), COUNTS),
+        (
+            "Boundary",
+            "rust",
+            "resources",
+            json!(["data.other"]),
+            COUNTS,
+        ),
         ("Boundary", "rust", "reads", json!(["notes"]), COUNTS),
         ("Boundary", "rust", "env", json!({ "A": "b" }), COUNTS),
         ("Boundary", "rust", "wrap", json!(["nice"]), COUNTS),
@@ -107,22 +161,49 @@ fn own_checks() -> Vec<Row> {
         [
             // Clippy looks at whole packages, so this is for the gate alone.
             (of, "rust", "except", json!(["api/gen/**"]), NEVER),
-            (of, "rust", "flags", json!(["--no-default-features"]), COUNTS),
+            (
+                of,
+                "rust",
+                "flags",
+                json!(["--no-default-features"]),
+                COUNTS,
+            ),
             (of, "rust", "platform", json!("wasm32-wasip1"), COUNTS),
             (of, "rust", "features", json!(["extra"]), COUNTS),
             (of, "rust", "all-targets", json!(false), COUNTS),
             (of, "rust", "no-deps", json!(false), COUNTS),
-            (of, "rust", "also", json!({ "more": { "flags": ["--no-default-features"] } }), COUNTS),
+            (
+                of,
+                "rust",
+                "also",
+                json!({ "more": { "flags": ["--no-default-features"] } }),
+                COUNTS,
+            ),
         ]
     };
-    let mut rows: Vec<Row> = ["Lint", "Typecheck"].into_iter().flat_map(of_rust).collect();
+    let mut rows: Vec<Row> = ["Lint", "Typecheck"]
+        .into_iter()
+        .flat_map(of_rust)
+        .collect();
     rows.extend([
         ("Typecheck", "web", "project", json!("other.json"), COUNTS),
         ("Typecheck", "python", "recipes", json!(["make"]), COUNTS),
         ("Lint", "python", "except", json!(["api/gen/**"]), COUNTS),
         ("Format", "web", "except", json!(["api/gen/**"]), COUNTS),
-        ("Format", "web", "flags", json!(["--no-error-on-unmatched-pattern"]), COUNTS),
-        ("More", "rust", "flags", json!(["--no-default-features"]), COUNTS),
+        (
+            "Format",
+            "web",
+            "flags",
+            json!(["--no-error-on-unmatched-pattern"]),
+            COUNTS,
+        ),
+        (
+            "More",
+            "rust",
+            "flags",
+            json!(["--no-default-features"]),
+            COUNTS,
+        ),
         ("More", "rust", "platform", json!("wasm32-wasip1"), COUNTS),
         ("More", "rust", "features", json!(["extra"]), COUNTS),
     ]);
@@ -147,7 +228,13 @@ fn languages() -> Vec<Row> {
         ("typescript", "bun", "isolate", json!(false), COUNTS),
         ("javascript", "script", "case-limit", json!("9s"), NEVER),
         ("javascript", "script", "runtime", json!("bun"), COUNTS),
-        ("javascript", "script bun", "bunfig", json!("b.toml"), COUNTS),
+        (
+            "javascript",
+            "script bun",
+            "bunfig",
+            json!("b.toml"),
+            COUNTS,
+        ),
         ("javascript", "script bun", "isolate", json!(false), COUNTS),
         ("go", "go", "case-limit", json!("9s"), NEVER),
         ("go", "go", "trimpath", json!(false), COUNTS),
@@ -164,8 +251,20 @@ fn languages() -> Vec<Row> {
         ("Tools", "web", "format", json!("oxfmt@0.20.0"), COUNTS),
         ("Tools", "python", "typecheck", json!("ty"), COUNTS),
         ("Tools", "web", "test", json!("jest"), COUNTS),
-        ("UntypedTools", "script", "lint", json!("oxlint@1.30.0"), COUNTS),
-        ("UntypedTools", "script", "format", json!("oxfmt@0.20.0"), COUNTS),
+        (
+            "UntypedTools",
+            "script",
+            "lint",
+            json!("oxlint@1.30.0"),
+            COUNTS,
+        ),
+        (
+            "UntypedTools",
+            "script",
+            "format",
+            json!("oxfmt@0.20.0"),
+            COUNTS,
+        ),
         ("UntypedTools", "script", "test", json!("jest"), COUNTS),
     ]
 }
@@ -179,14 +278,26 @@ fn wide() -> Vec<Row> {
         ("Checks", "rust", "reuse", json!("whole"), NEVER),
         ("Checks", "rust", "wrap", json!(["nice"]), COUNTS),
         ("Checks", "rust", "env", json!({ "A": "b" }), COUNTS),
-        ("Checks", "rust", "data-names", json!({ "notes": ["make"] }), COUNTS),
+        (
+            "Checks",
+            "rust",
+            "data-names",
+            json!({ "notes": ["make"] }),
+            COUNTS,
+        ),
         ("Variables", "rust", "mode", json!("strict"), COUNTS),
         ("Variables", "rust", "keep", json!(["HOME"]), COUNTS),
         ("Variables", "rust", "remove", json!(["A"]), COUNTS),
         ("Service", "rust", "description", json!("text"), NEVER),
         ("Service", "rust", "depends-on", json!(["other"]), COUNTS),
         ("Service", "rust", "args", json!({ "size": "big" }), COUNTS),
-        ("Service", "rust", "request", json!({ "PORT": "port" }), COUNTS),
+        (
+            "Service",
+            "rust",
+            "request",
+            json!({ "PORT": "port" }),
+            COUNTS,
+        ),
         ("Service", "rust", "env", json!({ "URL": "there" }), COUNTS),
         ("Service", "rust", "run", json!(["store", "again"]), COUNTS),
         ("Service", "rust", "ready", json!(["ask"]), COUNTS),
@@ -205,5 +316,13 @@ fn wide() -> Vec<Row> {
 }
 
 pub(super) fn rows() -> Vec<Row> {
-    [groups(), customs(), boundaries(), own_checks(), languages(), wide()].concat()
+    [
+        groups(),
+        customs(),
+        boundaries(),
+        own_checks(),
+        languages(),
+        wide(),
+    ]
+    .concat()
 }

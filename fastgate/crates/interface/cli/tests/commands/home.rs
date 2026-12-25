@@ -217,7 +217,12 @@ fn over_an_old_settings_file_init_writes_none_and_names_the_version_that_convert
     assert_eq!(doc["home"]["settings_created"], false);
     let said = &doc["diagnostics"][0];
     assert_eq!(said["code"], "FG2060", "{doc:#}");
-    assert!(said["cause"].as_str().is_some_and(|why| why.contains("0.9.0")), "{doc:#}");
+    assert!(
+        said["cause"]
+            .as_str()
+            .is_some_and(|why| why.contains("0.9.0")),
+        "{doc:#}"
+    );
     let kept = std::fs::read_to_string(root.join("fastgate.toml")).expect("read");
     assert_eq!(kept, old);
     assert!(!root.join("fastgate.yaml").exists());
@@ -234,5 +239,10 @@ fn a_command_stops_at_old_settings_and_names_the_version_that_converts_them() {
     assert_eq!(code(&out), 2, "{doc:#}");
     let said = &doc["diagnostics"][0];
     assert_eq!(said["code"], "FG2060", "{doc:#}");
-    assert!(said["cause"].as_str().is_some_and(|why| why.contains("0.9.0")), "{doc:#}");
+    assert!(
+        said["cause"]
+            .as_str()
+            .is_some_and(|why| why.contains("0.9.0")),
+        "{doc:#}"
+    );
 }

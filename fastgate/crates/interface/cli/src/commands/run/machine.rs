@@ -771,9 +771,7 @@ pub(in crate::commands) fn selected_leaves<'a>(
 
 /// The most threads that `targets` can use beside each other. A command that names none uses one.
 pub(super) fn width(loaded: &Loaded, targets: &[String]) -> u32 {
-    let used = |name| {
-        fastgate_run::width::leaf_width(&loaded.config.runs[name].kind)
-    };
+    let used = |name| fastgate_run::width::leaf_width(&loaded.config.runs[name].kind);
     let leaves = selected_leaves(&loaded.config, targets);
     leaves.fold(0, |all, (name, _)| all.saturating_add(used(name)))
 }

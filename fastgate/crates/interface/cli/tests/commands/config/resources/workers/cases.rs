@@ -67,7 +67,10 @@ fn a_cancelled_test_ends_before_its_copy_does() {
 
 #[test]
 fn a_test_that_hangs_ends_at_the_limit_of_its_group_and_gives_its_copy_back() {
-    for (name, run) in [("api.own", "run: [sh, client.sh]\n"), ("api.a", "each: [cases/*.txt]\n")] {
+    for (name, run) in [
+        ("api.own", "run: [sh, client.sh]\n"),
+        ("api.a", "each: [cases/*.txt]\n"),
+    ] {
         fixture(|p, state, env| {
             let api = ".fastgate/boundaries/api.yaml";
             let text = fs::read_to_string(p.dir.path().join(api)).unwrap();

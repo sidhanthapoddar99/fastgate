@@ -186,7 +186,10 @@ fn tests_that_an_option_turns_off_are_not_run() {
     has_no_test(&off);
     let cause = off.0["diagnostics"][0]["cause"].as_str().expect("a cause");
     assert!(cause.contains("`TESTS` is off"), "{cause}");
-    assert!(cause.contains("`configure: { flags: [-DTESTS=ON] }`"), "{cause}");
+    assert!(
+        cause.contains("`configure: { flags: [-DTESTS=ON] }`"),
+        "{cause}"
+    );
     project.config(C, &on);
     passes(&project.run(&["c.unit"]));
 }

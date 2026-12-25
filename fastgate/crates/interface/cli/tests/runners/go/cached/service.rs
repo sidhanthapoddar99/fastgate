@@ -86,13 +86,19 @@ func TestService(t *testing.T) {{
     if matches!(mode, Mode::Script | Mode::ImageScript) {
         fs::write(
             dir.join("check.sh"),
-            format!("set -e\n'{}' run fixture:1\nexec go test ./...\n", docker.display()),
+            format!(
+                "set -e\n'{}' run fixture:1\nexec go test ./...\n",
+                docker.display()
+            ),
         )
         .unwrap();
     } else {
         fs::write(
             dir.join("wrap.sh"),
-            format!("set -e\n'{}' run fixture:1\nexec \"$@\"\n", docker.display()),
+            format!(
+                "set -e\n'{}' run fixture:1\nexec \"$@\"\n",
+                docker.display()
+            ),
         )
         .unwrap();
     }

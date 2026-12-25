@@ -111,7 +111,10 @@ fn ignored_paths_are_compared_with_the_pass_and_frozen_for_why() {
         })
     );
     let id = report["run_id"].as_str().unwrap();
-    for args in [vec!["why", CHECK], vec!["why", CHECK, "--run", id, "--json"]] {
+    for args in [
+        vec!["why", CHECK],
+        vec!["why", CHECK, "--run", id, "--json"],
+    ] {
         let out = project.sample.kept_command().args(&args).output().unwrap();
         let text = String::from_utf8(out.stdout).unwrap();
         assert!(
@@ -125,7 +128,11 @@ fn ignored_paths_are_compared_with_the_pass_and_frozen_for_why() {
                 "{text}"
             );
             let same = project.reused("replacement pass");
-            assert!(target(&same, CHECK)["cache"].get("changed_ignored").is_none());
+            assert!(
+                target(&same, CHECK)["cache"]
+                    .get("changed_ignored")
+                    .is_none()
+            );
         }
     }
 }

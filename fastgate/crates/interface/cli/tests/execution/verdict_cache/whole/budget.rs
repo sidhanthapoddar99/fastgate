@@ -83,10 +83,7 @@ fn a_computed_launch_respects_root_and_nested_fastignore_rules() {
     let p = Project::cargo(&format!("{CARGO}    wrap: [./tool]\n"));
     let tool = "#!/bin/sh\ntool=true\n\"$tool\"\n\"$@\"\n";
     crate::common::write_script(&p.root().join("tool"), tool);
-    p.write(
-        ".gitignore",
-        "/target\n/logs/\n/data/logs/\n/data/other/\n",
-    );
+    p.write(".gitignore", "/target\n/logs/\n/data/logs/\n/data/other/\n");
     p.write(".fastignore", "/logs\n");
     p.write("data/.fastignore", "/other/\n");
     p.write("logs/a", "one");
