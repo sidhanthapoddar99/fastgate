@@ -12,6 +12,7 @@ Fixed
 - `except` covering a whole Cargo package now removes that package from Clippy's lint and type check calls.
 - `fastgate run <boundary>` now leaves out groups with `when: asked`, naming them in one line as `fastgate gate` does, and exits 2 naming them when every group in the boundary has `when: asked` (start them by full name or with `fastgate run --all`).
 - `fastgate lint` and `fastgate typecheck` now run `custom` commands of that kind (`type: lint`, `format`, `typecheck`) alongside built-in checks instead of stopping with FG9014.
+- `fastgate check` now hints when a `custom` check omits `reads` (so it never reuses a pass, unless `reuse: false` is set) and when top-level `recipes` on a boundary do not reach a `custom` check.
 
 ## 0.9.1
 

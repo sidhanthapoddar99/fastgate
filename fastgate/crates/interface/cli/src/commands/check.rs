@@ -4,6 +4,7 @@
 mod absent;
 mod bunfig;
 mod compiled;
+mod custom;
 mod declared;
 mod imports;
 mod reads;
@@ -347,6 +348,7 @@ fn findings_with_look(
     hints.extend(steps::hints(loaded, tracked));
     let runs = loaded.config.runs.keys().map(String::as_str);
     hints.extend(super::recipes::always(loaded, runs));
+    hints.extend(custom::hints(loaded));
     if let Some(look) = look {
         hints.extend(fastgate_run::verdict_cache::trusted_reads_in(loaded, look));
     } else {
