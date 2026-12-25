@@ -132,6 +132,18 @@ impl Loaded {
             let texts = at.value.reads.iter().flatten().chain(&at.value.writes);
             found.extend(texts.map(|at| &at.source));
         }
+        for at in used
+            .services
+            .iter()
+            .filter_map(|name| project.resource.get(name))
+        {
+            found.push(&at.source);
+            found.extend(at.value.inputs.iter().map(|at| &at.source));
+            if let Some(service) = &at.value.service {
+                let texts = service.writes.iter().chain(&service.depends_on);
+                found.extend(texts.map(|at| &at.source));
+            }
+        }
         let boundaries = used.boundaries.iter();
         for at in boundaries.filter_map(|name| project.boundary.get(name)) {
             let def = &at.value;

@@ -13,9 +13,9 @@ pub(super) fn check<'a>(loaded: &Loaded, jobs: impl Iterator<Item = &'a JobId>) 
 }
 
 fn external<'a>(loaded: &Loaded, jobs: impl Iterator<Item = &'a JobId>) -> Option<String> {
-    jobs.flat_map(|id| &loaded.config.runs[id.run_name()].resources)
+    jobs.flat_map(|id| loaded.resource_closure(&loaded.config.runs[id.run_name()].resources))
         .find_map(|name| {
-            let spec = &loaded.project.resource[name].value;
+            let spec = &loaded.project.resource[&name].value;
             let key = if spec.release.is_some() {
                 "release"
             } else if !spec.stop.is_empty() {

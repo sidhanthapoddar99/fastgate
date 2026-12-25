@@ -49,7 +49,7 @@ pub(crate) fn unproved(
     let mut candidates = Vec::new();
     let changed = fastgate_run::verdict_cache::resource_changes(loaded, &changes.paths);
     for (&leaf, parents) in &routes {
-        let resources = &loaded.config.runs[leaf].resources;
+        let resources = loaded.resource_closure(&loaded.config.runs[leaf].resources);
         let path = |name: &String| {
             let file = loaded.resource_path(name);
             fastgate_base::path::slashes(file).unwrap_or_else(|| file.display().to_string())

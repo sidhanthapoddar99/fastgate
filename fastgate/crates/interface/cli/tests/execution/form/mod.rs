@@ -33,6 +33,7 @@ mod variables;
 #[cfg(unix)]
 mod wide_reads;
 mod wrong_green;
+mod wrong_green_form;
 mod wrong_green_ignored;
 mod wrong_green_imports;
 mod wrong_green_recipes;
