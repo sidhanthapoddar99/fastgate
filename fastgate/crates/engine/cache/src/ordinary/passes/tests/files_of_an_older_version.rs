@@ -86,6 +86,7 @@ fn failed() -> VerdictKey {
         selector: SELECTOR.into(),
         parts: BTreeMap::new(),
         environment: BTreeMap::new(),
+        facts: BTreeMap::new(),
     }
 }
 
