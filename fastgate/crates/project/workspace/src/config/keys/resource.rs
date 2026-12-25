@@ -200,29 +200,15 @@ pub struct Bindings<'a> {
 }
 
 impl Bindings<'_> {
-    pub fn expand(&self, mut text: &str) -> Result<String, String> {
-        let mut result = String::new();
-        while let Some(i) = text.find(['{', '}']) {
-            result.push_str(&text[..i]);
-            text = &text[i..];
-            if text.starts_with("{{") || text.starts_with("}}") {
-                result.push_str(&text[..1]);
-                text = &text[2..];
-                continue;
-            }
-            let (key, tail) = text
-                .strip_prefix('{')
-                .and_then(|s| s.split_once('}'))
-                .ok_or("unpaired brace")?;
-            if key == "memory" {
-                let bytes = self
-                    .memory
-                    .ok_or("`{memory}` needs the resource's `memory` key")?;
-                result.push_str(&bytes.to_string());
-                text = tail;
-                continue;
-            }
+    pub fn expand(&self, text: &str) -> Result<String, String> {
+        super::words::expand(text, |key| {
             let value = match key {
+                "memory" => {
+                    let bytes = self
+                        .memory
+                        .ok_or("`{memory}` needs the resource's `memory` key")?;
+                    return Ok(bytes.to_string());
+                }
                 "id" => self.id,
                 "generation" => self.generation,
                 "dir" => self.dir,
@@ -232,11 +218,9 @@ impl Bindings<'_> {
                 "identity" => self.identity,
                 _ => None,
             };
-            result.push_str(value.ok_or("unknown or unavailable resource placeholder")?);
-            text = tail;
-        }
-        result.push_str(text);
-        Ok(result)
+            let value = value.ok_or("unknown or unavailable resource placeholder")?;
+            Ok(value.to_owned())
+        })
     }
 }
 
