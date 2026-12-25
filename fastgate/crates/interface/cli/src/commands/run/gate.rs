@@ -183,10 +183,18 @@ impl Tests<'_> {
     ) -> Result<Outcome, Failure> {
         if !self.left(answered).targets.is_empty() {
             let outcome = self.round(ctx, (queue, lease), answered)?;
-            let look = || self.look(queue, &BTreeSet::new());
-            let again = |answered: Answered| self.round(ctx, (queue, lease), &answered);
+            let hooks = last_round::Hooks {
+                always: |name: &str| fastgate_run::verdict_cache::always_runs(self.loaded, name),
+                look: || self.look(queue, &BTreeSet::new()),
+                again: |answered: Answered| self.round(ctx, (queue, lease), &answered),
+                recheck: |left: &[String]| {
+                    self.with(self.picked, None, |work| {
+                        work.leaves_moved(self.home, left, Stands::Inside)
+                    })
+                },
+            };
             let ctx = coordinator(ctx);
-            return last_round::after(&ctx, outcome, &self.picked.targets, look, again);
+            return last_round::after(&ctx, outcome, &self.picked.targets, hooks);
         }
         // `answered` speaks for the checkout as it was looked at, so it is looked at again only
         // after a process ran that may have written a file.

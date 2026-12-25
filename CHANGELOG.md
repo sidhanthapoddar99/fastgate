@@ -20,6 +20,7 @@ Fixed
 
 - **Recipes and services start on systems that export a shell function,** such as Fedora and Red Hat, whose shells export `which` for everybody. Every recipe ended there with "a tool environment key cannot be carried into the launcher".
 - **A line with `!` in the `paths` of a boundary could stop the gate with exit 3** (`FG4021`), when the file that it takes out belongs to another boundary. Now the checks of that other boundary run, and no error comes.
+- **A cacheable green group that kept no pass in the first round now joins the last round** beside groups whose reused passes were taken back (`FG6036`), instead of ending the run in exit 3. If files keep moving during the last round, the run still refuses green and ends in exit 3.
 
 ## 0.9.0
 

@@ -3,20 +3,41 @@
 //! the files stand still now, so the run starts the target once, at the end.
 //!
 //! It is an ordinary run of the same targets: each of the others is answered by the pass it just
-//! stored. So one that stored none, a red one above all, leaves the run without its last round.
+//! stored. A cacheable target that passed earlier without keeping a pass joins the last round too.
+//! The last round can turn green only when every target it ran keeps a pass that still matches at
+//! the end, so a tree that keeps moving still ends in exit 3.
+
+mod settle;
+#[cfg(test)]
+mod tests;
 
 use super::{Ctx, Diagnostic, Failure, Outcome, again, output_fault};
 use crate::frame::{emit, render};
 use fastgate_diag::codes::run as code;
 use fastgate_run::TargetStatus;
-use fastgate_run::verdict_cache::Answered;
+use fastgate_run::verdict_cache::{Answered, Moved};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use settle::{refuse_green, unsettled, unstored_why};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Callbacks supplied by the coordinator for deciding, running, and verifying a last round.
+pub(in crate::commands::run) struct Hooks<A, L, G, R> {
+    /// Whether `name` always runs (`reuse: false`), so it must never join a last round.
+    pub always: A,
+    /// Looks up which targets have a valid stored pass right after the first round.
+    pub look: L,
+    /// Runs the remaining targets once more with the answers from `look`.
+    pub again: G,
+    /// Re-checks the targets run in the last round at its end to prove they match one quiet tree.
+    pub recheck: R,
+}
 
 /// What a run left that ended without a result for the targets `moved`, and with a pass for every
 /// other one.
 struct First {
     moved: BTreeSet<String>,
+    /// Passed fresh targets whose pass was not stored in the first round.
+    not_stored: BTreeSet<String>,
     /// The rows of the targets that ran, and the steps before them.
     ran: Vec<Value>,
     steps: Vec<Value>,
@@ -44,14 +65,34 @@ impl First {
             })
         };
         let only = !moved.is_empty() && moved.len() == errors.len() && moved.iter().all(told);
-        (document["exit_code"] == 3 && others.iter().all(waits) && only).then_some(Self {
+        if document["exit_code"] != 3 || !others.iter().all(waits) || !only {
+            return None;
+        }
+        let ran: Vec<_> = passed
+            .into_iter()
+            .filter(|row| !crate::runview::reused::is(row))
+            .collect();
+        let not_stored = ran
+            .iter()
+            .filter(|row| unstored_why(row).is_some())
+            .filter_map(|row| row["name"].as_str().map(str::to_owned))
+            .collect();
+        Some(Self {
             moved,
-            ran: passed
-                .into_iter()
-                .filter(|row| !crate::runview::reused::is(row))
-                .collect(),
+            not_stored,
+            ran,
             steps: list("steps"),
         })
+    }
+
+    /// Whether every target in `left` is allowed to run in the last round.
+    fn allows(&self, left: &[String], answered: &Answered, always: &impl Fn(&str) -> bool) -> bool {
+        !left.is_empty()
+            && left.iter().all(|name| {
+                self.moved.contains(name)
+                    || (self.not_stored.contains(name) && !always(name))
+                    || answered.sampled.contains(name)
+            })
     }
 
     /// Shows in the last round's `document` what ran before it, where it only says that a pass
@@ -75,14 +116,19 @@ impl First {
 }
 
 /// The end of a run of `targets` that ended with `outcome`. When it could tell nothing of a target
-/// alone because its answer was taken back, `again` runs what `look` finds no pass for.
-pub(in crate::commands::run) fn after(
+/// alone because its answer was taken back, `hooks.again` runs what `hooks.look` finds no pass for.
+pub(in crate::commands::run) fn after<A, L, G, R>(
     ctx: &Ctx<'_>,
     outcome: Outcome,
     targets: &[String],
-    look: impl FnOnce() -> Answered,
-    again: impl FnOnce(Answered) -> Result<Outcome, Failure>,
-) -> Result<Outcome, Failure> {
+    hooks: Hooks<A, L, G, R>,
+) -> Result<Outcome, Failure>
+where
+    A: Fn(&str) -> bool,
+    L: FnOnce() -> Answered,
+    G: FnOnce(Answered) -> Result<Outcome, Failure>,
+    R: FnOnce(&[String]) -> BTreeMap<String, Moved>,
+{
     if outcome.exit_code(ctx.json) != 3 {
         return Ok(outcome);
     }
@@ -90,13 +136,24 @@ pub(in crate::commands::run) fn after(
     let Some(first) = First::of(&document(ctx, &printed)?) else {
         return Ok(Outcome::supervised(printed));
     };
-    let answered = look();
+    let answered = (hooks.look)();
     let left = answered.left(targets);
-    if left.is_empty() || !left.iter().all(|name| first.moved.contains(name)) {
+    if !first.allows(&left, &answered, &hooks.always) {
         return Ok(Outcome::supervised(printed));
     }
-    let last = again(answered)?;
-    ended(ctx, last, &left, |document| first.complete(document))
+    let (moved, extra): (Vec<_>, Vec<_>) = left
+        .iter()
+        .cloned()
+        .partition(|name| first.moved.contains(name));
+    let last = (hooks.again)(answered)?;
+    let mut printed = emit::result(ctx.json, &ctx.path[0], Ok(last));
+    let mut doc = document(ctx, &printed)?;
+    first.complete(&mut doc);
+    if let Some((refused, diags)) = unsettled(&doc, &left, hooks.recheck) {
+        refuse_green(ctx, &mut printed, &mut doc, &refused, &diags)?;
+        return Ok(Outcome::supervised(printed));
+    }
+    finish_document(ctx, printed, doc, &said(&moved, &extra))
 }
 
 /// The `outcome` of the last round, which started `left` once more, with what `complete` adds.
@@ -106,19 +163,27 @@ pub(in crate::commands::run) fn ended(
     left: &[String],
     complete: impl FnOnce(&mut Value),
 ) -> Result<Outcome, Failure> {
-    let mut printed = emit::result(ctx.json, &ctx.path[0], Ok(outcome));
-    let mut document = document(ctx, &printed)?;
-    complete(&mut document);
-    let said = said(left);
-    if let Some(diagnostics) = document["diagnostics"].as_array_mut() {
-        diagnostics.push(serde_json::to_value(render::json(&said)).map_err(output_fault)?);
+    let printed = emit::result(ctx.json, &ctx.path[0], Ok(outcome));
+    let mut doc = document(ctx, &printed)?;
+    complete(&mut doc);
+    finish_document(ctx, printed, doc, &said(left, &[]))
+}
+
+fn finish_document(
+    ctx: &Ctx<'_>,
+    mut printed: emit::Printed,
+    mut doc: Value,
+    warning: &Diagnostic,
+) -> Result<Outcome, Failure> {
+    if let Some(diagnostics) = doc["diagnostics"].as_array_mut() {
+        diagnostics.push(serde_json::to_value(render::json(warning)).map_err(output_fault)?);
     }
     if ctx.json {
         printed.stdout =
-            emit::bounded_run_json(&mut document, emit::JOB_REPORT_LIMIT).map_err(output_fault)?;
+            emit::bounded_run_json(&mut doc, emit::JOB_REPORT_LIMIT).map_err(output_fault)?;
     } else {
-        printed.stderr.push_str(&render::text(&said));
-        printed.run_document = Some(document);
+        printed.stderr.push_str(&render::text(warning));
+        printed.run_document = Some(doc);
     }
     Ok(Outcome::supervised(printed))
 }
@@ -130,66 +195,28 @@ fn document(ctx: &Ctx<'_>, printed: &emit::Printed) -> Result<Value, Failure> {
     Ok(printed.run_document.clone().unwrap_or_default())
 }
 
-fn said(left: &[String]) -> Diagnostic {
-    let names: Vec<_> = left.iter().map(|name| format!("`{name}`")).collect();
-    let (names, were) = (
-        names.join(", "),
-        if left.len() == 1 { "was" } else { "were" },
-    );
+fn said(moved: &[String], extra: &[String]) -> Diagnostic {
+    let list = |names: &[String]| {
+        names
+            .iter()
+            .map(|name| format!("`{name}`"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let moved_names = list(moved);
+    let were = if moved.len() == 1 { "was" } else { "were" };
+    let tail = if extra.is_empty() {
+        String::new()
+    } else {
+        format!(", along with {}, which kept no pass earlier", list(extra))
+    };
     Diagnostic::warning(
         &code::REUSED_PASS_MOVED,
         format!(
-            "{names} {were} answered from the last pass, and then a file that the pass rests on \
-             changed while the rest of the run went on. So the run started {names} at the end"
+            "{moved_names} {were} answered from the last pass, and then a file that the pass \
+             rests on changed while the rest of the run went on. So the run started \
+             {moved_names} at the end{tail}"
         ),
     )
     .next("fastgate explain FG6036")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{First, again};
-    use serde_json::{Value, json};
-
-    /// A report with each target's status, and with each thing said: its code, how severe it is, and
-    /// of which target.
-    fn report(rows: &[(&str, &str)], said: &[(&str, &str, &str)]) -> Value {
-        let rows = rows.iter();
-        let rows = rows.map(|(name, status)| json!({"name": name, "status": status}));
-        let said = said.iter().map(
-            |(code, severity, target)| json!({"code": code, "severity": severity, "cause": again::answered(target)}),
-        );
-        json!({
-            "exit_code": 3,
-            "targets": rows.collect::<Vec<_>>(),
-            "diagnostics": said.collect::<Vec<_>>(),
-        })
-    }
-
-    /// A red target that ran once more could be green by luck.
-    #[test]
-    fn only_an_answer_that_was_taken_back_gets_a_last_round() {
-        let moved = ("FG6036", "error", "t");
-        let all = [("w", "passed"), ("t", "not_run")];
-        let warned = ("FG6038", "warning", "w");
-        let first = First::of(&report(&all, &[moved, warned])).expect("a round");
-        assert_eq!(first.moved, ["t".to_owned()].into());
-        assert_eq!(first.ran.len(), 1);
-        for (rows, said) in [
-            (&[("w", "failed"), ("t", "not_run")][..], &[moved][..]),
-            (&[("w", "no_tests"), ("t", "not_run")], &[moved]),
-            (&all, &[moved, ("FG8011", "error", "t")]),
-            (&[("w", "passed"), ("t", "passed")], &[moved]),
-            // Nobody says why it has no result, or that is said of another one.
-            (&all, &[]),
-            (&all, &[("FG6036", "warning", "t")]),
-            (&all, &[("FG6036", "error", "w")]),
-            (&[("w", "not_run"), ("t", "not_run")], &[moved]),
-        ] {
-            assert!(
-                First::of(&report(rows, said)).is_none(),
-                "{rows:?} {said:?}"
-            );
-        }
-    }
 }

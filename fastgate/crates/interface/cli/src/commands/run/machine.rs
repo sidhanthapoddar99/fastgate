@@ -562,25 +562,30 @@ pub(super) fn launch(
     if work.audit {
         return Ok(outcome);
     }
-    let look = || work.look(home, queue, |_| {});
-    last_round::after(ctx, outcome, &work.picked.targets, look, |answered| {
-        let run_id = super::new_run_id(std::time::SystemTime::now());
-        let shown = super::Stream {
-            loaded: work.loaded,
-            home,
-            project: work.project,
-            run_id: &run_id,
-            picked: work.picked,
-            filter: work.filter,
-            log: work.args.and_then(super::log_flag),
-        };
-        super::show_run(ctx, shown);
-        let work = Work {
-            run_id: &run_id,
-            ..*work
-        };
-        round(ctx, (home, queue), &work, answered, None)
-    })
+    let hooks = last_round::Hooks {
+        always: |name: &str| fastgate_run::verdict_cache::always_runs(work.loaded, name),
+        look: || work.look(home, queue, |_| {}),
+        again: |answered| {
+            let run_id = super::new_run_id(std::time::SystemTime::now());
+            let shown = super::Stream {
+                loaded: work.loaded,
+                home,
+                project: work.project,
+                run_id: &run_id,
+                picked: work.picked,
+                filter: work.filter,
+                log: work.args.and_then(super::log_flag),
+            };
+            super::show_run(ctx, shown);
+            let work = Work {
+                run_id: &run_id,
+                ..*work
+            };
+            round(ctx, (home, queue), &work, answered, None)
+        },
+        recheck: |left: &[String]| work.leaves_moved(home, left, super::Stands::Outside),
+    };
+    last_round::after(ctx, outcome, &work.picked.targets, hooks)
 }
 
 /// Runs what `answered`, the look of a moment ago, leaves of the picked targets.

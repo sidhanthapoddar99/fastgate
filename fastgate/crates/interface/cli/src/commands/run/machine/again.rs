@@ -125,7 +125,22 @@ impl Work<'_> {
         home: &Home,
         stands: Stands,
     ) -> BTreeMap<String, Moved> {
-        let leaves = self.picked.targets.clone();
+        self.leaves_moved(home, &self.picked.targets, stands)
+    }
+
+    /// Those of `targets` whose stored pass no longer matches right now. Multi-part targets expand
+    /// to their leaves.
+    pub(in crate::commands::run) fn leaves_moved(
+        &self,
+        home: &Home,
+        targets: &[String],
+        stands: Stands,
+    ) -> BTreeMap<String, Moved> {
+        let leaves: Vec<String> = targets
+            .iter()
+            .flat_map(|name| self.loaded.config.execution_names(name))
+            .map(str::to_owned)
+            .collect();
         match self.looking_from(home) {
             Some(dir) => self.moved(home, &dir, leaves, (None, stands)),
             None => leaves
