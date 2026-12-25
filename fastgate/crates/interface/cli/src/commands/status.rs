@@ -25,7 +25,7 @@ pub(crate) const SPEC: Spec = Spec {
         examples: &[
             Example {
                 run: "fastgate status",
-                does: "The last recorded result of each target in this worktree",
+                does: "The last recorded result of each check in this worktree",
             },
             Example {
                 run: "fastgate status --machine --json --runs 1000 --activity 7",
@@ -66,11 +66,11 @@ fn command() -> Command {
     Command::new("status")
         .about("Show this worktree's last results, or the machine's live status")
         .long_about(
-            "Show each configured target's last recorded result in this worktree, with its start \
+            "Show the last recorded result of each check in this worktree, with its start \
              time, filter and paths changed against the recorded Git commit. With --machine, \
              show the machine status document the live view draws: the queue's leases and waiting \
              runs with why each waits, the machine's CPU, memory, pressure and swap, fastgate's \
-             own share from its runs' slices, recent results and per-target times from the store, \
+             own share from its runs' slices, recent results and the times of each check from the store, \
              per-project numbers and cached suggestions, the config in force here, and what \
              fastgate can use on this machine. A part that could not be read says unknown and why, \
              never 0 or idle. It \

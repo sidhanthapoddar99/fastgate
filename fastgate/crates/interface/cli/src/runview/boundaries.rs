@@ -31,7 +31,7 @@ pub(super) fn explicit(
                 .cloned(),
         );
         if selected.len() == old {
-            let cause = format!("boundary `{name}` has no test target");
+            let cause = format!("boundary `{name}` has no tests");
             return Err(Diagnostic::error(&UNKNOWN_TARGET, cause).into());
         }
     }

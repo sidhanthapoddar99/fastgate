@@ -38,7 +38,7 @@ fn a_pipe_gets_the_agent_lines_and_the_log_holds_the_whole_run() {
     assert!(
         lines
             .iter()
-            .any(|l| l.starts_with("fastgate run: green · 1 target · 1 case")),
+            .any(|l| l.starts_with("fastgate run: green · 1 check · 1 case")),
         "{text}"
     );
     let log = named_log(&out);
@@ -94,7 +94,7 @@ fn a_red_run_names_its_failure_and_the_next_step_within_its_lines() {
     assert!(
         lines
             .iter()
-            .any(|l| l.starts_with("fastgate run: red · 1 of 2 targets failed")),
+            .any(|l| l.starts_with("fastgate run: red · 1 of 2 checks failed")),
         "{text}"
     );
     assert!(lines.iter().any(|l| l.starts_with("✗ bad bad")), "{text}");

@@ -34,7 +34,7 @@ impl<'a> Role<'a> {
         let changed = || {
             Diagnostic::error(
                 &code::CANNOT_START,
-                "selected targets changed while the run waited",
+                "the selected checks changed while the run waited",
             )
         };
         if !plan.matches_run_selection(selected) {
@@ -167,7 +167,7 @@ fn gate_and_native_plans_cannot_be_run_workers() {
         assert_eq!(failure.0[0].code.id, code::CANNOT_START.id);
         assert_eq!(
             failure.0[0].cause,
-            "selected targets changed while the run waited"
+            "the selected checks changed while the run waited"
         );
         assert_eq!(selection, ["t"]);
     }

@@ -494,7 +494,7 @@ fn an_edit_to_an_ignored_file_while_the_run_waits_ends_it() {
         let ran = usize::from(!edits);
         assert_eq!((ended, project.ran()), (exit, 3 + ran), "{report}");
         let said = report.to_string();
-        let changed = said.contains("selected targets changed while the run waited");
+        let changed = said.contains("the selected checks changed while the run waited");
         assert_eq!(changed, edits, "{report}");
     }
 }

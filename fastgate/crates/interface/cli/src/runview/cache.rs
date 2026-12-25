@@ -49,7 +49,7 @@ pub(crate) fn unused_passes(doc: &Value) -> Option<String> {
     let ran = match held[..] {
         [] => return None,
         [(name, _)] => format!("`{name}` ran although its pass matches"),
-        _ => format!("{} targets ran although their passes match", held.len()),
+        _ => format!("{} checks ran although their passes match", held.len()),
     };
     let why: BTreeSet<_> = held.iter().map(|(_, why)| *why).collect();
     let why = why.into_iter().collect::<Vec<_>>().join("; ");
@@ -86,10 +86,10 @@ mod tests {
         assert_eq!(
             said(&two).as_deref(),
             Some(
-                "2 targets ran although their passes match: commit `fastgate.toml` before relying on its boundaries"
+                "2 checks ran although their passes match: commit `fastgate.toml` before relying on its boundaries"
             )
         );
         let split = json!({"name": "all", "parts": two});
-        assert!(said(&[split]).is_some_and(|said| said.starts_with("2 targets")));
+        assert!(said(&[split]).is_some_and(|said| said.starts_with("2 checks")));
     }
 }

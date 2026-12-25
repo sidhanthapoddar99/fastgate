@@ -68,10 +68,14 @@ pub(super) fn command() -> Command {
              file that a person made is written over. The way is: read what it shows, --write, \
              `fastgate check`, `fastgate gate --all`, --remove-old, and a commit.",
         )
-        .arg(config_file_arg())
+        .arg(config_file_arg().help(
+            "The old project file to read [default: the first fastgate.toml in this folder or \
+             above, up to the checkout root]",
+        ))
         .arg(
             Arg::new("global")
                 .long("global")
+                .visible_alias("home")
                 .action(ArgAction::SetTrue)
                 .conflicts_with_all(["config", "remove-old"])
                 .help("Do it for the settings of this computer, ~/.fastgate/fastgate.toml")

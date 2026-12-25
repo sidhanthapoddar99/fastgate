@@ -210,7 +210,7 @@ pub(in crate::commands::run) fn check(
                 target.take_back(&leaf, refusal(&leaf, moved));
                 if let Some(note) = notes.get_mut(&leaf) {
                     note.state = fastgate_cache::ordinary::VerdictState::Fresh;
-                    note.why = "its files changed while the run's other targets ran".into();
+                    note.why = "its files changed while the run's other checks ran".into();
                 }
             }
         }

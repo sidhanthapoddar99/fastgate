@@ -44,7 +44,7 @@ fn a_terminal_gets_the_live_view_and_no_color_the_same_lines_plainly() {
         !shown.contains('\u{1b}'),
         "no colour and no redraws: {shown:?}"
     );
-    for want in ["Selected 1 target in", " ✓ t ", "Passed 1 target in"] {
+    for want in ["Selected 1 check in", " ✓ t ", "Passed 1 check in"] {
         assert!(shown.contains(want), "no `{want}` in:\n{shown}");
     }
     assert!(
@@ -88,7 +88,7 @@ fn a_red_run_on_a_terminal_marks_the_failed_target_and_names_the_next_step() {
     let want = [
         " ✗ bad 1 case, 1 failed",
         " ✓ ok",
-        "Failed 1 of 2 targets in",
+        "Failed 1 of 2 checks in",
         "next: ",
     ];
     for want in want {
@@ -114,8 +114,8 @@ fn a_gate_on_a_terminal_shows_its_targets_before_its_report() {
     let colour = [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")];
     let (code, shown) = on_a_terminal(&s, &["gate", "--all"], &colour, Some(100));
     assert_eq!(code, Some(0), "{shown}");
-    let selected = shown.find("every default and affected target");
-    let running = shown.find("0/1 target").expect("the board");
+    let selected = shown.find("the whole project");
+    let running = shown.find("0/1 check").expect("the board");
     assert!(selected.is_some_and(|at| at < running), "{shown:?}");
     let report = shown.rfind("test: passed").expect("the report");
     assert!(running < report, "{shown:?}");

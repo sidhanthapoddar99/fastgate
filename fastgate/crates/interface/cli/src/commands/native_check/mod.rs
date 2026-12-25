@@ -93,7 +93,7 @@ pub(super) const EXITS: &[(u8, &str)] = &[
     (1, "a tool reported findings that fail the check"),
     (
         2,
-        "a config or usage error, including an unknown base or unit",
+        "a config or usage error, including an unknown base or check",
     ),
     (3, "a selected check could not run"),
     (130, "the foreground user interrupted the check"),
@@ -108,15 +108,15 @@ pub(super) fn command(kind: Kind) -> Command {
                 .default_value("HEAD")
                 .help("Compare with the merge base of this Git ref and HEAD"),
         )
-        .arg(Arg::new("target").value_name("TARGET").help(format!(
-            "Limit the check to this native {} unit",
-            kind.label()
+        .arg(Arg::new("target").value_name("CHECK").help(format!(
+            "Run only this check, such as `api.{}`",
+            kind.name()
         )))
         .arg(
             Arg::new("no-cache")
                 .long("no-cache")
                 .action(ArgAction::SetTrue)
-                .help("Run every unit fresh, also an unchanged one, and use no answer from mypy's cache. It saves no pass"),
+                .help("Run every check fresh, also an unchanged one, and use no answer from mypy's cache. It saves no pass"),
         )
         .args(load_args())
         .arg(set_arg())

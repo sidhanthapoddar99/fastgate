@@ -346,7 +346,7 @@ impl Work<'_, '_> {
             return row;
         };
         let why = format!(
-            "the lint Clippy inputs that typecheck used changed before the {} rung ended: {what}",
+            "the lint Clippy inputs that typecheck used changed before {} ended: {what}",
             row.step.name()
         );
         Row::outcome(row.step, Err(native_check::drift(why)), start.elapsed())

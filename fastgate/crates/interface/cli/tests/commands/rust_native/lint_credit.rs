@@ -223,7 +223,7 @@ fn withdrawn(sample: &Sample) {
     let diagnostics = rung["details"]["diagnostics"].to_string();
     assert!(diagnostics.contains("FG9013"), "{rung}");
     assert!(
-        diagnostics.contains("changed before the typecheck rung ended: ")
+        diagnostics.contains("changed before typecheck ended: ")
             && diagnostics.contains("src/child.rs"),
         "{rung}"
     );

@@ -1,5 +1,5 @@
-//! `fastgate plan`: what a run would do and why. Each target with its reasons, its tier and its
-//! last time; `--explain <path>` shows what one path selects.
+//! `fastgate plan`: what a run would do and why. Each check with its reasons and its last time;
+//! `--explain <path>` shows what one path selects.
 
 use super::load_args::{CONFIG_VARS, load_args, set_arg};
 use super::native_check::pick::ChangedConfigs;
@@ -9,11 +9,12 @@ use crate::runview;
 use crate::selection::unseen::{Seen, Sight};
 use crate::selection::{self, Times, json, opt_in, text};
 use clap::{Arg, ArgMatches, Command};
-use fastgate_diag::{Diagnostic, codes::cli as cli_code, codes::lint as lint_code};
+use fastgate_diag::{Diagnostic, codes::cli as cli_code};
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Hidden;
 use fastgate_workspace::select::{
-    Changes, Compiled, Fate, PathTrace, Place, Plan, Rung, explain, for_rung, full, select,
+    Changes, Compiled, Fate, PathTrace, Place, Plan, Rung, SelectionKind, Target, explain,
+    for_rung, full, select,
 };
 use std::path::Path;
 
@@ -28,15 +29,15 @@ pub(crate) const SPEC: Spec = Spec {
         examples: &[
             Example {
                 run: "fastgate plan",
-                does: "The full run: every default target, with its tier and last time",
+                does: "The full run: each check that it takes, with its last time",
             },
             Example {
                 run: "fastgate plan --changed main",
-                does: "The targets the changes since the merge base with main reach, and why",
+                does: "The tests that the changes since the merge base with main reach, and why",
             },
             Example {
                 run: "fastgate plan --explain src/lib.rs --rung test --config .fastgate/fastgate.yaml --case-limit 1m --limit 30m --set checks.fail-fast=false",
-                does: "The test targets one path selects and why, from a named project file with options set over it",
+                does: "The tests that one path selects and why, from a named project file with options set over it",
             },
         ],
         failing: &[
@@ -45,12 +46,8 @@ pub(crate) const SPEC: Spec = Spec {
                 does: "Exit 2: the ref names no commit",
             },
             Example {
-                run: "fastgate plan --config missing.toml",
+                run: "fastgate plan --config missing.yaml",
                 does: "Exit 2: the project file does not exist",
-            },
-            Example {
-                run: "fastgate plan --rung lint",
-                does: "Exit 3: the project has no lint that a change can select, so no plan could be made",
             },
         ],
         related: &["check", "help selection"],
@@ -62,7 +59,7 @@ pub(crate) const SPEC: Spec = Spec {
             (2, "a config error, an unknown ref, or no merge base"),
             (
                 3,
-                "git failed, so the changes are unknown; the plan must run every default target and the config has none (FG4020); or a lint, format or typecheck rung has no unit that a change can select (FG9014)",
+                "git failed, so the changes are unknown, or the full run has no test to take (FG4020)",
             ),
         ],
         schema: Some(include_str!("../../../../../schemas/commands/plan.json")),
@@ -73,10 +70,10 @@ pub(crate) const SPEC: Spec = Spec {
 };
 
 /// The command's long help.
-const ABOUT: &str = "Show the targets a run would check, each with the reasons that chose it (the \
+const ABOUT: &str = "Show the checks that a run would take, each with the reasons that chose it (the \
     changed path, its boundary, and each boundary that `uses` it) and its last time. Cargo can \
-    narrow a selected Rust target. Without --changed, the full run: every default target. No test \
-    or check target runs.";
+    narrow a selected Rust check. Without --changed, the full run: every check but those with \
+    `when: change` or `when: asked`. Nothing runs.";
 
 fn command() -> Command {
     Command::new("plan")
@@ -98,10 +95,10 @@ fn command() -> Command {
         .arg(
             Arg::new("rung")
                 .long("rung")
-                .value_name("RUNG")
+                .value_name("KIND")
                 .value_parser(["test", "lint", "format", "typecheck", "check"])
                 .default_value("test")
-                .help("The gate rung to plan: the test targets, or the lint, format, typecheck or check units that the changes select"),
+                .help("The kind of check to plan: the tests, or the lint, format, type check or own commands of the type `check` that the changes select"),
         )
         .args(load_args())
         .arg(set_arg())
@@ -118,22 +115,28 @@ fn rung(m: &ArgMatches) -> Rung {
     }
 }
 
-/// `Err` when a check rung has no unit that follows or reads anything: no change could select one,
-/// and the empty plan would read as a pass.
-fn plannable(compiled: &Compiled, rung: Rung, word: &str) -> Result<(), Failure> {
-    let selectable = compiled.model().targets.values().any(|t| {
-        t.rung == rung
-            && t.selection != fastgate_workspace::select::SelectionKind::OptIn
-            && (!t.follows.is_empty() || !t.reads.is_empty())
-    });
-    if rung == Rung::Test || selectable {
-        return Ok(());
-    }
-    let why = format!("the config has no {word} unit that a change can select");
-    Err(Failure::from(Diagnostic::error(
-        &lint_code::NO_CHECK_CONFIG,
-        why,
-    )))
+/// Whether `rung` has a check that a change can select, one that follows or reads something. The
+/// test rung answers for itself.
+fn plannable(compiled: &Compiled, rung: Rung) -> bool {
+    let mut targets = compiled.model().targets.values();
+    rung == Rung::Test
+        || targets.any(|t| by_itself(t, rung) && (!t.follows.is_empty() || !t.reads.is_empty()))
+}
+
+fn by_itself(target: &Target, rung: Rung) -> bool {
+    target.rung == rung && target.selection != SelectionKind::OptIn
+}
+
+/// Says that `rung` has nothing to check, because an empty plan alone would read as a pass.
+fn nothing_to_check(rung: Rung) -> String {
+    let kind = match rung {
+        Rung::Test => "test",
+        Rung::Lint => "lint",
+        Rung::Format => "format check",
+        Rung::Typecheck => "type check",
+        Rung::Check => "command of the type `check`",
+    };
+    format!("nothing to check: the project has no {kind} that a change can select\n")
 }
 
 fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
@@ -145,25 +148,21 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let compiled = &loaded.compiled;
     let mut warnings = loaded.warnings.clone();
     let word = m.get_one::<String>("rung").map_or("test", String::as_str);
-    let declared = loaded
-        .config
-        .external
-        .iter()
-        .flat_map(|root| &root.targets)
-        .any(|name| {
-            compiled.model().targets.get(name).is_some_and(|target| {
-                target.rung == rung(m)
-                    && target.selection != fastgate_workspace::select::SelectionKind::OptIn
-            })
-        });
-    if !declared {
-        plannable(compiled, rung(m), word)?;
-    }
+    let mut declared = loaded.config.external.iter().flat_map(|root| &root.targets);
+    let targets = &compiled.model().targets;
+    let empty = !plannable(compiled, rung(m))
+        && !declared.any(|name| targets.get(name).is_some_and(|t| by_itself(t, rung(m))));
     if let Some(path) = m.get_one::<String>("explain") {
         let place = place(&loaded.root, path)?;
-        return Ok(explained(&loaded, path, &place, rung(m))?
+        return Ok(explained(&loaded, path, &place, (rung(m), empty))?
             .field("root", &loaded.root)
             .field("rung", m.get_one::<String>("rung"))
+            .diagnostics(warnings));
+    }
+    if empty && !m.contains_id("changed") {
+        return Ok(without_checks(&loaded, rung(m), word)
+            .field("root", &loaded.root)
+            .field("rung", word)
             .diagnostics(warnings));
     }
     let mut made = made(&loaded, compiled, m)?;
@@ -180,9 +179,9 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         rung(m),
     ));
     if let Some(word) = m.get_one::<String>("rung").filter(|r| *r != "test") {
-        made.header = format!("{}, {word} units only", made.header);
+        made.header = format!("{}, {word} only", made.header);
     }
-    let mut o = outcome(&loaded, &made, rung(m), word)
+    let mut o = outcome(&loaded, &made, (rung(m), empty), word)
         .field("root", &loaded.root)
         .field("rung", m.get_one::<String>("rung"))
         .field("base", made.base)
@@ -460,7 +459,12 @@ fn with_unseen(
     (plan, seen, none)
 }
 
-fn explained(loaded: &Loaded, path: &str, place: &Place, rung: Rung) -> Result<Outcome, Failure> {
+fn explained(
+    loaded: &Loaded,
+    path: &str,
+    place: &Place,
+    (rung, empty): (Rung, bool),
+) -> Result<Outcome, Failure> {
     let compiled = &loaded.compiled;
     let plan = explain(compiled, place)?;
     let changes = match place {
@@ -488,23 +492,30 @@ fn explained(loaded: &Loaded, path: &str, place: &Place, rung: Rung) -> Result<O
     }
     let (times, mut warnings) = times_of(loaded, &plan);
     let names: Vec<_> = plan.run_names().map(str::to_owned).collect();
-    warnings.extend(selection::boundaries::warnings(loaded, &names, None, || {
-        fastgate_workspace::git::Repo::open_kept(&loaded.root)
-    })?);
+    warnings.extend(selection::boundaries::warnings(
+        loaded,
+        &names,
+        None,
+        || fastgate_workspace::git::Repo::open_kept(&loaded.root),
+    )?);
     let mut body = text::trace(&plan.paths[0]);
     body.push('\n');
-    body.push_str(&text::plan(
-        compiled,
-        &times,
-        &plan,
-        &format!("for `{path}` alone"),
-    ));
+    let header = format!("for `{path}` alone");
+    body.push_str(&planned(&times, &plan, &header, (rung, empty)));
     let mut o = Outcome::new().text(body).diagnostics(warnings);
     for (key, value) in json::plan(compiled, &times, &plan) {
         o = o.field(key, value);
     }
     Ok(o.field("base", None::<String>)
         .field("skipped_untracked", None::<usize>))
+}
+
+/// The plan as text, or that the project has nothing to plan on this rung.
+fn planned(times: &Times, plan: &Plan, header: &str, (rung, empty): (Rung, bool)) -> String {
+    match empty && plan.run.is_empty() {
+        true => nothing_to_check(rung),
+        false => text::plan(times, plan, header),
+    }
 }
 
 /// The run times of every target the plan names, from the history.
@@ -516,16 +527,30 @@ fn times_of(loaded: &Loaded, plan: &Plan) -> (Times, Vec<Diagnostic>) {
     runview::last_times(loaded, names.map(|p| p.name.as_str()))
 }
 
-fn outcome(loaded: &Loaded, made: &Made, rung: Rung, word: &str) -> Outcome {
+/// The full run of a rung that has nothing to check.
+fn without_checks(loaded: &Loaded, rung: Rung, word: &str) -> Outcome {
+    let left_out = opt_in::left_out(loaded, std::iter::empty(), rung);
+    let mut body = nothing_to_check(rung);
+    body.push_str(&opt_in::text(&left_out, word));
+    let mut o = Outcome::new().text(body);
+    for (key, value) in json::nothing() {
+        o = o.field(key, value);
+    }
+    o.field("base", None::<String>)
+        .field("skipped_untracked", None::<usize>)
+        .field("opt_in", opt_in::json(&left_out))
+}
+
+fn outcome(loaded: &Loaded, made: &Made, (rung, empty): (Rung, bool), word: &str) -> Outcome {
     let compiled = &loaded.compiled;
     let (times, warnings) = times_of(loaded, &made.plan);
-    let mut body = text::plan(compiled, &times, &made.plan, &made.header);
+    let mut body = planned(&times, &made.plan, &made.header, (rung, empty));
     if let Some(n) = made.skipped_untracked.filter(|n| *n > 0) {
         body.push_str(&format!(
             "\n{n} untracked path(s) left out, because `.fastignore` names them\n"
         ));
     }
-    let left_out = opt_in::left_out(loaded, &made.plan, rung);
+    let left_out = opt_in::left_out(loaded, made.plan.run_names(), rung);
     body.push_str(&opt_in::text(&left_out, word));
     let runs = made.plan.run.iter().map(|planned| planned.name.as_str());
     for told in super::recipes::always(loaded, runs) {
@@ -565,7 +590,7 @@ mod tests {
     #[test]
     fn an_opt_in_checker_does_not_make_a_changed_plan_runnable() {
         use fastgate_diag::Location;
-        use fastgate_workspace::select::{Model, Pattern, SelectionKind, Target};
+        use fastgate_workspace::select::{Model, Pattern};
 
         let source = Location::file("fastgate.toml");
         let unit = Target {
@@ -590,7 +615,7 @@ mod tests {
             ..Model::default()
         };
         let compiled = Compiled::new(model).expect("valid check unit");
-        assert!(plannable(&compiled, Rung::Lint, "lint").is_err());
+        assert!(!plannable(&compiled, Rung::Lint));
     }
 }
 

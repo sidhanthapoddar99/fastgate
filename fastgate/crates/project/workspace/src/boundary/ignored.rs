@@ -157,6 +157,12 @@ fn project_file(name: &str) -> bool {
         || packages.into_iter().flatten().any(|known| *known == name)
 }
 
+/// Whether its own name says that a file is a document, such as a README or a licence. The other
+/// docs are data and pictures below a folder `docs`, and a test may read one.
+pub fn is_document(path: &str) -> bool {
+    doc_name(path.rsplit('/').next().unwrap_or(path))
+}
+
 fn doc_name(name: &str) -> bool {
     let (stem, extension) = name.rsplit_once('.').unwrap_or((name, ""));
     let among = |word: &str, set: &[&str]| set.iter().any(|base| word.eq_ignore_ascii_case(base));

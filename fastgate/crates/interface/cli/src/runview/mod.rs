@@ -129,11 +129,11 @@ pub(crate) fn named(loaded: &Loaded, names: &[String]) -> Result<Picked, Failure
     let known: Vec<String> = loaded.config.runs.keys().cloned().collect();
     let mut faults = Vec::new();
     for n in names.iter().filter(|n| !known.contains(n)) {
-        let mut d = Diagnostic::error(&code::UNKNOWN_TARGET, format!("no target is named `{n}`"));
+        let mut d = Diagnostic::error(&code::UNKNOWN_TARGET, format!("no check is named `{n}`"));
         if let Some(close) = crate::frame::suggest::closest(n, &known) {
             d = d.note(format!("closest: {close}"));
         } else if known.len() <= MOST_NAMED {
-            d = d.note(format!("the targets are: {}", known.join(", ")));
+            d = d.note(format!("the checks are: {}", known.join(", ")));
         }
         faults.push(d);
     }
@@ -150,7 +150,10 @@ pub(crate) fn named(loaded: &Loaded, names: &[String]) -> Result<Picked, Failure
     let mut seen = std::collections::BTreeSet::new();
     let targets: Vec<String> = names.iter().filter(|n| seen.insert(*n)).cloned().collect();
     Ok(Picked {
-        header: format!("{} named target(s)", targets.len()),
+        header: match targets.len() {
+            1 => "1 named check".to_owned(),
+            n => format!("{n} named checks"),
+        },
         targets,
         left_out,
         selection: None,
@@ -183,9 +186,11 @@ pub(crate) fn from_plan(
             format!("covered by {}", c.by)
         } else {
             match t.selection {
-                SelectionKind::OptIn => "opt-in: runs only by name".to_owned(),
+                SelectionKind::OptIn => {
+                    "`when: asked`: runs only by name or with `fastgate run --all`".to_owned()
+                }
                 SelectionKind::Affected if base.is_none() => {
-                    "affected: runs only when changes reach it".to_owned()
+                    "`when: change`: runs only when changes reach it".to_owned()
                 }
                 _ => "the changes do not reach it".to_owned(),
             }
@@ -523,7 +528,7 @@ pub(crate) fn pick(
     if m.get_flag("all") {
         let all: Vec<_> = loaded.config.runs.keys().cloned().collect();
         let mut picked = named(loaded, &all)?;
-        picked.header = "every test target in every boundary".into();
+        picked.header = "every test in every boundary".into();
         if !one_case {
             covered::leave_out(loaded, &mut picked, &[]);
         }
@@ -561,12 +566,7 @@ pub(crate) fn choose(
     }
     let _span = fastgate_base::trace::span("selection");
     let plan = fastgate_workspace::select::full(compiled)?;
-    Ok(from_plan(
-        loaded,
-        &plan,
-        "every default target".into(),
-        None,
-    ))
+    Ok(from_plan(loaded, &plan, "the full run".into(), None))
 }
 
 /// The entries of the list `key` of a report, none when it has no such list.
@@ -601,12 +601,12 @@ pub(crate) fn early(picked: &Picked, empty: EmptyPlan, diags: &mut Vec<Diagnosti
         EmptyPlan::IgnoredChanges => (Some(NoWork::EveryChangeIgnored), None),
         EmptyPlan::NothingChanged => (
             None,
-            Some("no path changed, so no target was selected".into()),
+            Some("no path changed, so no check was selected".into()),
         ),
         EmptyPlan::NoTargets => (
             None,
             Some(format!(
-                "no target was selected; {} left out, each named in left_out",
+                "no check was selected; {} left out, each named in left_out",
                 picked.left_out.len()
             )),
         ),

@@ -320,6 +320,7 @@ fn sample_of(path: &str) -> Sample {
     match path {
         "lint" | "typecheck" | "gate" => Sample::of_the_python_examples(),
         "merge" => Sample::of_the_merge_examples(),
+        "run" => Sample::of_the_run_examples(),
         "init" => init_sample(),
         "improve set" => insights::tracked_sample().0,
         path if path.starts_with("analyze") => super::analyze::shop_and_its_export(),

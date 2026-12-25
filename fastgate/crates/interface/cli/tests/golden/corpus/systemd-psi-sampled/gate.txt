@@ -1,7 +1,7 @@
 $ FG_TEST_COLD_MEMORY_MIB=512 fastgate gate --all --no-cache
 exit: Some(0)
 --- stdout
-fastgate gate: 1 target · cases unknown · time unknown
+fastgate gate: 1 check with tests · cases unknown · time unknown
 lint: passed (<secs> s)
 typecheck: passed (<secs> s)
 test: passed (<secs> s)
@@ -773,11 +773,11 @@ exit: Some(0)
 $ FG_TEST_COLD_MEMORY_MIB=512 fastgate gate --all --no-cache
 exit: Some(1)
 --- stdout
-fastgate gate: 1 target · about 1 case · time unknown
+fastgate gate: 1 check with tests · about 1 case · time unknown
 lint: passed (<secs> s)
 typecheck: passed (<secs> s)
 test: failed (<secs> s)
-fastgate run: red · 1 of 1 target failed · 1 case, 1 failed · <dur> · width unknown
+fastgate run: red · 1 of 1 check failed · 1 case, 1 failed · <dur> · width unknown
 ✗ app-tests app-tests the command exited 1
   rerun: fastgate run app-tests
 next: rerun fastgate run app-tests

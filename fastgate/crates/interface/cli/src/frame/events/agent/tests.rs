@@ -60,7 +60,7 @@ fn a_green_run_prints_three_lines_with_the_start() {
     );
     assert_eq!(
         out.stdout,
-        "fastgate run: green · 14 targets · 1,203 cases · 1m42s · width 3.8 of 32 · idle 35%\n\
+        "fastgate run: green · 14 checks · 1,203 cases · 1m42s · width 3.8 of 32 · idle 35%\n\
          log: /tmp/fastgate/r/run.log\n"
     );
     assert!(out.stderr.is_empty(), "the log keeps the diagnostics");
@@ -87,7 +87,7 @@ fn a_red_run_shows_each_failure_in_at_most_six_lines_under_the_cap() {
     );
     assert_eq!(
         lines[0],
-        "fastgate run: red · 2 of 14 targets failed · 1,203 cases, 40 failed · 1m42s · width 3.8 of 32 · idle 35%"
+        "fastgate run: red · 2 of 14 checks failed · 1,203 cases, 40 failed · 1m42s · width 3.8 of 32 · idle 35%"
     );
     assert_eq!(
         lines[1],
@@ -117,7 +117,7 @@ fn an_unmeasured_run_says_its_width_is_unknown_never_zero() {
     end(&mut out, &unmeasured, 30, None);
     assert_eq!(
         out.stdout,
-        "fastgate run: green · 14 targets · 1,203 cases · 1m42s · width unknown\n"
+        "fastgate run: green · 14 checks · 1,203 cases · 1m42s · width unknown\n"
     );
     assert_eq!(
         busy_text(&json!({"effective_width": 0.0, "waiting_share": 1.0}), None),
@@ -156,16 +156,16 @@ fn the_start_line_and_heartbeat_say_unknown_rather_than_guess() {
     );
     assert_eq!(
         start_line("run", &known.snapshot(origin)),
-        "fastgate run: 2 targets · about 1,204 cases · about 1m40s"
+        "fastgate run: 2 checks · about 1,204 cases · about 1m40s"
     );
     let unknown = Model::new(origin, vec![plan(None, None)]);
     assert_eq!(
         start_line("run", &unknown.snapshot(origin)),
-        "fastgate run: 1 target · cases unknown · time unknown"
+        "fastgate run: 1 check · cases unknown · time unknown"
     );
     assert_eq!(
         heartbeat(&unknown.snapshot(origin + Duration::from_secs(60))),
-        "… 1m00s · 0 of 1 targets done · 0 cases · unknown left"
+        "… 1m00s · 0 of 1 check done · 0 cases · unknown left"
     );
 }
 
@@ -192,11 +192,11 @@ fn a_gate_names_the_units_that_run_beside_the_numbers_of_its_tests() {
     let start = start_line("gate", &model.snapshot(at(2)));
     assert_eq!(
         start,
-        "fastgate gate: 1 target · about 9 cases · time unknown"
+        "fastgate gate: 1 check with tests · about 9 cases · time unknown"
     );
     assert_eq!(
         heartbeat(&model.snapshot(at(60))),
-        "… 1m00s · 0 of 1 targets done · 0 cases of about 9 · unknown left · \
+        "… 1m00s · 0 of 1 check done · 0 cases of about 9 · unknown left · \
          lint clippy runs for 58s"
     );
     // The target of the same name starts once its rung has ended.
@@ -206,12 +206,12 @@ fn a_gate_names_the_units_that_run_beside_the_numbers_of_its_tests() {
     model.start("clippy", at(70));
     assert_eq!(
         heartbeat(&model.snapshot(at(80))),
-        "… 1m20s · 0 of 1 targets done · 0 cases of about 9 · 30s left"
+        "… 1m20s · 0 of 1 check done · 0 cases of about 9 · 30s left"
     );
 
     let alone = units(Vec::new());
     let start = start_line("gate", &alone.snapshot(at(2)));
-    assert_eq!(start, "fastgate gate: no test target · time unknown");
+    assert_eq!(start, "fastgate gate: no tests · time unknown");
     let line = heartbeat(&alone.snapshot(at(60)));
     assert_eq!(line, "… 1m00s · lint clippy runs for 58s");
 }
@@ -230,7 +230,7 @@ fn the_progress_says_what_a_start_waits_for_until_the_wait_is_over() {
     };
     let mut model = Model::new(origin, ["a", "b", "c"].map(plan).into());
     let line = |model: &Model| heartbeat(&model.snapshot(origin));
-    let quiet = "… 0ms · 0 of 3 targets done · 0 cases · unknown left";
+    let quiet = "… 0ms · 0 of 3 checks done · 0 cases · unknown left";
     let said = format!("{quiet} · b waits for room to start a command: memory is low");
     // Two commands of one target wait, then one.
     assert!(model.waits("b", "memory is low") && model.waits("b", "memory is low"));
@@ -241,7 +241,7 @@ fn the_progress_says_what_a_start_waits_for_until_the_wait_is_over() {
     let waits: Vec<_> = shown.iter().map(|t| t.waits.as_deref()).collect();
     assert_eq!(waits, [None, Some("memory is low"), None]);
     model.waits("c", "memory is low");
-    assert_eq!(line(&model), format!("{said}, and so does 1 more target"));
+    assert_eq!(line(&model), format!("{said}, and so does 1 more check"));
     // A target that ended waits for nothing, whatever its worker still had to say.
     model.end("c", fastgate_base::progress::State::NotRun, origin);
     assert!(model.waited("b") && !model.waited("b"));
@@ -264,7 +264,7 @@ fn the_progress_names_what_has_run_longest_far_over_its_usual_time() {
     model.start("b", at(0));
     assert_eq!(
         heartbeat(&model.snapshot(at(30))),
-        "… 30s · 0 of 2 targets done · 0 cases · unknown left · b has run 30s, usually 5.0s; \
+        "… 30s · 0 of 2 checks done · 0 cases · unknown left · b has run 30s, usually 5.0s; \
          1 more far over their usual time"
     );
 }

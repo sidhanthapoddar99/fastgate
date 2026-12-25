@@ -79,17 +79,9 @@ fn every_template_loads_and_checks_clean_on_its_tree() {
         let tools: Vec<(&str, &str)> = tools.iter().map(|(k, v)| (*k, v.as_str())).collect();
         let (doc, out) = sample.json_env(&["check"], &tools);
         assert_eq!(code(&out), 0, "{name}: {doc:#}");
-        for diagnostic in doc["diagnostics"].as_array().expect("check diagnostics") {
-            // Every sample intentionally commits README.md. Other warnings still mean
-            // the template disagrees with its tree.
-            assert_eq!(diagnostic["code"], "FG2049", "{name}: {diagnostic}");
-            let cause = diagnostic["cause"].as_str().expect("tracked paths");
-            let examples: Vec<_> = cause.split('`').skip(1).step_by(2).collect();
-            assert!(
-                !examples.is_empty() && examples.iter().all(|path| path.ends_with(".md")),
-                "{name}: {diagnostic}"
-            );
-        }
+        // A warning means that the template disagrees with its tree.
+        let told = doc["diagnostics"].as_array().expect("check diagnostics");
+        assert!(told.is_empty(), "{name}: {told:#?}");
     }
 }
 

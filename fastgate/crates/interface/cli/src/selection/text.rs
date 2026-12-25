@@ -1,21 +1,21 @@
-//! A plan as text for a person: each target with its tier, its last time and why it was chosen.
+//! A plan as text for a person: each check with its last time and why it was chosen.
 
 use super::Times;
-use super::json::tier;
 use fastgate_workspace::select::{
-    Compiled, Fate, Outcome, PathTrace, Pattern, Plan, Planned, Reason, RuleRef, Unseen, Why,
+    Fate, Outcome, PathTrace, Pattern, Plan, Planned, Reason, RuleRef, Unseen, Why,
 };
 use std::fmt::Write;
 
 /// Reasons shown per target; `--json` lists every one.
 const REASONS_SHOWN: usize = 3;
 
+/// The line of the config that a path matched, and where it stands.
 fn rule(r: &RuleRef) -> String {
     let at = match r.pattern.source.line {
         Some(line) => format!("{}:{line}", r.pattern.source.file.display()),
         None => r.pattern.source.file.display().to_string(),
     };
-    format!("rule {} `{}` ({at})", r.index, r.pattern.glob)
+    format!("`{}` ({at})", r.pattern.glob)
 }
 
 /// One reason in a line: the path, then why it led here.
@@ -28,7 +28,7 @@ pub(crate) fn reason(r: &Reason) -> String {
             .join(" → ")
     };
     match &r.why {
-        Why::Reads { pattern } => format!("{path}: read by the target (`{}`)", pattern.glob),
+        Why::Reads { pattern } => format!("{path}: read by the check (`{}`)", pattern.glob),
         Why::Database { database, pattern } => format!(
             "{path}: builds or serves the test database `{database}` (`{}`)",
             pattern.glob
@@ -54,12 +54,12 @@ pub(crate) fn reason(r: &Reason) -> String {
         Why::Unseen { by, kept_by } => unseen(path, *by, kept_by.as_ref()),
         Why::TrackedLinkChanged => {
             format!(
-                "{path}: a tracked symlink changed, so every automatic target on this rung is selected"
+                "{path}: a tracked symlink changed, so every check but those with `when: asked` is selected"
             )
         }
         Why::HiddenIndexEntry => {
             format!(
-                "{path}: the Git index can hide an edit to it, so every automatic target on this rung is selected"
+                "{path}: the Git index can hide an edit to it, so every check but those with `when: asked` is selected"
             )
         }
         Why::CargoGraph { from, package } => match from {
@@ -75,9 +75,9 @@ pub(crate) fn reason(r: &Reason) -> String {
         ),
         Why::CargoEvery { because } => format!("{path}: every package runs: {because}"),
         Why::CargoGraphUnavailable => {
-            "Cargo metadata was unavailable, so the Rust target is included".into()
+            "Cargo metadata was unavailable, so the Rust check is included".into()
         }
-        Why::FullRun => "no change set: the full run is every default target".into(),
+        Why::FullRun => "no change set: the full run takes it".into(),
         Why::Follows { name } => format!("follows `{name}`, which the changes select"),
     }
 }
@@ -86,13 +86,13 @@ pub(crate) fn reason(r: &Reason) -> String {
 fn unseen(path: &str, by: Unseen, kept_by: Option<&Pattern>) -> String {
     match (by, kept_by) {
         (Unseen::Declared, Some(line)) => format!(
-            "{}:{}: `{}` keeps ignored files the target may read, which Git never shows",
+            "{}:{}: `{}` keeps ignored files the check may read, which Git never shows",
             line.source.file.display(),
             line.source.line.unwrap_or(1),
             line.glob
         ),
         (Unseen::Declared, None) => {
-            "the target counts ignored files its config names, which Git never shows".into()
+            "the check counts ignored files its config names, which Git never shows".into()
         }
         (Unseen::Moved, _) if path.is_empty() => {
             "an ignored file the pass counts changed, or the record of them cannot be read".into()
@@ -103,12 +103,12 @@ fn unseen(path: &str, by: Unseen, kept_by: Option<&Pattern>) -> String {
         }
         (Unseen::Reach, _) if path.is_empty() => "a file changed in the reach of the pass".into(),
         (Unseen::Linked, _) => format!("{path}: behind a link the pass counts"),
-        (Unseen::Everywhere, _) => format!("{path}: every target counts it"),
+        (Unseen::Everywhere, _) => format!("{path}: every check counts it"),
         (Unseen::Compiled, _) if path.is_empty() => {
-            "a file changed that the target's build reads".into()
+            "a file changed that the check's build reads".into()
         }
         (Unseen::Compiled, _) => {
-            format!("{path}: the target's build reads it, and its boundary leaves it out")
+            format!("{path}: the check's build reads it, and its boundary leaves it out")
         }
         (Unseen::Reach, _) => {
             format!("{path}: in the reach of a pass that counts every listed file")
@@ -116,8 +116,7 @@ fn unseen(path: &str, by: Unseen, kept_by: Option<&Pattern>) -> String {
     }
 }
 
-fn target(out: &mut String, compiled: &Compiled, times: &Times, p: &Planned, note: &str) {
-    let t = &compiled.model().targets[&p.name];
+fn target(out: &mut String, times: &Times, p: &Planned, note: &str) {
     let last = times.get(&p.name).map_or_else(
         || "never run".to_owned(),
         |s| {
@@ -129,7 +128,7 @@ fn target(out: &mut String, compiled: &Compiled, times: &Times, p: &Planned, not
             )
         },
     );
-    let _ = writeln!(out, "  {:<28} {:<6} {last}{note}", p.name, tier(t.tier));
+    let _ = writeln!(out, "  {:<28} {last}{note}", p.name);
     for r in p.reasons.iter().take(REASONS_SHOWN) {
         let _ = writeln!(out, "      {}", reason(r));
     }
@@ -142,36 +141,45 @@ fn target(out: &mut String, compiled: &Compiled, times: &Times, p: &Planned, not
     }
 }
 
+/// `1 check`, or `3 checks`.
+fn counted(n: usize, one: &str) -> String {
+    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
+}
+
 /// The line that says what a run would do with this plan.
 fn verdict(plan: &Plan) -> String {
-    let n = plan.run.len();
+    let checks = counted(plan.run.len(), "check");
     match plan.outcome {
-        Outcome::FullRun => format!("{n} target(s): the full run"),
-        Outcome::Selected => format!("{n} target(s) from {} changed path(s)", plan.paths.len()),
+        Outcome::FullRun => format!("{checks}, the full run"),
+        Outcome::Selected => {
+            format!(
+                "{checks} from {}",
+                counted(plan.paths.len(), "changed path")
+            )
+        }
         Outcome::AllIgnored => {
-            "no target: every changed path is ignored, so a run passes with exit 0".into()
+            "no check: every changed path is ignored, so a run passes with exit 0".into()
         }
         Outcome::NothingChanged => {
-            "no target: nothing changed, so a run exits 3, because nothing would be checked".into()
+            "no check: nothing changed, so a run exits 3, because nothing would be checked".into()
         }
     }
 }
 
 /// The whole plan. `header` says what it was selected from.
-pub(crate) fn plan(compiled: &Compiled, times: &Times, plan: &Plan, header: &str) -> String {
+pub(crate) fn plan(times: &Times, plan: &Plan, header: &str) -> String {
     let mut out = format!("plan {header}: {}\n", verdict(plan));
     if !plan.run.is_empty() {
         out.push('\n');
     }
     for p in &plan.run {
-        target(&mut out, compiled, times, p, "");
+        target(&mut out, times, p, "");
     }
     if !plan.covered.is_empty() {
         out.push_str("\ncovered, not run:\n");
         for c in &plan.covered {
             target(
                 &mut out,
-                compiled,
                 times,
                 &c.target,
                 &format!("  (covered by {})", c.by),
@@ -181,7 +189,7 @@ pub(crate) fn plan(compiled: &Compiled, times: &Times, plan: &Plan, header: &str
     out
 }
 
-/// One path's trace: the rule that took it, the rules it also matched, and the targets that read it.
+/// One path's trace: the line that took it, the lines it also matched, and the checks that read it.
 pub(crate) fn trace(t: &PathTrace) -> String {
     let mut out = format!("{}\n", t.path);
     match &t.fate {
@@ -198,11 +206,7 @@ pub(crate) fn trace(t: &PathTrace) -> String {
         let _ = writeln!(out, "  also owned by {owner}, from {}", rule(r));
     }
     for r in &t.shadowed {
-        let _ = writeln!(
-            out,
-            "  also matches, but loses to the rule above: {}",
-            rule(r)
-        );
+        let _ = writeln!(out, "  also matches, but the line above wins: {}", rule(r));
     }
     for (name, p) in &t.readers {
         let _ = writeln!(out, "  read by {name} (`{}`)", p.glob);

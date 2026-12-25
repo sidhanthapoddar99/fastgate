@@ -1026,7 +1026,7 @@ fn settle_report<'a>(
             for (target, peak) in peaks {
                 let peak =
                     peak.map_or_else(|| "unmeasured".to_owned(), fastgate_base::format::bytes);
-                d.notes.push(format!("target {target} peak {peak}"));
+                d.notes.push(format!("check {target} peak {peak}"));
             }
             if let Some(usage) = &finished.temp {
                 d.notes.push(usage.summary());

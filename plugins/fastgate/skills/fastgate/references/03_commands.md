@@ -38,7 +38,7 @@ The commands do not share one default:
 
 Shows what a run would check, and why, and runs nothing. Each group has its reasons (the changed path, its boundary, its recipes) and its last time.
 
-- `--rung lint`, `--rung format`, `--rung typecheck` or `--rung check` shows those checks in place of the tests.
+- `--rung lint`, `--rung format`, `--rung typecheck` or `--rung check` shows those checks in place of the tests. A project that has none gets "nothing to check" and exit 0.
 - `--explain <path>` shows what one path runs.
 - Exit 0 means only that the plan was made. `run_exit` in `--json` is 3 when nothing changed, 0 when no test is reached, and null when something would run.
 

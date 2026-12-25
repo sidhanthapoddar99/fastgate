@@ -23,17 +23,17 @@ pub(super) fn args() -> [Arg; 5] {
         Arg::new("cache")
             .long("cache")
             .action(ArgAction::SetTrue)
-            .help("Reuse the last pass of each unchanged target, unless the config says `reuse: false` [default]"),
+            .help("Reuse the last pass of each unchanged check, unless the config says `reuse: false` [default]"),
         Arg::new("no-cache")
             .long("no-cache")
             .action(ArgAction::SetTrue)
             .conflicts_with("cache")
-            .help("Run every target and chosen case fresh, such as to look for a flaky test. An unchanged one otherwise answers from its last pass and starts nothing. In a gate that is also a target with `reuse: false`. It saves no pass, so the next run answers only from passes saved before"),
+            .help("Run every check and chosen case fresh, such as to look for a flaky test. An unchanged one otherwise answers from its last pass and starts nothing. In a gate that is also a check with `reuse: false`. It saves no pass, so the next run answers only from passes saved before"),
         Arg::new("cache-shadow")
             .long("cache-shadow")
             .action(ArgAction::SetTrue)
             .conflicts_with("no-cache")
-            .help("Run every target fresh, and record which ones a verified pass would have skipped and whether the fresh run agreed"),
+            .help("Run every check fresh, and record which ones a verified pass would have skipped and whether the fresh run agreed"),
         Arg::new(AUDIT)
             .long(AUDIT)
             .value_name("FOLDER")

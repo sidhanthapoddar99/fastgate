@@ -152,7 +152,7 @@ pub(crate) fn write_log(out: &mut String, doc: &Value) {
     if details.bytes_dropped > 0 {
         let _ = writeln!(
             out,
-            "[failure output limits: {} bytes dropped during capture or reporting. See the target logs.]",
+            "[failure output limits: {} bytes dropped during capture or reporting. See the logs of the checks.]",
             details.bytes_dropped
         );
     }

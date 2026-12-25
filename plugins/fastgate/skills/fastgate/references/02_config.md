@@ -135,7 +135,7 @@ A `wrap` starts around each program, so it must be quick, stay in its folder and
 | `other-boundary` | FG2045: the run checks only other boundaries than this folder's |
 | `project-dir-check` | both of these |
 | `unowned-code` | FG2046: a code file belongs to no boundary. Mostly a path is missing |
-| `tracked-ignored` | FG2049: Git tracks a doc that fastgate leaves out. Look whether a test reads it |
+| `tracked-ignored` | FG2049: Git tracks a file below a folder `docs`, such as `docs/api.json`, and fastgate leaves it out. If a test reads it, name it in `reads` |
 | `force-include` | FG2050: a line in `.fastignore` brings back what fastgate leaves out by itself |
 | `ignored-read` | FG2048: a test opened a file that Git ignores and that nothing names |
 | `unwatched-folder` | FG2051: some ignored files could not be watched while a test ran |

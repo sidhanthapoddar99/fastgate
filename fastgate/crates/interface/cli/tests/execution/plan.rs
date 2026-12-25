@@ -190,7 +190,10 @@ fn explain_shows_the_rule_the_lost_rules_and_the_targets() {
     assert_eq!(path["shadowed"][0]["glob"], "web/layout/**");
     assert_eq!(names(&doc, "targets"), ["web"]);
     let text = stdout(&s.run(&["plan", "--explain", "./web/layout/d.ts"]));
-    assert!(text.contains("also matches, but loses"), "{text}");
+    assert!(
+        text.contains("also matches, but the line above wins: `web/layout/**`"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -268,21 +271,35 @@ fn the_follow_up_for_a_project_below_the_git_root_climbs_out_for_an_outside_path
     assert_eq!(next, "fastgate plan --explain ../top.txt");
 }
 
+/// The gate goes on without a kind of check that the project does not have, and so does the plan.
+/// It says so each time, because an empty plan alone would read as a pass.
 #[test]
-fn a_check_rung_with_no_follows_to_load_could_not_be_planned() {
-    let s = project_without_git();
-    for rung in ["lint", "format", "typecheck"] {
-        let out = s.run(&["plan", "--rung", rung]);
-        assert_eq!(code(&out), 3, "{rung}");
-        assert!(
-            common::stderr(&out).contains("unit that a change can select"),
-            "{}",
-            common::stderr(&out)
-        );
-        let out = s.run(&["plan", "--explain", "lib/a.rs", "--rung", rung]);
-        assert_eq!(code(&out), 3, "{rung} --explain");
+fn a_kind_of_check_that_the_project_does_not_have_leaves_nothing_to_check() {
+    let s = project();
+    write(s.dir.path(), "lib/a.rs");
+    for (rung, kind) in [
+        ("lint", "lint"),
+        ("format", "format check"),
+        ("typecheck", "type check"),
+        ("check", "command of the type `check`"),
+    ] {
+        let none = format!("nothing to check: the project has no {kind} that a change can select");
+        for more in [&[][..], &["--changed", "main"], &["--explain", "lib/a.rs"]] {
+            let args = [&["plan", "--rung", rung], more].concat();
+            let out = s.run(&args);
+            assert_eq!(code(&out), 0, "{args:?}: {}", common::stderr(&out));
+            let said = stdout(&out);
+            assert!(said.lines().any(|line| line == none), "{args:?}: {said}");
+            let (doc, _) = s.json(&args);
+            common::conforms(&s, &["plan"], &doc);
+            assert_eq!(doc["targets"], serde_json::json!([]), "{doc:#}");
+            assert_eq!(doc["rung"], rung, "{doc:#}");
+        }
+        let (doc, _) = s.json(&["plan", "--rung", rung]);
+        assert_eq!(doc["run_exit"], 0, "{doc:#}");
     }
-    assert_eq!(code(&s.run(&["plan", "--rung", "test"])), 0);
+    let said = stdout(&s.run(&["plan", "--rung", "test"]));
+    assert!(!said.contains("nothing to check"), "{said}");
 }
 
 /// A suite that runs only by name is named, so nobody takes the plan for all there is.
@@ -324,7 +341,9 @@ fn a_plan_names_the_targets_that_run_only_by_name() {
     assert_eq!(left[0]["description"], "Suite 0");
     let said = stdout(&sample.run(&["plan"]));
     assert!(
-        said.contains("\n10 opt-in, run only by name:\n  suite-0 "),
+        said.contains(
+            "\n10 with `when: asked`, run only by name or with `fastgate run --all`:\n  suite-0 "
+        ),
         "{said}"
     );
     assert!(

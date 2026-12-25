@@ -47,11 +47,11 @@ pub(crate) const SPEC: Spec = Spec {
             },
             Example {
                 run: "fastgate gate --all --cache --config .fastgate/fastgate.yaml --case-limit 1m --limit 30m --set checks.fail-fast=false --max-threads 4 --max-memory 8GiB",
-                does: "Check the full configuration with verdict reuse for eligible test targets",
+                does: "Check the whole project within these limits. What did not change answers from its last pass",
             },
             Example {
                 run: "fastgate gate --test-target api.unit --no-cache",
-                does: "Run just the named test suite fresh",
+                does: "Run only the tests of `api.unit`, all of them fresh",
             },
         ],
         failing: &[
@@ -61,7 +61,7 @@ pub(crate) const SPEC: Spec = Spec {
             },
             Example {
                 run: "fastgate gate --test-all --test-target api.unit",
-                does: "Exit 2: choose all test suites or name the suites to run",
+                does: "Exit 2: take all tests, or name the checks to run",
             },
             Example {
                 run: "fastgate gate --git main --all",
@@ -77,7 +77,7 @@ pub(crate) const SPEC: Spec = Spec {
             (0, "all requested checks passed"),
             (
                 1,
-                "a rung failed and stopped the ladder, or a package has a vulnerability that `vulnerabilities.fail-on` calls red",
+                "a check failed and the gate stopped there, or a package has a vulnerability that `vulnerabilities.fail-on` calls red",
             ),
             (
                 2,
@@ -87,7 +87,7 @@ pub(crate) const SPEC: Spec = Spec {
                 3,
                 "one or more required checks could not run, or with `fail-on` a package could not be checked",
             ),
-            (130, "the ladder was interrupted"),
+            (130, "the gate was interrupted"),
         ],
         schema: Some(include_str!("../../../../../schemas/commands/gate.json")),
         ..Doc::EMPTY
@@ -108,15 +108,15 @@ fn command() -> Command {
                 .value_name("REF")
                 .help("Check changes since the merge base of REF and HEAD"),
         )
-        .arg(toggle("all", "Check every default and affected target"))
+        .arg(toggle("all", "Check the whole project, also what has `when: change`. Only `when: asked` stays out"))
         .arg(toggle(
             "cache",
-            "Reuse the last pass of each unchanged target, typecheck, Clippy and rustfmt unit, unless the config says `reuse: false` [default]",
+            "Reuse the last pass of each unchanged check, unless the config says `reuse: false` [default]",
         ))
         .arg(
             toggle(
                 "no-cache",
-                "Run every target and unit fresh, also an unchanged one, which otherwise answers from its last pass, and use no answer from mypy's cache. It saves no pass, so the next gate answers only from passes saved before",
+                "Run every check fresh, also an unchanged one, which otherwise answers from its last pass, and use no answer from mypy's cache. It saves no pass, so the next gate answers only from passes saved before",
             )
             .conflicts_with("cache"),
         )
@@ -130,16 +130,16 @@ fn command() -> Command {
             Arg::new(exact::ARG)
                 .long(exact::ARG)
                 .value_name("COMMIT")
-                .help("Check that the checkout is exactly this full commit ID, with no uncommitted or untracked file, before the first rung and after the last"),
+                .help("Check that the checkout is exactly this full commit ID, with no uncommitted or untracked file, before the first check and after the last"),
         )
         .arg(
             Arg::new("test-target")
                 .long("test-target")
                 .value_name("NAME")
                 .action(ArgAction::Append)
-                .help("Run these named test targets under the native gate's own lease"),
+                .help("Run only the tests of the check NAME, such as `api.unit`, in the gate's own place in the queue; repeat it for several"),
         )
-        .arg(toggle("test-all", "Run every default and affected test target without other rungs"))
+        .arg(toggle("test-all", "Run all tests but those with `when: asked`, and no lint, type check or other command"))
         .group(ArgGroup::new("selection").args(["changed", "delta", "all", "test-target", "test-all"]))
         .args(limits::args())
         .args(load_args())
@@ -196,7 +196,7 @@ fn run_selected_tests(
                 .field("nothing_changed", nothing_changed))
         }
         Some(EmptyPlan::NoTargets) => Err(supervisor::fault(
-            "the changes selected no runnable test target",
+            "the changes selected no test that can run",
         )),
         None => run(),
     }

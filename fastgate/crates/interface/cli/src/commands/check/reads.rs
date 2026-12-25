@@ -193,7 +193,7 @@ fn unwatched(
         .find_map(|d| d["cause"].as_str());
     let why = match (audits.iter().find_map(|a| a.unwatched.as_deref()), cause) {
         (Some(why), _) | (None, Some(why)) => why.to_owned(),
-        (None, None) => "the run reported no target it watched".to_owned(),
+        (None, None) => "the run reported no check it watched".to_owned(),
     };
     diagnostics.push(Diagnostic::error(
         &code::READS_UNWATCHED,
@@ -272,7 +272,7 @@ fn text(report: &Report<'_>) -> String {
         let steps: Vec<_> = report.unsaid.iter().map(|s| format!("`{s}`")).collect();
         text.push_str(&format!(
             "\nthe watch began before the recipes, and {} names no `reads`. Name what a recipe \
-             reads in its own `reads` instead: they count for every target that needs it\n",
+             reads in its own `reads` instead: they count for every check that needs it\n",
             steps.join(", ")
         ));
     }
@@ -306,7 +306,7 @@ fn kind(file: &Found) -> &'static str {
         (Some(place), ..) if place.key == "include" => {
             "listed by Git, in a boundary that leaves it out"
         }
-        (Some(_), ..) => "listed by Git, outside the target's boundaries",
+        (Some(_), ..) => "listed by Git, outside the boundaries of the check",
     }
 }
 

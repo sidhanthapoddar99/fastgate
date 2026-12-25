@@ -50,8 +50,8 @@ const FAILING: [Example; 3] = [
         does: "Exit 3: nothing changed since main, so nothing was checked",
     },
     Example {
-        run: "fastgate run no-such-target",
-        does: "Exit 2: no target has that name",
+        run: "fastgate run no-such-check",
+        does: "Exit 2: no check has that name",
     },
     Example {
         run: "fastgate run api.unit --filter no-such-case",
@@ -70,17 +70,17 @@ pub(crate) const SPEC: Spec = Spec {
         examples: &[
             Example {
                 run: "fastgate run --all --events --no-cache",
-                does: "Run every test target fresh and stream JSON Lines",
+                does: "Run every test fresh, also those with `when: asked`, and stream JSON Lines",
             },
             Example {
                 run: "fastgate run --changed HEAD~1 --config .fastgate/fastgate.yaml --case-limit 1m --limit 30m --set checks.fail-fast=false --cache --cache-shadow --agent --headless --log ~/.fastgate/logs/run.log",
-                does: "Run affected targets and record which targets could have reused a pass. Headless mode sends the output to the managed log.",
+                does: "Run the tests that the last commit reaches, and record which checks could have reused a pass. Headless mode sends the output to the managed log.",
             },
             Example {
                 run: if HOLDS_WRITE_CAP {
-                    "fastgate run api.unit --dir . --no-fail-fast --case api.unit --max-output 20 --agent --why --write-cap 1073741824"
+                    "fastgate run api.unit --dir . --no-fail-fast --case tests/test_items.py::test_total --max-output 20 --agent --why --write-cap 1073741824"
                 } else {
-                    "fastgate run api.unit --dir . --no-fail-fast --case api.unit --max-output 20 --agent --why"
+                    "fastgate run api.unit --dir . --no-fail-fast --case tests/test_items.py::test_total --max-output 20 --agent --why"
                 },
                 does: "Run one case by its whole ID in the project at --dir and print a compact report",
             },
@@ -106,11 +106,11 @@ pub(crate) const SPEC: Spec = Spec {
             ),
             (
                 1,
-                "a case failed, ran over its `case-limit`, or a target's build failed",
+                "a case failed, ran over its `case-limit`, or the build of a check failed",
             ),
             (
                 2,
-                "a config error, an unknown target or ref, or a --filter or --case that matches no case",
+                "a config error, an unknown check or ref, or a --filter or --case that matches no case",
             ),
             (
                 3,
@@ -145,36 +145,35 @@ pub(super) const RUN_VARS: &[EnvVar] = &[
 
 fn command() -> Command {
     Command::new("run")
-        .about("Run the selected targets and judge every test case")
+        .about("Run the selected tests and judge every case")
         .long_about(
-            "Run named boundaries or targets, the ones changes since a ref reach, or every default \
-             target. Every case is judged on its own time against its target's `case-limit`, and \
+            "Run the named boundaries or checks, the ones that the changes since a ref reach, or \
+             every test but those with `when: change` or `when: asked`. Every case is judged on \
+             its own time against the `case-limit` of its check, and \
              the results are reconciled with the cases the runner listed, so a case with no result \
              is never a pass. Each case's time goes into the home's store for `plan`, `times` and \
              slowest-first order. By default a failure stops new work and fastgate runs the unrun \
-             cases in its module. The full output of each target is in its log. --delta selects \
-             from the supplied base, like --changed. Use --why to see Cargo and Go build-cache \
-             details.",
+             cases in its module. The full output of each check is in its log.",
         )
         .arg(
             Arg::new("targets")
-                .value_name("BOUNDARY_OR_TARGET")
+                .value_name("BOUNDARY_OR_CHECK")
                 .num_args(0..)
-                .help("Run these boundaries or targets, or limit --changed to them [default: every default target]"),
+                .help("Run these boundaries or checks, or limit --changed to them [default: every test but those with `when: change` or `when: asked`]"),
         )
         .arg(
             Arg::new("all")
                 .long("all")
                 .action(ArgAction::SetTrue)
                 .conflicts_with_all(["targets", "changed"])
-                .help("Run every test target in every boundary, including opt-in targets"),
+                .help("Run every test in every boundary, also those with `when: change` or `when: asked`"),
         )
         .arg(
             Arg::new("changed")
                 .long("changed")
                 .visible_alias("delta")
                 .value_name("REF")
-                .help("Run the targets the changes since the merge base of REF and HEAD reach [default: none]"),
+                .help("Run the tests that the changes since the merge base of REF and HEAD reach [default: none]"),
         )
         .arg(
             Arg::new("events")
@@ -188,7 +187,7 @@ fn command() -> Command {
         .args(case_args())
         .args(reuse::args())
         .arg(Arg::new("why").long("why").action(ArgAction::SetTrue)
-            .help("Show Go build-cache details"))
+            .help("Add to --json how Go's own build cache is set for each Go check, and why"))
         .arg(
             Arg::new("no-fail-fast")
                 .long("no-fail-fast")

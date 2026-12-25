@@ -503,7 +503,7 @@ pub const TRACKED_IGNORED: Code = Code {
     id: "FG2049",
     exit: ExitClass::Usage,
     title: "Git tracks files that fastgate ignores by default",
-    explain: "A warning. Git tracks files whose names fastgate leaves out of every boundary by default, such as docs, logs and build output folders, so they count for no target unless the config names them. Check whether these files belong in Git. If a test depends on one, name it in the test's `reads`, or with a `!` line in `.fastignore`. Add `tracked-ignored` to `quiet` in `.fastgate/fastgate.yaml` to silence this warning.",
+    explain: "A warning. fastgate leaves documents out of every boundary, and also what lies below a folder `docs` and is no code, such as `docs/api.json`. So those files count for no check unless the config names them. The warning names such files that Git tracks, but no README, licence, changelog or Markdown file. If a test reads one, name it in the test's `reads`, or with a `!` line in `.fastignore`. Add `tracked-ignored` to `quiet` in `.fastgate/fastgate.yaml` to silence this warning.",
     next: Some("fastgate config show"),
 };
 

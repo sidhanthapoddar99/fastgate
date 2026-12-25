@@ -429,13 +429,13 @@ fn a_command_that_begins_again_says_why_and_goes_on_with_its_time() {
             }
     });
     let phases: Vec<_> = phases.collect();
-    assert_eq!(phases[0], "Selected 2 targets in 1m40s");
+    assert_eq!(phases[0], "Selected 2 checks in 1m40s");
     assert_eq!(phases[1].split(' ').next(), Some("Waited"), "{phases:?}");
     assert_eq!(phases[2], "Began again a file changed");
     let rest = [
-        "Selected 2 targets",
+        "Selected 2 checks",
         "Began again it was stopped",
-        "Selected 2 targets",
+        "Selected 2 checks",
     ];
     assert_eq!(phases[3..], rest);
 }
