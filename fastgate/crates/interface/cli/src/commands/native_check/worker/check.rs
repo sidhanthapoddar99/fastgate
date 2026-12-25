@@ -168,7 +168,7 @@ pub(in crate::commands::native_check) fn check(
     if serial {
         lease.verify_capture_scope()?;
     }
-    let threads = lease.threads() as usize;
+    let threads = lease.sync_growth().unwrap_or_else(|_| lease.threads()) as usize;
     let register = |path: &std::path::Path| lease.register_scratch(path).map_err(|d| d.cause);
     let parent = if serial {
         None
@@ -238,11 +238,12 @@ pub(in crate::commands::native_check) fn check(
     if let Some(tells) = scope.tells {
         tells.left(jobs.iter().map(|job| job.unit.name.as_str()));
     }
+    let grow = scope.limits.map(|limits| (lease, limits));
     let scheduled = schedule::run(
         &jobs,
         (home, project, pick.kind.name()),
         &mut retained,
-        (&needs, free),
+        (&needs, free, grow),
         |job, share| {
             let mut job_ctx = ctx;
             if share.yields {
@@ -392,6 +393,12 @@ fn joined<const N: usize>(parts: [Vec<UnitResult>; N]) -> Vec<UnitResult> {
 fn lease_report(report: Outcome, lease: Option<&Lease>) -> Outcome {
     report
         .field("lease", lease.map(|lease| lease.run().to_string()))
-        .field("threads", lease.map(Lease::threads))
-        .field("memory_bytes", lease.map(Lease::memory))
+        .field(
+            "threads",
+            lease.map(|lease| lease.sync_growth().unwrap_or_else(|_| lease.threads())),
+        )
+        .field(
+            "memory_bytes",
+            lease.map(|lease| lease.most_memory().saturating_add(lease.external_memory())),
+        )
 }

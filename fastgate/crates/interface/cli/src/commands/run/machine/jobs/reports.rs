@@ -365,6 +365,7 @@ impl<'a> Reports<'a> {
         steps: Vec<Value>,
         stop: Option<(&str, StopReason)>,
         overlap: &overlap::Found,
+        peak_width: u32,
     ) -> Result<Outcome, Failure> {
         warnings.extend(self.missed_texts());
         self.normalize_filter_misses()?;
@@ -386,7 +387,7 @@ impl<'a> Reports<'a> {
             .unwrap_or(0)
             .max(floor)
             .max(fastgate_diag::exit_code(&warnings));
-        let mut doc = self.document(dir, steps)?;
+        let mut doc = self.document(dir, steps, peak_width)?;
         let (mut targets, mut cases) = (doc["targets"].take(), doc["cases"].take());
         overlap::note(&mut targets, &mut cases, overlap);
         if let Some(counts) = crate::runview::compared::of_targets(&targets) {
@@ -449,7 +450,7 @@ impl<'a> Reports<'a> {
         Ok(())
     }
 
-    fn document(&self, dir: &Path, steps: Vec<Value>) -> Result<Value, Failure> {
+    fn document(&self, dir: &Path, steps: Vec<Value>, peak_width: u32) -> Result<Value, Failure> {
         let mut doc = json!({
             "schema_version": emit::SCHEMA_VERSION,
             "command": "run",
@@ -478,6 +479,9 @@ impl<'a> Reports<'a> {
             doc["set"] = json!(set_overrides);
         }
         merge_measurements(&mut doc, &self.packets)?;
+        if let Some(width) = doc["width"].as_u64().filter(|width| *width > 0) {
+            doc["width"] = json!(width.max(u64::from(peak_width)));
+        }
         Ok(doc)
     }
 

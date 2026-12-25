@@ -301,6 +301,31 @@ fn growth_charges_only_the_new_cpu_and_keeps_every_memory_limit() {
 }
 
 #[test]
+fn live_growth_with_base_and_service_keeps_runner_base_plus_threads() {
+    let m = Machine::fixed(16, 64 * GIB, 64 * GIB);
+    let mut t = ticket("gate", "p", Class::Suite, (1, 8), 6, 1);
+    let runner_base = 2 * GIB;
+    let service = 2 * GIB;
+    t.ask.shared_memory.insert("pg".into(), service);
+    t.ask.grow = Some(Growth {
+        base: runner_base + service,
+        per_thread: 2 * GIB,
+        most: 32 * GIB,
+        ..Default::default()
+    });
+    t.ask = t.ask.granted(6 * GIB);
+    let own = live(t, 1);
+    let (width, total) = live_growth(&m, std::slice::from_ref(&own), (&own, 0), &[], 4, service);
+    assert_eq!(width, 4);
+    assert_eq!(total, runner_base + service + 4 * 2 * GIB);
+    assert_eq!(
+        total - service,
+        runner_base + 4 * 2 * GIB,
+        "runner keeps its base plus its threads' part"
+    );
+}
+
+#[test]
 fn growth_respects_floor_controller_base_and_external_ceiling() {
     let mut request = growing("pool", (1, 8), 0);
     request.ask.memory = 8 * GIB;
@@ -325,7 +350,7 @@ fn a_live_run_gets_the_memory_for_the_threads_it_takes() {
     let holds = |used: u64, m: &Machine, own: &Live, peers: &[Live], bounds: &[Bound]| {
         let mut leases = peers.to_vec();
         leases.push(own.clone());
-        let (threads, memory) = live_growth(m, &leases, (own, used * GIB), bounds, 32);
+        let (threads, memory) = live_growth(m, &leases, (own, used * GIB), bounds, 32, 0);
         (threads, memory / GIB)
     };
     let gets =
@@ -384,7 +409,7 @@ fn a_run_that_started_with_much_memory_gets_more_with_its_threads() {
     let mut own = live(own, 18);
     own.lease.grant.memory = 36 * GIB;
     let leases = [own.clone()];
-    let (threads, memory) = live_growth(&m, &leases, (&own, 0), &[], 96);
+    let (threads, memory) = live_growth(&m, &leases, (&own, 0), &[], 96, 0);
     assert_eq!((threads, memory / GIB), (88, 176));
 }
 
@@ -419,7 +444,7 @@ fn a_run_grows_to_what_it_would_have_started_on() {
         let grown = |peers: &[Live]| {
             let mut leases = peers.to_vec();
             leases.push(own.clone());
-            live_growth(&m, &leases, (&own, 0), &[], u32::MAX)
+            live_growth(&m, &leases, (&own, 0), &[], u32::MAX, 0)
         };
         assert_eq!(grown(&[]), started);
         // Where another run holds memory it takes fewer threads, and none has less than at a start.
@@ -448,7 +473,7 @@ fn a_live_run_leaves_a_waiting_run_the_room_to_start() {
     let beside = |waiter: Option<Ticket>| {
         let mut leases = vec![own.clone()];
         leases.extend(waiter.map(|ticket| expected(&m, &leases, &ticket)));
-        let (threads, memory) = live_growth(&m, &leases, (&own, 0), &[], 32);
+        let (threads, memory) = live_growth(&m, &leases, (&own, 0), &[], 32, 0);
         (threads, memory / GIB)
     };
     let waiter = |threads, memory| ticket("next", "q", Class::Suite, threads, memory, 2);

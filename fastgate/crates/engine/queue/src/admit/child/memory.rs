@@ -74,7 +74,8 @@ impl Store {
             .map_err(|why| super::refused(parent, &why))?;
         let memory = launch.runner_memory(lease)?;
         if launch.external_memory.is_some() {
-            crate::scope::verify_memory_cap(dir, memory)
+            let allowed = launch.most_allowed(lease)?;
+            crate::scope::verify_memory_cap(dir, allowed)
                 .map_err(|why| super::refused(parent, &why))?;
         }
         Ok((memory, launch, pin))

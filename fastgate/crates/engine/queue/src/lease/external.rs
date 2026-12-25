@@ -17,13 +17,16 @@ impl Lease {
     /// The most memory the run had: what this process knows, or what the run grew to meanwhile.
     pub fn most_memory(&self) -> u64 {
         let record = self.store.registered_launch(&self.registration());
-        let grown = record.ok().and_then(|record| record.expanded_memory);
+        let grown = record
+            .ok()
+            .and_then(|record| record.expanded_memory)
+            .map(|total| total.saturating_sub(self.external_memory));
         self.runner_memory().max(grown.unwrap_or(0))
     }
 
-    /// Bytes of the original grant that the launcher kept outside the runner's slice.
+    /// Bytes of the grant kept outside the runner's slice for independently capped services.
     pub fn external_memory(&self) -> u64 {
-        self.memory().saturating_sub(self.runner_memory())
+        self.external_memory
     }
 
     pub(crate) fn require_reservation(&self) -> Result<()> {
@@ -46,6 +49,7 @@ impl Lease {
             ));
         }
         self.runner_memory = split(self.record(), bytes)?.into();
+        self.external_memory = bytes.get();
         Ok(())
     }
 
@@ -74,37 +78,46 @@ impl Lease {
 impl LaunchRecord {
     /// Recover the slice budget from the registration that actually launched the worker.
     pub(crate) fn runner_memory(&self, lease: &model::Lease) -> Result<u64> {
+        let total = self.total_memory(lease)?;
         let Some(bytes) = self.external_memory else {
             minimum(lease, 0)?;
-            return self.held_memory(lease);
+            return Ok(total);
         };
         if self.registered != Some(lease.ticket.seq) || self.slice_dir.is_none() {
             return Err(refused("external memory has no matching launch slice"));
         }
-        split(lease, bytes)
+        split_total(lease, total, bytes)
     }
 
-    /// The grant, or what the run has once it grew.
-    fn held_memory(&self, lease: &model::Lease) -> Result<u64> {
+    /// The grant, or what the run's total charge (runner plus services) grew to.
+    pub(crate) fn total_memory(&self, lease: &model::Lease) -> Result<u64> {
         self.expanded_memory
             .map_or(Ok(lease.grant.memory), |memory| self.grown(lease, memory))
     }
 
-    /// What the queue counts for the run: what it has, or what it was promised when that is more. The
-    /// run may use only [`Self::runner_memory`].
+    /// What the queue counts for the runner: what it has, or what it was promised when that is
+    /// more, with any service memory kept apart. The run may use only [`Self::runner_memory`].
     pub(crate) fn charged_memory(&self, lease: &model::Lease) -> Result<u64> {
-        let held = self.runner_memory(lease)?;
-        self.promised_memory
-            .map_or(Ok(held), |memory| Ok(self.grown(lease, memory)?.max(held)))
+        let runner = self.runner_memory(lease)?;
+        let ext = self.external_memory.map_or(0, NonZeroU64::get);
+        self.promised_memory.map_or(Ok(runner), |memory| {
+            let total = self.grown(lease, memory)?;
+            Ok(total.saturating_sub(ext).max(runner))
+        })
     }
 
     /// How high the kernel's limit of the run may rightly be, for everyone who reads that limit. It goes
     /// up before the queue is told, for what the run borrows too, and never comes down again, so what
-    /// the run has or is charged for says nothing about it. Its lease says how far it goes.
+    /// the run has or is charged for says nothing about it. Its lease says how far it goes, always
+    /// leaving service memory outside the runner's slice.
     pub(crate) fn most_allowed(&self, lease: &model::Lease) -> Result<u64> {
+        let ext = self.external_memory.map_or(0, NonZeroU64::get);
         let charged = self.charged_memory(lease)?;
         let grow = lease.ticket.ask.grow.filter(|_| self.raises());
-        Ok(charged.max(grow.and_then(|growth| growth.live).unwrap_or(0)))
+        let live = grow
+            .and_then(|growth| growth.live)
+            .map_or(0, |live| live.saturating_sub(ext));
+        Ok(charged.max(live))
     }
 
     /// Shows that the kernel holds the run's slice to no more than [`Self::most_allowed`], without swap.
@@ -139,13 +152,15 @@ fn minimum(lease: &model::Lease, bytes: u64) -> Result<()> {
 }
 
 fn split(lease: &model::Lease, bytes: NonZeroU64) -> Result<u64> {
+    split_total(lease, lease.grant.memory, bytes)
+}
+
+fn split_total(lease: &model::Lease, total: u64, bytes: NonZeroU64) -> Result<u64> {
     minimum(lease, bytes.get())?;
     if lease.ticket.allocation_parent().is_some() || lease.ticket.explicit_share() {
         return Err(refused("external memory requires an owned root run slice"));
     }
-    lease
-        .grant
-        .memory
+    total
         .checked_sub(bytes.get())
         .filter(|left| *left >= crate::machine::runner_minimum_bytes())
         .ok_or_else(|| refused("external memory must leave at least one page for the runner"))
