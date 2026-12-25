@@ -58,6 +58,7 @@ mod snapshot;
 mod suites;
 mod told;
 mod tools;
+pub use tools::rustup_deciding_folder;
 pub mod unsettled;
 mod waiting;
 mod words;
@@ -431,6 +432,7 @@ impl<'a> Run<'a> {
             languages: run.languages,
             answers: {
                 let mut answers = tools::Answers::new(keys);
+                answers.with_root(run.loaded.root.clone());
                 answers.take_turns_in(&run.home.path(Area::Tools));
                 answers
             },

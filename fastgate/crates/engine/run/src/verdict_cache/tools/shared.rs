@@ -46,6 +46,10 @@ pub struct SharedMetadata {
     pub(super) started: Vec<String>,
     /// The variables that a `wrap` gives another value at each start.
     pub(super) moved: super::under::Moved,
+    /// Keyed digests of `mise env --json` outputs captured by the coordinator before commands ran.
+    /// Raw variable values are never written here.
+    #[serde(default)]
+    pub(super) mise_env: BTreeMap<String, Option<String>>,
 }
 
 /// Keyed verification record for a version-manager `which` probe captured by a coordinator.
@@ -109,7 +113,10 @@ impl SharedMetadata {
 
     /// Whether this bundle carries no shared answers.
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty() && self.started.is_empty() && self.moved.is_empty()
+        self.entries.is_empty()
+            && self.started.is_empty()
+            && self.moved.is_empty()
+            && self.mise_env.is_empty()
     }
 
     /// Returns a matching shared answer if the keyed query/environment digest, resolved executable
@@ -412,6 +419,34 @@ fn verify_entry(
     entry.files.iter().all(|(path, expected)| {
         stamp_optional(path).is_some_and(|(_, current)| current == *expected)
     })
+}
+
+/// Whether `query` is a `rustc -vV` or `cargo -vV` probe whose resolved binary is a compiled
+/// non-shim executable reachable independently of the working directory, so folders sharing the
+/// same rustup toolchain configuration can share one answer.
+pub(super) fn is_foldable_rust_version(
+    query: &ToolQuery,
+    launched: &BTreeMap<String, String>,
+) -> bool {
+    if !matches!(classify_probe(query), Some(ProbeKind::RustVersion)) {
+        return false;
+    }
+    let program = Path::new(&query.program);
+    if !program.is_absolute() {
+        if query.program.contains(std::path::is_separator) {
+            return false;
+        }
+        let path = launched.get("PATH").map(OsStr::new).unwrap_or_default();
+        if std::env::split_paths(path)
+            .any(|entry| !entry.as_os_str().is_empty() && !entry.is_absolute())
+        {
+            return false;
+        }
+    }
+    let Some(tool) = resolve_tool(query, launched) else {
+        return false;
+    };
+    is_script(&tool.resolved_path) == Some(false) && !is_unstampable_delegator(&tool.resolved_path)
 }
 
 fn classify_probe(query: &ToolQuery) -> Option<ProbeKind> {

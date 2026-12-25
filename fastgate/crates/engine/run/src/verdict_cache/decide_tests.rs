@@ -889,6 +889,8 @@ fn preparation_cannot_accept_a_missing_worker_and_coordinator_snapshot() {
     );
 }
 
+#[cfg(all(test, unix))]
+mod ask_once;
 mod past_step;
 mod preparation;
 mod refused;

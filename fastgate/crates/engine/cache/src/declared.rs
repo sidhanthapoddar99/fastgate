@@ -71,7 +71,7 @@ pub use handoff::RunInputsHandoff;
 pub(crate) use listing::{HintKey, Scopes};
 pub use listing::{Hints, Listing, Place};
 pub use managers::{Unasked, Which, in_folders, lists_folders, manager_reads, noting};
-pub use mise_config::MiseConfig;
+pub use mise_config::{MiseConfig, rustup_overrides};
 pub(crate) use owned::{Owned, deciding};
 pub use programs::{program, program_in, search};
 pub use stamps::Stamps;

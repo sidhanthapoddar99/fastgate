@@ -8,6 +8,7 @@ Changed
 - A check's short name alone (such as `fastgate run unit` or `fastgate why unit`) resolves when only one check in the project has that short name.
 - Missing format tools now appear in the gate's and `fastgate lint`'s `no tool in the project:` line alongside missing lint and type-check tools, matching `fastgate check`.
 - `fastgate init` in a Rust project without `Cargo.lock` suggests `cargo generate-lockfile` before the first run.
+- `mise` and `rustup` are asked once per run for folders sharing the same deciding config files and environment, with in-flight waiting across threads and digest handoff to worker processes.
 
 Fixed
 

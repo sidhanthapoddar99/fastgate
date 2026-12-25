@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 #[derive(Default)]
 pub(crate) struct Managers {
     said: Mutex<BTreeMap<Asked, AnswerCell>>,
+    places: super::folder::Places,
     ran: bool,
 }
 
@@ -56,9 +57,23 @@ impl Managers {
         query: &ToolQuery,
         env: &BTreeMap<String, String>,
     ) -> Option<Result<String, String>> {
-        if let Some(compiler) = toolchain::compiler_of(query) {
-            let compiler = self.ask(&compiler, env).ok()?;
-            return toolchain::beside(query, &compiler).map(Ok);
+        if let Some(mut compiler) = toolchain::compiler_of(query) {
+            compiler.cwd = self.places.rustup_anchor(&query.cwd, env);
+            if let Some(program) = self
+                .ask(&compiler, env)
+                .ok()
+                .and_then(|said| toolchain::beside(query, &said))
+            {
+                return Some(Ok(program));
+            }
+        }
+        if super::is_rustup_which(query) {
+            let anchor = self.places.rustup_anchor(&query.cwd, env);
+            if anchor != query.cwd {
+                let mut folded = query.clone();
+                folded.cwd = anchor;
+                return Some(self.ask(&folded, env));
+            }
         }
         let folders = toolset::folders_of(query).filter(|_| !self.ran)?;
         toolset::given(query, &self.ask(&folders, env).ok()?)
