@@ -47,6 +47,7 @@ Changed
 - `fastgate config show`, `fastgate config explain` and `--set` speak in the words of the files, with dots: `checks.case-limit`, `api.unit.limit`, `reserve.cpu`.
 - **An edit to a boundary, a recipe or a service asks only for the checks that use it.** After a change in `.fastgate/boundaries/web.yaml` the gate leaves `api` alone.
 - **The gate asks for each check whose kept pass counts a changed file,** also a file that only its `reads`, a recipe or a service names.
+- **After an edit, a group of Rust tests runs only its packages that the edit reaches,** also when it lists its packages or sets `env`, `wrap` or a start folder. In 0.8.1 each of these ran the whole group.
 - **A slow group has `when: asked`** and runs only by name or with `fastgate run --all`. A gate or a merge never starts one, also not with `gate --all`. It names those that the change reaches in one line: `not run: web.browser (when: asked). fastgate run web.browser`. This replaces the tiers: `--tier` and `FASTGATE_TIER` stop with an error that says so.
 - Commands of recipes and services see only `PATH`, `HOME` and a few more variables of your shell, those that you name in `checks.variables.keep`, and their own `env`. So a `DATABASE_URL` of yours never leads them to a real database.
 - A service gets 3 GiB of memory in the queue's plan, or `resources.container-memory`, and more the next time when it was seen to use more. Its commands find the number in `$FASTGATE_MEMORY`.
